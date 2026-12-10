@@ -97,11 +97,21 @@ func (l *Limiter) SetClock(now func() time.Time) {
 	l.now = now
 }
 
+// Window is how long a key's window lasts.
+func (l *Limiter) Window() time.Duration { return l.window }
+
 func (l *Limiter) storeKey(key string) string { return l.name + ":" + key }
 
 // Taken is the outcome of an attempt.
 type Taken struct {
 	Allowed bool
+	// Count is the attempt count in the window this attempt was counted in,
+	// this one included. Zero when the limiter is off.
+	Count int
+	// Reached is true for the one attempt whose Count is exactly the limit: the
+	// moment the key is first spent in its window. Never true when the limiter
+	// is off, and never again in the same window.
+	Reached bool
 	// Window identifies the window the attempt was counted in, for Refund.
 	Window time.Time
 	// RetryAfter is the time until this key's window ends, which is when it may
@@ -137,6 +147,8 @@ func (l *Limiter) TakeWithLimit(ctx context.Context, key string, limit int) (Tak
 	}
 	return Taken{
 		Allowed:    c.N <= limit,
+		Count:      c.N,
+		Reached:    c.N == limit,
 		Window:     c.WindowStart,
 		RetryAfter: max(0, c.WindowEnd.Sub(now)),
 	}, nil

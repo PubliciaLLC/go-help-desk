@@ -57,11 +57,11 @@ func TestSetValues_RefusesAValueOverTheLimit(t *testing.T) {
 			require.NoError(t, err)
 			tk := uuid.New()
 
-			require.NoError(t, svc.SetValues(ctx, tk, map[uuid.UUID]string{d.ID: chars(tc.limit, tc.unit)}),
+			require.NoError(t, svc.WriteValues(ctx, tk, map[uuid.UUID]string{d.ID: chars(tc.limit, tc.unit)}),
 				"exactly the limit, in characters, is accepted whatever it weighs in bytes")
 			require.Len(t, []rune(store.values[[2]uuid.UUID{tk, d.ID}]), tc.limit)
 
-			err = svc.SetValues(ctx, tk, map[uuid.UUID]string{d.ID: chars(tc.limit+1, tc.unit)})
+			err = svc.WriteValues(ctx, tk, map[uuid.UUID]string{d.ID: chars(tc.limit+1, tc.unit)})
 			require.ErrorIs(t, err, customfield.ErrValidation)
 			require.Less(t, len(err.Error()), 200, "the refusal does not echo the value")
 			require.Contains(t, err.Error(), strconv.Itoa(tc.limit))
@@ -77,8 +77,8 @@ func TestSetValues_NumberAndSelectAreHeldTo255(t *testing.T) {
 	require.NoError(t, err)
 	// A number this long is a number, and is still refused.
 	long := "1" + chars(255, "0")
-	require.ErrorIs(t, svc.SetValues(ctx, uuid.New(), map[uuid.UUID]string{num.ID: long}), customfield.ErrValidation)
-	require.NoError(t, svc.SetValues(ctx, uuid.New(), map[uuid.UUID]string{num.ID: "  " + chars(255, "1") + "  "}),
+	require.ErrorIs(t, svc.WriteValues(ctx, uuid.New(), map[uuid.UUID]string{num.ID: long}), customfield.ErrValidation)
+	require.NoError(t, svc.WriteValues(ctx, uuid.New(), map[uuid.UUID]string{num.ID: "  " + chars(255, "1") + "  "}),
 		"spaces around the number are not counted: it is trimmed first")
 }
 
@@ -141,7 +141,7 @@ func TestSetCreationValues_OverTheLimitIsAWarningNotAWrite(t *testing.T) {
 	f := newRulesFixture(t)
 	d := f.field("Notes", customfield.FieldTypeText, nil, customfield.CategoryScope, f.cat, true, false, false)
 	tk := uuid.New()
-	w, err := f.svc.SetCreationValues(ctx, tk, f.cat, nil, nil, map[string]string{d.ID.String(): chars(256, "a")})
+	w, err := f.svc.SetCreationValues(ctx, staffV, tk, f.cat, nil, nil, map[string]string{d.ID.String(): chars(256, "a")})
 	require.NoError(t, err)
 	require.Equal(t, []customfield.Warning{{FieldID: d.ID.String(), Reason: customfield.ReasonTooLong}}, w)
 	require.Empty(t, f.store.values)
@@ -153,17 +153,17 @@ func TestCheckCreation_ReportsWhetherAFieldIsRequired(t *testing.T) {
 	ctx := context.Background()
 	f := newRulesFixture(t)
 	f.field("Notes", customfield.FieldTypeText, nil, customfield.CategoryScope, f.cat, true, false, false)
-	has, err := f.svc.CheckCreation(ctx, f.cat, nil, nil, nil)
+	has, err := f.svc.CheckCreation(ctx, staffV, f.cat, nil, nil, nil)
 	require.NoError(t, err)
 	require.False(t, has)
 	f.field("Hidden", customfield.FieldTypeText, nil, customfield.CategoryScope, f.cat, false, true, false)
-	has, _ = f.svc.CheckCreation(ctx, f.cat, nil, nil, nil)
+	has, _ = f.svc.CheckCreation(ctx, staffV, f.cat, nil, nil, nil)
 	require.False(t, has, "a field that is not shown on the form is not required")
 	serial := f.field("Serial", customfield.FieldTypeText, nil, customfield.CategoryScope, f.cat, true, true, false)
-	has, err = f.svc.CheckCreation(ctx, f.cat, nil, nil, map[string]string{serial.ID.String(): "x"})
+	has, err = f.svc.CheckCreation(ctx, staffV, f.cat, nil, nil, map[string]string{serial.ID.String(): "x"})
 	require.NoError(t, err)
 	require.True(t, has, "said even when the request satisfies it")
-	has, err = f.svc.CheckCreation(ctx, f.cat, nil, nil, nil)
+	has, err = f.svc.CheckCreation(ctx, staffV, f.cat, nil, nil, nil)
 	require.ErrorIs(t, err, customfield.ErrValidation)
 	require.True(t, has)
 }

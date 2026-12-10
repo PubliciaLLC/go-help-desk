@@ -57,7 +57,9 @@ func TestPasskeyRoutes_SitWhereTheyMust(t *testing.T) {
 		})
 		require.Equal(t, http.StatusNoContent, setRes.StatusCode, "could not enforce MFA: %s", setBody)
 		require.NoError(t, h.userSvc.ResetMFA(ctx, h.adminID, nil))
-		require.True(t, h.adminSvc.MFARequiredFor(ctx, "admin"))
+		mfaReq, mfaErr := h.adminSvc.MFARequiredFor(ctx, "admin")
+		require.NoError(t, mfaErr)
+		require.True(t, mfaReq)
 
 		s := &session{h: h}
 		res, body := s.send(t, http.MethodPost, "/api/v1/auth/local/login",

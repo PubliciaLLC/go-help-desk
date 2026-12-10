@@ -2,12 +2,14 @@ package ticket
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
 // Atomic runs a set of writes against stores bound to a single transaction,
@@ -31,6 +33,12 @@ import (
 type Atomic interface {
 	InTx(ctx context.Context, fn func(Store, audit.Store, *notification.Changes) error) error
 }
+
+// ErrCommitUnknown is wrapped into the error an Atomic returns when its COMMIT
+// failed after fn succeeded: the transaction may have gone through. A caller
+// that gives back a reservation taken for the attempt must not do so then, since
+// the change it reserved for may be on the server (fail closed).
+var ErrCommitUnknown = errors.New("the commit outcome is unknown")
 
 // Store is the persistence interface for tickets and their sub-resources.
 type Store interface {
@@ -74,6 +82,10 @@ type Store interface {
 	// the type — the pairings the foreign keys only enforce at the INSERT,
 	// which is after the tracking number has been taken.
 	CTIIsCoherent(ctx context.Context, categoryID uuid.UUID, typeID, itemID *uuid.UUID) (bool, error)
+	// PlacementNames reads the names behind a ticket state's classification and
+	// holder, for a chat message: one statement, "" for a level that is not set
+	// or whose row is gone.
+	PlacementNames(ctx context.Context, st notification.TicketState) (notification.Placement, error)
 	// ArchivedCTINode names the first archived level among the ids given
 	// ("category", "type" or "item"), or "" when none is; a nil id is not
 	// checked. It is how "nobody newly picks an archived node" is decided.
@@ -94,7 +106,50 @@ type Store interface {
 	//
 	// Only hashes cross this boundary. The raw token exists in one email.
 	CreateGuestToken(ctx context.Context, id, ticketID uuid.UUID, hash string, expiresAt time.Time) error
-	TicketByGuestToken(ctx context.Context, hash string) (Ticket, error)
+	// LinkedCCFor is the copy row on a ticket that names the account userID, when
+	// there is one and the account is live, enabled and not a service account.
+	// Access reads it, and only after CanView has said no.
+	LinkedCCFor(ctx context.Context, ticketID, userID uuid.UUID) (LinkedCC, bool, error)
+	// Copy recipients (cc_service.go). On Store for the same reason as the
+	// guest tokens: an add is one transaction with its audit entries.
+	// InsertCC is the requester's add and changes nothing that exists;
+	// UpsertCC is the staff add, monotone, and reports whether a flag went up.
+	InsertCC(ctx context.Context, c CCRecord) (bool, error)
+	UpsertCC(ctx context.Context, c CCRecord) (bool, error)
+	ListCCs(ctx context.Context, ticketID uuid.UUID) ([]CCRecord, error)
+	CountCCs(ctx context.Context, ticketID uuid.UUID) (int, error)
+	DeleteCC(ctx context.Context, ticketID, ccID uuid.UUID) (bool, error)
+	AddCCOptOut(ctx context.Context, ticketID uuid.UUID, email string) error
+	IsCCOptedOut(ctx context.Context, ticketID uuid.UUID, email string) (bool, error)
+	// ClearCCOptOut removes an address's opt-out on a ticket, reporting whether
+	// one was there. A staff add does it.
+	ClearCCOptOut(ctx context.Context, ticketID uuid.UUID, email string) (bool, error)
+	// Conversion on proof (§2.3). CCAccount is a plain read of the account,
+	// deleted or not, and takes no lock: a proof must not queue behind the
+	// users row. EmailOnlyCCsForUpdate locks the copy rows for an address and
+	// nothing else. LinkCC reports false when the row is no longer email-only.
+	// RepointCCTokens moves a merged row's links to the surviving row, revoked.
+	CCAccount(ctx context.Context, userID uuid.UUID) (user.User, bool, error)
+	EmailOnlyCCsForUpdate(ctx context.Context, email string) ([]EmailOnlyCC, error)
+	// LockCCRow locks one copy row for the rest of the transaction and reports
+	// whether it is on the ticket and whether it names an account. IssueCCLink
+	// uses it: a conversion locks only copy rows, so the ticket lock alone does
+	// not order a send against it (review G5 r2, S1).
+	LockCCRow(ctx context.Context, ticketID, ccID uuid.UUID) (found, linked bool, err error)
+	LinkCC(ctx context.Context, ccID, userID uuid.UUID) (bool, error)
+	RevokeCCTokens(ctx context.Context, ccID uuid.UUID) error
+	RepointCCTokens(ctx context.Context, from, to uuid.UUID) error
+	// GuestLinkByToken resolves a token to its ticket and to the copy row it
+	// belongs to: the row is invalid for the guest's own link. A revoked or
+	// expired token is ErrGuestTokenNotFound.
+	GuestLinkByToken(ctx context.Context, hash string) (Ticket, uuid.NullUUID, error)
+	// RevokedCCLinkByToken resolves a copy's own link once it is revoked and not
+	// expired (POST /me/cc-link). Any other token is ErrCCLinkNotFound.
+	RevokedCCLinkByToken(ctx context.Context, hash string) (CCLink, error)
+	// CreateCCGuestToken stores the hash of a CC's own link; DeleteCCGuestTokens
+	// rotates that one CC's link and nothing else.
+	CreateCCGuestToken(ctx context.Context, id, ticketID, ccID uuid.UUID, hash string, expiresAt time.Time) error
+	DeleteCCGuestTokens(ctx context.Context, ccID uuid.UUID) error
 	TouchGuestToken(ctx context.Context, hash string) error
 	// DeleteExpiredGuestTokens removes every token past its expiry and reports
 	// how many. Expired tokens already resolve to nothing; this only stops the
@@ -114,6 +169,16 @@ type Store interface {
 	// ListFilteredWithMeta is ListFiltered plus what the query could not do
 	// about reply text. ListFiltered is the same call without it.
 	ListFilteredWithMeta(ctx context.Context, f Filter) (ListResult, error)
+	// CountFiltered is how many tickets ListFiltered would return for f, without
+	// a page: it ignores Sort, Limit and Offset and never searches replies. The
+	// visibility rule is the list's, by the same SQL (#675).
+	CountFiltered(ctx context.Context, f Filter) (int64, error)
+	// VolumeByDay is how many tickets were created and how many resolved on
+	// each of the 30 local days in tz ending with the one that contains now,
+	// oldest first, every day present. Only f's visibility and actor are read:
+	// it is the list's own visibility rule, by the same SQL (#675). A zone
+	// Postgres does not know is ErrUnknownTimeZone.
+	VolumeByDay(ctx context.Context, f Filter, tz string, now time.Time) ([]DayVolume, error)
 	// ReplyMatches reads, for the tickets of one page of a ListFiltered result,
 	// the reply each matched through: at most one per ticket, absent for a ticket
 	// that did not match through a reply. It takes the same Filter, so
@@ -190,6 +255,44 @@ type Store interface {
 	SupersedeSLARecord(ctx context.Context, id uuid.UUID, at time.Time) error
 	// StartSLARecord inserts the record a re-match starts.
 	StartSLARecord(ctx context.Context, r SLARecordStart) error
+
+	// StampSLACrossings is the SLA sweep's one write (#670): in one statement
+	// it locks the current record recordID (FOR UPDATE; superseded_at IS NULL)
+	// and sets each of the four stamp columns asked for in stamps, only where
+	// that column is still NULL and its target is still outstanding, and says
+	// which columns THIS statement set. Only a column it set may be announced;
+	// a column already set, a met target, or an at-risk stamp for a target that
+	// is breached (or breaches in this same statement) is left alone and
+	// reported false.
+	//
+	// A record that is not current (a re-match superseded it, or it never
+	// existed) is ErrSLARecordSuperseded and nothing is written.
+	//
+	// It lives on this Store, not the SLA store, because the sweep stamps and
+	// raises its event in one ticket.Atomic transaction, which hands out only a
+	// Store and an audit.Store.
+	StampSLACrossings(ctx context.Context, recordID uuid.UUID, stamps SLAStampRequest) (SLAStamped, error)
+}
+
+// ErrSLARecordSuperseded reports that a write addressed an SLA record that is
+// no longer the ticket's current one. sla.ErrRecordSuperseded is this same
+// error: the sla package cannot be imported here, and one condition should not
+// have two identities.
+var ErrSLARecordSuperseded = errors.New("SLA record is no longer current")
+
+// SLAStampRequest says which of a record's four stamp columns to set, and at
+// what instant. The caller decided each from its own reading of the record; the
+// statement still sets a column only while it is NULL and its target
+// outstanding.
+type SLAStampRequest struct {
+	At                                                                 time.Time
+	ResponseBreach, ResolutionBreach, ResponseAtRisk, ResolutionAtRisk bool
+}
+
+// SLAStamped says which stamp columns one StampSLACrossings statement newly
+// set: NULL before, set after.
+type SLAStamped struct {
+	ResponseBreach, ResolutionBreach, ResponseAtRisk, ResolutionAtRisk bool
 }
 
 // StatusStore manages ticket statuses. Method names use a "Status" suffix to
@@ -206,6 +309,16 @@ type StatusStore interface {
 	// ticket_status_history has no ON DELETE action, so history alone can make
 	// a status undeletable.
 	CountStatusHistoryByStatus(ctx context.Context, id uuid.UUID) (int64, error)
-	CountByStatusForReporter(ctx context.Context, statusID, userID uuid.UUID) (int64, error)
-	CountByStatusForAssignee(ctx context.Context, statusID, userID uuid.UUID, groupIDs []uuid.UUID) (int64, error)
+	// The three grouped counts a caller's status list is made of, one statement
+	// each, keyed by status id (a status nobody holds is absent). Which one is
+	// asked is Service.StatusesWithCounts's decision.
+	//
+	// CountPerStatus counts every ticket; CountPerStatusForReporter those a user
+	// reported; CountPerStatusForAssignee those assigned to a user or to a group
+	// they belong to. The last is by ASSIGNMENT, not by what the user may see
+	// (DESIGN, Statuses): the groups come from group membership, not from the
+	// viewer's scope.
+	CountPerStatus(ctx context.Context) (map[uuid.UUID]int64, error)
+	CountPerStatusForReporter(ctx context.Context, userID uuid.UUID) (map[uuid.UUID]int64, error)
+	CountPerStatusForAssignee(ctx context.Context, userID uuid.UUID) (map[uuid.UUID]int64, error)
 }

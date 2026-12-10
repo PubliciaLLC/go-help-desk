@@ -131,6 +131,8 @@ func TestComposeEnvDefaults(t *testing.T) {
 	}{
 		{"AUTH_RATE_LIMIT_PER_MINUTE", "10"},
 		{"AUTH_THROTTLE_DELAY", "1s"},
+		{"ACTOR_RATE_LIMIT_PER_MINUTE", "300"},
+		{"OAUTH_RATE_LIMIT_PER_MINUTE", "600"},
 		{"LOG_LEVEL", "info"},
 	}
 

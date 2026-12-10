@@ -6,7 +6,7 @@ import type { Priority, SourceChannel, Status } from '@/api/types'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { MIN_QUERY, queryLength } from './requester'
-import { CHANNELS, PRIORITIES, SLA_STATES, type TicketSearch } from '@/lib/ticketSearch'
+import { CHANNELS, PRIORITIES, SLA_STATES, type FilterKey, type TicketSearch } from '@/lib/ticketSearch'
 import { useFilterLookups } from '@/lib/useFilterLookups'
 import { useRequesterById } from '@/lib/useRequesterById'
 
@@ -37,7 +37,7 @@ function toggle<T>(list: T[] | undefined, v: T): T[] | undefined {
 function Group({ legend, layout, row, children }: { legend: string; layout: Layout; row?: boolean; children: ReactNode }) {
   return (
     <fieldset className="min-w-0">
-      <legend className="mb-1 text-xs font-semibold text-gray-700">{legend}</legend>
+      <legend className="mb-1 text-xs font-semibold text-fg-soft">{legend}</legend>
       <div className={layout === 'dialog' ? 'grid grid-cols-2 gap-x-3' : row ? 'flex flex-wrap gap-x-5' : 'flex flex-col'}>{children}</div>
     </fieldset>
   )
@@ -57,13 +57,13 @@ function Check({
   return (
     <label
       className={
-        'flex cursor-pointer items-center gap-2 text-sm text-gray-700 ' +
+        'flex cursor-pointer items-center gap-2 text-sm text-fg-soft ' +
         (layout === 'dialog' ? 'min-h-11' : 'min-h-7 pointer-coarse:min-h-11')
       }
     >
       <input
         type="checkbox"
-        className={layout === 'dialog' ? 'h-5 w-5 shrink-0 rounded border-gray-300' : 'h-4 w-4 shrink-0 rounded border-gray-300'}
+        className={layout === 'dialog' ? 'h-5 w-5 shrink-0 rounded border-border-strong' : 'h-4 w-4 shrink-0 rounded border-border-strong'}
         checked={checked}
         onChange={onChange}
       />
@@ -75,7 +75,7 @@ function Check({
 function Field({ label, htmlFor, children }: { label: string; htmlFor: string; children: ReactNode }) {
   return (
     <div className="min-w-0 space-y-1">
-      <label htmlFor={htmlFor} className="block text-xs font-semibold text-gray-700">
+      <label htmlFor={htmlFor} className="block text-xs font-semibold text-fg-soft">
         {label}
       </label>
       {children}
@@ -140,17 +140,17 @@ function RequesterField({
         : { name: `Requester contains “${requester}”`, sub: '' }
     return (
       <div className="space-y-1">
-        <span className="block text-xs font-semibold text-gray-700">Requester</span>
+        <span className="block text-xs font-semibold text-fg-soft">Requester</span>
         <div className="flex items-center gap-2 rounded-md border border-input bg-background px-3 py-1">
-          <div className="min-w-0 flex-1 text-sm leading-tight text-gray-900">
+          <div className="min-w-0 flex-1 text-sm leading-tight text-fg">
             <div className="wrap-anywhere">{who.name}</div>
-            {who.sub && <div className="wrap-anywhere text-xs text-gray-500">{who.sub}</div>}
+            {who.sub && <div className="wrap-anywhere text-xs text-fg-faint">{who.sub}</div>}
           </div>
           <button
             type="button"
             aria-label="Clear requester"
             onClick={clear}
-            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-gray-500 hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 pointer-coarse:h-11 pointer-coarse:w-11"
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-fg-faint hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-11 pointer-coarse:w-11"
           >
             <XIcon aria-hidden="true" className="h-4 w-4" />
           </button>
@@ -162,7 +162,7 @@ function RequesterField({
   const textOk = queryLength(text.trim()) >= MIN_QUERY
   return (
     <div className="space-y-1">
-      <label htmlFor={id} className="block text-xs font-semibold text-gray-700">
+      <label htmlFor={id} className="block text-xs font-semibold text-fg-soft">
         Requester
       </label>
       <Input
@@ -184,27 +184,27 @@ function RequesterField({
         }}
       />
       {textOk && (
-        <ul aria-label="Requester suggestions" className="divide-y divide-gray-100 rounded-md border border-gray-200 bg-white">
+        <ul aria-label="Requester suggestions" className="divide-y divide-border rounded-md border border-border bg-card">
           {searching &&
             hits.map(h => (
               <li key={h.id}>
                 <button
                   type="button"
-                  className="flex min-h-11 w-full flex-col justify-center px-3 py-1.5 text-left text-sm hover:bg-gray-50 focus-visible:bg-gray-50 focus-visible:outline-none"
+                  className="flex min-h-11 w-full flex-col justify-center px-3 py-1.5 text-left text-sm hover:bg-subtle focus-visible:bg-subtle focus-visible:outline-none"
                   onClick={() => {
                     setText('')
                     onChange({ reporter: h.id, requester: undefined })
                   }}
                 >
-                  <span className="font-medium text-gray-900 wrap-anywhere">{h.display_name}</span>
-                  <span className="text-xs text-gray-500 wrap-anywhere">{h.email}</span>
+                  <span className="font-medium text-fg wrap-anywhere">{h.display_name}</span>
+                  <span className="text-xs text-fg-faint wrap-anywhere">{h.email}</span>
                 </button>
               </li>
             ))}
           <li>
             <button
               type="button"
-              className="min-h-11 w-full px-3 py-1.5 text-left text-sm text-blue-700 hover:bg-gray-50 focus-visible:bg-gray-50 focus-visible:outline-none"
+              className="min-h-11 w-full px-3 py-1.5 text-left text-sm text-link hover:bg-subtle focus-visible:bg-subtle focus-visible:outline-none"
               onClick={takeText}
             >
               <span className="wrap-anywhere">Any requester matching “{text.trim()}”</span>
@@ -212,7 +212,7 @@ function RequesterField({
           </li>
         </ul>
       )}
-      <p role="status" className="text-xs text-gray-500">
+      <p role="status" className="text-xs text-fg-faint">
         {textOk && searching && !isFetching && hits.length === 0
           ? 'No account matches. Use the last option to match guests and addresses too.'
           : 'Pick a person, or match part of a name or address. Guests are found too.'}
@@ -228,6 +228,7 @@ export function TicketFilters({
   slaOn,
   statuses,
   layout,
+  offered,
 }: {
   value: TicketSearch
   onChange: (patch: Partial<TicketSearch>) => void
@@ -236,8 +237,12 @@ export function TicketFilters({
   slaOn: boolean
   statuses: Status[]
   layout: Layout
+  // The filters the view offers (VIEW_FILTERS); all of them when absent. One it
+  // leaves out is not shown, so it cannot be set from here.
+  offered?: readonly FilterKey[]
 }) {
   const uid = useId()
+  const offers = (k: FilterKey) => offered === undefined || offered.includes(k)
   const { categories, types, items, staff: people, groups } = useFilterLookups(value, { staff, wantPeople: true })
   // The dialog keeps the rarely used fields behind a button; the panel has room.
   const [more, setMore] = useState(false)
@@ -248,7 +253,7 @@ export function TicketFilters({
     const bad = value[from] && value[to] && value[from]! > value[to]!
     return (
       <div className="min-w-0 space-y-1">
-        <span className="block text-xs font-semibold text-gray-700">{label}</span>
+        <span className="block text-xs font-semibold text-fg-soft">{label}</span>
         <div className={dialog ? 'space-y-2' : 'flex items-center gap-2'}>
           <Input
             type="date"
@@ -258,7 +263,7 @@ export function TicketFilters({
             value={value[from] ?? ''}
             onChange={e => onChange({ [from]: e.target.value || undefined })}
           />
-          {!dialog && <span className="text-sm text-gray-500">to</span>}
+          {!dialog && <span className="text-sm text-fg-faint">to</span>}
           <Input
             type="date"
             aria-label={`${label} to`}
@@ -269,7 +274,7 @@ export function TicketFilters({
           />
         </div>
         {bad && (
-          <p role="alert" className="text-xs text-red-600">
+          <p role="alert" className="text-xs text-danger-fg">
             The end date is before the start date.
           </p>
         )}
@@ -333,7 +338,15 @@ export function TicketFilters({
         ))}
       </Group>
     ),
-    requester: staff && (
+    awaiting: staff && offers('awaiting') && (
+      <Check
+        layout={layout}
+        label="Awaiting my reply"
+        checked={value.awaiting_reply ?? false}
+        onChange={() => onChange({ awaiting_reply: value.awaiting_reply ? undefined : true })}
+      />
+    ),
+    requester: staff && offers('requester') && (
       <RequesterField reporter={value.reporter} requester={value.requester} layout={layout} onChange={onChange} />
     ),
     category: selectOf('Category', 'Any category', value.category, categories, v =>
@@ -347,9 +360,13 @@ export function TicketFilters({
       v => onChange({ type: v, item: undefined }),
       !value.category,
     ),
-    item: selectOf('Item', 'Any item', value.item, items, v => onChange({ item: v }), !value.type),
+    // Not offered to a requester who has no items to choose from: with Items
+    // not shown to them (#711) the list is empty, and a filter on an item is
+    // refused. Staff keep it.
+    item: (staff || items.length > 0) && selectOf('Item', 'Any item', value.item, items, v => onChange({ item: v }), !value.type),
     assignee:
       staff &&
+      offers('assignee') &&
       selectOf(
         'Assignee',
         'Anyone',
@@ -359,6 +376,7 @@ export function TicketFilters({
       ),
     group:
       staff &&
+      offers('group') &&
       selectOf('Group', 'Any group', value.group, groups, v => onChange({ group: v })),
     sla:
       staff &&
@@ -396,11 +414,23 @@ export function TicketFilters({
     ),
   }
 
+  // What is behind the button, named from what is in it.
+  const moreNames = [
+    fields.item && 'item',
+    fields.assignee && 'assignee',
+    fields.group && 'group',
+    fields.updated && 'last updated',
+    fields.channel && 'came in by',
+    fields.sla && 'SLA',
+  ].filter(Boolean)
+  const moreLabel = `More filters: ${moreNames.join(', ')}`
+
   if (dialog) {
     return (
       <div className="space-y-5">
         {fields.status}
         {fields.priority}
+        {fields.awaiting}
         {fields.requester}
         {fields.category}
         {fields.type}
@@ -409,9 +439,9 @@ export function TicketFilters({
           type="button"
           aria-expanded={more}
           onClick={() => setMore(v => !v)}
-          className="flex min-h-11 w-full items-center justify-between gap-3 rounded-md text-left text-sm text-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          className="flex min-h-11 w-full items-center justify-between gap-3 rounded-md text-left text-sm text-link focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <span>{staff ? 'More filters: item, assignee, group, last updated, came in by' + (slaOn ? ', SLA' : '') : 'More filters: item'}</span>
+          <span>{moreLabel}</span>
           <ChevronDownIcon aria-hidden="true" className={'h-4 w-4 shrink-0 transition-transform ' + (more ? 'rotate-180' : '')} />
         </button>
         {showMore && (
@@ -433,9 +463,10 @@ export function TicketFilters({
     <div className="grid grid-cols-2 gap-x-6 gap-y-5 lg:grid-cols-4">
       {fields.status}
       {fields.priority}
+      {fields.awaiting}
       <div className="col-span-2 grid grid-cols-1 gap-y-4 lg:grid-cols-2 lg:gap-x-6">
         {fields.requester}
-        {staff && <div className="space-y-4">{fields.assignee}{fields.group}</div>}
+        {(fields.assignee || fields.group) && <div className="space-y-4">{fields.assignee}{fields.group}</div>}
       </div>
       {fields.category}
       {fields.type}

@@ -19,14 +19,14 @@ func TestWebhookCreate_EnabledDefaultsToTrue(t *testing.T) {
 		name string
 		body map[string]any
 	}{
-		{"omitted", map[string]any{"url": "https://example.com/hook", "events": []string{"*"}}},
-		{"null", map[string]any{"url": "https://example.com/hook", "events": []string{"*"}, "enabled": nil}},
+		{"omitted", map[string]any{"url": "https://8.8.8.8/hook", "events": []string{"*"}}},
+		{"null", map[string]any{"url": "https://8.8.8.8/hook", "events": []string{"*"}, "enabled": nil}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, cleanup := newHarness(t)
 			defer cleanup()
 
-			res := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/webhooks", tc.body)
+			res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks", tc.body)
 			defer res.Body.Close()
 			require.Equal(t, http.StatusCreated, res.StatusCode)
 
@@ -48,8 +48,8 @@ func TestWebhookCreate_EnabledFalseIsStoredDisabled(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	res := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/webhooks",
-		map[string]any{"url": "https://example.com/hook", "events": []string{"*"}, "enabled": false})
+	res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks",
+		map[string]any{"url": "https://8.8.8.8/hook", "events": []string{"*"}, "enabled": false})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusCreated, res.StatusCode)
 
@@ -80,8 +80,8 @@ func TestWebhookCreate_EnabledMustBeBoolean(t *testing.T) {
 	require.NoError(t, err)
 	countBefore := len(beforeList)
 
-	res := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/webhooks",
-		map[string]any{"url": "https://example.com/hook", "events": []string{"*"}, "enabled": "no"})
+	res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks",
+		map[string]any{"url": "https://8.8.8.8/hook", "events": []string{"*"}, "enabled": "no"})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusBadRequest, res.StatusCode)
 

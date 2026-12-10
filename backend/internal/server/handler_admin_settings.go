@@ -14,9 +14,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/antivirus"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/atreststore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/reputation"
 	"github.com/publiciallc/go-help-desk/backend/internal/updatecheck"
@@ -30,37 +34,13 @@ import (
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
-// Admin instance settings, and the denylist of keys never returned to a client.
+// Admin instance settings. Who may write each key, and what the dump shows of it,
+// is one table: admin.settingPolicy (docs/DESIGN.md, API hardening -> Settings).
 //
 // Split out of handler_admin.go, which had grown to 1,332 lines across twelve
 // unrelated resources. Moved verbatim: no handler logic changed.
 
 // ── Settings ─────────────────────────────────────────────────────────────────
-
-// secretSettingKeys are write-only over the API: they are accepted by
-// PATCH /admin/settings but never returned by the settings dump. The dedicated
-// endpoints blank them for the same reason (see handleGetOIDCConfig).
-var secretSettingKeys = map[string]struct{}{
-	admin.KeyOIDCClientSecret:   {},
-	admin.KeySAMLKeyPEM:         {},
-	admin.KeyAttachmentVTAPIKey: {},
-
-	// The deprecated single reputation key. Read by nothing, still writable,
-	// and still never echoed: a secret does not stop being a secret on its way
-	// to being deleted.
-	admin.KeyAttachmentReputationAPIKey: {},
-
-	// One key per commercial reputation provider. Accepted on PATCH, never
-	// echoed by the settings dump: an admin session that can read one back can
-	// exfiltrate the operator's key to whatever the provider's terms attach to
-	// it. There are three of them now, and a provider added here and forgotten
-	// is a key the settings dump hands out.
-	//
-	// CIRCL has no entry because it has no key setting at all.
-	admin.KeyAttachmentReputationVirusTotalKey:   {},
-	admin.KeyAttachmentReputationMetaDefenderKey: {},
-	admin.KeyAttachmentReputationPolySwarmKey:    {},
-}
 
 // attachmentExtPattern is what an entry in the attachment allowlist may look
 // like. Deliberately narrow: an extension is compared against
@@ -129,13 +109,14 @@ var choiceSettings = map[string]choiceSetting{
 	admin.KeyStaffEmailAssignedOverride: staffEmailOverrideSetting,
 	admin.KeyStaffEmailActivityOverride: staffEmailOverrideSetting,
 	admin.KeyStaffEmailGroupOverride:    staffEmailOverrideSetting,
+	admin.KeyStaffEmailSLAOverride:      staffEmailOverrideSetting,
 	// Anything else reads as biweekly, never "never". Decoded bare for compatibility, as above.
 	admin.KeyAttachmentReputationRefresh: {admin.ValidReputationRefresh, admin.ReputationRefreshBiweekly,
 		"invalid_reputation_refresh", "reputation refresh must be one of: weekly, biweekly, monthly, quarterly, never",
 		false, "reputation refresh must be a string"},
 }
 
-// staffEmailOverrideSetting is shared by the three staff-email overrides: same
+// staffEmailOverrideSetting is shared by the four staff-email overrides: same
 // values, same refusal, same reader fallback.
 var staffEmailOverrideSetting = choiceSetting{notification.ValidOverrideMode, string(notification.OverrideUser),
 	"invalid_staff_email_override", "a staff email override must be one of: user, on, off",
@@ -195,7 +176,9 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	// Convert raw bytes to JSON-parseable map, omitting secrets.
+	// The dump is an allow-list (DE-9): a stored row is shown only when the
+	// settings table has it and says to. A row with no entry is omitted rather
+	// than echoed, whatever it holds.
 	//
 	// A secret is replaced by a "<key>_set" boolean rather than simply
 	// dropped. Dropping it alone leaves the administration UI unable to tell
@@ -208,60 +191,112 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	// The flag says whether a non-empty value is stored and nothing else. It
 	// cannot be used to confirm a guess at the value, which is what echoing
 	// the secret itself would allow.
-	out := make(map[string]json.RawMessage, len(all)+len(secretSettingKeys))
+	//
+	// A machine credential is not shown the session-only rows (the SSO
+	// configuration), flags included: the dump is the same page's read, and
+	// that page is a session's.
+	a := authmw.GetActor(r)
+	machine := a != nil && a.Machine
+	hidden := func(k string) bool {
+		p, _ := admin.Policy(k)
+		return machine && p.SessionRead
+	}
+	secrets := admin.SecretKeys()
+	out := make(map[string]json.RawMessage, len(all)+len(secrets))
 
 	// Every declared secret gets a flag, whether or not a row exists. Emitting
 	// one only for keys already in the table leaves an unset secret with no
 	// flag at all — which is the state this exists to describe, and would put
 	// the UI back where it started, unable to tell "not configured" from
 	// "the server did not say".
-	for k := range secretSettingKeys {
-		out[k+"_set"] = json.RawMessage("false")
+	for _, k := range secrets {
+		if !hidden(k) {
+			out[k+"_set"] = json.RawMessage("false")
+		}
 	}
 	for k, v := range all {
-		// A row the server keeps, not a setting: it is not writable, and the
-		// page sends this dump back on save, so listing it would make every
-		// save refuse an unknown key.
-		if admin.IsServerKeptKey(k) {
+		p, ok := admin.Policy(k)
+		if !ok || hidden(k) {
 			continue
 		}
-		if _, secret := secretSettingKeys[k]; secret {
+		switch p.Dump {
+		case admin.DumpHidden:
+			// A row the server keeps, not a setting: it is not writable, and the
+			// page sends this dump back on save, so listing it would make every
+			// save refuse a read-only key.
+		case admin.DumpFlag:
 			out[k+"_set"] = json.RawMessage(strconv.FormatBool(hasSecretValue(v)))
-			continue
-		}
-		if c, ok := choiceSettings[k]; ok {
-			if eff, ok := c.inForce(v); ok {
-				out[k] = eff
+		case admin.DumpShown:
+			if c, ok := choiceSettings[k]; ok {
+				if eff, ok := c.inForce(v); ok {
+					out[k] = eff
+				}
+				continue
 			}
-			continue
+			out[k] = json.RawMessage(v)
 		}
-		out[k] = json.RawMessage(v)
 	}
 	JSON(w, http.StatusOK, out)
 }
 
+// handleGetSettingsPolicy is what the settings pages need from the table: which
+// keys ask for a fresh proof (a lock beside the field) and which the server
+// keeps. Sorted, and arrays even when empty. Also whether BASE_URL is usable for
+// MCP connections, which is not in the table: it is a fact about this process.
+func (s *Server) handleGetSettingsPolicy(w http.ResponseWriter, r *http.Request) {
+	// connections_base_url: whether BASE_URL can be the address of the OAuth
+	// server, and if not, why, so the page can disable the switch with the reason.
+	usable, reason := usableBaseURL(s.cfg.BaseURL)
+	JSON(w, http.StatusOK, struct {
+		StepUp             []string `json:"step_up"`
+		ServerKept         []string `json:"server_kept"`
+		ConnectionsBaseURL struct {
+			Usable bool   `json:"usable"`
+			Reason string `json:"reason"`
+		} `json:"connections_base_url"`
+	}{
+		StepUp:     nonNil(admin.StepUpKeys()),
+		ServerKept: nonNil(admin.ServerKeptKeys()),
+		ConnectionsBaseURL: struct {
+			Usable bool   `json:"usable"`
+			Reason string `json:"reason"`
+		}{usable, reason},
+	})
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+// bodyNamesAny reports whether the body names any of keys.
+func bodyNamesAny(body map[string]json.RawMessage, keys []string) bool {
+	return slices.ContainsFunc(keys, func(k string) bool { _, ok := body[k]; return ok })
+}
+
 func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
-	var body map[string]json.RawMessage
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	// No setting is writable by a machine credential (C-04). Until 1.3.0 only
+	// the keys that decide who may authenticate were refused, and a key could
+	// still change the name the sign-in page shows, the ticket numbering, who
+	// may reopen and what mail staff are forced to receive: none of that is
+	// ordinary configuration. Asked before the body is read, so a key learns
+	// nothing about which keys exist. The route says the same
+	// (DenyMachineCredentials), and this stays: it is the handler's own refusal,
+	// so the rule holds for a route that is ever opened by mistake and the test
+	// that sends a machine every key holds whichever layer answers. Do not
+	// delete it as a duplicate of the route middleware.
+	if isMachine(r) {
+		Error(w, http.StatusForbidden, "session_required",
+			"an API key or OAuth client cannot change instance settings; this requires a signed-in session")
 		return
 	}
-	// The settings that decide who may authenticate, and how, are off limits to
-	// machine credentials for the same reason /me/password is: they are a route
-	// to becoming someone rather than acting for them. Turning MFA off
-	// instance-wide, pointing SAML or OIDC at another IdP, or opening
-	// registration each get an attacker a session they should not have.
-	//
-	// Everything else here — site name, SLA toggle, reopen window — is ordinary
-	// configuration and stays available.
-	if isMachine(r) {
-		for _, k := range admin.AuthCriticalKeys() {
-			if _, ok := body[k]; ok {
-				Error(w, http.StatusForbidden, "session_required",
-					"an API key or OAuth client cannot change "+k+"; this requires a signed-in session")
-				return
-			}
-		}
+	// A map, so the decoder's unknown_field never applies: an unknown key is
+	// answered below, by name, as unknown_setting.
+	var body map[string]json.RawMessage
+	if !decodeJSON(w, r, &body) {
+		return
 	}
 
 	// The settings dump emits a synthetic "<key>_set" boolean for every
@@ -319,10 +354,32 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A setting that decides who may sign in, or sends data somewhere of the
+	// caller's choosing, needs a session that proved itself in the last 15
+	// minutes (C-02). Asked here: after the refusals a stale session could not
+	// act on, before any value is read, so nothing is validated or written for
+	// a caller who is about to be told to confirm it is them.
+	if bodyNamesAny(body, admin.StepUpKeys()) && !authmw.RecentAuthOrRefuse(w, r, time.Now) {
+		return
+	}
+
 	// The name is printed by the email header and footer, so a long one can push
 	// an email's HTML part over the size limit.
 	if raw, ok := body[admin.KeySiteName]; ok && s.refuseSiteNameTooLongForEmail(w, r, raw) {
 		return
+	}
+
+	// The home screen name (#708): what a phone prints under the icon. Any
+	// string up to 30 characters without control or invisible characters; empty means "use
+	// the site name". A number, a boolean or null is refused rather than stored
+	// to be read back as empty.
+	if raw, ok := body[admin.KeySiteShortName]; ok {
+		var v string
+		if err := unmarshalSetting(raw, admin.KeySiteShortName, &v); err != nil || admin.ValidSiteShortName(v) != nil {
+			Error(w, http.StatusBadRequest, "invalid_site_short_name",
+				"the home screen name can be at most 30 characters and cannot contain control or invisible characters")
+			return
+		}
 	}
 
 	// guest_submission_enabled decides whether anonymous people on the
@@ -343,17 +400,32 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// The copy-recipient switches (1.3.0) are JSON booleans, checked for the same
+	// reason: a string or null stored would read as off with no word said.
+	for _, key := range []string{admin.KeyGuestCCEnabled, admin.KeyTicketCCEnabled, admin.KeyTicketCCAttachmentsEnabled} {
+		if raw, ok := body[key]; ok {
+			var on bool
+			if err := unmarshalSetting(raw, key, &on); err != nil {
+				handleError(w, err)
+				return
+			}
+		}
+	}
 
-	// Signup and guest submission both end in an email: the verification link,
-	// the guest's ticket link. With email off they look like they work and
-	// deliver nothing, so turning either ON is refused (#456).
+	// Signup, guest submission and copy recipients all end in an email: the
+	// verification link, the guest's ticket link, the copy notice. With email off
+	// they look like they work and deliver nothing, so turning any ON is refused
+	// (#456; the CC switches in 1.3.0).
 	//
 	// Compared against the stored value, not just the incoming one: the
 	// settings page PATCHes the whole object, so an install that already has
 	// either on with email off would otherwise get a 400 on every unrelated
 	// save. Those installs are warned (security-warnings), not switched off.
 	if !s.cfg.EmailEnabled() {
-		for _, key := range []string{admin.KeySelfSignupEnabled, admin.KeyGuestSubmissionEnabled} {
+		for _, key := range []string{
+			admin.KeySelfSignupEnabled, admin.KeyGuestSubmissionEnabled,
+			admin.KeyGuestCCEnabled, admin.KeyTicketCCEnabled,
+		} {
 			raw, ok := body[key]
 			if !ok {
 				continue
@@ -483,10 +555,20 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// The update check (#170) and the post-upgrade wizard's seen flag: booleans
-	// and nothing else. A string "true", a number or an object would be stored
-	// and read back as off, so the operator would believe they had chosen.
-	for _, key := range []string{admin.KeyUpdateCheckEnabled, admin.KeyPostUpgrade130Seen} {
+	// The update check (#170), the post-upgrade wizard's seen flag and the SLA
+	// alerts switch (#670): booleans and nothing else. A string "true", a number
+	// or an object would be stored and read back as off, so the operator would
+	// believe they had chosen.
+	//
+	// The three #711 switches are the same: a string "true" would read back as
+	// off, and the administrator would believe they had opened the form.
+	for _, key := range []string{
+		admin.KeyUpdateCheckEnabled, admin.KeyPostUpgrade130Seen, admin.KeySLAAlertsEnabled,
+		admin.KeyUsersShowItems, admin.KeyGuestsShowTypes, admin.KeyGuestsShowItems,
+		// A stored string would be unreadable, and MCP answers 500 to a setting it
+		// cannot read (it will not guess whether it is on).
+		admin.KeyMCPEnabled,
+	} {
 		if raw, ok := body[key]; ok {
 			var on bool
 			if err := unmarshalSetting(raw, key, &on); err != nil {
@@ -494,6 +576,11 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+	}
+
+	// MCP connections: the switch and where an assistant may be sent back to.
+	if s.refuseConnectionSettings(w, r, body) {
+		return
 	}
 
 	// The older keys, which took any JSON until now: a string "true" or a null
@@ -528,22 +615,47 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if raw, ok := body[admin.KeyReopenTargetStatusName]; ok {
-		var name string
-		if err := unmarshalSetting(raw, admin.KeyReopenTargetStatusName, &name); err != nil {
+	// The same list shape, with the elements checked: a role no account holds
+	// would be accepted and silently do nothing, and the administrator would
+	// believe a requirement was in force (#616c).
+	if raw, ok := body[admin.KeyPasskeyRequiredRoles]; ok {
+		var roles []string
+		if err := unmarshalSetting(raw, admin.KeyPasskeyRequiredRoles, &roles); err != nil {
+			handleError(w, err)
+			return
+		}
+		for _, role := range roles {
+			if !user.Role(role).Valid() {
+				Error(w, http.StatusBadRequest, "bad_request",
+					"passkey_required_roles may only list admin, staff or user")
+				return
+			}
+		}
+		if err := s.refusePasskeySelfLockout(r.Context(), authmw.GetActor(r), roles); err != nil {
 			handleError(w, err)
 			return
 		}
 	}
-	if raw, ok := body[admin.KeySiteLogoURL]; ok {
-		var logo string
-		if err := unmarshalSetting(raw, admin.KeySiteLogoURL, &logo); err != nil {
+	// Who may open the Available view (#676). A JSON array of role names; only
+	// admin and staff, since a requester has no queues to be available from.
+	if raw, ok := body[admin.KeyAvailableQueueRoles]; ok {
+		var roles []string
+		if err := unmarshalSetting(raw, admin.KeyAvailableQueueRoles, &roles); err != nil {
 			handleError(w, err)
 			return
 		}
-		if !validLogoURL(logo) {
-			Error(w, http.StatusBadRequest, "bad_request",
-				"site_logo_url must be empty, an http(s) URL, or a path on this site")
+		for _, role := range roles {
+			if role != "admin" && role != "staff" {
+				Error(w, http.StatusBadRequest, "bad_request",
+					"available_queue_roles may list only admin and staff")
+				return
+			}
+		}
+	}
+	if raw, ok := body[admin.KeyReopenTargetStatusName]; ok {
+		var name string
+		if err := unmarshalSetting(raw, admin.KeyReopenTargetStatusName, &name); err != nil {
+			handleError(w, err)
 			return
 		}
 	}
@@ -565,7 +677,27 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Guest uploads (#445). The size is a slider of 1 to 100 MB; a value off it
+	// The per-file limit (#673), 1 to 100 MB. Refused rather than clamped, for
+	// the reason the guest figure is: the reader would replace a bad value with
+	// the default and the number typed would not be the number in force. It is
+	// checked before the guest figure because that one is judged against it.
+	var overallMB int
+	if raw, ok := body[admin.KeyAttachmentMaxMB]; ok {
+		if err := unmarshalSetting(raw, admin.KeyAttachmentMaxMB, &overallMB); err != nil {
+			handleError(w, err)
+			return
+		}
+		if !admin.ValidAttachmentMaxMB(overallMB) {
+			Error(w, http.StatusBadRequest, "bad_request", "attachment_max_mb must be between 1 and 100")
+			return
+		}
+	} else {
+		overallMB = s.adminSvc.AttachmentMaxMB(r.Context())
+	}
+
+	// Guest uploads (#445). The size is a slider of 1 MB up to the per-file
+	// limit as it will be once this body is applied (the body's own
+	// attachment_max_mb, validated above, else the stored one). A value off it
 	// is refused, not clamped, because the reader would replace it with the
 	// default and the number typed would not be the number in force. The
 	// switch is checked for type for the same reason: "yes" stored as a
@@ -576,8 +708,9 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			handleError(w, err)
 			return
 		}
-		if !admin.ValidGuestAttachmentMaxMB(mb) {
-			Error(w, http.StatusBadRequest, "bad_request", "guest_attachment_max_mb must be between 1 and 100")
+		if mb < admin.GuestAttachmentMaxMBMin || mb > overallMB {
+			Error(w, http.StatusBadRequest, "bad_request", fmt.Sprintf(
+				"guest_attachment_max_mb must be between 1 and %d MB, the per-file limit for every upload", overallMB))
 			return
 		}
 	}
@@ -590,6 +723,14 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			admin.GuestAttachmentMaxPerTicketMin, admin.GuestAttachmentMaxPerTicketMax},
 		{admin.KeyGuestAttachmentUploadsPerHour, admin.ValidGuestAttachmentUploadsPerHour,
 			admin.GuestAttachmentUploadsPerHourMin, admin.GuestAttachmentUploadsPerHourMax},
+		{admin.KeyTicketCCMaxPerTicket, admin.ValidTicketCCMaxPerTicket,
+			admin.TicketCCMaxPerTicketMin, admin.TicketCCMaxPerTicketMax},
+		{admin.KeyTicketCCAddsPerHour, admin.ValidTicketCCAddsPerHour,
+			admin.TicketCCAddsPerHourMin, admin.TicketCCAddsPerHourMax},
+		{admin.KeyTicketCCNewPerAddressPerDay, admin.ValidTicketCCNewPerAddressPerDay,
+			admin.TicketCCNewPerAddressPerDayMin, admin.TicketCCNewPerAddressPerDayMax},
+		{admin.KeyTicketCCGuestAddsPerDay, admin.ValidTicketCCGuestAddsPerDay,
+			admin.TicketCCGuestAddsPerDayMin, admin.TicketCCGuestAddsPerDayMax},
 	} {
 		raw, ok := body[c.key]
 		if !ok {
@@ -692,8 +833,8 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 
 	// The staff-email overrides (#441). A typo would be read as "leave it to
 	// the user", so an administrator who meant to force a switch off would
-	// believe they had; refused by name instead.
-	for _, key := range []string{admin.KeyStaffEmailAssignedOverride, admin.KeyStaffEmailActivityOverride, admin.KeyStaffEmailGroupOverride} {
+	// believe they had; refused by name instead. The fourth is the SLA switch (#670).
+	for _, key := range []string{admin.KeyStaffEmailAssignedOverride, admin.KeyStaffEmailActivityOverride, admin.KeyStaffEmailGroupOverride, admin.KeyStaffEmailSLAOverride} {
 		if refuseChoice(w, body, key) {
 			return
 		}
@@ -761,8 +902,8 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 
 	// #300's guard, and the reason it lives here too rather than only on the
 	// two dedicated PUT endpoints: this generic PATCH can set oidc_enabled or
-	// blank a SAML field exactly as they would, since AuthCriticalKeys() only
-	// blocks MACHINE credentials from touching these — a signed-in human
+	// blank a SAML field exactly as they would, since the settings table only
+	// keeps MACHINE credentials from touching these — a signed-in human
 	// session reaches them the same way it reaches the dedicated endpoints,
 	// and unlike those, this one had no guard at all. See ssoSettingsWarning's
 	// own comment for why the reachability read here is the simpler
@@ -805,6 +946,13 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	// provider agree with them (#619). Detached: once the settings are written
 	// a client that hangs up must not leave the provider on the old ones.
 	warning = joinWarnings(warning, s.reloadSSOAfterSettings(context.WithoutCancel(r.Context()), body))
+
+	// saml_enabled on while SAML is not loaded leaves staff and users no way in.
+	// Said when this save is what made it so: it set the switch, or changed a
+	// SAML field and the reload left SAML unloaded.
+	if _, setsSwitch := body[admin.KeySAMLEnabled]; setsSwitch || touchesSAML(body) {
+		warning = joinWarnings(warning, s.samlRequiredButNotLoadedWarning(context.WithoutCancel(r.Context())))
+	}
 
 	if warning != "" {
 		JSON(w, http.StatusOK, map[string]any{"warning": warning})
@@ -955,9 +1103,9 @@ func isJSONNull(raw json.RawMessage) bool {
 //
 // saml_enabled is deliberately NOT one of the keys this watches. #304's
 // first draft treated it as SAML's counterpart to oidc_enabled; it turned
-// out to already be a real, unrelated setting (user.IsLocalAuthAllowed
-// reads it to decide whether non-admins keep password login once SAML is
-// configured), and reverting that draft took SAML reachability back to
+// out to already be a real, unrelated setting (user.MaySignInWithoutSAML
+// reads it to decide whether non-admins keep password and OIDC sign-in once
+// SAML is configured), and reverting that draft took SAML reachability back to
 // depending on the three config fields alone — see samlFieldsLookConfigured
 // and buildSAMLMiddleware's own comments.
 //
@@ -1053,6 +1201,44 @@ func (s *Server) ssoSettingsWarning(ctx context.Context, body map[string]json.Ra
 	return s.refuseIfOrphaning(ctx, samlFieldsLookConfigured(c), oidcFieldsLookConfigured(cfg))
 }
 
+// refusePasskeySelfLockout is the #300 guard's shape for passkey_required_roles
+// (#616c): a save that newly lists the saving administrator's own role is
+// refused unless they hold a passkey. The aim is that an administrator does not
+// require a passkey of their own role before they have shown they can hold one:
+// one who cannot create a passkey on their device or browser would be stuck at
+// the registration step at their next sign-in. 400 bad_request, as
+// ErrWouldOrphanInstance is.
+//
+// Only a newly listed own role matters: when the stored list already names the
+// saver's role, or the new list does not, the save changes nothing about their
+// own exposure, so any other edit (a removal included) is never refused. It
+// applies whether or not mfa_enabled is on, since turning that on later would
+// activate the policy under the saver. A machine credential cannot reach this
+// (the key is auth-critical), so the actor is a signed-in person. A save racing
+// the deletion of the saver's last key is accepted, as #300's race is, and so
+// is a key bound to an old relying-party ID (BASE_URL moved): it counts as held
+// but cannot sign in.
+func (s *Server) refusePasskeySelfLockout(ctx context.Context, a *authmw.Actor, roles []string) error {
+	role := string(a.Role)
+	if !slices.Contains(roles, role) || slices.Contains(s.adminSvc.PasskeyRequiredRoles(ctx), role) {
+		return nil
+	}
+	n, err := s.passkeyStore.CountForUser(ctx, a.UserID)
+	if err != nil {
+		return fmt.Errorf("counting passkeys: %w", err)
+	}
+	if n > 0 {
+		return nil
+	}
+	if !s.passkeysAvailable() {
+		return fmt.Errorf("%w: your role cannot be listed in passkey_required_roles because you have no passkey, "+
+			"and passkeys are not available on this instance: BASE_URL must be a domain name (or localhost); "+
+			"fix that, register a passkey on your Account page, then save again", user.ErrValidation)
+	}
+	return fmt.Errorf("%w: your role cannot be listed in passkey_required_roles because you have no passkey: "+
+		"register a passkey on your Account page first, then save again", user.ErrValidation)
+}
+
 // refuseNullSetting is unmarshalSetting's null half, for the settings whose
 // wrong-type refusal already has wording clients see and which must keep it.
 func refuseNullSetting(raw json.RawMessage, name string) error {
@@ -1075,23 +1261,6 @@ func unmarshalSetting[T any](raw json.RawMessage, name string, dst *T) error {
 		return fmt.Errorf("%w: %s has the wrong type", user.ErrValidation, name)
 	}
 	return nil
-}
-
-// validLogoURL accepts what the sidebar can safely put in an <img src>: nothing
-// (no logo), an http(s) URL, or a path on this origin. The last is not optional:
-// the logo upload itself stores "/api/v1/logo?v=<unix>" (handler_logo.go), so a
-// client that sends back the settings it read would be refused on an instance
-// that has uploaded a logo. (The settings page sends only changed keys.)
-// "//host/x" is a path in form only; browsers read it as another origin.
-func validLogoURL(s string) bool {
-	if s == "" {
-		return true
-	}
-	if strings.HasPrefix(s, "/") {
-		return !strings.HasPrefix(s, "//") && !strings.HasPrefix(s, `/\`)
-	}
-	u, err := url.Parse(s)
-	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
 // securityWarnings is what an administrator needs to know about how this
@@ -1151,11 +1320,155 @@ type securityWarnings struct {
 	// need an administrator to re-save the SAML settings. Absent otherwise.
 	SAMLMetadataRefresh *samlRefreshStatus `json:"saml_metadata_refresh,omitempty"`
 
+	// SAMLRequiredNotLoaded is set while saml_enabled ("Require SAML for staff
+	// and users") is on and SAML is not loaded: every staff and user password
+	// sign-in is refused and there is no SAML button, so they cannot sign in.
+	// Read from live state on each request, so it clears with no restart. Absent
+	// otherwise, whatever the SAML fields hold while the switch is off.
+	SAMLRequiredNotLoaded *samlRequiredStatus `json:"saml_required_not_loaded,omitempty"`
+
+	// OriginRefused names up to five origins the origin guard refused in the
+	// last 24 hours, most refused first (B4): an administrator who can still
+	// sign in from the right address sees that others cannot, which is what a
+	// BASE_URL that does not match the address people use looks like. Always an
+	// array. Each entry is what a caller SENT, not something verified: Kind says
+	// whether it is an Origin header ("origin") or the browser's own
+	// Sec-Fetch-Site value ("fetch_site"), so the page can word it that way, and
+	// the page must show Received as plain text. It is a sample, not a count of
+	// every client: the guard remembers a bounded number of distinct origins, so
+	// a noisy client (or a stranger sending many different ones) can crowd the
+	// genuine one out of the list.
+	OriginRefused []originRefusedWarning `json:"origin_refused"`
+
+	// WebhookShortSecret names the webhooks whose stored secret is under 16
+	// characters (runes): a secret that short, stored before 1.3.0, keeps
+	// working and nothing else says it is weak. Ids and hosts only, never the
+	// secret nor the rest of the URL. Always an array.
+	WebhookShortSecret []shortSecretWebhook `json:"webhook_short_secret"`
+
+	// MCPConnectionsNeedHTTPS is true when the MCP connections switch is on and
+	// BASE_URL can no longer be the address of the OAuth server (not https, or it
+	// gained a path): the endpoints answer as if connections were off, and the
+	// switch says why (GET /admin/settings/policy, connections_base_url). Always
+	// present.
+	MCPConnectionsNeedHTTPS bool `json:"mcp_connections_need_https"`
+
+	// TrustedProxiesUnset is true when OAuth requests have arrived from a
+	// private or loopback address while TRUSTED_PROXIES is empty and BASE_URL is
+	// not a loopback host: the shape of a reverse proxy the server was not told
+	// about, so every OAuth limit and pending-request cap counts the proxy and not
+	// the visitor. A per-process flag that stays until restart. Always present.
+	TrustedProxiesUnset bool `json:"trusted_proxies_unset"`
+
+	// SecretsAtRest is what this process's start found about the stored secrets.
+	// Always present; see secretsAtRestStatus. Per process, like the flag above.
+	SecretsAtRest secretsAtRestStatus `json:"secrets_at_rest"`
+
 	// Update is set when the opt-in update check (#170) has found a release
 	// newer than the one running. Absent otherwise, including while the check
 	// is off. Read from the stored answer: this endpoint never causes a request.
 	Update *updatecheck.Available `json:"update,omitempty"`
 }
+
+type originRefusedWarning struct {
+	Received string    `json:"received"`
+	Kind     string    `json:"kind"`
+	Count    int       `json:"count"`
+	Last     time.Time `json:"last"`
+}
+
+type shortSecretWebhook struct {
+	ID   uuid.UUID `json:"id"`
+	Host string    `json:"host"`
+}
+
+// originRefusedShown is the most refusals the warning lists, and
+// originReceivedShown the most bytes of each. The guard already keeps at most
+// this much; the handler does not rely on it, because what is listed was typed
+// by a stranger.
+const (
+	originRefusedShown  = 5
+	originReceivedShown = 200
+)
+
+// plainText is s as safe text for a log or a page: no control characters (C0,
+// DEL and C1), no format characters (bidirectional overrides and isolates,
+// zero-width characters, the byte order mark), no line or paragraph separator,
+// at most max bytes (cut on a character boundary). The page puts it in a text
+// node, so none of this is about markup; it keeps a stranger's bytes from
+// changing how the text around them is drawn, as a right-to-left override does
+// to the host it sits in.
+func plainText(s string, max int) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) || r == utf8.RuneError {
+			return -1
+		}
+		return r
+	}, s)
+	if len(s) > max {
+		s = s[:max]
+		for !utf8.ValidString(s) {
+			s = s[:len(s)-1]
+		}
+	}
+	return s
+}
+
+// originRefusals is the guard's recent refusals as the warning shows them.
+func (s *Server) originRefusals(now time.Time) []originRefusedWarning {
+	out := []originRefusedWarning{}
+	if s.origin == nil {
+		return out
+	}
+	for _, e := range s.origin.recentRefusals(now) {
+		if len(out) == originRefusedShown {
+			break
+		}
+		out = append(out, originRefusedWarning{
+			Received: plainText(e.Received, originReceivedShown),
+			Kind:     string(e.Kind),
+			Count:    e.Count,
+			Last:     e.Last,
+		})
+	}
+	return out
+}
+
+// webhooksWithShortSecret lists the hooks whose stored secret is non-empty and
+// under warnShortSecretRunes characters (runes, not bytes, as everywhere
+// a secret's length is judged).
+func (s *Server) webhooksWithShortSecret(ctx context.Context) []shortSecretWebhook {
+	out := []shortSecretWebhook{}
+	hooks, err := s.authStore.ListWebhooks(ctx)
+	if err != nil {
+		// An unreadable list must not hide the other warnings (the SAML
+		// certificate's expiry, the insecure secrets), so the endpoint still
+		// answers 200 with an array. The failure is logged at ERROR (the error
+		// names no webhook field, and the secrets are never logged), and an
+		// empty array from this endpoint therefore means "none found" or
+		// "could not look": only the log tells them apart.
+		slog.ErrorContext(ctx, "listing webhooks for the security warnings failed", "error", err)
+		return out
+	}
+	for _, h := range hooks {
+		if h.Secret == "" || utf8.RuneCountInString(h.Secret) >= warnShortSecretRunes {
+			continue
+		}
+		host := ""
+		if u, err := url.Parse(h.URL); err == nil {
+			host = plainText(u.Host, originReceivedShown)
+		}
+		out = append(out, shortSecretWebhook{ID: h.ID, Host: host})
+	}
+	return out
+}
+
+// warnShortSecretRunes is the shortest secret a webhook may be given since
+// 1.3.0 (C-15, 400 secret_too_short). It is the same number as
+// minWebhookSecretRunes in handler_admin_credentials.go (WP-G), which enforces
+// it when a secret is set; defined here so this file does not depend on that
+// one. A later cleanup can unify the two.
+const warnShortSecretRunes = 16
 
 type reopenTargetStatus struct {
 	// Inactive is true when the setting names an existing, deactivated status.
@@ -1188,13 +1501,18 @@ func (s *Server) reopenTargetInactive(ctx context.Context) (reopenTargetStatus, 
 // security warnings banner and the status response.
 func reopenTargetWarning(name string) string {
 	return "The reopen target status \"" + name + "\" is inactive, so reopened tickets are going to \"New\" instead. " +
-		"Pick an active status under Settings, Ticket lifecycle, Reopen target status."
+		"Pick an active status under System, General, Ticket lifecycle, Reopen target status."
 }
 
 type passkeyStatus struct {
 	Available bool `json:"available"`
 	// Reason is why not, in the library's words. Empty when Available.
 	Reason string `json:"reason"`
+	// SuspendedRoles are the roles whose passkey requirement (#616c) is not
+	// being enforced because passkeys are unavailable: TOTP is accepted for
+	// them until BASE_URL is fixed. Always an array; empty unless passkeys are
+	// unavailable, MFA is on and passkey_required_roles lists a role.
+	SuspendedRoles []string `json:"suspended_roles"`
 }
 
 // emailStatus never carries a credential or an address: names of unset
@@ -1288,25 +1606,108 @@ func (s *Server) handleGetSecurityWarnings(w http.ResponseWriter, r *http.Reques
 		Update:                    update,
 		SAMLIdPCertificate:        s.samlIdPCertificateWarning(),
 		SAMLMetadataRefresh:       s.samlMetadataRefreshWarning(r.Context()),
+		SAMLRequiredNotLoaded:     s.samlRequiredNotLoadedWarning(r.Context()),
 		ReopenTarget:              reopen,
 		InsecureSecrets:           s.cfg.InsecureSecrets(),
 		AttachmentScanning:        s.scanStatus(r.Context()),
 		AttachmentStorage:         storageStatus{Writable: problem == "", Problem: problem},
 		OAuthClientsWithoutGroups: unscoped,
-		Passkeys:                  s.passkeyStatus(),
+		Passkeys:                  s.passkeyStatus(r.Context()),
 		Email:                     s.emailStatus(r.Context()),
+		OriginRefused:             s.originRefusals(time.Now()),
+		WebhookShortSecret:        s.webhooksWithShortSecret(r.Context()),
+		MCPConnectionsNeedHTTPS:   s.connectionsNeedHTTPS(r.Context()),
+		TrustedProxiesUnset:       s.trustedProxiesUnset.Load(),
+		SecretsAtRest:             s.secretsAtRestStatus(),
 	})
 }
 
-func (s *Server) passkeyStatus() passkeyStatus {
+// secretsAtRestStatus is the start-time report of secrets at rest, as the
+// security warnings show it. Names and counts only: never a value or ciphertext.
+type secretsAtRestStatus struct {
+	// KeyID names the SESSION_SECRET key this process started under (16 hex
+	// characters). Empty when the process did not run the start check.
+	KeyID string `json:"key_id"`
+
+	// Plaintext is how many stored secrets were found in clear at the start and
+	// sealed then. Nonzero after a start means a value was written in clear
+	// (before the upgrade, or by hand) and has since been sealed.
+	Plaintext int `json:"plaintext"`
+
+	// Unreadable names the stored secrets that do not open under this key: each
+	// reads as unset, and a webhook is paused. Locations, not values: for
+	// example settings/oidc_client_secret or webhook_configs.secret/<id>. Always
+	// an array.
+	Unreadable []string `json:"unreadable"`
+
+	// UnreadableTOTPAccounts counts the users.mfa_secret entries of Unreadable.
+	UnreadableTOTPAccounts int `json:"unreadable_totp_accounts"`
+}
+
+// SetSecretsAtRest records what the start found about the stored secrets. main
+// calls it once, after the start check and before the listener.
+func (s *Server) SetSecretsAtRest(r atreststore.Report) {
+	s.secretsAtRest.Store(&r)
+}
+
+func (s *Server) secretsAtRestStatus() secretsAtRestStatus {
+	out := secretsAtRestStatus{Unreadable: []string{}}
+	rep := s.secretsAtRest.Load()
+	if rep == nil {
+		return out
+	}
+	out.KeyID = rep.KeyID
+	out.Plaintext = rep.Sealed
+	out.Unreadable = append(out.Unreadable, rep.Unreadable...)
+	for _, loc := range rep.Unreadable {
+		if strings.HasPrefix(loc, "users.mfa_secret/") {
+			out.UnreadableTOTPAccounts++
+		}
+	}
+	return out
+}
+
+// samlRequiredStatus says why SAML is not loaded: "incomplete" when the stored
+// IdP metadata, certificate or key is missing, "not_loaded" when all three are
+// saved and the middleware is still not running (the metadata did not load, or
+// it was refused).
+type samlRequiredStatus struct {
+	Reason string `json:"reason"`
+}
+
+// samlRequiredNotLoaded is the one definition of the hazard: saml_enabled
+// ("Require SAML for staff and users") is on while SAML is not loaded. The
+// save-time warning (samlRequiredButNotLoadedWarning) and the standing
+// security warning below both ask it.
+func (s *Server) samlRequiredNotLoaded(ctx context.Context) bool {
+	return s.adminSvc.SAMLEnabled(ctx) && !s.samlReachableNow()
+}
+
+// samlRequiredNotLoadedWarning is the standing form of the warning a save gives:
+// nil unless samlRequiredNotLoaded.
+func (s *Server) samlRequiredNotLoadedWarning(ctx context.Context) *samlRequiredStatus {
+	if !s.samlRequiredNotLoaded(ctx) {
+		return nil
+	}
+	if !samlFieldsLookConfigured(s.storedSAMLSettings(ctx)) {
+		return &samlRequiredStatus{Reason: "incomplete"}
+	}
+	return &samlRequiredStatus{Reason: "not_loaded"}
+}
+
+func (s *Server) passkeyStatus(ctx context.Context) passkeyStatus {
 	if s.passkeysAvailable() {
-		return passkeyStatus{Available: true}
+		return passkeyStatus{Available: true, SuspendedRoles: []string{}}
 	}
 	reason := s.passkeysReason
 	if reason == "" {
 		reason = "BASE_URL cannot be used as a passkey domain"
 	}
-	return passkeyStatus{Reason: reason}
+	suspended := []string{}
+	if s.adminSvc.MFAEnabled(ctx) {
+		suspended = append(suspended, s.adminSvc.PasskeyRequiredRoles(ctx)...)
+	}
+	return passkeyStatus{Reason: reason, SuspendedRoles: suspended}
 }
 
 func (s *Server) emailStatus(ctx context.Context) emailStatus {

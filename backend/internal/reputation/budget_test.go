@@ -370,7 +370,7 @@ func TestBudget_ProvidersDoNotShareAnAllowance(t *testing.T) {
 // refused as neither of the two sentinels.
 //
 // The failure this prevents is an unmetered allowance: a typo in the
-// attachment_reputation_provider setting, or a third provider added without a
+// per-provider reputation settings, or a third provider added without a
 // ceiling, would otherwise spend without limit against somebody's free tier.
 // The error also has to name the value, because "unknown provider" without it
 // is undebuggable from a log line.

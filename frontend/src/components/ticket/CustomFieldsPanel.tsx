@@ -45,14 +45,19 @@ export function CustomFieldsPanel({
     queryKey: ['customFields', ticketId],
     queryFn: () => listTicketCustomFields(ticketId),
   })
-  // The values list holds only fields with a value. The ticket's own fields, and
-  // the order they appear in, come from its classification, the same call the
-  // new-ticket form makes.
+  // The values list holds only fields with a value. For staff, the ticket's own
+  // fields, and the order they appear in, come from its classification, the same
+  // call the new-ticket form makes: it is how an empty field gets filled in.
+  // A requester edits nothing (1.3.0), so they need no list of fields: the values
+  // come in display order and are all there is to show, and the call is not made
+  // (`/tickets/fields` answers them only the rows their form shows, which is not
+  // what this card is about).
   // Not ['ctiFields', ...]: the Categories page caches a single level's
   // assignments under that key, and sharing it would hand this card a partial list.
   const { data: resolved, isLoading: resolvedLoading, isError: resolvedFailed } = useQuery({
     queryKey: ['ctiFieldsResolved', categoryId, typeId, itemId],
     queryFn: () => resolveFieldsForCTI({ category_id: categoryId, type_id: typeId, item_id: itemId }),
+    enabled: isStaffOrAdmin,
   })
 
   const [editValues, setEditValues] = useState<Record<string, string> | null>(null)
@@ -78,12 +83,12 @@ export function CustomFieldsPanel({
     return isStaffOrAdmin ? (
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-xs font-semibold uppercase tracking-wider text-gray-400">
+          <CardTitle className="text-xs font-semibold uppercase tracking-wider text-fg-faint">
             Custom Fields
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <p role="alert" className="text-xs text-red-600">Couldn't load custom fields.</p>
+          <p role="alert" className="text-xs text-danger-fg">Couldn't load custom fields.</p>
         </CardContent>
       </Card>
     ) : null
@@ -120,15 +125,17 @@ export function CustomFieldsPanel({
   }
   // A value the ticket's classification no longer attaches comes last, in the
   // order the server returned it, and cannot be edited: the server refuses a
-  // write to a field the ticket does not have.
+  // write to a field the ticket does not have. A requester's whole card is this
+  // loop: their values, as the server ordered them, shown as `value` (the server
+  // sends them no options, and nothing here reads any) and never editable.
   for (const v of values ?? []) {
     if (placed.has(v.field_def_id)) continue
     rows.push({
       id: v.field_def_id,
       name: v.field_name,
       type: v.field_type,
-      options: v.options,
-      maxLength: v.effective_max_length,
+      options: isStaffOrAdmin ? v.options : undefined,
+      maxLength: isStaffOrAdmin ? v.effective_max_length : undefined,
       value: v.value,
       editable: false,
       inactive: false,
@@ -240,12 +247,12 @@ export function CustomFieldsPanel({
     <Card>
       <CardHeader className="pb-2">
         <div className="flex items-center justify-between">
-          <CardTitle className="text-xs font-semibold uppercase tracking-wider text-gray-400">
+          <CardTitle className="text-xs font-semibold uppercase tracking-wider text-fg-faint">
             Custom Fields
           </CardTitle>
           {canEdit && !editValues && (
             <button
-              className="min-h-6 rounded px-2 py-1 text-xs text-blue-600 hover:underline"
+              className="min-h-6 rounded px-2 py-1 text-xs text-link hover:underline"
               onClick={() => {
                 const init: Record<string, string> = {}
                 for (const r of rows) if (r.editable) init[r.id] = r.value
@@ -260,16 +267,16 @@ export function CustomFieldsPanel({
       <CardContent className="space-y-3 text-sm">
         {rows.map((r) => (
           <div key={r.id} className="space-y-0.5">
-            <Label htmlFor={`custom-field-${r.id}`} className="text-xs text-gray-500 wrap-anywhere">
+            <Label htmlFor={`custom-field-${r.id}`} className="text-xs text-fg-faint wrap-anywhere">
               {r.name}
             </Label>
             {r.inactive && isStaffOrAdmin && (
-              <span className="ml-2 rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-500">Inactive</span>
+              <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs text-fg-muted">Inactive</span>
             )}
             {r.editable && editValues ? (
               renderInput(r)
             ) : (
-              <p className="text-sm wrap-anywhere">{r.value || <span className="text-gray-400">—</span>}</p>
+              <p className="text-sm wrap-anywhere">{r.value || <span className="text-fg-faint">—</span>}</p>
             )}
           </div>
         ))}
@@ -294,11 +301,11 @@ export function CustomFieldsPanel({
           </div>
         )}
         {resolveNotice && (
-          <p role="alert" className="text-xs text-red-600">
+          <p role="alert" className="text-xs text-danger-fg">
             Couldn't load this ticket's fields, so they can't be edited. Reload to try again.
           </p>
         )}
-        {saveError && <p role="alert" className="text-xs text-red-600">{saveError}</p>}
+        {saveError && <p role="alert" className="text-xs text-danger-fg">{saveError}</p>}
       </CardContent>
     </Card>
   )

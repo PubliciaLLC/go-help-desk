@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
 // #333: "nothing was owed at login" is not "a second factor was proved".
@@ -51,7 +52,7 @@ func enrolTOTP(t *testing.T, s *session) string {
 	code, err := totp.GenerateCode(staged["secret"], time.Now())
 	require.NoError(t, err)
 	res, body = s.send(t, http.MethodPost, "/api/v1/me/mfa/enroll/confirm", map[string]any{"code": code})
-	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 	return staged["secret"]
 }
 
@@ -99,11 +100,11 @@ func TestMFA_OptionalRole_AnOldSessionCannotReplaceTheFactorLater(t *testing.T) 
 	require.Equal(t, victimSecret, after.MFASecret)
 }
 
-// The session-shape half, apart from revocation: a session that owed nothing
-// at login and proved nothing must not be able to replace an existing factor.
-// MFA switched off instance-wide is the plainest way to get one — the owner
-// still has a TOTP, login asks for nothing, and MFAPassed is true. When MFA
-// is switched back on, whoever replaced the secret holds the account.
+// The session-shape half, apart from revocation: a session that proved nothing
+// must not be able to replace an existing factor. The owner still has a TOTP,
+// so a password sign-in is asked for it (World B, whatever the setting says),
+// and this session never answers that. When MFA is switched back on, whoever
+// replaced the secret would hold the account.
 func TestMFA_ASessionThatProvedNoFactorCannotReplaceOne(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
@@ -112,9 +113,13 @@ func TestMFA_ASessionThatProvedNoFactorCannotReplaceOne(t *testing.T) {
 	victimSecret := enrolTOTP(t, staffPasswordLogin(t, h))
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMFAEnabled, false))
 
+	// The password sign-in proved no factor, and the account has a TOTP, so the
+	// factor guard (requireFactorOrFirstEnrolment) refuses the re-enrolment.
 	s := staffPasswordLogin(t, h)
 	res, body := s.send(t, http.MethodPost, "/api/v1/me/mfa/enroll", nil)
 	require.Equal(t, http.StatusForbidden, res.StatusCode, "body: %s", body)
+	require.Contains(t, string(body), "this account already has a second factor",
+		"refused by something other than the factor guard")
 
 	after, err := h.userSvc.GetByID(ctx, h.staffID)
 	require.NoError(t, err)
@@ -131,8 +136,7 @@ func TestMFA_ProvingTheFactorAllowsRotation(t *testing.T) {
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMFAEnabled, false))
 
 	s := staffPasswordLogin(t, h)
-	code, err := totp.GenerateCode(secret, time.Now())
-	require.NoError(t, err)
+	code := freshTOTPCode(t, s.h, secret)
 	res, body := s.send(t, http.MethodPost, "/api/v1/auth/local/mfa/verify", map[string]any{"code": code})
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
 
@@ -140,11 +144,12 @@ func TestMFA_ProvingTheFactorAllowsRotation(t *testing.T) {
 	require.Equal(t, http.StatusOK, res.StatusCode, "a session that proved its factor was refused; body: %s", body)
 }
 
-// Adding a factor ends every other session, the way changing a password
-// does: a session someone opened with the password alone, before the owner
-// protected the account, must not outlive that protection. The session that
-// added the factor stays signed in.
-func TestMFA_AddingAFactorSignsOutOtherSessions(t *testing.T) {
+// The first factor signs out every other session that did not use a second
+// step (S1, rule F, World B): a session opened with the password alone before
+// the owner protected the account is ended, not restricted, and cannot be
+// freed by verifying the new factor. The session that added the factor keeps
+// working.
+func TestMFA_FirstFactorSignsOutUnprovenSessions(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	mfaOptionalForStaff(t, h)
@@ -156,10 +161,38 @@ func TestMFA_AddingAFactorSignsOutOtherSessions(t *testing.T) {
 	owner := staffPasswordLogin(t, h)
 	enrolTOTP(t, owner)
 
-	res, _ = other.send(t, http.MethodGet, "/api/v1/me", nil)
-	require.Equal(t, http.StatusUnauthorized, res.StatusCode, "a session from before the factor survived it")
-	res, body := owner.send(t, http.MethodGet, "/api/v1/me", nil)
+	res, body := other.send(t, http.MethodGet, "/api/v1/me", nil)
+	require.Equal(t, http.StatusUnauthorized, res.StatusCode, "the password-only session survived the first factor; body: %s", body)
+
+	res, body = owner.send(t, http.MethodGet, "/api/v1/me", nil)
 	require.Equal(t, http.StatusOK, res.StatusCode, "the session that added the factor was signed out; body: %s", body)
+	require.False(t, isRestricted(t, owner))
+	require.Equal(t, http.StatusOK, ticketsStatus(t, owner))
+}
+
+// The passkey half of the first-factor rule: a first passkey signs out the
+// session that signed in with the password alone, and the session that
+// registered the key keeps working.
+func TestMFA_FirstPasskeySignsOutUnprovenSessions(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	mfaOptionalForStaff(t, h)
+
+	other := staffPasswordLogin(t, h)
+	res, _ := other.send(t, http.MethodGet, "/api/v1/me", nil)
+	require.Equal(t, http.StatusOK, res.StatusCode, "precondition: the other session works")
+
+	owner := staffPasswordLogin(t, h)
+	res, body := registerKey(t, owner)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
+
+	res, body = other.send(t, http.MethodGet, "/api/v1/me", nil)
+	require.Equal(t, http.StatusUnauthorized, res.StatusCode, "the password-only session survived the first passkey; body: %s", body)
+
+	res, body = owner.send(t, http.MethodGet, "/api/v1/me", nil)
+	require.Equal(t, http.StatusOK, res.StatusCode, "the session that added the passkey was signed out; body: %s", body)
+	require.False(t, isRestricted(t, owner))
+	require.Equal(t, http.StatusOK, ticketsStatus(t, owner))
 }
 
 // #327's own check — re-run the guard at confirm, not only at stage — on its
@@ -181,7 +214,7 @@ func TestMFA_ConfirmReChecksEvenWhenTheSessionSurvives(t *testing.T) {
 	var staged map[string]string
 	require.NoError(t, json.Unmarshal(body, &staged))
 
-	enrollMFA(t, ctx, h.userSvc, h.staffID) // the factor appears; no session ends
+	enrollMFA(t, ctx, h.userStore, h.staffID) // the factor appears; no session ends
 	before, err := h.userSvc.GetByID(ctx, h.staffID)
 	require.NoError(t, err)
 
@@ -197,9 +230,8 @@ func TestMFA_ConfirmReChecksEvenWhenTheSessionSurvives(t *testing.T) {
 
 // The add/remove-factor guard on its own. TOTP enrolment start also has the
 // service's re-enrol check behind the guard, so it cannot show the guard
-// alone; the passkey routes have nothing else. A session that owed nothing
-// at login (MFA off instance-wide) on an account with a TOTP must not be able
-// to start registering a passkey.
+// alone; the passkey routes have nothing else. A session that proved nothing
+// on an account with a TOTP must not be able to start registering a passkey.
 func TestPasskeys_ASessionThatProvedNoFactorCannotAddOne(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
@@ -208,9 +240,17 @@ func TestPasskeys_ASessionThatProvedNoFactorCannotAddOne(t *testing.T) {
 	enrolTOTP(t, staffPasswordLogin(t, h))
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMFAEnabled, false))
 
+	// The password sign-in proved no factor, and the account has a TOTP, so the
+	// factor guard (requireFactorOrFirstEnrolment) refuses the registration.
+	// The route sits outside RequireMFA, so no second-step gate is in front of
+	// it. mfa_required is the code both the guard and the gate use, so the
+	// message is what shows which one refused.
 	s := staffPasswordLogin(t, h)
 	res, body := s.send(t, http.MethodPost, "/api/v1/me/passkeys/register/start", nil)
 	require.Equal(t, http.StatusForbidden, res.StatusCode, "body: %s", body)
+	require.Contains(t, string(body), `"code":"mfa_required"`)
+	require.Contains(t, string(body), "this account already has a second factor",
+		"refused by something other than the factor guard")
 }
 
 // Changing the password re-issues the session. It must carry FactorVerified
@@ -230,4 +270,49 @@ func TestMFA_PasswordChangeKeepsAProvedFactor(t *testing.T) {
 
 	res, body = s.send(t, http.MethodPost, "/api/v1/me/mfa/enroll", nil)
 	require.Equal(t, http.StatusOK, res.StatusCode, "the proved factor was lost with the password change; body: %s", body)
+}
+
+// #333's reason holds for connections too, and S1 keeps it for the apps box: a
+// first second factor leaves the person's connections alone unless the owner
+// ticks "Also disconnect connected apps" (the apps-box case is in
+// handler_factor_change_test.go). A later factor change is the owner's, not a
+// recovery, and ends nothing either.
+func TestFirstSecondFactor_LeavesConnectionsAlone_AndALaterChangeEndsNoneEither(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	mfaOptionalForStaff(t, h)
+	mintConnection(t, h, h.staffID, user.RoleStaff, "tickets:read")
+
+	owner := staffPasswordLogin(t, h)
+	enrolTOTP(t, owner)
+
+	require.Equal(t, 1, connectionCount(t, h, h.staffID), "the first second factor ended a connection without the apps box")
+	require.Empty(t, connectionEntriesOf(t, h, h.staffID))
+
+	enrolTOTP(t, owner) // a rotation, from the session that proved the first
+	require.Equal(t, 1, connectionCount(t, h, h.staffID), "a later factor change is the owner's, not a recovery")
+	require.Empty(t, connectionEntriesOf(t, h, h.staffID))
+}
+
+// The same for a passkey: the first key, registered from a session that has
+// proved no factor, leaves the person's connections alone unless the apps box is
+// ticked; a second key, from the session that proved the first, leaves them too.
+func TestFirstPasskey_LeavesConnectionsAlone_AndALaterKeyEndsNoneEither(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	mfaOptionalForStaff(t, h)
+	mintConnection(t, h, h.staffID, user.RoleStaff, "tickets:read")
+
+	owner := staffPasswordLogin(t, h)
+	res, body := registerKey(t, owner)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
+
+	require.Equal(t, 1, connectionCount(t, h, h.staffID), "the first passkey ended a connection without the apps box")
+	require.Empty(t, connectionEntriesOf(t, h, h.staffID))
+
+	res, body = registerKey(t, owner) // a second key, from the session that proved the first
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
+
+	require.Equal(t, 1, connectionCount(t, h, h.staffID), "a later key is the owner's, not a recovery")
+	require.Empty(t, connectionEntriesOf(t, h, h.staffID))
 }

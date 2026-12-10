@@ -2,6 +2,10 @@
 export type TextFormat = 'plain' | 'markdown'
 
 export type Role = 'admin' | 'staff' | 'user'
+/** A way to prove who you are again (step-up), in the order the dialog offers them. */
+export type ReauthMethod = 'password' | 'totp' | 'passkey' | 'sso'
+/** How the person wants the web UI to look (#709). `device` follows the browser's colour scheme. */
+export type ThemePreference = 'light' | 'dark' | 'device'
 export type Priority = 'critical' | 'high' | 'medium' | 'low'
 export type LinkType = 'related_to' | 'parent_child' | 'caused_by' | 'duplicate_of'
 
@@ -13,18 +17,33 @@ export interface User {
   mfa_enabled: boolean
   created_at: string
   updated_at: string
+  /** The person's appearance choice (#709). Optional: a server from before it
+   *  existed omits it, and absent means "unknown, keep what this browser has". */
+  theme?: ThemePreference
   /** Staff-email switches (#441). Optional so a profile from before they
    *  existed reads as on, which is also what the server defaults them to. */
   email_notify_assigned?: boolean
   email_notify_activity?: boolean
   email_notify_group?: boolean
+  /** The SLA alerts switch (#670): a target breached or at risk on a ticket
+   *  assigned to me, a group ticket nobody holds, or a ticket I follow. */
+  email_notify_sla?: boolean
+  /** The instance-wide per-file attachment limit in bytes (#673). Only on /me,
+   *  not on the login response, so a client reads it after signing in. */
+  attachment_max_bytes?: number
+  /** MCP connections: whether the feature is on, and the address an app is
+   *  given to connect to. Only on /me for a session; absent from a server that
+   *  predates it, which reads as off. */
+  connections_enabled?: boolean
+  mcp_url?: string
   /** What the switches amount to for this person, with whether an administrator
-   *  forced each one (#441). Only on /me and the preferences answer, and only
-   *  for staff and administrators. */
+   *  forced each one (#441, and sla for #670). Only on /me and the preferences
+   *  answer, and only for staff and administrators. */
   email_notifications?: {
     assigned: EmailSwitchState
     activity: EmailSwitchState
     group: EmailSwitchState
+    sla: EmailSwitchState
   }
   /** Whether Account should offer to make an API key (#450): always for an
    *  administrator, for staff only while an administrator allows it. Only on
@@ -33,11 +52,31 @@ export interface User {
   /** The longest a new API key may live, in years (1 to 5), or -1 for no limit
    *  (#450). Only on /me; absent reads as the default of 2. */
   api_key_max_lifetime_years?: number
+  /** Whether the Available view may be opened (#676): true for an
+   *  administrator, for staff while an administrator ticks Staff, false for a
+   *  requester. Only on /me; absent reads as no. */
+  can_use_available_queue?: boolean
+  /** Whether the new-ticket page offers an Item selector (#711): always for
+   *  staff and administrators, for a requester while Show Items to registered users
+   *  is on. Only on /me; absent reads as staff and administrators only. */
+  can_choose_item?: boolean
+  /** The ways this session can confirm it is the person (step-up), in the order
+   *  to offer them; possibly empty. Always present on a session's /me, absent
+   *  from the login response and from a server that predates step-up. */
+  reauth_methods?: ReauthMethod[]
+  /** Which provider "sso" means for this account: the one `/auth/<it>/login?reauth=1`
+   *  is sent to. Present only when `reauth_methods` lists `sso`; never guessed. */
+  reauth_sso?: 'oidc' | 'saml'
+  /** An administrator with no password, authenticator or passkey: nothing to
+   *  confirm with if the identity provider is down. Only on /me. */
+  needs_backup_factor?: boolean
   /** Whether SLA tracking is on. Only on /me, only for staff and
    *  administrators. Absent means unknown (a requester, or the server could not
    *  read the setting), never off: the ticket list shows its SLA filter,
    *  column and sort only when this is true. */
   sla_enabled?: boolean
+  /** S1: this session may only reach the cleanup screen, because its second step is no longer valid. Only on /me; absent reads as false. */
+  mfa_cleanup_required?: boolean
 }
 
 export interface EmailSwitchState {
@@ -46,7 +85,7 @@ export interface EmailSwitchState {
 }
 
 export type EmailPreferencesPatch = Partial<
-  Pick<User, 'email_notify_assigned' | 'email_notify_activity' | 'email_notify_group'>
+  Pick<User, 'email_notify_assigned' | 'email_notify_activity' | 'email_notify_group' | 'email_notify_sla'>
 >
 
 // How an account signs in, from the credentials it holds. 'both' is local plus
@@ -86,6 +125,9 @@ export interface AdminUser {
 export interface Category {
   id: string
   name: string
+  // Plain text, at most 500 characters; '' is none (1.3.0). Always sent by the
+  // server; optional here so a fixture or an older server reads as none.
+  description?: string
   sort_order: number
   active: boolean
 }
@@ -94,6 +136,7 @@ export interface TicketType {
   id: string
   category_id: string
   name: string
+  description?: string
   sort_order: number
   active: boolean
 }
@@ -102,6 +145,7 @@ export interface TicketItem {
   id: string
   type_id: string
   name: string
+  description?: string
   sort_order: number
   active: boolean
 }
@@ -128,6 +172,24 @@ export interface StatusHistoryEntry {
 // is shown as the id. `masked` is true when name is the "Requester" mask.
 export type AuditNames = Record<string, { name: string; masked?: boolean }>
 
+// Which door an audit entry came through, and what kind of credential opened it
+// (audit.Provenance, migration 000075). Both are absent on an entry written
+// before 1.3.0 or with no provenance, and the kind is absent for a session.
+export type AuditVia = 'web' | 'api' | 'mcp' | 'guest' | 'system' | 'cli'
+export type AuditCredentialKind = 'api_key' | 'oauth_client' | 'oauth_token'
+
+// The doors the admin audit page's Door filter offers: audit.Vias on the server,
+// which refuses any other value with a 400.
+export const AUDIT_VIAS: readonly AuditVia[] = ['web', 'api', 'mcp', 'guest', 'system', 'cli']
+
+// The two filters the admin audit view takes for provenance, on top of
+// AdminAuditFilters (api/admin.ts).
+export interface AdminAuditProvenanceFilters {
+  via?: AuditVia
+  /** An API key's or an OAuth client's row id (not the client's public client_id). */
+  credential_id?: string
+}
+
 // The admin-wide audit view (#129) — see handleListAdminAudit. Same shape as
 // TicketAuditEntry plus the entity a per-ticket feed doesn't need to say.
 export interface AdminAuditEntry {
@@ -144,6 +206,10 @@ export interface AdminAuditEntry {
   before?: Record<string, unknown> | null
   after?: Record<string, unknown> | null
   names?: AuditNames
+  via?: AuditVia
+  credential_kind?: AuditCredentialKind
+  /** The key's or the OAuth client's row id. Only this view sends it. */
+  credential_id?: string
 }
 
 export interface AdminAuditListResponse {
@@ -184,6 +250,36 @@ export interface TicketFollower {
   created_at: string
 }
 
+// What a copy on a ticket may do (WP-22). The server computes it per row and
+// per viewer: 'read' (the public conversation only), 'reply' (reply and attach)
+// or 'reply_notes' (reply and attach, and read internal notes, which a staff
+// row gives on its own ticket).
+export type CopyAccess = 'read' | 'reply' | 'reply_notes'
+
+// One copy row in the shape the viewer may see (GET /tickets/{id}/ccs). Which
+// fields are present depends on the viewer: a copy sees only its own row, marked
+// self; a requester sees removable and added_by; staff see the flags, the
+// account and its state. Nothing here is an address the viewer may not see.
+export interface CopyRecipient {
+  id: string
+  email: string
+  self?: boolean
+  added_by?: 'requester' | 'staff'
+  added_by_user_id?: string | null
+  created_at?: string
+  removable?: boolean
+  can_reply?: boolean
+  staff_grant?: boolean
+  user_id?: string
+  account?: { display_name: string; role: string; state: 'active' | 'disabled' | 'deleted' }
+  access?: CopyAccess
+}
+
+export interface CopyList {
+  ccs: CopyRecipient[]
+  total: number
+}
+
 export interface TicketAuditEntry {
   id: string
   action: string
@@ -204,6 +300,9 @@ export interface TicketAuditEntry {
   before?: Record<string, unknown> | null
   after?: Record<string, unknown> | null
   names?: AuditNames
+  via?: AuditVia
+  // No credential id: which key it was is the admin audit view's to say.
+  credential_kind?: AuditCredentialKind
 }
 
 export interface Status {
@@ -499,19 +598,32 @@ export interface AttachmentProviderVerdict {
   inline: boolean
 }
 
+// A reply as the API sends it. A requester is sent only id, body, body_format,
+// created_at and author_name (1.3.0, ticket.RepliesFor): the keys marked
+// "staff" below are absent for them, and author_name is never empty ("Unknown
+// user" when the author has no name to give).
 export interface Reply {
   id: string
-  ticket_id: string
+  // Staff and administrators only.
+  ticket_id?: string
+  // Staff and administrators only. Absent too for a guest's own reply, which has
+  // no account behind it.
   author_id?: string
   // The author's display name, sent with the reply. Absent for a guest's
-  // reply, which has no account behind it — that is the one case where
-  // author_id is genuinely missing too.
+  // reply on the staff view, which has no account behind it.
   author_name?: string
   body: string
   // How body is shown (#443).
   body_format: TextFormat
-  internal: boolean
-  notify_customer: boolean
+  // Sent to staff, administrators and a copy at reply_notes, who read the notes:
+  // for everybody else the key is absent and the reply is public.
+  internal?: boolean
+  // Staff and administrators only.
+  notify_customer?: boolean
+  // Null or absent for a reply no copy recipient wrote. Staff are sent the copy's
+  // email (kept after the copy's row is removed); a requester is sent only self,
+  // true when the viewer is the copy that wrote it.
+  copy_recipient?: { email?: string; self?: boolean } | null
   created_at: string
 }
 
@@ -594,6 +706,8 @@ export interface OAuthClient {
   // "unknown" rather than "none".
   user_id?: string
   groups?: { id: string; name: string }[]
+  /** When a token was last issued to this client (1.3.0); absent or null when never. */
+  last_used_at?: string | null
 }
 
 // payload_format reshapes the same lifecycle event for a chat/ITSM service's
@@ -644,7 +758,11 @@ export type WebhookDropReason = 'disabled' | 'unsubscribed' | 'url_changed' | 'f
 
 export interface WebhookConfig {
   id: string
-  url: string
+  /** The address, for a signed-in session only: for Slack, Teams and Discord it
+   *  is the credential, so a key is never sent it. Absent for anything else. */
+  url?: string
+  /** Scheme, host and port, and "/…" when there is more. Always sent. */
+  url_masked?: string
   events: string[]
   // Optional only because fixtures written before #413 omit it; the server
   // always sends it.
@@ -756,19 +874,22 @@ export interface GuestField {
   max_length?: number
 }
 
+// One value a ticket holds. A requester is sent field_def_id, field_name,
+// field_type and value only (1.3.0, H3); everything else is for staff, so it is
+// optional here and a requester's card reads none of it.
 export interface TicketFieldValue {
-  ticket_id: string
   field_def_id: string
   field_name: string
   field_type: FieldType
+  value: string
+  ticket_id?: string
   options?: string[]
   // Held values no longer offered, so a retired value reads as retired and not
   // as unknown (#626).
   retired_options?: string[]
   // The longest value the server accepts for the field, in characters.
   effective_max_length?: number
-  value: string
-  updated_at: string
+  updated_at?: string
 }
 
 // ── SLA ───────────────────────────────────────────────────────────────────────
@@ -813,4 +934,276 @@ export interface TicketSLA {
   response: SLATargetStatus
   resolution: SLATargetStatus
   earlier?: SLAEarlierRecord
+}
+
+// --- Dashboard (#675) -------------------------------------------------------
+
+// The cells of the queue strip. The server may later send a key this build does
+// not know; the page ignores it (see lib/dashboard.ts).
+export type QueueKey =
+  | 'assigned_to_me'
+  | 'my_groups'
+  | 'sla_breached'
+  | 'sla_at_risk'
+  | 'awaiting_my_reply'
+  | 'my_tickets'
+
+export interface QueueCount {
+  key: string
+  count: number
+}
+
+export type AttentionReason = 'breached' | 'at_risk' | 'unassigned' | 'reopened'
+
+// `since` is the instant the row's age is measured from: the ticket's created_at,
+// or for a reopened ticket the moment it was reopened. `ticket` is what GET
+// /tickets sends this caller for it.
+export interface AttentionItem {
+  reason: AttentionReason
+  since: string
+  ticket: Ticket
+}
+
+export interface VolumeDay {
+  date: string // YYYY-MM-DD, a calendar day in `tz`
+  created: number
+  resolved: number
+}
+
+export interface DashboardVolume {
+  tz: string
+  days: VolumeDay[]
+}
+
+// null is "not part of your dashboard" (a requester's attention and volume),
+// [] is "nothing to show".
+export interface Dashboard {
+  queues: QueueCount[]
+  attention: AttentionItem[] | null
+  volume: DashboardVolume | null
+}
+
+// --- KPI reports (#131) -----------------------------------------------------
+// GET /reports/kpi, as docs/DESIGN.md "KPI reports" describes it. Every number
+// is the server's; the browser only formats it (lib/kpi.ts).
+
+export type MeasureChangeKind = 'relative' | 'points'
+export type MeasureChangeState = 'change' | 'from_zero' | 'no_previous' | 'no_current'
+
+// The server's period-over-period change for one compared measure. `value` is
+// null for the states that have no number.
+export interface MeasureChange {
+  kind: MeasureChangeKind
+  state: MeasureChangeState
+  value: number | null
+}
+
+export interface KpiPeriodMeasures {
+  created: number
+  resolved: number
+  time_to_resolve: { count: number; median_seconds: number | null; p90_seconds: number | null }
+  first_response: { count: number; median_seconds: number | null }
+  sla: {
+    tracked: number
+    met: number
+    response_met: number
+    resolution_met: number
+    met_rate: number | null
+    response_met_rate: number | null
+    resolution_met_rate: number | null
+  }
+  reopen: { reopened: number; rate: number | null }
+}
+
+// The nine measures a card compares. Keys are the measure names the CSV uses.
+export interface KpiChanges {
+  created: MeasureChange
+  resolved: MeasureChange
+  time_to_resolve_median: MeasureChange
+  time_to_resolve_p90: MeasureChange
+  first_response_median: MeasureChange
+  sla_met_rate: MeasureChange
+  sla_response_met_rate: MeasureChange
+  sla_resolution_met_rate: MeasureChange
+  reopen_rate: MeasureChange
+}
+
+export interface KpiPeriod {
+  from: string // YYYY-MM-DD, local to `tz`
+  to: string
+  days: number
+}
+
+// The filters as the server applied them: ids and the priorities in fixed order.
+export interface KpiFilters {
+  category_id: string | null
+  priority: Priority[]
+  assignee_group_id: string | null
+}
+
+export interface KpiVolume {
+  days: VolumeDay[]
+  by_category: { id: string; name: string; count: number }[]
+  by_priority: { priority: Priority; count: number }[]
+}
+
+export type KpiBucketKey = '0_2' | '3_7' | '8_30' | 'over_30'
+
+export interface KpiBacklog {
+  as_of: string
+  total: number
+  buckets: { key: KpiBucketKey; min_days: number; max_days: number | null; count: number }[]
+}
+
+// A person or a group; both null for the row of tickets with neither.
+export interface KpiNamedCount {
+  id: string | null
+  name: string | null
+  count: number
+}
+
+export interface KpiWorkload {
+  as_of: string
+  total: number
+  by_assignee: KpiNamedCount[]
+  by_group: KpiNamedCount[]
+}
+
+export interface KpiResponse {
+  tz: string
+  period: KpiPeriod
+  previous: KpiPeriod
+  filters: KpiFilters
+  sla_enabled: boolean
+  measures: {
+    current: KpiPeriodMeasures
+    previous: KpiPeriodMeasures
+    change: KpiChanges
+  }
+  volume: KpiVolume
+  backlog: KpiBacklog
+  workload: KpiWorkload
+}
+
+// ── MCP connections: the consent page ───────────────────────────────────
+// The consent handle names one pending authorisation request. It travels in the
+// JSON body of these three calls and never in a path, so the request log,
+// which records paths, never holds one.
+
+/** What an app may be allowed to do. Write implies read. */
+export type ConnectionScope = 'tickets:read' | 'tickets:write'
+
+/** `POST /connect/request` for an error request: the app's own error, held for the person to carry back. */
+export interface ConnectRequestError {
+  /** An OAuth error code (invalid_scope, invalid_target, ...). Looked up, never shown as text. */
+  error: string
+  /** The app's callback with `error`, `state` and `iss`. Followed only when the person clicks it. */
+  return_to: string
+  return_host: string
+}
+
+/** `POST /connect/request` for a pending request, answered to a signed-in person. */
+export interface ConnectRequestDetails {
+  /** What the app called itself. Empty when it gave no name. Not checked by anyone. */
+  client_name: string
+  redirect: {
+    /** `loopback` is an app on this computer; `web` is anywhere else. */
+    kind: 'web' | 'loopback'
+    host: string
+    /** The part of `host` an owner registers; shown in bold. */
+    registrable_domain: string
+    uri: string
+  }
+  scopes_requested: ConnectionScope[]
+  /** What is ticked to begin with: read only for staff and administrators. */
+  default_scopes: ConnectionScope[]
+  /** True when nobody has connected this app to this help desk before. */
+  first_seen: boolean
+  /** How many connections this person already holds to this app. */
+  existing_connections: number
+  expires_at: string
+  you: { display_name: string; email: string; role: Role }
+  site_name: string
+}
+
+export type ConnectRequestAnswer = ConnectRequestError | ConnectRequestDetails
+
+export interface ConnectApproveInput {
+  handle: string
+  scopes: ConnectionScope[]
+  /** The role the page showed. The server refuses with `role_changed` when it no longer matches. */
+  role: Role
+  disconnect_older: boolean
+}
+
+/** Approve and deny both answer with where the browser goes next. */
+export interface ConnectRedirect {
+  redirect_to: string
+}
+
+// ── MCP connections: lists and the administrator's view ─────────────────
+
+/** One connection as its owner reads it (`GET /me/connections`). Newest first. */
+export interface ConnectionView {
+  id: string
+  /** What the app called itself. Unchecked by anyone: render as text only. */
+  client_name: string
+  /** Where the app returns to, derived from the address the browser is sent to. */
+  redirect: { kind: 'web' | 'loopback'; host: string }
+  scopes: ConnectionScope[]
+  created_at: string
+  expires_at: string
+  last_used_at: string | null
+}
+
+/**
+ * A connection as an administrator reads it. `app_id` is the app's own row id:
+ * the one value "Disconnect everyone from this app" is allowed to be built from.
+ * `owner` is on the organisation-wide list only.
+ */
+export interface AdminConnectionView extends ConnectionView {
+  app_id: string
+  software_id: string | null
+  software_version: string | null
+  owner?: { id: string; display_name: string; email: string; role: Role }
+}
+
+/** What a delete of many answers. */
+export interface RevokedCount {
+  revoked: number
+}
+
+/**
+ * What a change to the account's second factors ended (S1). `sessions_ended`
+ * counts the other sessions the change signed out; `caller_restricted` says
+ * this session was itself left needing a factor, so the page must send it to
+ * the cleanup screen.
+ */
+export interface FactorChangeResult {
+  sessions_ended: number
+  caller_restricted: boolean
+}
+
+/** A confirmed authenticator app: `replaced` is true when it replaced one. */
+export interface EnrollConfirmResult extends FactorChangeResult {
+  replaced: boolean
+}
+
+/**
+ * What a passkey removal answers. The two enrolment flags say the removal took
+ * the account's last factor and this session now owes a new one, named as the
+ * sign-in answer names them; they are absent when nothing is owed.
+ * `second_step_at_next_sign_in` is set when this session is single sign-on (so
+ * it keeps its session and owes nothing now) and the role requires a second
+ * step: the next password sign-in will ask for one.
+ */
+export interface PasskeyRemoveResult extends FactorChangeResult {
+  mfa_enrollment_needed?: boolean
+  passkey_enrollment_needed?: boolean
+  second_step_at_next_sign_in?: boolean
+}
+
+/** What a first or later passkey answers: the other sessions a first factor ended. */
+export interface PasskeyAddResult {
+  sessions_ended: number
 }

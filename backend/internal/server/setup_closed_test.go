@@ -38,15 +38,15 @@ func TestSetup_StaysClosedWhenEveryAccountIsGone(t *testing.T) {
 	// leave a row behind, which is every route there is: nothing here hard-
 	// deletes a user.
 	for _, id := range []uuid.UUID{h.staffID, h.userID} {
-		require.NoError(t, h.userSvc.Disable(ctx, id))
-		require.NoError(t, h.userSvc.SoftDelete(ctx, id))
+		require.NoError(t, h.userSvc.Disable(ctx, id, nil))
+		require.NoError(t, h.userSvc.SoftDelete(ctx, id, nil))
 	}
 
 	// And the last administrator cannot be taken away at all — which is the
 	// stronger half of this guarantee, and the reason the state this test was
 	// originally written for is no longer reachable through the API.
-	require.ErrorIs(t, h.userSvc.Disable(ctx, h.adminID), user.ErrLastAdmin)
-	require.ErrorIs(t, h.userSvc.SoftDelete(ctx, h.adminID), user.ErrLastAdmin)
+	require.ErrorIs(t, h.userSvc.Disable(ctx, h.adminID, nil), user.ErrLastAdmin)
+	require.ErrorIs(t, h.userSvc.SoftDelete(ctx, h.adminID, nil), user.ErrLastAdmin)
 
 	require.False(t, setupNeeded(t, h),
 		"the setup route reopened, so anyone can now create an administrator on this instance")

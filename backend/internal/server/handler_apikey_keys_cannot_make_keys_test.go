@@ -120,8 +120,10 @@ func TestAdminCreateOAuthClient_NoMachineCredentialCanCreateOne(t *testing.T) {
 	})
 }
 
-// Keys may still look at and remove OAuth clients.
-func TestAdminOAuthClients_AKeyCanStillListAndRevoke(t *testing.T) {
+// Keys may still look at OAuth clients. Removing one is a person's act (C-07);
+// the refusal for a key is pinned in probeC07 and
+// TestRoutes_SessionOnlyRefuseAKeyHoldingEveryScope.
+func TestAdminOAuthClients_AKeyCanStillList(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	client := h.newOverScopedServiceClient(t, "doomed", allScopes()...)
@@ -129,7 +131,7 @@ func TestAdminOAuthClients_AKeyCanStillListAndRevoke(t *testing.T) {
 	res := h.doAsAdmin(t, http.MethodGet, "/api/v1/admin/oauth-clients", nil)
 	res.Body.Close()
 	require.Equal(t, http.StatusOK, res.StatusCode)
-	res = h.doAsAdmin(t, http.MethodDelete, "/api/v1/admin/oauth-clients/"+client.ID.String(), nil)
+	res = h.doAsAdminSession(t, http.MethodDelete, "/api/v1/admin/oauth-clients/"+client.ID.String(), nil)
 	res.Body.Close()
 	require.Equal(t, http.StatusNoContent, res.StatusCode)
 }

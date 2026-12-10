@@ -26,16 +26,6 @@ var ErrRawGuestToken = notification.ErrRawGuestToken
 func encodeEvent(ev notification.Event) ([]byte, error) { return notification.EncodeEvent(ev) }
 func decodeEvent(b []byte) (notification.Event, error)  { return notification.DecodeEvent(b) }
 
-type attemptKey struct{}
-
-// Attempt reports which delivery attempt of a queued row this is, starting at
-// 1, or 0 outside the worker. A send-time step that should happen once per
-// notification rather than once per attempt — charging a budget — checks it.
-func Attempt(ctx context.Context) int {
-	n, _ := ctx.Value(attemptKey{}).(int)
-	return n
-}
-
 type (
 	rowKey         struct{}
 	lastAttemptKey struct{}
@@ -50,11 +40,9 @@ func RowID(ctx context.Context) uuid.UUID {
 }
 
 // WithDeliveryForTest returns a context that looks like the worker delivering
-// attempt number attempt of the row rowID, for a test of a send-time step that
-// behaves differently on a retry.
-func WithDeliveryForTest(ctx context.Context, rowID uuid.UUID, attempt int) context.Context {
-	ctx = context.WithValue(ctx, rowKey{}, rowID)
-	return context.WithValue(ctx, attemptKey{}, attempt)
+// the row rowID, for a test of a send-time step that keys on the row.
+func WithDeliveryForTest(ctx context.Context, rowID uuid.UUID) context.Context {
+	return context.WithValue(ctx, rowKey{}, rowID)
 }
 
 // LastAttempt reports whether the worker will give up on the row if this
@@ -278,8 +266,7 @@ func (w *Worker) deliver(ctx context.Context, row notification.OutboxRow) {
 		return
 	}
 
-	rowCtx := context.WithValue(settle, attemptKey{}, row.Attempts)
-	rowCtx = context.WithValue(rowCtx, rowKey{}, row.ID)
+	rowCtx := context.WithValue(settle, rowKey{}, row.ID)
 	rowCtx = context.WithValue(rowCtx, lastAttemptKey{}, row.Attempts >= w.MaxAttempts)
 	sendCtx, cancel := context.WithTimeout(rowCtx, w.SendTimeout)
 	err = d.Dispatch(sendCtx, ev)
@@ -376,7 +363,9 @@ func NewGuestLinkDispatcher(next notification.Dispatcher,
 }
 
 func (d *GuestLinkDispatcher) Dispatch(ctx context.Context, ev notification.Event) error {
-	if !ev.GuestLink {
+	// A copy's mail is not the requester's, so the requester's link is never
+	// minted for it (S2): the copy step makes the copy's own link, if any.
+	if !ev.GuestLink || isCopyMail(ev) {
 		return d.next.Dispatch(ctx, ev)
 	}
 	sent, ok, err := d.prepare(ctx, ev)

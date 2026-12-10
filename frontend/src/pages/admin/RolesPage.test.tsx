@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { renderWithQuery } from '@/test/render'
 import { api } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
@@ -51,5 +52,30 @@ describe('RolesPage', () => {
     const options = (el: HTMLElement) => Array.from(el.querySelectorAll('option')).map((o) => o.value)
     expect(options(selects[0])).toEqual(['admin', 'staff', 'user'])
     expect(options(selects[1])).toEqual(['staff', 'user'])
+  })
+
+  // GET /admin/users is page 1 of 50 without a page (C-14), and 200 at most
+  // with one. A page that said nothing about the rest would show a partial list
+  // as the whole.
+  it('pages (200 to a page), and says how many accounts there are', async () => {
+    const row = (id: string, name: string) => ({
+      id, email: `${id}@example.com`, display_name: name, role: 'staff', disabled: false,
+      service_account: false, created_at: '2026-01-01T00:00:00Z',
+    })
+    const get = vi.spyOn(api, 'get').mockImplementation(((_url: string, cfg: { params: { page: number } }) =>
+      Promise.resolve(
+        cfg.params.page === 1
+          ? { data: [row('p1', 'Page One Person')], headers: { 'x-total-count': '201' } }
+          : { data: [row('p2', 'Page Two Person')], headers: { 'x-total-count': '201' } },
+      )) as never)
+    renderWithQuery(<RolesPage />)
+
+    await waitFor(() => expect(screen.getByText('Page One Person')).toBeTruthy())
+    expect(get).toHaveBeenCalledWith('/admin/users', { params: expect.objectContaining({ page: 1 }) })
+    expect(screen.getByText('Showing 1-1 of 201')).toBeTruthy()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await waitFor(() => expect(screen.getByText('Page Two Person')).toBeTruthy())
+    expect(get).toHaveBeenCalledWith('/admin/users', { params: expect.objectContaining({ page: 2 }) })
   })
 })

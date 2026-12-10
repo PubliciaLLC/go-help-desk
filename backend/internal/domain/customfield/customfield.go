@@ -155,6 +155,7 @@ const (
 	ReasonInvalidFieldID   Reason = "invalid_field_id"   // the key is not a UUID
 	ReasonDuplicateFieldID Reason = "duplicate_field_id" // two keys spell the same field id; neither is written
 	ReasonNotOnTicket      Reason = "not_on_ticket"      // not on the ticket's category, type or item
+	ReasonNotOffered       Reason = "not_offered"        // on the ticket, but not a field the new-ticket form offers this caller (1.3.0)
 	ReasonInactive         Reason = "inactive"
 	ReasonRetiredOption    Reason = "retired_option"
 	ReasonNotAnOption      Reason = "not_an_option"
@@ -165,8 +166,11 @@ const (
 
 // Warning is one value dropped when a ticket was created. FieldID is the key
 // exactly as sent, which is why it is a string: for invalid_field_id it is not
-// a UUID.
+// a UUID. Field names the request member the entry is about ("custom_fields");
+// this package leaves it empty and the create door sets it, as the door is what
+// knows which member of the request the entries came from.
 type Warning struct {
+	Field   string `json:"field,omitempty"`
 	FieldID string `json:"field_id"`
 	Reason  Reason `json:"reason"`
 }
@@ -198,6 +202,9 @@ var (
 	ErrConflict = errors.New("custom field conflict")
 	// ErrInvalidReference is an id that names nothing: 400 invalid_reference.
 	ErrInvalidReference = errors.New("custom field reference")
+	// ErrForbidden is a caller the field rules do not let do this: 403 forbidden.
+	// The message is written for the caller (Forbidden).
+	ErrForbidden = errors.New("custom field forbidden")
 )
 
 // kindError carries a message written for the caller and answers errors.Is for
@@ -216,3 +223,6 @@ func (e kindError) Is(target error) bool { return target == e.kind }
 func Invalid(msg string) error          { return kindError{ErrValidation, msg} }
 func Conflict(msg string) error         { return kindError{ErrConflict, msg} }
 func InvalidReference(msg string) error { return kindError{ErrInvalidReference, msg} }
+
+// Forbidden builds the refusal of a caller; msg is the whole text a client sees.
+func Forbidden(msg string) error { return kindError{ErrForbidden, msg} }

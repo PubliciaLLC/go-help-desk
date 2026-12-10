@@ -1,5 +1,6 @@
 import axios from 'axios'
 import type { GuestField, TextFormat } from './types'
+import { seg } from './seg'
 
 // A separate axios instance, not the shared `api`.
 //
@@ -14,10 +15,16 @@ export interface GuestReply {
   body: string
   body_format: TextFormat
   created_at: string
-  // True for the guest's own messages. The server derives it from the reply
-  // having no author and sends no identity, so staff are never named.
+  // True only for the viewer's own words: the guest's on the guest's link, the
+  // copy's on a copy's link. The server sends no identity, so staff are never named.
   from_you: boolean
+  // Who wrote it, from this viewer's seat (see guestReplyLabel).
+  side: GuestReplySide
 }
+
+// you: the viewer; requester: the account or guest who asked; copy: another copy
+// recipient; support: staff.
+export type GuestReplySide = 'you' | 'requester' | 'copy' | 'support'
 
 export interface GuestTicket {
   tracking_number: string
@@ -83,9 +90,12 @@ export async function uploadGuestAttachment(token: string, file: File): Promise<
 export interface GuestTicketInput {
   subject: string
   description: string
-  // Category only. A guest does not pick a type or an item — the server
-  // ignores both, and accepting them here would suggest otherwise.
+  // A guest picks a category, and a type and an item only while the instance
+  // shows guests them (#711, site.guests_show_types and guests_show_items). Otherwise the server
+  // ignores both, so the form does not send them.
   category_id: string
+  type_id?: string
+  item_id?: string
   guest_email: string
   guest_name: string
   guest_phone?: string
@@ -142,4 +152,26 @@ export async function createGuestFollowUp(token: string): Promise<string> {
 // and the page must say the same thing either way.
 export async function resendGuestLink(trackingNumber: string, email: string): Promise<void> {
   await guestApi.post('/resend', { tracking_number: trackingNumber, email })
+}
+
+// A copy's own link: the copy list in the copy's shape. `self` marks the copy
+// this link belongs to; a guest's own link sees the requester's list instead,
+// which has no `self`. Refused (404) when copies are off.
+export interface GuestCopy {
+  id: string
+  email?: string
+  self?: boolean
+  access?: 'read' | 'reply' | 'reply_notes'
+  added_by?: string
+  removable?: boolean
+}
+
+export async function listGuestCCs(token: string): Promise<{ ccs: GuestCopy[]; total: number }> {
+  const res = await guestApi.get<{ ccs: GuestCopy[]; total: number }>('/ccs', auth(token))
+  return res.data
+}
+
+// Remove me: the copy takes itself off the ticket. Its link stops working.
+export async function removeGuestCC(token: string, ccId: string): Promise<void> {
+  await guestApi.delete(`/ccs/${seg(ccId)}`, auth(token))
 }

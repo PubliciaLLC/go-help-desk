@@ -69,6 +69,6 @@ func TestStaffCanCreateAPIKeys_MustBeABoolean(t *testing.T) {
 }
 
 func TestStaffCanCreateAPIKeys_IsAuthCritical(t *testing.T) {
-	require.Contains(t, admin.AuthCriticalKeys(), admin.KeyStaffCanCreateAPIKeys)
+	requireWriter(t, admin.WriterStepUp, admin.KeyStaffCanCreateAPIKeys)
 	require.Contains(t, admin.KnownKeys(), admin.KeyStaffCanCreateAPIKeys)
 }

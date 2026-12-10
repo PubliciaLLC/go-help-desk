@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getPostUpgrade, getSecurityWarnings, getSettings, updateSettings } from '@/api/admin'
+import { getSettingsPolicy } from '@/api/settingsPolicy'
 import { extractError } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -9,8 +10,11 @@ import { Select } from '@/components/ui/select'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { LifetimeSlider } from '@/components/admin/LifetimeSlider'
 import { GuestSizeSlider } from '@/components/admin/GuestSizeSlider'
+import { shownAttachmentMaxMB } from '@/lib/attachmentLimit'
 import { BoundedNumberInput } from '@/components/admin/BoundedNumberInput'
 import { UPDATE_CHECK_DETAIL, UPDATE_CHECK_LABEL } from '@/lib/updateCheck'
+import { GuestPositionGroup } from '@/pages/admin/settings/GuestPositionGroup'
+import { guestLinksAllowed, guestPositionOf } from '@/pages/admin/settings/guestPosition'
 
 // The one-time "after upgrading to 1.3.0" wizard, shown to the first
 // administrator who signs in on an install that was upgraded (see
@@ -34,14 +38,14 @@ interface StepProps {
   get: (key: string) => unknown
   set: (key: string, value: unknown) => void
   unset: (...keys: string[]) => void
-  extra: { oldPasswordAccounts?: number; emailEnabled?: boolean }
+  extra: { oldPasswordAccounts?: number; emailEnabled?: boolean; connectionsBaseURL?: { usable: boolean; reason: string } }
 }
 
 interface Step {
   title: string
   keys: string[]
-  /** The step is part of the wizard only when this says so for the stored settings. */
-  when?: (settings: Settings) => boolean
+  /** The step is part of the wizard only when this says so, for the stored settings plus the draft. */
+  when?: (get: (key: string) => unknown) => boolean
   Body: (p: StepProps) => React.ReactElement
 }
 
@@ -50,21 +54,21 @@ function UpdateCheckStep({ settings, get, set }: StepProps) {
   const on = get('update_check_enabled') === true
   return (
     <div className="space-y-3">
-      <p className="text-sm text-gray-700">
+      <p className="text-sm text-fg-soft">
         New in 1.3.0. This server can check for new releases of Go Help Desk, so that an out-of-date install does not go
         unnoticed. It does nothing unless you turn it on here.
       </p>
-      <p className="text-sm text-gray-500">{UPDATE_CHECK_DETAIL}</p>
-      <p className="text-sm text-gray-700">Currently: {settings.update_check_enabled === true ? 'on' : 'off'}.</p>
+      <p className="text-sm text-fg-faint">{UPDATE_CHECK_DETAIL}</p>
+      <p className="text-sm text-fg-soft">Currently: {settings.update_check_enabled === true ? 'on' : 'off'}.</p>
       <div className="flex items-start gap-2">
         <input
           id="wiz-update-check"
           type="checkbox"
-          className="mt-0.5 h-4 w-4 shrink-0 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+          className="mt-0.5 h-4 w-4 shrink-0 rounded border-border-strong text-primary focus:ring-ring"
           checked={on}
           onChange={(e) => set('update_check_enabled', e.target.checked)}
         />
-        <label htmlFor="wiz-update-check" className="text-sm font-medium text-gray-900">
+        <label htmlFor="wiz-update-check" className="text-sm font-medium text-fg">
           {UPDATE_CHECK_LABEL}
         </label>
       </div>
@@ -77,6 +81,7 @@ const STAFF_EMAIL_KEYS = [
   'staff_email_assigned_override',
   'staff_email_activity_override',
   'staff_email_group_override',
+  'staff_email_sla_override',
 ]
 const OVERRIDE_TEXT: Record<string, string> = {
   user: 'Each person chooses',
@@ -99,12 +104,16 @@ function StaffEmailStep({ settings, draft, set, unset }: StepProps) {
 
   return (
     <div className="space-y-3">
-      <p className="text-sm text-gray-700">
+      <p className="text-sm text-fg-soft">
         Staff can be emailed when a ticket is assigned to them or their group, and when a requester replies on a ticket
         that is theirs. Upgrading from 1.2 turned them off, so that no staff email started without you deciding it. Email
         only has an effect once it is set up on the server.
       </p>
-      <p className="text-sm text-gray-700">
+      <p className="text-sm text-fg-soft">
+        The fourth, SLA alerts, is mail about an SLA target that has breached or is at risk of breaching. It follows the
+        same choice; the SLA alerts setting under System → Email decides whether those alerts are sent at all.
+      </p>
+      <p className="text-sm text-fg-soft">
         Currently: {same ? OVERRIDE_TEXT[stored[0]] ?? stored[0] : 'a mix of settings'}.
       </p>
       <Select aria-label="Staff email notifications" value={choice} onChange={(e) => pick(e.target.value)}>
@@ -122,12 +131,12 @@ function ApiKeysStep({ settings, get, set }: StepProps) {
   const years = typeof settings.api_key_max_lifetime_years === 'number' ? settings.api_key_max_lifetime_years : 2
   return (
     <div className="space-y-3">
-      <p className="text-sm text-gray-700">
+      <p className="text-sm text-fg-soft">
         New in 1.3.0: staff can create their own API keys when you allow it. A key acts as its owner and can carry only
         what that owner&rsquo;s role may do. Every new key must expire within the longest lifetime set here (2 years
         unless you change it); keys that already exist are not affected.
       </p>
-      <p className="text-sm text-gray-700">
+      <p className="text-sm text-fg-soft">
         Currently: staff {settings.staff_can_create_api_keys === true ? 'can' : 'cannot'} create keys; new keys may live
         up to {years === -1 ? 'any length of time' : years === 1 ? '1 year' : `${years} years`}.
       </p>
@@ -135,11 +144,11 @@ function ApiKeysStep({ settings, get, set }: StepProps) {
         <input
           id="wiz-staff-keys"
           type="checkbox"
-          className="mt-0.5 h-4 w-4 shrink-0 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+          className="mt-0.5 h-4 w-4 shrink-0 rounded border-border-strong text-primary focus:ring-ring"
           checked={get('staff_can_create_api_keys') === true}
           onChange={(e) => set('staff_can_create_api_keys', e.target.checked)}
         />
-        <label htmlFor="wiz-staff-keys" className="text-sm font-medium text-gray-900">
+        <label htmlFor="wiz-staff-keys" className="text-sm font-medium text-fg">
           Staff may create their own API keys
         </label>
       </div>
@@ -151,21 +160,66 @@ function ApiKeysStep({ settings, get, set }: StepProps) {
   )
 }
 
-// ── Step 4: old-password reset window ────────────────────────────────────────
+// ── Step 4: AI assistant connections ────────────────────────────────────
+// Off after an upgrade: an absent setting reads as off, and nothing here turns
+// it on unless the box is ticked and Next is pressed. It cannot be ticked while
+// AI assistants (MCP) is off or BASE_URL is not an address an assistant can be
+// sent to; a box that is already on can always be unticked.
+function ConnectionsStep({ settings, get, set, extra }: StepProps) {
+  const saved = settings.mcp_connections_enabled === true
+  const on = get('mcp_connections_enabled') === true
+  const mcpOn = settings.mcp_enabled !== false
+  const base = extra.connectionsBaseURL
+  let reason = ''
+  if (!mcpOn) reason = 'Turn on "AI assistants may use this help desk" under System, Authentication, first: connections are made to /mcp.'
+  else if (base && !base.usable) reason = `This cannot be turned on: ${base.reason || 'BASE_URL is not an address an assistant can be sent to.'}`
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-fg-soft">
+        New in 1.3.0: anyone, whatever their role, can connect an AI assistant to this help desk with their own account.
+        People approve each assistant in the browser. The assistant acts as them, can only use MCP, and can be
+        disconnected from their Account page. API keys are not involved.
+      </p>
+      <p className="text-sm text-fg-faint">
+        Off by default after an upgrade; people cannot connect assistants until you turn this on.
+      </p>
+      <p className="text-sm text-fg-soft">Currently: {saved ? 'on' : 'off'}.</p>
+      <div className="flex items-start gap-2">
+        <input
+          id="wiz-connections"
+          type="checkbox"
+          className="mt-0.5 h-4 w-4 shrink-0 rounded border-border-strong text-primary focus:ring-ring"
+          checked={on}
+          disabled={!on && reason !== ''}
+          aria-describedby={reason !== '' ? 'wiz-connections-reason' : undefined}
+          onChange={(e) => set('mcp_connections_enabled', e.target.checked)}
+        />
+        <label htmlFor="wiz-connections" className="text-sm font-medium text-fg">
+          Let people connect AI assistants with their own account
+        </label>
+      </div>
+      {reason !== '' && (
+        <p id="wiz-connections-reason" role="note" className="text-sm text-warning-fg">{reason}</p>
+      )}
+    </div>
+  )
+}
+
+// ── Step 5: old-password reset window ────────────────────────────────────────
 function PasswordsStep({ settings, get, set, extra }: StepProps) {
   const stored = typeof settings.password_rehash_grace_days === 'number' ? settings.password_rehash_grace_days : 30
   const days = typeof get('password_rehash_grace_days') === 'number' ? (get('password_rehash_grace_days') as number) : stored
   const n = extra.oldPasswordAccounts
   return (
     <div className="space-y-3">
-      <p className="text-sm text-gray-700">
+      <p className="text-sm text-fg-soft">
         1.3.0 saves passwords in a stronger form. An account is upgraded the next time its owner signs in. Once the window
         below has passed since 1.3.0 first started, anyone whose password is still in the old form must reset it before
         signing in. Administrators are exempt, so the instance cannot lock itself out. The default is 30 days.
       </p>
-      <p className="text-sm text-gray-700">Currently: {stored} days.</p>
+      <p className="text-sm text-fg-soft">Currently: {stored} days.</p>
       {n !== undefined && (
-        <p className="text-sm text-gray-700">
+        <p className="text-sm text-fg-soft">
           {n === 0
             ? 'No enabled account is still on an old password.'
             : `${n} ${n === 1 ? 'account is' : 'accounts are'} still on an old password.`}{' '}
@@ -182,13 +236,54 @@ function PasswordsStep({ settings, get, set, extra }: StepProps) {
           onChange={(e) => set('password_rehash_grace_days', Math.min(365, Math.max(0, parseInt(e.target.value, 10) || 0)))}
           onBlur={() => { if (days < 1) set('password_rehash_grace_days', 1) }}
         />
-        <span className="text-sm text-gray-500">days</span>
+        <span className="text-sm text-fg-faint">days</span>
       </div>
     </div>
   )
 }
 
-// ── Step 5: guest file uploads (#536) ────────────────────────────────────────
+// ── Step 6: copy recipients and guests (design 3.2) ──────────────────────────
+const COPY_KEYS = ['ticket_cc_enabled', 'guest_submission_enabled', 'guest_cc_enabled']
+
+// Off after an upgrade, like the connections switch: nothing here turns it on
+// unless the box is ticked and Next is pressed. Copy recipients are mailed, so
+// the server refuses either switch while email is not set up, and says so.
+function CopyRecipientsStep({ settings, get, set }: StepProps) {
+  const on = get('ticket_cc_enabled') === true
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-fg-soft">
+        New in 1.3.0: a ticket can copy other people. Copied people are emailed each reply, and a copied person without
+        an account can read and reply from a link in their email. Off by default after an upgrade.
+      </p>
+      <p className="text-sm text-fg-soft">
+        Currently: copy recipients are {settings.ticket_cc_enabled === true ? 'on' : 'off'}.
+      </p>
+      <div className="flex items-start gap-2">
+        <input
+          id="wiz-copy-recipients"
+          type="checkbox"
+          className="mt-0.5 h-4 w-4 shrink-0 rounded border-border-strong text-primary focus:ring-ring"
+          checked={on}
+          onChange={(e) => set('ticket_cc_enabled', e.target.checked)}
+        />
+        <label htmlFor="wiz-copy-recipients" className="text-sm font-medium text-fg">
+          Allow copy recipients on tickets
+        </label>
+      </div>
+      <GuestPositionGroup
+        value={guestPositionOf(get)}
+        onChange={(writes) => Object.entries(writes).forEach(([k, v]) => set(k, v))}
+      />
+      <p className="text-sm text-fg-soft">
+        Uploads from copied people are a separate switch, off by default. It is not on this page: turn on Allow file
+        uploads from copy recipients under System, General, Tickets, once copy recipients are on.
+      </p>
+    </div>
+  )
+}
+
+// ── Step 7: guest file uploads (#536) ────────────────────────────────────────
 const GUEST_UPLOAD_KEYS = [
   'guest_attachments_enabled',
   'guest_attachment_max_mb',
@@ -196,44 +291,62 @@ const GUEST_UPLOAD_KEYS = [
   'guest_attachment_uploads_per_hour',
 ]
 
-// Guest uploads do nothing while guest submission is off, so the step is only
-// part of the wizard when it is on.
-const guestSubmissionOn = (settings: Settings) => settings.guest_submission_enabled === true
+// Uploads go through a guest link, so the step is only part of the wizard while
+// guest links of some kind are allowed: guest submission, or copy recipients only.
+// Read through the draft, so choosing that on the copy step brings it in.
+const guestLinksOn = (get: (key: string) => unknown) => guestLinksAllowed(get)
 
 function GuestUploadsStep({ settings, get, set }: StepProps) {
   const on = get('guest_attachments_enabled') === true
   const num = (key: string, fallback: number | undefined) =>
     typeof get(key) === 'number' ? (get(key) as number) : fallback
+  // The per-file limit (#673) is the slider's top. Nothing about it changed on
+  // upgrade, so the wizard shows the stored figure and offers no control.
+  const limitMB = shownAttachmentMaxMB(settings.attachment_max_mb)
+  // The guest's switch is effective only in guest submission (S8). The three
+  // limits are shared with copied people's uploads, so they follow either switch.
+  const submission = get('guest_submission_enabled') === true
+  const guestOn = submission && on
+  const copyOn = get('ticket_cc_enabled') === true && get('ticket_cc_attachments_enabled') === true
+  const limitsOn = guestOn || copyOn
   return (
     <div className="space-y-3">
-      <p className="text-sm text-gray-700">
+      <p className="text-sm text-fg-soft">
         In 1.2, a guest could upload files through the API whenever guest submission was on. 1.3.0 switches that off
         until you turn it on here. Uploads are scanned and held to the same rules as everyone else&rsquo;s, and are
         download-only. Skip this step to keep them off.
       </p>
-      <p className="text-sm text-gray-700">
+      <p className="text-sm text-fg-soft">
         Currently: guest uploads are {settings.guest_attachments_enabled === true ? 'on' : 'off'}.
       </p>
       <div className="flex items-start gap-2">
         <input
           id="wiz-guest-uploads"
           type="checkbox"
-          className="mt-0.5 h-4 w-4 shrink-0 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+          className="mt-0.5 h-4 w-4 shrink-0 rounded border-border-strong text-primary focus:ring-ring"
           checked={on}
+          disabled={!submission}
           onChange={(e) => set('guest_attachments_enabled', e.target.checked)}
         />
-        <label htmlFor="wiz-guest-uploads" className="text-sm font-medium text-gray-900">
+        <label htmlFor="wiz-guest-uploads" className="text-sm font-medium text-fg">
           Guests may attach files
         </label>
       </div>
-      <p className="text-sm text-gray-500">
-        The largest file can never exceed this instance&rsquo;s own attachment maximum of 25 MB.
+      {!submission && (
+        <p className="text-sm text-fg-faint">
+          Available with guest submission only. Uploads from copied people are switched on separately, under System,
+          General, Tickets.
+        </p>
+      )}
+      <p className="text-sm text-fg-faint">
+        The largest file a guest may attach. It can never exceed the per-file limit for every upload, {limitMB} MB, set
+        under System → File Attachments.
       </p>
       <GuestSizeSlider
         value={num('guest_attachment_max_mb', undefined)}
         onChange={(v) => set('guest_attachment_max_mb', v)}
-        instanceMaxMB={25}
-        disabled={!on}
+        instanceMaxMB={limitMB}
+        disabled={!limitsOn}
       />
       <div className="flex flex-wrap gap-x-8 gap-y-4">
         <BoundedNumberInput
@@ -243,7 +356,7 @@ function GuestUploadsStep({ settings, get, set }: StepProps) {
           max={50}
           value={num('guest_attachment_max_per_ticket', 5) as number}
           onChange={(v) => set('guest_attachment_max_per_ticket', v)}
-          disabled={!on}
+          disabled={!limitsOn}
         />
         <BoundedNumberInput
           label="Uploads per guest link per hour"
@@ -252,7 +365,7 @@ function GuestUploadsStep({ settings, get, set }: StepProps) {
           max={30}
           value={num('guest_attachment_uploads_per_hour', 3) as number}
           onChange={(v) => set('guest_attachment_uploads_per_hour', v)}
-          disabled={!on}
+          disabled={!limitsOn}
         />
       </div>
     </div>
@@ -264,8 +377,10 @@ const STEPS: Step[] = [
   { title: 'Weekly check for new releases', keys: ['update_check_enabled'], Body: UpdateCheckStep },
   { title: 'Staff email notifications', keys: STAFF_EMAIL_KEYS, Body: StaffEmailStep },
   { title: 'Staff API keys', keys: ['staff_can_create_api_keys', 'api_key_max_lifetime_years'], Body: ApiKeysStep },
+  { title: 'AI assistant connections', keys: ['mcp_connections_enabled'], Body: ConnectionsStep },
   { title: 'Reset window for old passwords', keys: ['password_rehash_grace_days'], Body: PasswordsStep },
-  { title: 'Guest file uploads', keys: GUEST_UPLOAD_KEYS, when: guestSubmissionOn, Body: GuestUploadsStep },
+  { title: 'Copy recipients', keys: COPY_KEYS, Body: CopyRecipientsStep },
+  { title: 'Guest file uploads', keys: GUEST_UPLOAD_KEYS, when: guestLinksOn, Body: GuestUploadsStep },
 ]
 
 export function AfterUpgradePage() {
@@ -280,6 +395,8 @@ export function AfterUpgradePage() {
   // Neither of these is needed to answer a step; a failure just leaves its note out.
   const { data: warnings } = useQuery({ queryKey: ['security-warnings'], queryFn: getSecurityWarnings, retry: false })
   const { data: upgrade } = useQuery({ queryKey: ['admin', 'post-upgrade'], queryFn: getPostUpgrade, retry: false })
+  // Whether BASE_URL can be given to an assistant (same read and key as the settings pages).
+  const { data: policy } = useQuery({ queryKey: ['admin', 'settings', 'policy'], queryFn: getSettingsPolicy, staleTime: Infinity, retry: false })
 
   const save = useMutation({ mutationFn: (patch: Settings) => updateSettings(patch) })
 
@@ -289,17 +406,17 @@ export function AfterUpgradePage() {
   }, [index, settings])
 
   if (!settings) {
-    return <div className="p-6 text-sm text-gray-500">Loading…</div>
+    return <div className="p-6 text-sm text-fg-faint">Loading…</div>
   }
 
-  const steps = STEPS.filter((s) => !s.when || s.when(settings))
+  const get = (key: string) => (key in draft ? draft[key] : settings[key])
+  const steps = STEPS.filter((s) => !s.when || s.when(get))
   const step = steps[index]
   const last = index === steps.length - 1
   // The one step that can drop out, and the reason, said on the final step so
   // an administrator is not left wondering where guest uploads went.
   const guestStepHidden = steps.length < STEPS.length
 
-  const get = (key: string) => (key in draft ? draft[key] : settings[key])
   const set = (key: string, value: unknown) => setDraft((d) => ({ ...d, [key]: value }))
   const unset = (...keys: string[]) =>
     setDraft((d) => Object.fromEntries(Object.entries(d).filter(([k]) => !keys.includes(k))))
@@ -331,20 +448,20 @@ export function AfterUpgradePage() {
   }
 
   return (
-    <div className="flex min-h-dvh items-start justify-center bg-gray-50 p-4">
+    <div className="flex min-h-dvh items-start justify-center bg-canvas p-4">
       <Card className="w-full max-w-lg">
         <CardHeader>
           <h1 className="text-xl font-semibold tracking-tight">After upgrading to 1.3.0</h1>
-          <p className="mt-1 text-sm text-gray-500">
+          <p className="mt-1 text-sm text-fg-faint">
             A few things changed. Each step shows what your install does today. Next saves a change; Skip leaves the
             setting as it is. You will not be asked again.
           </p>
         </CardHeader>
         <CardContent className="space-y-4">
-          <p aria-live="polite" className="text-xs font-medium uppercase tracking-wider text-gray-400">
+          <p aria-live="polite" className="text-xs font-medium uppercase tracking-wider text-fg-faint">
             Step {index + 1} of {steps.length}
           </p>
-          <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold text-gray-900 focus:outline-none">
+          <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold text-fg focus:outline-none">
             {step.title}
           </h2>
           <step.Body
@@ -353,15 +470,15 @@ export function AfterUpgradePage() {
             get={get}
             set={set}
             unset={unset}
-            extra={{ oldPasswordAccounts: upgrade?.old_password_accounts, emailEnabled: warnings?.email?.enabled }}
+            extra={{ oldPasswordAccounts: upgrade?.old_password_accounts, emailEnabled: warnings?.email?.enabled, connectionsBaseURL: policy?.connections_base_url }}
           />
           {last && guestStepHidden && (
-            <p className="text-sm text-gray-500">
-              Guest file uploads stay off. They need guest submission, which is off; turn it on under Settings, General,
-              Submissions, and the upload switch and limits appear there.
+            <p className="text-sm text-fg-faint">
+              Guest file uploads stay off. They need guest submission, and it is off; turn it on under System, Guest Access,
+              and the upload switch appears there.
             </p>
           )}
-          {error && <p role="alert" className="break-words text-sm text-red-600">{error}</p>}
+          {error && <p role="alert" className="break-words text-sm text-danger-fg">{error}</p>}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
             <Button type="button" variant="outline" disabled={index === 0 || save.isPending} onClick={() => { setError(''); setIndex(index - 1) }}>
               Back

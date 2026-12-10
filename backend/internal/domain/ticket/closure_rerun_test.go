@@ -95,7 +95,7 @@ func TestResolveAsDuplicate_RetryDoesNotKeepTheLinkFoundByTheRolledBackAttempt(t
 	svc := h.rerunService(t, func() { delete(h.store.links, src.ID) })
 
 	agent := uuid.New()
-	_, err := svc.ResolveAsDuplicate(context.Background(), src.ID, target.ID, "dup",
+	_, err := resolveAsDuplicateAs(svc, context.Background(), src.ID, target.ID, "dup",
 		ticket.Actor{UserID: &agent, Role: user.RoleStaff})
 	require.NoError(t, err)
 

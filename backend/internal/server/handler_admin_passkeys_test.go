@@ -8,6 +8,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
 // #615: an administrator can list and remove ONE passkey of another user, and
@@ -18,16 +20,16 @@ func adminPasskeysPath(userID uuid.UUID) string {
 	return "/api/v1/admin/users/" + userID.String() + "/passkeys"
 }
 
-// seedPasskeys gives the user two keys and returns their ids, in the order made.
+// seedPasskeys gives the user two keys and returns their ids, first made first.
+// The ids are looked up by credential id: the list order of two keys made in
+// one transaction is not defined (see keyIDOfUser).
 func seedPasskeys(t *testing.T, h *harness, userID uuid.UUID) (first, second uuid.UUID) {
 	t.Helper()
 	ctx := context.Background()
-	require.NoError(t, h.passkeyStore.Create(ctx, passkeyFor(userID, "key-one-"+userID.String())))
-	require.NoError(t, h.passkeyStore.Create(ctx, passkeyFor(userID, "key-two-"+userID.String())))
-	creds, err := h.passkeyStore.ListByUser(ctx, userID)
-	require.NoError(t, err)
-	require.Len(t, creds, 2)
-	return creds[0].ID, creds[1].ID
+	one, two := []byte("key-one-"+userID.String()), []byte("key-two-"+userID.String())
+	require.NoError(t, h.passkeyStore.Create(ctx, passkeyFor(userID, string(one))))
+	require.NoError(t, h.passkeyStore.Create(ctx, passkeyFor(userID, string(two))))
+	return keyIDOfUser(t, h, userID, one), keyIDOfUser(t, h, userID, two)
 }
 
 func TestAdminListPasskeys_ShowsTheUsersKeys(t *testing.T) {
@@ -44,7 +46,7 @@ func TestAdminListPasskeys_ShowsTheUsersKeys(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(body, &got))
 	require.Len(t, got, 2)
-	require.Equal(t, []uuid.UUID{first, second}, []uuid.UUID{got[0].ID, got[1].ID})
+	require.ElementsMatch(t, []uuid.UUID{first, second}, []uuid.UUID{got[0].ID, got[1].ID})
 	require.Equal(t, "Test key", got[0].Name)
 
 	// Nobody's secret material is in it, same as /me/passkeys.
@@ -116,7 +118,9 @@ func TestAdminRemovePasskey_CredentialOfAnotherUserIsNotFoundAndNothingHappens(t
 	ctx := context.Background()
 	seedPasskeys(t, h, h.staffID)
 	theirs, _ := seedPasskeys(t, h, h.userID)
-	staff := staffPasswordLogin(t, h)
+	// The account holds keys, so its session must prove one (World B: a password
+	// sign-in is asked for the factor whatever the setting says).
+	staff := verifiedSession(t, h, h.staffID, user.RoleStaff)
 	s := loggedInAdmin(t, h)
 
 	res, body := s.send(t, http.MethodDelete, adminPasskeysPath(h.staffID)+"/"+theirs.String(), nil)
@@ -140,7 +144,7 @@ func TestAdminRemovePasskey_OwnKeyIsRefusedAndPointsToTheAccountPage(t *testing.
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	mine, _ := seedPasskeys(t, h, h.adminID)
-	s := loggedInAdmin(t, h)
+	s := verifiedSession(t, h, h.adminID, user.RoleAdmin)
 
 	res, body := s.send(t, http.MethodDelete, adminPasskeysPath(h.adminID)+"/"+mine.String(), nil)
 	require.Equal(t, http.StatusConflict, res.StatusCode, "body: %s", body)
@@ -210,9 +214,9 @@ func TestAdminUpdateUser_ResetMFAOnYourselfIsRefused(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
-	enrollMFA(t, ctx, h.userSvc, h.adminID)
+	enrollMFA(t, ctx, h.userStore, h.adminID)
 	seedPasskeys(t, h, h.adminID)
-	s := loggedInAdmin(t, h)
+	s := verifiedSession(t, h, h.adminID, user.RoleAdmin)
 
 	res, body := s.send(t, http.MethodPatch, "/api/v1/admin/users/"+h.adminID.String(),
 		map[string]any{"reset_mfa": true, "display_name": "Renamed"})

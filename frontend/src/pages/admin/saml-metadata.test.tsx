@@ -12,6 +12,7 @@ import { useAuthStore } from '@/store/auth'
 
 vi.mock('@tanstack/react-router', () => ({
   useRouterState: () => ({ location: { pathname: '/admin/settings' } }),
+  useBlocker: () => ({ status: 'idle' }),
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   Link: ({ to, children, ...rest }: any) => (
     <a href={to} {...rest}>
@@ -20,7 +21,7 @@ vi.mock('@tanstack/react-router', () => ({
   ),
 }))
 
-import { SettingsPage } from './SettingsPage'
+import { AuthenticationSettingsPage } from './settings/AuthenticationSettingsPage'
 
 const XML = '<?xml version="1.0"?>\n<EntityDescriptor entityID="https://idp.example.com"/>'
 const XML2 = '<EntityDescriptor entityID="https://other.example.com"/>'
@@ -34,7 +35,10 @@ beforeEach(() => {
     metadata_url: '',
     metadata_xml: XML,
     cert_pem: CERT,
+    cert_not_after: '2036-11-24T12:00:00Z',
+    cert_generated: true,
     sp_metadata_url: 'https://hd.example.com/api/v1/auth/saml/metadata',
+    sp_acs_url: 'https://hd.example.com/api/v1/auth/saml/acs',
   }
   useAuthStore.setState({
     user: {
@@ -48,7 +52,7 @@ beforeEach(() => {
     },
   })
   vi.spyOn(api, 'get').mockImplementation(((url: string) => {
-    if (url === '/admin/settings') return Promise.resolve({ data: { saml_enabled: true } })
+    if (url === '/admin/settings') return Promise.resolve({ data: { saml_enabled: false } })
     if (url === '/admin/saml') return Promise.resolve({ data: samlConfig })
     if (url === '/admin/security-warnings') return Promise.resolve({ data: { insecure_secrets: [] } })
     if (url === '/site') return Promise.resolve({ data: {} })
@@ -61,9 +65,9 @@ afterEach(() => vi.restoreAllMocks())
 
 async function openSAML() {
   const user = userEvent.setup()
-  renderWithQuery(<SettingsPage />)
-  await screen.findByRole('heading', { name: 'Settings' })
-  await user.click(screen.getByRole('button', { name: 'Authentication' }))
+  renderWithQuery(<AuthenticationSettingsPage />)
+  await screen.findByRole('heading', { name: 'Authentication' })
+  await waitFor(() => expect(screen.queryByRole('status', { name: 'Loading' })).toBeNull())
   await screen.findByRole('button', { name: 'Save SAML config' })
   return user
 }
@@ -100,7 +104,7 @@ describe('SAML IdP metadata', () => {
 
     await user.click(screen.getByRole('button', { name: 'Save SAML config' }))
     await waitFor(() => expect(put).toHaveBeenCalled())
-    expect(put).toHaveBeenCalledWith('/admin/saml', { metadata_url: '', metadata_xml: XML, cert_pem: CERT })
+    expect(put).toHaveBeenCalledWith('/admin/saml', { metadata_url: '', metadata_xml: XML })
     // The key is write-only: a save that did not touch it must leave it out.
     expect(Object.keys(put.mock.calls[0][1] as object)).not.toContain('key_pem')
   })
@@ -121,7 +125,7 @@ describe('SAML IdP metadata', () => {
     await waitFor(() => expect(put).toHaveBeenCalled())
     // Left out or sent as the saved URL, the server would refuse the save
     // with saml_metadata_conflict.
-    expect(put).toHaveBeenCalledWith('/admin/saml', { metadata_url: '', metadata_xml: XML2, cert_pem: CERT })
+    expect(put).toHaveBeenCalledWith('/admin/saml', { metadata_url: '', metadata_xml: XML2 })
   })
 
   it('sends the URL and clears the XML when saving in URL mode', async () => {
@@ -136,7 +140,6 @@ describe('SAML IdP metadata', () => {
     expect(put).toHaveBeenCalledWith('/admin/saml', {
       metadata_url: 'https://idp.example.com/metadata',
       metadata_xml: '',
-      cert_pem: CERT,
     })
   })
 

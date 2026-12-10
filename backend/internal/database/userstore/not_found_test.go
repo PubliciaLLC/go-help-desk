@@ -24,12 +24,12 @@ import (
 //
 // :execrows plus a rows-affected check closes it at the one place both
 // callers already share.
-func TestClearMFA_ReportsNotFoundForANonexistentUser(t *testing.T) {
+func TestClearFactors_ReportsNotFoundForANonexistentUser(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	store := userstore.New(dbgen.New(db.SQL))
+	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
 
-	err := store.ClearMFA(context.Background(), uuid.New())
+	_, err := store.ClearFactors(context.Background(), uuid.New(), nil, user.ConnReasonMFAReset)
 
 	require.Error(t, err, "clearing MFA on an id that matches no row must fail, not silently succeed")
 	require.True(t, errors.Is(err, user.ErrNotFound), "got %v, want it to wrap user.ErrNotFound", err)
@@ -40,7 +40,7 @@ func TestClearMFA_ReportsNotFoundForANonexistentUser(t *testing.T) {
 func TestUpdateProfile_ReportsNotFoundForANonexistentUser(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	store := userstore.New(dbgen.New(db.SQL))
+	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
 
 	err := store.UpdateProfile(context.Background(), uuid.New(), "new@test.local", "New")
 
@@ -50,10 +50,35 @@ func TestUpdateProfile_ReportsNotFoundForANonexistentUser(t *testing.T) {
 func TestAdminSetPassword_ReportsNotFoundForANonexistentUser(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	store := userstore.New(dbgen.New(db.SQL))
+	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
 
-	err := store.AdminSetPassword(context.Background(), uuid.New(), "$2a$10$somehashsomehashsomehashsomehashsomehash")
+	err := store.AdminSetPassword(context.Background(), uuid.New(), "$2a$10$somehashsomehashsomehashsomehashsomehash", nil, false)
 
 	require.Error(t, err, "resetting the password of an id that matches no row must fail, not silently succeed")
 	require.True(t, errors.Is(err, user.ErrNotFound), "got %v, want it to wrap user.ErrNotFound", err)
+}
+
+// The owner's own password change on an account deleted under it is not found,
+// not a silent success: the statement returns no row for a deleted account,
+// and the change is not written. Only a race reaches it.
+func TestSetPasswordHash_ReportsNotFoundForADeletedAccount(t *testing.T) {
+	db, closeDB := testutil.NewDB(t)
+	defer closeDB()
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
+	defer rollback()
+	store := userstore.New(q).WithKey(testAtRestKey())
+	ctx := context.Background()
+	u := user.User{ID: uuid.New(), Email: "gone-" + uuid.NewString() + "@test.local", DisplayName: "Gone",
+		Role: user.RoleStaff, PasswordHash: "$2a$10$theoldhashtheoldhashtheoldhashtheoldhash"}
+	require.NoError(t, store.Create(ctx, u))
+	_, err := tx.ExecContext(ctx, `UPDATE users SET deleted_at = now() WHERE id = $1`, u.ID)
+	require.NoError(t, err)
+
+	for _, disconnect := range []bool{false, true} {
+		_, err := store.SetPasswordHash(ctx, u.ID, "$2a$10$anewhashanewhashanewhashanewhashanewhas", proofOf(u), disconnect)
+		require.True(t, errors.Is(err, user.ErrNotFound), "disconnect_apps=%v: got %v, want user.ErrNotFound", disconnect, err)
+	}
+	var stored string
+	require.NoError(t, tx.QueryRowContext(ctx, `SELECT password_hash FROM users WHERE id = $1`, u.ID).Scan(&stored))
+	require.Equal(t, u.PasswordHash, stored)
 }

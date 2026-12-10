@@ -11,18 +11,22 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"slices"
 	"syscall"
 	"time"
 
 	"github.com/gorilla/sessions"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/publiciallc/go-help-desk/backend/internal/atrest"
 	"github.com/publiciallc/go-help-desk/backend/internal/config"
 	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/adminstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/atreststore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/authstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/cannedresponsestore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/categorystore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/connectionstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/customfieldstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/emailtemplatestore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/groupstore"
@@ -33,6 +37,8 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/replyindex"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/reputationstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/sessionstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/setupstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/siteiconstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/slastore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/tagstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/ticketstore"
@@ -41,20 +47,22 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/webauthnstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/cannedresponse"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/category"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/group"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/passwordreset"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/plugin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/registration"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/report"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/sla"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/tag"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/mcp"
-	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 	"github.com/publiciallc/go-help-desk/backend/internal/server"
 	"github.com/publiciallc/go-help-desk/backend/internal/server/notify"
 	"github.com/publiciallc/go-help-desk/backend/internal/ui"
@@ -88,6 +96,15 @@ func main() {
 		code := prepareReplySearchCommand(ctx, os.Args[2:], os.Stdout)
 		stop()
 		os.Exit(code)
+	}
+	if len(os.Args) > 1 && slices.Contains(secretsSubcommands, os.Args[1]) {
+		// Operator commands on the secrets at rest: one run, then exit, so a
+		// refused or failed change never starts a server (see secrets.go).
+		if err := secretsCommand(context.Background(), os.Args[1], os.Args[2:], os.Stdout); err != nil {
+			slog.Error(os.Args[1], "error", err)
+			os.Exit(1)
+		}
+		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "unlock" {
 		var email string
@@ -150,9 +167,28 @@ func runSLASweepTick(
 	return true, res, err
 }
 
+// schedulerContext is the context every scheduled job runs under: ctx, made
+// cancellable, and stamped once with the door "system" so the audit entries the
+// jobs write say so. ctx itself is not stamped: a write that nobody gave a door
+// to stays NULL in the trail and is never mistaken for the scheduler's.
+func schedulerContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithCancel(audit.WithProvenance(ctx, audit.Provenance{Via: audit.ViaSystem}))
+}
+
 // autoCloseBatch is the page size for the auto-close sweep. Resolved tickets
 // past the reopen window flip to Closed on each tick.
 const autoCloseBatch = 500
+
+// secretsKey derives the at-rest key from SESSION_SECRET. It touches no
+// database, so run calls it before the migrations: a secret too short for the
+// key stops the start with the schema untouched.
+func secretsKey(cfg *config.Config) (*atrest.Key, error) {
+	key, err := atrest.DeriveKey(cfg.SessionSecret)
+	if err != nil {
+		return nil, fmt.Errorf("deriving secrets key: %w", err)
+	}
+	return key, nil
+}
 
 func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -200,6 +236,15 @@ func run() error {
 			"fix", "generate real values with: openssl rand -base64 32")
 	}
 
+	// ── Secrets key ───────────────────────────────────────────────────────────
+	// After the logger, so a refusal is a JSON ERROR line like every other
+	// fatal start, and before the database is touched: a SESSION_SECRET too
+	// short for the key stops the start with the schema as it was.
+	atKey, err := secretsKey(cfg)
+	if err != nil {
+		return err
+	}
+
 	// ── Database ─────────────────────────────────────────────────────────────
 	// Run migrations before opening the pool so the schema is always current.
 	migrated, err := database.MigrateReport(ctx, database.MigrateURL(cfg.DatabaseURL))
@@ -208,7 +253,7 @@ func run() error {
 	}
 	slog.Info(migrated.String(), "from", migrated.From, "to", migrated.To)
 
-	pool, err := database.New(ctx, cfg.DatabaseURL)
+	pool, err := database.New(ctx, cfg.DatabaseURL, "go-help-desk")
 	if err != nil {
 		return fmt.Errorf("connecting to database: %w", err)
 	}
@@ -217,6 +262,27 @@ func run() error {
 	// sqlc requires a database/sql-compatible interface; wrap the pgxpool.
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	q := dbgen.New(sqlDB)
+
+	// ── Secrets at rest ────────────────────────────────────────────────────────
+	// Before any store or listener: a SESSION_SECRET that does not open the
+	// stored secrets stops the start, and changes nothing (see atreststore).
+	atRep, err := atreststore.Open(ctx, sqlDB, atKey)
+	if err != nil {
+		return fmt.Errorf("checking secrets at rest: %w", err)
+	}
+	if atRep.Created {
+		slog.Info("secrets at rest: key check written", "key_id", atRep.KeyID)
+	}
+	if atRep.Rekeyed {
+		slog.Warn("stored secrets key changed; no stored secrets were affected", "key_id", atRep.KeyID)
+	}
+	if atRep.Sealed > 0 {
+		slog.Info("secrets at rest: stored secrets sealed", "count", atRep.Sealed)
+	}
+	if len(atRep.Unreadable) > 0 {
+		slog.Warn("secrets at rest: stored secrets cannot be read and read as unset",
+			"count", len(atRep.Unreadable), "locations", atRep.Unreadable)
+	}
 
 	// ── JWT Secret ─────────────────────────────────────────────────────────────
 	// Resolve the JWT signing key. If cfg.JWTSecret is 32+ bytes, use it as-is.
@@ -237,14 +303,14 @@ func run() error {
 	}
 
 	// ── Stores ────────────────────────────────────────────────────────────────
-	uStore := userstore.NewWithDB(q, sqlDB)
-	tStore := ticketstore.New(q)
+	uStore := userstore.NewWithDB(q, sqlDB).WithKey(atKey)
+	tStore := ticketstore.NewWithDB(q, sqlDB)
 	cStore := categorystore.New(q)
 	gStore := groupstore.New(q)
-	aStore := adminstore.New(q)
+	aStore := adminstore.NewWithDB(q, sqlDB).WithKey(atKey)
 	auStore := auditstore.New(q)
 	slStore := slastore.New(q)
-	authStore := authstore.NewWithDB(q, sqlDB)
+	authStore := authstore.NewWithDB(q, sqlDB).WithKey(atKey)
 	cfStore := customfieldstore.New(q, sqlDB)
 	regStore := registrationstore.New(q)
 	crStore := cannedresponsestore.New(q)
@@ -257,7 +323,7 @@ func run() error {
 	// adminSvc supplies the deadline after which an old password hash is
 	// refused at sign-in (#453).
 	adminSvc := admin.NewService(aStore)
-	userSvc := user.NewService(uStore, user.WithAuditStore(auStore), user.WithPasswordExpiry(adminSvc))
+	userSvc := user.NewService(uStore, auth.KeyCeiling, user.WithAuditStore(auStore), user.WithPasswordExpiry(adminSvc))
 	categorySvc := category.NewService(cStore)
 	groupSvc := group.NewService(gStore)
 	tagSvc := tag.NewService(tagStore)
@@ -288,7 +354,7 @@ func run() error {
 
 	// slaPolicySvc is always created so the admin blade can manage policies
 	// regardless of whether SLA enforcement is active.
-	slaPolicySvc := sla.NewService(slStore)
+	slaPolicySvc := sla.NewService(slStore, nil)
 
 	// slaSvc is always wired into the ticket service now — never nil. What
 	// used to gate it (cfg.SLAEnabled, decided once here at boot) and what
@@ -305,7 +371,7 @@ func run() error {
 	// off) is still reported — the ticket service treats these as non-fatal
 	// and drops them, and domain code does not log, so without this wrapper
 	// they would vanish entirely.
-	slaSvc := ticket.SLAService(newLoggingSLA(newGatedSLA(sla.NewService(slStore), adminSvc, slog.Default()), slog.Default()))
+	slaSvc := ticket.SLAService(newLoggingSLA(newGatedSLA(sla.NewService(slStore, nil), adminSvc, slog.Default()), slog.Default()))
 
 	// SLA_ENABLED is a startup-time convenience only: DESIGN.md documents it
 	// as a way to pre-enable the feature so a fresh instance works from first
@@ -372,7 +438,7 @@ func run() error {
 	// "Forgot password" queues its request on the same outbox channel as signup
 	// verification; the send-time step is the server's (SendPasswordReset), wired
 	// below once it exists. The link's host is BASE_URL, never the request's.
-	passwordResetSvc := passwordreset.NewService(passwordresetstore.New(q), userSvc, emailDisp, dispatcher, auStore,
+	passwordResetSvc := passwordreset.NewService(passwordresetstore.NewWithDB(q, sqlDB), userSvc, emailDisp, dispatcher, auStore,
 		adminSvc.SAMLEnabled, cfg.BaseURL, slog.Default())
 
 	// ── Plugin registry ───────────────────────────────────────────────────────
@@ -392,6 +458,10 @@ func run() error {
 	// The dispatcher is for what is not a change to a ticket: the guest's link
 	// resend.
 	ticketSvc := ticket.NewService(tStore, tStore, dispatcher, auStore, txRunner, slaSvc)
+	// The SLA sweep stamps what it finds and raises its event in one
+	// transaction through the same runner (#670), so it is built here, after
+	// txRunner. The policy service above never sweeps.
+	slaSweeper := sla.NewService(slStore, txRunner)
 	// The SLA re-match a priority change makes is gated on the same live
 	// toggle as AttachPolicy (#443).
 	ticketSvc.SetSLAEnabled(slaToggle(adminSvc, slog.Default()))
@@ -430,19 +500,9 @@ func run() error {
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   auth.SecureCookies(cfg.BaseURL),
-	})
+	}).WithDB(sqlDB)
 
-	apiKeyLookup := authmw.APIKeyAuthFunc(func(ctx context.Context, hashed string) (auth.APIKey, user.User, error) {
-		key, err := authStore.GetByHash(ctx, hashed)
-		if err != nil {
-			return auth.APIKey{}, user.User{}, err
-		}
-		u, err := userSvc.GetByID(ctx, key.UserID)
-		if err != nil {
-			return auth.APIKey{}, user.User{}, err
-		}
-		return key, u, nil
-	})
+	apiKeyLookup := server.APIKeyLookup(authStore, userSvc)
 
 	// ── HTTP server ───────────────────────────────────────────────────────────
 	// Passkeys. The relying party is derived from BASE_URL: a credential is
@@ -452,6 +512,13 @@ func run() error {
 	// startup (#494); see configurePasskeys.
 	passkeyStore := webauthnstore.NewWithDB(q, sqlDB)
 	passkeySvc, passkeyReason := configurePasskeys(cfg.BaseURL, adminSvc.SiteName(ctx), slog.Default())
+
+	// MCP connections. The issuer is BASE_URL's origin with its default
+	// port dropped (server.Issuer, not canonicalOrigin); "" when BASE_URL cannot
+	// be an issuer, in which case connections stay off whatever the setting says.
+	issuer, _ := server.Issuer(cfg.BaseURL)
+	connectionSvc := connection.NewService(connectionstore.New(q), connectionstore.NewRunner(sqlDB),
+		connection.Config{Issuer: issuer}, time.Now)
 
 	srv := server.New(
 		cfg,
@@ -472,6 +539,7 @@ func run() error {
 		authStore,
 		registrationSvc,
 		cannedResponseSvc,
+		report.NewService(tStore),
 		// The verdict cache. The provider and the API key are not passed:
 		// both are settings an operator can change while this process runs,
 		// so they are read per request. The Budget that holds the counters is
@@ -483,9 +551,15 @@ func run() error {
 		server.WithPasskeysUnavailable(passkeyReason),
 		server.WithEmailHealth(outboxStore),
 		server.WithEmailTemplates(emailTemplates, emailDisp),
+		server.WithSiteIcons(siteiconstore.NewWithDB(sqlDB)),
 		server.WithWebhookRedeliverer(webhookDisp),
 		server.WithPasswordReset(passwordResetSvc),
+		server.WithSetupStore(setupstore.New(q, sqlDB)),
+		server.WithConnections(connectionSvc),
 	)
+
+	// What the start found about the stored secrets, for the security warnings.
+	srv.SetSecretsAtRest(atRep)
 
 	srv.InitSAML(ctx)
 	if err := srv.InitOIDC(ctx); err != nil {
@@ -493,36 +567,27 @@ func run() error {
 	}
 
 	// ── MCP server (mounted under /mcp) ───────────────────────────────────────
-	// srv supplies the visibility rule: MCP applies the same authority model as
-	// the REST API rather than a second copy of it.
-	// The last srv is the routing rule, the same one REST uses (Server.Routing).
-	mcpSrv := mcp.New(ticketSvc, adminSvc.TicketPrefix, srv, categorySvc, srv, srv).
-		WithReopenWindowDays(adminSvc.ReopenWindowDays).
-		WithCustomFields(customFieldSvc).
-		WithSLAEnabled(adminSvc.SLAEnabled)
+	// srv supplies the doors (create, reply, follow-up, list, view): the tools
+	// call the functions REST's handlers call, so MCP applies the same rules as the
+	// REST API rather than a second copy of them. The prefix, on-behalf and
+	// routing arguments are the doors' now and are not passed.
+	mcpSrv := mcp.New(ticketSvc, srv, categorySvc).
+		WithCustomFields(customFieldSvc)
 
-	mux := http.NewServeMux()
-	// Wrapped, never bare: Handler() authenticates nothing on its own, and this
-	// mux sits outside srv's middleware chain. Mounted directly, every MCP tool
-	// was reachable with no credentials.
+	// Wrapped, never bare: Handler() authenticates nothing on its own, and the
+	// root mux sits outside srv's middleware chain. Mounted directly, every MCP
+	// tool was reachable with no credentials.
 	mcpHandler := srv.ProtectMCP(mcpSrv.Handler())
-	// "/mcp" must be registered as well as "/mcp/": the mux answers an exact
-	// "/mcp" with a 307 to "/mcp/" before any handler runs, so without this line
-	// the Streamable HTTP endpoint is redirected ahead of the auth chain, and
-	// clients that do not re-POST across a redirect cannot connect. The CI smoke
-	// check on /mcp reads 307 instead of 401 if it goes missing.
-	mux.Handle("/mcp", mcpHandler)  // Streamable HTTP
-	mux.Handle("/mcp/", mcpHandler) // /mcp/ (Streamable HTTP alias), /mcp/sse, /mcp/message
-	mux.Handle("/api/", srv)
-	mux.Handle("/health", srv)
-	mux.Handle("/", server.NewSPAHandler(ui.FS()))
+	// NewRootMux holds the paths (/mcp and /mcp/, /api/, /health, the OAuth and
+	// discovery endpoints, the SPA); the tests build the same mux.
+	mux := server.NewRootMux(srv, mcpHandler, server.NewSPAHandler(ui.FS(), srv.ShellHead, cfg.BaseURL))
 
 	// Expired rows stop authenticating the moment they expire — GetSession
 	// filters on expires_at — so this is housekeeping, not a security control.
 	// Without it the table grows by one row per login forever, and the OIDC
 	// login redirect writes a row per cookieless hit before anyone has
 	// authenticated at all.
-	sweepCtx, stopSweep := context.WithCancel(ctx)
+	sweepCtx, stopSweep := schedulerContext(ctx)
 	defer stopSweep()
 
 	// The outbox worker. Only the email channel carries guest links, so only
@@ -533,7 +598,7 @@ func run() error {
 		// A change's row is split here, first, into the requester's mail and
 		// one mail per staff member (#506); every other row goes on to be sent.
 		notify.NewChangeSplitter(
-			notify.NewStaffMailDispatcher(notify.NewGuestLinkDispatcher(emailDisp, srv.PrepareGuestLink), userSvc, srv),
+			notify.NewEmailChannel(emailDisp, userSvc, srv, srv.PrepareGuestLink, srv.PrepareCCMail),
 			outboxStore, func() { outboxWorker.Wake() },
 			userSvc, groupSvc, tStore, adminSvc.StaffEmailOverrides, slog.Default()),
 		webhookDisp,
@@ -616,20 +681,23 @@ func run() error {
 						return enabled
 					},
 					func(ctx context.Context, now time.Time) (sla.SweepResult, error) {
-						return slaPolicySvc.SweepBreaches(ctx, tStore, now)
+						// sla_alerts_enabled is read per tick; a failed read
+						// skips the tick (sweepSLA) rather than stamp silently.
+						return sweepSLA(ctx, adminSvc.SLAAlertsEnabled,
+							func(ctx context.Context, now time.Time, announce bool) (sla.SweepResult, error) {
+								return slaSweeper.SweepBreaches(ctx, tStore, now, announce)
+							}, now)
 					}, time.Now())
 				if !ran {
 					continue
 				}
 				if err != nil {
 					// Partial failures are joined; res is still meaningful.
-					slog.WarnContext(sweepCtx, "sweeping SLA breaches failed", "error", err,
-						"evaluated", res.Evaluated, "stamped", res.Stamped)
+					slog.WarnContext(sweepCtx, "sweeping SLA crossings failed", "error", err,
+						"evaluated", res.Evaluated, "stamped", res.Stamped,
+						"announced", res.Announced, "stale", res.Stale)
 				}
-				if res.Stamped > 0 {
-					slog.InfoContext(sweepCtx, "stamped SLA breaches",
-						"evaluated", res.Evaluated, "stamped", res.Stamped)
-				}
+				logSLASweep(sweepCtx, slog.Default(), res)
 			}
 		}
 	}()
@@ -680,16 +748,23 @@ func run() error {
 		}
 	}()
 
+	// Expired MCP connection rows: requests, tokens, connections, clients. Its
+	// own goroutine, like the rate-limit sweep above and unlike the session
+	// ticker, whose `continue` can starve what comes after it. Expiry is
+	// enforced when a row is read, so this is housekeeping.
+	go runConnectionCleanup(sweepCtx, slog.Default(), connectionCleanupEvery, connectionCleanupTimeout, connectionSvc)
+
+	// Say what the OAuth rate limits are keyed by, once, when connections are on.
+	srv.LogConnectionsNotice(ctx, slog.Default())
+
 	// The audit-log retention sweep (#129, #331): see runAuditRetention.
 	emitAuditRetentionLog(slog.Default(), adminSvc.AuditRetentionDays(sweepCtx))
 	go runAuditRetention(sweepCtx, slog.Default(), auditRetentionFirstRun, auditRetentionEvery,
 		adminSvc.AuditRetentionDays, auStore.DeleteOlderThan)
 
 	httpSrv := &http.Server{
-		Addr: fmt.Sprintf(":%d", cfg.HTTPPort),
-		// Wraps everything, including the SPA: the orphaned pre-rename cookie
-		// should be cleared on whatever request the browser makes first.
-		Handler:      authmw.ExpireLegacySession(auth.SecureCookies(cfg.BaseURL), mux),
+		Addr:         fmt.Sprintf(":%d", cfg.HTTPPort),
+		Handler:      mux,
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 30 * time.Second,
 		IdleTimeout:  120 * time.Second,
@@ -704,12 +779,28 @@ func run() error {
 		shutdownDone <- httpSrv.Shutdown(shutdownCtx)
 	}()
 
+	// The origin guard locks out an install whose BASE_URL is not the address
+	// people type, and nothing in the application can fix that, so the log says
+	// what it accepts (DESIGN: API hardening -> One request policy).
+	emitOriginLine(slog.Default(), srv.AcceptedOrigin(), cfg.BaseURL)
+
 	slog.Info("go-help-desk listening", "port", cfg.HTTPPort)
 	if err := httpSrv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("http server: %w", err)
 	}
 
 	return <-shutdownDone
+}
+
+// emitOriginLine says at startup which origin browser requests are accepted
+// from, or that BASE_URL has none. Separated from run() so the text can be
+// tested without a config or a database.
+func emitOriginLine(log *slog.Logger, accepted, baseURL string) {
+	if accepted != "" {
+		log.Info("browser requests are accepted only from " + accepted + " (BASE_URL); requests from any other origin are refused")
+		return
+	}
+	log.Warn("BASE_URL has no usable origin: every request that carries an Origin header is refused", "base_url", baseURL)
 }
 
 // emitScanWarning says whether this instance is scanning attachments, and on
@@ -760,4 +851,48 @@ func appEnvNotice(set bool) (string, bool) {
 		return "", false
 	}
 	return "APP_ENV is set but has no effect; it is ignored", true
+}
+
+// connectionCleanupEvery is how often the MCP connection housekeeping runs. Not
+// a setting.
+const connectionCleanupEvery = 10 * time.Minute
+
+// connectionCleanupTimeout is the most one cleanup pass may take. A statement
+// that hangs must not stop the housekeeping for good: the pass is cut off and
+// the next tick runs again.
+const connectionCleanupTimeout = 2 * time.Minute
+
+// connectionCleaner is what runConnectionCleanup needs of connection.Service.
+type connectionCleaner interface {
+	Cleanup(ctx context.Context) error
+}
+
+// runConnectionCleanup calls Cleanup every `every` until ctx is done, with no
+// run at start: the first pass is one interval after boot. Each pass gets
+// `timeout` and no more. Cleanup runs each of its statements whatever the
+// others do and returns the failures joined; each one is logged at WARN on its
+// own so the log names the statement.
+func runConnectionCleanup(ctx context.Context, log *slog.Logger, every, timeout time.Duration, c connectionCleaner) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			runCtx, cancel := context.WithTimeout(ctx, timeout)
+			err := c.Cleanup(runCtx)
+			cancel()
+			if err == nil {
+				continue
+			}
+			if joined, ok := err.(interface{ Unwrap() []error }); ok {
+				for _, e := range joined.Unwrap() {
+					log.WarnContext(ctx, "cleaning up MCP connections failed", "error", e)
+				}
+				continue
+			}
+			log.WarnContext(ctx, "cleaning up MCP connections failed", "error", err)
+		}
+	}
 }

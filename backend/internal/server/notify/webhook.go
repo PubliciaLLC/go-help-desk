@@ -110,6 +110,10 @@ type EventSource interface {
 	// is public. It reports false for a missing, deleted or internal reply, and
 	// never returns the text of a note.
 	PublicReplyBody(ctx context.Context, ticketID, replyID uuid.UUID) (string, bool, error)
+	// Placement reads the names behind the ids of a ticket state (category, type,
+	// item, group, assignee) as they are now, in one statement, for the Slack and
+	// Teams ticket.created message. A level that is not set or is gone is "".
+	Placement(ctx context.Context, st notification.TicketState) (notification.Placement, error)
 }
 
 // EventRewriter is implemented by an outbox that can replace the event of a
@@ -310,11 +314,12 @@ func (d *WebhookDispatcher) admits(ctx context.Context, hook authstore.WebhookCo
 // of the change is one it lists (subscribedKind), and gets one row for the
 // change, however many kinds match (#506, ruling 6).
 //
-// The per-hook row ids derive from the fan-out row's id, and the outbox
-// ignores a repeated id, so running this again after a crash (between queueing
-// and settling) reuses the same delivery ids. That stops a row still waiting
-// from being queued twice; a row already sent and deleted would be queued
-// again, with the same X-GHD-Delivery, which a receiver can drop.
+// The rows are queued and the fan-out row is taken in one transaction (Split,
+// as the email split is, #513), so a fan-out that fails part way queues nothing
+// and is tried again whole, and one that committed is never run again: a repeat
+// finds the fan-out row gone. The per-hook row ids derive from the fan-out row's
+// id. A per-hook row that was sent but not settled before a crash is still sent
+// again once its lease expires, with the same X-GHD-Delivery.
 //
 // Each row holds the event as that hook needs it (rowFor): never an address,
 // and for a raw hook no content at all.
@@ -326,7 +331,7 @@ func (d *WebhookDispatcher) fanOut(ctx context.Context, ev notification.Event) e
 		return fmt.Errorf("listing enabled webhooks: %w", err)
 	}
 	parent := RowID(ctx)
-	var first error
+	var rows []notification.NewRow
 	for _, hook := range hooks {
 		if d.paused(ctx, hook) {
 			continue
@@ -346,21 +351,19 @@ func (d *WebhookDispatcher) fanOut(ctx context.Context, ev notification.Event) e
 		perHook.TargetURLHash = urlHash(hook.URL)
 		row, err := encodeEvent(perHook)
 		if err != nil {
-			first = errors.Join(first, fmt.Errorf("encoding event for webhook %s: %w", hook.ID, err))
-			continue
+			return fmt.Errorf("encoding event for webhook %s: %w", hook.ID, err)
 		}
 		id := uuid.New()
 		if parent != uuid.Nil {
 			id = uuid.NewSHA1(parent, hook.ID[:])
 		}
-		if err := d.queue.Outbox.Enqueue(ctx, id, "webhook", row); err != nil {
-			first = errors.Join(first, err)
-		}
+		rows = append(rows, notification.NewRow{ID: id, Channel: "webhook", Event: row})
 	}
+	err = queueChildren(ctx, d.queue.Outbox, parent, rows)
 	if d.queue.Wake != nil {
 		d.queue.Wake()
 	}
-	return first
+	return err
 }
 
 // deliverQueued makes one attempt at one hook's row. nil settles the row
@@ -420,6 +423,7 @@ func (d *WebhookDispatcher) deliverQueued(ctx context.Context, ev notification.E
 		d.markDropped(ctx, hook.ID, DropFilter)
 		return nil
 	}
+	ev = d.withPlacement(ctx, hook, ev)
 	// rawBody re-marshals an event that was just decoded from JSON, so this
 	// cannot fail in practice and has no test; the mark is here so that if it
 	// ever does, the entry does not stay on "retrying".
@@ -461,6 +465,30 @@ func (d *WebhookDispatcher) deliverQueued(ctx context.Context, ev notification.E
 		err = &notification.RetryAfterError{Err: err, After: retryAfter}
 	}
 	return err
+}
+
+// withPlacement fills in the names a Slack or Teams ticket.created message
+// shows, from the ids the row holds, as they are at this attempt. The row keeps
+// ids only; nothing read here is stored.
+//
+// The lines are an addition to a message that is complete without them, so a
+// read that fails (or no source wired) sends the message without them and logs
+// it, rather than failing the attempt: a database that cannot answer one select
+// must not hold a notification back, and a failed attempt would leave the row's
+// content in the outbox past the scrub, which runs only after a failed POST.
+func (d *WebhookDispatcher) withPlacement(ctx context.Context, hook authstore.WebhookConfig, ev notification.Event) notification.Event {
+	if !showsPlacement(Format(hook.PayloadFormat)) || ev.Type != notification.EventTicketCreated ||
+		ev.Ticket == nil || d.queue == nil || d.queue.Source == nil {
+		return ev
+	}
+	p, err := d.queue.Source.Placement(ctx, *ev.Ticket)
+	if err != nil {
+		d.log.WarnContext(ctx, "webhook message sent without its category and assignee: names could not be read",
+			"webhook_id", hook.ID, "ticket_id", ev.TicketID, "error", err)
+		return ev
+	}
+	ev.Placement = &p
+	return ev
 }
 
 // shouldRetry reports whether another attempt could plausibly do better:
@@ -634,15 +662,33 @@ func (d *WebhookDispatcher) scrubFailedRow(ctx context.Context, ev notification.
 	}
 }
 
-// Signature headers on outbound webhooks. Both carry the same HMAC-SHA256
-// value while consumers migrate.
+// Signature headers on outbound webhooks. A hook with a secret carries all of
+// them; a hook without one carries none.
 const (
-	// SignatureHeader is the header to verify.
+	// SignatureV2Header is the header to verify:
+	// "sha256=" + hex(HMAC-SHA256(secret, TimestampHeader + "." + DeliveryHeader + "." + body)).
+	// Unlike the body-only signature it covers the delivery id and the time of
+	// the attempt, so a captured request cannot be replayed under another id
+	// and a receiver can refuse a stale one. Each retry signs anew: the same
+	// delivery id, a new timestamp.
+	SignatureV2Header = "X-GHD-Signature-V2"
+
+	// TimestampHeader is the attempt's time, in unix seconds, as signed in
+	// SignatureV2Header.
+	TimestampHeader = "X-GHD-Timestamp"
+
+	// SignatureHeader is HMAC-SHA256 of the body alone.
+	//
+	// Deprecated: signs the body only, so it can be replayed. Verify
+	// SignatureV2Header. Kept, unchanged, so consumers that have not moved keep
+	// validating; remove in a future release.
 	SignatureHeader = "X-GHD-Signature"
 
-	// LegacySignatureHeader predates the rename from Open Help Desk. Kept so
-	// existing consumers keep validating; remove in a future release once
-	// they have moved to SignatureHeader.
+	// LegacySignatureHeader predates the rename from Open Help Desk and carries
+	// the same value as SignatureHeader.
+	//
+	// Deprecated: body-only, like SignatureHeader, and the older name. Verify
+	// SignatureV2Header. Remove in a future release.
 	LegacySignatureHeader = "X-OHD-Signature"
 )
 
@@ -686,11 +732,21 @@ func (d *WebhookDispatcher) post(ctx context.Context, hook authstore.WebhookConf
 		// obvious cause on theirs, so sending only the new name would be a
 		// silent breakage discovered days later.
 		//
-		// SignatureHeader is the one to verify. LegacySignatureHeader is
-		// deprecated and should be removed once consumers have moved; it is a
-		// duplicate of the same value, not a second scheme.
+		// SignatureHeader and LegacySignatureHeader are deprecated (body-only,
+		// replayable) and should be removed once consumers have moved to
+		// SignatureV2Header; they are one value under two names, not a second
+		// scheme.
 		req.Header.Set(SignatureHeader, "sha256="+sig)
 		req.Header.Set(LegacySignatureHeader, "sha256="+sig)
+
+		// The scheme to verify: the signature covers this attempt's time and
+		// the delivery id as well as the body, so a captured request cannot be
+		// replayed later or under another id. The timestamp is the attempt's
+		// own, so a retry signs anew.
+		ts := strconv.FormatInt(at.Unix(), 10)
+		req.Header.Set(TimestampHeader, ts)
+		req.Header.Set(SignatureV2Header,
+			"sha256="+hmacSHA256(hook.Secret, []byte(ts+"."+deliveryID.String()+"."+string(payload))))
 	}
 	resp, err := d.client.Do(req)
 	if err != nil {

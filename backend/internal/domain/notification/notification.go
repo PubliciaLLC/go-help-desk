@@ -69,7 +69,46 @@ const (
 	EventStaffAssigned         EventType = "staff.assigned"
 	EventStaffRequesterReplied EventType = "staff.requester_replied"
 	EventStaffReopened         EventType = "staff.reopened"
+
+	// EventStaffSLABreached and EventStaffSLAAtRisk are the mail a staff member
+	// gets from an sla.breached or sla.at_risk event (#670), made the same way
+	// and, like the three above, never webhook events.
+	EventStaffSLABreached EventType = "staff.sla_breached"
+	EventStaffSLAAtRisk   EventType = "staff.sla_at_risk"
+
+	// EventSLABreached and EventSLAAtRisk are raised only by the SLA sweep
+	// (#670), at most one per ticket per pass: the sweep has just stamped a
+	// breach, or a target reaching 80%. Their Payload carries targets (and
+	// at_risk_targets on a breach), policy_id and record_id, and no actor.
+	EventSLABreached EventType = "sla.breached"
+	EventSLAAtRisk   EventType = "sla.at_risk"
+
+	// EventTicketCCAdded names a copy recipient being added (#696). It is
+	// internal: the "you were copied" mail and the requester's notice are rows
+	// made from it, and no hook is ever told of it, so it is in neither
+	// KindOrder nor WebhookEvents.
+	EventTicketCCAdded EventType = "ticket.cc_added"
 )
+
+// IsSLA reports whether e is one of the two events the SLA sweep raises.
+func (e EventType) IsSLA() bool { return e == EventSLABreached || e == EventSLAAtRisk }
+
+// SLATarget names one of a ticket's two SLA targets, as an event lists it.
+type SLATarget string
+
+const (
+	SLATargetResponse   SLATarget = "response"
+	SLATargetResolution SLATarget = "resolution"
+)
+
+// SLAAlert is what an SLA event says, as enums: the targets that breached and
+// the ones that reached 80% while still outstanding, each in the order response
+// then resolution. A typed field, not Payload keys, because email never reads
+// Payload.
+type SLAAlert struct {
+	Breached []SLATarget `json:"breached,omitempty"`
+	AtRisk   []SLATarget `json:"at_risk,omitempty"`
+}
 
 // Event carries the data for a single lifecycle event on a ticket.
 type Event struct {
@@ -113,6 +152,42 @@ type Event struct {
 	// stores it. Excluded from JSON like GuestLink: the webhook body is
 	// unchanged.
 	FollowUp bool `json:"-"`
+
+	// SLA is what an sla.breached or sla.at_risk event says (#670), for the
+	// staff mail that names the targets. Nil on every other event. Stored by
+	// the outbox codec like FollowUp and excluded from JSON like it: the
+	// webhook body carries the same facts as Payload keys.
+	SLA *SLAAlert `json:"-"`
+
+	// Copy recipients (#696), ids only: an address is read when the mail is
+	// sent. CCMail are the copies mailed about this change (the writer of a
+	// reply excluded by the splitter); CCAdded are the copies this change added;
+	// CCNotifyRequester asks that the requester be told a copy was added on
+	// their behalf; CCWriter is the copy who wrote the change, uuid.Nil for none.
+	// Excluded from JSON: the webhook body does not change.
+	CCMail            []uuid.UUID `json:"-"`
+	CCAdded           []uuid.UUID `json:"-"`
+	CCNotifyRequester bool        `json:"-"`
+	// CCRequesterGuest says the requester of a CCNotifyRequester notice is a guest,
+	// so the notice names the request page (/track) and not a sign-in link. Stored
+	// by the outbox codec; excluded from JSON like the rest of the copy fields.
+	CCRequesterGuest bool      `json:"-"`
+	CCWriter         uuid.UUID `json:"-"`
+	// CCFromCopy is set when a copy, acting as itself, made the change: the domain
+	// sets it on the change, and the splitter copies it onto each copy row, which
+	// is then charged to the copy budget (R2). A staff member who holds a copy row
+	// is CCWriter but does not set it (SF-1).
+	CCFromCopy bool `json:"-"`
+	// CCStaff are the staff accounts the change mails, set on a copy's row by the
+	// splitter, so a copy who is one of them is not mailed twice (S3).
+	CCStaff []uuid.UUID `json:"-"`
+	// CCReadOnly is set on a copy's mail at send time, never stored: the copy
+	// reads the ticket and cannot reply, so its mail ends with the notice.
+	CCReadOnly bool `json:"-"`
+	// CCAddedByRequester is set on a copy's mail at send time, never stored: the
+	// copy's row was added by the requester (not by staff), so its notice names
+	// the person who opened the ticket rather than the help desk (S5).
+	CCAddedByRequester bool `json:"-"`
 
 	// Kinds is everything that happened in the change this event announces,
 	// as the existing event names, in KindOrder (#506). Consumers match on it:
@@ -182,6 +257,13 @@ type Event struct {
 	Subject    string `json:"-"`
 	StatusName string `json:"-"`
 
+	// Placement is the names of where a new ticket landed, for the Slack and
+	// Teams ticket.created message. Unlike Subject it is never queued: the
+	// outbox row holds the ids (Ticket) and the dispatcher reads the names when
+	// it builds the message, on every attempt. Nil means "not read", which a
+	// renderer shows as nothing at all, never as "unassigned".
+	Placement *Placement `json:"-"`
+
 	// TargetWebhook, when set, makes the event a delivery to that one hook
 	// instead of an announcement to all of them: the webhook channel's queued
 	// row is first fanned out into one row per subscribed hook, so each hook
@@ -208,6 +290,15 @@ type TicketState struct {
 	TypeID          *uuid.UUID `json:"type_id,omitempty"`
 	ItemID          *uuid.UUID `json:"item_id,omitempty"`
 	ReopenCount     int        `json:"reopen_count,omitempty"`
+}
+
+// Placement is the names behind the ids of a TicketState: the classification
+// and who holds the ticket. Display names only, as an administrator sees them in
+// the help desk. A level that is not set, or whose row is gone, is "": the
+// caller cannot tell the two apart and does not need to.
+type Placement struct {
+	Category, Type, Item string
+	Group, Assignee      string
 }
 
 // AllKinds is what the event announces: its Kinds, or just its Type when it

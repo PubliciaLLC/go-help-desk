@@ -83,4 +83,14 @@ type Store interface {
 	// tried again, so it must not keep state. An id that names no definition is
 	// simply absent from decide's map.
 	SetValues(ctx context.Context, ticketID uuid.UUID, entries map[uuid.UUID]string, decide func(defs map[uuid.UUID]FieldDef) (map[uuid.UUID]string, error)) error
+
+	// SetValuesAudited is SetValues for a person editing a ticket: decide is also
+	// given the values the ticket holds for the entries' fields, read in the same
+	// transaction after the lock, and returns the audit entries for what it lets
+	// through along with what to write. The entries are written in the same
+	// transaction as the values: an entry committed apart from the change it
+	// describes is not a history, and a change committed without its entry is not
+	// one either. decide can run more than once (see SetValues), so it must not
+	// keep state.
+	SetValuesAudited(ctx context.Context, ticketID uuid.UUID, entries map[uuid.UUID]string, decide func(defs map[uuid.UUID]FieldDef, held map[uuid.UUID]string) (write map[uuid.UUID]string, entries []audit.Entry, err error)) error
 }

@@ -12,9 +12,26 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/sessions"
+	"github.com/publiciallc/go-help-desk/backend/internal/apierr"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
+
+// The two Authorization schemes this server authenticates. APIKeyAuth and
+// BearerAuth read them and SessionAuth steps aside for them, so the three
+// agree by sharing the constants. Any further middleware that reads an
+// Authorization scheme (ConnectionAuth reads Bearer) uses these too.
+const (
+	apiKeyScheme = "ApiKey "
+	bearerScheme = "Bearer "
+)
+
+// hasExplicitCredential reports whether the request names a machine credential
+// in its Authorization header.
+func hasExplicitCredential(r *http.Request) bool {
+	h := r.Header.Get("Authorization")
+	return strings.HasPrefix(h, apiKeyScheme) || strings.HasPrefix(h, bearerScheme)
+}
 
 type contextKey string
 
@@ -22,20 +39,31 @@ const actorKey contextKey = "actor"
 
 // Actor is attached to request context by the auth middleware.
 type Actor struct {
-	UserID    uuid.UUID
+	UserID uuid.UUID
+	// SessionID is the session row that authenticated this request. Set by
+	// SessionAuth only; empty for a machine credential.
+	SessionID string
 	Role      user.Role
 	MFAPassed bool
 	// FactorVerified: see auth.SessionData. Never set for machine
 	// credentials, which are refused on the factor routes regardless.
 	FactorVerified bool
+	// PasskeyOwed and PasskeyHeld: see auth.SessionData.
+	PasskeyOwed, PasskeyHeld bool
 	// MustChangePassword: the account was unlocked from the server console
 	// and still holds the password it was handed (#497). Set only from a
 	// session; a machine credential is not signed in with a password.
 	MustChangePassword bool
 	// PasswordChangeNeedsNoFactor: see auth.SessionData.
 	PasswordChangeNeedsNoFactor bool
-	ClientID                    string // non-empty for OAuth2 bearer token requests
-	Scopes                      []string
+	// CleanupOnly: see auth.SessionData. Set by SessionAuth and nothing else;
+	// a machine credential is never a restricted session.
+	CleanupOnly bool
+	// ProvedAt: see auth.SessionData. Copied by SessionAuth and nothing else; a
+	// machine credential has none, and RequireRecentAuth refuses it by Machine.
+	ProvedAt time.Time
+	ClientID string // non-empty for OAuth2 bearer token requests
+	Scopes   []string
 	// Machine marks an API key or OAuth client — a credential acting on a
 	// person's behalf rather than the person themselves.
 	//
@@ -49,6 +77,18 @@ type Actor struct {
 	// APIKeyID is the key that authenticated this request. Zero for sessions
 	// and OAuth clients.
 	APIKeyID uuid.UUID
+
+	// OAuthClientRowID is the oauth_clients row of the client that authenticated
+	// this request: the id the audit trail names a client by. Zero for sessions
+	// and API keys. ClientID above stays the client's public id.
+	OAuthClientRowID uuid.UUID
+
+	// ConnectionGrantID is the MCP connection (oauth_grants row) whose access
+	// token authenticated this request: non-zero for a connection token and for
+	// nothing else. It is the connection, not the token, because tokens rotate
+	// and the connection is what the person approved and can revoke; the audit
+	// trail and the stream cap name the connection. Only ConnectionAuth sets it.
+	ConnectionGrantID uuid.UUID
 }
 
 // GetActor retrieves the Actor from the request context. Returns nil if not set.
@@ -57,16 +97,40 @@ func GetActor(r *http.Request) *Actor {
 	return v
 }
 
+// WithActor returns ctx carrying a as the request's actor. It is for a layer that
+// acts for the caller in a narrower role: a copy recipient's request is a user
+// role on the ticket, whatever the account's role (P1).
+func WithActor(ctx context.Context, a *Actor) context.Context {
+	return context.WithValue(ctx, actorKey, a)
+}
+
 func setActor(r *http.Request, a *Actor) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), actorKey, a))
 }
 
+// LogoutPath is the one route that may reach its handler when the session cannot
+// be read (see SessionAuth), so that the handler can expire the cookie.
+const LogoutPath = "/api/v1/auth/local/logout"
+
 // SessionAuth reads the session cookie and attaches an Actor to the context.
 // Requests without a valid session are passed through unchanged — use
 // RequireRole downstream to gate specific endpoints.
+//
+// A request whose Authorization header names an API key or a bearer token
+// never reads the cookie: the credential the caller chose wins, and a
+// bad one authenticates nobody rather than falling back to the session. A
+// browser tool that adds a key on a page where its user happens to be signed
+// in then acts with the key's reach, not the person's whole one. Any other
+// scheme is not ours and changes nothing: a reverse proxy doing HTTP Basic
+// makes the browser send "Authorization: Basic" on every request, and the
+// session must still count.
 func SessionAuth(store sessions.Store) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if hasExplicitCredential(r) {
+				next.ServeHTTP(w, r)
+				return
+			}
 			_, cookieErr := r.Cookie(auth.SessionName)
 			session, err := store.Get(r, auth.SessionName)
 			slog.Debug("session auth",
@@ -75,7 +139,20 @@ func SessionAuth(store sessions.Store) func(http.Handler) http.Handler {
 				"store_err", err,
 				"is_new", session.IsNew,
 			)
-			if err != nil || session.IsNew {
+			if err != nil {
+				// Logout answers this fault itself, so it can still expire the cookie:
+				// the person asked to sign out. Nothing else is let through.
+				if r.Method == http.MethodPost && r.URL.EscapedPath() == LogoutPath {
+					next.ServeHTTP(w, r)
+					return
+				}
+				// A session that cannot be read is a fault, not a signed-out browser:
+				// answering it as "no session" would send the person to sign in.
+				slog.ErrorContext(r.Context(), "reading the session failed; refusing", "error", err)
+				apierr.Write(w, http.StatusInternalServerError, "internal_error", "an internal error occurred")
+				return
+			}
+			if session.IsNew {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -108,9 +185,14 @@ func SessionAuth(store sessions.Store) func(http.Handler) http.Handler {
 
 			next.ServeHTTP(w, setActor(r, &Actor{
 				UserID:         sd.UserID,
+				SessionID:      session.ID,
 				Role:           sd.Role,
 				MFAPassed:      sd.MFAPassed,
 				FactorVerified: sd.FactorVerified,
+				PasskeyOwed:    sd.PasskeyOwed,
+				PasskeyHeld:    sd.PasskeyHeld,
+				ProvedAt:       sd.ProvedAt,
+				CleanupOnly:    sd.CleanupOnly,
 
 				MustChangePassword:          sd.MustChangePassword,
 				PasswordChangeNeedsNoFactor: sd.PasswordChangeNeedsNoFactor,
@@ -120,15 +202,19 @@ func SessionAuth(store sessions.Store) func(http.Handler) http.Handler {
 }
 
 // APIKeyAuthFunc is the callback used to look up an API key by its hashed token.
-// It returns the key and the owning user. Return a non-nil error to reject.
-type APIKeyAuthFunc func(ctx context.Context, hashed string) (auth.APIKey, user.User, error)
+// It returns the key and the owning user. found is false for a key that does not
+// exist or whose owner is gone; err is a fault and nothing else. A fault is a
+// 500, never "no such key": an outage must not look like a revoked credential.
+type APIKeyAuthFunc func(ctx context.Context, hashed string) (key auth.APIKey, owner user.User, found bool, err error)
 
 // OAuthClientLookupFunc resolves an OAuth client by its client ID, together
 // with the service user it acts as, in one round trip. BearerAuth calls it on
 // every request so that deleting a client revokes its outstanding tokens;
 // without it a token stays valid for its full hour no matter what the
-// administrator does, which is not a revocation mechanism at all.
-type OAuthClientLookupFunc func(ctx context.Context, clientID string) (auth.OAuthClient, user.User, error)
+// administrator does, which is not a revocation mechanism at all. found is false
+// for a client that does not exist or whose service user is gone; err is a fault
+// and nothing else, answered 500.
+type OAuthClientLookupFunc func(ctx context.Context, clientID string) (client auth.OAuthClient, owner user.User, found bool, err error)
 
 // APIKeyMarkUsedFunc is called inline, once the request is authenticated, to
 // update last_used_at; see APIKeyAuth.
@@ -143,6 +229,14 @@ const apiKeyUsedGranularity = 5 * time.Minute
 
 // APIKeyAuth reads "Authorization: ApiKey <token>" and attaches the owning
 // user as the actor. A nil lookup function means API key auth is disabled.
+//
+// A key whose owner's role may hold no scope at all (a requester) authenticates
+// nobody (C-03). Requesters never own keys: the lifecycle statements and
+// migration 000072 delete them, and this refuses any that gets past both. The
+// check is deliberately NOT in BearerAuth: a service user set to the user role
+// is a requester's integration by design, and the user-consented connection tokens act at
+// their owner's current role. A key is the person's own credential and follows
+// what the person's role may hold; a client is its own principal.
 //
 // markUsed, when set, records the use in last_used_at. It runs detached from the
 // request's cancellation (a client that hangs up must not drop it, as with the
@@ -161,14 +255,18 @@ func APIKeyAuth(lookup APIKeyAuthFunc, markUsed APIKeyMarkUsedFunc) func(http.Ha
 				return
 			}
 			raw := r.Header.Get("Authorization")
-			const prefix = "ApiKey "
-			if !strings.HasPrefix(raw, prefix) {
+			if !strings.HasPrefix(raw, apiKeyScheme) {
 				next.ServeHTTP(w, r)
 				return
 			}
-			hashed := auth.HashToken(raw[len(prefix):])
-			key, u, err := lookup(r.Context(), hashed)
+			hashed := auth.HashToken(raw[len(apiKeyScheme):])
+			key, u, found, err := lookup(r.Context(), hashed)
 			if err != nil {
+				slog.ErrorContext(r.Context(), "looking up an API key failed; refusing", "error", err)
+				apierr.Write(w, http.StatusInternalServerError, "internal_error", "an internal error occurred")
+				return
+			}
+			if !found {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -182,6 +280,10 @@ func APIKeyAuth(lookup APIKeyAuthFunc, markUsed APIKeyMarkUsedFunc) func(http.Ha
 			// touched, so without this the disable cut the browser off and
 			// left the scriptable, longer-lived credential working.
 			if !u.IsActive() {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if len(auth.ScopesForRole(string(u.Role))) == 0 {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -223,7 +325,7 @@ func RequireScope(required auth.Scope) func(http.Handler) http.Handler {
 				// No actor at all is RequireRole's to answer, not ours; saying
 				// "insufficient scope" to an anonymous caller would tell them
 				// the route exists and misname why they were refused.
-				http.Error(w, `{"error":{"code":"unauthorized","message":"authentication required"}}`, http.StatusUnauthorized)
+				apierr.Write(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 				return
 			}
 			if !a.Machine {
@@ -231,11 +333,8 @@ func RequireScope(required auth.Scope) func(http.Handler) http.Handler {
 				return
 			}
 			if !auth.Allows(a.Scopes, required) {
-				// The scope name is from a fixed vocabulary with no quotes or
-				// backslashes, so it cannot break the JSON literal.
-				http.Error(w, fmt.Sprintf(
-					`{"error":{"code":"insufficient_scope","message":"this credential does not carry the %s scope"}}`,
-					required), http.StatusForbidden)
+				apierr.Write(w, http.StatusForbidden, "insufficient_scope",
+					fmt.Sprintf("this credential does not carry the %s scope", required))
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -261,11 +360,11 @@ func DenyMachineCredentials(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a := GetActor(r)
 		if a == nil {
-			http.Error(w, `{"error":{"code":"unauthorized","message":"authentication required"}}`, http.StatusUnauthorized)
+			apierr.Write(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 			return
 		}
 		if a.Machine {
-			http.Error(w, `{"error":{"code":"session_required","message":"this action requires a signed-in session, not an API key or OAuth client"}}`, http.StatusForbidden)
+			writeSessionRequired(w)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -303,6 +402,10 @@ func RequireResource(resource string) func(http.Handler) http.Handler {
 // user. Machine stays true, so scopes are enforced and the routes that change
 // how an account authenticates stay closed to it even though it now has a
 // user id.
+//
+// Unlike APIKeyAuth it serves a service user whose role holds no scopes: that
+// is a requester's integration, acting at the requester's reach. See the note
+// on APIKeyAuth (C-03).
 func BearerAuth(jwtSecret string, lookup OAuthClientLookupFunc) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -311,12 +414,11 @@ func BearerAuth(jwtSecret string, lookup OAuthClientLookupFunc) func(http.Handle
 				return
 			}
 			raw := r.Header.Get("Authorization")
-			const prefix = "Bearer "
-			if !strings.HasPrefix(raw, prefix) {
+			if !strings.HasPrefix(raw, bearerScheme) {
 				next.ServeHTTP(w, r)
 				return
 			}
-			claims, err := auth.VerifyAccessToken(raw[len(prefix):], jwtSecret)
+			claims, err := auth.VerifyAccessToken(raw[len(bearerScheme):], jwtSecret)
 			if err != nil {
 				next.ServeHTTP(w, r)
 				return
@@ -329,8 +431,13 @@ func BearerAuth(jwtSecret string, lookup OAuthClientLookupFunc) func(http.Handle
 				next.ServeHTTP(w, r)
 				return
 			}
-			c, u, err := lookup(r.Context(), claims.ClientID)
+			c, u, found, err := lookup(r.Context(), claims.ClientID)
 			if err != nil {
+				slog.ErrorContext(r.Context(), "looking up an OAuth client failed; refusing", "error", err)
+				apierr.Write(w, http.StatusInternalServerError, "internal_error", "an internal error occurred")
+				return
+			}
+			if !found {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -362,8 +469,11 @@ func BearerAuth(jwtSecret string, lookup OAuthClientLookupFunc) func(http.Handle
 				Role:      u.Role,
 				MFAPassed: true,
 				ClientID:  claims.ClientID,
-				Scopes:    claims.Scopes,
-				Machine:   true,
+				// The row's own id, which is what a credential is named by
+				// (ClientID is the public one).
+				OAuthClientRowID: c.ID,
+				Scopes:           claims.Scopes,
+				Machine:          true,
 			}))
 		})
 	}
@@ -380,11 +490,11 @@ func RequireRole(roles ...user.Role) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			a := GetActor(r)
 			if a == nil {
-				http.Error(w, `{"error":{"code":"unauthorized","message":"authentication required"}}`, http.StatusUnauthorized)
+				apierr.Write(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 				return
 			}
 			if _, ok := allowed[a.Role]; !ok {
-				http.Error(w, `{"error":{"code":"forbidden","message":"insufficient permissions"}}`, http.StatusForbidden)
+				apierr.Write(w, http.StatusForbidden, "forbidden", "insufficient permissions")
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -392,7 +502,23 @@ func RequireRole(roles ...user.Role) func(http.Handler) http.Handler {
 	}
 }
 
-const passwordChangeRequired = `{"error":{"code":"password_change_required","message":"the password must be changed before anything else"}}`
+// writeSessionRequired is the refusal for a machine credential on a route that
+// needs a person's session. One text, so the router's and the step-up rule's
+// answers cannot drift apart.
+func writeSessionRequired(w http.ResponseWriter) {
+	apierr.Write(w, http.StatusForbidden, "session_required", SessionRequiredMessage)
+}
+
+// SessionRequiredMessage is the words of a session_required refusal. The server
+// writes them too, for a capability refusal (capability.ErrSessionRequired), so
+// the two cannot drift apart.
+const SessionRequiredMessage = "this action requires a signed-in session, not an API key or OAuth client"
+
+// writePasswordChangeRequired is the refusal for a session that still owes the
+// password change.
+func writePasswordChangeRequired(w http.ResponseWriter) {
+	apierr.Write(w, http.StatusForbidden, "password_change_required", "the password must be changed before anything else")
+}
 
 // RequirePasswordCurrent refuses a session that still owes the password change
 // the server console's unlock command imposed (#497). It is for the routes
@@ -401,11 +527,19 @@ const passwordChangeRequired = `{"error":{"code":"password_change_required","mes
 func RequirePasswordCurrent(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if a := GetActor(r); a != nil && a.MustChangePassword {
-			http.Error(w, passwordChangeRequired, http.StatusForbidden)
+			writePasswordChangeRequired(w)
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// owesFirstKeyWithFactor: a passkey-required session that proved a factor and
+// is owed a first key (not one the account already holds), and that must
+// change its password first. Without MustChangePassword there is no change to
+// admit it for.
+func (a *Actor) owesFirstKeyWithFactor() bool {
+	return a.PasskeyOwed && !a.PasskeyHeld && a.FactorVerified && a.MustChangePassword
 }
 
 // RequireMFAOrPasswordChange is RequireMFA for the password-change route
@@ -422,11 +556,19 @@ func RequirePasswordCurrent(next http.Handler) http.Handler {
 // Login decides, with the factors in front of it, whether this session owes
 // none; a session that owes one verifies it first and then changes the
 // password with MFAPassed. The handler still demands the current password.
+//
+// A passkey-required sign-in (#616c) that has proved a factor but is owed a
+// key it does not yet have is admitted too, for the same reason: the key
+// registration waits behind the password change (RequirePasswordCurrent), and
+// MFAPassed will not come until the key is registered. The proved factor is
+// what MFAPassed would have recorded had the policy not applied. Not when the
+// account already holds the key: that session is owed the key itself, and
+// signs in with it first.
 func RequireMFAOrPasswordChange(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a := GetActor(r)
-		if a == nil || !(a.MFAPassed || a.PasswordChangeNeedsNoFactor) {
-			http.Error(w, `{"error":{"code":"mfa_required","message":"MFA verification required"}}`, http.StatusForbidden)
+		if a == nil || !(a.MFAPassed || a.PasswordChangeNeedsNoFactor || a.owesFirstKeyWithFactor()) {
+			apierr.Write(w, http.StatusForbidden, "mfa_required", "MFA verification required")
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -439,11 +581,11 @@ func RequireMFA(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a := GetActor(r)
 		if a != nil && a.MustChangePassword {
-			http.Error(w, passwordChangeRequired, http.StatusForbidden)
+			writePasswordChangeRequired(w)
 			return
 		}
 		if a == nil || !a.MFAPassed {
-			http.Error(w, `{"error":{"code":"mfa_required","message":"MFA verification required"}}`, http.StatusForbidden)
+			apierr.Write(w, http.StatusForbidden, "mfa_required", "MFA verification required")
 			return
 		}
 		next.ServeHTTP(w, r)

@@ -2,12 +2,12 @@ package server
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
@@ -23,7 +23,7 @@ func TestGuestWriteError_ClosedIsTheGenericNotFound(t *testing.T) {
 	mw := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/guest/replies", nil)
 	req.Header.Set("Authorization", "Guest bad")
-	h := authmw.GuestAuth(func(context.Context, string) (string, error) { return "", errors.New("no") })
+	h := authmw.GuestAuth(func(context.Context, string) (string, uuid.UUID, bool, error) { return "", uuid.Nil, false, nil }, nil)
 	h(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).
 		ServeHTTP(mw, req)
 	require.Equal(t, http.StatusNotFound, mw.Code, "precondition")

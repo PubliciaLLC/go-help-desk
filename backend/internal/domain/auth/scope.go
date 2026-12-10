@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
 // Scopes narrow what a credential may do. They never widen it.
@@ -98,14 +100,22 @@ func writable(resource string) bool {
 }
 
 // offeredWritable reports whether the catalogue and the pickers offer a write
-// scope for a resource. users:write is not offered: keys can't write users
-// (2026-10-16), so it opens nothing to a key. ParseScope still accepts it, so a
-// stored key or a script that names it keeps working.
-func offeredWritable(resource string) bool { return writable(resource) && resource != ResourceUsers }
+// scope for a resource. Two are not offered, and ParseScope still accepts
+// both, so a stored key or a script that names one keeps working:
+//
+//   - users:write: keys can't write users (2026-10-16), so it opens nothing to
+//     a key.
+//   - settings:write: since 1.3.0 no setting, logo, icon or status is
+//     machine-writable (C-04, R-4), so no route a key can reach asks for it.
+//     It was a second label for settings:read that looked like more. A key
+//     that holds it reads settings, as write has always implied read.
+func offeredWritable(resource string) bool {
+	return writable(resource) && resource != ResourceUsers && resource != ResourceSettings
+}
 
 // All returns every scope the catalogue offers, for the admin UI's picker.
 // Every one of them is also valid to ParseScope; the reverse is not quite true
-// (users:write is accepted but no longer offered).
+// (users:write and settings:write are accepted but no longer offered).
 func All() []Scope {
 	out := make([]Scope, 0, len(resources)*2)
 	for _, r := range resources {
@@ -180,29 +190,6 @@ func Allows(granted []string, required Scope) bool {
 	return false
 }
 
-// Subset reports whether every scope in want is covered by have.
-//
-// A credential that can create credentials could otherwise mint one carrying
-// scopes it does not hold itself, which makes credentials:write equivalent to
-// every scope: hold only that, mint a key with users:write and settings:write,
-// and use it. Escalation by one extra request is not a boundary.
-//
-// Callers apply this only to machine credentials. A signed-in administrator
-// issuing a credential is not escalating — they already hold everything the
-// credential could be granted.
-func Subset(have, want []string) (string, bool) {
-	for _, w := range want {
-		s, err := ParseScope(w)
-		if err != nil {
-			return w, false
-		}
-		if !Allows(have, s) {
-			return w, false
-		}
-	}
-	return "", true
-}
-
 // ScopesForRole is the most a key owned by role may carry: a key acts at its
 // owner's role, so a scope no route that role can reach uses is a scope that
 // can only mislead. role is user.Role's string value; this package cannot
@@ -239,6 +226,20 @@ func ScopesForRole(role string) []Scope {
 	// rule about who may hold a key, so it is stated here rather than derived
 	// from the router, which would say tickets:read|write.
 	return nil
+}
+
+// KeyCeiling is ScopesForRole as the strings an api_keys row stores. It is what
+// user.NewService is given (user.KeyCeiling): internal/domain/user cannot import
+// this package, so the table is passed in, and the three statements that change
+// what an account may be (role, disable, delete) use it to delete the keys the
+// account's new role could not have been issued (1.3.0 hardening, C-03).
+func KeyCeiling(role user.Role) []string {
+	scopes := ScopesForRole(string(role))
+	out := make([]string, len(scopes))
+	for i, s := range scopes {
+		out[i] = s.String()
+	}
+	return out
 }
 
 // WithinRole returns an error naming the first scope in want that a key owned

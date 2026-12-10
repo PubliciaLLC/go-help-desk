@@ -1,6 +1,7 @@
 package tag
 
 import (
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,3 +15,7 @@ type Tag struct {
 	CreatedAt time.Time  `json:"created_at"`
 	DeletedAt *time.Time `json:"deleted_at,omitempty"`
 }
+
+// ErrValidation is returned when the caller sent a tag that is not one: no
+// name, or only blanks. The handler answers 400.
+var ErrValidation = errors.New("invalid tag")

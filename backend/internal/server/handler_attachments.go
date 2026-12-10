@@ -12,6 +12,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -28,6 +29,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/attachment"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
@@ -35,25 +37,19 @@ import (
 )
 
 const (
-	attachMaxBytes = 25 << 20 // 25 MB
+	// multipartMemoryBytes is how much of an upload ParseMultipartForm keeps
+	// in memory before spilling the rest to a temporary file (#673). It is
+	// not the per-file limit: that is a setting and can be 100 MB, and the
+	// parse must not hold more because an administrator raised it. Anything
+	// past this goes to a temporary file, bounded by the body cap and removed
+	// by net/http when the request ends. At or below 25 MB this is the
+	// parse's behaviour from before the limit was a setting.
+	multipartMemoryBytes = 25 << 20
 
-	// bodyTransferTimeout is how long one attachment body may take to arrive
-	// or to leave, replacing the server-wide 15s read and 30s write deadlines
-	// for these two routes alone. An upload extends both (the write deadline
-	// runs while the body is still arriving); a download extends the write one.
-	//
-	// Those deadlines cover a whole request, body included, and the app is
-	// exposed directly in docker-compose with no proxy in front. At 15
-	// seconds, a 25 MB upload needs a sustained 13 Mbit/s uplink and a 10 MB
-	// one needs 5.3 — and a user below that got "could not parse upload",
-	// which blames their request for their connection. Downloads were cut off
-	// mid-stream below about 7 Mbit/s.
-	//
-	// Five minutes is 25 MB at roughly 700 kbit/s: a bad hotel connection
-	// still finishes, and a connection that has genuinely stopped is still
-	// closed. The short deadlines stay everywhere else, where a body is a
-	// JSON document and slow means something is wrong.
-	bodyTransferTimeout = 5 * time.Minute
+	// transferAnchorBytes is the size the transfer deadline is measured in:
+	// five minutes for every 25 MiB, never less than five minutes. See
+	// transferTimeout.
+	transferAnchorBytes = 25 << 20
 
 	// maxFilenameBytes is the longest uploaded name that is stored. See the
 	// check in handleUploadAttachment for why the ceiling exists at all.
@@ -61,6 +57,22 @@ const (
 	attachSubdir     = "tickets"
 	jpegQuality      = 85
 )
+
+// transferTimeout is how long a body of n bytes may take to arrive or to
+// leave, on the attachment routes alone (set on the connection in place of the
+// server-wide 15s read and 30s write deadlines). The rule is five minutes per
+// 25 MiB, never less: 25 MiB moves in five minutes, roughly 700 kbit/s, so a
+// slow hotel connection still finishes and a stalled one is still closed.
+//
+// The multiply comes before the divide, and the divide is by the anchor
+// second, so the result is exact at every whole MiB. There is no bytes-per-
+// second constant: (25 << 20) / 300 truncates, and 25 MiB would come out at
+// 5 minutes and 0.0003 seconds. n is not multiplied by five minutes first
+// because 100 MiB times five minutes is about 3e19 nanoseconds, which
+// overflows time.Duration.
+func transferTimeout(n int64) time.Duration {
+	return max(5*time.Minute, time.Duration(n)*time.Second/transferAnchorBytes*300)
+}
 
 // allowedExt maps lowercase extensions to the MIME type we store.
 var allowedExt = map[string]string{
@@ -87,10 +99,11 @@ var imageExt = map[string]bool{
 //
 // The byte-size limit is not a memory limit. Compressed formats expand: a
 // 169 KB PNG of uniform colour decodes to 12000×12000 — 142 MB of heap — and a
-// 949 KB one reaches 30000×30000 and 859 MB. Under the 25 MB upload cap a
+// 949 KB one reaches 30000×30000 and 859 MB. Under a 25 MB upload limit a
 // single request could ask for roughly 20 GB, and requests run concurrently, so
 // one authenticated user could take the process down by uploading to their own
-// ticket.
+// ticket. These caps are independent of the upload limit (a setting, #673): a
+// higher byte limit does not loosen them.
 //
 // 25 megapixels is comfortably above any real photograph or screenshot (a 24 MP
 // camera, a 5K display) and far below what it takes to exhaust a server.
@@ -113,6 +126,12 @@ const maxImagePixels = 25 << 20
 // the pixel count still bounds the per-pixel work the encoders do on a cheap
 // format — a 100-megapixel greyscale image is only 100 MB but is not something
 // a help desk receives.
+//
+// It counts the decoded image, not what is done with it afterwards. The code
+// that works on the image has to stay inside the same figure: the site icon
+// scales a decoded image of up to 4096 x 4096, and draw.CatmullRom would add a
+// work buffer as large as that image, so siteicon.MasterFrom shrinks a big
+// source in a first step that needs none (test: LargestAcceptedImage).
 const maxDecodedBytes = 100 << 20
 
 // bytesPerPixel is how much heap one pixel of this colour model costs once
@@ -495,7 +514,9 @@ func isJPEGFrameHeader(m byte) bool {
 // together, and the handler has no other concurrency limit — the rate limiter
 // covers login, signup and guest resend, not uploads. Five requests each
 // legitimately inside the budget still add up, so the budget has to be a
-// budget for the process, not for a request.
+// budget for the process, not for a request: four slots of at most
+// maxDecodedBytes each, so about 400 MB of decoded pixels at the worst, and
+// whoever takes a slot must stay inside its figure (see maxDecodedBytes).
 //
 // A package-level value rather than a field on Server, deliberately and
 // against the usual rule: what this protects is the machine's memory. Two
@@ -578,20 +599,50 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 
 	ticketID := ticketIDFrom(r)
 
-	// The same ownership-and-lifecycle rule a reply is authorised by (#315: a
-	// reporter could previously attach to their own Closed ticket, because
-	// this handler checked ownership and nothing else).
-	actor := ticket.Actor{UserID: &a.UserID, Role: a.Role}
+	// How the viewer reaches the ticket decides the rule (WP-20): as the
+	// reporter, as staff in scope, or as a copy at its tier. The router has
+	// already answered 404 for a ticket the viewer cannot reach at all.
+	v := authmw.GetViewer(r)
+	acc, err := s.tickets.Access(r.Context(), v, ticketFrom(r))
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	// A copy's upload is governed by ticket_cc_attachments_enabled as its link is
+	// (guestUploadsMayReach, S8, SF1). While it is off the copy gets the generic
+	// 404 its link gets, before the lifecycle is read. The reporter and staff are
+	// not copies and are not governed by it.
+	if acc.Persona == capability.CC && !v.TicketCCAttachmentsEnabled {
+		Error(w, http.StatusNotFound, "not_found", "not found")
+		return
+	}
 	reopenDays := s.adminSvc.ReopenWindowDays(r.Context())
-	if err := s.tickets.CanUploadAttachment(r.Context(), ticketID, actor, reopenDays); err != nil {
+	if err := s.tickets.CanUploadAttachment(r.Context(), ticketID, acc, reopenDays); err != nil {
 		handleError(w, err)
 		return
 	}
 
-	s.storeUploadedAttachment(w, r, ticketID, actor, attachMaxBytes, 0)
+	// The actor the file is written as is the persona's, as a reply's is
+	// (doors.go AddReply): a copy is the requester's side with its row.
+	actor, ok := ticket.ActorOf(s.tickets.CopyViewer(r.Context(), v, acc))
+	if !ok {
+		Error(w, http.StatusUnauthorized, "unauthorized", "login required to upload attachments")
+		return
+	}
+
+	s.storeUploadedAttachment(w, r, ticketID, actor, s.attachmentMaxBytes(r.Context()), 0, reopenDays)
 }
 
-// tooLargeMessage names the limit that applied, which for a guest is not 25 MB.
+// attachmentMaxBytes is the instance-wide per-file limit in bytes: the
+// attachment_max_mb setting (#673), 25 MB when unset. A request reads it once,
+// at its start, so it is judged by one limit even if an administrator saves a
+// new one while the body arrives.
+func (s *Server) attachmentMaxBytes(ctx context.Context) int64 {
+	return int64(s.adminSvc.AttachmentMaxMB(ctx)) << 20
+}
+
+// tooLargeMessage names the limit that applied, which for a guest may be lower
+// than the instance-wide one.
 func tooLargeMessage(maxBytes int64) string {
 	return fmt.Sprintf("file exceeds %d MB limit", maxBytes>>20)
 }
@@ -600,15 +651,15 @@ func tooLargeMessage(maxBytes int64) string {
 // storage shared by an authenticated upload and a guest one — everything
 // past authorisation, which is the only place the two callers differ.
 //
-// This body is up to 25 MB and the server-wide read deadline assumes a
-// body is a JSON document. See bodyTransferTimeout.
+// This body can be as large as maxBytes (up to 100 MB) and the server-wide
+// read deadline assumes a body is a JSON document. See transferTimeout.
 //
 // Best effort: SetReadDeadline fails on a connection that does not
 // support one, which in this codebase means a test using an unusual
 // transport. Failing the upload over it would be worse than keeping the
 // shorter deadline.
 //
-// maxBytes is the per-file limit for this caller: attachMaxBytes for an
+// maxBytes is the per-file limit for this caller: attachmentMaxBytes for an
 // authenticated user, the lower of that and the guest setting for a guest
 // (#445). It is a parameter rather than read here so the instance-wide maximum
 // stays the one place a limit can be raised.
@@ -621,7 +672,7 @@ func tooLargeMessage(maxBytes int64) string {
 // guest is Actor{Role: RoleUser} with a nil UserID, which is also how a close
 // that wins the race is answered (the generic 404 for a guest, 409 for a
 // signed-in reporter).
-func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request, ticketID uuid.UUID, actor ticket.Actor, maxBytes int64, guestCap int) {
+func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request, ticketID uuid.UUID, actor ticket.Actor, maxBytes int64, guestCap, reopenDays int) {
 	// Before the body is read: a directory that cannot be written to would
 	// otherwise be discovered after the file was parsed, scanned and hashed,
 	// as a 500 (#458). Probed on every attempt, so a fixed directory works
@@ -633,14 +684,14 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
-	if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(bodyTransferTimeout)); err != nil {
+	if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(transferTimeout(maxBytes))); err != nil {
 		slog.DebugContext(r.Context(), "could not extend the upload read deadline", "error", err)
 	}
 	// The write deadline too: net/http starts it when the request headers are
 	// read, so it runs while the body is still arriving. A body slower than
 	// WriteTimeout was stored and then answered on a dead connection, and the
 	// client's retry made a duplicate.
-	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(bodyTransferTimeout)); err != nil {
+	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(transferTimeout(maxBytes))); err != nil {
 		slog.DebugContext(r.Context(), "could not extend the upload write deadline", "error", err)
 	}
 
@@ -659,7 +710,7 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 	// not by the reader with a parse error.
 	r.Body = http.MaxBytesReader(w, r.Body, maxBytes+(1<<20))
 
-	if err := r.ParseMultipartForm(maxBytes); err != nil {
+	if err := r.ParseMultipartForm(multipartMemoryBytes); err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
 			// The same status, code and message the two size checks further
@@ -1034,18 +1085,26 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 	}
 	var createErr error
 	if guestCap > 0 {
-		createErr = s.tickets.CreateGuestAttachment(r.Context(), att, actor, guestCap)
+		createErr = s.tickets.CreateGuestAttachment(r.Context(), att, actor, guestCap, reopenDays)
 	} else {
-		createErr = s.tickets.CreateAttachment(r.Context(), att, actor)
+		createErr = s.tickets.CreateAttachment(r.Context(), att, actor, reopenDays)
 	}
 	if err := createErr; err != nil {
+		// An unknown COMMIT outcome may have saved the row, which points at this
+		// file: keep the file and answer as every other write does (handleError).
+		if errors.Is(err, ticket.ErrCommitUnknown) {
+			handleError(w, err)
+			return
+		}
 		_ = os.Remove(diskPath)
 		if errors.Is(err, ticket.ErrGuestAttachmentLimit) {
 			Error(w, http.StatusConflict, "guest_attachment_limit", guestLimitMessage(guestCap))
 			return
 		}
-		if errors.Is(err, ticket.ErrClosed) {
-			// The ticket closed while the file was being read and scanned.
+		if errors.Is(err, ticket.ErrClosed) || errors.Is(err, ticket.ErrReopenWindowClosed) {
+			// The ticket closed, or passed its reopen window, while the file was
+			// being read and scanned: the locked insert refuses what the check
+			// before the read let through.
 			if actor.UserID == nil {
 				guestWriteError(w, err)
 			} else {
@@ -1058,21 +1117,21 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 	}
 
 	s.addReputationURL(r.Context(), &att)
-	JSON(w, http.StatusCreated, att)
+	// The viewer is the request's: the signed-in caller's, or the guest router's
+	// Guest viewer. The 201 is the list's row, not the domain row.
+	JSON(w, http.StatusCreated, ticket.AttachmentFor(authmw.GetViewer(r), att))
 }
 
 // GET /api/v1/tickets/{id}/attachments
+//
+// requireTicketAccess has already decided that the caller may see the ticket (a
+// requester only their own). What is left is which keys of each file they are
+// sent: ticket.AttachmentsFor, the one answer REST and MCP share.
 func (s *Server) handleListAttachments(w http.ResponseWriter, r *http.Request) {
-	a := authmw.GetActor(r)
+	v := authmw.GetViewer(r)
 	ticketID := ticketIDFrom(r)
-
-	t, err := s.tickets.GetByID(r.Context(), ticketID)
-	if err != nil {
+	if err := capability.Require(v, capability.TicketAttachmentsRead); err != nil {
 		handleError(w, err)
-		return
-	}
-	if a != nil && a.Role == "user" && (t.ReporterUserID == nil || *t.ReporterUserID != a.UserID) {
-		ticketNotFound(w, ticketID.String())
 		return
 	}
 
@@ -1084,17 +1143,16 @@ func (s *Server) handleListAttachments(w http.ResponseWriter, r *http.Request) {
 	// The verdict is a staff triage tool and it costs an operator's quota, so
 	// a customer refreshing their own ticket does not spend one. The link
 	// beside it is free and everybody gets that.
-	staff := a != nil && a.Role != user.RoleUser
 	for i := range atts {
 		s.addReputationURL(r.Context(), &atts[i])
-		if staff {
+		if v.IsStaff() {
 			// r.Context(), so a reader who closes the tab takes the lookup
 			// with them. Nothing here can fail the response: see
 			// addReputation.
 			s.addReputation(r.Context(), &atts[i])
 		}
 	}
-	JSON(w, http.StatusOK, atts)
+	JSON(w, http.StatusOK, ticket.AttachmentsFor(v, atts))
 }
 
 // POST /api/v1/tickets/{id}/attachments/{attachId}/reputation
@@ -1119,13 +1177,11 @@ func (s *Server) handleRecheckAttachmentReputation(w http.ResponseWriter, r *htt
 		return
 	}
 
-	att, err := s.tickets.GetAttachment(r.Context(), attID)
+	// AttachmentOn: an attachment on another ticket is the answer for one that
+	// does not exist, word for word.
+	att, err := s.tickets.AttachmentOn(r.Context(), ticketID, attID)
 	if err != nil {
 		handleError(w, err)
-		return
-	}
-	if att.TicketID != ticketID {
-		Error(w, http.StatusNotFound, "not_found", "attachment not found on this ticket")
 		return
 	}
 
@@ -1311,7 +1367,6 @@ func reputationUnavailable(w http.ResponseWriter, message string) {
 // GET /api/v1/tickets/{id}/attachments/{attachId}
 // Streams the file with the original filename in Content-Disposition.
 func (s *Server) handleDownloadAttachment(w http.ResponseWriter, r *http.Request) {
-	a := authmw.GetActor(r)
 	ticketID := ticketIDFrom(r)
 	attID, err := uuid.Parse(chi.URLParam(r, "attachId"))
 	if err != nil {
@@ -1319,24 +1374,17 @@ func (s *Server) handleDownloadAttachment(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Verify ticket ownership for regular users.
-	t, err := s.tickets.GetByID(r.Context(), ticketID)
-	if err != nil {
+	// Whether the caller may see the ticket is requireTicketAccess's answer (a
+	// requester only their own); this is whether they may read its files, and
+	// which file. An attachment on another ticket is the answer for one that
+	// does not exist, word for word (AttachmentOn).
+	if err := capability.Require(authmw.GetViewer(r), capability.TicketAttachmentsRead); err != nil {
 		handleError(w, err)
 		return
 	}
-	if a != nil && a.Role == "user" && (t.ReporterUserID == nil || *t.ReporterUserID != a.UserID) {
-		ticketNotFound(w, ticketID.String())
-		return
-	}
-
-	att, err := s.tickets.GetAttachment(r.Context(), attID)
+	att, err := s.tickets.AttachmentOn(r.Context(), ticketID, attID)
 	if err != nil {
 		handleError(w, err)
-		return
-	}
-	if att.TicketID != ticketID {
-		Error(w, http.StatusNotFound, "not_found", "attachment not found on this ticket")
 		return
 	}
 
@@ -1389,7 +1437,14 @@ func (s *Server) handleDownloadAttachment(w http.ResponseWriter, r *http.Request
 
 	f, err := os.Open(att.StoragePath)
 	if err != nil {
-		Error(w, http.StatusNotFound, "not_found", "file not found on disk")
+		// A row whose file is gone is lost data, and the log is the operator's only
+		// sign of it. Any other failure to open is a fault.
+		if errors.Is(err, fs.ErrNotExist) {
+			slog.ErrorContext(r.Context(), "attachment row has no file", "attachment_id", att.ID)
+			Error(w, http.StatusNotFound, "not_found", "file not found on disk")
+			return
+		}
+		handleError(w, fmt.Errorf("opening attachment %s: %w", att.ID, err))
 		return
 	}
 	defer f.Close()
@@ -1416,7 +1471,7 @@ func (s *Server) handleDownloadAttachment(w http.ResponseWriter, r *http.Request
 	w.Header().Set("Content-Disposition", contentDisposition(att.Filename))
 	// Vary, or the check above is decoration.
 	//
-	// That check runs per request; this response is cacheable for an hour and
+	// That check runs per request; this response is cacheable and
 	// a browser cache is keyed by URL. So once the URL has been fetched in a
 	// way the check allows — the user's own download click, or any fetch() —
 	// an <img> pointing at the same URL is answered from the cache and the
@@ -1427,12 +1482,18 @@ func (s *Server) handleDownloadAttachment(w http.ResponseWriter, r *http.Request
 	// Naming the header here makes the cache key include it, so a request
 	// with a different Sec-Fetch-Dest is a different entry and has to ask.
 	w.Header().Set("Vary", "Sec-Fetch-Dest")
-	w.Header().Set("Cache-Control", "private, max-age=3600")
+	// private, no-cache: a browser may keep the file but must ask before using
+	// it, so a person whose access was removed is not served it from cache for
+	// an hour (REST-AUTHZ F13). Overrides the no-store default every /api/
+	// response carries (securityHeaders).
+	w.Header().Set("Cache-Control", "private, no-cache")
 
-	// The same reasoning as the upload, pointing the other way: a 25 MB file
+	// The same reasoning as the upload, pointing the other way: a large file
 	// leaving over a slow link outlasts the server-wide 30s write deadline
-	// and the download is cut off part-written. See bodyTransferTimeout.
-	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(bodyTransferTimeout)); err != nil {
+	// and the download is cut off part-written. The deadline is sized to this
+	// file, not to the current limit, so a 100 MB file stored before the limit
+	// was lowered still has time to leave. See transferTimeout.
+	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(transferTimeout(att.SizeBytes))); err != nil {
 		slog.DebugContext(r.Context(), "could not extend the download write deadline", "error", err)
 	}
 

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import {
+  ccFieldIndex,
   createTicket,
   listPublicCategories,
   listPublicItems,
@@ -10,10 +11,15 @@ import {
   uploadAttachment,
 } from '@/api/tickets'
 import { extractError } from '@/api/client'
+import { getSiteConfig } from '@/api/admin'
+import { getMe } from '@/api/auth'
 import { useAuthStore } from '@/store/auth'
+import { mayAddCopies } from '@/lib/copyPosition'
 import { Layout } from '@/components/Layout'
 import { AttachmentUpload, type UploadState } from '@/components/AttachmentUpload'
 import { RequesterPicker } from '@/components/ticket/RequesterPicker'
+import { CtiDescription } from '@/components/ticket/CtiDescription'
+import { CCChips } from '@/components/ticket/CCChips'
 import { ME, reporterFields, type Requester } from '@/components/ticket/requester'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -28,6 +34,9 @@ import type { Assignment } from '@/api/types'
 import { overLimit } from '@/lib/fieldLimits'
 
 const PRIORITIES = ['critical', 'high', 'medium', 'low'] as const
+
+// The element the three selectors name in aria-describedby.
+const CTI_DESCRIPTION_ID = 'cti-description'
 
 // Staff and administrators are sent archived rows too, so they can recognise a
 // classification they know from older tickets. Nobody may newly pick one (the
@@ -98,6 +107,13 @@ export function NewTicketPage() {
   const navigate = useNavigate()
   const { user } = useAuthStore()
   const isStaffOrAdmin = user?.role === 'staff' || user?.role === 'admin'
+  // The per-file limit is the instance's, which only /me carries (#673).
+  const { data: me } = useQuery({ queryKey: ['me'], queryFn: getMe, retry: false })
+  // Whether there is an Item selector (#711): always for staff and
+  // administrators, and for a requester while an administrator has turned on
+  // Show Items to registered users, which /me reports. Absent (an older server, or
+  // /me not yet answered) is off, the form a requester has always had.
+  const canChooseItem = isStaffOrAdmin || (me?.can_choose_item ?? user?.can_choose_item ?? false)
 
   const [subject, setSubject] = useState('')
   const [description, setDescription] = useState('')
@@ -114,6 +130,10 @@ export function NewTicketPage() {
   // to Me.
   const [channel, setChannel] = useState<'web' | 'phone'>('web')
   const [error, setError] = useState('')
+  // Copy recipients (WP-23). A refused create names the chip at fault, which is
+  // marked instead of the page-level error.
+  const [ccs, setCcs] = useState<string[]>([])
+  const [ccError, setCcError] = useState<{ index: number; message: string }>()
   const [submitting, setSubmitting] = useState(false)
   const [createdTicketId, setCreatedTicketId] = useState<string | null>(null)
 
@@ -137,13 +157,13 @@ export function NewTicketPage() {
     enabled: !!categoryId,
   })
 
-  // Items are staff-only on the form itself — the role table gives a
-  // reporting user no item picker at all — so this stays gated on the role
-  // even though the endpoint would answer either way.
+  // Items are asked for only where the form has an Item selector: staff and
+  // administrators, and requesters while the setting is on (#711). The endpoint
+  // would answer either way; there is just nothing to show it in.
   const { data: items = [] } = useQuery({
     queryKey: ['public-items', categoryId, typeId],
     queryFn: () => listPublicItems(categoryId, typeId),
-    enabled: isStaffOrAdmin && !!categoryId && !!typeId,
+    enabled: canChooseItem && !!categoryId && !!typeId,
   })
 
   const { data: ctiFields = [] } = useQuery({
@@ -151,18 +171,32 @@ export function NewTicketPage() {
     queryFn: () => resolveFieldsForCTI({
       category_id: categoryId,
       type_id: typeId || undefined,
-      item_id: (isStaffOrAdmin && itemId) ? itemId : undefined,
+      item_id: (canChooseItem && itemId) ? itemId : undefined,
     }),
     enabled: !!categoryId,
   })
+  // The copy field is offered only while copy recipients are on (/site).
+  const { data: site } = useQuery({
+    queryKey: ['site-config'],
+    queryFn: getSiteConfig,
+    retry: false,
+  })
+
   // The resolver keeps inactive fields (the ticket page needs them), but the
   // server refuses every write to one, so the form must not offer it. This also
   // keeps a required inactive field from blocking submit.
   const visibleFields = ctiFields.filter((f) => f.visible_on_new && f.field_def?.active)
 
+  // The chosen rows, for the description beneath the chooser. Without an Item
+  // selector the itemId is always ''.
+  const chosenCategory = categories.find((c) => c.id === categoryId)
+  const chosenType = types.find((t) => t.id === typeId)
+  const chosenItem = items.find((i) => i.id === itemId)
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setError('')
+    setCcError(undefined)
     if (!subject.trim()) { setError('Subject is required'); return }
     if (!categoryId) { setError('Category is required'); return }
     if (isOverLimit(description)) { setError('The description is too long. Shorten it to send.'); return }
@@ -198,9 +232,10 @@ export function NewTicketPage() {
         description,
         category_id: categoryId,
         type_id: typeId || undefined,
-        item_id: isStaffOrAdmin ? (itemId || undefined) : undefined,
+        item_id: canChooseItem ? (itemId || undefined) : undefined,
         priority: isStaffOrAdmin ? priority : undefined,
         custom_fields: Object.keys(customFieldValues).length > 0 ? customFieldValues : undefined,
+        cc: mayAddCopies(site, isStaffOrAdmin) && ccs.length > 0 ? ccs : undefined,
       })
 
       if (files.length === 0) {
@@ -235,7 +270,9 @@ export function NewTicketPage() {
       // If some uploads failed, stay on page so the user sees errors.
       // They can still navigate via the "View ticket" link shown below.
     } catch (err) {
-      setError(extractError(err))
+      const index = ccFieldIndex(err)
+      if (index !== undefined) setCcError({ index, message: extractError(err) })
+      else setError(extractError(err))
     } finally {
       setSubmitting(false)
     }
@@ -247,7 +284,7 @@ export function NewTicketPage() {
   return (
     <Layout>
       <div className="max-w-2xl space-y-6">
-        <h1 className="text-2xl font-bold text-gray-900">New Ticket</h1>
+        <h1 className="text-2xl font-bold text-fg">New Ticket</h1>
 
         <Card>
           <CardHeader>
@@ -260,8 +297,8 @@ export function NewTicketPage() {
               )}
               {isStaffOrAdmin && requester.mode !== 'me' && (
                 <fieldset className="space-y-2">
-                  <legend className="text-sm font-medium text-gray-700">How did this reach you?</legend>
-                  <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-gray-700">
+                  <legend className="text-sm font-medium text-fg-soft">How did this reach you?</legend>
+                  <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-fg-soft">
                     <label className="flex items-center gap-1.5">
                       <input
                         type="radio"
@@ -310,62 +347,70 @@ export function NewTicketPage() {
                 <TextLimit value={description} />
               </div>
 
-              <div className={`grid grid-cols-1 gap-4 ${isStaffOrAdmin ? 'md:grid-cols-3' : 'md:grid-cols-2'}`}>
-                <div className="space-y-1">
-                  <Label htmlFor="category">Category *</Label>
-                  <Select
-                    id="category"
-                    value={categoryId}
-                    onChange={(e) => {
-                      setCategoryId(e.target.value)
-                      setTypeId('')
-                      setItemId('')
-                      setCustomFieldValues({})
-                    }}
-                    disabled={isUploading}
-                  >
-                    <option value="">Select…</option>
-                    {categories.map((c) => (
-                      <option key={c.id} value={c.id} disabled={!c.active}>{optionLabel(c)}</option>
-                    ))}
-                  </Select>
-                </div>
-
-                <div className="space-y-1">
-                  <Label htmlFor="type">Type</Label>
-                  <Select
-                    id="type"
-                    value={typeId}
-                    onChange={(e) => {
-                      setTypeId(e.target.value)
-                      setItemId('')
-                      setCustomFieldValues({})
-                    }}
-                    disabled={isUploading || !categoryId || types.length === 0}
-                  >
-                    <option value="">Select…</option>
-                    {types.map((t) => (
-                      <option key={t.id} value={t.id} disabled={!t.active}>{optionLabel(t)}</option>
-                    ))}
-                  </Select>
-                </div>
-
-                {isStaffOrAdmin && (
+              {/* The chooser and the text beneath it are one child of the form, so an
+                  empty description leaves no gap. */}
+              <div>
+                <div className={`grid grid-cols-1 gap-4 ${canChooseItem ? 'md:grid-cols-3' : 'md:grid-cols-2'}`}>
                   <div className="space-y-1">
-                    <Label htmlFor="item">Item</Label>
+                    <Label htmlFor="category">Category *</Label>
                     <Select
-                      id="item"
-                      value={itemId}
-                      onChange={(e) => { setItemId(e.target.value); setCustomFieldValues({}) }}
-                      disabled={isUploading || !typeId || items.length === 0}
+                      id="category"
+                      aria-describedby={CTI_DESCRIPTION_ID}
+                      value={categoryId}
+                      onChange={(e) => {
+                        setCategoryId(e.target.value)
+                        setTypeId('')
+                        setItemId('')
+                        setCustomFieldValues({})
+                      }}
+                      disabled={isUploading}
                     >
                       <option value="">Select…</option>
-                      {items.map((i) => (
-                        <option key={i.id} value={i.id} disabled={!i.active}>{optionLabel(i)}</option>
+                      {categories.map((c) => (
+                        <option key={c.id} value={c.id} disabled={!c.active}>{optionLabel(c)}</option>
                       ))}
                     </Select>
                   </div>
-                )}
+
+                  <div className="space-y-1">
+                    <Label htmlFor="type">Type</Label>
+                    <Select
+                      id="type"
+                      aria-describedby={CTI_DESCRIPTION_ID}
+                      value={typeId}
+                      onChange={(e) => {
+                        setTypeId(e.target.value)
+                        setItemId('')
+                        setCustomFieldValues({})
+                      }}
+                      disabled={isUploading || !categoryId || types.length === 0}
+                    >
+                      <option value="">Select…</option>
+                      {types.map((t) => (
+                        <option key={t.id} value={t.id} disabled={!t.active}>{optionLabel(t)}</option>
+                      ))}
+                    </Select>
+                  </div>
+
+                  {canChooseItem && (
+                    <div className="space-y-1">
+                      <Label htmlFor="item">Item</Label>
+                      <Select
+                        id="item"
+                        aria-describedby={CTI_DESCRIPTION_ID}
+                        value={itemId}
+                        onChange={(e) => { setItemId(e.target.value); setCustomFieldValues({}) }}
+                        disabled={isUploading || !typeId || items.length === 0}
+                      >
+                        <option value="">Select…</option>
+                        {items.map((i) => (
+                          <option key={i.id} value={i.id} disabled={!i.active}>{optionLabel(i)}</option>
+                        ))}
+                      </Select>
+                    </div>
+                  )}
+                </div>
+                <CtiDescription id={CTI_DESCRIPTION_ID} category={chosenCategory} type={chosenType} item={chosenItem} />
               </div>
 
               {isStaffOrAdmin && (
@@ -386,12 +431,12 @@ export function NewTicketPage() {
 
               {visibleFields.length > 0 && (
                 <div className="space-y-4">
-                  <div className="border-t border-gray-100" />
+                  <div className="border-t border-border" />
                   {visibleFields.map((f) => (
                     <div key={f.id} className="space-y-1">
                       <Label htmlFor={`cf-${f.id}`}>
                         {f.field_def?.name}
-                        {f.required_on_new && <span className="ml-0.5 text-red-500"> *</span>}
+                        {f.required_on_new && <span className="ml-0.5 text-danger-fg"> *</span>}
                       </Label>
                       <CustomFieldInput
                         field={f}
@@ -406,6 +451,17 @@ export function NewTicketPage() {
                 </div>
               )}
 
+              {mayAddCopies(site, isStaffOrAdmin) && (
+                <CCChips
+                  value={ccs}
+                  onChange={setCcs}
+                  max={site?.ticket_cc_max_per_ticket}
+                  errorIndex={ccError?.index}
+                  errorMessage={ccError?.message}
+                  disabled={isUploading}
+                />
+              )}
+
               <div className="space-y-1">
                 <Label>Attachments</Label>
                 <AttachmentUpload
@@ -413,17 +469,18 @@ export function NewTicketPage() {
                   onChange={setFiles}
                   uploadStates={uploadStates}
                   disabled={isUploading}
+                  maxBytes={me?.attachment_max_bytes ?? user?.attachment_max_bytes}
                 />
               </div>
 
-              {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+              {error && <p role="alert" className="text-sm text-danger-fg">{error}</p>}
 
               {uploadDone && createdTicketId && (
-                <div className="rounded-md bg-yellow-50 border border-yellow-200 p-3 text-sm space-y-1">
-                  <p className="text-yellow-800 font-medium">Some files failed to upload.</p>
+                <div className="rounded-md bg-warning-soft border border-warning-border p-3 text-sm space-y-1">
+                  <p className="text-warning-fg-strong font-medium">Some files failed to upload.</p>
                   <button
                     type="button"
-                    className="text-blue-600 underline hover:no-underline"
+                    className="text-link underline hover:no-underline"
                     onClick={() => navigate({ to: '/tickets/$id', params: { id: createdTicketId } })}
                   >
                     View ticket anyway

@@ -19,6 +19,13 @@ type Entry struct {
 	Before     map[string]any `json:"before"` // nil for create actions
 	After      map[string]any `json:"after"`  // nil for delete actions
 	CreatedAt  time.Time      `json:"created_at"`
+
+	// Via, CredentialKind and CredentialID say where the write came from (see
+	// Provenance). Create fills an empty Via from the context; all three are
+	// empty for an entry written with none, and for a session's credential.
+	Via            string     `json:"via,omitempty"`
+	CredentialKind string     `json:"credential_kind,omitempty"`
+	CredentialID   *uuid.UUID `json:"credential_id,omitempty"`
 }
 
 // Store persists audit entries. Implementations must not return errors for
@@ -117,6 +124,12 @@ type Filter struct {
 	To         *time.Time // inclusive
 	Q          string     // see above
 
+	// Via and CredentialID narrow to the entries written through one door, or
+	// with one credential (an API key's id, an OAuth client's row id). Empty and
+	// nil match everything.
+	Via          string
+	CredentialID *uuid.UUID
+
 	// MaskRequesterActors leaves an actor whose role is requester out of Q's
 	// name and email match. Set it where the view masks requester names
 	// (audit_mask_requester_names): otherwise the search is a way round the
@@ -170,13 +183,14 @@ func (f Filter) DetailsSkippedReason() string {
 // render in a browser — including to an admin. This is not "hide it from
 // staff", the rule #129 and the per-ticket feed's own staff gate already
 // cover; it is "this value must never render at all", the same class of rule
-// as the write-only settings in handler_admin_settings.go's secretSettingKeys.
+// as the write-only settings, admin.SecretKeys (the DumpFlag rows of the
+// settings table).
 //
 // A key is sensitive when its normalised form (see normaliseKey) contains any
 // of these, or ends in "key" or "pass". The suffixes exist because the real
 // write-only secrets here are named attachment_reputation_virustotal_key and
 // smtp_pass, which no stem reaches; a test feeds every entry of
-// secretSettingKeys through Redact so the two lists cannot drift. Substring
+// admin.SecretKeys through Redact so the two lists cannot drift. Substring
 // rather than exact, so passwordHash, PASSWORD_HASH and user.password land
 // alongside password_hash, and a field nobody listed by name (access_token,
 // key_pem) still lands on its stem. The cost is over-redaction — "hash" hides
@@ -253,7 +267,10 @@ const redactedPlaceholder = "[redacted]"
 var shownKeys = map[string]bool{
 	"id": true, "statusid": true, "priority": true,
 	"assigneeuserid": true, "assigneegroupid": true, "followupof": true,
-	"forcedreopen": true, "closedreopenpolicy": true,
+	// Whose follow an added or removed follower is, when somebody else did it
+	// (#695): an id.
+	"followeruserid": true,
+	"forcedreopen":   true, "closedreopenpolicy": true,
 	// A reclassification (1.3.0 audit D3): the ticket's category, type and item,
 	// as ids.
 	"categoryid": true, "typeid": true, "itemid": true,
@@ -262,7 +279,18 @@ var shownKeys = map[string]bool{
 	// (#615, #616b): its id. Its label is free text the owner typed and is not
 	// written.
 	"passkeyid": true,
-	"osuser":    true, "host": true, "source": true,
+	// An owner's own factor change (S1): how many sessions it ended, whether
+	// the caller's own session was ended or restricted, the scope of the
+	// sessions a change ended ("other", "restricted" or "first_factor", a fixed
+	// vocabulary) and how many sessions that ended. Counts and flags only: the
+	// sessions' ids and what they proved are never written.
+	"sessionsended": true, "callerrestricted": true,
+	"callerended": true, "scope": true, "count": true, "enrolmentrequired": true,
+	"osuser": true, "host": true, "source": true,
+	// A role change (user.role_changed): the role before and after, a fixed
+	// vocabulary, and how many copy rows on tickets changed their tier with it
+	// (counts only; no address is written).
+	"role": true, "ccgrantswidened": true, "ccgrantsnarrowed": true,
 	// The priority change and SLA re-match (#443b): why the priority changed
 	// and what happened to the SLA (fixed enums), and the policy and record
 	// ids before and after.
@@ -272,8 +300,13 @@ var shownKeys = map[string]bool{
 	// was acting on someone else's account, the scopes (a fixed vocabulary) and
 	// the expiry. The key's name is free text and is not written.
 	"owneruserid": true, "onbehalf": true, "scopes": true, "expiresat": true,
-	// How many keys an administrator's password reset revoked with it (#450).
-	"keysrevoked": true,
+	// How many keys an administrator's password reset revoked with it (#450),
+	// or a role change, a disable or a delete did (1.3.0, C-03), and why in the
+	// second case: role_change, disabled, deleted, password_reset or upgrade, a fixed
+	// vocabulary. Named key_revocation_reason and not "reason": a shown key is
+	// shown for every entity type, so a bare "reason" would publish whatever
+	// the next writer puts under it.
+	"keysrevoked": true, "keyrevocationreason": true,
 	// A reply or internal note (reply_added, note_added): the reply's id and
 	// whether it was internal. The text is never written, and no key that could
 	// carry it is allow-listed.
@@ -305,6 +338,11 @@ var shownKeys = map[string]bool{
 	// other entries keep text that stays hidden.
 	// Shown for EVERY entity type, so no other writer may reuse these key names.
 	"fieldname": true, "optionvalue": true, "scopepath": true,
+	// A custom field value changed on a ticket (custom_field_changed, 1.3.0 H3):
+	// the field's id (a UUID) and whether it holds a value on each side (a flag).
+	// The value is free text and is never written; field_name, shown above, says
+	// which field.
+	"fielddefid": true, "valueset": true,
 	// An OAuth client or webhook being created, changed or deleted. Fixed values
 	// and flags first. events is joined into one string, like scopes, because
 	// the view drops arrays; filter is one JSON string of ids and priorities, for
@@ -332,6 +370,50 @@ var shownKeys = map[string]bool{
 	"requesternamemask": true,
 	// A client's secret being replaced (#622): the fact, not the secret.
 	"credentialreplaced": true,
+	// A generated SAML service-provider certificate (saml_cert_generated and
+	// saml_cert_regenerated): when it expires and its SHA-256 fingerprint. Both
+	// are public, they are what the identity provider shows. The private key is
+	// never written.
+	"certnotafter": true, "certfingerprint": true,
+	// A deleted account giving up its address to a new one (email_released,
+	// replaced_deleted_user): the two user ids, which are UUIDs, and a SAML
+	// account being relinked to a new NameID (saml_relinked): the flag. Neither
+	// the address nor the NameID is ever written.
+	"replacedbyuserid": true, "previoususerid": true, "samlsubjectchanged": true,
+	// The site icon being uploaded, recoloured or removed (#708): the SHA-256
+	// of the uploaded file, the side of the square it was, the home screen
+	// background colour and the version digest of the generated files. A
+	// digest, a number, a colour and a digest; none holds what the picture
+	// shows. (The key is icon_sha256, not icon_hash: a name containing "hash"
+	// would be shown as a redaction placeholder.)
+	"iconsha256": true, "iconsourcesize": true, "iconbackground": true, "iconversion": true,
+	// An MCP connection being approved or revoked (1.3.0): the app's name as
+	// it called itself (client_name, above), where the browser returns (the host
+	// of the redirect URI and whether it is a web address or an app on the
+	// person's computer), the scopes and owner (above) and why it ended (a fixed
+	// vocabulary: owner, owner_sign_out, admin, admin_app, client, refresh_reused,
+	// code_replayed, replaced, role_change, ...). connections_revoked is how many
+	// went at once. No token, code, verifier, handle or hash is ever written, and
+	// no key that could carry one is allow-listed.
+	// Shown for EVERY entity type, so no other writer may reuse these key names.
+	// The reason's key is connection_reason, not the bare "reason": no other
+	// writer's key can collide with it.
+	"redirecthost": true, "redirectkind": true, "connectionreason": true, "connectionsrevoked": true,
+	// A copy recipient added, removed or changed on a ticket (1.3.0). The row's
+	// id and its account's id (UUIDs), how it was added and by whom (fixed
+	// words), its two flags and its tier (fixed words), the account's role, and
+	// whether a staff account sits outside the ticket's scope. The address is
+	// never written: the rows here name it only by id.
+	// Shown for EVERY entity type, so no other writer may reuse these key names.
+	"ccid": true, "ccuserid": true, "ccaddedby": true, "cccanreply": true,
+	"ccstaffgrant": true, "ccaccess": true, "ccuserrole": true, "ccoutsidescope": true,
+	"ccremovedby": true,
+	// cc_linked: whether a copy row merged into the account's existing row, and
+	// which proof converted it. Shown for every entity type, as above.
+	"merged": true, "cclinkedvia": true,
+	// A sign-in budget spent on an account (login_throttled): the window's
+	// length in seconds. The attempt count is "count", above.
+	"windowseconds": true,
 }
 
 // Redact returns copies of before/after showing only allow-listed keys

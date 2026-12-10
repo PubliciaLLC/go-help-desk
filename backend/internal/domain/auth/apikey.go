@@ -80,4 +80,22 @@ type APIKeyStore interface {
 var (
 	// ErrNotFound is returned when an API key, OAuth client, or webhook is not found.
 	ErrNotFound = errors.New("not found")
+
+	// ErrTooManyKeys is returned by CreateAPIKey when the owner already holds
+	// the most keys an account may (MaxKeysPerAccount). Two creates at the same
+	// instant can both pass the count; the cap is a tidiness limit, not a
+	// security boundary.
+	ErrTooManyKeys = errors.New("an account holds at most 25 API keys: revoke a key before creating another")
+
+	// ErrRequesterCannotOwnKey is returned by CreateAPIKey when the owner's
+	// role is the requester's: requesters never hold a key (#450). The handler
+	// refuses this earlier; the insert refuses it again so that a role change
+	// racing the create cannot leave a key beside the statement that deleted
+	// the others.
+	ErrRequesterCannotOwnKey = errors.New("a requester cannot own an API key")
 )
+
+// MaxKeysPerAccount is the most keys one account holds (C-13). The number is
+// also written in queries/auth.sql (CreateAPIKey) and in ErrTooManyKeys'
+// message; a test holds the three together.
+const MaxKeysPerAccount = 25

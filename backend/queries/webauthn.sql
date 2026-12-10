@@ -3,8 +3,8 @@
 --
 -- Nothing calls this until the attestation has been checked: the design's rule
 -- is that a staged challenge never reaches the account until the person has
--- proved they hold the key, which is why TOTP grew GenerateMFASecret and
--- ConfirmMFAEnrollmentWith in place of the older EnrollMFA.
+-- proved they hold the key, which is why TOTP stages a secret with
+-- GenerateMFASecret and adopts it only through ConfirmMFAEnrollmentChange.
 INSERT INTO webauthn_credentials (
     user_id, credential_id, public_key, sign_count, transports,
     aaguid, backup_eligible, backup_state, name
@@ -55,14 +55,18 @@ WHERE id = $1 AND user_id = $2
 RETURNING id;
 
 -- name: RemoveUserPasskey :one
--- Removes ONE credential of a user, and ends the user's sessions with it, as one
--- statement (#615, D1: always, not only when it was the last factor; the key is
--- presumed lost or compromised).
+-- Removes ONE credential of a user, and, when end_sessions is set, ends the
+-- user's sessions and bumps the account's security epoch, as one statement
+-- (#615, D1: the key is presumed lost or compromised).
 --
--- keep_session is the one session to leave alone: the owner's own, when they
--- remove their own key (they just proved a factor there, and signing yourself
--- out of the tab you used is a bug, not security). An administrator removing
--- somebody else's key passes '', which no session id is, so every session ends.
+-- The owner's own removal does not call this query. It goes through
+-- userstore.RemoveOwnPasskey, which decides under the account's lock which
+-- sessions go, by what each one proved, and deletes the credential with
+-- DeleteWebAuthnCredential; a statement that ended all of them could not keep
+-- the caller's session or leave the sessions that proved another factor alone.
+-- So in production end_sessions is always true: the administrator's removal
+-- (userstore.RemovePasskey) ends every session of the person, as it always has.
+-- The false case is exercised only by TestQueries_RemoveUserPasskeyFlagsGateEachEffect.
 --
 -- The credential is matched on its owner as well as its id, in the statement:
 -- an id is not an authorisation, and a credential that is not this user's is
@@ -71,19 +75,47 @@ RETURNING id;
 -- user out.
 --
 -- One statement, like ClearFactors, so that a failure between the two cannot
--- leave the key gone and its sessions alive, or the other way round. The
--- sessions matter because one may carry MFAPassed from the key just removed.
+-- leave the key gone and its sessions alive, or the other way round.
+--
+-- end_connections: an ADMINISTRATOR removing another person's key is a
+-- recovery, like the MFA reset, so the person's MCP connections and unspent
+-- approvals go in the same statement (only when a credential went: a key that
+-- is not theirs ends nothing). The owner removing their own passes false and
+-- keeps their connections: that is not recovery. The store locks the account's
+-- row first and sweeps after (RemovePasskey in userstore).
+--
+-- session_epoch is the account's epoch after the statement: the new one when
+-- end_sessions bumped it, otherwise the current one.
 WITH gone AS (
     DELETE FROM webauthn_credentials
-    WHERE webauthn_credentials.id = $1 AND webauthn_credentials.user_id = $2
+    WHERE webauthn_credentials.id = $1 AND webauthn_credentials.user_id = sqlc.arg(user_id)::uuid
     RETURNING webauthn_credentials.id
 ), ended AS (
     DELETE FROM sessions
-    WHERE sessions.user_id = $2
-      AND sessions.id <> sqlc.arg(keep_session)::text
+    WHERE sessions.user_id = sqlc.arg(user_id)::uuid
+      AND sqlc.arg(end_sessions)::bool
       AND EXISTS (SELECT 1 FROM gone)
     RETURNING sessions.id
+), bumped AS (
+    -- The account's security epoch: a session a request in flight mints after
+    -- this commits is dead on arrival (see users.sql, the session_epoch column).
+    UPDATE users SET session_epoch = session_epoch + 1
+    WHERE users.id = sqlc.arg(user_id)::uuid AND sqlc.arg(end_sessions)::bool AND EXISTS (SELECT 1 FROM gone)
+    RETURNING users.id, users.session_epoch
+), connections AS (
+    DELETE FROM oauth_grants g
+    WHERE g.user_id = sqlc.arg(user_id)::uuid AND sqlc.arg(end_connections)::bool AND EXISTS (SELECT 1 FROM gone)
+    RETURNING g.id
+), pending AS (
+    DELETE FROM oauth_authorization_requests r
+    WHERE r.user_id = sqlc.arg(user_id)::uuid AND sqlc.arg(end_connections)::bool AND EXISTS (SELECT 1 FROM gone)
+    RETURNING r.id
 )
 SELECT
     (SELECT count(*) FROM gone)::int  AS passkeys_removed,
-    (SELECT count(*) FROM ended)::int AS sessions_ended;
+    (SELECT count(*) FROM ended)::int AS sessions_ended,
+    (SELECT count(*) FROM connections)::bigint AS connections_revoked,
+    COALESCE(
+        (SELECT bumped.session_epoch FROM bumped),
+        (SELECT users.session_epoch FROM users WHERE users.id = sqlc.arg(user_id)::uuid)
+    )::bigint AS session_epoch;

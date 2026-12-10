@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { addReply, uploadAttachment, listTicketCannedResponses } from '@/api/tickets'
+import { getMe } from '@/api/auth'
 import { extractError } from '@/api/client'
+import { useAuthStore } from '@/store/auth'
 import { AttachmentUpload, type UploadState } from '@/components/AttachmentUpload'
 import { Button } from '@/components/ui/button'
 import { TextLimit } from '@/components/TextLimit'
@@ -48,8 +50,8 @@ function CannedResponsePicker({ responses, onSelect, onClose, containerRef }: Ca
     : responses
 
   return (
-    <div className="absolute z-10 mt-1 w-80 rounded-md border border-gray-200 bg-white shadow-lg">
-      <div className="border-b border-gray-100 p-2">
+    <div className="absolute z-10 mt-1 w-80 rounded-md border border-border bg-popover shadow-lg">
+      <div className="border-b border-border p-2">
         <Input
           autoFocus
           placeholder="Filter by name…"
@@ -60,19 +62,19 @@ function CannedResponsePicker({ responses, onSelect, onClose, containerRef }: Ca
       </div>
       <div className="max-h-56 overflow-y-auto py-1">
         {responses.length === 0 ? (
-          <p className="px-3 py-2 text-xs text-gray-400">No canned responses available for this ticket.</p>
+          <p className="px-3 py-2 text-xs text-fg-faint">No canned responses available for this ticket.</p>
         ) : filtered.length === 0 ? (
-          <p className="px-3 py-2 text-xs text-gray-400">No matches</p>
+          <p className="px-3 py-2 text-xs text-fg-faint">No matches</p>
         ) : (
           filtered.map((r) => (
             <button
               key={r.id}
               type="button"
-              className="block w-full px-3 py-2 text-left hover:bg-gray-50"
+              className="block w-full px-3 py-2 text-left hover:bg-subtle"
               onClick={() => onSelect(r.body)}
             >
-              <div className="text-sm font-medium text-gray-900">{r.name}</div>
-              <div className="truncate text-xs text-gray-400" title={r.body}>{r.body}</div>
+              <div className="text-sm font-medium text-fg">{r.name}</div>
+              <div className="truncate text-xs text-fg-faint" title={r.body}>{r.body}</div>
             </button>
           ))
         )}
@@ -86,6 +88,11 @@ function CannedResponsePicker({ responses, onSelect, onClose, containerRef }: Ca
 export interface ReplyComposerProps {
   ticketId: string
   isStaffOrAdmin: boolean
+  // The copy recipients on the ticket, for the note a public reply carries (G7 r1 S3).
+  copyCount?: number
+  // Whether this viewer may attach files. A copy may only while
+  // ticket_cc_attachments_enabled is on (the server answers 404 otherwise).
+  canAttach?: boolean
 }
 
 /**
@@ -100,8 +107,9 @@ export interface ReplyComposerProps {
  * than alongside it: attachments belong to the ticket, and uploading them for
  * a reply that then fails to save would leave orphans.
  */
-export function ReplyComposer({ ticketId, isStaffOrAdmin }: ReplyComposerProps) {
+export function ReplyComposer({ ticketId, isStaffOrAdmin, copyCount = 0, canAttach = true }: ReplyComposerProps) {
   const qc = useQueryClient()
+  const { user } = useAuthStore()
 
   const [body, setBody] = useState('')
   const [internal, setInternal] = useState(false)
@@ -118,6 +126,9 @@ export function ReplyComposer({ ticketId, isStaffOrAdmin }: ReplyComposerProps) 
     queryFn: () => listTicketCannedResponses(ticketId),
     enabled: isStaffOrAdmin,
   })
+
+  // The per-file limit is the instance's, which only /me carries (#673).
+  const { data: me } = useQuery({ queryKey: ['me'], queryFn: getMe, retry: false })
 
   const mutation = useMutation({
     mutationFn: () => addReply(ticketId, body, internal, notify),
@@ -225,7 +236,7 @@ export function ReplyComposer({ ticketId, isStaffOrAdmin }: ReplyComposerProps) 
                   // customer; unticking it restores the default.
                   setNotify(!e.target.checked)
                 }}
-                className="h-4 w-4 rounded border-gray-300"
+                className="h-4 w-4 rounded border-border-strong"
                 disabled={busy}
               />
               Internal note (not visible to customer)
@@ -237,7 +248,7 @@ export function ReplyComposer({ ticketId, isStaffOrAdmin }: ReplyComposerProps) 
                   type="checkbox"
                   checked={notify}
                   onChange={(e) => setNotify(e.target.checked)}
-                  className="h-4 w-4 rounded border-gray-300"
+                  className="h-4 w-4 rounded border-border-strong"
                   disabled={busy}
                 />
                 Send ticket update email to customer
@@ -246,21 +257,28 @@ export function ReplyComposer({ ticketId, isStaffOrAdmin }: ReplyComposerProps) 
           </div>
         )}
 
-        {/* The reply API has no role gate on uploads (any authenticated
-            non-guest may attach to a ticket they can see), and
-            NewTicketPage already offers the same control to every role at
-            creation time. Gating it here too, behind isStaffOrAdmin, left
-            reporters with no UI path to attach a follow-up file even though
-            the request would succeed. See #175. */}
-        <AttachmentUpload
-          files={files}
-          onChange={setFiles}
-          uploadStates={uploadStates}
-          disabled={busy}
-          maxFiles={5}
-        />
+        {/* A public reply that mails goes to every copy too (G7 r1 S3). */}
+        {isStaffOrAdmin && !internal && notify && copyCount > 0 && (
+          <p className="text-sm text-fg-soft">
+            {copyCount === 1 ? '1 person is' : `${copyCount} people are`} copied on this ticket and will be emailed this reply.
+          </p>
+        )}
 
-        {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+        {/* No role gate on uploads for the reporter and staff (#175). A copy
+            uploads only while ticket_cc_attachments_enabled is on, and the
+            page passes canAttach to say so (SF-A). */}
+        {canAttach && (
+          <AttachmentUpload
+            files={files}
+            onChange={setFiles}
+            uploadStates={uploadStates}
+            disabled={busy}
+            maxFiles={5}
+            maxBytes={me?.attachment_max_bytes ?? user?.attachment_max_bytes}
+          />
+        )}
+
+        {error && <p role="alert" className="text-sm text-danger-fg">{error}</p>}
 
         <Button
           onClick={() => mutation.mutate()}

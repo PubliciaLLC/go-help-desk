@@ -102,7 +102,32 @@ func (d *EmailDispatcher) Dispatch(ctx context.Context, event notification.Event
 	if err != nil {
 		return err
 	}
-	return d.sendMessage(to, subject, body, htmlBody)
+	// A copy's mail is automated and says so (#696). Nothing else is.
+	var headers []string
+	if event.CCReadOnly {
+		body, htmlBody = endWith(body, htmlBody, ccReadOnlyNotice)
+	}
+	if isCopyMail(event) {
+		headers = append(headers, "Auto-Submitted: auto-generated")
+		// Every copy's mail ends with the notice, read-only or not (S5).
+		notice := ccNotice(d.siteName(ctx), event.TrackingNumber, d.cfg.BaseURL, event.CCAddedByRequester, event.CCReadOnly)
+		body, htmlBody = endWith(body, htmlBody, notice)
+	}
+	return d.sendMessageWith(to, subject, body, htmlBody, headers)
+}
+
+// endWith ends a copy's mail with line: a line of the text part, and a
+// paragraph before the close of the HTML part when it has one.
+func endWith(body, htmlBody []byte, line string) ([]byte, []byte) {
+	body = append(append(body, '\n'), []byte(line+"\n")...)
+	if len(htmlBody) == 0 {
+		return body, htmlBody
+	}
+	para := []byte(ccNoticeParagraph(line))
+	if i := bytes.LastIndex(htmlBody, []byte("</body>")); i >= 0 {
+		return body, append(append(append([]byte(nil), htmlBody[:i]...), para...), htmlBody[i:]...)
+	}
+	return body, append(append([]byte(nil), htmlBody...), para...)
 }
 
 // compose builds the subject, the plain-text part and, when the template has
@@ -495,14 +520,27 @@ func (d *EmailDispatcher) eventToEmail(event notification.Event) (templateName, 
 	path := "/tickets/" + event.TicketID.String()
 	// Staff sign in; a guest credential has no place in their mail, whatever
 	// the event carries.
-	isStaffMail := event.Type == notification.EventStaffAssigned || event.Type == notification.EventStaffRequesterReplied ||
-		event.Type == notification.EventStaffReopened
-	if event.GuestToken != "" && !isStaffMail {
+	if event.GuestToken != "" && !isStaffMail(event.Type) {
 		path = "/g#" + event.GuestToken
+	}
+	// A guest requester is sent the page that asks for a fresh link (#696, the
+	// owner's ruling): minting one here would rotate the link they hold.
+	if event.CCNotifyRequester && event.CCRequesterGuest {
+		path = "/track"
 	}
 	view := map[string]string{
 		"TrackingNumber": event.TrackingNumber,
 		"TicketURL":      strings.TrimRight(d.cfg.BaseURL, "/") + path,
+	}
+	// An SLA alert names its targets through one more variable, built here from
+	// the typed field the sweep set, never from Payload (#670). An event with no
+	// usable alert has nothing true to say, so it sends nothing.
+	if isSLAMail(event.Type) {
+		status, ok := slaStatus(event.SLA)
+		if !ok {
+			return "", "", "", nil, false
+		}
+		view["SLAStatus"] = status
 	}
 
 	templateName, ok = emailTemplateFor(event)
@@ -571,10 +609,96 @@ func emailTemplateFor(event notification.Event) (string, bool) {
 		return staff("staff_requester_replied")
 	case notification.EventStaffReopened:
 		return staff("staff_reopened")
+	case notification.EventStaffSLABreached:
+		return staff("staff_sla_breached")
+	case notification.EventStaffSLAAtRisk:
+		return staff("staff_sla_at_risk")
 	case notification.EventGuestLinkResent:
 		return "guest_link.tmpl", true
+	case notification.EventTicketCCAdded:
+		// The requester is told a copy was added for them; the copy is told
+		// it was copied (#696).
+		if event.CCNotifyRequester && event.CCRequesterGuest {
+			return "ticket_cc_added_notice_guest.tmpl", true
+		}
+		if event.CCNotifyRequester {
+			return "ticket_cc_added_notice.tmpl", true
+		}
+		return "ticket_cc_added.tmpl", true
 	}
 	return "", false
+}
+
+// isStaffMail reports whether t is one of the staff.* mails, which sign in
+// through a link to the ticket and never carry a guest credential.
+func isStaffMail(t notification.EventType) bool {
+	switch t {
+	case notification.EventStaffAssigned, notification.EventStaffRequesterReplied, notification.EventStaffReopened:
+		return true
+	}
+	return isSLAMail(t)
+}
+
+// isSLAMail reports whether t is one of the two staff SLA mails (#670).
+func isSLAMail(t notification.EventType) bool {
+	return t == notification.EventStaffSLABreached || t == notification.EventStaffSLAAtRisk
+}
+
+// slaStatus is the sentence an SLA mail names its targets with: exactly one of
+// eight, chosen by which targets breached and which are at risk, and built here
+// from the two enum lists so that no text anyone typed can reach it (#670). ok is
+// false for anything the sweep cannot raise: no alert, no target, a target in
+// both lists or one that is not a target. Order within a list does not matter.
+func slaStatus(a *notification.SLAAlert) (string, bool) {
+	if a == nil {
+		return "", false
+	}
+	breached, ok1 := targetMask(a.Breached)
+	atRisk, ok2 := targetMask(a.AtRisk)
+	if !ok1 || !ok2 {
+		return "", false
+	}
+	const both = maskResponse | maskResolution
+	switch [2]uint8{breached, atRisk} {
+	case [2]uint8{maskResponse, 0}:
+		return "Response breached", true
+	case [2]uint8{maskResolution, 0}:
+		return "Resolution breached", true
+	case [2]uint8{both, 0}:
+		return "Response and resolution breached", true
+	case [2]uint8{maskResponse, maskResolution}:
+		return "Response breached; resolution at risk", true
+	case [2]uint8{maskResolution, maskResponse}:
+		return "Resolution breached; response at risk", true
+	case [2]uint8{0, maskResponse}:
+		return "Response at risk", true
+	case [2]uint8{0, maskResolution}:
+		return "Resolution at risk", true
+	case [2]uint8{0, both}:
+		return "Response and resolution at risk", true
+	}
+	return "", false
+}
+
+const (
+	maskResponse   uint8 = 1
+	maskResolution uint8 = 2
+)
+
+// targetMask is the set of targets in a list; ok is false for a name that is
+// not a target.
+func targetMask(ts []notification.SLATarget) (m uint8, ok bool) {
+	for _, t := range ts {
+		switch t {
+		case notification.SLATargetResponse:
+			m |= maskResponse
+		case notification.SLATargetResolution:
+			m |= maskResolution
+		default:
+			return 0, false
+		}
+	}
+	return m, true
 }
 
 // SendVerificationEmail sends a transactional email containing the account
@@ -644,6 +768,12 @@ func (d *EmailDispatcher) send(to, subject string, body []byte) error {
 // one it is multipart/alternative, text first (the last part is the one a
 // client prefers).
 func (d *EmailDispatcher) sendMessage(to, subject string, body, htmlBody []byte) error {
+	return d.sendMessageWith(to, subject, body, htmlBody, nil)
+}
+
+// sendMessageWith is sendMessage with extra header lines, each "Name: value",
+// written after Subject. The lines are the server's own, never request text.
+func (d *EmailDispatcher) sendMessageWith(to, subject string, body, htmlBody []byte, headers []string) error {
 	toAddr, fromAddr, err := validateSendAddresses(to, d.cfg.SMTPFrom)
 	if err != nil {
 		return err
@@ -657,6 +787,9 @@ func (d *EmailDispatcher) sendMessage(to, subject string, body, htmlBody []byte)
 	// server's domain. The bare address is all a recipient needs.
 	fmt.Fprintf(&msg, "To: <%s>\r\n", toAddr.Address)
 	fmt.Fprintf(&msg, "Subject: %s\r\n", sanitizeHeader(subject))
+	for _, h := range headers {
+		fmt.Fprintf(&msg, "%s\r\n", sanitizeHeader(h))
+	}
 	msg.WriteString("MIME-Version: 1.0\r\n")
 
 	if len(htmlBody) == 0 {

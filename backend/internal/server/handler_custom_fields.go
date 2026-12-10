@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
@@ -49,8 +50,7 @@ func (s *Server) handleCreateFieldDef(w http.ResponseWriter, r *http.Request) {
 		// Absent or null is none.
 		MaxLength json.RawMessage `json:"max_length"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	maxLength, _, err := parseMaxLength(body.MaxLength)
@@ -85,8 +85,7 @@ func (s *Server) handleUpdateFieldDef(w http.ResponseWriter, r *http.Request) {
 		// Absent leaves the limit as it is, null removes it, a number sets it.
 		MaxLength json.RawMessage `json:"max_length"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	maxLength, clearMaxLength, err := parseMaxLength(body.MaxLength)
@@ -131,7 +130,10 @@ func (s *Server) handleReorderFieldDefs(w http.ResponseWriter, r *http.Request) 
 		// A pointer: a missing key and null are 400, an empty list is not.
 		FieldDefIDs *[]uuid.UUID `json:"field_def_ids"`
 	}
-	if err := DecodeJSON(r, &body); err != nil || body.FieldDefIDs == nil {
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	if body.FieldDefIDs == nil {
 		Error(w, http.StatusBadRequest, "bad_request", "field_def_ids is required: a list of field ids")
 		return
 	}
@@ -210,8 +212,7 @@ func (s *Server) handleCreateAssignment(w http.ResponseWriter, r *http.Request) 
 		// refused on anything but a category (#627).
 		VisibleToGuests bool `json:"visible_to_guests"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	// Omitted means false, which is what this API always did. A pointer so the
@@ -244,8 +245,7 @@ func (s *Server) handleUpdateAssignment(w http.ResponseWriter, r *http.Request) 
 		RequiredOnNew   *bool `json:"required_on_new"`
 		VisibleToGuests *bool `json:"visible_to_guests"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	if body.SortOrder != nil {
@@ -281,6 +281,10 @@ func (s *Server) handleDeleteAssignment(w http.ResponseWriter, r *http.Request) 
 
 // ── Ticket: resolve fields for CTI (used on new-ticket form) ─────────────────
 
+// GET /api/v1/tickets/fields: the fields the new-ticket form offers the caller
+// under a classification (customfield.Service.FormFieldsFor). The handler parses
+// the ids and asks the catalogue whether a level is archived; the rest is the
+// service's.
 func (s *Server) handleResolveFieldsForCTI(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	categoryID, err := uuid.Parse(q.Get("category_id"))
@@ -306,93 +310,75 @@ func (s *Server) handleResolveFieldsForCTI(w http.ResponseWriter, r *http.Reques
 		}
 		itemID = &parsed
 	}
-	fields, err := s.customFields.ResolveFieldsForCTI(r.Context(), categoryID, typeID, itemID)
+	s.writeFormFields(w, r, categoryID, typeID, itemID)
+}
+
+// writeFormFields answers with FormFieldsFor for the request's viewer. A level
+// the viewer may not see is not looked at (#711), so an archived node they cannot
+// see does not decide their answer.
+func (s *Server) writeFormFields(w http.ResponseWriter, r *http.Request, categoryID uuid.UUID, typeID, itemID *uuid.UUID) {
+	v := authmw.GetViewer(r)
+	typeID, itemID = customfield.CutLevels(v, typeID, itemID)
+	level, err := s.tickets.ArchivedLevel(r.Context(), categoryID, typeID, itemID)
 	if err != nil {
 		handleError(w, err)
 		return
 	}
-	if fields == nil {
-		fields = []customfield.Assignment{}
+	fields, err := s.customFields.FormFieldsFor(r.Context(), v, categoryID, typeID, itemID, level != "")
+	if err != nil {
+		handleError(w, err)
+		return
 	}
 	JSON(w, http.StatusOK, fields)
 }
 
 // ── Ticket: custom field values ───────────────────────────────────────────────
 
+// guestFormViewer is the viewer of GET /guest/fields: the Guest the catalogue
+// already uses for the public form (buildCatalogueViewer with no actor), whoever
+// the request is signed in as. The route answers the public form's question, and
+// a staff member browsing the form must be shown the form, not their own fields.
+func (s *Server) guestFormViewer(ctx context.Context, _ *authmw.Actor) (viewer.Viewer, error) {
+	return s.buildCatalogueViewer(ctx, nil)
+}
+
+// factsOf is the ticket the field rules judge, from the ticket the route has.
+func factsOf(t ticket.Ticket) customfield.Facts {
+	return customfield.Facts{TicketID: t.ID, CategoryID: t.CategoryID, TypeID: t.TypeID, ItemID: t.ItemID}
+}
+
+// handleListTicketCustomFields reads the ticket the route's gate already
+// resolved (ticketFrom): a read changes nothing, so the row as read at the start
+// of the request is the one to judge.
 func (s *Server) handleListTicketCustomFields(w http.ResponseWriter, r *http.Request) {
-	ticketID := ticketIDFrom(r)
-	values, err := s.customFields.ListValuesForTicket(r.Context(), ticketID)
+	values, err := s.customFields.ValuesFor(r.Context(), authmw.GetViewer(r), factsOf(ticketFrom(r)))
 	if err != nil {
 		handleError(w, err)
 		return
-	}
-	if values == nil {
-		values = []customfield.TicketFieldValue{}
 	}
 	JSON(w, http.StatusOK, values)
 }
 
 func (s *Server) handlePutTicketCustomFields(w http.ResponseWriter, r *http.Request) {
-	ticketID := ticketIDFrom(r)
-	// Body: map of fieldDefId (string) → value (string)
-	var body map[string]string
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	v := authmw.GetViewer(r)
+	// A requester is refused before the body is read (D13: authorisation before
+	// validation): parsing it would say which ids are fields.
+	if err := customfield.RequireWrite(v); err != nil {
+		handleError(w, err)
 		return
 	}
-	// A Closed ticket is read-only to its requester (#349). One rule, in the
-	// ticket service, asked here and nowhere re-spelled: a reporting user may
-	// edit a field on their own ticket until it closes, and never after.
-	// Staff and admin are not refused.
-	if a := authmw.GetActor(r); a != nil {
-		if err := s.tickets.CanRequesterWrite(r.Context(), ticketID,
-			ticket.Actor{UserID: &a.UserID, Role: a.Role}); err != nil {
-			handleError(w, err)
-			return
-		}
+	// Body: map of fieldDefId (string) → value (string)
+	var body map[string]string
+	if !decodeJSON(w, r, &body) {
+		return
 	}
-	// Which fields this ticket actually has, resolved from its own
-	// classification.
-	//
-	// There was no check at all: any field id reached SetValue and was
-	// stored. A reporting user could write a staff-only field — one assigned
-	// to no scope, so not rendered anywhere and not offered to anyone — on
-	// their own ticket, and DESIGN.md says users see category and type fields
-	// only. Everyone is held to it, not just reporters: a value on a field
-	// the ticket does not have is a row nothing will ever display, which is
-	// not a thing worth writing for any role.
-	allowed, err := s.fieldsForTicket(r.Context(), ticketID)
+	// The write reads the ticket again: it changes values the first read judged.
+	t, err := s.tickets.GetByID(r.Context(), ticketIDFrom(r))
 	if err != nil {
 		handleError(w, err)
 		return
 	}
-
-	// All or nothing. Every entry is parsed and held to the check above before
-	// anything is written, and SetValues then checks the rest and writes in one
-	// transaction. The loop that stood here wrote entry by entry, in map order,
-	// so one refused entry left the ones before it saved and the ones after it
-	// not, differently on each try.
-	values := make(map[uuid.UUID]string, len(body))
-	for fieldDefIDStr, value := range body {
-		fieldDefID, err := uuid.Parse(fieldDefIDStr)
-		if err != nil {
-			Error(w, http.StatusBadRequest, "bad_request", "invalid field_def_id: "+fieldDefIDStr)
-			return
-		}
-		if !allowed[fieldDefID] {
-			Error(w, http.StatusBadRequest, "bad_request",
-				"field_def_id is not a field on this ticket: "+fieldDefIDStr)
-			return
-		}
-		// Two keys can spell one UUID (case, braces); ranging over the map
-		// would keep whichever came last, a different one each time.
-		if _, dup := values[fieldDefID]; dup {
-			Error(w, http.StatusBadRequest, "bad_request", "field_def_id is listed twice: "+fieldDefIDStr)
-			return
-		}
-		values[fieldDefID] = value
-	}
-	if err := s.customFields.SetValues(r.Context(), ticketID, values); err != nil {
+	if err := s.customFields.SetValues(r.Context(), v, factsOf(t), body); err != nil {
 		handleError(w, err)
 		return
 	}
@@ -434,27 +420,4 @@ func handleFieldDefNotFound(w http.ResponseWriter, err error) {
 		return
 	}
 	handleError(w, err)
-}
-
-// fieldsForTicket is the set of custom fields a ticket has, resolved from its
-// own category, type and item.
-//
-// The same resolution the ticket page renders from, so what can be written is
-// what can be seen. Anything else is a value stored against a field the
-// ticket does not have — invisible, unreportable, and on a field an
-// administrator may have scoped deliberately narrowly.
-func (s *Server) fieldsForTicket(ctx context.Context, ticketID uuid.UUID) (map[uuid.UUID]bool, error) {
-	t, err := s.tickets.GetByID(ctx, ticketID)
-	if err != nil {
-		return nil, err
-	}
-	assignments, err := s.customFields.ResolveFieldsForCTI(ctx, t.CategoryID, t.TypeID, t.ItemID)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[uuid.UUID]bool, len(assignments))
-	for _, a := range assignments {
-		out[a.FieldDefID] = true
-	}
-	return out, nil
 }

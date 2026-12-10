@@ -6,15 +6,18 @@ import (
 	"database/sql"
 	"encoding/gob"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/sessions"
+	"github.com/lib/pq"
 	"github.com/pquerna/otp/totp"
 	"github.com/publiciallc/go-help-desk/backend/internal/config"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/adminstore"
@@ -22,6 +25,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/authstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/cannedresponsestore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/categorystore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/connectionstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/customfieldstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/emailtemplatestore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/groupstore"
@@ -30,6 +34,8 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/ratelimitstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/registrationstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/sessionstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/setupstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/siteiconstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/slastore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/tagstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/ticketstore"
@@ -37,21 +43,23 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/webauthnstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/cannedresponse"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/category"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/group"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/passwordreset"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/plugin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/registration"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/report"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/sla"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/tag"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/webauthn"
-	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 	"github.com/publiciallc/go-help-desk/backend/internal/server"
 	"github.com/publiciallc/go-help-desk/backend/internal/server/notify"
 	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
@@ -71,18 +79,32 @@ func allScopes() []string {
 	for i, s := range all {
 		out[i] = s.String()
 	}
-	// users:write is no longer offered (keys can't write users), but a key
-	// stored before that still holds it, and the harness key stands for the
-	// most privileged one there is. The routes it would have opened refuse it.
-	return append(out, "users:write")
+	// users:write and settings:write are no longer offered (keys can't write
+	// users, and no route a key reaches asks for settings:write), but a key
+	// stored before that still holds them, and the harness key stands for the
+	// most privileged one there is. The routes they would have opened refuse it.
+	return append(out, "users:write", "settings:write")
 }
 
 // harness is a test server wired against a real (rolled-back) DB transaction.
 type harness struct {
-	srv             *server.Server
-	apiKey          string // raw token for the seeded staff user
-	adminKey        string // raw token for the seeded admin user
-	userKey         string // raw token for the seeded reporting (RoleUser) user
+	cfg      *config.Config
+	srv      *server.Server
+	apiKey   string // raw token for the seeded staff user
+	adminKey string // raw token for the seeded admin user
+	// userKeyRow is the raw token of an API key row for the seeded reporting
+	// (RoleUser) user. It opens nothing (C-03: a requester owns no working key)
+	// and is sent as a key by exactly one test,
+	// TestAPIKeyAuth_RequesterKeyIsRefusedByTheServer. A test that wants "the
+	// requester" uses asRequester, which is a session, not this.
+	userKeyRow string
+	// asRequester is the credential name for "the seeded requester, signed in
+	// by session": pass it wherever a helper takes a key (authorize, openMCP,
+	// uploadAttachmentAs, ...) and the request carries a cookie session for the
+	// requester instead of an Authorization header. Not a secret and not a key;
+	// a requester's machine credential is an OAuth client whose service user has
+	// role user (TestRequesterOAuthClient_IsStillScopeLimited).
+	asRequester     string
 	staffID         uuid.UUID
 	adminID         uuid.UUID
 	catID           uuid.UUID
@@ -103,6 +125,7 @@ type harness struct {
 	authStore       *authstore.Store
 	auditStore      *auditstore.Store
 	tx              *sql.Tx             // the harness transaction, for SQL the generated queries do not offer
+	rec             *recorder           // every statement the stores send, nil for a committed harness
 	q               *dbgen.Queries      // raw queries on the test transaction, for fixtures the stores won't build
 	dispatcher      *sendTimeDispatcher // see newHarnessWith
 	attachDir       string              // where uploads land, so a test can check the disk
@@ -110,6 +133,56 @@ type harness struct {
 	resetMail       *resetMailbox       // the password reset links sent, so a test can follow one
 	resetQueue      *lateDispatcher     // where a reset request goes; swap in the real outbox to drive it through the worker
 	rateFault       *rateFault          // set its err to make every rate-limit count fail, without touching the transaction
+	connections     *connection.Service // the MCP connection service, over the real store (see joiningConnectionTx)
+	connAtomic      connection.Atomic   // what connections runs its changes through, for a test that drives the store directly
+	sqlDB           *sql.DB             // the pool of a committed harness (nil in the ordinary one): for a test that must hold a row lock of its own
+}
+
+// joiningConnectionTx is connection.Atomic for the harness: it runs each change
+// in a SAVEPOINT of the harness transaction instead of beginning one.
+//
+// The production runner (connectionstore.Runner) begins a transaction of its
+// own, which on another connection could not see the harness's uncommitted
+// rows (testutil.JoiningTxRunner says why). Joining the transaction as is would
+// work until the first store fault: Postgres then refuses every statement of
+// the transaction until a rollback, so one refused change (a 23503, a unique
+// violation) would fail the rest of the test. A savepoint makes the failure
+// local, as a real transaction does: the error rolls back to it and the test
+// goes on. A change that returns nil is released and stays.
+//
+// Not exercised by it: commit, and the retry on a deadlock (one connection has
+// no cycle to break). connectionstore's own tests cover the runner.
+type joiningConnectionTx struct {
+	tx  *sql.Tx
+	seq atomic.Int64
+	// fail, when set, is what every change answers instead of running: a test
+	// uses it to show what the server does when connections cannot be deleted.
+	fail error
+}
+
+func (j *joiningConnectionTx) InTx(ctx context.Context, fn func(connection.Store, audit.Store) error) error {
+	if j.fail != nil {
+		return j.fail
+	}
+	name := fmt.Sprintf("conn_tx_%d", j.seq.Add(1))
+	if _, err := j.tx.ExecContext(ctx, "SAVEPOINT "+name); err != nil {
+		return fmt.Errorf("opening savepoint: %w", err)
+	}
+	q := dbgen.New(j.tx)
+	if err := fn(connectionstore.New(q), auditstore.New(q)); err != nil {
+		if _, rbErr := j.tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT "+name); rbErr != nil {
+			return errors.Join(err, fmt.Errorf("rolling back to savepoint: %w", rbErr))
+		}
+		// The savepoint outlives ROLLBACK TO; release it so they do not pile up.
+		if _, relErr := j.tx.ExecContext(ctx, "RELEASE SAVEPOINT "+name); relErr != nil {
+			return errors.Join(err, fmt.Errorf("releasing savepoint: %w", relErr))
+		}
+		return err
+	}
+	if _, err := j.tx.ExecContext(ctx, "RELEASE SAVEPOINT "+name); err != nil {
+		return fmt.Errorf("releasing savepoint: %w", err)
+	}
+	return nil
 }
 
 // harnessReplyTimeout is the time limit on the reply arm of a search in a
@@ -178,10 +251,62 @@ func newIsolatedHarness(t *testing.T) (*harness, func()) {
 	return newHarnessOn(t, testutil.NewIsolatedDB, 0, "", nil, true)
 }
 
+// newSoleAdminHarness is a harness on a database of its own, for a test about
+// the last administrator: on a shared database a committed account from
+// elsewhere means the seeded administrator is not the last one.
+func newSoleAdminHarness(t *testing.T, passkeys bool) (*harness, func()) {
+	t.Helper()
+	return newHarnessOn(t, testutil.NewIsolatedDB, 0, "", nil, passkeys)
+}
+
+// newCommittedHarness is newIsolatedHarness without the one rolled-back
+// transaction: the server runs on the database's connection pool, every write
+// commits, and requests may overlap on connections of their own.
+//
+// For a test about several requests arriving at once. The ordinary harness
+// puts everything in one transaction, which is one connection, and requests
+// that overlap on it fail with "bad connection" or a lost session. The database
+// is the test's own and is dropped at cleanup, so nothing it commits is seen by
+// any other test. h.tx is nil.
+func newCommittedHarness(t *testing.T) (*harness, func()) {
+	t.Helper()
+	return newHarnessMode(t, testutil.NewIsolatedDB, 0, "", nil, true, true, nil)
+}
+
 func newHarnessOn(t *testing.T, openDB func(*testing.T) (*testutil.DB, func()), authRateLimit int, clamAVAddr string, mutate func(*config.Config), passkeysOn bool) (*harness, func()) {
 	t.Helper()
+	return newHarnessMode(t, openDB, authRateLimit, clamAVAddr, mutate, passkeysOn, false, nil)
+}
+
+// newHarnessWrapped is newHarness with the ticket service's transaction runner
+// passed through wrap, so a test can make a COMMIT report an unknown outcome.
+func newHarnessWrapped(t *testing.T, wrap func(ticket.Atomic) ticket.Atomic) (*harness, func()) {
+	t.Helper()
+	return newHarnessMode(t, testutil.NewDB, 0, "", nil, true, false, wrap)
+}
+
+func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func()), authRateLimit int, clamAVAddr string, mutate func(*config.Config), passkeysOn bool, committed bool, wrap func(ticket.Atomic) ticket.Atomic) (*harness, func()) {
+	t.Helper()
 	db, closeDB := openDB(t)
-	q, tx, rollback := testutil.TxQueriesTx(t, db)
+	var (
+		q        *dbgen.Queries
+		tx       *sql.Tx
+		rollback = func() {}
+		// adminDB lets the settings store write the SAML pair and its audit
+		// entry in a transaction of its own; the harness transaction is the
+		// transaction otherwise.
+		adminDB *sql.DB
+		rec     *recorder
+	)
+	if committed {
+		q, adminDB = db.Queries, db.SQL
+	} else {
+		_, tx, rollback = testutil.TxQueriesTx(t, db)
+		// Every store sits on the recorder, so a test can count what one request
+		// costs across all of them (h.rec). It forwards each statement unchanged.
+		rec = &recorder{DBTX: tx}
+		q = dbgen.New(rec)
+	}
 
 	ctx := context.Background()
 
@@ -189,17 +314,19 @@ func newHarnessOn(t *testing.T, openDB func(*testing.T) (*testutil.DB, func()), 
 	// against a database that already has users, and the suite can be pointed at
 	// one (CLAUDE.md: the development database). Every test starts from the
 	// unset state; the delete rolls back with the rest.
-	_, err := tx.ExecContext(ctx, `DELETE FROM settings WHERE key LIKE 'staff_email_%_override'`)
-	require.NoError(t, err)
+	if !committed {
+		_, err := tx.ExecContext(ctx, `DELETE FROM settings WHERE key LIKE 'staff_email_%_override'`)
+		require.NoError(t, err)
+	}
 
 	// Stores
-	uStore := userstore.New(q)
+	uStore := userstore.New(q).WithKey(harnessAtRestKey(t))
 	tStore := ticketstore.New(q).WithReplyLimits(ticketstore.DefaultReplyCap, harnessReplyTimeout)
 	cStore := categorystore.New(q)
 	gStore := groupstore.New(q)
-	aStore := adminstore.New(q)
+	aStore := adminstore.NewWithDB(q, adminDB).WithKey(harnessAtRestKey(t))
 	auStore := auditstore.New(q)
-	authSt := authstore.New(q)
+	authSt := authstore.New(q).WithKey(harnessAtRestKey(t))
 	cfStore := customfieldstore.New(q, nil)
 	tagSt := tagstore.New(q)
 	crStore := cannedresponsestore.New(q)
@@ -208,7 +335,7 @@ func newHarnessOn(t *testing.T, openDB func(*testing.T) (*testutil.DB, func()), 
 	// Services
 	// bcrypt at the production cost dominates this suite's runtime — ~140s of
 	// 152s under -race, hashing passwords no assertion depends on.
-	userSvc := user.NewService(uStore, user.WithBcryptCost(bcrypt.MinCost), user.WithAuditStore(auStore))
+	userSvc := user.NewService(uStore, auth.KeyCeiling, user.WithBcryptCost(bcrypt.MinCost), user.WithAuditStore(auStore))
 	categorySvc := category.NewService(cStore)
 	groupSvc := group.NewService(gStore)
 	adminSvc := admin.NewService(aStore)
@@ -221,17 +348,21 @@ func newHarnessOn(t *testing.T, openDB func(*testing.T) (*testutil.DB, func()), 
 	// changes nothing for the tests that never create one, and it is what
 	// lets an SLA test create a policy and then see the record a real ticket
 	// creation attaches to it.
-	slaPolicySvc := sla.NewService(slStore)
+	slaPolicySvc := sla.NewService(slStore, nil)
 	// No channel actually sends in tests, but the send-time guest-link step
 	// runs as soon as an event is dispatched, standing in for the outbox
 	// worker (#164): tests that check a guest link rotates, or that the
 	// resend budget is charged, see it happen the moment the request returns.
 	// Bound to the server once it exists; the ticket service needs a
 	// dispatcher before then.
-	dispatcher := &sendTimeDispatcher{next: notify.NewMulti()}
+	dispatcher := &sendTimeDispatcher{next: notification.Noop{}}
 	// Joins the harness transaction rather than beginning a second one; see
 	// testutil.JoiningTxRunner for why a real runner cannot work here.
-	ticketSvc := ticket.NewService(tStore, tStore, dispatcher, auStore, testutil.NewJoiningTxRunner(q, dispatcher), slaPolicySvc)
+	var txr ticket.Atomic = testutil.NewJoiningTxRunner(q, dispatcher)
+	if wrap != nil {
+		txr = wrap(txr)
+	}
+	ticketSvc := ticket.NewService(tStore, tStore, dispatcher, auStore, txr, slaPolicySvc)
 	require.NoError(t, ticketSvc.LoadSystemStatuses(ctx))
 
 	// Seed an admin user.
@@ -262,7 +393,7 @@ func newHarnessOn(t *testing.T, openDB func(*testing.T) (*testutil.DB, func()), 
 		Scopes:      allScopes(),
 		CreatedAt:   time.Now(),
 	}
-	require.NoError(t, authSt.CreateAPIKey(ctx, apiKey))
+	require.NoError(t, authSt.CreateAPIKey(ctx, apiKey, user.RoleStaff))
 
 	// Seed an admin API key.
 	adminRawToken, adminHashedToken, err := auth.GenerateToken()
@@ -275,7 +406,7 @@ func newHarnessOn(t *testing.T, openDB func(*testing.T) (*testutil.DB, func()), 
 		Scopes:      allScopes(),
 		CreatedAt:   time.Now(),
 	}
-	require.NoError(t, authSt.CreateAPIKey(ctx, adminAPIKey))
+	require.NoError(t, authSt.CreateAPIKey(ctx, adminAPIKey, user.RoleAdmin))
 
 	// Seed a reporting (RoleUser) user + API key.
 	reportingUser, err := userSvc.Create(ctx, user.CreateUserInput{
@@ -296,32 +427,34 @@ func newHarnessOn(t *testing.T, openDB func(*testing.T) (*testutil.DB, func()), 
 		Scopes:      allScopes(),
 		CreatedAt:   time.Now(),
 	}
-	require.NoError(t, authSt.CreateAPIKey(ctx, userAPIKey))
+	// Written with SQL of its own: authstore.CreateAPIKey refuses a requester as
+	// an owner (C-03), and this key is the fixture of the tests that prove what
+	// a requester's key can and cannot reach (the keys that predate the rule and
+	// migration 000072 are why that is still asked).
+	{
+		var exec func(ctx context.Context, q string, args ...any) (sql.Result, error)
+		if tx != nil {
+			exec = tx.ExecContext
+		} else {
+			exec = adminDB.ExecContext
+		}
+		_, err := exec(ctx, `INSERT INTO api_keys (id, name, hashed_token, user_id, scopes, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6)`, userAPIKey.ID, userAPIKey.Name, userAPIKey.HashedToken, userAPIKey.UserID, pq.Array(userAPIKey.Scopes), userAPIKey.CreatedAt)
+		require.NoError(t, err)
+	}
 
 	// Seed a category.
 	cat, err := categorySvc.CreateCategory(ctx, "General", 1)
 	require.NoError(t, err)
 
 	// API key lookup closure.
-	apiKeyLookup := authmw.APIKeyAuthFunc(func(ctx context.Context, hashed string) (auth.APIKey, user.User, error) {
-		k, err := authSt.GetByHash(ctx, hashed)
-		if err != nil {
-			return auth.APIKey{}, user.User{}, err
-		}
-		u, err := userSvc.GetByID(ctx, k.UserID)
-		if err != nil {
-			return auth.APIKey{}, user.User{}, err
-		}
-		return k, u, nil
-	})
+	apiKeyLookup := server.APIKeyLookup(authSt, userSvc)
 
 	cfg := &config.Config{
 		SessionSecret: "test-session-secret-32-bytes-long!",
 		JWTSecret:     "test-jwt-secret",
-		// Production requires BASE_URL, and TOTP enrolment uses it as the
-		// issuer — without it EnrollMFA fails with "Issuer must be set", which
-		// is a harness gap rather than a behaviour worth testing. http:// on
-		// purpose: an https base URL would set Secure on the session cookie,
+		// Production requires BASE_URL, and TOTP enrolment over HTTP uses it as
+		// the issuer. http:// on purpose: an https base URL would set Secure on the session cookie,
 		// which httptest's plaintext requests would then drop.
 		BaseURL:    "http://localhost:8080",
 		ClamAVAddr: clamAVAddr,
@@ -335,6 +468,10 @@ func newHarnessOn(t *testing.T, openDB func(*testing.T) (*testutil.DB, func()), 
 		// times from one address in a few seconds, which is not an attack;
 		// TestAuthRateLimit covers the limiter with it switched on.
 		AuthRateLimitPerMinute: authRateLimit,
+		// The token endpoint's production default. The OAuth endpoints'
+		// other budgets are fixed, so this is the only one a test could
+		// have left at zero, which would switch it off.
+		OAuthRateLimitPerMinute: 600,
 		// The tarpit's duration, not its existence: the queueing and the
 		// bound still apply at 1ms, and the suite does not spend a second per
 		// over-budget login proving that time passes.
@@ -391,6 +528,22 @@ func newHarnessOn(t *testing.T, openDB func(*testing.T) (*testutil.DB, func()), 
 	// Through rateFault, which is transparent until a test sets its err.
 	rateFault := &rateFault{Store: ratelimitstore.New(q)}
 	srvOpts = append(srvOpts, server.WithRateLimitStore(rateFault))
+	// The MCP connection service over the real store. In the ordinary
+	// harness its changes join the harness transaction in savepoints; in the
+	// committed one they use the production runner on the pool. The issuer is
+	// the one main builds (server.Issuer), not a trimmed BASE_URL: they differ
+	// for a default port or capitals, and a harness that disagreed with
+	// production would test the wrong string.
+	var connAtomic connection.Atomic
+	if committed {
+		connAtomic = connectionstore.NewRunner(db.SQL)
+	} else {
+		connAtomic = &joiningConnectionTx{tx: tx}
+	}
+	issuer, _ := server.Issuer(cfg.BaseURL)
+	connSvc := connection.NewService(connectionstore.New(q), connAtomic,
+		connection.Config{Issuer: issuer}, time.Now)
+	srvOpts = append(srvOpts, server.WithConnections(connSvc))
 	// The template editor (#158) over the harness transaction, so a test's
 	// saves roll back with it. The dispatcher is the real one: SMTP is off
 	// unless a test sets it, and preview needs none.
@@ -399,6 +552,10 @@ func newHarnessOn(t *testing.T, openDB func(*testing.T) (*testutil.DB, func()), 
 	require.NoError(t, err)
 	emailDisp.WithTemplates(tmplStore, adminSvc)
 	srvOpts = append(srvOpts, server.WithEmailTemplates(tmplStore, emailDisp))
+	// The site icon (#708), over the harness transaction as well.
+	srvOpts = append(srvOpts, server.WithSiteIcons(siteiconstore.New(q)))
+	// First-run setup, in the harness transaction like everything else.
+	srvOpts = append(srvOpts, server.WithSetupStore(setupstore.New(q, adminDB)))
 	srv := server.New(
 		cfg,
 		sessionStore,
@@ -418,6 +575,7 @@ func newHarnessOn(t *testing.T, openDB func(*testing.T) (*testutil.DB, func()), 
 		authSt,
 		registrationSvc,
 		cannedResponseSvc,
+		report.NewService(tStore),
 		srvOpts...,
 	)
 
@@ -425,6 +583,7 @@ func newHarnessOn(t *testing.T, openDB func(*testing.T) (*testutil.DB, func()), 
 	resetNow.Dispatcher = notify.NewVerificationDispatcher(registrationSvc.SendVerification).
 		WithPasswordReset(srv.SendPasswordReset)
 	h := &harness{
+		cfg:             cfg,
 		verifyMail:      verifyMail,
 		resetMail:       resetMail,
 		resetQueue:      resetNow,
@@ -432,10 +591,12 @@ func newHarnessOn(t *testing.T, openDB func(*testing.T) (*testutil.DB, func()), 
 		srv:             srv,
 		q:               q,
 		tx:              tx,
+		rec:             rec,
 		slaSvc:          slaPolicySvc,
 		apiKey:          rawToken,
 		adminKey:        adminRawToken,
-		userKey:         userRawToken,
+		userKeyRow:      userRawToken,
+		asRequester:     "session:requester",
 		staffID:         staffUser.ID,
 		adminID:         adminUser.ID,
 		catID:           cat.ID,
@@ -454,6 +615,9 @@ func newHarnessOn(t *testing.T, openDB func(*testing.T) (*testutil.DB, func()), 
 		sessions:        sessionStore,
 		authStore:       authSt,
 		rateFault:       rateFault,
+		connections:     connSvc,
+		connAtomic:      connAtomic,
+		sqlDB:           adminDB,
 		auditStore:      auStore,
 		attachDir:       cfg.AttachmentDir,
 	}
@@ -538,6 +702,30 @@ func (h *harness) oauthToken(t *testing.T, clientID, clientSecret string) string
 	return out.AccessToken
 }
 
+// authorize makes req carry the credential a test names by key.
+//
+// A requester can no longer own a working API key (C-03: APIKeyAuth refuses a
+// key whose owner's role may hold none), but the suite is full of requesters
+// calling the API and MCP. Those tests name h.asRequester, which signs the
+// request in as the requester's session. Every other value is sent as a key.
+func (h *harness) authorize(t *testing.T, req *http.Request, key string) {
+	t.Helper()
+	h.authorizeHeader(t, req.Header, key)
+}
+
+// authorizeHeader is authorize for a client that builds its headers apart from
+// the request.
+func (h *harness) authorizeHeader(t *testing.T, hdr http.Header, key string) {
+	t.Helper()
+	if key != h.asRequester {
+		hdr.Set("Authorization", "ApiKey "+key)
+		return
+	}
+	// A session of its own for every request: some routes end the session they
+	// were called with and issue another, which a key never did.
+	hdr.Set("Cookie", h.sessionCookieFor(t, auth.SessionData{UserID: h.userID, Role: user.RoleUser, MFAPassed: true}))
+}
+
 // doAsUser sends a request authenticated as the seeded reporting (RoleUser) user.
 func (h *harness) doAsUser(t *testing.T, method, path string, body any) *http.Response {
 	t.Helper()
@@ -546,7 +734,7 @@ func (h *harness) doAsUser(t *testing.T, method, path string, body any) *http.Re
 		require.NoError(t, json.NewEncoder(&buf).Encode(body))
 	}
 	req := httptest.NewRequest(method, path, &buf)
-	req.Header.Set("Authorization", "ApiKey "+h.userKey)
+	h.authorize(t, req, h.asRequester)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -1117,7 +1305,7 @@ func TestCreateStatus_AsAdmin(t *testing.T) {
 
 	// "In Progress" collides with a seeded default status of that name
 	// (migration 000001) — use a name no default status has.
-	resp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	resp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "Escalated",
 		"sort_order": 10,
 		"color":      "#ff9900",
@@ -1139,7 +1327,7 @@ func TestCreateStatus_TrimsNameInResponse(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	resp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	resp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "Awaiting Parts  ",
 		"sort_order": 10,
 		"color":      "#ff9900",
@@ -1177,7 +1365,7 @@ func TestCreateStatus_ReportsActiveInResponse(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	resp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	resp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "Reports Active",
 		"sort_order": 12,
 		"color":      "#33cc33",
@@ -1208,7 +1396,7 @@ func TestUpdateStatus_TrimsNameInResponse(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	createResp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	createResp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "Awaiting Vendor",
 		"sort_order": 11,
 		"color":      "#aabbcc",
@@ -1217,7 +1405,7 @@ func TestUpdateStatus_TrimsNameInResponse(t *testing.T) {
 	var created map[string]any
 	decodeJSON(t, createResp, &created)
 
-	resp := h.doAsAdmin(t, http.MethodPatch, fmt.Sprintf("/api/v1/admin/statuses/%s", created["id"]),
+	resp := h.doAsAdminSession(t, http.MethodPatch, fmt.Sprintf("/api/v1/admin/statuses/%s", created["id"]),
 		map[string]any{"name": "Awaiting Vendor Parts  "})
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
@@ -1238,7 +1426,7 @@ func TestCreateStatus_DuplicateName_ReturnsConflict(t *testing.T) {
 
 	// "In Progress" collides with a seeded default status of that name
 	// (migration 000001).
-	resp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	resp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "In Progress",
 		"sort_order": 14,
 		"color":      "#ff9900",
@@ -1261,7 +1449,7 @@ func TestCreateStatus_EmptyName_ReturnsBadRequest(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	resp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	resp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "   ",
 		"sort_order": 15,
 		"color":      "#ff9900",
@@ -1275,7 +1463,7 @@ func TestDeleteStatus_Custom_AsAdmin(t *testing.T) {
 
 	// "Pending" collides with a seeded default status of that name
 	// (migration 000001) — use a name no default status has.
-	createResp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	createResp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "Awaiting Vendor",
 		"sort_order": 11,
 		"color":      "#aabbcc",
@@ -1284,7 +1472,7 @@ func TestDeleteStatus_Custom_AsAdmin(t *testing.T) {
 	var st map[string]any
 	decodeJSON(t, createResp, &st)
 
-	resp := h.doAsAdmin(t, http.MethodDelete,
+	resp := h.doAsAdminSession(t, http.MethodDelete,
 		fmt.Sprintf("/api/v1/admin/statuses/%s", st["id"]), nil)
 	require.Equal(t, http.StatusNoContent, resp.StatusCode)
 }
@@ -1314,7 +1502,7 @@ func TestDeleteStatus_System_AsAdmin(t *testing.T) {
 			}
 			require.NotEmpty(t, id, "seeded system status %q must exist", name)
 
-			resp := h.doAsAdmin(t, http.MethodDelete,
+			resp := h.doAsAdminSession(t, http.MethodDelete,
 				fmt.Sprintf("/api/v1/admin/statuses/%s", id), nil)
 			require.Equal(t, http.StatusForbidden, resp.StatusCode)
 			var errBody struct {
@@ -1339,7 +1527,7 @@ func TestDeleteStatus_UnknownID_Returns404(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	resp := h.doAsAdmin(t, http.MethodDelete,
+	resp := h.doAsAdminSession(t, http.MethodDelete,
 		fmt.Sprintf("/api/v1/admin/statuses/%s", uuid.New()), nil)
 	require.Equal(t, http.StatusNotFound, resp.StatusCode)
 	var errBody struct {
@@ -1362,7 +1550,7 @@ func TestDeleteStatus_InUse_ReturnsConflict(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	createResp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	createResp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "Awaiting Parts In Use",
 		"sort_order": 12,
 		"color":      "#112233",
@@ -1385,7 +1573,7 @@ func TestDeleteStatus_InUse_ReturnsConflict(t *testing.T) {
 	})
 	require.Equal(t, http.StatusOK, patchResp.StatusCode)
 
-	resp := h.doAsAdmin(t, http.MethodDelete,
+	resp := h.doAsAdminSession(t, http.MethodDelete,
 		fmt.Sprintf("/api/v1/admin/statuses/%s", st["id"]), nil)
 	require.Equal(t, http.StatusConflict, resp.StatusCode)
 	var errBody struct {
@@ -1410,7 +1598,7 @@ func TestDeleteStatus_HistoryReferenced_ReturnsConflict(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	createResp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	createResp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "Awaiting Parts History",
 		"sort_order": 13,
 		"color":      "#334455",
@@ -1440,7 +1628,7 @@ func TestDeleteStatus_HistoryReferenced_ReturnsConflict(t *testing.T) {
 	})
 	require.Equal(t, http.StatusOK, patchOut.StatusCode)
 
-	resp := h.doAsAdmin(t, http.MethodDelete,
+	resp := h.doAsAdminSession(t, http.MethodDelete,
 		fmt.Sprintf("/api/v1/admin/statuses/%s", st["id"]), nil)
 	require.Equal(t, http.StatusConflict, resp.StatusCode)
 	var errBody struct {
@@ -1482,7 +1670,7 @@ func TestUpdateStatus_SystemStatusCannotBeRenamed(t *testing.T) {
 			}
 			require.NotEmpty(t, id, "seeded system status %q must exist", name)
 
-			resp := h.doAsAdmin(t, http.MethodPatch,
+			resp := h.doAsAdminSession(t, http.MethodPatch,
 				fmt.Sprintf("/api/v1/admin/statuses/%s", id), map[string]any{"name": "Done"})
 			require.Equal(t, http.StatusForbidden, resp.StatusCode)
 			var errBody struct {
@@ -1534,7 +1722,7 @@ func TestUpdateStatus_SystemStatusOtherFieldsStillEditable(t *testing.T) {
 	}
 	require.NotEmpty(t, id)
 
-	resp := h.doAsAdmin(t, http.MethodPatch, fmt.Sprintf("/api/v1/admin/statuses/%s", id), map[string]any{
+	resp := h.doAsAdminSession(t, http.MethodPatch, fmt.Sprintf("/api/v1/admin/statuses/%s", id), map[string]any{
 		"name":       ticket.StatusNameResolved,
 		"color":      "#123456",
 		"sort_order": 97,
@@ -1572,7 +1760,7 @@ func TestUpdateStatus_CombinedRenameAndDeactivate_RefusesDeactivateFirst(t *test
 	}
 	require.NotEmpty(t, id)
 
-	resp := h.doAsAdmin(t, http.MethodPatch, fmt.Sprintf("/api/v1/admin/statuses/%s", id),
+	resp := h.doAsAdminSession(t, http.MethodPatch, fmt.Sprintf("/api/v1/admin/statuses/%s", id),
 		map[string]any{"name": "Done", "active": false})
 	require.Equal(t, http.StatusForbidden, resp.StatusCode)
 	var errBody struct {
@@ -1605,7 +1793,7 @@ func TestUpdateStatus_CustomStatusCanBeRenamed(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	createResp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	createResp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "Awaiting Vendor",
 		"sort_order": 12,
 		"color":      "#aabbcc",
@@ -1614,7 +1802,7 @@ func TestUpdateStatus_CustomStatusCanBeRenamed(t *testing.T) {
 	var created map[string]any
 	decodeJSON(t, createResp, &created)
 
-	resp := h.doAsAdmin(t, http.MethodPatch,
+	resp := h.doAsAdminSession(t, http.MethodPatch,
 		fmt.Sprintf("/api/v1/admin/statuses/%s", created["id"]),
 		map[string]any{"name": "Awaiting Supplier"})
 	require.Equal(t, http.StatusOK, resp.StatusCode)
@@ -1632,7 +1820,7 @@ func TestUpdateStatus_RenameToDuplicateName_ReturnsConflict(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	createResp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
+	createResp := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{
 		"name":       "Awaiting Approval",
 		"sort_order": 16,
 		"color":      "#aabbcc",
@@ -1643,7 +1831,7 @@ func TestUpdateStatus_RenameToDuplicateName_ReturnsConflict(t *testing.T) {
 
 	// "Pending" collides with a seeded default status of that name
 	// (migration 000001).
-	resp := h.doAsAdmin(t, http.MethodPatch,
+	resp := h.doAsAdminSession(t, http.MethodPatch,
 		fmt.Sprintf("/api/v1/admin/statuses/%s", created["id"]),
 		map[string]any{"name": "Pending"})
 	require.Equal(t, http.StatusConflict, resp.StatusCode)
@@ -1680,7 +1868,7 @@ func TestUpdateStatus_PendingIsRenamable_ByDesign(t *testing.T) {
 	}
 	require.NotEmpty(t, id, "seeded Pending status must exist")
 
-	resp := h.doAsAdmin(t, http.MethodPatch,
+	resp := h.doAsAdminSession(t, http.MethodPatch,
 		fmt.Sprintf("/api/v1/admin/statuses/%s", id), map[string]any{"name": "Waiting on customer"})
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	var st map[string]any
@@ -1706,7 +1894,7 @@ func TestUpdateSettings_AsAdmin(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	resp := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{
+	resp := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{
 		"reopen_window_days": 14,
 	})
 	require.Equal(t, http.StatusNoContent, resp.StatusCode)
@@ -1870,52 +2058,80 @@ func TestLogout(t *testing.T) {
 // that is rolled back says nothing about rows other connections committed.
 func newBareHarness(t *testing.T) (*harness, func()) {
 	t.Helper()
+	h, _, cleanup := newBareHarnessMode(t, false, nil)
+	return h, cleanup
+}
+
+// newBareHarnessCfg is newBareHarness with a hook to adjust the config, for the
+// setup token.
+func newBareHarnessCfg(t *testing.T, mutate func(*config.Config)) (*harness, func()) {
+	t.Helper()
+	h, _, cleanup := newBareHarnessMode(t, false, mutate)
+	return h, cleanup
+}
+
+// newCommittedBareHarness is newBareHarness without the rolled-back
+// transaction: every write commits and requests may overlap on connections of
+// their own, as setup's race needs. The database is the test's own and is
+// dropped at cleanup. The *sql.DB is returned so a test can count what
+// was committed.
+func newCommittedBareHarness(t *testing.T) (*harness, *sql.DB, func()) {
+	t.Helper()
+	return newBareHarnessMode(t, true, nil)
+}
+
+func newBareHarnessMode(t *testing.T, committed bool, mutate func(*config.Config)) (*harness, *sql.DB, func()) {
+	t.Helper()
 	db, closeDB := testutil.NewIsolatedDB(t)
-	q, rollback := testutil.TxQueries(t, db)
+	var (
+		q        *dbgen.Queries
+		rollback = func() {}
+		// setupDB is what the setup store opens its transaction on: nil in the
+		// rolled-back harness, where the one transaction is the transaction.
+		setupDB *sql.DB
+	)
+	if committed {
+		q, setupDB = db.Queries, db.SQL
+	} else {
+		q, rollback = testutil.TxQueries(t, db)
+	}
 
 	ctx := context.Background()
 
-	uStore := userstore.New(q)
+	uStore := userstore.New(q).WithKey(harnessAtRestKey(t))
 	tStore := ticketstore.New(q)
 	cStore := categorystore.New(q)
 	gStore := groupstore.New(q)
-	aStore := adminstore.New(q)
+	aStore := adminstore.New(q).WithKey(harnessAtRestKey(t))
 	auStore := auditstore.New(q)
-	authSt := authstore.New(q)
+	authSt := authstore.New(q).WithKey(harnessAtRestKey(t))
 	cfStore := customfieldstore.New(q, nil)
 	tagSt := tagstore.New(q)
 	crStore := cannedresponsestore.New(q)
 
 	// bcrypt at the production cost dominates this suite's runtime — ~140s of
 	// 152s under -race, hashing passwords no assertion depends on.
-	userSvc := user.NewService(uStore, user.WithBcryptCost(bcrypt.MinCost))
+	userSvc := user.NewService(uStore, auth.KeyCeiling, user.WithBcryptCost(bcrypt.MinCost))
 	categorySvc := category.NewService(cStore)
 	groupSvc := group.NewService(gStore)
 	adminSvc := admin.NewService(aStore)
 	tagSvc := tag.NewService(tagSt)
 	customFieldSvc := customfield.NewService(cfStore)
 	cannedResponseSvc := cannedresponse.NewService(crStore)
-	dispatcher := notify.NewMulti()
+	dispatcher := notification.Noop{}
 	// Joins the harness transaction rather than beginning a second one; see
 	// testutil.JoiningTxRunner for why a real runner cannot work here.
 	ticketSvc := ticket.NewService(tStore, tStore, dispatcher, auStore, testutil.NewJoiningTxRunner(q, dispatcher), nil)
 	require.NoError(t, ticketSvc.LoadSystemStatuses(ctx))
 
-	apiKeyLookup := authmw.APIKeyAuthFunc(func(ctx context.Context, hashed string) (auth.APIKey, user.User, error) {
-		k, err := authSt.GetByHash(ctx, hashed)
-		if err != nil {
-			return auth.APIKey{}, user.User{}, err
-		}
-		u, err := userSvc.GetByID(ctx, k.UserID)
-		if err != nil {
-			return auth.APIKey{}, user.User{}, err
-		}
-		return k, u, nil
-	})
+	apiKeyLookup := server.APIKeyLookup(authSt, userSvc)
 
 	cfg := &config.Config{
 		SessionSecret: "test-session-secret-32-bytes-long!",
 		JWTSecret:     "test-jwt-secret",
+	}
+	if mutate != nil {
+		mutate(cfg)
 	}
 	// Derived exactly as main.go does, so tests exercise the real store rather
 	// than a shape production never uses.
@@ -1941,14 +2157,16 @@ func newBareHarness(t *testing.T) (*harness, func()) {
 		tagSvc,
 		adminSvc,
 		customFieldSvc,
-		sla.NewService(slastore.New(q)),
+		sla.NewService(slastore.New(q), nil),
 		plugin.NewRegistry(),
 		apiKeyLookup,
 		authSt,
 		authSt,
 		nil, // registration service not needed in integration tests
 		cannedResponseSvc,
+		report.NewService(tStore),
 		server.WithAuditStore(auStore),
+		server.WithSetupStore(setupstore.New(q, setupDB)),
 	)
 
 	h := &harness{srv: srv}
@@ -1956,7 +2174,7 @@ func newBareHarness(t *testing.T) (*harness, func()) {
 		rollback()
 		closeDB()
 	}
-	return h, cleanup
+	return h, db.SQL, cleanup
 }
 
 func TestSetupStatus_Needed(t *testing.T) {
@@ -2028,28 +2246,63 @@ func TestSetup_MissingFields(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 }
 
-// enrollMFA runs the normal enrollment flow end-to-end so the user ends up
-// with MFAEnabled=true in the DB.
-func enrollMFA(t *testing.T, ctx context.Context, userSvc *user.Service, id uuid.UUID) {
+// enrollMFA gives the account an authenticator app in the store, so the user
+// ends up with MFAEnabled=true in the DB. It has no session effects: it is the
+// state a finished enrolment leaves, without the enrolment flow.
+func enrollMFA(t *testing.T, ctx context.Context, store *userstore.Store, id uuid.UUID) {
 	t.Helper()
-	// false: this helper performs FIRST enrolment, which needs no prior
-	// challenge. Re-enrolment is guarded — see user.ErrMFAAlreadyEnrolled.
-	secret, _, err := userSvc.EnrollMFA(ctx, id, "test", false)
+	setTOTP(t, ctx, store, id)
+}
+
+// setTOTP writes a fresh TOTP secret for the account, enabled, and returns it.
+func setTOTP(t *testing.T, ctx context.Context, store *userstore.Store, id uuid.UUID) string {
+	t.Helper()
+	key, err := totp.Generate(totp.GenerateOpts{Issuer: "test", AccountName: "test@test.local"})
 	require.NoError(t, err)
-	code, err := totp.GenerateCode(secret, time.Now())
+	require.NoError(t, store.SetMFA(ctx, id, key.Secret(), true))
+	return key.Secret()
+}
+
+// freshTOTPCode returns a code for secret that the account has not used yet
+// (S-21): the current step, unless the account last accepted that step or a
+// later one, in which case the next step. A test that needs a third code in
+// one window fails here instead of being given one: restructure the test.
+func freshTOTPCode(t *testing.T, h *harness, secret string) string {
+	t.Helper()
+	var last sql.NullInt64
+	var err error
+	if h.tx != nil {
+		err = h.tx.QueryRowContext(context.Background(),
+			`SELECT totp_last_step FROM users WHERE mfa_fp = $1 AND deleted_at IS NULL LIMIT 1`, auth.TOTPFingerprint(secret)).Scan(&last)
+	} else {
+		err = h.sqlDB.QueryRowContext(context.Background(),
+			`SELECT totp_last_step FROM users WHERE mfa_fp = $1 AND deleted_at IS NULL LIMIT 1`, auth.TOTPFingerprint(secret)).Scan(&last)
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("reading the last TOTP step: %v", err)
+	}
+	now := time.Now().Unix() / 30
+	step := now
+	if last.Valid && last.Int64 >= now {
+		step = last.Int64 + 1
+	}
+	require.LessOrEqual(t, step, now+1, "a third code in one window: the test must be restructured")
+	code, err := totp.GenerateCode(secret, time.Unix(step*30, 0))
 	require.NoError(t, err)
-	require.NoError(t, userSvc.ConfirmMFAEnrollment(ctx, id, code))
+	return code
 }
 
 // ── MFA Enable vs Require ─────────────────────────────────────────────────────
 
-func TestLocalLogin_MFADisabled_NoPromptsEvenIfEnrolled(t *testing.T) {
+// World B: the setting being off does not excuse a holder. The account holds a
+// factor, so the password sign-in asks for it; nothing is owed to enrol.
+func TestLocalLogin_MFADisabled_HolderIsStillAskedForTheFactor(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
 
-	// User has MFA flag on but global MFA is disabled → no prompts.
-	enrollMFA(t, ctx, h.userSvc, h.staffID)
+	// The account holds a factor while the global MFA setting is disabled.
+	enrollMFA(t, ctx, h.userStore, h.staffID)
 
 	resp := h.doUnauth(t, http.MethodPost, "/api/v1/auth/local/login", map[string]any{
 		"email":    "staff@test.local",
@@ -2059,7 +2312,7 @@ func TestLocalLogin_MFADisabled_NoPromptsEvenIfEnrolled(t *testing.T) {
 
 	var body map[string]any
 	decodeJSON(t, resp, &body)
-	require.False(t, body["mfa_needed"].(bool))
+	require.True(t, body["mfa_needed"].(bool))
 	require.False(t, body["mfa_enrollment_needed"].(bool))
 }
 
@@ -2132,7 +2385,7 @@ func TestLocalLogin_MFAEnrolled_DemandsVerification(t *testing.T) {
 
 	// Global enabled and user enrolled → mfa_needed (verify flow).
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMFAEnabled, true))
-	enrollMFA(t, ctx, h.userSvc, h.staffID)
+	enrollMFA(t, ctx, h.userStore, h.staffID)
 
 	resp := h.doUnauth(t, http.MethodPost, "/api/v1/auth/local/login", map[string]any{
 		"email":    "staff@test.local",

@@ -1,0 +1,87 @@
+---
+title: "ADR-0028: Existing behaviour does not change; a security fix that must break it is recorded as a breaking change"
+type: adr
+area: decisions
+owner_area: backend
+status: draft
+verified_at: e732b69b64130313d8a4959069e1ff855a217956
+reviewed_by: ""
+code_sources:
+  - backend/internal/server/ticket_access.go
+design_sections:
+  - "MCP Interface"
+  - "Admin-Wide Audit View"
+  - "Closed is terminal and read-only"
+  - "Ticket list views"
+migrations: []
+openapi_tags: []
+aliases: [ADR-0028, no breaking changes, breaking change policy]
+---
+# ADR-0028: Existing behaviour does not change; a security fix that must break it is recorded as a breaking change
+
+- **Decision status:** Proposed
+- **Date:** not recorded
+- **Decided by:** not recorded. CLAUDE.md states the rule without a decider or a date. DESIGN says the 404 change was "made deliberately in this beta's bug-fix branch" and does not name who decided it.
+
+## Context
+
+The project's rule is in `.claude/CLAUDE.md`, section "No breaking changes": "When extending a feature, existing behavior must not change. Tests that pass before your change must still pass after it. If something must be removed, deprecate with an explicit comment explaining why, then remove in a separate commit." `docs/code-conventions.md` repeats the same section with the same text. Neither states an exception. (doc: .claude/CLAUDE.md, section "No breaking changes") (doc: docs/code-conventions.md, section "No breaking changes")
+
+DESIGN and the 1.3.0 upgrade notes do not follow that rule without exception. Three examples:
+
+- DESIGN, section "MCP Interface", records that the REST API now answers `404 not found`, not `403 forbidden`, for a ticket that exists and that the caller may not see. This closes an enumeration of sequential tracking numbers. DESIGN calls it "a breaking change to the REST API's published contract, made deliberately in this beta's bug-fix branch rather than deferred to a major version", and cites #174. (spec: DESIGN.md, section "MCP Interface")
+- DESIGN, section "Admin-Wide Audit View", says a 365-day retention default would delete the first year of history from a setting the operator never touched, and names the "existing behaviour must not change" rule as the reason. (spec: DESIGN.md, section "Admin-Wide Audit View")
+- `docs/upgrade-notes-1.3.0.md` opens with a "Breaking changes (read first)" section. Its first entry is an API hardening change that refuses what keys and clients used to do, and it lists each change that makes a request fail or changes what a script or receiver sees. (doc: docs/upgrade-notes-1.3.0.md, section "Breaking changes (read first)")
+
+## Decision
+
+The rule as the code and DESIGN apply it:
+
+1. A change keeps existing behaviour and existing tests, as CLAUDE.md says. (doc: .claude/CLAUDE.md, section "No breaking changes")
+2. A new setting keeps the old behaviour when its key is absent. DESIGN's examples: an absent `closed_reopen_policy` reads as `off` (spec: DESIGN.md, section "Closed is terminal and read-only"), and an absent `audit_retention_days` means keep forever (spec: DESIGN.md, section "Admin-Wide Audit View"). A ticket-list setting whose key is absent reads as admins only, with no migration (spec: DESIGN.md, section "Ticket list views").
+3. Where a security fix must change a published answer, it is made on purpose, it is listed under "Breaking changes" in the release's upgrade notes, and it is not deferred to a major version. This item is the exception. It comes from DESIGN and the upgrade notes. CLAUDE.md does not contain it. (spec: DESIGN.md, section "MCP Interface") (doc: docs/upgrade-notes-1.3.0.md, section "Breaking changes (read first)")
+4. Removal is deprecated first, with a comment that says why, and the removal is a separate commit. (doc: .claude/CLAUDE.md, section "No breaking changes") An example of the deprecated state: the settings table still holds `attachment_vt_lookup`, marked `Deprecated: unused`. (src: backend/internal/domain/admin/settings.go#KeyAttachmentVTLookup)
+
+The 404 change is the one place where item 3 is carried out in code. The helper that answers "not found" for a ticket the caller may not see is the reference for it. (src: backend/internal/server/ticket_access.go#ticketNotFound)
+
+## Alternatives rejected
+
+- Deferring a security-driven contract change to a major version. Inferred from the code comment on `ticketNotFound`, not from DESIGN: the probe this closes was judged worse than the break. (src: backend/internal/server/ticket_access.go#ticketNotFound) (spec: DESIGN.md, section "MCP Interface")
+- A default audit retention period, such as 365 days, because it would delete history on upgrade. (spec: DESIGN.md, section "Admin-Wide Audit View")
+
+## Consequences
+
+- The sources disagree, and this ADR records both. CLAUDE.md states no exception. DESIGN and the 1.3.0 notes make one, for security fixes that cannot be made without breaking a published answer. Only the owner can decide which of the two is the rule. Until then, item 3 above is practice that CLAUDE.md does not describe.
+- The upgrade notes' "Breaking changes" list is the only record of what a release broke for scripts and receivers. A break that is not in that list is not covered by item 3.
+- The sources do not say, for each listed break, whether it was a security fix. This ADR does not sort them. A reader who wants to know why a specific change was made should read its entry in DESIGN.
+- Nothing in the test suite enforces this rule. Item 3 depends on the author listing the change.
+
+> [!question] Which rule governs a security break?
+> CLAUDE.md says no exception. DESIGN and the 1.3.0 upgrade notes make one for security fixes. Owner decision needed: either CLAUDE.md gets the exception, with its conditions, or the 1.3.0 breaks are re-read against CLAUDE.md. This is the open finding F7 in [[adr-triage]].
+
+## Tests that pin it
+
+> [!question] No test pins this.
+> No test checks that a change keeps existing behaviour, and none checks that a break is listed in the upgrade notes. The rule is enforced by review. Removal is not checked either.
+
+## Do not "fix"
+
+- Do not restore `403` for a ticket the caller may not see. That reopens the enumeration of sequential tracking numbers that the 404 closes. (src: backend/internal/server/ticket_access.go#ticketNotFound)
+- Do not read item 3 as permission to break behaviour for any reason. It covers a security fix that cannot be made without breaking a published answer, and that is listed in the upgrade notes.
+- Do not add a default retention period to the audit log to make it match other tools. See [[adr-0026-audit-access-retention-provenance]].
+- Do not remove a field, route or status in place. Deprecate first, and remove in a separate commit.
+
+## What would reverse it
+
+An owner decision that changes CLAUDE.md, either to add the security exception with its conditions or to drop the exception that DESIGN practises. A new ADR would then supersede this one. Until that decision, both sources stay in force as written.
+
+## Sources
+
+- (doc: .claude/CLAUDE.md, section "No breaking changes")
+- (doc: docs/code-conventions.md, section "No breaking changes")
+- (spec: DESIGN.md, section "MCP Interface")
+- (spec: DESIGN.md, section "Admin-Wide Audit View")
+- (spec: DESIGN.md, section "Closed is terminal and read-only")
+- (spec: DESIGN.md, section "Ticket list views")
+- (doc: docs/upgrade-notes-1.3.0.md, section "Breaking changes (read first)")
+- (src: backend/internal/server/ticket_access.go#ticketNotFound)

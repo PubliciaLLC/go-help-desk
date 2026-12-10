@@ -105,8 +105,22 @@ var (
 	varTicket   = Variable{"TicketURL", "The link to the ticket. For a guest it is their own link, and it replaces any earlier one."}
 	varVerify   = Variable{"VerifyURL", "The link that verifies the address and activates the account."}
 	varReset    = Variable{"ResetURL", "The link that lets the person choose a new password."}
-	varSite     = Variable{"SiteName", "The help desk's name from Settings."}
+	varSite     = Variable{"SiteName", "The help desk's name from System → Branding."}
+	// varSLAStatus is one of eight fixed phrases the server builds from which
+	// targets breached and which are at risk (slaStatus), never ticket text.
+	varSLAStatus = Variable{"SLAStatus", "Which SLA targets breached or are at risk, in words, such as: Response breached; resolution at risk."}
 )
+
+// slaVars is what the six SLA staff mails (#670) can see: the usual two and the
+// status. TicketURL is still the one that must be printed.
+var slaVars = []Variable{varTracking, varTicket, varSLAStatus}
+
+// slaSubject is the subject of an SLA alert, for whoever it is addressed to. It
+// ends on the tracking number in brackets and leaves the brackets out when there
+// is none, like the follow-up mail's.
+func slaSubject(who string) string {
+	return "SLA alert on a ticket " + who + ": {{.SLAStatus}}{{if .TrackingNumber}} [{{.TrackingNumber}}]{{end}}"
+}
 
 // subjectRef is the reference every ticket subject ends on: the tracking
 // number, or "your ticket" when there is none. A missing number costs the
@@ -134,6 +148,13 @@ var contentDefs = []struct {
 	{"ticket_reopened", "Ticket reopened (guest)", GroupRequester, "We have reopened " + subjectRef, nil, ""},
 	{"guest_link", "New guest link", GroupRequester, "Your link to " + subjectRef, nil, ""},
 
+	// Copy recipients (#696): the mail a copy is sent when it is added, and the
+	// notice the requester gets when staff or a copy adds one for them. A copy's
+	// mail about a change reuses the change's own template.
+	{"ticket_cc_added", "Copied on a ticket", GroupRequester, "You have been copied on " + subjectRef, nil, ""},
+	{"ticket_cc_added_notice", "Copy recipient added", GroupRequester, "A copy recipient was added to " + subjectRef, nil, ""},
+	{"ticket_cc_added_notice_guest", "Copy recipient added (guest)", GroupRequester, "A copy recipient was added to " + subjectRef, nil, ""},
+
 	{"staff_assigned", "Assigned to you", GroupStaff, "A ticket is assigned to you: " + subjectRef, nil, ""},
 	{"staff_assigned_group", "Assigned to your group", GroupStaff, "A ticket is assigned to your group: " + subjectRef, nil, ""},
 	{"staff_assigned_follow", "Assigned, a ticket you follow", GroupStaff, "A ticket you follow is assigned: " + subjectRef, nil, ""},
@@ -143,6 +164,14 @@ var contentDefs = []struct {
 	{"staff_reopened", "Reopened, assigned to you", GroupStaff, "A ticket assigned to you was reopened: " + subjectRef, nil, ""},
 	{"staff_reopened_group", "Reopened, your group", GroupStaff, "A ticket assigned to your group was reopened: " + subjectRef, nil, ""},
 	{"staff_reopened_follow", "Reopened, a ticket you follow", GroupStaff, "A ticket you follow was reopened: " + subjectRef, nil, ""},
+
+	// SLA alerts (#670).
+	{"staff_sla_breached", "SLA breached, assigned to you", GroupStaff, slaSubject("assigned to you"), slaVars, "TicketURL"},
+	{"staff_sla_breached_group", "SLA breached, your group", GroupStaff, slaSubject("assigned to your group"), slaVars, "TicketURL"},
+	{"staff_sla_breached_follow", "SLA breached, a ticket you follow", GroupStaff, slaSubject("you follow"), slaVars, "TicketURL"},
+	{"staff_sla_at_risk", "SLA at risk, assigned to you", GroupStaff, slaSubject("assigned to you"), slaVars, "TicketURL"},
+	{"staff_sla_at_risk_group", "SLA at risk, your group", GroupStaff, slaSubject("assigned to your group"), slaVars, "TicketURL"},
+	{"staff_sla_at_risk_follow", "SLA at risk, a ticket you follow", GroupStaff, slaSubject("you follow"), slaVars, "TicketURL"},
 
 	{"email_verification", "Verify your email address", GroupAccount, "Verify your email address", []Variable{varVerify}, "VerifyURL"},
 	{"password_reset", "Reset your password", GroupAccount, "Reset your password", []Variable{varReset}, "ResetURL"},
@@ -205,6 +234,8 @@ func SampleVars(def TemplateDef, baseURL, trackingPrefix string) map[string]stri
 			out[v.Name] = base + "/reset-password?token=sample-not-a-real-link"
 		case "SiteName":
 			out[v.Name] = "Go Help Desk"
+		case "SLAStatus":
+			out[v.Name] = "Response breached; resolution at risk"
 		}
 	}
 	return out

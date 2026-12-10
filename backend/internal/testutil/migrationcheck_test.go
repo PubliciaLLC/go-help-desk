@@ -5,9 +5,9 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil/dbenv"
 	"io/fs"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -34,10 +34,7 @@ func testCtx(t *testing.T) context.Context {
 // it writes cannot disturb, or be disturbed by, any other package's run.
 func freshDSN(t *testing.T) string {
 	t.Helper()
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL not set — skipping integration test")
-	}
+	dsn := dbenv.URL(t)
 	name := "ghd_migcheck_" + strings.ReplaceAll(uuid.NewString()[:8], "-", "")
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
@@ -100,7 +97,7 @@ func TestMigrateAndVerify(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dsn := freshDSN(t)
 			ctx := testCtx(t)
-			pool, err := database.New(ctx, dsn)
+			pool, err := database.New(ctx, dsn, "go-help-desk-test")
 			require.NoError(t, err)
 			defer pool.Close()
 
@@ -126,7 +123,7 @@ func TestMigrateAndVerify(t *testing.T) {
 func TestMigrateAndVerify_AddingAMigrationPasses(t *testing.T) {
 	dsn := freshDSN(t)
 	ctx := testCtx(t)
-	pool, err := database.New(ctx, dsn)
+	pool, err := database.New(ctx, dsn, "go-help-desk-test")
 	require.NoError(t, err)
 	defer pool.Close()
 	require.NoError(t, migrateAndVerify(ctx, pool, dsn, database.MigrationFiles()))
@@ -144,7 +141,7 @@ func TestMigrateAndVerify_ConcurrentFirstUse(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			pool, err := database.New(ctx, dsn)
+			pool, err := database.New(ctx, dsn, "go-help-desk-test")
 			if err != nil {
 				errs <- err
 				return
@@ -165,7 +162,7 @@ func TestMigrateAndVerify_ConcurrentFirstUse(t *testing.T) {
 func TestMigrateAndVerify_WaitsForTheLock(t *testing.T) {
 	dsn := freshDSN(t)
 	ctx := testCtx(t)
-	pool, err := database.New(ctx, dsn)
+	pool, err := database.New(ctx, dsn, "go-help-desk-test")
 	require.NoError(t, err)
 	defer pool.Close()
 
@@ -193,7 +190,7 @@ func TestMigrateAndVerify_WaitsForTheLock(t *testing.T) {
 func TestMigrateAndVerify_MismatchLeavesDatabaseUntouched(t *testing.T) {
 	dsn := freshDSN(t)
 	ctx := testCtx(t)
-	pool, err := database.New(ctx, dsn)
+	pool, err := database.New(ctx, dsn, "go-help-desk-test")
 	require.NoError(t, err)
 	defer pool.Close()
 
@@ -248,7 +245,7 @@ func TestMigrateAndVerify_MismatchLeavesDatabaseUntouched(t *testing.T) {
 func TestMigrateAndVerify_ReleasesTheLock(t *testing.T) {
 	dsn := freshDSN(t)
 	ctx := testCtx(t)
-	pool, err := database.New(ctx, dsn)
+	pool, err := database.New(ctx, dsn, "go-help-desk-test")
 	require.NoError(t, err)
 	defer pool.Close()
 
@@ -258,7 +255,7 @@ func TestMigrateAndVerify_ReleasesTheLock(t *testing.T) {
 	// A second pool, so the probe runs in a different session: advisory locks
 	// are re-entrant within one session, and a pooled connection could be the
 	// very one that took the lock.
-	other, err := database.New(ctx, dsn)
+	other, err := database.New(ctx, dsn, "go-help-desk-test")
 	require.NoError(t, err)
 	defer other.Close()
 	conn, err := other.Acquire(ctx)

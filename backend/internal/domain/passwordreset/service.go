@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -108,7 +109,9 @@ func (s *Service) Send(ctx context.Context, ev notification.Event, allow func(us
 	if err != nil {
 		return err
 	}
-	if err := s.store.Issue(ctx, u.ID, hashed, TokenTTL); err != nil {
+	// The address the link goes to is recorded with the token: a reset proves it
+	// only while it is still the account's address (Reset).
+	if err := s.store.Issue(ctx, u.ID, hashed, u.Email, TokenTTL); err != nil {
 		return fmt.Errorf("storing reset token: %w", err)
 	}
 	// u.Email, the address on the account, not what was typed.
@@ -122,32 +125,57 @@ func (s *Service) Send(ctx context.Context, ev notification.Event, allow func(us
 // rules refuse is refused before the link is touched, so it still works. Every
 // session the account holds ends with the change.
 //
+// The result names the address the reset proves, for copy conversion. It is the
+// address the link was mailed to, when that is still the account's address at
+// the moment the link is spent; it is empty otherwise.
+//
 // ErrTokenInvalid is a verdict on the link; any other error is a fault.
-func (s *Service) Reset(ctx context.Context, token, password string) error {
+func (s *Service) Reset(ctx context.Context, token, password string) (Result, error) {
 	if err := user.ValidatePassword(password); err != nil {
-		return err
+		return Result{}, err
+	}
+	// Before the hash, which is the expensive part and the one an anonymous
+	// caller with a made-up link would otherwise make us pay for. A link that
+	// died in the moment between this and Redeem is still refused by Redeem.
+	tokenHash := auth.HashToken(token)
+	live, err := s.store.IsLive(ctx, tokenHash)
+	if err != nil {
+		return Result{}, fmt.Errorf("checking the reset link: %w", err)
+	}
+	if !live {
+		return Result{}, ErrTokenInvalid
 	}
 	hash, err := s.users.HashPassword(password)
 	if err != nil {
-		return fmt.Errorf("hashing password: %w", err)
+		return Result{}, fmt.Errorf("hashing password: %w", err)
 	}
 	// Detached from here on: the password is changed once Redeem returns, and
 	// the person hanging up must not decide whether that leaves a trace, or
 	// turn a reset that landed into a failed one.
 	ctx = context.WithoutCancel(ctx)
-	id, err := s.store.Redeem(ctx, auth.HashToken(token), hash)
+	spent, err := s.store.Redeem(ctx, tokenHash, hash)
 	if err != nil {
-		return err
+		return Result{}, err
 	}
 	s.writeAudit(ctx, audit.Entry{
 		// No actor: nobody was signed in, and naming the account would record
 		// a claim (the same reasoning as the reset-factors command, #306).
 		EntityType: "user",
-		EntityID:   id,
+		EntityID:   spent.UserID,
 		Action:     "password_reset_by_email",
 		After:      map[string]any{"sessions_revoked": true},
 	})
-	return nil
+	return Result{UserID: spent.UserID, ProvedAddress: provedAddress(spent)}, nil
+}
+
+// provedAddress is the address a spent link proves: the one it was mailed to,
+// when the account still holds it. A link sent before the address was recorded
+// proves nothing.
+func provedAddress(spent Spent) string {
+	if spent.SentTo == "" || !strings.EqualFold(spent.SentTo, spent.Email) {
+		return ""
+	}
+	return strings.ToLower(spent.Email)
 }
 
 // writeAudit records e. A failure is logged and swallowed, as

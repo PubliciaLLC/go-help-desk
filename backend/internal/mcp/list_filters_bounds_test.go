@@ -14,7 +14,7 @@ import (
 // enforce the schema's maxItems and the body limit lets ~100,000 short strings
 // through, so any work per value that grows with what came before it (a
 // de-duplication scan, say) costs seconds of CPU per call, for any caller.
-func TestBuildListFilter_LongListsAreRefusedBeforeAnyWork(t *testing.T) {
+func TestListQuery_LongListsAreRefusedBeforeAnyWork(t *testing.T) {
 	huge := make([]any, 100_000)
 	for i := range huge {
 		huge[i] = uuid.NewString()
@@ -23,25 +23,25 @@ func TestBuildListFilter_LongListsAreRefusedBeforeAnyWork(t *testing.T) {
 	for _, key := range []string{"status_ids", "status_id", "source_channel", "priority"} {
 		t.Run(key, func(t *testing.T) {
 			start := time.Now()
-			_, err := buildListFilter(map[string]any{key: huge}, ticket.VisibilityAll, uuid.New())
+			_, err := parseArgs(map[string]any{key: huge})
 			elapsed := time.Since(start)
 
 			require.ErrorIs(t, err, ticket.ErrValidation)
 			require.Contains(t, err.Error(), "too many "+key+" values (max 20)")
 			require.Less(t, elapsed, 50*time.Millisecond, "refusing 100,000 values must not cost more than reading them")
 
-			_, err = buildListFilter(map[string]any{key: huge[:21]}, ticket.VisibilityAll, uuid.New())
+			_, err = parseArgs(map[string]any{key: huge[:21]})
 			require.ErrorIs(t, err, ticket.ErrValidation, "21 is one too many")
 			require.Contains(t, err.Error(), "too many "+key+" values (max 20)")
 		})
 	}
 
 	t.Run("20 is allowed", func(t *testing.T) {
-		_, err := buildListFilter(map[string]any{"status_ids": huge[:20]}, ticket.VisibilityAll, uuid.New())
+		_, err := parseArgs(map[string]any{"status_ids": huge[:20]})
 		require.NoError(t, err)
 	})
 	t.Run("status_id and status_ids together may not exceed 20 either", func(t *testing.T) {
-		_, err := buildListFilter(map[string]any{"status_id": uuid.NewString(), "status_ids": huge[:20]}, ticket.VisibilityAll, uuid.New())
+		_, err := parseArgs(map[string]any{"status_id": uuid.NewString(), "status_ids": huge[:20]})
 		require.ErrorIs(t, err, ticket.ErrValidation)
 		require.Contains(t, err.Error(), "too many status_id values (max 20)")
 	})
@@ -50,7 +50,7 @@ func TestBuildListFilter_LongListsAreRefusedBeforeAnyWork(t *testing.T) {
 // Values reach the parser as values. A character that means something in a
 // query string means nothing here, so no argument can add, replace or drop
 // another one.
-func TestBuildListFilter_ValuesStayLiteral(t *testing.T) {
+func TestListQuery_ValuesStayLiteral(t *testing.T) {
 	cases := []struct {
 		name  string
 		args  map[string]any
@@ -81,7 +81,7 @@ func TestBuildListFilter_ValuesStayLiteral(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			f, err := buildListFilter(tc.args, ticket.VisibilityAll, uuid.New())
+			f, err := parseArgs(tc.args)
 			require.NoError(t, err)
 			tc.check(t, f)
 		})
@@ -93,14 +93,7 @@ func TestBuildListFilter_ValuesStayLiteral(t *testing.T) {
 		{"priority": []any{"high&priority=low"}},
 		{"status_ids": []any{uuid.NewString() + "&status_id=" + uuid.NewString()}},
 	} {
-		_, err := buildListFilter(args, ticket.VisibilityAll, uuid.New())
+		_, err := parseArgs(args)
 		require.ErrorIs(t, err, ticket.ErrValidation, "%v", args)
 	}
-}
-
-func TestBuildListFilter_NullLimitAndOffsetAreAbsent(t *testing.T) {
-	f, err := buildListFilter(map[string]any{"limit": nil, "offset": nil}, ticket.VisibilityAll, uuid.New())
-	require.NoError(t, err)
-	require.Equal(t, 20, f.Limit)
-	require.Equal(t, 0, f.Offset)
 }

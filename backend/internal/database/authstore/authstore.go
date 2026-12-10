@@ -10,11 +10,13 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/publiciallc/go-help-desk/backend/internal/atrest"
 	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/dbretry"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
@@ -29,6 +31,17 @@ type Store struct {
 	db *sql.DB
 	// now is the application clock, the one APIKeyAuth judges expiry by.
 	now func() time.Time
+	// key seals the webhook signing secrets. nil: a secret cannot be written,
+	// and a sealed one reads as unreadable.
+	key *atrest.Key
+}
+
+// WithKey returns a Store that seals webhook signing secrets under k and opens
+// them. The key is never stored.
+func (s *Store) WithKey(k *atrest.Key) *Store {
+	c := *s
+	c.key = k
+	return &c
 }
 
 // New returns a Store backed by the given Queries. Its audited writes
@@ -85,21 +98,125 @@ func writeEntry(ctx context.Context, q *dbgen.Queries, e audit.Entry) error {
 
 // ── APIKeyStore ──────────────────────────────────────────────────────────────
 
-func (s *Store) CreateAPIKey(ctx context.Context, k auth.APIKey) error {
-	return s.q.CreateAPIKey(ctx, dbgen.CreateAPIKeyParams{
-		ID:          k.ID,
-		Name:        k.Name,
-		HashedToken: k.HashedToken,
-		UserID:      k.UserID,
-		Scopes:      k.Scopes,
-		ExpiresAt:   database.NullTime(k.ExpiresAt),
-		CreatedAt:   k.CreatedAt,
-		CreatedBy:   database.NullUUID(k.CreatedBy),
+// CreateAPIKey stores k, unless its owner may not hold one, is not the role the
+// caller checked the key's scopes against (ownerRole), or already holds the most
+// an account may (queries/auth.sql, CreateAPIKey: the insert reads the owner
+// FOR SHARE, so a create that meets a concurrent disable, delete or role change
+// waits for it and then sees the result).
+//
+// A refused insert writes no row and is not an error to Postgres, so the owner
+// is read again to say why, with the errors the handlers answer:
+// user.ErrNotFound (deleted, or no such account), user.ErrUserDisabled,
+// user.ErrServiceAccount, auth.ErrRequesterCannotOwnKey, user.ErrRoleChanged
+// and auth.ErrTooManyKeys. The re-read is a choice of message on the failure
+// path, not a decision: the insert has already been refused. See refusal.
+//
+// No session made it: a seed, a test. A key a signed-in person asks for is
+// CreateAPIKeyFromSession.
+func (s *Store) CreateAPIKey(ctx context.Context, k auth.APIKey, ownerRole user.Role) error {
+	return s.createAPIKey(ctx, k, ownerRole, sql.NullInt64{})
+}
+
+// CreateAPIKeyFromSession is CreateAPIKey for a key made from a session of
+// the security epoch given, by k.CreatedBy: written only while that account
+// still has the epoch, read FOR SHARE in the insert, and user.ErrSessionStale
+// (nothing written) when a recovery of the creator's account landed while the
+// request was in flight.
+func (s *Store) CreateAPIKeyFromSession(ctx context.Context, k auth.APIKey, ownerRole user.Role, epoch int64) error {
+	if k.CreatedBy == nil {
+		return fmt.Errorf("creating API key: a key made from a session names its creator")
+	}
+	return s.createAPIKey(ctx, k, ownerRole, sql.NullInt64{Int64: epoch, Valid: true})
+}
+
+func (s *Store) createAPIKey(ctx context.Context, k auth.APIKey, ownerRole user.Role, creatorEpoch sql.NullInt64) error {
+	params := dbgen.CreateAPIKeyParams{
+		ID:           k.ID,
+		Name:         k.Name,
+		HashedToken:  k.HashedToken,
+		UserID:       k.UserID,
+		Scopes:       k.Scopes,
+		ExpiresAt:    database.NullTime(k.ExpiresAt),
+		CreatedAt:    k.CreatedAt,
+		CreatedBy:    database.NullUUID(k.CreatedBy),
+		Role:         string(ownerRole),
+		CreatorEpoch: creatorEpoch,
+	}
+	// One statement, run again when Postgres kills it to break a lock cycle
+	// (dbretry has the rules). The lock order is at CreateAPIKey in
+	// queries/auth.sql: no route is known to close a cycle with it, so this is
+	// insurance, and TestCreateAPIKeyFromSession_SurvivesADeadlock stages the
+	// cycle it insures against. A killed statement wrote nothing, so the next
+	// attempt starts clean. On a q bound to the caller's transaction, a kill has
+	// aborted that transaction and the next attempt fails with it, as it would
+	// have without the retry.
+	var n int64
+	err := dbretry.Do(ctx, nil, func() error {
+		var err error
+		n, err = s.q.CreateAPIKey(ctx, params)
+		return err
 	})
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+	// The creator first: a session that has ended is told so, whatever else
+	// is true of the owner.
+	if creatorEpoch.Valid {
+		creator, err := s.q.GetUserByIDAdmin(ctx, *k.CreatedBy)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && creator.SessionEpoch != creatorEpoch.Int64 {
+			return fmt.Errorf("creating API key: %w", user.ErrSessionStale)
+		}
+		if err != nil {
+			return fmt.Errorf("creating API key: reading its creator: %w", err)
+		}
+	}
+	owner, err := s.q.GetUserByIDAdmin(ctx, k.UserID)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return fmt.Errorf("creating API key for %s: %w", k.UserID, user.ErrNotFound)
+	case err != nil:
+		return fmt.Errorf("creating API key: reading its owner: %w", err)
+	}
+	held, err := s.q.CountAPIKeysByUser(ctx, k.UserID)
+	if err != nil {
+		return fmt.Errorf("creating API key: counting the owner's keys: %w", err)
+	}
+	return fmt.Errorf("creating API key for %s: %w", k.UserID, refusal(owner, held, ownerRole))
+}
+
+// refusal says why an insert that wrote no row was refused, from the owner as
+// the re-read found it and how many keys the account holds. The owner is judged
+// before the count, in the order of the statement's own conditions; a refusal
+// whose cause has gone by the time of the re-read (the owner was disabled for
+// the insert and enabled again before the read) is NOT "too many keys" unless
+// the count says so: it is the account having changed under the request, and the
+// caller is told to ask again.
+func refusal(owner dbgen.User, held int64, checkedAgainst user.Role) error {
+	switch {
+	case owner.DeletedAt.Valid:
+		return user.ErrNotFound
+	case owner.Disabled:
+		return user.ErrUserDisabled
+	case owner.ServiceAccount:
+		return user.ErrServiceAccount
+	case owner.Role == string(user.RoleUser):
+		return auth.ErrRequesterCannotOwnKey
+	case owner.Role != string(checkedAgainst):
+		return user.ErrRoleChanged
+	case held >= auth.MaxKeysPerAccount:
+		return auth.ErrTooManyKeys
+	}
+	return user.ErrRoleChanged
 }
 
 func (s *Store) GetByHash(ctx context.Context, hashed string) (auth.APIKey, error) {
 	r, err := s.q.GetAPIKeyByHash(ctx, hashed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return auth.APIKey{}, fmt.Errorf("API key: %w", auth.ErrNotFound)
+	}
 	if err != nil {
 		return auth.APIKey{}, fmt.Errorf("getting API key: %w", err)
 	}
@@ -218,20 +335,12 @@ func (s *Store) CreateOAuthClient(ctx context.Context, c auth.OAuthClient) error
 	})
 }
 
-func (s *Store) GetByClientID(ctx context.Context, clientID string) (auth.OAuthClient, error) {
-	r, err := s.q.GetOAuthClientByClientID(ctx, clientID)
-	if err != nil {
-		return auth.OAuthClient{}, fmt.Errorf("getting OAuth client %q: %w", clientID, err)
+// TouchOAuthClient stamps the client's last use: a token was issued to it.
+func (s *Store) TouchOAuthClient(ctx context.Context, id uuid.UUID) error {
+	if err := s.q.TouchOAuthClient(ctx, id); err != nil {
+		return fmt.Errorf("recording OAuth client use: %w", err)
 	}
-	return auth.OAuthClient{
-		ID:           r.ID,
-		ClientID:     r.ClientID,
-		HashedSecret: r.HashedSecret,
-		Name:         r.Name,
-		Scopes:       r.Scopes,
-		CreatedAt:    r.CreatedAt,
-		UserID:       r.UserID,
-	}, nil
+	return nil
 }
 
 // OAuthClientNameForUser returns the name of the client a service user belongs
@@ -277,6 +386,9 @@ func (s *Store) ListOAuthClientsWithoutGroups(ctx context.Context) ([]string, er
 // is returned for the caller to judge.
 func (s *Store) GetWithUser(ctx context.Context, clientID string) (auth.OAuthClient, user.User, error) {
 	r, err := s.q.GetOAuthClientWithUser(ctx, clientID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return auth.OAuthClient{}, user.User{}, fmt.Errorf("OAuth client %q: %w", clientID, auth.ErrNotFound)
+	}
 	if err != nil {
 		return auth.OAuthClient{}, user.User{}, fmt.Errorf("getting OAuth client %q: %w", clientID, err)
 	}
@@ -289,7 +401,8 @@ func (s *Store) GetWithUser(ctx context.Context, clientID string) (auth.OAuthCli
 		Scopes:       c.Scopes,
 		CreatedAt:    c.CreatedAt,
 		UserID:       c.UserID,
-	}, userstore.FromRow(r.User), nil
+		LastUsedAt:   database.TimePtr(c.LastUsedAt),
+	}, userstore.FromRow(s.key, r.User), nil
 }
 
 func (s *Store) DeleteOAuthClient(ctx context.Context, id uuid.UUID) error {
@@ -303,11 +416,55 @@ func (s *Store) DeleteOAuthClient(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
+// asker is the session a write is made from: its account and the security
+// epoch the session was minted under. nil: no session made it (a fixture).
+type asker struct {
+	id    uuid.UUID
+	epoch int64
+}
+
+// stillCurrent takes the asking account's row, first in the transaction, and
+// refuses with user.ErrSessionStale when a recovery of the account moved its
+// epoch, or deleted it, after the request was authenticated. nil asks nothing.
+func (a *asker) stillCurrent(ctx context.Context, q *dbgen.Queries) error {
+	if a == nil {
+		return nil
+	}
+	current, err := database.LockForCredentialWrite(ctx, q, a.id, a.epoch)
+	if err != nil {
+		return err
+	}
+	if !current {
+		return fmt.Errorf("account %s: %w", a.id, user.ErrSessionStale)
+	}
+	return nil
+}
+
 // CreateOAuthClientAudited is CreateOAuthClient with its audit entry, in one
 // transaction: the client, its service user and the entry exist together or
 // not at all. The entry is built by the caller and must not carry the secret.
+// No session made it: a fixture. A client a signed-in administrator asks for is
+// CreateOAuthClientFromSession.
 func (s *Store) CreateOAuthClientAudited(ctx context.Context, c auth.OAuthClient, entry audit.Entry) error {
+	return s.createOAuthClientAudited(ctx, c, entry, nil)
+}
+
+// CreateOAuthClientFromSession is CreateOAuthClientAudited for a client made
+// from a session of the security epoch given, by actor: written only while the
+// actor's account still has that epoch (its row read FOR SHARE first, in the
+// same transaction), and user.ErrSessionStale, nothing written, when a
+// recovery of that account landed while the request was in flight. The epoch
+// is the actor's, never the service user's: the client is made by the one and
+// acts as the other.
+func (s *Store) CreateOAuthClientFromSession(ctx context.Context, c auth.OAuthClient, entry audit.Entry, actor uuid.UUID, epoch int64) error {
+	return s.createOAuthClientAudited(ctx, c, entry, &asker{id: actor, epoch: epoch})
+}
+
+func (s *Store) createOAuthClientAudited(ctx context.Context, c auth.OAuthClient, entry audit.Entry, from *asker) error {
 	return s.inTx(ctx, "OAuth client", func(q *dbgen.Queries) error {
+		if err := from.stillCurrent(ctx, q); err != nil {
+			return err
+		}
 		if err := s.with(q).CreateOAuthClient(ctx, c); err != nil {
 			return err
 		}
@@ -344,7 +501,22 @@ func (s *Store) DeleteOAuthClientAudited(ctx context.Context, id uuid.UUID, entr
 // client that is not there is auth.ErrNotFound and writes no entry. The new
 // secret is replaced at once, with no overlap (#622, D15).
 func (s *Store) RotateOAuthClientSecretAudited(ctx context.Context, id uuid.UUID, newHash string, entry func(before auth.OAuthClient) audit.Entry) error {
+	return s.rotateOAuthClientSecretAudited(ctx, id, newHash, entry, nil)
+}
+
+// RotateOAuthClientSecretFromSession is RotateOAuthClientSecretAudited from a
+// session of the security epoch given, by actor, refused as
+// CreateOAuthClientFromSession is. The epoch is checked before the client is
+// read: a stale session is told so whether or not the client exists.
+func (s *Store) RotateOAuthClientSecretFromSession(ctx context.Context, id uuid.UUID, newHash string, actor uuid.UUID, epoch int64, entry func(before auth.OAuthClient) audit.Entry) error {
+	return s.rotateOAuthClientSecretAudited(ctx, id, newHash, entry, &asker{id: actor, epoch: epoch})
+}
+
+func (s *Store) rotateOAuthClientSecretAudited(ctx context.Context, id uuid.UUID, newHash string, entry func(before auth.OAuthClient) audit.Entry, from *asker) error {
 	return s.inTx(ctx, "OAuth client secret rotation", func(q *dbgen.Queries) error {
+		if err := from.stillCurrent(ctx, q); err != nil {
+			return err
+		}
 		r, err := q.GetOAuthClientForUpdate(ctx, id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("OAuth client %s: %w", id, auth.ErrNotFound)
@@ -377,6 +549,7 @@ func (s *Store) ListOAuthClients(ctx context.Context) ([]auth.OAuthClient, error
 			Scopes:       r.Scopes,
 			CreatedAt:    r.CreatedAt,
 			UserID:       r.UserID,
+			LastUsedAt:   database.TimePtr(r.LastUsedAt),
 		}
 	}
 	return out, nil
@@ -394,12 +567,15 @@ type WebhookDelivery struct {
 
 // WebhookConfig is the persisted record for an outbound webhook.
 type WebhookConfig struct {
-	ID        uuid.UUID `json:"id"`
-	URL       string    `json:"url"`
-	Events    []string  `json:"events"`
-	Secret    string    `json:"-"`
-	Enabled   bool      `json:"enabled"`
-	CreatedAt time.Time `json:"created_at"`
+	ID     uuid.UUID `json:"id"`
+	URL    string    `json:"url"`
+	Events []string  `json:"events"`
+	Secret string    `json:"-"`
+	// SecretUnreadable is set when the stored secret is sealed and does not open
+	// under this store's key. Secret is then "" and the hook is Paused.
+	SecretUnreadable bool      `json:"-"`
+	Enabled          bool      `json:"enabled"`
+	CreatedAt        time.Time `json:"created_at"`
 
 	// PayloadFormat is one of notify.Formats: "raw" (default; today's full
 	// event payload) or a chat/ITSM shape ("slack", "teams", "discord",
@@ -427,6 +603,10 @@ type WebhookConfig struct {
 	Filter notification.WebhookFilter `json:"filter"`
 }
 
+// SecretUnreadableReason is what the admin page and the API say about a hook
+// whose stored signing secret cannot be read.
+const SecretUnreadableReason = "Its signing secret cannot be read; set a new one"
+
 // defaultPayloadFormat is "raw": the column is NOT NULL with no useful
 // zero value, and the Go zero value for WebhookConfig.PayloadFormat is "" —
 // which the CHECK constraint rejects outright. Defaulting it here, not only
@@ -434,9 +614,35 @@ type WebhookConfig struct {
 // tests included) keeps working without having to learn about it.
 const defaultPayloadFormat = "raw"
 
+// webhookSecretLocation is the associated data a signing secret is sealed
+// with: the row it lives in, so a value moved to another hook does not open.
+// atreststore seals plaintext under the same location.
+func webhookSecretLocation(id uuid.UUID) string {
+	return "webhook_configs.secret/" + id.String()
+}
+
+// sealSecret returns the stored form of a signing secret. The empty string
+// stays empty: an unsigned hook has no secret to seal. A secret with no key is
+// refused, never stored in clear.
+func (s *Store) sealSecret(id uuid.UUID, secret string) (string, error) {
+	if secret == "" {
+		return "", nil
+	}
+	if s.key == nil {
+		return "", fmt.Errorf("webhook %s: %w", id, admin.ErrSecretKeyMissing)
+	}
+	sealed, err := s.key.Seal(webhookSecretLocation(id), secret)
+	if err != nil {
+		return "", fmt.Errorf("sealing secret of webhook %s: %w", id, err)
+	}
+	return sealed, nil
+}
+
 // webhookFromRow decodes a row. The filter column is a CHECK-constrained
-// object, so an error here means a row written outside this application.
-func webhookFromRow(r dbgen.WebhookConfig) (WebhookConfig, error) {
+// object, so an error here means a row written outside this application. A
+// secret that does not open reads as unset, and the hook is paused: it is never
+// sent unsigned, nor signed with a key the server does not have.
+func (s *Store) webhookFromRow(r dbgen.WebhookConfig) (WebhookConfig, error) {
 	var filter notification.WebhookFilter
 	if err := json.Unmarshal(r.TicketFilter, &filter); err != nil {
 		return WebhookConfig{}, fmt.Errorf("decoding filter of webhook %s: %w", r.ID, err)
@@ -444,6 +650,13 @@ func webhookFromRow(r dbgen.WebhookConfig) (WebhookConfig, error) {
 	wh := WebhookConfig{ID: r.ID, URL: r.Url, Events: r.Events, Secret: r.Secret,
 		Enabled: r.Enabled, CreatedAt: r.CreatedAt, PayloadFormat: r.PayloadFormat,
 		Filter: filter, APIKeyID: database.UUIDPtr(r.ApiKeyID)}
+	plain, err := atrest.Reveal(s.key, webhookSecretLocation(r.ID), r.Secret)
+	if err != nil {
+		wh.Secret, wh.SecretUnreadable = "", true
+		wh.Paused, wh.PausedReason = true, SecretUnreadableReason
+	} else {
+		wh.Secret = plain
+	}
 	if r.LastDeliveryAt.Valid {
 		wh.LastDelivery = &WebhookDelivery{At: r.LastDeliveryAt.Time.UTC(),
 			Status: int(r.LastDeliveryStatus), Error: r.LastDeliveryError}
@@ -469,11 +682,15 @@ func (s *Store) CreateWebhook(ctx context.Context, wh WebhookConfig) error {
 	if err != nil {
 		return err
 	}
+	secret, err := s.sealSecret(wh.ID, wh.Secret)
+	if err != nil {
+		return err
+	}
 	return s.q.CreateWebhookConfig(ctx, dbgen.CreateWebhookConfigParams{
 		ID:            wh.ID,
 		Url:           wh.URL,
 		Events:        wh.Events,
-		Secret:        wh.Secret,
+		Secret:        secret,
 		Enabled:       wh.Enabled,
 		CreatedAt:     wh.CreatedAt,
 		PayloadFormat: format,
@@ -490,7 +707,7 @@ func (s *Store) GetWebhook(ctx context.Context, id uuid.UUID) (WebhookConfig, er
 		}
 		return WebhookConfig{}, fmt.Errorf("getting webhook %s: %w", id, err)
 	}
-	wh, err := webhookFromRow(r)
+	wh, err := s.webhookFromRow(r)
 	if err != nil {
 		return WebhookConfig{}, err
 	}
@@ -508,9 +725,15 @@ func (s *Store) GetWebhook(ctx context.Context, id uuid.UUID) (WebhookConfig, er
 // "paused" drop label in WebhooksPage.tsx.
 const PausedReason = "Its API key, or that key's owner, is no longer active"
 
+// markPaused adds the key pause. An unreadable secret keeps its own reason,
+// which is the one the administrator has to act on.
 func markPaused(wh *WebhookConfig, paused map[uuid.UUID]bool) {
-	if paused[wh.ID] {
-		wh.Paused, wh.PausedReason = true, PausedReason
+	if !paused[wh.ID] {
+		return
+	}
+	wh.Paused = true
+	if !wh.SecretUnreadable {
+		wh.PausedReason = PausedReason
 	}
 }
 
@@ -549,6 +772,10 @@ func (s *Store) UpdateWebhook(ctx context.Context, wh WebhookConfig) error {
 	if err != nil {
 		return err
 	}
+	secret, err := s.sealSecret(wh.ID, wh.Secret)
+	if err != nil {
+		return err
+	}
 	// Delivery history describes a target, like the latest result the update
 	// query already clears when the URL changes (#448).
 	before, err := s.q.GetWebhookConfig(ctx, wh.ID)
@@ -562,7 +789,7 @@ func (s *Store) UpdateWebhook(ctx context.Context, wh WebhookConfig) error {
 		ID:            wh.ID,
 		Url:           wh.URL,
 		Events:        wh.Events,
-		Secret:        wh.Secret,
+		Secret:        secret,
 		Enabled:       wh.Enabled,
 		PayloadFormat: format,
 		TicketFilter:  filter,
@@ -601,22 +828,34 @@ func (s *Store) CreateWebhookAudited(ctx context.Context, wh WebhookConfig, entr
 	})
 }
 
-// UpdateWebhookAudited is UpdateWebhook with its audit entry, in one
-// transaction, so an edit that clears the delivery history writes its entry in
-// the same breath. entry gets the hook as it is when the change is written
-// (locked, so it is the real before) and answers nil when nothing worth
-// recording changed. A hook that is not there is auth.ErrNotFound.
-func (s *Store) UpdateWebhookAudited(ctx context.Context, wh WebhookConfig, entry func(before WebhookConfig) *audit.Entry) error {
+// UpdateWebhookAudited changes one hook and writes its audit entry in one
+// transaction, deciding what to write on the hook as it is at that moment.
+//
+// The row is locked first and mutate is handed it, so an edit is made on the
+// real before, never on a copy read earlier: an edit that raced with another
+// runs after it and sees what it wrote. mutate returns the hook to store (its
+// ID is kept) and the entry, nil when nothing worth recording changed. An
+// error from mutate rolls the transaction back and is returned as it is, so a
+// caller can refuse on what it finds in the locked row. mutate runs inside the
+// transaction and may run again if the transaction is retried: it must not
+// write anywhere, and must not wait on anything slow. A hook that is not there
+// is auth.ErrNotFound, and mutate is not called.
+func (s *Store) UpdateWebhookAudited(ctx context.Context, id uuid.UUID, mutate func(before WebhookConfig) (WebhookConfig, *audit.Entry, error)) error {
 	return s.inTx(ctx, "webhook change", func(q *dbgen.Queries) error {
-		before, err := s.with(q).lockWebhook(ctx, wh.ID)
+		before, err := s.with(q).lockWebhook(ctx, id)
 		if err != nil {
 			return err
 		}
-		if err := s.with(q).UpdateWebhook(ctx, wh); err != nil {
+		after, entry, err := mutate(before)
+		if err != nil {
 			return err
 		}
-		if e := entry(before); e != nil {
-			return writeEntry(ctx, q, *e)
+		after.ID = id
+		if err := s.with(q).UpdateWebhook(ctx, after); err != nil {
+			return err
+		}
+		if entry != nil {
+			return writeEntry(ctx, q, *entry)
 		}
 		return nil
 	})
@@ -664,7 +903,7 @@ func (s *Store) lockWebhook(ctx context.Context, id uuid.UUID) (WebhookConfig, e
 	if err != nil {
 		return WebhookConfig{}, fmt.Errorf("getting webhook %s: %w", id, err)
 	}
-	return webhookFromRow(r)
+	return s.webhookFromRow(r)
 }
 
 func (s *Store) ListEnabledWebhooks(ctx context.Context) ([]WebhookConfig, error) {
@@ -678,7 +917,7 @@ func (s *Store) ListEnabledWebhooks(ctx context.Context) ([]WebhookConfig, error
 	}
 	out := make([]WebhookConfig, len(rows))
 	for i, r := range rows {
-		wh, err := webhookFromRow(r)
+		wh, err := s.webhookFromRow(r)
 		if err != nil {
 			return nil, fmt.Errorf("listing enabled webhooks: %w", err)
 		}
@@ -704,7 +943,7 @@ func (s *Store) ListWebhooks(ctx context.Context) ([]WebhookConfig, error) {
 	}
 	out := make([]WebhookConfig, len(rows))
 	for i, r := range rows {
-		wh, err := webhookFromRow(r)
+		wh, err := s.webhookFromRow(r)
 		if err != nil {
 			return nil, fmt.Errorf("listing webhooks: %w", err)
 		}

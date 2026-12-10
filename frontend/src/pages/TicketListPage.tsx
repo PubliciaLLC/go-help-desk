@@ -1,10 +1,13 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
-import { getTicket, searchTickets, updateTicket, type TicketScope } from '@/api/tickets'
-import { listStatuses } from '@/api/admin'
+import { getTicket, searchTickets, updateTicket } from '@/api/tickets'
+import { getSiteConfig, listStatuses } from '@/api/admin'
 import { getMe } from '@/api/auth'
 import { useAuthStore } from '@/store/auth'
+import { useResolvedTheme } from '@/store/theme'
+import { readableStatusColor } from '@/lib/statusColor'
+import { StatusDot } from '@/components/ticket/StatusDot'
 import { Layout } from '@/components/Layout'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -20,6 +23,7 @@ import { FilterChips, type ChipNames } from '@/components/ticket/FilterChips'
 import { FilterDialog } from '@/components/ticket/FilterDialog'
 import { ReplyMatchLine } from '@/components/ticket/ReplyMatch'
 import { TicketFilters } from '@/components/ticket/TicketFilters'
+import { RelationPicker } from '@/components/ticket/RelationPicker'
 import { apiRefusal, extractError } from '@/api/client'
 import {
   PAGE_SIZE,
@@ -31,35 +35,47 @@ import {
   clearFilter,
   effectiveSort,
   FILTER_FIELD_NAMES,
-  hasNarrowing,
-  namesASet,
+  HELD_BY,
+  HELD_BY_LABEL,
   nextSort,
   parseTicketSearch,
+  resolveView,
   toApiParams,
   toUrlSearch,
+  translateAddress,
+  VIEW_FILTERS,
+  VIEW_NAME,
   type FilterKey,
-  type Queue,
+  type HeldBy,
   type SortKey,
   type TicketSearch,
+  type View,
 } from '@/lib/ticketSearch'
 import { useFilterLookups } from '@/lib/useFilterLookups'
 import { useMediaQuery } from '@/lib/useMediaQuery'
 
-function emptyMessageFor(scope: TicketScope) {
-  switch (scope) {
-    case 'unassigned':
-      return 'No unassigned tickets.'
-    case 'all':
-      return 'No tickets in the system.'
+// What an empty list says when the box and the filters are empty (DESIGN.md,
+// Ticket list views). A requester has no views and keeps the words they had.
+const EMPTY_BY_HELD: Record<HeldBy | 'all', string> = {
+  all: 'No tickets are assigned to your groups.',
+  nobody: 'No group tickets are waiting for someone to take them.',
+  me: "None of your groups' tickets are assigned to you.",
+  others: "None of your groups' tickets are held by a teammate.",
+}
+
+function emptyMessageFor(view: View | undefined, heldBy: HeldBy | undefined) {
+  switch (view) {
+    case 'me':
+      return 'No tickets are assigned to you.'
+    case 'groups':
+      return EMPTY_BY_HELD[heldBy ?? 'all']
+    case 'available':
+      return 'No tickets are waiting without a group or a person.'
+    case 'search':
+      return 'No tickets yet.'
     default:
       return 'No tickets are currently assigned to you or your groups.'
   }
-}
-
-// What the "Only <queue>" chip calls each queue.
-const QUEUE_NAMES: Partial<Record<TicketScope, string>> = {
-  mine: 'my tickets',
-  unassigned: 'unassigned',
 }
 
 // "3 Nov", with the year once it is not this one: the table is tight and the
@@ -110,13 +126,13 @@ function SortHeader({
       <button
         type="button"
         onClick={() => onSort(k)}
-        className="-mx-1 inline-flex items-center gap-1 rounded-sm px-1 uppercase tracking-wider hover:text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+        className="-mx-1 inline-flex items-center gap-1 rounded-sm px-1 uppercase tracking-wider hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {SORT_LABEL[k]}
         {active ? (
           now.order === 'asc' ? <ArrowUpIcon aria-hidden="true" className="h-3 w-3" /> : <ArrowDownIcon aria-hidden="true" className="h-3 w-3" />
         ) : (
-          <ChevronsUpDownIcon aria-hidden="true" className="h-3 w-3 text-gray-400" />
+          <ChevronsUpDownIcon aria-hidden="true" className="h-3 w-3 text-fg-faint" />
         )}
       </button>
     </th>
@@ -131,6 +147,9 @@ export function TicketListPage() {
   // keeps this page honest if it is ever given a raw one.
   const search = parseTicketSearch(useSearch({ from: '/tickets' }) as Record<string, unknown>)
   const { user } = useAuthStore()
+  // An administrator-chosen status colour, lightened in dark until it reads (#709).
+  const theme = useResolvedTheme()
+  const statusInk = (color: string) => readableStatusColor(color, theme)
   const isStaffOrAdmin = user?.role === 'staff' || user?.role === 'admin'
   const isAdmin = user?.role === 'admin'
 
@@ -157,15 +176,6 @@ export function TicketListPage() {
       setDebouncedQuery(search.q ?? '')
     }
   }
-  const [scope, setScope] = useState<Queue>(search.scope ?? 'mine')
-  const [seenScope, setSeenScope] = useState(search.scope)
-  if (search.scope !== seenScope) {
-    setSeenScope(search.scope)
-    setScope(search.scope ?? 'mine')
-  }
-  // The "Only <queue>" chip (#444). Off by default: a search covers everything
-  // the viewer can see until they narrow it.
-  const [onlyQueue, setOnlyQueue] = useState(false)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [bulkStatusId, setBulkStatusId] = useState('')
   const [bulkError, setBulkError] = useState('')
@@ -188,6 +198,57 @@ export function TicketListPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, search.q])
 
+  const { data: statuses = [] } = useQuery({
+    queryKey: ['statuses'],
+    queryFn: listStatuses,
+  })
+
+  // Whether SLA tracking is on, and whether the Available view may be opened,
+  // are what GET /me says, for staff and administrators. The sign-in response's
+  // user does not carry them and the store is not refreshed after that, so the
+  // page asks /me itself; Settings makes this query stale when it saves. Absent
+  // is unknown, and unknown hides it rather than guessing from the rows: the SLA
+  // filter and sort are refused with 400 while tracking is off. Until /me has
+  // answered the store's copy stands in, and the list waits for the answer so
+  // its first request is right.
+  //
+  // A requester asks it too, for one thing: whether Items is shown to them
+  // (#711). Until it says so, or when it says no, the address's `item` is not
+  // sent and not shown, so a bookmark from before, or a switch turned off while
+  // the page is open, does not meet a 403.
+  const { data: me, isFetched: meSettled } = useQuery({
+    queryKey: ['me'],
+    queryFn: getMe,
+    retry: false,
+  })
+  const hideItem = !isStaffOrAdmin && me?.can_choose_item !== true
+  // The copy picker (WP-23) is a requester's, and only while copy recipients are on.
+  const { data: site } = useQuery({ queryKey: ['site-config'], queryFn: getSiteConfig, retry: false })
+  const showRelation = !isStaffOrAdmin && site?.ticket_cc_enabled === true
+  const slaOn = (me?.sla_enabled ?? user?.sla_enabled) === true
+
+  // The view this address means (DESIGN.md, Ticket list views). Until /me has
+  // answered an address that names Available is believed, so the heading does
+  // not flash; nothing is requested or written before then.
+  const canUseAvailable = isAdmin || (meSettled ? me?.can_use_available_queue === true : search.view === 'available')
+  const viewer = { staff: isStaffOrAdmin, admin: isAdmin, canUseAvailable, slaOn }
+  const view = resolveView(search, viewer)
+  const heldBy = view === 'groups' ? search.held_by : undefined
+  // The filters this view offers: the rest are neither shown nor sent.
+  const offered = view ? VIEW_FILTERS[view] : undefined
+
+  // An address made before #676 (no view, or a scope), or one this viewer may
+  // not use as it stands, is replaced once /me has answered. Replaced, not
+  // added, so Back does not return to the address that was translated.
+  const rewrite =
+    (!isStaffOrAdmin || meSettled) &&
+    (search.scope !== undefined || search.view !== view || search.held_by !== heldBy)
+  useEffect(() => {
+    if (rewrite) update(s => translateAddress(s, viewer), true)
+    // `update` and `viewer` are new every render; the address is what decides.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rewrite])
+
   // What is being asked for now. A search that differs from the address (typed,
   // not yet written) starts at the first page: otherwise a narrower search
   // lands on an offset past its own results and shows an empty list, which was
@@ -195,41 +256,18 @@ export function TicketListPage() {
   const typed = debouncedQuery.trim()
   const effective: TicketSearch = {
     ...search,
+    item: hideItem ? undefined : search.item,
     q: typed || undefined,
-    scope: isAdmin ? scope : undefined,
+    view,
+    held_by: heldBy,
+    scope: undefined,
     page: typed !== (search.q ?? '') ? undefined : search.page,
   }
-  // Every new search starts wide: clearing the box and every filter resets the
-  // chip. Adjusted during render rather than in an effect, which would run a
-  // render late. The live box, not the debounced one, so it resets at once.
-  if (onlyQueue && !hasNarrowing({ ...effective, q: query.trim() || undefined })) setOnlyQueue(false)
 
-  const { data: statuses = [] } = useQuery({
-    queryKey: ['statuses'],
-    queryFn: listStatuses,
-  })
-
-  // Whether SLA tracking is on is what GET /me says, for staff and
-  // administrators. The sign-in response's user does not carry it and the store
-  // is not refreshed after that, so the page asks /me itself; Settings makes
-  // this query stale when it saves. Absent is unknown, and unknown hides it
-  // rather than guessing from the rows: the SLA filter and sort are refused
-  // with 400 while tracking is off. Until /me has answered the store's copy
-  // stands in, and the list waits for the answer so its first request is right.
-  const { data: me, isFetched: meSettled } = useQuery({
-    queryKey: ['me'],
-    queryFn: getMe,
-    enabled: isStaffOrAdmin,
-    retry: false,
-  })
-  const slaOn = (me?.sla_enabled ?? user?.sla_enabled) === true
   // A saved link that names SLA, opened while tracking is off or unknown.
   const slaLinkDropped = isStaffOrAdmin && meSettled && !slaOn && Boolean(search.sla || search.sort === 'sla')
 
-  const viewer = { staff: isStaffOrAdmin, admin: isAdmin, onlyQueue, slaOn }
   const params = toApiParams(effective, viewer)
-  // Non-admins are always on "mine": the backend rejects other queues.
-  const effectiveScope: TicketScope = isAdmin ? scope : 'mine'
   const page = (effective.page ?? 1) - 1
 
   const { data: result, isFetching, error: listError } = useQuery({
@@ -266,17 +304,12 @@ export function TicketListPage() {
     group: id => lookups.groups.find(g => g.id === id)?.name,
   }
 
-  const filterCount = activeFilterCount(search, isStaffOrAdmin)
-  const named = namesASet(effective, isStaffOrAdmin)
-  // Staff and admin searches that narrow cover everything they can see (S7),
-  // except where a set of tickets is named, which has no queue.
-  const searching = isStaffOrAdmin && hasNarrowing(effective) && !named
+  // Only the filters this view offers count, show as chips and are sent.
+  const filterCount = activeFilterCount(search, isStaffOrAdmin, offered)
 
-  function chooseScope(s: Queue) {
-    setScope(s)
-    setOnlyQueue(false)
-    update(cur => ({ ...cur, scope: s === 'mine' ? undefined : s, page: undefined }), true)
-  }
+  // The Search view is the one that covers everything the viewer can see; a
+  // queue view stays in its queue however much is typed (#676).
+  const searching = view === 'search'
 
   function patchFilters(p: Partial<TicketSearch>) {
     update(s => ({ ...s, ...p, page: undefined }), true)
@@ -285,7 +318,7 @@ export function TicketListPage() {
   // Show results in the phone dialog: what was in it replaces the filters.
   function applyDraft(draft: TicketSearch) {
     update(s => {
-      const next: TicketSearch = { ...clearAll(s), scope: s.scope, page: undefined }
+      const next: TicketSearch = { ...clearAll(s), page: undefined }
       for (const f of FILTER_FIELD_NAMES) {
         if (draft[f] !== undefined) (next as Record<string, unknown>)[f] = draft[f]
       }
@@ -384,7 +417,7 @@ export function TicketListPage() {
     <Layout>
       <div className="space-y-6">
         <div className="flex items-center justify-between">
-          <h1 className="text-2xl font-bold text-gray-900">Tickets</h1>
+          <h1 className="text-2xl font-bold text-fg">{view ? VIEW_NAME[view] : 'Tickets'}</h1>
           <Link to="/tickets/new">
             <Button>
               <PlusIcon className="mr-2 h-4 w-4" />
@@ -394,9 +427,15 @@ export function TicketListPage() {
         </div>
 
         {/* Toolbar: search + scope + closed toggle */}
+        {showRelation && (
+          <RelationPicker
+            value={search.relation ?? 'mine'}
+            onChange={(r) => update((s) => ({ ...s, relation: r === 'mine' ? undefined : r, page: undefined }))}
+          />
+        )}
         <div className="flex items-center gap-3 flex-wrap">
           <div className="relative w-full md:flex-1 md:max-w-lg">
-            <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
+            <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-fg-faint" />
             <Input
               className="pl-9"
               aria-label="Search tickets"
@@ -405,25 +444,6 @@ export function TicketListPage() {
               onChange={e => setQuery(e.target.value)}
             />
           </div>
-          {isAdmin && (
-            <div className="inline-flex rounded-md border border-gray-200 overflow-hidden text-sm">
-              {(['mine', 'unassigned', 'all'] as const).map(s => (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => chooseScope(s)}
-                  className={
-                    'px-3 py-1.5 capitalize transition-colors ' +
-                    (scope === s
-                      ? 'bg-gray-900 text-white'
-                      : 'bg-white text-gray-700 hover:bg-gray-50')
-                  }
-                >
-                  {s}
-                </button>
-              ))}
-            </div>
-          )}
           <Button
             ref={filtersButton}
             type="button"
@@ -437,7 +457,7 @@ export function TicketListPage() {
             {filterCount > 0 && (
               <span
                 aria-label={`${filterCount} active`}
-                className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-blue-600 px-1 text-xs font-medium text-white"
+                className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-xs font-medium text-primary-foreground"
               >
                 {filterCount}
               </span>
@@ -475,20 +495,20 @@ export function TicketListPage() {
           {/* Their own row: with the filters button they would take room the
               search box is there to use (#414 pins its width). */}
           <div className="flex w-full flex-wrap items-center gap-x-5 gap-y-1">
-            <label className="flex min-h-7 items-center gap-2 text-sm text-gray-600 cursor-pointer select-none whitespace-nowrap pointer-coarse:min-h-11">
+            <label className="flex min-h-7 items-center gap-2 text-sm text-fg-muted cursor-pointer select-none whitespace-nowrap pointer-coarse:min-h-11">
               <input
                 type="checkbox"
-                className="h-4 w-4 rounded border-gray-300"
+                className="h-4 w-4 rounded border-border-strong"
                 checked={Boolean(search.closed)}
                 onChange={e => patchFilters({ closed: e.target.checked ? true : undefined })}
               />
               Include closed
             </label>
             {/* On unless turned off, and only meaningful with text in the box. */}
-            <label className="flex min-h-7 items-center gap-2 text-sm text-gray-600 cursor-pointer select-none whitespace-nowrap pointer-coarse:min-h-11">
+            <label className="flex min-h-7 items-center gap-2 text-sm text-fg-muted cursor-pointer select-none whitespace-nowrap pointer-coarse:min-h-11">
               <input
                 type="checkbox"
-                className="h-4 w-4 rounded border-gray-300"
+                className="h-4 w-4 rounded border-border-strong"
                 checked={search.replies !== false}
                 onChange={e => patchFilters({ replies: e.target.checked ? undefined : false })}
               />
@@ -497,13 +517,35 @@ export function TicketListPage() {
           </div>
         </div>
 
+        {/* My Group's Tickets, split by who personally holds the ticket. */}
+        {view === 'groups' && (
+          <div role="group" aria-label="Who holds the ticket" className="flex flex-wrap gap-2">
+            {([undefined, ...HELD_BY] as const).map(h => (
+              <button
+                key={h ?? 'all'}
+                type="button"
+                aria-pressed={heldBy === h}
+                onClick={() => update(s => ({ ...s, held_by: h, page: undefined }), true)}
+                className={
+                  'rounded-md border px-3 py-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11 ' +
+                  (heldBy === h
+                    ? 'border-inverse bg-inverse text-inverse-foreground'
+                    : 'border-border bg-card text-fg-soft hover:bg-subtle')
+                }
+              >
+                {HELD_BY_LABEL[h ?? 'all']}
+              </button>
+            ))}
+          </div>
+        )}
+
         {jumpError && (
-          <p role="alert" className="text-sm text-red-600">{jumpError}</p>
+          <p role="alert" className="text-sm text-danger-fg">{jumpError}</p>
         )}
 
         {/* The desktop panel. Each change applies at once. */}
         {filtersOpen && wide && (
-          <section aria-label="Filters" className="rounded-md border border-gray-200 bg-white p-4">
+          <section aria-label="Filters" className="rounded-md border border-border bg-card p-4">
             <TicketFilters
               value={search}
               onChange={patchFilters}
@@ -511,12 +553,13 @@ export function TicketListPage() {
               staff={isStaffOrAdmin}
               slaOn={slaOn}
               statuses={statuses}
+              offered={offered}
             />
-            <div className="mt-4 flex items-center justify-end gap-3 border-t border-gray-100 pt-3">
+            <div className="mt-4 flex items-center justify-end gap-3 border-t border-border pt-3">
               <button
                 type="button"
                 onClick={() => update(s => clearAll(s), true)}
-                className="rounded-sm text-xs text-gray-500 underline underline-offset-2 hover:text-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 pointer-coarse:min-h-11 pointer-coarse:px-2"
+                className="rounded-sm text-xs text-fg-faint underline underline-offset-2 hover:text-fg-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11 pointer-coarse:px-2"
               >
                 Clear all
               </button>
@@ -536,44 +579,29 @@ export function TicketListPage() {
             staff={isStaffOrAdmin}
             slaOn={slaOn}
             statuses={statuses}
+            offered={offered}
           />
         )}
 
         {/* Active filters, each with its own ×. They replace the separate
             "Filtering by status" and "Filtering by client" rows. */}
         <FilterChips
-          search={search}
+          search={hideItem ? { ...search, item: undefined } : search}
           names={chipNames}
           staff={isStaffOrAdmin}
+          offered={offered}
           onClear={k => update(s => clearFilter(s, k as FilterKey), true)}
           onClearAll={() => update(s => clearAll(s), true)}
         />
 
-        {/* Search reach (#444). Label while the box has text; the chip too, except on
-            the admin "all" queue, which is already everything. */}
+        {/* What the Search view covers (#444, #676). Always in the page, only its
+            text changes: a live region added together with its text is often
+            not announced. */}
         {isStaffOrAdmin && (
           <div className={searching ? 'flex items-center gap-2 text-sm' : 'sr-only'}>
-            {/* Always in the page, only its text changes: a live region added
-                together with its text is often not announced. */}
-            <span aria-live="polite" className="text-gray-500">
-              {searching && !onlyQueue ? 'Searching all tickets you can see' : ''}
+            <span aria-live="polite" className="text-fg-faint">
+              {searching ? 'Searching all tickets you can see' : ''}
             </span>
-            {searching && QUEUE_NAMES[effectiveScope] && (
-              <button
-                type="button"
-                aria-pressed={onlyQueue}
-                onClick={() => setOnlyQueue(v => !v)}
-                className={
-                  'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ' +
-                  (onlyQueue
-                    ? 'border-gray-900 bg-gray-900 text-white'
-                    : 'border-gray-300 bg-gray-100 text-gray-700 hover:bg-gray-200')
-                }
-              >
-                Only {QUEUE_NAMES[effectiveScope]}
-                {onlyQueue && <span aria-hidden="true">×</span>}
-              </button>
-            )}
           </div>
         )}
 
@@ -584,10 +612,10 @@ export function TicketListPage() {
             besides. */}
         {someSelected && isStaffOrAdmin && (
           <div className="hidden space-y-2 md:block">
-          <div className="flex items-center gap-3 rounded-md border border-blue-200 bg-blue-50 px-4 py-2 text-sm">
-            <span className="text-blue-700 font-medium">{selectedIds.size} selected</span>
+          <div className="flex items-center gap-3 rounded-md border border-info-border bg-selected px-4 py-2 text-sm">
+            <span className="text-selected-fg font-medium">{selectedIds.size} selected</span>
             <select
-              className="rounded border border-gray-300 bg-white px-2 py-1 text-sm"
+              className="rounded border border-border-strong bg-card px-2 py-1 text-sm"
               value={bulkStatusId}
               onChange={e => setBulkStatusId(e.target.value)}
             >
@@ -605,14 +633,14 @@ export function TicketListPage() {
             </Button>
             <button
               type="button"
-              className="ml-auto text-xs text-gray-500 hover:text-gray-700"
+              className="ml-auto text-xs text-fg-faint hover:text-fg-soft"
               onClick={() => { setSelectedIds(new Set()); setBulkError('') }}
             >
               Clear selection
             </button>
           </div>
           {bulkError && (
-            <p role="alert" className="text-sm text-red-600">{bulkError}</p>
+            <p role="alert" className="text-sm text-danger-fg">{bulkError}</p>
           )}
           </div>
         )}
@@ -624,12 +652,12 @@ export function TicketListPage() {
             with its text is often not announced. */}
         <div role="status" aria-label="Reply search" className={replyNotice ? '' : 'sr-only'}>
           {replyNotice && (
-            <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">{replyNotice}</p>
+            <p className="rounded-md border border-warning-border bg-warning-soft px-3 py-2 text-sm text-warning-fg">{replyNotice}</p>
           )}
         </div>
         <div role="status" aria-label="SLA in this link" className={slaLinkDropped ? '' : 'sr-only'}>
           {slaLinkDropped && (
-            <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            <p className="rounded-md border border-warning-border bg-warning-soft px-3 py-2 text-sm text-warning-fg">
               SLA tracking is off, so this link&apos;s SLA {search.sla && search.sort === 'sla' ? 'filter and sort were' : search.sla ? 'filter was' : 'sort was'} not
               applied.
             </p>
@@ -638,34 +666,34 @@ export function TicketListPage() {
 
         {/* Results */}
         {listError && !result ? (
-          <p role="alert" className="text-sm text-red-600">
+          <p role="alert" className="text-sm text-danger-fg">
             {extractError(listError)}
           </p>
         ) : isFetching && !result ? (
-          <div className="flex items-center gap-2 text-sm text-gray-500">
+          <div className="flex items-center gap-2 text-sm text-fg-faint">
             <Spinner size="sm" /> Loading tickets…
           </div>
         ) : tickets.length === 0 ? (
-          <div className="py-8 text-center text-sm text-gray-500">
+          <div className="py-8 text-center text-sm text-fg-faint">
             {filterCount > 0 ? (
               <>
                 <p>No tickets match these filters.</p>
                 <button
                   type="button"
                   onClick={() => update(s => clearAll(s), true)}
-                  className="mt-2 rounded-sm underline underline-offset-2 hover:text-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 pointer-coarse:min-h-11 pointer-coarse:px-2"
+                  className="mt-2 rounded-sm underline underline-offset-2 hover:text-fg-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11 pointer-coarse:px-2"
                 >
                   Clear all
                 </button>
               </>
             ) : (
-              <p>{query.trim() ? 'No tickets match your search.' : emptyMessageFor(effectiveScope)}</p>
+              <p>{query.trim() ? 'No tickets match your search.' : emptyMessageFor(view, heldBy)}</p>
             )}
           </div>
         ) : (
           <>
             {/* How the list is ordered, and the way back to best match. */}
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-gray-500">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-fg-faint">
               <span aria-live="polite">
                 {sortNow.sort === 'relevance'
                   ? 'Sorted by best match.'
@@ -675,7 +703,7 @@ export function TicketListPage() {
                 <button
                   type="button"
                   onClick={() => update(s => ({ ...s, sort: undefined, order: undefined, page: undefined }))}
-                  className="rounded-sm underline underline-offset-2 hover:text-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 pointer-coarse:min-h-11 pointer-coarse:px-2"
+                  className="rounded-sm underline underline-offset-2 hover:text-fg-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11 pointer-coarse:px-2"
                 >
                   Sort by best match
                 </button>
@@ -684,7 +712,7 @@ export function TicketListPage() {
                   table has room for them, and below md it is cards with no
                   headings to click. This reaches every column in between. */}
               <div className="flex items-center gap-2 2xl:hidden">
-                <label htmlFor="sort-by" className="text-gray-600">Sort by</label>
+                <label htmlFor="sort-by" className="text-fg-muted">Sort by</label>
                 <Select
                   id="sort-by"
                   className="h-9 w-auto pointer-coarse:h-11"
@@ -718,16 +746,16 @@ export function TicketListPage() {
                 Small screens section) — a checkbox per card plus a floating
                 action bar is a different feature, not this one at a smaller
                 size, so the card view below has no selection UI at all. */}
-            <div className="hidden overflow-hidden rounded-md border border-gray-200 md:block">
+            <div className="hidden overflow-hidden rounded-md border border-border md:block">
               <table className="w-full text-sm">
-                <thead className="bg-gray-50 text-xs font-medium uppercase tracking-wider text-gray-500">
+                <thead className="bg-subtle text-xs font-medium uppercase tracking-wider text-fg-faint">
                   <tr>
                     {isStaffOrAdmin && (
                       <th className="w-8 px-3 py-2">
                         <input
                           type="checkbox"
                           aria-label="Select every ticket on this page"
-                          className="h-4 w-4 rounded border-gray-300"
+                          className="h-4 w-4 rounded border-border-strong"
                           checked={allSelected}
                           onChange={toggleAll}
                         />
@@ -744,13 +772,13 @@ export function TicketListPage() {
                     )}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-gray-100 bg-white">
+                <tbody className="divide-y divide-border bg-card">
                   {tickets.map(t => {
                     const status = statusFor(t.status_id)
                     return (
                       <tr
                         key={t.id}
-                        className={`cursor-pointer hover:bg-gray-50 ${selectedIds.has(t.id) ? 'bg-blue-50' : ''}`}
+                        className={`cursor-pointer hover:bg-subtle ${selectedIds.has(t.id) ? 'bg-selected' : ''}`}
                         onClick={() => navigate({ to: '/tickets/$id', params: { id: t.id } })}
                       >
                         {isStaffOrAdmin && (
@@ -758,19 +786,19 @@ export function TicketListPage() {
                             <input
                               type="checkbox"
                               aria-label={`Select ticket ${t.tracking_number}`}
-                              className="h-4 w-4 rounded border-gray-300"
+                              className="h-4 w-4 rounded border-border-strong"
                               checked={selectedIds.has(t.id)}
                               onChange={() => toggleOne(t.id)}
                             />
                           </td>
                         )}
-                        <td className="whitespace-nowrap px-3 py-2 font-mono text-xs text-gray-500">
+                        <td className="whitespace-nowrap px-3 py-2 font-mono text-xs text-fg-faint">
                           {t.tracking_number}
                         </td>
                         {/* max-w-[16rem] on both: the Link truncates, but a cell's narrowest width
                             is its text up to this cap, so a wider cap is room the status chip
                             (which never wraps) and the date columns would need. */}
-                        <td className={'max-w-[16rem] px-3 py-2 font-medium text-gray-900 ' + (t.reply_match ? '' : 'truncate')}>
+                        <td className={'max-w-[16rem] px-3 py-2 font-medium text-fg ' + (t.reply_match ? '' : 'truncate')}>
                           {/* A real link, not just a row click. The row was a
                               <tr onClick>, which no amount of tabbing reaches,
                               so a keyboard-only user had no way into a ticket
@@ -780,7 +808,7 @@ export function TicketListPage() {
                           <Link
                             to="/tickets/$id"
                             params={{ id: t.id }}
-                            className="block truncate rounded-sm text-inherit hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                            className="block truncate rounded-sm text-inherit hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             title={t.subject}
                           >
                             {t.subject}
@@ -796,9 +824,9 @@ export function TicketListPage() {
                               // The text is all in the page (title as well); the cut is only
                               // what is drawn.
                               className="inline-flex max-w-[7.5rem] items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-medium"
-                              style={{ borderColor: status.color, color: status.color }}
+                              style={{ borderColor: statusInk(status.color), color: statusInk(status.color) }}
                             >
-                              <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: status.color }} />
+                              <StatusDot color={status.color} />
                               {/* The title is on the text, the element the ellipsis cuts. */}
                               <span className="min-w-0 truncate" title={status.name}>{status.name}</span>
                             </span>
@@ -820,11 +848,11 @@ export function TicketListPage() {
                             </div>
                           </td>
                         )}
-                        <td className="hidden whitespace-nowrap px-2 py-2 text-xs text-gray-500 xl:table-cell" title={new Date(t.created_at).toLocaleString()}>
+                        <td className="hidden whitespace-nowrap px-2 py-2 text-xs text-fg-faint xl:table-cell" title={new Date(t.created_at).toLocaleString()}>
                           {shortDate(t.created_at)}
                         </td>
                         {isStaffOrAdmin && (
-                          <td className="hidden whitespace-nowrap px-2 py-2 text-xs text-gray-500 xl:table-cell" title={new Date(t.updated_at ?? t.created_at).toLocaleString()}>
+                          <td className="hidden whitespace-nowrap px-2 py-2 text-xs text-fg-faint xl:table-cell" title={new Date(t.updated_at ?? t.created_at).toLocaleString()}>
                             {t.updated_at ? shortDate(t.updated_at) : ''}
                           </td>
                         )}
@@ -844,25 +872,25 @@ export function TicketListPage() {
               {tickets.map(t => {
                 const status = statusFor(t.status_id)
                 return (
-                  <li key={t.id} className="rounded-md border border-gray-200 bg-white p-3">
+                  <li key={t.id} className="rounded-md border border-border bg-card p-3">
                     <Link
                       to="/tickets/$id"
                       params={{ id: t.id }}
-                      className="block rounded-sm text-inherit focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                      className="block rounded-sm text-inherit focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-xs text-gray-500">{t.tracking_number}</span>
+                        <span className="font-mono text-xs text-fg-faint">{t.tracking_number}</span>
                         {status ? (
                           <span
                             className="inline-flex min-w-0 items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium"
-                            style={{ borderColor: status.color, color: status.color }}
+                            style={{ borderColor: statusInk(status.color), color: statusInk(status.color) }}
                           >
-                            <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: status.color }} />
+                            <StatusDot color={status.color} />
                             <span className="min-w-0 wrap-anywhere">{status.name}</span>
                           </span>
                         ) : '—'}
                       </div>
-                      <p className="mt-1.5 wrap-anywhere font-medium text-gray-900">{t.subject}</p>
+                      <p className="mt-1.5 wrap-anywhere font-medium text-fg">{t.subject}</p>
                       {t.reply_match && <ReplyMatchLine match={t.reply_match} />}
                       <div className="mt-1.5 flex flex-wrap items-center gap-2">
                         <Badge variant={priorityVariant(t.priority) as never}>
@@ -875,7 +903,7 @@ export function TicketListPage() {
                             line rather than crowding the badges. Staff only, like the Updated
                             sort and column: it is what the Sort by menu orders by. */}
                         {isStaffOrAdmin && t.updated_at && (
-                          <span className="ml-auto whitespace-nowrap text-xs text-gray-500">Updated {shortDate(t.updated_at)}</span>
+                          <span className="ml-auto whitespace-nowrap text-xs text-fg-faint">Updated {shortDate(t.updated_at)}</span>
                         )}
                       </div>
                     </Link>
@@ -899,7 +927,7 @@ export function TicketListPage() {
             >
               Previous
             </Button>
-            <span className="text-sm text-gray-500" aria-live="polite">
+            <span className="text-sm text-fg-faint" aria-live="polite">
               {`Page ${page + 1}`}
             </span>
             <Button

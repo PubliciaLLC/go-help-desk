@@ -105,8 +105,8 @@ func TestPutCustomFields_ADeactivatedEntryWritesNothing(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	f := newAtomicFixture(t, h)
-	f.number.Active = false
-	require.NoError(t, h.customFieldSvc.UpdateFieldDef(context.Background(), f.number, nil))
+	_, err := h.customFieldSvc.PatchFieldDef(context.Background(), f.number.ID, customfield.FieldDefPatch{Active: new(bool)}, nil)
+	require.NoError(t, err)
 
 	for range 20 {
 		require.Equal(t, http.StatusBadRequest, f.put(t, h, map[string]string{
@@ -181,7 +181,7 @@ func TestSetValues_RealTransaction_CommitsAllOrRollsBackAll(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	require.NoError(t, svc.SetValues(ctx, ticketID, map[uuid.UUID]string{a: "one", b: "two"}))
+	require.NoError(t, svc.WriteValues(ctx, ticketID, map[uuid.UUID]string{a: "one", b: "two"}))
 	vals, err := svc.ListValuesForTicket(ctx, ticketID)
 	require.NoError(t, err)
 	require.Len(t, vals, 2, "committed: visible from another connection")
@@ -193,7 +193,7 @@ func TestSetValues_RealTransaction_CommitsAllOrRollsBackAll(t *testing.T) {
 		FOR EACH ROW EXECUTE FUNCTION refuse_boom();`)
 	require.NoError(t, err)
 
-	require.Error(t, svc.SetValues(ctx, ticketID, map[uuid.UUID]string{a: "changed", b: "boom"}))
+	require.Error(t, svc.WriteValues(ctx, ticketID, map[uuid.UUID]string{a: "changed", b: "boom"}))
 	vals, err = svc.ListValuesForTicket(ctx, ticketID)
 	require.NoError(t, err)
 	got := map[uuid.UUID]string{}

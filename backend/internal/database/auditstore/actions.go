@@ -6,7 +6,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 )
@@ -27,10 +26,7 @@ func (s *Store) ListByEntityActions(ctx context.Context, entityType string, enti
 	}
 	out := make([]audit.Entry, len(rows))
 	for i, r := range rows {
-		out[i] = audit.Entry{
-			ID: r.ID, ActorID: database.UUIDPtr(r.ActorID), EntityType: r.EntityType, EntityID: r.EntityID,
-			Action: r.Action, Before: unmarshalMap(r.Before), After: unmarshalMap(r.After), CreatedAt: r.CreatedAt,
-		}
+		out[i] = entryOf(dbgen.AuditLog(r))
 	}
 	return out, nil
 }

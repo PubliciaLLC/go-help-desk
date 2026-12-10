@@ -73,24 +73,24 @@ func TestWebhookPatch_UrlChangeDoesNotEchoStaleLastDelivery(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 	hook := authstore.WebhookConfig{
-		ID: uuid.New(), URL: "https://example.com/old", Events: []string{"*"},
+		ID: uuid.New(), URL: "https://8.8.8.8/old", Events: []string{"*"},
 		Enabled: true, CreatedAt: time.Now().UTC(),
 	}
 	require.NoError(t, h.authStore.CreateWebhook(ctx, hook))
 	require.NoError(t, h.authStore.RecordWebhookDelivery(ctx, hook.ID, hook.URL,
 		authstore.WebhookDelivery{At: time.Now().UTC(), Status: 500, Error: "http_status"}))
 
-	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/webhooks/"+hook.ID.String(),
-		map[string]any{"url": "https://example.com/new"})
+	res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/webhooks/"+hook.ID.String(),
+		map[string]any{"url": "https://8.8.8.8/new"})
 	require.Equal(t, http.StatusOK, res.StatusCode)
 	got := respMap(t, res)
-	require.Equal(t, "https://example.com/new", got["url"])
+	require.Equal(t, "https://8.8.8.8/new", got["url"])
 	require.Nil(t, got["last_delivery"], "the old receiver's result must not be reported for the new URL")
 
 	// Not touching the URL keeps the result.
-	require.NoError(t, h.authStore.RecordWebhookDelivery(ctx, hook.ID, "https://example.com/new",
+	require.NoError(t, h.authStore.RecordWebhookDelivery(ctx, hook.ID, "https://8.8.8.8/new",
 		authstore.WebhookDelivery{At: time.Now().UTC(), Status: 200}))
-	res = h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/webhooks/"+hook.ID.String(),
+	res = h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/webhooks/"+hook.ID.String(),
 		map[string]any{"enabled": false})
 	require.Equal(t, http.StatusOK, res.StatusCode)
 	got = respMap(t, res)
@@ -234,7 +234,7 @@ func mkTicketInStatus(t *testing.T, h *harness, statusID uuid.UUID) {
 
 func mkStatus(t *testing.T, h *harness, name string) string {
 	t.Helper()
-	res := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{"name": name, "sort_order": 50})
+	res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/statuses", map[string]any{"name": name, "sort_order": 50})
 	require.Equal(t, http.StatusCreated, res.StatusCode)
 	body := respMap(t, res)
 	require.Contains(t, body, "ticket_count")
@@ -250,7 +250,7 @@ func TestStatusPatch_CountsTheStatusesTickets(t *testing.T) {
 	mkTicketInStatus(t, h, sid)
 	mkTicketInStatus(t, h, sid)
 
-	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/statuses/"+id, map[string]any{"color": "#112233"})
+	res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/statuses/"+id, map[string]any{"color": "#112233"})
 	require.Equal(t, http.StatusOK, res.StatusCode)
 	require.Equal(t, float64(2), respMap(t, res)["ticket_count"])
 }
@@ -283,7 +283,7 @@ func TestStatusCount_FailureFailsTheRequest(t *testing.T) {
 			if tc.method == http.MethodPatch {
 				path += "/" + id
 			}
-			res := h.doAsAdmin(t, tc.method, path, tc.body)
+			res := h.doAsAdminSession(t, tc.method, path, tc.body)
 			defer res.Body.Close()
 			require.Equal(t, http.StatusInternalServerError, res.StatusCode)
 		})
@@ -514,7 +514,7 @@ func TestAPIKeys_AKeyListsOnlyItself(t *testing.T) {
 	// A second key of the same owner: still not the calling key.
 	sibling := auth.APIKey{ID: uuid.New(), Name: "sibling", HashedToken: auth.HashToken("s" + uuid.NewString()),
 		UserID: h.adminID, Scopes: allScopes(), CreatedAt: time.Now()}
-	require.NoError(t, h.authStore.CreateAPIKey(context.Background(), sibling))
+	require.NoError(t, h.authStore.CreateAPIKey(context.Background(), sibling, user.RoleAdmin))
 
 	res := h.doAsAdmin(t, http.MethodGet, "/api/v1/admin/api-keys", nil)
 	require.Equal(t, http.StatusOK, res.StatusCode)
@@ -534,7 +534,7 @@ func TestAPIKeys_AKeyRevokesOnlyItself(t *testing.T) {
 	mine := keyIDsOf(t, h, h.adminID)[0]
 	sibling := auth.APIKey{ID: uuid.New(), Name: "sibling", HashedToken: auth.HashToken("s" + uuid.NewString()),
 		UserID: h.adminID, Scopes: allScopes(), CreatedAt: time.Now()}
-	require.NoError(t, h.authStore.CreateAPIKey(context.Background(), sibling))
+	require.NoError(t, h.authStore.CreateAPIKey(context.Background(), sibling, user.RoleAdmin))
 
 	for name, id := range map[string]uuid.UUID{"another user's key": other, "its owner's other key": sibling.ID} {
 		res := h.doAsAdmin(t, http.MethodDelete, "/api/v1/admin/api-keys/"+id.String(), nil)
@@ -573,7 +573,7 @@ func TestInactiveStatus_RefusesMovesInForEveryRoleAndLetsTicketsOut(t *testing.T
 	}
 	setStatus(sitting, retired)
 
-	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/statuses/"+retired, map[string]any{"active": false})
+	res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/statuses/"+retired, map[string]any{"active": false})
 	res.Body.Close()
 	require.Equal(t, http.StatusOK, res.StatusCode)
 
@@ -602,10 +602,10 @@ func TestInactiveStatus_RefusesMovesInForEveryRoleAndLetsTicketsOut(t *testing.T
 	}
 	t.Run("resending the status it already holds is not a move", func(t *testing.T) {
 		tk := newTicket()
-		res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/statuses/"+live, map[string]any{"active": true})
+		res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/statuses/"+live, map[string]any{"active": true})
 		res.Body.Close()
 		setStatus(tk, live)
-		res = h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/statuses/"+live, map[string]any{"active": false})
+		res = h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/statuses/"+live, map[string]any{"active": false})
 		res.Body.Close()
 		require.Equal(t, http.StatusOK, res.StatusCode)
 		res = h.doAsAdmin(t, http.MethodPatch, "/api/v1/tickets/"+tk.ID.String(),

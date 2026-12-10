@@ -1,6 +1,62 @@
--- name: CreateAPIKey :exec
+-- name: CreateAPIKey :execrows
+-- The owner must still be able to hold a key, and still be who the caller
+-- checked the scopes against, when the key is written: the owner's row is read
+-- FOR SHARE, which waits for a concurrent disable, delete or role change (each
+-- an UPDATE of that row) and then sees its result, so a key cannot slip in
+-- beside the statement that deleted the others.
+--
+--   * role = $9 is the role the scopes were checked against (WithinRole). A
+--     demotion that lands between that check and this insert leaves a key the
+--     new role could not have been issued; the caller is told the role changed
+--     and asks again.
+--   * NOT service_account: a service user (an OAuth client's identity) has its
+--     own credential and never holds a key.
+--   * At most 25 keys per account (C-13), expired ones included; the count can
+--     be passed by creates at the same instant, accepted as a tidiness cap.
+--
+--   * creator_epoch, when given, is the security epoch of the session the key
+--     is made from, and the creator's row (created_by) must still have it,
+--     read FOR SHARE like the owner's: a recovery of the creator's account
+--     (each an UPDATE of that row, bumping the epoch) that lands while the
+--     request is in flight refuses the key, which would otherwise outlive the
+--     recovery its session did not. NULL: no session made it (a test's seed).
+--
+-- Lock order: the creator's row, then the owner's. The creator's EXISTS does
+-- not refer to the owner, so the planner makes it the statement's one-time
+-- filter, run before the owner is scanned (EXPLAIN shows it). With the owner a
+-- staff member, or the creator themself, that is the lifecycle statements'
+-- order (every administrator by id, then the target): they queue, and never
+-- cycle. An owner who is another administrator can sort below the creator and
+-- cross them; no route issues that key (cannot_issue_for_administrator), and
+-- the store runs the statement again if one is ever killed (dbretry), as it
+-- would after a change of plan. Do not lock the two rows in id order: a staff
+-- owner whose id sorts below the creator's would then cycle with a disable.
+--
+-- 0 rows: refused (the caller re-reads the owner and the creator to say why).
+--
+-- The other order, a disable, delete or role change that STARTS while this
+-- statement is mid-flight, is not covered by this lock: that statement took its
+-- snapshot before this key committed, so its own DELETE does not see it. It is
+-- covered by the lifecycle statements (users.sql), which delete again, in a
+-- second statement of the same transaction, once they hold the owner's row.
+WITH owner AS (
+    SELECT u.id FROM users u
+    WHERE u.id = sqlc.arg(user_id) AND NOT u.disabled AND u.deleted_at IS NULL AND NOT u.service_account
+      AND u.role <> 'user' AND u.role = sqlc.arg(role)
+    FOR SHARE
+), creator AS (
+    SELECT c.id FROM users c
+    WHERE c.id = sqlc.narg(created_by) AND c.session_epoch = sqlc.narg(creator_epoch)::bigint
+    FOR SHARE
+)
 INSERT INTO api_keys (id, name, hashed_token, user_id, scopes, expires_at, created_at, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
+SELECT sqlc.arg(id), sqlc.arg(name), sqlc.arg(hashed_token), owner.id, sqlc.arg(scopes), sqlc.narg(expires_at), sqlc.arg(created_at), sqlc.narg(created_by) FROM owner
+WHERE (sqlc.narg(creator_epoch)::bigint IS NULL OR EXISTS (SELECT 1 FROM creator))
+  AND (SELECT count(*) FROM api_keys held WHERE held.user_id = sqlc.arg(user_id)) < 25;
+
+-- name: CountAPIKeysByUser :one
+-- Every key the account holds, expired ones included: what the cap counts.
+SELECT count(*) FROM api_keys WHERE user_id = $1;
 
 -- name: GetAPIKeyByHash :one
 SELECT * FROM api_keys WHERE hashed_token = $1;
@@ -53,8 +109,18 @@ INSERT INTO oauth_clients (id, client_id, hashed_secret, name, scopes, created_a
 VALUES (sqlc.arg(id), sqlc.arg(client_id), sqlc.arg(hashed_secret), sqlc.arg(name), sqlc.arg(scopes),
         sqlc.arg(created_at), sqlc.arg(user_id));
 
--- name: GetOAuthClientByClientID :one
-SELECT * FROM oauth_clients WHERE client_id = $1;
+-- name: TouchOAuthClient :exec
+-- Stamps a client's use: a token was issued to it. Best effort at the caller; the
+-- column is only there so an administrator can find an integration nobody uses.
+--
+-- clock_timestamp(), not now(): now() is the start of the transaction, and one
+-- clock decides (see IssuePasswordResetToken). Throttled to once a minute, so a
+-- client that polls for tokens is not a row lock a second; a minute is far
+-- finer than anyone reading "last used" needs. The first use always writes.
+UPDATE oauth_clients
+SET last_used_at = clock_timestamp()
+WHERE id = $1
+  AND (last_used_at IS NULL OR last_used_at < clock_timestamp() - interval '1 minute');
 
 -- name: GetOAuthClientWithUser :one
 -- The client and the service user it acts as, in one round trip: BearerAuth
@@ -191,3 +257,19 @@ UPDATE oauth_clients SET hashed_secret = $2 WHERE id = $1;
 -- The hook as it is while its change is written, for the audit entry's
 -- "before". FOR UPDATE so two edits cannot both claim the same before.
 SELECT * FROM webhook_configs WHERE id = $1 FOR UPDATE;
+
+-- name: GetWebhookSecretsForUpdate :many
+-- The start-time seal (atreststore) reads the stored webhook secrets under a row
+-- lock, so no write lands between the read and the sealed value. A hook with no
+-- secret has nothing to seal and is left out.
+SELECT id, secret FROM webhook_configs WHERE secret <> '' ORDER BY id FOR UPDATE;
+
+-- name: SetWebhookSecret :execrows
+-- Stores the sealed secret of one hook. Only atreststore writes it, under the
+-- hook's row lock.
+UPDATE webhook_configs SET secret = $2 WHERE id = $1;
+
+-- name: DisableUnreadableWebhook :execrows
+-- Adoption, for a hook whose signing secret cannot be opened. The secret is
+-- cleared and the hook disabled, so it is never sent unsigned.
+UPDATE webhook_configs SET secret = '', enabled = false WHERE id = $1 AND secret <> '';

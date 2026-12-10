@@ -106,7 +106,7 @@ func TestEnrollConfirm_FirstEnrolmentLosesToARivalLandingAfterTheGuard(t *testin
 	fn := "rival_enrol_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	_, err = h.tx.ExecContext(ctx, `
 		CREATE FUNCTION `+fn+`() RETURNS trigger AS $$
-		BEGIN NEW.mfa_enabled := true; NEW.mfa_secret := 'RIVAL'; RETURN NEW; END $$ LANGUAGE plpgsql;
+		BEGIN NEW.mfa_enabled := true; NEW.mfa_secret := 'RIVAL'; NEW.mfa_fp := left(encode(sha256(convert_to('RIVAL','UTF8')),'hex'),16); RETURN NEW; END $$ LANGUAGE plpgsql;
 		CREATE TRIGGER `+fn+` BEFORE UPDATE ON users FOR EACH ROW
 		WHEN (OLD.id = '`+h.userID.String()+`' AND NOT OLD.mfa_enabled AND NOT NEW.mfa_enabled)
 		EXECUTE FUNCTION `+fn+`()`)
@@ -151,7 +151,7 @@ func TestEnrollConfirm_FirstEnrolmentAndRotationStillWork(t *testing.T) {
 
 	first := enrol(t, s)
 	res = confirm(t, s, first)
-	require.Equal(t, http.StatusNoContent, res.StatusCode, "a first enrolment must still complete")
+	require.Equal(t, http.StatusOK, res.StatusCode, "a first enrolment must still complete")
 
 	u, err := h.userSvc.GetByIDAdmin(context.Background(), h.userID)
 	require.NoError(t, err)
@@ -161,7 +161,7 @@ func TestEnrollConfirm_FirstEnrolmentAndRotationStillWork(t *testing.T) {
 	// The session that just enrolled has proved the factor, so it may rotate.
 	second := enrol(t, s)
 	res = confirm(t, s, second)
-	require.Equal(t, http.StatusNoContent, res.StatusCode, "rotation by a verified session must still work")
+	require.Equal(t, http.StatusOK, res.StatusCode, "rotation by a verified session must still work")
 	u, err = h.userSvc.GetByIDAdmin(context.Background(), h.userID)
 	require.NoError(t, err)
 	require.Equal(t, second, u.MFASecret, "the verified session could no longer rotate its own factor")

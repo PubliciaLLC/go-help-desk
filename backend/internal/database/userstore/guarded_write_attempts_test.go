@@ -8,12 +8,16 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 )
 
-// guardedWrite never touches the Store's fields, so these need no database:
+func nothingToSweep(*dbgen.Queries) (int64, error) { return 0, nil }
+
+// lifecycleWrite never touches the Store's fields, so these need no database:
 // they pin how many times it asks, which a real deadlock cannot be made to
-// pin (see TestGuardedWrite_SurvivesTwoDeadlocks for the real thing).
-func TestGuardedWrite_Attempts(t *testing.T) {
+// pin (see TestLifecycleWrite_SurvivesTwoDeadlocks for the real thing).
+func TestLifecycleWrite_Attempts(t *testing.T) {
 	deadlock := &pgconn.PgError{Code: "40P01"}
 	other := errors.New("connection reset")
 
@@ -34,11 +38,11 @@ func TestGuardedWrite_Attempts(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			applied, err := (&Store{}).guardedWrite(context.Background(), func() (uuid.UUID, error) {
+			applied, _, err := (&Store{}).lifecycleWrite(context.Background(), uuid.New(), nil, "disabled", func(*dbgen.Queries) (int64, int64, error) {
 				i := min(calls, len(tc.answers)-1)
 				calls++
-				return uuid.Nil, tc.answers[i]
-			})
+				return 0, 0, tc.answers[i]
+			}, nothingToSweep, nothingToSweep)
 			require.Equal(t, tc.wantCalls, calls)
 			require.Equal(t, tc.wantApplied, applied)
 			if tc.wantErr == nil {
@@ -50,14 +54,14 @@ func TestGuardedWrite_Attempts(t *testing.T) {
 	}
 }
 
-func TestGuardedWrite_CancelledContextStopsTheRetries(t *testing.T) {
+func TestLifecycleWrite_CancelledContextStopsTheRetries(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	calls := 0
-	_, err := (&Store{}).guardedWrite(ctx, func() (uuid.UUID, error) {
+	_, _, err := (&Store{}).lifecycleWrite(ctx, uuid.New(), nil, "disabled", func(*dbgen.Queries) (int64, int64, error) {
 		calls++
 		cancel() // gone after the first kill: no reason to wait for a second go
-		return uuid.Nil, &pgconn.PgError{Code: "40P01"}
-	})
+		return 0, 0, &pgconn.PgError{Code: "40P01"}
+	}, nothingToSweep, nothingToSweep)
 	require.ErrorIs(t, err, context.Canceled)
 	require.Equal(t, 1, calls)
 }

@@ -156,8 +156,8 @@ func (f *replySearchFixture) search(t *testing.T, role user.Role, vis ticket.Vis
 	fl := ticket.Filter{
 		ActorID: actor, Visibility: vis, Limit: 50,
 		Query: query, SearchReplies: replies,
-		// From the role and nothing else: the same function every route uses.
-		IncludeInternal: ticket.IncludeInternalFor(role),
+		// As the list door decides it (viewer.IsStaff).
+		IncludeInternal: role != user.RoleUser,
 	}
 	got, err := f.ts.ListFiltered(ctx, fl)
 	require.NoError(t, err)
@@ -615,7 +615,7 @@ func TestReplySearch_CapIsAppliedToWhatTheViewerMaySee(t *testing.T) {
 	// may see.
 	run := func(role user.Role, vis ticket.Visibility, actor uuid.UUID) map[uuid.UUID]bool {
 		fl := ticket.Filter{ActorID: actor, Visibility: vis, Limit: 50, Query: wordPublic, SearchReplies: true,
-			IncludeInternal: ticket.IncludeInternalFor(role)}
+			IncludeInternal: role != user.RoleUser}
 		res, err := ts.ListFilteredWithMeta(context.Background(), fl)
 		require.NoError(t, err)
 		requireSearched(t, res.Replies)

@@ -2,8 +2,8 @@ package userstore_test
 
 import (
 	"context"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil/dbenv"
 	"net/url"
-	"os"
 	"testing"
 	"time"
 
@@ -36,7 +36,7 @@ func TestNarrowWrites_TouchOnlyWhatTheyName(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
 	requireOwnDatabase(t, db)
-	store := userstore.New(dbgen.New(db.SQL))
+	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
 	ctx := context.Background()
 
 	seed := func(t *testing.T) user.User {
@@ -63,7 +63,8 @@ func TestNarrowWrites_TouchOnlyWhatTheyName(t *testing.T) {
 
 	t.Run("SetPasswordHash", func(t *testing.T) {
 		u := seed(t)
-		require.NoError(t, store.SetPasswordHash(ctx, u.ID, "$2a$10$replacement"))
+		_, err := store.SetPasswordHash(ctx, u.ID, "$2a$10$replacement", proofFrom(t, db.SQL, u), false)
+		require.NoError(t, err)
 
 		got, err := store.GetByIDAdmin(ctx, u.ID)
 		require.NoError(t, err)
@@ -227,7 +228,7 @@ func TestNarrowWrites_TouchOnlyWhatTheyName(t *testing.T) {
 func TestEnableMFAIfStillEnrolled_ResetWins(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
-	store := userstore.New(dbgen.New(db.SQL))
+	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
 	ctx := context.Background()
 
 	seed := func(t *testing.T) user.User {
@@ -263,7 +264,8 @@ func TestEnableMFAIfStillEnrolled_ResetWins(t *testing.T) {
 		u := seed(t)
 
 		// The administrator's reset, landing while the code is being checked.
-		require.NoError(t, store.ClearMFA(ctx, u.ID))
+		_, cerr := store.ClearFactors(ctx, u.ID, nil, user.ConnReasonMFAReset)
+		require.NoError(t, cerr)
 
 		applied, err := store.EnableMFAIfStillEnrolled(ctx, u.ID)
 		require.NoError(t, err)
@@ -288,7 +290,7 @@ func TestEnableMFAIfStillEnrolled_ResetWins(t *testing.T) {
 // results shows it, so the property is asserted.
 func requireOwnDatabase(t *testing.T, db *testutil.DB) {
 	t.Helper()
-	u, err := url.Parse(os.Getenv("TEST_DATABASE_URL"))
+	u, err := url.Parse(dbenv.URL(t))
 	require.NoError(t, err)
 	var current string
 	require.NoError(t, db.SQL.QueryRow(`SELECT current_database()`).Scan(&current))

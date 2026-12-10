@@ -32,6 +32,10 @@ var KindOrder = []EventType{
 	EventTicketAttachmentAdded,
 	EventTicketFollowed,
 	EventTicketUnfollowed,
+	// Last: the sweep raises them in a transaction of its own, so neither
+	// ever shares an event with a ticket kind (#670).
+	EventSLABreached,
+	EventSLAAtRisk,
 }
 
 // Change is one field moving from one value to another. Ids and enums only,
@@ -77,7 +81,9 @@ type Changes struct {
 //     ticket as the transaction leaves it;
 //   - Payload keys are merged, a later key replacing an earlier one;
 //   - the strings are the last non-empty one, the flags are true if any piece
-//     said so, and the actor and time are the first piece's.
+//     said so, and the actor and time are the first piece's;
+//   - copy recipients are ids, merged as a set in the order raised, and the
+//     writer is the last one named.
 func (c *Changes) Raise(ev Event) {
 	if len(ev.Kinds) == 0 && ev.Type != "" {
 		ev.Kinds = []EventType{ev.Type}
@@ -98,6 +104,7 @@ func (c *Changes) Raise(ev Event) {
 		first.Kinds = nil
 		first.Changes = nil
 		first.Payload = nil
+		first.CCMail, first.CCAdded, first.CCNotifyRequester, first.CCRequesterGuest, first.CCWriter, first.CCFromCopy = nil, nil, false, false, uuid.Nil, false
 		dst = &first
 		c.byID[ev.TicketID] = dst
 		c.events = append(c.events, dst)
@@ -140,9 +147,30 @@ func (c *Changes) Raise(ev Event) {
 	}
 	dst.GuestLink = dst.GuestLink || ev.GuestLink
 	dst.FollowUp = dst.FollowUp || ev.FollowUp
+	if ev.SLA != nil {
+		dst.SLA = ev.SLA
+	}
 	dst.FromRequester = dst.FromRequester || ev.FromRequester
 	dst.SuppressStaffMail = dst.SuppressStaffMail || ev.SuppressStaffMail
 	dst.RoutedAssignment = dst.RoutedAssignment || ev.RoutedAssignment
+	dst.CCMail = addIDs(dst.CCMail, ev.CCMail)
+	dst.CCAdded = addIDs(dst.CCAdded, ev.CCAdded)
+	dst.CCNotifyRequester = dst.CCNotifyRequester || ev.CCNotifyRequester
+	dst.CCRequesterGuest = dst.CCRequesterGuest || ev.CCRequesterGuest
+	if ev.CCWriter != uuid.Nil {
+		dst.CCWriter = ev.CCWriter
+	}
+	dst.CCFromCopy = dst.CCFromCopy || ev.CCFromCopy
+}
+
+// addIDs appends each id of add that have does not hold yet, keeping order.
+func addIDs(have, add []uuid.UUID) []uuid.UUID {
+	for _, id := range add {
+		if !slices.Contains(have, id) {
+			have = append(have, id)
+		}
+	}
+	return have
 }
 
 // Events returns the merged events, one per ticket, in the order the tickets

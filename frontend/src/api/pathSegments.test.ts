@@ -6,6 +6,7 @@ import { getUser, deleteGroup, removeGroupMember, updateItem, listAssignments } 
 import { deleteMyAPIKey } from './apikeys'
 import { seg } from './seg'
 import { removePasskey } from './passkeys'
+import { requestConsent, approveConsent, denyConsent, listUserConnections } from './connections'
 
 // Values that come from the address bar or other untrusted text reach these
 // helpers. Whatever they contain must stay inside its own path segment, or a
@@ -38,6 +39,7 @@ describe('API helpers keep a variable inside its path segment', () => {
     ['listAssignments', () => listAssignments('category', EVIL)],
     ['deleteMyAPIKey', () => deleteMyAPIKey(EVIL)],
     ['removePasskey', () => removePasskey(EVIL)],
+    ['listUserConnections', () => listUserConnections(EVIL)],
   ]
 
   it.each(cases)('%s', async (_name, call) => {
@@ -50,6 +52,39 @@ describe('API helpers keep a variable inside its path segment', () => {
   it('attachmentDownloadUrl', () => {
     const url = attachmentDownloadUrl(EVIL, EVIL)
     expect(url).toBe(`/api/v1/tickets/${ENCODED}/attachments/${ENCODED}`)
+  })
+})
+
+// The consent handle is a one-time secret. It rides in the JSON body, so the
+// request log, which records paths, never holds one.
+describe('the consent handle never travels in a path', () => {
+  const HANDLE = 'hZ4k-_Q9handle0123456789abcdefghijklmnopqrs'
+  let bodies: string[]
+  beforeEach(() => {
+    bodies = []
+    api.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      seen.push(api.getUri(config))
+      bodies.push(String(config.data))
+      return { data: {}, status: 200, statusText: '', headers: {}, config }
+    }
+  })
+
+  const calls: [string, () => Promise<unknown>, string][] = [
+    ['requestConsent', () => requestConsent(HANDLE), '/connect/request'],
+    ['denyConsent', () => denyConsent(HANDLE), '/connect/deny'],
+    [
+      'approveConsent',
+      () => approveConsent({ handle: HANDLE, scopes: ['tickets:read'], role: 'user', disconnect_older: false }),
+      '/connect/approve',
+    ],
+  ]
+
+  it.each(calls)('%s puts it in the body', async (_name, call, path) => {
+    await call()
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).toBe(`/api/v1${path}`)
+    expect(seen[0]).not.toContain(HANDLE)
+    expect(JSON.parse(bodies[0]).handle).toBe(HANDLE)
   })
 })
 

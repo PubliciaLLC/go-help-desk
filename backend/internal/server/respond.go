@@ -1,19 +1,27 @@
 package server
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"math"
+	"mime"
 	"net/http"
+	"reflect"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/apierr"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/ticketstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/cannedresponse"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/category"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/group"
@@ -23,6 +31,8 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/tag"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/webauthn"
+	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 	"github.com/publiciallc/go-help-desk/backend/internal/ratelimit"
 )
 
@@ -33,7 +43,8 @@ func JSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// errResponse is the standard error envelope returned by the API.
+// errResponse is the standard error envelope returned by the API. apierr
+// writes it; this is the same shape for code that reads one back.
 type errResponse struct {
 	Error struct {
 		Code    string `json:"code"`
@@ -41,15 +52,12 @@ type errResponse struct {
 	} `json:"error"`
 }
 
-// Error writes a JSON error response.
+// Error writes a JSON error response. It is apierr.Write, kept under the name
+// every handler already uses.
 func Error(w http.ResponseWriter, status int, code, message string) {
-	var body errResponse
-	body.Error.Code = code
-	body.Error.Message = message
-	JSON(w, status, body)
+	apierr.Write(w, status, code, message)
 }
 
-// DecodeJSON reads and decodes JSON from r.Body into dst.
 // maxJSONBody bounds a decoded request body.
 //
 // Nothing capped this, so any unauthenticated endpoint read an arbitrarily
@@ -59,8 +67,155 @@ func Error(w http.ResponseWriter, status int, code, message string) {
 // through their own multipart path and are unaffected.
 const maxJSONBody = 1 << 20 // 1 MiB
 
-func DecodeJSON(r *http.Request, dst any) error {
-	return json.NewDecoder(http.MaxBytesReader(nil, r.Body, maxJSONBody)).Decode(dst)
+// decodeJSON reads the request's JSON body into dst. When it returns false it
+// has already answered, and the handler returns:
+//
+//   - 400 bad_request "a JSON body is required" for no body at all, or white
+//     space alone;
+//   - 415 unsupported_media_type unless Content-Type is application/json
+//     (parameters such as charset are fine);
+//   - 413 request_too_large over 1 MiB;
+//   - 400 unknown_field for a field dst does not declare, nested objects
+//     included: a misspelt field is an error, not a silent no-op (C-12);
+//   - 400 bad_request for anything after the first value, 400 bad_request
+//     naming the field for a value of the wrong type, and "invalid JSON" for
+//     what is not JSON.
+//
+// A field a client legitimately sends and the server ignores stays declared on
+// dst as a json.RawMessage, commented "accepted and ignored since <release>:
+// <why>". A map target takes any key, so the unknown-field rule never applies
+// to it.
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	return readJSON(w, r, dst, false, "")
+}
+
+// decodeJSONOr is decodeJSON for a route that keeps its own words for a value
+// of the wrong type (PATCH /me/email-preferences). Every other refusal is the
+// decoder's.
+func decodeJSONOr(w http.ResponseWriter, r *http.Request, dst any, typeMsg string) bool {
+	return readJSON(w, r, dst, false, typeMsg)
+}
+
+// decodeOptionalJSON is decodeJSON for the routes where no body means {}:
+// PATCH /tickets/{id}, POST /tickets/{id}/resolve, POST /guest/resend and
+// POST /me/sessions/revoke (its "Also disconnect connected apps" box), and
+// only those four. An empty body (or white space alone, whatever its
+// Content-Type) returns true and leaves dst untouched; a body is held to every
+// rule above.
+func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	return readJSON(w, r, dst, true, "")
+}
+
+func readJSON(w http.ResponseWriter, r *http.Request, dst any, optional bool, typeMsg string) bool {
+	br := bufio.NewReader(http.MaxBytesReader(w, r.Body, maxJSONBody))
+	// A body that is only white space is as empty as one with no bytes, and
+	// naming a media type for it would be a refusal about nothing, so the type
+	// is checked once there is a byte that is not white space.
+	for {
+		c, err := br.ReadByte()
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return emptyJSON(w, optional)
+			}
+			return refuseJSON(w, err, "")
+		}
+		if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+			continue
+		}
+		_ = br.UnreadByte()
+		break
+	}
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		Error(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "send the body as application/json")
+		return false
+	}
+	dec := json.NewDecoder(br)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return refuseJSON(w, err, typeMsg)
+	}
+	// Nothing may follow the value. Another Decode returns io.EOF when only
+	// white space is left; anything else is data the handler never saw.
+	var extra json.RawMessage
+	switch err := dec.Decode(&extra); {
+	case errors.Is(err, io.EOF):
+		return true
+	case isTooLarge(err):
+		return refuseJSON(w, err, "")
+	default:
+		Error(w, http.StatusBadRequest, "bad_request", "unexpected data after the JSON body")
+		return false
+	}
+}
+
+// emptyJSON answers a body with nothing in it.
+func emptyJSON(w http.ResponseWriter, optional bool) bool {
+	if optional {
+		return true
+	}
+	Error(w, http.StatusBadRequest, "bad_request", "a JSON body is required")
+	return false
+}
+
+func isTooLarge(err error) bool {
+	var tooBig *http.MaxBytesError
+	return errors.As(err, &tooBig)
+}
+
+// refuseJSON answers a body that could not be read or decoded, and returns
+// false. Over the cap is 413 (the caller sent too much, which is not the
+// mistake of sending something that is not JSON); a field dst does not declare
+// is named; a value of the wrong type names its field (typeMsg, when the route
+// has its own words for it); the rest is "invalid JSON".
+func refuseJSON(w http.ResponseWriter, err error, typeMsg string) bool {
+	if isTooLarge(err) {
+		Error(w, http.StatusRequestEntityTooLarge, "request_too_large", fmt.Sprintf("the request body is larger than %d MiB", maxJSONBody>>20))
+		return false
+	}
+	// The unknown field is found in the error's text, because encoding/json
+	// has no type for it. TestDecodeJSON_Refusals is the guard: a change in
+	// that wording fails there, instead of turning unknown_field into
+	// bad_request unnoticed.
+	if name, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
+		if field, uerr := strconv.Unquote(name); uerr == nil {
+			// The name is the caller's own text and can be as long as the body.
+			if len(field) > 100 {
+				field = field[:100] + "..."
+			}
+			Error(w, http.StatusBadRequest, "unknown_field", fmt.Sprintf("unknown field %q", field))
+			return false
+		}
+	}
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(err, &typeErr) && typeErr.Field != "" {
+		msg := typeMsg
+		if msg == "" {
+			msg = fmt.Sprintf("%q must be %s", typeErr.Field, wantedType(typeErr.Type))
+		}
+		Error(w, http.StatusBadRequest, "bad_request", msg)
+		return false
+	}
+	Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	return false
+}
+
+// wantedType says what the field was meant to hold, in a caller's words.
+func wantedType(t reflect.Type) string {
+	switch t.Kind() {
+	case reflect.Bool:
+		return "true or false"
+	case reflect.String:
+		return "a string"
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64:
+		return "a number"
+	case reflect.Slice, reflect.Array:
+		return "an array"
+	case reflect.Struct, reflect.Map:
+		return "an object"
+	}
+	return "a different kind of value"
 }
 
 // handleError maps common sentinel errors to HTTP status codes.
@@ -70,6 +225,12 @@ func handleError(w http.ResponseWriter, err error) {
 	// domain method returning the bare sentinel fell through to 500.
 	if errors.Is(err, userstore.ErrNotFound) || errors.Is(err, user.ErrNotFound) || errors.Is(err, ticketstore.ErrNotFound) || errors.Is(err, cannedresponse.ErrNotFound) || errors.Is(err, tag.ErrNotFound) || errors.Is(err, ticket.ErrStatusNotFound) || errors.Is(err, group.ErrNotFound) || errors.Is(err, auth.ErrNotFound) || errors.Is(err, plugin.ErrNotFound) || errors.Is(err, category.ErrNotFound) || errors.Is(err, customfield.ErrNotFound) || errors.Is(err, sla.ErrNotFound) {
 		Error(w, http.StatusNotFound, "not_found", err.Error())
+		return
+	}
+	// The session the request came with was ended (a recovery of the account)
+	// while the request was in flight: what the next request from it is told.
+	if errors.Is(err, errSessionEnded) || errors.Is(err, user.ErrSessionStale) || errors.Is(err, webauthn.ErrSessionStale) {
+		Error(w, http.StatusUnauthorized, "session_ended", "Your session has ended. Sign in again.")
 		return
 	}
 	// 409: the account's nature refuses the change, whoever asks. A service
@@ -86,11 +247,17 @@ func handleError(w http.ResponseWriter, err error) {
 		Error(w, http.StatusBadRequest, "body_too_long", err.Error())
 		return
 	}
+	// Adding a follower who cannot follow (#695). 422: the request is
+	// well-formed, and what it names is not somebody who can.
+	if errors.Is(err, ticket.ErrFollowerNotEligible) {
+		Error(w, http.StatusUnprocessableEntity, "follower_not_eligible", err.Error())
+		return
+	}
 	if errors.Is(err, ticket.ErrInvalidTextFormat) {
 		Error(w, http.StatusBadRequest, "invalid_format", err.Error())
 		return
 	}
-	if errors.Is(err, ticket.ErrValidation) {
+	if errors.Is(err, ticket.ErrValidation) || errors.Is(err, tag.ErrValidation) {
 		Error(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
@@ -149,6 +316,13 @@ func handleError(w http.ResponseWriter, err error) {
 	}
 	if errors.Is(err, customfield.ErrInvalidReference) {
 		Error(w, http.StatusBadRequest, "invalid_reference", err.Error())
+		return
+	}
+	// A caller the field rules do not let do this (1.3.0, H3): a requester
+	// editing a value, or a caller who may not read fields at all. The words were
+	// written for the caller by customfield.Forbidden.
+	if errors.Is(err, customfield.ErrForbidden) {
+		Error(w, http.StatusForbidden, "forbidden", err.Error())
 		return
 	}
 	// 409 Conflict: link already exists
@@ -245,12 +419,51 @@ func handleError(w http.ResponseWriter, err error) {
 		Error(w, http.StatusBadRequest, "cannot_link_self", ticket.ErrSelfLink.Error())
 		return
 	}
+	// The capability table's refusals (internal/domain/capability). The words
+	// are the table cell's own when it has some (DC2): ours, written for the
+	// caller, and saying nothing about anybody's data. A cell without words gets
+	// the same sentence ticket.ErrForbidden gets below, and a session-only
+	// refusal says what the router's own does (authmw.SessionRequiredMessage).
+	if errors.Is(err, capability.ErrSessionRequired) {
+		msg := authmw.SessionRequiredMessage
+		var r capability.Refusal
+		if errors.As(err, &r) && r.Msg != "" {
+			msg = r.Msg
+		}
+		Error(w, http.StatusForbidden, "session_required", msg)
+		return
+	}
+	if errors.Is(err, capability.ErrForbidden) {
+		msg := "you do not have permission to perform this action"
+		var r capability.Refusal
+		if errors.As(err, &r) && r.Msg != "" {
+			msg = r.Msg
+		}
+		Error(w, http.StatusForbidden, "forbidden", msg)
+		return
+	}
 	// A refused permission is an ordinary, correct outcome. Falling through to
 	// 500 told the caller "an internal error occurred" for a boundary working
 	// exactly as designed, and buried a real authorisation event in the error
 	// log where it reads as a server bug.
 	if errors.Is(err, ticket.ErrForbidden) {
 		Error(w, http.StatusForbidden, "forbidden", "you do not have permission to perform this action")
+		return
+	}
+	// A copy refused on a ticket or a create (WP-11): the neutral 422, the 409s
+	// and the 429 of a budget, each with the field of the address that refused.
+	if ccAnswerErr(w, err) {
+		return
+	}
+	// The COMMIT may have gone through (ticket.ErrCommitUnknown): the caller must
+	// look before repeating, or a retry files the ticket, the reply or the copy
+	// twice. Not "internal_error": a client branches on the code, and this one
+	// must not be retried blindly. The MCP answer (mcp storeErr) carries the same
+	// words; the two change together.
+	if errors.Is(err, ticket.ErrCommitUnknown) {
+		slog.Error("commit outcome unknown", "error", err)
+		Error(w, http.StatusInternalServerError, "outcome_unknown",
+			"the change may have been saved; check before trying again")
 		return
 	}
 	slog.Error("internal error", "error", err)

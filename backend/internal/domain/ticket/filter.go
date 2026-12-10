@@ -1,6 +1,7 @@
 package ticket
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"slices"
@@ -10,7 +11,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 )
 
 // Visibility says which tickets a listing may return. It is the actor's
@@ -42,7 +44,43 @@ const (
 	QueueMine
 	// QueueUnassigned is tickets with neither an assignee nor a group.
 	QueueUnassigned
+	// QueueAssignedToMe is tickets whose assignee user is ActorID (#676).
+	QueueAssignedToMe
+	// QueueMyGroups is tickets whose assignee group is one of ActorID's
+	// groups, whoever personally holds them (#676).
+	QueueMyGroups
 )
+
+// Relation is the `relation` parameter: which of a requester's tickets a
+// listing takes (the picker, design 2.8). mine is the tickets they reported; cc
+// is the tickets they are linked to as a copy recipient; all is both. The zero
+// value is mine.
+type Relation string
+
+const (
+	RelationMine Relation = "mine"
+	RelationCC   Relation = "cc"
+	RelationAll  Relation = "all"
+)
+
+func (r Relation) valid() bool { return r == RelationMine || r == RelationCC || r == RelationAll }
+
+// HeldBy says who personally holds a ticket, relative to the caller: the
+// `held_by` filter (#676). It tests only the assignee user, so it needs no
+// account id and a page can send it without knowing its own. "" is not
+// filtered.
+type HeldBy string
+
+const (
+	// HeldNobody is no assignee user.
+	HeldNobody HeldBy = "nobody"
+	// HeldMe is the caller as assignee user.
+	HeldMe HeldBy = "me"
+	// HeldOthers is an assignee user who is not the caller.
+	HeldOthers HeldBy = "others"
+)
+
+func (h HeldBy) valid() bool { return h == HeldNobody || h == HeldMe || h == HeldOthers }
 
 // SLAState is the SLA filter: the buckets the ticket list's indicator shows
 // in red and amber. A ticket that is neither is simply not matched.
@@ -129,7 +167,7 @@ var sortColumns = []sortColumn{
 // narrow what the caller may already see.
 //
 // Request parameters are parsed by ParseListFilter and checked against the
-// caller by AllowedFor. The fields marked "server" are never parsed from a
+// caller by AllowedForViewer. The fields marked "server" are never parsed from a
 // request.
 type Filter struct {
 	ActorID    uuid.UUID  // server
@@ -137,7 +175,8 @@ type Filter struct {
 	Queue      Queue      // server
 
 	// IncludeInternal says whether a reply search may match internal notes.
-	// server: IncludeInternalFor(role). It is never a request parameter.
+	// server: the list door sets it from the viewer (Viewer.IsStaff), and the
+	// dashboard does the same. It is never a request parameter.
 	IncludeInternal bool
 
 	// Deprecated: use StatusIDs. Read alongside it (AllStatusIDs) until the
@@ -172,6 +211,26 @@ type Filter struct {
 	StatusIDs       []uuid.UUID     // `status_id`, repeatable
 	SourceChannels  []SourceChannel // `source_channel`, repeatable
 	SLA             SLAState        // `sla`; "" is not filtered
+	HeldBy          HeldBy          // `held_by`; "" is not filtered
+
+	// Relation is `relation`: requesters only, and a machine credential may send
+	// only mine. "" is not filtered, which for a requester is mine. Staff get a
+	// 400 for any value (AllowedForViewer).
+	Relation Relation
+	// CopiesOn is the ticket_cc_enabled switch as the viewer was built. server:
+	// with it off, relation answers the caller's own tickets whatever it says.
+	CopiesOn bool
+
+	// AwaitingReply is `awaiting_reply=true` (#675): the ticket is not
+	// Resolved or Closed and the newest public message is the requester's
+	// side, so it waits for the help desk. Staff and administrators only: the
+	// clause reads the current role of the newest public reply's author, which
+	// a requester is never sent.
+	AwaitingReply bool
+
+	// ReopenedAfter keeps tickets whose last_reopened_at is at or after it.
+	// server: the dashboard's "recently reopened" window; never a parameter.
+	ReopenedAfter *time.Time
 
 	// ExcludeClosed is `include_closed=false` and no `status_id`: leave out
 	// the Closed system status. It is a bool that defaults to false so that
@@ -235,13 +294,6 @@ func (f Filter) ResolvedSort() (SortKey, SortOrder) {
 	return f.Sort, f.Order // not reachable for a filter that came from ParseListFilter
 }
 
-// IncludeInternalFor says whether a role's reply search may match internal
-// notes. Only staff and administrators may; anyone else, including a role this
-// does not recognise, searches public replies only. Fails closed.
-func IncludeInternalFor(role user.Role) bool {
-	return role == user.RoleStaff || role == user.RoleAdmin
-}
-
 // FilterErrorKind says which answer a refused request gets.
 type FilterErrorKind int
 
@@ -252,6 +304,9 @@ const (
 	FilterForbidden
 	// FilterMissingScope: 403 insufficient_scope.
 	FilterMissingScope
+	// FilterSessionRequired: 403 session_required. A machine credential asked
+	// for something only a signed-in session may do.
+	FilterSessionRequired
 )
 
 // FilterError is a refused listing request. Its text is the wording the API
@@ -278,7 +333,7 @@ func invalid(format string, args ...any) *FilterError {
 const MaxRepeated = 20
 
 // ParseListFilter reads the filter and sort parameters of GET /tickets. It does
-// no authorisation (see AllowedFor) and sets none of the server fields.
+// no authorisation (see AllowedForViewer) and sets none of the server fields.
 //
 // An empty value is the same as an absent one. A key sent twice where one value
 // is expected uses the first. Unknown parameters, `include_internal` among
@@ -296,6 +351,9 @@ func ParseListFilter(q url.Values) (Filter, error) {
 	}
 	includeClosed, err := parseBool(q, "include_closed", true)
 	if err != nil {
+		return Filter{}, err
+	}
+	if f.AwaitingReply, err = parseBool(q, "awaiting_reply", false); err != nil {
 		return Filter{}, err
 	}
 
@@ -357,6 +415,20 @@ func ParseListFilter(q url.Values) (Filter, error) {
 			return Filter{}, invalid("invalid sla")
 		}
 		f.SLA = s
+	}
+
+	if r := Relation(q.Get("relation")); r != "" {
+		if !r.valid() {
+			return Filter{}, invalid("invalid relation")
+		}
+		f.Relation = r
+	}
+
+	if h := HeldBy(q.Get("held_by")); h != "" {
+		if !h.valid() {
+			return Filter{}, invalid("invalid held_by")
+		}
+		f.HeldBy = h
 	}
 
 	// An explicit status wins over the toggle: asking for Closed by name and
@@ -481,38 +553,65 @@ var requesterRules = []struct {
 	{"ExcludeClosed", "include_closed", "status_id", true, func(f Filter) bool { return f.ExcludeClosed }},
 	{"SourceChannels", "source_channel", "source_channel", false, func(f Filter) bool { return len(f.SourceChannels) > 0 }},
 	{"SLA", "sla", "pending_since", false, func(f Filter) bool { return f.SLA != "" }}, // the SLA is null for a requester; pending_since is what it derives from
+	{"HeldBy", "held_by", "assignee_user_id", false, func(f Filter) bool { return f.HeldBy != "" }},
+	// The clause reads the current role of the newest public reply's author, a
+	// fact a requester is never sent. reply_author_role is not a key of the
+	// ticket object, so no requester allowed list can hold it.
+	{"AwaitingReply", "awaiting_reply", "reply_author_role", false, func(f Filter) bool { return f.AwaitingReply }},
 }
 
-// AllowedFor checks the filter against who is asking. role is the caller's role
-// (a key or OAuth client has its owner's or service user's role).
-// requesterSearch says whether the caller may send free-text `requester`: true
-// for a browser session, and for an API key or OAuth client only if it holds
-// requester_search:read. The caller works that out, because the scope lives with
-// the credential, not with the ticket.
+// TakesReported says whether a listing takes the tickets the caller reported.
+// With copies on, relation=cc takes only the copied ones; everything else
+// (absent, mine, all, or copies off) takes the reported ones.
+func (f Filter) TakesReported() bool {
+	return !f.CopiesOn || f.Relation != RelationCC
+}
+
+// TakesCopied says whether a listing takes the tickets the caller is linked to
+// as a copy recipient: only with copies on, and only for cc and all.
+func (f Filter) TakesCopied() bool {
+	return f.CopiesOn && (f.Relation == RelationCC || f.Relation == RelationAll)
+}
+
+// AllowedForViewer checks the filter against who is asking. It is the one check
+// REST's GET /tickets, MCP's list_tickets and the dashboard make, so the three
+// refuse the same filters in the same words.
 //
-// An unknown sort or order is a FilterInvalid for every role.
+// A staff member or an administrator may use every filter, and none is narrowed
+// by what they may see of the catalogue, except that `requester` (free text
+// over every ticket a credential can see maps names and addresses to tickets in
+// bulk) needs a browser session, or an API key or OAuth client that holds
+// requester_search:read: 403 insufficient_scope.
 //
-// A requester, or any role this does not recognise, may use only the filters
-// and sorts marked requesterOK: 403 forbidden. Staff and administrators may
-// use all of them, except that `requester` without requesterSearch is 403
-// insufficient_scope. The one existing refusal not made here is the
-// assignee_group_id membership check under scope enforcement, which needs the
-// caller's groups.
-func (f Filter) AllowedFor(role user.Role, requesterSearch bool) error {
-	// Fail closed on a sort or order ParseListFilter would have refused: MCP
-	// builds a Filter from a map and may not have gone through it. Before the
-	// role checks, so the answer is the same for everyone.
+// Anybody else (a requester, a guest, nobody) may use only the filters and
+// sorts marked requesterOK: 403 forbidden, "<param> is not available to
+// requesters". The levels of the classification they may see
+// (catalogue.VisibleLevels, #711) are the viewer's: a requester who cannot see
+// Items may not filter on an item, nor on a type where Types is not visible,
+// with the same 403.
+//
+// An unknown sort or order is a FilterInvalid for every viewer: MCP builds a
+// Filter from a map and may not have gone through ParseListFilter, so this
+// fails closed on what the parser would have refused. It comes first so the
+// answer is the same for everyone.
+func (f Filter) AllowedForViewer(v viewer.Viewer) error {
 	if f.Sort != "" && !knownSort(f.Sort) {
 		return invalid("invalid sort")
 	}
 	if f.Order != "" && f.Order != OrderAsc && f.Order != OrderDesc {
 		return invalid("invalid order")
 	}
-	if role == user.RoleStaff || role == user.RoleAdmin {
-		if f.Requester != "" && !requesterSearch {
+	if v.IsStaff() {
+		if f.Relation != "" {
+			return invalid("relation applies to requesters only")
+		}
+		if f.Requester != "" && !canSearchRequesters(v) {
 			return &FilterError{Kind: FilterMissingScope, Msg: "this credential does not carry the requester_search:read scope"}
 		}
 		return nil
+	}
+	if v.Machine && (f.Relation == RelationCC || f.Relation == RelationAll) {
+		return &FilterError{Kind: FilterSessionRequired, Msg: "relation=" + string(f.Relation) + " needs a signed-in session"}
 	}
 	for _, r := range requesterRules {
 		if r.set(f) && !r.requesterOK {
@@ -524,5 +623,35 @@ func (f Filter) AllowedFor(role user.Role, requesterSearch bool) error {
 			return &FilterError{Kind: FilterForbidden, Msg: "sort by " + string(c.key) + " is not available to requesters"}
 		}
 	}
+	if f.TypeID != nil && !v.Levels.Types {
+		return &FilterError{Kind: FilterForbidden, Msg: "type_id is not available to this account"}
+	}
+	if f.ItemID != nil && !(v.Levels.Types && v.Levels.Items) {
+		return &FilterError{Kind: FilterForbidden, Msg: "item_id is not available to this account"}
+	}
 	return nil
 }
+
+// canSearchRequesters is whether the viewer may send the free-text `requester`
+// filter: always for a person at their browser, and for an API key or OAuth
+// client only with requester_search:read. The scope is checked here, on the
+// parameter, because the route is the same GET /tickets that tickets:read opens:
+// no router middleware can express it.
+func canSearchRequesters(v viewer.Viewer) bool {
+	return !v.Machine || auth.Allows(v.Scopes, auth.Scope{Resource: auth.ResourceRequesterSearch, Action: auth.ActionRead})
+}
+
+// Listing is what the list door answers: the page, what the reply search could
+// not do, the excerpt of the reply each ticket matched through (only when the
+// reply arm ran and the page is not empty), and the filter the page was chosen
+// by, which a surface reads the reply-search flag from.
+type Listing struct {
+	ListResult
+	Matches map[uuid.UUID]ReplyMatch
+	Filter  Filter
+}
+
+// ListDoor is the list door as a surface takes it: the query string (REST's, or
+// MCP's arguments written as one), the viewer, and the scope the surface reads
+// an absent `scope` as. server.Server.ListTickets is the one implementation.
+type ListDoor func(ctx context.Context, v viewer.Viewer, q url.Values, def Scope) (Listing, error)

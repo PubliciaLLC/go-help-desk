@@ -25,7 +25,7 @@ func TestMarkPasskeyRegistrationSatisfiesMFA(t *testing.T) {
 
 	t.Run("flips MFAPassed for a session that owed a factor", func(t *testing.T) {
 		sd := auth.SessionData{UserID: uid, Role: user.RoleAdmin, MFAPassed: false}
-		got := markPasskeyRegistrationSatisfiesMFA(sd)
+		got := markPasskeyRegistrationSatisfiesMFA(sd, uuid.New())
 
 		if !got.MFAPassed {
 			t.Fatal("MFAPassed is still false after registration completed")
@@ -45,7 +45,7 @@ func TestMarkPasskeyRegistrationSatisfiesMFA(t *testing.T) {
 		// already-protected account's owner, already MFA-passed,
 		// registering a replacement key.
 		sd := auth.SessionData{UserID: uid, Role: user.RoleStaff, MFAPassed: true}
-		got := markPasskeyRegistrationSatisfiesMFA(sd)
+		got := markPasskeyRegistrationSatisfiesMFA(sd, uuid.New())
 
 		if !got.MFAPassed {
 			t.Fatal("an already-satisfied session must not become unsatisfied")
@@ -59,10 +59,23 @@ func TestMarkPasskeyRegistrationSatisfiesMFA(t *testing.T) {
 			PendingMFASecret: "leave-me-alone",
 			OIDCState:        "leave-me-alone-too",
 		}
-		got := markPasskeyRegistrationSatisfiesMFA(sd)
+		got := markPasskeyRegistrationSatisfiesMFA(sd, uuid.New())
 
 		if got.PendingMFASecret != "leave-me-alone" || got.OIDCState != "leave-me-alone-too" {
 			t.Errorf("unrelated session fields were clobbered: %+v", got)
 		}
 	})
+}
+
+// #616c: registering a key is what a passkey-required sign-in owed, so the debt
+// is cleared with MFAPassed. Left set, a later TOTP step-up would read it and
+// drop MFAPassed from a session that had passed.
+func TestMarkPasskeyRegistrationSatisfiesMFA_ClearsPasskeyOwed(t *testing.T) {
+	got := markPasskeyRegistrationSatisfiesMFA(auth.SessionData{UserID: uuid.New(), PasskeyOwed: true}, uuid.New())
+	if got.PasskeyOwed {
+		t.Fatal("PasskeyOwed is still set after a passkey was registered")
+	}
+	if !got.MFAPassed {
+		t.Fatal("MFAPassed is false after a passkey was registered")
+	}
 }

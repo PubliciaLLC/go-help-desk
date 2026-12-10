@@ -11,8 +11,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 )
 
 // Actor is the identity performing an operation. Both authenticated users and
@@ -20,6 +23,19 @@ import (
 type Actor struct {
 	UserID *uuid.UUID
 	Role   user.Role
+	// CCID is the copy row the actor reaches the ticket by, set only when a copy
+	// recipient acts (ActorOf reads it from the viewer). A copy is on the
+	// requester side whatever role its account holds (P2).
+	CCID *uuid.UUID
+	// CCTier is the tier of that copy row on the ticket. Zero is CCRead, so a
+	// copy the tier was not given for is refused, never allowed.
+	CCTier CCTier
+	// ClientKey is the digest of the client a guest's own link request came
+	// from (its address, or its /64 for IPv6), empty for everyone else
+	// (WithClientAddress). A guest's copy adds are
+	// also counted under it, so filing tickets from one address does not mint
+	// a budget per ticket (WP-11b addendum 2).
+	ClientKey string
 }
 
 // SystemActor is used by the auto-close scheduler and other system processes.
@@ -67,10 +83,18 @@ type Service struct {
 	// Nil means no account address can be found.
 	userEmail func(context.Context, uuid.UUID) (string, error)
 
+	// copyLevels is the catalogue a copy recipient sees, read as a requester's
+	// (the copy is a requester on the ticket). Nil keeps the viewer's own levels.
+	copyLevels func(context.Context, catalogue.Who) catalogue.Levels
+
 	// copyValues carries a closed ticket's custom field values to its follow-up
 	// (#625 item 8). A function because this package does not import
 	// customfield; the server wires it. Nil copies nothing.
 	copyValues FollowUpValueCopier
+
+	// cc is what adding and removing copy recipients reads and spends. Set by
+	// SetCCDeps; the zero value means no limits and no lookups.
+	cc CCDeps
 }
 
 // FollowUpValueCopier copies the custom field values of from to its follow-up to,
@@ -106,7 +130,7 @@ func (s *Service) ReplyRecipient(ctx context.Context, t Ticket, author Actor) st
 		return *t.GuestEmail
 	}
 	authorIsRequester := author.UserID != nil && t.ReporterUserID != nil && *author.UserID == *t.ReporterUserID
-	if authorIsRequester && author.Role != user.RoleUser {
+	if authorIsRequester && !author.RequesterSide(t) {
 		return ""
 	}
 	if t.ReporterUserID != nil && s.userEmail != nil {
@@ -115,6 +139,13 @@ func (s *Service) ReplyRecipient(ctx context.Context, t Ticket, author Actor) st
 		}
 	}
 	return ""
+}
+
+// SetCopyLevels wires the catalogue a copy recipient sees: the requester's, not
+// the staff member's own. Called once at start-up, before the service takes
+// requests.
+func (s *Service) SetCopyLevels(levels func(context.Context, catalogue.Who) catalogue.Levels) {
+	s.copyLevels = levels
 }
 
 // SetClosedReopenPolicy wires the source of the closed_reopen_policy setting
@@ -261,6 +292,36 @@ type CreateInput struct {
 	// is the caller's decision: the service cannot see a role here.
 	FiledBy *uuid.UUID
 
+	// Door says the ticket is filed through the create door (REST and, from F1,
+	// MCP), whose classification refusals use the words the REST handler has
+	// always used: "type_id does not belong to category_id" for every caller.
+	// Everything else that files (the guest form, a follow-up, a script) keeps
+	// the service's own words. It is not a permission: who may file is
+	// ShapeCreate's.
+	Door bool
+
+	// Requester says the filer is a requester, who is held to the classification
+	// their form offers: an active category, and a type of it that is active.
+	// Only meaningful with Door; staff are held to the archived check every
+	// create makes, in the service's words.
+	Requester bool
+
+	// CCStaff says the filer is staff, so the copies are added on the staff side
+	// (its verdicts, its opt-out bypass and its budget). It is false unless set:
+	// the zero value is the requester side, which is the narrower one (N3).
+	CCStaff bool
+
+	// CCs are the addresses copied on the new ticket (1.3.0, design §2.5). They are
+	// added in the create's transaction, all or nothing: one refused address
+	// refuses the create, with a CCFieldError naming it. The filer must be a
+	// signed-in person, since a guest or a script has no one to charge the copy
+	// budgets to.
+	CCs []string
+	// CCCanReply is staff's "Can reply" box for the addresses in CCs (T1). An
+	// account's copy can always reply, and a requester's copies always can, so the
+	// box matters only for a guest copied by staff.
+	CCCanReply bool
+
 	// TrackingPrefix is the instance's configured tracking-number prefix.
 	// Empty falls back to DefaultTrackingPrefix, so a caller that does not
 	// care — a test, a script — still produces well-formed numbers.
@@ -323,7 +384,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (Ticket, error) {
 // route is who the new ticket may be routed to, as CreateInput.AutoAssign; none
 // leaves it unassigned (the MCP tool passes none).
 func (s *Service) CreateFollowUp(ctx context.Context, originalID uuid.UUID, trackingPrefix string, channel SourceChannel, actor Actor, route ...Assignment) (Ticket, error) {
-	if actor.Role == user.RoleUser {
+	if !actor.staffSide() {
 		return Ticket{}, ErrForbidden
 	}
 	orig, err := s.store.GetByID(ctx, originalID)
@@ -375,7 +436,7 @@ func (s *Service) carryValues(ctx context.Context, from, to Ticket, requester bo
 	}
 }
 
-// CreateRequesterFollowUp opens a follow-up of a Closed ticket on behalf of its
+// CreateRequesterFollowUpKeeping opens a follow-up of a Closed ticket on behalf of its
 // REQUESTER (#349): the account holder who reported it (actor.UserID set), or
 // the guest whose link reached it (actor.UserID nil, Role RoleUser). Staff and
 // admin use CreateFollowUp.
@@ -395,16 +456,24 @@ func (s *Service) carryValues(ctx context.Context, from, to Ticket, requester bo
 // a follow-up staff opened counts), re-checked on the locked row in the
 // transaction that creates the ticket and its link. Per-address rate limits are
 // the caller's, as for a normal guest ticket.
-func (s *Service) CreateRequesterFollowUp(
+//
+// keep says whether the original's type and item are carried (#711: a
+// requester's or a guest's follow-up keeps what they were allowed to see, so it
+// lands where the original did; an item needs its type). The caller has already
+// dropped a level the original holds that is archived now, and routes on what
+// is kept. open then judges the classification as it will be filed, the item
+// included.
+func (s *Service) CreateRequesterFollowUpKeeping(
 	ctx context.Context,
 	originalID uuid.UUID,
 	trackingPrefix string,
 	channel SourceChannel,
 	actor Actor,
-	open func(ctx context.Context, categoryID uuid.UUID, typeID *uuid.UUID) error,
+	keep catalogue.Levels,
+	open func(ctx context.Context, categoryID uuid.UUID, typeID, itemID *uuid.UUID) error,
 	route ...Assignment,
 ) (Ticket, error) {
-	if actor.Role != user.RoleUser {
+	if !actor.plainRequester() {
 		return Ticket{}, ErrForbidden
 	}
 	orig, err := s.store.GetByID(ctx, originalID)
@@ -448,11 +517,19 @@ func (s *Service) CreateRequesterFollowUp(
 		TrackingPrefix: trackingPrefix,
 		AutoAssign:     route,
 	}
-	if actor.UserID != nil {
-		in.TypeID = orig.TypeID // an account holder picks category and type
+	if keep.Types {
+		in.TypeID = orig.TypeID
+		if keep.Items {
+			in.ItemID = orig.ItemID
+		}
 	}
 	if open != nil {
-		if err := open(ctx, in.CategoryID, in.TypeID); err != nil {
+		if err := open(ctx, in.CategoryID, in.TypeID, in.ItemID); err != nil {
+			// Only a refusal is the caller's: a failure to look is ours, and is
+			// not told to them as "your request is invalid".
+			if errors.Is(err, ErrLookupFailed) {
+				return Ticket{}, err
+			}
 			return Ticket{}, fmt.Errorf("%s: %w", err.Error(), ErrValidation)
 		}
 	}
@@ -619,6 +696,13 @@ func (s *Service) ValidateCreate(ctx context.Context, in CreateInput) error {
 // validateClassification is the category, type and item part of create's
 // checks, shared with ValidateCreate.
 func (s *Service) validateClassification(ctx context.Context, in CreateInput, followUpOf *Ticket) error {
+	// The door's own words first (the ones the REST handler used to write
+	// before anything else was looked at).
+	if in.Door && followUpOf == nil {
+		if err := s.doorPick(ctx, in); err != nil {
+			return err
+		}
+	}
 	// The category, checked for the same reason as everything else here:
 	// after this point a tracking number has been taken, and an id the
 	// foreign key refuses costs a 500 and a permanent gap in the sequence.
@@ -649,10 +733,61 @@ func (s *Service) validateClassification(ctx context.Context, in CreateInput, fo
 	// Nobody newly picks an archived node (#421). A follow-up is exempt: it
 	// copies the closed ticket's classification, which may have been retired
 	// since, and that is not a new pick. A requester's follow-up is held to
-	// the active-only rule by its own caller (see CreateRequesterFollowUp).
+	// the active-only rule by its own caller (see CreateRequesterFollowUpKeeping).
 	if followUpOf == nil {
 		if err := s.refuseArchivedPick(ctx, in.CategoryID, in.TypeID, in.ItemID, nil); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// ValidateClassification is the part of ValidateCreate that judges what the
+// ticket is about: the text checks, then the category, type and item, in the
+// words the caller's door uses. The create door calls it before it looks at the
+// custom fields, so a refusal of the classification never depends on, or tells
+// of, what fields a node holds (an archived category with a required field is
+// refused as archived, not as "field X is required").
+func (s *Service) ValidateClassification(ctx context.Context, in CreateInput) error {
+	if err := checkCreateText(in); err != nil {
+		return err
+	}
+	return s.validateClassification(ctx, in, nil)
+}
+
+// doorPick is the classification as the create door has always worded it: a type
+// has to belong to its category, for every caller; and a requester is held to
+// what their form offers, an active category and an active type, which staff
+// meet instead as the archived check that follows (in the service's words).
+// The item is judged by the checks every create makes.
+func (s *Service) doorPick(ctx context.Context, in CreateInput) error {
+	cat := in.CategoryID
+	if in.Requester {
+		closedCategory := refusedInput("category_id is not an active category")
+		if ok, err := s.store.CategoryExists(ctx, cat); err != nil {
+			return err
+		} else if !ok {
+			return closedCategory
+		}
+		if level, err := s.store.ArchivedCTINode(ctx, &cat, nil, nil); err != nil {
+			return err
+		} else if level != "" {
+			return closedCategory
+		}
+	}
+	if in.TypeID == nil {
+		return nil
+	}
+	if ok, err := s.store.CTIIsCoherent(ctx, cat, in.TypeID, nil); err != nil {
+		return err
+	} else if !ok {
+		return refusedInput("type_id does not belong to category_id")
+	}
+	if in.Requester {
+		if level, err := s.store.ArchivedCTINode(ctx, nil, in.TypeID, nil); err != nil {
+			return err
+		} else if level != "" {
+			return refusedInput("type_id is not an active type")
 		}
 	}
 	return nil
@@ -686,6 +821,10 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 	}
 	if in.ReporterUserID == nil && (in.GuestEmail == nil || *in.GuestEmail == "") {
 		return Ticket{}, fmt.Errorf("reporter user or guest email is required: %w", ErrValidation)
+	}
+	if len(in.CCs) > 0 && actor.UserID == nil {
+		// A guest or a script has no account to charge the copy budgets to.
+		return Ticket{}, ErrForbidden
 	}
 	// A guest address is a stored recipient, so it goes through the same gate
 	// as an account's address. Nothing checked it before: any string was
@@ -768,13 +907,30 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 		UpdatedAt:         now,
 	}
 
+	// The copies are the filer's, on the side the filer is. Their actor carries
+	// the role that side reads (a requester's copies are requester adds). The
+	// requester side is the default: only a staff filer opts into the staff side.
+	ccStaff := in.CCStaff
+	ccActor := Actor{UserID: actor.UserID, Role: user.RoleUser}
+	if ccStaff {
+		ccActor.Role = user.RoleStaff
+	}
+	ccDays := &copyDays{s: s}
+	// The copies this create wrote, announced on the ticket.created event (B1).
+	var ccAdded []uuid.UUID
+
 	// The ticket, its opening status-history row and its audit entry commit
 	// together or not at all.
 	if err := s.atomic.InTx(ctx, func(st Store, au audit.Store, ch *notification.Changes) error {
+		// An earlier attempt that the transaction retried did not commit.
+		if err := ccDays.refund(ctx); err != nil {
+			return err
+		}
+		ccAdded = nil
 		// A requester's follow-up is decided again on the locked original: it
 		// is still Closed, and no follow-up appeared since the check before the
 		// tracking number was taken (two clicks, two requests).
-		if followUpOf != nil && actor.Role == user.RoleUser {
+		if followUpOf != nil && actor.plainRequester() {
 			locked, err := st.GetByIDForUpdate(ctx, followUpOf.ID)
 			if err != nil {
 				return err
@@ -785,6 +941,22 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 			if err := s.refuseSecondFollowUp(ctx, st, followUpOf.ID); err != nil {
 				return err
 			}
+		}
+		// The copies are decided before the number is drawn, so a refused copy
+		// costs no tracking number. Their day units are taken with the plan and
+		// given back if this attempt does not commit.
+		var plans []ccPlan
+		if len(in.CCs) > 0 {
+			ps, err := s.planCopies(ctx, st, t, in.CCs, in.CCCanReply, ccActor, ccStaff, ccDays)
+			if err != nil {
+				// A refused address names its field as a create does: "cc[n]".
+				var fe *CCFieldError
+				if errors.As(err, &fe) {
+					fe.Field = fmt.Sprintf("cc[%d]", fe.Index)
+				}
+				return err
+			}
+			plans = ps
 		}
 		// The number is drawn here, after the locked check, so a request that
 		// loses a race for a requester's one follow-up never takes one (#625),
@@ -836,6 +1008,14 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 		}
 		if err := au.Create(ctx, auditEntry(actor.UserID, "ticket", t.ID, "created", nil, after)); err != nil {
 			return fmt.Errorf("auditing ticket creation: %w", err)
+		}
+		// The copies commit with the ticket: one transaction, one change.
+		if len(plans) > 0 {
+			_, added, err := s.writeCopies(ctx, st, au, t, plans, ccActor, ccStaff)
+			if err != nil {
+				return err
+			}
+			ccAdded = added
 		}
 		// Routing is the system's act, as it was when it was a second write:
 		// its own audit entry, with no person behind it.
@@ -903,6 +1083,10 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 		created.Recipient = emailRecipient
 		created.GuestLink = guestLink
 		created.FollowUp = followUpOf != nil
+		// The copies ride on the create's own event: one transaction, one event
+		// (design §2.5). The requester is told when someone else filed for them.
+		created.CCAdded = ccAdded
+		created.CCNotifyRequester = len(ccAdded) > 0 && copyAddNotifiesRequester(t, actor)
 		ch.Raise(created)
 		if routed != nil {
 			assigned := raiseOn(t, actor, now)
@@ -925,6 +1109,13 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 		}
 		return nil
 	}); err != nil {
+		// An unknown commit outcome keeps the days spent (fail closed).
+		if errors.Is(err, ErrCommitUnknown) {
+			return Ticket{}, err
+		}
+		if rerr := ccDays.refund(ctx); rerr != nil {
+			return Ticket{}, errors.Join(err, rerr)
+		}
 		return Ticket{}, err
 	}
 
@@ -1101,7 +1292,7 @@ func (s *Service) recordResolvedAfterStatus(ctx context.Context, t Ticket, newSt
 // states and it used to set StatusID alone.
 //
 // A ticket moved to Resolved this way had a NULL resolved_at, and
-// CanUserUpdate reads that as "resolved but no timestamp — treat as
+// lifecycleAllowsReply reads that as "resolved but no timestamp — treat as
 // permanently resolved", so the reporter was refused inside an open reopen
 // window. It was also invisible to ListResolvedBefore and so would never
 // auto-close. Moving OFF Resolved without clearing the timestamp is the
@@ -1194,6 +1385,9 @@ func (s *Service) updateStatusInTx(ctx context.Context, st Store, au audit.Store
 		ev.Recipient = guestNotifyTarget(t, closing)
 		ev.GuestLink = !closing && hasGuestRecipient(t)
 		ev.StatusName = newStatus.Name
+		if err := copiesOf(ctx, st, t, actor, &ev); err != nil {
+			return Ticket{}, time.Time{}, err
+		}
 		ch.Raise(ev)
 	}
 
@@ -1222,6 +1416,72 @@ type Classification struct {
 	CategoryID uuid.UUID
 	TypeID     *uuid.UUID
 	ItemID     *uuid.UUID
+}
+
+// ValidatePatch is every refusal a PATCH can give before anything in it is
+// saved, so a refused request leaves the whole request unapplied (#421, #468).
+// It is the early answer: each step checks again on the locked row.
+//
+// Authorisation comes first and covers every part of the request, so what a
+// refusal says depends on who asks and not on what was sent: a requester who
+// sends an invalid priority is refused as a requester, not told the value is
+// wrong. Each part is asked of the capability table (ticket.priority,
+// ticket.reclassify, ticket.assign), in the order the handler asked them. The
+// status part is not asked here: a status change is judged by the status
+// transition rule when it is applied.
+//
+// Then the request is validated, in the order the handler always did:
+//
+//  1. a priority that is not one (400);
+//  2. a classification that does not hold together, or is archived (400), and
+//     one on a ticket that is Resolved or Closed, or that the same request
+//     leaves so (409 ErrClosed);
+//  3. a priority on a ticket that is Resolved or Closed, or that the same
+//     request leaves so (409 ErrClosed);
+//  4. an assignee that a ticket cannot be given to, or a group that is not
+//     there (400). One text for every account that cannot be assigned
+//     (ValidateAssignment), however it came to be unassignable.
+func (s *Service) ValidatePatch(ctx context.Context, v viewer.Viewer, id uuid.UUID, p Patch) error {
+	if p.Priority != nil {
+		if err := capability.Require(v, capability.TicketPriority); err != nil {
+			return err
+		}
+	}
+	if p.CTI != nil {
+		if err := capability.Require(v, capability.TicketReclassify); err != nil {
+			return err
+		}
+	}
+	if p.Assign != nil {
+		if err := capability.Require(v, capability.TicketAssign); err != nil {
+			return err
+		}
+	}
+
+	if p.Priority != nil && !p.Priority.Valid() {
+		return refusedInput("priority must be one of critical, high, medium, low")
+	}
+	if p.CTI != nil {
+		if err := s.ValidateCTI(ctx, id, p.CTI.CategoryID, p.CTI.TypeID, p.CTI.ItemID); err != nil {
+			return err
+		}
+		// Classification only happens to an open ticket, asked here so a status
+		// or assignment in the same request is not saved first.
+		if err := s.ValidateReclassify(ctx, id, p.StatusID); err != nil {
+			return err
+		}
+	}
+	if p.Priority != nil {
+		if err := s.ValidatePriorityChange(ctx, id, p.StatusID); err != nil {
+			return err
+		}
+	}
+	if p.Assign != nil {
+		if err := s.ValidateAssignment(ctx, p.Assign.UserID, p.Assign.GroupID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Update applies a PATCH in ONE transaction (#506): the status, the
@@ -1706,7 +1966,7 @@ func (s *Service) AddReply(ctx context.Context, ticketID uuid.UUID, body string,
 //
 // The caller has already resolved a token to this ticket, so ownership is
 // settled before this is reached — which is why the ownership half of
-// CanUserUpdate is skipped and the lifecycle half is not. A closed ticket is
+// the ownership half of the old reply rule is skipped and the lifecycle half is not. A closed ticket is
 // closed to the customer who opened it, and the reopen window does not widen
 // because the reply arrived by link rather than by login.
 //
@@ -1724,22 +1984,101 @@ func (s *Service) AddGuestReply(ctx context.Context, ticketID uuid.UUID, body st
 		})
 }
 
-// CanUploadAttachment reports whether actor may attach a file to this ticket
-// right now — the same rule addReply enforces for a written reply, reused
-// rather than duplicated: an attachment is the same kind of update, so a
-// reporting user must own the ticket, and neither a Closed ticket nor a
-// Resolved one past its reopen window accepts one from anybody but staff or
-// an admin.
-func (s *Service) CanUploadAttachment(ctx context.Context, ticketID uuid.UUID, actor Actor, reopenWindowDays int) error {
+// AddCopyReplyByLink appends a reply from a copy recipient that came by its own
+// link (WP-11b 2). The row is the one the link names: its tier is what the row
+// gives on the ticket, so a read-only copy is refused (ErrForbidden), and the
+// reply is the copy's: it names the row, and it is on the copy side. The
+// lifecycle is the requester's (a Closed ticket, or a Resolved one past its
+// window, takes no reply). A row that is not on this ticket is ErrNotFound.
+func (s *Service) AddCopyReplyByLink(ctx context.Context, ticketID, ccID uuid.UUID, body string, format TextFormat, reopenWindowDays int, reopenTargetStatusID uuid.UUID) (Reply, error) {
+	rows, err := s.store.ListCCs(ctx, ticketID)
+	if err != nil {
+		return Reply{}, fmt.Errorf("reading copy recipients: %w", err)
+	}
+	row, ok := findCC(rows, ccID)
+	if !ok {
+		return Reply{}, ErrNotFound
+	}
+	// A link carries no signed-in role, so the row's own tier is all it gives.
+	id := row.ID
+	actor := Actor{Role: user.RoleUser, CCID: &id, CCTier: EffectiveCCAccess(ccRowOf(row), viewer.Requester)}
+	// Mailed exactly as a signed-in copy's reply is (owner ruling S4): the
+	// requester is sent it at the address ReplyRecipient gives, and the other
+	// copies with them. The door decides nothing here; addReply decides who.
+	t, err := s.store.GetByID(ctx, ticketID)
+	if err != nil {
+		return Reply{}, err
+	}
+	return s.addReply(ctx, ticketID, body, format, false, true, s.ReplyRecipient(ctx, t, actor), actor,
+		reopenWindowDays, reopenTargetStatusID, nil)
+}
+
+// CheckReplyText is the body and format rule every reply door shares: what a
+// reply says is checked before anything else about it.
+func CheckReplyText(body string, format TextFormat) error {
+	if err := checkReplyBody(body); err != nil {
+		return err
+	}
+	if err := CheckFreeText("body", body); err != nil {
+		return err
+	}
+	if len(body) > MaxReplyLength {
+		return fmt.Errorf("body must be at most %d bytes: %w: %w", MaxReplyLength, ErrReplyTooLong, ErrValidation)
+	}
+	if _, err := ParseTextFormat(string(format)); err != nil {
+		return fmt.Errorf("reply: %w", err)
+	}
+	return nil
+}
+
+// CheckCopyReplyByLink refuses a copy's reply by its link before anything is
+// written, for the handler to run before it spends the copy's reply budget (nit
+// 2): the body and format are checked as AddCopyReplyByLink checks them (400), and
+// the copy row must be on the ticket and able to reply (ErrNotFound and
+// ErrForbidden, the generic 404). The tier that may attach is the tier that may
+// reply, so CopyUploadActor decides the row. A closed ticket is refused by
+// AddCopyReplyByLink itself, after the charge.
+func (s *Service) CheckCopyReplyByLink(ctx context.Context, ticketID, ccID uuid.UUID, body string, format TextFormat) error {
+	if err := CheckReplyText(body, format); err != nil {
+		return err
+	}
+	_, err := s.CopyUploadActor(ctx, ticketID, ccID)
+	return err
+}
+
+// CanUploadAttachment reports whether the viewer, as access (how the viewer
+// reaches the ticket), may attach a file to it right now. It is the reply
+// door's rule (CanAccessUpdate), so an attachment and a reply cannot drift
+// apart: staff and administrators are not asked, the reporter and a copy are
+// asked the lifecycle, and a copy at read is refused.
+func (s *Service) CanUploadAttachment(ctx context.Context, ticketID uuid.UUID, access Access, reopenWindowDays int) error {
 	t, status, err := s.ticketAndStatus(ctx, ticketID)
 	if err != nil {
 		return err
 	}
-	u := user.User{Role: actor.Role}
-	if actor.UserID != nil {
-		u.ID = *actor.UserID
+	return CanAccessUpdate(t, access, status, reopenWindowDays)
+}
+
+// CopyUploadActor is the actor a copy's own link uploads as (WP-21, design §2.4
+// step 3): the row the link names, on this ticket, at a tier that may attach.
+// A row not on the ticket is ErrNotFound and a read-only row is ErrForbidden;
+// the caller answers both with the generic 404, before any budget is spent or
+// any byte of the body is read.
+func (s *Service) CopyUploadActor(ctx context.Context, ticketID, ccID uuid.UUID) (Actor, error) {
+	rows, err := s.store.ListCCs(ctx, ticketID)
+	if err != nil {
+		return Actor{}, fmt.Errorf("reading copy recipients: %w", err)
 	}
-	return CanUserUpdate(t, u, status, reopenWindowDays)
+	row, ok := findCC(rows, ccID)
+	if !ok {
+		return Actor{}, ErrNotFound
+	}
+	tier := EffectiveCCAccess(ccRowOf(row), viewer.Requester)
+	if tier == CCRead {
+		return Actor{}, ErrForbidden
+	}
+	id := row.ID
+	return Actor{Role: user.RoleUser, CCID: &id, CCTier: tier}, nil
 }
 
 // CanGuestUploadAttachment is CanUploadAttachment for a guest. The caller has
@@ -1751,26 +2090,6 @@ func (s *Service) CanGuestUploadAttachment(ctx context.Context, ticketID uuid.UU
 		return err
 	}
 	return CanGuestUpdate(t, status, reopenWindowDays)
-}
-
-// CanRequesterWrite is the rule for every write a requester has that is not a
-// reply or an upload: a reporting user may not change a Closed ticket (#349).
-// Staff and admin are not asked. Returns ErrClosed, or ErrNotFound for a
-// ticket that does not exist.
-//
-// A separate question from CanUploadAttachment on purpose. That one is the
-// reply rule, which also refuses a Resolved ticket past its reopen window; an
-// edit to a field or a link has never been held to that, and #349 does not
-// change it. Both ask closedRefusal, so "closed" means one thing.
-func (s *Service) CanRequesterWrite(ctx context.Context, ticketID uuid.UUID, actor Actor) error {
-	if actor.Role != user.RoleUser {
-		return nil
-	}
-	_, status, err := s.ticketAndStatus(ctx, ticketID)
-	if err != nil {
-		return err
-	}
-	return closedRefusal(status)
 }
 
 // ticketAndStatus fetches a ticket and the Status its StatusID names — the
@@ -1791,14 +2110,11 @@ func (s *Service) ticketAndStatus(ctx context.Context, ticketID uuid.UUID) (Tick
 // check when non-nil; everything after it — the reopen, the write, the audit,
 // the dispatch — is shared, so a guest reply cannot drift from a user's.
 func (s *Service) addReply(ctx context.Context, ticketID uuid.UUID, body string, format TextFormat, internal bool, notifyCustomer bool, reporterEmail string, actor Actor, reopenWindowDays int, reopenTargetStatusID uuid.UUID, authorize func(Ticket, Status) error) (Reply, error) {
-	if err := CheckFreeText("body", body); err != nil {
+	// A reply says something, for every door: ShapeReply asks it first for the
+	// ones that come through it, and this is the one for those that do not (the
+	// guest link) and for a door that forgets.
+	if err := CheckReplyText(body, format); err != nil {
 		return Reply{}, err
-	}
-	if len(body) > MaxReplyLength {
-		return Reply{}, fmt.Errorf("body must be at most %d bytes: %w: %w", MaxReplyLength, ErrReplyTooLong, ErrValidation)
-	}
-	if _, err := ParseTextFormat(string(format)); err != nil {
-		return Reply{}, fmt.Errorf("reply: %w", err)
 	}
 	t, err := s.store.GetByID(ctx, ticketID)
 	if err != nil {
@@ -1810,14 +2126,11 @@ func (s *Service) addReply(ctx context.Context, ticketID uuid.UUID, body string,
 		return Reply{}, err
 	}
 
-	// The ID matters as much as the Role: CanUserUpdate compares the ticket's
-	// reporter against it. Passing a User carrying only a Role is what left the
-	// ownership rule unimplementable, and therefore unimplemented.
-	u := user.User{Role: actor.Role}
-	if actor.UserID != nil {
-		u.ID = *actor.UserID
+	// The persona the actor reaches the ticket as decides the rule (CanAccessUpdate):
+	// a copy is judged by its tier, a requester by the reporter, staff by nothing.
+	check := func(t Ticket, status Status) error {
+		return CanAccessUpdate(t, replyAccess(t, actor), status, reopenWindowDays)
 	}
-	check := func(t Ticket, status Status) error { return CanUserUpdate(t, u, status, reopenWindowDays) }
 	if authorize != nil {
 		check = authorize
 	}
@@ -1840,9 +2153,11 @@ func (s *Service) addReply(ctx context.Context, ticketID uuid.UUID, body string,
 		Internal:       internal,
 		NotifyCustomer: notifyCustomer,
 		CreatedAt:      time.Now(),
+		CCID:           actor.CCID,
+		ByCC:           actor.CCID != nil,
 	}
 	// Auto-reopen: user reply to a Resolved ticket within the window.
-	reopened := actor.Role == user.RoleUser && currentStatus.Name == StatusNameResolved
+	reopened := actor.RequesterSide(t) && currentStatus.Name == StatusNameResolved
 	oldStatusID := t.StatusID
 	var target Status
 	if reopened {
@@ -1906,7 +2221,7 @@ func (s *Service) addReply(ctx context.Context, ticketID uuid.UUID, body string,
 		// "Closed is read-only for requesters". The lock also orders this
 		// against the close: whichever commits first, the other sees it.
 		// Staff are not asked; they may annotate a closed ticket.
-		lockedByRequester, err := s.refuseRequesterOnClosed(ctx, st, ticketID, actor)
+		lockedByRequester, err := s.refuseRequesterOnClosed(ctx, st, ticketID, actor, reopenWindowDays)
 		if err != nil {
 			return fmt.Errorf("cannot reply to ticket: %w", err)
 		}
@@ -2013,6 +2328,16 @@ func (s *Service) addReply(ctx context.Context, ticketID uuid.UUID, body string,
 		ev.Kinds = []notification.EventType{replyKind}
 		ev.Recipient = reporterEmail
 		ev.GuestLink = guestLink
+		// Copy recipients (#696, owner ruling S4): copies hear what the requester
+		// hears, and nothing else. A public reply by staff or by a copy names every
+		// copy, and the splitter mails them only when the requester is mailed too
+		// (notify_customer off mails none), leaving out the copy who wrote the
+		// reply. The requester's own reply names none: no copy is mailed about it.
+		if !internal && (actor.CCID != nil || !isRequester(t, actor)) {
+			if err := copiesOf(ctx, st, t, actor, &ev); err != nil {
+				return err
+			}
+		}
 		// A public reply by the requester is what staff mail is for (#441).
 		// The requester is whoever filed the ticket, not whoever holds the
 		// user role: a staff member replying on a ticket they filed is the
@@ -2061,7 +2386,7 @@ func (s *Service) addReply(ctx context.Context, ticketID uuid.UUID, body string,
 	// suppression of internal-note content). A staff-to-staff note the
 	// customer never sees must not freeze the response target as met. See
 	// #221.
-	if s.sla != nil && actor.Role != user.RoleUser && !internal {
+	if s.sla != nil && !actor.RequesterSide(t) && !internal {
 		_ = s.sla.RecordFirstResponse(ctx, t, reply.CreatedAt)
 	}
 
@@ -2080,10 +2405,66 @@ const (
 // isRequester reports whether actor is the person who filed t: its reporter,
 // or the guest (no id, user role) the ticket was filed for.
 func isRequester(t Ticket, actor Actor) bool {
+	if actor.CCID != nil {
+		return true
+	}
 	if actor.UserID == nil {
-		return actor.Role == user.RoleUser
+		return actor.RequesterSide(t)
 	}
 	return t.ReporterUserID != nil && *t.ReporterUserID == *actor.UserID
+}
+
+// copiesOf names on ev the copies a change mails (owner ruling S4): every copy on
+// the ticket, except the one that made the change, which is named as CCWriter.
+// A copy acting as itself also sets CCFromCopy (SF-1): a staff member who holds a
+// copy row is named as CCWriter but made the change as staff, so it does not.
+// Call it where the requester's mail is set up, so that a copy is mailed exactly
+// when the requester is; the splitter decides whether that mail goes out.
+func copiesOf(ctx context.Context, st Store, t Ticket, actor Actor, ev *notification.Event) error {
+	rows, err := st.ListCCs(ctx, t.ID)
+	if err != nil {
+		return fmt.Errorf("reading copy recipients for the change: %w", err)
+	}
+	if actor.CCID != nil {
+		ev.CCFromCopy = true
+	}
+	for _, r := range rows {
+		if isWriterRow(r, actor) {
+			ev.CCWriter = r.ID
+			continue
+		}
+		ev.CCMail = append(ev.CCMail, r.ID)
+	}
+	return nil
+}
+
+// isWriterRow is whether copy row r is the one the actor made the change as: the
+// copy the actor signed in as or came by a link to, or the row that names the
+// actor's own account (a staff member or user who also holds a copy, acting in
+// their own persona).
+func isWriterRow(r CCRecord, actor Actor) bool {
+	if actor.CCID != nil && *actor.CCID == r.ID {
+		return true
+	}
+	return actor.UserID != nil && r.UserID.Valid && r.UserID.UUID == *actor.UserID
+}
+
+// replyAccess is the persona an actor writes a reply as, for CanAccessUpdate.
+// It mirrors the ownership rule the reply door applied before copies existed:
+// staff and administrators are not asked, and anybody else must be the reporter.
+// A copy is its own persona with its tier, whatever role its account holds.
+func replyAccess(t Ticket, actor Actor) Access {
+	switch {
+	case actor.CCID != nil:
+		return Access{Open: true, Persona: capability.CC, CCRowID: *actor.CCID, CCAccess: actor.CCTier}
+	case actor.Role == user.RoleAdmin:
+		return Access{Open: true, Persona: capability.Admin}
+	case actor.Role == user.RoleStaff:
+		return Access{Open: true, Persona: capability.Staff}
+	case actor.UserID != nil && t.ReporterUserID != nil && *actor.UserID == *t.ReporterUserID:
+		return Access{Open: true, Persona: capability.Requester}
+	}
+	return Access{}
 }
 
 // resolutionNotesMatch reports whether notes is exactly what a ticket already
@@ -2180,6 +2561,9 @@ func (s *Service) resolveInTx(ctx context.Context, st Store, au audit.Store, ch 
 	ev.Recipient = guestRecipient(t)
 	ev.GuestLink = hasGuestRecipient(t)
 	ev.StatusName = s.sys.resolved.Name
+	if err := copiesOf(ctx, st, t, actor, &ev); err != nil {
+		return Ticket{}, false, err
+	}
 	ch.Raise(ev)
 	return t, false, nil
 }
@@ -2231,9 +2615,17 @@ func (s *Service) Resolve(ctx context.Context, ticketID uuid.UUID, notes string,
 // ResolveAsDuplicate creates a duplicate_of link and resolves the source ticket
 // in one atomic transaction. It combines the link creation with the resolution,
 // ensuring both succeed or both fail together.
-func (s *Service) ResolveAsDuplicate(ctx context.Context, sourceID, targetID uuid.UUID, notes string, actor Actor) (Ticket, error) {
+//
+// Links are staff data, so it refuses anybody else (ticket.links.write) before
+// it looks at the request. A requester is refused by the status rule first, with
+// the refusal they have always had (ErrForbidden); both are authorisation, and
+// both come before any validation.
+func (s *Service) ResolveAsDuplicate(ctx context.Context, v viewer.Viewer, sourceID, targetID uuid.UUID, notes string, actor Actor) (Ticket, error) {
 	if err := CanTransitionStatus(s.sys.resolved, actor.Role); err != nil {
 		return Ticket{}, fmt.Errorf("cannot resolve ticket: %w", err)
+	}
+	if err := capability.Require(v, capability.TicketLinksWrite); err != nil {
+		return Ticket{}, err
 	}
 	if sourceID == targetID {
 		return Ticket{}, fmt.Errorf("cannot resolve as duplicate: %w", ErrSelfLink)
@@ -2377,21 +2769,17 @@ func (s *Service) ResolveAsDuplicate(ctx context.Context, sourceID, targetID uui
 	return t, nil
 }
 
-// Close transitions a ticket to Closed. Used by the auto-close scheduler and
-// admin overrides. It does NOT call CanTransitionStatus — the caller decides
-// whether this is authorised.
+// Close transitions a ticket to Closed for handleCloseTicket, which has
+// already checked capability.TicketClose. The auto-close scheduler does not
+// call it: it calls AutoClose, which shares the same body (close).
 //
-// It deliberately does NOT consult CanTransitionStatus: the auto-close
-// scheduler has no actor, and the authorisation decision belongs to the
-// caller. That is a recorded architecture decision and is pinned by
-// TestClose_BypassesTransitionRules.
+// Neither consults CanTransitionStatus: the scheduler has no actor, and for
+// Close the authorisation decision belongs to the caller. That is a recorded
+// architecture decision, pinned by TestClose_BypassesTransitionRules.
 //
-// actor is used for attribution only — the status-history row and the audit
-// entry — and never for authorisation, so the recorded decision is unchanged.
-// The scheduler passes SystemActor; handleCloseTicket passes the administrator
-// who pressed the button. Previously SystemActor was hardcoded, so a manual
-// close showed as "System" in the timeline and wrote no audit entry at all,
-// while DESIGN.md requires history to name whoever made the change.
+// actor is used for attribution only (the status-history row and the audit
+// entry), never for authorisation. AutoClose passes SystemActor;
+// handleCloseTicket passes the user who pressed the button.
 func (s *Service) Close(ctx context.Context, ticketID uuid.UUID, actor Actor) error {
 	_, err := s.close(ctx, ticketID, actor, nil)
 	return err
@@ -2534,7 +2922,7 @@ func (s *Service) close(ctx context.Context, ticketID uuid.UUID, actor Actor, el
 // closing no longer revokes them — and the ticket is writable through them again
 // as soon as it is not Closed.
 func (s *Service) Reopen(ctx context.Context, ticketID uuid.UUID, targetStatusID uuid.UUID, actor Actor) (Ticket, error) {
-	if actor.Role == user.RoleUser {
+	if !actor.staffSide() {
 		return Ticket{}, ErrForbidden
 	}
 	t, err := s.store.GetByID(ctx, ticketID)
@@ -2605,6 +2993,9 @@ func (s *Service) Reopen(ctx context.Context, ticketID uuid.UUID, targetStatusID
 			ev.Recipient = guestRecipient(t)
 			ev.GuestLink = hasGuestRecipient(t)
 			ev.StatusName = target.Name
+			if err := copiesOf(ctx, st, t, actor, &ev); err != nil {
+				return err
+			}
 			ch.Raise(ev)
 		}
 		// After the status is raised, so the priority it may raise is the
@@ -2644,7 +3035,15 @@ func (s *Service) ListStatusHistory(ctx context.Context, ticketID uuid.UUID) ([]
 const ticketAuditCap = 500
 
 // AddLink creates a directed link between two tickets.
-func (s *Service) AddLink(ctx context.Context, sourceID, targetID uuid.UUID, lt LinkType, actor Actor) error {
+//
+// Links are staff data (DESIGN, "Linked Tickets"): the service refuses anybody
+// but staff and administrators itself (ticket.links.write), so no second caller
+// gets round the route, and it does so first, before it validates the request:
+// a requester who sends a bad link type is told no, not what was wrong with it.
+func (s *Service) AddLink(ctx context.Context, v viewer.Viewer, sourceID, targetID uuid.UUID, lt LinkType, actor Actor) error {
+	if err := capability.Require(v, capability.TicketLinksWrite); err != nil {
+		return err
+	}
 	if sourceID == targetID {
 		return fmt.Errorf("cannot add link: %w", ErrSelfLink)
 	}
@@ -2654,16 +3053,13 @@ func (s *Service) AddLink(ctx context.Context, sourceID, targetID uuid.UUID, lt 
 	}
 
 	if err := s.atomic.InTx(ctx, func(st Store, _ audit.Store, ch *notification.Changes) error {
-		source, target, err := lockLinkPair(ctx, st, sourceID, targetID)
+		source, _, err := lockLinkPair(ctx, st, sourceID, targetID)
 		if err != nil {
 			return err
 		}
-		// A link is written onto both tickets' threads, so a requester may
-		// not add one to or from a Closed ticket (#349). Staff may: linking a
-		// closed ticket is how a follow-up is tied to it.
-		if actor.Role == user.RoleUser && (source.StatusID == s.sys.closedID || target.StatusID == s.sys.closedID) {
-			return ErrClosed
-		}
+		// Staff may link a Closed ticket: it is how a follow-up is tied to it.
+		// (A requester may not link at all, so there is no closed-ticket rule
+		// for one: #349's check was unreachable once the service refused them.)
 		link := TicketLink{SourceTicketID: sourceID, TargetTicketID: targetID, LinkType: lt}
 		if err := st.CreateLink(ctx, link); err != nil {
 			return fmt.Errorf("creating link: %w", err)
@@ -2714,9 +3110,12 @@ func lockLinkPair(ctx context.Context, st Store, sourceID, targetID uuid.UUID) (
 //
 // actor is who removed it; a credential with no person behind it passes an
 // Actor with a nil UserID and the event names nobody. Removing a link that is
-// not there is a success and announces nothing. The route is staff-only; that
-// check is the handler's.
-func (s *Service) RemoveLink(ctx context.Context, sourceID, targetID uuid.UUID, lt LinkType, actor Actor) error {
+// not there is a success and announces nothing. Links are staff data: the
+// service refuses anybody else itself, as AddLink does.
+func (s *Service) RemoveLink(ctx context.Context, v viewer.Viewer, sourceID, targetID uuid.UUID, lt LinkType, actor Actor) error {
+	if err := capability.Require(v, capability.TicketLinksWrite); err != nil {
+		return err
+	}
 	return s.atomic.InTx(ctx, func(st Store, _ audit.Store, ch *notification.Changes) error {
 		source, _, err := lockLinkPair(ctx, st, sourceID, targetID)
 		if err != nil {
@@ -2773,6 +3172,20 @@ func (s *Service) refuseArchivedPick(ctx context.Context, categoryID uuid.UUID, 
 		return fmt.Errorf("%w: %s_id is not an active %s", ErrValidation, level, level)
 	}
 	return nil
+}
+
+// ArchivedLevel names the first archived level of a classification, highest
+// first: "category", "type" or "item", or "" when none is archived. Unlike
+// refuseArchivedPick it is a question and not a refusal, for the callers that
+// ask about a form (a new ticket's fields, which an archived node offers a
+// requester none of) rather than pick a classification: every level given is
+// looked at, since the classification is being picked afresh.
+func (s *Service) ArchivedLevel(ctx context.Context, categoryID uuid.UUID, typeID, itemID *uuid.UUID) (string, error) {
+	level, err := s.store.ArchivedCTINode(ctx, &categoryID, typeID, itemID)
+	if err != nil {
+		return "", fmt.Errorf("checking the classification for an archived level: %w", err)
+	}
+	return level, nil
 }
 
 func sameID(a, b *uuid.UUID) bool {
@@ -2918,6 +3331,32 @@ func (s *Service) ValidateCTI(ctx context.Context, id, categoryID uuid.UUID, typ
 	return s.refuseArchivedPick(ctx, categoryID, typeID, itemID, &current)
 }
 
+// CanonicalIdentifier is the one spelling of what a caller used to name a
+// ticket: a UUID in its canonical lower-case form, or a tracking number trimmed
+// and upper-cased. It is what a not-found answer says, so the answer for a
+// ticket the caller may not see can be the same words as for one that is not
+// there.
+func CanonicalIdentifier(ident string) string {
+	ident = strings.TrimSpace(ident)
+	if uid, err := uuid.Parse(ident); err == nil {
+		return uid.String()
+	}
+	return strings.ToUpper(ident)
+}
+
+// ByIdentifier is the ticket a caller named, by UUID or by tracking number (in
+// any case, with stray spaces). Every door that takes a ticket resolves it
+// here. A miss is the store's not-found, and a fault is returned as it is.
+//
+// Service.Resolve resolves a ticket's status and is a different thing.
+func (s *Service) ByIdentifier(ctx context.Context, ident string) (Ticket, error) {
+	canon := CanonicalIdentifier(ident)
+	if uid, err := uuid.Parse(canon); err == nil {
+		return s.store.GetByID(ctx, uid)
+	}
+	return s.store.GetByTrackingNumber(ctx, TrackingNumber(canon))
+}
+
 // GetByTrackingNumber returns the ticket with the given tracking number.
 func (s *Service) GetByTrackingNumber(ctx context.Context, tn TrackingNumber) (Ticket, error) {
 	return s.store.GetByTrackingNumber(ctx, tn)
@@ -2936,6 +3375,12 @@ func (s *Service) ListLinks(ctx context.Context, ticketID uuid.UUID) ([]TicketLi
 // ListResolvedBefore is used by the auto-close scheduler.
 func (s *Service) ListResolvedBefore(ctx context.Context, before time.Time, limit int) ([]Ticket, error) {
 	return s.store.ListResolvedBefore(ctx, before, s.sys.resolvedID, limit)
+}
+
+// PlacementNames is the names behind a ticket state's ids, for a Slack or Teams
+// ticket.created message (see notification.Placement).
+func (s *Service) PlacementNames(ctx context.Context, st notification.TicketState) (notification.Placement, error) {
+	return s.store.PlacementNames(ctx, st)
 }
 
 // ListStatuses returns all configured statuses.
@@ -2999,22 +3444,6 @@ func (s *Service) SaveStatus(ctx context.Context, st Status) (Status, error) {
 		return Status{}, err
 	}
 	return st, nil
-}
-
-// CountByStatus returns the number of tickets currently in the given status.
-func (s *Service) CountByStatus(ctx context.Context, id uuid.UUID) (int64, error) {
-	return s.statuses.CountByStatus(ctx, id)
-}
-
-// CountByStatusForReporter counts tickets in the given status reported by a user.
-func (s *Service) CountByStatusForReporter(ctx context.Context, statusID, userID uuid.UUID) (int64, error) {
-	return s.statuses.CountByStatusForReporter(ctx, statusID, userID)
-}
-
-// CountByStatusForAssignee counts tickets in the given status assigned to a user
-// or to any of the supplied groups.
-func (s *Service) CountByStatusForAssignee(ctx context.Context, statusID, userID uuid.UUID, groupIDs []uuid.UUID) (int64, error) {
-	return s.statuses.CountByStatusForAssignee(ctx, statusID, userID, groupIDs)
 }
 
 // RemoveStatus hard-deletes a custom status. Blocked if the status is a
@@ -3231,6 +3660,12 @@ func (s *Service) DeleteGroup(ctx context.Context, actorID *uuid.UUID, groupID u
 // for an error it does not recognise.
 var ErrValidation = errors.New("validation failed")
 
+// ErrLookupFailed marks an error from the open callback of a requester's
+// follow-up that is a failure to look (the database did not answer), not a
+// refusal of what was asked. Any other error the callback returns is a refusal
+// and is wrapped as ErrValidation.
+var ErrLookupFailed = errors.New("lookup failed")
+
 // ── Attachments ───────────────────────────────────────────────────────────────
 
 // CreateAttachment records attachment metadata after the file has been written to disk.
@@ -3241,9 +3676,9 @@ var ErrValidation = errors.New("validation failed")
 // scanned and written, which is the widest gap between a check and a write in
 // the system, and a close that committed in it must refuse the row. Returns
 // ErrClosed, and the caller removes the file. Staff are not asked.
-func (s *Service) CreateAttachment(ctx context.Context, a Attachment, actor Actor) error {
+func (s *Service) CreateAttachment(ctx context.Context, a Attachment, actor Actor, reopenWindowDays int) error {
 	return s.atomic.InTx(ctx, func(st Store, _ audit.Store, ch *notification.Changes) error {
-		locked, err := s.refuseRequesterOnClosed(ctx, st, a.TicketID, actor)
+		locked, err := s.refuseRequesterOnClosed(ctx, st, a.TicketID, actor, reopenWindowDays)
 		if err != nil {
 			return err
 		}
@@ -3257,6 +3692,9 @@ func (s *Service) CreateAttachment(ctx context.Context, a Attachment, actor Acto
 // are not locked), in which case it is read here, inside the transaction, so the
 // event describes the ticket the row was added to.
 func (s *Service) addAttachment(ctx context.Context, st Store, ch *notification.Changes, locked Ticket, a Attachment, actor Actor) error {
+	// The copy the upload came through is the actor's, not the caller's: the
+	// row names it so staff can tell which copy attached the file (WP-20).
+	a.CCID = actor.CCID
 	if err := st.CreateAttachment(ctx, a); err != nil {
 		return err
 	}
@@ -3280,12 +3718,12 @@ func (s *Service) addAttachment(ctx context.Context, st Store, ch *notification.
 //
 // The closure is safe to run again (the transaction runner retries a deadlock,
 // #541): it captures nothing it writes to; n and err are its own.
-func (s *Service) CreateGuestAttachment(ctx context.Context, a Attachment, actor Actor, max int) error {
+func (s *Service) CreateGuestAttachment(ctx context.Context, a Attachment, actor Actor, max, reopenWindowDays int) error {
 	return s.atomic.InTx(ctx, func(st Store, _ audit.Store, ch *notification.Changes) error {
 		// Takes the ticket's row lock (a guest is a requester), which is what
 		// serialises concurrent uploads: the second one's count below waits
 		// for the first to commit and sees its row.
-		locked, err := s.refuseRequesterOnClosed(ctx, st, a.TicketID, actor)
+		locked, err := s.refuseRequesterOnClosed(ctx, st, a.TicketID, actor, reopenWindowDays)
 		if err != nil {
 			return err
 		}
@@ -3300,28 +3738,60 @@ func (s *Service) CreateGuestAttachment(ctx context.Context, a Attachment, actor
 	})
 }
 
-// refuseRequesterOnClosed is closedRefusal for a write that is about to
-// happen: it takes the ticket's row lock and refuses a requester when the
-// locked row is Closed, returning the locked row for the caller to reuse. A
-// zero Ticket and nil for staff and admin, who are not locked out of a closed
-// ticket and so need no lock.
-func (s *Service) refuseRequesterOnClosed(ctx context.Context, st Store, ticketID uuid.UUID, actor Actor) (Ticket, error) {
-	if actor.Role != user.RoleUser {
+// refuseRequesterOnClosed is the lifecycle check for a requester-side write
+// that is about to happen. It takes the ticket's row lock and runs
+// lifecycleAllowsReply on the locked row, so a Closed ticket, and a Resolved
+// one past its reopen window, refuse the insert even when the check before it
+// passed (the race the reply, attachment and guest-attachment doors share).
+// It returns the locked row for the caller to reuse. Staff and administrators
+// take no lock and are not asked: a zero Ticket and nil. A copy is a requester
+// whatever its role. The lifecycle is asked of every requester-role actor: a
+// user who is not the reporter is refused upstream by Access, so nothing here
+// lets one through by skipping the check.
+func (s *Service) refuseRequesterOnClosed(ctx context.Context, st Store, ticketID uuid.UUID, actor Actor, reopenWindowDays int) (Ticket, error) {
+	if !actor.requesterRole() {
 		return Ticket{}, nil
 	}
 	locked, err := st.GetByIDForUpdate(ctx, ticketID)
 	if err != nil {
 		return Ticket{}, err
 	}
-	if locked.StatusID == s.sys.closedID {
-		return Ticket{}, ErrClosed
+	if err := lifecycleAllowsReply(locked, s.lockedStatus(locked), reopenWindowDays); err != nil {
+		return Ticket{}, err
 	}
 	return locked, nil
 }
 
-// GetAttachment returns a single attachment by ID.
-func (s *Service) GetAttachment(ctx context.Context, id uuid.UUID) (Attachment, error) {
-	return s.store.GetAttachmentByID(ctx, id)
+// lockedStatus is the Status of a ticket's row for the lifecycle rule: the two
+// names it reads, from the ids the service fixed at start-up. The lock is held
+// while it is read, so it reads no table.
+func (s *Service) lockedStatus(t Ticket) Status {
+	st := Status{ID: t.StatusID}
+	switch t.StatusID {
+	case s.sys.closedID:
+		st.Name = StatusNameClosed
+	case s.sys.resolvedID:
+		st.Name = StatusNameResolved
+	}
+	return st
+}
+
+// AttachmentOn is the attachment attID on ticket ticketID. An attachment that
+// is on another ticket and one that does not exist are the same answer, word
+// for word (ErrNotFound, "not found: attachment <id>"): a caller who may see
+// one ticket learns nothing about an attachment id that is not theirs. The
+// download and the reputation re-check both resolve through it.
+func (s *Service) AttachmentOn(ctx context.Context, ticketID, attID uuid.UUID) (Attachment, error) {
+	att, err := s.store.GetAttachmentByID(ctx, attID)
+	if err != nil {
+		return Attachment{}, err
+	}
+	if att.TicketID != ticketID {
+		// The words the store gives a miss (ticketstore.wrapNotFound): a test in
+		// the server package holds the two together.
+		return Attachment{}, fmt.Errorf("%w: attachment %s", ErrNotFound, attID)
+	}
+	return att, nil
 }
 
 // AnyAttachmentExists reports whether any attachment is stored on the instance.
@@ -3374,6 +3844,20 @@ func (s *Service) ListFiltered(ctx context.Context, f Filter) ([]Ticket, error) 
 // reply search could not do (GET /tickets).
 func (s *Service) ListFilteredWithMeta(ctx context.Context, f Filter) (ListResult, error) {
 	return s.store.ListFilteredWithMeta(ctx, f)
+}
+
+// CountFiltered is how many tickets ListFiltered would return for f. Like
+// ListFiltered it applies the Filter it is given and does not re-derive the
+// actor's authority.
+func (s *Service) CountFiltered(ctx context.Context, f Filter) (int64, error) {
+	return s.store.CountFiltered(ctx, f)
+}
+
+// VolumeByDay is Store.VolumeByDay: the tickets created and resolved on each of
+// the 30 days ending today in tz, over what f lets its actor see. Like
+// CountFiltered it applies the Filter it is given.
+func (s *Service) VolumeByDay(ctx context.Context, f Filter, tz string, now time.Time) ([]DayVolume, error) {
+	return s.store.VolumeByDay(ctx, f, tz, now)
 }
 
 // ReplyMatches is Store.ReplyMatches: the reply each ticket of a page matched

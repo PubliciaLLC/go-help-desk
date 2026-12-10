@@ -126,7 +126,8 @@ func plantAuditEntryBefore(t *testing.T, h *harness, entityType string, entityID
 }
 
 // The settings this PR adds are refused to a machine credential, which is the
-// whole point of putting them on AuthCriticalKeys: shortening retention
+// whole point of keeping them off the machine-writable side of the settings
+// table: shortening retention
 // destroys evidence, and a leaked API key that performed a credential reset
 // must not be able to erase the record of it.
 func TestAuditSettings_RefusedToAMachineCredential(t *testing.T) {
@@ -201,33 +202,6 @@ func TestAuditSettings_Validation(t *testing.T) {
 			require.Equal(t, tc.want, resp.StatusCode)
 		})
 	}
-}
-
-// adminAuditIDsFor is the admin view's ticket entries, in order, restricted to
-// the given ticket ids.
-func adminAuditIDsFor(t *testing.T, h *harness, tickets []string) []string {
-	t.Helper()
-	keep := map[string]bool{}
-	for _, id := range tickets {
-		keep[id] = true
-	}
-	resp := h.doAsAdmin(t, http.MethodGet, "/api/v1/admin/audit?entity_type=ticket&limit=500", nil)
-	defer resp.Body.Close()
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	var body struct {
-		Entries []struct {
-			ID       string `json:"id"`
-			EntityID string `json:"entity_id"`
-		} `json:"entries"`
-	}
-	decodeJSON(t, resp, &body)
-	var ids []string
-	for _, e := range body.Entries {
-		if keep[e.EntityID] {
-			ids = append(ids, e.ID)
-		}
-	}
-	return ids
 }
 
 // Entries written in the same instant come back in one fixed order — id

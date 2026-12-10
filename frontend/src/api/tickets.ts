@@ -2,7 +2,7 @@ import { api } from './client'
 import { seg } from './seg'
 import axios from 'axios'
 import type { TicketListParams } from '@/lib/ticketSearch'
-import type { Ticket, Reply, TicketLink, LinkType, Tag, Attachment, Category, TicketType, TicketItem, StatusHistoryEntry, TicketAuditEntry, TicketFollower, Assignment, TicketFieldValue, CannedResponse, Priority } from './types'
+import type { Ticket, Reply, TicketLink, LinkType, Tag, Attachment, Category, TicketType, TicketItem, StatusHistoryEntry, TicketAuditEntry, TicketFollower, Assignment, TicketFieldValue, CannedResponse, Priority, CopyList, CopyRecipient } from './types'
 
 export interface CreateTicketInput {
   subject: string
@@ -24,6 +24,19 @@ export interface CreateTicketInput {
   // filing for the caller. Sent only with one of the two fields above, from the
   // web form; the server refuses it from an API key and without a requester.
   source_channel?: 'phone'
+  // Copy recipients (WP-23): addresses, in the order the chips show them. The
+  // server refuses the whole ticket if one is refused, and says which with
+  // `field: "cc[n]"` (see ccFieldIndex).
+  cc?: string[]
+}
+
+// The chip a create answer names, from `error.field: "cc[n]"`, or undefined when
+// the answer names no copy address. Anything else is left to extractError.
+export function ccFieldIndex(err: unknown): number | undefined {
+  const field = (err as { response?: { data?: { error?: { field?: unknown } } } })
+    ?.response?.data?.error?.field
+  const m = typeof field === 'string' ? /^cc\[(\d+)\]$/.exec(field) : null
+  return m ? Number(m[1]) : undefined
 }
 
 // A person the requester picker offers: all it draws, and no more.
@@ -56,7 +69,8 @@ export async function lookupRequesterById(id: string): Promise<RequesterHit | nu
 }
 
 // 'visible' is every ticket the caller can see, for staff/admin search (#444).
-export type TicketScope = 'mine' | 'unassigned' | 'all' | 'visible'
+// 'assigned_to_me' and 'my_groups' are the two halves of 'mine' (#676).
+export type TicketScope = 'mine' | 'assigned_to_me' | 'my_groups' | 'unassigned' | 'all' | 'visible'
 
 export async function listTickets(params?: {
   assignee_group_id?: string
@@ -180,8 +194,43 @@ export async function followTicket(ticketId: string): Promise<void> {
   await api.put(`/tickets/${seg(ticketId)}/follow`)
 }
 
+// #695: add or remove somebody else. A 422 on the add says why they cannot
+// follow (follower_not_eligible, follower_cannot_view_ticket).
+export async function addTicketFollower(ticketId: string, userId: string): Promise<void> {
+  await api.put(`/tickets/${seg(ticketId)}/followers/${seg(userId)}`)
+}
+
+export async function removeTicketFollower(ticketId: string, userId: string): Promise<void> {
+  await api.delete(`/tickets/${seg(ticketId)}/followers/${seg(userId)}`)
+}
+
 export async function unfollowTicket(ticketId: string): Promise<void> {
   await api.delete(`/tickets/${seg(ticketId)}/follow`)
+}
+
+// Copy recipients on a ticket (WP-22). The list is answered in the viewer's own
+// shape. The add is session only; `canReply` is sent only by staff, who alone may
+// choose it, and is left out of a requester's add (the server refuses it there).
+export async function listTicketCCs(ticketId: string): Promise<CopyRecipient[]> {
+  const res = await api.get<CopyList>(`/tickets/${seg(ticketId)}/ccs`)
+  return res.data.ccs ?? []
+}
+
+export async function addTicketCCs(
+  ticketId: string,
+  emails: string[],
+  canReply?: boolean,
+): Promise<CopyRecipient[]> {
+  const body: { emails: string[]; can_reply?: boolean } = { emails }
+  if (canReply !== undefined) body.can_reply = canReply
+  const res = await api.post<CopyList>(`/tickets/${seg(ticketId)}/ccs`, body)
+  return res.data.ccs ?? []
+}
+
+// Removes one copy row. A copy removes its own row ("Remove me"); a requester the
+// rows it added; staff any row in reach.
+export async function removeTicketCC(ticketId: string, ccId: string): Promise<void> {
+  await api.delete(`/tickets/${seg(ticketId)}/ccs/${seg(ccId)}`)
 }
 
 export async function listTicketAudit(ticketId: string): Promise<TicketAuditEntry[]> {

@@ -1,6 +1,10 @@
 -- name: CreateAuditEntry :exec
-INSERT INTO audit_log (id, actor_id, entity_type, entity_id, action, before, after, created_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
+-- via, credential_kind and credential_id are where the write came from (see
+-- audit.Provenance). All NULL when the write carried none, and NULL together or
+-- not at all for the credential (audit_log_credential_pair_check).
+INSERT INTO audit_log (id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+        sqlc.narg(via)::text, sqlc.narg(credential_kind)::text, sqlc.narg(credential_id)::uuid);
 
 -- name: ListAuditByEntity :many
 SELECT * FROM audit_log
@@ -15,6 +19,8 @@ SELECT * FROM audit_log
 WHERE (sqlc.narg(entity_type)::text IS NULL OR entity_type = sqlc.narg(entity_type)::text)
   AND (sqlc.narg(action)::text IS NULL OR action = sqlc.narg(action)::text)
   AND (sqlc.narg(actor_id)::uuid IS NULL OR actor_id = sqlc.narg(actor_id)::uuid)
+  AND (sqlc.narg(via)::text IS NULL OR audit_log.via = sqlc.narg(via)::text)
+  AND (sqlc.narg(credential_id)::uuid IS NULL OR audit_log.credential_id = sqlc.narg(credential_id)::uuid)
   AND (sqlc.narg(from_ts)::timestamptz IS NULL OR created_at >= sqlc.narg(from_ts)::timestamptz)
   AND (sqlc.narg(to_ts)::timestamptz IS NULL OR created_at <= sqlc.narg(to_ts)::timestamptz)
   AND (
@@ -76,6 +82,8 @@ SELECT * FROM audit_log
 WHERE (sqlc.narg(entity_type)::text IS NULL OR entity_type = sqlc.narg(entity_type)::text)
   AND (sqlc.narg(action)::text IS NULL OR action = sqlc.narg(action)::text)
   AND (sqlc.narg(actor_id)::uuid IS NULL OR actor_id = sqlc.narg(actor_id)::uuid)
+  AND (sqlc.narg(via)::text IS NULL OR audit_log.via = sqlc.narg(via)::text)
+  AND (sqlc.narg(credential_id)::uuid IS NULL OR audit_log.credential_id = sqlc.narg(credential_id)::uuid)
   AND (sqlc.narg(from_ts)::timestamptz IS NULL OR created_at >= sqlc.narg(from_ts)::timestamptz)
   AND (sqlc.narg(to_ts)::timestamptz IS NULL OR created_at <= sqlc.narg(to_ts)::timestamptz)
   AND (
@@ -131,6 +139,8 @@ SELECT COUNT(*) FROM (
   WHERE (sqlc.narg(entity_type)::text IS NULL OR entity_type = sqlc.narg(entity_type)::text)
     AND (sqlc.narg(action)::text IS NULL OR action = sqlc.narg(action)::text)
     AND (sqlc.narg(actor_id)::uuid IS NULL OR actor_id = sqlc.narg(actor_id)::uuid)
+    AND (sqlc.narg(via)::text IS NULL OR audit_log.via = sqlc.narg(via)::text)
+    AND (sqlc.narg(credential_id)::uuid IS NULL OR audit_log.credential_id = sqlc.narg(credential_id)::uuid)
     AND (sqlc.narg(from_ts)::timestamptz IS NULL OR created_at >= sqlc.narg(from_ts)::timestamptz)
     AND (sqlc.narg(to_ts)::timestamptz IS NULL OR created_at <= sqlc.narg(to_ts)::timestamptz)
     AND (

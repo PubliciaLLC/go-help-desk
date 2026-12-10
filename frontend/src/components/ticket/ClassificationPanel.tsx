@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Select } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
+import { CtiDescription } from '@/components/ticket/CtiDescription'
 import type { Category, TicketType, TicketItem } from '@/api/types'
 
 // options renders one tier's <option>s: every row, so staff still SEE archived
@@ -81,7 +82,10 @@ export function ClassificationPanel({ ticketId, categoryId, typeId, itemId, canE
   const { data: items = [] } = useQuery<TicketItem[]>({
     queryKey: ['public-items', activeCategory, activeType],
     queryFn: () => listPublicItems(activeCategory, activeType),
-    enabled: !!activeType,
+    // Only where there is a use for the list: to name the item the ticket has, or
+    // to pick one. A requester's ticket carries no item_id while Items is not
+    // shown to them (#711), and they cannot edit, so the answer would be empty.
+    enabled: !!activeType && (canEdit || !!itemId),
   })
 
   const mutation = useMutation({
@@ -114,6 +118,7 @@ export function ClassificationPanel({ ticketId, categoryId, typeId, itemId, canE
   const categorySelectId = `cti-category-${ticketId}`
   const typeSelectId = `cti-type-${ticketId}`
   const itemSelectId = `cti-item-${ticketId}`
+  const descriptionId = `cti-description-${ticketId}`
 
   // These resolve against the lists above, which for staff now include
   // archived rows. Before, a ticket filed under a category that had since
@@ -127,12 +132,12 @@ export function ClassificationPanel({ ticketId, categoryId, typeId, itemId, canE
     <Card>
       <CardHeader className="pb-2">
         <div className="flex items-center justify-between">
-          <CardTitle className="text-xs font-semibold uppercase tracking-wider text-gray-400">
+          <CardTitle className="text-xs font-semibold uppercase tracking-wider text-fg-faint">
             Classification
           </CardTitle>
           {canEdit && !locked && !editing && (
             <button
-              className="min-h-6 rounded px-2 py-1 text-xs text-blue-600 hover:underline"
+              className="min-h-6 rounded px-2 py-1 text-xs text-link hover:underline"
               onClick={startEdit}
             >
               Edit
@@ -143,47 +148,61 @@ export function ClassificationPanel({ ticketId, categoryId, typeId, itemId, canE
       <CardContent className="space-y-2 text-sm">
         {editing ? (
           <div className="space-y-2">
-            <div className="space-y-0.5">
-              <Label htmlFor={categorySelectId} className="text-xs text-gray-500">Category</Label>
-              <Select
-                id={categorySelectId}
-                className="h-7 text-xs w-full"
-                value={draftCategory}
-                onChange={(e) => { setDraftCategory(e.target.value); setDraftType(''); setDraftItem('') }}
-              >
-                <option value="">— select —</option>
-                {options(categories, categoryId)}
-              </Select>
+            {/* The selectors and their description are one child, so an empty description adds no gap. */}
+            <div>
+              <div className="space-y-2">
+                <div className="space-y-0.5">
+                  <Label htmlFor={categorySelectId} className="text-xs text-fg-faint">Category</Label>
+                  <Select
+                    id={categorySelectId}
+                    aria-describedby={descriptionId}
+                    className="h-7 text-xs w-full"
+                    value={draftCategory}
+                    onChange={(e) => { setDraftCategory(e.target.value); setDraftType(''); setDraftItem('') }}
+                  >
+                    <option value="">— select —</option>
+                    {options(categories, categoryId)}
+                  </Select>
+                </div>
+                {types.length > 0 && (
+                  <div className="space-y-0.5">
+                    <Label htmlFor={typeSelectId} className="text-xs text-fg-faint">Type</Label>
+                    <Select
+                      id={typeSelectId}
+                      aria-describedby={descriptionId}
+                      className="h-7 text-xs w-full"
+                      value={draftType}
+                      onChange={(e) => { setDraftType(e.target.value); setDraftItem('') }}
+                    >
+                      <option value="">— none —</option>
+                      {options(types, typeId)}
+                    </Select>
+                  </div>
+                )}
+                {items.length > 0 && (
+                  <div className="space-y-0.5">
+                    <Label htmlFor={itemSelectId} className="text-xs text-fg-faint">Item</Label>
+                    <Select
+                      id={itemSelectId}
+                      aria-describedby={descriptionId}
+                      className="h-7 text-xs w-full"
+                      value={draftItem}
+                      onChange={(e) => setDraftItem(e.target.value)}
+                    >
+                      <option value="">— none —</option>
+                      {options(items, itemId)}
+                    </Select>
+                  </div>
+                )}
+              </div>
+              <CtiDescription
+                id={descriptionId}
+                category={categories.find((c) => c.id === draftCategory)}
+                type={types.find((t) => t.id === draftType)}
+                item={items.find((i) => i.id === draftItem)}
+              />
             </div>
-            {types.length > 0 && (
-              <div className="space-y-0.5">
-                <Label htmlFor={typeSelectId} className="text-xs text-gray-500">Type</Label>
-                <Select
-                  id={typeSelectId}
-                  className="h-7 text-xs w-full"
-                  value={draftType}
-                  onChange={(e) => { setDraftType(e.target.value); setDraftItem('') }}
-                >
-                  <option value="">— none —</option>
-                  {options(types, typeId)}
-                </Select>
-              </div>
-            )}
-            {items.length > 0 && (
-              <div className="space-y-0.5">
-                <Label htmlFor={itemSelectId} className="text-xs text-gray-500">Item</Label>
-                <Select
-                  id={itemSelectId}
-                  className="h-7 text-xs w-full"
-                  value={draftItem}
-                  onChange={(e) => setDraftItem(e.target.value)}
-                >
-                  <option value="">— none —</option>
-                  {options(items, itemId)}
-                </Select>
-              </div>
-            )}
-            {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
+            {error && <p role="alert" className="text-xs text-danger-fg">{error}</p>}
             <div className="flex gap-2 pt-1">
               <Button
                 size="sm"
@@ -206,23 +225,23 @@ export function ClassificationPanel({ ticketId, categoryId, typeId, itemId, canE
         ) : (
           <>
             {canEdit && locked && (
-              <p className="text-xs text-gray-400">
+              <p className="text-xs text-fg-faint">
                 Classification is locked on a Resolved or Closed ticket.
               </p>
             )}
             <div className="flex justify-between gap-2">
-              <span className="text-gray-500">Category</span>
+              <span className="text-fg-faint">Category</span>
               <span className="min-w-0 text-right text-xs font-medium wrap-anywhere">{categoryName ?? '—'}</span>
             </div>
             {typeId && (
               <div className="flex justify-between gap-2">
-                <span className="text-gray-500">Type</span>
+                <span className="text-fg-faint">Type</span>
                 <span className="min-w-0 text-right text-xs wrap-anywhere">{typeName ?? '—'}</span>
               </div>
             )}
             {itemId && (
               <div className="flex justify-between gap-2">
-                <span className="text-gray-500">Item</span>
+                <span className="text-fg-faint">Item</span>
                 <span className="min-w-0 text-right text-xs wrap-anywhere">{itemName ?? '—'}</span>
               </div>
             )}

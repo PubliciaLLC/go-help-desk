@@ -8,8 +8,10 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"time"
@@ -23,6 +25,10 @@ import (
 // would otherwise hang the reload indefinitely, with the admin UI simply never
 // returning.
 const metadataFetchTimeout = 15 * time.Second
+
+// maxMetadataBytes bounds the IdP metadata document read from a URL. Real
+// metadata, even a federation's with hundreds of entities, is well under it.
+const maxMetadataBytes = 4 << 20
 
 // SAMLHandoverMaxAge is how long the SAML library's own "token" cookie, and
 // the JWT inside it, stay valid. The library's default is an hour, but the
@@ -73,6 +79,7 @@ func (c HandoverCodec) New(assertion *saml.Assertion) (samlsp.Session, error) {
 		return nil, fmt.Errorf("generating jti: %w", err)
 	}
 	claims.Id = base64.RawURLEncoding.EncodeToString(jtiBytes)
+	setSAMLAuthnInstant(claims.Attributes, assertion)
 	return claims, nil
 }
 
@@ -189,6 +196,14 @@ func NewSAMLMiddleware(ctx context.Context, cfg SAMLConfig) (*samlsp.Middleware,
 	if err != nil {
 		return nil, err
 	}
+	// The NameID is the account's permanent key (users.saml_subject), so it has
+	// to be the same value every time the same person signs in. Left empty, the
+	// library requests "transient", which Entra and others answer with a random
+	// value per sign-in: every account then worked for exactly one sign-in.
+	// The format in the request overrides the one set in the IdP's own
+	// application settings.
+	mw.ServiceProvider.AuthnNameIDFormat = saml.PersistentNameIDFormat
+	mw.OnError = onACSError
 	// Both lifetimes: the cookie's Max-Age, and the JWT's exp, which is what
 	// is actually enforced (a browser can keep a cookie past its Max-Age).
 	// Use HandoverCodec to ensure each minted JWT gets a random jti; without
@@ -218,6 +233,48 @@ func NewSAMLMiddleware(ctx context.Context, cfg SAMLConfig) (*samlsp.Middleware,
 	}
 	mw.RequestTracker = tracker
 	return mw, nil
+}
+
+// statusInvalidNameIDPolicy is the second-level status an identity provider
+// answers with when it cannot issue the NameID format the request named.
+const statusInvalidNameIDPolicy = "urn:oasis:names:tc:SAML:2.0:status:InvalidNameIDPolicy"
+
+// onACSError is the ACS's error handler. An identity provider that cannot
+// issue a persistent NameID answers the request with a status error, which the
+// library reports as a bare 403 page that tells the person nothing. That one
+// case is sent to the login page with a code it has a message for; every
+// other failure keeps the library's handler (a 403 and a log line).
+//
+// What this does and does not prove. The library has checked the response's
+// destination, InResponseTo, issue time and issuer before it looks at the
+// status, but not its signature: it returns the bad status first, so an error
+// response with a missing or invalid signature still gets here. (Identity
+// providers commonly leave error responses unsigned, so requiring one would
+// break this.) An unproven response can therefore trigger the one fixed
+// redirect below. Nothing from the response is shown or followed: the target
+// and the message are constants.
+func onACSError(w http.ResponseWriter, r *http.Request, err error) {
+	// Only a response the library refused for its status. The status check is
+	// what the nested code belongs to; any other failure is not this case,
+	// whatever the XML says.
+	var invalid *saml.InvalidResponseError
+	var badStatus saml.ErrBadStatus
+	if errors.As(err, &invalid) && errors.As(invalid.PrivateErr, &badStatus) && refusesNameIDPolicy(invalid.Response) {
+		http.Redirect(w, r, "/login?error=saml_nameid_format", http.StatusSeeOther)
+		return
+	}
+	samlsp.DefaultOnError(w, r, err)
+}
+
+// refusesNameIDPolicy reports whether a response's status carries the nested
+// InvalidNameIDPolicy code.
+func refusesNameIDPolicy(response string) bool {
+	var resp saml.Response
+	if xml.Unmarshal([]byte(response), &resp) != nil {
+		return false
+	}
+	nested := resp.Status.StatusCode.StatusCode
+	return nested != nil && nested.Value == statusInvalidNameIDPolicy
 }
 
 // fetchIdPMetadata fetches and parses the IdP metadata at rawURL.
@@ -258,7 +315,28 @@ func fetchIdPMetadata(ctx context.Context, rawURL string, client *http.Client, h
 			return nil
 		}
 	}
-	idpMeta, err := samlsp.FetchMetadata(fetchCtx, c, *metadataURL)
+	// samlsp.FetchMetadata reads the whole body with io.ReadAll, so the fetch is
+	// done here, as it does it, with the read bounded.
+	req, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, metadataURL.String(), nil)
+	if err != nil {
+		return nil, fmt.Errorf("fetching IdP metadata from %s: %w", rawURL, err)
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("fetching IdP metadata from %s: %w", rawURL, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode >= 400 {
+		return nil, fmt.Errorf("fetching IdP metadata from %s: failed to fetch metadata: unexpected status code %d", rawURL, resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxMetadataBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("fetching IdP metadata from %s: %w", rawURL, err)
+	}
+	if len(data) > maxMetadataBytes {
+		return nil, fmt.Errorf("fetching IdP metadata from %s: IdP metadata is larger than 4 MiB", rawURL)
+	}
+	idpMeta, err := samlsp.ParseMetadata(data)
 	if err != nil {
 		return nil, fmt.Errorf("fetching IdP metadata from %s: %w", rawURL, err)
 	}

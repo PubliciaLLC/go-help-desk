@@ -20,7 +20,10 @@ func TestOutboxRecord_CoversEveryEventField(t *testing.T) {
 		stored[rt.Field(i).Name] = true
 	}
 	notStored := map[string]string{
-		"GuestToken": "a raw credential; created by the worker at send time instead",
+		"GuestToken":         "a raw credential; created by the worker at send time instead",
+		"Placement":          "names, read when a Slack or Teams message is built and never kept; the row holds ids (Ticket)",
+		"CCReadOnly":         "decided at send time by the copy step, from the copy's row; a queued row never holds it (#696)",
+		"CCAddedByRequester": "decided at send time by the copy step, from the copy's row; a queued row never holds it (S5)",
 	}
 	et := reflect.TypeOf(Event{})
 	for i := range et.NumField() {

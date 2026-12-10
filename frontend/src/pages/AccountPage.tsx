@@ -1,7 +1,8 @@
 import { useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { KeyRoundIcon, SmartphoneIcon, LockIcon, TrashIcon } from 'lucide-react'
+import { KeyRoundIcon, SmartphoneIcon, LockIcon, LogOutIcon, TrashIcon } from 'lucide-react'
 import { changePassword, enrollMFAStart, enrollMFAConfirm, verifyMFA } from '@/api/auth'
+import { revokeAllSessions } from '@/api/sessions'
 import {
   addPasskey,
   listPasskeys,
@@ -16,11 +17,27 @@ import { Layout } from '@/components/Layout'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ApiKeysSection } from '@/components/ApiKeysSection'
+import { ConnectedAppsSection } from '@/components/ConnectedAppsSection'
+import { showsApiKeys } from '@/lib/apiKeysSection'
+import { listMyAPIKeys } from '@/api/apikeys'
+import { AppearanceSection } from '@/components/AppearanceSection'
 import { EmailNotificationsSection } from '@/components/EmailNotificationsSection'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { useAuthStore } from '@/store/auth'
+import { clearDismissedNotices } from '@/lib/noticeDismissal'
+import { forgetReturnTo } from '@/lib/returnTo'
+import { MY_CONNECTIONS_KEY, useMyConnections } from '@/lib/useMyConnections'
+import { useFactorChangeNotice } from '@/lib/useFactorChangeNotice'
+import { flagArgs } from '@/lib/factorFlags'
+import {
+  LAST_FACTOR_REQUIRED_HINT, OWN_PASSKEY_LINE, PASSWORD_ONLY_LINE, REPLACE_LINE, refusalCopy,
+} from '@/lib/factorChangeCopy'
+import { openMfaCleanup } from '@/lib/mfaCleanup'
+import { openEnrolNow } from '@/lib/enrolNow'
+import { AppsBox, SessionsBox } from '@/components/FactorBoxes'
+import { EndUnverifiedControl, FactorChangeNotice } from '@/components/FactorChangeNotice'
 
 // Everything a signed-in person can change about their own sign-in, in one
 // place. Before this existed there was nowhere to do any of it: enrolment
@@ -39,12 +56,12 @@ function Section({
   children: React.ReactNode
 }) {
   return (
-    <section className="rounded-lg border bg-white">
+    <section className="rounded-lg border bg-card">
       <div className="flex items-start gap-3 border-b p-4">
-        <div className="mt-0.5 text-gray-400">{icon}</div>
+        <div className="mt-0.5 text-fg-faint">{icon}</div>
         <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-gray-900">{title}</h2>
-          <p className="mt-0.5 text-xs text-gray-500">{description}</p>
+          <h2 className="text-sm font-semibold text-fg">{title}</h2>
+          <p className="mt-0.5 text-xs text-fg-faint">{description}</p>
         </div>
       </div>
       <div className="p-4">{children}</div>
@@ -59,8 +76,8 @@ function Notice({ kind, children }: { kind: 'error' | 'ok'; children: React.Reac
       role={kind === 'error' ? 'alert' : 'status'}
       className={
         kind === 'error'
-          ? 'mt-3 text-sm text-red-600'
-          : 'mt-3 text-sm text-green-700'
+          ? 'mt-3 text-sm text-danger-fg'
+          : 'mt-3 text-sm text-success-fg'
       }
     >
       {children}
@@ -94,7 +111,7 @@ function StepUpPanel({ onCancel, onVerified }: { onCancel: () => void; onVerifie
   const hasCode = !!user?.mfa_enabled
   const hasPasskey = supported && (passkeys.data?.length ?? 0) > 0
 
-  async function prove(run: () => Promise<void>) {
+  async function prove(run: () => Promise<unknown>) {
     setError('')
     setBusy(true)
     try {
@@ -113,13 +130,13 @@ function StepUpPanel({ onCancel, onVerified }: { onCancel: () => void; onVerifie
     <div
       role="group"
       aria-labelledby={titleId}
-      className="mt-4 space-y-3 rounded-md border border-amber-300 bg-amber-50 p-3"
+      className="mt-4 space-y-3 rounded-md border border-warning-border bg-warning-soft p-3"
     >
       <div>
-        <h3 id={titleId} className="text-sm font-semibold text-gray-900">
+        <h3 id={titleId} className="text-sm font-semibold text-fg">
           Verify your second factor
         </h3>
-        <p className="mt-0.5 text-xs text-gray-600">
+        <p className="mt-0.5 text-xs text-fg-muted">
           This account already has a second factor. Verify with it before changing it, and what you
           were doing will carry on.
         </p>
@@ -134,7 +151,7 @@ function StepUpPanel({ onCancel, onVerified }: { onCancel: () => void; onVerifie
           }}
         >
           <div className="min-w-[12rem] flex-1">
-            <label htmlFor={codeId} className="mb-1 block text-xs font-medium text-gray-700">
+            <label htmlFor={codeId} className="mb-1 block text-xs font-medium text-fg-soft">
               Code from your authenticator app
             </label>
             <Input
@@ -165,7 +182,7 @@ function StepUpPanel({ onCancel, onVerified }: { onCancel: () => void; onVerifie
       )}
 
       {!hasCode && !hasPasskey && !passkeys.isLoading && (
-        <p className="text-sm text-gray-600">
+        <p className="text-sm text-fg-muted">
           There is nothing here to verify with. Ask an administrator to reset your second factor.
         </p>
       )}
@@ -205,6 +222,33 @@ function useStepUp() {
   }
 }
 
+// ── The box: also end the connected apps ─────────────────────────────────────
+
+// Ticked to begin with: somebody who changes a password, or ends every
+// session, is usually doing it because something may be wrong, and an app that
+// keeps working through that is the thing they would least expect.
+function DisconnectAppsBox({ id, checked, onChange }: { id: string; checked: boolean; onChange: (v: boolean) => void }) {
+  const hint = `${id}-hint`
+  return (
+    <div className="flex items-start gap-2">
+      <input
+        id={id}
+        type="checkbox"
+        aria-describedby={hint}
+        className="mt-0.5 h-4 w-4 shrink-0 rounded border-border-strong text-primary focus:ring-ring"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <div className="text-sm">
+        <label htmlFor={id} className="font-medium text-fg">Also disconnect connected apps</label>
+        <p id={hint} className="text-xs text-fg-faint">
+          AI assistants you allowed to act as you stop working at once, and ask you again to reconnect.
+        </p>
+      </div>
+    </div>
+  )
+}
+
 // ── Password ──────────────────────────────────────────────────────────────────
 
 function PasswordSection() {
@@ -213,10 +257,20 @@ function PasswordSection() {
   const [confirm, setConfirm] = useState('')
   const [error, setError] = useState('')
   const [done, setDone] = useState(false)
+  const qc = useQueryClient()
+  // Offered while connecting is on or an app is still held (see useMyConnections).
+  // Nothing about it is sent otherwise, as before.
+  const apps = useMyConnections()
+  const [disconnectApps, setDisconnectApps] = useState(true)
+  const boxId = useId()
+  // What the last change did, for the sentence after it.
+  const [endedApps, setEndedApps] = useState(false)
 
   const change = useMutation({
-    mutationFn: () => changePassword(current, next),
+    mutationFn: () => (apps.involved ? changePassword(current, next, disconnectApps) : changePassword(current, next)),
     onSuccess: () => {
+      setEndedApps(apps.involved && disconnectApps && apps.list.length > 0)
+      if (apps.involved && disconnectApps) void qc.invalidateQueries({ queryKey: MY_CONNECTIONS_KEY })
       setDone(true)
       setCurrent('')
       setNext('')
@@ -246,7 +300,7 @@ function PasswordSection() {
     >
       <form onSubmit={submit} className="max-w-sm space-y-3">
         <div>
-          <label htmlFor="current-password" className="mb-1 block text-xs font-medium text-gray-700">
+          <label htmlFor="current-password" className="mb-1 block text-xs font-medium text-fg-soft">
             Current password
           </label>
           <Input
@@ -259,7 +313,7 @@ function PasswordSection() {
           />
         </div>
         <div>
-          <label htmlFor="new-password" className="mb-1 block text-xs font-medium text-gray-700">
+          <label htmlFor="new-password" className="mb-1 block text-xs font-medium text-fg-soft">
             New password
           </label>
           <Input
@@ -272,7 +326,7 @@ function PasswordSection() {
           />
         </div>
         <div>
-          <label htmlFor="confirm-password" className="mb-1 block text-xs font-medium text-gray-700">
+          <label htmlFor="confirm-password" className="mb-1 block text-xs font-medium text-fg-soft">
             Confirm new password
           </label>
           <Input
@@ -284,11 +338,12 @@ function PasswordSection() {
             required
           />
         </div>
+        {apps.involved && <DisconnectAppsBox id={boxId} checked={disconnectApps} onChange={setDisconnectApps} />}
         <Button type="submit" disabled={change.isPending}>
           {change.isPending ? 'Changing…' : 'Change password'}
         </Button>
         <Notice kind="error">{error}</Notice>
-        {done && <Notice kind="ok">Password changed.</Notice>}
+        {done && <Notice kind="ok">{endedApps ? 'Password changed. Your connected apps were disconnected.' : 'Password changed.'}</Notice>}
       </form>
     </Section>
   )
@@ -315,7 +370,7 @@ function PasskeyRow({ p, onRemove }: { p: Passkey; onRemove: (p: Passkey) => voi
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1 py-3">
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
-          <span className="truncate text-sm font-medium text-gray-900" title={labelFor(p)}>{labelFor(p)}</span>
+          <span className="truncate text-sm font-medium text-fg" title={labelFor(p)}>{labelFor(p)}</span>
           {/* backup_eligible, not backup_state: a key that CAN sync and
               currently is not is still a synced credential, and that is the
               distinction the phishing-resistance claim turns on. */}
@@ -323,7 +378,7 @@ function PasskeyRow({ p, onRemove }: { p: Passkey; onRemove: (p: Passkey) => voi
             {p.backup_eligible ? 'Synced' : 'This device only'}
           </Badge>
         </div>
-        <p className="mt-0.5 text-xs text-gray-500">
+        <p className="mt-0.5 text-xs text-fg-faint">
           Added {new Date(p.created_at).toLocaleDateString()}
           {' · '}
           {p.last_used_at ? `last used ${new Date(p.last_used_at).toLocaleDateString()}` : 'never used'}
@@ -332,7 +387,7 @@ function PasskeyRow({ p, onRemove }: { p: Passkey; onRemove: (p: Passkey) => voi
       <Button
         variant="ghost"
         size="sm"
-        className="text-red-600 hover:bg-red-50 hover:text-red-700"
+        className="text-danger-fg hover:bg-danger-soft hover:text-danger-fg-strong"
         onClick={() => onRemove(p)}
         aria-label={`Remove ${labelFor(p)}`}
       >
@@ -342,20 +397,41 @@ function PasskeyRow({ p, onRemove }: { p: Passkey; onRemove: (p: Passkey) => voi
   )
 }
 
+type Flags = { sessions: boolean; apps: boolean }
+const NO_FLAGS: Flags = { sessions: false, apps: false }
+
 function PasskeySection() {
   const qc = useQueryClient()
+  const apps = useMyConnections()
+  const notice = useFactorChangeNotice()
   const [name, setName] = useState('')
+  const [addApps, setAddApps] = useState(false)
   const [error, setError] = useState('')
   const [pending, setPending] = useState<Passkey | null>(null)
+  const [flags, setFlags] = useState<Flags>(NO_FLAGS)
+  const [removeError, setRemoveError] = useState('')
   const supported = browserSupportsPasskeys()
   const stepUp = useStepUp()
+  const user = useAuthStore((s) => s.user)
+  const setUser = useAuthStore((s) => s.setUser)
 
   const passkeys = useQuery({ queryKey: ['passkeys'], queryFn: listPasskeys, enabled: supported })
 
   const add = useMutation({
-    mutationFn: () => addPasskey(name.trim()),
-    onSuccess: () => {
+    mutationFn: () => addPasskey(name.trim(), ...flagArgs({ disconnectApps: addApps })),
+    onSuccess: (res) => {
+      // The list as it was before this key: the account's first factor if it
+      // held no key and no authenticator. A first factor ends the sessions that
+      // did not use a second step; a later add ends none.
+      const first = !user?.mfa_enabled && (passkeys.data ?? []).length === 0
+      notice.show({
+        change: 'added', first, from: '', sessionsEnded: res.sessions_ended, sessionsBox: false, lastFactor: false,
+        appsEnded: addApps && apps.list.length > 0,
+      })
       setName('')
+      setAddApps(false)
+      // A passkey is a way to confirm it is you: the notice has done its job.
+      if (user?.needs_backup_factor) setUser({ ...user, needs_backup_factor: false })
       qc.invalidateQueries({ queryKey: ['passkeys'] })
     },
     onError: (err) => {
@@ -369,10 +445,43 @@ function PasskeySection() {
   })
 
   const remove = useMutation({
-    mutationFn: (p: Passkey) => removePasskey(p.id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['passkeys'] }),
-    onError: (err, p) => {
-      if (stepUp.offer(err, () => remove.mutate(p))) return
+    mutationFn: ({ p, f }: { p: Passkey; f: Flags }) =>
+      removePasskey(p.id, ...flagArgs({ disconnectOtherSessions: f.sessions, disconnectApps: f.apps })),
+    onSuccess: (res, { p, f }) => {
+      void qc.invalidateQueries({ queryKey: ['passkeys'] })
+      setPending(null)
+      // The account's last factor went and this session's role requires one:
+      // the sign-in page asks for a new one, and says so.
+      if (res.mfa_enrollment_needed || res.passkey_enrollment_needed) {
+        openEnrolNow(res.mfa_enrollment_needed ? 'enrol_now' : 'enrol_now_passkey')
+        return
+      }
+      // This session was the one that signed in with the key, and is now left
+      // needing a factor: the cleanup screen says what to do.
+      if (res.caller_restricted) {
+        openMfaCleanup({ removedPasskey: true })
+        return
+      }
+      notice.show({
+        change: 'removed',
+        first: false,
+        from: `"${labelFor(p)}"`,
+        sessionsEnded: res.sessions_ended,
+        sessionsBox: f.sessions,
+        appsEnded: f.apps && apps.list.length > 0,
+        lastFactor: (passkeys.data ?? []).length === 1 && !user?.mfa_enabled,
+        secondStepAtNextSignIn: !!res.second_step_at_next_sign_in,
+      })
+    },
+    onError: (err, { p, f }) => {
+      // A role's rule, refused: the dialog says so and stays open, nothing is removed.
+      const refusal = refusalCopy(extractErrorCode(err))
+      if (refusal) {
+        setRemoveError(refusal)
+        return
+      }
+      setPending(null)
+      if (stepUp.offer(err, () => remove.mutate({ p, f }))) return
       setError(extractError(err))
     },
   })
@@ -387,7 +496,7 @@ function PasskeySection() {
         title="Passkeys"
         description="Sign in with your fingerprint, face, screen lock or a security key."
       >
-        <p className="text-sm text-gray-500">
+        <p className="text-sm text-fg-faint">
           Passkeys are not available on this instance. Ask an administrator, who can see why under the
           security warnings.
         </p>
@@ -402,7 +511,7 @@ function PasskeySection() {
         title="Passkeys"
         description="Sign in with your fingerprint, face, screen lock or a security key."
       >
-        <p className="text-sm text-gray-500">
+        <p className="text-sm text-fg-faint">
           This browser does not support passkeys.
         </p>
       </Section>
@@ -410,6 +519,12 @@ function PasskeySection() {
   }
 
   const list = passkeys.data ?? []
+
+  function openRemove(p: Passkey) {
+    setFlags(NO_FLAGS)
+    setRemoveError('')
+    setPending(p)
+  }
 
   return (
     <Section
@@ -420,11 +535,11 @@ function PasskeySection() {
       {passkeys.isLoading ? (
         <Spinner />
       ) : list.length === 0 ? (
-        <p className="text-sm text-gray-500">No passkeys yet.</p>
+        <p className="text-sm text-fg-faint">No passkeys yet.</p>
       ) : (
         <ul className="divide-y">
           {list.map((p) => (
-            <PasskeyRow key={p.id} p={p} onRemove={setPending} />
+            <PasskeyRow key={p.id} p={p} onRemove={openRemove} />
           ))}
         </ul>
       )}
@@ -438,7 +553,7 @@ function PasskeySection() {
         }}
       >
         <div className="min-w-[12rem] flex-1">
-          <label htmlFor="passkey-name" className="mb-1 block text-xs font-medium text-gray-700">
+          <label htmlFor="passkey-name" className="mb-1 block text-xs font-medium text-fg-soft">
             Name this key
           </label>
           <Input
@@ -448,27 +563,52 @@ function PasskeySection() {
             placeholder="Work laptop"
           />
         </div>
+        {apps.list.length > 0 && (
+          <div className="w-full">
+            <AppsBox apps={apps.list} checked={addApps} onChange={setAddApps} />
+          </div>
+        )}
         <Button type="submit" disabled={add.isPending}>
           {add.isPending ? 'Waiting for your key…' : 'Add a passkey'}
         </Button>
       </form>
       <Notice kind="error">{error}</Notice>
+      {notice.outcome && <FactorChangeNotice outcome={notice.outcome} />}
       {stepUp.panel}
 
       <ConfirmDialog
         open={pending !== null}
-        onOpenChange={(open) => !open && setPending(null)}
+        onOpenChange={(open) => {
+          if (!open) setPending(null)
+        }}
         title="Remove this passkey?"
         description={
-          pending
-            ? `"${labelFor(pending)}" will stop working for signing in. This cannot be undone.`
-            : undefined
+          pending ? (
+            <>
+              <p>{`"${labelFor(pending)}" will stop working for signing in. This cannot be undone.`}</p>
+              <p className="mt-2">
+                Other sessions that signed in with this passkey are signed out.
+              </p>
+              <p className="mt-2">{OWN_PASSKEY_LINE}</p>
+              <p className="mt-2">{PASSWORD_ONLY_LINE}</p>
+              {(passkeys.data ?? []).length === 1 && !user?.mfa_enabled && (
+                <p className="mt-2">{LAST_FACTOR_REQUIRED_HINT}</p>
+              )}
+              <div className="mt-3 space-y-3">
+                <SessionsBox checked={flags.sessions} onChange={(v) => setFlags({ ...flags, sessions: v })} />
+                {apps.list.length > 0 && (
+                  <AppsBox apps={apps.list} checked={flags.apps} onChange={(v) => setFlags({ ...flags, apps: v })} />
+                )}
+              </div>
+            </>
+          ) : undefined
         }
         confirmLabel="Remove"
         destructive
+        isPending={remove.isPending}
+        error={removeError || undefined}
         onConfirm={() => {
-          if (pending) remove.mutate(pending)
-          setPending(null)
+          if (pending) remove.mutate({ p: pending, f: flags })
         }}
       />
     </Section>
@@ -485,15 +625,37 @@ function AuthenticatorSection() {
   const [qr, setQR] = useState('')
   const [code, setCode] = useState('')
   const [error, setError] = useState('')
+  const [sessions, setSessions] = useState(false)
+  const [apps, setApps] = useState(false)
   const stepUp = useStepUp()
+  const qc = useQueryClient()
+  const held = useMyConnections()
+  const notice = useFactorChangeNotice()
+  // An account with an app is replacing it: the form says so and offers the sessions box.
+  const replacing = !!user?.mfa_enabled
 
   const confirm = useMutation({
-    mutationFn: () => enrollMFAConfirm(code),
-    onSuccess: () => {
+    mutationFn: () => enrollMFAConfirm(code, ...flagArgs({ disconnectOtherSessions: sessions, disconnectApps: apps })),
+    onSuccess: (res) => {
+      if (res.caller_restricted) {
+        openMfaCleanup({ removedPasskey: false })
+        return
+      }
+      // The first factor is an app added to an account that holds no passkey either.
+      const passkeys = (qc.getQueryData<Passkey[]>(['passkeys']) ?? []).length
+      notice.show({
+        change: res.replaced ? 'replaced' : 'added',
+        first: !res.replaced && passkeys === 0,
+        from: 'your old authenticator app',
+        sessionsEnded: res.sessions_ended,
+        sessionsBox: sessions,
+        appsEnded: apps && held.list.length > 0,
+        lastFactor: false,
+      })
       setSecret('')
       setQR('')
       setCode('')
-      if (user) setUser({ ...user, mfa_enabled: true })
+      if (user) setUser({ ...user, mfa_enabled: true, needs_backup_factor: false })
     },
     onError: (err) => setError(extractError(err)),
   })
@@ -505,6 +667,9 @@ function AuthenticatorSection() {
       const { secret, qr_data_url } = await enrollMFAStart()
       setSecret(secret)
       setQR(qr_data_url)
+      // Each time the form opens, both boxes start unticked.
+      setSessions(false)
+      setApps(false)
     } catch (err) {
       if (!stepUp.offer(err, () => void start())) setError(extractError(err))
     } finally {
@@ -518,16 +683,12 @@ function AuthenticatorSection() {
       title="Authenticator app"
       description="A six-digit code from an app on your phone."
     >
-      {user?.mfa_enabled ? (
+      {user?.mfa_enabled && !secret ? (
         <div className="flex flex-wrap items-center gap-3">
           <Badge variant="success">Set up</Badge>
-          {/* There is deliberately no button here. Nothing in the API removes
-              an authenticator, because an account's second factor should not
-              be strippable by whoever is holding the session. An
-              administrator resets it with `/app/server reset-factors`. */}
-          <p className="text-xs text-gray-500">
-            To replace it, ask an administrator to reset your second factor.
-          </p>
+          <Button variant="outline" onClick={start} disabled={starting}>
+            {starting ? 'Starting…' : 'Replace authenticator app'}
+          </Button>
         </div>
       ) : secret ? (
         <form
@@ -538,13 +699,19 @@ function AuthenticatorSection() {
             confirm.mutate()
           }}
         >
-          <p className="text-sm text-gray-600">Scan this with your authenticator app:</p>
+          {replacing && (
+            <>
+              <p className="text-sm text-fg-muted">{REPLACE_LINE}</p>
+              <p className="text-sm text-fg-muted">{PASSWORD_ONLY_LINE}</p>
+            </>
+          )}
+          <p className="text-sm text-fg-muted">Scan this with your authenticator app:</p>
           {qr && <img src={qr} alt="Scan this code with your authenticator app" className="h-44 w-44" />}
-          <p className="text-xs text-gray-500">
+          <p className="text-xs text-fg-faint">
             Or enter this code by hand: <code className="font-mono">{secret}</code>
           </p>
           <div>
-            <label htmlFor="totp-code" className="mb-1 block text-xs font-medium text-gray-700">
+            <label htmlFor="totp-code" className="mb-1 block text-xs font-medium text-fg-soft">
               Enter the six-digit code to finish
             </label>
             <Input
@@ -556,8 +723,10 @@ function AuthenticatorSection() {
               required
             />
           </div>
+          {replacing && <SessionsBox checked={sessions} onChange={setSessions} />}
+          {held.list.length > 0 && <AppsBox apps={held.list} checked={apps} onChange={setApps} />}
           <Button type="submit" disabled={confirm.isPending}>
-            {confirm.isPending ? 'Checking…' : 'Finish setup'}
+            {confirm.isPending ? 'Checking…' : replacing ? 'Finish replacing' : 'Finish setup'}
           </Button>
         </form>
       ) : (
@@ -566,7 +735,102 @@ function AuthenticatorSection() {
         </Button>
       )}
       <Notice kind="error">{error}</Notice>
+      {notice.outcome && <FactorChangeNotice outcome={notice.outcome} />}
       {stepUp.panel}
+    </Section>
+  )
+}
+
+// ── Sign out everywhere ───────────────────────────────────────────────────────
+
+// The server ends the apps and the sessions in one transaction: when it cannot,
+// nothing ends. Say so: the person must not walk away believing they were
+// signed out.
+function signOutError(err: unknown): string {
+  if (extractErrorCode(err) === 'apps_not_disconnected') {
+    return 'Your connected apps could not be disconnected. Nobody was signed out: every session, and every app, still works. Try again, or disconnect the apps one by one under Connected apps.'
+  }
+  return extractError(err)
+}
+
+function SignOutEverywhereSection() {
+  const clear = useAuthStore((s) => s.clear)
+  const [open, setOpen] = useState(false)
+  const user = useAuthStore((s) => s.user)
+  // The same read the API keys section makes (one request), so the link is
+  // offered exactly when that section is on the page.
+  const keys = useQuery({ queryKey: ['me', 'api-keys'], queryFn: listMyAPIKeys, enabled: user !== null })
+  const hasKeys = showsApiKeys(user, keys)
+  const apps = useMyConnections()
+  const [disconnectApps, setDisconnectApps] = useState(true)
+  const boxId = useId()
+  // The end-unverified action stays here after a factor change's step is closed.
+  // Offered only when the account holds a second factor to be unverified against.
+  const passkeys = useQuery({ queryKey: ['passkeys'], queryFn: listPasskeys, enabled: user !== null && browserSupportsPasskeys() })
+  const hasSecondFactor = !!user?.mfa_enabled || (passkeys.data?.length ?? 0) > 0
+
+  const revoke = useMutation({
+    mutationFn: () => (apps.involved ? revokeAllSessions({ disconnectApps }) : revokeAllSessions()),
+    onSuccess: () => {
+      // Every session is gone, this one too: the same tidy-up as signing out.
+      clearDismissedNotices()
+      forgetReturnTo()
+      clear()
+      window.location.href = '/login'
+    },
+  })
+
+  return (
+    <Section
+      icon={<LogOutIcon className="h-4 w-4" />}
+      title="Sign out everywhere"
+      description="For a session you did not end, or a device you no longer have."
+    >
+      {hasSecondFactor && (
+        <div className="mb-4 space-y-2">
+          <p className="text-xs text-fg-faint">
+            Ends every session that did not use a second factor the account holds now, including this one if it did not.
+          </p>
+          <EndUnverifiedControl />
+        </div>
+      )}
+      <Button
+        variant="outline"
+        onClick={() => {
+          revoke.reset()
+          // Ticked again each time it is asked, whatever it was left at.
+          setDisconnectApps(true)
+          setOpen(true)
+        }}
+      >
+        Sign out everywhere
+      </Button>
+      <ConfirmDialog
+        open={open}
+        onOpenChange={(next) => { if (!revoke.isPending) setOpen(next) }}
+        title="Sign out everywhere?"
+        description={
+          <>
+            Ends every session, including this one. API keys are not affected; manage them under{' '}
+            {hasKeys ? (
+              <a href="#api-keys" className="text-link underline" onClick={() => setOpen(false)}>API keys</a>
+            ) : (
+              'API keys'
+            )}
+            .
+            {apps.involved && (
+              <span className="mt-3 block">
+                <DisconnectAppsBox id={boxId} checked={disconnectApps} onChange={setDisconnectApps} />
+              </span>
+            )}
+          </>
+        }
+        confirmLabel="Sign out everywhere"
+        destructive
+        isPending={revoke.isPending}
+        error={revoke.isError ? signOutError(revoke.error) : undefined}
+        onConfirm={() => revoke.mutate()}
+      />
     </Section>
   )
 }
@@ -578,14 +842,22 @@ export function AccountPage() {
     <Layout>
       <div className="space-y-6">
         <div>
-          <h1 className="text-xl font-semibold text-gray-900">Your account</h1>
-          <p className="mt-1 text-sm text-gray-500">{user?.email}</p>
+          <h1 className="text-xl font-semibold text-fg">Your account</h1>
+          <p className="mt-1 text-sm text-fg-faint">{user?.email}</p>
         </div>
+        {user?.needs_backup_factor && (
+          <div role="note" className="rounded-md border border-warning-border bg-warning-soft px-4 py-3 text-sm text-warning-fg-strong">
+            Add an authenticator app or a passkey, so you can confirm it&apos;s you if your identity provider is unavailable.
+          </div>
+        )}
+        <AppearanceSection />
         <EmailNotificationsSection />
         <PasswordSection />
         <PasskeySection />
         <AuthenticatorSection />
+        <SignOutEverywhereSection />
         <ApiKeysSection />
+        <ConnectedAppsSection />
       </div>
     </Layout>
   )

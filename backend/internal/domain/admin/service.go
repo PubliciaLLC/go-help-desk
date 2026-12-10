@@ -3,15 +3,20 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/antivirus"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
@@ -89,15 +94,58 @@ func (s *Service) ReopenWindowDays(ctx context.Context) int {
 	return v
 }
 
-// SAMLEnabled returns whether SAML authentication is enabled.
+// SAMLEnabled returns whether SAML authentication is enabled. For display
+// only (providers, signup status, warnings); a sign-in decision reads
+// ReadSAMLEnabled, which answers an error for a read that fails.
 func (s *Service) SAMLEnabled(ctx context.Context) bool {
-	v, _ := s.GetBool(ctx, KeySAMLEnabled)
+	v, _ := s.ReadSAMLEnabled(ctx)
 	return v
 }
 
+// ReadSAMLEnabled is SAMLEnabled for a sign-in decision: a read that fails is
+// an error, not "off".
+func (s *Service) ReadSAMLEnabled(ctx context.Context) (bool, error) {
+	return s.readFlag(ctx, KeySAMLEnabled)
+}
+
+// readFlag and readList read a setting that a sign-in decides on. No row is
+// the default (off, none). A stored value that does not parse reads as it
+// always has (off, none). A read that FAILS is an error, never "off": an
+// unreadable restriction must not become no restriction.
+func (s *Service) readFlag(ctx context.Context, key string) (bool, error) {
+	raw, err := s.store.Get(ctx, key)
+	if errors.Is(err, ErrSettingNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("reading %s: %w", key, err)
+	}
+	var v bool
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return false, nil
+	}
+	return v, nil
+}
+
+func (s *Service) readList(ctx context.Context, key string) ([]string, error) {
+	raw, err := s.store.Get(ctx, key)
+	if errors.Is(err, ErrSettingNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w", key, err)
+	}
+	var list []string
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, nil
+	}
+	return list, nil
+}
+
 // SetSAMLEnabled persists whether SAML authentication is enabled — read by
-// user.IsLocalAuthAllowed to decide whether non-admins keep password login
-// once SAML is configured (a stricter posture an operator opts into
+// user.MaySignInWithoutSAML (through IsLocalAuthAllowed for passwords, and
+// directly on the OIDC callback) to decide whether non-admins keep password
+// and OIDC sign-in once SAML is configured (a stricter posture an operator opts into
 // separately from whether SAML itself is configured at all). #304 first
 // treated this as also gating whether the SAML middleware loads, the way
 // oidc_enabled gates OIDC — that conflated two different questions under
@@ -218,6 +266,19 @@ func (s *Service) SetSAMLConfig(ctx context.Context, metadataURL, certPEM, keyPE
 	return nil
 }
 
+// SetSAMLSPPair stores a generated SAML service-provider certificate and key,
+// with the audit entry that records it, in one transaction. With ifAbsent it
+// writes only when neither is stored yet and reports whether it did: a first
+// save yields to a pair another server stored a moment earlier. Without it the
+// pair replaces the stored one (a regeneration).
+func (s *Service) SetSAMLSPPair(ctx context.Context, certPEM, keyPEM string, ifAbsent bool, e audit.Entry) (bool, error) {
+	w, ok := s.store.(SPPairStore)
+	if !ok {
+		return false, errors.New("the settings store cannot write the SAML SP pair atomically")
+	}
+	return w.SetSAMLSPPair(ctx, certPEM, keyPEM, ifAbsent, e)
+}
+
 // GetSAMLMetadataXML returns the pasted IdP metadata, or "" when the metadata
 // is given by URL or not at all.
 func (s *Service) GetSAMLMetadataXML(ctx context.Context) string {
@@ -234,9 +295,24 @@ func (s *Service) SetSAMLMetadataXML(ctx context.Context, xml string) error {
 }
 
 // GuestSubmissionEnabled returns whether unauthenticated ticket submission is allowed.
+// For display only: a decision reads ReadGuestSubmission or ReadGuestSwitches, which
+// return the read error.
 func (s *Service) GuestSubmissionEnabled(ctx context.Context) bool {
 	v, _ := s.GetBool(ctx, KeyGuestSubmissionEnabled)
 	return v
+}
+
+// MCPEnabled reports whether the MCP endpoint answers. A setting with no row is on,
+// so an install that never saw it is unchanged; only a stored false is off. A read
+// that fails for any other reason (a database fault, a value that is not a
+// boolean) is an error, not an answer: the caller must not read an outage as
+// either "on" or "off".
+func (s *Service) MCPEnabled(ctx context.Context) (bool, error) {
+	v, err := s.GetBool(ctx, KeyMCPEnabled)
+	if errors.Is(err, ErrSettingNotFound) {
+		return true, nil
+	}
+	return v, err
 }
 
 // GuestAttachmentsEnabled reports whether a guest may attach files from the web
@@ -251,19 +327,57 @@ func (s *Service) GuestAttachmentsEnabled(ctx context.Context) bool {
 	if !s.GuestSubmissionEnabled(ctx) {
 		return false
 	}
+	return s.GuestUploadsSwitch(ctx)
+}
+
+// GuestUploadsSwitch is guest_attachments_enabled alone. It governs the guest's
+// own link, which reads it through GuestAttachmentsEnabled. A copy's upload,
+// through its link or signed in, does not read it: it is governed by
+// TicketCCAttachmentsEnabled (S8).
+func (s *Service) GuestUploadsSwitch(ctx context.Context) bool {
 	v, _ := s.GetBool(ctx, KeyGuestAttachmentsEnabled)
+	return v
+}
+
+// UsersShowItems, GuestsShowTypes and GuestsShowItems are the stored values of
+// the three #711 switches: off unless saved, upgrades included. They are not
+// what a caller sees; that is catalogue.VisibleLevels, which combines them with
+// guest submission and with each other. Nothing else should read them.
+func (s *Service) UsersShowItems(ctx context.Context) bool {
+	v, _ := s.GetBool(ctx, KeyUsersShowItems)
+	return v
+}
+
+func (s *Service) GuestsShowTypes(ctx context.Context) bool {
+	v, _ := s.GetBool(ctx, KeyGuestsShowTypes)
+	return v
+}
+
+func (s *Service) GuestsShowItems(ctx context.Context) bool {
+	v, _ := s.GetBool(ctx, KeyGuestsShowItems)
 	return v
 }
 
 // GuestAttachmentMaxMB is a guest's per-file maximum in megabytes (#445), 1 to
 // 100, 5 until an administrator says otherwise. Unset, unreadable or out of
 // range reads as the default: a damaged row must not quietly lift the cap.
-// The instance-wide attachment maximum still applies on top; the handler takes
-// the lower of the two.
+// The instance-wide attachment maximum (AttachmentMaxMB, #673) still applies on
+// top; the handler takes the lower of the two.
 func (s *Service) GuestAttachmentMaxMB(ctx context.Context) int {
 	v, err := s.GetInt(ctx, KeyGuestAttachmentMaxMB)
 	if err != nil || !ValidGuestAttachmentMaxMB(v) {
 		return GuestAttachmentMaxMBDefault
+	}
+	return v
+}
+
+// AttachmentMaxMB is the instance-wide per-file maximum in megabytes (#673),
+// 1 to 100, 25 by default. Unset, unreadable or out of range reads as the
+// default: a damaged row must not quietly lift the limit or drop it to zero.
+func (s *Service) AttachmentMaxMB(ctx context.Context) int {
+	v, err := s.GetInt(ctx, KeyAttachmentMaxMB)
+	if err != nil || !ValidAttachmentMaxMB(v) {
+		return AttachmentMaxMBDefault
 	}
 	return v
 }
@@ -289,6 +403,147 @@ func (s *Service) GuestAttachmentUploadsPerHour(ctx context.Context) int {
 	return v
 }
 
+// GuestCCEnabled reports whether guests may be copy recipients while guest
+// submission is off (1.3.0). Absent reads as off, so an upgrade changes nothing.
+func (s *Service) GuestCCEnabled(ctx context.Context) bool {
+	v, _ := s.GetBool(ctx, KeyGuestCCEnabled)
+	return v
+}
+
+// TicketCCEnabled is the master switch for copy recipients of every kind.
+// Absent reads as off.
+func (s *Service) TicketCCEnabled(ctx context.Context) bool {
+	v, _ := s.GetBool(ctx, KeyTicketCCEnabled)
+	return v
+}
+
+// TicketCCAttachmentsEnabled is whether a copy recipient may upload files,
+// through its own link or signed in. Absent reads as off, so an upgrade changes
+// nothing.
+func (s *Service) TicketCCAttachmentsEnabled(ctx context.Context) bool {
+	v, _ := s.GetBool(ctx, KeyTicketCCAttachmentsEnabled)
+	return v
+}
+
+// GuestSwitches are the five switches that decide what a guest link, a copy and a
+// copy's mail may do, read together.
+type GuestSwitches struct {
+	Submission   bool // guest_submission_enabled
+	GuestCC      bool // guest_cc_enabled
+	TicketCC     bool // ticket_cc_enabled
+	CCUploads    bool // ticket_cc_attachments_enabled
+	GuestUploads bool // guest_attachments_enabled, the switch alone
+}
+
+// Position is the guest position the two guest switches give. See PositionOf.
+func (g GuestSwitches) Position() GuestPosition { return PositionOf(g.Submission, g.GuestCC) }
+
+// guestSwitchKeys are the keys ReadGuestSwitches reads, in one statement.
+var guestSwitchKeys = []string{
+	KeyGuestSubmissionEnabled, KeyGuestCCEnabled, KeyTicketCCEnabled,
+	KeyTicketCCAttachmentsEnabled, KeyGuestAttachmentsEnabled,
+}
+
+// ReadGuestSubmission reads guest_submission_enabled alone, for the public guest
+// routes that decide on it and nothing else (one key, not the batch). A key with
+// no row, or a value that is not a boolean, is off. A read that fails is an error.
+func (s *Service) ReadGuestSubmission(ctx context.Context) (bool, error) {
+	raw, err := s.store.Get(ctx, KeyGuestSubmissionEnabled)
+	if errors.Is(err, ErrSettingNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("reading guest_submission_enabled: %w", err)
+	}
+	var v bool
+	if json.Unmarshal(raw, &v) != nil {
+		return false, nil
+	}
+	return v, nil
+}
+
+// ReadGuestSwitches reads the five guest switches together. A key with no row, or
+// a value that is not a boolean, is off, as on every other path. A read that
+// fails is an error, never "off": a decision that reads it must answer the fault.
+func (s *Service) ReadGuestSwitches(ctx context.Context) (GuestSwitches, error) {
+	snap, err := s.Snapshot(ctx, guestSwitchKeys...)
+	if err != nil {
+		return GuestSwitches{}, fmt.Errorf("reading the guest switches: %w", err)
+	}
+	return GuestSwitches{
+		Submission:   snap.bool(ctx, KeyGuestSubmissionEnabled),
+		GuestCC:      snap.bool(ctx, KeyGuestCCEnabled),
+		TicketCC:     snap.bool(ctx, KeyTicketCCEnabled),
+		CCUploads:    snap.bool(ctx, KeyTicketCCAttachmentsEnabled),
+		GuestUploads: snap.bool(ctx, KeyGuestAttachmentsEnabled),
+	}, nil
+}
+
+// TicketCCMaxPerTicket is the most CCs one ticket may hold, 1 to 25, 10 by
+// default. Unset, unreadable or out of range reads as the default.
+func (s *Service) TicketCCMaxPerTicket(ctx context.Context) int {
+	v, err := s.GetInt(ctx, KeyTicketCCMaxPerTicket)
+	if err != nil || !ValidTicketCCMaxPerTicket(v) {
+		return TicketCCMaxPerTicketDefault
+	}
+	return v
+}
+
+// TicketCCAddsPerHour is how many CCs one person may add in an hour, 1 to 50,
+// 10 by default, with the same fallback.
+func (s *Service) TicketCCAddsPerHour(ctx context.Context) int {
+	v, err := s.GetInt(ctx, KeyTicketCCAddsPerHour)
+	if err != nil || !ValidTicketCCAddsPerHour(v) {
+		return TicketCCAddsPerHourDefault
+	}
+	return v
+}
+
+// TicketCCNewPerAddressPerDay is how many times a requester may copy one new
+// address across the help desk in a day, 1 to 20, 3 by default, with the same
+// fallback.
+func (s *Service) TicketCCNewPerAddressPerDay(ctx context.Context) int {
+	v, err := s.GetInt(ctx, KeyTicketCCNewPerAddressPerDay)
+	if err != nil || !ValidTicketCCNewPerAddressPerDay(v) {
+		return TicketCCNewPerAddressPerDayDefault
+	}
+	return v
+}
+
+// TicketCCGuestAddsPerDay is how many copies the whole guest side may add in a
+// day, 4 to 1000, 100 by default, with the same fallback.
+func (s *Service) TicketCCGuestAddsPerDay(ctx context.Context) int {
+	v, err := s.GetInt(ctx, KeyTicketCCGuestAddsPerDay)
+	if err != nil || !ValidTicketCCGuestAddsPerDay(v) {
+		return TicketCCGuestAddsPerDayDefault
+	}
+	return v
+}
+
+// GuestPosition is the one answer to "what may a guest do here" (1.3.0). Guest
+// submission implies CC links; copy recipients only is the position where guests
+// may be copied and use their links but may not file tickets.
+type GuestPosition string
+
+const (
+	GuestPositionOff        GuestPosition = "off"
+	GuestPositionCopyOnly   GuestPosition = "copy_recipients_only"
+	GuestPositionSubmission GuestPosition = "guest_submission"
+)
+
+// PositionOf derives the guest position from the two switches. It is the only
+// place that reads the pair: every caller asks for the position, not the switches.
+func PositionOf(submission, guestCC bool) GuestPosition {
+	switch {
+	case submission:
+		return GuestPositionSubmission
+	case guestCC:
+		return GuestPositionCopyOnly
+	default:
+		return GuestPositionOff
+	}
+}
+
 // TicketPrefix returns the configured tracking-number prefix, falling back to
 // the default when unset or invalid.
 func (s *Service) TicketPrefix(ctx context.Context) string {
@@ -299,6 +554,112 @@ func (s *Service) TicketPrefix(ctx context.Context) string {
 	return v
 }
 
+// ManyGetter is what a Store implements to read several settings in one
+// statement (Service.Snapshot). It is optional, as SPPairStore is: a Store
+// without it is read key by key. The map holds the keys that have a row and
+// only those.
+type ManyGetter interface {
+	GetMany(ctx context.Context, keys []string) (map[string][]byte, error)
+}
+
+// Snapshot is a handful of settings read together, for the caller that asks the
+// same few questions many times in one request (the request viewer). It answers
+// exactly as the Service's own readers do: a key with no row, or one that does
+// not parse, is off. It satisfies catalogue.Settings.
+//
+// A key the snapshot was not asked for is read from the store on demand, so a
+// forgotten key costs a read and is never wrongly answered "off".
+type Snapshot struct {
+	svc  *Service
+	vals map[string][]byte // every key asked for; a key with no row maps to nil
+}
+
+// Snapshot reads keys in one statement when the store can (ManyGetter), else
+// one read per key. A read that fails is an error on either path; it is not
+// "every setting is off". The one exception is a key with no row
+// (ErrSettingNotFound), which is the setting's default, off.
+func (s *Service) Snapshot(ctx context.Context, keys ...string) (Snapshot, error) {
+	vals := make(map[string][]byte, len(keys))
+	if mg, ok := s.store.(ManyGetter); ok {
+		got, err := mg.GetMany(ctx, keys)
+		if err != nil {
+			return Snapshot{}, fmt.Errorf("reading settings: %w", err)
+		}
+		for _, k := range keys {
+			vals[k] = got[k]
+		}
+		return Snapshot{svc: s, vals: vals}, nil
+	}
+	for _, k := range keys {
+		raw, err := s.store.Get(ctx, k)
+		if err != nil {
+			if !errors.Is(err, ErrSettingNotFound) {
+				return Snapshot{}, fmt.Errorf("reading setting %q: %w", k, err)
+			}
+			raw = nil
+		}
+		vals[k] = raw
+	}
+	return Snapshot{svc: s, vals: vals}, nil
+}
+
+func (n Snapshot) bool(ctx context.Context, key string) bool {
+	raw, asked := n.vals[key]
+	if !asked {
+		if n.svc == nil {
+			return false // the zero Snapshot: nothing was read, so nothing is on
+		}
+		v, _ := n.svc.GetBool(ctx, key)
+		return v
+	}
+	var v bool
+	if raw == nil || json.Unmarshal(raw, &v) != nil {
+		return false
+	}
+	return v
+}
+
+// GuestSubmissionEnabled, GuestsShowTypes, GuestsShowItems and UsersShowItems
+// are the stored values catalogue.VisibleLevels combines.
+func (n Snapshot) GuestSubmissionEnabled(ctx context.Context) bool {
+	return n.bool(ctx, KeyGuestSubmissionEnabled)
+}
+func (n Snapshot) GuestsShowTypes(ctx context.Context) bool { return n.bool(ctx, KeyGuestsShowTypes) }
+func (n Snapshot) GuestsShowItems(ctx context.Context) bool { return n.bool(ctx, KeyGuestsShowItems) }
+func (n Snapshot) UsersShowItems(ctx context.Context) bool  { return n.bool(ctx, KeyUsersShowItems) }
+func (n Snapshot) TicketCCEnabled(ctx context.Context) bool { return n.bool(ctx, KeyTicketCCEnabled) }
+func (n Snapshot) TicketCCAttachmentsEnabled(ctx context.Context) bool {
+	return n.bool(ctx, KeyTicketCCAttachmentsEnabled)
+}
+
+// TicketScopeEnforced is Service.TicketScopeEnforced from the snapshot: no row
+// is off, and a stored value that does not parse is on.
+func (n Snapshot) TicketScopeEnforced(ctx context.Context) bool {
+	raw, asked := n.vals[KeyTicketScopeEnforced]
+	if !asked {
+		if n.svc == nil {
+			return false
+		}
+		return n.svc.TicketScopeEnforced(ctx)
+	}
+	if raw == nil {
+		return false
+	}
+	return scopeEnforcedFrom(raw)
+}
+
+// scopeEnforcedFrom reads a stored ticket_scope_enforced. Off lifts the
+// boundary that keeps staff to their groups, so a value that is not a boolean
+// (damaged, hand-edited, null) reads as ON: failing closed costs staff some
+// tickets until somebody fixes the row, failing open shows them all.
+func scopeEnforcedFrom(raw []byte) bool {
+	var v *bool
+	if json.Unmarshal(raw, &v) != nil || v == nil {
+		return true
+	}
+	return *v
+}
+
 // TicketScopeEnforced reports whether staff ticket visibility is limited to
 // their group scope.
 //
@@ -307,9 +668,39 @@ func (s *Service) TicketPrefix(ctx context.Context) string {
 // has staff who can see every ticket. Turning that on during an upgrade would
 // hide tickets out from under people mid-conversation; an admin switches it on
 // once groups are configured.
+//
+// No row, or a row that cannot be read, is off. A row that is there and is not a
+// boolean is on (scopeEnforcedFrom): the one setting where a damaged value fails
+// closed.
 func (s *Service) TicketScopeEnforced(ctx context.Context) bool {
-	v, _ := s.GetBool(ctx, KeyTicketScopeEnforced)
-	return v
+	raw, err := s.store.Get(ctx, KeyTicketScopeEnforced)
+	if err != nil {
+		return false
+	}
+	return scopeEnforcedFrom(raw)
+}
+
+// AvailableQueueRoles returns the roles listed in available_queue_roles. A
+// missing or damaged row reads as none.
+func (s *Service) AvailableQueueRoles(ctx context.Context) []string {
+	raw, err := s.store.Get(ctx, KeyAvailableQueueRoles)
+	if err != nil {
+		return nil
+	}
+	var roles []string
+	if err := json.Unmarshal(raw, &roles); err != nil {
+		return nil
+	}
+	return roles
+}
+
+// AvailableQueueAllowed reports whether role may open the Available view. An
+// administrator always may; staff may only when the setting lists them.
+func (s *Service) AvailableQueueAllowed(ctx context.Context, role string) bool {
+	if role == "admin" {
+		return true
+	}
+	return role == "staff" && slices.Contains(s.AvailableQueueRoles(ctx), "staff")
 }
 
 // StaffCanViewTicketChangeHistory returns whether staff may see the
@@ -335,6 +726,44 @@ func (s *Service) StaffCanViewFollowAudit(ctx context.Context) bool {
 func (s *Service) StaffCanCreateAPIKeys(ctx context.Context) bool {
 	v, _ := s.GetBool(ctx, KeyStaffCanCreateAPIKeys)
 	return v
+}
+
+// MCPConnectionsEnabled returns whether people may connect AI assistants with
+// OAuth. Absent is off: an upgraded install has no row, and a feature that
+// hands out credentials must not start by itself. A row that is damaged or
+// cannot be read is off too. This is the setting alone; the server also needs a
+// usable BASE_URL and MCP itself on (Server.connectionsEffective).
+func (s *Service) MCPConnectionsEnabled(ctx context.Context) bool {
+	v, _ := s.ReadMCPConnectionsEnabled(ctx)
+	return v
+}
+
+// ReadMCPConnectionsEnabled is MCPConnectionsEnabled that says when it could not
+// read: absent is off with no error, and a read that fails or a value that is not
+// a boolean is off with the error. The /mcp path uses it, because there a
+// fault must be answered as a fault and not as "off".
+func (s *Service) ReadMCPConnectionsEnabled(ctx context.Context) (bool, error) {
+	v, err := s.GetBool(ctx, KeyMCPConnectionsEnabled)
+	if errors.Is(err, ErrSettingNotFound) {
+		return false, nil
+	}
+	return v, err
+}
+
+// MCPConnectionRedirectHosts returns the stored allow-list of places an
+// assistant may be sent back to, as the raw JSON written. present is false when
+// there is no row, which means no restriction. A read fault is an error and is
+// never reported as absent, so the caller can fail closed: an unreadable
+// restriction must not become no restriction.
+func (s *Service) MCPConnectionRedirectHosts(ctx context.Context) (raw []byte, present bool, err error) {
+	raw, err = s.store.Get(ctx, KeyMCPConnectionRedirectHosts)
+	if errors.Is(err, ErrSettingNotFound) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("reading %s: %w", KeyMCPConnectionRedirectHosts, err)
+	}
+	return raw, true, nil
 }
 
 // APIKeyMaxLifetimeYears is the longest a new API key may live, in years (1 to
@@ -427,6 +856,14 @@ func (s *Service) SLAEnabled(ctx context.Context) (bool, error) {
 	return s.GetBool(ctx, KeySLAEnabled)
 }
 
+// SLAAlertsEnabled returns whether the SLA sweep announces what it stamps
+// (#670), and any error reading the setting. The error is returned for the
+// reason SLAEnabled's is: the sweep skips its tick on a failed read rather than
+// stamp crossings silently, and logging belongs to the caller.
+func (s *Service) SLAAlertsEnabled(ctx context.Context) (bool, error) {
+	return s.GetBool(ctx, KeySLAAlertsEnabled)
+}
+
 // MFAEnabled returns whether MFA is available.
 func (s *Service) MFAEnabled(ctx context.Context) bool {
 	v, _ := s.GetBool(ctx, KeyMFAEnabled)
@@ -448,18 +885,56 @@ func (s *Service) MFAEnforcedRoles(ctx context.Context) []string {
 	return roles
 }
 
+// PasskeyRequiredRoles returns the roles (as lowercase strings) whose members
+// must finish every sign-in with a passkey (#616c). A missing or damaged row
+// reads as no roles.
+func (s *Service) PasskeyRequiredRoles(ctx context.Context) []string {
+	raw, err := s.store.Get(ctx, KeyPasskeyRequiredRoles)
+	if err != nil {
+		return nil
+	}
+	var roles []string
+	if err := json.Unmarshal(raw, &roles); err != nil {
+		return nil
+	}
+	return roles
+}
+
+// PasskeyRequiredFor returns true when MFA is globally enabled AND the role is
+// in the passkey-required list. Like the enforced list it is inert while
+// mfa_enabled is off. It does not know whether passkeys can be used on this
+// server (#494); the caller combines the two.
+func (s *Service) PasskeyRequiredFor(ctx context.Context, role string) (bool, error) {
+	on, err := s.readFlag(ctx, KeyMFAEnabled)
+	if err != nil || !on {
+		return false, err
+	}
+	passkey, err := s.readList(ctx, KeyPasskeyRequiredRoles)
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(passkey, role), nil
+}
+
 // MFARequiredFor returns true when MFA is globally enabled AND the given role
-// is in the enforced-roles list.
-func (s *Service) MFARequiredFor(ctx context.Context, role string) bool {
-	if !s.MFAEnabled(ctx) {
-		return false
+// is in the enforced-roles list or the passkey-required list: a role that must
+// use a passkey is a role whose MFA is enforced, and that is decided here, when
+// the settings are read, rather than by writing one list on behalf of the
+// other.
+func (s *Service) MFARequiredFor(ctx context.Context, role string) (bool, error) {
+	on, err := s.readFlag(ctx, KeyMFAEnabled)
+	if err != nil || !on {
+		return false, err
 	}
-	for _, r := range s.MFAEnforcedRoles(ctx) {
-		if r == role {
-			return true
-		}
+	enforced, err := s.readList(ctx, KeyMFAEnforcedRoles)
+	if err != nil {
+		return false, err
 	}
-	return false
+	passkey, err := s.readList(ctx, KeyPasskeyRequiredRoles)
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(enforced, role) || slices.Contains(passkey, role), nil
 }
 
 // ReopenTargetStatusName returns the name of the status tickets are moved to
@@ -516,32 +991,118 @@ func (s *Service) AuditMaskRequesterNames(ctx context.Context) string {
 	return v
 }
 
-// SiteName returns the configured site name, defaulting to "Go Help Desk".
+// DefaultSiteName is the site name until an administrator sets one.
+const DefaultSiteName = "Go Help Desk"
+
+// ErrSettingNotFound is what a Store's Get wraps when the key has no row: the
+// setting is unset, which is not a fault. Any other error from Get is.
+var ErrSettingNotFound = errors.New("setting not set")
+
+// ErrSecretUnreadable is what a Store's Get wraps when a secret setting is
+// stored but does not open: the value was damaged, moved, or sealed under
+// another SESSION_SECRET. It is not unset. Callers read it as unset, and the
+// settings warnings say why.
+var ErrSecretUnreadable = errors.New("secret setting cannot be read")
+
+// ErrSecretKeyMissing is what a Store refuses with when it has no key to seal a
+// secret setting with, so the value is not written in clear.
+var ErrSecretKeyMissing = errors.New("no key to seal a secret setting with")
+
+// SiteName returns the configured site name, trimmed, defaulting to
+// "Go Help Desk" when it is unset, blank or unreadable.
 func (s *Service) SiteName(ctx context.Context) string {
-	v, err := s.GetString(ctx, KeySiteName)
-	if err != nil || v == "" {
-		return "Go Help Desk"
-	}
-	return v
+	name, _, _ := s.SiteNames(ctx)
+	return name
 }
 
-// SiteLogoURL returns the configured logo URL (empty if not set).
+// SiteShortNameMaxRunes is the longest home screen name accepted. Phones show
+// about twelve characters and cut the rest; thirty is the hard limit, twelve a
+// warning the settings page gives.
+const SiteShortNameMaxRunes = 30
+
+// ValidSiteShortName reports whether v may be stored as the home screen name:
+// at most SiteShortNameMaxRunes characters once trimmed, and none that draws
+// nothing or moves the text: control characters, format characters (a
+// right-to-left override, a zero-width space, a byte order mark) and line or
+// paragraph separators (U+2028, U+2029). Empty is valid and means "use the site
+// name".
+func ValidSiteShortName(v string) error {
+	v = strings.TrimSpace(v)
+	if utf8.RuneCountInString(v) > SiteShortNameMaxRunes {
+		return fmt.Errorf("the home screen name is longer than %d characters", SiteShortNameMaxRunes)
+	}
+	if strings.IndexFunc(v, func(r rune) bool {
+		return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
+	}) >= 0 {
+		return errors.New("the home screen name contains a control or invisible character")
+	}
+	return nil
+}
+
+// SiteNames reads the site name and the home screen name (what a phone prints
+// under the icon: the short name when there is one, else the site name) in one
+// place, for the page shell and the manifest. It always answers with names a
+// page can print: the defaults stand in for anything unset, blank or unreadable.
+// err is for the caller to log, and is not set for an unset key, which is normal.
+func (s *Service) SiteNames(ctx context.Context) (name, home string, err error) {
+	read := func(key string) (string, error) {
+		v, err := s.GetString(ctx, key)
+		if errors.Is(err, ErrSettingNotFound) {
+			return "", nil
+		}
+		return strings.TrimSpace(v), err
+	}
+	name, nameErr := read(KeySiteName)
+	short, shortErr := read(KeySiteShortName)
+	if name == "" {
+		name = DefaultSiteName
+	}
+	if home = short; home == "" {
+		home = name
+	}
+	return name, home, errors.Join(nameErr, shortErr)
+}
+
+// logoPath is the route the logo upload serves from, and the only place a
+// stored logo URL may point.
+const logoPath = "/api/v1/logo"
+
+// SiteLogoURL returns the stored logo URL when it is the upload's own path
+// (/api/v1/logo, optionally followed by a query), and "" otherwise: unset, or a
+// value an earlier release accepted, which could be any https URL (the content
+// security policy blocks it) or a path that only looks local.
+//
+// The upload is the only writer and stores "/api/v1/logo?v=<time>", so the rule
+// is that shape and nothing wider. A looser "a path on this site" rule is not
+// safe: a browser deletes every tab, line feed and carriage return from a URL
+// before parsing it, so "/\t/evil.example" is "//evil.example", and it reads
+// a backslash as a slash. Any control byte, DEL or backslash is refused.
 func (s *Service) SiteLogoURL(ctx context.Context) string {
 	v, _ := s.GetString(ctx, KeySiteLogoURL)
+	rest, ok := strings.CutPrefix(v, logoPath)
+	if !ok || (rest != "" && rest[0] != '?') {
+		return ""
+	}
+	for i := 0; i < len(v); i++ {
+		if v[i] < 0x20 || v[i] == 0x7f || v[i] == '\\' {
+			return ""
+		}
+	}
 	return v
 }
 
-// AllowedEmailDomains returns the list of permitted email domains. Empty means unrestricted.
+// AllowedEmailDomains returns the list of permitted email domains, for display
+// (signup status). Empty means unrestricted. A decision reads
+// ReadAllowedEmailDomains, which answers an error for a read that fails.
 func (s *Service) AllowedEmailDomains(ctx context.Context) []string {
-	raw, err := s.store.Get(ctx, KeyAllowedEmailDomains)
-	if err != nil {
-		return nil
-	}
-	var domains []string
-	if err := json.Unmarshal(raw, &domains); err != nil {
-		return nil
-	}
+	domains, _ := s.ReadAllowedEmailDomains(ctx)
 	return domains
+}
+
+// ReadAllowedEmailDomains is AllowedEmailDomains for a decision: a read that
+// fails is an error, never "unrestricted".
+func (s *Service) ReadAllowedEmailDomains(ctx context.Context) ([]string, error) {
+	return s.readList(ctx, KeyAllowedEmailDomains)
 }
 
 // SelfSignupEnabled returns whether the self-service signup page is enabled.
@@ -852,20 +1413,29 @@ func (s *Service) ReputationRefreshInterval(ctx context.Context) time.Duration {
 }
 
 // StaffEmailOverrides reads the administrator's override of each staff-email
-// switch (#441). Read on every call, never cached, so a change applies to the
-// next email. Unset, unreadable or unrecognised is "user": the person's own
-// switch, never a forced one.
+// switch (#441, and SLA alerts, #670). Read on every call, never cached, so a
+// change applies to the next email. Unset, unreadable or unrecognised is
+// "user": the person's own switch, never a forced one. Every field is filled,
+// so a caller can hand the struct straight to Allows without topping it up.
 func (s *Service) StaffEmailOverrides(ctx context.Context) notification.StaffOverrides {
-	mode := func(key string) notification.OverrideMode {
-		v, err := s.GetString(ctx, key)
-		if err != nil || !notification.ValidOverrideMode(v) {
-			return notification.OverrideUser
-		}
-		return notification.OverrideMode(v)
-	}
 	return notification.StaffOverrides{
-		Assigned: mode(KeyStaffEmailAssignedOverride),
-		Activity: mode(KeyStaffEmailActivityOverride),
-		Group:    mode(KeyStaffEmailGroupOverride),
+		Assigned: s.overrideMode(ctx, KeyStaffEmailAssignedOverride),
+		Activity: s.overrideMode(ctx, KeyStaffEmailActivityOverride),
+		Group:    s.overrideMode(ctx, KeyStaffEmailGroupOverride),
+		SLA:      s.overrideMode(ctx, KeyStaffEmailSLAOverride),
 	}
+}
+
+// StaffEmailSLAOverride is the SLA-alerts field of StaffEmailOverrides, for the
+// caller that wants only that one.
+func (s *Service) StaffEmailSLAOverride(ctx context.Context) notification.OverrideMode {
+	return s.overrideMode(ctx, KeyStaffEmailSLAOverride)
+}
+
+func (s *Service) overrideMode(ctx context.Context, key string) notification.OverrideMode {
+	v, err := s.GetString(ctx, key)
+	if err != nil || !notification.ValidOverrideMode(v) {
+		return notification.OverrideUser
+	}
+	return notification.OverrideMode(v)
 }

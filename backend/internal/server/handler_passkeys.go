@@ -8,12 +8,16 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strconv"
+	"time"
 	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/webauthn"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
@@ -32,6 +36,21 @@ import (
 // passkeysAvailable reports whether the ceremony service exists. It is nil
 // when BASE_URL cannot be a relying-party id (#494).
 func (s *Server) passkeysAvailable() bool { return s.passkeys != nil }
+
+// passkeyRequiredFor is the passkey requirement as it applies right now: the
+// role's setting, suspended while passkeys are unavailable (#494). A policy
+// nobody can satisfy would lock them out, so TOTP passes again until BASE_URL
+// is fixed and the administrator is told (security warnings). This is the one
+// place the two are combined.
+//
+// A read that fails is an error: a sign-in decision refuses on it (500), it is
+// not taken as "not required".
+func (s *Server) passkeyRequiredFor(ctx context.Context, role string) (bool, error) {
+	if !s.passkeysAvailable() {
+		return false, nil
+	}
+	return s.adminSvc.PasskeyRequiredFor(ctx, role)
+}
 
 // requirePasskeys answers 503 on every route that would use the ceremony
 // service while passkeys are unavailable, so none of them can dereference the
@@ -100,18 +119,22 @@ func (e noChallengeError) Unwrap() error { return e.cause }
 
 // takePasskeyChallenge returns a noChallengeError when no usable challenge is
 // staged, and any other error when the session could not be written.
-func (s *Server) takePasskeyChallenge(w http.ResponseWriter, r *http.Request) (webauthn.Staged, auth.SessionData, error) {
+//
+// The session is re-minted without the challenge, so the returned id is the row
+// the caller's session now lives on, which is the one a write under it names.
+func (s *Server) takePasskeyChallenge(w http.ResponseWriter, r *http.Request) (webauthn.Staged, auth.SessionData, string, error) {
 	session, _ := s.sessions.Get(r, auth.SessionName)
 	sd, _ := session.Values[auth.SessionDataKey].(auth.SessionData)
 	staged, err := webauthn.DecodeStaged(sd.PendingPasskey)
 	sd.PendingPasskey = ""
-	if werr := s.writeSession(w, r, sd); werr != nil {
-		return webauthn.Staged{}, sd, werr
+	id, werr := s.rotateSession(w, r, sd)
+	if werr != nil {
+		return webauthn.Staged{}, sd, "", werr
 	}
 	if err != nil {
-		return webauthn.Staged{}, sd, noChallengeError{err}
+		return webauthn.Staged{}, sd, "", noChallengeError{err}
 	}
-	return staged, sd, nil
+	return staged, sd, id, nil
 }
 
 // passkeyChallengeRefused answers a takePasskeyChallenge error.
@@ -210,6 +233,23 @@ func (s *Server) requireFactorOrFirstEnrolment(w http.ResponseWriter, r *http.Re
 	return true
 }
 
+// requirePasskeyNotHeld refuses adding or removing a passkey from a sign-in
+// that is owed a key the account already has (auth.SessionData.PasskeyHeld).
+// Such a session proves itself with that key; any factor it has proved some
+// other way does not let it change which keys exist.
+//
+// Reports whether the caller may go on.
+func requirePasskeyNotHeld(w http.ResponseWriter, r *http.Request) bool {
+	a := authmw.GetActor(r)
+	if a != nil && a.PasskeyHeld {
+		Error(w, http.StatusForbidden, "passkey_required",
+			"this account must sign in with a passkey it already has. Use it before adding or removing one, "+
+				"or ask an administrator to remove the key or reset your sign-in factors.")
+		return false
+	}
+	return true
+}
+
 // Bytes, not characters: this is a storage bound rather than a display one.
 const maxPasskeyNameBytes = 128
 
@@ -239,7 +279,7 @@ func capPasskeyName(name string) string {
 
 // POST /api/v1/me/passkeys/register/start
 func (s *Server) handlePasskeyRegisterStart(w http.ResponseWriter, r *http.Request) {
-	if !s.requireFactorOrFirstEnrolment(w, r) {
+	if !s.requireFactorOrFirstEnrolment(w, r) || !requirePasskeyNotHeld(w, r) {
 		return
 	}
 	a := authmw.GetActor(r)
@@ -261,15 +301,37 @@ func (s *Server) handlePasskeyRegisterStart(w http.ResponseWriter, r *http.Reque
 }
 
 // POST /api/v1/me/passkeys/register/finish
+//
+// Query: name, and disconnect_apps (the owner's apps box). Adding a key ends no
+// session, so disconnect_other_sessions is refused here, and both flags are
+// read BEFORE the challenge is taken: a refused request leaves the ceremony
+// answerable.
 func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Request) {
-	if !s.requireFactorOrFirstEnrolment(w, r) {
+	if !s.requireFactorOrFirstEnrolment(w, r) || !requirePasskeyNotHeld(w, r) {
 		return
 	}
 	a := authmw.GetActor(r)
+	if r.URL.Query().Has("disconnect_other_sessions") {
+		Error(w, http.StatusBadRequest, "bad_request",
+			"adding a passkey ends no other sessions: the sessions box applies only to replacing your authenticator app or removing a passkey")
+		return
+	}
+	disconnectApps, err := boolQuery(r.URL.Query(), "disconnect_apps")
+	if err != nil {
+		Error(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	// The apps box needs the connection service. Checked here, before the
+	// challenge is taken and before the key is written, so a server without it
+	// refuses the whole request and nothing is half done.
+	if disconnectApps && s.connections == nil {
+		handleError(w, errors.New("the server has no connection service"))
+		return
+	}
 	if !capPasskeyBody(w, r) {
 		return
 	}
-	staged, sd, err := s.takePasskeyChallenge(w, r)
+	staged, sd, sid, err := s.takePasskeyChallenge(w, r)
 	if err != nil {
 		passkeyChallengeRefused(w, err)
 		return
@@ -287,16 +349,18 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	cred.Name = name
+	// Written under a lock on the user row, and only while the account still
+	// has the security epoch of this session: a recovery that landed after the
+	// request was authenticated refuses it (401 session_ended, nothing
+	// written), or the key would outlive the recovery its session did not.
+	//
 	// A session that has not proved a factor may only write the account's
-	// FIRST one, decided under a lock on the user row (#617). The check at the
-	// top of this handler is a fast refusal; this is the one that holds when
-	// two requests pass it together. A session that proved one is replacing or
-	// adding on purpose and has no condition to meet.
-	create := s.passkeyStore.CreateFirstFactor
-	if a.FactorVerified {
-		create = s.passkeyStore.Create
-	}
-	if err := create(r.Context(), cred); err != nil {
+	// FIRST one, decided under that lock (#617). The check at the top of this
+	// handler is a fast refusal; this is the one that holds when two requests
+	// pass it together. A session that proved one is replacing or adding on
+	// purpose and has no such condition to meet.
+	ended, err := s.passkeyStore.CreateFromSession(r.Context(), cred, sd.Epoch, sid, !a.FactorVerified)
+	if err != nil {
 		if errors.Is(err, webauthn.ErrAlreadyProtected) {
 			Error(w, http.StatusForbidden, "mfa_required",
 				"this account already has a second factor. Verify with it before adding or removing one, "+
@@ -325,16 +389,41 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 	// held the flag (re-registering a replacement key on an
 	// already-protected account — the only other way past the guard above),
 	// this is a no-op, true stays true.
-	sd = markPasskeyRegistrationSatisfiesMFA(sd)
-	if err := s.writeSessionAfterNewFactor(w, r, sd); err != nil {
+	// The row id is the one thing the store does not hand back, so it is read
+	// by the credential id the write has just made unique. The key is already
+	// registered, so a failed read does not fail the request. The session then
+	// keeps the ProvedWith it had, which is not the key: a session that proved
+	// nothing before this registration stays restricted at its next load, until
+	// the person verifies with the key they have just made (failing closed).
+	priorProof := sd.ProvedWith
+	saved, lookupErr := s.passkeyStore.GetByCredentialID(r.Context(), cred.CredentialID)
+	sd = markPasskeyRegistrationSatisfiesMFA(sd, saved.ID)
+	if lookupErr != nil {
+		sd.ProvedWith = priorProof
+	}
+	// The session is re-minted before the apps box runs, so the caller is never
+	// left restricted by a key it has just proved and then refused a session
+	// for. The apps box is the only thing a new key may end, and it runs in its
+	// own transaction after the key is stored: if that fails the answer is 500,
+	// the key stays, and the connections are not disconnected. The sessions a
+	// first key ends (those that proved no factor) are ended by the write
+	// itself, in its transaction (CreateFromSession); no other session is.
+	if err := s.writeSession(w, r, sd); err != nil {
 		handleError(w, err)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	if disconnectApps {
+		if err := s.disconnectAppsForFactor(r.Context(), a.UserID); err != nil {
+			handleError(w, err)
+			return
+		}
+	}
+	JSON(w, http.StatusOK, passkeyRegisterAnswer{SessionsEnded: ended})
 }
 
 // markPasskeyRegistrationSatisfiesMFA flips MFAPassed, leaving every other
-// field untouched.
+// field untouched. id is the new credential's row id, recorded as the factor
+// the session proved.
 //
 // Split out from handlePasskeyRegisterFinish so this one-line fact is
 // verifiable without a real WebAuthn ceremony, which this suite has no
@@ -342,26 +431,100 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 // "could not verify" list) — the bug this fixes was never about the
 // cryptography, only about the handler forgetting to touch the session
 // after the ceremony and the store write both already succeeded.
-func markPasskeyRegistrationSatisfiesMFA(sd auth.SessionData) auth.SessionData {
+func markPasskeyRegistrationSatisfiesMFA(sd auth.SessionData, id uuid.UUID) auth.SessionData {
 	sd.MFAPassed = true
 	sd.FactorVerified = true
+	sd.ProvedWith = "passkey:" + id.String()
+	// A passkey is what a passkey-required sign-in was owed (#616c).
+	sd.PasskeyOwed = false
+	sd.PasskeyHeld = false
 	return sd
 }
 
-// writeSessionAfterNewFactor ends every other session the account holds and
-// re-issues this one, after a second factor has been added.
-//
-// The same reason as a password change: a session someone opened with the
-// password alone, before the owner protected the account, must not outlive
-// that protection (#333). Without this, it kept working — and until
-// FactorVerified existed, could replace the new factor with its own.
-func (s *Server) writeSessionAfterNewFactor(w http.ResponseWriter, r *http.Request, sd auth.SessionData) error {
-	// Detached, as ResetMFA is: the factor has already been written, so a
-	// client that hangs up here must not leave the other sessions alive.
-	if err := s.sessions.DeleteForUser(context.WithoutCancel(r.Context()), sd.UserID); err != nil {
-		return fmt.Errorf("ending other sessions: %w", err)
+// disconnectAppsForFactor is the owner's "Also disconnect connected apps" box on
+// a factor change that ends no session. The connections go with the owner as
+// the actor, reason owner_factor_change.
+func (s *Server) disconnectAppsForFactor(ctx context.Context, userID uuid.UUID) error {
+	if s.connections == nil {
+		return errors.New("the server has no connection service")
 	}
-	return s.writeSession(w, r, sd)
+	// Detached: the factor is already written, so a client that hangs up must
+	// not leave the connections behind.
+	_, err := s.connections.RevokeAllForFactorChange(context.WithoutCancel(ctx), userID)
+	return err
+}
+
+// passkeyRegisterAnswer is what a first or later passkey answers: the other
+// sessions the key ended (S1 design, section 7).
+type passkeyRegisterAnswer struct {
+	SessionsEnded int `json:"sessions_ended"`
+}
+
+// factorChangeAnswer is what a change to the owner's factors answers (S1 API).
+// Replaced is set only by the TOTP confirm, which is the one change that can
+// replace an authenticator.
+type factorChangeAnswer struct {
+	Replaced         *bool `json:"replaced,omitempty"`
+	SessionsEnded    int   `json:"sessions_ended"`
+	CallerRestricted bool  `json:"caller_restricted"`
+	// The enrolment a removal of the account's last factor leaves the caller
+	// owing, named as the sign-in answer names them. Omitted when nothing is owed.
+	MFAEnrollmentNeeded     bool `json:"mfa_enrollment_needed,omitempty"`
+	PasskeyEnrollmentNeeded bool `json:"passkey_enrollment_needed,omitempty"`
+	// Set for a single sign-on caller whose removal left the role without a
+	// factor: the caller owes nothing now, and its next password sign-in will.
+	SecondStepAtNextSignIn bool `json:"second_step_at_next_sign_in,omitempty"`
+}
+
+// boolQuery reads an optional boolean from a query string: absent is false, and
+// a value that is not a boolean is an error (400 to the caller).
+func boolQuery(q url.Values, name string) (bool, error) {
+	if !q.Has(name) {
+		return false, nil
+	}
+	v, err := strconv.ParseBool(q.Get(name))
+	if err != nil {
+		return false, fmt.Errorf("%s must be true or false", name)
+	}
+	return v, nil
+}
+
+// factorChangeEnds reads the owner's two boxes from a query string. It reports
+// whether to go on; on false it has answered 400.
+func factorChangeEnds(w http.ResponseWriter, r *http.Request) (user.FactorChangeEnds, bool) {
+	q := r.URL.Query()
+	sessions, err := boolQuery(q, "disconnect_other_sessions")
+	if err != nil {
+		Error(w, http.StatusBadRequest, "bad_request", err.Error())
+		return user.FactorChangeEnds{}, false
+	}
+	apps, err := boolQuery(q, "disconnect_apps")
+	if err != nil {
+		Error(w, http.StatusBadRequest, "bad_request", err.Error())
+		return user.FactorChangeEnds{}, false
+	}
+	return user.FactorChangeEnds{OtherSessions: sessions, Apps: apps}, true
+}
+
+// errSessionEnded: the session a request was authenticated with was ended by
+// a recovery while the request was in flight. Answered as a 401, as the next
+// request from it would be.
+var errSessionEnded = errors.New("the session was ended while the request was in flight")
+
+// passkeyLoginSession is the session an assertion from a passkey the account
+// already had leaves behind. The assertion is a proof of who the person is
+// (C-02), unlike registering a key, which carries the earlier one. used is the
+// credential that answered; the session records it as the factor proved.
+func passkeyLoginSession(sd auth.SessionData, a *authmw.Actor, now time.Time, used uuid.UUID) auth.SessionData {
+	sd.UserID = a.UserID
+	sd.Role = a.Role
+	sd.MFAPassed = true
+	sd.FactorVerified = true
+	sd.ProvedWith = "passkey:" + used.String()
+	sd.PasskeyOwed = false
+	sd.PasskeyHeld = false
+	sd.ProvedAt = now
+	return sd
 }
 
 // GET /api/v1/me/passkeys
@@ -376,11 +539,14 @@ func (s *Server) handleListPasskeys(w http.ResponseWriter, r *http.Request) {
 }
 
 // DELETE /api/v1/me/passkeys/{id}
+//
+// Query: disconnect_other_sessions and disconnect_apps (the owner's boxes).
+// Answers 200 with what the removal did (S1 case 3, 4, 4b and 5).
 func (s *Server) handleDeletePasskey(w http.ResponseWriter, r *http.Request) {
 	// Removing a factor is the same class of act as adding one. A session
 	// holding only the password must not be able to strip the second factor
 	// off an account and leave it protected by the password alone.
-	if !s.requireFactorOrFirstEnrolment(w, r) {
+	if !s.requireFactorOrFirstEnrolment(w, r) || !requirePasskeyNotHeld(w, r) {
 		return
 	}
 	a := authmw.GetActor(r)
@@ -389,25 +555,81 @@ func (s *Server) handleDeletePasskey(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusBadRequest, "bad_request", "invalid credential id")
 		return
 	}
+	ends, ok := factorChangeEnds(w, r)
+	if !ok {
+		return
+	}
 	// Scoped to the owner in the statement, not by a check here: an id is not
 	// an authorisation, and "not yours" and "does not exist" deliberately
-	// answer the same way.
+	// answer the same way. What the removal ends or restricts is decided by the
+	// store under the account's lock, from what each session proved; the
+	// caller's own session is re-minted only when it has to change (below).
 	//
-	// The user's OTHER sessions end in that same statement, and this one stays:
-	// the key may be the one somebody else is signed in with, which is the
-	// reason to remove it, and signing yourself out of the tab you used is a
-	// bug, not security (as for a password change). Audited with the user as
-	// the actor (#615).
+	// The two refusals that keep the account protected are decided by the
+	// role's policy as it applies right now: the same MFA and passkey
+	// requirements sign-in checks.
 	session, _ := s.sessions.Get(r, auth.SessionName)
-	if err := s.users.RemoveOwnPasskey(r.Context(), a.UserID, id, session.ID); err != nil {
-		if errors.Is(err, webauthn.ErrNotFound) {
-			Error(w, http.StatusNotFound, "not_found", "no such passkey on this account")
-			return
-		}
+	sd, _ := session.Values[auth.SessionDataKey].(auth.SessionData)
+	role := string(a.Role)
+	mfaReq, err := s.adminSvc.MFARequiredFor(r.Context(), role)
+	if err != nil {
 		handleError(w, err)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	passkeyReq, err := s.passkeyRequiredFor(r.Context(), role)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	res, err := s.users.RemoveOwnPasskey(r.Context(), a.UserID, id, session.ID, sd.Epoch, mfaReq, passkeyReq, ends)
+	if err != nil {
+		switch {
+		case errors.Is(err, webauthn.ErrNotFound):
+			Error(w, http.StatusNotFound, "not_found", "no such passkey on this account")
+		case errors.Is(err, user.ErrLastPasskeyRequired):
+			Error(w, http.StatusConflict, "last_passkey_required",
+				"Your role requires a passkey. Add another passkey before removing this one.")
+		default:
+			handleError(w, err)
+		}
+		return
+	}
+	// The caller is handed a new session when its own session has to change.
+	// The store has already replaced the caller's row in two cases, so the new
+	// session is minted with startFreshSession:
+	//   - the account's last factor went under a role that requires one: the
+	//     caller owes an enrolment (EnrolRequired), and can do nothing else until
+	//     it enrols or the window closes;
+	//   - the caller was restricted: it is re-minted as "none", so the load rule
+	//     restricts it until it verifies.
+	// The epoch moved (the sessions box): the caller is re-minted under it.
+	// Otherwise its cookie is left alone.
+	answer := factorChangeAnswer{
+		SessionsEnded:          res.SessionsEnded,
+		CallerRestricted:       res.CallerRestricted,
+		SecondStepAtNextSignIn: res.SecondStepAtNextSignIn,
+	}
+	switch {
+	case res.EnrolRequired:
+		answer.MFAEnrollmentNeeded = !passkeyReq
+		answer.PasskeyEnrollmentNeeded = passkeyReq
+		if err := s.startFreshSession(w, r, sd.OwingEnrolment(passkeyReq, time.Now()), res.Epoch); err != nil {
+			handleError(w, err)
+			return
+		}
+	case res.CallerRestricted:
+		sd.ProvedWith = "none"
+		if err := s.startFreshSession(w, r, sd, res.Epoch); err != nil {
+			handleError(w, err)
+			return
+		}
+	case ends.OtherSessions:
+		if err := s.startSession(w, r, sd, res.Epoch); err != nil {
+			handleError(w, err)
+			return
+		}
+	}
+	JSON(w, http.StatusOK, answer)
 }
 
 // passkeyCeremonyError maps a refused ceremony.
@@ -463,8 +685,10 @@ func (s *Server) handlePasskeyLoginStart(w http.ResponseWriter, r *http.Request)
 // the sign-in is refused, the account's sessions end, and an administrator can
 // see it in the audit log (#616b).
 //
-// Every session, this one included. Whoever holds the other copy of the key
-// may well have a session already, and the person at this one has not proved
+// Every session, this one included, and every MCP connection, in one
+// transaction (reason passkey_suspect, no actor: the server decided). Whoever
+// holds the other copy of the key may well have a session already, and may
+// have approved a connection from it; the person at this one has not proved
 // anything. Detached from the request, as the other post-write steps are, so a
 // client that hangs up cannot leave the sessions alive. The counter is NOT
 // written (the library leaves it alone and Touch is never called), so the
@@ -472,8 +696,8 @@ func (s *Server) handlePasskeyLoginStart(w http.ResponseWriter, r *http.Request)
 func (s *Server) refuseSuspectedClone(w http.ResponseWriter, r *http.Request, userID, passkeyID uuid.UUID) {
 	ctx := context.WithoutCancel(r.Context())
 	s.users.RecordPasskeyCloneSuspected(ctx, userID, passkeyID)
-	if err := s.sessions.DeleteForUser(ctx, userID); err != nil {
-		handleError(w, fmt.Errorf("ending sessions after a suspected cloned key: %w", err))
+	if _, err := s.endSessionsAndConnections(ctx, nil, userID, connection.ReasonPasskeySuspect, nil); err != nil {
+		handleError(w, fmt.Errorf("ending sessions and connections after a suspected cloned key: %w", err))
 		return
 	}
 	Error(w, http.StatusUnauthorized, "passkey_suspect",
@@ -492,7 +716,7 @@ func (s *Server) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request
 	if !capPasskeyBody(w, r) {
 		return
 	}
-	staged, sd, err := s.takePasskeyChallenge(w, r)
+	staged, sd, _, err := s.takePasskeyChallenge(w, r)
 	if err != nil {
 		passkeyChallengeRefused(w, err)
 		return
@@ -512,21 +736,34 @@ func (s *Server) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Recorded off the response path: a sign-in must not wait on a timestamp
-	// or fail because of one. The same shape webhook dispatch uses.
-	go func(id uuid.UUID, count int64) {
-		if err := s.passkeyStore.Touch(context.WithoutCancel(r.Context()), id, count); err != nil {
-			slog.Warn("recording passkey use failed", "credential", id, "error", err)
-		}
-	}(used.ID, used.SignCount)
+	// Recorded off the response path, and started only as the handler returns:
+	// the write must not overlap this handler's own queries on a connection
+	// they share.
+	defer s.recordPasskeyUse(r.Context(), used.ID, used.SignCount)
 
-	sd.UserID = a.UserID
-	sd.Role = a.Role
-	sd.MFAPassed = true
-	sd.FactorVerified = true
-	if err := s.writeSession(w, r, sd); err != nil {
+	if err := s.writeSession(w, r, passkeyLoginSession(sd, a, time.Now(), used.ID)); err != nil {
 		handleError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// backgroundWriteTimeout bounds a background write (a key's last use, a failed
+// sign-in's audit entry), so a hung database cannot hold a goroutine (or a
+// test's WaitBackgroundForTest) forever.
+const backgroundWriteTimeout = 10 * time.Second
+
+// recordPasskeyUse notes a sign-in's last use of its key in the background. A
+// sign-in must not wait on a timestamp or fail because of one. The same shape
+// webhook dispatch uses. s.bg lets a test wait for it (WaitBackgroundForTest).
+func (s *Server) recordPasskeyUse(ctx context.Context, id uuid.UUID, count int64) {
+	s.bg.Add(1)
+	go func() {
+		defer s.bg.Done()
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), backgroundWriteTimeout)
+		defer cancel()
+		if err := s.passkeyStore.Touch(ctx, id, count); err != nil {
+			slog.Warn("recording passkey use failed", "credential", id, "error", err)
+		}
+	}()
 }

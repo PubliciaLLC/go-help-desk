@@ -7,7 +7,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
@@ -19,67 +18,34 @@ import (
 // ── Statuses ─────────────────────────────────────────────────────────────────
 
 func (s *Server) handleListStatuses(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	statuses, err := s.tickets.ListStatuses(ctx)
+	statuses, err := s.tickets.StatusesWithCounts(r.Context(), authmw.GetViewer(r))
 	if err != nil {
 		handleError(w, err)
 		return
-	}
-	count, err := s.statusCounter(r)
-	if err != nil {
-		handleError(w, err)
-		return
-	}
-	for i := range statuses {
-		// A count that failed fails the request. It used to leave 0 in place,
-		// which the admin page reads as "no tickets, safe to hard-delete".
-		if statuses[i].TicketCount, err = count(statuses[i].ID); err != nil {
-			handleError(w, err)
-			return
-		}
 	}
 	JSON(w, http.StatusOK, statuses)
 }
 
-// statusCounter returns the ticket count for a status as the caller may see it:
-//   - admin: every ticket (also drives the admin statuses page hard-delete check)
-//   - staff: tickets assigned to them or any of their groups
-//   - user:  tickets they reported
-func (s *Server) statusCounter(r *http.Request) (func(uuid.UUID) (int64, error), error) {
-	ctx := r.Context()
-	a := authmw.GetActor(r)
-	var groupIDs []uuid.UUID
-	if a != nil && a.Role == user.RoleStaff {
-		groups, err := s.groups.ListGroupsForUser(ctx, a.UserID)
-		if err != nil {
-			return nil, err
-		}
-		groupIDs = make([]uuid.UUID, len(groups))
-		for i, g := range groups {
-			groupIDs[i] = g.ID
-		}
-	}
-	return func(statusID uuid.UUID) (int64, error) {
-		switch {
-		case a == nil || a.Role == user.RoleAdmin:
-			return s.tickets.CountByStatus(ctx, statusID)
-		case a.Role == user.RoleStaff:
-			return s.tickets.CountByStatusForAssignee(ctx, statusID, a.UserID, groupIDs)
-		default:
-			return s.tickets.CountByStatusForReporter(ctx, statusID, a.UserID)
-		}
-	}, nil
-}
-
 // statusWithCount fills in the count for the one status a POST or PATCH
-// answers with, so the response has the shape the list has.
+// answers with, so the response has the shape the list has. It counts as the
+// list does (ticket.Service.StatusesWithCounts), so a request with no viewer is
+// refused here too, and a count that fails fails the request: it used to leave
+// 0 in place, which the admin page reads as "no tickets, safe to hard-delete".
 func (s *Server) statusWithCount(r *http.Request, st ticket.Status) (ticket.Status, error) {
-	count, err := s.statusCounter(r)
+	counted, err := s.tickets.StatusesWithCounts(r.Context(), authmw.GetViewer(r))
 	if err != nil {
 		return st, err
 	}
-	st.TicketCount, err = count(st.ID)
-	return st, err
+	for _, c := range counted {
+		if c.ID == st.ID {
+			st.TicketCount = c.TicketCount
+			return st, nil
+		}
+	}
+	// The status was just written, so it is in the list; a list without it is a
+	// race with a delete, and 0 is true of a status that is gone.
+	st.TicketCount = 0
+	return st, nil
 }
 
 func (s *Server) handleCreateStatus(w http.ResponseWriter, r *http.Request) {
@@ -88,8 +54,7 @@ func (s *Server) handleCreateStatus(w http.ResponseWriter, r *http.Request) {
 		SortOrder int    `json:"sort_order"`
 		Color     string `json:"color"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	st := ticket.Status{
@@ -123,8 +88,7 @@ func (s *Server) handleUpdateStatus(w http.ResponseWriter, r *http.Request) {
 		Color     *string `json:"color"`
 		Active    *bool   `json:"active"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	statuses, err := s.tickets.ListStatuses(r.Context())

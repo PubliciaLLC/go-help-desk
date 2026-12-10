@@ -88,11 +88,13 @@ func TestSessionRevocation(t *testing.T) {
 	t.Run("an MFA reset kills the session", func(t *testing.T) {
 		h, cleanup := newHarness(t)
 		defer cleanup()
-		ctx := context.Background()
-		enrollMFA(t, ctx, h.userSvc, h.staffID)
-		s := loggedIn(t, h)
+		secret := directTOTP(t, h)
+		s := staffPasswordLogin(t, h)
+		proveTOTP(t, s, secret)
+		res, _ := s.send(t, http.MethodGet, "/api/v1/me", nil)
+		require.Equal(t, http.StatusOK, res.StatusCode, "precondition: the session works")
 
-		res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/users/"+h.staffID.String(),
+		res = h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/users/"+h.staffID.String(),
 			map[string]any{"reset_mfa": true})
 		res.Body.Close()
 		require.Equal(t, http.StatusOK, res.StatusCode)
@@ -245,7 +247,7 @@ func TestSessionFixation_IdRotatesOnPrivilegeChange(t *testing.T) {
 		ctx := context.Background()
 		require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMFAEnabled, true))
 		require.NoError(t, h.adminSvc.SetRaw(ctx, admin.KeyMFAEnforcedRoles, []byte(`["staff","admin"]`)))
-		enrollMFA(t, ctx, h.userSvc, h.staffID)
+		enrollMFA(t, ctx, h.userStore, h.staffID)
 
 		u, err := h.userSvc.GetByID(ctx, h.staffID)
 		require.NoError(t, err)

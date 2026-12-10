@@ -5,11 +5,16 @@
 -- The lifetime is a duration in seconds, and the deadline is computed by the
 -- database from clock_timestamp(), for the reason UpsertSession spells out: one
 -- clock decides the lifetime, and now() would be the start of the transaction.
-INSERT INTO password_reset_tokens (user_id, token_hash, expires_at)
-VALUES ($1, $2, clock_timestamp() + make_interval(secs => sqlc.arg(ttl_seconds)::int))
+--
+-- sent_to is the address the link was mailed to (design §2.3). An empty value
+-- stores NULL, which proves nothing when the link is spent.
+INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, sent_to)
+VALUES ($1, $2, clock_timestamp() + make_interval(secs => sqlc.arg(ttl_seconds)::int),
+        NULLIF(sqlc.arg(sent_to)::text, ''))
 ON CONFLICT (user_id) DO UPDATE
 SET token_hash = EXCLUDED.token_hash,
     expires_at = EXCLUDED.expires_at,
+    sent_to = EXCLUDED.sent_to,
     created_at = now();
 
 -- name: RedeemPasswordResetToken :one
@@ -23,7 +28,9 @@ SET token_hash = EXCLUDED.token_hash,
 --
 -- The link is deleted whether or not the account can take the change, so a
 -- link for an account that was disabled or deleted after the mail went out is
--- spent and does nothing. No row back means the link did not work for any
+-- spent and does nothing. That holds through Reset too: its IsLive check
+-- (PasswordResetTokenIsLive) looks at the link alone, so such a link reaches
+-- this statement and is spent here. No row back means the link did not work for any
 -- reason: unknown, used, replaced, expired, or an account that cannot have its
 -- password set. The caller does not tell those apart.
 --
@@ -38,18 +45,50 @@ WITH spent AS (
     DELETE FROM password_reset_tokens
     WHERE password_reset_tokens.token_hash = $1
       AND password_reset_tokens.expires_at > clock_timestamp()
-    RETURNING password_reset_tokens.user_id
+    RETURNING password_reset_tokens.user_id, password_reset_tokens.sent_to
 ), changed AS (
     UPDATE users
-    SET password_hash = $2, must_change_password = false, updated_at = now()
+    SET password_hash = $2, must_change_password = false, session_epoch = users.session_epoch + 1, updated_at = now()
     FROM spent
     WHERE users.id = spent.user_id
       AND users.deleted_at IS NULL
       AND NOT users.disabled
       AND NOT users.service_account
       AND users.password_hash <> ''
-    RETURNING users.id
+    RETURNING users.id, users.email
 ), ended AS (
     DELETE FROM sessions WHERE sessions.user_id IN (SELECT id FROM changed) RETURNING sessions.id
+), connections AS (
+    -- MCP connections: a reset by emailed link is a recovery, so whoever
+    -- held the account must not keep an assistant connected through it. See
+    -- DisableUserUnlessLastAdmin in users.sql.
+    DELETE FROM oauth_grants g USING changed WHERE g.user_id = changed.id RETURNING g.id
+), pending AS (
+    DELETE FROM oauth_authorization_requests r USING changed WHERE r.user_id = changed.id RETURNING r.id
 )
-SELECT id FROM changed;
+-- The address the link was sent to, and the account's address as it is now: the
+-- caller compares them (a proof only when they match).
+SELECT changed.id, changed.email, spent.sent_to,
+       (SELECT count(*) FROM connections)::bigint AS connections_revoked
+FROM changed
+JOIN spent ON spent.user_id = changed.id;
+
+-- name: PasswordResetTokenIsLive :one
+-- Whether there is an unexpired link for this hash, without spending it: the
+-- check Reset makes before it pays for a bcrypt hash, so an anonymous caller
+-- with a made-up link costs one indexed read (C-05).
+--
+-- It speaks for the LINK and only the link: the hash and the deadline, the two
+-- conditions RedeemPasswordResetToken's first CTE puts on it. Not the account.
+-- A link for an account that was disabled, deleted or left without a password
+-- must still reach Redeem, which spends it whether or not the account can take
+-- the change; judging the account here would leave that link in the table, to
+-- work again if the account came back inside its 30 minutes. Redeem still
+-- decides, atomically; this only lets a link that cannot work at all stop
+-- early.
+SELECT EXISTS (
+    SELECT 1
+    FROM password_reset_tokens
+    WHERE token_hash = $1
+      AND expires_at > clock_timestamp()
+) AS live;

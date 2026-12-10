@@ -69,6 +69,8 @@ func TestGuest_EveryWriteRouteRefusesAClosedTicketWithTheGenericNotFound(t *test
 	ctx := context.Background()
 	tk, token := seedGuestTicket(t, h)
 	setGuestUploads(t, h, true) // or the upload's 404 is the setting's, not the closed ticket's
+	setTicketCC(t, h, true)     // or the copy add's 404 is the switch's, not the closed ticket's
+	setGuestPosition(t, h, posSubmission)
 	require.NoError(t, h.ticketSvc.Close(ctx, tk.ID, ticket.Actor{UserID: &h.adminID, Role: user.RoleAdmin}))
 
 	read := h.doGuest(t, http.MethodGet, "/api/v1/guest/ticket", token, nil)
@@ -97,6 +99,11 @@ func TestGuest_EveryWriteRouteRefusesAClosedTicketWithTheGenericNotFound(t *test
 		},
 		"POST /guest/attachments": func(tok string) *http.Response {
 			return uploadGuestAttachment(t, h, tok, "photo.txt", []byte("x"))
+		},
+		// A copy add on a closed ticket is refused as the ticket is, with no
+		// copy written (the domain refuses before any lookup or unit).
+		"POST /guest/ccs": func(tok string) *http.Response {
+			return h.doGuest(t, http.MethodPost, "/api/v1/guest/ccs", tok, map[string]any{"emails": []string{"late@external.test"}})
 		},
 	}
 	for name, call := range routes {
@@ -213,6 +220,10 @@ func TestReporter_EveryWriteIsRefusedOnTheirClosedTicket(t *testing.T) {
 	})
 	require.NoError(t, err)
 	base := "/api/v1/tickets/" + tk.ID.String()
+	setTicketCC(t, h, true) // or the copy add's 403 is the switch's, not the closed ticket's
+	// A requester may copy only where the guest position is not Off (S6), so the
+	// copy add reaches the closed ticket's refusal only in copy-only.
+	setGuestPosition(t, h, posCopyOnly)
 
 	cases := []struct {
 		name   string
@@ -224,12 +235,16 @@ func TestReporter_EveryWriteIsRefusedOnTheirClosedTicket(t *testing.T) {
 		// The refusals a reporter is told about their own ticket: 409 and a
 		// clear code. They can already read it, so this says nothing new.
 		{"reply", http.MethodPost, base + "/replies", map[string]any{"body": "still broken"}, http.StatusConflict},
+		// Links are staff data (1.3.0): a requester is refused at the route, open
+		// ticket or closed, so there is no closed-ticket refusal to tell them.
 		{"link from the closed ticket", http.MethodPost, base + "/links",
-			map[string]any{"target_id": other.ID, "link_type": "related_to"}, http.StatusConflict},
+			map[string]any{"target_id": other.ID, "link_type": "related_to"}, http.StatusForbidden},
 		{"link to the closed ticket", http.MethodPost, "/api/v1/tickets/" + other.ID.String() + "/links",
-			map[string]any{"target_id": tk.ID, "link_type": "related_to"}, http.StatusConflict},
-		{"custom fields", http.MethodPut, base + "/custom-fields", map[string]any{}, http.StatusConflict},
+			map[string]any{"target_id": tk.ID, "link_type": "related_to"}, http.StatusForbidden},
 		// Refused for any state, by role, and still refused here.
+		// A requester never edits a custom field (1.3.0): once the ticket closed it
+		// was a 409; it is now the caller that is refused, whatever the ticket.
+		{"custom fields", http.MethodPut, base + "/custom-fields", map[string]any{}, http.StatusForbidden},
 		{"status change", http.MethodPatch, base, map[string]any{"status_id": statusIDNamed(t, h, ticket.StatusNameNew).String()}, http.StatusForbidden},
 		{"reassign", http.MethodPatch, base, map[string]any{"assignee_user_id": h.staffID.String()}, http.StatusForbidden},
 		{"reclassify", http.MethodPatch, base, map[string]any{"category_id": h.catID.String()}, http.StatusForbidden},
@@ -238,6 +253,9 @@ func TestReporter_EveryWriteIsRefusedOnTheirClosedTicket(t *testing.T) {
 		// A follow-up is no longer refused to a requester (#349): they may open
 		// one of their own closed ticket. See handler_follow_up_requester_test.go.
 		{"tag", http.MethodPost, base + "/tags", map[string]any{"name": "x"}, http.StatusForbidden},
+		// A copy add to a closed ticket is the ticket's state: 409, with no
+		// lookup and no row (the domain's whole-add check).
+		{"copy add", http.MethodPost, base + "/ccs", map[string]any{"emails": []string{"late@external.test"}}, http.StatusConflict},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -248,7 +266,7 @@ func TestReporter_EveryWriteIsRefusedOnTheirClosedTicket(t *testing.T) {
 	}
 
 	t.Run("upload", func(t *testing.T) {
-		res := uploadAttachmentAs(t, h, h.userKey, tk.ID.String(), "shot.txt", []byte("log"))
+		res := uploadAttachmentAs(t, h, h.asRequester, tk.ID.String(), "shot.txt", []byte("log"))
 		res.Body.Close()
 		require.Equal(t, http.StatusConflict, res.StatusCode)
 	})

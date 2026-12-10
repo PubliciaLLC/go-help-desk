@@ -11,6 +11,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
@@ -22,7 +23,7 @@ import (
 func withExpiry(t *testing.T, h *harness, startedDaysAgo int) {
 	t.Helper()
 	ctx := context.Background()
-	h.srv.SetUsersForTest(user.NewService(h.userStore,
+	h.srv.SetUsersForTest(user.NewService(h.userStore, auth.KeyCeiling,
 		user.WithBcryptCost(bcrypt.MinCost+2),
 		user.WithPasswordExpiry(h.adminSvc)))
 	started := time.Now().AddDate(0, 0, -startedDaysAgo).UTC().Format(time.RFC3339)
@@ -69,7 +70,7 @@ func TestLogin_OldHashBeforeGraceSignsInAndIsRehashed(t *testing.T) {
 	require.Equal(t, bcrypt.MinCost+2, cost)
 
 	// And after the grace period it is no longer an old hash.
-	h.srv.SetUsersForTest(user.NewService(h.userStore,
+	h.srv.SetUsersForTest(user.NewService(h.userStore, auth.KeyCeiling,
 		user.WithBcryptCost(bcrypt.MinCost+2), user.WithPasswordExpiry(h.adminSvc)))
 	require.NoError(t, h.adminSvc.SetString(context.Background(), admin.KeyPasswordRehashStartedAt,
 		time.Now().AddDate(0, 0, -90).UTC().Format(time.RFC3339)))
@@ -98,7 +99,7 @@ func TestLogin_AdministratorsAreExemptFromTheRefusal(t *testing.T) {
 	withExpiry(t, h, 90)
 
 	// A second administrator on a cost-4 hash, an old hash too.
-	other := user.NewService(h.userStore, user.WithBcryptCost(bcrypt.MinCost))
+	other := user.NewService(h.userStore, auth.KeyCeiling, user.WithBcryptCost(bcrypt.MinCost))
 	_, err := other.Create(context.Background(), user.CreateUserInput{
 		Email: "admin2@test.local", DisplayName: "Admin Two", Role: user.RoleAdmin, Password: "password",
 	})
@@ -116,8 +117,9 @@ func TestLogin_AdministratorsAreExemptFromTheRefusal(t *testing.T) {
 	}
 }
 
-// When SAML restricts password sign-in to administrators, a non-admin gets the
-// SAML refusal, not an instruction to reset a password they cannot use.
+// When SAML restricts password sign-in to administrators, a non-admin is
+// answered as a wrong password (S-19), not told to reset a password they cannot
+// use.
 func TestLogin_SAMLRefusalComesBeforePasswordReset(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
@@ -125,8 +127,8 @@ func TestLogin_SAMLRefusalComesBeforePasswordReset(t *testing.T) {
 	require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeySAMLEnabled, true))
 
 	res, body := signInRequest(t, h, "user@test.local")
-	require.Equal(t, http.StatusForbidden, res.StatusCode, "%s", body)
-	require.Contains(t, string(body), "saml_required")
+	require.Equal(t, http.StatusUnauthorized, res.StatusCode, "%s", body)
+	require.Contains(t, string(body), "invalid_credentials")
 	require.NotContains(t, string(body), "password_reset_required")
 }
 
@@ -306,8 +308,8 @@ func TestLogin_OldHashSAMLRefusalSendsNothing(t *testing.T) {
 
 	res, body := signInRequest(t, h, "user@test.local")
 
-	require.Equal(t, http.StatusForbidden, res.StatusCode, "%s", body)
-	require.Contains(t, string(body), "saml_required")
+	require.Equal(t, http.StatusUnauthorized, res.StatusCode, "%s", body)
+	require.Contains(t, string(body), "invalid_credentials")
 	require.Zero(t, queued.n)
 	require.Empty(t, h.resetMail.sent)
 }

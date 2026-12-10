@@ -126,7 +126,8 @@ func TestShell_EmptyRowsAreIdenticalMail(t *testing.T) {
 	)
 	for _, c := range goldenCases() {
 		t.Run(c.file, func(t *testing.T) {
-			want := captureMessage(t, c.send, nil)
+			// The same site name on both sides: a copy's notice names it (S5).
+			want := captureMessage(t, c.send, with(overrides()))
 			require.Equal(t, want, captureMessage(t, c.send, with(ov)))
 		})
 	}
@@ -139,6 +140,9 @@ func TestShell_WrapsEveryTemplate(t *testing.T) {
 	)
 	for _, c := range goldenCases() {
 		t.Run(c.file, func(t *testing.T) {
+			if copyGolden(c.file) {
+				t.Skip(copyNoticeSkip)
+			}
 			plainSubj, plain := parts(t, captureMessage(t, c.send, nil))
 			subj, body := parts(t, captureMessage(t, c.send, with(ov)))
 			require.Equal(t, plainSubj, subj, "the header and footer do not touch the subject")

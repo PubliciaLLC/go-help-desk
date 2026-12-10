@@ -43,9 +43,13 @@ func TestDisabledUser_APIKeyStopsWorking(t *testing.T) {
 		"a disabled user's API key must not authorise writes")
 }
 
-// Re-enabling restores access. Without this, a fix that permanently bricked the
-// key on any disable would pass the test above.
-func TestReEnabledUser_APIKeyWorksAgain(t *testing.T) {
+// Re-enabling restores the person, never their credentials (1.3.0 hardening,
+// C-03). This test used to say the opposite: the key a disable made inert came
+// back to life with the account. Now the disable deletes the key in the same
+// statement, so enabling has nothing to revive; keys are cheap to re-issue and
+// dangerous to resurrect. The newer, fuller probes are in
+// handler_key_lifecycle_test.go.
+func TestReEnabledUser_APIKeyStaysGone(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
@@ -63,6 +67,7 @@ func TestReEnabledUser_APIKeyWorksAgain(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
 	resp = h.do(t, http.MethodGet, "/api/v1/tickets", nil)
-	require.Equal(t, http.StatusOK, resp.StatusCode,
-		"re-enabling the user must restore their API key")
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode,
+		"re-enabling the user must not restore their API key")
+	require.Zero(t, h.keyCount(t, h.staffID))
 }

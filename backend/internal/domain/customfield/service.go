@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 )
 
 // Service manages custom field definitions, CTI assignments, and ticket values.
@@ -116,20 +117,6 @@ func (s *Service) PatchFieldDef(ctx context.Context, id uuid.UUID, p FieldDefPat
 		}
 		return cur
 	})
-}
-
-// UpdateFieldDef replaces the definition with def, under the same rules and the
-// same audit as PatchFieldDef.
-//
-// Deprecated: the routes use PatchFieldDef, which applies a patch to the row as
-// it is under the lock; this takes a whole definition read earlier. It stays
-// because tests call it.
-func (s *Service) UpdateFieldDef(ctx context.Context, def FieldDef, actorID *uuid.UUID) error {
-	_, err := s.change(ctx, def.ID, actorID, func(cur FieldDef) FieldDef {
-		def.CreatedAt = cur.CreatedAt
-		return def
-	})
-	return err
 }
 
 func (s *Service) change(ctx context.Context, id uuid.UUID, actor *uuid.UUID, apply func(cur FieldDef) FieldDef) (FieldDef, error) {
@@ -369,9 +356,10 @@ func (s *Service) Attach(ctx context.Context, a Assignment, actor *uuid.UUID) (A
 	return s.store.CreateAssignment(ctx, a, func(info AssignmentInfo) audit.Entry { return entryAttached(actor, info, a) })
 }
 
-// checkGuestScope: a guest chooses a category and nothing below it, so only a
-// category's attachment can be offered to one. A flag on a type or an item would
-// promise a field no guest can ever be given.
+// checkGuestScope: the fields a guest is offered are the category's own, whatever
+// Type and Item they may choose below it (#711), so only a category's attachment
+// can be offered to one. A flag on a type or an item would promise a field no
+// guest can ever be given.
 func checkGuestScope(a Assignment) error {
 	if a.VisibleToGuests && a.ScopeType != CategoryScope {
 		return Invalid("only a field attached to a category can be offered to guests")
@@ -409,6 +397,17 @@ func (s *Service) DeleteAssignment(ctx context.Context, id uuid.UUID, actor *uui
 // attached at more than one level is returned once, as its most specific
 // attachment (item over type over category).
 func (s *Service) ResolveFieldsForCTI(ctx context.Context, categoryID uuid.UUID, typeID, itemID *uuid.UUID) ([]Assignment, error) {
+	result, err := s.attachedAt(ctx, categoryID, typeID, itemID)
+	if err != nil {
+		return nil, err
+	}
+	return mostSpecific(result), nil
+}
+
+// attachedAt is every attachment at the category, the type and the item, in that
+// order, a field attached at two levels appearing twice. One statement per level
+// that is named.
+func (s *Service) attachedAt(ctx context.Context, categoryID uuid.UUID, typeID, itemID *uuid.UUID) ([]Assignment, error) {
 	var result []Assignment
 
 	catFields, err := s.store.ListAssignments(ctx, CategoryScope, categoryID)
@@ -432,10 +431,13 @@ func (s *Service) ResolveFieldsForCTI(ctx context.Context, categoryID uuid.UUID,
 		}
 		result = append(result, itemFields...)
 	}
+	return result, nil
+}
 
-	// One entry per field. The list is built category, type, item, so a field's
-	// last entry is its most specific attachment; that one's settings and level
-	// apply. Filtering in place keeps the level-by-level order above.
+// mostSpecific is one entry per field. The list is built category, type, item,
+// so a field's last entry is its most specific attachment; that one's settings
+// and level apply. Filtering in place keeps the level-by-level order.
+func mostSpecific(result []Assignment) []Assignment {
 	last := make(map[uuid.UUID]int, len(result))
 	for i, a := range result {
 		last[a.FieldDefID] = i
@@ -446,7 +448,7 @@ func (s *Service) ResolveFieldsForCTI(ctx context.Context, categoryID uuid.UUID,
 			kept = append(kept, a)
 		}
 	}
-	return kept, nil
+	return kept
 }
 
 // checkValue is the rule for a write to one field, and the text to store. The
@@ -537,62 +539,64 @@ func refusal(def FieldDef, value string, reason Reason) error {
 	return Invalid(fmt.Sprintf("value %q is not a valid option for field %q", value, def.Name))
 }
 
-// SetValue is SetValues for one field, so it takes the same lock on the
-// definition: a write that skipped it could land between an admin change's check
-// and its commit.
-//
-// Deprecated: nothing in production calls it any more; the routes write through
-// SetValues and creation through SetCreationValues. It stays because tests call
-// it, and CLAUDE.md asks that nothing be removed without a deprecation first.
-func (s *Service) SetValue(ctx context.Context, ticketID, fieldDefID uuid.UUID, value string) error {
-	return s.SetValues(ctx, ticketID, map[uuid.UUID]string{fieldDefID: value})
-}
-
-// SetValues is SetValue for several fields of one ticket, all or none: every
+// WriteValues stores values for several fields of one ticket, all or none: every
 // entry is checked under a lock on its definition before any is written, so one
 // refused entry leaves the ticket as it was. Whether each field belongs to the
 // ticket is the caller's to settle first; this knows only the definitions.
-func (s *Service) SetValues(ctx context.Context, ticketID uuid.UUID, values map[uuid.UUID]string) error {
+//
+// It asks nobody who is writing and audits nothing. It is the write underneath
+// SetValues, which is the one a door calls; it is here for fixtures and for
+// callers that seed values and are not a person editing a ticket. (It was named
+// SetValues until 1.3.0, H3: renamed so that a door written against the old name
+// stops compiling instead of skipping the viewer's check.)
+func (s *Service) WriteValues(ctx context.Context, ticketID uuid.UUID, values map[uuid.UUID]string) error {
 	if len(values) == 0 {
 		return nil
 	}
 	// What the ticket holds, so that a value sent back unchanged is not held to
-	// a limit lowered since (see below). Read outside the lock: it only ever
-	// spares a check, and a value written in between is a different value.
+	// a limit lowered since (see decideWrite). Read outside the lock: it only
+	// ever spares a check, and a value written in between is a different value.
 	held, err := s.heldValues(ctx, ticketID)
 	if err != nil {
 		return err
 	}
 	return s.store.SetValues(ctx, ticketID, values, func(defs map[uuid.UUID]FieldDef) (map[uuid.UUID]string, error) {
-		// Sorted so a request with two bad entries gets the same answer every
-		// time, not whichever the map happened to yield first.
-		write := make(map[uuid.UUID]string, len(values))
-		for _, id := range sortedIDs(values) {
-			def, ok := defs[id]
-			if !ok {
-				return nil, fmt.Errorf("field not found: %w", ErrNotFound)
-			}
-			stored, reason := checkValue(def, values[id])
-			if reason == ReasonTooLong {
-				// Lowering a field's limit leaves the values that exist, and a
-				// value that has not changed is not checked again, so a save that
-				// sends it back (an API client that sends every field) is not
-				// refused over a limit it never chose. It is not rewritten either:
-				// a value over the type's own limit could not be, and nothing
-				// changed. A different value is held to the limit as usual.
-				if held[id] == values[id] {
-					if _, reason = checkRest(def, values[id]); reason == "" {
-						continue
-					}
+		return decideWrite(values, defs, held)
+	})
+}
+
+// decideWrite is the rule for a batch of writes to one ticket, run under the
+// lock on the definitions: what to store, or the refusal of the first entry that
+// is not allowed.
+func decideWrite(values map[uuid.UUID]string, defs map[uuid.UUID]FieldDef, held map[uuid.UUID]string) (map[uuid.UUID]string, error) {
+	// Sorted so a request with two bad entries gets the same answer every
+	// time, not whichever the map happened to yield first.
+	write := make(map[uuid.UUID]string, len(values))
+	for _, id := range sortedIDs(values) {
+		def, ok := defs[id]
+		if !ok {
+			return nil, fmt.Errorf("field not found: %w", ErrNotFound)
+		}
+		stored, reason := checkValue(def, values[id])
+		if reason == ReasonTooLong {
+			// Lowering a field's limit leaves the values that exist, and a
+			// value that has not changed is not checked again, so a save that
+			// sends it back (an API client that sends every field) is not
+			// refused over a limit it never chose. It is not rewritten either:
+			// a value over the type's own limit could not be, and nothing
+			// changed. A different value is held to the limit as usual.
+			if held[id] == values[id] {
+				if _, reason = checkRest(def, values[id]); reason == "" {
+					continue
 				}
 			}
-			if reason != "" {
-				return nil, refusal(def, values[id], reason)
-			}
-			write[id] = stored
 		}
-		return write, nil
-	})
+		if reason != "" {
+			return nil, refusal(def, values[id], reason)
+		}
+		write[id] = stored
+	}
+	return write, nil
 }
 
 // heldValues is the values the ticket holds, by field.
@@ -623,14 +627,20 @@ func sortedIDs[V any](m map[uuid.UUID]V) []uuid.UUID {
 // reported as a Warning, sorted by field_id so a client and a test see a stable
 // order; an empty value means "no value" and is not one.
 //
-// The fields the ticket has are resolved from its category, type and item. The
-// rest is one SetValues transaction in which the entries that pass checkValue
-// are written and the others become warnings. The returned error is for the
-// caller to log: it means the entries could not be saved (the lookup or the
-// write failed), and each non-empty one is then in the warnings as not_saved.
-func (s *Service) SetCreationValues(ctx context.Context, ticketID, categoryID uuid.UUID, typeID, itemID *uuid.UUID, raw map[string]string) ([]Warning, error) {
-	return s.setCreationValues(ctx, ticketID, raw, func() ([]Assignment, error) {
-		return s.ResolveFieldsForCTI(ctx, categoryID, typeID, itemID)
+// The fields the ticket has are resolved from its category, type and item, and
+// the viewer is held to the ones its form offers (see creationFields): a
+// requester's value for a field the form does not show them, or at a level they
+// cannot see, is not written. The rest is one SetValues transaction in which the
+// entries that pass checkValue are written and the others become warnings. The
+// returned error is for the caller to log: it means the entries could not be
+// saved (the lookup or the write failed), and each non-empty one is then in the
+// warnings as not_saved.
+//
+// The values are part of what created the ticket, so they write no entry of
+// their own; a change after creation does (SetValues).
+func (s *Service) SetCreationValues(ctx context.Context, v viewer.Viewer, ticketID, categoryID uuid.UUID, typeID, itemID *uuid.UUID, raw map[string]string) ([]Warning, error) {
+	return s.setCreationValues(ctx, ticketID, raw, func() ([]Assignment, []Assignment, error) {
+		return s.creationFields(ctx, v, categoryID, typeID, itemID)
 	})
 }
 
@@ -639,14 +649,18 @@ func (s *Service) SetCreationValues(ctx context.Context, ticketID, categoryID uu
 // has, so a value for any other field is dropped and reported as not_on_ticket
 // even if the request check let it through.
 func (s *Service) SetGuestCreationValues(ctx context.Context, ticketID, categoryID uuid.UUID, raw map[string]string) ([]Warning, error) {
-	return s.setCreationValues(ctx, ticketID, raw, func() ([]Assignment, error) {
-		return s.GuestFields(ctx, categoryID)
+	return s.setCreationValues(ctx, ticketID, raw, func() ([]Assignment, []Assignment, error) {
+		offered, err := s.GuestFields(ctx, categoryID)
+		return offered, offered, err
 	})
 }
 
 // setCreationValues is the body of both. fields says which fields the ticket
-// may hold, and is not asked when nothing was sent.
-func (s *Service) setCreationValues(ctx context.Context, ticketID uuid.UUID, raw map[string]string, fields func() ([]Assignment, error)) ([]Warning, error) {
+// has and which of them the caller is offered (the second is a subset of the
+// first), and is not asked when nothing was sent. A value for a field the ticket
+// has and the caller is not offered is not_offered; for one the ticket does not
+// have, not_on_ticket.
+func (s *Service) setCreationValues(ctx context.Context, ticketID uuid.UUID, raw map[string]string, fields func() (resolved, offered []Assignment, err error)) ([]Warning, error) {
 	var keys []string // the non-empty entries, sorted
 	for key, value := range raw {
 		if value != "" {
@@ -671,13 +685,17 @@ func (s *Service) setCreationValues(ctx context.Context, ticketID uuid.UUID, raw
 		return out
 	}
 
-	resolved, err := fields()
+	resolved, offered, err := fields()
 	if err != nil {
 		return allNotSaved(), fmt.Errorf("resolving the ticket's fields: %w", err)
 	}
 	onTicket := make(map[uuid.UUID]bool, len(resolved))
 	for _, a := range resolved {
 		onTicket[a.FieldDefID] = true
+	}
+	isOffered := make(map[uuid.UUID]bool, len(offered))
+	for _, a := range offered {
+		isOffered[a.FieldDefID] = true
 	}
 
 	var warnings []Warning
@@ -703,6 +721,8 @@ func (s *Service) setCreationValues(ctx context.Context, ticketID uuid.UUID, raw
 			}
 		case !onTicket[id]:
 			warnings = append(warnings, Warning{FieldID: ks[0], Reason: ReasonNotOnTicket})
+		case !isOffered[id]:
+			warnings = append(warnings, Warning{FieldID: ks[0], Reason: ReasonNotOffered})
 		default:
 			entries[id] = raw[ks[0]]
 			keyOf[id] = ks[0]
@@ -745,6 +765,9 @@ func (s *Service) setCreationValues(ctx context.Context, ticketID uuid.UUID, raw
 	return byField(append(warnings, refused...)), nil
 }
 
+// ListValuesForTicket is every value the ticket holds, unfiltered: the rows as
+// stored. A door answers a caller through ValuesFor, which shapes them for the
+// caller's viewer.
 func (s *Service) ListValuesForTicket(ctx context.Context, ticketID uuid.UUID) ([]TicketFieldValue, error) {
 	return s.store.ListValuesForTicket(ctx, ticketID)
 }
@@ -828,39 +851,49 @@ func checkRequired(offered []Assignment, raw map[string]string, guest bool) erro
 // form's: before 1.3.0 only the new-ticket form held anyone to it. Called before
 // the ticket is created so that no tracking number is spent on a refusal.
 //
+// It judges every field the classification resolves, as staff are judged;
+// CheckCreation is the one that asks who is filing.
+//
 // The check and the create are not one transaction: an administrator who makes a
 // field required between them lets one ticket through without it. Accepted; the
 // ticket is not wrong, only the form was a moment out of date.
 func (s *Service) CheckRequired(ctx context.Context, categoryID uuid.UUID, typeID, itemID *uuid.UUID, raw map[string]string) error {
-	_, err := s.CheckCreation(ctx, categoryID, typeID, itemID, raw)
-	return err
+	fields, err := s.ResolveFieldsForCTI(ctx, categoryID, typeID, itemID)
+	if err != nil {
+		return fmt.Errorf("resolving the ticket's fields: %w", err)
+	}
+	return checkRequired(fields, raw, false)
 }
 
-// CheckCreation is CheckRequired that also says whether the classification has a
-// required field. The creation doors need that if the write of the values fails
-// afterwards: a ticket that was to hold a required value and does not is what
-// the rule exists to prevent, so for such a ticket the failure fails the request,
-// while for any other the values stay best-effort as they always were. It is
-// answered here, from the lookup the check already made, and not asked after the
-// failure, when the database may be the thing that failed.
-func (s *Service) CheckCreation(ctx context.Context, categoryID uuid.UUID, typeID, itemID *uuid.UUID, raw map[string]string) (hasRequired bool, err error) {
-	fields, err := s.ResolveFieldsForCTI(ctx, categoryID, typeID, itemID)
+// CheckCreation is CheckRequired for a viewer, that also says whether the
+// classification has a required field. The creation doors need that if the write
+// of the values fails afterwards: a ticket that was to hold a required value and
+// does not is what the rule exists to prevent, so for such a ticket the failure
+// fails the request, while for any other the values stay best-effort as they
+// always were. It is answered here, from the lookup the check already made, and
+// not asked after the failure, when the database may be the thing that failed.
+//
+// A requester is judged over the fields their form offers (creationFields), so a
+// field they are not shown is neither required of them nor refused for its
+// length: creation warns about a value sent for it.
+func (s *Service) CheckCreation(ctx context.Context, v viewer.Viewer, categoryID uuid.UUID, typeID, itemID *uuid.UUID, raw map[string]string) (hasRequired bool, err error) {
+	_, offered, err := s.creationFields(ctx, v, categoryID, typeID, itemID)
 	if err != nil {
 		return false, fmt.Errorf("resolving the ticket's fields: %w", err)
 	}
-	for _, a := range fields {
+	for _, a := range offered {
 		if a.FieldDef != nil && a.FieldDef.Active && a.VisibleOnNew && a.RequiredOnNew {
 			hasRequired = true
 		}
 	}
-	return hasRequired, checkRequired(fields, raw, false)
+	return hasRequired, checkRequired(offered, raw, false)
 }
 
 // GuestFields is the fields an anonymous visitor filing under the category is
 // offered: the category's own attachments that an administrator switched on for
-// guests, that are shown on the new-ticket form, and whose field is active. A
-// guest picks a category and nothing below it, so nothing attached to a type or
-// an item can be here. Everything else a guest asks about is judged against this
+// guests, that are shown on the new-ticket form, and whose field is active. Only
+// the category's own are offered, even when the guest may choose a Type and Item
+// (#711), so nothing attached to a type or an item can be here. Everything else a guest asks about is judged against this
 // list, which is why it is built from an explicit opt-in and never from "not
 // marked internal": a field added later is not offered until someone says so.
 func (s *Service) GuestFields(ctx context.Context, categoryID uuid.UUID) ([]Assignment, error) {
@@ -942,10 +975,10 @@ func (s *Service) CopyValues(ctx context.Context, from, to, categoryID uuid.UUID
 			raw[v.FieldDefID.String()] = v.Value
 		}
 	}
-	return s.setCreationValues(ctx, to, raw, func() ([]Assignment, error) {
+	return s.setCreationValues(ctx, to, raw, func() ([]Assignment, []Assignment, error) {
 		fields, err := s.ResolveFieldsForCTI(ctx, categoryID, typeID, itemID)
 		if err != nil || !requester {
-			return fields, err
+			return fields, fields, err
 		}
 		shown := make([]Assignment, 0, len(fields))
 		for _, a := range fields {
@@ -953,6 +986,8 @@ func (s *Service) CopyValues(ctx context.Context, from, to, categoryID uuid.UUID
 				shown = append(shown, a)
 			}
 		}
-		return shown, nil
+		// What a requester's follow-up leaves behind is "not on the ticket", as it
+		// always was: a copy is not a person offered a form.
+		return shown, shown, nil
 	})
 }

@@ -28,6 +28,12 @@ func allEventShapes() []notification.Event {
 			out = append(out, notification.Event{Type: typ, TicketID: uuid.New(), TrackingNumber: "GHD-1", Recipient: "a@example.com", StaffReason: r})
 		}
 	}
+	for _, typ := range []notification.EventType{notification.EventStaffSLABreached, notification.EventStaffSLAAtRisk} {
+		for _, r := range []notification.StaffSwitch{notification.SwitchActivity, notification.SwitchGroup, notification.SwitchFollow} {
+			out = append(out, notification.Event{Type: typ, TicketID: uuid.New(), TrackingNumber: "GHD-1", Recipient: "a@example.com", StaffReason: r,
+				SLA: &notification.SLAAlert{Breached: []notification.SLATarget{notification.SLATargetResponse}}})
+		}
+	}
 	return out
 }
 
@@ -45,6 +51,20 @@ func mustDef(t *testing.T, name string) TemplateDef {
 }
 
 // ── the accept / refuse table ────────────────────────────────────────────────
+
+// The SiteName help is shown in the template editor, so it names the place
+// the name is set, by its System address.
+func TestSiteNameHelpNamesTheBrandingPlace(t *testing.T) {
+	def, ok := LookupTemplate(NameHeader)
+	require.True(t, ok, "no header template")
+	for _, v := range def.Vars {
+		if v.Name == "SiteName" {
+			require.Contains(t, v.Description, "from System → Branding")
+			return
+		}
+	}
+	require.Fail(t, "header has no SiteName variable")
+}
 
 func TestValidate_BodyTable(t *testing.T) {
 	def := mustDef(t, "ticket_created")
@@ -204,7 +224,7 @@ func TestValidate_TheSubjectFollowsTheSameRules(t *testing.T) {
 
 // ── the registry ─────────────────────────────────────────────────────────────
 
-func TestRegistry_HasEighteenContentTemplatesAndTwoShells(t *testing.T) {
+func TestRegistry_HasTwentySevenContentTemplatesAndTwoShells(t *testing.T) {
 	var content, shells []string
 	for _, d := range Templates() {
 		if d.Shell {
@@ -213,7 +233,7 @@ func TestRegistry_HasEighteenContentTemplatesAndTwoShells(t *testing.T) {
 			content = append(content, d.Name)
 		}
 	}
-	require.Len(t, content, 18)
+	require.Len(t, content, 27, "24 mail templates, and the three copy mails (#696)")
 	require.Equal(t, []string{"_header", "_footer"}, shells)
 }
 
@@ -270,15 +290,23 @@ func TestRegistry_VariableSetsArePinned(t *testing.T) {
 		"staff_assigned", "staff_assigned_group", "staff_assigned_follow",
 		"staff_requester_replied", "staff_requester_replied_group", "staff_requester_replied_follow",
 		"staff_reopened", "staff_reopened_group", "staff_reopened_follow",
+		"ticket_cc_added", "ticket_cc_added_notice", "ticket_cc_added_notice_guest",
 	} {
 		want[n] = []string{"TicketURL", "TrackingNumber"}
+	}
+	// The six SLA mails (#670) are given the status too.
+	for _, n := range []string{
+		"staff_sla_breached", "staff_sla_breached_group", "staff_sla_breached_follow",
+		"staff_sla_at_risk", "staff_sla_at_risk_group", "staff_sla_at_risk_follow",
+	} {
+		want[n] = []string{"SLAStatus", "TicketURL", "TrackingNumber"}
 	}
 	for _, def := range Templates() {
 		got := def.VarNames()
 		sort.Strings(got)
 		require.Equal(t, want[def.Name], got, def.Name)
 	}
-	require.Len(t, want, 20)
+	require.Len(t, want, 29)
 }
 
 // The data the dispatcher actually hands a template has exactly the variables

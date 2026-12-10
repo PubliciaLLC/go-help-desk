@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, Link } from '@tanstack/react-router'
-import { login, verifyMFA, getMe, changePassword, getSignupStatus, getAuthProviders } from '@/api/auth'
+import { login, logout, verifyMFA, getMe, changePassword, getSignupStatus, getAuthProviders } from '@/api/auth'
 import type { LoginResponse } from '@/api/auth'
 import { getSiteConfig } from '@/api/admin'
 import { useAuthStore } from '@/store/auth'
@@ -12,17 +12,22 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { useSiteBranding } from '@/hooks/useSiteBranding'
 import { signInWithPasskey, wasCancelled } from '@/api/passkeys'
 import { MFAEnrollForm } from '@/components/MFAEnrollForm'
+import { PasskeyEnrollForm } from '@/components/PasskeyEnrollForm'
+import { peekReturnTo, takeReturnTo } from '@/lib/returnTo'
+import { ENROL_NOW_LINE } from '@/lib/factorChangeCopy'
 
-type Step = 'credentials' | 'verify' | 'enroll' | 'passkey' | 'newpassword'
+type Step = 'credentials' | 'verify' | 'enroll' | 'passkey' | 'passkey-enroll' | 'newpassword'
 
 // Refusal codes the server puts in /login?error= after SAML or OIDC sends the
 // browser back. Only these strings are ever shown: the query string is
 // attacker-controlled, so the code is a key and never text (#401). A Map, not
 // an object literal, so "constructor" or "__proto__" cannot find anything.
 const SSO_ERRORS = new Map<string, string>([
-  ['email_taken', 'Another account here already uses the email address your identity provider sent. Ask an administrator to sort it out.'],
+  ['email_taken', 'An account with the email address your identity provider sent already exists here and was not created by single sign-on, or is held by a removed account. Ask an administrator.'],
+  ['saml_nameid_format', 'Your identity provider cannot issue the persistent identifier this help desk asks for. Ask an administrator to check the single sign-on setup.'],
   ['domain_not_allowed', 'Accounts from your email domain cannot sign in here.'],
   ['account_disabled', 'This account is disabled. Ask an administrator if you need access.'],
+  ['saml_required', 'Staff and users must sign in with SAML here. Sign in with SAML if it is offered, or ask an administrator.'],
   ['account_link_refused', 'Your single sign-on identity could not be linked to the existing account with that email address. Ask an administrator.'],
   ['invalid_assertion', 'Your identity provider did not send the details this help desk needs. Ask an administrator to check the single sign-on setup.'],
   ['email_not_verified', 'Your identity provider did not send a verified email address, so you could not be signed in.'],
@@ -35,8 +40,43 @@ const SSO_ERRORS = new Map<string, string>([
   ['missing_id_token', 'The response from your identity provider could not be checked. Please try again.'],
   ['invalid_id_token', 'The response from your identity provider could not be checked. Please try again.'],
   ['internal_error', 'Something went wrong while signing you in. Please try again.'],
+  // A re-authentication asked for by the "Confirm it's you" dialog that the provider
+  // did not give. The person still holds a valid session (see REAUTH_ERRORS).
+  // A passkey whose counter went backwards ends every session (see api/client.ts).
+  ['passkey_suspect', "A passkey's signature counter did not advance, which can mean it has been copied. You have been signed out everywhere, and your connected apps were disconnected. Sign in another way, or ask an administrator to remove the key."],
+  ['reauth_not_proved', 'Your identity provider did not confirm a fresh sign-in.'],
+  ['reauth_wrong_account', 'That is a different account from the one you are signed in with.'],
 ])
+// The two refusals above leave the session they were asked from untouched, so
+// the page offers the way back to what the person was doing.
+const REAUTH_ERRORS = new Set(['reauth_not_proved', 'reauth_wrong_account'])
 const SSO_ERROR_FALLBACK = 'Single sign-on did not finish. Please try again, or ask an administrator.'
+
+// A pending session's next step, named in the address: /login?sso_step=<code>.
+// Single sign-on that still owes a passkey (#616) uses the first three; a
+// session that removed its last factor and owes a new one (S1, section 4.6)
+// uses the last two. Like the error codes this is a key into an allowlist and
+// never text, and an unknown value is ignored. It only chooses which screen to
+// show; the server enforces the step whatever it says. `thenPasskeyEnrol` is
+// true when an authenticator code comes first and a key is registered after
+// it. `enrolNow` puts ENROL_NOW_LINE above the enrolment form.
+const SSO_STEPS = new Map<string, { step: Step; thenPasskeyEnrol: boolean; enrolNow?: boolean }>([
+  ['passkey', { step: 'passkey', thenPasskeyEnrol: false }],
+  ['passkey_enroll', { step: 'passkey-enroll', thenPasskeyEnrol: false }],
+  ['verify_then_passkey_enroll', { step: 'verify', thenPasskeyEnrol: true }],
+  ['enrol_now', { step: 'enroll', thenPasskeyEnrol: false, enrolNow: true }],
+  ['enrol_now_passkey', { step: 'passkey-enroll', thenPasskeyEnrol: false, enrolNow: true }],
+])
+
+function ssoStep(search: string) {
+  const code = new URLSearchParams(search).get('sso_step')
+  return code === null ? undefined : SSO_STEPS.get(code)
+}
+
+function isReauthError(search: string): boolean {
+  const code = new URLSearchParams(search).get('error')
+  return code !== null && REAUTH_ERRORS.has(code)
+}
 
 function ssoErrorMessage(search: string): string {
   const code = new URLSearchParams(search).get('error')
@@ -48,18 +88,37 @@ export function LoginPage() {
   const navigate = useNavigate()
   const { name: siteName } = useSiteBranding()
   const { setUser } = useAuthStore()
-  const [step, setStep] = useState<Step>('credentials')
+  const [sso] = useState(() => ssoStep(window.location.search))
+  const [step, setStep] = useState<Step>(sso?.step ?? 'credentials')
+  // The authenticator code is checked first and a passkey is registered after
+  // it (#616): TOTP proves a factor for this role but does not pass MFA.
+  const [passkeyEnrolAfterVerify, setPasskeyEnrolAfterVerify] = useState(sso?.thenPasskeyEnrol ?? false)
+  // True while the page is on a step it was sent to by ?sso_step=. That step
+  // needs a live pending session; with none (a bookmark, an expired window)
+  // it cannot succeed, so it carries a way back to the ordinary form.
+  const [viaSSOStep, setViaSSOStep] = useState(sso !== undefined)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [mfaCode, setMfaCode] = useState('')
   // The unlock command's password has to be replaced before the rest of the
   // sign-in (#497). What the sign-in answered is kept so it can carry on.
   const [afterPasswordChange, setAfterPasswordChange] = useState<LoginResponse | null>(null)
+  // True from a sign-in that owes a password change until the change is made:
+  // an account that holds a factor proves it first (see handleLogin), and the
+  // change follows the factor step instead of replacing it.
+  const [passwordChangeOwed, setPasswordChangeOwed] = useState(false)
+  // True once the factor step has been passed while a change is still owed, so
+  // the page knows what follows the new password.
+  const [factorProved, setFactorProved] = useState(false)
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   // Seeded from ?error= so a refused single sign-on says why; handleLogin
   // clears it when the person tries again.
   const [error, setError] = useState(() => ssoErrorMessage(window.location.search))
+  // Where the "Confirm it's you" dialog was opened, when this page is what a
+  // refused re-authentication came back to. Read once: the address is not the
+  // person's to retype.
+  const [backTo] = useState(() => (isReauthError(window.location.search) ? (peekReturnTo() ?? '/dashboard') : null))
   const [loading, setLoading] = useState(false)
   const [signupEnabled, setSignupEnabled] = useState(false)
   const [guestEnabled, setGuestEnabled] = useState(false)
@@ -98,10 +157,18 @@ export function LoginPage() {
       .catch(() => {})
   }, [])
 
+  // Where a finished sign-in goes: back to what was interrupted (the consent
+  // page), when a safe path was kept, else the dashboard.
+  function landAfterSignIn() {
+    const back = takeReturnTo()
+    if (back) navigate({ href: back })
+    else navigate({ to: '/dashboard' })
+  }
+
   async function completeLogin() {
     const user = await getMe()
     setUser(user)
-    navigate({ to: '/dashboard' })
+    landAfterSignIn()
   }
 
   async function handleLogin(e: React.FormEvent) {
@@ -110,7 +177,14 @@ export function LoginPage() {
     setLoading(true)
     try {
       const answer = await login(email, password)
-      if (answer.password_change_required) {
+      setPasswordChangeOwed(!!answer.password_change_required)
+      setFactorProved(false)
+      // The server will not change the password of an account that holds a
+      // factor until the factor is proved (403 mfa_required, #498): a held
+      // authenticator (mfa_needed) or key (passkey_needed) comes first, and the
+      // new password after it. An account that holds none has nothing to prove
+      // and changes it first, as enrolment waits behind it (#497).
+      if (answer.password_change_required && !answer.mfa_needed && !answer.passkey_needed) {
         setAfterPasswordChange(answer)
         setStep('newpassword')
       } else {
@@ -124,11 +198,17 @@ export function LoginPage() {
   }
 
   // Where a sign-in goes once the password is settled.
-  function proceed({ user, mfa_needed, passkey_needed, mfa_enrollment_needed }: LoginResponse) {
+  function proceed({
+    user, mfa_needed, passkey_needed, mfa_enrollment_needed, passkey_enrollment_needed,
+  }: LoginResponse) {
     if (mfa_enrollment_needed) {
       setStep('enroll')
     } else if (mfa_needed) {
+      setPasskeyEnrolAfterVerify(!!passkey_enrollment_needed)
       setStep('verify')
+    } else if (passkey_enrollment_needed) {
+      // A role that must use a passkey, and the account has none (#616).
+      setStep('passkey-enroll')
     } else if (passkey_needed) {
       // An account holding passkeys and no authenticator app. The password
       // has been accepted and the session already names the account; this
@@ -136,8 +216,26 @@ export function LoginPage() {
       setStep('passkey')
     } else {
       setUser(user)
-      navigate({ to: '/dashboard' })
+      landAfterSignIn()
     }
+  }
+
+  // Back to the ordinary form from a step that ?sso_step= opened (#616). Any
+  // partial session is ended, but a failure to do that is not a reason to stay
+  // stuck: with no session there is nothing to end.
+  async function startOver() {
+    await logout().catch(() => {})
+    const params = new URLSearchParams(window.location.search)
+    params.delete('sso_step')
+    const qs = params.toString()
+    window.history.replaceState(
+      {}, '', window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash,
+    )
+    setViaSSOStep(false)
+    setPasskeyEnrolAfterVerify(false)
+    setMfaCode('')
+    setError('')
+    setStep('credentials')
   }
 
   async function handleNewPassword(e: React.FormEvent) {
@@ -151,7 +249,15 @@ export function LoginPage() {
     try {
       // The password just typed to sign in is the current one.
       await changePassword(password, newPassword)
-      if (afterPasswordChange) proceed(afterPasswordChange)
+      setPasswordChangeOwed(false)
+      if (factorProved) {
+        // The factor came first: what is left is the key a passkey-required
+        // role registers, or nothing.
+        if (passkeyEnrolAfterVerify) setStep('passkey-enroll')
+        else await completeLogin()
+      } else if (afterPasswordChange) {
+        proceed(afterPasswordChange)
+      }
     } catch (err) {
       setError(extractError(err))
     } finally {
@@ -165,7 +271,16 @@ export function LoginPage() {
     setLoading(true)
     try {
       await verifyMFA(mfaCode)
-      await completeLogin()
+      if (passwordChangeOwed) {
+        setFactorProved(true)
+        setStep('newpassword')
+      } else if (passkeyEnrolAfterVerify) {
+        // The code proved a factor, which is what lets a key be registered;
+        // the key is what finishes the sign-in.
+        setStep('passkey-enroll')
+      } else {
+        await completeLogin()
+      }
     } catch (err) {
       setError(extractError(err))
     } finally {
@@ -178,7 +293,12 @@ export function LoginPage() {
     setLoading(true)
     try {
       await signInWithPasskey()
-      await completeLogin()
+      if (passwordChangeOwed) {
+        setFactorProved(true)
+        setStep('newpassword')
+      } else {
+        await completeLogin()
+      }
     } catch (err) {
       // Dismissing the browser prompt is a choice, not a failure, and the
       // person is still on this screen with the button in front of them.
@@ -195,10 +315,11 @@ export function LoginPage() {
     : step === 'verify' ? 'Two-factor authentication'
     : step === 'enroll' ? 'Set up two-factor authentication'
     : step === 'passkey' ? 'Confirm it is you'
+    : step === 'passkey-enroll' ? 'Register a passkey'
     : `Sign in to ${siteName}`
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gray-50">
+    <div className="flex min-h-screen items-center justify-center bg-canvas">
       <Card className="w-full max-w-sm">
         <CardHeader>
           <CardTitle className="text-xl wrap-anywhere">{title}</CardTitle>
@@ -231,31 +352,39 @@ export function LoginPage() {
               </div>
               {resetOffered && (
                 <p className="text-right text-sm">
-                  <Link to="/forgot-password" className="text-blue-600 hover:underline">
+                  <Link to="/forgot-password" className="text-link hover:underline">
                     Forgot password?
                   </Link>
                 </p>
               )}
-              {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+              {error && <p role="alert" className="text-sm text-danger-fg">{error}</p>}
+              {backTo && (
+                <p className="text-sm">
+                  {/* A plain link: a full-page navigation, and the session was never lost. */}
+                  <a href={backTo} onClick={() => { takeReturnTo() }} className="text-link hover:underline">
+                    Go back to what you were doing
+                  </a>
+                </p>
+              )}
               <Button type="submit" className="w-full" disabled={loading}>
                 {loading ? 'Signing in…' : 'Sign in'}
               </Button>
               {signupEnabled && (
-                <p className="text-center text-sm text-gray-500">
+                <p className="text-center text-sm text-fg-faint">
                   Don't have an account?{' '}
-                  <Link to="/signup" className="text-blue-600 hover:underline">
+                  <Link to="/signup" className="text-link hover:underline">
                     Create one
                   </Link>
                 </p>
               )}
               {guestEnabled && (
-                <p className="text-center text-sm text-gray-500">
+                <p className="text-center text-sm text-fg-faint">
                   No account?{' '}
-                  <Link to="/submit" className="text-blue-600 hover:underline">
+                  <Link to="/submit" className="text-link hover:underline">
                     Submit a ticket
                   </Link>
                   {' · '}
-                  <Link to="/track" className="text-blue-600 hover:underline">
+                  <Link to="/track" className="text-link hover:underline">
                     Find an existing one
                   </Link>
                 </p>
@@ -265,7 +394,7 @@ export function LoginPage() {
 	    {providers.oidc && (
               <Button
                 type="button"
-                className="w-full mt-3 bg-green-600 text-white hover:bg-green-700"
+                className="w-full mt-3 bg-success text-success-foreground hover:bg-success-hover"
                 onClick={() => window.location.href = '/api/v1/auth/oidc/login'}
                >
                 Sign in with OIDC
@@ -277,7 +406,7 @@ export function LoginPage() {
             {providers.saml && (
               <a
                 href="/api/v1/auth/saml/login"
-                className="mt-3 inline-flex h-10 w-full items-center justify-center rounded-md bg-green-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-green-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
+                className="mt-3 inline-flex h-10 w-full items-center justify-center rounded-md bg-success px-4 py-2 text-sm font-medium text-success-foreground transition-colors hover:bg-success-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
               >
                 Sign in with SAML
               </a>
@@ -287,7 +416,7 @@ export function LoginPage() {
 
           {step === 'newpassword' && (
             <form onSubmit={handleNewPassword} className="space-y-4">
-              <p className="text-sm text-gray-600">
+              <p className="text-sm text-fg-muted">
                 You signed in with a password an administrator generated for you. Choose a
                 new one to continue.
               </p>
@@ -314,7 +443,7 @@ export function LoginPage() {
                   autoComplete="new-password"
                 />
               </div>
-              {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+              {error && <p role="alert" className="text-sm text-danger-fg">{error}</p>}
               <Button type="submit" className="w-full" disabled={loading}>
                 {loading ? 'Saving…' : 'Change password'}
               </Button>
@@ -323,7 +452,7 @@ export function LoginPage() {
 
           {step === 'verify' && (
             <form onSubmit={handleVerify} className="space-y-4">
-              <p className="text-sm text-gray-600">Enter the 6-digit code from your authenticator app.</p>
+              <p className="text-sm text-fg-muted">Enter the 6-digit code from your authenticator app.</p>
               <div className="space-y-1">
                 <Label htmlFor="mfa">Verification code</Label>
                 <Input
@@ -337,7 +466,7 @@ export function LoginPage() {
                   autoComplete="one-time-code"
                 />
               </div>
-              {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+              {error && <p role="alert" className="text-sm text-danger-fg">{error}</p>}
               <Button type="submit" className="w-full" disabled={loading}>
                 {loading ? 'Verifying…' : 'Verify'}
               </Button>
@@ -346,17 +475,28 @@ export function LoginPage() {
 
           {step === 'passkey' && (
             <div className="space-y-4">
-              <p className="text-sm text-gray-600">
+              <p className="text-sm text-fg-muted">
                 Use your fingerprint, face, screen lock or security key to finish signing in.
               </p>
-              {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+              {error && <p role="alert" className="text-sm text-danger-fg">{error}</p>}
               <Button type="button" className="w-full" disabled={loading} onClick={handlePasskey}>
                 {loading ? 'Waiting for your key…' : 'Continue with a passkey'}
               </Button>
             </div>
           )}
 
+          {sso?.enrolNow && (step === 'enroll' || step === 'passkey-enroll') && (
+            <p className="mb-4 text-sm text-fg-muted">{ENROL_NOW_LINE}</p>
+          )}
           {step === 'enroll' && <MFAEnrollForm onEnrolled={completeLogin} />}
+
+          {step === 'passkey-enroll' && <PasskeyEnrollForm onEnrolled={completeLogin} />}
+
+          {viaSSOStep && step !== 'credentials' && (
+            <Button type="button" variant="link" className="mt-3 w-full" onClick={startOver}>
+              Start over
+            </Button>
+          )}
         </CardContent>
       </Card>
     </div>

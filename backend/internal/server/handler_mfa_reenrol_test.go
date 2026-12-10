@@ -53,11 +53,29 @@ func (s *session) send(t *testing.T, method, path string, body any) (*http.Respo
 	s.h.srv.ServeHTTP(rr, req)
 	res := rr.Result()
 	if cs := res.Cookies(); len(cs) > 0 {
-		s.jar = cs
+		s.jar = lastOfEachName(cs)
 	}
 	b, _ := io.ReadAll(res.Body)
 	res.Body.Close()
 	return res, b
+}
+
+// lastOfEachName keeps, of the cookies a response set, the last one of each
+// name, as a browser does: a handler that rewrites the session twice in one
+// request (a passkey ceremony's finish) sends two, and only the second names a
+// session that still exists.
+func lastOfEachName(cs []*http.Cookie) []*http.Cookie {
+	var out []*http.Cookie
+	at := map[string]int{}
+	for _, c := range cs {
+		if i, ok := at[c.Name]; ok {
+			out[i] = c
+			continue
+		}
+		at[c.Name] = len(out)
+		out = append(out, c)
+	}
+	return out
 }
 
 // sendWithHeaders is send with extra request headers.
@@ -81,7 +99,7 @@ func (s *session) sendWithHeaders(t *testing.T, method, path string, body any, h
 	s.h.srv.ServeHTTP(rr, req)
 	res := rr.Result()
 	if cs := res.Cookies(); len(cs) > 0 {
-		s.jar = cs
+		s.jar = lastOfEachName(cs)
 	}
 	b, _ := io.ReadAll(res.Body)
 	res.Body.Close()
@@ -93,7 +111,7 @@ func mfaProtectedStaff(t *testing.T, h *harness) {
 	ctx := context.Background()
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMFAEnabled, true))
 	require.NoError(t, h.adminSvc.SetRaw(ctx, admin.KeyMFAEnforcedRoles, []byte(`["staff","admin"]`)))
-	enrollMFA(t, ctx, h.userSvc, h.staffID)
+	enrollMFA(t, ctx, h.userStore, h.staffID)
 }
 
 func TestMFA_PasswordAloneCannotReEnrol(t *testing.T) {
@@ -227,8 +245,7 @@ func TestMFA_AbandonedEnrolmentLeavesTheCurrentAuthenticatorWorking(t *testing.T
 	s2.send(t, http.MethodPost, "/api/v1/auth/local/login", map[string]any{
 		"email": "staff@test.local", "password": "password",
 	})
-	code, err = totp.GenerateCode(original.MFASecret, time.Now())
-	require.NoError(t, err)
+	code = freshTOTPCode(t, s2.h, original.MFASecret)
 	res, body = s2.send(t, http.MethodPost, "/api/v1/auth/local/mfa/verify", map[string]any{"code": code})
 	require.Equal(t, http.StatusNoContent, res.StatusCode,
 		"the authenticator the user still holds must keep working; body: %s", body)
@@ -262,7 +279,7 @@ func TestMFA_ConfirmingCompletesTheRotation(t *testing.T) {
 	require.NoError(t, err)
 	res, body = s.send(t, http.MethodPost, "/api/v1/me/mfa/enroll/confirm",
 		map[string]any{"code": newCode})
-	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 
 	after, err := h.userSvc.GetByID(ctx, h.staffID)
 	require.NoError(t, err)
@@ -319,7 +336,7 @@ func TestMFA_ConfirmCannotOverwriteAFactorAddedDuringEnrollment(t *testing.T) {
 	require.NoError(t, err)
 	res, body = victim.send(t, http.MethodPost, "/api/v1/me/mfa/enroll/confirm",
 		map[string]any{"code": victimCode})
-	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 
 	// The attacker now confirms with the secret staged before the account
 	// had any factor. Without a re-check at confirm time, this silently
@@ -328,12 +345,11 @@ func TestMFA_ConfirmCannotOverwriteAFactorAddedDuringEnrollment(t *testing.T) {
 	require.NoError(t, err)
 	res, body = attacker.send(t, http.MethodPost, "/api/v1/me/mfa/enroll/confirm",
 		map[string]any{"code": attackerCode})
-	// 401, not 403: since #333 the victim's confirm ends every other session,
-	// so the attacker's is gone before the confirm-time re-check is reached.
-	// That re-check is pinned on its own by
-	// TestMFA_ConfirmReChecksEvenWhenTheSessionSurvives.
-	require.Equal(t, http.StatusUnauthorized, res.StatusCode,
-		"the attacker's session should have ended when the victim enrolled; got body %s", body)
+	// 401: the victim's first factor ends every session that did not prove a
+	// factor the account holds, and the attacker's half-signed-in session is one
+	// of them. Nothing is written either way; the confirm-time re-check still
+	// refuses a session that survives (TestMFA_ConfirmReChecksEvenWhenTheSessionSurvives).
+	require.Equal(t, http.StatusUnauthorized, res.StatusCode, "body: %s", body)
 
 	// The victim's secret must still be the one in the database, and still
 	// work for signing in.
@@ -346,8 +362,7 @@ func TestMFA_ConfirmCannotOverwriteAFactorAddedDuringEnrollment(t *testing.T) {
 	victim2.send(t, http.MethodPost, "/api/v1/auth/local/login", map[string]any{
 		"email": "staff@test.local", "password": "password",
 	})
-	code, err := totp.GenerateCode(victimEnroll["secret"], time.Now())
-	require.NoError(t, err)
+	code := freshTOTPCode(t, victim2.h, victimEnroll["secret"])
 	res, body = victim2.send(t, http.MethodPost, "/api/v1/auth/local/mfa/verify", map[string]any{"code": code})
 	require.Equal(t, http.StatusNoContent, res.StatusCode,
 		"the victim's own authenticator must keep working; body: %s", body)

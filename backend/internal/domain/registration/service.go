@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
@@ -131,7 +132,6 @@ func (s *Service) Register(ctx context.Context, email string, allowedDomains []s
 	pr := PendingRegistration{
 		ID:        uuid.New(),
 		Email:     email,
-		Token:     uuid.New(),
 		ExpiresAt: now.Add(tokenTTL),
 		CreatedAt: now,
 	}
@@ -180,9 +180,25 @@ func (s *Service) SendVerification(ctx context.Context, id uuid.UUID) error {
 	if taken {
 		return nil
 	}
+	// The token is made here, when the mail goes, and only its hash is stored
+	// (C-17), so a read of the table completes nobody's signup and the outbox
+	// never held one. It replaces any earlier link for the address. A failure to
+	// mail is returned for the worker to retry, and the retry makes a new token.
+	raw, hashed, err := auth.GenerateToken()
+	if err != nil {
+		return err
+	}
+	ok, err := s.store.SetTokenHash(ctx, pr.ID, hashed)
+	if err != nil {
+		return fmt.Errorf("storing verification token: %w", err)
+	}
+	if !ok {
+		// The row expired or went since it was read.
+		return nil
+	}
 	// pr.Email, not what the request typed: the address on the row, read back
-	// from the database. Same for the token.
-	if err := s.mailer.SendVerificationEmail(ctx, pr.Email, pr.Token.String(), s.baseURL); err != nil {
+	// from the database.
+	if err := s.mailer.SendVerificationEmail(ctx, pr.Email, raw, s.baseURL); err != nil {
 		return fmt.Errorf("sending verification email: %w", err)
 	}
 	return nil
@@ -201,8 +217,8 @@ func (s *Service) SendVerification(ctx context.Context, id uuid.UUID) error {
 // answers the same for a taken address; this runs only for the holder of a
 // token, and a token for a taken address was never mailed, so its only holder
 // is the inbox owner who received it before the account existed.
-func (s *Service) Lookup(ctx context.Context, token uuid.UUID) (PendingRegistration, error) {
-	pr, err := s.store.GetByToken(ctx, token)
+func (s *Service) Lookup(ctx context.Context, token string) (PendingRegistration, error) {
+	pr, err := s.find(ctx, token)
 	if err != nil {
 		return PendingRegistration{}, err
 	}
@@ -227,8 +243,8 @@ func (s *Service) Lookup(ctx context.Context, token uuid.UUID) (PendingRegistrat
 //
 // ErrNotFound, ErrTokenExpired and ErrAlreadyRegistered are verdicts on the
 // link; any other error is a fault, not a verdict, as for Lookup (#373).
-func (s *Service) Verify(ctx context.Context, token uuid.UUID, displayName, password string) (user.User, error) {
-	pr, err := s.store.GetByToken(ctx, token)
+func (s *Service) Verify(ctx context.Context, token, displayName, password string) (user.User, error) {
+	pr, err := s.find(ctx, token)
 	if err != nil {
 		return user.User{}, fmt.Errorf("looking up verification token: %w", err)
 	}
@@ -266,6 +282,18 @@ func (s *Service) Verify(ctx context.Context, token uuid.UUID, displayName, pass
 		_ = err
 	}
 	return u, nil
+}
+
+// find resolves the token a link carried. A hashed link is 64 hex characters
+// looked up by its SHA-256, as lower case (the case it was made in; the handler
+// accepts either); a UUID is a link mailed before 1.3.0, which is
+// looked up in the old column and only on a row that has no hash.
+func (s *Service) find(ctx context.Context, token string) (PendingRegistration, error) {
+	if id, err := uuid.Parse(token); err == nil {
+		// DELETE AFTER 2027-01-31 with the token column.
+		return s.store.GetByToken(ctx, id)
+	}
+	return s.store.GetByTokenHash(ctx, auth.HashToken(strings.ToLower(token)))
 }
 
 // isEmailDomainAllowed returns true when the email domain is in allowedDomains,

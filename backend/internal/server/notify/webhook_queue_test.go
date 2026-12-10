@@ -697,3 +697,37 @@ func TestDispatch_WithoutAQueueStillSendsTheHeaders(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "ticket.replied", rc.header(0, "X-GHD-Event"))
 }
+
+// A fan-out that fails part way queues nothing: each hook's row is queued with
+// the fan-out row's settling, or not at all. Queued one at a time, the first
+// hook's row would be sent and deleted before the retry queued it again.
+func TestFanOut_AFailedInsertLeavesNoChildAndEachHookIsSentOnce(t *testing.T) {
+	a, b := newReceiver(t, 200), newReceiver(t, 200)
+	outbox := &flakyOutbox{fakeOutbox: newFakeOutbox(), failAt: 2} // the second hook's row
+	hs := newQueueStore(hookFor(a.srv.URL), hookFor(b.srv.URL))
+	disp := NewWebhookDispatcher(hs, fixtureBaseURL, quietLog()).
+		WithQueue(WebhookQueue{Outbox: outbox, Hooks: hs, History: hs})
+	disp.client = a.srv.Client()
+	w := NewWorker(outbox, map[string]notification.Dispatcher{"webhook": disp}, quietLog())
+	w.Backoff = func(int) time.Duration { return time.Hour }
+	ctx := context.Background()
+	body, err := encodeEvent(fixtureReplyEvent(false))
+	require.NoError(t, err)
+	require.NoError(t, outbox.fakeOutbox.Enqueue(ctx, uuid.New(), "webhook", body))
+
+	n, err := w.RunOnce(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	require.Len(t, outbox.rows, 1, "only the fan-out row: a failed fan-out queued no hook's row")
+
+	for range 10 {
+		outbox.makeDue()
+		n, err := w.RunOnce(ctx)
+		require.NoError(t, err)
+		if n == 0 {
+			break
+		}
+	}
+	require.Equal(t, 1, a.count(), "the first hook was sent again")
+	require.Equal(t, 1, b.count(), "the second hook was not sent")
+}

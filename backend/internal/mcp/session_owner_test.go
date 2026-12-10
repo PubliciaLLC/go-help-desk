@@ -13,7 +13,7 @@ import (
 // same person on a different key, or a key and a browser session, is a
 // different owner.
 func TestOwnerOf(t *testing.T) {
-	u, k1, k2 := uuid.New(), uuid.New(), uuid.New()
+	u, k1, k2, g1, g2 := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	base := &authmw.Actor{UserID: u, Machine: true, APIKeyID: k1}
 
 	cases := []struct {
@@ -26,6 +26,9 @@ func TestOwnerOf(t *testing.T) {
 		{"same user, browser session", base, &authmw.Actor{UserID: u}, false},
 		{"other user, same key id", base, &authmw.Actor{UserID: uuid.New(), Machine: true, APIKeyID: k1}, false},
 		{"same OAuth client", &authmw.Actor{UserID: u, Machine: true, ClientID: "c"}, &authmw.Actor{UserID: u, Machine: true, ClientID: "c"}, true},
+		{"same connection", &authmw.Actor{UserID: u, Machine: true, ConnectionGrantID: g1}, &authmw.Actor{UserID: u, Machine: true, ConnectionGrantID: g1}, true},
+		{"same person, other connection (two devices)", &authmw.Actor{UserID: u, Machine: true, ConnectionGrantID: g1}, &authmw.Actor{UserID: u, Machine: true, ConnectionGrantID: g2}, false},
+		{"a connection and a browser session", &authmw.Actor{UserID: u, Machine: true, ConnectionGrantID: g1}, &authmw.Actor{UserID: u}, false},
 		{"other OAuth client", &authmw.Actor{UserID: u, Machine: true, ClientID: "c"}, &authmw.Actor{UserID: u, Machine: true, ClientID: "d"}, false},
 	}
 	for _, tc := range cases {

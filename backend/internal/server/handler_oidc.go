@@ -1,15 +1,19 @@
 package server
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
@@ -36,8 +40,16 @@ func (s *Server) handleOIDCLogin(w http.ResponseWriter, r *http.Request) {
 	// a usable session, and an undecodable cookie simply carries no data.
 	session, _ := s.sessions.Get(r, auth.SessionName)
 	sd, _ := session.Values[auth.SessionDataKey].(auth.SessionData)
+	// ?reauth=1 makes this a re-authentication (C-02): the provider is asked to
+	// prompt, and the callback holds it to a fresh auth_time. The flag is set
+	// either way, so an ordinary login never inherits an earlier request's.
+	reauth := r.URL.Query().Get("reauth") == "1"
 	req := provider.AuthorizationURL(state)
+	if reauth {
+		req = provider.AuthorizationURLForReauth(state)
+	}
 
+	sd.ReauthRequested = reauth
 	sd.OIDCState = state
 	sd.OIDCNonce = req.Nonce
 	sd.OIDCCodeVerifier = req.Verifier
@@ -95,6 +107,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	// drops it from the session before reporting the failure, so a state left
 	// behind by a failed callback cannot be completed later with another code.
 	fail := func(code string) {
+		sd.ReauthRequested = false
 		sd.OIDCState = ""
 		sd.OIDCNonce = ""
 		sd.OIDCCodeVerifier = ""
@@ -169,6 +182,35 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A sign-in that was started as a re-authentication is only worth anything
+	// if the provider says it asked the person just now (C-02). Decided before
+	// anything is provisioned or replaced: a refusal leaves the session the
+	// person already holds as it was.
+	if sd.ReauthRequested && !auth.SSOFresh(claims.AuthenticatedAt(), time.Now()) {
+		fail("reauth_not_proved")
+		return
+	}
+	// ...and it has to be the same person. "Confirm it's you" answered by a
+	// different provider account must not swap this tab's identity: it is
+	// refused, with the session kept, before UpsertOIDCUser could provision or
+	// adopt anything for the other account. An account is known by its bound
+	// subject; a subject nobody holds would be provisioned, so it is another
+	// account too.
+	if sd.ReauthRequested && sd.UserID != uuid.Nil {
+		known, err := s.users.GetByOIDCSubject(r.Context(), claims.Subject)
+		switch {
+		case errors.Is(err, user.ErrNotFound):
+			fail("reauth_wrong_account")
+			return
+		case err != nil:
+			failInternal(err)
+			return
+		case known.ID != sd.UserID:
+			fail("reauth_wrong_account")
+			return
+		}
+	}
+
 	// Not normalised here: ValidateEmail does that.
 	email := strings.TrimSpace(claims.Email)
 
@@ -183,9 +225,16 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 
 	// The allowed-domain list applies to every federated login, as it does for
 	// SAML JIT provisioning.
-	if email != "" && !user.IsEmailDomainAllowed(email, s.adminSvc.AllowedEmailDomains(r.Context())) {
-		fail("domain_not_allowed")
-		return
+	if email != "" {
+		domains, err := s.adminSvc.ReadAllowedEmailDomains(r.Context())
+		if err != nil {
+			failInternal(err)
+			return
+		}
+		if !user.IsEmailDomainAllowed(email, domains) {
+			fail("domain_not_allowed")
+			return
+		}
 	}
 
 	// Same fallback chain as the SAML ACS handler, ending at the email address.
@@ -199,6 +248,39 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		strings.Join([]string{claims.GivenName, claims.FamilyName}, " "),
 		email,
 	)
+
+	// A blank subject binds to nothing. It is reported as the malformed token
+	// it is, before the Require SAML check below can mislabel it.
+	if strings.TrimSpace(claims.Subject) == "" {
+		fail("invalid_id_token")
+		return
+	}
+
+	// "Require SAML for staff and users" covers OIDC as it covers passwords.
+	// Decided before UpsertOIDCUser, which would provision a new account or
+	// bind this subject to an existing local one, for a sign-in that is then
+	// refused. Only a subject already bound to an administrator passes: a new
+	// account is a plain user, and an unknown subject is never adopted onto an
+	// administrator (canAdoptByEmail), so anything else could not get through.
+	// A disabled administrator passes this and is refused by the upsert.
+	samlOn, err := s.adminSvc.ReadSAMLEnabled(r.Context())
+	if err != nil {
+		failInternal(err)
+		return
+	}
+	if samlOn {
+		role := user.RoleUser
+		if known, err := s.users.GetByOIDCSubject(r.Context(), claims.Subject); err == nil {
+			role = known.Role
+		} else if !errors.Is(err, user.ErrNotFound) {
+			failInternal(err)
+			return
+		}
+		if !user.MaySignInWithoutSAML(role, samlOn) {
+			samlRequiredRefused(fail, claims.Subject, role)
+			return
+		}
+	}
 
 	u, err := s.users.UpsertOIDCUser(
 		r.Context(),
@@ -233,20 +315,44 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The row that is about to be signed in, asked again. The check above read
+	// the role some statements ago; an administrator demoted in between would
+	// otherwise sign in once more as the staff account they now are. Cheap, and
+	// it makes the decision about the account that actually gets the session.
+	// (Not reachable by a test without a hook between the two statements; the
+	// demotion test covers the pre-check on the next sign-in.)
+	if !user.MaySignInWithoutSAML(u.Role, samlOn) {
+		samlRequiredRefused(fail, claims.Subject, u.Role)
+		return
+	}
+	// email is empty unless the provider verified it and the domain list
+	// admits it (the checks above), so only a verified address converts.
+	s.convertCopies(r.Context(), u.ID, email, ticket.ConvertedByOIDC)
+
 	// Built fresh, as the SAML handler does. The session loaded above belongs
 	// to whatever this browser did before the redirect, and the login start
 	// keeps it on purpose; copying it forward would carry that sign-in's
 	// MustChangePassword, staged factor and pending-MFA deadline onto the
 	// identity the provider vouched for.
-	if err := s.writeSession(w, r, auth.SessionData{
-		UserID:         u.ID,
-		Role:           u.Role,
-		MFAPassed:      true,
-		FactorVerified: claims.AssertedMFA(),
-	}); err != nil {
-		handleError(w, err)
+	// Counts as MFA, except for a role that must use a passkey and was not
+	// given a passkey-grade assertion (#616c): see signInSSO.
+	to, err := s.signInSSO(w, r, u, claims.AssertedMFA(), claims.AssertedPasskey(), claims.AuthenticatedAt())
+	if err != nil {
+		failInternal(err)
 		return
 	}
 
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, to, http.StatusSeeOther)
+}
+
+// samlRequiredRefused turns away an OIDC sign-in that Require SAML does not
+// allow. It logs why, so an operator asked "why was I bounced?" can find the
+// line: the role and a short hash of the subject, never the email address. The
+// hash is enough to match against the identity provider's own sign-in log.
+func samlRequiredRefused(fail func(string), subject string, role user.Role) {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(subject)))
+	slog.Info("OIDC sign-in refused: SAML is required for this role",
+		"role", string(role),
+		"subject_sha256", hex.EncodeToString(sum[:6]))
+	fail("saml_required")
 }

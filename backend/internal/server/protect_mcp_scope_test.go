@@ -3,7 +3,6 @@ package server_test
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -32,6 +31,7 @@ import (
 // below; mcpTools is the single list, so a tool added without an entry here is
 // the thing to notice in review.
 type mcpConn struct {
+	h          *harness
 	ts         *httptest.Server
 	token      string
 	messageURL string
@@ -41,7 +41,7 @@ type mcpConn struct {
 
 func openMCP(t *testing.T, h *harness, token string) *mcpConn {
 	t.Helper()
-	return openMCPOn(t, h, token, mcp.New(h.ticketSvc, func(context.Context) string { return "GHD" }, h.srv, h.categorySvc, h.srv, h.srv))
+	return openMCPOn(t, h, token, mcp.New(h.ticketSvc, h.srv, h.categorySvc))
 }
 
 // openMCPOn is openMCP for an MCP server the test configured itself.
@@ -52,7 +52,7 @@ func openMCPOn(t *testing.T, h *harness, token string, mcpSrv *mcp.Server) *mcpC
 
 	req, err := http.NewRequest(http.MethodGet, ts.URL+"/mcp/sse", nil)
 	require.NoError(t, err)
-	req.Header.Set("Authorization", "ApiKey "+token)
+	h.authorizeHeader(t, req.Header, token)
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, resp.StatusCode, "SSE must open")
@@ -69,7 +69,7 @@ func openMCPOn(t *testing.T, h *harness, token string, mcpSrv *mcp.Server) *mcpC
 	}
 	require.NotEmpty(t, endpoint, "expected an endpoint event")
 
-	return &mcpConn{ts: ts, token: token, messageURL: ts.URL + endpoint,
+	return &mcpConn{h: h, ts: ts, token: token, messageURL: ts.URL + endpoint,
 		events: br, closeBody: func() { _ = resp.Body.Close() }}
 }
 
@@ -84,7 +84,7 @@ func (c *mcpConn) call(t *testing.T, tool string, args map[string]any) string {
 
 	req, err := http.NewRequest(http.MethodPost, c.messageURL, bytes.NewReader(body))
 	require.NoError(t, err)
-	req.Header.Set("Authorization", "ApiKey "+c.token)
+	c.h.authorizeHeader(t, req.Header, c.token)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)

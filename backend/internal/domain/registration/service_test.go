@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
@@ -23,6 +24,10 @@ type fakeStore struct {
 	getErr       error
 	deleteErr    error
 	deleted      bool
+	// noRow makes SetTokenHash match nothing, as for a row that has expired.
+	noRow         bool
+	legacyLookups int
+	hashLookups   []string
 }
 
 func (f *fakeStore) Upsert(_ context.Context, pr PendingRegistration) (PendingRegistration, error) {
@@ -38,11 +43,39 @@ func (f *fakeStore) Upsert(_ context.Context, pr PendingRegistration) (PendingRe
 	return pr, nil
 }
 
-func (f *fakeStore) GetByToken(_ context.Context, _ uuid.UUID) (PendingRegistration, error) {
+func (f *fakeStore) GetByToken(_ context.Context, token uuid.UUID) (PendingRegistration, error) {
+	f.legacyLookups++
 	if f.getErr != nil {
 		return PendingRegistration{}, f.getErr
 	}
+	// A record with no token identity at all matches any lookup, as the old
+	// fake did; one with an identity is strict.
+	if f.record.TokenHash != "" || (f.record.Token != uuid.Nil && f.record.Token != token) {
+		return PendingRegistration{}, ErrNotFound
+	}
 	return f.record, nil
+}
+
+func (f *fakeStore) GetByTokenHash(_ context.Context, hash string) (PendingRegistration, error) {
+	f.hashLookups = append(f.hashLookups, hash)
+	if f.getErr != nil {
+		return PendingRegistration{}, f.getErr
+	}
+	if f.record.Token == uuid.Nil && f.record.TokenHash == "" {
+		return f.record, nil
+	}
+	if f.record.TokenHash != hash {
+		return PendingRegistration{}, ErrNotFound
+	}
+	return f.record, nil
+}
+
+func (f *fakeStore) SetTokenHash(_ context.Context, id uuid.UUID, hash string) (bool, error) {
+	if f.record.ID != id || f.noRow {
+		return false, nil
+	}
+	f.record.TokenHash = hash
+	return true, nil
 }
 
 func (f *fakeStore) GetByID(_ context.Context, id uuid.UUID) (PendingRegistration, error) {
@@ -215,7 +248,7 @@ func TestVerify(t *testing.T) {
 	t.Run("token not found", func(t *testing.T) {
 		store := &fakeStore{getErr: errors.New("not found")}
 		svc := NewService(store, &fakeUsers{}, &fakeMailer{}, &recordingQueue{}, "http://localhost")
-		_, err := svc.Verify(context.Background(), uuid.New(), "Alice", "a-real-passphrase")
+		_, err := svc.Verify(context.Background(), "tok", "Alice", "a-real-passphrase")
 		if err == nil {
 			t.Fatal("expected error")
 		}
@@ -230,7 +263,7 @@ func TestVerify(t *testing.T) {
 			},
 		}
 		svc := NewService(store, &fakeUsers{}, &fakeMailer{}, &recordingQueue{}, "http://localhost")
-		_, err := svc.Verify(context.Background(), uuid.New(), "Alice", "a-real-passphrase")
+		_, err := svc.Verify(context.Background(), "tok", "Alice", "a-real-passphrase")
 		if !errors.Is(err, ErrTokenExpired) {
 			t.Fatalf("want ErrTokenExpired, got %v", err)
 		}
@@ -246,7 +279,7 @@ func TestVerify(t *testing.T) {
 		}
 		users := &fakeUsers{}
 		svc := NewService(store, users, &fakeMailer{}, &recordingQueue{}, "http://localhost")
-		u, err := svc.Verify(context.Background(), uuid.New(), "Alice", "a-real-passphrase")
+		u, err := svc.Verify(context.Background(), "tok", "Alice", "a-real-passphrase")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -379,7 +412,7 @@ func TestVerify_HoldsThePasswordLengthRule(t *testing.T) {
 			}}
 			users := &fakeUsers{}
 			svc := NewService(store, users, &fakeMailer{}, &recordingQueue{}, "http://localhost")
-			_, err := svc.Verify(context.Background(), uuid.New(), "Alice", tc.password)
+			_, err := svc.Verify(context.Background(), "tok", "Alice", tc.password)
 
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr,
@@ -532,7 +565,7 @@ func TestSendVerification(t *testing.T) {
 		id       uuid.UUID
 		wantSent bool
 	}{
-		{"mails the stored address and token", fresh, nil, fresh.ID, true},
+		{"mails the stored address and a fresh token", fresh, nil, fresh.ID, true},
 		{"a row that is gone sends nothing", fresh, nil, uuid.New(), false},
 		{"an expired row sends nothing", PendingRegistration{ID: fresh.ID, Email: fresh.Email, Token: fresh.Token,
 			ExpiresAt: time.Now().Add(-time.Minute)}, nil, fresh.ID, false},
@@ -548,8 +581,10 @@ func TestSendVerification(t *testing.T) {
 			if got := len(mailer.sent) == 1; got != tc.wantSent {
 				t.Fatalf("sent=%v, want %v", got, tc.wantSent)
 			}
-			if tc.wantSent && (mailer.sent[0].to != fresh.Email || mailer.sent[0].token != fresh.Token.String()) {
-				t.Fatalf("mailed %+v, want the stored address and token", mailer.sent[0])
+			// The token is made at send time (C-17), so it is not on the row to
+			// begin with: what is mailed is new, and its hash is what is stored.
+			if tc.wantSent && (mailer.sent[0].to != fresh.Email || len(mailer.sent[0].token) != 64) {
+				t.Fatalf("mailed %+v, want the stored address and a 64-character token", mailer.sent[0])
 			}
 		})
 	}
@@ -586,7 +621,7 @@ func TestLookup(t *testing.T) {
 	// somebody their link is dead because of an outage.
 	t.Run("a store fault is not a dead link", func(t *testing.T) {
 		svc := NewService(&fakeStore{getErr: errors.New("connection refused")}, &fakeUsers{}, &fakeMailer{}, &recordingQueue{}, "http://localhost")
-		_, err := svc.Lookup(context.Background(), uuid.New())
+		_, err := svc.Lookup(context.Background(), "tok")
 		require.Error(t, err)
 		require.NotErrorIs(t, err, ErrNotFound)
 		require.NotErrorIs(t, err, ErrTokenExpired)
@@ -595,7 +630,7 @@ func TestLookup(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			users := &fakeUsers{}
 			svc := NewService(tc.store, users, &fakeMailer{}, &recordingQueue{}, "http://localhost")
-			pr, err := svc.Lookup(context.Background(), uuid.New())
+			pr, err := svc.Lookup(context.Background(), "tok")
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
 			} else {
@@ -620,26 +655,26 @@ func TestLookup_RefusesAnAddressThatNowHasAnAccount(t *testing.T) {
 		store := &fakeStore{record: live}
 		svc := NewService(store, &fakeUsers{existing: map[string]bool{"alice@any.com": true}},
 			&fakeMailer{}, &recordingQueue{}, "http://localhost")
-		_, err := svc.Lookup(context.Background(), uuid.New())
+		_, err := svc.Lookup(context.Background(), "tok")
 		require.ErrorIs(t, err, ErrAlreadyRegistered)
 		require.False(t, store.deleted, "a lookup must not use up the link")
 	})
 	t.Run("free", func(t *testing.T) {
 		svc := NewService(&fakeStore{record: live}, &fakeUsers{}, &fakeMailer{}, &recordingQueue{}, "http://localhost")
-		pr, err := svc.Lookup(context.Background(), uuid.New())
+		pr, err := svc.Lookup(context.Background(), "tok")
 		require.NoError(t, err)
 		require.Equal(t, "alice@any.com", pr.Email)
 	})
 	t.Run("expired wins over taken", func(t *testing.T) {
 		svc := NewService(&fakeStore{record: expired}, &fakeUsers{existing: map[string]bool{"alice@any.com": true}},
 			&fakeMailer{}, &recordingQueue{}, "http://localhost")
-		_, err := svc.Lookup(context.Background(), uuid.New())
+		_, err := svc.Lookup(context.Background(), "tok")
 		require.ErrorIs(t, err, ErrTokenExpired)
 	})
 	t.Run("a store fault is not a verdict", func(t *testing.T) {
 		svc := NewService(&fakeStore{record: live}, &fakeUsers{takenErr: errors.New("connection refused")},
 			&fakeMailer{}, &recordingQueue{}, "http://localhost")
-		_, err := svc.Lookup(context.Background(), uuid.New())
+		_, err := svc.Lookup(context.Background(), "tok")
 		require.Error(t, err)
 		require.NotErrorIs(t, err, ErrAlreadyRegistered)
 		require.NotErrorIs(t, err, ErrNotFound)
@@ -657,7 +692,7 @@ func TestVerify_RequiresADisplayName(t *testing.T) {
 		}}
 		users := &fakeUsers{}
 		svc := NewService(store, users, &fakeMailer{}, &recordingQueue{}, "http://localhost")
-		_, err := svc.Verify(context.Background(), uuid.New(), name, "a-real-passphrase")
+		_, err := svc.Verify(context.Background(), "tok", name, "a-real-passphrase")
 		require.ErrorIs(t, err, ErrDisplayNameRequired, "name %q", name)
 		require.False(t, store.deleted, "a refused name used up the link")
 		require.Equal(t, uuid.Nil, users.created.ID)
@@ -666,7 +701,7 @@ func TestVerify_RequiresADisplayName(t *testing.T) {
 	store := &fakeStore{record: PendingRegistration{ID: uuid.New(), Email: "a@any.com", ExpiresAt: time.Now().Add(time.Hour)}}
 	users := &fakeUsers{}
 	_, err := NewService(store, users, &fakeMailer{}, &recordingQueue{}, "http://localhost").
-		Verify(context.Background(), uuid.New(), "  Alice  ", "a-real-passphrase")
+		Verify(context.Background(), "tok", "  Alice  ", "a-real-passphrase")
 	require.NoError(t, err)
 	require.Equal(t, "Alice", users.input.DisplayName, "the name is trimmed")
 }
@@ -685,7 +720,7 @@ func TestVerify_TellsAFaultFromAVerdict(t *testing.T) {
 
 	t.Run("an unknown link is a verdict", func(t *testing.T) {
 		svc := NewService(&fakeStore{getErr: ErrNotFound}, &fakeUsers{}, &fakeMailer{}, &recordingQueue{}, "http://localhost")
-		_, err := svc.Verify(context.Background(), uuid.New(), "Alice", "a-real-passphrase")
+		_, err := svc.Verify(context.Background(), "tok", "Alice", "a-real-passphrase")
 		require.ErrorIs(t, err, ErrNotFound)
 	})
 
@@ -694,7 +729,7 @@ func TestVerify_TellsAFaultFromAVerdict(t *testing.T) {
 	// saying so discloses nothing; it is answered as a used link.
 	t.Run("an address that has gained an account is a verdict", func(t *testing.T) {
 		svc := NewService(live(), &fakeUsers{err: user.ErrEmailTaken}, &fakeMailer{}, &recordingQueue{}, "http://localhost")
-		_, err := svc.Verify(context.Background(), uuid.New(), "Alice", "a-real-passphrase")
+		_, err := svc.Verify(context.Background(), "tok", "Alice", "a-real-passphrase")
 		require.ErrorIs(t, err, ErrAlreadyRegistered)
 	})
 
@@ -709,11 +744,84 @@ func TestVerify_TellsAFaultFromAVerdict(t *testing.T) {
 	for _, tc := range faults {
 		t.Run(tc.name+" is not a verdict", func(t *testing.T) {
 			svc := NewService(tc.store, tc.users, &fakeMailer{}, &recordingQueue{}, "http://localhost")
-			_, err := svc.Verify(context.Background(), uuid.New(), "Alice", "a-real-passphrase")
+			_, err := svc.Verify(context.Background(), "tok", "Alice", "a-real-passphrase")
 			require.Error(t, err)
 			for _, v := range verdicts {
 				require.NotErrorIs(t, err, v)
 			}
 		})
 	}
+}
+
+// ── C-17: the link's token ────────────────────────────────────────────────────
+
+// tokenMail records the token a verification mail carried.
+type tokenMail struct{ tokens []string }
+
+func (m *tokenMail) SendVerificationEmail(_ context.Context, _, token, _ string) error {
+	m.tokens = append(m.tokens, token)
+	return nil
+}
+
+func pendingRow(store *fakeStore) {
+	store.record = PendingRegistration{ID: uuid.New(), Email: "a@any.com", ExpiresAt: time.Now().Add(time.Hour)}
+}
+
+// The token is made when the mail is sent: 256 random bits, stored only as its
+// SHA-256, and the mail carries the raw value.
+func TestSendVerification_MailsARawTokenAndStoresItsHash(t *testing.T) {
+	store, mail := &fakeStore{}, &tokenMail{}
+	pendingRow(store)
+	svc := NewService(store, &fakeUsers{}, mail, &recordingQueue{}, "http://localhost")
+
+	require.NoError(t, svc.SendVerification(context.Background(), store.record.ID))
+
+	require.Len(t, mail.tokens, 1)
+	raw := mail.tokens[0]
+	require.Regexp(t, `^[0-9a-f]{64}$`, raw)
+	require.Equal(t, auth.HashToken(raw), store.record.TokenHash)
+	require.NotEqual(t, raw, store.record.TokenHash, "the raw token must not be what is stored")
+	require.Equal(t, uuid.Nil, store.record.Token, "nothing writes the old column")
+
+	// A second send (a retry, or a repeat signup's event) makes a new token.
+	require.NoError(t, svc.SendVerification(context.Background(), store.record.ID))
+	require.NotEqual(t, raw, mail.tokens[1])
+	require.Equal(t, auth.HashToken(mail.tokens[1]), store.record.TokenHash)
+}
+
+// A row that expired or went between the read and the write is not mailed.
+func TestSendVerification_NoRowUpdatedSendsNothing(t *testing.T) {
+	store, mail := &fakeStore{noRow: true}, &tokenMail{}
+	pendingRow(store)
+	svc := NewService(store, &fakeUsers{}, mail, &recordingQueue{}, "http://localhost")
+
+	require.NoError(t, svc.SendVerification(context.Background(), store.record.ID))
+	require.Empty(t, mail.tokens)
+}
+
+// A hashed link is looked up by its hash; a UUID is the legacy link and goes to
+// the old column, and neither lookup tries the other.
+func TestLookup_ChoosesTheColumnByTheShapeOfTheToken(t *testing.T) {
+	store := &fakeStore{}
+	pendingRow(store)
+	svc := NewService(store, &fakeUsers{}, &fakeMailer{}, &recordingQueue{}, "http://localhost")
+
+	store.record.TokenHash = auth.HashToken("abc")
+	_, err := svc.Lookup(context.Background(), "abc")
+	require.NoError(t, err)
+	require.Equal(t, 0, store.legacyLookups)
+	require.Equal(t, []string{auth.HashToken("abc")}, store.hashLookups)
+
+	legacy := uuid.New()
+	store.record.TokenHash, store.record.Token = "", legacy
+	store.hashLookups = nil
+	_, err = svc.Lookup(context.Background(), legacy.String())
+	require.NoError(t, err)
+	require.Equal(t, 1, store.legacyLookups)
+	require.Empty(t, store.hashLookups)
+
+	// Once the row has a hash its UUID no longer opens it.
+	store.record.TokenHash = auth.HashToken("abc")
+	_, err = svc.Lookup(context.Background(), legacy.String())
+	require.ErrorIs(t, err, ErrNotFound)
 }

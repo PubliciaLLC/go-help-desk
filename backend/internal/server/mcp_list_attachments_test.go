@@ -11,6 +11,17 @@ import (
 // was an error.
 func mcpToolText(t *testing.T, raw string) (string, bool) {
 	t.Helper()
+	text, isErr := mcpToolTextRaw(t, raw)
+	if !isErr && isJSON(text) {
+		text = unwrapUntrusted(t, text)
+	}
+	return text, isErr
+}
+
+// mcpToolTextRaw is mcpToolText with the answer's untrusted_text markers left in,
+// for the tests that are about them.
+func mcpToolTextRaw(t *testing.T, raw string) (string, bool) {
+	t.Helper()
 	var rpc struct {
 		Result struct {
 			IsError bool `json:"isError"`
@@ -86,7 +97,15 @@ func TestMCPListAttachments(t *testing.T) {
 			// to the bytes, and no lookup is made on the operator's quota.
 			require.NotContains(t, text, "storage_path")
 			require.NotContains(t, text, "/dev/null")
-			require.NotContains(t, text, "reputation")
+			// The rows come from ticket.AttachmentsFor, the one function REST
+			// uses, so a staff row carries a reputation key; this surface never
+			// fills it, because nothing here looked the file up.
+			var raw []map[string]any
+			require.NoError(t, json.Unmarshal([]byte(text), &raw), text)
+			for _, row := range raw {
+				require.Nil(t, row["reputation"], "no lookup is made over MCP")
+				require.Nil(t, row["reputation_url"])
+			}
 		})
 	}
 
@@ -118,7 +137,7 @@ func TestMCPListAttachments_FollowsTicketVisibility(t *testing.T) {
 	theirs := ticketFor(t, h, "Staff's own", h.staffID)
 	addAttachmentRow(t, h, theirs.ID, "secret.zip", &virus, nil)
 
-	c := mcpTransports[0].open(t, h, h.userKey)
+	c := mcpTransports[0].open(t, h, h.asRequester)
 
 	text, isErr := mcpToolText(t, c.call(t, "list_attachments", map[string]any{"ticket_id": mine.ID.String()}))
 	require.False(t, isErr, text)

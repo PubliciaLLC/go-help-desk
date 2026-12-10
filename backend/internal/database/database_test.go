@@ -526,30 +526,38 @@ func TestTicketStore_ScopedListsAndCounts(t *testing.T) {
 		require.Len(t, got, 0)
 	})
 
-	t.Run("CountByStatusForAssignee counts user+group tickets", func(t *testing.T) {
-		count, err := ts.CountByStatusForAssignee(ctx, newSt.ID, staff.ID, []uuid.UUID{grp.ID})
+	t.Run("CountPerStatusForAssignee counts user+group tickets", func(t *testing.T) {
+		// Only direct assignment while the user belongs to no group.
+		counts, err := ts.CountPerStatusForAssignee(ctx, staff.ID)
 		require.NoError(t, err)
-		require.Equal(t, int64(2), count)
+		require.Equal(t, map[uuid.UUID]int64{newSt.ID: 1}, counts)
 
-		// Without the group: only direct assignment.
-		count, err = ts.CountByStatusForAssignee(ctx, newSt.ID, staff.ID, nil)
+		// A group's tickets count for its members.
+		require.NoError(t, gs.AddMember(ctx, grp.ID, staff.ID))
+		counts, err = ts.CountPerStatusForAssignee(ctx, staff.ID)
 		require.NoError(t, err)
-		require.Equal(t, int64(1), count)
+		require.Equal(t, map[uuid.UUID]int64{newSt.ID: 2}, counts)
 
-		// A user with nothing assigned sees zero.
-		count, err = ts.CountByStatusForAssignee(ctx, newSt.ID, uuid.New(), nil)
+		// A user with nothing assigned is counted nothing.
+		counts, err = ts.CountPerStatusForAssignee(ctx, uuid.New())
 		require.NoError(t, err)
-		require.Equal(t, int64(0), count)
+		require.Empty(t, counts)
 	})
 
-	t.Run("CountByStatusForReporter counts only reported tickets", func(t *testing.T) {
-		count, err := ts.CountByStatusForReporter(ctx, newSt.ID, reporter.ID)
+	t.Run("CountPerStatusForReporter counts only reported tickets", func(t *testing.T) {
+		counts, err := ts.CountPerStatusForReporter(ctx, reporter.ID)
 		require.NoError(t, err)
-		require.Equal(t, int64(4), count)
+		require.Equal(t, map[uuid.UUID]int64{newSt.ID: 4}, counts)
 
-		count, err = ts.CountByStatusForReporter(ctx, newSt.ID, staff.ID)
+		counts, err = ts.CountPerStatusForReporter(ctx, staff.ID)
 		require.NoError(t, err)
-		require.Equal(t, int64(0), count)
+		require.Empty(t, counts)
+	})
+
+	t.Run("CountPerStatus counts every ticket", func(t *testing.T) {
+		counts, err := ts.CountPerStatus(ctx)
+		require.NoError(t, err)
+		require.Equal(t, int64(4), counts[newSt.ID])
 	})
 
 	// Sanity: unscoped global count still reflects every ticket.
@@ -1147,7 +1155,7 @@ func TestSLAStore_FindPolicyTiers(t *testing.T) {
 // invariant: whatever sla.IsResponseBreached / IsResolutionBreached would
 // newly stamp, this query must have already returned as a candidate. That
 // is what guards against SQL's pause-aware elapsed time drifting out of sync
-// with sla.Elapsed.
+// with sla.ElapsedFrom.
 func TestSLAStore_ListBreachCandidates(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
@@ -1161,6 +1169,8 @@ func TestSLAStore_ListBreachCandidates(t *testing.T) {
 		resolvedAt           bool
 		responseBreachedAt   bool
 		resolutionBreachedAt bool
+		responseAtRiskAt     bool
+		resolutionAtRiskAt   bool
 		closed               bool
 		noRecord             bool
 		pendingAt            time.Duration
@@ -1209,6 +1219,44 @@ func TestSLAStore_ListBreachCandidates(t *testing.T) {
 		{
 			name: "not pending, earlier pauses, elapsed exactly at target",
 			age:  70 * time.Minute, pausedSec: int64((40 * time.Minute) / time.Second), want: true,
+		},
+
+		// #670: the at-risk branches. The response target is 30 minutes (80% is
+		// 24) and the resolution target 120 (80% is 96), so a target is a
+		// candidate from its 80% line on, unless it is met, breached, or already
+		// stamped at risk (which leaves only its breach still to find).
+		{name: "response exactly at 80%", age: 24 * time.Minute, want: true},
+		{name: "response a second under 80%", age: 24*time.Minute - time.Second, want: false},
+		{name: "response between 80% and 100%", age: 27 * time.Minute, want: true},
+		{name: "response at risk already stamped, still under target", age: 27 * time.Minute, responseAtRiskAt: true, want: false},
+		{name: "response at risk already stamped, now past target", age: 31 * time.Minute, responseAtRiskAt: true, want: true},
+		{name: "response between 80% and 100%, already breached", age: 27 * time.Minute, responseBreachedAt: true, want: false},
+		{name: "response between 80% and 100%, but met", age: 27 * time.Minute, firstResponseAt: true, want: false},
+		{name: "resolution exactly at 80%, response met", age: 96 * time.Minute, firstResponseAt: true, want: true},
+		{name: "resolution a second under 80%, response met", age: 96*time.Minute - time.Second, firstResponseAt: true, want: false},
+		{name: "resolution at 80%, response already stamped", age: 100 * time.Minute, responseBreachedAt: true, want: true},
+		{
+			name: "resolution at risk already stamped, still under target",
+			age:  100 * time.Minute, firstResponseAt: true, resolutionAtRiskAt: true, want: false,
+		},
+		{
+			name: "resolution at risk already stamped, now past target",
+			age:  121 * time.Minute, firstResponseAt: true, resolutionAtRiskAt: true, want: true,
+		},
+		{name: "resolution at 80%, but resolved", age: 100 * time.Minute, firstResponseAt: true, resolvedAt: true, want: false},
+		{name: "both targets stamped at risk, both under target", age: 27 * time.Minute, responseAtRiskAt: true, resolutionAtRiskAt: true, want: false},
+		{name: "closed ticket at 80%", age: 27 * time.Minute, closed: true, want: false},
+		{
+			name: "pending, frozen elapsed exactly at 80%",
+			age:  3 * time.Hour, pendingAt: 24 * time.Minute, want: true,
+		},
+		{
+			name: "pending, frozen elapsed a second under 80%",
+			age:  3 * time.Hour, pendingAt: 24*time.Minute - time.Second, want: false,
+		},
+		{
+			name: "not pending, earlier pauses, elapsed exactly at 80%",
+			age:  64 * time.Minute, pausedSec: int64((40 * time.Minute) / time.Second), want: true,
 		},
 	}
 
@@ -1287,6 +1335,17 @@ func TestSLAStore_ListBreachCandidates(t *testing.T) {
 					rec.ResolutionBreachedAt = &stamp
 				}
 				require.NoError(t, ss.CreateRecord(ctx, rec))
+
+				// CreateRecord writes no at-risk stamp (only the sweep does); seed
+				// them the way the sweep writes them.
+				if tc.responseAtRiskAt || tc.resolutionAtRiskAt {
+					cur, err := ss.GetRecord(ctx, tk.ID)
+					require.NoError(t, err)
+					_, err = ts.StampSLACrossings(ctx, cur.ID, ticket.SLAStampRequest{
+						At: stamp, ResponseAtRisk: tc.responseAtRiskAt, ResolutionAtRisk: tc.resolutionAtRiskAt,
+					})
+					require.NoError(t, err)
+				}
 			}
 
 			got, err := ss.ListBreachCandidates(ctx, now)
@@ -1301,8 +1360,14 @@ func TestSLAStore_ListBreachCandidates(t *testing.T) {
 				rec, err := ss.GetRecord(ctx, tk.ID)
 				require.NoError(t, err)
 
+				// The at-risk branches (#670): what sla.Crossings finds due and the
+				// record has not yet stamped is what the sweep would newly stamp.
+				c := sla.Crossings(rec, policy, loaded, now)
 				goWants := (rec.ResponseBreachedAt == nil && sla.IsResponseBreached(rec, policy, loaded, now)) ||
-					(rec.ResolvedAt == nil && rec.ResolutionBreachedAt == nil && sla.IsResolutionBreached(rec, policy, loaded, now))
+					(rec.ResolvedAt == nil && rec.ResolutionBreachedAt == nil && sla.IsResolutionBreached(rec, policy, loaded, now)) ||
+					c.Breach[0].Due || c.Breach[1].Due ||
+					(c.AtRisk[0].Due && rec.ResponseAtRiskAt == nil) ||
+					(c.AtRisk[1].Due && rec.ResolutionAtRiskAt == nil)
 				if goWants {
 					require.True(t, got != nil && containsUUID(got, tk.ID), "SQL candidate query missed a ticket Go would stamp")
 				}
@@ -1394,8 +1459,8 @@ func TestSLAStore_ListBreachCandidates_LeavingPending(t *testing.T) {
 
 	// 4. A sweep at that point stamps it, and it drops out of the next sweep
 	// at the same instant.
-	svc := sla.NewService(ss)
-	res, err := svc.SweepBreaches(ctx, ts, now.Add(21*time.Minute))
+	svc := sla.NewService(ss, testutil.NewJoiningTxRunner(q, nil))
+	res, err := svc.SweepBreaches(ctx, ts, now.Add(21*time.Minute), true)
 	require.NoError(t, err)
 	require.Equal(t, 1, res.Stamped)
 
@@ -1543,7 +1608,7 @@ func TestAuthStore_APIKeys(t *testing.T) {
 	defer rollback()
 
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 	us := userstore.New(q)
 
 	// Seed a user (FK).
@@ -1565,7 +1630,7 @@ func TestAuthStore_APIKeys(t *testing.T) {
 		Scopes:      scopeStringsForTest(),
 		CreatedAt:   time.Now().UTC().Truncate(time.Millisecond),
 	}
-	require.NoError(t, as.CreateAPIKey(ctx, k))
+	require.NoError(t, as.CreateAPIKey(ctx, k, u.Role))
 
 	got, err := as.GetByHash(ctx, hashed)
 	require.NoError(t, err)
@@ -1583,7 +1648,7 @@ func TestAuthStore_APIKeys(t *testing.T) {
 
 	require.NoError(t, as.Delete(ctx, k.ID))
 	_, err = as.GetByHash(ctx, hashed)
-	require.Error(t, err)
+	require.ErrorIs(t, err, auth.ErrNotFound, "a key that is gone is not found, not a fault")
 }
 
 // created_by records who issued a key (#450): the owner for a key they made
@@ -1596,7 +1661,7 @@ func TestAuthStore_APIKeys_CreatedByAndOwnerScopedDelete(t *testing.T) {
 	defer rollback()
 
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 	us := userstore.New(q)
 
 	mk := func(email string, role user.Role) user.User {
@@ -1619,7 +1684,7 @@ func TestAuthStore_APIKeys_CreatedByAndOwnerScopedDelete(t *testing.T) {
 			CreatedBy: createdBy, Scopes: []string{"tickets:read"},
 			CreatedAt: time.Now().UTC().Truncate(time.Millisecond),
 		}
-		require.NoError(t, as.CreateAPIKey(ctx, k))
+		require.NoError(t, as.CreateAPIKey(ctx, k, user.RoleStaff))
 		return k
 	}
 
@@ -1664,7 +1729,7 @@ func TestAuthStore_OAuthClients(t *testing.T) {
 	defer rollback()
 
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	_, secret, err := auth.GenerateToken()
 	require.NoError(t, err)
@@ -1680,10 +1745,6 @@ func TestAuthStore_OAuthClients(t *testing.T) {
 	}
 	require.NoError(t, as.CreateOAuthClient(ctx, c))
 
-	got, err := as.GetByClientID(ctx, c.ClientID)
-	require.NoError(t, err)
-	require.Equal(t, c.ID, got.ID)
-
 	list, err := as.ListOAuthClients(ctx)
 	require.NoError(t, err)
 	var found bool
@@ -1695,8 +1756,11 @@ func TestAuthStore_OAuthClients(t *testing.T) {
 	require.True(t, found)
 
 	require.NoError(t, as.DeleteOAuthClient(ctx, c.ID))
-	_, err = as.GetByClientID(ctx, c.ClientID)
-	require.Error(t, err)
+	list, err = as.ListOAuthClients(ctx)
+	require.NoError(t, err)
+	for _, cl := range list {
+		require.NotEqual(t, c.ID, cl.ID, "the client was not deleted")
+	}
 }
 
 func TestAuthStore_Webhooks(t *testing.T) {
@@ -1706,7 +1770,7 @@ func TestAuthStore_Webhooks(t *testing.T) {
 	defer rollback()
 
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	wh := authstore.WebhookConfig{
 		ID:        uuid.New(),
@@ -1750,7 +1814,7 @@ func TestAuthStore_WebhookDelivery_NoneUntilRecorded(t *testing.T) {
 	defer rollback()
 
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	wh := authstore.WebhookConfig{
 		ID:        uuid.New(),
@@ -1790,7 +1854,7 @@ func TestAuthStore_WebhookDelivery_RecordedAndReadBackEverywhere(t *testing.T) {
 	defer rollback()
 
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	wh := authstore.WebhookConfig{
 		ID:        uuid.New(),
@@ -1855,7 +1919,7 @@ func TestAuthStore_WebhookDelivery_OlderAttemptDoesNotOverwriteNewer(t *testing.
 	defer rollback()
 
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	wh := authstore.WebhookConfig{
 		ID:        uuid.New(),
@@ -1895,7 +1959,7 @@ func TestAuthStore_WebhookDelivery_ResultForAnOldURLIsIgnored(t *testing.T) {
 	defer rollback()
 
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	wh := authstore.WebhookConfig{
 		ID:        uuid.New(),
@@ -1923,7 +1987,7 @@ func TestAuthStore_WebhookDelivery_URLChangeClearsItOtherEditsKeepIt(t *testing.
 	defer rollback()
 
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	wh := authstore.WebhookConfig{
 		ID:        uuid.New(),
@@ -1973,7 +2037,7 @@ func TestAuthStore_WebhookDelivery_DeletedHookIsANoop(t *testing.T) {
 	defer rollback()
 
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	unknownID := uuid.New()
 	d := authstore.WebhookDelivery{At: time.Now().UTC(), Status: 503, Error: "http_status"}
@@ -2109,7 +2173,7 @@ func TestAuthStore_WebhookFilter_RoundTrips(t *testing.T) {
 	defer rollback()
 
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	wh := authstore.WebhookConfig{
 		ID:        uuid.New(),
@@ -2149,7 +2213,7 @@ func TestAuthStore_WebhookWithoutAFilterReadsBackEmpty(t *testing.T) {
 	defer rollback()
 
 	ctx := context.Background()
-	as := authstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	wh := authstore.WebhookConfig{
 		ID:        uuid.New(),

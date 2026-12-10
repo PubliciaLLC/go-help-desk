@@ -10,9 +10,10 @@ INSERT INTO users (
     saml_subject,
     oidc_subject,
     created_at,
-    updated_at
+    updated_at,
+    mfa_fp
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);
 
 -- name: GetUserByID :one
 SELECT * FROM users WHERE id = $1 AND deleted_at IS NULL;
@@ -55,13 +56,19 @@ SELECT * FROM users WHERE saml_subject = $1 AND saml_subject != '' AND deleted_a
 SELECT * FROM users WHERE oidc_subject = $1 AND oidc_subject != '' AND deleted_at IS NULL AND NOT service_account;
 
 -- name: UpdateUser :exec
+-- Writes role among the rest and deletes no API key (C-03) and no MCP
+-- connection: a role change goes through SetUserRoleUnlessLastAdmin, which
+-- does both. The same holds for SoftDeleteUser and DisableUser below: nothing in
+-- the server calls them for a person's account, and one that did would leave
+-- the connections standing.
 UPDATE users
 SET email = $2, display_name = $3, role = $4, password_hash = $5,
     mfa_secret = $6,
     mfa_enabled = $7,
     saml_subject = $8,
     oidc_subject = $9,
-    updated_at = $10
+    updated_at = $10,
+    mfa_fp = $11
 WHERE id = $1 AND deleted_at IS NULL;
 
 -- name: SoftDeleteUser :exec
@@ -79,7 +86,7 @@ SELECT * FROM users WHERE deleted_at IS NULL AND disabled = FALSE AND NOT servic
 -- name: CountUsers :one
 SELECT COUNT(*) FROM users WHERE deleted_at IS NULL AND disabled = FALSE AND NOT service_account;
 
--- name: SetUserPasswordHash :exec
+-- name: SetUserPasswordHash :one
 -- Writes only the password hash.
 --
 -- SetPassword used to read the whole row, spend 45 to 66 milliseconds on
@@ -96,25 +103,77 @@ SELECT COUNT(*) FROM users WHERE deleted_at IS NULL AND disabled = FALSE AND NOT
 --
 -- Also clears must_change_password (#497): this is the account holder choosing
 -- a password, which is what that flag is waiting for.
-UPDATE users
-SET password_hash = $2, must_change_password = false, updated_at = now()
-WHERE id = $1 AND deleted_at IS NULL;
+--
+-- disconnect_apps: the person's own "Also disconnect connected apps" box.
+-- When true, the account's MCP connections and unspent approvals are deleted in
+-- this statement; when false the two CTEs delete nothing. Returns how many
+-- connections went (0 when the box was not ticked), and the account's new
+-- security epoch, which the caller's new session carries.
+--
+-- Compare-and-swap on what the caller proved: the row changes only while it
+-- still holds verified_hash (the hash the current password was checked
+-- against) and session_epoch (the epoch of the session the change is made
+-- from). Without the first, a change in flight across an administrator's reset
+-- wrote the caller's password over the administrator's; without the second, a
+-- session a recovery ended could set a password and be handed a new session.
+-- No row: the hash or the epoch moved, or the account is deleted (the store
+-- tells them apart).
+WITH upd AS (
+    UPDATE users
+    SET password_hash = sqlc.arg(password_hash), must_change_password = false,
+        session_epoch = session_epoch + 1, updated_at = now()
+    WHERE users.id = sqlc.arg(id) AND users.deleted_at IS NULL
+      AND users.password_hash = sqlc.arg(verified_hash)
+      AND users.session_epoch = sqlc.arg(session_epoch)
+    RETURNING users.id, users.session_epoch
+), ended AS (
+    -- Every session of the account, the box ticked or not (the caller is given
+    -- a new one): in this statement, so an approval queued behind it finds the
+    -- session it came from gone.
+    DELETE FROM sessions s USING upd WHERE s.user_id = upd.id RETURNING s.id
+), connections AS (
+    DELETE FROM oauth_grants g USING upd
+    WHERE g.user_id = upd.id AND sqlc.arg(disconnect_apps)::bool
+    RETURNING g.id
+), pending AS (
+    DELETE FROM oauth_authorization_requests r USING upd
+    WHERE r.user_id = upd.id AND sqlc.arg(disconnect_apps)::bool
+    RETURNING r.id
+)
+SELECT upd.id, upd.session_epoch, (SELECT count(*) FROM connections)::bigint AS connections_revoked FROM upd;
 
--- name: UnlockUser :execrows
+-- name: UnlockUser :one
 -- The account half of /app/server unlock (#497), run in the same transaction
 -- as ClearFactors: re-enable, clear the TOTP lockout, install the generated
 -- password and require it to be changed. Not for a deleted account. The
 -- sign-in throttle (rate_limit_counters) only ever delays, never refuses the
 -- right password, and ends within a minute, so there is nothing of it to clear
 -- here.
-UPDATE users
-SET disabled = false,
-    mfa_failed_attempts = 0,
-    mfa_locked_until = NULL,
-    password_hash = $2,
-    must_change_password = true,
-    updated_at = now()
-WHERE id = $1 AND deleted_at IS NULL;
+--
+-- Ends the account's MCP connections, as ClearFactors does: whoever held
+-- the account must not keep an assistant connected through the recovery. No
+-- row for a deleted account, which is what zero rows meant before.
+WITH upd AS (
+    UPDATE users
+    SET disabled = false,
+        mfa_failed_attempts = 0,
+        mfa_locked_until = NULL,
+        password_hash = $2,
+        must_change_password = true,
+        session_epoch = session_epoch + 1,
+        updated_at = now()
+    WHERE users.id = $1 AND users.deleted_at IS NULL
+    RETURNING users.id
+), ended AS (
+    -- Every session, in this statement: see DisableUserUnlessLastAdmin.
+    DELETE FROM sessions s USING upd WHERE s.user_id = upd.id RETURNING s.id
+), connections AS (
+    -- MCP connections: see DisableUserUnlessLastAdmin.
+    DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
+), pending AS (
+    DELETE FROM oauth_authorization_requests r USING upd WHERE r.user_id = upd.id RETURNING r.id
+)
+SELECT upd.id, (SELECT count(*) FROM connections)::bigint AS connections_revoked FROM upd;
 
 -- name: RehashUserPassword :execrows
 -- Sign-in upgrade of a hash made at a lower bcrypt cost (#453). The new hash
@@ -127,12 +186,31 @@ SET password_hash = $3
 WHERE id = $1 AND password_hash = $2 AND deleted_at IS NULL;
 
 -- name: SetUserMFA :exec
--- Writes only the TOTP secret and whether it is enabled. Same reason: the
--- enrolment confirmation read the whole row, checked a code, and wrote every
--- column back over whatever had happened in between.
+-- Writes only the TOTP secret, its fingerprint, whether it is enabled, and the
+-- step the code that confirmed it matched (S-21). Same reason: the enrolment
+-- confirmation read the whole row, checked a code, and wrote every column back
+-- over whatever had happened in between.
 UPDATE users
-SET mfa_secret = $2, mfa_enabled = $3, updated_at = now()
+SET mfa_secret = $2, mfa_enabled = $3, mfa_fp = $4, totp_last_step = $5, updated_at = now()
 WHERE id = $1 AND deleted_at IS NULL;
+
+-- name: SetUserMFASecret :execrows
+-- Replaces only the stored secret, with the sealed value of the same plaintext.
+-- The start-time seal (atreststore) uses it: it must not touch the fingerprint,
+-- which was taken over the plaintext, nor the account's timestamps.
+UPDATE users SET mfa_secret = $2 WHERE id = $1 AND mfa_secret <> '';
+
+-- name: GetUserMFASecretsForUpdate :many
+-- Every stored TOTP secret, under a row lock, for the start-time seal.
+SELECT id, mfa_secret FROM users WHERE mfa_secret <> '' ORDER BY id FOR UPDATE;
+
+-- name: ClearUnreadableMFA :execrows
+-- Adoption, for an account whose TOTP secret cannot be opened. The secret and its
+-- fingerprint go together (users_mfa_fp_matches keeps them matched). The epoch
+-- bump refuses the account's sessions from now on, as the other factor clears do.
+UPDATE users
+SET mfa_secret = '', mfa_fp = '', mfa_enabled = false, session_epoch = session_epoch + 1, updated_at = now()
+WHERE id = $1 AND mfa_secret <> '';
 
 -- name: SyncFederatedUser :exec
 -- What a federated login is allowed to change about an account it recognises:
@@ -171,50 +249,91 @@ UPDATE users
 SET email = $2, display_name = $3, updated_at = now()
 WHERE users.id = $1 AND users.deleted_at IS NULL;
 
+-- name: SetUserTheme :execrows
+-- The person's own appearance choice (#709): light, dark or device.
+-- Narrow for the reason SetUserEmailPreferences is: UpdateUser writes a whole
+-- row from an earlier read. updated_at is left alone; the account did not change.
+UPDATE users SET theme = sqlc.arg('theme')
+WHERE id = sqlc.arg('id') AND deleted_at IS NULL;
+
 -- name: SetUserEmailPreferences :exec
--- The person's staff-email switches (#441), each changed only when given.
+-- The person's staff-email switches (#441, and the SLA-alerts switch of #670),
+-- each changed only when given.
 -- Narrow for the reason UpdateUserProfile is: UpdateUser writes a whole row
 -- from an earlier read, and must not be the way a choice made a moment ago is
 -- put back. updated_at is left alone; the account itself did not change.
 UPDATE users
 SET email_notify_assigned = COALESCE(sqlc.narg('assigned'), email_notify_assigned),
     email_notify_activity = COALESCE(sqlc.narg('activity'), email_notify_activity),
-    email_notify_group    = COALESCE(sqlc.narg('grp'), email_notify_group)
+    email_notify_group    = COALESCE(sqlc.narg('grp'), email_notify_group),
+    email_notify_sla      = COALESCE(sqlc.narg('sla'), email_notify_sla)
 WHERE id = sqlc.arg('id') AND deleted_at IS NULL;
 
 -- name: ListAssignableStaff :many
--- The people work can be given to: active staff and administrators, name and
--- id only.
+-- The staff directory: the names of the people work can be given to, and of the
+-- people it already has been. Name and id only.
 --
--- Staff had no way to read a list of users at all — /admin/users is
--- administrator-only — so the assignee picker on the ticket page was empty
--- for every staff member, and no name could be resolved for anybody. The page
--- had to guess, and guessed wrong.
+-- Staff had no way to read a list of users at all (/admin/users is
+-- administrator-only), so the assignee picker on the ticket page was empty for
+-- every staff member, and no name could be resolved for anybody.
 --
--- Everyone who is not deleted, with a flag for whether work can be given to
--- them. The flag rather than a filter, because the page needs both answers:
--- who can be picked, and whose name to show on a ticket that is already
--- assigned. Filtering to the assignable ones made a suspended colleague, or
--- one moved to a reporting role, render as "Former staff member" — which is a
--- statement about somebody having left, and it was not true. Re-enabling them
--- would have made the name reappear.
+-- Staff and administrators, disabled ones included, with a flag for whether work
+-- can be given to them. The flag rather than a filter, because the page needs
+-- both answers: who can be picked, and whose name to show on a ticket that is
+-- already assigned. Filtering to the assignable ones made a suspended colleague
+-- render as "Former staff member", which is a statement about somebody having
+-- left, and it was not true.
+--
+-- Plus anyone who currently holds a ticket: a former colleague now in the user
+-- role is still the assignee of what they held, and the ticket must be able to
+-- name them. Nobody else in the user role: until 1.3.0 this listed every account
+-- that was not deleted, so any credential that could read tickets could read the
+-- name of every requester, a directory #290 had taken away from keys. A
+-- requester's name reaches staff on the ticket that is about them.
 --
 -- Not the service users (#420): an OAuth client's identity is not a colleague
--- and cannot be given work. Nothing can be assigned to one, so there is no
--- assigned ticket whose name this list would have to resolve.
+-- and cannot be given work.
 --
 -- Deliberately narrow: an id, a display name and that flag. No email, no
--- role, no login state — that is the administrator's view.
-SELECT id, display_name,
-       (disabled = FALSE AND role IN ('staff', 'admin')) AS assignable
-FROM users
-WHERE deleted_at IS NULL
-  AND NOT service_account
-ORDER BY display_name;
+-- role, no login state: that is the administrator's view.
+SELECT u.id, u.display_name,
+       (u.disabled = FALSE AND u.role IN ('staff', 'admin')) AS assignable
+FROM users u
+WHERE u.deleted_at IS NULL
+  AND NOT u.service_account
+  AND (u.role IN ('staff', 'admin')
+       OR u.id IN (SELECT assignee_user_id FROM tickets WHERE assignee_user_id IS NOT NULL))
+ORDER BY u.display_name;
 
 -- name: DisableUserUnlessLastAdmin :one
 -- Disables a user, refusing if that would leave the instance with no active
--- administrator. Returns the id when it applied, nothing when it did not.
+-- administrator. Returns the id and how many keys went when it applied,
+-- nothing when it did not.
+--
+-- Keys (1.3.0 hardening, C-03): every key of the account is deleted with it.
+-- Re-enabling an account is "this person may sign in again", not "and every
+-- credential they had is good again": keys are cheap to re-issue and dangerous
+-- to resurrect. The same holds for SoftDeleteUserUnlessLastAdmin below, and for
+-- SetUserRoleUnlessLastAdmin where the new role may not hold the key.
+--
+-- In two steps, which the store (userstore.lifecycleWrite) runs in ONE
+-- transaction:
+--   1. This statement. The data-modifying CTE shares the statement's snapshot
+--      and runs whether or not it is referenced, so the account cannot change
+--      without the keys it can see going too, and a refusal (no row from upd)
+--      deletes nothing. It also holds the account's row until commit.
+--   2. A DELETE of the same keys, run only when step 1 applied (DeleteAllAPIKeysForUser,
+--      RevokeAPIKeysOutsideScopes), in a statement of its own. A key whose
+--      create was mid-flight when this statement began is not in step 1's
+--      snapshot; step 2 starts after step 1 has the row, so after that create
+--      has committed (it held the row FOR SHARE, which step 1's UPDATE waited
+--      for), and sees it. Without step 2 that key would outlive the account's
+--      disable and be revived by the next enable.
+-- The counts of both go to the audit entry, written in the same transaction.
+-- A user's MCP connections go the same way: CTEs beside revoked, each
+-- adding its count to the final SELECT, and a sweep of their own as step 2
+-- (DeleteUserConnections), for the key's reason: an approval that was waiting
+-- for the account's row when this statement began is not in its snapshot.
 --
 -- Count and write in one statement, locking every active administrator row
 -- first. Counting in Go and then writing was two statements with nothing
@@ -264,13 +383,31 @@ WITH admins AS (
     WHERE u.role = 'admin' AND u.deleted_at IS NULL AND u.disabled = FALSE
     ORDER BY u.id
     FOR UPDATE
+), upd AS (
+    UPDATE users AS t
+    SET disabled = TRUE, session_epoch = t.session_epoch + 1, updated_at = now()
+    WHERE t.id = sqlc.arg(id)
+      AND t.deleted_at IS NULL
+      AND (SELECT count(*) FROM admins WHERE admins.admin_id <> sqlc.arg(id)) > 0
+    RETURNING t.id
+), revoked AS (
+    DELETE FROM api_keys k USING upd WHERE k.user_id = upd.id RETURNING k.id
+), ended AS (
+    -- Every session of the account, in this statement: an approval queued
+    -- behind it on the account's row finds the session it came from gone (the
+    -- approval checks), so no connection can be made after this change.
+    DELETE FROM sessions s USING upd WHERE s.user_id = upd.id RETURNING s.id
+), connections AS (
+    -- MCP connections: the person approved "exactly your access"; this
+    -- change (role, state, or how the account proves itself) ends them.
+    DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
+), pending AS (
+    -- An approval whose code has not been spent must not become a token later.
+    DELETE FROM oauth_authorization_requests r USING upd WHERE r.user_id = upd.id RETURNING r.id
 )
-UPDATE users AS t
-SET disabled = TRUE, updated_at = now()
-WHERE t.id = $1
-  AND t.deleted_at IS NULL
-  AND (SELECT count(*) FROM admins WHERE admins.admin_id <> $1) > 0
-RETURNING t.id;
+SELECT upd.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked,
+       (SELECT count(*) FROM connections)::bigint AS connections_revoked
+FROM upd;
 
 -- name: SoftDeleteUserUnlessLastAdmin :one
 -- The same guard for deletion. See DisableUserUnlessLastAdmin.
@@ -282,14 +419,32 @@ WITH admins AS (
     WHERE u.role = 'admin' AND u.deleted_at IS NULL AND u.disabled = FALSE
     ORDER BY u.id
     FOR UPDATE
+), upd AS (
+    UPDATE users AS t
+    SET deleted_at = now(), session_epoch = t.session_epoch + 1, updated_at = now()
+    WHERE t.id = sqlc.arg(id)
+      AND t.deleted_at IS NULL
+      AND NOT t.service_account
+      AND (SELECT count(*) FROM admins WHERE admins.admin_id <> sqlc.arg(id)) > 0
+    RETURNING t.id
+), revoked AS (
+    DELETE FROM api_keys k USING upd WHERE k.user_id = upd.id RETURNING k.id
+), ended AS (
+    -- Every session of the account, in this statement: an approval queued
+    -- behind it on the account's row finds the session it came from gone (the
+    -- approval checks), so no connection can be made after this change.
+    DELETE FROM sessions s USING upd WHERE s.user_id = upd.id RETURNING s.id
+), connections AS (
+    -- MCP connections: the person approved "exactly your access"; this
+    -- change (role, state, or how the account proves itself) ends them.
+    DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
+), pending AS (
+    -- An approval whose code has not been spent must not become a token later.
+    DELETE FROM oauth_authorization_requests r USING upd WHERE r.user_id = upd.id RETURNING r.id
 )
-UPDATE users AS t
-SET deleted_at = now(), updated_at = now()
-WHERE t.id = $1
-  AND t.deleted_at IS NULL
-  AND NOT t.service_account
-  AND (SELECT count(*) FROM admins WHERE admins.admin_id <> $1) > 0
-RETURNING t.id;
+SELECT upd.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked,
+       (SELECT count(*) FROM connections)::bigint AS connections_revoked
+FROM upd;
 
 -- name: SetUserRoleUnlessLastAdmin :one
 -- The same guard for a role change. See DisableUserUnlessLastAdmin.
@@ -298,18 +453,96 @@ RETURNING t.id;
 -- operation from renaming somebody: it revokes sessions, it is refused to
 -- machine credentials, and it is the one that can leave an instance with no
 -- administrator.
+--
+-- Keys (1.3.0 hardening, C-03): every key of the account whose scopes are not
+-- all in keep_scopes is deleted in this statement, and every key when
+-- keep_scopes is empty (the requester role). keep_scopes is what the NEW role
+-- may hold (auth.KeyCeiling), so a promotion deletes nothing of a key whose
+-- scopes are all in the vocabulary. A key holding a scope string the ceiling
+-- does not list at all (a retired or unknown one, such as a legacy `*`) goes on
+-- ANY role change, a promotion included: it is outside every ceiling. A key
+-- with no scopes holds nothing outside any list and stays: it is refused on
+-- every route already, and the creation form never makes one.
+--
+-- Step 2 of the pair described at DisableUserUnlessLastAdmin is
+-- RevokeAPIKeysOutsideScopes, with the same keep_scopes.
+--
+-- The role it already holds is not a change: no row from upd, so no session,
+-- connection or pending approval ends (role_changed false, and the store skips
+-- its connection sweep), and the keys outside the role's ceiling still go. No
+-- row at all when the role was set by another request while this one waited
+-- (this statement's snapshot is older): the Service reads the account again and
+-- answers that as the no-op it is, not as a refusal.
 WITH admins AS (
     SELECT u.id AS admin_id FROM users u
     WHERE u.role = 'admin' AND u.deleted_at IS NULL AND u.disabled = FALSE
     ORDER BY u.id
     FOR UPDATE
+), upd AS (
+    UPDATE users AS t
+    SET role = sqlc.arg(role), session_epoch = t.session_epoch + 1, updated_at = now()
+    WHERE t.id = sqlc.arg(id)
+      AND t.deleted_at IS NULL
+      -- Only a change. Here and not only in the handler's earlier read: a
+      -- second identical request that waited for this row re-checks it after
+      -- the first commits, finds the role already set, and changes nothing.
+      AND t.role IS DISTINCT FROM sqlc.arg(role)
+      AND (sqlc.arg(role) = 'admin' OR (SELECT count(*) FROM admins WHERE admins.admin_id <> sqlc.arg(id)) > 0)
+    RETURNING t.id
+), held AS (
+    -- The account already holds the role (as this statement sees it): nothing
+    -- changes and nothing ends, but a key outside the role's ceiling still goes.
+    SELECT u.id FROM users u
+    WHERE u.id = sqlc.arg(id) AND u.deleted_at IS NULL AND u.role = sqlc.arg(role)
+), target AS (
+    SELECT upd.id FROM upd UNION ALL SELECT held.id FROM held
+), revoked AS (
+    DELETE FROM api_keys k
+    USING target
+    WHERE k.user_id = target.id
+      AND (cardinality(sqlc.arg(keep_scopes)::text[]) = 0
+           OR NOT (k.scopes <@ sqlc.arg(keep_scopes)::text[]))
+    RETURNING k.id
+), ended AS (
+    -- Every session of the account, in this statement: an approval queued
+    -- behind it on the account's row finds the session it came from gone (the
+    -- approval checks), so no connection can be made after this change.
+    DELETE FROM sessions s USING upd WHERE s.user_id = upd.id RETURNING s.id
+), connections AS (
+    -- MCP connections: the person approved "exactly your access"; this
+    -- change (role, state, or how the account proves itself) ends them.
+    DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
+), pending AS (
+    -- An approval whose code has not been spent must not become a token later.
+    DELETE FROM oauth_authorization_requests r USING upd WHERE r.user_id = upd.id RETURNING r.id
+), prior AS (
+    -- The role the account held when this statement began. A plain read: it
+    -- takes no lock, so the lock order above is unchanged. The statement's
+    -- snapshot is what it is, so two role changes racing on one account can
+    -- leave this one behind; the entry records what this statement saw.
+    SELECT u.role AS role FROM users u WHERE u.id = sqlc.arg(id)
+), granted AS (
+    -- The copy rows that name the account and hold a staff grant: the rows a
+    -- crossing of the staff line moves (T4). Counts only.
+    SELECT count(*)::bigint AS n FROM ticket_ccs c
+    WHERE c.user_id = sqlc.arg(id) AND c.staff_grant
 )
-UPDATE users AS t
-SET role = $2, updated_at = now()
-WHERE t.id = $1
-  AND t.deleted_at IS NULL
-  AND ($2 = 'admin' OR (SELECT count(*) FROM admins WHERE admins.admin_id <> $1) > 0)
-RETURNING t.id;
+SELECT target.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked,
+       (SELECT count(*) FROM connections)::bigint AS connections_revoked,
+       EXISTS (SELECT 1 FROM upd) AS role_changed,
+       (SELECT role FROM prior) AS role_before,
+       (SELECT n FROM granted) AS granted_rows
+FROM target;
+
+-- name: RevokeAPIKeysOutsideScopes :execrows
+-- Step 2 of SetUserRoleUnlessLastAdmin: the keys of the account that hold a
+-- scope outside keep_scopes (all of them when it is empty), as that statement's
+-- own CTE deletes them, but with the snapshot of a statement that starts after
+-- the account's row is held. See DisableUserUnlessLastAdmin. Returns how many.
+DELETE FROM api_keys k
+WHERE k.user_id = sqlc.arg(user_id)
+  AND (cardinality(sqlc.arg(keep_scopes)::text[]) = 0
+       OR NOT (k.scopes <@ sqlc.arg(keep_scopes)::text[]));
 
 -- name: CountOtherActiveAdmins :one
 -- How many administrators this instance would still have if $1 stopped being
@@ -352,15 +585,11 @@ SELECT COUNT(*) FROM users;
 -- name: GetUserByIDAdmin :one
 SELECT * FROM users WHERE id = $1;
 
--- name: ListUsersAdmin :many
-SELECT * FROM users WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT $1 OFFSET $2;
-
 -- name: SearchUsersAdmin :many
 -- The paged admin list (#449). role = '' means any role; q is already
 -- LIKE-escaped by the caller (backslash is the escape character), and an empty
 -- q matches everyone. id breaks created_at ties so a page boundary never
--- repeats or drops an account. ListUsersAdmin, above, is the unpaged list and
--- is left alone.
+-- repeats or drops an account.
 SELECT * FROM users
 WHERE deleted_at IS NULL
   AND (sqlc.arg(role)::text = '' OR role = sqlc.arg(role)::text)
@@ -409,6 +638,21 @@ WHERE id = $1
   AND disabled = FALSE
   AND NOT service_account;
 
+-- name: LookupRequesterByEmail :one
+-- The requester picker's rule for a typed address (owner, 1.3.0): a deleted,
+-- disabled or service account is not an account to file for, so the address is
+-- filed as a guest's.
+--
+-- Compared ignoring case, as GetUserByEmailAnyState is: only legacy data can
+-- hold 'A@x' and 'a@x' side by side, and an older row can be mixed-case, which
+-- an exact match would miss (a guest ticket for a person with an account). So
+-- more than one row can match, and the order says which: the row whose address
+-- is exactly the lower-cased input, then the oldest.
+SELECT * FROM users
+WHERE lower(email) = lower(sqlc.arg(email)) AND deleted_at IS NULL AND disabled = FALSE AND NOT service_account
+ORDER BY (email = lower(sqlc.arg(email))) DESC, created_at, id
+LIMIT 1;
+
 -- name: RestoreUser :exec
 UPDATE users SET deleted_at = NULL, updated_at = now() WHERE id = $1;
 
@@ -420,9 +664,10 @@ UPDATE users SET deleted_at = NULL, updated_at = now() WHERE id = $1;
 -- only the last held the account. Under READ COMMITTED a second UPDATE waits
 -- on the first's row lock and re-evaluates this WHERE against the committed
 -- row, so exactly one confirm matches. Zero rows means somebody else enrolled
--- first. Rotation of an existing secret uses SetUserMFA.
+-- first. Rotation of an existing secret uses SetUserMFA. The step is the one
+-- the confirming code matched (S-21).
 UPDATE users
-SET mfa_secret = $2, mfa_enabled = true, updated_at = now()
+SET mfa_secret = $2, mfa_fp = $3, mfa_enabled = true, totp_last_step = sqlc.arg(totp_last_step)::bigint, updated_at = now()
 WHERE id = $1 AND deleted_at IS NULL AND NOT mfa_enabled;
 
 -- name: LockUserForFactorWrite :one
@@ -437,17 +682,62 @@ WHERE id = $1 AND deleted_at IS NULL AND NOT mfa_enabled;
 -- one statement with the lock. The lock order is users, then credentials, the
 -- same as ClearFactors.
 --
--- No row for a deleted account: there is nothing to write a factor onto.
-SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL FOR UPDATE;
+-- Every factor a session writes takes it, the first and the later ones, and
+-- `current` says whether the account still has the security epoch of the
+-- session asking (session_epoch). A recovery bumps the epoch in the statement
+-- that changes the account, holding this row; a write that was waiting on it
+-- reads the row as that recovery committed it (READ COMMITTED re-reads a row
+-- it waited for), so a request authenticated before the recovery finds itself
+-- not current and writes nothing. Without this, its session died with the
+-- recovery but its factor stayed: after an administrator's MFA reset, an
+-- attacker's request in flight planted their own factor on the account.
+--
+-- No row for a deleted account: there is nothing to write a factor onto, and
+-- the deletion ended every session of it.
+SELECT session_epoch = sqlc.arg(session_epoch)::bigint AS current
+FROM users WHERE id = sqlc.arg(id) AND deleted_at IS NULL FOR UPDATE;
 
--- name: ClearMFA :execrows
+-- name: LockUserForCredentialWrite :one
+-- The asking account's row, for a credential a session mints that is not a
+-- factor of the account (an OAuth client, a rotated client secret), and
+-- whether the account still has the security epoch of that session
+-- (session_epoch). Read as the API key insert reads its creator (CreateAPIKey):
+-- FOR SHARE. A recovery bumps the epoch in the UPDATE that changes the
+-- account; a write that waited for it reads the row as the recovery committed
+-- it (READ COMMITTED re-reads a row it waited for), finds itself not current
+-- and writes nothing. Not FOR KEY SHARE, which an UPDATE of the epoch does not
+-- wait for; not FOR UPDATE, which would hold up every audit entry naming the
+-- account (its foreign key's KEY SHARE) for no order this write needs.
+--
+-- Taken first in its transaction: user rows before credential rows, as
+-- LockUserForFactorWrite. No row for a deleted account.
+SELECT session_epoch = sqlc.arg(session_epoch)::bigint AS current
+FROM users WHERE id = sqlc.arg(id) AND deleted_at IS NULL FOR SHARE;
+
+-- name: ClearMFA :one
 -- :execrows, not :exec: an UPDATE matching zero rows still reports no error,
 -- so a nonexistent id looked like a successful clear. Service.ResetMFA writes
 -- an audit entry once this returns without error, and #306's own adversarial
 -- review caught that: a nonexistent target got a permanent, falsely-attributed
 -- audit row for an account that never existed. The caller checks rows
 -- affected and reports ErrNotFound when it is zero.
-UPDATE users SET mfa_secret = '', mfa_enabled = false, updated_at = now() WHERE id = $1;
+--
+-- Ends the account's MCP connections like the other recovery statements,
+-- and returns how many, with no row when nothing matched.
+WITH upd AS (
+    UPDATE users SET mfa_secret = '', mfa_fp = '', mfa_enabled = false, totp_last_step = NULL, session_epoch = session_epoch + 1, updated_at = now()
+    WHERE users.id = $1
+    RETURNING users.id
+), ended AS (
+    -- Every session, in this statement: see DisableUserUnlessLastAdmin.
+    DELETE FROM sessions s USING upd WHERE s.user_id = upd.id RETURNING s.id
+), connections AS (
+    -- MCP connections: see DisableUserUnlessLastAdmin.
+    DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
+), pending AS (
+    DELETE FROM oauth_authorization_requests r USING upd WHERE r.user_id = upd.id RETURNING r.id
+)
+SELECT upd.id, (SELECT count(*) FROM connections)::bigint AS connections_revoked FROM upd;
 
 -- name: ClearFactors :one
 -- Clears EVERY second factor an account holds and ends every session it has
@@ -478,18 +768,93 @@ WITH gone AS (
     DELETE FROM sessions WHERE sessions.user_id = $1 RETURNING sessions.id
 ), cleared AS (
     UPDATE users
-    SET mfa_secret = '', mfa_enabled = false, updated_at = now()
+    SET mfa_secret = '', mfa_fp = '', mfa_enabled = false, totp_last_step = NULL, session_epoch = session_epoch + 1, updated_at = now()
     WHERE id = $1
     RETURNING id
+), connections AS (
+    -- MCP connections: see DisableUserUnlessLastAdmin. Recovery ends
+    -- them, so an attacker who held the account briefly cannot keep a
+    -- 90-day connection through the owner's reset.
+    DELETE FROM oauth_grants g USING cleared WHERE g.user_id = cleared.id RETURNING g.id
+), pending AS (
+    DELETE FROM oauth_authorization_requests r USING cleared WHERE r.user_id = cleared.id RETURNING r.id
 )
 SELECT
     (SELECT count(*) FROM cleared)::int AS users_cleared,
-    (SELECT count(*) FROM gone)::int    AS passkeys_removed;
+    (SELECT count(*) FROM gone)::int    AS passkeys_removed,
+    (SELECT count(*) FROM connections)::bigint AS connections_revoked;
 
--- name: AdminSetPassword :execrows
--- :execrows, for the same reason as ClearMFA above: a nonexistent id
--- reported success (204, no error) and still wrote an audit entry.
-UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1 AND deleted_at IS NULL;
+-- name: AdminSetPassword :one
+-- Returns a row only when an account matched, for the same reason as ClearMFA
+-- above: a nonexistent id reported success (204, no error) and still wrote an
+-- audit entry. Ends the account's MCP connections in the same statement.
+WITH upd AS (
+    UPDATE users SET password_hash = $2, session_epoch = session_epoch + 1, updated_at = now()
+    WHERE users.id = $1 AND users.deleted_at IS NULL
+    RETURNING users.id
+), ended AS (
+    -- Every session, in this statement: see DisableUserUnlessLastAdmin.
+    DELETE FROM sessions s USING upd WHERE s.user_id = upd.id RETURNING s.id
+), connections AS (
+    -- MCP connections: see DisableUserUnlessLastAdmin.
+    DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
+), pending AS (
+    DELETE FROM oauth_authorization_requests r USING upd WHERE r.user_id = upd.id RETURNING r.id
+)
+SELECT upd.id, (SELECT count(*) FROM connections)::bigint AS connections_revoked FROM upd;
+
+-- name: BumpSessionEpoch :one
+-- Moves the account's security epoch on, and nothing else. Used by a factor
+-- change that signs out the owner's other sessions: the caller's own session is
+-- kept and re-minted by the handler under the epoch returned here, the others
+-- are deleted by id (DeleteSessionsByID) under the same lock.
+UPDATE users SET session_epoch = session_epoch + 1
+WHERE users.id = $1
+RETURNING session_epoch;
+
+-- name: LockUserForConnectionEnd :exec
+-- First statement of a change that ends an account's MCP connections without
+-- updating the account's row (RemoveUserPasskey): the same lock as an approval
+-- (LockUserForGrant, FOR NO KEY UPDATE), so the two are ordered, and the
+-- statement that follows sees every approval committed before it. Matches no row
+-- for an unknown id, which is not an error.
+SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE;
+
+-- name: DeleteUserConnections :one
+-- Step 2 for every statement above that ends an account's MCP connections,
+-- run in the same transaction after it. The statement's own CTEs share its
+-- snapshot, so a connection approved while it waited for the account's row
+-- (LockUserForGrant holds that row) is not in it; this one starts after the
+-- row is held, so after that approval has committed, and sees it.
+WITH connections AS (
+    DELETE FROM oauth_grants g WHERE g.user_id = $1 RETURNING g.id
+), pending AS (
+    DELETE FROM oauth_authorization_requests r WHERE r.user_id = $1 RETURNING r.id
+)
+SELECT (SELECT count(*) FROM connections)::bigint AS connections_revoked;
+
+-- name: AcceptTOTPStep :execrows
+-- Accepts a TOTP code (S-21): records the step it matched as the last one and
+-- clears the attempt count (NIST SP 800-63B, as ClearMFAFailures), in one
+-- statement, and only while (a) the account still holds the secret the code
+-- was checked against, enabled, and (b) the step is after the last accepted
+-- one. The secret is matched by its fingerprint, mfa_fp: the stored secret is
+-- sealed (AES-GCM, a fresh nonce each time), so it cannot be compared with the
+-- plaintext the code was checked against. Zero rows: the code was used already, or an MFA reset or rotation
+-- landed after the row was read. Two requests with one code both claim an
+-- attempt, both validate, and both reach this UPDATE: the second waits on the
+-- first's row lock and, under READ COMMITTED, re-evaluates this WHERE against
+-- the committed row, so exactly one matches.
+UPDATE users
+SET totp_last_step = sqlc.arg(step)::bigint,
+    mfa_failed_attempts = 0,
+    mfa_locked_until = NULL,
+    updated_at = now()
+WHERE id = sqlc.arg(id)
+  AND deleted_at IS NULL
+  AND mfa_enabled
+  AND mfa_fp = sqlc.arg(fp)
+  AND (totp_last_step IS NULL OR totp_last_step < sqlc.arg(step)::bigint);
 
 -- name: ClaimMFAAttempt :one
 -- Takes one attempt off the account's TOTP budget, and reports what is left.
@@ -591,6 +956,74 @@ WHERE id = sqlc.arg('id')
   AND oidc_subject IN ('', sqlc.arg('oidc_subject'))
 RETURNING id;
 
+-- name: GetUserByEmailAnyState :one
+-- The row that holds this address, whatever it is: live or deleted, person or
+-- service account. GetUserByEmail is the login lookup and hides deleted rows
+-- and service accounts; the SAML sign-in has to see them, because which of
+-- the two holds the address decides what happens.
+--
+-- Compared ignoring case. The unique index on users.email is case-sensitive,
+-- and every write has lower-cased the address only since v1.2.0, so an older
+-- row can be 'Legacy@Example.com' and an exact match would miss it and let a
+-- second account be made for the same person. Nothing in the schema stops
+-- 'A@x' and 'a@x' both existing (only legacy data can: every write
+-- lower-cases now), so more than one row can match. The order is the answer
+-- to "which one is the holder": a live row over a deleted one; then the row
+-- whose address is exactly the lower-cased input, which is the one the unique
+-- index sees as holding it; then a row SAML did not create over one it did, so
+-- a deleted local account keeps blocking; then the oldest.
+SELECT * FROM users WHERE lower(email) = lower($1)
+ORDER BY (deleted_at IS NULL) DESC, (email = lower($1)) DESC, (saml_subject = '') DESC, created_at, id
+LIMIT 1;
+
+-- name: LiveUserHoldsEmail :one
+-- Whether a live account holds this address, ignoring case. The unique index
+-- only refuses an exact match, so a legacy mixed-case live row would not stop
+-- a second live account being made beside it.
+SELECT EXISTS (SELECT 1 FROM users WHERE lower(email) = lower($1) AND deleted_at IS NULL);
+
+-- name: RelinkSAMLSubject :one
+-- Replaces the SAML subject of an account that was created by SAML, when the
+-- identity provider sends a NameID the account does not know. The conditions
+-- are asked at the write, not only by the caller, so an account that was
+-- deleted, disabled or changed kind between the read and this statement is
+-- not relinked on the strength of the older read. Writes the subject and the
+-- name and nothing else, so the role, the groups and the MFA state it carries
+-- are not touched. An empty display name leaves the stored one alone.
+UPDATE users
+SET saml_subject = sqlc.arg('saml_subject'),
+    display_name = COALESCE(sqlc.narg('display_name'), display_name),
+    updated_at   = now()
+WHERE id = sqlc.arg('id')
+  AND saml_subject <> ''
+  AND deleted_at IS NULL
+  AND disabled = FALSE
+  AND NOT service_account
+RETURNING *;
+
+-- name: ReleaseDeletedUserEmail :many
+-- Frees an address held by a deleted account, so a new account can have it:
+-- the old row's address becomes 'deleted-<id>@invalid' (a reserved top-level
+-- domain: it cannot receive mail) and its SAML and OIDC subjects are cleared.
+-- The OIDC one matters: oidc_subject is unique across every row, deleted
+-- included, so a retired row that kept it would stop the person ever signing
+-- in with OIDC again. The row keeps its id, so the tickets, replies and audit
+-- entries that point at it stay on it. Only a deleted row is ever touched.
+-- saml_created_only narrows it to rows SAML created (a SAML sign-in recreates
+-- those and leaves a deleted local account blocking); an administrator
+-- creating an account passes false. Matched ignoring case, like
+-- GetUserByEmailAnyState, so legacy rows that differ only in case are all
+-- released by one call, and every id comes back so each can be audited.
+UPDATE users
+SET email = 'deleted-' || id::text || '@invalid',
+    saml_subject = '',
+    oidc_subject = '',
+    updated_at = now()
+WHERE lower(email) = lower(sqlc.arg('email'))
+  AND deleted_at IS NOT NULL
+  AND (NOT sqlc.arg('saml_created_only')::boolean OR saml_subject <> '')
+RETURNING id;
+
 -- name: EnableMFAIfStillEnrolled :one
 -- Turns MFA on using whatever secret the row still holds, and reports whether
 -- it applied.
@@ -622,3 +1055,13 @@ WHERE deleted_at IS NULL AND NOT disabled AND NOT service_account AND role <> 'a
   AND CASE WHEN password_hash ~ '^\$2[abxy]\$[0-9]{2}\$'
            THEN substring(password_hash FROM 5 FOR 2)::int < $1::int
            ELSE false END;
+
+-- name: CountFactorHoldersByRole :many
+-- Accounts that hold a second factor, an authenticator app or a passkey, by
+-- role: the count the settings page shows. Deleted, disabled and service
+-- accounts are not counted. An administrator is counted, unlike the old-hash
+-- count above: this is a number to show, not a reset to wait for.
+SELECT role, count(*) AS holders FROM users u
+WHERE u.deleted_at IS NULL AND NOT u.disabled AND NOT u.service_account
+  AND (u.mfa_enabled OR EXISTS (SELECT 1 FROM webauthn_credentials w WHERE w.user_id = u.id))
+GROUP BY role;

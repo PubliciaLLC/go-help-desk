@@ -12,7 +12,9 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/webauthn"
 )
 
@@ -25,35 +27,67 @@ type Store struct {
 // New returns a Store backed by the given Queries.
 func New(q *dbgen.Queries) *Store { return &Store{q: q} }
 
-// NewWithDB is New with db for CreateFirstFactor to begin its transaction on.
+// NewWithDB is New with db for CreateFromSession to begin its transaction on.
 // Production uses it; the integration harness uses New, and see database.InTx
 // for what that does not exercise.
 func NewWithDB(q *dbgen.Queries, db *sql.DB) *Store { return &Store{q: q, db: db} }
 
-// CreateFirstFactor writes the credential only if the account holds no second
-// factor, under the user row lock LockUserForFactorWrite takes (#617). Of a
+// CreateFromSession writes the credential under the user row lock
+// LockUserForFactorWrite takes, and only while the account still has the
+// security epoch of the session asking: ErrSessionStale, nothing written, when
+// a recovery moved it or the account was deleted. callerSession is the session
+// row asking. Under the lock it must still be the account's, decodable, and not
+// restricted against the factors the account holds, or the answer is
+// ErrSessionStale too: a session ended or restricted by an owner's change after
+// its request loaded must not add a key, and the key would lift its restriction.
+//
+// firstOnly writes only if the account holds no second factor (#617). Of a
 // first TOTP and a first passkey, whichever gets the row second sees what the
 // first wrote and writes nothing.
-func (s *Store) CreateFirstFactor(ctx context.Context, c webauthn.Credential) error {
-	return database.InTx(ctx, s.db, s.q, func(q *dbgen.Queries) error {
-		// No row means no account, or a soft-deleted one (the lock query
-		// skips those): nothing to protect, so the insert below runs unguarded.
-		// A user that never existed fails it on the foreign key, as in Create.
-		// A soft-deleted user's row is still there and still satisfies the key,
-		// so the credential IS written, onto an account that cannot sign in.
-		if _, err := q.LockUserForFactorWrite(ctx, c.UserID); err == nil {
-			protected, err := accountHoldsAFactor(ctx, q, c.UserID)
-			if err != nil {
-				return err
-			}
-			if protected {
-				return webauthn.ErrAlreadyProtected
-			}
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("locking account: %w", err)
+//
+// A key written to an account that held no factor is its first factor: the
+// sessions that did not prove a second factor are ended in the same
+// transaction (userstore.EndOthersOnFirstFactor), and the count returned. A
+// later key ends nothing and returns 0.
+func (s *Store) CreateFromSession(ctx context.Context, c webauthn.Credential, epoch int64, callerSession string, firstOnly bool) (int, error) {
+	var ended int
+	err := database.InTx(ctx, s.db, s.q, func(q *dbgen.Queries) error {
+		ended = 0
+		current, err := database.LockForFactorWrite(ctx, q, c.UserID, epoch)
+		if err != nil {
+			return err
 		}
-		return (&Store{q: q}).Create(ctx, c)
+		if !current {
+			return webauthn.ErrSessionStale
+		}
+		held, err := accountHoldsAFactor(ctx, q, c.UserID)
+		if err != nil {
+			return err
+		}
+		if firstOnly && held {
+			return webauthn.ErrAlreadyProtected
+		}
+		// After the #617 check, so that a first factor that lost the race to
+		// another factor is still told so, as it was before this check existed.
+		if err := userstore.CallerMayAddPasskey(ctx, q, c.UserID, callerSession); err != nil {
+			if errors.Is(err, user.ErrSessionStale) {
+				return webauthn.ErrSessionStale
+			}
+			return err
+		}
+		if err := (&Store{q: q}).Create(ctx, c); err != nil {
+			return err
+		}
+		if held {
+			return nil
+		}
+		ended, err = userstore.EndOthersOnFirstFactor(ctx, q, c.UserID, callerSession)
+		return err
 	})
+	if err != nil {
+		return 0, err
+	}
+	return ended, nil
 }
 
 // accountHoldsAFactor asks, in statements of its own, after the lock is held;

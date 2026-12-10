@@ -109,7 +109,7 @@ func TestAddLink_DispatchesSubjectAndTrackingNumber(t *testing.T) {
 	target := h.seedOpen()
 	agent := uuid.New()
 
-	err := h.svc.AddLink(context.Background(), source.ID, target.ID, ticket.LinkRelatedTo,
+	err := addLinkAs(h.svc, context.Background(), source.ID, target.ID, ticket.LinkRelatedTo,
 		ticket.Actor{UserID: &agent, Role: user.RoleStaff})
 	require.NoError(t, err)
 

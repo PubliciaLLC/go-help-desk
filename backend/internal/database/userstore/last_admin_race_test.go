@@ -3,8 +3,8 @@ package userstore_test
 import (
 	"context"
 	"database/sql"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil/dbenv"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -64,7 +64,7 @@ func TestLastAdminGuard_SerialisesTwoRemovals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			db, closeDB := freshDatabase(t)
 			defer closeDB()
-			store := userstore.New(dbgen.New(db.SQL))
+			store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
 			ctx := context.Background()
 
 			a := seedAdmin(t, store)
@@ -74,14 +74,14 @@ func TestLastAdminGuard_SerialisesTwoRemovals(t *testing.T) {
 			// The real store methods, each bound to its own transaction, so
 			// this exercises exactly the statements that run in production.
 			run := func(tx *sql.Tx, id uuid.UUID) (bool, error) {
-				st := userstore.New(dbgen.New(tx))
+				st := userstore.New(dbgen.New(tx)).WithKey(testAtRestKey())
 				switch tc.stmt {
 				case "DisableUserUnlessLastAdmin":
-					return st.DisableUnlessLastAdmin(ctx, id)
+					return drop(st.DisableUnlessLastAdmin(ctx, id, nil))
 				case "SoftDeleteUserUnlessLastAdmin":
-					return st.SoftDeleteUnlessLastAdmin(ctx, id)
+					return drop(st.SoftDeleteUnlessLastAdmin(ctx, id, nil))
 				default:
-					return st.SetRoleUnlessLastAdmin(ctx, id, "staff")
+					return drop(st.SetRoleUnlessLastAdmin(ctx, id, "staff", nil, nil))
 				}
 			}
 
@@ -145,10 +145,7 @@ func TestLastAdminGuard_SerialisesTwoRemovals(t *testing.T) {
 
 func freshDatabase(t *testing.T) (*testutil.DB, func()) {
 	t.Helper()
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL not set — skipping integration test")
-	}
+	dsn := dbenv.URL(t)
 
 	name := "ghd_lastadmin_" + strings.ReplaceAll(uuid.NewString()[:8], "-", "")
 	admin, err := sql.Open("pgx", dsn)
@@ -212,26 +209,26 @@ func activeAdmins(t *testing.T, db *testutil.DB) int {
 func TestGuardedWrites_RefuseADeletedTarget(t *testing.T) {
 	db, closeDB := freshDatabase(t)
 	defer closeDB()
-	store := userstore.New(dbgen.New(db.SQL))
+	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
 	ctx := context.Background()
 
 	// Two administrators, so the last-admin guard is not what refuses.
 	seedAdmin(t, store)
 	gone := seedAdmin(t, store)
 
-	applied, err := store.SoftDeleteUnlessLastAdmin(ctx, gone)
+	applied, _, err := store.SoftDeleteUnlessLastAdmin(ctx, gone, nil)
 	require.NoError(t, err)
 	require.True(t, applied, "the delete itself should have been allowed")
 
 	t.Run("demoting a deleted account is refused", func(t *testing.T) {
-		applied, err := store.SetRoleUnlessLastAdmin(ctx, gone, "user")
+		applied, _, err := store.SetRoleUnlessLastAdmin(ctx, gone, "user", nil, nil)
 		require.NoError(t, err)
 		require.False(t, applied)
 	})
 
 	// The one that produced a deleted row marked admin.
 	t.Run("promoting a deleted account is refused", func(t *testing.T) {
-		applied, err := store.SetRoleUnlessLastAdmin(ctx, gone, "admin")
+		applied, _, err := store.SetRoleUnlessLastAdmin(ctx, gone, "admin", nil, nil)
 		require.NoError(t, err)
 		require.False(t, applied, "a soft-deleted account was promoted to administrator")
 
@@ -245,13 +242,13 @@ func TestGuardedWrites_RefuseADeletedTarget(t *testing.T) {
 	})
 
 	t.Run("disabling a deleted account is refused", func(t *testing.T) {
-		applied, err := store.DisableUnlessLastAdmin(ctx, gone)
+		applied, _, err := store.DisableUnlessLastAdmin(ctx, gone, nil)
 		require.NoError(t, err)
 		require.False(t, applied)
 	})
 
 	t.Run("deleting it twice is refused", func(t *testing.T) {
-		applied, err := store.SoftDeleteUnlessLastAdmin(ctx, gone)
+		applied, _, err := store.SoftDeleteUnlessLastAdmin(ctx, gone, nil)
 		require.NoError(t, err)
 		require.False(t, applied)
 	})
@@ -260,8 +257,12 @@ func TestGuardedWrites_RefuseADeletedTarget(t *testing.T) {
 	// the hole by breaking administration.
 	t.Run("a live account is untouched by any of this", func(t *testing.T) {
 		live := seedAdmin(t, store)
-		applied, err := store.SetRoleUnlessLastAdmin(ctx, live, "staff")
+		applied, _, err := store.SetRoleUnlessLastAdmin(ctx, live, "staff", nil, nil)
 		require.NoError(t, err)
 		require.True(t, applied, "a live account could no longer be demoted")
 	})
 }
+
+// drop discards the count of keys a guarded write deleted: the race tests ask
+// only whether it applied.
+func drop(applied bool, _ int64, err error) (bool, error) { return applied, err }

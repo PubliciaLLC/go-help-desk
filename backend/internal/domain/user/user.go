@@ -61,14 +61,43 @@ type User struct {
 	UpdatedAt          time.Time  `json:"updated_at"`
 	DeletedAt          *time.Time `json:"-"`
 
-	// The person's own staff-email switches (#441); see
-	// notification.StaffPrefs for what each means and how an administrator's
+	// The person's own staff-email switches (#441, and SLA alerts from #670);
+	// see notification.StaffPrefs for what each means and how an administrator's
 	// override applies. All on for a new account and for every account that
 	// existed before the columns did.
 	EmailNotifyAssigned bool `json:"email_notify_assigned"`
 	EmailNotifyActivity bool `json:"email_notify_activity"`
 	EmailNotifyGroup    bool `json:"email_notify_group"`
+	EmailNotifySLA      bool `json:"email_notify_sla"`
+
+	// Theme is how this person wants the web UI to look (#709). Only they
+	// change it (PATCH /me/appearance); the whole-row Update does not write it.
+	// Read-only in the administrator's views. A service account has the column
+	// and never uses it.
+	Theme Theme `json:"theme"`
+
+	// SessionEpoch is the account's security epoch: a recovery or lifecycle
+	// change adds one, and a session minted under an older one does not load.
+	// Read with the password hash in the same row, so a sign-in's session
+	// carries the epoch of the hash it checked. Internal; never sent.
+	SessionEpoch int64 `json:"-"`
 }
+
+// Theme is how the person wants the web UI to look (#709).
+type Theme string
+
+const (
+	ThemeLight  Theme = "light"
+	ThemeDark   Theme = "dark"
+	ThemeDevice Theme = "device" // follow the browser's prefers-color-scheme
+)
+
+// Valid reports whether t is one of the three choices. The database's CHECK and
+// the browser's own storage reading use the same three.
+func (t Theme) Valid() bool { return t == ThemeLight || t == ThemeDark || t == ThemeDevice }
+
+// ErrInvalidTheme is returned for any other value.
+var ErrInvalidTheme = errors.New("theme must be light, dark or device")
 
 // IsActive returns true when the user is neither disabled nor soft-deleted.
 func (u User) IsActive() bool { return !u.Disabled && u.DeletedAt == nil }
@@ -86,6 +115,7 @@ func (u User) CanReceiveStaffMail() bool {
 // EmailPreferencesPatch changes only the switches that are set.
 type EmailPreferencesPatch struct {
 	Assigned, Activity, Group *bool
+	SLA                       *bool
 }
 
 // Validate returns an error if the user is structurally invalid.
@@ -182,10 +212,15 @@ func (u *User) Validate() error {
 // password. When SAML is globally enabled, only admins retain local auth as a
 // failsafe. In all other cases local auth is available to everyone.
 func IsLocalAuthAllowed(u User, samlEnabled bool) bool {
-	if !samlEnabled {
-		return true
-	}
-	return u.Role == RoleAdmin
+	return MaySignInWithoutSAML(u.Role, samlEnabled)
+}
+
+// MaySignInWithoutSAML is the rule behind "Require SAML for staff and users"
+// (saml_enabled): with it on, only an administrator may sign in by any means
+// other than SAML — a password or OIDC. Administrators keep that as the way
+// back in when SAML is down or misconfigured.
+func MaySignInWithoutSAML(role Role, samlEnabled bool) bool {
+	return !samlEnabled || role == RoleAdmin
 }
 
 // AssignableStaff is somebody work can be given to: an id and a name, and

@@ -57,6 +57,9 @@ const unlockAlphabet = "23456789abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXY
 // delays a login, never refuses the right password, and ends within a minute,
 // so it cannot be what is keeping anybody out.
 func unlock(ctx context.Context, email string, out io.Writer) error {
+	// A command on the server is a door of its own: every entry it writes says
+	// "cli". Set here, at the root, because the caller's context carries none.
+	ctx = audit.WithProvenance(ctx, audit.Provenance{Via: audit.ViaCLI})
 	email = strings.ToLower(strings.TrimSpace(email))
 	if email == "" {
 		return fmt.Errorf("usage: /app/server unlock <email>")
@@ -66,7 +69,7 @@ func unlock(ctx context.Context, email string, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
 	}
-	pool, err := database.New(ctx, cfg.DatabaseURL)
+	pool, err := database.New(ctx, cfg.DatabaseURL, "go-help-desk-cli")
 	if err != nil {
 		return fmt.Errorf("connecting to the database: %w", err)
 	}
@@ -125,7 +128,7 @@ func unlock(ctx context.Context, email string, out io.Writer) error {
 	// Factors, and every session with them, exactly as reset-factors does it.
 	// Sessions go for the reason reset-factors spells out: a live one carries
 	// MFAPassed from the factor just cleared and could register its own.
-	removed, err := users.ClearFactors(ctx, u.ID)
+	removed, err := users.ClearFactors(ctx, u.ID, nil, user.ConnReasonUnlocked)
 	if err != nil {
 		return fmt.Errorf("clearing their factors and ending their sessions: %w", err)
 	}

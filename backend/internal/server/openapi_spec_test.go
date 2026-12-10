@@ -13,7 +13,7 @@ package server
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -34,7 +34,9 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/config"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
@@ -52,7 +54,22 @@ var specExcludedRoutes = map[string]string{}
 // specOnlyRoutes are operations the spec describes that this router does not
 // serve because they are mounted elsewhere (cmd/server's ServeMux), each with
 // the reason. A stale entry fails the test.
-var specOnlyRoutes = map[string]string{}
+var specOnlyRoutes = map[string]string{
+	"GET /.well-known/oauth-protected-resource":         specOAuthRoot,
+	"GET /.well-known/oauth-protected-resource/mcp":     specOAuthRoot,
+	"GET /.well-known/oauth-protected-resource/mcp/sse": specOAuthRoot,
+	"GET /.well-known/oauth-authorization-server":       specOAuthRoot,
+	"POST /oauth/register":                              specOAuthRoot,
+	"GET /oauth/authorize":                              specOAuthRoot,
+	"POST /oauth/token":                                 specOAuthRoot,
+	"POST /oauth/revoke":                                specOAuthRoot,
+}
+
+// specOAuthRoot is why the MCP connection endpoints are specOnlyRoutes: they are
+// served by OAuthHandler on the root mux (NewRootMux), beside /api and /mcp, and
+// answer in the RFC 6749 error shape. TestOAuthHandler_RoutesAreTheSpec holds the two
+// lists to each other.
+const specOAuthRoot = "served by OAuthHandler on the root mux, outside /api"
 
 var specMethods = []string{"get", "put", "post", "delete", "options", "head", "patch", "trace"}
 
@@ -158,14 +175,23 @@ type walkedRoute struct {
 }
 
 // probeSessionStore answers Get from the X-Probe-Session header, "role:mfa"
-// or "role:nomfa", so the auth probe can present any session it likes.
+// or "role:nomfa", so the auth probe can present any session it likes. A third
+// part, "role:mfa:stale", is a session whose proof of identity is older than
+// the step-up window (C-02); without it the proof is fresh, so a route behind
+// RequireRecentAuth is admitted like any other and the probe measures who may
+// call it, not whether this session is recent.
 type probeSessionStore struct{ SessionStore }
 
 func (probeSessionStore) Get(r *http.Request, name string) (*sessions.Session, error) {
 	s := sessions.NewSession(nil, name)
-	role, mfa, ok := strings.Cut(r.Header.Get("X-Probe-Session"), ":")
-	if !ok {
+	parts := strings.Split(r.Header.Get("X-Probe-Session"), ":")
+	if len(parts) < 2 {
 		return s, nil // IsNew: no session
+	}
+	role, mfa := parts[0], parts[1]
+	provedAt := time.Now()
+	if len(parts) > 2 && parts[2] == "stale" {
+		provedAt = provedAt.Add(-2 * auth.RecentAuthWindow)
 	}
 	s.IsNew = false
 	// A half-signed-in session needs a live deadline: without one it counts as
@@ -174,27 +200,20 @@ func (probeSessionStore) Get(r *http.Request, name string) (*sessions.Session, e
 	s.Values[auth.SessionDataKey] = auth.SessionData{
 		UserID: uuid.New(), Role: user.Role(role), MFAPassed: mfa == "mfa",
 		PendingUntil: time.Now().Add(time.Hour),
+		ProvedAt:     provedAt,
 	}
 	return s, nil
 }
 
 type probeOAuthClients struct{}
 
-func (probeOAuthClients) GetByClientID(_ context.Context, id string) (auth.OAuthClient, error) {
-	if id != "probe" {
-		return auth.OAuthClient{}, errors.New("unknown client")
-	}
-	return auth.OAuthClient{ClientID: id}, nil
-}
-
 // GetWithUser is what BearerAuth calls (#420): the client and the staff-role
 // service user it acts as.
-func (p probeOAuthClients) GetWithUser(ctx context.Context, id string) (auth.OAuthClient, user.User, error) {
-	c, err := p.GetByClientID(ctx, id)
-	if err != nil {
-		return auth.OAuthClient{}, user.User{}, err
+func (probeOAuthClients) GetWithUser(_ context.Context, id string) (auth.OAuthClient, user.User, error) {
+	if id != "probe" {
+		return auth.OAuthClient{}, user.User{}, auth.ErrNotFound
 	}
-	return c, user.User{ID: uuid.New(), DisplayName: "probe", Role: user.RoleStaff, ServiceAccount: true}, nil
+	return auth.OAuthClient{ClientID: id}, user.User{ID: uuid.New(), DisplayName: "probe", Role: user.RoleStaff, ServiceAccount: true}, nil
 }
 
 type probeKey struct {
@@ -209,15 +228,15 @@ const probeJWTSecret = "openapi-probe-secret"
 // OAuth client lookup (a method value). Everything else is captured, not
 // called, until a request reaches it.
 func routeOnlyServer(keys map[string]probeKey) *Server {
-	lookup := authmw.APIKeyAuthFunc(func(_ context.Context, hashed string) (auth.APIKey, user.User, error) {
+	lookup := authmw.APIKeyAuthFunc(func(_ context.Context, hashed string) (auth.APIKey, user.User, bool, error) {
 		k, ok := keys[hashed]
 		if !ok {
-			return auth.APIKey{}, user.User{}, errors.New("unknown key")
+			return auth.APIKey{}, user.User{}, false, nil
 		}
-		return auth.APIKey{Scopes: k.scopes}, user.User{ID: uuid.New(), Role: k.role}, nil
+		return auth.APIKey{Scopes: k.scopes}, user.User{ID: uuid.New(), Role: k.role}, true, nil
 	})
 	return New(&config.Config{JWTSecret: probeJWTSecret}, probeSessionStore{}, nil, &ticket.Service{},
-		nil, nil, nil, nil, nil, nil, nil, nil, nil, lookup, probeOAuthClients{}, nil, nil, nil)
+		nil, nil, nil, nil, nil, nil, nil, nil, nil, lookup, probeOAuthClients{}, nil, nil, nil, nil)
 }
 
 var chiParamRegexp = regexp.MustCompile(`\{([^}:]+):[^}]*\}`)
@@ -348,6 +367,36 @@ func TestOpenAPISpec_CoversEveryRoute(t *testing.T) {
 	}
 }
 
+// The endpoints the spec documents outside /api are the ones OAuthHandler serves,
+// no more and no fewer: specOnlyRoutes would otherwise let the spec describe a
+// route that does not exist. The /mcp/ form of the protected resource metadata
+// is the same document as /mcp's, which a path of the spec (no trailing slash)
+// cannot spell, so both walk to one key.
+func TestOpenAPISpec_RootEndpointsAreWhatOAuthHandlerServes(t *testing.T) {
+	r, ok := routeOnlyServer(nil).OAuthHandler().(chi.Routes)
+	if !ok {
+		t.Fatal("OAuthHandler is no longer a chi router: walk what it serves some other way")
+	}
+	served := map[string]bool{}
+	err := chi.Walk(r, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		served[method+" "+canonicalPath(route)] = true
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k := range specOnlyRoutes {
+		if !served[k] {
+			t.Errorf("specOnlyRoutes lists %s, which OAuthHandler does not serve", k)
+		}
+	}
+	for k := range served {
+		if _, ok := specOnlyRoutes[k]; !ok {
+			t.Errorf("OAuthHandler serves %s and the spec does not document it: add the operation and a specOnlyRoutes entry", k)
+		}
+	}
+}
+
 func TestDiffRoutes(t *testing.T) {
 	router := map[string]string{
 		"GET /api/v1/a":                    "handleA",
@@ -423,8 +472,10 @@ func TestDiffRoutes(t *testing.T) {
 // ── test 2: the document is well formed ────────────────────────────────────
 
 var (
-	opIDPattern    = regexp.MustCompile(`^[a-z][A-Za-z0-9]*$`)
-	pathPattern    = regexp.MustCompile(`^/(?:[a-z0-9-]+|\{[A-Za-z][A-Za-z0-9]*\})(?:/(?:[a-z0-9-]+|\{[A-Za-z][A-Za-z0-9]*\}))*$`)
+	opIDPattern = regexp.MustCompile(`^[a-z][A-Za-z0-9]*$`)
+	// A segment may carry one file extension (manifest.webmanifest, #708); not
+	// a bare dot, so "." and ".." are still not paths.
+	pathPattern    = regexp.MustCompile(`^/(?:\.?[a-z0-9-]+(?:\.[a-z0-9]+)?|\{[A-Za-z][A-Za-z0-9]*\})(?:/(?:\.?[a-z0-9-]+(?:\.[a-z0-9]+)?|\{[A-Za-z][A-Za-z0-9]*\}))*$`)
 	statusPattern  = regexp.MustCompile(`^[1-5][0-9][0-9]$`)
 	templateParams = regexp.MustCompile(`\{([^}]+)\}`)
 	pathItemKeys   = []string{"summary", "description", "parameters"}
@@ -531,6 +582,18 @@ func TestCallerSentence(t *testing.T) {
 	}
 }
 
+// plainTextOps are the operations that answer in text/plain, by design: the
+// SAML library's own refusals (the assertion consumer's 403, the hand-over
+// read, the login request that could not be built) and the two files' 404s.
+// Every other error is the JSON envelope.
+var plainTextOps = map[string]bool{
+	"POST /api/v1/auth/saml/acs":        true,
+	"GET /api/v1/auth/saml/complete":    true,
+	"GET /api/v1/auth/saml/login":       true,
+	"GET /api/v1/logo":                  true,
+	"GET /api/v1/branding/icons/{file}": true,
+}
+
 func TestOpenAPISpec_IsWellFormed(t *testing.T) {
 	doc := loadSpec(t)
 	root := doc.root
@@ -576,6 +639,14 @@ func TestOpenAPISpec_IsWellFormed(t *testing.T) {
 			if _, ok := x["nullable"].(bool); ok {
 				fail("%s: nullable is OpenAPI 3.0; in 3.1 write type: [<type>, 'null']", at)
 			}
+			// C-11: an error is the envelope, as application/json. A
+			// text/plain content key is for the few answers that are plain
+			// text (plainTextOps), and those are not the Error schema.
+			if tp, ok := x["text/plain"].(map[string]any); ok {
+				if sc, _ := tp["schema"].(map[string]any); sc["$ref"] == "#/components/schemas/Error" {
+					fail("%s: text/plain with the Error schema: the envelope is application/json", at)
+				}
+			}
 			for k, c := range x {
 				walk(c, at+"/"+k)
 			}
@@ -605,6 +676,39 @@ func TestOpenAPISpec_IsWellFormed(t *testing.T) {
 			} else {
 				walk(c, p+" "+k)
 			}
+		}
+	}
+
+	// "text/plain" in prose only where an operation really answers in plain
+	// text. Everywhere else it is a stale sentence about the old middleware.
+	var mentions func(v any, at string)
+	mentions = func(v any, at string) {
+		switch x := v.(type) {
+		case map[string]any:
+			for k, c := range x {
+				if str, ok := c.(string); ok && (k == "description" || k == "summary") && strings.Contains(str, "text/plain") {
+					fail("%s: %s says text/plain; every error is the JSON envelope (only %s answer in plain text)", at, k, "the operations in plainTextOps")
+				}
+				mentions(c, at+"/"+k)
+			}
+		case map[any]any:
+			for k, c := range x {
+				mentions(c, fmt.Sprintf("%s/%v", at, k))
+			}
+		case []any:
+			for i, c := range x {
+				mentions(c, fmt.Sprintf("%s/%d", at, i))
+			}
+		}
+	}
+	for k, v := range root {
+		if k != "paths" {
+			mentions(v, "#/"+k)
+		}
+	}
+	for key, o := range doc.ops {
+		if !plainTextOps[key] {
+			mentions(o.op, o.String())
 		}
 	}
 
@@ -887,7 +991,9 @@ func TestOpenAPISpec_FrameMatchesCode(t *testing.T) {
 
 	// The guest prefix is the one the auth probe never sends.
 	reached := false
-	h := authmw.GuestAuth(func(context.Context, string) (string, error) { return "ticket", nil })(
+	h := authmw.GuestAuth(func(context.Context, string) (string, uuid.UUID, bool, error) {
+		return "5b0f3c2e-8d41-4c6a-9f27-0a1b2c3d4e5f", uuid.Nil, true, nil
+	}, nil)(
 		http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set("Authorization", guestPrefix+"token")
@@ -907,16 +1013,30 @@ type routeAuth struct {
 	apiKey, oauth                                    bool
 	keyScopes, oauthScopes                           []string // a smallest set that is admitted
 	anonStatus                                       int      // what a caller with no credential got
-	refusals                                         map[int]bool
+	// stepUp: a fresh session is admitted and one whose proof is stale is not
+	// (RequireRecentAuth). Measured from the router, for x-ghd-step-up.
+	stepUp   bool
+	refusals map[int]bool
+	// stepUpAnswer is what the stale session was answered with: its status and
+	// the envelope's code. Empty when nothing was refused.
+	stepUpAnswer string
 }
 
 // Middleware the probe does not need to run: not authentication.
 var probeIgnored = []string{
 	"chi/v5/middleware.RequestID", "server.jsonRecoverer",
 	"server.requestLogger", "server.securityHeaders", "server.reputationDeadline",
+	// The request policy (H1): none of these decides who may call a route. The
+	// guard refuses another origin, ClientAddress records an address, and
+	// ActorLimit counts a write once the credential layers have run.
+	"server.(*originGuard).wrap", "internal/middleware.ClientAddress", "internal/middleware.ActorLimit",
 	// Answers 503 when the instance has no passkey service (#494); says
 	// nothing about who may call the route.
 	"Server).requirePasskeys",
+	// Builds the request's viewer (H3). It reads settings and groups through a
+	// closure the probe's service-less server cannot run, and decides nobody's
+	// access: the checks it feeds are the handlers' own.
+	"internal/middleware.BuildViewer",
 }
 
 // minimalScopes shrinks all to a smallest set that admits still accepts,
@@ -949,6 +1069,10 @@ func probeRoute(t *testing.T, r walkedRoute, keys map[string]probeKey) routeAuth
 			ra.ticketAccess = true
 		case strings.Contains(name, ".requireSignedInOrGuestsEnabled"):
 			ra.anonymousWhenGuests = true
+		// Runs: it asks a key for tickets:read and nobody else for anything
+		// (C-06), and uses nothing of the server it is a method of.
+		case strings.Contains(name, ".catalogueScope"):
+			chain = append(chain, m)
 		case strings.Contains(name, "internal/middleware.GuestAuth"):
 			ra.guest = true
 		case strings.Contains(name, "internal/middleware."):
@@ -962,6 +1086,7 @@ func probeRoute(t *testing.T, r walkedRoute, keys map[string]probeKey) routeAuth
 	}
 	// reach runs the chain and reports whether the sentinel was reached and,
 	// when it was not, the status the router answered with instead.
+	var lastAnswer string
 	reach := func(header, value string) (bool, int) {
 		reached := false
 		var h http.Handler = http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true })
@@ -974,6 +1099,19 @@ func probeRoute(t *testing.T, r walkedRoute, keys map[string]probeKey) routeAuth
 		}
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
+		// C-11: a refusal from the authentication chain is the envelope,
+		// whatever the route and whatever the credential.
+		if !reached && (rec.Code == http.StatusUnauthorized || rec.Code == http.StatusForbidden) {
+			var env struct {
+				Error struct{ Code, Message string } `json:"error"`
+			}
+			if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+				t.Errorf("%s %s: a %d from the middleware is served as %q, not application/json: %q", r.method, r.path, rec.Code, ct, rec.Body.String())
+			} else if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil || env.Error.Code == "" {
+				t.Errorf("%s %s: a %d from the middleware is not the envelope: %q", r.method, r.path, rec.Code, rec.Body.String())
+			}
+		}
+		lastAnswer = fmt.Sprintf("%d %s", rec.Code, envelopeCode(rec.Body.Bytes()))
 		return reached, rec.Code
 	}
 	admits := func(header, value string) bool {
@@ -991,7 +1129,7 @@ func probeRoute(t *testing.T, r walkedRoute, keys map[string]probeKey) routeAuth
 		return apiKeyPrefix + raw
 	}
 	bearer := func(scopes []string) string {
-		tok, err := auth.IssueAccessToken(auth.OAuthClient{ID: uuid.New(), ClientID: "probe", Scopes: scopes}, probeJWTSecret)
+		tok, err := auth.IssueAccessToken(auth.OAuthClient{ID: uuid.New(), ClientID: "probe", Scopes: scopes}, scopes, probeJWTSecret)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1019,6 +1157,13 @@ func probeRoute(t *testing.T, r walkedRoute, keys map[string]probeKey) routeAuth
 			if !admits("X-Probe-Session", string(role)+":nomfa") {
 				ra.mfa = true
 			}
+			// Admitted fresh, refused stale: only a recency rule can tell them apart.
+			// Not through admits, which would file the refusal as a status the
+			// spec has to document before R says which routes ask.
+			if ok, _ := reach("X-Probe-Session", string(role)+":mfa:stale"); !ok {
+				ra.stepUp = true
+				ra.stepUpAnswer = lastAnswer
+			}
 		}
 	}
 	if owner == "" {
@@ -1031,6 +1176,32 @@ func probeRoute(t *testing.T, r walkedRoute, keys map[string]probeKey) routeAuth
 		ra.oauthScopes = minimalScopes(all, func(sc []string) bool { return admits("Authorization", bearer(sc)) })
 	}
 	return ra
+}
+
+// The WebhookEvent enum is the list a hook may subscribe to: "*" and every
+// name notification.WebhookEvents holds, in its order, and nothing else. The
+// SLA names (#670) are in both.
+func TestOpenAPISpec_WebhookEventEnumMatchesCode(t *testing.T) {
+	doc := loadSpec(t)
+	comps, _ := doc.root["components"].(map[string]any)
+	schemas, _ := comps["schemas"].(map[string]any)
+	ev, _ := schemas["WebhookEvent"].(map[string]any)
+	var got []string
+	for _, v := range ev["enum"].([]any) {
+		got = append(got, fmt.Sprint(v))
+	}
+	want := []string{"*"}
+	for _, e := range notification.WebhookEvents {
+		want = append(want, string(e))
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("%s: components.schemas.WebhookEvent.enum is\n  %v\nwant\n  %v", specFile, got, want)
+	}
+	for _, n := range []notification.EventType{notification.EventSLABreached, notification.EventSLAAtRisk} {
+		if !slices.Contains(got, string(n)) {
+			t.Errorf("%s: WebhookEvent.enum does not list %s", specFile, n)
+		}
+	}
 }
 
 func TestOpenAPISpec_AuthMatchesRouter(t *testing.T) {
@@ -1083,6 +1254,28 @@ func TestOpenAPISpec_AuthMatchesRouter(t *testing.T) {
 		refIs := func(code, name string) bool {
 			m, _ := resps[code].(map[string]any)
 			return m["$ref"] == responsesPrefix+name
+		}
+		// x-ghd-step-up (C-02): "always" where the router asks every session
+		// whose proof is stale (measured), "conditional" where the handler asks
+		// for some bodies (the table's mark; nothing in a middleware chain can
+		// see it), absent everywhere else. Both kinds say, in the 403, what the
+		// refusal is called.
+		gotStep, _ := o.op["x-ghd-step-up"].(string)
+		wantStep := ""
+		if rule, listed := routePolicy[key]; listed && rule.stepUp != stepUpNone {
+			wantStep = rule.stepUp.String()
+		}
+		if ra.stepUp {
+			wantStep = "always"
+		}
+		if gotStep != wantStep {
+			bad("x-ghd-step-up is %q; the router asks for a fresh proof: %q (always where a stale session is refused, conditional where the handler asks for some bodies, absent otherwise)", gotStep, wantStep)
+		}
+		if wantStep != "" {
+			r403, _ := resps["403"].(map[string]any)
+			if d, _ := r403["description"].(string); !strings.Contains(d, "reauth_required") {
+				bad("an operation that asks for a fresh proof must say in its 403 that the answer is reauth_required")
+			}
 		}
 		gated := !ra.public && !ra.guest
 		if gated && !has("401") {
@@ -1187,4 +1380,458 @@ func stringList(v any) []string {
 		out = append(out, s)
 	}
 	return out
+}
+
+// The three passkey routes that requirePasskeyNotHeld guards answer 403
+// passkey_required (#616c). The tests above cannot see a refusal a handler
+// makes, so pin that the spec says so.
+func TestOpenAPISpec_PasskeyRequiredIsDocumented(t *testing.T) {
+	doc := loadSpec(t)
+	for _, key := range []string{
+		"POST /api/v1/me/passkeys/register/start",
+		"POST /api/v1/me/passkeys/register/finish",
+		"DELETE /api/v1/me/passkeys/{id}",
+	} {
+		t.Run(key, func(t *testing.T) {
+			o, ok := doc.ops[key]
+			if !ok {
+				t.Fatalf("%s is not in the spec", key)
+			}
+			resps, _ := o.op["responses"].(map[string]any)
+			r403, _ := resps["403"].(map[string]any)
+			desc, _ := r403["description"].(string)
+			if !strings.Contains(desc, "passkey_required") {
+				t.Errorf("403 does not document passkey_required; description: %q", desc)
+			}
+		})
+	}
+}
+
+// TestOpenAPISpec_SLAAlertsDocumented pins the places the SLA alerts change
+// (#670) reaches the API: the fourth staff-email switch on the account and on
+// its PATCH, and the two settings keys. Each is a name a client can send or
+// read, so each must be in the spec.
+func TestOpenAPISpec_SLAAlertsDocumented(t *testing.T) {
+	doc := loadSpec(t)
+	comps, _ := doc.root["components"].(map[string]any)
+	schemas, _ := comps["schemas"].(map[string]any)
+	userSchema, _ := schemas["User"].(map[string]any)
+	userProps, _ := userSchema["properties"].(map[string]any)
+	// email_notifications lives on MeUser's extension (#676), not on User.
+	meSchema, _ := schemas["MeUser"].(map[string]any)
+	meAll, _ := meSchema["allOf"].([]any)
+	var meProps map[string]any
+	if len(meAll) == 2 {
+		meExt, _ := meAll[1].(map[string]any)
+		meProps, _ = meExt["properties"].(map[string]any)
+	}
+	emailNotes, _ := meProps["email_notifications"].(map[string]any)
+	emailNotesProps, _ := emailNotes["properties"].(map[string]any)
+	settings, _ := schemas["SettingsValues"].(map[string]any)
+	settingsProps, _ := settings["properties"].(map[string]any)
+
+	patch := doc.ops["PATCH /api/v1/me/email-preferences"]
+	reqBody, _ := patch.op["requestBody"].(map[string]any)
+	reqContent, _ := reqBody["content"].(map[string]any)
+	reqMedia, _ := reqContent["application/json"].(map[string]any)
+	reqSchema, _ := reqMedia["schema"].(map[string]any)
+	reqProps, _ := reqSchema["properties"].(map[string]any)
+
+	cases := []struct {
+		name  string
+		found bool
+	}{
+		{"schemas.User.required lists email_notify_sla", slices.Contains(stringList(userSchema["required"]), "email_notify_sla")},
+		{"schemas.User.properties.email_notify_sla", userProps["email_notify_sla"] != nil},
+		{"schemas.MeUser.email_notifications.properties.sla", emailNotesProps["sla"] != nil},
+		{"schemas.MeUser.email_notifications.required lists sla", slices.Contains(stringList(emailNotes["required"]), "sla")},
+		{"PATCH /me/email-preferences requestBody.email_notify_sla", reqProps["email_notify_sla"] != nil},
+		{"schemas.SettingsValues.properties.sla_alerts_enabled", settingsProps["sla_alerts_enabled"] != nil},
+		{"schemas.SettingsValues.properties.staff_email_sla_override", settingsProps["staff_email_sla_override"] != nil},
+	}
+	for _, c := range cases {
+		if !c.found {
+			t.Errorf("%s: %s is not documented", specFile, c.name)
+		}
+	}
+}
+
+// TestOpenAPISpec_SAMLRequiredNotLoadedDocumented pins the field the server
+// problems bar and the health card read to tell an administrator that staff and
+// users cannot sign in: an optional object of GET /admin/security-warnings with
+// one required string, reason. It is not in the response's required list (it is
+// absent, not null, while all is well) and is not nullable.
+func TestOpenAPISpec_SAMLRequiredNotLoadedDocumented(t *testing.T) {
+	doc := loadSpec(t)
+	o, ok := doc.ops["GET /api/v1/admin/security-warnings"]
+	if !ok {
+		t.Fatal("GET /api/v1/admin/security-warnings is not in the spec")
+	}
+	resp := specResponse200(o)
+	props, _ := resp["properties"].(map[string]any)
+	field, _ := props["saml_required_not_loaded"].(map[string]any)
+	if field == nil {
+		t.Fatalf("%s: GET /admin/security-warnings does not document saml_required_not_loaded", specFile)
+	}
+	if slices.Contains(stringList(resp["required"]), "saml_required_not_loaded") {
+		t.Error("saml_required_not_loaded is listed as required, but it is absent while all is well")
+	}
+	if field["type"] != "object" || field["nullable"] != nil {
+		t.Errorf("saml_required_not_loaded must be a plain object (absent, never null); got type %v nullable %v", field["type"], field["nullable"])
+	}
+	if got := stringList(field["required"]); !slices.Equal(got, []string{"reason"}) {
+		t.Errorf("saml_required_not_loaded.required = %v, want [reason]", got)
+	}
+	fieldProps, _ := field["properties"].(map[string]any)
+	reason, _ := fieldProps["reason"].(map[string]any)
+	if reason == nil || reason["type"] != "string" {
+		t.Fatalf("saml_required_not_loaded.reason is not a documented string: %v", reason)
+	}
+	got := specEnum(reason)
+	if len(got) != 2 || !got["incomplete"] || !got["not_loaded"] {
+		t.Errorf("saml_required_not_loaded.reason enum = %v, want incomplete and not_loaded", got)
+	}
+}
+
+// ── ticket list views (#676) ───────────────────────────────────────────────
+
+// specParam returns the named query parameter of an operation, or nil.
+func specParam(root map[string]any, o specOp, name string) map[string]any {
+	for _, p := range operationParams(root, o) {
+		if p["name"] == name && p["in"] == "query" {
+			return p
+		}
+	}
+	return nil
+}
+
+// specEnum returns the enum of a schema as a set of strings.
+func specEnum(v any) map[string]bool {
+	out := map[string]bool{}
+	m, _ := v.(map[string]any)
+	list, _ := m["enum"].([]any)
+	for _, x := range list {
+		s, _ := x.(string)
+		out[s] = true
+	}
+	return out
+}
+
+// specSchema resolves a JSON pointer to a schema map, failing the test if it
+// does not resolve.
+func specSchema(t *testing.T, root map[string]any, ptr string) map[string]any {
+	t.Helper()
+	v, ok := resolvePointer(root, ptr)
+	m, _ := v.(map[string]any)
+	if !ok || m == nil {
+		t.Fatalf("%s does not resolve", ptr)
+	}
+	return m
+}
+
+// specResponse200 returns the application/json schema of an operation's 200.
+func specResponse200(o specOp) map[string]any {
+	resp, _ := o.op["responses"].(map[string]any)
+	r, _ := resp["200"].(map[string]any)
+	content, _ := r["content"].(map[string]any)
+	j, _ := content["application/json"].(map[string]any)
+	s, _ := j["schema"].(map[string]any)
+	return s
+}
+
+func TestOpenAPISpec_TicketListViews(t *testing.T) {
+	doc := loadSpec(t)
+	root := doc.root
+	fail := func(format string, args ...any) { t.Errorf(format, args...) }
+
+	t.Run("scope names the six queues and has no closed enum", func(t *testing.T) {
+		op := doc.ops["GET /api/v1/tickets"]
+		p := specParam(root, op, "scope")
+		if p == nil {
+			t.Fatalf("%s has no scope query parameter", op)
+		}
+		// The server answers an unknown value as mine, so a closed enum would
+		// make generated clients refuse what it accepts.
+		if got := specEnum(p["schema"]); len(got) != 0 {
+			t.Errorf("scope has an enum %v; the server tolerates other values", got)
+		}
+		d, _ := p["description"].(string)
+		for _, q := range []string{"mine", "assigned_to_me", "my_groups", "unassigned", "all", "visible"} {
+			if !strings.Contains(d, q) {
+				t.Errorf("scope description does not name %q", q)
+			}
+		}
+		if !strings.Contains(d, "only admins can use this scope") {
+			t.Errorf("scope description does not carry the unchanged 403 text: %q", d)
+		}
+	})
+
+	t.Run("held_by is a query parameter with three values", func(t *testing.T) {
+		op := doc.ops["GET /api/v1/tickets"]
+		p := specParam(root, op, "held_by")
+		if p == nil {
+			t.Fatalf("%s has no held_by query parameter", op)
+		}
+		want := map[string]bool{"nobody": true, "me": true, "others": true}
+		if got := specEnum(p["schema"]); !reflect.DeepEqual(got, want) {
+			fail("held_by enum is %v, want %v", got, want)
+		}
+	})
+
+	t.Run("me and email-preferences answer with MeUser", func(t *testing.T) {
+		oneOf, _ := specResponse200(doc.ops["GET /api/v1/me"])["oneOf"].([]any)
+		if len(oneOf) != 2 {
+			t.Fatalf("GET /me 200 is not oneOf two schemas")
+		}
+		if ref, _ := oneOf[0].(map[string]any); ref["$ref"] != "#/components/schemas/MeUser" {
+			fail("GET /me 200 user branch is %v, want $ref MeUser", oneOf[0])
+		}
+		if ref := specResponse200(doc.ops["PATCH /api/v1/me/email-preferences"])["$ref"]; ref != "#/components/schemas/MeUser" {
+			fail("PATCH /me/email-preferences 200 is %v, want $ref MeUser", ref)
+		}
+	})
+
+	t.Run("MeUser is User plus the /me fields, with can_use_available_queue required", func(t *testing.T) {
+		me := specSchema(t, root, "#/components/schemas/MeUser")
+		all, _ := me["allOf"].([]any)
+		if len(all) != 2 {
+			t.Fatalf("MeUser is not allOf User and an extension: %v", me)
+		}
+		if ref, _ := all[0].(map[string]any); ref["$ref"] != "#/components/schemas/User" {
+			fail("MeUser allOf[0] is %v, want $ref User", all[0])
+		}
+		ext, _ := all[1].(map[string]any)
+		props, _ := ext["properties"].(map[string]any)
+		for _, name := range []string{"can_create_api_keys", "api_key_max_lifetime_years", "sla_enabled", "email_notifications", "can_use_available_queue"} {
+			if _, ok := props[name]; !ok {
+				fail("MeUser does not declare %s", name)
+			}
+		}
+		if cuaq, _ := props["can_use_available_queue"].(map[string]any); cuaq["type"] != "boolean" {
+			fail("can_use_available_queue is %v, want type boolean", cuaq["type"])
+		}
+		if !slices.Contains(stringList(ext["required"]), "can_use_available_queue") {
+			fail("MeUser does not require can_use_available_queue")
+		}
+	})
+
+	t.Run("the shared User schema does not carry the new field", func(t *testing.T) {
+		u := specSchema(t, root, "#/components/schemas/User")
+		props, _ := u["properties"].(map[string]any)
+		if _, ok := props["can_use_available_queue"]; ok {
+			fail("User declares can_use_available_queue; it belongs on MeUser only")
+		}
+		if slices.Contains(stringList(u["required"]), "can_use_available_queue") {
+			fail("User requires can_use_available_queue")
+		}
+		if _, ok := props["email_notifications"]; ok {
+			fail("User declares email_notifications; it belongs on MeUser only")
+		}
+	})
+
+	t.Run("the machine answer of /me has no can_use_available_queue", func(t *testing.T) {
+		oneOf, _ := specResponse200(doc.ops["GET /api/v1/me"])["oneOf"].([]any)
+		if len(oneOf) != 2 {
+			t.Fatalf("GET /me 200 is not oneOf two schemas")
+		}
+		machine, _ := oneOf[1].(map[string]any)
+		props, _ := machine["properties"].(map[string]any)
+		if _, ok := props["can_use_available_queue"]; ok {
+			fail("the machine object declares can_use_available_queue; an OAuth client has no sidebar")
+		}
+	})
+
+	t.Run("available_queue_roles is an admin or staff list, session only", func(t *testing.T) {
+		s := specSchema(t, root, "#/components/schemas/SettingsValues")
+		props, _ := s["properties"].(map[string]any)
+		p, _ := props["available_queue_roles"].(map[string]any)
+		if p == nil {
+			t.Fatalf("SettingsValues does not declare available_queue_roles")
+		}
+		if p["type"] != "array" {
+			fail("available_queue_roles type is %v, want array", p["type"])
+		}
+		items, _ := p["items"].(map[string]any)
+		if want := map[string]bool{"admin": true, "staff": true}; !reflect.DeepEqual(specEnum(items), want) {
+			fail("available_queue_roles items enum is %v, want admin and staff", specEnum(items))
+		}
+		// No "Session only" marker on a key: since 1.3.0 every setting is session only,
+		// said once on updateSettings and in SettingsValues, and a marker per key
+		// would claim a difference there is not.
+		if d, _ := p["description"].(string); strings.Contains(d, "Session only") {
+			fail("available_queue_roles description carries a per-key Session only marker, which is true of every key: %q", d)
+		}
+		if op := doc.ops["PATCH /api/v1/admin/settings"]; !strings.Contains(fmt.Sprint(op.op["description"]), "available_queue_roles") {
+			fail("%s does not describe available_queue_roles", op)
+		}
+	})
+}
+
+// Every JSON request body goes through decodeJSON, which answers 413 over
+// 1 MiB and 415 unless the body is application/json (C-12), so every operation
+// with one lists both, by reference to the shared responses. A route added
+// without them fails here and not in a client's surprise.
+func TestOpenAPISpec_JSONBodiesListTheDecodersRefusals(t *testing.T) {
+	doc := loadSpec(t)
+	want := map[string]string{
+		"413": "#/components/responses/PayloadTooLarge",
+		"415": "#/components/responses/UnsupportedMediaType",
+	}
+	// The WebAuthn library reads these two itself: 64 KiB, answered 413 too_large
+	// (documented on the operation), and no media type is checked.
+	ownReader := map[string]bool{
+		"POST /api/v1/me/passkeys/register/finish": true,
+		"POST /api/v1/auth/local/passkey/finish":   true,
+		// The token endpoint reads a form as well as JSON: 64 KiB for a form, 415
+		// for neither, so the shared responses (which name the JSON cap and
+		// application/json alone) would be wrong here. Its 413 and 415 are
+		// written inline and say so (H, review; R).
+		"POST /api/v1/auth/oauth/token": true,
+		// The root OAuth endpoints answer in RFC 6749 and 7591's shape, not the house
+		// envelope: register says 400 invalid_client_metadata for a body that is too
+		// large and for one that is not JSON, and documents that inline.
+		"POST /oauth/register": true,
+	}
+	checked := 0
+	for key, o := range doc.ops {
+		if ownReader[key] {
+			continue
+		}
+		body, _ := o.op["requestBody"].(map[string]any)
+		content, _ := body["content"].(map[string]any)
+		if _, ok := content["application/json"]; !ok {
+			continue
+		}
+		checked++
+		resp, _ := o.op["responses"].(map[string]any)
+		for code, ref := range want {
+			r, _ := resp[code].(map[string]any)
+			if r["$ref"] != ref {
+				t.Errorf("%s: responses %s must be {$ref: %s}, got %v", o, code, ref, resp[code])
+			}
+		}
+	}
+	if checked < 50 {
+		t.Fatalf("only %d operations with a JSON request body; the spec did not load as expected", checked)
+	}
+}
+
+// A request body is required on every operation but those whose handler reads
+// an empty body as {} (decodeOptionalJSON): there, and only there, it is
+// optional. The list below is every such operation.
+func TestOpenAPISpec_RequestBodyIsRequiredExceptOnBodyOptionalRoutes(t *testing.T) {
+	doc := loadSpec(t)
+	optional := map[string]bool{
+		"PATCH /api/v1/tickets/{id}":              true,
+		"POST /api/v1/tickets/{id}/resolve":       true,
+		"POST /api/v1/guest/resend":               true,
+		"POST /api/v1/me/sessions/revoke":         true, // its "Also disconnect connected apps" box
+		"POST /api/v1/me/sessions/end-unverified": true, // its "Also disconnect connected apps" box
+	}
+	for key, o := range doc.ops {
+		body, ok := o.op["requestBody"].(map[string]any)
+		if !ok {
+			continue
+		}
+		content, _ := body["content"].(map[string]any)
+		if _, isJSON := content["application/json"]; !isJSON {
+			continue
+		}
+		required, _ := body["required"].(bool)
+		if optional[key] && required {
+			t.Errorf("%s: its body is optional (an empty body is {})", o)
+		}
+		if !optional[key] && !required {
+			t.Errorf("%s: its body is required (an empty body is 400)", o)
+		}
+		delete(optional, key)
+	}
+	for key := range optional {
+		t.Errorf("%s is not an operation with a JSON body", key)
+	}
+}
+
+// envelopeCode is the code of an API error envelope, or "" for anything else.
+func envelopeCode(body []byte) string {
+	var env struct {
+		Error struct{ Code string } `json:"error"`
+	}
+	if json.Unmarshal(body, &env) != nil {
+		return ""
+	}
+	return env.Error.Code
+}
+
+// The frame says what x-ghd-step-up means and what the refusals are called, so
+// a client author does not have to read the operations to learn the rule.
+func TestOpenAPISpec_StepUpAndOriginAreInTheFrame(t *testing.T) {
+	doc := loadSpec(t)
+	info, _ := doc.root["info"].(map[string]any)
+	d, _ := info["description"].(string)
+	for _, want := range []string{
+		"x-ghd-step-up", "reauth_required", "session_required", "POST /me/reauth",
+		"origin_not_allowed", "Retry-After", "user:<id>",
+	} {
+		if !strings.Contains(d, want) {
+			t.Errorf("%s: info.description does not mention %q", specFile, want)
+		}
+	}
+	// x-ghd-step-up takes two values and an operation carries it only on a route in the table.
+	for key, o := range doc.ops {
+		v, present := o.op["x-ghd-step-up"]
+		if !present {
+			continue
+		}
+		if s, _ := v.(string); s != "always" && s != "conditional" {
+			t.Errorf("%s: x-ghd-step-up is %v, not always or conditional", o, v)
+		}
+		if rule, ok := routePolicy[key]; ok && rule.stepUp == stepUpNone {
+			t.Errorf("%s: x-ghd-step-up is set but routePolicy has no step-up for it", o)
+		}
+	}
+}
+
+// B-01: the administrator's view of an account carries no appearance choice
+// (TestAdminUserView_HasNoTheme holds the handler); the spec must not promise
+// one either, as a required field or a property.
+func TestOpenAPISpec_AdminUserSummaryHasNoTheme(t *testing.T) {
+	doc := loadSpec(t)
+	comps, _ := doc.root["components"].(map[string]any)
+	schemas, _ := comps["schemas"].(map[string]any)
+	sum, _ := schemas["AdminUserSummary"].(map[string]any)
+	if sum == nil {
+		t.Fatal("components.schemas.AdminUserSummary is missing")
+	}
+	props, _ := sum["properties"].(map[string]any)
+	if _, ok := props["theme"]; ok {
+		t.Error("AdminUserSummary declares theme: the handler does not return it")
+	}
+	req, _ := sum["required"].([]any)
+	for _, r := range req {
+		if r == "theme" {
+			t.Error("AdminUserSummary requires theme: the handler does not return it")
+		}
+	}
+}
+
+// GET /admin/settings is read by a session and by a machine credential, and a
+// machine credential is not sent the SSO secret flags. A flag listed as required
+// is one every reader is promised, so no SSO flag may be required there.
+func TestOpenAPISpec_SettingsDumpRequiresOnlyWhatAKeyIsSent(t *testing.T) {
+	doc := loadSpec(t)
+	o, ok := doc.ops["GET /api/v1/admin/settings"]
+	if !ok {
+		t.Fatal("GET /api/v1/admin/settings is not in the spec")
+	}
+	var required []string
+	parts, _ := specResponse200(o)["allOf"].([]any)
+	for _, p := range parts {
+		m, _ := p.(map[string]any)
+		required = append(required, stringList(m["required"])...)
+	}
+	for _, k := range admin.SecretKeys() {
+		if p, _ := admin.Policy(k); p.SessionRead && slices.Contains(required, k+"_set") {
+			t.Errorf("GET /admin/settings requires %s_set, but a machine credential is not sent it", k)
+		}
+	}
 }

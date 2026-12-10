@@ -12,6 +12,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
 // The longest a new API key may live (#450): 2 years unless an administrator
@@ -124,7 +125,7 @@ func TestAPIKeyLifetime_ExistingKeysKeepWorkingAndAreMarked(t *testing.T) {
 		require.NoError(t, h.authStore.CreateAPIKey(ctx, auth.APIKey{
 			ID: uuid.New(), Name: name, HashedToken: auth.HashToken(raw), UserID: userID,
 			Scopes: []string{"tickets:read"}, ExpiresAt: exp, CreatedAt: time.Now(),
-		}))
+		}, user.RoleStaff))
 		return raw
 	}
 	in18Months := time.Now().Add(18 * 30 * 24 * time.Hour)
@@ -227,7 +228,7 @@ func TestAPIKeyMaxLifetimeSetting(t *testing.T) {
 		b := readAll(t, res)
 		require.Equal(t, http.StatusForbidden, res.StatusCode)
 		require.Equal(t, "session_required", errCode(t, b))
-		require.Contains(t, admin.AuthCriticalKeys(), admin.KeyAPIKeyMaxLifetimeYears)
+		requireWriter(t, admin.WriterStepUp, admin.KeyAPIKeyMaxLifetimeYears)
 		require.Contains(t, admin.KnownKeys(), admin.KeyAPIKeyMaxLifetimeYears)
 	})
 	t.Run("an unreadable stored value reads as the default", func(t *testing.T) {

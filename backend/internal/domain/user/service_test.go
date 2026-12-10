@@ -3,12 +3,12 @@ package user_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/pquerna/otp/totp"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/webauthn"
 	"github.com/stretchr/testify/require"
@@ -25,26 +25,48 @@ import (
 var errFakeNotFound = user.ErrNotFound
 
 // fakeUserStore is an in-memory implementation of user.Store for unit tests.
+// lifecycleCall is one recovery write the fake was asked for: which, by whom,
+// and with what reason for ending the account's MCP connections.
+type lifecycleCall struct {
+	method string
+	actor  *uuid.UUID
+	reason string
+}
+
 type fakeUserStore struct {
 	mfaFailures map[uuid.UUID]int
 	mfaLocks    map[uuid.UUID]*time.Time
+	// lastStep is the TOTP step each account last accepted (S-21), nil for
+	// none: the users.totp_last_step column.
+	lastStep map[uuid.UUID]*int64
 	// passkeys is how many each user holds; the fake has no passkey table, and
 	// the only question asked of it is whether ClearFactors took them.
 	passkeys map[uuid.UUID]int
-	byID     map[uuid.UUID]user.User
-	byEmail  map[string]user.User
-	bySAML   map[string]user.User
-	byOIDC   map[string]user.User
+	// What the lifecycle writes were told (they end the account's MCP
+	// connections, and say who asked and why). The fake ends no connections.
+	passwordDisconnects []bool
+	lifecycleCalls      []lifecycleCall
+	byID                map[uuid.UUID]user.User
+	byEmail             map[string]user.User
+	bySAML              map[string]user.User
+	byOIDC              map[string]user.User
 
 	// Call counters, so tests can assert that a rejected login neither
 	// created nor mutated a user record.
-	creates int
-	updates int
+	creates   int
+	updates   int
+	themeSets int
 
 	// Injectable getter failures, to simulate a transient database error.
 	errGetByOIDC  error
 	errGetByEmail error
 	errGetBySAML  error
+
+	// What the guarded writes report as deleted keys, and the ceilings
+	// SetRoleUnlessLastAdmin was handed, in order.
+	keysRevoked int64
+	keepScopes  [][]string
+	actors      []*uuid.UUID // the actor each guarded write was handed
 
 	// Rehash injection, for the sign-in upgrade tests.
 	rehashCalls  int
@@ -71,6 +93,7 @@ func newFakeUserStore() *fakeUserStore {
 		bySAML:      make(map[string]user.User),
 		byOIDC:      make(map[string]user.User),
 		mfaFailures: make(map[uuid.UUID]int),
+		lastStep:    make(map[uuid.UUID]*int64),
 		mfaLocks:    make(map[uuid.UUID]*time.Time),
 		passkeys:    make(map[uuid.UUID]int),
 	}
@@ -87,6 +110,21 @@ func (f *fakeUserStore) Create(_ context.Context, u user.User) error {
 		f.byOIDC[u.OIDCSubject] = u
 	}
 	return nil
+}
+
+// The three below exist so the fake satisfies user.Store. How a SAML sign-in
+// matches, relinks and retires accounts is tested against Postgres (see
+// internal/database/userstore/saml_signin_test.go), not against this fake.
+func (f *fakeUserStore) GetByEmailAnyState(ctx context.Context, email string) (user.User, error) {
+	return f.GetByEmail(ctx, email)
+}
+
+func (f *fakeUserStore) RelinkSAMLSubject(context.Context, uuid.UUID, string, string) (user.User, bool, error) {
+	return user.User{}, false, nil
+}
+
+func (f *fakeUserStore) CreateReleasingDeleted(ctx context.Context, u user.User, _ bool) ([]uuid.UUID, error) {
+	return nil, f.Create(ctx, u)
 }
 
 func (f *fakeUserStore) GetByID(_ context.Context, id uuid.UUID) (user.User, error) {
@@ -214,14 +252,6 @@ func (f *fakeUserStore) Enable(_ context.Context, id uuid.UUID) error {
 	return nil
 }
 
-func (f *fakeUserStore) ListAdmin(_ context.Context, _, _ int) ([]user.User, error) {
-	out := make([]user.User, 0, len(f.byID))
-	for _, u := range f.byID {
-		out = append(out, u)
-	}
-	return out, nil
-}
-
 func (f *fakeUserStore) SearchAdmin(_ context.Context, _, _ string, _ *bool, _, _ int) ([]user.User, int64, error) {
 	return nil, 0, nil
 }
@@ -231,6 +261,10 @@ func (f *fakeUserStore) LookupRequesters(_ context.Context, _ string) ([]user.Us
 }
 
 func (f *fakeUserStore) LookupRequesterByID(_ context.Context, _ uuid.UUID) (user.User, error) {
+	return user.User{}, user.ErrNotFound
+}
+
+func (f *fakeUserStore) LookupRequesterByEmail(_ context.Context, _ string) (user.User, error) {
 	return user.User{}, user.ErrNotFound
 }
 
@@ -290,7 +324,25 @@ func (f *fakeUserStore) SetEmailPreferences(_ context.Context, id uuid.UUID, p u
 	return nil
 }
 
+// SetTheme writes only the theme, and counts the calls so a test can show that a
+// refused value never reached the store (#709).
+func (f *fakeUserStore) SetTheme(_ context.Context, id uuid.UUID, t user.Theme) error {
+	f.themeSets++
+	u, ok := f.byID[id]
+	if !ok {
+		return errFakeNotFound
+	}
+	u.Theme = t
+	f.byID[id] = u
+	f.byEmail[u.Email] = u
+	return nil
+}
+
 func (f *fakeUserStore) CountBelowCost(context.Context, int) (int, error) { return 0, nil }
+
+func (f *fakeUserStore) FactorHoldersByRole(context.Context) (map[user.Role]int, error) {
+	return map[user.Role]int{user.RoleAdmin: 0, user.RoleStaff: 0, user.RoleUser: 0}, nil
+}
 
 // RehashPassword mirrors the real statement: it applies only while the stored
 // hash is still the one the caller read.
@@ -312,15 +364,28 @@ func (f *fakeUserStore) RehashPassword(ctx context.Context, id uuid.UUID, oldHas
 
 // The narrow writes. Each touches the one thing it names and leaves the rest
 // of the row alone — which is the property the whole-row Update did not have.
-func (f *fakeUserStore) SetPasswordHash(_ context.Context, id uuid.UUID, hash string) error {
+func (f *fakeUserStore) SetPasswordHash(_ context.Context, id uuid.UUID, hash string, from user.PasswordProof, disconnectApps bool) (int64, error) {
+	f.passwordDisconnects = append(f.passwordDisconnects, disconnectApps)
 	u, ok := f.byID[id]
 	if !ok {
-		return errFakeNotFound
+		return 0, errFakeNotFound
+	}
+	if u.PasswordHash != from.VerifiedHash {
+		return 0, user.ErrCurrentPasswordChanged
+	}
+	if u.SessionEpoch != from.SessionEpoch {
+		return 0, user.ErrSessionStale
 	}
 	u.PasswordHash = hash
+	u.SessionEpoch++
 	f.byID[id] = u
 	f.byEmail[u.Email] = u
-	return nil
+	return u.SessionEpoch, nil
+}
+
+// proofOf is what a caller who just checked u's current password holds.
+func proofOf(u user.User) user.PasswordProof {
+	return user.PasswordProof{VerifiedHash: u.PasswordHash, SessionEpoch: u.SessionEpoch}
 }
 
 func (f *fakeUserStore) SetMFA(_ context.Context, id uuid.UUID, secret string, enabled bool) error {
@@ -331,21 +396,46 @@ func (f *fakeUserStore) SetMFA(_ context.Context, id uuid.UUID, secret string, e
 	u.MFASecret, u.MFAEnabled = secret, enabled
 	f.byID[id] = u
 	f.byEmail[u.Email] = u
+	delete(f.lastStep, id)
 	return nil
 }
 
-func (f *fakeUserStore) SetFirstMFA(_ context.Context, id uuid.UUID, secret string) (bool, error) {
+// AcceptTOTPStep has the query's conditions: the account is enabled and still
+// holds secret, and step is after the last one recorded. It clears the
+// attempt count as the query does.
+func (f *fakeUserStore) AcceptTOTPStep(_ context.Context, id uuid.UUID, secret string, step int64) (bool, error) {
 	u, ok := f.byID[id]
 	if !ok {
 		return false, errFakeNotFound
 	}
-	if u.MFAEnabled {
+	if !u.MFAEnabled || u.MFASecret != secret {
 		return false, nil
+	}
+	if last := f.lastStep[id]; last != nil && *last >= step {
+		return false, nil
+	}
+	f.lastStep[id] = &step
+	delete(f.mfaFailures, id)
+	delete(f.mfaLocks, id)
+	return true, nil
+}
+
+func (f *fakeUserStore) SetSessionMFA(_ context.Context, id uuid.UUID, secret string, step int64, epoch int64, replace bool, _ string, _ user.FactorChangeEnds) (bool, user.FactorChangeResult, error) {
+	u, ok := f.byID[id]
+	if !ok {
+		return false, user.FactorChangeResult{}, errFakeNotFound
+	}
+	if u.SessionEpoch != epoch {
+		return false, user.FactorChangeResult{}, user.ErrSessionStale
+	}
+	if u.MFAEnabled && !replace {
+		return false, user.FactorChangeResult{}, nil
 	}
 	u.MFASecret, u.MFAEnabled = secret, true
 	f.byID[id] = u
 	f.byEmail[u.Email] = u
-	return true, nil
+	f.lastStep[id] = &step
+	return true, user.FactorChangeResult{Epoch: epoch}, nil
 }
 
 // SyncFederated counts as an update, because that is what the OIDC and SAML
@@ -407,29 +497,38 @@ func (f *fakeUserStore) lastActiveAdmin(id uuid.UUID) bool {
 	return true
 }
 
-func (f *fakeUserStore) DisableUnlessLastAdmin(ctx context.Context, id uuid.UUID) (bool, error) {
+// The three guarded writes answer keysRevoked (set by a test) as the number of
+// keys the statement deleted, and SetRoleUnlessLastAdmin remembers the ceiling
+// it was handed. Which keys a statement deletes is SQL, and is tested against
+// Postgres in internal/database/userstore; here the question is only what the
+// service passes and what it does with the count.
+func (f *fakeUserStore) DisableUnlessLastAdmin(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) (bool, int64, error) {
+	f.actors = append(f.actors, actorID)
 	if f.byID[id].Role == user.RoleAdmin && f.lastActiveAdmin(id) {
-		return false, nil
+		return false, 0, nil
 	}
-	return true, f.Disable(ctx, id)
+	return true, f.keysRevoked, f.Disable(ctx, id)
 }
 
-func (f *fakeUserStore) SoftDeleteUnlessLastAdmin(ctx context.Context, id uuid.UUID) (bool, error) {
+func (f *fakeUserStore) SoftDeleteUnlessLastAdmin(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) (bool, int64, error) {
+	f.actors = append(f.actors, actorID)
 	if f.byID[id].Role == user.RoleAdmin && f.lastActiveAdmin(id) {
-		return false, nil
+		return false, 0, nil
 	}
-	return true, f.SoftDelete(ctx, id)
+	return true, f.keysRevoked, f.SoftDelete(ctx, id)
 }
 
-func (f *fakeUserStore) SetRoleUnlessLastAdmin(_ context.Context, id uuid.UUID, role string) (bool, error) {
+func (f *fakeUserStore) SetRoleUnlessLastAdmin(_ context.Context, id uuid.UUID, role string, keepScopes []string, actorID *uuid.UUID) (bool, int64, error) {
+	f.actors = append(f.actors, actorID)
+	f.keepScopes = append(f.keepScopes, keepScopes)
 	if role != string(user.RoleAdmin) && f.byID[id].Role == user.RoleAdmin && f.lastActiveAdmin(id) {
-		return false, nil
+		return false, 0, nil
 	}
 	u := f.byID[id]
 	u.Role = user.Role(role)
 	f.byID[id] = u
 	f.byEmail[u.Email] = u
-	return true, nil
+	return true, f.keysRevoked, nil
 }
 
 // ListAssignableStaff returns the active staff and admins in this fake.
@@ -468,13 +567,15 @@ func (f *fakeUserStore) CountAll(_ context.Context) (int64, error) {
 }
 
 // ClearFactors mirrors the statement: authenticator and passkeys together.
-func (f *fakeUserStore) ClearFactors(_ context.Context, id uuid.UUID) (int, error) {
+func (f *fakeUserStore) ClearFactors(_ context.Context, id uuid.UUID, actorID *uuid.UUID, reason string) (int, error) {
+	f.lifecycleCalls = append(f.lifecycleCalls, lifecycleCall{"ClearFactors", actorID, reason})
 	u, ok := f.byID[id]
 	if !ok {
 		return 0, errFakeNotFound
 	}
 	u.MFAEnabled = false
 	u.MFASecret = ""
+	delete(f.lastStep, id)
 	f.byID[id] = u
 	f.byEmail[u.Email] = u
 	n := f.passkeys[id]
@@ -484,12 +585,26 @@ func (f *fakeUserStore) ClearFactors(_ context.Context, id uuid.UUID) (int, erro
 
 // RemovePasskey mirrors the statement's count: one credential goes if the user
 // holds any. The fake has no table to tell whose id it is, and no sessions.
-func (f *fakeUserStore) RemovePasskey(_ context.Context, userID, _ uuid.UUID, _ string) error {
+func (f *fakeUserStore) RemovePasskey(_ context.Context, userID, _ uuid.UUID, actorID *uuid.UUID) error {
+	// The admin path ends the person's connections: the record says so.
+	f.lifecycleCalls = append(f.lifecycleCalls, lifecycleCall{`RemovePasskey keep="" end=true`, actorID, ""})
 	if f.passkeys[userID] == 0 {
 		return webauthn.ErrNotFound
 	}
 	f.passkeys[userID]--
 	return nil
+}
+
+// RemoveOwnPasskey counts the same as RemovePasskey; the rules are the store's
+// (userstore), tested there, not the fake's.
+func (f *fakeUserStore) RemoveOwnPasskey(_ context.Context, userID, _ uuid.UUID, callerSession string, _ int64, _, _ bool, _ user.FactorChangeEnds) (user.FactorChangeResult, error) {
+	// The owner's path ends no connections: the record says so.
+	f.lifecycleCalls = append(f.lifecycleCalls, lifecycleCall{fmt.Sprintf("RemovePasskey keep=%q end=%v", callerSession, false), nil, ""})
+	if f.passkeys[userID] == 0 {
+		return user.FactorChangeResult{}, webauthn.ErrNotFound
+	}
+	f.passkeys[userID]--
+	return user.FactorChangeResult{}, nil
 }
 
 func (f *fakeUserStore) ClearMFA(_ context.Context, id uuid.UUID) error {
@@ -499,12 +614,14 @@ func (f *fakeUserStore) ClearMFA(_ context.Context, id uuid.UUID) error {
 	}
 	u.MFAEnabled = false
 	u.MFASecret = ""
+	delete(f.lastStep, id)
 	f.byID[id] = u
 	f.byEmail[u.Email] = u
 	return nil
 }
 
-func (f *fakeUserStore) AdminSetPassword(_ context.Context, id uuid.UUID, hash string) error {
+func (f *fakeUserStore) AdminSetPassword(_ context.Context, id uuid.UUID, hash string, actorID *uuid.UUID, _ bool) error {
+	f.lifecycleCalls = append(f.lifecycleCalls, lifecycleCall{"AdminSetPassword", actorID, ""})
 	u, ok := f.byID[id]
 	if !ok {
 		return errors.New("not found")
@@ -518,7 +635,7 @@ func (f *fakeUserStore) AdminSetPassword(_ context.Context, id uuid.UUID, hash s
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 func TestUserService_Create_Valid(t *testing.T) {
-	svc := user.NewService(newFakeUserStore())
+	svc := user.NewService(newFakeUserStore(), testCeiling)
 	u, err := svc.Create(context.Background(), user.CreateUserInput{
 		Email:       "Alice@Example.COM",
 		DisplayName: "Alice",
@@ -533,7 +650,7 @@ func TestUserService_Create_Valid(t *testing.T) {
 }
 
 func TestUserService_Create_MissingEmail(t *testing.T) {
-	svc := user.NewService(newFakeUserStore())
+	svc := user.NewService(newFakeUserStore(), testCeiling)
 	_, err := svc.Create(context.Background(), user.CreateUserInput{
 		DisplayName: "Alice",
 		Role:        user.RoleUser,
@@ -542,7 +659,7 @@ func TestUserService_Create_MissingEmail(t *testing.T) {
 }
 
 func TestUserService_VerifyPassword_Valid(t *testing.T) {
-	svc := user.NewService(newFakeUserStore())
+	svc := user.NewService(newFakeUserStore(), testCeiling)
 	_, err := svc.Create(context.Background(), user.CreateUserInput{
 		Email:       "bob@example.com",
 		DisplayName: "Bob",
@@ -557,7 +674,7 @@ func TestUserService_VerifyPassword_Valid(t *testing.T) {
 }
 
 func TestUserService_VerifyPassword_WrongPassword(t *testing.T) {
-	svc := user.NewService(newFakeUserStore())
+	svc := user.NewService(newFakeUserStore(), testCeiling)
 	_, err := svc.Create(context.Background(), user.CreateUserInput{
 		Email:       "carol@example.com",
 		DisplayName: "Carol",
@@ -571,7 +688,7 @@ func TestUserService_VerifyPassword_WrongPassword(t *testing.T) {
 }
 
 func TestUserService_VerifyPassword_InactiveUser(t *testing.T) {
-	svc := user.NewService(newFakeUserStore())
+	svc := user.NewService(newFakeUserStore(), testCeiling)
 	u, err := svc.Create(context.Background(), user.CreateUserInput{
 		Email:       "dave@example.com",
 		DisplayName: "Dave",
@@ -579,14 +696,14 @@ func TestUserService_VerifyPassword_InactiveUser(t *testing.T) {
 		Password:    "a-passphrase",
 	})
 	require.NoError(t, err)
-	require.NoError(t, svc.SoftDelete(context.Background(), u.ID))
+	require.NoError(t, svc.SoftDelete(context.Background(), u.ID, nil))
 
 	_, err = svc.VerifyPassword(context.Background(), "dave@example.com", "a-passphrase")
 	require.Error(t, err)
 }
 
 func TestUserService_SetPassword(t *testing.T) {
-	svc := user.NewService(newFakeUserStore())
+	svc := user.NewService(newFakeUserStore(), testCeiling)
 	u, err := svc.Create(context.Background(), user.CreateUserInput{
 		Email:       "eve@example.com",
 		DisplayName: "Eve",
@@ -595,52 +712,14 @@ func TestUserService_SetPassword(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	require.NoError(t, svc.SetPassword(context.Background(), u.ID, "new-passphrase"))
+	_, err = svc.SetPassword(context.Background(), u.ID, "new-passphrase", proofOf(u), false)
+	require.NoError(t, err)
 
 	_, err = svc.VerifyPassword(context.Background(), "eve@example.com", "old-passphrase")
 	require.Error(t, err, "old password should no longer work")
 
 	_, err = svc.VerifyPassword(context.Background(), "eve@example.com", "new-passphrase")
 	require.NoError(t, err, "new password should work")
-}
-
-func TestUserService_EnrollMFA(t *testing.T) {
-	svc := user.NewService(newFakeUserStore())
-	u, err := svc.Create(context.Background(), user.CreateUserInput{
-		Email:       "frank@example.com",
-		DisplayName: "Frank",
-		Role:        user.RoleUser,
-		Password:    "a-passphrase",
-	})
-	require.NoError(t, err)
-
-	secret, qrURL, err := svc.EnrollMFA(context.Background(), u.ID, "http://localhost", false)
-	require.NoError(t, err)
-	require.NotEmpty(t, secret)
-	require.NotEmpty(t, qrURL)
-}
-
-func TestUserService_ConfirmMFAEnrollment(t *testing.T) {
-	svc := user.NewService(newFakeUserStore())
-	u, err := svc.Create(context.Background(), user.CreateUserInput{
-		Email:       "grace@example.com",
-		DisplayName: "Grace",
-		Role:        user.RoleUser,
-		Password:    "a-passphrase",
-	})
-	require.NoError(t, err)
-
-	secret, _, err := svc.EnrollMFA(context.Background(), u.ID, "http://localhost", false)
-	require.NoError(t, err)
-
-	code, err := totp.GenerateCode(secret, time.Now())
-	require.NoError(t, err)
-
-	require.NoError(t, svc.ConfirmMFAEnrollment(context.Background(), u.ID, code))
-
-	got, err := svc.GetByID(context.Background(), u.ID)
-	require.NoError(t, err)
-	require.True(t, got.MFAEnabled)
 }
 
 // TestNewService_DefaultsToCost12 is the guard on WithBcryptCost.
@@ -651,7 +730,7 @@ func TestUserService_ConfirmMFAEnrollment(t *testing.T) {
 // system would notice, and no test would fail. This one does.
 func TestNewService_DefaultsToCost12(t *testing.T) {
 	store := newFakeUserStore()
-	svc := user.NewService(store) // no options: exactly how cmd/server builds it
+	svc := user.NewService(store, testCeiling) // no options: exactly how cmd/server builds it
 
 	created, err := svc.Create(context.Background(), user.CreateUserInput{
 		Email:       "cost@example.com",
@@ -674,7 +753,7 @@ func TestNewService_DefaultsToCost12(t *testing.T) {
 // bcrypt itself rejects.
 func TestWithBcryptCost_FloorsAtMinCost(t *testing.T) {
 	store := newFakeUserStore()
-	svc := user.NewService(store, user.WithBcryptCost(1)) // below bcrypt.MinCost
+	svc := user.NewService(store, testCeiling, user.WithBcryptCost(1)) // below bcrypt.MinCost
 
 	created, err := svc.Create(context.Background(), user.CreateUserInput{
 		Email:       "floor@example.com",
@@ -689,17 +768,13 @@ func TestWithBcryptCost_FloorsAtMinCost(t *testing.T) {
 	require.Equal(t, bcrypt.MinCost, cost)
 }
 
-// TestUserService_EnrollMFA_RefusesSilentReEnrolment pins the guard on a full
-// MFA bypass.
-//
-// Enrolment overwrites the stored TOTP secret and returns the new one, while
-// MFAEnabled stays true. Without this guard an attacker holding only the
-// victim's PASSWORD could log in with an MFA-unverified session, re-enrol, and
-// then satisfy the challenge with a code of their own — verified end to end
-// against the HTTP surface before the fix. See
-// internal/server/mfa_bypass_exploit_test.go for that half.
-func TestUserService_EnrollMFA_RefusesSilentReEnrolment(t *testing.T) {
-	svc := user.NewService(newFakeUserStore())
+// GenerateMFASecret is the guard on a full MFA bypass. Re-enrolment overwrites
+// the TOTP secret the account signs in with, so an attacker holding only the
+// victim's password must not be able to mint a replacement without proof.
+// See internal/server/mfa_bypass_exploit_test.go for the HTTP half.
+func TestGenerateMFASecret_RefusesReEnrolmentWithoutProof(t *testing.T) {
+	store := newFakeUserStore()
+	svc := user.NewService(store, testCeiling)
 	u, err := svc.Create(context.Background(), user.CreateUserInput{
 		Email:       "heidi@example.com",
 		DisplayName: "Heidi",
@@ -708,30 +783,29 @@ func TestUserService_EnrollMFA_RefusesSilentReEnrolment(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// First enrolment needs no prior challenge — the account is not protected yet.
-	secret, _, err := svc.EnrollMFA(context.Background(), u.ID, "http://localhost", false)
-	require.NoError(t, err)
-	code, err := totp.GenerateCode(secret, time.Now())
-	require.NoError(t, err)
-	require.NoError(t, svc.ConfirmMFAEnrollment(context.Background(), u.ID, code))
+	const stored = "JBSWY3DPEHPK3PXP"
+	enrolled := store.byID[u.ID]
+	enrolled.MFAEnabled = true
+	enrolled.MFASecret = stored
+	store.byID[u.ID] = enrolled
 
-	// Now protected: re-enrolment without proof of possession must be refused.
-	_, _, err = svc.EnrollMFA(context.Background(), u.ID, "http://localhost", false)
-	require.ErrorIs(t, err, user.ErrMFAAlreadyEnrolled)
+	t.Run("without proof it is refused and the secret is unchanged", func(t *testing.T) {
+		_, _, err := svc.GenerateMFASecret(context.Background(), u.ID, "http://localhost", false)
+		require.ErrorIs(t, err, user.ErrMFAAlreadyEnrolled)
+		after, err := svc.GetByID(context.Background(), u.ID)
+		require.NoError(t, err)
+		require.Equal(t, stored, after.MFASecret)
+	})
 
-	// And it must not have rotated the secret on the way out — a refusal that
-	// still overwrote the secret would lock the legitimate user out, which is
-	// most of the damage the attack does.
-	after, err := svc.GetByID(context.Background(), u.ID)
-	require.NoError(t, err)
-	require.Equal(t, secret, after.MFASecret, "a refused re-enrolment must not rotate the secret")
-	require.True(t, after.MFAEnabled)
-
-	// Rotation stays self-service for someone who still holds the current
-	// authenticator: the caller vouches for that with allowReenroll.
-	rotated, _, err := svc.EnrollMFA(context.Background(), u.ID, "http://localhost", true)
-	require.NoError(t, err)
-	require.NotEqual(t, secret, rotated)
+	t.Run("with proof a new secret is minted, and nothing is stored", func(t *testing.T) {
+		secret, _, err := svc.GenerateMFASecret(context.Background(), u.ID, "http://localhost", true)
+		require.NoError(t, err)
+		require.NotEmpty(t, secret)
+		require.NotEqual(t, stored, secret)
+		after, err := svc.GetByID(context.Background(), u.ID)
+		require.NoError(t, err)
+		require.Equal(t, stored, after.MFASecret, "staging a secret must not write it")
+	})
 }
 
 // VerifyPassword used to return the moment the email lookup missed, without
@@ -744,7 +818,7 @@ func TestUserService_EnrollMFA_RefusesSilentReEnrolment(t *testing.T) {
 // the miss path was orders of magnitude faster, so anything near parity proves
 // the work is being spent.
 func TestVerifyPassword_MissCostsTheSameAsAHit(t *testing.T) {
-	svc := user.NewService(newFakeUserStore(), user.WithBcryptCost(bcrypt.DefaultCost))
+	svc := user.NewService(newFakeUserStore(), testCeiling, user.WithBcryptCost(bcrypt.DefaultCost))
 	u, err := svc.Create(context.Background(), user.CreateUserInput{
 		Email: "real@example.com", DisplayName: "Real", Role: user.RoleUser, Password: "correct horse",
 	})
@@ -884,7 +958,8 @@ func TestPassword_TheMaximumAppliesOnEveryDomainPath(t *testing.T) {
 					Password:    "a-passphrase",
 				})
 				require.NoError(t, err, "seed account creation must succeed")
-				return u.Email, svc.SetPassword(context.Background(), u.ID, pwd)
+				_, err = svc.SetPassword(context.Background(), u.ID, pwd, proofOf(u), false)
+				return u.Email, err
 			},
 		},
 		{
@@ -906,13 +981,13 @@ func TestPassword_TheMaximumAppliesOnEveryDomainPath(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// Subcase: 72-byte password succeeds
 			store := newFakeUserStore()
-			svc := user.NewService(store, user.WithBcryptCost(bcrypt.MinCost))
+			svc := user.NewService(store, testCeiling, user.WithBcryptCost(bcrypt.MinCost))
 			_, err := tc.method(svc, validPass)
 			require.NoError(t, err, "a 72-byte password must be accepted")
 
 			// Subcase: too-long password (75 bytes) fails with the right error
 			store = newFakeUserStore()
-			svc = user.NewService(store, user.WithBcryptCost(bcrypt.MinCost))
+			svc = user.NewService(store, testCeiling, user.WithBcryptCost(bcrypt.MinCost))
 			email, err := tc.method(svc, tooLongPass)
 			require.Error(t, err)
 			require.ErrorIs(t, err, user.ErrPasswordTooLong,
@@ -930,7 +1005,7 @@ func TestPassword_TheMaximumAppliesOnEveryDomainPath(t *testing.T) {
 
 			// Subcase: too-short password fails with the right error
 			store = newFakeUserStore()
-			svc = user.NewService(store, user.WithBcryptCost(bcrypt.MinCost))
+			svc = user.NewService(store, testCeiling, user.WithBcryptCost(bcrypt.MinCost))
 			email, err = tc.method(svc, tooShortPass)
 			require.Error(t, err)
 			require.ErrorIs(t, err, user.ErrPasswordTooShort,
@@ -948,7 +1023,7 @@ func TestPassword_TheMaximumAppliesOnEveryDomainPath(t *testing.T) {
 
 	// Guard: the minimum message must stay unchanged (caught by string comparison)
 	store := newFakeUserStore()
-	svc := user.NewService(store, user.WithBcryptCost(bcrypt.MinCost))
+	svc := user.NewService(store, testCeiling, user.WithBcryptCost(bcrypt.MinCost))
 	_, err := svc.Create(context.Background(), user.CreateUserInput{
 		Email:       "msg@example.com",
 		DisplayName: "M",
@@ -963,7 +1038,7 @@ func TestPassword_TheMaximumAppliesOnEveryDomainPath(t *testing.T) {
 // full password.
 func TestVerifyPassword_DoesNotApplyTheMaximum(t *testing.T) {
 	store := newFakeUserStore()
-	svc := user.NewService(store, user.WithBcryptCost(bcrypt.MinCost))
+	svc := user.NewService(store, testCeiling, user.WithBcryptCost(bcrypt.MinCost))
 
 	// Seed a user with a hash of 72 bytes (what a truncating bcrypt would make).
 	h, _ := bcrypt.GenerateFromPassword([]byte(strings.Repeat("a", 72)), bcrypt.MinCost)
@@ -997,7 +1072,7 @@ func TestService_GetByIDs(t *testing.T) {
 	store := newFakeUserStore()
 	a := user.User{ID: uuid.New(), DisplayName: "A"}
 	store.byID[a.ID] = a
-	svc := user.NewService(store)
+	svc := user.NewService(store, testCeiling)
 
 	got, err := svc.GetByIDs(context.Background(), []uuid.UUID{a.ID, uuid.New()})
 	require.NoError(t, err)

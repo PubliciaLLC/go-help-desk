@@ -1,0 +1,4 @@
+{"Time":"2026-12-05T10:52:13.867421-06:00","Action":"start","Package":"example.test/failures/testmain"}
+{"Time":"2026-12-05T10:52:13.968583-06:00","Action":"output","Package":"example.test/failures/testmain","Output":"TESTMAIN REASON fixture cannot start\n"}
+{"Time":"2026-12-05T10:52:13.969291-06:00","Action":"output","Package":"example.test/failures/testmain","Output":"FAIL\texample.test/failures/testmain\t0.101s\n","OutputType":"frame"}
+{"Time":"2026-12-05T10:52:13.969335-06:00","Action":"fail","Package":"example.test/failures/testmain","Elapsed":0.102}

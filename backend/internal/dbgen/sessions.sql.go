@@ -10,6 +10,7 @@ import (
 	"database/sql"
 
 	uuid "github.com/google/uuid"
+	"github.com/lib/pq"
 )
 
 const deleteExpiredSessions = `-- name: DeleteExpiredSessions :execrows
@@ -24,13 +25,32 @@ func (q *Queries) DeleteExpiredSessions(ctx context.Context) (int64, error) {
 	return result.RowsAffected()
 }
 
-const deleteSession = `-- name: DeleteSession :exec
+const deleteSession = `-- name: DeleteSession :execrows
 DELETE FROM sessions WHERE id = $1
 `
 
-func (q *Queries) DeleteSession(ctx context.Context, id string) error {
-	_, err := q.db.ExecContext(ctx, deleteSession, id)
-	return err
+// Reports how many rows went: a re-mint that finds its own row already gone
+// (ended while the request was in flight) must refuse rather than mint.
+func (q *Queries) DeleteSession(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteSession, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const deleteSessionsByID = `-- name: DeleteSessionsByID :execrows
+DELETE FROM sessions WHERE id = ANY($1::text[])
+`
+
+// Deletes the listed sessions and reports how many went. The store passes only
+// ids it read for the account under the lock.
+func (q *Queries) DeleteSessionsByID(ctx context.Context, ids []string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteSessionsByID, pq.Array(ids))
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const deleteSessionsForUser = `-- name: DeleteSessionsForUser :exec
@@ -59,16 +79,24 @@ func (q *Queries) DeleteStaleSAMLHandovers(ctx context.Context) error {
 }
 
 const getSession = `-- name: GetSession :one
-SELECT s.id, s.user_id, s.data, s.expires_at, s.created_at, s.updated_at, u.role AS user_role FROM sessions s
+SELECT s.id, s.user_id, s.data, s.expires_at, s.created_at, s.updated_at, s.account_epoch, u.role AS user_role,
+       COALESCE(u.mfa_enabled, FALSE) AS mfa_enabled,
+       CAST(COALESCE(CASE WHEN u.mfa_enabled THEN u.mfa_fp END, '') AS text) AS totp_fp,
+       ARRAY(SELECT c.id FROM webauthn_credentials c WHERE c.user_id = u.id)::uuid[] AS passkey_ids
+FROM sessions s
 LEFT JOIN users u ON u.id = s.user_id
 WHERE s.id = $1
   AND s.expires_at > clock_timestamp()
-  AND (s.user_id IS NULL OR (u.disabled = FALSE AND u.deleted_at IS NULL AND u.service_account = FALSE))
+  AND (s.user_id IS NULL OR (u.disabled = FALSE AND u.deleted_at IS NULL AND u.service_account = FALSE
+                             AND s.account_epoch = u.session_epoch))
 `
 
 type GetSessionRow struct {
-	Session  Session        `json:"session"`
-	UserRole sql.NullString `json:"user_role"`
+	Session    Session        `json:"session"`
+	UserRole   sql.NullString `json:"user_role"`
+	MfaEnabled bool           `json:"mfa_enabled"`
+	TotpFp     string         `json:"totp_fp"`
+	PasskeyIds []uuid.UUID    `json:"passkey_ids"`
 }
 
 // Only unexpired rows: an expired session must behave exactly like a missing
@@ -105,6 +133,19 @@ type GetSessionRow struct {
 // Disabling and deleting were never vulnerable to this, because the join
 // below already drops those rows on every request. Role was the one piece of
 // authority left being carried rather than looked up.
+//
+// The epoch is the same idea for everything else a recovery ends. A change
+// that ends the account's sessions deletes only the rows that exist when its
+// delete runs; a row written while it waited for the account, or minted after
+// it by a request authenticated before it, escapes the delete. Every such
+// change adds one to users.session_epoch in its own statement, and a session
+// carries the epoch it was minted under, so those rows do not load: a stale
+// session is exactly a missing one. One more column compared in a join this
+// read already makes.
+// The factors come back with the row, for the session store to compute
+// Restricted at load. Read from the account the join found; a session with no
+// user (the pre-login case) gets FALSE, an empty fingerprint and no passkeys.
+// COALESCE keeps every column non-null, so a scan never fails on NULL.
 func (q *Queries) GetSession(ctx context.Context, id string) (GetSessionRow, error) {
 	row := q.db.QueryRowContext(ctx, getSession, id)
 	var i GetSessionRow
@@ -115,9 +156,66 @@ func (q *Queries) GetSession(ctx context.Context, id string) (GetSessionRow, err
 		&i.Session.ExpiresAt,
 		&i.Session.CreatedAt,
 		&i.Session.UpdatedAt,
+		&i.Session.AccountEpoch,
 		&i.UserRole,
+		&i.MfaEnabled,
+		&i.TotpFp,
+		pq.Array(&i.PasskeyIds),
 	)
 	return i, err
+}
+
+const listSessionsOfUserForUpdate = `-- name: ListSessionsOfUserForUpdate :many
+SELECT id, data FROM sessions WHERE user_id = $1 FOR UPDATE
+`
+
+type ListSessionsOfUserForUpdateRow struct {
+	ID   string `json:"id"`
+	Data []byte `json:"data"`
+}
+
+// Every session row a user holds, locked, with its payload, so the store can
+// decide which of them a factor change ends or restricts by what each one
+// proved. Taken after the account's row (the lock order is users, then session
+// rows, then credentials): a session minted by a request that committed
+// before the lock is in the list, and one minted after waits for the lock and
+// is refused by its epoch.
+func (q *Queries) ListSessionsOfUserForUpdate(ctx context.Context, userID uuid.NullUUID) ([]ListSessionsOfUserForUpdateRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionsOfUserForUpdate, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSessionsOfUserForUpdateRow
+	for rows.Next() {
+		var i ListSessionsOfUserForUpdateRow
+		if err := rows.Scan(&i.ID, &i.Data); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockUserForKeyShare = `-- name: LockUserForKeyShare :one
+SELECT id FROM users WHERE id = $1 FOR KEY SHARE
+`
+
+// Takes the account's row FOR KEY SHARE for a session rotation. It conflicts
+// with the FOR UPDATE a factor write holds, so a rotation queued behind such a
+// write runs after it, and finds its own row gone if the write ended it
+// (sessionstore.Rotate). A rotation that finds no account returns no row.
+func (q *Queries) LockUserForKeyShare(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRowContext(ctx, lockUserForKeyShare, id)
+	var id_2 uuid.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
 }
 
 const spendSAMLHandover = `-- name: SpendSAMLHandover :execrows
@@ -137,13 +235,14 @@ func (q *Queries) SpendSAMLHandover(ctx context.Context, tokenHash []byte) (int6
 }
 
 const upsertSession = `-- name: UpsertSession :exec
-INSERT INTO sessions (id, user_id, data, expires_at)
-VALUES ($1, $2, $3, clock_timestamp() + make_interval(secs => $4::int))
+INSERT INTO sessions (id, user_id, data, expires_at, account_epoch)
+VALUES ($1, $2, $3, clock_timestamp() + make_interval(secs => $4::int), $5)
 ON CONFLICT (id) DO UPDATE
-SET user_id    = EXCLUDED.user_id,
-    data       = EXCLUDED.data,
-    expires_at = EXCLUDED.expires_at,
-    updated_at = now()
+SET user_id       = EXCLUDED.user_id,
+    data          = EXCLUDED.data,
+    expires_at    = EXCLUDED.expires_at,
+    account_epoch = EXCLUDED.account_epoch,
+    updated_at    = now()
 `
 
 type UpsertSessionParams struct {
@@ -151,6 +250,7 @@ type UpsertSessionParams struct {
 	UserID          uuid.NullUUID `json:"user_id"`
 	Data            []byte        `json:"data"`
 	LifetimeSeconds int32         `json:"lifetime_seconds"`
+	AccountEpoch    int64         `json:"account_epoch"`
 }
 
 // The lifetime is a duration in seconds, not a timestamp, so that expires_at is
@@ -174,12 +274,17 @@ type UpsertSessionParams struct {
 // how old the transaction is. The read and the sweep below use it for the same
 // reason inverted: a frozen, earlier now() would keep an expired session
 // loading.
+//
+// account_epoch is the account's security epoch the session was minted under
+// (see GetSession): read with the credential at sign-in, copied from the
+// session being replaced on every re-mint, never read from the account here.
 func (q *Queries) UpsertSession(ctx context.Context, arg UpsertSessionParams) error {
 	_, err := q.db.ExecContext(ctx, upsertSession,
 		arg.ID,
 		arg.UserID,
 		arg.Data,
 		arg.LifetimeSeconds,
+		arg.AccountEpoch,
 	)
 	return err
 }

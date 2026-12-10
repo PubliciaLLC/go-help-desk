@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -58,7 +60,7 @@ func mintLegacyKey(t *testing.T, h *harness) string {
 		// NULL and violates the not-null constraint — that was issue #143.
 		Scopes:    []string{},
 		CreatedAt: time.Now(),
-	}))
+	}, user.RoleAdmin))
 	return raw
 }
 
@@ -302,12 +304,37 @@ func TestCredentialCreation_RequiresScopes(t *testing.T) {
 			})
 
 			t.Run("with scopes still works", func(t *testing.T) {
-				resp := h.createCredential(t, path,
-					map[string]any{"name": "fine", "scopes": []string{"tickets:read"}, "expires_at": inYears(1)})
+				body := map[string]any{"name": "fine", "scopes": []string{"tickets:read"}}
+				if strings.HasSuffix(path, "/api-keys") {
+					// Only a key has an expiry: an OAuth client's body does not
+					// declare it, and an undeclared field is a 400 (C-12).
+					body["expires_at"] = inYears(1)
+				}
+				resp := h.createCredential(t, path, body)
 				require.Equal(t, http.StatusCreated, resp.StatusCode)
 			})
 		})
 	}
+}
+
+// An OAuth client has no expiry to set. The body used to carry one that the
+// handler never read; since 1.3.0 (C-12) it is refused, and no client is made.
+func TestAdminCreateOAuthClient_RefusesExpiresAt(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	before, err := h.authStore.ListOAuthClients(context.Background())
+	require.NoError(t, err)
+
+	resp := h.createCredential(t, "/api/v1/admin/oauth-clients",
+		map[string]any{"name": "dated", "scopes": []string{"tickets:read"}, "expires_at": inYears(1)})
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	code, msg := envelopeOf(t, resp)
+	require.Equal(t, "unknown_field", code)
+	require.Contains(t, msg, "expires_at")
+
+	after, err := h.authStore.ListOAuthClients(context.Background())
+	require.NoError(t, err)
+	require.Len(t, after, len(before), "a refused request made a client")
 }
 
 // #371: only the running server writes the audit log, so no API key or OAuth
@@ -355,7 +382,7 @@ func TestAdminAudit_StoredAuditWriteDoesNotReachTheView(t *testing.T) {
 	require.NoError(t, h.authStore.CreateAPIKey(context.Background(), auth.APIKey{
 		ID: uuid.New(), Name: "pre-#371 key", HashedToken: auth.HashToken(raw),
 		UserID: h.adminID, Scopes: []string{"audit:write"}, CreatedAt: time.Now(),
-	}))
+	}, user.RoleAdmin))
 
 	resp := withKey(t, h, raw, http.MethodGet, "/api/v1/admin/audit", nil)
 	require.Equal(t, http.StatusForbidden, resp.StatusCode)

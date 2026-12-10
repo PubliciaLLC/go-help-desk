@@ -40,7 +40,7 @@ func TestResolveAsDuplicate_DoubleSubmitIsIdempotent(t *testing.T) {
 	baseAudit := len(h.auditStore.entries)
 	baseTokenCreates := h.store.guestTokenCreates
 
-	first, err := h.svc.ResolveAsDuplicate(context.Background(), source.ID, target.ID, "dup", staff)
+	first, err := resolveAsDuplicateAs(h.svc, context.Background(), source.ID, target.ID, "dup", staff)
 	require.NoError(t, err)
 	require.Equal(t, h.resolvedStatus.ID, first.StatusID)
 
@@ -56,7 +56,7 @@ func TestResolveAsDuplicate_DoubleSubmitIsIdempotent(t *testing.T) {
 	require.Equal(t, 1, firstLinkedDispatches, "exactly one EventTicketLinked dispatch for the new link")
 
 	// Double-submit: identical call again against the now-Resolved source.
-	second, err := h.svc.ResolveAsDuplicate(context.Background(), source.ID, target.ID, "dup", staff)
+	second, err := resolveAsDuplicateAs(h.svc, context.Background(), source.ID, target.ID, "dup", staff)
 	require.NoError(t, err)
 	require.Equal(t, h.resolvedStatus.ID, second.StatusID)
 
@@ -79,12 +79,12 @@ func TestResolveAsDuplicate_DifferentNotesUpdateOnReResolve(t *testing.T) {
 	agent := uuid.New()
 	staff := ticket.Actor{UserID: &agent, Role: user.RoleStaff}
 
-	first, err := h.svc.ResolveAsDuplicate(context.Background(), source.ID, target.ID, "first resolve", staff)
+	first, err := resolveAsDuplicateAs(h.svc, context.Background(), source.ID, target.ID, "first resolve", staff)
 	require.NoError(t, err)
 	require.Equal(t, "first resolve", *first.ResolutionNotes)
 	require.NotNil(t, first.ResolvedAt)
 
-	second, err := h.svc.ResolveAsDuplicate(context.Background(), source.ID, target.ID, "second resolve", staff)
+	second, err := resolveAsDuplicateAs(h.svc, context.Background(), source.ID, target.ID, "second resolve", staff)
 	require.NoError(t, err)
 	require.NotNil(t, second.ResolutionNotes)
 	require.Equal(t, "second resolve", *second.ResolutionNotes,

@@ -32,13 +32,15 @@ const (
 
 // SLAFacts are what a record has recorded about what happened: when each
 // target was met, the elapsed reading frozen at that instant, and the breach
-// stamps. A re-match carries them onto the record that replaces it, so a
+// and at-risk stamps. A re-match carries them onto the record that replaces it, so a
 // target already met stays met.
 type SLAFacts struct {
 	FirstResponseAt               *time.Time
 	ResolvedAt                    *time.Time
 	ResponseBreachedAt            *time.Time
 	ResolutionBreachedAt          *time.Time
+	ResponseAtRiskAt              *time.Time // #670: copied like the breach stamps, so an announced crossing is not announced again
+	ResolutionAtRiskAt            *time.Time
 	ResponseElapsedAtMetSeconds   *int64
 	ResolutionElapsedAtMetSeconds *int64
 }
@@ -127,7 +129,7 @@ func planSLARestart(enabled bool, cur *SLARecordState, matched *uuid.UUID, t Tic
 // interval, plus the part of an open one already elapsed. A restarted SLA
 // record stores it as its base (paused_seconds_at_start), so pause time before
 // the restart does not count toward the new record. The open interval is
-// clipped to at, the way sla.Elapsed clips it.
+// clipped to at, the way sla.ElapsedFrom clips it.
 func pausedSecondsAt(t Ticket, at time.Time) int64 {
 	n := t.SLAPausedSeconds
 	if t.PendingSince != nil && at.After(*t.PendingSince) {

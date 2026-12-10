@@ -2,6 +2,7 @@ package customfield_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,6 +23,13 @@ func (f joiningFake) ListAssignments(ctx context.Context, st customfield.ScopeTy
 		d := f.defs[out[i].FieldDefID]
 		out[i].FieldDef = &d
 	}
+	// The real store's order: field number, then name.
+	slices.SortFunc(out, func(a, b customfield.Assignment) int {
+		if x, y := a.FieldDef.SortOrder, b.FieldDef.SortOrder; x != y {
+			return x - y
+		}
+		return strings.Compare(a.FieldDef.Name, b.FieldDef.Name)
+	})
 	return out, err
 }
 

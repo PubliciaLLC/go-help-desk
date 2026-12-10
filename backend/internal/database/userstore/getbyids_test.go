@@ -20,7 +20,7 @@ func TestGetByIDs(t *testing.T) {
 	// which need an empty users table.
 	q, rollback := testutil.TxQueries(t, db)
 	defer rollback()
-	store := userstore.New(q)
+	store := userstore.New(q).WithKey(testAtRestKey())
 	ctx := context.Background()
 
 	a, b, gone := seedStaff(t, store), seedStaff(t, store), seedStaff(t, store)

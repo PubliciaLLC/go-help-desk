@@ -21,12 +21,14 @@ SELECT COUNT(*) FROM (
   WHERE ($1::text IS NULL OR entity_type = $1::text)
     AND ($2::text IS NULL OR action = $2::text)
     AND ($3::uuid IS NULL OR actor_id = $3::uuid)
-    AND ($4::timestamptz IS NULL OR created_at >= $4::timestamptz)
-    AND ($5::timestamptz IS NULL OR created_at <= $5::timestamptz)
+    AND ($4::text IS NULL OR audit_log.via = $4::text)
+    AND ($5::uuid IS NULL OR audit_log.credential_id = $5::uuid)
+    AND ($6::timestamptz IS NULL OR created_at >= $6::timestamptz)
+    AND ($7::timestamptz IS NULL OR created_at <= $7::timestamptz)
     AND (
-      $6::text IS NULL
-      OR entity_type ILIKE '%' || $6::text || '%'
-      OR action ILIKE '%' || $6::text || '%'
+      $8::text IS NULL
+      OR entity_type ILIKE '%' || $8::text || '%'
+      OR action ILIKE '%' || $8::text || '%'
       -- The actor's name and email (#629, D34). Uncorrelated, so it is evaluated
       -- once and probed by actor_id, not once per row. A deleted account is not
       -- named by the view, so it is not matched either; a requester is left out
@@ -34,21 +36,21 @@ SELECT COUNT(*) FROM (
       OR actor_id IN (
         SELECT u.id FROM users u
         WHERE u.deleted_at IS NULL
-          AND (u.display_name ILIKE '%' || $6::text || '%'
-               OR u.email ILIKE '%' || $6::text || '%')
-          AND NOT ($7::bool AND u.role = 'user')
+          AND (u.display_name ILIKE '%' || $8::text || '%'
+               OR u.email ILIKE '%' || $8::text || '%')
+          AND NOT ($9::bool AND u.role = 'user')
       )
       -- The change details, only inside a date range: see SearchAuditLog.
       OR (
-        $8::bool
+        $10::bool
         AND (
-          jsonb_path_exists(audit_log.before, $9::jsonpath, '{}'::jsonb, true)
-          OR jsonb_path_exists(audit_log.after, $9::jsonpath, '{}'::jsonb, true)
+          jsonb_path_exists(audit_log.before, $11::jsonpath, '{}'::jsonb, true)
+          OR jsonb_path_exists(audit_log.after, $11::jsonpath, '{}'::jsonb, true)
         )
       )
     )
-    AND ($10::text[] IS NULL OR NOT (action = ANY ($10::text[])))
-  LIMIT $11
+    AND ($12::text[] IS NULL OR NOT (action = ANY ($12::text[])))
+  LIMIT $13
 ) AS matched
 `
 
@@ -56,6 +58,8 @@ type CountAuditLogParams struct {
 	EntityType     sql.NullString `json:"entity_type"`
 	Action         sql.NullString `json:"action"`
 	ActorID        uuid.NullUUID  `json:"actor_id"`
+	Via            sql.NullString `json:"via"`
+	CredentialID   uuid.NullUUID  `json:"credential_id"`
 	FromTs         sql.NullTime   `json:"from_ts"`
 	ToTs           sql.NullTime   `json:"to_ts"`
 	QPattern       sql.NullString `json:"q_pattern"`
@@ -76,6 +80,8 @@ func (q *Queries) CountAuditLog(ctx context.Context, arg CountAuditLogParams) (i
 		arg.EntityType,
 		arg.Action,
 		arg.ActorID,
+		arg.Via,
+		arg.CredentialID,
 		arg.FromTs,
 		arg.ToTs,
 		arg.QPattern,
@@ -91,21 +97,28 @@ func (q *Queries) CountAuditLog(ctx context.Context, arg CountAuditLogParams) (i
 }
 
 const createAuditEntry = `-- name: CreateAuditEntry :exec
-INSERT INTO audit_log (id, actor_id, entity_type, entity_id, action, before, after, created_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO audit_log (id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+        $9::text, $10::text, $11::uuid)
 `
 
 type CreateAuditEntryParams struct {
-	ID         uuid.UUID             `json:"id"`
-	ActorID    uuid.NullUUID         `json:"actor_id"`
-	EntityType string                `json:"entity_type"`
-	EntityID   uuid.UUID             `json:"entity_id"`
-	Action     string                `json:"action"`
-	Before     pqtype.NullRawMessage `json:"before"`
-	After      pqtype.NullRawMessage `json:"after"`
-	CreatedAt  time.Time             `json:"created_at"`
+	ID             uuid.UUID             `json:"id"`
+	ActorID        uuid.NullUUID         `json:"actor_id"`
+	EntityType     string                `json:"entity_type"`
+	EntityID       uuid.UUID             `json:"entity_id"`
+	Action         string                `json:"action"`
+	Before         pqtype.NullRawMessage `json:"before"`
+	After          pqtype.NullRawMessage `json:"after"`
+	CreatedAt      time.Time             `json:"created_at"`
+	Via            sql.NullString        `json:"via"`
+	CredentialKind sql.NullString        `json:"credential_kind"`
+	CredentialID   uuid.NullUUID         `json:"credential_id"`
 }
 
+// via, credential_kind and credential_id are where the write came from (see
+// audit.Provenance). All NULL when the write carried none, and NULL together or
+// not at all for the credential (audit_log_credential_pair_check).
 func (q *Queries) CreateAuditEntry(ctx context.Context, arg CreateAuditEntryParams) error {
 	_, err := q.db.ExecContext(ctx, createAuditEntry,
 		arg.ID,
@@ -116,6 +129,9 @@ func (q *Queries) CreateAuditEntry(ctx context.Context, arg CreateAuditEntryPara
 		arg.Before,
 		arg.After,
 		arg.CreatedAt,
+		arg.Via,
+		arg.CredentialKind,
+		arg.CredentialID,
 	)
 	return err
 }
@@ -157,7 +173,7 @@ func (q *Queries) DeleteAuditLogBatch(ctx context.Context, arg DeleteAuditLogBat
 }
 
 const listAuditByEntity = `-- name: ListAuditByEntity :many
-SELECT id, actor_id, entity_type, entity_id, action, before, after, created_at FROM audit_log
+SELECT id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id FROM audit_log
 WHERE entity_type = $1 AND entity_id = $2
 ORDER BY created_at DESC, id DESC
 LIMIT $3 OFFSET $4
@@ -193,6 +209,9 @@ func (q *Queries) ListAuditByEntity(ctx context.Context, arg ListAuditByEntityPa
 			&i.Before,
 			&i.After,
 			&i.CreatedAt,
+			&i.Via,
+			&i.CredentialKind,
+			&i.CredentialID,
 		); err != nil {
 			return nil, err
 		}
@@ -208,16 +227,18 @@ func (q *Queries) ListAuditByEntity(ctx context.Context, arg ListAuditByEntityPa
 }
 
 const searchAuditLog = `-- name: SearchAuditLog :many
-SELECT id, actor_id, entity_type, entity_id, action, before, after, created_at FROM audit_log
+SELECT id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id FROM audit_log
 WHERE ($1::text IS NULL OR entity_type = $1::text)
   AND ($2::text IS NULL OR action = $2::text)
   AND ($3::uuid IS NULL OR actor_id = $3::uuid)
-  AND ($4::timestamptz IS NULL OR created_at >= $4::timestamptz)
-  AND ($5::timestamptz IS NULL OR created_at <= $5::timestamptz)
+  AND ($4::text IS NULL OR audit_log.via = $4::text)
+  AND ($5::uuid IS NULL OR audit_log.credential_id = $5::uuid)
+  AND ($6::timestamptz IS NULL OR created_at >= $6::timestamptz)
+  AND ($7::timestamptz IS NULL OR created_at <= $7::timestamptz)
   AND (
-    $6::text IS NULL
-    OR entity_type ILIKE '%' || $6::text || '%'
-    OR action ILIKE '%' || $6::text || '%'
+    $8::text IS NULL
+    OR entity_type ILIKE '%' || $8::text || '%'
+    OR action ILIKE '%' || $8::text || '%'
     -- The actor's name and email (#629, D34). Uncorrelated, so it is evaluated
     -- once and probed by actor_id, not once per row. A deleted account is not
     -- named by the view, so it is not matched either; a requester is left out
@@ -225,9 +246,9 @@ WHERE ($1::text IS NULL OR entity_type = $1::text)
     OR actor_id IN (
       SELECT u.id FROM users u
       WHERE u.deleted_at IS NULL
-        AND (u.display_name ILIKE '%' || $6::text || '%'
-             OR u.email ILIKE '%' || $6::text || '%')
-        AND NOT ($7::bool AND u.role = 'user')
+        AND (u.display_name ILIKE '%' || $8::text || '%'
+             OR u.email ILIKE '%' || $8::text || '%')
+        AND NOT ($9::bool AND u.role = 'user')
     )
     -- The change details (#629, D33), at the keys audit.Redact shows and nowhere
     -- else. diff_path is built by auditstore.diffPath: a strict jsonpath that
@@ -241,22 +262,24 @@ WHERE ($1::text IS NULL OR entity_type = $1::text)
     -- audit.DetailsSearchMaxDays (audit.Filter.SearchesDetails). Otherwise q is
     -- matched on the entity type, the action and the actor alone.
     OR (
-      $8::bool
+      $10::bool
       AND (
-        jsonb_path_exists(audit_log.before, $9::jsonpath, '{}'::jsonb, true)
-        OR jsonb_path_exists(audit_log.after, $9::jsonpath, '{}'::jsonb, true)
+        jsonb_path_exists(audit_log.before, $11::jsonpath, '{}'::jsonb, true)
+        OR jsonb_path_exists(audit_log.after, $11::jsonpath, '{}'::jsonb, true)
       )
     )
   )
-  AND ($10::text[] IS NULL OR NOT (action = ANY ($10::text[])))
+  AND ($12::text[] IS NULL OR NOT (action = ANY ($12::text[])))
 ORDER BY created_at DESC, id DESC
-LIMIT $12 OFFSET $11
+LIMIT $14 OFFSET $13
 `
 
 type SearchAuditLogParams struct {
 	EntityType     sql.NullString `json:"entity_type"`
 	Action         sql.NullString `json:"action"`
 	ActorID        uuid.NullUUID  `json:"actor_id"`
+	Via            sql.NullString `json:"via"`
+	CredentialID   uuid.NullUUID  `json:"credential_id"`
 	FromTs         sql.NullTime   `json:"from_ts"`
 	ToTs           sql.NullTime   `json:"to_ts"`
 	QPattern       sql.NullString `json:"q_pattern"`
@@ -279,6 +302,8 @@ func (q *Queries) SearchAuditLog(ctx context.Context, arg SearchAuditLogParams) 
 		arg.EntityType,
 		arg.Action,
 		arg.ActorID,
+		arg.Via,
+		arg.CredentialID,
 		arg.FromTs,
 		arg.ToTs,
 		arg.QPattern,
@@ -305,6 +330,9 @@ func (q *Queries) SearchAuditLog(ctx context.Context, arg SearchAuditLogParams) 
 			&i.Before,
 			&i.After,
 			&i.CreatedAt,
+			&i.Via,
+			&i.CredentialKind,
+			&i.CredentialID,
 		); err != nil {
 			return nil, err
 		}
@@ -320,16 +348,18 @@ func (q *Queries) SearchAuditLog(ctx context.Context, arg SearchAuditLogParams) 
 }
 
 const searchAuditLogText = `-- name: SearchAuditLogText :many
-SELECT id, actor_id, entity_type, entity_id, action, before, after, created_at FROM audit_log
+SELECT id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id FROM audit_log
 WHERE ($1::text IS NULL OR entity_type = $1::text)
   AND ($2::text IS NULL OR action = $2::text)
   AND ($3::uuid IS NULL OR actor_id = $3::uuid)
-  AND ($4::timestamptz IS NULL OR created_at >= $4::timestamptz)
-  AND ($5::timestamptz IS NULL OR created_at <= $5::timestamptz)
+  AND ($4::text IS NULL OR audit_log.via = $4::text)
+  AND ($5::uuid IS NULL OR audit_log.credential_id = $5::uuid)
+  AND ($6::timestamptz IS NULL OR created_at >= $6::timestamptz)
+  AND ($7::timestamptz IS NULL OR created_at <= $7::timestamptz)
   AND (
-    $6::text IS NULL
-    OR entity_type ILIKE '%' || $6::text || '%'
-    OR action ILIKE '%' || $6::text || '%'
+    $8::text IS NULL
+    OR entity_type ILIKE '%' || $8::text || '%'
+    OR action ILIKE '%' || $8::text || '%'
     -- The actor's name and email (#629, D34). Uncorrelated, so it is evaluated
     -- once and probed by actor_id, not once per row. A deleted account is not
     -- named by the view, so it is not matched either; a requester is left out
@@ -337,9 +367,9 @@ WHERE ($1::text IS NULL OR entity_type = $1::text)
     OR actor_id IN (
       SELECT u.id FROM users u
       WHERE u.deleted_at IS NULL
-        AND (u.display_name ILIKE '%' || $6::text || '%'
-             OR u.email ILIKE '%' || $6::text || '%')
-        AND NOT ($7::bool AND u.role = 'user')
+        AND (u.display_name ILIKE '%' || $8::text || '%'
+             OR u.email ILIKE '%' || $8::text || '%')
+        AND NOT ($9::bool AND u.role = 'user')
     )
     -- The change details (#629, D33), at the keys audit.Redact shows and nowhere
     -- else. diff_path is built by auditstore.diffPath: a strict jsonpath that
@@ -353,22 +383,24 @@ WHERE ($1::text IS NULL OR entity_type = $1::text)
     -- audit.DetailsSearchMaxDays (audit.Filter.SearchesDetails). Otherwise q is
     -- matched on the entity type, the action and the actor alone.
     OR (
-      $8::bool
+      $10::bool
       AND (
-        jsonb_path_exists(audit_log.before, $9::jsonpath, '{}'::jsonb, true)
-        OR jsonb_path_exists(audit_log.after, $9::jsonpath, '{}'::jsonb, true)
+        jsonb_path_exists(audit_log.before, $11::jsonpath, '{}'::jsonb, true)
+        OR jsonb_path_exists(audit_log.after, $11::jsonpath, '{}'::jsonb, true)
       )
     )
   )
-  AND ($10::text[] IS NULL OR NOT (action = ANY ($10::text[])))
+  AND ($12::text[] IS NULL OR NOT (action = ANY ($12::text[])))
 ORDER BY created_at + INTERVAL '0 seconds' DESC, id DESC
-LIMIT $12 OFFSET $11
+LIMIT $14 OFFSET $13
 `
 
 type SearchAuditLogTextParams struct {
 	EntityType     sql.NullString `json:"entity_type"`
 	Action         sql.NullString `json:"action"`
 	ActorID        uuid.NullUUID  `json:"actor_id"`
+	Via            sql.NullString `json:"via"`
+	CredentialID   uuid.NullUUID  `json:"credential_id"`
 	FromTs         sql.NullTime   `json:"from_ts"`
 	ToTs           sql.NullTime   `json:"to_ts"`
 	QPattern       sql.NullString `json:"q_pattern"`
@@ -401,6 +433,8 @@ func (q *Queries) SearchAuditLogText(ctx context.Context, arg SearchAuditLogText
 		arg.EntityType,
 		arg.Action,
 		arg.ActorID,
+		arg.Via,
+		arg.CredentialID,
 		arg.FromTs,
 		arg.ToTs,
 		arg.QPattern,
@@ -427,6 +461,9 @@ func (q *Queries) SearchAuditLogText(ctx context.Context, arg SearchAuditLogText
 			&i.Before,
 			&i.After,
 			&i.CreatedAt,
+			&i.Via,
+			&i.CredentialKind,
+			&i.CredentialID,
 		); err != nil {
 			return nil, err
 		}

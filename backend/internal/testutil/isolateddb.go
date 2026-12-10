@@ -3,8 +3,8 @@ package testutil
 import (
 	"context"
 	"database/sql"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil/dbenv"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 
@@ -26,10 +26,7 @@ import (
 // to keep two packages from deciding each other's results.
 func NewIsolatedDB(t *testing.T) (*DB, func()) {
 	t.Helper()
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL not set — skipping integration test")
-	}
+	dsn := dbenv.URL(t)
 	ctx := context.Background()
 	name := "ghd_iso_" + strings.ReplaceAll(uuid.NewString()[:12], "-", "")
 	admin, err := sql.Open("pgx", dsn)
@@ -53,7 +50,7 @@ func NewIsolatedDB(t *testing.T) (*DB, func()) {
 	own := u.String()
 
 	var pool *pgxpool.Pool
-	if pool, err = database.New(ctx, own); err != nil {
+	if pool, err = database.New(ctx, own, "go-help-desk-test"); err != nil {
 		drop()
 		t.Fatalf("open db pool: %v", err)
 	}

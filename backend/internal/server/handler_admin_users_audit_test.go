@@ -17,7 +17,7 @@ func TestAdminResetMFA_WritesAnAuditEntryNamingTheAdmin(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
-	enrollMFA(t, ctx, h.userSvc, h.staffID)
+	enrollMFA(t, ctx, h.userStore, h.staffID)
 
 	res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/users/"+h.staffID.String(),
 		map[string]any{"reset_mfa": true})
@@ -63,7 +63,7 @@ func TestResetMFA_SucceedsAndIsAuditedEvenIfTheCallerHasAlreadyDisconnected(t *t
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
-	enrollMFA(t, ctx, h.userSvc, h.staffID)
+	enrollMFA(t, ctx, h.userStore, h.staffID)
 
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()

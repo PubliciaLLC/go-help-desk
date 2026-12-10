@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { getSecurityWarnings, revertEmailTemplate } from '@/api/admin'
+import { revertEmailTemplate, securityWarningsQuery } from '@/api/admin'
 import type { BrokenEmailTemplate } from '@/api/admin'
 import { extractError } from '@/api/client'
 import { ServerNoticeBar, type Notice } from '@/components/ServerNoticeBar'
@@ -63,17 +63,8 @@ function readDismissedUpdate(): string | null {
  * so non-admins never fire a request that 403s.
  */
 export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
-  const { data, refetch } = useQuery({
-    queryKey: ['security-warnings'],
-    queryFn: getSecurityWarnings,
-    enabled: isAdmin,
-    staleTime: 5 * 60 * 1000,
-    // A fixed problem must stop showing within seconds of the admin coming
-    // back to the tab, not after the stale window. Focus and expand are the
-    // only extra requests, which keeps the rate low.
-    refetchOnWindowFocus: 'always',
-    retry: false,
-  })
+  // The options are shared with the dashboard's health card (securityWarningsQuery).
+  const { data, refetch } = useQuery({ ...securityWarningsQuery, enabled: isAdmin })
 
   // #170: the opt-in update check found a newer release. Information, not a
   // problem, so it is an `info` notice, and its Hide outlasts the session: the
@@ -94,6 +85,11 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
   // #420: OAuth clients that see nothing. Names only; the page they link to
   // shows each client's groups and its service user.
   const blindClients = data?.oauth_clients_without_groups ?? []
+
+  // 1.3.0 request policy: origins the guard refused, and webhooks signed with a
+  // secret shorter than the server now accepts.
+  const refusedOrigins = data?.origin_refused ?? []
+  const shortSecrets = data?.webhook_short_secret ?? []
 
   const reopenTarget = data?.reopen_target
   const reopenInactive = !!reopenTarget?.inactive
@@ -118,6 +114,22 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
   // "changed" cases are red: sign-in still works on the old configuration, but
   // somebody served different metadata for the same URL.
   const samlRefresh = data?.saml_metadata_refresh
+
+  // "Require SAML for staff and users" is on and SAML is not loaded: staff and
+  // users cannot sign in. Present only while that is true.
+  const samlRequired = data?.saml_required_not_loaded
+
+  // MCP connections. Plain booleans, always sent by a server that has them; an older one sends
+  // neither, which reads as fine.
+  const connectionsNeedHTTPS = data?.mcp_connections_need_https === true
+  const proxiesUnset = data?.trusted_proxies_unset === true
+
+  // Secrets at rest (1.3.0): stored secrets this start could not open (they read
+  // as unset, and a webhook is paused), and secrets found in clear and sealed at
+  // start. Both come from the start's report, so they hold until a restart.
+  const unreadableSecrets = data?.secrets_at_rest?.unreadable ?? []
+  const unreadableTOTP = data?.secrets_at_rest?.unreadable_totp_accounts ?? 0
+  const plaintextSecrets = data?.secrets_at_rest?.plaintext ?? 0
 
   const notices: Notice[] = []
   if (update) {
@@ -167,6 +179,63 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
       ),
     })
   }
+  if (unreadableSecrets.length > 0) {
+    const n = unreadableSecrets.length
+    const plural = (one: string, many: string, count: number) => (count === 1 ? one : many)
+    const title = 'Stored secrets cannot be read'
+    notices.push({
+      id: 'secrets-at-rest-unreadable',
+      severity: 'failure',
+      signature: unreadableSecrets.join(','),
+      title,
+      body: (
+        <>
+          <p className="font-semibold">{title}</p>
+          <p className="mt-1 [overflow-wrap:anywhere]">
+            {n} stored {plural('secret does', 'secrets do', n)} not open with this instance&apos;s SESSION_SECRET
+            (the value is damaged, was moved from another row, or was written under another key): {unreadableSecrets.map((loc, i) => (
+              <span key={loc}>
+                {i > 0 && ', '}
+                <code className={CODE}>{loc}</code>
+              </span>
+            ))}
+            . A webhook whose signing secret cannot be read is paused and sends nothing. A setting that cannot be
+            read reads as not set, so the feature it configures is off.
+          </p>
+          {unreadableTOTP > 0 && (
+            <p className="mt-1">
+              {unreadableTOTP} authenticator-app {plural('secret', 'secrets', unreadableTOTP)} cannot be read, so{' '}
+              {plural('that account', 'those accounts', unreadableTOTP)} cannot sign in with a code until an
+              administrator resets {plural('its', 'their', unreadableTOTP)} sign-in factors.
+            </p>
+          )}
+          <p className="mt-1">
+            To fix it, set each listed value again (a setting in the admin settings, or a new signing secret for a
+            webhook), or reset the listed accounts&apos; sign-in factors. This notice stays until the server restarts.
+          </p>
+        </>
+      ),
+    })
+  }
+  if (plaintextSecrets > 0) {
+    const p = plaintextSecrets
+    const title = `${p} stored ${p === 1 ? 'secret was' : 'secrets were'} found in clear`
+    notices.push({
+      id: 'secrets-at-rest-plaintext',
+      severity: 'config',
+      signature: String(p),
+      title,
+      body: (
+        <>
+          <p className="font-semibold">{title}</p>
+          <p className="mt-1">
+            {p === 1 ? 'It was' : 'They were'} sealed when this instance started, and {p === 1 ? 'is' : 'are'} now
+            stored sealed under SESSION_SECRET. Nothing needs doing.
+          </p>
+        </>
+      ),
+    })
+  }
   if (scannerDegraded) {
     notices.push({
       id: 'scanner-unreachable',
@@ -210,7 +279,7 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
           <p className="font-semibold">The reopen target status is inactive</p>
           <p className="mt-1">
             &quot;{reopenTarget?.name}&quot; has been deactivated, so reopened tickets are going to &quot;New&quot;
-            instead. Pick an active status under Settings → Ticket lifecycle → Reopen target status.
+            instead. Pick an active status under System → General → Ticket lifecycle → Reopen target status.
           </p>
         </>
       ),
@@ -233,6 +302,29 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
             administrator, run{' '}
             <code className={CODE}>docker compose exec app /app/server reset-factors &lt;email&gt;</code>{' '}
             on the server. Reason: {passkeys.reason}
+          </p>
+        </>
+      ),
+    })
+  }
+  // #616: roles that must use a passkey while passkeys are unavailable. The
+  // requirement is paused rather than locking anyone out, so this says so: it
+  // is a security control that is not being applied.
+  const suspendedRoles = passkeysOff ? (passkeys.suspended_roles ?? []) : []
+  if (suspendedRoles.length > 0) {
+    const names = suspendedRoles.join(', ')
+    notices.push({
+      id: 'passkey-suspended',
+      severity: 'config',
+      signature: names,
+      title: 'Passkey requirement suspended',
+      body: (
+        <>
+          <p className="font-semibold">Passkey requirement suspended</p>
+          <p className="mt-1">
+            Passkeys are required for {names}, but they are unavailable on this server, so the requirement is
+            not being enforced: those users can sign in with an authenticator app code until{' '}
+            <code className={CODE}>BASE_URL</code> is fixed.
           </p>
         </>
       ),
@@ -309,7 +401,7 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
             {samlCert.expired
               ? `Your identity provider's signing certificate expired on ${on}, so SAML sign-in is failing. `
               : 'When it expires, SAML sign-in will stop working. '}
-            If your identity provider offers a metadata URL, switch to it under Settings → SAML: it is re-read every
+            If your identity provider offers a metadata URL, switch to it under System → Authentication → SAML: it is re-read every
             hour, so a new certificate arrives by itself. If you pasted the metadata, download the current metadata
             from your identity provider and paste it again.
           </p>
@@ -338,7 +430,7 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
             {samlRefresh.problem === 'http_url' &&
               'The metadata URL is not https, and an unattended refresh of what the server trusts to sign people in must not travel in the clear, so it is never fetched again after you save it. Switch to an https URL, or paste the metadata.'}
             {samlRefresh.problem === 'entity_id_changed' &&
-              'The metadata at your metadata URL now names a different identity provider (entity ID) than the one in use. It was not applied and SAML sign-in continues on the saved configuration. If you expected this, re-save the SAML settings under Settings → SAML to accept it.'}
+              'The metadata at your metadata URL now names a different identity provider (entity ID) than the one in use. It was not applied and SAML sign-in continues on the saved configuration. If you expected this, re-save the SAML settings under System → Authentication → SAML to accept it.'}
             {samlRefresh.problem === 'metadata_invalid' &&
               'The metadata at your metadata URL has a signing certificate that cannot be read, or none, so signing in with it would fail. It was not applied and SAML sign-in continues on the saved configuration. Ask your identity provider to fix its metadata.'}
             {samlRefresh.problem === 'new_certificate' &&
@@ -349,6 +441,36 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
               SHA-256 <code className={CODE}>{c.sha256}</code>, expires {new Date(c.expires_at).toLocaleDateString()}
             </p>
           ))}
+        </>
+      ),
+    })
+  }
+  if (samlRequired) {
+    const title = 'Staff and users cannot sign in: SAML is required but is not working'
+    // Both causes are in the sentence, because the server cannot tell which one
+    // a metadata URL that did not answer was. The retry is the hourly refresh.
+    const cause =
+      samlRequired.reason === 'incomplete'
+        ? "the identity provider's metadata, the certificate or the private key is missing."
+        : "SAML could not be loaded: the identity provider's metadata could not be fetched or was refused, or the certificate and private key do not work together. The server tries again every hour, and saving the SAML configuration tries again now."
+    notices.push({
+      id: 'saml-required-not-loaded',
+      severity: 'failure',
+      signature: samlRequired.reason,
+      title,
+      body: (
+        <>
+          <p className="font-semibold">{title}</p>
+          <p className="mt-1">
+            &quot;Require SAML for staff and users&quot; is on, so staff and users can sign in only with SAML, but {cause}{' '}
+            Until that is fixed their password sign-in is refused and the login page has no SAML button. Administrators
+            can still sign in with a password.{' '}
+            <a className="font-medium underline" href="/admin/settings/authentication">
+              Open System → Authentication → SAML
+            </a>{' '}
+            to fix it, or turn off &quot;Require SAML for staff and users&quot; there. This goes away by itself once SAML
+            is loaded or the switch is off.
+          </p>
         </>
       ),
     })
@@ -377,6 +499,109 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
       ),
     })
   }
+  if (refusedOrigins.length > 0) {
+    const title = 'Requests from other addresses were refused'
+    notices.push({
+      id: 'origin-refused',
+      severity: 'config',
+      signature: refusedOrigins.map((o) => `${o.kind}:${o.received}:${o.count}`).join(','),
+      title,
+      body: (
+        <>
+          <p className="font-semibold">{title}</p>
+          <p className="mt-1">
+            Someone could not sign in, or use the help desk, from an address that is not{' '}
+            <code className={CODE}>BASE_URL</code>. If one of these is the address people use, set{' '}
+            <code className={CODE}>BASE_URL</code> to it.
+          </p>
+          <ul className="mt-1 list-disc space-y-1 pl-5">
+            {refusedOrigins.map((o) => (
+              <li key={`${o.kind}:${o.received}`} className="[overflow-wrap:anywhere]">
+                {o.kind === 'fetch_site' ? (
+                  <>{fetchSiteWords(o.received)} requests with no Origin header were refused</>
+                ) : (
+                  <>Sign-in attempts from <code className={CODE}>{visible(o.received)}</code> were refused because it is not BASE_URL</>
+                )}
+                {' '}({o.count} {o.count === 1 ? 'time' : 'times'}, last {fmtWhen(o.last)}).
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1 text-xs">
+            A sample: at most five values from the last 24 hours, counted since the server started. What was received is
+            shown as sent, not verified.
+          </p>
+        </>
+      ),
+    })
+  }
+  if (shortSecrets.length > 0) {
+    const hosts = shortSecrets.map((w) => visible(w.host)).join(', ')
+    const one = shortSecrets.length === 1
+    const title = `${one ? 'A webhook uses' : 'Webhooks use'} a short signing secret`
+    notices.push({
+      id: 'webhook-short-secret',
+      severity: 'config',
+      signature: shortSecrets.map((w) => w.id).join(','),
+      title,
+      body: (
+        <>
+          <p className="font-semibold">{title}</p>
+          <p className="mt-1 [overflow-wrap:anywhere]">
+            {one ? 'Webhook' : 'Webhooks'} to {hosts} {one ? 'uses' : 'use'} a signing secret shorter than 16 characters.{' '}
+            <a className="font-medium underline" href="/admin/webhooks">
+              Open Webhooks
+            </a>{' '}
+            to set a longer one. It keeps working until you do.
+          </p>
+        </>
+      ),
+    })
+  }
+  if (connectionsNeedHTTPS) {
+    const title = 'AI assistant connections are on, but BASE_URL cannot be used'
+    notices.push({
+      id: 'mcp-connections-need-https',
+      severity: 'failure',
+      signature: '',
+      title,
+      body: (
+        <>
+          <p className="font-semibold">{title}</p>
+          <p className="mt-1">
+            An app is told to connect to the address in <code className={CODE}>BASE_URL</code>, which must be https (or
+            localhost, for development) with no path. It is not, so assistants cannot connect, and the connections
+            already made are refused until it is fixed. Set <code className={CODE}>BASE_URL</code> in{' '}
+            <code className={CODE}>docker/.env</code> and restart the server, or{' '}
+            <a className="font-medium underline" href="/admin/settings/authentication">
+              turn connections off under System → Authentication
+            </a>
+            .
+          </p>
+        </>
+      ),
+    })
+  }
+  if (proxiesUnset) {
+    const title = 'Connection requests all look like they come from one address'
+    notices.push({
+      id: 'trusted-proxies-unset',
+      severity: 'config',
+      signature: '',
+      title,
+      body: (
+        <>
+          <p className="font-semibold">{title}</p>
+          <p className="mt-1">
+            Requests to the AI assistant sign-in addresses are arriving from a private address, and{' '}
+            <code className={CODE}>TRUSTED_PROXIES</code> is not set. Behind a reverse proxy that makes every visitor look
+            like the proxy, so the limits on registering, signing in and refreshing count everyone together: one
+            anonymous caller can use up the budget for all. Set <code className={CODE}>TRUSTED_PROXIES</code> to the
+            proxy&apos;s address in <code className={CODE}>docker/.env</code> and restart the server.
+          </p>
+        </>
+      ),
+    })
+  }
   if (staleOff) {
     notices.push({
       id: 'scanning-off-by-default',
@@ -390,7 +615,7 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
             To turn scanning back on, add <code className={CODE}>COMPOSE_PROFILES=antivirus</code> and{' '}
             <code className={CODE}>CLAMAV_ADDR=tcp://clamav:3310</code> to{' '}
             <code className={CODE}>docker/.env</code>, run <code className={CODE}>docker compose up -d</code>, then
-            confirm the scanner address under Settings → Attachments. To keep scanning off, choose
+            confirm the scanner address under System → File Attachments. To keep scanning off, choose
             &quot;Do not scan&quot; there.
           </p>
         </>
@@ -417,13 +642,13 @@ function BrokenTemplateNotice({ template, title, onReverted }: { template: Broke
       <p className="mt-2 flex flex-wrap items-center gap-3">
         <button
           type="button"
-          className="min-h-[44px] rounded-md border border-red-400 bg-white px-3 text-sm font-medium text-red-900 hover:bg-red-100 disabled:opacity-50"
+          className="min-h-[44px] rounded-md border border-danger-border bg-card px-3 text-sm font-medium text-danger-fg-strong hover:bg-danger-soft disabled:opacity-50"
           disabled={revert.isPending}
           onClick={() => revert.mutate()}
         >
           Revert to default
         </button>
-        <a className="font-medium underline" href={`/admin/email-templates?t=${encodeURIComponent(template.name)}`}>
+        <a className="font-medium underline" href={`/admin/settings/email/templates?t=${encodeURIComponent(template.name)}`}>
           Edit
         </a>
       </p>
@@ -432,4 +657,24 @@ function BrokenTemplateNotice({ template, title, onReverted }: { template: Broke
   )
 }
 
-const CODE = 'rounded bg-black/10 px-1 py-0.5 font-mono text-xs [overflow-wrap:anywhere]'
+// What a stranger sent is shown as text, and a character that reorders or hides
+// text is shown as its code instead of being obeyed: bidirectional controls,
+// zero-width characters and the other format controls.
+// eslint-disable-next-line no-control-regex
+const INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g
+function visible(s: string): string {
+  return s.replace(INVISIBLE, (c) => `\\u${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`)
+}
+
+function fetchSiteWords(v: string): string {
+  if (v === 'cross-site') return 'Cross-site'
+  if (v === 'same-site') return 'Same-site'
+  return visible(v)
+}
+
+function fmtWhen(iso: string): string {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? 'recently' : d.toLocaleString()
+}
+
+const CODE = 'rounded bg-code px-1 py-0.5 font-mono text-xs [overflow-wrap:anywhere]'

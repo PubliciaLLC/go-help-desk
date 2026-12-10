@@ -39,17 +39,42 @@ var (
 	ErrPasswordTooLong  = user.ErrPasswordTooLong
 )
 
+// Spent is what Redeem returns for a link it spent: the account, the address
+// the link was mailed to (empty for a link sent before that was recorded), and
+// the account's address as it is when the link is spent.
+type Spent struct {
+	UserID uuid.UUID
+	SentTo string
+	Email  string
+}
+
+// Result is what Reset returns for a link it spent. ProvedAddress is the address
+// the reset proves for copy conversion (design §2.3): the address mailed, when it
+// is still the account's address, and empty otherwise.
+type Result struct {
+	UserID        uuid.UUID
+	ProvedAddress string
+}
+
 // Store persists reset tokens. An account has at most one live token.
 type Store interface {
 	// Issue makes tokenHash the account's one live token, replacing any
-	// earlier, good for ttl by the database's clock. Only the hash is stored.
-	Issue(ctx context.Context, userID uuid.UUID, tokenHash string, ttl time.Duration) error
+	// earlier, good for ttl by the database's clock. Only the hash is stored,
+	// with sentTo, the address the link is mailed to ("" stores none).
+	Issue(ctx context.Context, userID uuid.UUID, tokenHash, sentTo string, ttl time.Duration) error
 
 	// Redeem spends the token and, in the same statement, sets the account's
 	// password hash and ends every session it holds, so a link cannot be used
 	// twice and a password cannot change while an old session survives. It
-	// returns the account, or ErrTokenInvalid when nothing matched.
-	Redeem(ctx context.Context, tokenHash, passwordHash string) (uuid.UUID, error)
+	// returns what the link was sent to and the account's address, or
+	// ErrTokenInvalid when nothing matched.
+	Redeem(ctx context.Context, tokenHash, passwordHash string) (Spent, error)
+
+	// IsLive reports whether Redeem would find the token right now, without
+	// spending it: one indexed read, so a caller can refuse a link that cannot
+	// work before it pays for a password hash. It is a shortcut and never the
+	// decision; Redeem still decides.
+	IsLive(ctx context.Context, tokenHash string) (bool, error)
 }
 
 // Users is what the service needs of user.Service.

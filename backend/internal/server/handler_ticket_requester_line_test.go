@@ -151,7 +151,7 @@ func TestGetTicket_TheRequesterLineSurvivesADeletedAccount(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	tk := decodeTicket(t, h.postOnBehalf(t, "user", nil))
-	require.NoError(t, h.userSvc.SoftDelete(context.Background(), h.userID))
+	require.NoError(t, h.userSvc.SoftDelete(context.Background(), h.userID, nil))
 
 	require.Equal(t, requesterLine{Name: "Reporting User", Email: "user@test.local"},
 		requesterOf(t, readTicketRaw(t, h, "staff", tk.ID)))

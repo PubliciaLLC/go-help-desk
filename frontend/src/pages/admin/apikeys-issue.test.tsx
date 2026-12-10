@@ -131,3 +131,12 @@ describe('issuing for someone', () => {
     expect((await screen.findByText('mine')).closest('tr')!.textContent).not.toMatch(/longer than the current limit/)
   })
 })
+
+// The key-creation screens say what no scope can lift.
+describe('what a key cannot do', () => {
+  it('is on the administrator create form too', async () => {
+    renderWithQuery(<APIKeysPage />)
+    expect(await screen.findByRole('heading', { name: "What a key can't do" })).toBeTruthy()
+    expect(screen.getByText('create keys, OAuth clients or webhooks')).toBeTruthy()
+  })
+})

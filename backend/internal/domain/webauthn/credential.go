@@ -83,6 +83,11 @@ var ErrCredentialExists = errors.New("this credential is already registered")
 // already holds a second factor, a TOTP enrolment or a passkey.
 var ErrAlreadyProtected = errors.New("this account already has a second factor")
 
+// ErrSessionStale is a session's write refused because the session is from
+// before a recovery of the account (its security epoch moved). Nothing was
+// written.
+var ErrSessionStale = errors.New("the session was ended by a change to the account")
+
 // ErrNotFound is a credential that does not exist, or does not belong to the
 // user asking about it. Deliberately one error for both: telling a caller
 // that somebody else's credential id is real is an answer they were not
@@ -96,11 +101,17 @@ type Store interface {
 	// GetByCredentialID is the sign-in lookup: an assertion carries the
 	// credential id and nothing else.
 	GetByCredentialID(ctx context.Context, credentialID []byte) (Credential, error)
-	// CreateFirstFactor is Create for a session that has not proved a second
-	// factor: it writes only if the account holds none, and reports
-	// ErrAlreadyProtected otherwise. See the store for how the two writers of a
-	// first factor are ordered (#617).
-	CreateFirstFactor(ctx context.Context, c Credential) error
+	// CreateFromSession is Create for a session of the security epoch given:
+	// it writes only while the account still has that epoch, and only while
+	// callerSession is still a session that may make the change (not ended, and
+	// not restricted by the factors the account holds). It reports
+	// ErrSessionStale otherwise (a recovery, or an ended or restricted session,
+	// landed while the request was in flight). firstOnly is a session that has not proved a second factor: it
+	// writes only if the account holds none, and reports ErrAlreadyProtected
+	// otherwise. See the store for how the writers of a factor are ordered
+	// (#617). The count is the sessions the write ended: a first factor ends the
+	// other sessions that did not prove a second step; any other write ends none.
+	CreateFromSession(ctx context.Context, c Credential, epoch int64, callerSession string, firstOnly bool) (sessionsEnded int, err error)
 	// CountForUser answers whether this account has a passkey, which is what
 	// lets one satisfy the instance's MFA requirement.
 	CountForUser(ctx context.Context, userID uuid.UUID) (int64, error)

@@ -8,7 +8,38 @@ package dbgen
 import (
 	"context"
 	"encoding/json"
+
+	"github.com/lib/pq"
 )
+
+const getSecretSettingsForUpdate = `-- name: GetSecretSettingsForUpdate :many
+SELECT key, value FROM settings WHERE key = ANY($1::text[]) ORDER BY key FOR UPDATE
+`
+
+// The start-time seal (atreststore) reads the stored secret settings under a
+// row lock, so no write lands between the read and the sealed value.
+func (q *Queries) GetSecretSettingsForUpdate(ctx context.Context, keys []string) ([]Setting, error) {
+	rows, err := q.db.QueryContext(ctx, getSecretSettingsForUpdate, pq.Array(keys))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Setting
+	for rows.Next() {
+		var i Setting
+		if err := rows.Scan(&i.Key, &i.Value); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
 
 const getSetting = `-- name: GetSetting :one
 SELECT value FROM settings WHERE key = $1
@@ -19,6 +50,35 @@ func (q *Queries) GetSetting(ctx context.Context, key string) (json.RawMessage, 
 	var value json.RawMessage
 	err := row.Scan(&value)
 	return value, err
+}
+
+const getSettingsByKeys = `-- name: GetSettingsByKeys :many
+SELECT key, value FROM settings WHERE key = ANY($1::text[])
+`
+
+// The request viewer reads the few settings it needs in one statement
+// (admin.Service.Snapshot). Keys with no row are simply absent from the result.
+func (q *Queries) GetSettingsByKeys(ctx context.Context, keys []string) ([]Setting, error) {
+	rows, err := q.db.QueryContext(ctx, getSettingsByKeys, pq.Array(keys))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Setting
+	for rows.Next() {
+		var i Setting
+		if err := rows.Scan(&i.Key, &i.Value); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listSettings = `-- name: ListSettings :many
@@ -61,4 +121,26 @@ type SetSettingParams struct {
 func (q *Queries) SetSetting(ctx context.Context, arg SetSettingParams) error {
 	_, err := q.db.ExecContext(ctx, setSetting, arg.Key, arg.Value)
 	return err
+}
+
+const setSettingIfEmpty = `-- name: SetSettingIfEmpty :execrows
+INSERT INTO settings (key, value) VALUES ($1, $2)
+ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
+WHERE settings.value = '""'::jsonb
+`
+
+type SetSettingIfEmptyParams struct {
+	Key   string          `json:"key"`
+	Value json.RawMessage `json:"value"`
+}
+
+// Writes the value only when the setting is an empty string or not there yet.
+// The row lock on the conflicting row is the gate: a second writer waits for
+// the first to commit and then finds the value filled, so it affects no row.
+func (q *Queries) SetSettingIfEmpty(ctx context.Context, arg SetSettingIfEmptyParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setSettingIfEmpty, arg.Key, arg.Value)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }

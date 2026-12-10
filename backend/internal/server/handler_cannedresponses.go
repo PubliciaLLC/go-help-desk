@@ -33,8 +33,7 @@ func (s *Server) handleAdminListCannedResponses(w http.ResponseWriter, r *http.R
 // handleAdminCreateCannedResponse creates a new canned response.
 func (s *Server) handleAdminCreateCannedResponse(w http.ResponseWriter, r *http.Request) {
 	var body cannedResponseBody
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	cr, err := s.cannedResponses.Create(r.Context(), body.Name, body.Body, body.CategoryID, body.TypeID, body.SortOrder)
@@ -57,8 +56,7 @@ func (s *Server) handleAdminUpdateCannedResponse(w http.ResponseWriter, r *http.
 		return
 	}
 	var body cannedResponseBody
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	cr := cannedresponse.CannedResponse{

@@ -14,7 +14,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/group"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
@@ -39,6 +38,10 @@ type adminUserSummary struct {
 	// ServiceAccount: the identity an OAuth client acts as. Listed here so an
 	// administrator can rename it, give it groups and switch it off, and
 	// badged "Service" because it can never sign in.
+	//
+	// No appearance choice (#709) is shown here: it is the person's own, no
+	// administrator route writes it, and an administrator has no use for it
+	// (B-01, TestAdminUserView_HasNoTheme). GET /me carries it.
 	ServiceAccount bool      `json:"service_account"`
 	MFAEnabled     bool      `json:"mfa_enabled"`
 	CreatedAt      time.Time `json:"created_at"`
@@ -102,37 +105,31 @@ func toAdminSummary(u user.User) adminUserSummary {
 	}
 }
 
-// Paged mode of GET /admin/users (#449), switched on by ?page= and by nothing
-// else. The list used to ignore every query parameter and answer with the
-// newest 200 accounts, and the frontend sent limit and offset anyway, so
-// honouring those (or q, or role) for a client that never asked for a page
-// would change what it gets. A new parameter name cannot have been sent by an
-// old client.
+// GET /admin/users is always paged (#449, C-14).
+//
+// It began as the newest 200 accounts in one call, ignoring every query
+// parameter, and paging came in behind ?page= so that a client that never asked
+// for it saw what it always saw. A key holding users:read could then read 200
+// addresses in one request, so since 1.3.0 a request without page is page 1 at
+// the default per_page, with X-Total-Count, and reads nothing else from the
+// query: limit, offset, q and role did nothing before and still do nothing. A
+// client that wants more asks for later pages, or for per_page up to 200.
 const (
 	usersDefaultPerPage = 50
 	usersMaxPerPage     = 200
 )
 
 func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Query().Has("page") {
-		s.handleListUsersPaged(w, r)
-		return
+	if !r.URL.Query().Has("page") {
+		r = r.Clone(r.Context())
+		r.URL.RawQuery = "page=1"
 	}
-	users, err := s.users.ListAdmin(r.Context(), 200, 0)
-	if err != nil {
-		handleError(w, err)
-		return
-	}
-	out := make([]adminUserSummary, len(users))
-	for i, u := range users {
-		out[i] = toAdminSummary(u)
-	}
-	JSON(w, http.StatusOK, out)
+	s.handleListUsersPaged(w, r)
 }
 
-// handleListUsersPaged answers a bare array, like the unpaged list, with the
-// number of matches in X-Total-Count so a client can show "n of N". A page past
-// the end is an empty array, not an error.
+// handleListUsersPaged answers a bare array with the number of matches in
+// X-Total-Count so a client can show "n of N". A page past the end is an empty
+// array, not an error.
 func (s *Server) handleListUsersPaged(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 
@@ -197,17 +194,27 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		Role        string `json:"role"`
 		Password    string `json:"password"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
-	u, err := s.users.Create(r.Context(), user.CreateUserInput{
+	var actorID *uuid.UUID
+	if actor := authmw.GetActor(r); actor != nil {
+		actorID = &actor.UserID
+	}
+	u, err := s.users.CreateByAdmin(r.Context(), user.CreateUserInput{
 		Email:       body.Email,
 		DisplayName: body.DisplayName,
 		Role:        user.Role(body.Role),
 		Password:    body.Password,
-	})
+	}, actorID)
 	if err != nil {
+		// A deleted account no longer holds its address here, so a taken
+		// address is a live account. The sentinel's own text says "possibly a
+		// deleted account", which is true for the paths that still refuse one.
+		if errors.Is(err, user.ErrEmailTaken) {
+			Error(w, http.StatusConflict, "email_taken", "an account with that email address already exists")
+			return
+		}
 		handleError(w, err)
 		return
 	}
@@ -266,8 +273,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		Disabled    *bool   `json:"disabled"`
 		ResetMFA    bool    `json:"reset_mfa"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -309,7 +315,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	emailUnchanged := body.Email != nil && strings.TrimSpace(*body.Email) == target.Email
+	emailUnchanged := body.Email != nil && strings.EqualFold(strings.TrimSpace(*body.Email), target.Email)
 	if emailErr != nil && !emailUnchanged {
 		handleError(w, emailErr)
 		return
@@ -400,23 +406,42 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A fresh proof for what changes who can sign in as this account or how
+	// (C-02): a new role or address, an MFA reset, re-enabling. Not for a
+	// rename and not for disabling, which only ever removes access. Asked last
+	// of the refusals and before the first write, so a body that mixes a rename
+	// with a role change does neither, and the request is never half done and
+	// answered twice. The route has already refused a machine credential;
+	// RecentAuthOrRefuse refuses one too, so this does not rest on it.
+	roleChanges := body.Role != nil && user.Role(*body.Role) != target.Role
+	reEnables := body.Disabled != nil && !*body.Disabled && target.Disabled
+	if (roleChanges || (body.Email != nil && !emailUnchanged) || body.ResetMFA || reEnables) &&
+		!authmw.RecentAuthOrRefuse(w, r, time.Now) {
+		return
+	}
+
 	// Disable/enable toggle (processed before any profile update).
 	if body.Disabled != nil {
 		if *body.Disabled {
 			// Disable refuses the last active administrator itself — the
 			// check and the write are one statement, because asking first
 			// and writing second lost the race to two parallel requests.
-			if err := s.users.Disable(r.Context(), id); err != nil {
+			if err := s.users.Disable(r.Context(), id, actorIDOf(r)); err != nil {
 				handleError(w, err)
 				return
 			}
 			// Disabling an account that keeps working until its cookie
-			// expires is not disabling it.
+			// expires is not disabling it. The statement already ended its
+			// sessions with its connections; this is belt and braces.
 			if err := s.sessions.DeleteForUser(r.Context(), id); err != nil {
 				handleError(w, err)
 				return
 			}
-		} else {
+		} else if reEnables {
+			// Only what the proof check above was made for. Enable ran for any
+			// disabled:false before, so a body that asked for nothing (the
+			// account read as enabled) could still undo a disable that landed
+			// between that read and this write, with no proof.
 			if err := s.users.Enable(r.Context(), id); err != nil {
 				handleError(w, err)
 				return
@@ -484,9 +509,14 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		// goes through the statement that checks and writes together. Folding
 		// it into the general update would put the guard back in front of the
 		// write, which is where it lost.
-		roleChanged := body.Role != nil && user.Role(*body.Role) != originalRole
+		//
+		// And only when the row the proof check was made on said the role
+		// changes too (roleChanges): the second read can differ from the
+		// first when another request lands between them, and a role written
+		// because THIS read differed is a role nobody was asked to prove.
+		roleChanged := roleChanges && user.Role(*body.Role) != originalRole
 		if roleChanged {
-			if err := s.users.SetRole(r.Context(), id, user.Role(*body.Role)); err != nil {
+			if err := s.users.SetRole(r.Context(), id, user.Role(*body.Role), actorIDOf(r)); err != nil {
 				handleError(w, err)
 				return
 			}
@@ -516,7 +546,9 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 			//
 			// The order that survives a failure is: change the authority,
 			// then revoke what was granted under the old one, then do the
-			// cosmetic part.
+			// cosmetic part. The role statement ends the sessions, and moves
+			// the account's security epoch, in the transaction that ends the
+			// connections; this delete repeats it and finds nothing.
 			if err := s.sessions.DeleteForUser(r.Context(), id); err != nil {
 				handleError(w, err)
 				return
@@ -565,8 +597,7 @@ func (s *Server) handleAdminResetPassword(w http.ResponseWriter, r *http.Request
 		// being fixed. Someone resetting because a credential leaked ticks it.
 		RevokeAPIKeys bool `json:"revoke_api_keys"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	// The body is decoded and checked before the account is looked at (#419).
@@ -582,90 +613,15 @@ func (s *Server) handleAdminResetPassword(w http.ResponseWriter, r *http.Request
 	if actor != nil {
 		actorID = &actor.UserID
 	}
-	if err := s.users.AdminSetPassword(r.Context(), id, body.NewPassword, actorID); err != nil {
-		handleError(w, err)
-		return
-	}
-	if err := s.finishAdminReset(r.Context(), actorID, id, body.RevokeAPIKeys); err != nil {
-		var notEnded *sessionsNotEndedError
-		if errors.As(err, &notEnded) {
-			slog.ErrorContext(r.Context(), "ending sessions after a password reset failed", "user_id", id, "error", notEnded.err)
-			msg := "The password was reset, but existing sessions were NOT ended."
-			if body.RevokeAPIKeys {
-				msg = "The password was reset, but existing sessions were NOT ended and API keys were NOT revoked."
-			}
-			Error(w, http.StatusInternalServerError, "sessions_not_ended", msg)
-			return
-		}
-		var notRevoked *keysNotRevokedError
-		if errors.As(err, &notRevoked) {
-			// Said exactly: the reset is done, the keys are not gone. A plain
-			// 500 would read as "nothing happened", and the administrator
-			// asked for the keys to go because they feared a leak.
-			slog.ErrorContext(r.Context(), "revoking API keys after a password reset failed", "user_id", id, "error", notRevoked.err)
-			Error(w, http.StatusInternalServerError, "keys_not_revoked",
-				"The password was reset, but the API keys were NOT revoked. Revoke them from Admin → API Keys.")
-			return
-		}
+	// The keys, when asked, go in the reset's own transaction: all or nothing
+	// with the password, the sessions and the connections. A key minted by a
+	// request in flight from the account's old session is refused by its own
+	// insert (the epoch), so nothing the reset promised to remove outlives it.
+	if err := s.users.AdminResetPassword(r.Context(), id, body.NewPassword, actorID, body.RevokeAPIKeys); err != nil {
 		handleError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// sessionsNotEndedError marks a failure to end the account's sessions after
-// the password changed: the old sessions are still live, and so are any keys the
-// caller asked to have revoked.
-type sessionsNotEndedError struct{ err error }
-
-func (e *sessionsNotEndedError) Error() string { return "ending sessions: " + e.err.Error() }
-func (e *sessionsNotEndedError) Unwrap() error { return e.err }
-
-// keysNotRevokedError marks the one failure that happens after the password has
-// changed and the sessions are gone.
-type keysNotRevokedError struct{ err error }
-
-func (e *keysNotRevokedError) Error() string { return "revoking API keys: " + e.err.Error() }
-func (e *keysNotRevokedError) Unwrap() error { return e.err }
-
-// finishAdminReset is what follows AdminSetPassword: the account's sessions end
-// (a reset usually answers a compromise) and, when asked, its API keys go.
-//
-// All of it is detached from the request, from the moment the password has
-// changed. The sessions come first, so a client that hangs up there would
-// otherwise stop the keys it asked to have revoked from ever being revoked.
-// Not one transaction with the password: that is already changed.
-func (s *Server) finishAdminReset(reqCtx context.Context, actorID *uuid.UUID, id uuid.UUID, revokeKeys bool) error {
-	ctx := context.WithoutCancel(reqCtx)
-	if err := s.sessions.DeleteForUser(ctx, id); err != nil {
-		return &sessionsNotEndedError{err}
-	}
-	if revokeKeys {
-		if err := s.revokeUserAPIKeys(ctx, actorID, id); err != nil {
-			return &keysNotRevokedError{err}
-		}
-	}
-	return nil
-}
-
-// revokeUserAPIKeys deletes every key the user owns and audits how many.
-//
-// Detached from the request with context.WithoutCancel, as the audit write is:
-// the password has already changed, and a client that hangs up now must not
-// decide whether the keys it asked to have revoked are still there.
-func (s *Server) revokeUserAPIKeys(reqCtx context.Context, actorID *uuid.UUID, id uuid.UUID) error {
-	ctx := context.WithoutCancel(reqCtx)
-	n, err := s.authStore.DeleteAllForUser(ctx, id)
-	if err != nil {
-		return err
-	}
-	if actorID != nil && s.auditStore != nil {
-		s.writeAudit(ctx, audit.Entry{
-			ID: uuid.New(), ActorID: actorID, EntityType: "user", EntityID: id,
-			Action: "api_keys_revoked", After: map[string]any{"keys_revoked": n}, CreatedAt: time.Now(),
-		})
-	}
-	return nil
 }
 
 func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
@@ -686,7 +642,7 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	}
 	// SoftDelete refuses the last active administrator itself: setup does not
 	// reopen, so the instance would be left with no way in at all.
-	if err := s.users.SoftDelete(r.Context(), id); err != nil {
+	if err := s.users.SoftDelete(r.Context(), id, actorIDOf(r)); err != nil {
 		handleError(w, err)
 		return
 	}
@@ -726,14 +682,19 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// GET /api/v1/staff — who work can be given to.
+// GET /api/v1/staff — the staff directory: who work can be given to, and who it
+// has been given to.
 //
 // Staff-readable on purpose, and deliberately narrow: an id and a display
 // name, which is what assigning a ticket needs and what staff already see on
 // every ticket they can read. No email, no role, no login state — that is the
-// administrator's view and it stays there.
+// administrator's view and it stays there. It names staff and administrators
+// (disabled ones too) and whoever currently holds a ticket, and no other
+// requester: a requester's name reaches staff on the ticket that is about them,
+// and anything else that has to name one asks GET /users/lookup?id= (a session)
+// or GET /admin/users (administrators). See user.Service.ListStaffNames.
 func (s *Server) handleListAssignableStaff(w http.ResponseWriter, r *http.Request) {
-	staff, err := s.users.ListAssignableStaff(r.Context())
+	staff, err := s.users.ListStaffNames(r.Context())
 	if err != nil {
 		handleError(w, err)
 		return

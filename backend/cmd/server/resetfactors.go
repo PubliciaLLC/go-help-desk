@@ -18,6 +18,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
 // resetFactors clears every second factor from one account, so its owner can
@@ -41,6 +42,9 @@ import (
 //
 // See docs/DESIGN.md → Authentication → Passkeys (WebAuthn).
 func resetFactors(ctx context.Context, email string) error {
+	// A command on the server is a door of its own: every entry it writes says
+	// "cli". Set here, at the root, because the caller's context carries none.
+	ctx = audit.WithProvenance(ctx, audit.Provenance{Via: audit.ViaCLI})
 	email = strings.ToLower(strings.TrimSpace(email))
 	if email == "" {
 		return fmt.Errorf("usage: /app/server reset-factors <email>")
@@ -50,7 +54,7 @@ func resetFactors(ctx context.Context, email string) error {
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
 	}
-	pool, err := database.New(ctx, cfg.DatabaseURL)
+	pool, err := database.New(ctx, cfg.DatabaseURL, "go-help-desk-cli")
 	if err != nil {
 		return fmt.Errorf("connecting to the database: %w", err)
 	}
@@ -61,7 +65,11 @@ func resetFactors(ctx context.Context, email string) error {
 	defer sqlDB.Close()
 
 	q := dbgen.New(sqlDB)
-	users := userstore.New(q)
+	// With the database handle: ClearFactors ends the account's connections and
+	// writes their entry in one transaction of the store's own. Without it the
+	// statement, the sweep and the entry would be three autocommits, and an
+	// entry that failed would leave a completed recovery reported as a failure.
+	users := userstore.NewWithDB(q, sqlDB)
 	auStore := auditstore.New(q)
 
 	// GetByEmail and not a search: this is a destructive act on one account,
@@ -91,7 +99,7 @@ func resetFactors(ctx context.Context, email string) error {
 	// owner out of it. handler_admin_users.go's reset has the same duty.
 	//
 	// Found by the session-B review of #302.
-	removed, err := users.ClearFactors(ctx, u.ID)
+	removed, err := users.ClearFactors(ctx, u.ID, nil, user.ConnReasonMFAReset)
 	if err != nil {
 		return fmt.Errorf("clearing their factors and ending their sessions: %w", err)
 	}

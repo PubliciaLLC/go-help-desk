@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
+	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
-	"slices"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -17,173 +17,165 @@ import (
 	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/category"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
-// pageParams reads limit and offset from the query string.
-//
-// Every ticket list passed a hard-coded (100, 0). Past 100 tickets the older
-// ones simply stopped appearing, with nothing to say a limit had been reached
-// and no way to ask for the next page — search could still find them if you
-// knew what to type, but you could not browse to them.
-//
-// The default stays 100 so a client that sends nothing sees exactly what it saw
-// before. The ceiling stops one request asking for the whole table.
-func pageParams(r *http.Request) (limit, offset int) {
-	const defaultLimit, maxLimit = 100, 200
+// pagingError is a refused limit or offset. It is a validation refusal, so a
+// surface that reports those (MCP) reports it as the caller's mistake; REST
+// writes the code refusePaging gives it.
+type pagingError struct{ msg string }
 
-	limit = defaultLimit
-	if v := r.URL.Query().Get("limit"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			limit = min(n, maxLimit)
-		}
+func (e *pagingError) Error() string { return e.msg }
+
+// Is makes a refused limit or offset an ErrValidation, as a FilterError is when
+// it is invalid.
+func (e *pagingError) Is(target error) bool { return target == ticket.ErrValidation }
+
+// errInvalidLimit and errInvalidOffset are what pageValues refuses.
+var (
+	errInvalidLimit  = &pagingError{"limit must be a whole number from 1"}
+	errInvalidOffset = &pagingError{"offset must be a whole number from 0"}
+)
+
+// The page a list defaults to and the most it gives, per surface. The same
+// refusals on both (pageValues); the numbers differ on purpose: MCP's answers
+// go into a model's context, so its page is smaller. A limit above the maximum is clamped, not refused, so one request
+// cannot ask for the whole table.
+const (
+	restPageDefault, restPageMax = 100, 200
+	mcpPageDefault, mcpPageMax   = 20, 100
+)
+
+// pageLimitsFor is the default and the maximum page for the surface the viewer
+// came through.
+func pageLimitsFor(v viewer.Viewer) (def, maxLimit int) {
+	if v.Via == viewer.ViaMCP {
+		return mcpPageDefault, mcpPageMax
 	}
-	if v := r.URL.Query().Get("offset"); v != "" {
+	return restPageDefault, restPageMax
+}
+
+// pageParams reads limit and offset from the request's query string, for the
+// two lists that take them (GET /tickets and GET /admin/audit), with the REST
+// default and maximum.
+func pageParams(r *http.Request) (limit, offset int, err error) {
+	return pageValues(r.URL.Query(), restPageDefault, restPageMax)
+}
+
+// pageValues reads limit and offset from a query, for the list door and the
+// admin audit list, REST and MCP alike.
+//
+// A limit that is not a whole number or is below 1, and an offset that is not a
+// whole number or is below 0, are refused (errInvalidLimit, errInvalidOffset):
+// a quiet fall-back to the default hid a client's mistake behind a page that
+// looked right. A value left out, or sent empty, is def. The refusal is written
+// by refusePaging.
+//
+// Past def tickets the older ones used to simply stop appearing, with nothing to
+// say a limit had been reached; REST's default stays 100 so a client that sends
+// nothing sees what it always saw. A limit above maxLimit is clamped.
+func pageValues(q url.Values, def, maxLimit int) (limit, offset int, err error) {
+	limit = def
+	if v := q.Get("limit"); v != "" {
+		n, ok := wholeNumber(v)
+		if !ok || n < 1 {
+			return 0, 0, errInvalidLimit
+		}
+		limit = int(min(n, int64(maxLimit)))
+	}
+	if v := q.Get("offset"); v != "" {
+		n, ok := wholeNumber(v)
+		if !ok || n < 0 {
+			return 0, 0, errInvalidOffset
+		}
 		// Clamped to what the store can carry. The generated queries take an
 		// int32, so an offset above MaxInt32 wraps: 2147483648 became negative
 		// and Postgres answered "OFFSET must not be negative" as a 500, and
 		// 4294967296 wrapped to 0 and quietly returned page one.
-		//
-		// A zero, negative or unparseable offset is not refused: it is
-		// ignored and the first page comes back. A bad limit likewise falls
-		// back to the default.
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			offset = min(n, math.MaxInt32)
-		}
+		offset = int(min(n, math.MaxInt32))
 	}
-	return limit, offset
+	return limit, offset, nil
+}
+
+// wholeNumber parses a decimal integer. One too large for an int64 is a whole
+// number all the same, and is returned as the largest, or smallest, there is.
+func wholeNumber(v string) (n int64, ok bool) {
+	n, err := strconv.ParseInt(v, 10, 64)
+	if errors.Is(err, strconv.ErrRange) {
+		return n, true
+	}
+	return n, err == nil
+}
+
+// refusePaging answers a refusal from pageParams (400 invalid_limit or
+// invalid_offset) and says whether it was one; any other error is left to the
+// caller.
+func refusePaging(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, errInvalidLimit):
+		Error(w, http.StatusBadRequest, "invalid_limit", err.Error())
+	case errors.Is(err, errInvalidOffset):
+		Error(w, http.StatusBadRequest, "invalid_offset", err.Error())
+	default:
+		return false
+	}
+	return true
 }
 
 // GET /api/v1/tickets
 //
-// Every list request is one query. The parameters are parsed and checked by the
-// domain (ticket.ParseListFilter and Filter.AllowedFor, which MCP's list_tickets
-// shares), this handler resolves what the caller may see and which queue they
-// are on, and the store answers with ListFiltered. Filters are ANDed with each
-// other and with visibility, so a filter can only narrow what the caller can
-// already see. See docs/DESIGN.md, Ticket Search and List filters.
+// Parse, call the list door, respond. Which filters the caller may use, which
+// queue a scope names and whether they may open it, and the page are the door's
+// (Server.ListTickets, which MCP's list_tickets shares); the store answers with
+// ListFiltered. Filters are ANDed with each other and with visibility, so a
+// filter can only narrow what the caller can already see. See docs/DESIGN.md,
+// Ticket Search and List filters.
 //
-// The parameters the handler itself reads:
-//   - scope=mine|unassigned|all|visible. The queue. "mine" (the default) is
-//     tickets assigned to the caller or to one of their groups, "unassigned" is
-//     tickets with neither, "all" and "visible" are every ticket the caller can
-//     see. Unassigned and all are administrators only. A staff member with
-//     scope enforcement on always gets what the scope admits, which is why
-//     "mine" does not narrow them; a requester always gets their own tickets.
-//   - limit and offset (pageParams).
+// The parameters the door reads besides the filters:
+//   - scope=mine|assigned_to_me|my_groups|unassigned|all|visible. The queue,
+//     resolved by ticket.ResolveQueue (#676). "mine" (the default when the
+//     parameter is absent or empty) is tickets assigned to the caller or to one
+//     of their groups; "assigned_to_me" is the first half of that and
+//     "my_groups" the second; "unassigned" (the Available view) is tickets with
+//     neither a group nor a person; "all" and "visible" are every ticket the
+//     caller can see. "all" is administrators only, and "unassigned" is
+//     administrators and staff while the available_queue_roles setting lists
+//     staff (403 "only admins can use this scope" otherwise). A staff member
+//     with scope enforcement on gets what the scope admits for "mine", which is
+//     why it does not narrow them; the other queues are applied as named. A
+//     requester always gets their own tickets. A value that is none of these is
+//     400 "unknown scope": it used to be read as mine.
+//   - limit and offset (pageValues).
 //
-// reporter_id, requester and assignee_group_id ignore scope: naming who or what
-// you are looking for already says which tickets, so the queue is "any". That
-// is what these parameters did when the first one present won; now they combine
-// with each other and with every other filter.
+// reporter_id, requester and assignee_group_id make mine, unassigned, all and
+// visible yield: naming who or what you are looking for already says which
+// tickets, so the queue is "any". That is what these parameters did when the
+// first one present won; now they combine with each other and with every other
+// filter. assigned_to_me and my_groups never yield: ResolveQueue always applies
+// them, narrowed by the named set.
 func (s *Server) handleListTickets(w http.ResponseWriter, r *http.Request) {
-	a := authmw.GetActor(r)
-	ctx := r.Context()
-
-	f, err := ticket.ParseListFilter(r.URL.Query())
+	list, err := s.ListTickets(r.Context(), authmw.GetViewer(r), r.URL.Query(), ticket.ScopeMine)
 	if err != nil {
-		writeFilterError(w, err)
+		writeListError(w, err)
 		return
 	}
+	writeReplySearchHeaders(w, list.Filter, list.Replies)
+	s.writeTickets(w, r, list.Tickets, list.Matches)
+}
 
-	// This refusal kept its own wording when the checks moved into the domain.
-	if a.Role == user.RoleUser && f.AssigneeGroupID != nil {
-		Error(w, http.StatusForbidden, "forbidden", "users cannot list group tickets")
+// writeListError answers a refusal from the list door: a limit or offset, then
+// a refused request (writeFilterError), then anything else (handleError).
+func writeListError(w http.ResponseWriter, err error) {
+	if refusePaging(w, err) {
 		return
 	}
-	if err := f.AllowedFor(a.Role, canSearchRequesters(a)); err != nil {
-		writeFilterError(w, err)
-		return
-	}
-
-	// Checked after the role, so a requester asking for sla is told it is not
-	// theirs to use, and not that the feature is off. Read only when the request
-	// needs it: a listing that does not touch SLA costs no extra query.
-	if f.SLA != "" || f.Sort == ticket.SortSLA {
-		on, err := s.adminSvc.SLAEnabled(ctx)
-		if err != nil {
-			handleError(w, err)
-			return
-		}
-		if !on {
-			// An empty list would read as "nothing is breached".
-			Error(w, http.StatusBadRequest, "bad_request", "SLA tracking is off")
-			return
-		}
-	}
-
-	vis, err := s.TicketVisibility(ctx, a)
-	if err != nil {
-		handleError(w, err)
-		return
-	}
-
-	// A group filter names which tickets, so scope does not apply to it, and
-	// neither do the refusals scope carries. Without enforcement any staff
-	// member may name any group, as they always could.
-	namesWho := f.ReporterID != nil || f.Requester != "" || f.AssigneeGroupID != nil
-	queue := ticket.QueueAny
-	if !namesWho {
-		scope := strings.TrimSpace(r.URL.Query().Get("scope"))
-		if (scope == "unassigned" || scope == "all") && a.Role != user.RoleAdmin {
-			Error(w, http.StatusForbidden, "forbidden", "only admins can use this scope")
-			return
-		}
-		queue = queueFor(scope, vis)
-	}
-
-	// Refusing only RoleUser was not enough. With scope enforced, the default
-	// listing and GET /tickets/{id} both refuse a ticket outside the caller's
-	// groups, and naming the group handed the same tickets over: group ids are
-	// listed to every staff member by GET /groups, so it was a filter, not a
-	// boundary. An OAuth client acts as staff through its service user, and that
-	// user is in whatever groups an administrator gave it (none, until they do),
-	// which used to make a group-less client every ticket assigned to any group.
-	if f.AssigneeGroupID != nil && a.Role == user.RoleStaff && s.adminSvc.TicketScopeEnforced(ctx) {
-		scope, err := s.staffScopeFor(ctx, a)
-		if err != nil {
-			handleError(w, err)
-			return
-		}
-		if !slices.Contains(scope.GroupIDs, *f.AssigneeGroupID) {
-			Error(w, http.StatusForbidden, "forbidden", "you are not a member of that group")
-			return
-		}
-	}
-
-	f.ActorID = a.UserID
-	f.Visibility = vis
-	f.Queue = queue
-	f.IncludeInternal = ticket.IncludeInternalFor(a.Role)
-	f.Limit, f.Offset = pageParams(r)
-
-	res, err := s.tickets.ListFilteredWithMeta(ctx, f)
-	if err != nil {
-		handleError(w, err)
-		return
-	}
-	writeReplySearchHeaders(w, f, res.Replies)
-
-	// The excerpt of the reply each ticket matched through, for the page only, and
-	// only when the reply arm ran: a page chosen without it must not look as if it
-	// had been. f carries the IncludeInternal set above from the caller's role, and
-	// the query applies it again, so a requester is never given a note.
-	var matches map[uuid.UUID]ticket.ReplyMatch
-	if res.Replies.ExcerptsApply() && len(res.Tickets) > 0 {
-		ids := make([]uuid.UUID, len(res.Tickets))
-		for i, t := range res.Tickets {
-			ids[i] = t.ID
-		}
-		if matches, err = s.tickets.ReplyMatches(ctx, f, ids); err != nil {
-			handleError(w, err)
-			return
-		}
-	}
-	s.writeTickets(w, r, res.Tickets, matches)
+	writeFilterError(w, err)
 }
 
 // writeReplySearchHeaders tells the caller what a reply search could not do.
@@ -209,40 +201,6 @@ func writeReplySearchHeaders(w http.ResponseWriter, f ticket.Filter, m ticket.Re
 	}
 }
 
-// queueFor is the queue a scope names for a caller of this role.
-//
-// A requester has no queues: their tickets are the ones they reported, which
-// visibility already says. Staff with scope enforcement on get the whole of
-// what the scope admits whatever they ask for, because an unassigned ticket in
-// a category their groups cover is theirs to pick up and no queue of "mine"
-// would show it. Everyone else: "mine" is the default, and a value this does
-// not know is "mine" too, as it always was.
-func queueFor(scope string, vis ticket.Visibility) ticket.Queue {
-	if vis == ticket.VisibilityReporter || vis == ticket.VisibilityScoped {
-		return ticket.QueueAny
-	}
-	switch scope {
-	case "unassigned":
-		return ticket.QueueUnassigned
-	case "all", "visible":
-		return ticket.QueueAny
-	}
-	return ticket.QueueMine
-}
-
-// canSearchRequesters says whether the caller may send the free-text
-// `requester` filter: always for a person at their browser, and for an API key
-// or OAuth client only if it holds requester_search:read.
-//
-// Free text over every ticket a credential can see maps names and addresses to
-// tickets in bulk, and directory search was taken from machine credentials
-// (#290), so an owner gives it back on purpose. It is checked here, on the
-// parameter, because the route is the same GET /tickets that tickets:read
-// opens: no router middleware can express it.
-func canSearchRequesters(a *authmw.Actor) bool {
-	return !a.Machine || auth.Allows(a.Scopes, auth.Scope{Resource: auth.ResourceRequesterSearch, Action: auth.ActionRead})
-}
-
 // writeFilterError answers a refused listing request with the status the
 // domain says it deserves.
 func writeFilterError(w http.ResponseWriter, err error) {
@@ -256,28 +214,28 @@ func writeFilterError(w http.ResponseWriter, err error) {
 		Error(w, http.StatusForbidden, "forbidden", fe.Msg)
 	case ticket.FilterMissingScope:
 		Error(w, http.StatusForbidden, "insufficient_scope", fe.Msg)
+	case ticket.FilterSessionRequired:
+		Error(w, http.StatusForbidden, "session_required", fe.Msg)
 	default:
 		Error(w, http.StatusBadRequest, "bad_request", fe.Msg)
 	}
 }
 
 // POST /api/v1/tickets
+//
+// Parse, call the create door, respond. What the caller may set, what is
+// refused and what is said instead of dropped are ticket.ShapeCreate's; the
+// order of everything after it is Server.CreateTicket's (doors.go). The route
+// sits behind RequireRole, so a caller is always signed in: the guest form is
+// POST /guest/tickets.
 func (s *Server) handleCreateTicket(w http.ResponseWriter, r *http.Request) {
-	a := authmw.GetActor(r)
-	isGuest := a == nil
-
-	if isGuest && !s.adminSvc.GuestSubmissionEnabled(r.Context()) {
-		Error(w, http.StatusUnauthorized, "unauthorized", "authentication required")
-		return
-	}
-
 	var body struct {
 		Subject     string `json:"subject"`
 		Description string `json:"description"`
 		// Optional: plain (the default) or markdown. See restTextFormat.
 		Format json.RawMessage `json:"format"`
 		// Never taken from the caller except "phone" from staff in a browser
-		// session filing for someone else; see restCreateChannel (#130).
+		// session filing for someone else; see ticket.ChannelFor (#130).
 		SourceChannel json.RawMessage `json:"source_channel"`
 		CategoryID    uuid.UUID       `json:"category_id"`
 		TypeID        *uuid.UUID      `json:"type_id"`
@@ -287,15 +245,20 @@ func (s *Server) handleCreateTicket(w http.ResponseWriter, r *http.Request) {
 		// is not the caller. At most one; neither means the caller.
 		ReporterUserID *uuid.UUID `json:"reporter_user_id"`
 		ReporterEmail  *string    `json:"reporter_email"`
-		// Guest-only fields (also read for a typed reporter_email)
+		// guest_email was read only by the guest branch this route never reaches.
+		// It is still declared so that a client that sends it is not refused as
+		// unknown (strict bodies), and it is ignored, as it always was here.
 		GuestEmail string `json:"guest_email"`
 		GuestName  string `json:"guest_name"`
 		GuestPhone string `json:"guest_phone"`
 		// Custom fields: map of fieldDefId → value
 		CustomFields map[string]string `json:"custom_fields"`
+		// Copy recipients (WP-11): the addresses to copy, and staff's "Can
+		// reply" box for them. The box is refused to anyone but staff.
+		CC         []string `json:"cc"`
+		CCCanReply *bool    `json:"cc_can_reply"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	descFormat, err := restTextFormat(body.Format)
@@ -303,193 +266,42 @@ func (s *Server) handleCreateTicket(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-
-	if strings.TrimSpace(body.Subject) == "" {
-		Error(w, http.StatusBadRequest, "bad_request", "subject is required")
-		return
-	}
-	if body.CategoryID == uuid.Nil {
-		Error(w, http.StatusBadRequest, "bad_request", "category_id is required")
-		return
-	}
-
-	// Role-based field restrictions:
-	//   - Guest: category only, no type or item; name + email required
-	//   - User (authenticated non-staff): category + type only, no item
-	//   - Staff/Admin: full CTI, no restrictions
-	isStaffOrAdmin := !isGuest && (a.Role == user.RoleAdmin || a.Role == user.RoleStaff)
-
-	// Filing for someone else is staff work. A requester who sends either field
-	// is refused rather than ignored: a ticket quietly filed under their own
-	// name is not what they asked for.
-	onBehalf := body.ReporterUserID != nil || body.ReporterEmail != nil
-	if onBehalf && !isStaffOrAdmin {
-		Error(w, http.StatusForbidden, "forbidden", "only staff can file a ticket for someone else")
-		return
-	}
-	channel, refusal := restCreateChannel(a, body.SourceChannel, onBehalf)
-	if refusal != "" {
-		Error(w, http.StatusBadRequest, "bad_request", refusal)
-		return
-	}
-
-	if isGuest {
-		body.TypeID = nil
-		body.ItemID = nil
-		if strings.TrimSpace(body.GuestEmail) == "" {
-			Error(w, http.StatusBadRequest, "bad_request", "email is required")
+	// Copies at creation are refused before anything else is read, as every
+	// refusal of the create door is, while copy recipients are off (WP-11).
+	if len(body.CC) > 0 {
+		sw, err := s.adminSvc.ReadGuestSwitches(r.Context())
+		if err != nil {
+			handleError(w, err)
 			return
 		}
-		if strings.TrimSpace(body.GuestName) == "" {
-			Error(w, http.StatusBadRequest, "bad_request", "name is required")
-			return
-		}
-	} else if !isStaffOrAdmin {
-		// Regular authenticated user: no item allowed
-		body.ItemID = nil
-
-		// And no priority. A reporter setting their own ticket to critical is
-		// a queue every account holder can jump, which is why the guest form
-		// has never taken it from the request either — the only difference
-		// here was that this handler forgot. DESIGN.md's role table says
-		// "— (defaults to Medium)" for User, and now it does.
-		body.Priority = ""
-
-		// Active categories only, the same rule the guest form applies. An
-		// archived category is one an administrator has taken out of
-		// circulation; anyone who kept the id could still file into it.
-		if err := s.categoryIsOpen(r.Context(), body.CategoryID); err != nil {
-			Error(w, http.StatusBadRequest, "bad_request", err.Error())
+		if !sw.TicketCC || requesterCopiesOff(authmw.GetViewer(r), sw) {
+			refuseCCsOff(w)
 			return
 		}
 	}
 
-	// A type has to belong to the category it is filed under, and this is
-	// checked before anything is written.
-	//
-	// The database says so too — there is a foreign key on the pair — but it
-	// says so at the INSERT, which happens after the tracking number has
-	// already been taken from the sequence. So a mismatched pair answered 500
-	// with a constraint name in the log and left a gap in the ticket numbers:
-	// GHD-2026-000001, a failure, then GHD-2026-000003. The guest handler
-	// already checked its own one id up front for exactly this reason.
-	if body.TypeID != nil {
-		ty, err := s.categories.GetType(r.Context(), *body.TypeID)
-		if err != nil || ty.CategoryID != body.CategoryID {
-			Error(w, http.StatusBadRequest, "bad_request",
-				"type_id does not belong to category_id")
-			return
-		}
-		// And for a reporter, it has to still be in circulation — the same
-		// rule their category is held to, and the one DESIGN.md's role table
-		// states for them. The picker they are shown only lists active types,
-		// so an archived one means the id came from somewhere else.
-		//
-		// Staff and administrators are held to it too, but by the ticket
-		// service (refuseArchivedPick) rather than here, so that MCP and every
-		// other caller get the same rule from one place (#421).
-		if !isStaffOrAdmin && !ty.Active {
-			Error(w, http.StatusBadRequest, "bad_request",
-				"type_id is not an active type")
-			return
-		}
-	}
-
-	// Required custom fields, for every caller (#626). Here, after the item has
-	// been cleared for a requester and before filing on behalf takes a unit from
-	// the staff member's hourly budget (which a refusal would waste), and before
-	// Create, so a refusal spends no tracking number.
-	hasRequired, err := s.customFields.CheckCreation(r.Context(), body.CategoryID, body.TypeID, body.ItemID, body.CustomFields)
-	if err != nil {
-		handleError(w, err)
-		return
-	}
-
-	in := ticket.CreateInput{
+	out, err := s.CreateTicket(r.Context(), authmw.GetViewer(r), ticket.CreateRequest{
 		Subject:           body.Subject,
 		Description:       body.Description,
 		DescriptionFormat: descFormat,
-		SourceChannel:     channel,
+		SourceChannel:     body.SourceChannel,
 		CategoryID:        body.CategoryID,
 		TypeID:            body.TypeID,
 		ItemID:            body.ItemID,
-		Priority:          ticket.Priority(body.Priority),
-	}
-	if in.Priority == "" {
-		in.Priority = ticket.PriorityMedium
-	}
-
-	if !isGuest {
-		// A credential with no person behind it cannot be a reporter.
-		if !s.requireUserIdentity(w, r) {
-			return
-		}
-		if onBehalf {
-			if !s.fileOnBehalf(w, r, &in, body.ReporterUserID, body.ReporterEmail, body.GuestName, body.GuestPhone) {
-				return
-			}
-		} else {
-			in.ReporterUserID = &a.UserID
-		}
-	} else {
-		email := body.GuestEmail
-		in.GuestEmail = &email
-		in.GuestName = strings.TrimSpace(body.GuestName)
-		in.GuestPhone = strings.TrimSpace(body.GuestPhone)
-	}
-
-	in.TrackingPrefix = s.adminSvc.TicketPrefix(r.Context())
-	in.AutoAssign = s.Routing(r.Context(), in.CategoryID, in.TypeID)
-
-	t, err := s.tickets.Create(r.Context(), in)
+		Priority:          body.Priority,
+		ReporterUserID:    body.ReporterUserID,
+		ReporterEmail:     body.ReporterEmail,
+		GuestName:         body.GuestName,
+		GuestPhone:        body.GuestPhone,
+		CustomFields:      body.CustomFields,
+		CCs:               body.CC,
+		CCCanReply:        body.CCCanReply,
+	})
 	if err != nil {
-		if errors.Is(err, ticket.ErrValidation) {
-			Error(w, http.StatusBadRequest, "bad_request", err.Error())
-			return
-		}
-		handleError(w, err)
+		writeDoorError(w, err)
 		return
 	}
-
-	// Set any custom field values supplied on creation.
-	//
-	// Best-effort — the ticket exists and is not going to be refused over a
-	// field — but only for fields this ticket actually has. Without the
-	// check, any field id supplied on creation was stored, including one
-	// assigned to no scope and therefore offered to nobody.
-	//
-	// What is not written is not silent: each non-empty entry that was dropped
-	// comes back in the response's warnings, with a reason. The key is absent
-	// when nothing was dropped, so a response with nothing dropped is what it
-	// always was.
-	warnings, err := s.customFields.SetCreationValues(r.Context(), t.ID, t.CategoryID, t.TypeID, t.ItemID, body.CustomFields)
-	if err != nil {
-		slog.ErrorContext(r.Context(), "saving custom field values on a new ticket failed; the ticket was created without them",
-			"ticket_id", t.ID, "error", err)
-		// The values are best-effort, except that a ticket which was to hold a
-		// required one must not be answered as filed without it: that is what the
-		// required rule is for. Values are bounded, so this is a database fault.
-		if hasRequired {
-			Error(w, http.StatusInternalServerError, "internal_error",
-				"the ticket "+string(t.TrackingNumber)+" was filed but its custom field values could not be saved; check it before filing again")
-			return
-		}
-	}
-
-	// Read back, so the response carries whoever the routing assigned, as
-	// handleCreateFollowUp does. A failed read keeps the ticket as created.
-	if fresh, err := s.tickets.GetByID(r.Context(), t.ID); err == nil {
-		t = fresh
-	}
-	JSON(w, http.StatusCreated, viewerJSON(authmw.GetActor(r), createdTicket{Ticket: t, Warnings: warnings}))
-}
-
-// createdTicket is POST /tickets' 201 body: the ticket, plus the custom field
-// values that were not written. Embedded, so the ticket's own keys are exactly
-// what they were.
-type createdTicket struct {
-	ticket.Ticket
-	Warnings []customfield.Warning `json:"warnings,omitempty"`
+	JSON(w, http.StatusCreated, out)
 }
 
 // onBehalfMailPerHour is the most tickets one member of staff can file for
@@ -511,16 +323,23 @@ func (e *OnBehalfError) Refusal() string { return e.Message }
 
 // ResolveOnBehalf sets who a staff-filed ticket is for on in, from the picked
 // user (reporter_user_id) or the typed address (reporter_email), and sets
-// in.FiledBy to the actor. It is the one implementation of the #290 ruling for
-// REST and MCP, so the two cannot drift: the server resolves an address to an
-// account if one exists, otherwise the ticket is a guest ticket.
+// in.FiledBy to the actor, unless the reporter is the actor (by id, or by the
+// actor's own address, a service account's included, which the picker's lookup
+// does not return): filing for yourself is not filing on someone's behalf. It is the one implementation of the #290
+// ruling for REST and MCP, so the two cannot drift: the server resolves an
+// address to an account if one exists, otherwise the ticket is a guest ticket.
 //
-// A picked id is checked by the ticket service, the same check MCP's
-// create_ticket gets. A typed address that belongs to an account files for that
-// account; any other is filed exactly like a guest ticket (the guest creation
-// path, so the same address rules and the same link by email), which is a
-// dead end while guest submission is off, so it is refused then (#424). A name
-// (guest_name) is required for every typed address, an account's included.
+// Who a ticket can be filed for is the requester picker's rule
+// (user.Service.LookupRequesterByID, LookupRequesterByEmail): an account that is
+// not deleted, not disabled and not a service account. A picked id that fails
+// it is a 400, in one sentence for every way it can fail (nothing says which
+// ids are real). The caller's own id is exempt: naming yourself is not filing
+// for somebody else. A typed address that belongs to such an account files for that
+// account; any other, an address whose account the picker would not offer
+// among them, is filed exactly like a guest ticket (the guest creation path, so
+// the same address rules and the same link by email), which is a dead end while
+// guest submission is off, so it is refused then (#424). A name (guest_name) is
+// required for every typed address, an account's included.
 //
 // Every typed address that passes validation takes one of the caller's
 // onBehalfMailPerHour units an hour before it is resolved, then a 429 refusal
@@ -551,6 +370,20 @@ func (s *Server) ResolveOnBehalf(ctx context.Context, actorID uuid.UUID, in *tic
 	}
 	in.FiledBy = &actorID
 	if id != nil {
+		// Naming yourself is not filing for somebody else, so the picker's rule
+		// does not apply: an OAuth client's service user is no account the picker
+		// offers, and naming its own id files exactly as leaving the field out.
+		if *id == actorID {
+			in.ReporterUserID = id
+			in.FiledBy = nil
+			return nil
+		}
+		if _, err := s.users.LookupRequesterByID(ctx, *id); err != nil {
+			if errors.Is(err, user.ErrNotFound) {
+				return bad("reporter_user_id is not an account a ticket can be filed for")
+			}
+			return err
+		}
 		in.ReporterUserID = id
 		return nil
 	}
@@ -581,12 +414,26 @@ func (s *Server) ResolveOnBehalf(ctx context.Context, actorID uuid.UUID, in *tic
 			RetryAfter: taken.RetryAfter,
 		}
 	}
-	u, err := s.users.GetByEmail(ctx, addr)
+	u, err := s.users.LookupRequesterByEmail(ctx, addr)
 	switch {
 	case err == nil:
 		in.ReporterUserID = &u.ID
+		if u.ID == actorID {
+			in.FiledBy = nil
+		}
 	case errors.Is(err, user.ErrNotFound):
-		if !s.adminSvc.GuestSubmissionEnabled(ctx) {
+		// A service account is no account the picker offers, so its own address
+		// finds none: naming it is naming yourself, as naming your own id is.
+		if self, err := s.users.GetByID(ctx, actorID); err == nil && strings.EqualFold(self.Email, addr) {
+			in.ReporterUserID = &actorID
+			in.FiledBy = nil
+			return nil
+		}
+		sw, err := s.adminSvc.ReadGuestSwitches(ctx)
+		if err != nil {
+			return fmt.Errorf("reading the guest switches for a filing on someone's behalf: %w", err)
+		}
+		if !sw.Submission {
 			return &OnBehalfError{Status: http.StatusBadRequest, Code: "bad_request",
 				Message: "reporter_email has no account, and guest submission is off, so the link to the ticket could not be used"}
 		}
@@ -599,91 +446,29 @@ func (s *Server) ResolveOnBehalf(ctx context.Context, actorID uuid.UUID, in *tic
 	return nil
 }
 
-// fileOnBehalf is ResolveOnBehalf for the REST handler: it reports whether the
-// request may go on, and when it returns false it has answered.
-func (s *Server) fileOnBehalf(w http.ResponseWriter, r *http.Request, in *ticket.CreateInput,
-	id *uuid.UUID, email *string, guestName, guestPhone string) bool {
-	err := s.ResolveOnBehalf(r.Context(), authmw.GetActor(r).UserID, in, id, email, guestName, guestPhone)
-	var refusal *OnBehalfError
-	switch {
-	case errors.As(err, &refusal) && refusal.Status == http.StatusTooManyRequests:
-		tooManyAttempts(w, refusal.RetryAfter)
-		return false
-	case errors.As(err, &refusal):
-		Error(w, refusal.Status, refusal.Code, refusal.Message)
-		return false
-	case err != nil:
-		handleError(w, err)
-		return false
-	}
-	return true
-}
-
 // GET /api/v1/tickets/{id}
+//
+// The ticket is the one requireTicketAccess resolved (by UUID or tracking
+// number, in any case) and authorised: one place decides who may see a ticket,
+// for every role, and this handler neither looks it up a second time nor asks
+// again. What is read around it, and what the viewer may see of it, is the view
+// door's (Server.TicketView).
 func (s *Server) handleGetTicket(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
-
-	// Support both UUID and tracking number lookup.
-	var t ticket.Ticket
-	var err error
-	var identifier string
-	if uid, parseErr := uuid.Parse(id); parseErr == nil {
-		identifier = uid.String()
-		t, err = s.tickets.GetByID(r.Context(), uid)
-	} else {
-		identifier = strings.ToUpper(id)
-		t, err = s.tickets.GetByTrackingNumber(r.Context(), ticket.TrackingNumber(identifier))
-	}
+	out, err := s.TicketView(r.Context(), authmw.GetViewer(r), ticketFrom(r), false)
 	if err != nil {
 		handleError(w, err)
 		return
 	}
-
-	// One place decides who may see a ticket, for every role. Inlining the
-	// rule per handler is what let the reporting-user check exist here while
-	// staff scope existed nowhere.
-	ok, err := s.canViewTicket(r, t)
-	if err != nil {
-		handleError(w, err)
-		return
-	}
-	if !ok {
-		ticketNotFound(w, identifier)
-		return
-	}
-
-	views, err := s.ticketViews(r.Context(), []ticket.Ticket{t}, authmw.GetActor(r))
-	if err != nil {
-		handleError(w, err)
-		return
-	}
-	// The record a restart replaced, for the page's "SLA restarted" badge: the
-	// one-ticket read only, so a list never pays for it. Only a reopen restarts
-	// a clock (#464), so it is absent on a ticket that was never reopened.
-	if views[0].SLA != nil {
-		earlier, err := s.slaPolicies.Earlier(r.Context(), t)
-		if err != nil {
-			handleError(w, err)
-			return
-		}
-		views[0].SLA.Earlier = earlier
-	}
-	// The Requester line is staff's. A requester's response is filtered anyway
-	// (it is not on their allowed list); not building it for them avoids the
-	// lookup too.
-	views[0].Requester = s.requesterFor(r.Context(), authmw.GetActor(r), t)
-	// A closed ticket says whether it already has a follow-up (#625).
-	if s.tickets.IsClosed(t) {
-		if views[0].FollowUp, err = s.tickets.FollowUpOf(r.Context(), t.ID,
-			func(target ticket.Ticket) (bool, error) { return s.canViewTicket(r, target) }); err != nil {
-			handleError(w, err)
-			return
-		}
-	}
-	JSON(w, http.StatusOK, viewerJSON(authmw.GetActor(r), views[0]))
+	JSON(w, http.StatusOK, out)
 }
 
 // PATCH /api/v1/tickets/{id}
+//
+// Parse, build the patch, ask ticket.Service.ValidatePatch whether the whole
+// request may be applied, apply it. Who may change a priority, reclassify or
+// assign is the capability table's, asked first for every part of the request,
+// and the rest of the checks are the service's: a refused request changes
+// nothing (#421, #468).
 func (s *Server) handleUpdateTicket(w http.ResponseWriter, r *http.Request) {
 	a := authmw.GetActor(r)
 	id := ticketIDFrom(r)
@@ -707,10 +492,9 @@ func (s *Server) handleUpdateTicket(w http.ResponseWriter, r *http.Request) {
 		// 400 there instead of being dropped.
 		Priority *string `json:"priority"`
 	}
-	// No body at all is {}: nothing to change. Only here, not in DecodeJSON,
+	// No body at all is {}: nothing to change. Only here, not in decodeJSON,
 	// which every other route relies on to refuse an empty body.
-	if err := DecodeJSON(r, &body); err != nil && !errors.Is(err, io.EOF) {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeOptionalJSON(w, r, &body) {
 		return
 	}
 
@@ -718,94 +502,6 @@ func (s *Server) handleUpdateTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor := ticket.Actor{UserID: &a.UserID, Role: a.Role}
-
-	// A value that is not a priority is a malformed request, answered before
-	// anything else in it is saved. (ChangePriority checks it too, for every
-	// other caller.)
-	if body.Priority != nil && !ticket.Priority(*body.Priority).Valid() {
-		Error(w, http.StatusBadRequest, "bad_request", "priority must be one of critical, high, medium, low")
-		return
-	}
-	// Whether the caller may change a priority at all is a role question and
-	// does not depend on the ticket, so it is answered here, before any other
-	// change in the request is saved. (ChangePriority applies the same rule.)
-	if body.Priority != nil {
-		if err := ticket.CanChangePriority(actor.Role); err != nil {
-			handleError(w, err)
-			return
-		}
-	}
-
-	// A refused classification must leave the whole request unapplied, so it is
-	// checked before the status or the assignee is touched (#421). The write
-	// itself stays where it was, after those.
-	if body.CategoryID != nil {
-		if a.Role == user.RoleUser {
-			Error(w, http.StatusForbidden, "forbidden", "only staff can reclassify tickets")
-			return
-		}
-		if err := s.tickets.ValidateCTI(r.Context(), id, *body.CategoryID, body.TypeID, body.ItemID); err != nil {
-			handleError(w, err)
-			return
-		}
-		// Classification only happens to an open ticket (409 ticket_closed),
-		// asked here so a status or assignment in the same request is not
-		// saved first. The service checks again on the locked row.
-		if err := s.tickets.ValidateReclassify(r.Context(), id, body.StatusID); err != nil {
-			handleError(w, err)
-			return
-		}
-	}
-
-	// A Resolved or Closed ticket's priority cannot change, and a request that
-	// would leave the ticket in either state is refused whole: ChangePriority
-	// runs last, so without this the status or assignment ahead of it would be
-	// saved and then answered with a 409. After the 400 and the 403s above, so
-	// those win when several things are wrong.
-	if body.Priority != nil {
-		if err := s.tickets.ValidatePriorityChange(r.Context(), id, body.StatusID); err != nil {
-			handleError(w, err)
-			return
-		}
-	}
-
-	// Who the ticket may be given to is decided before the status is saved,
-	// for the same reason (#468): UpdateStatus runs first, so a 400 or 403 from
-	// the assignment after it left the status changed and an audit row
-	// written. Assign checks the same things again on the locked row.
-	//
-	// The role check covers both branches below: clear_assignee is a separate
-	// path from assignee_user_id, and guarding only one would leave a reporter
-	// able to unassign the staff member working their ticket.
-	if body.ClearAssignee || body.AssigneeUserID != nil || body.AssigneeGroupID != nil {
-		if err := ticket.CanAssign(actor.Role); err != nil {
-			handleError(w, err)
-			return
-		}
-	}
-	// The assignee is checked here, and not only by the column's foreign key,
-	// because a foreign key can only answer 500.
-	//
-	// Four things got through: an unknown id (a typo, answered with "an
-	// internal error occurred"), a deleted account (which puts the ticket
-	// straight back into the limbo that deleting a user was just fixed to
-	// avoid — it shows as unassigned and is missing from the unassigned
-	// queue), a disabled account, and a reporting user, who is not
-	// somebody work can be assigned to.
-	if !body.ClearAssignee {
-		if body.AssigneeUserID != nil {
-			if err := s.assignableUser(r.Context(), *body.AssigneeUserID); err != nil {
-				Error(w, http.StatusBadRequest, "bad_request", err.Error())
-				return
-			}
-		}
-		if body.AssigneeUserID != nil || body.AssigneeGroupID != nil {
-			if err := s.tickets.ValidateAssignment(r.Context(), body.AssigneeUserID, body.AssigneeGroupID); err != nil {
-				handleError(w, err)
-				return
-			}
-		}
-	}
 
 	// The whole request is one change: one transaction, one event (#506).
 	patch := ticket.Patch{StatusID: body.StatusID}
@@ -818,29 +514,30 @@ func (s *Server) handleUpdateTicket(w http.ResponseWriter, r *http.Request) {
 		patch.Assign = &ticket.Assignment{UserID: body.AssigneeUserID, GroupID: body.AssigneeGroupID}
 	}
 	if body.CategoryID != nil {
-		if a.Role == user.RoleUser {
-			Error(w, http.StatusForbidden, "forbidden", "only staff can reclassify tickets")
-			return
-		}
 		patch.CTI = &ticket.Classification{CategoryID: *body.CategoryID, TypeID: body.TypeID, ItemID: body.ItemID}
 	}
 	if body.Priority != nil {
 		p := ticket.Priority(*body.Priority)
 		patch.Priority = &p
 	}
+	if err := s.tickets.ValidatePatch(r.Context(), authmw.GetViewer(r), id, patch); err != nil {
+		handleError(w, err)
+		return
+	}
 	t, err := s.tickets.Update(r.Context(), id, patch, actor)
 	if err != nil {
 		handleError(w, err)
 		return
 	}
-	JSON(w, http.StatusOK, viewerJSON(authmw.GetActor(r), t))
+	JSON(w, http.StatusOK, viewerJSON(authmw.GetViewer(r), t))
 }
 
 // POST /api/v1/tickets/{id}/replies
+//
+// What a reply may say and whom it tells is ticket.ShapeReply's, and the rest is
+// the reply door's (Server.AddReply): this reads the body, calls the door and
+// answers.
 func (s *Server) handleAddReply(w http.ResponseWriter, r *http.Request) {
-	a := authmw.GetActor(r)
-	id := ticketIDFrom(r)
-
 	var body struct {
 		Body           string `json:"body"`
 		Internal       bool   `json:"internal"`
@@ -848,8 +545,7 @@ func (s *Server) handleAddReply(w http.ResponseWriter, r *http.Request) {
 		// Optional: plain (the default) or markdown. See restTextFormat.
 		Format json.RawMessage `json:"format"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	format, err := restTextFormat(body.Format)
@@ -857,60 +553,14 @@ func (s *Server) handleAddReply(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	if strings.TrimSpace(body.Body) == "" {
-		Error(w, http.StatusBadRequest, "bad_request", "body is required")
-		return
-	}
-
-	// A reply is written by somebody.
-	if !s.requireUserIdentity(w, r) {
-		return
-	}
-
-	// Internal replies are staff/admin only.
-	if body.Internal && a.Role == user.RoleUser {
-		Error(w, http.StatusForbidden, "forbidden", "only staff can post internal notes")
-		return
-	}
-
-	// notify_customer defaults to true; forced false for internal notes.
-	notifyCustomer := body.NotifyCustomer == nil || *body.NotifyCustomer
-	if body.Internal {
-		notifyCustomer = false
-	}
-
-	// Look up the reporter's email so the service can include it in the
-	// notification event payload. A lookup failure is non-fatal — we skip
-	// the email rather than rejecting the reply.
-	var reporterEmail string
-	if notifyCustomer {
-		if t, err := s.tickets.GetByID(r.Context(), id); err == nil {
-			reporterEmail = s.tickets.ReplyRecipient(r.Context(), t, ticket.Actor{UserID: &a.UserID, Role: a.Role})
-		}
-	}
-
-	reopenDays := s.adminSvc.ReopenWindowDays(r.Context())
-	reopenStatusID, err := s.reopenTargetStatusID(r.Context())
+	res, err := s.AddReply(r.Context(), authmw.GetViewer(r), ticketFrom(r), ticket.ReplyRequest{
+		Body: body.Body, Format: format, Internal: body.Internal, NotifyCustomer: body.NotifyCustomer,
+	})
 	if err != nil {
-		handleError(w, err)
+		writeDoorError(w, err)
 		return
 	}
-	if !s.requireUserIdentity(w, r) {
-		return
-	}
-	actor := ticket.Actor{UserID: &a.UserID, Role: a.Role}
-	reply, err := s.tickets.AddReply(r.Context(), id, body.Body, format, body.Internal, notifyCustomer, reporterEmail, actor, reopenDays, reopenStatusID)
-	if err != nil {
-		handleError(w, err)
-		return
-	}
-	// The list names the author; so does the reply it was just created as.
-	// A failed lookup leaves the name empty rather than failing a reply that
-	// is already stored.
-	if u, err := s.users.GetByID(r.Context(), a.UserID); err == nil {
-		reply.AuthorName = u.DisplayName
-	}
-	JSON(w, http.StatusCreated, reply)
+	JSON(w, http.StatusCreated, res)
 }
 
 // GET /api/v1/tickets/{id}/replies
@@ -923,8 +573,8 @@ func (s *Server) handleListReplies(w http.ResponseWriter, r *http.Request) {
 	}
 	// Access to the ticket is not access to the internal notes on it: the
 	// reporter may read their own thread and must still not see staff-only
-	// notes. This returned the raw rows.
-	JSON(w, http.StatusOK, ticket.VisibleReplies(replies, authmw.GetActor(r).Role))
+	// notes, nor who on the staff wrote the rest (ticket.RepliesFor).
+	JSON(w, http.StatusOK, ticket.RepliesFor(authmw.GetViewer(r), replies))
 }
 
 // POST /api/v1/tickets/{id}/resolve
@@ -936,8 +586,7 @@ func (s *Server) handleResolveTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	// An empty body is valid (resolve with no notes); anything else that does
 	// not parse is the client's mistake, not a reason to drop its notes (#421).
-	if err := DecodeJSON(r, &body); err != nil && !errors.Is(err, io.EOF) {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeOptionalJSON(w, r, &body) {
 		return
 	}
 
@@ -950,7 +599,7 @@ func (s *Server) handleResolveTicket(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	JSON(w, http.StatusOK, viewerJSON(authmw.GetActor(r), t))
+	JSON(w, http.StatusOK, viewerJSON(authmw.GetViewer(r), t))
 }
 
 // POST /api/v1/tickets/{id}/reopen
@@ -962,8 +611,10 @@ func (s *Server) handleResolveTicket(w http.ResponseWriter, r *http.Request) {
 // Resolve cannot disagree about it.
 func (s *Server) handleReopenTicket(w http.ResponseWriter, r *http.Request) {
 	a := authmw.GetActor(r)
-	if a.Role == user.RoleUser {
-		Error(w, http.StatusForbidden, "forbidden", "users cannot directly reopen tickets")
+	// The capability table's, and its words: "users cannot directly reopen
+	// tickets" for a requester; whether staff may is the policy (the service).
+	if err := capability.Require(authmw.GetViewer(r), capability.TicketReopenClosed); err != nil {
+		handleError(w, err)
 		return
 	}
 	id := ticketIDFrom(r)
@@ -981,7 +632,7 @@ func (s *Server) handleReopenTicket(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	JSON(w, http.StatusOK, viewerJSON(authmw.GetActor(r), t))
+	JSON(w, http.StatusOK, viewerJSON(authmw.GetViewer(r), t))
 }
 
 // POST /api/v1/tickets/{id}/follow-up
@@ -990,59 +641,29 @@ func (s *Server) handleReopenTicket(w http.ResponseWriter, r *http.Request) {
 // and links back to the closed one, which is left untouched. Closed is
 // terminal by default, so this is the way forward in every mode; the reopen
 // endpoint above is an alternative only where closed_reopen_policy allows it.
-// Staff and admin only, and the rule lives in
-// ticket.Service.CreateFollowUp (staff and admin) and CreateRequesterFollowUp
-// (the ticket's own requester): ErrForbidden for anyone else, ErrNotClosed for
-// a ticket that is not closed, ErrFollowUpExists for a requester's second.
+// Staff and admin, or the ticket's own requester; the rule lives in
+// ticket.Service.CreateFollowUp and CreateRequesterFollowUpKeeping (ErrForbidden for
+// anyone else, ErrNotClosed for a ticket that is not closed, ErrFollowUpExists
+// for a requester's second) and the plumbing in the follow-up door
+// (Server.CreateFollowUp).
 func (s *Server) handleCreateFollowUp(w http.ResponseWriter, r *http.Request) {
-	a := authmw.GetActor(r)
-	id := ticketIDFrom(r)
-	if !s.requireUserIdentity(w, r) {
-		return
-	}
-	actor := ticket.Actor{UserID: &a.UserID, Role: a.Role}
-	// A requester follows up their OWN closed ticket, holding to what they
-	// could set on a normal create; staff and admin copy more. Which rule is the
-	// service's (the role decides which method will accept the actor); the one
-	// thing decided here is the active-classification check it cannot make.
-	var (
-		t   ticket.Ticket
-		err error
-	)
-	// The follow-up copies the closed ticket's classification (a requester's
-	// without the item, a guest's without the type), and is routed on that.
-	orig, err := s.tickets.GetByID(r.Context(), id)
+	out, err := s.CreateFollowUp(r.Context(), authmw.GetViewer(r), ticketFrom(r))
 	if err != nil {
-		handleError(w, err)
+		writeDoorError(w, err)
 		return
 	}
-	if a.Role == user.RoleUser {
-		t, err = s.tickets.CreateRequesterFollowUp(r.Context(), id, s.adminSvc.TicketPrefix(r.Context()), followUpChannel(a), actor,
-			s.requesterClassificationOpen, s.Routing(r.Context(), orig.CategoryID, orig.TypeID)...)
-	} else {
-		t, err = s.tickets.CreateFollowUp(r.Context(), id, s.adminSvc.TicketPrefix(r.Context()), followUpChannel(a), actor,
-			s.Routing(r.Context(), orig.CategoryID, orig.TypeID)...)
-	}
-	if err != nil {
-		if errors.Is(err, ticket.ErrValidation) {
-			Error(w, http.StatusBadRequest, "bad_request", err.Error())
-			return
-		}
-		handleError(w, err)
-		return
-	}
-	// Read back, so the response carries whoever the routing assigned.
-	if fresh, err := s.tickets.GetByID(r.Context(), t.ID); err == nil {
-		t = fresh
-	}
-	JSON(w, http.StatusCreated, viewerJSON(authmw.GetActor(r), t))
+	JSON(w, http.StatusCreated, out)
 }
 
 // POST /api/v1/tickets/{id}/close
+//
+// Authorised here and not by the service (a recorded decision: the auto-close
+// scheduler has no actor), by the capability table, whose words for every caller
+// it refuses are "only admins can close tickets".
 func (s *Server) handleCloseTicket(w http.ResponseWriter, r *http.Request) {
 	a := authmw.GetActor(r)
-	if a.Role != user.RoleAdmin {
-		Error(w, http.StatusForbidden, "forbidden", "only admins can close tickets")
+	if err := capability.Require(authmw.GetViewer(r), capability.TicketClose); err != nil {
+		handleError(w, err)
 		return
 	}
 	id := ticketIDFrom(r)
@@ -1060,7 +681,7 @@ func (s *Server) handleCloseTicket(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	JSON(w, http.StatusOK, viewerJSON(authmw.GetActor(r), t))
+	JSON(w, http.StatusOK, viewerJSON(authmw.GetViewer(r), t))
 }
 
 // POST /api/v1/tickets/{id}/links
@@ -1073,8 +694,7 @@ func (s *Server) handleAddLink(w http.ResponseWriter, r *http.Request) {
 		ResolveAsDuplicate bool      `json:"resolve_as_duplicate"`
 		ResolutionNotes    string    `json:"resolution_notes"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	// The path gate authorised {id}; this request names a second ticket. Both
@@ -1105,17 +725,17 @@ func (s *Server) handleAddLink(w http.ResponseWriter, r *http.Request) {
 
 	if body.ResolveAsDuplicate {
 		// Resolve the source ticket as a duplicate of the target in one transaction.
-		t, err := s.tickets.ResolveAsDuplicate(r.Context(), sourceID, body.TargetID, body.ResolutionNotes, actor)
+		t, err := s.tickets.ResolveAsDuplicate(r.Context(), authmw.GetViewer(r), sourceID, body.TargetID, body.ResolutionNotes, actor)
 		if err != nil {
 			handleError(w, err)
 			return
 		}
-		JSON(w, http.StatusOK, viewerJSON(authmw.GetActor(r), t))
+		JSON(w, http.StatusOK, viewerJSON(authmw.GetViewer(r), t))
 		return
 	}
 
 	// Original path: just create the link.
-	if err := s.tickets.AddLink(r.Context(), sourceID, body.TargetID, ticket.LinkType(body.LinkType), actor); err != nil {
+	if err := s.tickets.AddLink(r.Context(), authmw.GetViewer(r), sourceID, body.TargetID, ticket.LinkType(body.LinkType), actor); err != nil {
 		handleError(w, err)
 		return
 	}
@@ -1148,15 +768,9 @@ func (s *Server) handleRemoveLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// And it is a staff decision to make. handleAddLink is reachable by a
-	// reporter only for two tickets they own; removal had no role check at
-	// all, so staff classification on a reporter's own ticket was theirs to
-	// undo.
+	// And it is a staff decision to make: the route is staff-and-administrators
+	// and ticket.Service.RemoveLink refuses anybody else itself.
 	a := authmw.GetActor(r)
-	if a == nil || (a.Role != user.RoleAdmin && a.Role != user.RoleStaff) {
-		Error(w, http.StatusForbidden, "forbidden", "only staff can remove a ticket link")
-		return
-	}
 
 	lt := ticket.LinkType(chi.URLParam(r, "linkType"))
 	// An unrecognized link type would otherwise delete nothing and still
@@ -1172,7 +786,7 @@ func (s *Server) handleRemoveLink(w http.ResponseWriter, r *http.Request) {
 	if a.UserID != uuid.Nil {
 		actor.UserID = &a.UserID
 	}
-	if err := s.tickets.RemoveLink(r.Context(), sourceID, targetID, lt, actor); err != nil {
+	if err := s.tickets.RemoveLink(r.Context(), authmw.GetViewer(r), sourceID, targetID, lt, actor); err != nil {
 		handleError(w, err)
 		return
 	}
@@ -1291,6 +905,13 @@ type ticketAuditEntryView struct {
 	After       map[string]any `json:"after,omitempty"`
 	// Names: see adminAuditEntryView.Names.
 	Names map[string]auditName `json:"names,omitempty"`
+
+	// Via and CredentialKind say which door the entry came through and what
+	// kind of credential opened it ("via MCP", "via API key"). There is no
+	// credential id here: which key it was is the admin audit view's to say
+	// (DESIGN, "Which door, which credential").
+	Via            string `json:"via,omitempty"`
+	CredentialKind string `json:"credential_kind,omitempty"`
 }
 
 // GET /api/v1/tickets/{id}/audit
@@ -1303,7 +924,7 @@ type ticketAuditEntryView struct {
 //
 // The RoleUser branch below, which withholds the actor of assigned/unassigned
 // entries, is therefore unreachable today. It is kept as a second safeguard
-// (assignment is staff/admin-only, see ticket.CanAssign, and nothing else on a
+// (assignment is staff/admin-only, see the ticket.assign capability cell, and nothing else on a
 // ticket discloses that actor's identity to a reporting user), so that loosening
 // the route gate by mistake does not start naming staff to requesters; the
 // same way VisibleReplies withholds internal-note authorship.
@@ -1344,7 +965,10 @@ func (s *Server) handleListTicketAudit(w http.ResponseWriter, r *http.Request) {
 	names := make(map[uuid.UUID]auditActor)
 	diffs := make([]map[string]any, 0, 2*len(entries))
 	for i, e := range entries {
-		v := ticketAuditEntryView{ID: e.ID, Action: e.Action, ActorID: e.ActorID, CreatedAt: e.CreatedAt}
+		v := ticketAuditEntryView{
+			ID: e.ID, Action: e.Action, ActorID: e.ActorID, CreatedAt: e.CreatedAt,
+			Via: e.Via, CredentialKind: e.CredentialKind,
+		}
 		// A viewer who may see follow entries always gets their before and
 		// after, redacted like any diff: an unfollowed entry written when a
 		// ticket was reassigned has the reassigning actor as its actor, and
@@ -1356,6 +980,9 @@ func (s *Server) handleListTicketAudit(w http.ResponseWriter, r *http.Request) {
 		}
 		if role == user.RoleUser && (e.Action == "assigned" || e.Action == "unassigned") {
 			v.ActorID = nil
+			// The door and the kind say how that member of staff worked (a key,
+			// the MCP surface): not for a reporting user to read either.
+			v.Via, v.CredentialKind = "", ""
 			views[i] = v
 			continue
 		}
@@ -1392,9 +1019,30 @@ func (s *Server) handleListTicketAudit(w http.ResponseWriter, r *http.Request) {
 }
 
 // GET /api/v1/tickets/{id}/links
+//
+// Links are staff data: the route is staff-and-administrators, and a staff
+// member in scope (#391) is sent only the links whose other end they may open
+// (ticket.LinksFor).
 func (s *Server) handleListLinks(w http.ResponseWriter, r *http.Request) {
-	id := ticketIDFrom(r)
-	links, err := s.tickets.ListLinks(r.Context(), id)
+	t := ticketFrom(r)
+	links, err := s.tickets.ListLinks(r.Context(), t.ID)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	links, err = ticket.LinksFor(authmw.GetViewer(r), links, func(id uuid.UUID) (bool, error) {
+		if id == t.ID {
+			return true, nil // the gate already let the request in
+		}
+		other, err := s.tickets.GetByID(r.Context(), id)
+		if errors.Is(err, ticket.ErrNotFound) {
+			return false, nil // an end that is not there is not one they can open
+		}
+		if err != nil {
+			return false, err
+		}
+		return s.canViewTicket(r, other)
+	})
 	if err != nil {
 		handleError(w, err)
 		return
@@ -1408,19 +1056,25 @@ func (s *Server) handleListLinks(w http.ResponseWriter, r *http.Request) {
 // the guest form, and the MCP tools through mcp.Router), because a follow-up is a
 // new ticket and goes through the same routing (#349). The ticket service assigns
 // the first one the assignment accepts, inside the create's transaction (#506).
-func (s *Server) Routing(ctx context.Context, categoryID uuid.UUID, typeID *uuid.UUID) []ticket.Assignment {
-	if matched, _ := s.groups.GetGroupsForTicket(ctx, categoryID, typeID); len(matched) > 0 {
+func (s *Server) Routing(ctx context.Context, categoryID uuid.UUID, typeID *uuid.UUID) ([]ticket.Assignment, error) {
+	matched, err := s.groups.GetGroupsForTicket(ctx, categoryID, typeID)
+	if err != nil {
+		// A rule that cannot be read is not "no rule": the create is refused, and
+		// no tracking number is taken, rather than filed on the fallback.
+		return nil, fmt.Errorf("routing the ticket: %w", err)
+	}
+	if len(matched) > 0 {
 		gid := matched[0].ID
-		return []ticket.Assignment{{GroupID: &gid}}
+		return []ticket.Assignment{{GroupID: &gid}}, nil
 	}
 	if gid := s.adminSvc.AutoAssignGroupID(ctx); gid != nil {
-		return []ticket.Assignment{{GroupID: gid}}
+		return []ticket.Assignment{{GroupID: gid}}, nil
 	}
 	uids := s.adminSvc.AutoAssignUserIDs(ctx)
 	if len(uids) == 0 {
-		return nil
+		return nil, nil
 	}
-	return s.roundRobin(uids)
+	return s.roundRobin(uids), nil
 }
 
 // roundRobin offers every user, rotated from the next slot. The turn is taken
@@ -1511,7 +1165,7 @@ func (s *Server) reopenTargetStatusID(ctx context.Context) (uuid.UUID, error) {
 func (s *Server) categoryIsOpen(ctx context.Context, id uuid.UUID) error {
 	cats, err := s.categories.ListCategories(ctx, true)
 	if err != nil {
-		return err
+		return classificationFault(err)
 	}
 	for _, c := range cats {
 		if c.ID == id {
@@ -1521,22 +1175,71 @@ func (s *Server) categoryIsOpen(ctx context.Context, id uuid.UUID) error {
 	return errors.New("category_id is not an active category")
 }
 
+// classificationFault is a failure to look at the classification, which is not a
+// refusal of it: ticket.ErrLookupFailed keeps the follow-up from answering it as
+// the caller's mistake.
+func classificationFault(err error) error {
+	return fmt.Errorf("checking the classification: %w: %w", ticket.ErrLookupFailed, err)
+}
+
+// followUpKeep is which levels of a closed ticket's classification a
+// requester's follow-up carries (#711): the levels the one policy lets that
+// requester see (lv), less any level the original holds that has been archived
+// since. It falls back to the deepest level still active, silently and not as a
+// refusal: an archived item keeps the type, an archived type keeps the category
+// alone. A level the original does not hold is simply not carried. With the
+// settings off that is what it always was for the levels the requester sees.
+func (s *Server) followUpKeep(ctx context.Context, orig ticket.Ticket, lv catalogue.Levels) catalogue.Levels {
+	keep := lv
+	if orig.TypeID == nil {
+		keep.Types, keep.Items = false, false
+		return keep
+	}
+	if ty, err := s.categories.GetType(ctx, *orig.TypeID); err != nil || !ty.Active {
+		return catalogue.Levels{}
+	}
+	if orig.ItemID != nil {
+		if it, err := s.categories.GetItem(ctx, *orig.ItemID); err != nil || !it.Active {
+			keep.Items = false
+		}
+	}
+	return keep
+}
+
 // requesterClassificationOpen is the creation rule a requester is held to for a
 // ticket's classification, as handleCreateTicket applies it: the category must
-// be active, and the type, when there is one, active too. A requester's
-// follow-up is a new ticket and is held to it (#349); a staff follow-up copies
-// the closed ticket's classification and is not.
-func (s *Server) requesterClassificationOpen(ctx context.Context, categoryID uuid.UUID, typeID *uuid.UUID) error {
+// be active, and the type and item, when there are any, active too. A
+// requester's follow-up is a new ticket and is held to it (#349); a staff
+// follow-up copies the closed ticket's classification and is not.
+func (s *Server) requesterClassificationOpen(ctx context.Context, categoryID uuid.UUID, typeID, itemID *uuid.UUID) error {
 	if err := s.categoryIsOpen(ctx, categoryID); err != nil {
 		return err
 	}
 	if typeID != nil {
 		ty, err := s.categories.GetType(ctx, *typeID)
+		if err != nil && !errors.Is(err, category.ErrNotFound) {
+			return classificationFault(err)
+		}
 		if err != nil || ty.CategoryID != categoryID {
 			return errors.New("type_id does not belong to category_id")
 		}
 		if !ty.Active {
 			return errors.New("type_id is not an active type")
+		}
+	}
+	if itemID != nil {
+		if typeID == nil {
+			return errors.New("item_id needs a type_id")
+		}
+		it, err := s.categories.GetItem(ctx, *itemID)
+		if err != nil && !errors.Is(err, category.ErrNotFound) {
+			return classificationFault(err)
+		}
+		if err != nil || it.TypeID != *typeID {
+			return errors.New("item_id does not belong to type_id")
+		}
+		if !it.Active {
+			return errors.New("item_id is not an active item")
 		}
 	}
 	return nil
@@ -1558,31 +1261,8 @@ func (s *Server) requesterClassificationOpen(ctx context.Context, categoryID uui
 func (s *Server) requireUserIdentity(w http.ResponseWriter, r *http.Request) bool {
 	a := authmw.GetActor(r)
 	if a == nil || a.UserID == uuid.Nil {
-		Error(w, http.StatusForbidden, "user_identity_required",
-			"this credential has no user identity, so it cannot be recorded as having acted on a ticket")
+		Error(w, http.StatusForbidden, "user_identity_required", noUserIdentityMessage)
 		return false
 	}
 	return true
-}
-
-// assignableUser reports why a user cannot be given a ticket, or nil.
-//
-// Work goes to somebody who can do it: an account that exists, is not
-// deleted, is not disabled, and belongs to staff. A reporting user is not a
-// queue.
-func (s *Server) assignableUser(ctx context.Context, id uuid.UUID) error {
-	u, err := s.users.GetByID(ctx, id)
-	if err != nil {
-		return errors.New("assignee_user_id is not a user on this help desk")
-	}
-	if u.DeletedAt != nil {
-		return errors.New("that account has been deleted")
-	}
-	if u.Disabled {
-		return errors.New("that account is disabled")
-	}
-	if u.Role == user.RoleUser {
-		return errors.New("tickets are assigned to staff, and that account is a reporting user")
-	}
-	return nil
 }

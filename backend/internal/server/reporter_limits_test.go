@@ -4,8 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil/dbenv"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -115,6 +115,9 @@ func TestCreateTicket_AReporterIsHeldToTheRoleTable(t *testing.T) {
 			"the failed request consumed a tracking number")
 	})
 
+	// Since 1.3.0 a requester writes no custom field at all after creating the
+	// ticket (403, before the body is looked at); the check that a field must be
+	// on the ticket is still held for staff (handler_custom_fields_rules_test.go).
 	t.Run("a field the ticket does not have cannot be written", func(t *testing.T) {
 		// Assigned to no scope, so it is offered to nobody and rendered
 		// nowhere — the shape an administrator uses for a field they are
@@ -129,7 +132,7 @@ func TestCreateTicket_AReporterIsHeldToTheRoleTable(t *testing.T) {
 			"/api/v1/tickets/"+tk.ID.String()+"/custom-fields",
 			map[string]string{def.ID.String(): "someone else's budget"})
 		defer res.Body.Close()
-		require.Equal(t, http.StatusBadRequest, res.StatusCode,
+		require.Equal(t, http.StatusForbidden, res.StatusCode,
 			"a value was stored against a field this ticket does not have")
 	})
 }
@@ -203,7 +206,7 @@ func latestTicketNumber(t *testing.T, h *harness) int {
 // must not be running on the shared database (#550).
 func drawTrackingNumberElsewhere(t *testing.T) {
 	t.Helper()
-	db, err := sql.Open("pgx", os.Getenv("TEST_DATABASE_URL"))
+	db, err := sql.Open("pgx", dbenv.URL(t))
 	require.NoError(t, err)
 	defer db.Close()
 	var n int64

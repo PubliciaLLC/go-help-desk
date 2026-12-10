@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -122,6 +123,38 @@ func TestHandleError_MapsSentinelsToStatus(t *testing.T) {
 			rec := httptest.NewRecorder()
 			handleError(rec, tc.err)
 			require.Equal(t, tc.wantStatus, rec.Code)
+		})
+	}
+}
+
+// A COMMIT that failed may have saved the change. The answer says so, so that a
+// person or a client looks before repeating it, and it does not show the cause.
+func TestHandleError_AnUnknownCommitSaysTheChangeMayHaveBeenSaved(t *testing.T) {
+	const want = "the change may have been saved; check before trying again"
+	unknown := fmt.Errorf("committing transaction: %w: %w", ticket.ErrCommitUnknown, errors.New("connection reset"))
+	cases := []struct {
+		name   string
+		answer func(http.ResponseWriter, error)
+		err    error
+	}{
+		{name: "handleError, a ticket create", answer: handleError, err: fmt.Errorf("creating ticket: %w", unknown)},
+		{name: "writeDoorError, the create door", answer: writeDoorError, err: fmt.Errorf("creating ticket: %w", unknown)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rr := httptest.NewRecorder()
+			tc.answer(rr, tc.err)
+			require.Equal(t, http.StatusInternalServerError, rr.Code)
+			var body struct {
+				Error struct {
+					Code    string `json:"code"`
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &body), "body: %s", rr.Body.String())
+			require.Equal(t, "outcome_unknown", body.Error.Code)
+			require.Equal(t, want, body.Error.Message)
+			require.NotContains(t, rr.Body.String(), "connection reset")
 		})
 	}
 }

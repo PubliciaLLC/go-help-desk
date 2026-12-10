@@ -142,7 +142,7 @@ func TestWebhookEvents_CarryTheTicketAttrs(t *testing.T) {
 		{"resolve as duplicate (ticket.linked and ticket.resolved both describe the source)", func(t *testing.T, h *harness) ticket.Ticket {
 			src := h.seedClassified(h.newStatus.ID)
 			other := h.seedOpen()
-			_, err := h.svc.ResolveAsDuplicate(ctx, src.ID, other.ID, "dup", staff)
+			_, err := resolveAsDuplicateAs(h.svc, ctx, src.ID, other.ID, "dup", staff)
 			require.NoError(t, err)
 			return src
 		}},
@@ -165,7 +165,7 @@ func TestWebhookEvents_CarryTheTicketAttrs(t *testing.T) {
 		{"add link", func(t *testing.T, h *harness) ticket.Ticket {
 			src := h.seedClassified(h.newStatus.ID)
 			tgt := h.seedOpen()
-			require.NoError(t, h.svc.AddLink(ctx, src.ID, tgt.ID, ticket.LinkRelatedTo, staff))
+			require.NoError(t, addLinkAs(h.svc, ctx, src.ID, tgt.ID, ticket.LinkRelatedTo, staff))
 			return src
 		}},
 	}

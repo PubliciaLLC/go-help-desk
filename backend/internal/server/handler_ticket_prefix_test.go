@@ -116,7 +116,7 @@ func TestUpdateSettings_RejectsInvalidTicketPrefix(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/settings",
+			res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/settings",
 				map[string]any{admin.KeyTicketPrefix: tc.prefix})
 			res.Body.Close()
 			require.Equal(t, http.StatusBadRequest, res.StatusCode,
@@ -125,7 +125,7 @@ func TestUpdateSettings_RejectsInvalidTicketPrefix(t *testing.T) {
 	}
 
 	// And a valid one still saves.
-	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/settings",
+	res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/settings",
 		map[string]any{admin.KeyTicketPrefix: "IT2"})
 	res.Body.Close()
 	require.Equal(t, http.StatusNoContent, res.StatusCode)

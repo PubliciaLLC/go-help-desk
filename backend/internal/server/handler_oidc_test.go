@@ -40,6 +40,10 @@ type fakeOIDCClaims struct {
 	SignWithWrong bool          // sign with a key absent from the JWKS
 	Nonce         string        // echoed into the id_token; the callback requires it to match
 	AMR           []string      // RFC 8176 authentication methods; omitted when nil
+	AuthTime      time.Time     // when the IdP authenticated the person; omitted when zero
+	// AuthTimeRaw, when set, is put into the token as auth_time exactly as given
+	// (a float, a string, ...) and AuthTime is ignored.
+	AuthTimeRaw any
 }
 
 type fakeOIDC struct {
@@ -154,6 +158,11 @@ func (i *fakeOIDC) mint(t *testing.T, c fakeOIDCClaims) string {
 	}
 	if c.AMR != nil {
 		tok.Claims.(jwt.MapClaims)["amr"] = c.AMR
+	}
+	if c.AuthTimeRaw != nil {
+		tok.Claims.(jwt.MapClaims)["auth_time"] = c.AuthTimeRaw
+	} else if !c.AuthTime.IsZero() {
+		tok.Claims.(jwt.MapClaims)["auth_time"] = c.AuthTime.Unix()
 	}
 	tok.Header["kid"] = i.keyID
 
@@ -309,7 +318,7 @@ func requireLoginRefused(t *testing.T, h *harness, resp *http.Response, expected
 // findUser returns the user with the given email, or ok=false.
 func findUser(t *testing.T, h *harness, email string) (user.User, bool) {
 	t.Helper()
-	users, err := h.userSvc.ListAdmin(context.Background(), 500, 0)
+	users, _, err := h.userSvc.SearchAdmin(context.Background(), "", "", nil, 500, 0)
 	require.NoError(t, err)
 	for _, u := range users {
 		if strings.EqualFold(u.Email, email) {
@@ -720,7 +729,7 @@ func TestOIDCCallback_DisabledUserGetsNoSession(t *testing.T) {
 		OIDCSubject: "suspended-sub",
 	})
 	require.NoError(t, err)
-	require.NoError(t, oh.userSvc.Disable(ctx, u.ID))
+	require.NoError(t, oh.userSvc.Disable(ctx, u.ID, nil))
 
 	resp := oh.login(t, fakeOIDCClaims{
 		Subject:       "suspended-sub",
@@ -913,7 +922,7 @@ func TestOIDCCallback_AdoptsByEmailWhenTheProviderBracketsTheAddress(t *testing.
 	require.NoError(t, err)
 	require.Equal(t, "bracket-sub", adopted.OIDCSubject, "the OIDC subject must be linked")
 
-	remaining, err := oh.userSvc.ListAdmin(context.Background(), 500, 0)
+	remaining, _, err := oh.userSvc.SearchAdmin(context.Background(), "", "", nil, 500, 0)
 	require.NoError(t, err)
 	userCount := 0
 	for _, u := range remaining {
@@ -952,7 +961,7 @@ func TestOIDCCallback_AdoptsByEmailWhenTheProviderQuotesTheAddress(t *testing.T)
 	require.NoError(t, err)
 	require.Equal(t, "quoted-sub", adopted.OIDCSubject, "the OIDC subject must be linked")
 
-	remaining, err := oh.userSvc.ListAdmin(context.Background(), 500, 0)
+	remaining, _, err := oh.userSvc.SearchAdmin(context.Background(), "", "", nil, 500, 0)
 	require.NoError(t, err)
 	userCount := 0
 	for _, u := range remaining {
@@ -1030,11 +1039,11 @@ func TestGetOIDCConfig_NeverReturnsClientSecret(t *testing.T) {
 	oh, cleanup := newOIDCHarness(t)
 	defer cleanup()
 
-	resp := oh.doAsAdmin(t, http.MethodGet, "/api/v1/admin/oidc", nil)
-	require.Equal(t, http.StatusOK, resp.StatusCode)
+	res, raw := signInAsAdmin(t, oh.harness).send(t, http.MethodGet, "/api/v1/admin/oidc", nil)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", raw)
 
 	var body map[string]any
-	decodeJSON(t, resp, &body)
+	require.NoError(t, json.Unmarshal(raw, &body))
 	require.Equal(t, "", body["client_secret"])
 	require.Equal(t, true, body["configured"])
 	require.Equal(t, oh.idp.clientID, body["client_id"])
@@ -1082,7 +1091,7 @@ func TestOIDCCallback_FactorVerifiedOnlyWhenTheProviderAssertsMFA(t *testing.T) 
 	require.Equal(t, "/", resp.Header.Get("Location"))
 	u, ok := findUser(t, oh.harness, "amr@test.local")
 	require.True(t, ok)
-	enrollMFA(t, ctx, oh.userSvc, u.ID) // the account now has a local factor
+	enrollMFA(t, ctx, oh.userStore, u.ID) // the account now has a local factor
 
 	for _, tc := range []struct {
 		name string
@@ -1096,6 +1105,10 @@ func TestOIDCCallback_FactorVerifiedOnlyWhenTheProviderAssertsMFA(t *testing.T) 
 		t.Run(tc.name, func(t *testing.T) {
 			c := claims
 			c.AMR = tc.amr
+			// The enrolment route asks for a fresh proof, and an OIDC sign-in
+			// without auth_time has none (C-02). The provider just
+			// authenticated the person, so say so: this test is about amr.
+			c.AuthTime = time.Now()
 			resp := oh.login(t, c)
 			require.Equal(t, http.StatusSeeOther, resp.StatusCode)
 			require.Equal(t, "/", resp.Header.Get("Location"))

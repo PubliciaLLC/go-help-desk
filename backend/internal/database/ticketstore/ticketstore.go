@@ -17,12 +17,15 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/group"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/report"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 )
 
 // Store implements ticket.Store and ticket.StatusStore.
 type Store struct {
 	q            *dbgen.Queries
+	db           *sql.DB // nil: KPI reads on q as it is (see NewWithDB)
 	replyCap     int
 	replyTimeout time.Duration
 }
@@ -68,6 +71,16 @@ func pageInt32(n int) int32 {
 
 func New(q *dbgen.Queries) *Store {
 	return &Store{q: q, replyCap: DefaultReplyCap, replyTimeout: DefaultReplyTimeout}
+}
+
+// NewWithDB is New with the handle KPI opens its read-only snapshot transaction
+// on. Without it (New, which the integration harness uses because it wraps each
+// test in a transaction over the Queries it gives every store) KPI runs on q as
+// it is, in whatever transaction q is bound to; see database.InSnapshot.
+func NewWithDB(q *dbgen.Queries, db *sql.DB) *Store {
+	s := New(q)
+	s.db = db
+	return s
 }
 
 // WithReplyLimits returns a Store with a different reply cap and time limit, for
@@ -247,6 +260,8 @@ func (s *Store) CreateReply(ctx context.Context, r ticket.Reply) error {
 		NotifyCustomer: r.NotifyCustomer,
 		CreatedAt:      r.CreatedAt,
 		BodyFormat:     string(r.BodyFormat),
+		CcID:           database.NullUUID(r.CCID),
+		ByCc:           r.ByCC,
 	})
 }
 
@@ -273,6 +288,22 @@ func (s *Store) CTIIsCoherent(ctx context.Context, categoryID uuid.UUID, typeID,
 		return false, fmt.Errorf("checking classification: %w", err)
 	}
 	return ok.Bool, nil
+}
+
+// PlacementNames reads the names behind the ids of a ticket's state in one
+// statement. A level that is not set or whose row is gone is "".
+func (s *Store) PlacementNames(ctx context.Context, st notification.TicketState) (notification.Placement, error) {
+	r, err := s.q.GetPlacementNames(ctx, dbgen.GetPlacementNamesParams{
+		CategoryID: st.CategoryID,
+		TypeID:     database.NullUUID(st.TypeID),
+		ItemID:     database.NullUUID(st.ItemID),
+		GroupID:    database.NullUUID(st.AssigneeGroupID),
+		UserID:     database.NullUUID(st.AssigneeUserID),
+	})
+	if err != nil {
+		return notification.Placement{}, fmt.Errorf("reading placement names: %w", err)
+	}
+	return notification.Placement{Category: r.Category, Type: r.TypeName, Item: r.Item, Group: r.GroupName, Assignee: r.Assignee}, nil
 }
 
 // ArchivedCTINode names the first archived level among the ids given
@@ -367,15 +398,19 @@ func (s *Store) ListReplies(ctx context.Context, ticketID uuid.UUID) ([]ticket.R
 	out := make([]ticket.Reply, len(rows))
 	for i, r := range rows {
 		out[i] = ticket.Reply{
-			ID:             r.ID,
-			TicketID:       r.TicketID,
-			AuthorID:       database.UUIDPtr(r.AuthorID),
-			AuthorName:     r.AuthorDisplayName.String,
-			Body:           r.Body,
-			BodyFormat:     ticket.TextFormat(r.BodyFormat),
-			Internal:       r.Internal,
-			NotifyCustomer: r.NotifyCustomer,
-			CreatedAt:      r.CreatedAt,
+			ID:                r.ID,
+			TicketID:          r.TicketID,
+			AuthorID:          database.UUIDPtr(r.AuthorID),
+			AuthorName:        r.AuthorDisplayName.String,
+			Body:              r.Body,
+			BodyFormat:        ticket.TextFormat(r.BodyFormat),
+			Internal:          r.Internal,
+			NotifyCustomer:    r.NotifyCustomer,
+			CreatedAt:         r.CreatedAt,
+			CCID:              database.UUIDPtr(r.CcID),
+			CCEmail:           r.CcEmail.String,
+			ByCC:              r.ByCc,
+			AuthorIsRequester: r.AuthorIsRequester,
 		}
 	}
 	return out, nil
@@ -396,6 +431,7 @@ func (s *Store) CreateAttachment(ctx context.Context, a ticket.Attachment) error
 		VirusName:       database.NullString(a.VirusName),
 		ContentMismatch: database.NullBool(a.ContentMismatch),
 		UploadedByGuest: a.UploadedByGuest,
+		CcID:            database.NullUUID(a.CCID),
 	})
 }
 
@@ -430,6 +466,8 @@ func (s *Store) GetAttachmentByID(ctx context.Context, id uuid.UUID) (ticket.Att
 		SHA256:          database.StringPtr(r.Sha256),
 		VirusName:       database.StringPtr(r.VirusName),
 		ContentMismatch: database.BoolPtr(r.ContentMismatch),
+		CCID:            database.UUIDPtr(r.CcID),
+		CCEmail:         r.CcEmail.String,
 	}, nil
 }
 
@@ -461,6 +499,8 @@ func (s *Store) ListAttachments(ctx context.Context, ticketID uuid.UUID) ([]tick
 			SHA256:          database.StringPtr(r.Sha256),
 			VirusName:       database.StringPtr(r.VirusName),
 			ContentMismatch: database.BoolPtr(r.ContentMismatch),
+			CCID:            database.UUIDPtr(r.CcID),
+			CCEmail:         r.CcEmail.String,
 		}
 	}
 	return out, nil
@@ -672,22 +712,43 @@ func (s *Store) CountStatusHistoryByStatus(ctx context.Context, id uuid.UUID) (i
 	return s.q.CountStatusHistoryByStatus(ctx, id)
 }
 
-func (s *Store) CountByStatusForReporter(ctx context.Context, statusID, userID uuid.UUID) (int64, error) {
-	return s.q.CountTicketsByStatusForReporter(ctx, dbgen.CountTicketsByStatusForReporterParams{
-		StatusID:       statusID,
-		ReporterUserID: database.NullUUID(&userID),
-	})
+// CountPerStatus, CountPerStatusForReporter and CountPerStatusForAssignee are
+// the grouped counts behind ticket.Service.StatusesWithCounts: one statement
+// each, keyed by status (a status nobody holds is absent).
+func (s *Store) CountPerStatus(ctx context.Context) (map[uuid.UUID]int64, error) {
+	rows, err := s.q.CountTicketsPerStatus(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID]int64, len(rows))
+	for _, r := range rows {
+		out[r.StatusID] = r.N
+	}
+	return out, nil
 }
 
-func (s *Store) CountByStatusForAssignee(ctx context.Context, statusID, userID uuid.UUID, groupIDs []uuid.UUID) (int64, error) {
-	if groupIDs == nil {
-		groupIDs = []uuid.UUID{}
+func (s *Store) CountPerStatusForReporter(ctx context.Context, userID uuid.UUID) (map[uuid.UUID]int64, error) {
+	rows, err := s.q.CountTicketsPerStatusForReporter(ctx, database.NullUUID(&userID))
+	if err != nil {
+		return nil, err
 	}
-	return s.q.CountTicketsByStatusForAssignee(ctx, dbgen.CountTicketsByStatusForAssigneeParams{
-		StatusID:       statusID,
-		AssigneeUserID: database.NullUUID(&userID),
-		GroupIds:       groupIDs,
-	})
+	out := make(map[uuid.UUID]int64, len(rows))
+	for _, r := range rows {
+		out[r.StatusID] = r.N
+	}
+	return out, nil
+}
+
+func (s *Store) CountPerStatusForAssignee(ctx context.Context, userID uuid.UUID) (map[uuid.UUID]int64, error) {
+	rows, err := s.q.CountTicketsPerStatusForAssignee(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID]int64, len(rows))
+	for _, r := range rows {
+		out[r.StatusID] = r.N
+	}
+	return out, nil
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -884,17 +945,175 @@ func isTimeout(err error) bool {
 
 // listFilteredAt runs ListTicketsFiltered for f exactly as it stands.
 func (s *Store) listFilteredAt(ctx context.Context, f ticket.Filter, now time.Time) (ticket.ListResult, error) {
+	p, err := s.filterParams(ctx, f, now)
+	if err != nil {
+		return ticket.ListResult{}, err
+	}
+	rows, err := s.q.ListTicketsFiltered(ctx, p)
+	if err != nil {
+		return ticket.ListResult{}, fmt.Errorf("listing filtered tickets: %w", err)
+	}
+	out := make([]ticket.Ticket, len(rows))
+	for i, r := range rows {
+		out[i] = fromRow(ticketRow(r))
+	}
+	return ticket.ListResult{Tickets: out}, nil
+}
+
+// CountFiltered is how many tickets ListFiltered would return for f, ignoring
+// Sort, Limit and Offset (#675). It never searches replies: no dashboard cell
+// searches text, and the reply arm is the expensive one.
+func (s *Store) CountFiltered(ctx context.Context, f ticket.Filter) (int64, error) {
+	return s.CountFilteredAt(ctx, f, time.Now())
+}
+
+// CountFilteredAt is CountFiltered with the instant the SLA filter judges
+// outstanding targets by, as ListFilteredAt is to ListFiltered.
+func (s *Store) CountFilteredAt(ctx context.Context, f ticket.Filter, now time.Time) (int64, error) {
+	f.SearchReplies = false
+	p, err := s.filterParams(ctx, f, now)
+	if err != nil {
+		return 0, err
+	}
+	n, err := s.q.CountTicketsFiltered(ctx, countParams(p))
+	if err != nil {
+		return 0, fmt.Errorf("counting filtered tickets: %w", err)
+	}
+	return n, nil
+}
+
+// localToday is the local date of now in tz (LocalToday). A name Postgres does
+// not know (SQLSTATE 22023, invalid_parameter_value) is ticket.ErrUnknownTimeZone.
+// It is the one place that mapping is made: the dashboard's trend and the KPI
+// reports both run it before any query that uses the zone.
+func localToday(ctx context.Context, q *dbgen.Queries, tz string, now time.Time) (report.Day, error) {
+	d, err := q.LocalToday(ctx, dbgen.LocalTodayParams{Now: now, Tz: tz})
+	if err != nil {
+		var pg *pgconn.PgError
+		if errors.As(err, &pg) && pg.Code == "22023" {
+			return report.Day{}, fmt.Errorf("local date in %q: %w", tz, ticket.ErrUnknownTimeZone)
+		}
+		return report.Day{}, fmt.Errorf("reading the local date: %w", err)
+	}
+	// The date comes back as a time at 00:00 UTC, which is what a Day is.
+	return report.Day(d), nil
+}
+
+var _ report.Store = (*Store)(nil)
+
+// Today is the local date of now in tz. It implements report.Store.
+func (s *Store) Today(ctx context.Context, tz string, now time.Time) (report.Day, error) {
+	return localToday(ctx, s.q, tz, now)
+}
+
+// VolumeByDay is the dashboard's trend (#675): for each of the 30 local days in
+// tz ending with the one that contains now, oldest first, the tickets created
+// and the tickets resolved over what f's actor may see. Only f's visibility and
+// actor are used; the visibility parameters come from filterParams, as the
+// list's and the count's do, and the SQL carries the list's own visibility
+// block. It is the KPI reports' volume query over the 30 days ending today with
+// no filters. An unknown zone is ticket.ErrUnknownTimeZone.
+func (s *Store) VolumeByDay(ctx context.Context, f ticket.Filter, tz string, now time.Time) ([]ticket.DayVolume, error) {
+	p, err := s.filterParams(ctx, f, now)
+	if err != nil {
+		return nil, err
+	}
+	today, err := localToday(ctx, s.q, tz, now)
+	if err != nil {
+		return nil, fmt.Errorf("volume by day: %w", err)
+	}
+	rows, err := s.q.TicketVolumeByDay(ctx, dbgen.TicketVolumeByDayParams{
+		Tz:                   tz,
+		FromDay:              today.Add(-29).Time(),
+		ToDay:                today.Time(),
+		Priorities:           []string{},
+		Unrestricted:         p.Unrestricted,
+		ReporterOnly:         p.ReporterOnly,
+		ExcludeReported:      p.ExcludeReported,
+		CopiedTicketIds:      p.CopiedTicketIds,
+		ActorID:              p.ActorID,
+		ScopeGroupIds:        p.ScopeGroupIds,
+		ScopeCategoryIds:     p.ScopeCategoryIds,
+		ScopeTypeIds:         p.ScopeTypeIds,
+		ScopeTypeCategoryIds: p.ScopeTypeCategoryIds,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("counting ticket volume by day: %w", err)
+	}
+	out := make([]ticket.DayVolume, len(rows))
+	for i, r := range rows {
+		out[i] = ticket.DayVolume{Day: r.Day.Format("2006-01-02"), Created: r.Created, Resolved: r.Resolved}
+	}
+	return out, nil
+}
+
+// countParams is p for CountTicketsFiltered: every field the two queries share,
+// which is all of them but the sort direction, limit and offset.
+func countParams(p dbgen.ListTicketsFilteredParams) dbgen.CountTicketsFilteredParams {
+	return dbgen.CountTicketsFilteredParams{
+		Now:                  p.Now,
+		Sla:                  p.Sla,
+		SortKey:              p.SortKey,
+		Unrestricted:         p.Unrestricted,
+		ReporterOnly:         p.ReporterOnly,
+		ExcludeReported:      p.ExcludeReported,
+		CopiedTicketIds:      p.CopiedTicketIds,
+		ActorID:              p.ActorID,
+		ScopeGroupIds:        p.ScopeGroupIds,
+		ScopeCategoryIds:     p.ScopeCategoryIds,
+		ScopeTypeIds:         p.ScopeTypeIds,
+		ScopeTypeCategoryIds: p.ScopeTypeCategoryIds,
+		Queue:                p.Queue,
+		MineGroupIds:         p.MineGroupIds,
+		StatusIds:            p.StatusIds,
+		ExcludeClosed:        p.ExcludeClosed,
+		Priorities:           p.Priorities,
+		CategoryID:           p.CategoryID,
+		TypeID:               p.TypeID,
+		ItemID:               p.ItemID,
+		AssigneeUserID:       p.AssigneeUserID,
+		AssigneeGroupID:      p.AssigneeGroupID,
+		HeldBy:               p.HeldBy,
+		AwaitingReply:        p.AwaitingReply,
+		ReopenedAfter:        p.ReopenedAfter,
+		ReporterID:           p.ReporterID,
+		RequesterPattern:     p.RequesterPattern,
+		CreatedAfter:         p.CreatedAfter,
+		CreatedBefore:        p.CreatedBefore,
+		UpdatedAfter:         p.UpdatedAfter,
+		UpdatedBefore:        p.UpdatedBefore,
+		SourceChannels:       p.SourceChannels,
+		Searching:            p.Searching,
+		TrackingPattern:      p.TrackingPattern,
+		SearchQuery:          p.SearchQuery,
+		SearchReplies:        p.SearchReplies,
+		IncludeInternal:      p.IncludeInternal,
+		ReplyCap:             p.ReplyCap,
+	}
+}
+
+// filterParams is f as the parameters ListTicketsFiltered takes, including the
+// caller's groups and what they cover, which it reads. The count query takes
+// the same through countParams, so the two are filled from one place.
+func (s *Store) filterParams(ctx context.Context, f ticket.Filter, now time.Time) (dbgen.ListTicketsFilteredParams, error) {
 	sortKey, sortDir := f.ResolvedSort()
 	p := dbgen.ListTicketsFilteredParams{
-		Now:           now,
-		Sla:           string(f.SLA),
-		SortKey:       string(sortKey),
-		SortDir:       string(sortDir),
-		Unrestricted:  f.Visibility == ticket.VisibilityAll,
-		ReporterOnly:  f.Visibility == ticket.VisibilityReporter,
-		ActorID:       f.ActorID,
-		Queue:         queueName(f.Queue),
-		ExcludeClosed: f.ExcludeClosed,
+		Now:          now,
+		Sla:          string(f.SLA),
+		SortKey:      string(sortKey),
+		SortDir:      string(sortDir),
+		Unrestricted: f.Visibility == ticket.VisibilityAll,
+		ReporterOnly: f.Visibility == ticket.VisibilityReporter,
+		// The picker's relation (design 2.8). Zero values are today's list: the
+		// caller's own tickets and no copies. Set below from the store's read.
+		ExcludeReported: !f.TakesReported(),
+		CopiedTicketIds: []uuid.UUID{},
+		ActorID:         f.ActorID,
+		Queue:           queueName(f.Queue),
+		HeldBy:          string(f.HeldBy),
+		ExcludeClosed:   f.ExcludeClosed,
+		AwaitingReply:   f.AwaitingReply,
+		ReopenedAfter:   database.NullTime(f.ReopenedAfter),
 		// Arrays are never nil: the SQL guard is cardinality(), and an absent
 		// filter is an empty array, not a NULL one.
 		StatusIds:      f.AllStatusIDs(),
@@ -929,21 +1148,22 @@ func (s *Store) listFilteredAt(ctx context.Context, f ticket.Filter, now time.Ti
 	// The caller's groups, and what those groups cover, go in as plain arrays and
 	// not as subqueries: see mine_group_ids and the scoped arms in the query for
 	// why the planner needs to be handed them. Never nil, like the other arrays.
-	// Read only for the cases that use them: the queue "mine", and staff under
+	// Read only for the cases that use them: the queues "mine" and "my_groups", and staff under
 	// scope enforcement.
+	mineGroups := f.Queue == ticket.QueueMine || f.Queue == ticket.QueueMyGroups
 	p.MineGroupIds = []uuid.UUID{}
 	p.ScopeGroupIds = []uuid.UUID{}
 	p.ScopeCategoryIds = []uuid.UUID{}
 	p.ScopeTypeCategoryIds = []uuid.UUID{}
 	p.ScopeTypeIds = []uuid.UUID{}
 	scoped := f.Visibility == ticket.VisibilityScoped
-	if f.Queue == ticket.QueueMine || scoped {
+	if mineGroups || scoped {
 		groups, err := s.q.ListGroupsForUser(ctx, f.ActorID)
 		if err != nil {
-			return ticket.ListResult{}, fmt.Errorf("listing the caller's groups: %w", err)
+			return p, fmt.Errorf("listing the caller's groups: %w", err)
 		}
 		for _, g := range groups {
-			if f.Queue == ticket.QueueMine {
+			if mineGroups {
 				p.MineGroupIds = append(p.MineGroupIds, g.ID)
 			}
 			if scoped {
@@ -954,7 +1174,7 @@ func (s *Store) listFilteredAt(ctx context.Context, f ticket.Filter, now time.Ti
 	if scoped {
 		rows, err := s.q.ListStaffScopeRows(ctx, f.ActorID)
 		if err != nil {
-			return ticket.ListResult{}, fmt.Errorf("listing the caller's group scopes: %w", err)
+			return p, fmt.Errorf("listing the caller's group scopes: %w", err)
 		}
 		for _, r := range rows {
 			if r.TypeID.Valid {
@@ -968,16 +1188,16 @@ func (s *Store) listFilteredAt(ctx context.Context, f ticket.Filter, now time.Ti
 	if r := strings.TrimSpace(f.Requester); r != "" {
 		p.RequesterPattern = sql.NullString{String: "%" + likeEscaper.Replace(r) + "%", Valid: true}
 	}
-
-	rows, err := s.q.ListTicketsFiltered(ctx, p)
-	if err != nil {
-		return ticket.ListResult{}, fmt.Errorf("listing filtered tickets: %w", err)
+	// The copied tickets are read only for a requester whose request takes them
+	// (relation cc or all, with copies on). Everything else binds an empty array.
+	if f.Visibility == ticket.VisibilityReporter && f.TakesCopied() {
+		ids, err := s.q.ListCopiedTicketIDs(ctx, f.ActorID)
+		if err != nil {
+			return p, fmt.Errorf("listing the caller's copied tickets: %w", err)
+		}
+		p.CopiedTicketIds = append(p.CopiedTicketIds, ids...)
 	}
-	out := make([]ticket.Ticket, len(rows))
-	for i, r := range rows {
-		out[i] = fromRow(ticketRow(r))
-	}
-	return ticket.ListResult{Tickets: out}, nil
+	return p, nil
 }
 
 // ReplyMatches reads, for the tickets of one page, the newest reply each matched
@@ -1039,6 +1259,10 @@ func queueName(q ticket.Queue) string {
 		return "mine"
 	case ticket.QueueUnassigned:
 		return "unassigned"
+	case ticket.QueueAssignedToMe:
+		return "assigned_to_me"
+	case ticket.QueueMyGroups:
+		return "my_groups"
 	}
 	return "any"
 }
@@ -1078,16 +1302,25 @@ func (s *Store) CreateGuestToken(ctx context.Context, id, ticketID uuid.UUID, ha
 
 // TicketByGuestToken returns ticket.ErrGuestTokenNotFound for every reason a
 // token does not resolve, so the caller has one case to answer and cannot leak
-// which one it was.
+// which one it was. A CC's link is refused here too: it is not the guest's
+// link, and answering it as one would give a CC the guest's powers. The service
+// reaches both principals through GuestLinkByToken; this guest-only form is what
+// the store's own tests pin.
 func (s *Store) TicketByGuestToken(ctx context.Context, hash string) (ticket.Ticket, error) {
-	row, err := s.q.GetTicketByGuestToken(ctx, hash)
+	t, cc, err := s.TicketAndCCByGuestToken(ctx, hash)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return ticket.Ticket{}, ticket.ErrGuestTokenNotFound
-		}
-		return ticket.Ticket{}, fmt.Errorf("resolving guest token: %w", err)
+		return ticket.Ticket{}, err
 	}
-	return fromRow(ticketRow(row)), nil
+	if cc.Valid {
+		return ticket.Ticket{}, ticket.ErrGuestTokenNotFound
+	}
+	return t, nil
+}
+
+// GuestLinkByToken is the principal-aware lookup: the ticket, and the copy row
+// when the token is a CC's own link (invalid for the guest's).
+func (s *Store) GuestLinkByToken(ctx context.Context, hash string) (ticket.Ticket, uuid.NullUUID, error) {
+	return s.TicketAndCCByGuestToken(ctx, hash)
 }
 
 func (s *Store) TouchGuestToken(ctx context.Context, hash string) error {

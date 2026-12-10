@@ -125,8 +125,8 @@ func TestSetValues_HoldsTheFieldToItsOwnLimit(t *testing.T) {
 	require.NoError(t, err)
 	tk := uuid.New()
 
-	require.NoError(t, svc.SetValues(ctx, tk, map[uuid.UUID]string{d.ID: chars(100, "é")}), "exactly its own limit")
-	err = svc.SetValues(ctx, tk, map[uuid.UUID]string{d.ID: chars(101, "é")})
+	require.NoError(t, svc.WriteValues(ctx, tk, map[uuid.UUID]string{d.ID: chars(100, "é")}), "exactly its own limit")
+	err = svc.WriteValues(ctx, tk, map[uuid.UUID]string{d.ID: chars(101, "é")})
 	require.ErrorIs(t, err, customfield.ErrValidation)
 	require.Contains(t, err.Error(), "100", "the message names the limit that applies")
 	require.NotContains(t, err.Error(), "255")
@@ -149,7 +149,7 @@ func TestOwnLimit_AtTheCreationDoors(t *testing.T) {
 	require.NoError(t, f.svc.CheckGuestValues(ctx, f.cat, map[string]string{d.ID.String(): chars(100, "a")}))
 	require.ErrorIs(t, f.svc.CheckGuestValues(ctx, f.cat, map[string]string{d.ID.String(): chars(101, "a")}), customfield.ErrValidation)
 
-	w, err := f.svc.SetCreationValues(ctx, uuid.New(), f.cat, nil, nil, map[string]string{d.ID.String(): chars(101, "a")})
+	w, err := f.svc.SetCreationValues(ctx, staffV, uuid.New(), f.cat, nil, nil, map[string]string{d.ID.String(): chars(101, "a")})
 	require.NoError(t, err)
 	require.Equal(t, []customfield.Warning{{FieldID: d.ID.String(), Reason: customfield.ReasonTooLong}}, w)
 }
@@ -164,19 +164,19 @@ func TestLoweredLimit_LeavesStoredValuesAndDoesNotRecheckAnUnchangedOne(t *testi
 	require.NoError(t, err)
 	tk := uuid.New()
 	old := chars(200, "a")
-	require.NoError(t, svc.SetValues(ctx, tk, map[uuid.UUID]string{d.ID: old}))
+	require.NoError(t, svc.WriteValues(ctx, tk, map[uuid.UUID]string{d.ID: old}))
 
 	_, err = svc.PatchFieldDef(ctx, d.ID, customfield.FieldDefPatch{MaxLength: ip(100)}, nil)
 	require.NoError(t, err, "lowering below an existing value is allowed")
 	require.Equal(t, old, store.values[[2]uuid.UUID{tk, d.ID}], "and the value stays")
 
-	require.NoError(t, svc.SetValues(ctx, tk, map[uuid.UUID]string{d.ID: old}), "the same value again is not re-checked")
+	require.NoError(t, svc.WriteValues(ctx, tk, map[uuid.UUID]string{d.ID: old}), "the same value again is not re-checked")
 	require.Equal(t, old, store.values[[2]uuid.UUID{tk, d.ID}])
 
-	require.ErrorIs(t, svc.SetValues(ctx, tk, map[uuid.UUID]string{d.ID: chars(150, "b")}), customfield.ErrValidation,
+	require.ErrorIs(t, svc.WriteValues(ctx, tk, map[uuid.UUID]string{d.ID: chars(150, "b")}), customfield.ErrValidation,
 		"a changed value is held to the new limit")
-	require.NoError(t, svc.SetValues(ctx, tk, map[uuid.UUID]string{d.ID: chars(90, "b")}))
-	require.ErrorIs(t, svc.SetValues(ctx, uuid.New(), map[uuid.UUID]string{d.ID: old}), customfield.ErrValidation,
+	require.NoError(t, svc.WriteValues(ctx, tk, map[uuid.UUID]string{d.ID: chars(90, "b")}))
+	require.ErrorIs(t, svc.WriteValues(ctx, uuid.New(), map[uuid.UUID]string{d.ID: old}), customfield.ErrValidation,
 		"on another ticket it is a new value")
 }
 
@@ -248,16 +248,4 @@ func entriesByAction(all []audit.Entry, action string) []audit.Entry {
 		}
 	}
 	return out
-}
-
-// joiningFake keeps its stored values where SetValues put them, so a test can
-// say what a ticket holds.
-func (f joiningFake) ListValuesForTicket(_ context.Context, ticket uuid.UUID) ([]customfield.TicketFieldValue, error) {
-	var out []customfield.TicketFieldValue
-	for k, v := range f.values {
-		if k[0] == ticket {
-			out = append(out, customfield.TicketFieldValue{TicketID: ticket, FieldDefID: k[1], Value: v})
-		}
-	}
-	return out, nil
 }

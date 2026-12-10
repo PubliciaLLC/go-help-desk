@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
@@ -66,7 +67,7 @@ const (
 	// three above. It is identified by name, matching how
 	// lifecycleAllowsReply already compares Resolved/Closed. Known
 	// consequence, accepted: an admin who renames the status stops future
-	// SLA pauses (see sla.Elapsed and applyStatusTimestamps). Documented in
+	// SLA pauses (see sla.ElapsedFrom and applyStatusTimestamps). Documented in
 	// DESIGN.md → SLA Tracking → Timer Mechanics (#263).
 	StatusNamePending = "Pending"
 )
@@ -227,7 +228,7 @@ type Ticket struct {
 	// PendingSince is when the ticket entered its current Pending interval; nil
 	// when it is not Pending. SLAPausedSeconds is the sum of every Pending
 	// interval that has already closed. Both are maintained by
-	// applyStatusTimestamps and read by sla.Elapsed; nothing else writes them.
+	// applyStatusTimestamps and read by sla.ElapsedFrom; nothing else writes them.
 	// Staff and administrators only on the wire (see requester_view.go).
 	PendingSince     *time.Time `json:"pending_since,omitempty"`
 	SLAPausedSeconds int64      `json:"sla_paused_seconds"`
@@ -274,6 +275,29 @@ type Reply struct {
 	Internal       bool       `json:"internal"`
 	NotifyCustomer bool       `json:"notify_customer"`
 	CreatedAt      time.Time  `json:"created_at"`
+	// CCID is the copy row a reply by a copy recipient was written with. It is a
+	// link for display: the side is ByCC, which is fixed at write, so removing
+	// the row clears CCID and leaves the side alone (M7).
+	CCID *uuid.UUID `json:"-"`
+	// CCEmail is the copy's address, as it was when the reply was written. Staff
+	// see it; nobody else is given it.
+	CCEmail string `json:"-"`
+	// ByCC is true when a copy recipient wrote the reply. Set at write, never changed.
+	ByCC bool `json:"-"`
+	// AuthorIsRequester is true when the reply's author is the ticket's reporter:
+	// the account that asked. Read with the reply, never sent as a key.
+	AuthorIsRequester bool `json:"-"`
+	// CopyRecipient is what a viewer is told about the copy that wrote the reply:
+	// nil for a reply nobody copied wrote. It is set by the view, per viewer, and
+	// never stored.
+	CopyRecipient *CopyRecipient `json:"copy_recipient"`
+}
+
+// CopyRecipient says a reply was written by a copy recipient. Email is set only
+// for staff; Self is true when the viewer is that copy.
+type CopyRecipient struct {
+	Email string `json:"email,omitempty"`
+	Self  bool   `json:"self"`
 }
 
 // Attachment stores file metadata. Bytes live on disk at StoragePath.
@@ -291,6 +315,14 @@ type Attachment struct {
 	// clients.
 	UploadedByGuest bool      `json:"-"`
 	CreatedAt       time.Time `json:"created_at"`
+
+	// CCID is the copy row a copy uploaded the file through (WP-20), nil for
+	// the requester, staff and a guest's own link. CCEmail is that row's
+	// address, read from the row when the file is written. Neither is sent to
+	// clients: an address is never shown to a customer, and the row is not a
+	// thing a customer may name.
+	CCID    *uuid.UUID `json:"-"`
+	CCEmail string     `json:"-"`
 
 	// What the upload actually was, recorded when it arrived. All three are
 	// pointers because nil is a fact: the file predates the inspection, and
@@ -567,10 +599,6 @@ type AttachmentProviderVerdict struct {
 // wants one consistent series should set the prefix back to OHD.
 const DefaultTrackingPrefix = "GHD"
 
-// maxTrackingPrefixLen bounds the prefix. Tracking numbers are quoted in
-// emails, webhooks and customer correspondence, and are searched by prefix.
-const maxTrackingPrefixLen = 8
-
 // trackingPrefixPattern is what a prefix may contain. Uppercase letters and
 // digits only: a prefix with a hyphen would make "GHD-X-2026-000001" ambiguous
 // to split, and lowercase would make tracking numbers inconsistent with every
@@ -707,7 +735,21 @@ var (
 	// wrong. A ticket needs a reporter or a guest address and this one has
 	// neither any more. 409.
 	ErrReporterDeleted = errors.New("the account that reported this ticket has been deleted")
+	// ErrUnknownTimeZone is a time zone name Postgres does not know (#675). The
+	// store maps SQLSTATE 22023 to it, so the zone is checked by the database
+	// that will use it and not by a copy of the zone data in the binary. 400.
+	ErrUnknownTimeZone = errors.New("unknown time zone")
 )
+
+// DayVolume is one local day of the dashboard's volume trend (#675): the tickets
+// created on it and the tickets whose current resolution (resolved_at, or
+// closed_at when never resolved) falls on it. Day is the local date,
+// "YYYY-MM-DD".
+type DayVolume struct {
+	Day      string `json:"date"`
+	Created  int64  `json:"created"`
+	Resolved int64  `json:"resolved"`
+}
 
 // The three values of the closed_reopen_policy setting (#349): whether a Closed
 // ticket can be force-reopened at all and, if so, by whom.
@@ -769,10 +811,10 @@ func reopenRefusal(policy string) error {
 		"create a follow-up ticket instead"}
 }
 
-// closedRefusal is the one place that says a Closed ticket accepts no write
-// from its requester. lifecycleAllowsReply (replies and uploads, guest and
-// account holder) and CanRequesterWrite (everything else a requester can do)
-// both ask it, so the rule cannot be spelled two ways.
+// closedRefusal says a Closed ticket accepts no reply or upload from its
+// requester. lifecycleAllowsReply (replies and uploads, guest and account
+// holder) asks it on the row it read; refuseRequesterOnClosed asks the same
+// question again on the locked row, inside the transaction that writes.
 func closedRefusal(status Status) error {
 	if status.Name == StatusNameClosed {
 		return ErrClosed
@@ -780,35 +822,31 @@ func closedRefusal(status Status) error {
 	return nil
 }
 
-// CanUserUpdate returns nil if the actor may modify this ticket.
-// Rules:
-//   - Admins and staff: always allowed (staff permission scoping is enforced
-//     at the service layer, not here).
-//   - Users: allowed only on their own tickets, and only while the ticket is
-//     not Closed. If the ticket is Resolved, the reopen window must not have
-//     expired.
-func CanUserUpdate(t Ticket, u user.User, status Status, reopenWindowDays int) error {
-	if u.Role == user.RoleAdmin || u.Role == user.RoleStaff {
-		return nil
-	}
-	// User role from here down.
-
-	// Ownership. This comment promised the rule for a long time while the code
-	// did not implement it, and the HTTP layer did not compensate: a reporting
-	// user could post into any ticket by id. The handlers now gate on
-	// visibility too, and this is the second line — a domain rule its callers
-	// already believed they were getting.
-	//
-	// A guest ticket has no reporter user, so no signed-in reporting user owns
-	// it.
-	if t.ReporterUserID == nil || *t.ReporterUserID != u.ID {
+// CanAccessUpdate is the reply door's rule for one ticket, as the persona the
+// caller reaches it by (a: the Access the per-ticket check gave). Staff and administrators are not asked (scope was decided
+// by Access). A copy is asked the lifecycle rule like a requester, but a copy
+// at read is refused: copies that cannot write are refused here, before any
+// lifecycle check, so a read-only copy learns nothing about the ticket's state.
+func CanAccessUpdate(t Ticket, a Access, status Status, reopenWindowDays int) error {
+	if !a.Open {
 		return ErrForbidden
 	}
-
-	return lifecycleAllowsReply(t, status, reopenWindowDays)
+	switch a.Persona {
+	case capability.Staff, capability.Admin:
+		return nil
+	case capability.Requester:
+		return lifecycleAllowsReply(t, status, reopenWindowDays)
+	case capability.CC:
+		if a.CCAccess == CCRead {
+			return ErrForbidden
+		}
+		return lifecycleAllowsReply(t, status, reopenWindowDays)
+	}
+	return ErrForbidden
 }
 
-// CanGuestUpdate is CanUserUpdate without the ownership comparison.
+// CanGuestUpdate is the lifecycle rule for a guest reply: the rules that hold
+// whoever is asking, with no ownership comparison.
 //
 // A guest holds a token that names one ticket, so ownership was decided before
 // this is reached — there is nothing here to compare, since a guest ticket has
@@ -816,7 +854,7 @@ func CanUserUpdate(t Ticket, u user.User, status Status, reopenWindowDays int) e
 // closed to the customer who opened it too, and the reopen window does not
 // widen because the reply arrived by link rather than by login.
 //
-// Separate from CanUserUpdate rather than a flag on Actor because skipping an
+// Separate from CanAccessUpdate rather than a flag on Actor because skipping an
 // ownership check is not something a caller should be able to ask for by
 // setting a struct field. One function, one call site.
 func CanGuestUpdate(t Ticket, status Status, reopenWindowDays int) error {
@@ -839,25 +877,6 @@ func lifecycleAllowsReply(t Ticket, status Status, reopenWindowDays int) error {
 		if time.Now().After(deadline) {
 			return ErrReopenWindowClosed
 		}
-	}
-	return nil
-}
-
-// CanAssign returns nil if the actor with the given role may set or clear a
-// ticket's assignee.
-//
-// DESIGN.md gives assignment to Staff ("Assign tickets to any staff member or
-// group"); the User row covers creating, viewing and updating their own
-// tickets and says nothing about assignment. Being able to see a ticket is a
-// separate question from being able to direct work on it — the subtree
-// middleware answers the first, this answers the second.
-//
-// Deliberately a predicate rather than a check inside Service.Assign: routing
-// rules auto-assign on create via SystemActor, and authorisation belongs to
-// the caller, as it does for CanTransitionStatus.
-func CanAssign(role user.Role) error {
-	if role == user.RoleUser {
-		return ErrForbidden
 	}
 	return nil
 }

@@ -340,6 +340,45 @@ func (q *Queries) RemoveGroupScope(ctx context.Context, arg RemoveGroupScopePara
 	return result.RowsAffected()
 }
 
+const staffScopeForUser = `-- name: StaffScopeForUser :many
+SELECT gm.group_id, gs.category_id, gs.type_id
+FROM group_members gm LEFT JOIN group_scopes gs ON gs.group_id = gm.group_id
+WHERE gm.user_id = $1 ORDER BY gm.group_id
+`
+
+type StaffScopeForUserRow struct {
+	GroupID    uuid.UUID     `json:"group_id"`
+	CategoryID uuid.NullUUID `json:"category_id"`
+	TypeID     uuid.NullUUID `json:"type_id"`
+}
+
+// Everything the request viewer needs of a staff member's scope in one
+// statement: every group they belong to, each joined to the Category/Type pairs
+// that group covers. A group with no scope is one row whose category_id is NULL,
+// so membership is not lost.
+func (q *Queries) StaffScopeForUser(ctx context.Context, userID uuid.UUID) ([]StaffScopeForUserRow, error) {
+	rows, err := q.db.QueryContext(ctx, staffScopeForUser, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StaffScopeForUserRow
+	for rows.Next() {
+		var i StaffScopeForUserRow
+		if err := rows.Scan(&i.GroupID, &i.CategoryID, &i.TypeID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateGroup = `-- name: UpdateGroup :exec
 UPDATE groups SET name = $2, description = $3 WHERE id = $1
 `

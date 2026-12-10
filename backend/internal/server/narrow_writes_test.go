@@ -33,8 +33,9 @@ func TestSetPassword_DoesNotWriteBackAnOldRole(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	require.NoError(t, h.userSvc.SetRole(ctx, target.ID, user.RoleUser))
-	require.NoError(t, h.userSvc.SetPassword(ctx, target.ID, "a-newer-passphrase"))
+	require.NoError(t, h.userSvc.SetRole(ctx, target.ID, user.RoleUser, nil))
+	_, err = h.userSvc.SetPassword(ctx, target.ID, "a-newer-passphrase", h.currentProof(t, target.ID), false)
+	require.NoError(t, err)
 
 	stored, err := h.userSvc.GetByIDAdmin(ctx, target.ID)
 	require.NoError(t, err)
@@ -58,8 +59,8 @@ func TestConfirmMFAEnrollment_DoesNotWriteBackAnOldRole(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	require.NoError(t, h.userSvc.SetRole(ctx, target.ID, user.RoleUser))
-	enrollMFA(t, ctx, h.userSvc, target.ID)
+	require.NoError(t, h.userSvc.SetRole(ctx, target.ID, user.RoleUser, nil))
+	enrollMFA(t, ctx, h.userStore, target.ID)
 
 	stored, err := h.userSvc.GetByIDAdmin(ctx, target.ID)
 	require.NoError(t, err)
@@ -89,7 +90,7 @@ func TestFederatedSignIn_DoesNotWriteBackAnOldRoleOrPassword(t *testing.T) {
 
 	// An administrator deals with the account: demote, then reset the
 	// password.
-	require.NoError(t, h.userSvc.SetRole(ctx, target.ID, user.RoleUser))
+	require.NoError(t, h.userSvc.SetRole(ctx, target.ID, user.RoleUser, nil))
 	require.NoError(t, h.userSvc.AdminSetPassword(ctx, target.ID, "the-reset-passphrase", nil))
 
 	// And then they sign in again through the identity provider.

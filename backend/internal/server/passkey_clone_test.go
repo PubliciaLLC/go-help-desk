@@ -7,8 +7,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
 
@@ -45,8 +47,12 @@ func signInWithKey(t *testing.T, h *harness, s *session, key *testutil.SoftKey, 
 	require.NoError(t, json.Unmarshal(body, &opts))
 
 	handle := [16]byte(h.staffID)
-	return s.send(t, http.MethodPost, "/api/v1/auth/local/passkey/finish",
+	res, body = s.send(t, http.MethodPost, "/api/v1/auth/local/passkey/finish",
 		json.RawMessage(key.Assert(t, opts.PublicKey.Challenge, handle[:], counter)))
+	// A sign-in records the key's last use in the background, on the harness's
+	// one connection. Wait for it here, so no test query can meet it.
+	h.srv.WaitBackgroundForTest()
+	return res, body
 }
 
 // keepLastCookies does what a browser does with two Set-Cookie headers for one
@@ -137,4 +143,50 @@ func TestPasskeySignIn_CloneRefusalSurvivesTheClientHangingUp(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, entries, 1, "hanging up suppressed the audit entry")
 	require.Equal(t, "passkey_clone_suspected", entries[0].Action)
+}
+
+// connectionEntriesOf is the connections_revoked entries on the account:
+// connection_reason of each and whether it names an actor.
+func connectionEntriesOf(t *testing.T, h *harness, owner uuid.UUID) []string {
+	t.Helper()
+	rows, err := h.tx.Query(`SELECT after->>'connection_reason', actor_id IS NOT NULL FROM audit_log
+		WHERE entity_type = 'user' AND entity_id = $1 AND action = 'connections_revoked' ORDER BY created_at`, owner)
+	require.NoError(t, err)
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var reason string
+		var actor bool
+		require.NoError(t, rows.Scan(&reason, &actor))
+		if actor {
+			reason += " (actor)"
+		}
+		out = append(out, reason)
+	}
+	require.NoError(t, rows.Err())
+	return out
+}
+
+func connectionCount(t *testing.T, h *harness, owner uuid.UUID) int {
+	t.Helper()
+	var n int
+	require.NoError(t, h.tx.QueryRow(`SELECT count(*) FROM oauth_grants WHERE user_id = $1`, owner).Scan(&n))
+	return n
+}
+
+// Whoever holds the other copy of the key may have approved an assistant from a
+// session of their own. The refusal ends the account's connections with its
+// sessions, says so with its own reason, and names no actor: the server
+// decided.
+func TestPasskeySignIn_SuspectedCloneEndsConnections(t *testing.T) {
+	h, s, key := cloneHarness(t, 5)
+	mintConnection(t, h, h.staffID, user.RoleStaff, "tickets:read")
+	require.Equal(t, 1, connectionCount(t, h, h.staffID))
+
+	res, body := signInWithKey(t, h, s, key, 5)
+	require.Equal(t, http.StatusUnauthorized, res.StatusCode, "body: %s", body)
+
+	require.Zero(t, connectionCount(t, h, h.staffID), "the connection outlived a suspected clone")
+	require.Zero(t, sessionCount(t, h))
+	require.Equal(t, []string{"passkey_suspect"}, connectionEntriesOf(t, h, h.staffID))
 }

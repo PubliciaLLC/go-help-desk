@@ -11,8 +11,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
-	"github.com/publiciallc/go-help-desk/backend/internal/mcp"
 )
 
 // MCP list_tickets takes the filters GET /tickets takes, through the same
@@ -152,7 +152,7 @@ func TestMCP_ListTickets_RequesterKeyCannotUseStaffOnlyFilters(t *testing.T) {
 	}
 	for _, tr := range mcpTransports {
 		t.Run(tr.name, func(t *testing.T) {
-			c := tr.open(t, h, h.userKey)
+			c := tr.open(t, h, h.asRequester)
 			for name, args := range staffOnly {
 				t.Run(name, func(t *testing.T) {
 					logs := &syncBuffer{}
@@ -273,10 +273,9 @@ func TestMCP_ListTickets_SLAFilterWorksWhenTrackingIsOn(t *testing.T) {
 	defer cleanup()
 	newListFixture(t, h)
 
-	on := mcp.New(h.ticketSvc, func(context.Context) string { return "GHD" }, h.srv, h.categorySvc, h.srv, h.srv).
-		WithSLAEnabled(func(context.Context) (bool, error) { return true, nil })
-	c := openMCPOn(t, h, h.apiKey, on)
-	defer c.closeBody()
+	// The door reads the setting (MCP has no copy of it), so this is the switch.
+	require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeySLAEnabled, true))
+	c := mcpTransports[0].open(t, h, h.apiKey)
 
 	ids, refusal := mcpList(t, c, map[string]any{"sla": "breached"})
 	require.Empty(t, refusal)
@@ -287,7 +286,8 @@ func TestMCP_ListTickets_SLAFilterWorksWhenTrackingIsOn(t *testing.T) {
 	require.Len(t, ids, 8)
 }
 
-// The page size is unchanged: 20 unless asked, at most 100.
+// The page size is unchanged: 20 unless asked, at most 100 (the door's, for a
+// viewer that came through MCP).
 func TestMCP_ListTickets_LimitIsUnchanged(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()

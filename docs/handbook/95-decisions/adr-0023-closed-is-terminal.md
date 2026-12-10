@@ -1,0 +1,87 @@
+---
+title: "ADR-0023: Closed is terminal by default, and a requester can never reopen it"
+type: adr
+area: decisions
+owner_area: backend
+status: draft
+verified_at: 886631b18f9ba3a9c5a949dc7a1539b284799d34
+reviewed_by: ""
+code_sources:
+  - backend/internal/domain/ticket/ticket.go
+  - backend/internal/domain/ticket/service.go
+  - backend/internal/server/handler_closed_readonly_test.go
+  - backend/internal/server/handler_closed_mcp_test.go
+design_sections:
+  - "Closed is terminal and read-only"
+migrations: []
+openapi_tags:
+  - "Tickets"
+  - "Guest"
+aliases: [ADR-0023, closed is terminal, closed_reopen_policy]
+---
+# ADR-0023: Closed is terminal by default, and a requester can never reopen it
+
+- **Decision status:** Proposed
+- **Date:** not recorded (DESIGN says the rule was "Decided in #349" and gives no day)
+- **Decided by:** not recorded
+
+## Context
+
+Before this rule, two surfaces decided whether a Closed ticket could be reopened, and they decided differently. The earlier incident, GHSA-2x4f-j4jv-m2cm, came from that split: the rule was enforced on one path and not on another. DESIGN makes a Closed ticket an archive and puts the one rule in a single predicate. The predicate's own comment records the incident. (spec: DESIGN.md, section "Closed is terminal and read-only") (src: backend/internal/domain/ticket/ticket.go#CanForceReopen)
+
+## Decision
+
+A Closed ticket is terminal by default. Requesters and guests can only read it, and their one way forward is a follow-up, which is a new ticket linked to the old one. Staff and administrators cannot reopen a Closed ticket unless the instance setting `closed_reopen_policy` allows their role. The setting has three values: `off` (the default), `admin` and `staff_admin`. An unset, unreadable or unrecognised value is `off`. (src: backend/internal/domain/admin/service.go#Service.ClosedReopenPolicy) (spec: DESIGN.md, section "Closed is terminal and read-only")
+
+Every way out of Closed asks the same predicate on the locked row. The ways are the reopen endpoint, a status change, Resolve, and Resolve as duplicate. The MCP `update_ticket_status` tool calls the same status change, so it is covered too. `CanForceReopen` returns false for a requester in every mode. The policy is read after the row lock is taken, through `Service.forceReopenGate`, and not earlier. (src: backend/internal/domain/ticket/ticket.go#CanForceReopen) (src: backend/internal/domain/ticket/service.go#Service.forceReopenGate)
+
+## Alternatives rejected
+
+- Per-handler checks. Each surface deciding the rule on its own is how the earlier incident happened, so the rule lives in one predicate. Inferred from the stated rule: the service decides it, not each handler, and the predicate is `CanForceReopen`. (src: backend/internal/domain/ticket/ticket.go#CanForceReopen) (spec: DESIGN.md, section "Closed is terminal and read-only")
+- Telling a requester about the setting. A requester gets the `403` they always had, and the setting is never mentioned to them. (spec: DESIGN.md, section "Closed is terminal and read-only")
+- A permissive default. Inferred from the stated rule: an unreadable or unknown policy is `off`, never a permissive value. (src: backend/internal/domain/admin/service.go#Service.ClosedReopenPolicy)
+
+Related: [[adr-0002-close-skips-transition-check]] covers `Close`, which moves a ticket into Closed. This ADR governs leaving Closed.
+
+The comment on `CanForceReopen` names `Service.forceReopenPolicy`. The method is `Service.forceReopenGate`, so the comment is stale. (src: backend/internal/domain/ticket/service.go#Service.forceReopenGate)
+
+## Consequences
+
+- A requester can never reopen or change a Closed ticket, whatever the instance setting says. Their follow-up is the path forward.
+- Staff are refused by default, with a `409 ticket_closed` whose message says why. Administrators can reopen only when the setting allows it.
+- The refusal depends on who asks. A guest's write gets the generic `404`. An account holder's reply or upload gets `409 ticket_closed`. A staff action gets `403`. (src: backend/internal/server/respond.go#handleError)
+- A forced reopen writes `forced_reopen: true` and the policy into the audit entry. (src: backend/internal/domain/ticket/service.go#forcedAudit)
+- The requester check runs again on the locked row for replies and uploads, through `refuseRequesterOnClosed`, so a ticket closed while the request waited is still refused. (src: backend/internal/domain/ticket/service.go#Service.addReply) (src: backend/internal/domain/ticket/service.go#Service.CreateAttachment)
+- Priority cannot change on a Resolved or Closed ticket either. The ADR's reclassification rule is one case of this. (spec: DESIGN.md, section "Closed is terminal and read-only")
+- The policy is read on every request and never cached, so a change applies to the next request. (spec: DESIGN.md, section "Closed is terminal and read-only")
+- Reclassifying a Resolved or Closed ticket is refused in every mode.
+
+## Tests that pin it
+
+- (test: backend/internal/server/handler_closed_readonly_test.go#TestClosedIsTerminalOverREST): a Closed ticket is terminal over REST.
+- (test: backend/internal/server/handler_closed_mcp_test.go#TestMCP_ClosedIsReadOnlyForRequestersAndTerminalForEveryone): over MCP, a Closed ticket is read-only for requesters and terminal for everyone.
+
+## Do not "fix"
+
+- Do not add a per-handler check for reopen, status change, Resolve or duplicate. Each new path must call `CanForceReopen` through the gate, so the rule stays in one place.
+- Do not let a requester reopen a Closed ticket, even under a permissive setting. `CanForceReopen` refuses the requester role in every mode on purpose.
+- Do not read the policy before the row lock is taken. A policy read before the lock can be out of date at the moment of the write.
+- Do not change the unset or unrecognised policy from `off`.
+
+## What would reverse it
+
+A new ADR that supersedes this one. The setting's three values and their defaults are the decision. Changing the default, or letting requesters reopen, is a change of the rule and needs its own ADR and an upgrade note.
+
+## Sources
+
+- (spec: DESIGN.md, section "Closed is terminal and read-only")
+- (src: backend/internal/domain/ticket/ticket.go#CanForceReopen)
+- (src: backend/internal/domain/ticket/service.go#Service.forceReopenGate)
+- (src: backend/internal/domain/ticket/service.go#Service.updateStatusInTx)
+- (src: backend/internal/domain/ticket/service.go#Service.resolveInTx)
+- (src: backend/internal/domain/ticket/service.go#Service.Reopen)
+- (src: backend/internal/domain/ticket/service.go#Service.addReply)
+- (src: backend/internal/domain/ticket/service.go#Service.CreateAttachment)
+- (src: backend/internal/mcp/server.go#Server.handleUpdateTicketStatus)
+- (src: backend/internal/domain/ticket/ticket.go#closedRefusal)
+- (src: backend/internal/domain/ticket/ticket.go#lifecycleAllowsReply)

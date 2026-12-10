@@ -1,11 +1,14 @@
 package server_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 )
 
 // An API key acts at its owner's identity. Before this guard a leaked key was
@@ -284,11 +287,11 @@ func TestMachineCredential_CannotChangeAuthCriticalSettings(t *testing.T) {
 			"auth-critical setting %v must be refused", body)
 	}
 
-	// Ordinary configuration is still automatable.
+	// And so is everything else (C-04): no setting is machine-writable.
 	resp := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/settings",
 		map[string]any{"site_name": "Renamed By Automation"})
-	require.Equal(t, http.StatusNoContent, resp.StatusCode,
-		"non-auth settings must stay available to automation")
+	require.Equal(t, http.StatusForbidden, resp.StatusCode,
+		"no setting may be changed by a machine credential")
 }
 
 // credentials:write was every scope: hold only that, mint a key with
@@ -328,7 +331,7 @@ func TestSession_CanStillMintAnyCredential(t *testing.T) {
 	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 
 	res, body = sess.send(t, http.MethodPost, "/api/v1/admin/api-keys",
-		map[string]any{"name": "issued-by-a-human", "scopes": []string{"users:read", "settings:write"}, "expires_at": inYears(1)})
+		map[string]any{"name": "issued-by-a-human", "scopes": []string{"users:read", "settings:read"}, "expires_at": inYears(1)})
 	require.Equal(t, http.StatusCreated, res.StatusCode, "body: %s", body)
 }
 
@@ -397,11 +400,47 @@ func TestMachineCredential_CannotSetLoginProvidersByAnyRoute(t *testing.T) {
 		}
 	})
 
-	t.Run("reading the configuration is still allowed", func(t *testing.T) {
-		// Monitoring and backup tooling legitimately reads this, and the
-		// handler already blanks the secrets.
+	t.Run("reading the configuration is refused too", func(t *testing.T) {
+		// The configuration is read in a session only, like its writes: a key
+		// holding settings:read used to read it, and that is closed. The
+		// handler blanks the secrets, but the rest (the IdP's address, the
+		// metadata) is the attacker's map of the sign-in.
 		resp := h.doAsAdmin(t, http.MethodGet, "/api/v1/admin/oidc", nil)
+		require.Equal(t, http.StatusForbidden, resp.StatusCode)
+
+		resp = h.doAsAdmin(t, http.MethodGet, "/api/v1/admin/saml", nil)
+		require.Equal(t, http.StatusForbidden, resp.StatusCode)
+	})
+
+	t.Run("the generic settings dump", func(t *testing.T) {
+		// The same configuration, read through the dump a key may still call.
+		// Closing the dedicated routes alone left these visible to a key.
+		ctx := context.Background()
+		require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
+			Enabled: true, IssuerURL: "https://idp.internal.example/realms/corp",
+			ClientID: "helpdesk-prod", ClientSecret: "s3cret",
+			RedirectURL: "https://help.example/cb",
+		}))
+		require.NoError(t, h.adminSvc.SetSAMLConfig(ctx,
+			"https://idp.internal.example/saml/metadata", "CERT-PEM", "KEY-PEM"))
+
+		resp := h.doAsAdmin(t, http.MethodGet, "/api/v1/admin/settings", nil)
 		require.Equal(t, http.StatusOK, resp.StatusCode)
+		var dump map[string]any
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&dump))
+		for _, key := range []string{
+			"saml_enabled", "saml_metadata_url", "saml_metadata_xml", "saml_cert_pem", "saml_key_pem_set",
+			"oidc_enabled", "oidc_issuer_url", "oidc_client_id", "oidc_client_secret_set", "oidc_redirect_url",
+		} {
+			require.NotContains(t, dump, key, "a key must not see %s in the dump", key)
+		}
+
+		// A session still sees it: the admin page is the supported reader.
+		res, body := signInAsAdmin(t, h).send(t, http.MethodGet, "/api/v1/admin/settings", nil)
+		require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
+		var sessionDump map[string]any
+		require.NoError(t, json.Unmarshal(body, &sessionDump))
+		require.Equal(t, "https://idp.internal.example/realms/corp", sessionDump["oidc_issuer_url"])
 	})
 }
 

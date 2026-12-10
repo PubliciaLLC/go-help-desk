@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -61,17 +62,48 @@ func (h *harness) newServiceClient(t *testing.T, name string, scopes ...string) 
 // sessionCookieFor writes a session row straight into the store and returns
 // the cookie for it, skipping every sign-in path. It is how a test builds the
 // state a forged or leftover session would be in.
+//
+// A session with no ProvedAt gets a fresh one, as a session that has just
+// signed in does (C-02): a test about a route that asks for a recent proof
+// does not have to say so on every session it makes, and one about a stale
+// proof says how stale (a non-zero ProvedAt is kept as given; use
+// staleProof for one that is certainly out of the window).
 func (h *harness) sessionCookieFor(t *testing.T, sd auth.SessionData) string {
 	t.Helper()
+	if sd.ProvedAt.IsZero() {
+		sd.ProvedAt = time.Now()
+	}
+	return h.legacySessionCookieFor(t, sd)
+}
+
+// legacySessionCookieFor is sessionCookieFor that writes the session exactly as
+// given: a zero ProvedAt stays zero, which is the session an install holds
+// after the upgrade that introduced ProvedAt (C-02). The unit tests cover that
+// shape; this lets a server-level test build it.
+//
+// Like a sign-in, it mints the session under the account's security epoch as
+// it is now (a recovery earlier in the test moved it); sd.Epoch is ignored.
+func (h *harness) legacySessionCookieFor(t *testing.T, sd auth.SessionData) string {
+	t.Helper()
+	cookie, _ := h.legacySessionFor(t, sd)
+	return cookie
+}
+
+// legacySessionFor is legacySessionCookieFor that also returns the id of the row
+// it wrote, for a test that makes the change from that session.
+func (h *harness) legacySessionFor(t *testing.T, sd auth.SessionData) (cookie, id string) {
+	t.Helper()
+	sd.Epoch = h.epochOf(t, sd.UserID)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	sess, err := h.sessions.New(req, auth.SessionName)
 	require.NoError(t, err)
 	sess.Values[auth.SessionDataKey] = sd
 	require.NoError(t, h.sessions.Save(req, rec, sess))
-	cookie := rec.Header().Get("Set-Cookie")
+	cookie = rec.Header().Get("Set-Cookie")
 	require.NotEmpty(t, cookie)
-	return cookie
+	require.NotEmpty(t, sess.ID)
+	return cookie, sess.ID
 }
 
 // createTicketID files a ticket as the seeded administrator over HTTP, so

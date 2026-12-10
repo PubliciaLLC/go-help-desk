@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
 // requestWithKey sends a GET authenticated with a raw API key token.
@@ -50,7 +51,7 @@ func TestCreateAPIKey_HonoursTheExpiryItWasGiven(t *testing.T) {
 			ID: uuid.New(), Name: "expired", HashedToken: auth.HashToken(raw),
 			UserID: h.adminID, Scopes: []string{"tickets:read"},
 			ExpiresAt: &past, CreatedAt: time.Now().Add(-2 * time.Hour),
-		}))
+		}, user.RoleAdmin))
 
 		res := requestWithKey(t, h, raw, "/api/v1/tickets")
 		res.Body.Close()

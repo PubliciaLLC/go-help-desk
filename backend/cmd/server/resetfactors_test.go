@@ -3,8 +3,8 @@ package main
 import (
 	"context"
 	"database/sql"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil/dbenv"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 
@@ -38,13 +38,13 @@ func TestResetFactors_ClearsEveryFactorAndNothingElse(t *testing.T) {
 	t.Setenv("JWT_SECRET", "0123456789abcdef0123456789abcdef")
 	ctx := context.Background()
 
-	pool, err := database.New(ctx, dsn)
+	pool, err := database.New(ctx, dsn, "go-help-desk-test")
 	require.NoError(t, err)
 	defer pool.Close()
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	defer sqlDB.Close()
 	q := dbgen.New(sqlDB)
-	users := userstore.New(q)
+	users := userstore.New(q).WithKey(testAtRestKey())
 	passkeys := webauthnstore.New(q)
 
 	email := "locked-out-" + uuid.NewString() + "@test.local"
@@ -104,13 +104,13 @@ func TestResetFactors_RevokesTheSessionsOpenedUnderTheOldFactor(t *testing.T) {
 	t.Setenv("JWT_SECRET", "0123456789abcdef0123456789abcdef")
 	ctx := context.Background()
 
-	pool, err := database.New(ctx, dsn)
+	pool, err := database.New(ctx, dsn, "go-help-desk-test")
 	require.NoError(t, err)
 	defer pool.Close()
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	defer sqlDB.Close()
 	q := dbgen.New(sqlDB)
-	users := userstore.New(q)
+	users := userstore.New(q).WithKey(testAtRestKey())
 
 	email := "stolen-cookie-" + uuid.NewString() + "@test.local"
 	u := user.User{
@@ -173,13 +173,13 @@ func TestResetFactors_WritesAnAuditEntryWithNoActorButNamingTheProcess(t *testin
 	t.Setenv("JWT_SECRET", "0123456789abcdef0123456789abcdef")
 	ctx := context.Background()
 
-	pool, err := database.New(ctx, dsn)
+	pool, err := database.New(ctx, dsn, "go-help-desk-test")
 	require.NoError(t, err)
 	defer pool.Close()
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	defer sqlDB.Close()
 	q := dbgen.New(sqlDB)
-	users := userstore.New(q)
+	users := userstore.New(q).WithKey(testAtRestKey())
 	auStore := auditstore.New(q)
 
 	email := "audited-" + uuid.NewString() + "@test.local"
@@ -227,10 +227,7 @@ func TestResetFactors_RefusesAnAddressItCannotFind(t *testing.T) {
 // leftover. Same approach as userstore's last-admin tests.
 func freshDatabase(t *testing.T) string {
 	t.Helper()
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL not set — skipping integration test")
-	}
+	dsn := dbenv.URL(t)
 	name := "ghd_resetfactors_" + strings.ReplaceAll(uuid.NewString()[:8], "-", "")
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)

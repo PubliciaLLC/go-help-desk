@@ -38,6 +38,8 @@ type Attachment struct {
 	VirusName       sql.NullString `json:"virus_name"`
 	ContentMismatch sql.NullBool   `json:"content_mismatch"`
 	UploadedByGuest bool           `json:"uploaded_by_guest"`
+	CcID            uuid.NullUUID  `json:"cc_id"`
+	CcEmail         sql.NullString `json:"cc_email"`
 }
 
 type AttachmentReputation struct {
@@ -53,14 +55,17 @@ type AttachmentReputation struct {
 }
 
 type AuditLog struct {
-	ID         uuid.UUID             `json:"id"`
-	ActorID    uuid.NullUUID         `json:"actor_id"`
-	EntityType string                `json:"entity_type"`
-	EntityID   uuid.UUID             `json:"entity_id"`
-	Action     string                `json:"action"`
-	Before     pqtype.NullRawMessage `json:"before"`
-	After      pqtype.NullRawMessage `json:"after"`
-	CreatedAt  time.Time             `json:"created_at"`
+	ID             uuid.UUID             `json:"id"`
+	ActorID        uuid.NullUUID         `json:"actor_id"`
+	EntityType     string                `json:"entity_type"`
+	EntityID       uuid.UUID             `json:"entity_id"`
+	Action         string                `json:"action"`
+	Before         pqtype.NullRawMessage `json:"before"`
+	After          pqtype.NullRawMessage `json:"after"`
+	CreatedAt      time.Time             `json:"created_at"`
+	Via            sql.NullString        `json:"via"`
+	CredentialKind sql.NullString        `json:"credential_kind"`
+	CredentialID   uuid.NullUUID         `json:"credential_id"`
 }
 
 type CannedResponse struct {
@@ -74,10 +79,11 @@ type CannedResponse struct {
 }
 
 type Category struct {
-	ID        uuid.UUID `json:"id"`
-	Name      string    `json:"name"`
-	SortOrder int32     `json:"sort_order"`
-	Active    bool      `json:"active"`
+	ID          uuid.UUID `json:"id"`
+	Name        string    `json:"name"`
+	SortOrder   int32     `json:"sort_order"`
+	Active      bool      `json:"active"`
+	Description string    `json:"description"`
 }
 
 type CustomFieldAssignment struct {
@@ -130,12 +136,14 @@ type GroupScope struct {
 }
 
 type GuestAccessToken struct {
-	ID         uuid.UUID    `json:"id"`
-	TicketID   uuid.UUID    `json:"ticket_id"`
-	TokenHash  string       `json:"token_hash"`
-	ExpiresAt  time.Time    `json:"expires_at"`
-	CreatedAt  time.Time    `json:"created_at"`
-	LastUsedAt sql.NullTime `json:"last_used_at"`
+	ID         uuid.UUID     `json:"id"`
+	TicketID   uuid.UUID     `json:"ticket_id"`
+	TokenHash  string        `json:"token_hash"`
+	ExpiresAt  time.Time     `json:"expires_at"`
+	CreatedAt  time.Time     `json:"created_at"`
+	LastUsedAt sql.NullTime  `json:"last_used_at"`
+	CcID       uuid.NullUUID `json:"cc_id"`
+	RevokedAt  sql.NullTime  `json:"revoked_at"`
 }
 
 type InstanceSecret struct {
@@ -145,11 +153,12 @@ type InstanceSecret struct {
 }
 
 type Item struct {
-	ID        uuid.UUID `json:"id"`
-	TypeID    uuid.UUID `json:"type_id"`
-	Name      string    `json:"name"`
-	SortOrder int32     `json:"sort_order"`
-	Active    bool      `json:"active"`
+	ID          uuid.UUID `json:"id"`
+	TypeID      uuid.UUID `json:"type_id"`
+	Name        string    `json:"name"`
+	SortOrder   int32     `json:"sort_order"`
+	Active      bool      `json:"active"`
+	Description string    `json:"description"`
 }
 
 type NotificationOutbox struct {
@@ -164,21 +173,79 @@ type NotificationOutbox struct {
 	FailedAt     sql.NullTime    `json:"failed_at"`
 }
 
+type OauthAuthorizationRequest struct {
+	ID            uuid.UUID      `json:"id"`
+	HandleHash    string         `json:"handle_hash"`
+	BindingHash   string         `json:"binding_hash"`
+	ClientID      uuid.UUID      `json:"client_id"`
+	OriginKey     string         `json:"origin_key"`
+	RedirectUri   string         `json:"redirect_uri"`
+	RedirectSent  bool           `json:"redirect_sent"`
+	State         sql.NullString `json:"state"`
+	ErrorCode     sql.NullString `json:"error_code"`
+	CodeChallenge sql.NullString `json:"code_challenge"`
+	Scopes        []string       `json:"scopes"`
+	Resource      sql.NullString `json:"resource"`
+	CreatedAt     time.Time      `json:"created_at"`
+	ExpiresAt     time.Time      `json:"expires_at"`
+	UserID        uuid.NullUUID  `json:"user_id"`
+	GrantID       uuid.NullUUID  `json:"grant_id"`
+	CodeHash      sql.NullString `json:"code_hash"`
+	CodeExpiresAt sql.NullTime   `json:"code_expires_at"`
+	CodeUsedAt    sql.NullTime   `json:"code_used_at"`
+}
+
 type OauthClient struct {
-	ID           uuid.UUID `json:"id"`
-	ClientID     string    `json:"client_id"`
-	HashedSecret string    `json:"hashed_secret"`
-	Name         string    `json:"name"`
-	Scopes       []string  `json:"scopes"`
-	CreatedAt    time.Time `json:"created_at"`
-	UserID       uuid.UUID `json:"user_id"`
+	ID           uuid.UUID    `json:"id"`
+	ClientID     string       `json:"client_id"`
+	HashedSecret string       `json:"hashed_secret"`
+	Name         string       `json:"name"`
+	Scopes       []string     `json:"scopes"`
+	CreatedAt    time.Time    `json:"created_at"`
+	UserID       uuid.UUID    `json:"user_id"`
+	LastUsedAt   sql.NullTime `json:"last_used_at"`
+}
+
+type OauthGrant struct {
+	ID          uuid.UUID    `json:"id"`
+	UserID      uuid.UUID    `json:"user_id"`
+	ClientID    uuid.UUID    `json:"client_id"`
+	Scopes      []string     `json:"scopes"`
+	Resource    string       `json:"resource"`
+	RedirectUri string       `json:"redirect_uri"`
+	CreatedAt   time.Time    `json:"created_at"`
+	ExpiresAt   time.Time    `json:"expires_at"`
+	LastUsedAt  sql.NullTime `json:"last_used_at"`
+}
+
+type OauthPublicClient struct {
+	ID              uuid.UUID      `json:"id"`
+	ClientID        string         `json:"client_id"`
+	MetadataHash    string         `json:"metadata_hash"`
+	ClientName      sql.NullString `json:"client_name"`
+	RedirectUris    []string       `json:"redirect_uris"`
+	SoftwareID      sql.NullString `json:"software_id"`
+	SoftwareVersion sql.NullString `json:"software_version"`
+	CreatedAt       time.Time      `json:"created_at"`
+	LastUsedAt      sql.NullTime   `json:"last_used_at"`
+}
+
+type OauthToken struct {
+	TokenHash string       `json:"token_hash"`
+	GrantID   uuid.UUID    `json:"grant_id"`
+	Kind      string       `json:"kind"`
+	Scopes    []string     `json:"scopes"`
+	CreatedAt time.Time    `json:"created_at"`
+	ExpiresAt time.Time    `json:"expires_at"`
+	UsedAt    sql.NullTime `json:"used_at"`
 }
 
 type PasswordResetToken struct {
-	UserID    uuid.UUID `json:"user_id"`
-	TokenHash string    `json:"token_hash"`
-	ExpiresAt time.Time `json:"expires_at"`
-	CreatedAt time.Time `json:"created_at"`
+	UserID    uuid.UUID      `json:"user_id"`
+	TokenHash string         `json:"token_hash"`
+	ExpiresAt time.Time      `json:"expires_at"`
+	CreatedAt time.Time      `json:"created_at"`
+	SentTo    sql.NullString `json:"sent_to"`
 }
 
 type PendingRegistration struct {
@@ -186,9 +253,10 @@ type PendingRegistration struct {
 	Email        string         `json:"email"`
 	DisplayName  sql.NullString `json:"display_name"`
 	PasswordHash sql.NullString `json:"password_hash"`
-	Token        uuid.UUID      `json:"token"`
+	Token        uuid.NullUUID  `json:"token"`
 	ExpiresAt    time.Time      `json:"expires_at"`
 	CreatedAt    time.Time      `json:"created_at"`
+	TokenHash    sql.NullString `json:"token_hash"`
 }
 
 type Plugin struct {
@@ -211,18 +279,42 @@ type RateLimitCounter struct {
 	Count       int32     `json:"count"`
 }
 
+type SecretKeyCheck struct {
+	ID        bool         `json:"id"`
+	KeyID     string       `json:"key_id"`
+	Canary    string       `json:"canary"`
+	CreatedAt time.Time    `json:"created_at"`
+	RotatedAt sql.NullTime `json:"rotated_at"`
+}
+
 type Session struct {
-	ID        string        `json:"id"`
-	UserID    uuid.NullUUID `json:"user_id"`
-	Data      []byte        `json:"data"`
-	ExpiresAt time.Time     `json:"expires_at"`
-	CreatedAt time.Time     `json:"created_at"`
-	UpdatedAt time.Time     `json:"updated_at"`
+	ID           string        `json:"id"`
+	UserID       uuid.NullUUID `json:"user_id"`
+	Data         []byte        `json:"data"`
+	ExpiresAt    time.Time     `json:"expires_at"`
+	CreatedAt    time.Time     `json:"created_at"`
+	UpdatedAt    time.Time     `json:"updated_at"`
+	AccountEpoch int64         `json:"account_epoch"`
 }
 
 type Setting struct {
 	Key   string          `json:"key"`
 	Value json.RawMessage `json:"value"`
+}
+
+type SiteIcon struct {
+	ID           bool      `json:"id"`
+	Background   string    `json:"background"`
+	Version      string    `json:"version"`
+	SourceSize   int32     `json:"source_size"`
+	SourceSha256 string    `json:"source_sha256"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+type SiteIconFile struct {
+	Name   string `json:"name"`
+	IconID bool   `json:"icon_id"`
+	Data   []byte `json:"data"`
 }
 
 type SlaPolicy struct {
@@ -247,6 +339,8 @@ type SlaRecord struct {
 	StartedAt                     sql.NullTime  `json:"started_at"`
 	PausedSecondsAtStart          int64         `json:"paused_seconds_at_start"`
 	SupersededAt                  sql.NullTime  `json:"superseded_at"`
+	ResponseAtRiskAt              sql.NullTime  `json:"response_at_risk_at"`
+	ResolutionAtRiskAt            sql.NullTime  `json:"resolution_at_risk_at"`
 }
 
 type SpentSamlHandover struct {
@@ -301,6 +395,24 @@ type Ticket struct {
 	SourceChannel             string         `json:"source_channel"`
 }
 
+type TicketCc struct {
+	ID            uuid.UUID     `json:"id"`
+	TicketID      uuid.UUID     `json:"ticket_id"`
+	Email         string        `json:"email"`
+	UserID        uuid.NullUUID `json:"user_id"`
+	AddedBy       string        `json:"added_by"`
+	CanReply      bool          `json:"can_reply"`
+	StaffGrant    bool          `json:"staff_grant"`
+	AddedByUserID uuid.NullUUID `json:"added_by_user_id"`
+	CreatedAt     time.Time     `json:"created_at"`
+}
+
+type TicketCcOptout struct {
+	TicketID  uuid.UUID `json:"ticket_id"`
+	Email     string    `json:"email"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
 type TicketCustomFieldValue struct {
 	TicketID   uuid.UUID `json:"ticket_id"`
 	FieldDefID uuid.UUID `json:"field_def_id"`
@@ -322,15 +434,18 @@ type TicketLink struct {
 }
 
 type TicketReply struct {
-	ID             uuid.UUID     `json:"id"`
-	TicketID       uuid.UUID     `json:"ticket_id"`
-	AuthorID       uuid.NullUUID `json:"author_id"`
-	Body           string        `json:"body"`
-	Internal       bool          `json:"internal"`
-	CreatedAt      time.Time     `json:"created_at"`
-	NotifyCustomer bool          `json:"notify_customer"`
-	BodyFormat     string        `json:"body_format"`
-	BodyTsv        interface{}   `json:"body_tsv"`
+	ID             uuid.UUID      `json:"id"`
+	TicketID       uuid.UUID      `json:"ticket_id"`
+	AuthorID       uuid.NullUUID  `json:"author_id"`
+	Body           string         `json:"body"`
+	Internal       bool           `json:"internal"`
+	CreatedAt      time.Time      `json:"created_at"`
+	NotifyCustomer bool           `json:"notify_customer"`
+	BodyFormat     string         `json:"body_format"`
+	BodyTsv        interface{}    `json:"body_tsv"`
+	CcID           uuid.NullUUID  `json:"cc_id"`
+	CcEmail        sql.NullString `json:"cc_email"`
+	ByCc           bool           `json:"by_cc"`
 }
 
 type TicketStatusHistory struct {
@@ -348,34 +463,40 @@ type TicketTag struct {
 }
 
 type Type struct {
-	ID         uuid.UUID `json:"id"`
-	CategoryID uuid.UUID `json:"category_id"`
-	Name       string    `json:"name"`
-	SortOrder  int32     `json:"sort_order"`
-	Active     bool      `json:"active"`
+	ID          uuid.UUID `json:"id"`
+	CategoryID  uuid.UUID `json:"category_id"`
+	Name        string    `json:"name"`
+	SortOrder   int32     `json:"sort_order"`
+	Active      bool      `json:"active"`
+	Description string    `json:"description"`
 }
 
 type User struct {
-	ID                  uuid.UUID    `json:"id"`
-	Email               string       `json:"email"`
-	DisplayName         string       `json:"display_name"`
-	Role                string       `json:"role"`
-	PasswordHash        string       `json:"password_hash"`
-	MfaSecret           string       `json:"mfa_secret"`
-	MfaEnabled          bool         `json:"mfa_enabled"`
-	SamlSubject         string       `json:"saml_subject"`
-	CreatedAt           time.Time    `json:"created_at"`
-	UpdatedAt           time.Time    `json:"updated_at"`
-	DeletedAt           sql.NullTime `json:"deleted_at"`
-	Disabled            bool         `json:"disabled"`
-	OidcSubject         string       `json:"oidc_subject"`
-	MfaFailedAttempts   int32        `json:"mfa_failed_attempts"`
-	MfaLockedUntil      sql.NullTime `json:"mfa_locked_until"`
-	ServiceAccount      bool         `json:"service_account"`
-	EmailNotifyAssigned bool         `json:"email_notify_assigned"`
-	EmailNotifyActivity bool         `json:"email_notify_activity"`
-	EmailNotifyGroup    bool         `json:"email_notify_group"`
-	MustChangePassword  bool         `json:"must_change_password"`
+	ID                  uuid.UUID     `json:"id"`
+	Email               string        `json:"email"`
+	DisplayName         string        `json:"display_name"`
+	Role                string        `json:"role"`
+	PasswordHash        string        `json:"password_hash"`
+	MfaSecret           string        `json:"mfa_secret"`
+	MfaEnabled          bool          `json:"mfa_enabled"`
+	SamlSubject         string        `json:"saml_subject"`
+	CreatedAt           time.Time     `json:"created_at"`
+	UpdatedAt           time.Time     `json:"updated_at"`
+	DeletedAt           sql.NullTime  `json:"deleted_at"`
+	Disabled            bool          `json:"disabled"`
+	OidcSubject         string        `json:"oidc_subject"`
+	MfaFailedAttempts   int32         `json:"mfa_failed_attempts"`
+	MfaLockedUntil      sql.NullTime  `json:"mfa_locked_until"`
+	ServiceAccount      bool          `json:"service_account"`
+	EmailNotifyAssigned bool          `json:"email_notify_assigned"`
+	EmailNotifyActivity bool          `json:"email_notify_activity"`
+	EmailNotifyGroup    bool          `json:"email_notify_group"`
+	MustChangePassword  bool          `json:"must_change_password"`
+	EmailNotifySla      bool          `json:"email_notify_sla"`
+	Theme               string        `json:"theme"`
+	SessionEpoch        int64         `json:"session_epoch"`
+	TotpLastStep        sql.NullInt64 `json:"totp_last_step"`
+	MfaFp               string        `json:"mfa_fp"`
 }
 
 type WebauthnCredential struct {

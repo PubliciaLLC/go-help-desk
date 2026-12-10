@@ -19,7 +19,7 @@ import (
 )
 
 // The email template editor (#158): list, read, save, revert, preview and send
-// a test of the 17 mail templates and the shared header and footer.
+// a test of the 24 mail templates and the shared header and footer.
 //
 // The whole route is session-only (DenyMachineCredentials). Editing what the
 // server mails from the operator's domain is a decision for a person at a
@@ -278,8 +278,7 @@ func (s *Server) handlePutEmailTemplate(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var in templateDraft
-	if err := DecodeJSON(r, &in); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid request body")
+	if !decodeJSON(w, r, &in) {
 		return
 	}
 	subject, body := in.subject(), in.body()
@@ -389,8 +388,7 @@ func (s *Server) handlePreviewEmailTemplate(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var in templateDraft
-	if err := DecodeJSON(r, &in); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid request body")
+	if !decodeJSON(w, r, &in) {
 		return
 	}
 	p, err := s.templateMailer.PreviewDraftHTML(r.Context(), def, in.subject(), in.body(), in.html(), s.adminSvc.TicketPrefix(r.Context()))
@@ -429,8 +427,7 @@ func (s *Server) handleTestEmailTemplate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var in templateDraft
-	if err := DecodeJSON(r, &in); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid request body")
+	if !decodeJSON(w, r, &in) {
 		return
 	}
 	subject, body, html := in.subject(), in.body(), in.html()

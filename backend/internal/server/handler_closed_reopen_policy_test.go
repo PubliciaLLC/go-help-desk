@@ -146,7 +146,7 @@ func TestClosedReopenPolicy_SettingIsValidatedAndSessionGated(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	require.Contains(t, admin.AuthCriticalKeys(), admin.KeyClosedReopenPolicy)
+	requireWriter(t, admin.WriterSession, admin.KeyClosedReopenPolicy)
 
 	// An API key is refused before validation is reached.
 	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/settings",
@@ -285,7 +285,7 @@ func TestClosedReopenPolicy_OverMCP(t *testing.T) {
 	defer staff.closeBody()
 	adm := openMCP(t, h, h.adminKey)
 	defer adm.closeBody()
-	rep := openMCP(t, h, h.userKey)
+	rep := openMCP(t, h, h.asRequester)
 	defer rep.closeBody()
 
 	move := func(c *mcpConn, id string) string {
@@ -332,7 +332,7 @@ func TestClosedReopenPolicy_OverMCP(t *testing.T) {
 			tk := reporterClosedTicket(t, h)
 			got := move(rep, tk.ID.String())
 			require.Contains(t, got, `"isError":true`, got)
-			require.Contains(t, got, "staff", got)
+			require.Contains(t, got, "permission", got) // the capability table's refusal (1.3.0): it was "staff" when the tool was staff's
 			require.Equal(t, ticket.StatusNameClosed, statusOf(t, h, tk.ID), policy)
 		}
 	})

@@ -137,8 +137,14 @@ func (f *fakeStore) ListAssignments(_ context.Context, st customfield.ScopeType,
 	}
 	return out, nil
 }
-func (f *fakeStore) ListPlacements(context.Context, uuid.UUID) ([]customfield.Placement, error) {
-	return nil, nil
+func (f *fakeStore) ListPlacements(_ context.Context, fieldDefID uuid.UUID) ([]customfield.Placement, error) {
+	var out []customfield.Placement
+	for _, a := range f.assignments {
+		if a.FieldDefID == fieldDefID {
+			out = append(out, customfield.Placement{Assignment: a})
+		}
+	}
+	return out, nil
 }
 func (f *fakeStore) GetAssignment(_ context.Context, id uuid.UUID) (customfield.Assignment, error) {
 	return f.assignments[id], nil
@@ -167,14 +173,42 @@ func (f *fakeStore) DeleteValue(_ context.Context, t, d uuid.UUID) error {
 	delete(f.values, [2]uuid.UUID{t, d})
 	return nil
 }
-func (f *fakeStore) ListValuesForTicket(context.Context, uuid.UUID) ([]customfield.TicketFieldValue, error) {
-	return nil, nil
+func (f *fakeStore) ListValuesForTicket(_ context.Context, ticketID uuid.UUID) ([]customfield.TicketFieldValue, error) {
+	var out []customfield.TicketFieldValue
+	for k, v := range f.values {
+		if k[0] != ticketID {
+			continue
+		}
+		d := f.defs[k[1]]
+		out = append(out, customfield.TicketFieldValue{
+			TicketID: ticketID, FieldDefID: k[1], FieldName: d.Name, FieldType: d.FieldType,
+			Options: d.Options, RetiredOptions: d.RetiredOptions, MaxLength: d.MaxLength, Value: v,
+		})
+	}
+	// The real store's order: field number, then name.
+	slices.SortFunc(out, func(a, b customfield.TicketFieldValue) int {
+		if x, y := f.defs[a.FieldDefID].SortOrder, f.defs[b.FieldDefID].SortOrder; x != y {
+			return x - y
+		}
+		return strings.Compare(a.FieldName, b.FieldName)
+	})
+	return out, nil
 }
 
 // SetValues follows the contract the real store has: decide sees the
 // definitions of the entries that name one, and what it returns is what is
 // written, nothing if it refuses.
-func (f *fakeStore) SetValues(_ context.Context, ticketID uuid.UUID, entries map[uuid.UUID]string, decide func(map[uuid.UUID]customfield.FieldDef) (map[uuid.UUID]string, error)) error {
+func (f *fakeStore) SetValues(ctx context.Context, ticketID uuid.UUID, entries map[uuid.UUID]string, decide func(map[uuid.UUID]customfield.FieldDef) (map[uuid.UUID]string, error)) error {
+	return f.SetValuesAudited(ctx, ticketID, entries, func(defs map[uuid.UUID]customfield.FieldDef, _ map[uuid.UUID]string) (map[uuid.UUID]string, []audit.Entry, error) {
+		write, err := decide(defs)
+		return write, nil, err
+	})
+}
+
+// SetValuesAudited is SetValues that also hands decide what the ticket holds and
+// takes the audit entries for the change, which land with the values or not at
+// all.
+func (f *fakeStore) SetValuesAudited(_ context.Context, ticketID uuid.UUID, entries map[uuid.UUID]string, decide func(map[uuid.UUID]customfield.FieldDef, map[uuid.UUID]string) (map[uuid.UUID]string, []audit.Entry, error)) error {
 	f.lockedWrites++
 	defs := map[uuid.UUID]customfield.FieldDef{}
 	for id := range entries {
@@ -182,7 +216,13 @@ func (f *fakeStore) SetValues(_ context.Context, ticketID uuid.UUID, entries map
 			defs[id] = d
 		}
 	}
-	write, err := decide(defs)
+	held := map[uuid.UUID]string{}
+	for k, v := range f.values {
+		if k[0] == ticketID {
+			held[k[1]] = v
+		}
+	}
+	write, es, err := decide(defs, held)
 	if err != nil {
 		return err
 	}
@@ -193,6 +233,7 @@ func (f *fakeStore) SetValues(_ context.Context, ticketID uuid.UUID, entries map
 			f.values[[2]uuid.UUID{ticketID, id}] = v
 		}
 	}
+	f.audit = append(f.audit, es...)
 	return nil
 }
 
@@ -229,7 +270,7 @@ func TestCreateFieldDef_TrimsName(t *testing.T) {
 	require.Equal(t, "Serial", def.Name)
 }
 
-func TestSetValue(t *testing.T) {
+func TestWriteValues(t *testing.T) {
 	ctx := context.Background()
 	store := newFakeStore()
 	svc := customfield.NewService(store)
@@ -239,26 +280,26 @@ func TestSetValue(t *testing.T) {
 	require.NoError(t, err)
 	key := [2]uuid.UUID{ticketID, sel.ID}
 
-	require.NoError(t, svc.SetValue(ctx, ticketID, sel.ID, "red"))
+	require.NoError(t, svc.WriteValues(ctx, ticketID, map[uuid.UUID]string{sel.ID: "red"}))
 	require.Equal(t, "red", store.values[key])
 
-	require.Error(t, svc.SetValue(ctx, ticketID, sel.ID, "green"), "a select value outside the options is refused")
+	require.Error(t, svc.WriteValues(ctx, ticketID, map[uuid.UUID]string{sel.ID: "green"}), "a select value outside the options is refused")
 	require.Equal(t, "red", store.values[key], "a refused value leaves the stored one alone")
 
-	require.NoError(t, svc.SetValue(ctx, ticketID, sel.ID, ""), "an empty value deletes the row")
+	require.NoError(t, svc.WriteValues(ctx, ticketID, map[uuid.UUID]string{sel.ID: ""}), "an empty value deletes the row")
 	require.NotContains(t, store.values, key)
 
-	require.ErrorIs(t, svc.SetValue(ctx, ticketID, uuid.New(), "x"), customfield.ErrNotFound,
+	require.ErrorIs(t, svc.WriteValues(ctx, ticketID, map[uuid.UUID]string{uuid.New(): "x"}), customfield.ErrNotFound,
 		"an unknown field keeps its not-found cause so the HTTP layer can say 404")
 
-	sel.Active = false
-	require.NoError(t, svc.UpdateFieldDef(ctx, sel, nil))
-	require.Error(t, svc.SetValue(ctx, ticketID, sel.ID, "blue"), "a deactivated field takes no new value")
+	_, err = svc.PatchFieldDef(ctx, sel.ID, customfield.FieldDefPatch{Active: new(bool)}, nil)
+	require.NoError(t, err)
+	require.Error(t, svc.WriteValues(ctx, ticketID, map[uuid.UUID]string{sel.ID: "blue"}), "a deactivated field takes no new value")
 
 	// A clear is a write too. It used to reach DeleteValue before the active
 	// check and wipe the stored value.
 	store.values[key] = "red"
-	require.Error(t, svc.SetValue(ctx, ticketID, sel.ID, ""), "a deactivated field cannot be cleared")
+	require.Error(t, svc.WriteValues(ctx, ticketID, map[uuid.UUID]string{sel.ID: ""}), "a deactivated field cannot be cleared")
 	require.Equal(t, "red", store.values[key], "a refused clear leaves the stored value alone")
 }
 
@@ -278,7 +319,7 @@ func TestSetValues(t *testing.T) {
 	store.values[key(old.ID)] = "stale"
 
 	t.Run("every entry is written, a blank one clears", func(t *testing.T) {
-		require.NoError(t, svc.SetValues(ctx, ticketID, map[uuid.UUID]string{
+		require.NoError(t, svc.WriteValues(ctx, ticketID, map[uuid.UUID]string{
 			text.ID: "SN-1", sel.ID: "red", old.ID: "",
 		}))
 		require.Equal(t, "SN-1", store.values[key(text.ID)])
@@ -290,8 +331,8 @@ func TestSetValues(t *testing.T) {
 	// the same stored state so "nothing written" is a comparison, not a hope.
 	inactive, err := svc.CreateFieldDef(ctx, "Retired", customfield.FieldTypeText, nil, 4, nil)
 	require.NoError(t, err)
-	inactive.Active = false
-	require.NoError(t, svc.UpdateFieldDef(ctx, inactive, nil))
+	_, err = svc.PatchFieldDef(ctx, inactive.ID, customfield.FieldDefPatch{Active: new(bool)}, nil)
+	require.NoError(t, err)
 
 	for _, tc := range []struct {
 		name    string
@@ -308,13 +349,13 @@ func TestSetValues(t *testing.T) {
 			for k, v := range store.values {
 				before[k] = v
 			}
-			require.ErrorIs(t, svc.SetValues(ctx, ticketID, tc.entries), tc.wantErr)
+			require.ErrorIs(t, svc.WriteValues(ctx, ticketID, tc.entries), tc.wantErr)
 			require.Equal(t, before, store.values, "a refused entry leaves every other entry unwritten")
 		})
 	}
 
 	t.Run("nothing to write is not an error", func(t *testing.T) {
-		require.NoError(t, svc.SetValues(ctx, ticketID, nil))
+		require.NoError(t, svc.WriteValues(ctx, ticketID, nil))
 	})
 }
 
@@ -575,11 +616,11 @@ func TestPatchFieldDef_TypeChangeAfterTheValueIsCleared(t *testing.T) {
 	ticket := uuid.New()
 	number := customfield.FieldTypeNumber
 
-	require.NoError(t, svc.SetValue(ctx, ticket, def.ID, "abc"))
+	require.NoError(t, svc.WriteValues(ctx, ticket, map[uuid.UUID]string{def.ID: "abc"}))
 	_, err = svc.PatchFieldDef(ctx, def.ID, customfield.FieldDefPatch{FieldType: &number}, nil)
 	require.ErrorIs(t, err, customfield.ErrConflict)
 
-	require.NoError(t, svc.SetValue(ctx, ticket, def.ID, ""))
+	require.NoError(t, svc.WriteValues(ctx, ticket, map[uuid.UUID]string{def.ID: ""}))
 	_, err = svc.PatchFieldDef(ctx, def.ID, customfield.FieldDefPatch{FieldType: &number}, nil)
 	require.NoError(t, err, "unlocked again once no ticket holds a value")
 }
@@ -628,10 +669,6 @@ func TestEveryMutatingMethodRecordsItsActor(t *testing.T) {
 			n := "Renamed"
 			_, err := svc.PatchFieldDef(ctx, def.ID, customfield.FieldDefPatch{Name: &n}, &actor)
 			return err
-		},
-		"UpdateFieldDef": func(svc *customfield.Service, _ *fakeStore, def customfield.FieldDef) error {
-			def.Active = false
-			return svc.UpdateFieldDef(ctx, def, &actor)
 		},
 		"ReorderFieldDefs": func(svc *customfield.Service, store *fakeStore, def customfield.FieldDef) error {
 			other, err := svc.CreateFieldDef(ctx, "Second", customfield.FieldTypeText, nil, 1, nil)
@@ -682,7 +719,7 @@ func TestEveryMutatingMethodRecordsItsActor(t *testing.T) {
 
 // ── Values: retired options and numbers ──────────────────────────────────────
 
-func TestSetValue_RefusesARetiredOption(t *testing.T) {
+func TestWriteValues_RefusesARetiredOption(t *testing.T) {
 	ctx := context.Background()
 	store := newFakeStore()
 	svc := customfield.NewService(store)
@@ -692,13 +729,13 @@ func TestSetValue_RefusesARetiredOption(t *testing.T) {
 	store.defs[def.ID] = def
 	ticket := uuid.New()
 
-	require.ErrorIs(t, svc.SetValue(ctx, ticket, def.ID, "b"), customfield.ErrValidation)
-	require.ErrorIs(t, svc.SetValues(ctx, ticket, map[uuid.UUID]string{def.ID: "b"}), customfield.ErrValidation)
-	require.NoError(t, svc.SetValues(ctx, ticket, map[uuid.UUID]string{def.ID: "a"}))
+	require.ErrorIs(t, svc.WriteValues(ctx, ticket, map[uuid.UUID]string{def.ID: "b"}), customfield.ErrValidation)
+	require.ErrorIs(t, svc.WriteValues(ctx, ticket, map[uuid.UUID]string{def.ID: "b"}), customfield.ErrValidation)
+	require.NoError(t, svc.WriteValues(ctx, ticket, map[uuid.UUID]string{def.ID: "a"}))
 
 	// A ticket that holds the retired value can clear it.
 	store.values[[2]uuid.UUID{ticket, def.ID}] = "b"
-	require.NoError(t, svc.SetValues(ctx, ticket, map[uuid.UUID]string{def.ID: ""}))
+	require.NoError(t, svc.WriteValues(ctx, ticket, map[uuid.UUID]string{def.ID: ""}))
 }
 
 func TestSetValues_NumberFields(t *testing.T) {
@@ -713,18 +750,18 @@ func TestSetValues_NumberFields(t *testing.T) {
 	key := [2]uuid.UUID{ticket, num.ID}
 
 	t.Run("stored as written, trimmed", func(t *testing.T) {
-		require.NoError(t, svc.SetValues(ctx, ticket, map[uuid.UUID]string{num.ID: " 1.50 "}))
+		require.NoError(t, svc.WriteValues(ctx, ticket, map[uuid.UUID]string{num.ID: " 1.50 "}))
 		require.Equal(t, "1.50", store.values[key])
 	})
 	t.Run("text is refused and nothing else is written", func(t *testing.T) {
-		err := svc.SetValues(ctx, ticket, map[uuid.UUID]string{num.ID: "abc", other.ID: "x"})
+		err := svc.WriteValues(ctx, ticket, map[uuid.UUID]string{num.ID: "abc", other.ID: "x"})
 		require.ErrorIs(t, err, customfield.ErrValidation)
 		require.EqualError(t, err, `value "abc" is not a number for field "Cost"`)
 		require.NotContains(t, store.values, [2]uuid.UUID{ticket, other.ID})
 		require.Equal(t, "1.50", store.values[key])
 	})
 	t.Run("spaces only is a clear", func(t *testing.T) {
-		require.NoError(t, svc.SetValues(ctx, ticket, map[uuid.UUID]string{num.ID: "   "}))
+		require.NoError(t, svc.WriteValues(ctx, ticket, map[uuid.UUID]string{num.ID: "   "}))
 		require.NotContains(t, store.values, key)
 	})
 }
@@ -804,7 +841,7 @@ func TestSetCreationValues_WarningsNameEachDroppedField(t *testing.T) {
 		pick.ID.String():      "b",
 		num.ID.String():       "abc",
 	}
-	warnings, err := svc.SetCreationValues(ctx, ticket, cat, nil, nil, raw)
+	warnings, err := svc.SetCreationValues(ctx, staffV, ticket, cat, nil, nil, raw)
 	require.NoError(t, err)
 
 	want := []customfield.Warning{
@@ -821,28 +858,28 @@ func TestSetCreationValues_WarningsNameEachDroppedField(t *testing.T) {
 	require.Len(t, store.values, 1)
 
 	t.Run("a value outside the options is not_an_option", func(t *testing.T) {
-		w, err := svc.SetCreationValues(ctx, uuid.New(), cat, nil, nil, map[string]string{pick.ID.String(): "zzz"})
+		w, err := svc.SetCreationValues(ctx, staffV, uuid.New(), cat, nil, nil, map[string]string{pick.ID.String(): "zzz"})
 		require.NoError(t, err)
 		require.Equal(t, []customfield.Warning{{FieldID: pick.ID.String(), Reason: customfield.ReasonNotAnOption}}, w)
 	})
 	t.Run("an empty value is not a warning and writes nothing", func(t *testing.T) {
 		tk := uuid.New()
-		w, err := svc.SetCreationValues(ctx, tk, cat, nil, nil, map[string]string{good.ID.String(): "", "not-a-uuid": ""})
+		w, err := svc.SetCreationValues(ctx, staffV, tk, cat, nil, nil, map[string]string{good.ID.String(): "", "not-a-uuid": ""})
 		require.NoError(t, err)
 		require.Nil(t, w)
 		require.NotContains(t, store.values, [2]uuid.UUID{tk, good.ID})
 	})
 	t.Run("nothing dropped means no warnings at all", func(t *testing.T) {
-		w, err := svc.SetCreationValues(ctx, uuid.New(), cat, nil, nil, map[string]string{good.ID.String(): "ok"})
+		w, err := svc.SetCreationValues(ctx, staffV, uuid.New(), cat, nil, nil, map[string]string{good.ID.String(): "ok"})
 		require.NoError(t, err)
 		require.Nil(t, w)
 	})
 }
 
-// SetValue is SetValues with one entry, so it takes the same lock on the
+// WriteValues takes the same lock on the
 // definition. A write that skipped the lock could land between an admin
 // change's check and its commit.
-func TestSetValue_TakesTheLockedPath(t *testing.T) {
+func TestWriteValues_TakesTheLockedPath(t *testing.T) {
 	ctx := context.Background()
 	store := newFakeStore()
 	svc := customfield.NewService(store)
@@ -850,8 +887,8 @@ func TestSetValue_TakesTheLockedPath(t *testing.T) {
 	require.NoError(t, err)
 	ticket := uuid.New()
 
-	require.NoError(t, svc.SetValue(ctx, ticket, def.ID, "SN-1"))
-	require.NoError(t, svc.SetValue(ctx, ticket, def.ID, ""))
+	require.NoError(t, svc.WriteValues(ctx, ticket, map[uuid.UUID]string{def.ID: "SN-1"}))
+	require.NoError(t, svc.WriteValues(ctx, ticket, map[uuid.UUID]string{def.ID: ""}))
 	require.Equal(t, 2, store.lockedWrites, "a set and a clear both go through SetValues")
 	require.Zero(t, store.unlockedWrites, "nothing is written without the lock")
 }
@@ -877,7 +914,7 @@ func TestSetCreationValues_TwoSpellingsOfOneFieldAreDroppedAndReported(t *testin
 	ticket := uuid.New()
 
 	for range 10 { // map order is random; the answer must not be
-		warnings, err := svc.SetCreationValues(ctx, ticket, cat, nil, nil, map[string]string{
+		warnings, err := svc.SetCreationValues(ctx, staffV, ticket, cat, nil, nil, map[string]string{
 			lower: "one", upper: "two", other.ID.String(): "kept",
 		})
 		require.NoError(t, err)
@@ -893,7 +930,7 @@ func TestSetCreationValues_TwoSpellingsOfOneFieldAreDroppedAndReported(t *testin
 
 	t.Run("an empty value is no value, so it is not a second spelling", func(t *testing.T) {
 		tk := uuid.New()
-		warnings, err := svc.SetCreationValues(ctx, tk, cat, nil, nil, map[string]string{lower: "one", upper: ""})
+		warnings, err := svc.SetCreationValues(ctx, staffV, tk, cat, nil, nil, map[string]string{lower: "one", upper: ""})
 		require.NoError(t, err)
 		require.Nil(t, warnings)
 		require.Equal(t, "one", store.values[[2]uuid.UUID{tk, dup.ID}])

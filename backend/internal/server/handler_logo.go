@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 )
 
 const (
@@ -196,7 +198,7 @@ func (s *Server) handleUploadLogo(w http.ResponseWriter, r *http.Request) {
 	}
 
 	logoURL := fmt.Sprintf("/api/v1/logo?v=%d", time.Now().Unix())
-	if err := s.adminSvc.SetString(r.Context(), "site_logo_url", logoURL); err != nil {
+	if err := s.adminSvc.SetString(r.Context(), admin.KeySiteLogoURL, logoURL); err != nil {
 		Error(w, http.StatusInternalServerError, "settings_error", "saving logo URL to settings")
 		return
 	}
@@ -209,7 +211,7 @@ func (s *Server) handleDeleteLogo(w http.ResponseWriter, r *http.Request) {
 	logoDir := filepath.Join(s.cfg.AttachmentDir, logoSubdir)
 	deleteLogoFile(logoDir)
 
-	if err := s.adminSvc.SetString(r.Context(), "site_logo_url", ""); err != nil {
+	if err := s.adminSvc.SetString(r.Context(), admin.KeySiteLogoURL, ""); err != nil {
 		Error(w, http.StatusInternalServerError, "settings_error", "clearing logo URL from settings")
 		return
 	}

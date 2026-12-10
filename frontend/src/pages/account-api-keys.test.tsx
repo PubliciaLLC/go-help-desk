@@ -7,7 +7,11 @@ import { useAuthStore } from '@/store/auth'
 import { maxExpiryDate } from '@/lib/expiry'
 
 // #450: staff manage their own API keys under Account, when an administrator
-// has allowed it; administrators always can; requesters never see the section.
+// has allowed it; administrators always can.
+//
+// 1.3.0 (C-03): every role lists and revokes its own keys, so a requester who
+// still holds one (an upgraded install) can see and revoke it; a requester never
+// creates one, and sees the section only while the list is not empty.
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => vi.fn(),
@@ -34,8 +38,8 @@ function signedInAs(role: 'staff' | 'admin' | 'user', canCreate: boolean, maxYea
     user: {
       id: 'u-1', email: 'sam@example.com', display_name: 'Sam', role, mfa_enabled: false,
       created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
-      can_create_api_keys: canCreate,
-      api_key_max_lifetime_years: maxYears,
+      // A requester's /me carries neither key field.
+      ...(role === 'user' ? {} : { can_create_api_keys: canCreate, api_key_max_lifetime_years: maxYears }),
     },
   })
 }
@@ -206,11 +210,66 @@ describe('API keys on the account page', () => {
     expect(await section()).toBeTruthy()
   })
 
-  it('is never shown to, or requested for, a requester', async () => {
+  it('shows a requester with no keys nothing, though it asks the server', async () => {
     signedInAs('user', false)
     renderWithQuery(<AccountPage />)
     await screen.findByRole('heading', { name: 'Your account' })
+    await waitFor(() => expect(get).toHaveBeenCalledWith('/me/api-keys'))
     expect(screen.queryByRole('heading', { name: 'API keys' })).toBeNull()
-    expect(get).not.toHaveBeenCalledWith('/me/api-keys')
+  })
+
+  it('shows a requester who still holds a key the list and Revoke, and no form', async () => {
+    signedInAs('user', false)
+    keys = [KEY]
+    const del = vi.spyOn(api, 'delete').mockResolvedValue({ data: undefined } as never)
+    renderWithQuery(<AccountPage />)
+    await section()
+    expect(await screen.findByText('my script')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Create key' })).toBeNull()
+    expect(screen.queryByPlaceholderText(/key name/i)).toBeNull()
+    expect(screen.queryByText(/what a key can't do/i)).toBeNull()
+    expect(screen.getByText(/your account cannot create api keys/i)).toBeTruthy()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Revoke' }))
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Revoke' }))
+    await waitFor(() => expect(del).toHaveBeenCalledWith('/me/api-keys/k-1'))
+  })
+})
+
+// A key is a narrower credential than the person who owns it, and no
+// scope lifts that, so the person minting one is told before choosing scopes.
+describe('what a key cannot do', () => {
+  it('is listed in the create form, above the scopes', async () => {
+    signedInAs('admin', true)
+    renderWithQuery(<AccountPage />)
+    await section()
+    const heading = await screen.findByRole('heading', { name: "What a key can't do" })
+    const list = heading.parentElement!.querySelector('ul')!
+    const items = Array.from(list.querySelectorAll('li')).map((li) => li.textContent)
+    expect(items).toEqual([
+      'sign in',
+      'change a password, a second factor or a passkey',
+      'create keys, OAuth clients or webhooks',
+      'change any setting or the sign-in providers',
+      'create or change users, group membership or group scopes',
+      'follow tickets or choose followers',
+      'look people up (/users/lookup)',
+      'delete OAuth clients',
+      "re-check a file's reputation",
+    ])
+    // DESIGN: "the person minting a key sees them before choosing scopes". The
+    // scope list is the checkbox for a scope the server offered, so the limits
+    // must come first in the document.
+    const scope = await screen.findByRole('checkbox', { name: 'tickets:read' })
+    expect(heading.compareDocumentPosition(scope) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('is not shown where there is no form', async () => {
+    signedInAs('staff', false)
+    keys = [KEY]
+    renderWithQuery(<AccountPage />)
+    await section()
+    expect(screen.queryByRole('heading', { name: "What a key can't do" })).toBeNull()
   })
 })

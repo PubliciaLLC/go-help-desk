@@ -13,11 +13,8 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/config"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/plugin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
-	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 	"github.com/publiciallc/go-help-desk/backend/internal/reputation"
 	"github.com/publiciallc/go-help-desk/backend/internal/server"
 )
@@ -144,7 +141,7 @@ func TestListAttachments_ACustomerRenderSpendsNoLookup(t *testing.T) {
 	tk := rig.ticketFor(t, h.userID)
 	rig.attach(t, tk, "sample.exe.zip")
 
-	got := rig.list(t, h.userKey, tk)
+	got := rig.list(t, h.asRequester, tk)
 	require.Len(t, got, 1)
 	require.Nil(t, got[0].Reputation)
 	require.NotNil(t, got[0].ReputationURL)
@@ -206,17 +203,7 @@ func newVerdictRig(t *testing.T, h *harness, respond http.HandlerFunc) *verdictR
 	}))
 	t.Cleanup(ts.Close)
 
-	apiKeyLookup := authmw.APIKeyAuthFunc(func(ctx context.Context, hashed string) (auth.APIKey, user.User, error) {
-		k, err := h.authStore.GetByHash(ctx, hashed)
-		if err != nil {
-			return auth.APIKey{}, user.User{}, err
-		}
-		u, err := h.userSvc.GetByID(ctx, k.UserID)
-		if err != nil {
-			return auth.APIKey{}, user.User{}, err
-		}
-		return k, u, nil
-	})
+	apiKeyLookup := server.APIKeyLookup(h.authStore, h.userSvc)
 
 	srv := server.New(
 		&config.Config{
@@ -241,6 +228,7 @@ func newVerdictRig(t *testing.T, h *harness, respond http.HandlerFunc) *verdictR
 		h.authStore,
 		nil, // registration
 		h.cannedResponses,
+		nil, // reports: likewise
 		server.WithReputationLookup(newMemVerdictStore(), reputation.WithBaseURL(ts.URL)),
 		server.WithAuditStore(h.auditStore),
 	)
@@ -292,7 +280,7 @@ func (r *verdictRig) list(t *testing.T, apiKey string, ticketID uuid.UUID) []tic
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet,
 		"/api/v1/tickets/"+ticketID.String()+"/attachments", nil)
-	req.Header.Set("Authorization", "ApiKey "+apiKey)
+	r.h.authorize(t, req, apiKey)
 	rr := httptest.NewRecorder()
 	r.srv.ServeHTTP(rr, req)
 

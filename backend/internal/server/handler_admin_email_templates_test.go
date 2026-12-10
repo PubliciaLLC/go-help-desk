@@ -126,7 +126,7 @@ func TestEmailTemplates_OnlyASignedInAdministrator(t *testing.T) {
 
 // ── reading ──────────────────────────────────────────────────────────────────
 
-func TestEmailTemplates_ListHasAllTwentyInGroups(t *testing.T) {
+func TestEmailTemplates_ListHasAllTwentyNineInGroups(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	res := h.doAsAdminSession(t, http.MethodGet, tmplPath, nil)
@@ -139,14 +139,14 @@ func TestEmailTemplates_ListHasAllTwentyInGroups(t *testing.T) {
 		Broken     bool   `json:"broken"`
 	}
 	require.NoError(t, json.Unmarshal(b, &list))
-	require.Len(t, list, 20)
+	require.Len(t, list, 29, "the 24 mail templates, the three copy mails (#696), and the two shells")
 	groups := map[string]int{}
 	for _, e := range list {
 		groups[e.Group]++
 		require.False(t, e.Customised, e.Name)
 		require.False(t, e.Broken, e.Name)
 	}
-	require.Equal(t, map[string]int{"requester": 7, "staff": 9, "account": 2, "shared": 2}, groups)
+	require.Equal(t, map[string]int{"requester": 10, "staff": 15, "account": 2, "shared": 2}, groups)
 }
 
 func TestEmailTemplates_DetailCarriesTheDefaultTheVariablesAndTheRequiredLink(t *testing.T) {
@@ -509,10 +509,25 @@ func TestEmailTemplates_TestSendGoesOnlyToTheSignedInAdmin(t *testing.T) {
 	h, smtp, cleanup := harnessWithSMTP(t)
 	defer cleanup()
 
-	// A recipient in the request is not a thing: it is ignored, not honoured.
+	// A recipient in the request is not a thing. Until 1.3.0 it was ignored;
+	// now the request is refused outright (C-12), because a field that did
+	// nothing hid the mistake of thinking it addressed the mail. Nothing is
+	// sent to anybody.
+	for _, field := range []string{"to", "recipient", "email"} {
+		res := h.doAsAdminSession(t, http.MethodPost, tmplPath+"/ticket_created/test", map[string]any{
+			"subject": "Try {{.TrackingNumber}}", "body": "Open {{.TicketURL}}",
+			field: "victim@example.com",
+		})
+		b := readAll(t, res)
+		require.Equal(t, http.StatusBadRequest, res.StatusCode, field+": "+string(b))
+		require.Contains(t, string(b), `"code":"unknown_field"`, field)
+	}
+	refusedRcpt, _ := smtp.snapshot()
+	require.Empty(t, refusedRcpt, "a refused test send mails nobody")
+
+	// The send itself goes only to the signed-in administrator.
 	res := h.doAsAdminSession(t, http.MethodPost, tmplPath+"/ticket_created/test", map[string]any{
 		"subject": "Try {{.TrackingNumber}}", "body": "Open {{.TicketURL}}",
-		"to": "victim@example.com", "recipient": "victim@example.com", "email": "victim@example.com",
 	})
 	b := readAll(t, res)
 	require.Equal(t, http.StatusOK, res.StatusCode, string(b))

@@ -10,6 +10,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/passwordreset"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 	"github.com/publiciallc/go-help-desk/backend/internal/ratelimit"
 	"github.com/publiciallc/go-help-desk/backend/internal/server/notify"
@@ -26,7 +27,7 @@ func (s *Server) passwordResetAvailable() bool {
 // #453 sign-in refusal spends the same one, so the two cannot be alternated to
 // double it.
 func forgotPasswordKey(r *http.Request) string {
-	return "forgot-password:" + authmw.ClientAddr(r)
+	return "forgot-password:" + ticket.ClientPrefix(authmw.ClientAddr(r))
 }
 
 // requestPasswordReset queues a reset request for an address; the one path
@@ -69,8 +70,7 @@ func (s *Server) handleForgotPassword(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Email string `json:"email"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	s.requestPasswordReset(r.Context(), body.Email)
@@ -139,20 +139,22 @@ func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 	// Counted per source address like the request. A link is 256 random bits, so
 	// this is not what protects it; it bounds the bcrypt work an anonymous caller
 	// can make the server spend.
-	if !allowOrRefuse(r.Context(), w, s.loginLimiter, "reset-password:"+authmw.ClientAddr(r)) {
+	if !allowOrRefuse(r.Context(), w, s.loginLimiter, "reset-password:"+ticket.ClientPrefix(authmw.ClientAddr(r))) {
 		return
 	}
 	var body struct {
 		Token    string `json:"token"`
 		Password string `json:"password"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
-	err := s.passwordReset.Reset(r.Context(), body.Token, body.Password)
+	res, err := s.passwordReset.Reset(r.Context(), body.Token, body.Password)
 	switch {
 	case err == nil:
+		// The reset has committed. A copy converts only for the address the
+		// link was mailed to, and only while it is still the account's.
+		s.convertCopies(r.Context(), res.UserID, res.ProvedAddress, ticket.ConvertedByPasswordReset)
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, passwordreset.ErrPasswordTooShort):
 		Error(w, http.StatusBadRequest, "password_too_short", err.Error())

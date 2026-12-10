@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -17,7 +16,9 @@ import (
 	"github.com/crewjam/saml/samlsp"
 	"github.com/google/uuid"
 	"github.com/gorilla/sessions"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
@@ -28,8 +29,7 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 		Email    string `json:"email"`
 		Password string `json:"password"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 
@@ -60,6 +60,10 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 	// second per core. MFA is off by default, so on most instances that was
 	// the whole of the online defence.
 	//
+	// Those rules hold for an account that may use a password. A SAML-only
+	// account (saml_enabled, not an administrator) is a wrong password in every
+	// respect: counted, tarpitted and refused over budget (S-19).
+	//
 	// So an account over its budget waits before the password is checked.
 	// Measured, that costs a serial attacker about twenty times and costs one
 	// with a couple of hundred parallel connections nothing — a request that
@@ -71,14 +75,15 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 
 	s.tarpitIfExceeded(r.Context(), loginKey)
 
-	u, err := s.users.VerifyPasswordForSignIn(r.Context(), body.Email, body.Password)
+	// Read before the check. A failed read is a 500 and counts no failure: the
+	// answer must not depend on the address, and it is not the password's fault.
+	samlOn, err := s.adminSvc.ReadSAMLEnabled(r.Context())
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	u, err := s.users.VerifyPasswordForSignIn(r.Context(), body.Email, body.Password, samlOn)
 	if errors.Is(err, user.ErrPasswordResetRequired) {
-		// The SAML restriction first: a non-administrator under SAML cannot use a
-		// password at all, so telling them to reset one would be wrong.
-		if !user.IsLocalAuthAllowed(u, s.adminSvc.SAMLEnabled(r.Context())) {
-			Error(w, http.StatusForbidden, "saml_required", "local login is disabled; use SAML")
-			return
-		}
 		// The password was right, so this is not a failed guess: it is not
 		// counted, and it does not reset the counter either. It costs the same
 		// as a wrong password (see VerifyPasswordForSignIn).
@@ -105,38 +110,34 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusForbidden, "password_reset_required", passwordResetRequiredMessage(resetByEmail, queued))
 		return
 	}
+	if errors.Is(err, user.ErrLocalAuthNotAllowed) {
+		// The right password for an account that must use SAML. It is answered
+		// and counted exactly as a wrong one (S-19); this log is for operators,
+		// who otherwise cannot tell "forgot password" from "must use SAML".
+		slog.InfoContext(r.Context(), "password sign-in refused: the account must use SAML", "user_id", u.ID)
+	}
 	if err != nil {
 		// Only failures are counted, and the refusal happens here rather than
 		// before the check, so a legitimate user is never held out.
-		if !allowOrRefuse(r.Context(), w, s.loginLimiter, loginKey) {
+		if signInFailureIsFault(err) {
+			// A store fault, not a wrong password. Logged by its SQLSTATE alone: the
+			// store's error names the address it was looking up, so its text is not.
+			slog.ErrorContext(r.Context(), "reading the account for a sign-in failed", "sqlstate", sqlStateOf(err))
+			// Not counted, and not a wrong password: the fault does not depend on
+			// whether the address has an account, so it is no oracle.
+			Error(w, http.StatusInternalServerError, "internal_error", "an internal error occurred")
+			return
+		}
+		if !s.countFailedSignIn(w, r, loginKey, u.ID) {
 			return
 		}
 		Error(w, http.StatusUnauthorized, "invalid_credentials", "invalid email or password")
 		return
 	}
 
-	if !user.IsLocalAuthAllowed(u, s.adminSvc.SAMLEnabled(r.Context())) {
-		Error(w, http.StatusForbidden, "saml_required", "local login is disabled; use SAML")
-		return
-	}
-
-	// The second-factor gate, after a valid password. There are four answers,
-	// and there used to be two.
-	//
-	//   verify TOTP    — a TOTP enrolment exists
-	//   verify passkey — a passkey is registered and no TOTP is
-	//   enrol         — neither, and this role must have one
-	//   nothing owed  — anything else; the session is fully authenticated
-	//
-	// The two booleans that used to carry this both keyed off u.MFAEnabled,
-	// which is the TOTP column rather than "this account has a second
-	// factor". That was a complete answer while TOTP was the only kind.
-	// Passkeys made it a wrong one: an account with a passkey and no TOTP
-	// read MFAEnabled false, so the server answered "you still need to
-	// enrol" on every sign-in and never once offered the key. It could not
-	// sign in again. There was no third outcome on the wire to say "you have
-	// a factor, use it, and it is not TOTP".
-	mfaEnabled := s.adminSvc.MFAEnabled(r.Context())
+	// The second-factor gate, after a valid password. What is owed is decided
+	// by auth.SecondStep, which also explains the TOTP-first order and the
+	// stranded refusal.
 	// The password was right, so prior failures for this address stop counting.
 	s.resetLoginLimit(r.Context(), loginKey)
 
@@ -146,58 +147,159 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// TOTP first when both exist: it is what the account had before, and a
-	// person who enrolled a key alongside it has not asked to stop using the
-	// authenticator they already have. The passkey route is still reachable
-	// directly for anyone who prefers it.
-	mfaNeeded := mfaEnabled && u.MFAEnabled
-	//
-	// Passkeys unavailable (#494): a key the server cannot check is not a
-	// factor, so it is never asked for. An account whose ONLY second factor is
-	// such a key is refused rather than let in on its password alone, or a
-	// stolen password would take over exactly the accounts that chose a
-	// stronger factor. That includes the last administrator: the way back is
-	// an administrator's MFA reset, or reset-factors on the server. The
-	// refusal comes after loginLimiter.Reset, so it never counts as a failed
-	// attempt, and before any session is written.
-	stranded := mfaEnabled && !u.MFAEnabled && passkeys > 0 && !s.passkeysAvailable()
-	if stranded {
+	// auth.SecondStep decides what is owed (it is shared with signup
+	// verification, SAML and OIDC). A stranded account is refused here, after
+	// the limiter reset so it never counts as a failed attempt, and before any
+	// session is written.
+	role := string(u.Role)
+	enforced, err := s.adminSvc.MFARequiredFor(r.Context(), role)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	passkeyReq, err := s.passkeyRequiredFor(r.Context(), role)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	owed := auth.SecondStep(auth.SignInFacts{
+		Enforced:        enforced,
+		PasskeyRequired: passkeyReq,
+		PasskeysUsable:  s.passkeysAvailable(),
+		HasTOTP:         u.MFAEnabled,
+		Passkeys:        int(passkeys),
+	})
+	if owed.Stranded {
 		Error(w, http.StatusForbidden, "passkey_unavailable",
 			"Your passkey can't be used on this server right now. Ask an administrator to reset your sign-in factors.")
 		return
 	}
-	passkeyNeeded := mfaEnabled && !u.MFAEnabled && passkeys > 0
-	mfaEnrollmentNeeded := mfaEnabled && !u.MFAEnabled && passkeys == 0 &&
-		s.adminSvc.MFARequiredFor(r.Context(), string(u.Role))
-	mfaPassed := !mfaNeeded && !passkeyNeeded && !mfaEnrollmentNeeded
 
+	now := time.Now()
 	sd := auth.SessionData{
-		UserID:    u.ID,
-		Role:      u.Role,
-		MFAPassed: mfaPassed,
+		UserID:      u.ID,
+		Role:        u.Role,
+		MFAPassed:   owed.Passed(),
+		PasskeyOwed: owed.PasskeyOwed(),
+		PasskeyHeld: owed.PasskeyHeld(),
+		ProvedWith:  "password",
+		// The password was just checked, so this is a proof (C-02), on the
+		// half-signed-in session too: that is what lets a person compelled to
+		// enrol do it, the pending window never outlasting the proof.
+		ProvedAt: now,
 
 		MustChangePassword: u.MustChangePassword,
 		// Not the raw flag: see auth.SessionData.PasswordChangeNeedsNoFactor.
-		PasswordChangeNeedsNoFactor: u.MustChangePassword && !mfaNeeded && !passkeyNeeded,
+		PasswordChangeNeedsNoFactor: u.MustChangePassword && !owed.TOTP && !owed.Passkey,
 	}
 	// The limit is chosen here, where we know which factor is owed: five
-	// minutes to type a code, fifteen to install an app and enrol.
-	if !mfaPassed {
-		sd.PendingUntil = auth.PendingDeadline(time.Now(), mfaEnrollmentNeeded)
+	// minutes to type a code, fifteen to install an app or register a key.
+	if !sd.MFAPassed {
+		sd.PendingUntil = auth.PendingDeadline(now, owed.Enrol || owed.PasskeyEnrol)
 	}
 
-	if err := s.writeSession(w, r, sd); err != nil {
+	// The epoch came with the hash the password was checked against, in one
+	// row: a recovery that commits after that read leaves this session stale.
+	if err := s.startSession(w, r, sd, u.SessionEpoch); err != nil {
 		handleError(w, err)
 		return
 	}
 
 	JSON(w, http.StatusOK, map[string]any{
-		"user":                     u,
-		"mfa_needed":               mfaNeeded,
-		"passkey_needed":           passkeyNeeded,
-		"mfa_enrollment_needed":    mfaEnrollmentNeeded,
-		"password_change_required": u.MustChangePassword,
+		"user":                      u,
+		"mfa_needed":                owed.TOTP,
+		"passkey_needed":            owed.Passkey,
+		"mfa_enrollment_needed":     owed.Enrol,
+		"passkey_enrollment_needed": owed.PasskeyEnrol,
+		"password_change_required":  u.MustChangePassword,
 	})
+}
+
+// countFailedSignIn counts one failed password against the address's budget.
+// It logs the failure (reason invalid_credentials, or locked when the budget
+// refused it) and, when the account exists and this failure is the one that
+// spent the window, writes a login_throttled entry on the account. It returns
+// false after it has answered the request with the refusal; the caller then
+// stops. userID is uuid.Nil for an address with no account, which is logged
+// and never audited.
+//
+// The log names the account by id when the address matched one, and the client
+// address; it never carries the limiter key (a hash of the typed address, which
+// is dictionary-attackable), the typed address, or the password. The response
+// is the caller's and is not changed here: whatever the budget says, the client
+// sees what it always saw.
+func (s *Server) countFailedSignIn(w http.ResponseWriter, r *http.Request, key string, userID uuid.UUID) bool {
+	ctx := r.Context()
+	tk, err := s.loginLimiter.Take(ctx, key)
+	if err != nil {
+		handleError(w, err)
+		return false
+	}
+	attrs := []any{"client_addr", authmw.ClientAddr(r)}
+	if userID != uuid.Nil {
+		attrs = append(attrs, "user_id", userID)
+	}
+	if !tk.Allowed {
+		slog.InfoContext(ctx, "local sign-in failed", append(attrs, "reason", "locked")...)
+		tooManyAttempts(w, tk.RetryAfter)
+		return false
+	}
+	slog.InfoContext(ctx, "local sign-in failed", append(attrs, "reason", "invalid_credentials")...)
+	if tk.Reached && userID != uuid.Nil && s.auditStore != nil {
+		// Off the response path: the attempt that spends the window must answer
+		// as fast as the same attempt for an address with no account.
+		s.writeAuditInBackground(ctx, audit.Entry{
+			ID: uuid.New(), EntityType: "user", EntityID: userID,
+			Action: "login_throttled", CreatedAt: time.Now(),
+			After: map[string]any{
+				"count":          tk.Count,
+				"window_seconds": int(s.loginLimiter.Window().Seconds()),
+			},
+		})
+	}
+	return true
+}
+
+// writeAuditInBackground writes an audit entry off the response path, as
+// recordPasskeyUse writes a key's last use. The write is not cancelled with the
+// request, so the entry is not lost when the response has gone; it is bounded
+// by backgroundWriteTimeout, so a hung database cannot hold the goroutine. s.bg
+// lets a test wait for it (WaitBackgroundForTest).
+func (s *Server) writeAuditInBackground(reqCtx context.Context, e audit.Entry) {
+	s.bg.Add(1)
+	go func() {
+		defer s.bg.Done()
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(reqCtx), backgroundWriteTimeout)
+		defer cancel()
+		if err := s.auditStore.Create(ctx, e); err != nil {
+			slog.ErrorContext(ctx, "writing audit entry failed", "entity_type", e.EntityType, "entity_id", e.EntityID, "action", e.Action, "error", err)
+		}
+	}()
+}
+
+// signInFailureIsFault reports whether a failed VerifyPasswordForSignIn is a
+// fault reading the account, rather than one of the outcomes a sign-in is meant
+// to have: no such address, a wrong password, a disabled account, or the two
+// refusals that carry the account.
+func signInFailureIsFault(err error) bool {
+	for _, known := range []error{
+		user.ErrNotFound, user.ErrInvalidCredentials, user.ErrUserDisabled, user.ErrLocalAuthNotAllowed,
+	} {
+		if errors.Is(err, known) {
+			return false
+		}
+	}
+	return true
+}
+
+// sqlStateOf is the SQLSTATE of a database error, or "none" when the error
+// carries none. It is the only thing about a store fault that is logged.
+func sqlStateOf(err error) string {
+	var st interface{ SQLState() string }
+	if errors.As(err, &st) && st.SQLState() != "" {
+		return st.SQLState()
+	}
+	return "none"
 }
 
 // passwordResetRequiredMessage is what a person whose password hash is too old
@@ -218,40 +320,33 @@ func passwordResetRequiredMessage(resetByEmail, queued bool) string {
 		"(\"Forgot password\" is not available because this server cannot send email.)"
 }
 
-// samlAuthnMethodsAttr and samlMultipleAuthn are how Entra ID says, in a
-// SAML assertion, that the user completed MFA: the attribute holds
-// multipleauthn only then. For apps other than Salesforce the Entra
-// administrator must add the `amr` optional claim with include_granular_amr,
-// or the attribute is not sent and SSO sign-ins do not count as a proved
-// factor.
-const (
-	samlAuthnMethodsAttr = "http://schemas.microsoft.com/claims/authnmethodsreferences"
-	samlMultipleAuthn    = "http://schemas.microsoft.com/claims/multipleauthn"
-)
-
-// samlAssertedMFA reports whether a SAML assertion's attributes say the user
-// completed a second factor. Anything else fails closed.
-//
-// Looked up under both keys the SAML library can file it under: the
-// attribute's Name, or its FriendlyName when the provider sets one. Entra
-// sends no FriendlyName for this claim; a provider that did would otherwise
-// never count as MFA.
-func samlAssertedMFA(attrs map[string][]string) bool {
-	for _, key := range []string{samlAuthnMethodsAttr, "authnmethodsreferences"} {
-		for _, v := range attrs[key] {
-			if v == samlMultipleAuthn {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // POST /api/v1/auth/local/logout
+//
+// The cookie is always expired: the person asked to sign out, and the browser
+// must forget the id whatever the server could do. A row that cannot be deleted
+// or read is still a 500 internal_error, logged, not a 204 that tells the person
+// the session ended while the server may still hold it; that row lives until it
+// expires or is revoked. A read fault reaches here through SessionAuth
+// (middleware.LogoutPath), which lets this route answer it.
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
-	session, _ := s.sessions.Get(r, auth.SessionName)
+	session, err := s.sessions.Get(r, auth.SessionName)
+	if err != nil {
+		// No row id was read, so the store deletes nothing here: the save only
+		// expires the cookie.
+		slog.ErrorContext(r.Context(), "reading the session at logout failed", "error", err)
+		session.Options = &sessions.Options{MaxAge: -1}
+		if err := session.Save(r, w); err != nil {
+			slog.ErrorContext(r.Context(), "expiring the cookie at logout failed", "error", err)
+		}
+		Error(w, http.StatusInternalServerError, "internal_error", "an internal error occurred")
+		return
+	}
 	session.Options = &sessions.Options{MaxAge: -1}
-	_ = session.Save(r, w)
+	if err := session.Save(r, w); err != nil {
+		slog.ErrorContext(r.Context(), "ending a session at logout failed", "error", err)
+		Error(w, http.StatusInternalServerError, "internal_error", "an internal error occurred")
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -262,11 +357,38 @@ func (s *Server) handleMFAVerify(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusUnauthorized, "unauthorized", "not logged in")
 		return
 	}
+	// A restricted session in a role that requires a passkey (S1). When the
+	// account holds a key, a code does not lift the restriction: the role asks
+	// for the key, and the cleanup screen offers it. Refused before the attempt
+	// is spent or the code is checked, so nothing about the account is learned
+	// from it. When it holds none, the code is checked as usual and, if right,
+	// leaves the session where a password-and-code sign-in in that role stands:
+	// owing a first passkey, which the enrolment routes then take.
+	owesKey := false
+	if a.CleanupOnly {
+		required, err := s.passkeyRequiredFor(r.Context(), string(a.Role))
+		if err != nil {
+			handleError(w, err)
+			return
+		}
+		if required {
+			n, err := s.passkeyStore.CountForUser(r.Context(), a.UserID)
+			if err != nil {
+				handleError(w, err)
+				return
+			}
+			if n > 0 {
+				Error(w, http.StatusForbidden, "passkey_required",
+					"Your role requires a passkey. Verify with a passkey, or end the sessions that did not use MFA. If you no longer have your passkey, ask an administrator to remove it.")
+				return
+			}
+			owesKey = true
+		}
+	}
 	var body struct {
 		Code string `json:"code"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	// Counted on the user row, not in memory: a counter a restart clears is
@@ -291,66 +413,94 @@ func (s *Server) handleMFAVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.users.VerifyMFACode(r.Context(), a.UserID, body.Code); err != nil {
+	// A right code whose time step was already accepted (S-21) is refused with
+	// the same status and code as a wrong one: the code stays invalid_mfa_code,
+	// because a 401 on a held session sends the browser to sign-in
+	// (REFUSED_PROOF in the client). Only the message says why. The refusal
+	// spent the attempt. A right code clears the count inside
+	// VerifyMFACodeSecret, in the statement that records its step.
+	secret, err := s.users.VerifyMFACodeSecret(r.Context(), a.UserID, body.Code)
+	if errors.Is(err, user.ErrMFACodeUsed) {
+		Error(w, http.StatusUnauthorized, "invalid_mfa_code",
+			"That code has already been used. Wait for your authenticator app to show a new code, then enter it.")
+		return
+	}
+	if errors.Is(err, user.ErrMFAInvalidCode) || errors.Is(err, user.ErrMFANotEnabled) {
 		Error(w, http.StatusUnauthorized, "invalid_mfa_code", "invalid TOTP code")
 		return
 	}
-	if err := s.users.ClearMFAFailures(r.Context(), a.UserID); err != nil {
+	if err != nil {
 		handleError(w, err)
 		return
 	}
-	if err := s.writeSession(w, r, auth.SessionData{
-		UserID:         a.UserID,
-		Role:           a.Role,
-		MFAPassed:      true,
-		FactorVerified: true,
-
-		MustChangePassword: a.MustChangePassword,
-	}); err != nil {
+	// Read from the session the sign-in created: whether this sign-in must end
+	// with a passkey is a fact of how it began, never recomputed from the
+	// settings, so a policy change cannot alter a session that exists (#616c).
+	session, _ := s.sessions.Get(r, auth.SessionName)
+	prev, _ := session.Values[auth.SessionDataKey].(auth.SessionData)
+	proved := "totp:" + auth.TOTPFingerprint(secret)
+	now := time.Now()
+	sd := afterTOTPProof(prev, a, proved, now)
+	if owesKey {
+		sd = sd.OwingPasskeyAfterCode(now)
+	}
+	if err := s.writeSession(w, r, sd); err != nil {
 		handleError(w, err)
+		return
+	}
+	if owesKey {
+		JSON(w, http.StatusOK, map[string]bool{"passkey_enrollment_needed": true})
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// POST /api/v1/auth/oauth/token
-func (s *Server) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		GrantType    string `json:"grant_type"`
-		ClientID     string `json:"client_id"`
-		ClientSecret string `json:"client_secret"`
-	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
-		return
-	}
-	if body.GrantType != "client_credentials" {
-		Error(w, http.StatusBadRequest, "unsupported_grant_type", "only client_credentials is supported")
-		return
-	}
+// afterTOTPFields is the session a correct TOTP code leaves behind, apart from
+// when it counts as proved. The code proves a factor (FactorVerified), and
+// passes MFA unless the sign-in owes a passkey. A pending session keeps the
+// deadline it was given: a code does not buy more time to register the key
+// (#452), and a zero deadline would read as expired.
+//
+// proved is the ProvedWith for the secret the code was checked against
+// ("totp:" and its fingerprint).
+//
+// ProvedAt is carried and nothing here decides it: the two callers differ in
+// exactly that, which is the point of the split below.
+func afterTOTPFields(prev auth.SessionData, a *authmw.Actor, proved string) auth.SessionData {
+	sd := auth.SessionData{
+		UserID:         a.UserID,
+		Role:           a.Role,
+		MFAPassed:      !prev.PasskeyOwed,
+		FactorVerified: true,
+		ProvedWith:     proved,
+		PasskeyOwed:    prev.PasskeyOwed,
+		PasskeyHeld:    prev.PasskeyHeld,
+		ProvedAt:       prev.ProvedAt,
 
-	client, err := s.oauthClientStore.GetByClientID(r.Context(), body.ClientID)
-	if err != nil {
-		Error(w, http.StatusUnauthorized, "invalid_client", "invalid client credentials")
-		return
+		MustChangePassword: a.MustChangePassword,
 	}
-	// Constant time, so how much of the digest matched is not visible in the
-	// response time. Both sides are fixed-length hex, so length leaks nothing.
-	if subtle.ConstantTimeCompare([]byte(auth.HashToken(body.ClientSecret)), []byte(client.HashedSecret)) != 1 {
-		Error(w, http.StatusUnauthorized, "invalid_client", "invalid client credentials")
-		return
+	if !sd.MFAPassed {
+		sd.PendingUntil = prev.PendingUntil
 	}
+	return sd
+}
 
-	token, err := auth.IssueAccessToken(client, s.cfg.JWTSecret)
-	if err != nil {
-		handleError(w, err)
-		return
-	}
-	JSON(w, http.StatusOK, map[string]any{
-		"access_token": token,
-		"token_type":   "Bearer",
-		"expires_in":   3600,
-	})
+// afterTOTPProof is afterTOTPFields for a code from a factor the account
+// already had, at sign-in or mid-session (POST /auth/local/mfa/verify): the
+// person has just shown the second factor, so it is a proof (C-02).
+func afterTOTPProof(prev auth.SessionData, a *authmw.Actor, proved string, now time.Time) auth.SessionData {
+	sd := afterTOTPFields(prev, a, proved)
+	sd.ProvedAt = now
+	return sd
+}
+
+// afterTOTPEnrol is afterTOTPFields for the confirmation of a factor the
+// session has just enrolled. It is NOT a proof and carries the earlier one
+// (C-02): a borrowed session that enrols its own authenticator must not walk
+// away with a fresh proof, or the enrolment would be the way round the rule
+// that guards credentials.
+func afterTOTPEnrol(prev auth.SessionData, a *authmw.Actor, proved string) auth.SessionData {
+	return afterTOTPFields(prev, a, proved)
 }
 
 // GET /api/v1/auth/saml/login — starts a fresh SAML sign-in at the IdP.
@@ -369,6 +519,17 @@ func (s *Server) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 // proxy, so the browser would be sent to http:// and its Secure "token"
 // cookie would not go with it. Nothing from the query is read, so this route
 // cannot be pointed anywhere else.
+//
+// The one thing read from the query is the flag "reauth=1" (C-02): the sign-in
+// is a re-authentication, so the provider is told to ask for credentials
+// (ForceAuthn, on a copy of the service provider for this request alone) and
+// /saml/complete is told to hold the assertion to a fresh AuthnInstant. The
+// flag travels in the URL the library records in its signed tracking cookie,
+// which is a constant here and the only place the return trip is decided, so
+// it is no more steerable than the path was. Dropping it can only make the
+// check milder for whoever dropped it, and a milder check is a sign-in that
+// sets ProvedAt from the provider's own time, which is what an ordinary
+// sign-in does.
 func (s *Server) handleSAMLLogin(w http.ResponseWriter, r *http.Request) {
 	mw := s.samlHTTP()
 	if mw == nil {
@@ -377,8 +538,21 @@ func (s *Server) handleSAMLLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	r2 := r.Clone(r.Context())
 	r2.URL = &url.URL{Path: "/api/v1/auth/saml/complete"}
+	if r.URL.Query().Get("reauth") == "1" {
+		r2.URL.RawQuery = samlReauthQuery
+		// A value copy: the middleware is shared by every request and must not
+		// be told to force authentication for the next person.
+		forced := *mw
+		force := true
+		forced.ServiceProvider.ForceAuthn = &force
+		mw = &forced
+	}
 	mw.HandleStartAuthFlow(w, r2)
 }
+
+// samlReauthQuery is the query /saml/complete is sent back to when the sign-in
+// was started as a re-authentication.
+const samlReauthQuery = "reauth=1"
 
 // POST /api/v1/auth/saml/acs — assertion consumer service.
 func (s *Server) handleSAMLACS(w http.ResponseWriter, r *http.Request) {
@@ -502,7 +676,37 @@ func (s *Server) handleSAMLSession(w http.ResponseWriter, r *http.Request) {
 	nameID := claims.Subject
 	email, displayName := samlIdentity(nameID, claims.Attributes)
 
-	allowedDomains := s.adminSvc.AllowedEmailDomains(r.Context())
+	// When the person was sent to the provider to prove who they are, the
+	// provider has to say it asked them just now, and it has to be the same
+	// person. Both are decided BEFORE the user is provisioned or updated: a
+	// refused re-authentication writes nothing, and the session the person
+	// already holds keeps its content (the browser keeps its cookie).
+	authnAt := auth.SAMLAuthnInstant(claims.Attributes)
+	if r.URL.RawQuery == samlReauthQuery {
+		if !auth.SSOFresh(authnAt, time.Now()) {
+			http.Redirect(w, r, "/login?error=reauth_not_proved", http.StatusSeeOther)
+			return
+		}
+		current, _ := s.sessions.Get(r, auth.SessionName)
+		held, _ := current.Values[auth.SessionDataKey].(auth.SessionData)
+		if held.UserID != uuid.Nil {
+			known, err := s.users.GetBySAMLSubject(r.Context(), nameID)
+			switch {
+			case errors.Is(err, user.ErrNotFound) || (err == nil && known.ID != held.UserID):
+				http.Redirect(w, r, "/login?error=reauth_wrong_account", http.StatusSeeOther)
+				return
+			case err != nil:
+				handleError(w, err)
+				return
+			}
+		}
+	}
+
+	allowedDomains, err := s.adminSvc.ReadAllowedEmailDomains(r.Context())
+	if err != nil {
+		handleError(w, err)
+		return
+	}
 	u, err := s.users.UpsertSAMLUser(r.Context(), nameID, email, displayName, allowedDomains)
 	if err != nil {
 		// Every refusal the upsert can make, not just the one. Only
@@ -536,16 +740,112 @@ func (s *Server) handleSAMLSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.writeSession(w, r, auth.SessionData{
-		UserID:         u.ID,
-		Role:           u.Role,
-		MFAPassed:      true, // SAML authentication counts as MFA
-		FactorVerified: samlAssertedMFA(claims.Attributes),
-	}); err != nil {
+	// The upsert has accepted the sign-in. The domain list is checked again at
+	// conversion, whatever the upsert did for a subject it already knew.
+	s.convertCopies(r.Context(), u.ID, email, ticket.ConvertedBySAML)
+
+	// SAML authentication counts as MFA, except for a role that must use a
+	// passkey and was not given a passkey-grade assertion (#616c).
+	// AuthnInstant is mandatory in SAML, so an assertion without one is
+	// malformed and is read as now, as it always was: unlike OIDC's optional
+	// auth_time, "none" here is not a provider that merely says nothing.
+	if authnAt.IsZero() {
+		authnAt = time.Now()
+	}
+	to, err := s.signInSSO(w, r, u,
+		auth.SAMLAssertedMFA(claims.Attributes), auth.SAMLAssertedPasskey(claims.Attributes), authnAt)
+	if err != nil {
 		handleError(w, err)
 		return
 	}
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, to, http.StatusSeeOther)
+}
+
+// signInSSO writes the session an identity provider's sign-in leaves and
+// returns where to send the browser. Shared by SAML and OIDC.
+//
+// An SSO sign-in counts as having passed MFA, with one exception: a role that
+// must use a passkey (#616c). Unless the provider asserted a passkey-grade
+// sign-in (auth/ssofactor.go) that role has a passkey step after the SSO: use
+// the key it has registered, or register one. The session is then pending
+// (MFAPassed false, PasskeyOwed true) and the browser goes to the login page,
+// which only chooses which step to show; the server enforces it regardless.
+//
+// factorProved is the provider asserting MFA ran; a passkey-grade assertion
+// implies it. Either sets FactorVerified, which is what lets the session add
+// or replace a factor (#333).
+//
+// asserted is when the provider says it authenticated the person (the OIDC
+// auth_time, the SAML AuthnInstant), zero if it did not say: it becomes
+// ProvedAt, never later than now (C-02).
+func (s *Server) signInSSO(w http.ResponseWriter, r *http.Request, u user.User, factorProved, passkeyGrade bool, asserted time.Time) (string, error) {
+	now := time.Now()
+	sd := auth.SessionData{
+		UserID:         u.ID,
+		Role:           u.Role,
+		MFAPassed:      true,
+		FactorVerified: factorProved || passkeyGrade,
+		ProvedWith:     "sso",
+		ProvedAt:       auth.SSOProvedAt(asserted, now),
+	}
+	to := "/"
+
+	role := string(u.Role)
+	passkeyReq, err := s.passkeyRequiredFor(r.Context(), role)
+	if err != nil {
+		return "", err
+	}
+	if passkeyReq {
+		passkeys, err := s.passkeyStore.CountForUser(r.Context(), u.ID)
+		if err != nil {
+			return "", err
+		}
+		owed := auth.SecondStep(auth.SignInFacts{
+			Enforced:        true,
+			PasskeyRequired: true,
+			PasskeysUsable:  true,
+			HasTOTP:         u.MFAEnabled,
+			Passkeys:        int(passkeys),
+			SSO:             true,
+			SSOFactorProved: factorProved || passkeyGrade,
+			SSOPasskeyGrade: passkeyGrade,
+		})
+		if !owed.Passed() {
+			sd.MFAPassed = false
+			sd.PasskeyOwed = owed.PasskeyOwed()
+			sd.PasskeyHeld = owed.PasskeyHeld()
+			sd.PendingUntil = auth.PendingDeadline(now, owed.PasskeyEnrol)
+			// A session pending for a second factor is stamped now, as the
+			// password step stamps it, whatever the provider said about when it
+			// last authenticated the person: the enrolment routes ask for a
+			// recent proof, and an hour-old provider session (the normal case)
+			// must not shut the person out of the only step left to them. It
+			// buys nothing else: the session can do nothing but enrol or
+			// verify, and once signed in it ages from here like any other.
+			sd.ProvedAt = now
+			to = "/login?sso_step=" + ssoStepCode(owed)
+		}
+	}
+
+	// u is the account as the sign-in read it: its epoch is the one the
+	// provider's assertion was matched against.
+	if err := s.startSession(w, r, sd, u.SessionEpoch); err != nil {
+		return "", err
+	}
+	return to, nil
+}
+
+// ssoStepCode names the step the login page shows after an SSO sign-in that
+// owes one. The page reads it through an allowlist.
+func ssoStepCode(o auth.Owed) string {
+	switch {
+	case o.Passkey:
+		return "passkey"
+	case o.TOTP:
+		return "verify_then_passkey_enroll"
+	default:
+		return "passkey_enroll"
+	}
 }
 
 // firstNonEmpty returns the first non-blank string from the arguments.
@@ -577,21 +877,80 @@ func firstNonEmpty(vals ...string) string {
 //
 // OWASP's Session Management guidance puts it as: renew the session identifier
 // on any privilege change.
+//
+// This is a RE-MINT: the new session carries the security epoch of the session
+// it replaces (sd.Epoch is overwritten with it), and the account is not read
+// again. So a request authenticated with a session before a recovery, whose
+// handler gets here after the recovery has committed, mints a session that is
+// dead on arrival: its epoch is older than the account's (see GetSession). A
+// sign-in, whose session is justified by a credential just checked, uses
+// startSession with the epoch read alongside that credential instead.
 func (s *Server) writeSession(w http.ResponseWriter, r *http.Request, sd auth.SessionData) error {
+	_, err := s.rotateSession(w, r, sd)
+	return err
+}
+
+// rotateSession is writeSession that also returns the id of the row it wrote.
+// The write deletes the row the request came in on, so a caller that goes on to
+// write under its session (a passkey add, after takePasskeyChallenge has
+// re-minted it) must use this id, not the request's.
+func (s *Server) rotateSession(w http.ResponseWriter, r *http.Request, sd auth.SessionData) (string, error) {
 	// Ignore the decode error: Get always returns a usable session even when an
 	// existing cookie can't be decoded. We're replacing it anyway.
 	session, _ := s.sessions.Get(r, auth.SessionName)
+	replaced, _ := session.Values[auth.SessionDataKey].(auth.SessionData)
+	sd.Epoch = replaced.Epoch
+	if err := s.mintSession(w, r, session, sd); err != nil {
+		return "", err
+	}
+	return session.ID, nil
+}
 
+// startSession is writeSession for a session a credential has just justified:
+// a sign-in (password, identity provider, signup), or a change that ended
+// every session of the account and hands the caller a new one (the own
+// password change, or a factor change that moved the account's epoch). epoch is the account's security
+// epoch read in the same statement as that credential (the row the password
+// hash came from, the statement that made the change), never read again
+// afterwards: a recovery that commits between the two leaves this session
+// stale, as it should.
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, sd auth.SessionData, epoch int64) error {
+	session, _ := s.sessions.Get(r, auth.SessionName)
+	sd.Epoch = epoch
+	return s.mintSession(w, r, session, sd)
+}
+
+// startFreshSession is startSession for a change that has already ended every
+// session of the account, the caller's own row included (an own password change
+// does). Nothing of the request's is left to replace, so a row that is gone is
+// not a refusal here: the new session is minted under the epoch the change
+// produced, and the old row, if it is still there, is deleted. The change itself
+// refused a caller whose row was gone before it wrote (userstore's
+// passwordChangeMayWrite), so the row the change ended is the one this request
+// loaded, and the new id is never the old one.
+func (s *Server) startFreshSession(w http.ResponseWriter, r *http.Request, sd auth.SessionData, epoch int64) error {
+	session, _ := s.sessions.Get(r, auth.SessionName)
 	if session.ID != "" {
-		// Drop the row the incoming cookie pointed at, then clear the id so
-		// Save mints a new one. Deleting matters as much as rotating: left
-		// behind, the old id keeps working for whoever still holds it.
-		if err := s.sessions.Delete(r.Context(), session.ID); err != nil {
+		if _, err := s.sessions.Delete(r.Context(), session.ID); err != nil {
 			return fmt.Errorf("rotating session: %w", err)
 		}
 		session.ID = ""
 	}
+	sd.Epoch = epoch
+	return s.mintSession(w, r, session, sd)
+}
 
+// mintSession stores sd under a newly minted id, replacing the row the
+// request's session had. See writeSession.
+//
+// A request whose own row is already gone was ended while it was in flight (a
+// recovery, a sign-out, a factor change that ended it). Minting for it would
+// revive a session the owner ended, so it refuses (errSessionEnded, 401) and
+// writes nothing: the row the request had loaded is the one thing a re-mint
+// may replace. The check and the replacement are one transaction in the store
+// (Rotate), so a factor write that ends the row while this waits for the
+// account's lock is seen, not raced.
+func (s *Server) mintSession(w http.ResponseWriter, r *http.Request, session *sessions.Session, sd auth.SessionData) error {
 	session.Values[auth.SessionDataKey] = sd
 
 	// A half-signed-in session's row and cookie die with its deadline, so an
@@ -611,7 +970,17 @@ func (s *Server) writeSession(w http.ResponseWriter, r *http.Request, sd auth.Se
 		opts.MaxAge = int(auth.PreLoginWindow.Seconds())
 		session.Options = &opts
 	}
-	return session.Save(r, w)
+	if session.ID == "" {
+		return session.Save(r, w)
+	}
+	rotated, err := s.sessions.Rotate(r, w, session)
+	if err != nil {
+		return fmt.Errorf("rotating session: %w", err)
+	}
+	if !rotated {
+		return errSessionEnded
+	}
+	return nil
 }
 
 // handleAuthProviders returns the sign-in methods the login page can use now.

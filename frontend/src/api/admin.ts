@@ -7,8 +7,8 @@ import type { Passkey } from './passkeys'
 
 // DELETE where a not_found 404 means the row is already gone (#418). That is the
 // outcome the caller asked for, so it resolves. Any other failure rejects,
-// including the router's plain-text 404 for a path that is not a route, which
-// is a bug rather than a row that is gone.
+// including the router's own 404 for a path that is not a route, which carries
+// the code no_such_route and is a bug rather than a row that is gone.
 async function deleteIfPresent(url: string, config?: { data: unknown }): Promise<void> {
   try {
     if (config) await api.delete(url, config)
@@ -31,11 +31,27 @@ export interface SiteConfig {
   // applies per file in bytes: the lower of the guest setting and the
   // instance-wide maximum. The size is absent while attaching is off.
   guest_attachments_enabled?: boolean
+  // Whether the guest form shows a Type, and an Item under it (#711). The
+  // effective values: false while guest submission is off, Items false while
+  // Types is. Absent reads as no.
+  guests_show_types?: boolean
+  guests_show_items?: boolean
   guest_attachment_max_bytes?: number
   // The most files guests may attach to one ticket (#445), present with the size.
   guest_attachment_max_per_ticket?: number
   // Uploads one guest link may make per hour (#445), present with the size.
   guest_attachment_uploads_per_hour?: number
+  // Copy recipients (WP-23): whether a signed-in person may copy others on a
+  // ticket, and the most addresses one ticket may hold. Absent reads as off.
+  ticket_cc_enabled?: boolean
+  ticket_cc_max_per_ticket?: number
+  // The guest position's copy switch (S6): with guest submission off, it is what
+  // lets a requester copy (Copy recipients only). Off is both switches off.
+  guest_cc_enabled?: boolean
+  // Whether a copy recipient may upload files, through its own link or signed in (S8). Absent reads as
+  // off. The per-file size and the per-ticket and per-hour limits come with it
+  // while either upload switch is on.
+  ticket_cc_attachments_enabled?: boolean
 }
 
 export async function getSiteConfig(): Promise<SiteConfig> {
@@ -45,23 +61,41 @@ export async function getSiteConfig(): Promise<SiteConfig> {
 
 // ── Users ────────────────────────────────────────────────────────────────────
 
-export async function listUsers(limit = 200, offset = 0): Promise<AdminUser[]> {
-  const res = await api.get<AdminUser[]>('/admin/users', { params: { limit, offset } })
+/**
+ * The first 200 accounts, newest first, in one answer.
+ *
+ * GET /admin/users without `page` is page 1 of 50 (C-14), and `limit`/`offset`
+ * are no longer read, so this says `page` and `per_page` outright. 200 is the
+ * most the server gives in a page. It is not "all": a screen that needs every
+ * account, or one kind of account, reads `listAllUsers`, and one that shows a
+ * list pages with `listUsersPage`.
+ */
+export async function listUsers(): Promise<AdminUser[]> {
+  const res = await api.get<AdminUser[]>('/admin/users', { params: { page: 1, per_page: MOST_USERS_PER_PAGE } })
   return res.data
 }
 
 export const USERS_PER_PAGE = 50
+// The most the server returns in a page; it clamps anything larger.
+const MOST_USERS_PER_PAGE = 200
+
+export interface UserFilters {
+  q?: string
+  role?: Role | ''
+  serviceAccount?: boolean
+  perPage?: number
+}
 
 /**
- * One page of the admin user list (#449). Sending `page` is what switches the
- * server into paged mode; without it the endpoint answers the first 200 and
- * ignores everything else. The total is in X-Total-Count, not the body.
+ * One page of the admin user list (#449). The total is in X-Total-Count, not
+ * the body. A request without `page` is page 1 of 50 too (C-14), but every
+ * caller says what it wants.
  */
 export async function listUsersPage(
   page: number,
-  filters: { q?: string; role?: Role | ''; serviceAccount?: boolean } = {},
+  filters: UserFilters = {},
 ): Promise<{ users: AdminUser[]; total: number }> {
-  const params: Record<string, string | number | boolean> = { page, per_page: USERS_PER_PAGE }
+  const params: Record<string, string | number | boolean> = { page, per_page: filters.perPage ?? USERS_PER_PAGE }
   if (filters.q) params.q = filters.q
   if (filters.role) params.role = filters.role
   // true is only service accounts, false only people; absent is everyone (#420).
@@ -69,6 +103,21 @@ export async function listUsersPage(
   const res = await api.get<AdminUser[]>('/admin/users', { params })
   const total = Number(res.headers?.['x-total-count'])
   return { users: res.data, total: Number.isFinite(total) ? total : res.data.length }
+}
+
+/**
+ * Every account that matches, read a page at a time. For a picker that must
+ * offer everyone of one kind (the staff who can join a group), not for a list of
+ * all accounts: that is a page count, not a request count, away from slow.
+ * Stops at the total, or at an empty page if the total was wrong.
+ */
+export async function listAllUsers(filters: Omit<UserFilters, 'perPage'> = {}): Promise<AdminUser[]> {
+  const all: AdminUser[] = []
+  for (let page = 1; ; page++) {
+    const { users, total } = await listUsersPage(page, { ...filters, perPage: MOST_USERS_PER_PAGE })
+    all.push(...users)
+    if (users.length === 0 || all.length >= total) return all
+  }
 }
 
 export async function getUser(id: string): Promise<AdminUser> {
@@ -182,12 +231,12 @@ export async function listCategories(): Promise<Category[]> {
   return res.data
 }
 
-export async function createCategory(input: { name: string; sort_order?: number }): Promise<Category> {
+export async function createCategory(input: { name: string; description?: string; sort_order?: number }): Promise<Category> {
   const res = await api.post<Category>('/admin/categories', input)
   return res.data
 }
 
-export async function updateCategory(id: string, patch: { name?: string; sort_order?: number; active?: boolean }): Promise<Category> {
+export async function updateCategory(id: string, patch: { name?: string; description?: string; sort_order?: number; active?: boolean }): Promise<Category> {
   const res = await api.patch<Category>(`/admin/categories/${seg(id)}`, patch)
   return res.data
 }
@@ -201,12 +250,12 @@ export async function listTypes(categoryId: string): Promise<TicketType[]> {
   return res.data
 }
 
-export async function createType(categoryId: string, input: { name: string; sort_order?: number }): Promise<TicketType> {
+export async function createType(categoryId: string, input: { name: string; description?: string; sort_order?: number }): Promise<TicketType> {
   const res = await api.post<TicketType>(`/admin/categories/${seg(categoryId)}/types`, input)
   return res.data
 }
 
-export async function updateType(categoryId: string, typeId: string, patch: { name?: string; sort_order?: number; active?: boolean }): Promise<TicketType> {
+export async function updateType(categoryId: string, typeId: string, patch: { name?: string; description?: string; sort_order?: number; active?: boolean }): Promise<TicketType> {
   const res = await api.patch<TicketType>(`/admin/categories/${seg(categoryId)}/types/${seg(typeId)}`, patch)
   return res.data
 }
@@ -223,7 +272,7 @@ export async function listItems(categoryId: string, typeId: string): Promise<Tic
 export async function createItem(
   categoryId: string,
   typeId: string,
-  input: { name: string; sort_order?: number }
+  input: { name: string; description?: string; sort_order?: number }
 ): Promise<TicketItem> {
   const res = await api.post<TicketItem>(
     `/admin/categories/${seg(categoryId)}/types/${seg(typeId)}/items`,
@@ -232,7 +281,7 @@ export async function createItem(
   return res.data
 }
 
-export async function updateItem(categoryId: string, typeId: string, itemId: string, patch: { name?: string; sort_order?: number; active?: boolean }): Promise<TicketItem> {
+export async function updateItem(categoryId: string, typeId: string, itemId: string, patch: { name?: string; description?: string; sort_order?: number; active?: boolean }): Promise<TicketItem> {
   const res = await api.patch<TicketItem>(`/admin/categories/${seg(categoryId)}/types/${seg(typeId)}/items/${seg(itemId)}`, patch)
   return res.data
 }
@@ -270,8 +319,19 @@ export interface SAMLConfig {
   // The IdP metadata as pasted, returned as stored (it is public data). Empty
   // when the metadata is given by URL or not at all.
   metadata_xml: string
+  // The service-provider certificate, public: what an identity provider that
+  // wants it is given. The private key is never returned by any endpoint. The
+  // server makes the pair when the IdP metadata is first saved.
   cert_pem: string
+  // When the stored certificate expires; null when none is stored.
+  cert_not_after: string | null
+  // True for a certificate the server generated, false for an uploaded one (and
+  // when none is stored).
+  cert_generated: boolean
+  // What to give the identity provider: the Entity ID and the ACS URL, built
+  // from the server's base URL.
   sp_metadata_url: string
+  sp_acs_url: string
 }
 
 export async function getSAMLConfig(): Promise<SAMLConfig> {
@@ -289,11 +349,16 @@ export async function getSAMLConfig(): Promise<SAMLConfig> {
 // metadata_url and metadata_xml are alternatives (#461): the server refuses a
 // save that would leave both set, so the source the admin did not choose is
 // sent as "" rather than left out.
+//
+// cert_pem and key_pem are sent together or not at all, and only when the
+// administrator replaces the generated pair with their own. regenerate_cert
+// replaces the pair with a newly generated one and is sent alone.
 export async function saveSAMLConfig(input: {
   metadata_url?: string
   metadata_xml?: string
   cert_pem?: string
   key_pem?: string
+  regenerate_cert?: boolean
 }): Promise<{ warning?: string }> {
   const res = await api.put<{ warning?: string }>('/admin/saml', input)
   return res.data ?? {}
@@ -338,6 +403,53 @@ export async function uploadLogo(file: File): Promise<{ url: string }> {
 
 export async function deleteLogo(): Promise<void> {
   await api.delete('/admin/settings/logo')
+}
+
+// ── Site icon (#708) ─────────────────────────────────────────────────────────
+
+/** One file the server generated from the uploaded icon, in the order it lists them. */
+export interface SiteIconFile {
+  name: string
+  /** Public, versioned and immutable: the address the previews load. */
+  url: string
+  /** Pixel sides inside the file: [16, 32, 48] for the .ico, one number otherwise. */
+  sizes: number[]
+  bytes: number
+}
+
+export interface SiteIconStatus {
+  /** False until an administrator uploads one; the built-in icon is used then. */
+  set: boolean
+  /** "#rrggbb": fills the transparent parts of the home screen icons. */
+  background: string
+  version: string
+  source_size: number
+  updated_at: string | null
+  files: SiteIconFile[]
+}
+
+export async function getSiteIcon(): Promise<SiteIconStatus> {
+  const res = await api.get<SiteIconStatus>('/admin/settings/icon')
+  return res.data
+}
+
+export async function uploadSiteIcon(file: File, background: string): Promise<SiteIconStatus> {
+  const form = new FormData()
+  form.append('icon', file)
+  form.append('background', background)
+  const res = await api.post<SiteIconStatus>('/admin/settings/icon', form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  })
+  return res.data
+}
+
+export async function setSiteIconBackground(background: string): Promise<SiteIconStatus> {
+  const res = await api.patch<SiteIconStatus>('/admin/settings/icon', { background })
+  return res.data
+}
+
+export async function deleteSiteIcon(): Promise<void> {
+  await api.delete('/admin/settings/icon')
 }
 
 // ── Settings ─────────────────────────────────────────────────────────────────
@@ -751,7 +863,16 @@ export interface SecurityWarnings {
    * address, a single-label host or non-ASCII. Optional so a server that
    * predates the field reads as fine.
    */
-  passkeys?: { available: boolean; reason: string }
+  passkeys?: {
+    available: boolean
+    reason: string
+    /**
+     * Roles whose passkey requirement (#616) is paused because passkeys are
+     * unavailable: they sign in with an authenticator code until BASE_URL is
+     * fixed. Optional so a server that predates it reads as none.
+     */
+    suspended_roles?: string[]
+  }
 
   /**
    * Whether email can be sent and is being delivered (#455, #456). Optional so
@@ -784,10 +905,61 @@ export interface SecurityWarnings {
   }
 
   /**
+   * "Require SAML for staff and users" is on while SAML is not loaded, so they
+   * cannot sign in (administrators keep password and OIDC sign-in). Present only while
+   * that is true, so it clears with no restart. `incomplete`: the IdP metadata,
+   * the certificate or the private key is not saved. `not_loaded`: all are
+   * saved and SAML is still not running (the metadata could not be loaded).
+   */
+  saml_required_not_loaded?: { reason: 'incomplete' | 'not_loaded' }
+
+  /**
    * A stable release newer than the one running, found by the opt-in update
    * check (#170). Absent when none was found or the check is off.
    */
   update?: { current: string; latest: string; url: string }
+
+  /**
+   * Browser requests the origin guard refused in the last 24 hours (at most
+   * five, kept in memory since the server started). What was received, not
+   * verified: render it as text only. Absent from a server that predates it.
+   */
+  origin_refused?: RefusedOrigin[]
+
+  /** Webhooks whose signing secret is under 16 characters. Absent from a server that predates it. */
+  webhook_short_secret?: ShortSecretWebhook[]
+
+  /**
+   * "Let people connect AI assistants" is on while BASE_URL is no longer one an
+   * assistant can be sent to. Optional so a server that predates it reads
+   * as healthy.
+   */
+  mcp_connections_need_https?: boolean
+
+  /**
+   * OAuth requests arrive from a private or loopback address while
+   * TRUSTED_PROXIES is empty and BASE_URL is not loopback: behind a proxy, every
+   * rate limit then counts the proxy as one caller. Optional as above.
+   */
+  trusted_proxies_unset?: boolean
+
+  /**
+   * What this process's start found about the stored secrets (sealed under
+   * SESSION_SECRET). Names and counts only. Optional so a server that predates
+   * it reads as healthy.
+   */
+  secrets_at_rest?: SecretsAtRest
+}
+
+export interface SecretsAtRest {
+  /** The key this process started under. Empty when the start check did not run. */
+  key_id: string
+  /** Stored secrets found in clear at the start and sealed then. */
+  plaintext: number
+  /** Locations of stored secrets that do not open under this SESSION_SECRET. */
+  unreadable: string[]
+  /** How many of unreadable are authenticator-app (TOTP) secrets. */
+  unreadable_totp_accounts: number
 }
 
 export interface EmailWarning {
@@ -809,6 +981,19 @@ export interface EmailWarning {
    * that predates the editor reads as healthy.
    */
   broken_templates?: BrokenEmailTemplate[]
+}
+
+export interface RefusedOrigin {
+  /** An origin (`scheme://host[:port]`) for kind `origin`, or `cross-site` / `same-site` for `fetch_site`. */
+  received: string
+  kind: 'origin' | 'fetch_site'
+  count: number
+  last: string
+}
+
+export interface ShortSecretWebhook {
+  id: string
+  host: string
 }
 
 export interface BrokenEmailTemplate {
@@ -837,9 +1022,18 @@ export interface AttachmentScanningWarning {
   stale_off: boolean
 }
 
-/** What the post-upgrade wizard needs that the settings dump does not carry. */
-export async function getPostUpgrade(): Promise<{ old_password_accounts: number }> {
-  const res = await api.get<{ old_password_accounts: number }>('/admin/post-upgrade')
+/**
+ * What the post-upgrade wizard needs that the settings dump does not carry, and
+ * what the Authentication settings page counts (S1): the accounts that hold an
+ * authenticator app or a passkey, by role. All three roles are always present.
+ */
+export interface PostUpgrade {
+  old_password_accounts: number
+  factor_holders: Record<'admin' | 'staff' | 'user', number>
+}
+
+export async function getPostUpgrade(): Promise<PostUpgrade> {
+  const res = await api.get<PostUpgrade>('/admin/post-upgrade')
   return res.data
 }
 
@@ -847,6 +1041,22 @@ export async function getPostUpgrade(): Promise<{ old_password_accounts: number 
 export async function getSecurityWarnings(): Promise<SecurityWarnings> {
   const res = await api.get<SecurityWarnings>('/admin/security-warnings')
   return res.data
+}
+
+/**
+ * How the security warnings are read, for every page that reads them (the
+ * banner and the dashboard's health card, #675): one key, so one request and
+ * one scanner ping between them.
+ */
+export const securityWarningsQuery = {
+  queryKey: ['security-warnings'],
+  queryFn: getSecurityWarnings,
+  staleTime: 5 * 60 * 1000,
+  // A fixed problem must stop showing within seconds of the admin coming back
+  // to the tab, not after the stale window. Focus and expand are the only
+  // extra requests, which keeps the rate low.
+  refetchOnWindowFocus: 'always' as const,
+  retry: false,
 }
 
 /**

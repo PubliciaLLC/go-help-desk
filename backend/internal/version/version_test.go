@@ -2,6 +2,7 @@ package version_test
 
 import (
 	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -14,21 +15,23 @@ import (
 // the constant said 1.0.1, nothing overrode it at build time, and every
 // deployment reported the wrong version in its footer and at /api/v1/site.
 //
-// The check is deliberately one-directional. It fails when the newest tag is
-// AHEAD of the constant, which is the tagged-without-bumping case. It stays
-// quiet while the constant is ahead of the tags, which is the normal state
+// The check is deliberately one-directional. It fails when the newest release
+// tag is AHEAD of the constant, which is the tagged-without-bumping case. It
+// stays quiet while the constant is ahead of the tags, which is the normal state
 // between bumping and tagging.
 func TestVersion_MatchesTheLatestTag(t *testing.T) {
+	// The workflows fetch the release tags (ci.yml, the backend and coverage
+	// jobs), so the check runs there. A checkout with no tags at all (a fork
+	// that did not copy them, a shallow clone) skips with a message. A tag set
+	// that is ahead of the constant still fails everywhere.
 	out, err := exec.Command("git", "tag", "--list", "v*", "--sort=-v:refname").Output()
 	if err != nil {
 		t.Skip("git unavailable; nothing to compare against")
 	}
-	tags := strings.Fields(string(out))
-	if len(tags) == 0 {
-		t.Skip("no version tags yet")
+	latest, ok := latestRelease(strings.Fields(string(out)))
+	if !ok {
+		t.Skip("no release tags in this checkout: fetch them (git fetch --tags) to run this check")
 	}
-
-	latest := strings.TrimPrefix(tags[0], "v")
 	require.NotEqual(t, "", version.Version)
 
 	if latest != version.Version {
@@ -36,6 +39,44 @@ func TestVersion_MatchesTheLatestTag(t *testing.T) {
 		require.Truef(t, isNewer(version.Version, latest),
 			"version.Version (%s) is behind the newest tag (%s) — bump it, or the release "+
 				"reports the wrong version as v1.1.0 did", version.Version, latest)
+	}
+}
+
+// latestRelease returns the version of the newest release tag in tags, which
+// are in the order git lists them (newest first), and whether there is one.
+// Only vX.Y.Z tags are releases: a prerelease such as v1.3.0-rc.1 is not
+// compared, because isNewer("1.3.0", "1.3.0-rc.1") is false and a correct
+// constant would fail against it.
+func latestRelease(tags []string) (string, bool) {
+	for _, tag := range tags {
+		if releaseTag.MatchString(tag) {
+			return strings.TrimPrefix(tag, "v"), true
+		}
+	}
+	return "", false
+}
+
+var releaseTag = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
+
+// TestLatestRelease pins latestRelease. A prerelease tag never decides the version.
+func TestLatestRelease(t *testing.T) {
+	cases := []struct {
+		name string
+		tags []string
+		want string
+		ok   bool
+	}{
+		{"prerelease sorts before its release", []string{"v1.3.0-rc.1", "v1.3.0", "v1.2.0"}, "1.3.0", true},
+		{"a newer prerelease does not decide", []string{"v1.4.0-rc.1", "v1.3.0"}, "1.3.0", true},
+		{"only a prerelease", []string{"v1.3.0-rc.1"}, "", false},
+		{"no tags", nil, "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := latestRelease(tc.tags)
+			require.Equal(t, tc.ok, ok)
+			require.Equal(t, tc.want, got)
+		})
 	}
 }
 

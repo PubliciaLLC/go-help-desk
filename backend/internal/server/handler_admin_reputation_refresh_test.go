@@ -89,5 +89,5 @@ func TestSettings_RefusesAReputationRefreshNobodyRecognises(t *testing.T) {
 // the instance at whatever it said the day the key was stolen, and nothing on
 // any page would say so.
 func TestSettings_ReputationRefreshIsSessionGated(t *testing.T) {
-	require.Contains(t, admin.AuthCriticalKeys(), admin.KeyAttachmentReputationRefresh)
+	requireWriter(t, admin.WriterSession, admin.KeyAttachmentReputationRefresh)
 }

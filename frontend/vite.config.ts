@@ -2,9 +2,27 @@ import path from 'path'
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { devProxy } from './devProxy.ts'
+import { headMarkersProblem } from './headMarkers.ts'
+
+// The server rewrites the head of the page between two comments (#708). A build
+// that dropped or moved them would ship a server that silently keeps the
+// default icon, so the build fails instead. Runs on the page the build emits.
+const ghdHeadMarkers = {
+  name: 'ghd-head-markers',
+  apply: 'build' as const,
+  transformIndexHtml: {
+    order: 'post' as const,
+    handler(html: string) {
+      const problem = headMarkersProblem(html)
+      if (problem) throw new Error(`index.html: ${problem}`)
+      return html
+    },
+  },
+}
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), ghdHeadMarkers],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
@@ -56,8 +74,11 @@ export default defineConfig({
   },
   server: {
     proxy: {
-      '/api': 'http://localhost:8080',
-      '/mcp': 'http://localhost:8080',
+      '/api': devProxy('http://localhost:8080'),
+      '/mcp': devProxy('http://localhost:8080'),
+      // MCP connections (H6): the authorisation server and its discovery documents.
+      '/oauth': devProxy('http://localhost:8080'),
+      '/.well-known': devProxy('http://localhost:8080'),
     },
   },
   test: {

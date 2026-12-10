@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
 // #496 refuses a passkey-only account while passkeys are unavailable, and #497
@@ -17,7 +19,7 @@ import (
 // transaction (ClearFactors, then Unlock); the command itself is in package
 // main and is tested there.
 func TestPasskeysUnavailable_AfterUnlockThePasskeyOnlyAdminSignsInAndMustChangeThePassword(t *testing.T) {
-	h, cleanup := newHarnessPasskeysOff(t)
+	h, cleanup := newSoleAdminHarness(t, false)
 	defer cleanup()
 	ctx := context.Background()
 	requireSoleAdministrator(t, h)
@@ -30,7 +32,7 @@ func TestPasskeysUnavailable_AfterUnlockThePasskeyOnlyAdminSignsInAndMustChangeT
 	const generated = "Generated-By-Unlock-1"
 	hash, err := bcrypt.GenerateFromPassword([]byte(generated), bcrypt.MinCost)
 	require.NoError(t, err)
-	_, err = h.userStore.ClearFactors(ctx, h.adminID)
+	_, err = h.userStore.ClearFactors(ctx, h.adminID, nil, user.ConnReasonMFAReset)
 	require.NoError(t, err)
 	require.NoError(t, h.userStore.Unlock(ctx, h.adminID, string(hash)))
 

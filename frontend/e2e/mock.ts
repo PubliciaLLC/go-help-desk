@@ -6,14 +6,31 @@ import type { Page } from '@playwright/test'
 // data, so the fixtures are the minimum each page needs to reach its
 // authenticated, populated state.
 
+// MCP connections: what GET /me adds for a session. On, with the address an
+// app is given. Spread into every signed-in fixture below.
+export const ME_CONNECTIONS = {
+  connections_enabled: true,
+  mcp_url: 'http://127.0.0.1:5183/mcp',
+}
+
 export const ME_STAFF = {
   id: 'u-staff',
   email: 'sam.staff@example.com',
   display_name: 'Sam Staff',
   role: 'staff',
   mfa_enabled: false,
+  theme: 'device',
   created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-01-01T00:00:00Z',
+  ...ME_CONNECTIONS,
+  // #676: the setting is off by default (admins only), so Available is not listed.
+  can_use_available_queue: false,
+  // 1.3.0 step-up: what GET /me tells a session. A staff member's keys are
+  // creatable only while an administrator allows it; this install does not.
+  reauth_methods: ['password'],
+  needs_backup_factor: false,
+  can_create_api_keys: false,
+  api_key_max_lifetime_years: 2,
 }
 
 export const ME_REPORTER = {
@@ -22,8 +39,14 @@ export const ME_REPORTER = {
   display_name: 'Rita Reporter',
   role: 'user',
   mfa_enabled: false,
+  theme: 'device',
   created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-01-01T00:00:00Z',
+  // A requester's /me carries the ways to confirm it is them, and neither key
+  // field (REST-AUTHZ F13): requesters never create keys.
+  reauth_methods: ['password'],
+  needs_backup_factor: false,
+  ...ME_CONNECTIONS,
 }
 
 export const ME_ADMIN = {
@@ -32,8 +55,15 @@ export const ME_ADMIN = {
   display_name: 'Ada Admin',
   role: 'admin',
   mfa_enabled: false,
+  theme: 'device',
   created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-01-01T00:00:00Z',
+  ...ME_CONNECTIONS,
+  can_use_available_queue: true,
+  reauth_methods: ['password'],
+  needs_backup_factor: false,
+  can_create_api_keys: true,
+  api_key_max_lifetime_years: 2,
 }
 
 export const STATUSES = [
@@ -282,17 +312,183 @@ export const MARKDOWN_REPLIES = [
   { ...REPLIES[0], body: `A [reply link](${REPLY_URL}) and\n\n- one\n- two\n\n> quoted ${REPLY_URL}`, body_format: 'markdown' },
 ]
 
+// #675: what GET /dashboard answers. One attention row has a 300-character
+// subject with no break point, the shape that widens a page that does not wrap it.
+export const LONG_SUBJECT = 'Q'.repeat(300)
+
+const trendDays = Array.from({ length: 30 }, (_, i) => ({
+  date: new Date(Date.UTC(2026, 9, 26 + i)).toISOString().slice(0, 10),
+  created: 1 + (i % 5),
+  resolved: i % 4,
+}))
+
+export const DASHBOARD_STAFF = {
+  queues: [
+    { key: 'assigned_to_me', count: 4 },
+    { key: 'my_groups', count: 11 },
+    { key: 'sla_breached', count: 1 },
+    { key: 'sla_at_risk', count: 2 },
+    { key: 'awaiting_my_reply', count: 3 },
+  ],
+  attention: [
+    { reason: 'breached', since: '2026-11-21T09:14:03Z', ticket: { ...TICKETS[0], subject: LONG_SUBJECT } },
+    { reason: 'at_risk', since: '2026-11-22T09:14:03Z', ticket: TICKETS[1] },
+    { reason: 'reopened', since: '2026-11-24T07:40:11Z', ticket: { ...TICKETS[2], reopen_count: 1 } },
+  ],
+  volume: { tz: 'UTC', days: trendDays },
+}
+
+export const DASHBOARD_REQUESTER = {
+  queues: [{ key: 'my_tickets', count: 6 }],
+  attention: null,
+  volume: null,
+}
+
+// #131: what GET /reports/kpi answers. One category and one person carry a
+// 120-character name with no break point, the shape that widens a page that
+// does not truncate it.
+export const LONG_CATEGORY = 'C'.repeat(120)
+const kpiDays = Array.from({ length: 30 }, (_, i) => ({
+  date: new Date(Date.UTC(2026, 9, 26 + i)).toISOString().slice(0, 10),
+  created: 1 + (i % 5),
+  resolved: i % 4,
+}))
+const change = (kind: 'relative' | 'points', value: number) => ({ kind, state: 'change', value })
+
+export const KPI_RESPONSE = {
+  tz: 'UTC',
+  period: { from: '2026-10-26', to: '2026-11-24', days: 30 },
+  previous: { from: '2026-09-26', to: '2026-10-25', days: 30 },
+  filters: { category_id: null, priority: [], assignee_group_id: null },
+  sla_enabled: true,
+  measures: {
+    current: {
+      created: 84,
+      resolved: 79,
+      time_to_resolve: { count: 79, median_seconds: 52200, p90_seconds: 345600 },
+      first_response: { count: 61, median_seconds: 3900 },
+      sla: { tracked: 61, met: 52, response_met: 57, resolution_met: 54, met_rate: 0.8525, response_met_rate: 0.9344, resolution_met_rate: 0.8852 },
+      reopen: { reopened: 4, rate: 0.0506 },
+    },
+    previous: {
+      created: 72,
+      resolved: 70,
+      time_to_resolve: { count: 70, median_seconds: 55000, p90_seconds: 300000 },
+      first_response: { count: 55, median_seconds: 4200 },
+      sla: { tracked: 55, met: 44, response_met: 50, resolution_met: 48, met_rate: 0.8, response_met_rate: 0.9091, resolution_met_rate: 0.8727 },
+      reopen: { reopened: 0, rate: 0 },
+    },
+    change: {
+      created: change('relative', 0.1667),
+      resolved: change('relative', 0.1286),
+      time_to_resolve_median: change('relative', -0.0509),
+      time_to_resolve_p90: change('relative', 0.152),
+      first_response_median: change('relative', -0.0714),
+      sla_met_rate: change('points', 0.0532),
+      sla_response_met_rate: change('points', 0.0253),
+      sla_resolution_met_rate: change('points', 0.0125),
+      reopen_rate: change('points', 0.0506),
+    },
+  },
+  volume: {
+    days: kpiDays,
+    by_category: [
+      { id: 'cat-long', name: LONG_CATEGORY, count: 31 },
+      { id: 'cat-1', name: 'Hardware', count: 20 },
+    ],
+    by_priority: [
+      { priority: 'critical', count: 2 },
+      { priority: 'high', count: 9 },
+      { priority: 'medium', count: 60 },
+      { priority: 'low', count: 13 },
+    ],
+  },
+  backlog: {
+    as_of: '2026-11-24T10:15:00Z',
+    total: 42,
+    buckets: [
+      { key: '0_2', min_days: 0, max_days: 2, count: 17 },
+      { key: '3_7', min_days: 3, max_days: 7, count: 11 },
+      { key: '8_30', min_days: 8, max_days: 30, count: 10 },
+      { key: 'over_30', min_days: 31, max_days: null, count: 4 },
+    ],
+  },
+  workload: {
+    as_of: '2026-11-24T10:15:00Z',
+    total: 42,
+    by_assignee: [
+      { id: 'u-staff', name: 'Sam Staff', count: 9 },
+      { id: 'u-long', name: LONG_CATEGORY, count: 7 },
+      { id: null, name: null, count: 6 },
+    ],
+    by_group: [
+      { id: 'g1', name: 'Service Desk', count: 30 },
+      { id: null, name: null, count: 3 },
+    ],
+  },
+}
+
+// A classification tree with descriptions, for the text beneath the chooser.
+// Hardware has one that wraps over several lines at 320px and holds a token with
+// no break point; Laptop has its own; Battery has none (so it shows Laptop's);
+// Software and its OS have none at all.
+export const CTI_DESCRIPTIONS = {
+  hardware: 'Laptops, docks and monitors.\nFor phones see Mobile. ' + 'https://example.com/'.padEnd(120, 'x'),
+  laptop: 'Anything with a keyboard that you carry.',
+  dock: 'Docking stations and their power bricks.',
+  markup: '<b>not bold</b> & <i>not italic</i>',
+}
+export const CTI_CATEGORIES = [
+  { id: 'cat-hw', name: 'Hardware', description: CTI_DESCRIPTIONS.hardware, sort_order: 1, active: true },
+  { id: 'cat-sw', name: 'Software', description: '', sort_order: 2, active: true },
+  { id: 'cat-mk', name: 'Markup', description: CTI_DESCRIPTIONS.markup, sort_order: 3, active: true },
+]
+const CTI_TYPES: Record<string, object[]> = {
+  'cat-hw': [{ id: 'ty-lap', category_id: 'cat-hw', name: 'Laptop', description: CTI_DESCRIPTIONS.laptop, sort_order: 1, active: true }],
+  'cat-sw': [{ id: 'ty-os', category_id: 'cat-sw', name: 'OS', description: '', sort_order: 1, active: true }],
+}
+const CTI_ITEMS: Record<string, object[]> = {
+  'ty-lap': [
+    { id: 'it-dock', type_id: 'ty-lap', name: 'Dock', description: CTI_DESCRIPTIONS.dock, sort_order: 1, active: true },
+    { id: 'it-bat', type_id: 'ty-lap', name: 'Battery', description: '', sort_order: 2, active: true },
+  ],
+}
+
+// Serves CTI_CATEGORIES and the types and items under them. Registered after
+// mockApi, whose catch-all would otherwise answer with an empty list (Playwright
+// runs the most recently registered matching route first).
+export async function mockCti(page: Page) {
+  await page.route('**/api/v1/categories**', async (route) => {
+    // ['api', 'v1', 'categories', id?, 'types'?, typeId?, 'items'?]
+    const parts = new URL(route.request().url()).pathname.split('/').filter(Boolean)
+    if (parts.length === 3) return route.fulfill({ json: CTI_CATEGORIES })
+    if (parts.length === 5) return route.fulfill({ json: CTI_TYPES[parts[3]] ?? [] })
+    if (parts.length === 7) return route.fulfill({ json: CTI_ITEMS[parts[5]] ?? [] })
+    return route.fallback()
+  })
+}
+
 export async function mockApi(
   page: Page,
-  opts: { me?: object; ticket?: object; replies?: object[] } = {},
+  opts: {
+    me?: object
+    ticket?: object
+    replies?: object[]
+    kpi?: object
+    categories?: object[]
+    /** What GET /admin/security-warnings answers; by default the empty list every unknown path gets. */
+    warnings?: object
+  } = {},
 ) {
   const me = opts.me ?? ME_STAFF
   const byPath: Record<string, unknown> = {
     '/api/v1/me': me,
     '/api/v1/site': { name: 'Go Help Desk', logo_url: '', version: '1.3.0' },
     '/api/v1/statuses': STATUSES,
+    '/api/v1/dashboard': (me as { role?: string }).role === 'user' ? DASHBOARD_REQUESTER : DASHBOARD_STAFF,
     '/api/v1/tickets': TICKETS,
-    '/api/v1/categories': CATEGORIES,
+    '/api/v1/categories': opts.categories ?? CATEGORIES,
+    '/api/v1/reports/kpi': opts.kpi ?? KPI_RESPONSE,
     [`/api/v1/tickets/${TICKET_DETAIL.id}`]: opts.ticket ?? TICKET_DETAIL,
     [`/api/v1/tickets/${LINKED_TICKET.id}`]: LINKED_TICKET,
     [`/api/v1/tickets/${TICKET_DETAIL.id}/attachments`]: ATTACHMENTS,
@@ -305,6 +501,9 @@ export async function mockApi(
     '/api/v1/staff': ASSIGNABLE_STAFF,
     '/api/v1/groups': [],
     '/api/v1/admin/users': [],
+    // Which settings ask for a fresh proof when saved (1.3.0); the lock icon.
+    '/api/v1/admin/settings/policy': { step_up: ['mfa_enabled', 'audit_retention_days'], server_kept: ['site_logo_url'] },
+    ...(opts.warnings ? { '/api/v1/admin/security-warnings': opts.warnings } : {}),
     // An install the post-upgrade wizard has already been through. Without it
     // an administrator opening the dashboard is sent to /after-upgrade, which
     // is not what these layout tests are about (see after-upgrade.spec.ts).
@@ -358,6 +557,82 @@ export const SAML_CERT = '-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUQ0hlY
 
 const LONG_GROUP = { id: 'grp-1', name: LONG_NAME, description: LONG_DESC }
 
+// ── Site icon (#708) ─────────────────────────────────────────────────────────
+
+/** A 1 x 1 transparent PNG: what every generated icon is served as here. */
+export const TINY_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+  'base64',
+)
+
+const ICON_VERSION = '9f1c2a7b3d4e5f60'
+const ICON_FILES: Array<[string, number[]]> = [
+  ['favicon.ico', [16, 32, 48]],
+  ['favicon-16.png', [16]],
+  ['favicon-32.png', [32]],
+  ['apple-touch-icon.png', [180]],
+  ['icon-192.png', [192]],
+  ['icon-512.png', [512]],
+  ['icon-maskable-512.png', [512]],
+]
+
+/** GET /admin/settings/icon before anything is uploaded. */
+export const NO_SITE_ICON = {
+  set: false,
+  background: '#ffffff',
+  version: '',
+  source_size: 0,
+  updated_at: null,
+  files: [],
+}
+
+/** The same with an icon stored: seven files, in the order the server lists them. */
+export function siteIconSet(background = '#ffffff') {
+  return {
+    set: true,
+    background,
+    version: ICON_VERSION,
+    source_size: 1024,
+    updated_at: '2026-11-25T10:00:00Z',
+    files: ICON_FILES.map(([name, sizes]) => ({
+      name,
+      url: `/api/v1/branding/icons/${name}?v=${ICON_VERSION}`,
+      sizes,
+      bytes: 1000,
+    })),
+  }
+}
+
+/**
+ * The four admin icon routes and the public icon files, as a small stateful
+ * stand-in: an upload stores an icon, a PATCH changes its colour, a DELETE
+ * clears it. Call after mockAdminApi, whose fixture says "no icon".
+ * `requests` collects what the page sent.
+ */
+export async function mockSiteIcon(page: Page, opts: { set?: boolean } = {}) {
+  let status: object = opts.set ? siteIconSet() : NO_SITE_ICON
+  const requests: Array<{ method: string; body: string | null }> = []
+  await page.route('**/api/v1/branding/icons/**', (route) =>
+    route.fulfill({ status: 200, contentType: 'image/png', body: TINY_PNG }),
+  )
+  await page.route('**/api/v1/admin/settings/icon', async (route) => {
+    const req = route.request()
+    const method = req.method()
+    requests.push({ method, body: req.postData() })
+    if (method === 'DELETE') {
+      status = NO_SITE_ICON
+      return route.fulfill({ status: 204 })
+    }
+    if (method === 'POST') {
+      const colour = /name="background"\r\n\r\n(#[0-9a-fA-F]{6})/.exec(req.postData() ?? '')?.[1]
+      status = siteIconSet(colour)
+    }
+    if (method === 'PATCH') status = siteIconSet((req.postDataJSON() as { background: string }).background)
+    return route.fulfill({ json: status })
+  })
+  return { requests }
+}
+
 export const LONG_USER = {
   id: 'u-long',
   email: LONG_EMAIL,
@@ -379,8 +654,17 @@ export const SHORT_USER = { ...LONG_USER, id: 'u-short', email: 'a@b.co', displa
  * Layers long-data fixtures for every admin endpoint over mockApi. Registered
  * after it, so these win (Playwright matches the most recent route first).
  */
-export async function mockAdminApi(page: Page, opts: { short?: boolean } = {}) {
-  await mockApi(page, { me: ME_ADMIN })
+export async function mockAdminApi(
+  page: Page,
+  opts: {
+    short?: boolean
+    /** Merged over the settings dump, for a page that needs particular stored values. */
+    settings?: Record<string, unknown>
+    /** What GET /admin/security-warnings answers (the server problems bar and the dashboard's health card). */
+    warnings?: object
+  } = {},
+) {
+  await mockApi(page, { me: ME_ADMIN, warnings: opts.warnings })
   const n = opts.short ? 'Short' : LONG_NAME
   const d = opts.short ? 'Short' : LONG_DESC
   const u = opts.short ? 'https://x.example.com/h' : LONG_ADMIN_URL
@@ -426,11 +710,11 @@ export async function mockAdminApi(page: Page, opts: { short?: boolean } = {}) {
       },
     ],
     '/api/v1/admin/oauth-clients': [
-      { id: 'oc-1', client_id: d, name: n, scopes: ['tickets:read'], created_at: '2026-09-20T10:05:00Z', groups: [{ id: 'grp-1', name: n }] },
+      { id: 'oc-1', client_id: d, name: n, scopes: ['tickets:read'], created_at: '2026-09-20T10:05:00Z', last_used_at: '2026-10-01T09:00:00Z', groups: [{ id: 'grp-1', name: n }] },
     ],
     '/api/v1/admin/webhooks': [
       {
-        id: 'wh-1', url: u, events: ['ticket.created'], enabled: true, created_at: '2026-09-20T10:05:00Z',
+        id: 'wh-1', url: u, url_masked: 'https://x.example.com/…', events: ['ticket.created'], enabled: true, created_at: '2026-09-20T10:05:00Z',
         payload_format: 'raw', filter: { category_ids: ['cat-1'], priorities: ['high'], group_ids: ['grp-1'], invert: false },
         last_delivery: { at: '2026-09-20T10:05:00Z', status: 500, error: 'http_status' },
       },
@@ -439,8 +723,9 @@ export async function mockAdminApi(page: Page, opts: { short?: boolean } = {}) {
       { id: 'sla-1', name: n, priority: 'high', response_target_min: 30, resolution_target_min: 240 },
     ],
     '/api/v1/admin/scopes': [{ scope: 'tickets:read', resource: 'tickets', action: 'read' }],
-    '/api/v1/admin/settings': { sla_enabled: true, saml_enabled: true, setup_complete: true, post_upgrade_130_seen: true },
-    '/api/v1/admin/saml': { configured: true, metadata_url: u, metadata_xml: '', cert_pem: SAML_CERT, sp_metadata_url: u },
+    '/api/v1/admin/settings/icon': NO_SITE_ICON,
+    '/api/v1/admin/settings': { sla_enabled: true, saml_enabled: false, setup_complete: true, post_upgrade_130_seen: true, ...opts.settings },
+    '/api/v1/admin/saml': { configured: true, metadata_url: u, metadata_xml: '', cert_pem: SAML_CERT, cert_not_after: '2036-11-24T12:00:00Z', cert_generated: true, sp_metadata_url: u, sp_acs_url: u },
     '/api/v1/admin/oidc': { enabled: true, issuer_url: u, client_id: d, client_secret: '', redirect_url: u, configured: true },
     '/api/v1/admin/audit': {
       entries: [
@@ -456,11 +741,75 @@ export async function mockAdminApi(page: Page, opts: { short?: boolean } = {}) {
     '/api/v1/groups': [group],
   }
   await page.route('**/api/v1/**', async (route) => {
-    const path = new URL(route.request().url()).pathname
+    const url = new URL(route.request().url())
+    const path = url.pathname
+    if (route.request().method() === 'GET' && path === '/api/v1/admin/users') {
+      // The list is paged (C-14): the server answers one kind of account when
+      // asked for a role, with the number of matches in X-Total-Count, which
+      // the add-member picker, the Roles page and By Client read.
+      const role = url.searchParams.get('role')
+      const rows = (byPath[path] as { role: string }[]).filter((u) => !role || u.role === role)
+      await route.fulfill({ json: rows, headers: { 'X-Total-Count': String(rows.length) } })
+      return
+    }
     if (route.request().method() === 'GET' && path in byPath) {
       await route.fulfill({ json: byPath[path] })
       return
     }
     await route.fallback()
   })
+}
+
+// ── The consent page ─────────────────────────────────────────────────────────
+
+export const CONNECT_HANDLE = 'aGFuZGxlLWhhbmRsZS1oYW5kbGUtaGFuZGxlLWhhbmRsZS0x'
+/** Where "the app" is: the address Allow and Cancel send the browser to. Answered with 204 so the page stays put. */
+export const CONNECT_APP_CALLBACK = 'https://app.example.test/callback'
+
+/** POST /connect/request for a pending request, as the server shapes it. */
+export function connectDetails(role: 'user' | 'staff' | 'admin', over: Record<string, unknown> = {}) {
+  const me = role === 'user' ? ME_REPORTER : role === 'staff' ? ME_STAFF : ME_ADMIN
+  return {
+    client_name: 'Claude',
+    redirect: {
+      kind: 'web',
+      // The page follows only the origin it showed, so the mocked answers
+      // (mockConnect) go to the same address the request names.
+      host: 'app.example.test',
+      registrable_domain: 'example.test',
+      uri: CONNECT_APP_CALLBACK,
+    },
+    scopes_requested: ['tickets:read', 'tickets:write'],
+    default_scopes: role === 'user' ? ['tickets:read', 'tickets:write'] : ['tickets:read'],
+    first_seen: true,
+    existing_connections: 0,
+    expires_at: '2026-11-27T12:10:00Z',
+    you: { display_name: me.display_name, email: me.email, role },
+    site_name: 'Go Help Desk',
+    ...over,
+  }
+}
+
+/**
+ * Mock the consent page's three calls. `request` is what POST /connect/request
+ * answers (an object, or a status and body for a refusal); the other two answer
+ * with the app's callback. The bodies the page sent are pushed to `sent`.
+ */
+export async function mockConnect(
+  page: Page,
+  request: object | { status: number; json: object },
+  sent: { path: string; body: unknown }[] = [],
+) {
+  await page.route('**/api/v1/connect/*', async (route) => {
+    const path = new URL(route.request().url()).pathname.replace('/api/v1', '')
+    sent.push({ path, body: route.request().postDataJSON() })
+    if (path === '/connect/request') {
+      if ('status' in request) return route.fulfill({ status: request.status, json: request.json })
+      return route.fulfill({ json: request })
+    }
+    const query = path === '/connect/deny' ? 'error=access_denied' : 'code=abc'
+    return route.fulfill({ json: { redirect_to: `${CONNECT_APP_CALLBACK}?${query}&state=s&iss=http%3A%2F%2F127.0.0.1` } })
+  })
+  await page.route(`${CONNECT_APP_CALLBACK}**`, (route) => route.fulfill({ status: 204 }))
+  return sent
 }
