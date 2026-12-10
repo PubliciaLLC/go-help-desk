@@ -2,6 +2,7 @@ package user_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -279,4 +280,26 @@ func TestVerifyPassword_NeverAppliesTheSAMLRule(t *testing.T) {
 
 	_, err := svc.VerifyPassword(context.Background(), "staff@example.com", "correct horse")
 	require.NoError(t, err)
+}
+
+// A store that faults on every address lookup, and records that one was made.
+type faultingLookupStore struct {
+	*fakeUserStore
+	looked bool
+}
+
+func (f *faultingLookupStore) GetByEmail(context.Context, string) (user.User, error) {
+	f.looked = true
+	return user.User{}, errors.New("store fault")
+}
+
+// An address with a NUL byte cannot be an account, so it is a miss (ErrNotFound)
+// and never a fault reading the account, and the store is not asked for it.
+func TestVerifyPasswordForSignIn_NULInAddressIsAMissNotAFault(t *testing.T) {
+	store := &faultingLookupStore{fakeUserStore: newFakeUserStore()}
+	svc := user.NewService(store, testCeiling, user.WithBcryptCost(6))
+
+	_, err := svc.VerifyPasswordForSignIn(context.Background(), "staff\x00@example.com", "correct horse", false)
+	require.ErrorIs(t, err, user.ErrNotFound)
+	require.False(t, store.looked, "the store is not asked for an address it cannot hold")
 }
