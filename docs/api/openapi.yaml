@@ -9553,8 +9553,9 @@ paths:
         an attachment that belongs to another ticket gets exactly the answer, in
         the same words, as one that does not exist, so a caller who may open one
         ticket learns nothing about an attachment id that is not theirs. A missing
-        file on disk is 404 not_found ("file not found on disk"). A reporting user asking for a ticket that is not theirs gets
-        the ticket 404 instead.
+        file on disk is 404 not_found ("file not found on disk") and is logged at error;
+        a file that is there but cannot be opened is 500 internal_error. A reporting
+        user asking for a ticket that is not theirs gets the ticket 404 instead.
         The filename in Content-Disposition is the stored name made safe for a
         header: control characters and path separators are removed, it is cut to
         200 bytes keeping the extension, and the plain form replaces every

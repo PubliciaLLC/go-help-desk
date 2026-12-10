@@ -12,6 +12,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -1430,7 +1431,14 @@ func (s *Server) handleDownloadAttachment(w http.ResponseWriter, r *http.Request
 
 	f, err := os.Open(att.StoragePath)
 	if err != nil {
-		Error(w, http.StatusNotFound, "not_found", "file not found on disk")
+		// A row whose file is gone is lost data, and the log is the operator's only
+		// sign of it. Any other failure to open is a fault.
+		if errors.Is(err, fs.ErrNotExist) {
+			slog.ErrorContext(r.Context(), "attachment row has no file", "attachment_id", att.ID)
+			Error(w, http.StatusNotFound, "not_found", "file not found on disk")
+			return
+		}
+		handleError(w, fmt.Errorf("opening attachment %s: %w", att.ID, err))
 		return
 	}
 	defer f.Close()
