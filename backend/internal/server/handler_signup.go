@@ -63,10 +63,14 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	allowedDomains := s.adminSvc.AllowedEmailDomains(ctx)
+	allowedDomains, err := s.adminSvc.ReadAllowedEmailDomains(ctx)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
 	openReg := s.adminSvc.OpenRegistrationEnabled(ctx)
 
-	err := s.registration.Register(ctx, body.Email, allowedDomains, openReg)
+	err = s.registration.Register(ctx, body.Email, allowedDomains, openReg)
 	if err != nil {
 		switch {
 		case errors.Is(err, registration.ErrAlreadyRegistered):

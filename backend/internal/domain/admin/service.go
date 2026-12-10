@@ -1047,17 +1047,18 @@ func (s *Service) SiteLogoURL(ctx context.Context) string {
 	return v
 }
 
-// AllowedEmailDomains returns the list of permitted email domains. Empty means unrestricted.
+// AllowedEmailDomains returns the list of permitted email domains, for display
+// (signup status). Empty means unrestricted. A decision reads
+// ReadAllowedEmailDomains, which answers an error for a read that fails.
 func (s *Service) AllowedEmailDomains(ctx context.Context) []string {
-	raw, err := s.store.Get(ctx, KeyAllowedEmailDomains)
-	if err != nil {
-		return nil
-	}
-	var domains []string
-	if err := json.Unmarshal(raw, &domains); err != nil {
-		return nil
-	}
+	domains, _ := s.ReadAllowedEmailDomains(ctx)
 	return domains
+}
+
+// ReadAllowedEmailDomains is AllowedEmailDomains for a decision: a read that
+// fails is an error, never "unrestricted".
+func (s *Service) ReadAllowedEmailDomains(ctx context.Context) ([]string, error) {
+	return s.readList(ctx, KeyAllowedEmailDomains)
 }
 
 // SelfSignupEnabled returns whether the self-service signup page is enabled.

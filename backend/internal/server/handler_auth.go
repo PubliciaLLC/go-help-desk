@@ -676,7 +676,11 @@ func (s *Server) handleSAMLSession(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	allowedDomains := s.adminSvc.AllowedEmailDomains(r.Context())
+	allowedDomains, err := s.adminSvc.ReadAllowedEmailDomains(r.Context())
+	if err != nil {
+		handleError(w, err)
+		return
+	}
 	u, err := s.users.UpsertSAMLUser(r.Context(), nameID, email, displayName, allowedDomains)
 	if err != nil {
 		// Every refusal the upsert can make, not just the one. Only

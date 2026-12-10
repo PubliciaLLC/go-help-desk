@@ -127,8 +127,9 @@ type CCDeps struct {
 	// copy.
 	SenderAddress string
 	// AllowedDomains reads allowed_email_domains for the conversion of copies
-	// on proof (§2.3). Nil, or an empty list, means unrestricted.
-	AllowedDomains func(context.Context) []string
+	// on proof (§2.3). Nil, or an empty list, means unrestricted. A read that
+	// fails is an error: the conversion stops, and no copy converts unchecked.
+	AllowedDomains func(context.Context) ([]string, error)
 }
 
 // SetCCDeps wires the copy writes. Called once at start-up, before the service

@@ -225,9 +225,16 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 
 	// The allowed-domain list applies to every federated login, as it does for
 	// SAML JIT provisioning.
-	if email != "" && !user.IsEmailDomainAllowed(email, s.adminSvc.AllowedEmailDomains(r.Context())) {
-		fail("domain_not_allowed")
-		return
+	if email != "" {
+		domains, err := s.adminSvc.ReadAllowedEmailDomains(r.Context())
+		if err != nil {
+			failInternal(err)
+			return
+		}
+		if !user.IsEmailDomainAllowed(email, domains) {
+			fail("domain_not_allowed")
+			return
+		}
 	}
 
 	// Same fallback chain as the SAML ACS handler, ending at the email address.

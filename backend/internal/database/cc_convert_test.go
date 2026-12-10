@@ -2,6 +2,7 @@ package database_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -50,7 +51,7 @@ func newConvertFixture(t *testing.T) convertFixture {
 
 	svc := ticket.NewService(ts, ts, notification.Noop{}, auditstore.New(db.Queries),
 		txrunner.New(db.SQL, nil, nil), nil)
-	svc.SetCCDeps(ticket.CCDeps{AllowedDomains: func(context.Context) []string { return nil }})
+	svc.SetCCDeps(ticket.CCDeps{AllowedDomains: func(context.Context) ([]string, error) { return nil, nil }})
 
 	return convertFixture{db: db, ts: ts, svc: svc, tk: tk, acctID: uuid.New()}
 }
@@ -200,4 +201,33 @@ func TestConvert_RequesterRowIsDeleted(t *testing.T) {
 	require.Empty(t, rows, "the requester's row is merged away")
 	_, _, err = f.ts.TicketAndCCByGuestToken(ctx, "cc-requester")
 	require.ErrorIs(t, err, ticket.ErrGuestTokenNotFound, "its links go with it")
+}
+
+// An allowed-domain list that cannot be read converts nothing: the answer is
+// the read's error, no row converts, and no cc_linked entry is written. Once
+// the list reads again, the same proof converts the row (F7).
+func TestConvertEmailOnlyCCs_AnUnreadableDomainListConvertsNothing(t *testing.T) {
+	f := newConvertFixture(t)
+	ctx := context.Background()
+	current := "domains-" + f.acctID.String() + "@example.test"
+	f.addAccount(t, current)
+	_, err := f.ts.UpsertCC(ctx, ccRowFor(f.tk.ID, current))
+	require.NoError(t, err)
+
+	fault := errors.New("connection refused")
+	f.svc.SetCCDeps(ticket.CCDeps{AllowedDomains: func(context.Context) ([]string, error) { return nil, fault }})
+	n, err := f.svc.ConvertEmailOnlyCCs(ctx, f.acctID, current, ticket.ConvertedBySignup)
+	require.ErrorIs(t, err, fault)
+	require.Equal(t, 0, n)
+
+	entries, err := auditstore.New(f.db.Queries).ListByEntity(ctx, "ticket", f.tk.ID, 100, 0)
+	require.NoError(t, err)
+	for _, e := range entries {
+		require.NotEqual(t, "cc_linked", e.Action, "a refused conversion writes no audit entry")
+	}
+
+	f.svc.SetCCDeps(ticket.CCDeps{AllowedDomains: func(context.Context) ([]string, error) { return nil, nil }})
+	n, err = f.svc.ConvertEmailOnlyCCs(ctx, f.acctID, current, ticket.ConvertedBySignup)
+	require.NoError(t, err)
+	require.Equal(t, 1, n, "the row is still email-only, so a healthy read converts it")
 }
