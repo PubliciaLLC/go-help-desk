@@ -788,7 +788,9 @@ var parityDeclaredAnswers = map[string][]parityDeclared{
 	"POST /api/v1/guest/follow-up#second": {{Class: "404:not_found", For: parityPersonaIs(capability.Guest),
 		Why: "a guest's second follow-up is answered not found (ErrFollowUpExists is not a state the guest is told about, handleGuestFollowUp)"}},
 	"POST /api/v1/tickets/{id}/links#target_out": {{Class: "404:not_found", For: parityPersonaIs(capability.Staff), Profile: "scope_on",
-		Why: "the second ticket of a link is one the staff member cannot open while scope is enforced: canViewTicketID says not found (M18b); with scope off, and for an administrator, it is a link"}},
+		Why: "the second ticket of a link is one the staff member cannot open while scope is enforced: canViewTicketID says not found (M18b); with scope off, and for an administrator, it is a link"},
+		{Class: "404:not_found", For: parityPersonaIs(capability.Staff), Profile: "cc_scope_on",
+			Why: "the same, with copy recipients on: the second ticket is one the staff member cannot open while scope is enforced"}},
 
 	// ---- Routes whose body is a one-time secret the matrix cannot hold: a token
 	// mailed once, a code from an authenticator, a WebAuthn ceremony. The route's
@@ -841,6 +843,13 @@ var parityDeclaredAnswers = map[string][]parityDeclared{
 // demoted administrator's key belongs to an account no group has.
 func parityOutOfGroup(c parityCaller) bool { return c.Out || c.ID == "demoted_admin_key" }
 
+// parityScopeEnforced is whether a run enforces ticket scope: scope_on and cc_scope_on
+// today, and any profile that sets ticket_scope_enforced later. The harness asks this,
+// not the profile's name, so a profile that enforces scope is covered without a change here.
+func parityScopeEnforced(profile string) bool {
+	return capability.GateOpen(profile, "ticket_scope_enforced", capability.Staff)
+}
+
 // parityOutOfReach is whether the caller is sent a ticket it cannot open, in the run
 // named: a staff caller sent the out-of-scope ticket only while scope is enforced (in the
 // others staff may open any ticket), and a requester sent another requester's ticket in
@@ -858,7 +867,7 @@ func parityOutOfReach(c parityCaller, profile string) bool {
 	}
 	// Scope is enforced in scope_on and in cc_scope_on: the out-of-scope ticket is out of
 	// reach to a staff member who is not copied on it (staff@cc is, and is handled above).
-	return capability.GateOpen(profile, "ticket_scope_enforced", capability.Staff)
+	return parityScopeEnforced(profile)
 }
 
 // parityBodyFaultStatuses are the statuses that, to a caller the cell lets
@@ -880,7 +889,7 @@ func parityBodyFault(c parityCaller, key, profile, class string) []string {
 	if !parityOfRouteClass(c, key, profile) {
 		return nil
 	}
-	if (parityOutOfReach(c, profile) || (parityOutOfGroup(c) && profile == "scope_on")) && capability.ObjectChecked(key) {
+	if (parityOutOfReach(c, profile) || (parityOutOfGroup(c) && parityScopeEnforced(profile))) && capability.ObjectChecked(key) {
 		return nil
 	}
 	route, variant := capability.SplitKey(key)

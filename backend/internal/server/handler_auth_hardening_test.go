@@ -22,7 +22,7 @@ func TestHalfAuthenticatedSession_CannotReadReferenceData(t *testing.T) {
 
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMFAEnabled, true))
 	require.NoError(t, h.adminSvc.SetRaw(ctx, admin.KeyMFAEnforcedRoles, []byte(`["staff","admin"]`)))
-	enrollMFA(t, ctx, h.userSvc, h.staffID)
+	enrollMFA(t, ctx, h.userStore, h.staffID)
 
 	s := &session{h: h}
 	res, _ := s.send(t, http.MethodPost, "/api/v1/auth/local/login",
@@ -71,7 +71,7 @@ func TestMFALock_IsDurable(t *testing.T) {
 
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMFAEnabled, true))
 	require.NoError(t, h.adminSvc.SetRaw(ctx, admin.KeyMFAEnforcedRoles, []byte(`["staff","admin"]`)))
-	enrollMFA(t, ctx, h.userSvc, h.staffID)
+	enrollMFA(t, ctx, h.userStore, h.staffID)
 
 	s := &session{h: h}
 	res, _ := s.send(t, http.MethodPost, "/api/v1/auth/local/login",
@@ -90,7 +90,9 @@ func TestMFALock_IsDurable(t *testing.T) {
 
 	// The lock is a column, so it is still there for anything reading the row —
 	// a restarted process, or another replica.
-	require.Error(t, h.userSvc.CheckMFALock(ctx, h.staffID),
+	_, until, err := h.userStore.GetMFALock(ctx, h.staffID)
+	require.NoError(t, err)
+	require.True(t, until != nil && time.Now().Before(*until),
 		"the lock must live in the database, not in the process that recorded it")
 
 	// A correct code is still refused while locked: the lock gates BEFORE
@@ -113,7 +115,7 @@ func TestMFALock_ClearedOnSuccess(t *testing.T) {
 
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMFAEnabled, true))
 	require.NoError(t, h.adminSvc.SetRaw(ctx, admin.KeyMFAEnforcedRoles, []byte(`["staff","admin"]`)))
-	enrollMFA(t, ctx, h.userSvc, h.staffID)
+	enrollMFA(t, ctx, h.userStore, h.staffID)
 
 	u, err := h.userSvc.GetByID(ctx, h.staffID)
 	require.NoError(t, err)
@@ -131,7 +133,9 @@ func TestMFALock_ClearedOnSuccess(t *testing.T) {
 	res, body := s.send(t, http.MethodPost, "/api/v1/auth/local/mfa/verify", map[string]any{"code": code})
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
 
-	require.NoError(t, h.userSvc.CheckMFALock(ctx, h.staffID),
+	_, until, err := h.userStore.GetMFALock(ctx, h.staffID)
+	require.NoError(t, err)
+	require.True(t, until == nil || !time.Now().Before(*until),
 		"prior failures must be forgotten after a correct code")
 
 	// Not just unlocked — the budget must be FULL again. Asserting only that
@@ -153,7 +157,7 @@ func TestAdminResetMFA(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
-	enrollMFA(t, ctx, h.userSvc, h.staffID)
+	enrollMFA(t, ctx, h.userStore, h.staffID)
 
 	before, err := h.userSvc.GetByID(ctx, h.staffID)
 	require.NoError(t, err)

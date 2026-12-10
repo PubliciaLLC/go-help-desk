@@ -205,7 +205,7 @@ func TestPatchUser_RefusedRequestChangesNothing(t *testing.T) {
 			defer cleanup()
 			ctx := context.Background()
 			s := loggedInAdmin(t, h)
-			enrollMFA(t, ctx, h.userSvc, h.staffID)
+			enrollMFA(t, ctx, h.userStore, h.staffID)
 			before, err := h.userSvc.GetByIDAdmin(ctx, h.staffID)
 			require.NoError(t, err)
 
@@ -227,11 +227,11 @@ func TestPatchUser_RefusedRequestChangesNothing(t *testing.T) {
 // Refusals that depend on the database's state, not the body, are also found
 // before the first write (#419): a last-administrator guard and a taken email.
 func TestPatchUser_LastAdminRefusalClearsNothingFirst(t *testing.T) {
-	h, cleanup := newHarness(t)
+	h, cleanup := newSoleAdminHarness(t, true)
 	defer cleanup()
 	ctx := context.Background()
 	requireSoleAdministrator(t, h)
-	enrollMFA(t, ctx, h.userSvc, h.adminID)
+	enrollMFA(t, ctx, h.userStore, h.adminID)
 	s := verifiedSession(t, h, h.adminID, user.RoleAdmin)
 
 	for _, body := range []map[string]any{
@@ -255,7 +255,7 @@ func TestPatchUser_TakenEmailIsRefusedBeforeAnyWrite(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 	s := loggedInAdmin(t, h)
-	enrollMFA(t, ctx, h.userSvc, h.staffID)
+	enrollMFA(t, ctx, h.userStore, h.staffID)
 	holder, err := h.userSvc.GetByIDAdmin(ctx, h.userID)
 	require.NoError(t, err)
 

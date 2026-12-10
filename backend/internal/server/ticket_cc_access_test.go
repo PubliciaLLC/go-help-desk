@@ -1,9 +1,13 @@
 package server_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"io"
+	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
@@ -14,6 +18,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/ticketstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/server"
 )
 
@@ -63,43 +68,243 @@ var copyReadRoutes = map[string]bool{
 	"GET /api/v1/tickets/{id}/custom-fields": true,
 	// A copy reads its own row of the copy list, and only that (WP-11).
 	"GET /api/v1/tickets/{id}/ccs": true,
+	// A copy downloads an attachment of the ticket it is copied on (#165: download only).
+	"GET /api/v1/tickets/{id}/attachments/{attachId}": true,
 }
 
 // TestCCPersona_StaffIsAUserCC walks every route under /tickets/{id} as a staff
-// member who is copied on the ticket and outside their scope. The read routes
-// answer; the staff-only groups refuse with 403; every other route refuses
-// (not 2xx). No route lets the copy act as staff.
+// member who is copied on the ticket and outside their scope. It is walked twice:
+// with the staff member's session, which is the reference (a key never does more
+// than the person's session), and with the API key. Every route is in one of three
+// places that say what a copy gets: copyReadRoutes (200), staffOnlyRoutes (403
+// forbidden), or copyRefusals (the copy's exact refusal, and the same request as
+// an administrator on the same ticket, which must work). A route in none of them
+// fails the walk, so a new route is a decision and not a default.
 func TestCCPersona_StaffIsAUserCC(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	tk := copiedStaffTicket(t, h)
+	ctx := context.Background()
+	administrator := loggedInAdmin(t, h)
+	_, err := h.userSvc.Create(ctx, user.CreateUserInput{
+		Email: "copy-target@test.local", DisplayName: "Copy Target",
+		Role: user.RoleUser, Password: "a-real-passphrase",
+	})
+	require.NoError(t, err)
 
 	routes := server.TicketRoutes(h.srv)
 	require.Greater(t, len(routes), 20, "the walk found almost no /tickets/{id} routes")
 
-	for _, route := range routes {
-		method, pattern, _ := strings.Cut(route, " ")
-		path := strings.ReplaceAll(pattern, "{id}", tk.ID.String())
-		path = pathParam.ReplaceAllString(path, uuid.NewString())
-		rest := strings.TrimPrefix(pattern, "/api/v1/tickets/{id}")
-		t.Run(route, func(t *testing.T) {
-			// A PATCH with an empty body changes nothing, so it is sent a change a
-			// requester is not allowed to make.
-			var body any
-			if method == http.MethodPatch {
-				body = map[string]any{"priority": "high"}
-			}
-			resp := h.do(t, method, path, body)
-			switch {
-			case copyReadRoutes[route]:
-				require.Equal(t, http.StatusOK, resp.StatusCode, "a copy may read this")
-			case isStaffOnly(rest):
-				require.Equal(t, http.StatusForbidden, resp.StatusCode, "a staff-only route refuses a copy")
-			default:
-				require.False(t, resp.StatusCode >= 200 && resp.StatusCode < 300,
-					"a copy must not reach %s, got %d", route, resp.StatusCode)
-			}
-		})
+	for _, cred := range []string{"session", "key"} {
+		for _, route := range routes {
+			method, pattern, _ := strings.Cut(route, " ")
+			t.Run(cred+" "+route, func(t *testing.T) {
+				fx := newCopyWalkFixture(t, h, administrator)
+				path := walkPath(pattern, fx)
+				rest := strings.TrimPrefix(pattern, "/api/v1/tickets/{id}")
+				switch {
+				case copyReadRoutes[route]:
+					resp, _ := copyWalkRequest(t, h, cred, method, path, nil, nil)
+					require.Equal(t, http.StatusOK, resp.StatusCode, "a copy may read %s", route)
+				case isStaffOnly(rest):
+					resp, body := copyWalkRequest(t, h, cred, method, path, nil, nil)
+					require.Equal(t, http.StatusForbidden, resp.StatusCode, "a staff-only route refuses a copy: %s", body)
+					code, _ := refusalOf(t, body)
+					require.Equal(t, "forbidden", code)
+				default:
+					row, ok := copyRefusalsFor(fx)[route]
+					require.True(t, ok, "%s: no row says what a copy gets; add it to copyReadRoutes, staffOnlyRoutes or copyRefusals", route)
+					row.check(t, h, administrator, cred, method, path, fx)
+				}
+			})
+		}
+	}
+}
+
+// copyWalkFixture is a ticket a staff member is copied on, with an attachment and
+// a second copy row on it, fresh for each walk row (the rows change the ticket).
+type copyWalkFixture struct {
+	ticket ticket.Ticket
+	attach string // a real attachment on the ticket
+	cc     string // another copy row on the ticket, not the staff member's own
+}
+
+func newCopyWalkFixture(t *testing.T, h *harness, administrator *session) copyWalkFixture {
+	t.Helper()
+	ctx := context.Background()
+	tk := copiedStaffTicket(t, h)
+	res := uploadAsSession(t, administrator, tk.ID.String(), "seed.txt", []byte("seed"))
+	require.Equal(t, http.StatusCreated, res.StatusCode, copyBody(t, res))
+	atts := attachmentsOf(t, h, tk.ID)
+	require.NotEmpty(t, atts)
+	ccID := uuid.New()
+	_, err := h.ticketStore.InsertCC(ctx, ticketstore.CC{
+		ID: ccID, TicketID: tk.ID, Email: "another-copy@example.test",
+		AddedBy: "requester", CanReply: true, StaffGrant: true,
+	})
+	require.NoError(t, err)
+	return copyWalkFixture{ticket: tk, attach: atts[0].ID.String(), cc: ccID.String()}
+}
+
+// walkPath fills the route with the fixture's ids; a path parameter the fixture
+// does not name is a random id (the staff-only routes need no real one).
+func walkPath(pattern string, fx copyWalkFixture) string {
+	path := strings.ReplaceAll(pattern, "{id}", fx.ticket.ID.String())
+	path = strings.ReplaceAll(path, "{attachId}", fx.attach)
+	path = strings.ReplaceAll(path, "{ccId}", fx.cc)
+	return pathParam.ReplaceAllString(path, uuid.NewString())
+}
+
+// copyWalkRequest sends one request as the copy: with the staff member's session
+// (the reference) or with the API key. upload, when set, is a multipart file.
+func copyWalkRequest(t *testing.T, h *harness, cred, method, path string, body any, upload []byte) (*http.Response, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	contentType := "application/json"
+	switch {
+	case upload != nil:
+		mw := multipart.NewWriter(&buf)
+		fw, err := mw.CreateFormFile("file", "note.txt")
+		require.NoError(t, err)
+		_, err = fw.Write(upload)
+		require.NoError(t, err)
+		require.NoError(t, mw.Close())
+		contentType = mw.FormDataContentType()
+	case body != nil:
+		require.NoError(t, json.NewEncoder(&buf).Encode(body))
+	}
+	req := httptest.NewRequest(method, path, &buf)
+	if cred == "key" {
+		req.Header.Set("Authorization", "ApiKey "+h.apiKey)
+	} else {
+		req.Header.Set("Cookie", h.session(t, asStaff))
+	}
+	if upload != nil || body != nil {
+		req.Header.Set("Content-Type", contentType)
+	}
+	rr := httptest.NewRecorder()
+	h.srv.ServeHTTP(rr, req)
+	resp := rr.Result()
+	return resp, readBody(t, resp)
+}
+
+// refusalOf reads the code and the message of a JSON error body.
+func refusalOf(t *testing.T, body string) (code, message string) {
+	t.Helper()
+	var e struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &e), "body: %s", body)
+	return e.Error.Code, e.Error.Message
+}
+
+// copyRefusal is one write a copy is refused. The copy gets status, code and
+// words (keyCode replaces the code for the API key, where the route denies
+// machine credentials first). The same request as an administrator, on the same
+// ticket and after the copy's refusal, must answer control (0: any 2xx).
+type copyRefusal struct {
+	closed  bool   // the ticket is Closed before the request
+	policy  bool   // closed_reopen_policy is staff_admin before the request
+	upload  []byte // the request is a multipart file
+	body    any
+	status  int
+	code    string
+	words   string
+	keyCode string
+	control int
+}
+
+// check sends the copy's request, asserts its refusal exactly, then sends the
+// administrator's control and asserts it works.
+func (row copyRefusal) check(t *testing.T, h *harness, administrator *session, cred, method, path string, fx copyWalkFixture) {
+	t.Helper()
+	ctx := context.Background()
+	if row.closed {
+		require.NoError(t, h.ticketSvc.Close(ctx, fx.ticket.ID, ticket.Actor{UserID: &h.adminID, Role: user.RoleAdmin}))
+	}
+	policy := "off"
+	if row.policy {
+		policy = "staff_admin"
+	}
+	require.NoError(t, h.adminSvc.SetString(ctx, admin.KeyClosedReopenPolicy, policy))
+
+	resp, body := copyWalkRequest(t, h, cred, method, path, row.body, row.upload)
+	require.Equal(t, row.status, resp.StatusCode, "copy (%s): %s", cred, body)
+	code, message := refusalOf(t, body)
+	if cred == "key" && row.keyCode != "" {
+		require.Equal(t, row.keyCode, code, "key: %s", body)
+	} else {
+		require.Equal(t, row.code, code, body)
+		require.Equal(t, row.words, message, body)
+	}
+
+	var controlStatus int
+	if row.upload != nil {
+		res := uploadAsSession(t, administrator, fx.ticket.ID.String(), "admin.txt", row.upload)
+		controlStatus = res.StatusCode
+		require.Equal(t, http.StatusCreated, controlStatus, copyBody(t, res), "the administrator may do this")
+		return
+	}
+	resp, raw := administrator.send(t, method, path, row.body)
+	controlStatus = resp.StatusCode
+	if row.control == 0 {
+		require.True(t, controlStatus >= 200 && controlStatus < 300, "the administrator may do this: %s", raw)
+		return
+	}
+	require.Equal(t, row.control, controlStatus, "the administrator may do this: %s", raw)
+}
+
+// copyRefusalsFor is what a copy is refused, route by route, with the
+// administrator's control for the same request. A route in none of the three
+// lists fails the walk.
+func copyRefusalsFor(fx copyWalkFixture) map[string]copyRefusal {
+	const generic = "you do not have permission to perform this action"
+	id := fx.ticket.ID.String()
+	return map[string]copyRefusal{
+		"PATCH /api/v1/tickets/{id}/": {
+			body: map[string]any{"priority": "high"}, status: http.StatusForbidden,
+			code: "forbidden", words: generic, control: http.StatusOK,
+		},
+		"POST /api/v1/tickets/{id}/attachments": {
+			upload: []byte("a copy's upload"), status: http.StatusNotFound,
+			code: "not_found", words: "not found", control: http.StatusCreated,
+		},
+		"POST /api/v1/tickets/{id}/ccs": {
+			body:   map[string]any{"emails": []string{"copy-target@test.local"}},
+			status: http.StatusForbidden, code: "forbidden",
+			words: "copy recipients cannot add others", keyCode: "session_required",
+		},
+		"DELETE /api/v1/tickets/{id}/ccs/{ccId}": {
+			status: http.StatusForbidden, code: "forbidden", words: generic,
+			keyCode: "session_required", control: http.StatusNoContent,
+		},
+		"POST /api/v1/tickets/{id}/close": {
+			body: map[string]any{}, status: http.StatusForbidden, code: "forbidden",
+			words: "only admins can close tickets", control: http.StatusOK,
+		},
+		"PUT /api/v1/tickets/{id}/custom-fields": {
+			body: map[string]any{}, status: http.StatusForbidden, code: "forbidden",
+			words: "only staff can edit custom fields", control: http.StatusNoContent,
+		},
+		"POST /api/v1/tickets/{id}/follow-up": {
+			closed: true, body: map[string]any{}, status: http.StatusNotFound,
+			code: "not_found", words: "not found: ticket " + id, control: http.StatusCreated,
+		},
+		"POST /api/v1/tickets/{id}/reopen": {
+			closed: true, policy: true, body: map[string]any{}, status: http.StatusForbidden,
+			code: "forbidden", words: "users cannot directly reopen tickets", control: http.StatusOK,
+		},
+		"POST /api/v1/tickets/{id}/replies": {
+			body:   map[string]any{"body": "x", "internal": true},
+			status: http.StatusForbidden, code: "forbidden",
+			words: "only staff can post internal notes", control: http.StatusCreated,
+		},
+		"POST /api/v1/tickets/{id}/resolve": {
+			body: map[string]any{}, status: http.StatusForbidden, code: "forbidden",
+			words: generic, control: http.StatusOK,
+		},
 	}
 }
 
@@ -150,14 +355,46 @@ func TestMCP_StaffCCCannotAssignOrSetStatusOrPostNote(t *testing.T) {
 			c := tr.open(t, h, h.apiKey)
 			// The read tools answer a copy as they answer a requester.
 			mcpJSON(t, c, "get_ticket", map[string]any{"id": id})
-			mcpRefused(t, c, "create_follow_up", map[string]any{"ticket_id": id})
-			mcpRefused(t, c, "assign_ticket", map[string]any{"ticket_id": id, "assignee_user_id": h.staffID.String()})
-			mcpRefused(t, c, "update_ticket_status", map[string]any{"ticket_id": id, "status_id": statusIDNamed(t, h, ticket.StatusNameResolved).String()})
-			mcpRefused(t, c, "add_reply", map[string]any{"ticket_id": id, "body": "a staff note", "internal": true})
+			require.Equal(t, "you do not have permission to perform this action",
+				mcpRefused(t, c, "assign_ticket", map[string]any{"ticket_id": id, "assignee_user_id": h.staffID.String()}))
+			require.Equal(t, "you do not have permission to perform this action",
+				mcpRefused(t, c, "update_ticket_status", map[string]any{"ticket_id": id, "status_id": statusIDNamed(t, h, ticket.StatusNameResolved).String()}))
+			require.Equal(t, "only staff can post internal notes",
+				mcpRefused(t, c, "add_reply", map[string]any{"ticket_id": id, "body": "a staff note", "internal": true}))
 			_, isErr := mcpToolText(t, c.call(t, "list_attachments", map[string]any{"ticket_id": id}))
 			require.False(t, isErr, "a copy may list the attachments, as a requester may")
 		})
 	}
+}
+
+// TestMCP_ACopyIsToldAFollowUpIsNotFound: a copy recipient asking for a follow-up
+// on a closed ticket it is copied on is refused as "not found", as REST refuses
+// it. Over MCP that answer used to be a fault ("create follow-up failed", logged
+// at ERROR), because the tool had no arm for a not-found door error.
+func TestMCP_ACopyIsToldAFollowUpIsNotFound(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	tk := copiedStaffTicket(t, h)
+	id := tk.ID.String()
+	require.NoError(t, h.ticketSvc.Close(ctx, tk.ID, ticket.Actor{UserID: &h.adminID, Role: user.RoleAdmin}))
+
+	for _, tr := range mcpTransports {
+		t.Run(tr.name, func(t *testing.T) {
+			c := tr.open(t, h, h.apiKey)
+			require.Equal(t, "not found: ticket "+id,
+				mcpRefused(t, c, "create_follow_up", map[string]any{"ticket_id": id}))
+		})
+	}
+
+	res := h.doSession(t, h.session(t, asStaff), http.MethodPost, "/api/v1/tickets/"+id+"/follow-up", nil)
+	body := readBody(t, res)
+	require.Equal(t, http.StatusNotFound, res.StatusCode, body)
+	require.Equal(t, "not_found", errCode(t, []byte(body)))
+
+	links, err := h.ticketSvc.ListLinks(ctx, tk.ID)
+	require.NoError(t, err)
+	require.Empty(t, links, "nothing was created")
 }
 
 // TestMCP_StaffCopyGetsTheCopyView: over both MCP transports, get_ticket answers

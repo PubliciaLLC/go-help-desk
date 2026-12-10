@@ -253,28 +253,6 @@ func (s *Store) Enable(ctx context.Context, id uuid.UUID) error {
 	return s.q.EnableUser(ctx, id)
 }
 
-// ClearMFA clears the TOTP columns only.
-//
-// Deprecated: nothing in the server calls it any more. Both reset paths need
-// the passkeys gone and the sessions ended in the same breath, which is
-// ClearFactors; clearing one factor of two is how "Reset MFA" left a
-// passkey-only account locked out (#307). Kept, not deleted, so this change
-// breaks nothing; remove it in a separate commit.
-func (s *Store) ClearMFA(ctx context.Context, id uuid.UUID) error {
-	applied, _, err := s.lifecycleWrite(ctx, id, nil, user.ConnReasonMFAReset,
-		func(q *dbgen.Queries) (int64, int64, error) {
-			row, err := q.ClearMFA(ctx, id)
-			return 0, row.ConnectionsRevoked, err
-		}, nil, s.sweepConnections(ctx, id))
-	if err != nil {
-		return fmt.Errorf("clearing MFA for user %s: %w", id, err)
-	}
-	if !applied {
-		return fmt.Errorf("%w: user %s", ErrNotFound, id)
-	}
-	return nil
-}
-
 // ClearFactors removes the account's authenticator and every passkey and ends
 // every session it holds, in one statement, and reports how many passkeys were
 // removed. See the ClearFactors query for why it is one statement.

@@ -116,8 +116,8 @@ func (f *fakeSLAStore) find(recordID uuid.UUID) (sla.Record, error) {
 // #228-folded queries do: only a currently-nil fact (and, atomically with
 // it, a currently-nil breach column) is written, and nothing else on the
 // record changes — in particular, a concurrent StampBreaches call is never
-// clobbered by these (see TestEvaluateBreaches_NeverWritesThroughUpdateRecord
-// for the regression this protects), and the breach decision is made from
+// clobbered by these (see TestSweepBreaches for the sweep, which writes only
+// the stamps it decides), and the breach decision is made from
 // THIS call's own elapsed/target arguments, landing in the same assignment as
 // the fact — never from a separately-read record — so a call that loses the
 // COALESCE race (finds the fact already set) touches nothing at all,
@@ -392,194 +392,6 @@ func TestFrozenResponseElapsed_SurvivesLaterPendingCycles(t *testing.T) {
 		"a breach must not flip back to green after a later Pending cycle")
 }
 
-func TestSLAService_EvaluateBreaches(t *testing.T) {
-	store := newFakeSLAStore()
-	policyID := uuid.New()
-	ticketID := uuid.New()
-
-	policy := sla.Policy{
-		ID:                  policyID,
-		ResponseTargetMin:   30,
-		ResolutionTargetMin: 120,
-	}
-	store.policies[policyID] = policy
-	store.records[ticketID] = sla.Record{
-		TicketID: ticketID,
-		PolicyID: policyID,
-	}
-
-	createdAt := time.Now().Add(-3 * time.Hour) // ticket created 3h ago
-	now := time.Now()
-
-	tk := ticket.Ticket{
-		ID:        ticketID,
-		CreatedAt: createdAt,
-	}
-
-	svc := sla.NewService(store, nil)
-	require.NoError(t, svc.EvaluateBreaches(context.Background(), tk, now))
-
-	rec := store.records[ticketID]
-	require.NotNil(t, rec.ResponseBreachedAt, "response should be breached")
-	require.NotNil(t, rec.ResolutionBreachedAt, "resolution should be breached")
-}
-
-// A ticket that would otherwise be breached must not be stamped while it is
-// (or was) paused for long enough of its wall-clock lifetime. Same setup as
-// TestSLAService_EvaluateBreaches, with the pause fields doing the work.
-func TestSLAService_EvaluateBreaches_PausedTicketDoesNotBreach(t *testing.T) {
-	store := newFakeSLAStore()
-	policyID := uuid.New()
-	ticketID := uuid.New()
-
-	policy := sla.Policy{
-		ID:                  policyID,
-		ResponseTargetMin:   30,
-		ResolutionTargetMin: 120,
-	}
-	store.policies[policyID] = policy
-	store.records[ticketID] = sla.Record{
-		TicketID: ticketID,
-		PolicyID: policyID,
-	}
-
-	createdAt := time.Now().Add(-3 * time.Hour) // ticket created 3h ago
-	now := time.Now()
-
-	// Currently pending since shortly after creation: elapsed is frozen well
-	// under either target.
-	tk := ticket.Ticket{
-		ID:           ticketID,
-		CreatedAt:    createdAt,
-		PendingSince: timePtr(createdAt.Add(10 * time.Minute)),
-	}
-
-	svc := sla.NewService(store, nil)
-	require.NoError(t, svc.EvaluateBreaches(context.Background(), tk, now))
-
-	rec := store.records[ticketID]
-	require.Nil(t, rec.ResponseBreachedAt, "paused elapsed time must not breach")
-	require.Nil(t, rec.ResolutionBreachedAt, "paused elapsed time must not breach")
-
-	// The interval since closed, but the accumulated pause covers the same
-	// span: still no breach.
-	tk.PendingSince = nil
-	tk.SLAPausedSeconds = int64(now.Sub(createdAt.Add(10*time.Minute)) / time.Second)
-	require.NoError(t, svc.EvaluateBreaches(context.Background(), tk, now))
-
-	rec = store.records[ticketID]
-	require.Nil(t, rec.ResponseBreachedAt, "a closed pause covering the same span must not breach either")
-	require.Nil(t, rec.ResolutionBreachedAt)
-
-	// Remove the pause entirely: now the ticket is genuinely breached.
-	tk.SLAPausedSeconds = 0
-	require.NoError(t, svc.EvaluateBreaches(context.Background(), tk, now))
-
-	rec = store.records[ticketID]
-	require.NotNil(t, rec.ResponseBreachedAt, "with the pause removed, elapsed time breaches again")
-	require.NotNil(t, rec.ResolutionBreachedAt)
-}
-
-// A fresh breach must be stamped exactly once, and re-evaluating later (with
-// the record now carrying the stamp) must not touch it again or write a
-// second time.
-func TestEvaluateBreaches_Idempotent(t *testing.T) {
-	store := newFakeSLAStore()
-	policyID := uuid.New()
-	ticketID := uuid.New()
-
-	store.policies[policyID] = sla.Policy{ID: policyID, ResponseTargetMin: 30, ResolutionTargetMin: 120}
-	store.records[ticketID] = sla.Record{TicketID: ticketID, PolicyID: policyID}
-
-	createdAt := time.Now().Add(-3 * time.Hour)
-	now := time.Now()
-	tk := ticket.Ticket{ID: ticketID, CreatedAt: createdAt}
-
-	svc := sla.NewService(store, nil)
-	require.NoError(t, svc.EvaluateBreaches(context.Background(), tk, now))
-	require.Equal(t, 1, store.stampCalls)
-
-	first := store.records[ticketID]
-	require.NotNil(t, first.ResponseBreachedAt)
-	require.NotNil(t, first.ResolutionBreachedAt)
-
-	// Evaluate again, an hour later: the stamp must not move, and the store
-	// must not be written to again.
-	require.NoError(t, svc.EvaluateBreaches(context.Background(), tk, now.Add(time.Hour)))
-	require.Equal(t, 1, store.stampCalls, "an already-stamped record must not be written again")
-
-	again := store.records[ticketID]
-	require.True(t, first.ResponseBreachedAt.Equal(*again.ResponseBreachedAt))
-	require.True(t, first.ResolutionBreachedAt.Equal(*again.ResolutionBreachedAt))
-}
-
-// The regression for the design's §4: a fresh breach must be written through
-// StampBreaches, never through UpdateRecord — UpdateRecord is a full-row
-// read-modify-write, and a reply landing between the sweep's read and its
-// write would un-stamp first_response_at/resolved_at.
-func TestEvaluateBreaches_NeverWritesThroughUpdateRecord(t *testing.T) {
-	store := newFakeSLAStore()
-	policyID := uuid.New()
-	ticketID := uuid.New()
-
-	store.policies[policyID] = sla.Policy{ID: policyID, ResponseTargetMin: 30, ResolutionTargetMin: 120}
-	store.records[ticketID] = sla.Record{TicketID: ticketID, PolicyID: policyID}
-
-	tk := ticket.Ticket{ID: ticketID, CreatedAt: time.Now().Add(-3 * time.Hour)}
-
-	svc := sla.NewService(store, nil)
-	require.NoError(t, svc.EvaluateBreaches(context.Background(), tk, time.Now()))
-
-	require.Equal(t, 0, store.updateRecordCalls, "a fresh breach must not go through UpdateRecord")
-	require.Equal(t, 1, store.stampCalls)
-	require.NotNil(t, store.records[ticketID].ResponseBreachedAt)
-}
-
-// A stamp, once set, is a fact about what happened: it must survive a later
-// policy change or reopen. Both are the same code path (evaluate() sees a
-// record whose breach columns are already set and does nothing), but the
-// test exercises the two scenarios the issue names explicitly.
-func TestEvaluateBreaches_StampSurvivesPolicyChange(t *testing.T) {
-	store := newFakeSLAStore()
-	policyID := uuid.New()
-	ticketID := uuid.New()
-
-	store.policies[policyID] = sla.Policy{ID: policyID, ResponseTargetMin: 30, ResolutionTargetMin: 120}
-	store.records[ticketID] = sla.Record{TicketID: ticketID, PolicyID: policyID}
-
-	createdAt := time.Now().Add(-3 * time.Hour)
-	now := time.Now()
-	tk := ticket.Ticket{ID: ticketID, CreatedAt: createdAt}
-
-	svc := sla.NewService(store, nil)
-	require.NoError(t, svc.EvaluateBreaches(context.Background(), tk, now))
-	stamped := store.records[ticketID]
-	require.NotNil(t, stamped.ResponseBreachedAt)
-	require.NotNil(t, stamped.ResolutionBreachedAt)
-
-	// Policy change: raising the targets to something the ticket would never
-	// have breached under must not clear the existing stamp.
-	loose := store.policies[policyID]
-	loose.ResponseTargetMin = 10000
-	loose.ResolutionTargetMin = 10000
-	store.policies[policyID] = loose
-
-	require.NoError(t, svc.EvaluateBreaches(context.Background(), tk, now.Add(time.Minute)))
-	afterPolicyChange := store.records[ticketID]
-	require.True(t, stamped.ResponseBreachedAt.Equal(*afterPolicyChange.ResponseBreachedAt))
-	require.True(t, stamped.ResolutionBreachedAt.Equal(*afterPolicyChange.ResolutionBreachedAt))
-
-	// Reopen: clearing ResolvedAt on the record must not clear the stamp either.
-	reopened := store.records[ticketID]
-	reopened.ResolvedAt = nil
-	store.records[ticketID] = reopened
-
-	require.NoError(t, svc.EvaluateBreaches(context.Background(), tk, now.Add(2*time.Minute)))
-	afterReopen := store.records[ticketID]
-	require.True(t, stamped.ResponseBreachedAt.Equal(*afterReopen.ResponseBreachedAt))
-	require.True(t, stamped.ResolutionBreachedAt.Equal(*afterReopen.ResolutionBreachedAt))
-}
-
 func TestSweepBreaches(t *testing.T) {
 	t.Run("empty candidate set", func(t *testing.T) {
 		store := newFakeSLAStore()
@@ -835,14 +647,6 @@ func TestRecordFirstResponse_NoRecordIsNotAnError(t *testing.T) {
 	require.Zero(t, f.updates, "nothing to update when the ticket is not under an SLA")
 }
 
-func TestEvaluateBreaches_PropagatesStoreFailures(t *testing.T) {
-	boom := errors.New("connection reset by peer")
-	f := &swallowProbeStore{getErr: boom}
-
-	err := sla.NewService(f, nil).EvaluateBreaches(context.Background(), ticket.Ticket{ID: uuid.New()}, time.Now())
-	require.ErrorIs(t, err, boom)
-}
-
 // Nothing wrote ResolvedAt, so IsResolutionBreached saw NULL on every ticket
 // and would have reported each one as breached once its deadline passed,
 // however promptly it had been resolved.
@@ -990,7 +794,7 @@ func TestRecordFirstResponse_StampBreachesFailureDoesNotLoseTheLateSignal(t *tes
 // ListSLABreachCandidates' resolved_at IS NULL guard means a ticket resolved
 // late is never selected as a candidate again once resolved_at is set, losing
 // the breach stamp forever. Simulated here by never calling
-// EvaluateBreaches/SweepBreaches at all — RecordResolved alone must stamp it.
+// SweepBreaches at all — RecordResolved alone must stamp it.
 func TestRecordResolved_LateResolutionEntirelyBetweenSweepTicksStillStamped(t *testing.T) {
 	store := newFakeSLAStore()
 	policyID := uuid.New()
@@ -1383,30 +1187,6 @@ func TestRecord_RestartedRecordFreezesFromItsOwnStart(t *testing.T) {
 		require.Nil(t, rec.ResolutionBreachedAt)
 		require.Nil(t, rec.ResponseBreachedAt)
 	})
-}
-
-// A target reached exactly is breached (DESIGN.md: "at or past"), and the
-// sweep must record it, not just the indicator. The ticket is created exactly
-// the target ago, so elapsed == target to the nanosecond.
-func TestEvaluateBreaches_ExactlyAtTargetStamps(t *testing.T) {
-	now := time.Date(2026, 9, 13, 12, 0, 0, 0, time.UTC)
-	store := newFakeSLAStore()
-	policyID, ticketID := uuid.New(), uuid.New()
-	store.policies[policyID] = sla.Policy{ID: policyID, ResponseTargetMin: 30, ResolutionTargetMin: 120}
-	store.records[ticketID] = sla.Record{TicketID: ticketID, PolicyID: policyID}
-
-	svc := sla.NewService(store, nil)
-
-	// Response only: 30 minutes old, so resolution (120) is still under.
-	tk := ticket.Ticket{ID: ticketID, CreatedAt: now.Add(-30 * time.Minute)}
-	require.NoError(t, svc.EvaluateBreaches(context.Background(), tk, now))
-	require.NotNil(t, store.records[ticketID].ResponseBreachedAt, "response target reached exactly")
-	require.Nil(t, store.records[ticketID].ResolutionBreachedAt)
-
-	// Resolution: 120 minutes old.
-	tk.CreatedAt = now.Add(-120 * time.Minute)
-	require.NoError(t, svc.EvaluateBreaches(context.Background(), tk, now))
-	require.NotNil(t, store.records[ticketID].ResolutionBreachedAt, "resolution target reached exactly")
 }
 
 func TestSweepBreaches_ExactlyAtTargetStampsOnce(t *testing.T) {

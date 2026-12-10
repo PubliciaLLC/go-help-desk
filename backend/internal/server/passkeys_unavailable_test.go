@@ -179,7 +179,7 @@ func TestPasskeysUnavailable_RefusalIsNotACountedFailure(t *testing.T) {
 // The last administrator is refused too. Recovery is an administrator's MFA
 // reset or reset-factors on the server, not a password-only way in.
 func TestPasskeysUnavailable_PasskeyOnlyLastAdminIsRefusedToo(t *testing.T) {
-	h, cleanup := newHarnessPasskeysOff(t)
+	h, cleanup := newSoleAdminHarness(t, false)
 	defer cleanup()
 	requireSoleAdministrator(t, h)
 	enforceMFA(t, h)

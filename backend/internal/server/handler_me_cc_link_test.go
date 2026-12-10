@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/pquerna/otp/totp"
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
@@ -172,11 +171,7 @@ func TestCCLink_RestrictedSessionIsCleanupRequired(t *testing.T) {
 	ctx := context.Background()
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMFAEnabled, true))
 	// The account has a factor now; a password-only session has not proved it.
-	secret, _, err := h.userSvc.EnrollMFA(ctx, acct.ID, "test", false)
-	require.NoError(t, err)
-	code, err := totp.GenerateCode(secret, time.Now())
-	require.NoError(t, err)
-	require.NoError(t, h.userSvc.ConfirmMFAEnrollment(ctx, acct.ID, code))
+	setTOTP(t, ctx, h.userStore, acct.ID)
 	restricted := &session{h: h, jar: cookiesFrom(h.sessionCookieFor(t, auth.SessionData{
 		UserID: acct.ID, Role: user.RoleUser, MFAPassed: true, ProvedWith: "password"}))}
 	require.True(t, isRestricted(t, restricted), "precondition: the password-only session is restricted")

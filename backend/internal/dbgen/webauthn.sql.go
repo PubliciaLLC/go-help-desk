@@ -51,8 +51,8 @@ type CreateWebAuthnCredentialParams struct {
 //
 // Nothing calls this until the attestation has been checked: the design's rule
 // is that a staged challenge never reaches the account until the person has
-// proved they hold the key, which is why TOTP grew GenerateMFASecret and
-// ConfirmMFAEnrollmentWith in place of the older EnrollMFA.
+// proved they hold the key, which is why TOTP stages a secret with
+// GenerateMFASecret and adopts it only through ConfirmMFAEnrollmentChange.
 func (q *Queries) CreateWebAuthnCredential(ctx context.Context, arg CreateWebAuthnCredentialParams) error {
 	_, err := q.db.ExecContext(ctx, createWebAuthnCredential,
 		arg.UserID,

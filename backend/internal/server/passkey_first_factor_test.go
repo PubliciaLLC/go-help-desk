@@ -68,7 +68,7 @@ func TestPasskeyRegister_LosesTheRaceToATOTPAndWritesNothing(t *testing.T) {
 	mfaOptionalForStaff(t, h)
 	h.srv.SetPasskeyStoreForTest(racingStore{
 		Store:       h.passkeyStore,
-		beforeWrite: func() { enrollMFA(t, ctx, h.userSvc, h.staffID) },
+		beforeWrite: func() { enrollMFA(t, ctx, h.userStore, h.staffID) },
 	})
 
 	res, body := registerKey(t, staffPasswordLogin(t, h))

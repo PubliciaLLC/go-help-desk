@@ -67,7 +67,7 @@ func parityIsRead(key string) bool {
 //     since two routes read it as the Guest column (AnonymousAs) and the guest
 //     routes answer it;
 //   - every GET key, for the requester class (the #711 class);
-//   - in scope_on, every key that reads tickets (parityProfileKeys has them for
+//   - in every profile that enforces ticket scope, every key that reads tickets (parityProfileKeys has them for
 //     every persona, which is what holds a requester and the administrator to
 //     what enforcement must not change), and for staff@out the keys under a ticket;
 //   - for req@other (a requester sent another requester's ticket), the keys under a
@@ -81,9 +81,9 @@ func parityProfileSelection(c parityCaller, profile string) []string {
 	}
 	if c.Out {
 		// The base is where every caller sends every key. Elsewhere staff@out is staff
-		// except in scope_on, and req@other is not found for the ticket in any profile, so
+		// except where scope is enforced (parityScopeEnforced), and req@other is not found for the ticket in any profile, so
 		// the keys under a ticket are sent in all of them (R.21, S1).
-		if profile != "scope_on" && profile != "cc_scope_on" && c.Persona != capability.Requester {
+		if !parityScopeEnforced(profile) && c.Persona != capability.Requester {
 			return nil
 		}
 		var out []string
@@ -217,7 +217,7 @@ func parityProfileSaysSomething(profile, gate string, p capability.Persona) bool
 //     only the body changes);
 //   - those an Exception holds for in the profile and not in the base (a departure
 //     that exists only where a setting is on has to be sent there);
-//   - in scope_on, every key that reads tickets (the object check and the list's
+//   - in every profile that enforces ticket scope, every key that reads tickets (the object check and the list's
 //     scope are what enforcement turns on).
 func parityProfileKeys(profile string, p capability.Persona) []string {
 	var out []string
@@ -227,7 +227,7 @@ func parityProfileKeys(profile string, p capability.Persona) []string {
 		if !ok {
 			continue
 		}
-		hit := profile == "scope_on" && parityTicketReading(key)
+		hit := parityScopeEnforced(profile) && parityTicketReading(key)
 		for _, r := range rules {
 			if r.Gate != "" && parityProfileSaysSomething(profile, r.Gate, p) {
 				hit = true
@@ -770,22 +770,27 @@ func TestParityMatrix_RESTPlanShape(t *testing.T) {
 			require.GreaterOrEqual(t, profiles[p.Name][id], get, "%s reads every GET key in %s", id, p.Name)
 		}
 	}
-	// scope_on: every key that reads tickets, for the staff callers, and staff@out
-	// the keys under a ticket.
-	for _, id := range []string{"staff", "staff_key:tickets:read", "oauth", "admin"} {
-		for _, k := range parityRouteKeys() {
-			if !parityTicketReading(k) {
-				continue
-			}
-			if _, skipped := harnessSkips[k]; skipped {
-				continue
-			}
-			require.Contains(t, parityProfileSelection(parityCallerOrPanic(id), "scope_on"), k, "%s sends %s in scope_on", id, k)
+	// Every profile that enforces scope (scope_on, cc_scope_on): every key that reads
+	// tickets, for the staff callers, and staff@out the keys under a ticket.
+	for _, p := range capability.Profiles {
+		if !parityScopeEnforced(p.Name) {
+			continue
 		}
-	}
-	for _, k := range parityRouteKeys() {
-		if _, skipped := harnessSkips[k]; !skipped && capability.ObjectChecked(k) {
-			require.Contains(t, parityProfileSelection(parityCallerOrPanic("staff@out"), "scope_on"), k)
+		for _, id := range []string{"staff", "staff_key:tickets:read", "oauth", "admin"} {
+			for _, k := range parityRouteKeys() {
+				if !parityTicketReading(k) {
+					continue
+				}
+				if _, skipped := harnessSkips[k]; skipped {
+					continue
+				}
+				require.Contains(t, parityProfileSelection(parityCallerOrPanic(id), p.Name), k, "%s sends %s in %s", id, k, p.Name)
+			}
+		}
+		for _, k := range parityRouteKeys() {
+			if _, skipped := harnessSkips[k]; !skipped && capability.ObjectChecked(k) {
+				require.Contains(t, parityProfileSelection(parityCallerOrPanic("staff@out"), p.Name), k, "staff@out sends %s in %s", k, p.Name)
+			}
 		}
 	}
 	require.Empty(t, parityProfileSelection(parityCallerOrPanic("staff@out"), "guests_on"))

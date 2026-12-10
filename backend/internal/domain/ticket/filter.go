@@ -12,7 +12,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 )
 
@@ -293,20 +292,6 @@ func (f Filter) ResolvedSort() (SortKey, SortOrder) {
 		}
 	}
 	return f.Sort, f.Order // not reachable for a filter that came from ParseListFilter
-}
-
-// IncludeInternalFor says whether a reply search may match internal notes, for
-// the persona and tier the viewer reaches the ticket as. Staff and administrators
-// may, and a copy at reply_notes may (read-only, P3); anybody else, including a
-// copy at a lower tier, searches public replies only. Fails closed.
-func IncludeInternalFor(a Access) bool {
-	switch a.Persona {
-	case capability.Staff, capability.Admin:
-		return true
-	case capability.CC:
-		return a.CCAccess == CCReplyNotes
-	}
-	return false
 }
 
 // FilterErrorKind says which answer a refused request gets.

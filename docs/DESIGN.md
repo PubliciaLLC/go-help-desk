@@ -369,8 +369,8 @@ it.)
   (`400`, as for a direct submission). What is kept still passes the creation
   rule a requester has (`requesterClassificationOpen`). Staff follow-ups are
   unchanged (`ticket.Service.CreateRequesterFollowUpKeeping`, with the levels as
-  its `catalogue.Levels` argument; the older `CreateRequesterFollowUp` is
-  deprecated and kept for one release).
+  its `catalogue.Levels` argument; the older `CreateRequesterFollowUp` was
+  removed before 1.3.0 shipped).
 - **Catalogue answers, in one table** (`200 []` is "nothing here" everywhere):
 
   | Caller | Categories | Types | Items |
@@ -1057,8 +1057,7 @@ they attempt answers `403` (owner default, R0 Q1).
   site that decides the side reads that method: the reply's side, the reopen rule,
   `FromRequester`, the SLA first response, the follow-up rule and the Closed
   lock (`refuseRequesterOnClosed`, which locks by the requester side for all
-  three callers, reply and attachment paths included). The `CanUserUpdate`
-  callers move to `CanAccessUpdate`.
+  three callers, reply and attachment paths included).
 - **A reply's side is recorded, not derived (R0 M7).** `ticket_replies.by_cc` is
   set when the reply is written and never changed. The side of a past reply, the
   "awaiting reply" term and the label read it. `cc_id` stays as the link for
@@ -3815,8 +3814,9 @@ e.g. "Security key, added 3 March") and created/last-used timestamps.
 it **in the session**; `POST /me/passkeys/register/finish` verifies the
 attestation and writes the credential. Nothing is written to the account until
 the person has proved they hold the key (the reason `GenerateMFASecret` and
-`ConfirmMFAEnrollmentWith` replaced `EnrollMFA`, which wrote an unconfirmed
-secret over the authenticator its owner still used). A staged challenge is
+`ConfirmMFAEnrollmentChange` replaced `EnrollMFA`, which wrote an unconfirmed
+secret over the authenticator its owner still used; `EnrollMFA` was removed in
+1.3.0). A staged challenge is
 answerable once and **expires on a fixed deadline from when it was minted**
 (five minutes), checked when the assertion comes back, because a challenge left
 in a long-lived session is a replay window that stays open as long as the tab
@@ -5573,7 +5573,7 @@ is nothing for a guest to change to reach a different ticket. Which types are ac
 
 Every attachment upload — authenticated or guest — is authorized the same
 way a reply is (`CanUploadAttachment` / `CanGuestUploadAttachment`, reusing
-`CanUserUpdate` / `CanGuestUpdate`): a reporting user must own the ticket,
+`CanAccessUpdate` / `CanGuestUpdate`): a reporting user must own the ticket,
 and neither a Closed ticket nor a Resolved one past its reopen window
 accepts a new attachment from anybody but staff or an admin. A Closed ticket is
 read-only to **every requester** (#349): a guest's upload is refused with the
@@ -6639,12 +6639,16 @@ quarantined files are ever looked up, so an ordinary attachment could not have
 one — and on a quarantined file, hiding the link because some provider said
 "clean" would be second-guessing the analyst doing the triage.
 
-An instance that set the earlier `attachment_vt_lookup` / `attachment_vt_api_key`
-keys, or the `attachment_reputation_provider` / `attachment_reputation_api_key`
-pair that replaced them, is not migrated. Nothing reads any of the four, they are
-removed a release later with a row-deleting migration, and an operator has to
-re-enter their key against the provider they want: copying somebody's secret from
-one setting to another on their behalf is not something to do quietly.
+**Retired beta keys (decision).** `attachment_vt_lookup`, `attachment_vt_api_key`,
+`attachment_reputation_provider` and `attachment_reputation_api_key` were added
+and retired inside the 1.3.0 beta, so no release ever shipped them. A beta
+database may still hold a row for one, plaintext or sealed. Migration 000080
+deletes those four rows in the 1.3.0 upgrade. This is the row-deleting migration
+an earlier draft of this section promised a release later; it is done in 1.3.0
+because the keys never reached a release. Nothing live is lost: no reader used
+them, and an instance that wants a provider enters its key against that provider
+again. The migration's `down` does nothing, because a deleted value cannot be
+restored.
 
 CIRCL is a **catalogue and not a scanner**, which is why it answers with fewer
 states than the others: `known` when a hash set it re-publishes carries the
@@ -6939,9 +6943,9 @@ flagged in the admin warnings like `SESSION_SECRET`.
 
 Every secret the server must hold in clear is stored sealed (AES-256-GCM) under a
 key derived from `SESSION_SECRET`, and each value is bound to its row. The sealed
-set is: webhook signing secrets (`webhook_configs.secret`); the seven write-only
-setting secrets (`saml_key_pem`, `oidc_client_secret`, the reputation keys and the
-two deprecated ones, which are `secret(...)` rows like the rest); and TOTP secrets
+set is: webhook signing secrets (`webhook_configs.secret`); the five write-only
+setting secrets (`saml_key_pem`, `oidc_client_secret` and the three reputation keys,
+which are `secret(...)` rows); and TOTP secrets
 (`users.mfa_secret`). The TOTP fingerprint is kept in `users.mfa_fp` over the
 plaintext, so a session proved by TOTP is not restricted by sealing (see
 Restricted sessions). Not sealed, and why: the JWT key above; `SMTP_PASSWORD` and
@@ -8084,7 +8088,7 @@ writes it). There is no "machine" writer: the review ruled on every key a key
 could still change and none of them was ordinary configuration. A future key
 that is gets a fourth value then, by the same test.
 
-| Writer | Keys (80: 27 step-up, 3 server, 50 session) |
+| Writer | Keys (76: 27 step-up, 3 server, 46 session) |
 |---|---|
 | step-up | `saml_*` (five), `oidc_*` (five), `mfa_enabled`, `mfa_enforced_roles`, `passkey_required_roles`, `allowed_email_domains`, `self_signup_enabled`, `open_registration_enabled`, `staff_can_create_api_keys`, `api_key_max_lifetime_years`, `password_rehash_grace_days`, `mcp_connections_enabled` and `mcp_connection_redirect_hosts` (whether, and to which apps, a person may hand their account to an assistant: a standing channel), `attachment_scan_address` (pointed at a daemon of the caller's choosing it receives every upload and answers "clean": a standing channel), `audit_retention_days` (the one setting that destroys evidence), and the four that decide what the instance will accept and keep: `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling` and `attachment_allowed_types` (review ruling: a stale or hijacked session that cannot move the scanner's address must not be able to reach the same "nothing is scanned or refused" by switching scanning `off`, choosing to `wrap` a mismatch or allowing `.exe`, `.html`, `.svg` and `.js`) |
 | server | `password_rehash_started_at`, `update_check_result`, `site_logo_url` |
@@ -9482,7 +9486,7 @@ too:
 - disable, and delete;
 - an administrator's password reset (`POST /admin/users/{id}/password`);
 - an administrator's MFA reset (`ClearFactors`, which the server console's
-  `reset-factors` and `unlock` use too; `ClearMFA` has no caller);
+  `reset-factors` and `unlock` use too);
 - the console's `unlock`;
 - the password reset by the emailed link;
 - an administrator removing one of the person's passkeys.
@@ -10509,8 +10513,7 @@ the table where a handler or a tool used to compare roles
 words, a session-only cell answers `session_required` to a machine credential,
 and own, in-scope and gated cells pass to the object check or the setting reader
 that already decides them; `RequireWith` asks the gate too). The domain rules
-that already take the role (`CanTransitionStatus`, `CanAssign`,
-`IncludeInternalFor`, `ReplyRecipient`, …) stay, named in the table as what
+that already take the role (`CanTransitionStatus`, `ReplyRecipient`, …) stay, named in the table as what
 enforces the cell. The package imports `viewer` and `auth` (for a tool's scope).
 It is not the v3 custom-roles feature: there is no storage, no editor, and the
 built-in roles are the only personas.
@@ -10600,16 +10603,16 @@ and `/demoted`: a requester's with each scope, a staff member's, an administrato
 changed, which deleted the connection), and the four copy recipients: `cc`, a signed-in account copied on the
 requester's ticket (tier 1); `cc_link` and `cc_link_ro`, a copy's own link on that ticket (tier 1, and tier 3
 read-only, added by staff); and `staff@cc`, the out-of-scope staff member copied by staff on the out-of-scope
-ticket (tier 2). It runs in **twenty-one profiles** on REST (the base, `sso_on` and nineteen settings profiles):
+ticket (tier 2). It runs in **twenty-two profiles** on REST (the base, `sso_on` and twenty settings profiles):
 `base`, `scope_on`, `available_staff`, `guests_on`, `guests_attach`,
 `guests_types_items`, `users_items`, `sla_on`, `reopen_staff`, `reopen_admin`,
 `history_on`, `follow_audit_on`, `staff_keys_on`, `audit_mask_admin_log`,
-`audit_mask_ticket_log`, `signup_on`, `connections_on` (the switch for connections on), the three copy profiles
+`audit_mask_ticket_log`, `signup_on`, `connections_on` (the switch for connections on), the four copy profiles
 `cc_on` (copies on, with guest submission, guest attachments and copy uploads), `cc_guest_only` (copies on, with the guest copy switch
-alone) and `cc_scope_on` (copies on, with scope enforced), and `sso_on`, a
+alone), `cc_uploads_off` (copies and guest uploads on, copy uploads off) and `cc_scope_on` (copies on, with scope enforced), and `sso_on`, a
 server state with an identity provider wired, run on its own environment. MCP
-runs the twenty profiles other than `sso_on` (the base and nineteen settings profiles) and `mcp_off`, which only it
-has: 21 in all. A connection token is
+runs the twenty-one profiles other than `sso_on` (the base and twenty settings profiles) and `mcp_off`, which only it
+has: 22 in all. A connection token is
 served only in `connections_on`: the REST rows of the five connection callers are the base's (1,300) and `sso_on`'s
 for the six single sign-on routes that run only there (30), because no REST route accepts the token.
 `audit_mask_requester_names` has two profiles, one for each view the mask leaves
@@ -10618,8 +10621,8 @@ sign-in, which the matrix does not do (its sessions are minted), and
 `TestParityProfiles_MFAAndPasskeyRolesChangeNothingTheMatrixSees` holds that.
 Each profile flips the settings a gate names. The class of
 each answer and the **keys** of its body are compared with two checked-in files,
-`backend/internal/server/testdata/parity/rest.golden` (28,934 rows over 266 route
-keys) and `mcp.golden` (5,128 rows over 33 tool keys). **The cross product is committed, with no
+`backend/internal/server/testdata/parity/rest.golden` (32,962 rows over 266 route
+keys) and `mcp.golden` (5,378 rows over 33 tool keys; where copy recipients are on, the signed-in copies are sent every tool that names a ticket). **The cross product is committed, with no
 sampling.** A class is the status class with the error code where the code says
 which answer it is: `2xx`, `3xx` (the single-sign-on login routes and
 `GET /auth/verify-email` redirect), `401:<code>` (`unauthorized`,
@@ -11520,7 +11523,7 @@ raises into the transaction's collector; none dispatches after the commit.
 
 | Producer (who calls it) | Kinds it raises | What the event carries |
 | --- | --- | --- |
-| `create` (REST and guest `POST` ticket, MCP `create_ticket`, `CreateFollowUp`, `CreateRequesterFollowUp`) | `ticket.created`; plus `ticket.assigned` when routing picked someone (REST create, REST follow-up and guest follow-up only; guest create, MCP `create_ticket` and MCP `create_follow_up` pass no candidates) | Recipient = guest address and the guest-link flag for a guest. For routing, the `RoutedAssignment` flag (below). |
+| `create` (REST and guest `POST` ticket, MCP `create_ticket`, `CreateFollowUp`, `CreateRequesterFollowUpKeeping`) | `ticket.created`; plus `ticket.assigned` when routing picked someone (REST create, REST follow-up and guest follow-up only; guest create, MCP `create_ticket` and MCP `create_follow_up` pass no candidates) | Recipient = guest address and the guest-link flag for a guest. For routing, the `RoutedAssignment` flag (below). |
 | same, follow-up only | `ticket.linked` **on the original ticket** (its own event: one per ticket) | `target_id` = the new ticket, `link_type` = `parent_child` |
 | `UpdateStatus` (MCP `update_ticket_status`; REST `PATCH status_id` runs the same in-transaction step inside `Update`) | the status kinds | `new_status_id`; recipient = guest (none when closing); guest-link flag unless closing |
 | `Assign` (MCP `assign_ticket`; REST `PATCH` assignee or `clear_assignee` runs the same step inside `Update`) | `ticket.assigned`, only when the assignee user or group moved. A clear of an assigned ticket is a change; a clear of an unassigned one, or assigning the person and group already held, raises nothing (ruling 16). The audit entry is still written, as for a same-status move. | |

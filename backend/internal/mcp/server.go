@@ -1660,6 +1660,10 @@ func (s *Server) handleCreateFollowUp(ctx context.Context, req mcpgo.CallToolReq
 		return refused, err
 	}
 	out, err := s.doors.CreateFollowUp(ctx, v, orig)
+	if errors.Is(err, ticket.ErrNotFound) {
+		// The door's answer for a caller the copy view may not follow up: REST's 404.
+		return errResult(notFoundFor(orig.ID.String()))
+	}
 	if err != nil {
 		return storeErr(ctx, "create follow-up", err)
 	}

@@ -106,27 +106,6 @@ func TestReply_CopyRecipientShape(t *testing.T) {
 	require.Nil(t, copyRecipientOf(t, stranger, plain))
 }
 
-func TestIncludeInternalFor_Access(t *testing.T) {
-	cases := []struct {
-		name string
-		a    ticket.Access
-		want bool
-	}{
-		{"staff", ticket.Access{Open: true, Persona: capability.Staff}, true},
-		{"an administrator", ticket.Access{Open: true, Persona: capability.Admin}, true},
-		{"a copy at reply_notes", ticket.Access{Open: true, Persona: capability.CC, CCAccess: ticket.CCReplyNotes}, true},
-		{"a copy at reply", ticket.Access{Open: true, Persona: capability.CC, CCAccess: ticket.CCReply}, false},
-		{"a copy at read", ticket.Access{Open: true, Persona: capability.CC, CCAccess: ticket.CCRead}, false},
-		{"the requester", ticket.Access{Open: true, Persona: capability.Requester}, false},
-		{"out of reach", ticket.Access{}, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, ticket.IncludeInternalFor(tc.a))
-		})
-	}
-}
-
 // The actor a copy's request acts as carries the copy row and its tier, so the
 // service can decide the side and the tier without the viewer.
 func TestActorOf_CarriesTheCopyRowAndTier(t *testing.T) {

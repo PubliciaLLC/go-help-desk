@@ -2,7 +2,7 @@ package database_test
 
 import (
 	"context"
-	"os"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil/dbenv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -13,10 +13,7 @@ import (
 // New names the connection, so a command can see which other processes share
 // the database (application_name in pg_stat_activity).
 func TestNew_SetsApplicationName(t *testing.T) {
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL not set — skipping integration test")
-	}
+	dsn := dbenv.URL(t)
 	ctx := context.Background()
 	pool, err := database.New(ctx, dsn, "go-help-desk-appname-test")
 	require.NoError(t, err)

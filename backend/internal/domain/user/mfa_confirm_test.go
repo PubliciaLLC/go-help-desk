@@ -22,11 +22,11 @@ func (failingFirstMFA) SetSessionMFA(context.Context, uuid.UUID, string, int64, 
 	return false, user.FactorChangeResult{}, errFirstMFA
 }
 
-// ConfirmMFAEnrollmentWith's refusals are sentinels (#421). The handler used
+// ConfirmMFAEnrollmentChange's refusals are sentinels (#421). The handler used
 // to turn every error that was not ErrMFAAlreadyEnrolled into a 400, so a
 // database fault read as "your code is wrong". The two things the person
 // did wrong are named; everything else must stay an unnamed fault.
-func TestConfirmMFAEnrollmentWith_NamesWhatThePersonGotWrong(t *testing.T) {
+func TestConfirmMFAEnrollmentChange_NamesWhatThePersonGotWrong(t *testing.T) {
 	ctx := context.Background()
 	key, err := totp.Generate(totp.GenerateOpts{Issuer: "t", AccountName: "a@test.local"})
 	require.NoError(t, err)
@@ -42,13 +42,13 @@ func TestConfirmMFAEnrollmentWith_NamesWhatThePersonGotWrong(t *testing.T) {
 
 	t.Run("nothing staged", func(t *testing.T) {
 		store, id := seeded()
-		err := user.NewService(store, testCeiling).ConfirmMFAEnrollmentWith(ctx, id, "", code, false, 0)
+		_, err := user.NewService(store, testCeiling).ConfirmMFAEnrollmentChange(ctx, id, "", code, false, 0, "", user.FactorChangeEnds{})
 		require.ErrorIs(t, err, user.ErrMFANotStarted)
 		require.NotErrorIs(t, err, user.ErrMFAInvalidCode)
 	})
 	t.Run("wrong code", func(t *testing.T) {
 		store, id := seeded()
-		err := user.NewService(store, testCeiling).ConfirmMFAEnrollmentWith(ctx, id, key.Secret(), "000000", false, 0)
+		_, err := user.NewService(store, testCeiling).ConfirmMFAEnrollmentChange(ctx, id, key.Secret(), "000000", false, 0, "", user.FactorChangeEnds{})
 		require.ErrorIs(t, err, user.ErrMFAInvalidCode)
 		require.NotErrorIs(t, err, user.ErrMFANotStarted)
 	})
@@ -57,16 +57,17 @@ func TestConfirmMFAEnrollmentWith_NamesWhatThePersonGotWrong(t *testing.T) {
 		u := store.byID[id]
 		u.MFAEnabled = true
 		store.seed(u)
-		err := user.NewService(store, testCeiling).ConfirmMFAEnrollmentWith(ctx, id, key.Secret(), code, false, 0)
+		_, err := user.NewService(store, testCeiling).ConfirmMFAEnrollmentChange(ctx, id, key.Secret(), code, false, 0, "", user.FactorChangeEnds{})
 		require.ErrorIs(t, err, user.ErrMFAAlreadyEnrolled)
 	})
 	t.Run("a good code enrols", func(t *testing.T) {
 		store, id := seeded()
-		require.NoError(t, user.NewService(store, testCeiling).ConfirmMFAEnrollmentWith(ctx, id, key.Secret(), code, false, 0))
+		_, err := user.NewService(store, testCeiling).ConfirmMFAEnrollmentChange(ctx, id, key.Secret(), code, false, 0, "", user.FactorChangeEnds{})
+		require.NoError(t, err)
 	})
 	t.Run("a storage fault is none of them", func(t *testing.T) {
 		store, id := seeded()
-		err := user.NewService(failingFirstMFA{store}, testCeiling).ConfirmMFAEnrollmentWith(ctx, id, key.Secret(), code, false, 0)
+		_, err := user.NewService(failingFirstMFA{store}, testCeiling).ConfirmMFAEnrollmentChange(ctx, id, key.Secret(), code, false, 0, "", user.FactorChangeEnds{})
 		require.ErrorIs(t, err, errFirstMFA)
 		require.NotErrorIs(t, err, user.ErrMFANotStarted)
 		require.NotErrorIs(t, err, user.ErrMFAInvalidCode)

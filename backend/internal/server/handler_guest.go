@@ -580,7 +580,7 @@ func (s *Server) handleGuestUploadAttachment(w http.ResponseWriter, r *http.Requ
 		}
 	}
 
-	// The lifecycle half of CanUserUpdate — see AddGuestReply and
+	// The lifecycle half (lifecycleAllowsReply, through CanGuestUpdate) — see AddGuestReply and
 	// CanGuestUploadAttachment for why there is no ownership check here: the
 	// token already settled which ticket this is.
 	reopenDays := s.adminSvc.ReopenWindowDays(r.Context())

@@ -4,8 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil/dbenv"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -206,7 +206,7 @@ func latestTicketNumber(t *testing.T, h *harness) int {
 // must not be running on the shared database (#550).
 func drawTrackingNumberElsewhere(t *testing.T) {
 	t.Helper()
-	db, err := sql.Open("pgx", os.Getenv("TEST_DATABASE_URL"))
+	db, err := sql.Open("pgx", dbenv.URL(t))
 	require.NoError(t, err)
 	defer db.Close()
 	var n int64

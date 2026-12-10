@@ -406,8 +406,8 @@ type Querier interface {
 	//
 	// Nothing calls this until the attestation has been checked: the design's rule
 	// is that a staged challenge never reaches the account until the person has
-	// proved they hold the key, which is why TOTP grew GenerateMFASecret and
-	// ConfirmMFAEnrollmentWith in place of the older EnrollMFA.
+	// proved they hold the key, which is why TOTP stages a secret with
+	// GenerateMFASecret and adopts it only through ConfirmMFAEnrollmentChange.
 	CreateWebAuthnCredential(ctx context.Context, arg CreateWebAuthnCredentialParams) error
 	CreateWebhookConfig(ctx context.Context, arg CreateWebhookConfigParams) error
 	DeleteAPIKey(ctx context.Context, id uuid.UUID) (int64, error)
@@ -1271,7 +1271,7 @@ type Querier interface {
 	// unless search_replies is set and the search has words. A ticket matches when
 	// ONE reply holds every word, so a public reply and an internal note cannot
 	// combine. include_internal comes from the actor's role and nothing else
-	// (ticket.IncludeInternalFor); for a requester it is false, and an internal note
+	// (the list door decides it, viewer.IsStaff); for a requester it is false, and an internal note
 	// is then never read, so it cannot decide which tickets match. The snippet read
 	// (ReplyMatchesForTickets) applies the same condition.
 	//
@@ -1634,8 +1634,8 @@ type Querier interface {
 	// Run only for the tickets on the page (at most 200). ts_headline parses the
 	// body again, so it runs once per ticket, not once per matching reply.
 	//
-	// include_internal comes from the actor's role and nothing else (see
-	// ticket.IncludeInternalFor). It is applied HERE as well as in the match
+	// include_internal comes from the actor's role and nothing else (the list
+	// door decides it, viewer.IsStaff). It is applied HERE as well as in the match
 	// query, because a ticket that matches on its own subject must not show a
 	// snippet from an internal note, to a requester least of all.
 	//
