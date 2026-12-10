@@ -341,7 +341,7 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 	// resend budget is charged, see it happen the moment the request returns.
 	// Bound to the server once it exists; the ticket service needs a
 	// dispatcher before then.
-	dispatcher := &sendTimeDispatcher{next: notify.NewMulti()}
+	dispatcher := &sendTimeDispatcher{next: notification.Noop{}}
 	// Joins the harness transaction rather than beginning a second one; see
 	// testutil.JoiningTxRunner for why a real runner cannot work here.
 	ticketSvc := ticket.NewService(tStore, tStore, dispatcher, auStore, testutil.NewJoiningTxRunner(q, dispatcher), slaPolicySvc)
@@ -2112,7 +2112,7 @@ func newBareHarnessMode(t *testing.T, committed bool, mutate func(*config.Config
 	tagSvc := tag.NewService(tagSt)
 	customFieldSvc := customfield.NewService(cfStore)
 	cannedResponseSvc := cannedresponse.NewService(crStore)
-	dispatcher := notify.NewMulti()
+	dispatcher := notification.Noop{}
 	// Joins the harness transaction rather than beginning a second one; see
 	// testutil.JoiningTxRunner for why a real runner cannot work here.
 	ticketSvc := ticket.NewService(tStore, tStore, dispatcher, auStore, testutil.NewJoiningTxRunner(q, dispatcher), nil)
