@@ -47,10 +47,11 @@ func TestLogout_ADeleteFaultIs500AndClearsTheCookie(t *testing.T) {
 	require.Less(t, cleared.MaxAge, 0)
 }
 
-// A session row that cannot be read at logout is the same fault: the answer is
-// not a 204 for a session the server never looked at. It is answered before the
-// handler runs, so the cookie is left as it was: nothing was ended to clear it.
-func TestLogout_AReadFaultIs500(t *testing.T) {
+// A session row that cannot be read at logout is a fault: the answer is not a
+// 204 for a session the server never looked at, so it is 500. The cookie is
+// expired all the same: the person asked to sign out, and the browser must
+// forget the id. The row may still exist until it expires or is revoked.
+func TestLogout_AReadFaultIs500AndExpiresTheCookie(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	login := h.doUnauth(t, http.MethodPost, "/api/v1/auth/local/login",
@@ -65,17 +66,26 @@ func TestLogout_AReadFaultIs500(t *testing.T) {
 	}
 	require.NotNil(t, set)
 
+	requireExpired := func(t *testing.T, cookies []*http.Cookie) {
+		t.Helper()
+		var cleared *http.Cookie
+		for _, c := range cookies {
+			if c.Name == auth.SessionName {
+				cleared = c
+			}
+		}
+		require.NotNil(t, cleared, "the cookie is expired even when the session row cannot be read")
+		require.Less(t, cleared.MaxAge, 0)
+	}
+
 	f := failStatement(h, "name: GetSession :one")
 	res := h.doUnauthWithCookie(t, http.MethodPost, "/api/v1/auth/local/logout", set)
 	requireInternal(t, res.StatusCode, readBody(t, res))
 	require.Positive(t, f.hits)
-
-	for _, c := range res.Cookies() {
-		require.NotEqual(t, auth.SessionName, c.Name, "a read fault leaves the cookie alone: it is not cleared")
-	}
+	requireExpired(t, res.Cookies())
 
 	// With an API key present the middleware does not read the session, so the
-	// read fault reaches the handler. It must still leave the cookie alone.
+	// read fault reaches the handler. It must expire the cookie the same way.
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/local/logout", nil)
 	req.AddCookie(set)
 	req.Header.Set("Authorization", "ApiKey "+h.apiKey)
@@ -83,7 +93,5 @@ func TestLogout_AReadFaultIs500(t *testing.T) {
 	h.srv.ServeHTTP(rr, req)
 	keyed := rr.Result()
 	requireInternal(t, keyed.StatusCode, readBody(t, keyed))
-	for _, c := range keyed.Cookies() {
-		require.NotEqual(t, auth.SessionName, c.Name, "a read fault with an API key still leaves the cookie alone")
-	}
+	requireExpired(t, keyed.Cookies())
 }

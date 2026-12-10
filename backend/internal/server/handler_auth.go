@@ -305,18 +305,22 @@ func passwordResetRequiredMessage(resetByEmail, queued bool) string {
 
 // POST /api/v1/auth/local/logout
 //
-// The cookie is cleared when the row is deleted, and also when the delete fails
-// (a save with a negative Max-Age). A row that cannot be deleted is said so:
-// 500 internal_error, logged, not a 204 that tells the person the session ended
-// while the server still holds it. A row that cannot be read is not ended, so
-// the cookie is left alone; SessionAuth answers that 500 on every route, and a
-// request that carries an API key reaches here and gets the same answer.
+// The cookie is always expired: the person asked to sign out, and the browser
+// must forget the id whatever the server could do. A row that cannot be deleted
+// or read is still a 500 internal_error, logged, not a 204 that tells the person
+// the session ended while the server may still hold it; that row lives until it
+// expires or is revoked. A read fault reaches here through SessionAuth
+// (middleware.LogoutPath), which lets this route answer it.
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	session, err := s.sessions.Get(r, auth.SessionName)
 	if err != nil {
-		// Not ended, so the cookie is left alone: a cookie cleared over a row the
-		// server still holds would be the same lie as a 204.
+		// No row id was read, so the store deletes nothing here: the save only
+		// expires the cookie.
 		slog.ErrorContext(r.Context(), "reading the session at logout failed", "error", err)
+		session.Options = &sessions.Options{MaxAge: -1}
+		if err := session.Save(r, w); err != nil {
+			slog.ErrorContext(r.Context(), "expiring the cookie at logout failed", "error", err)
+		}
 		Error(w, http.StatusInternalServerError, "internal_error", "an internal error occurred")
 		return
 	}

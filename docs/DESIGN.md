@@ -6907,8 +6907,9 @@ Tests: `TestOriginPolicy_Allows` (the comparison), `TestMCPOrigin_*` (the check 
 | MCP | Inherits from above | Served at `/mcp` (Streamable HTTP) and `/mcp/sse` + `/mcp/message` (SSE), behind the authentication methods of `/api/` (a session, an API key, an OAuth client) and, on `/mcp` only, a connection token; scopes are enforced per tool. It calls the domain services directly, not the REST API, so a rule that lives in a REST handler would not apply to it. Since 1.3.0 no rule does: what a caller may see or set is decided by the viewer-keyed functions in the domain and by the shared doors (`Server.CreateTicket`, `AddReply`, `CreateFollowUp`, `ListTickets`, `TicketView`), which both surfaces call. Requesters hold no API key: a requester reaches MCP by a web session, through an OAuth client whose service user has the user role, or through a connection token that acts as them (MCP connections). |
 
 A session row that cannot be read is a `500`, not "no session": the browser is
-not sent to sign in for an outage. Logout that cannot delete the row answers
-`500` and still clears the cookie. Sessions are server-side rows, not
+not sent to sign in for an outage. Logout always clears the cookie. Logout that cannot
+delete or read the row answers `500`; the server-side session may still exist
+until it expires or is revoked. Sessions are server-side rows, not
 self-contained cookies, because that is the only shape in which a session can be
 revoked. Logout, a password change, an MFA
 reset, a role change, disabling and deleting all take effect on the next

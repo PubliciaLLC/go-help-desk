@@ -108,6 +108,10 @@ func setActor(r *http.Request, a *Actor) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), actorKey, a))
 }
 
+// LogoutPath is the one route that may reach its handler when the session cannot
+// be read (see SessionAuth), so that the handler can expire the cookie.
+const LogoutPath = "/api/v1/auth/local/logout"
+
 // SessionAuth reads the session cookie and attaches an Actor to the context.
 // Requests without a valid session are passed through unchanged — use
 // RequireRole downstream to gate specific endpoints.
@@ -136,6 +140,12 @@ func SessionAuth(store sessions.Store) func(http.Handler) http.Handler {
 				"is_new", session.IsNew,
 			)
 			if err != nil {
+				// Logout answers this fault itself, so it can still expire the cookie:
+				// the person asked to sign out. Nothing else is let through.
+				if r.Method == http.MethodPost && r.URL.Path == LogoutPath {
+					next.ServeHTTP(w, r)
+					return
+				}
 				// A session that cannot be read is a fault, not a signed-out browser:
 				// answering it as "no session" would send the person to sign in.
 				slog.ErrorContext(r.Context(), "reading the session failed; refusing", "error", err)
