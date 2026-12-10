@@ -49,6 +49,9 @@ info:
       occurred"); it is listed only where a handler has a 5xx of its own. A
       handler that panics is answered the same way (the panic is logged, never
       sent), unless the response had already begun.
+      A write whose commit outcome is unknown answers `500 outcome_unknown` ("the
+      change may have been saved; check before trying again"): look before
+      repeating it.
     - An unknown path is 404 no_such_route ("no such route"; not_found is
       reserved for a thing that was named and is not there), and a known path
       with the wrong method is 405 method_not_allowed, but only for a caller
