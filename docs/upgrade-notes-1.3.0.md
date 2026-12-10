@@ -336,6 +336,7 @@ Each bullet is marked as in *API hardening*: **From 1.2** means a 1.2.x install 
 
 #### REST: every caller
 
+- **A ticket whose routing cannot be read is refused with `500`** (Beta only): `POST /tickets`, a guest submission, and the follow-ups. It was filed with the fallback routing, and no tracking number is taken now.
 - **A stored attachment that cannot be opened is `500 internal_error`, not `404`** (From 1.2 for the download). A missing file is still `404 "file not found on disk"`, and is now logged at error: it is lost data.
 - **A password sign-in whose account cannot be read is `500 internal_error`, not `401 invalid_credentials`, and is not counted against the sign-in budget** (Beta only). A database incident no longer turns every sign-in into a counted wrong guess.
 - **Logout whose session row cannot be deleted answers `500 internal_error`, not `204`** (From 1.2). The cookie is cleared either way.

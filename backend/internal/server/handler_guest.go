@@ -180,6 +180,11 @@ func (s *Server) handleGuestCreateTicket(w http.ResponseWriter, r *http.Request)
 	}
 	// Priority is not taken from the request. A guest setting their own ticket
 	// to critical is a queue anyone on the internet can jump.
+	route, err := s.Routing(ctx, body.CategoryID, typeID) // nil unless they were let choose one (#711)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
 	in := ticket.CreateInput{
 		Subject:           body.Subject,
 		Description:       body.Description,
@@ -193,7 +198,7 @@ func (s *Server) handleGuestCreateTicket(w http.ResponseWriter, r *http.Request)
 		GuestName:         name,
 		GuestPhone:        strings.TrimSpace(body.GuestPhone),
 		TrackingPrefix:    s.adminSvc.TicketPrefix(ctx),
-		AutoAssign:        s.Routing(ctx, body.CategoryID, typeID), // nil unless they were let choose one (#711)
+		AutoAssign:        route,
 	}
 	t, err := s.tickets.Create(ctx, in)
 	if err != nil {
@@ -736,9 +741,13 @@ func (s *Server) handleGuestFollowUp(w http.ResponseWriter, r *http.Request) {
 	if keep.Types {
 		routedType = t.TypeID
 	}
+	route, err := s.Routing(ctx, t.CategoryID, routedType)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
 	created, err := s.tickets.CreateRequesterFollowUpKeeping(ctx, t.ID, s.adminSvc.TicketPrefix(ctx), ticket.ChannelGuest,
-		ticket.Actor{Role: user.RoleUser}, keep, s.requesterClassificationOpen,
-		s.Routing(ctx, t.CategoryID, routedType)...)
+		ticket.Actor{Role: user.RoleUser}, keep, s.requesterClassificationOpen, route...)
 	if err != nil {
 		switch {
 		case errors.Is(err, ticket.ErrNotClosed), errors.Is(err, ticket.ErrFollowUpExists),

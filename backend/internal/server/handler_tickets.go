@@ -1056,19 +1056,25 @@ func (s *Server) handleListLinks(w http.ResponseWriter, r *http.Request) {
 // the guest form, and the MCP tools through mcp.Router), because a follow-up is a
 // new ticket and goes through the same routing (#349). The ticket service assigns
 // the first one the assignment accepts, inside the create's transaction (#506).
-func (s *Server) Routing(ctx context.Context, categoryID uuid.UUID, typeID *uuid.UUID) []ticket.Assignment {
-	if matched, _ := s.groups.GetGroupsForTicket(ctx, categoryID, typeID); len(matched) > 0 {
+func (s *Server) Routing(ctx context.Context, categoryID uuid.UUID, typeID *uuid.UUID) ([]ticket.Assignment, error) {
+	matched, err := s.groups.GetGroupsForTicket(ctx, categoryID, typeID)
+	if err != nil {
+		// A rule that cannot be read is not "no rule": the create is refused, and
+		// no tracking number is taken, rather than filed on the fallback.
+		return nil, fmt.Errorf("routing the ticket: %w", err)
+	}
+	if len(matched) > 0 {
 		gid := matched[0].ID
-		return []ticket.Assignment{{GroupID: &gid}}
+		return []ticket.Assignment{{GroupID: &gid}}, nil
 	}
 	if gid := s.adminSvc.AutoAssignGroupID(ctx); gid != nil {
-		return []ticket.Assignment{{GroupID: gid}}
+		return []ticket.Assignment{{GroupID: gid}}, nil
 	}
 	uids := s.adminSvc.AutoAssignUserIDs(ctx)
 	if len(uids) == 0 {
-		return nil
+		return nil, nil
 	}
-	return s.roundRobin(uids)
+	return s.roundRobin(uids), nil
 }
 
 // roundRobin offers every user, rotated from the next slot. The turn is taken
