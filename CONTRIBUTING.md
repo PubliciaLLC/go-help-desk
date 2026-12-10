@@ -145,7 +145,7 @@ If `TEST_DATABASE_URL` is not set, integration tests are skipped (not failed), e
 
 ### The parity matrix (routes, tools, and who may call them)
 
-Every route and every MCP tool is called as every kind of caller, under every setting that changes who may call it, and the class of each answer and the keys of its body are compared with two checked-in files: `backend/internal/server/testdata/parity/rest.golden` and `mcp.golden`. The tests are `TestParity*` in `backend/internal/server` and `TestCapability*` there and in `backend/internal/domain/capability`, beside the route-policy and OpenAPI tests that a new route also has to satisfy. They need the test database: without `TEST_DATABASE_URL` (the script sets it) they skip, and the run still says `ok`. Run the whole of both packages, with no `-run`:
+Every route and every MCP tool is called as every kind of caller, under every setting that changes who may call it, and the class of each answer and the keys of its body are compared with two checked-in files: `backend/internal/server/testdata/parity/rest.golden` and `mcp.golden`. The tests are `TestParity*` in `backend/internal/server` and `TestCapability*` there and in `backend/internal/domain/capability`, beside the route-policy and OpenAPI tests that a new route also has to satisfy. They need the test database: without `TEST_DATABASE_URL` (the script sets it) they skip, and the run still says `ok` (under `CI=true` they fail unless `TEST_DATABASE_OPTIONAL=1` is set). Run the whole of both packages, with no `-run`:
 
 ```sh
 ./scripts/test-db.sh test ./internal/server/ ./internal/domain/capability/

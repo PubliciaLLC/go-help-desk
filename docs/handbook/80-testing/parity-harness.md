@@ -190,7 +190,7 @@ Not applicable: the harness writes no event or audit row that outlives the savep
 Counted again at the CC build head (the goldens and the code as checked in on `feat/cc-recipients-build`), so every figure in this block is the current one. The method is in brackets. Recount before relying on them.
 
 - Callers: 53 [`awk -F'\t' '{print $2}' | sort -u | wc -l` on each golden gives 53; `TestParityCallers_AreWhoTheTableDeclares` asserts 53].
-- Golden rows: `rest.golden` 28,934 lines, and `mcp.golden` 5,128 lines [`wc -l` and `grep -c .`; no blank or header lines; every line has five fields].
+- Golden rows: `rest.golden` 28,934 lines, and `mcp.golden` 5,206 lines [`wc -l` and `grep -c .`; no blank or header lines; every line has five fields].
 - Distinct route keys in `rest.golden`: 266 (260 unskipped keys and the six single sign-on keys). Distinct tool keys in `mcp.golden`: 33 (32 tool keys and `tools/list`) [`awk -F'\t' '{print $1}' | sort -u | wc -l`].
 - Profiles: `capability.Profiles` has 20 entries. Distinct profile names: 21 in `rest.golden` (base, `sso_on`, and the 19 entries other than `mcp_off`) and 21 in `mcp.golden` (base and the 20 entries) [`awk` on column 3].
 - `rest.golden` rows by part: base 13,780 (53 by 260), settings profiles 14,836, `sso_on` 318 (53 by 6). Per profile: `scope_on` 3,793; `cc_on` 992; `cc_scope_on` 857; `cc_guest_only` 753; `guests_types_items`, `guests_on` and `guests_attach` 731 each; `connections_on` 607; `audit_mask_ticket_log` and `audit_mask_admin_log` 587 each; `signup_on` 521; `reopen_staff` and `reopen_admin` 513 each; `users_items` 492; `staff_keys_on`, `history_on`, `follow_audit_on` and `available_staff` 488 each; `sla_on` 476 [`awk` on column 3].

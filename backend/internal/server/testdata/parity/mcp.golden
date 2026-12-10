@@ -51,6 +51,9 @@ add_reply#internal	admin_stale	mcp_off	404:not_found	-
 add_reply#internal	anon	base	401:unauthorized	-
 add_reply#internal	anon	mcp_off	404:not_found	-
 add_reply#internal	cc	base	refused:forbidden	-
+add_reply#internal	cc	cc_guest_only	refused:forbidden	-
+add_reply#internal	cc	cc_on	refused:forbidden	-
+add_reply#internal	cc	cc_scope_on	refused:forbidden	-
 add_reply#internal	cc	mcp_off	404:not_found	-
 add_reply#internal	cc_link	base	401:unauthorized	-
 add_reply#internal	cc_link	mcp_off	404:not_found	-
@@ -111,6 +114,9 @@ add_reply#internal	req_oauth/write	mcp_off	404:not_found	-
 add_reply#internal	staff	base	ok	author_id,author_name~,body_format,body~,copy_recipient,created_at,id,internal,notify_customer,ticket_id
 add_reply#internal	staff	mcp_off	404:not_found	-
 add_reply#internal	staff@cc	base	ok	author_id,author_name~,body_format,body~,copy_recipient,created_at,id,internal,notify_customer,ticket_id
+add_reply#internal	staff@cc	cc_guest_only	ok	author_id,author_name~,body_format,body~,copy_recipient,created_at,id,internal,notify_customer,ticket_id
+add_reply#internal	staff@cc	cc_on	ok	author_id,author_name~,body_format,body~,copy_recipient,created_at,id,internal,notify_customer,ticket_id
+add_reply#internal	staff@cc	cc_scope_on	refused:forbidden	-
 add_reply#internal	staff@cc	mcp_off	404:not_found	-
 add_reply#internal	staff@out	base	ok	author_id,author_name~,body_format,body~,copy_recipient,created_at,id,internal,notify_customer,ticket_id
 add_reply#internal	staff@out	mcp_off	404:not_found	-
@@ -181,6 +187,9 @@ add_reply#notify_customer	admin_stale	mcp_off	404:not_found	-
 add_reply#notify_customer	anon	base	401:unauthorized	-
 add_reply#notify_customer	anon	mcp_off	404:not_found	-
 add_reply#notify_customer	cc	base	refused:unknown_argument	-
+add_reply#notify_customer	cc	cc_guest_only	refused:unknown_argument	-
+add_reply#notify_customer	cc	cc_on	refused:unknown_argument	-
+add_reply#notify_customer	cc	cc_scope_on	refused:unknown_argument	-
 add_reply#notify_customer	cc	mcp_off	404:not_found	-
 add_reply#notify_customer	cc_link	base	401:unauthorized	-
 add_reply#notify_customer	cc_link	mcp_off	404:not_found	-
@@ -241,6 +250,9 @@ add_reply#notify_customer	req_oauth/write	mcp_off	404:not_found	-
 add_reply#notify_customer	staff	base	refused:unknown_argument	-
 add_reply#notify_customer	staff	mcp_off	404:not_found	-
 add_reply#notify_customer	staff@cc	base	refused:unknown_argument	-
+add_reply#notify_customer	staff@cc	cc_guest_only	refused:unknown_argument	-
+add_reply#notify_customer	staff@cc	cc_on	refused:unknown_argument	-
+add_reply#notify_customer	staff@cc	cc_scope_on	refused:unknown_argument	-
 add_reply#notify_customer	staff@cc	mcp_off	404:not_found	-
 add_reply#notify_customer	staff@out	base	refused:unknown_argument	-
 add_reply#notify_customer	staff@out	mcp_off	404:not_found	-
@@ -311,6 +323,9 @@ add_reply#public	admin_stale	mcp_off	404:not_found	-
 add_reply#public	anon	base	401:unauthorized	-
 add_reply#public	anon	mcp_off	404:not_found	-
 add_reply#public	cc	base	refused:not_found	-
+add_reply#public	cc	cc_guest_only	ok	author_name~,body_format,body~,copy_recipient,copy_recipient.self,created_at,id
+add_reply#public	cc	cc_on	ok	author_name~,body_format,body~,copy_recipient,copy_recipient.self,created_at,id
+add_reply#public	cc	cc_scope_on	ok	author_name~,body_format,body~,copy_recipient,copy_recipient.self,created_at,id
 add_reply#public	cc	mcp_off	404:not_found	-
 add_reply#public	cc_link	base	401:unauthorized	-
 add_reply#public	cc_link	mcp_off	404:not_found	-
@@ -371,6 +386,9 @@ add_reply#public	req_oauth/write	mcp_off	404:not_found	-
 add_reply#public	staff	base	ok	author_id,author_name~,body_format,body~,copy_recipient,created_at,id,internal,notify_customer,ticket_id
 add_reply#public	staff	mcp_off	404:not_found	-
 add_reply#public	staff@cc	base	ok	author_id,author_name~,body_format,body~,copy_recipient,created_at,id,internal,notify_customer,ticket_id
+add_reply#public	staff@cc	cc_guest_only	ok	author_id,author_name~,body_format,body~,copy_recipient,created_at,id,internal,notify_customer,ticket_id
+add_reply#public	staff@cc	cc_on	ok	author_id,author_name~,body_format,body~,copy_recipient,created_at,id,internal,notify_customer,ticket_id
+add_reply#public	staff@cc	cc_scope_on	ok	author_name~,body_format,body~,copy_recipient,copy_recipient.self,created_at,id
 add_reply#public	staff@cc	mcp_off	404:not_found	-
 add_reply#public	staff@out	base	ok	author_id,author_name~,body_format,body~,copy_recipient,created_at,id,internal,notify_customer,ticket_id
 add_reply#public	staff@out	mcp_off	404:not_found	-
@@ -441,6 +459,9 @@ assign_ticket#assignee	admin_stale	mcp_off	404:not_found	-
 assign_ticket#assignee	anon	base	401:unauthorized	-
 assign_ticket#assignee	anon	mcp_off	404:not_found	-
 assign_ticket#assignee	cc	base	refused:forbidden	-
+assign_ticket#assignee	cc	cc_guest_only	refused:forbidden	-
+assign_ticket#assignee	cc	cc_on	refused:forbidden	-
+assign_ticket#assignee	cc	cc_scope_on	refused:forbidden	-
 assign_ticket#assignee	cc	mcp_off	404:not_found	-
 assign_ticket#assignee	cc_link	base	401:unauthorized	-
 assign_ticket#assignee	cc_link	mcp_off	404:not_found	-
@@ -501,6 +522,9 @@ assign_ticket#assignee	req_oauth/write	mcp_off	404:not_found	-
 assign_ticket#assignee	staff	base	ok	assignee_user_id,category_id,created_at,description_format,description~,id,item_id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,type_id,updated_at
 assign_ticket#assignee	staff	mcp_off	404:not_found	-
 assign_ticket#assignee	staff@cc	base	ok	assignee_user_id,category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
+assign_ticket#assignee	staff@cc	cc_guest_only	ok	assignee_user_id,category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
+assign_ticket#assignee	staff@cc	cc_on	ok	assignee_user_id,category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
+assign_ticket#assignee	staff@cc	cc_scope_on	refused:forbidden	-
 assign_ticket#assignee	staff@cc	mcp_off	404:not_found	-
 assign_ticket#assignee	staff@out	base	ok	assignee_user_id,category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
 assign_ticket#assignee	staff@out	mcp_off	404:not_found	-
@@ -571,6 +595,9 @@ assign_ticket#clear_assignee	admin_stale	mcp_off	404:not_found	-
 assign_ticket#clear_assignee	anon	base	401:unauthorized	-
 assign_ticket#clear_assignee	anon	mcp_off	404:not_found	-
 assign_ticket#clear_assignee	cc	base	refused:forbidden	-
+assign_ticket#clear_assignee	cc	cc_guest_only	refused:forbidden	-
+assign_ticket#clear_assignee	cc	cc_on	refused:forbidden	-
+assign_ticket#clear_assignee	cc	cc_scope_on	refused:forbidden	-
 assign_ticket#clear_assignee	cc	mcp_off	404:not_found	-
 assign_ticket#clear_assignee	cc_link	base	401:unauthorized	-
 assign_ticket#clear_assignee	cc_link	mcp_off	404:not_found	-
@@ -631,6 +658,9 @@ assign_ticket#clear_assignee	req_oauth/write	mcp_off	404:not_found	-
 assign_ticket#clear_assignee	staff	base	ok	category_id,created_at,description_format,description~,id,item_id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,type_id,updated_at
 assign_ticket#clear_assignee	staff	mcp_off	404:not_found	-
 assign_ticket#clear_assignee	staff@cc	base	ok	category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
+assign_ticket#clear_assignee	staff@cc	cc_guest_only	ok	category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
+assign_ticket#clear_assignee	staff@cc	cc_on	ok	category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
+assign_ticket#clear_assignee	staff@cc	cc_scope_on	refused:forbidden	-
 assign_ticket#clear_assignee	staff@cc	mcp_off	404:not_found	-
 assign_ticket#clear_assignee	staff@out	base	ok	category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
 assign_ticket#clear_assignee	staff@out	mcp_off	404:not_found	-
@@ -701,6 +731,9 @@ create_follow_up	admin_stale	mcp_off	404:not_found	-
 create_follow_up	anon	base	401:unauthorized	-
 create_follow_up	anon	mcp_off	404:not_found	-
 create_follow_up	cc	base	refused:not_found	-
+create_follow_up	cc	cc_guest_only	refused:not_found	-
+create_follow_up	cc	cc_on	refused:not_found	-
+create_follow_up	cc	cc_scope_on	refused:not_found	-
 create_follow_up	cc	mcp_off	404:not_found	-
 create_follow_up	cc_link	base	401:unauthorized	-
 create_follow_up	cc_link	mcp_off	404:not_found	-
@@ -761,6 +794,9 @@ create_follow_up	req_oauth/write	mcp_off	404:not_found	-
 create_follow_up	staff	base	ok	assignee_group_id,category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,type_id,updated_at
 create_follow_up	staff	mcp_off	404:not_found	-
 create_follow_up	staff@cc	base	ok	category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
+create_follow_up	staff@cc	cc_guest_only	ok	category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
+create_follow_up	staff@cc	cc_on	ok	category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
+create_follow_up	staff@cc	cc_scope_on	refused:not_found	-
 create_follow_up	staff@cc	mcp_off	404:not_found	-
 create_follow_up	staff@out	base	ok	category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
 create_follow_up	staff@out	mcp_off	404:not_found	-
@@ -831,6 +867,9 @@ create_follow_up#not_closed	admin_stale	mcp_off	404:not_found	-
 create_follow_up#not_closed	anon	base	401:unauthorized	-
 create_follow_up#not_closed	anon	mcp_off	404:not_found	-
 create_follow_up#not_closed	cc	base	refused:not_found	-
+create_follow_up#not_closed	cc	cc_guest_only	refused:not_found	-
+create_follow_up#not_closed	cc	cc_on	refused:not_found	-
+create_follow_up#not_closed	cc	cc_scope_on	refused:not_found	-
 create_follow_up#not_closed	cc	mcp_off	404:not_found	-
 create_follow_up#not_closed	cc_link	base	401:unauthorized	-
 create_follow_up#not_closed	cc_link	mcp_off	404:not_found	-
@@ -891,6 +930,9 @@ create_follow_up#not_closed	req_oauth/write	mcp_off	404:not_found	-
 create_follow_up#not_closed	staff	base	refused:state	-
 create_follow_up#not_closed	staff	mcp_off	404:not_found	-
 create_follow_up#not_closed	staff@cc	base	refused:state	-
+create_follow_up#not_closed	staff@cc	cc_guest_only	refused:state	-
+create_follow_up#not_closed	staff@cc	cc_on	refused:state	-
+create_follow_up#not_closed	staff@cc	cc_scope_on	refused:not_found	-
 create_follow_up#not_closed	staff@cc	mcp_off	404:not_found	-
 create_follow_up#not_closed	staff@out	base	refused:state	-
 create_follow_up#not_closed	staff@out	mcp_off	404:not_found	-
@@ -1883,6 +1925,9 @@ get_ticket	anon	sla_on	401:unauthorized	-
 get_ticket	anon	staff_keys_on	401:unauthorized	-
 get_ticket	anon	users_items	401:unauthorized	-
 get_ticket	cc	base	refused:not_found	-
+get_ticket	cc	cc_guest_only	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name~,custom_fields[].field_type,custom_fields[].value~,description_format,description~,id,priority,replies,replies[].author_name~,replies[].body_format,replies[].body~,replies[].copy_recipient,replies[].created_at,replies[].id,sla,status_id,subject~,tracking_number,type_id
+get_ticket	cc	cc_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name~,custom_fields[].field_type,custom_fields[].value~,description_format,description~,id,priority,replies,replies[].author_name~,replies[].body_format,replies[].body~,replies[].copy_recipient,replies[].created_at,replies[].id,sla,status_id,subject~,tracking_number,type_id
+get_ticket	cc	cc_scope_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name~,custom_fields[].field_type,custom_fields[].value~,description_format,description~,id,priority,replies,replies[].author_name~,replies[].body_format,replies[].body~,replies[].copy_recipient,replies[].created_at,replies[].id,sla,status_id,subject~,tracking_number,type_id
 get_ticket	cc	mcp_off	404:not_found	-
 get_ticket	cc_link	base	401:unauthorized	-
 get_ticket	cc_link	mcp_off	404:not_found	-
@@ -2003,6 +2048,9 @@ get_ticket	staff	base	ok	can_reopen,category_id,created_at,custom_fields,custom_
 get_ticket	staff	mcp_off	404:not_found	-
 get_ticket	staff	scope_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].effective_max_length,custom_fields[].field_def_id,custom_fields[].field_name~,custom_fields[].field_type,custom_fields[].ticket_id,custom_fields[].updated_at,custom_fields[].value~,description_format,description~,id,item_id,links,links[].follow_up,links[].link_type,links[].source_id,links[].target_id,priority,replies,replies[].author_id,replies[].author_name~,replies[].body_format,replies[].body~,replies[].copy_recipient,replies[].created_at,replies[].id,replies[].internal,replies[].notify_customer,replies[].ticket_id,reporter_user_id,requester,requester.email~,requester.name~,sla,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,type_id,updated_at
 get_ticket	staff@cc	base	ok	can_reopen,category_id,created_at,description_format,description~,id,links,links[].follow_up,links[].link_type,links[].source_id,links[].target_id,priority,replies,replies[].author_id,replies[].author_name~,replies[].body_format,replies[].body~,replies[].copy_recipient,replies[].created_at,replies[].id,replies[].internal,replies[].notify_customer,replies[].ticket_id,reporter_user_id,requester,requester.email~,requester.name~,sla,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
+get_ticket	staff@cc	cc_guest_only	ok	can_reopen,category_id,created_at,description_format,description~,id,links,links[].follow_up,links[].link_type,links[].source_id,links[].target_id,priority,replies,replies[].author_id,replies[].author_name~,replies[].body_format,replies[].body~,replies[].copy_recipient,replies[].created_at,replies[].id,replies[].internal,replies[].notify_customer,replies[].ticket_id,reporter_user_id,requester,requester.email~,requester.name~,sla,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
+get_ticket	staff@cc	cc_on	ok	can_reopen,category_id,created_at,description_format,description~,id,links,links[].follow_up,links[].link_type,links[].source_id,links[].target_id,priority,replies,replies[].author_id,replies[].author_name~,replies[].body_format,replies[].body~,replies[].copy_recipient,replies[].created_at,replies[].id,replies[].internal,replies[].notify_customer,replies[].ticket_id,reporter_user_id,requester,requester.email~,requester.name~,sla,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
+get_ticket	staff@cc	cc_scope_on	ok	can_reopen,category_id,created_at,description_format,description~,id,priority,replies,replies[].author_name~,replies[].body_format,replies[].body~,replies[].copy_recipient,replies[].created_at,replies[].id,replies[].internal,sla,status_id,subject~,tracking_number
 get_ticket	staff@cc	mcp_off	404:not_found	-
 get_ticket	staff@out	base	ok	can_reopen,category_id,created_at,description_format,description~,id,links,links[].follow_up,links[].link_type,links[].source_id,links[].target_id,priority,replies,replies[].author_id,replies[].author_name~,replies[].body_format,replies[].body~,replies[].copy_recipient,replies[].created_at,replies[].id,replies[].internal,replies[].notify_customer,replies[].ticket_id,reporter_user_id,requester,requester.email~,requester.name~,sla,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
 get_ticket	staff@out	mcp_off	404:not_found	-
@@ -2096,6 +2144,9 @@ get_ticket#no_replies	anon	sla_on	401:unauthorized	-
 get_ticket#no_replies	anon	staff_keys_on	401:unauthorized	-
 get_ticket#no_replies	anon	users_items	401:unauthorized	-
 get_ticket#no_replies	cc	base	refused:not_found	-
+get_ticket#no_replies	cc	cc_guest_only	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name~,custom_fields[].field_type,custom_fields[].value~,description_format,description~,id,priority,sla,status_id,subject~,tracking_number,type_id
+get_ticket#no_replies	cc	cc_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name~,custom_fields[].field_type,custom_fields[].value~,description_format,description~,id,priority,sla,status_id,subject~,tracking_number,type_id
+get_ticket#no_replies	cc	cc_scope_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].field_def_id,custom_fields[].field_name~,custom_fields[].field_type,custom_fields[].value~,description_format,description~,id,priority,sla,status_id,subject~,tracking_number,type_id
 get_ticket#no_replies	cc	mcp_off	404:not_found	-
 get_ticket#no_replies	cc_link	base	401:unauthorized	-
 get_ticket#no_replies	cc_link	mcp_off	404:not_found	-
@@ -2216,6 +2267,9 @@ get_ticket#no_replies	staff	base	ok	can_reopen,category_id,created_at,custom_fie
 get_ticket#no_replies	staff	mcp_off	404:not_found	-
 get_ticket#no_replies	staff	scope_on	ok	can_reopen,category_id,created_at,custom_fields,custom_fields[].effective_max_length,custom_fields[].field_def_id,custom_fields[].field_name~,custom_fields[].field_type,custom_fields[].ticket_id,custom_fields[].updated_at,custom_fields[].value~,description_format,description~,id,item_id,priority,reporter_user_id,requester,requester.email~,requester.name~,sla,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,type_id,updated_at
 get_ticket#no_replies	staff@cc	base	ok	can_reopen,category_id,created_at,description_format,description~,id,priority,reporter_user_id,requester,requester.email~,requester.name~,sla,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
+get_ticket#no_replies	staff@cc	cc_guest_only	ok	can_reopen,category_id,created_at,description_format,description~,id,priority,reporter_user_id,requester,requester.email~,requester.name~,sla,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
+get_ticket#no_replies	staff@cc	cc_on	ok	can_reopen,category_id,created_at,description_format,description~,id,priority,reporter_user_id,requester,requester.email~,requester.name~,sla,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
+get_ticket#no_replies	staff@cc	cc_scope_on	ok	can_reopen,category_id,created_at,description_format,description~,id,priority,sla,status_id,subject~,tracking_number
 get_ticket#no_replies	staff@cc	mcp_off	404:not_found	-
 get_ticket#no_replies	staff@out	base	ok	can_reopen,category_id,created_at,description_format,description~,id,priority,reporter_user_id,requester,requester.email~,requester.name~,sla,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
 get_ticket#no_replies	staff@out	mcp_off	404:not_found	-
@@ -2309,6 +2363,9 @@ list_attachments	anon	sla_on	401:unauthorized	-
 list_attachments	anon	staff_keys_on	401:unauthorized	-
 list_attachments	anon	users_items	401:unauthorized	-
 list_attachments	cc	base	refused:not_found	-
+list_attachments	cc	cc_guest_only	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
+list_attachments	cc	cc_on	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
+list_attachments	cc	cc_scope_on	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
 list_attachments	cc	mcp_off	404:not_found	-
 list_attachments	cc_link	base	401:unauthorized	-
 list_attachments	cc_link	mcp_off	404:not_found	-
@@ -2429,6 +2486,9 @@ list_attachments	staff	base	ok	[].created_at,[].detected_mime,[].filename~,[].id
 list_attachments	staff	mcp_off	404:not_found	-
 list_attachments	staff	scope_on	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation,[].reputation_url,[].sha256,[].size_bytes,[].ticket_id,[].virus_name
 list_attachments	staff@cc	base	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation,[].reputation_url,[].sha256,[].size_bytes,[].ticket_id,[].virus_name
+list_attachments	staff@cc	cc_guest_only	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation,[].reputation_url,[].sha256,[].size_bytes,[].ticket_id,[].virus_name
+list_attachments	staff@cc	cc_on	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation,[].reputation_url,[].sha256,[].size_bytes,[].ticket_id,[].virus_name
+list_attachments	staff@cc	cc_scope_on	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation_url,[].sha256,[].size_bytes,[].virus_name
 list_attachments	staff@cc	mcp_off	404:not_found	-
 list_attachments	staff@out	base	ok	[].created_at,[].detected_mime,[].filename~,[].id,[].mime_type,[].mismatch,[].quarantined,[].reputation,[].reputation_url,[].sha256,[].size_bytes,[].ticket_id,[].virus_name
 list_attachments	staff@out	mcp_off	404:not_found	-
@@ -4775,6 +4835,9 @@ update_ticket_status#closed	admin_stale	mcp_off	404:not_found	-
 update_ticket_status#closed	anon	base	401:unauthorized	-
 update_ticket_status#closed	anon	mcp_off	404:not_found	-
 update_ticket_status#closed	cc	base	refused:forbidden	-
+update_ticket_status#closed	cc	cc_guest_only	refused:forbidden	-
+update_ticket_status#closed	cc	cc_on	refused:forbidden	-
+update_ticket_status#closed	cc	cc_scope_on	refused:forbidden	-
 update_ticket_status#closed	cc	mcp_off	404:not_found	-
 update_ticket_status#closed	cc_link	base	401:unauthorized	-
 update_ticket_status#closed	cc_link	mcp_off	404:not_found	-
@@ -4835,6 +4898,9 @@ update_ticket_status#closed	req_oauth/write	mcp_off	404:not_found	-
 update_ticket_status#closed	staff	base	refused:forbidden	-
 update_ticket_status#closed	staff	mcp_off	404:not_found	-
 update_ticket_status#closed	staff@cc	base	refused:forbidden	-
+update_ticket_status#closed	staff@cc	cc_guest_only	refused:forbidden	-
+update_ticket_status#closed	staff@cc	cc_on	refused:forbidden	-
+update_ticket_status#closed	staff@cc	cc_scope_on	refused:forbidden	-
 update_ticket_status#closed	staff@cc	mcp_off	404:not_found	-
 update_ticket_status#closed	staff@out	base	refused:forbidden	-
 update_ticket_status#closed	staff@out	mcp_off	404:not_found	-
@@ -4907,6 +4973,9 @@ update_ticket_status#reopen	admin_stale	mcp_off	404:not_found	-
 update_ticket_status#reopen	anon	base	401:unauthorized	-
 update_ticket_status#reopen	anon	mcp_off	404:not_found	-
 update_ticket_status#reopen	cc	base	refused:forbidden	-
+update_ticket_status#reopen	cc	cc_guest_only	refused:forbidden	-
+update_ticket_status#reopen	cc	cc_on	refused:forbidden	-
+update_ticket_status#reopen	cc	cc_scope_on	refused:forbidden	-
 update_ticket_status#reopen	cc	mcp_off	404:not_found	-
 update_ticket_status#reopen	cc_link	base	401:unauthorized	-
 update_ticket_status#reopen	cc_link	mcp_off	404:not_found	-
@@ -4973,6 +5042,9 @@ update_ticket_status#reopen	staff	mcp_off	404:not_found	-
 update_ticket_status#reopen	staff	reopen_admin	refused:state	-
 update_ticket_status#reopen	staff	reopen_staff	ok	category_id,created_at,description_format,description~,id,priority,reopen_count,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,type_id,updated_at
 update_ticket_status#reopen	staff@cc	base	refused:state	-
+update_ticket_status#reopen	staff@cc	cc_guest_only	refused:state	-
+update_ticket_status#reopen	staff@cc	cc_on	refused:state	-
+update_ticket_status#reopen	staff@cc	cc_scope_on	refused:forbidden	-
 update_ticket_status#reopen	staff@cc	mcp_off	404:not_found	-
 update_ticket_status#reopen	staff@out	base	refused:state	-
 update_ticket_status#reopen	staff@out	mcp_off	404:not_found	-
@@ -5049,6 +5121,9 @@ update_ticket_status#status	admin_stale	mcp_off	404:not_found	-
 update_ticket_status#status	anon	base	401:unauthorized	-
 update_ticket_status#status	anon	mcp_off	404:not_found	-
 update_ticket_status#status	cc	base	refused:forbidden	-
+update_ticket_status#status	cc	cc_guest_only	refused:forbidden	-
+update_ticket_status#status	cc	cc_on	refused:forbidden	-
+update_ticket_status#status	cc	cc_scope_on	refused:forbidden	-
 update_ticket_status#status	cc	mcp_off	404:not_found	-
 update_ticket_status#status	cc_link	base	401:unauthorized	-
 update_ticket_status#status	cc_link	mcp_off	404:not_found	-
@@ -5109,6 +5184,9 @@ update_ticket_status#status	req_oauth/write	mcp_off	404:not_found	-
 update_ticket_status#status	staff	base	ok	category_id,created_at,description_format,description~,id,item_id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,type_id,updated_at
 update_ticket_status#status	staff	mcp_off	404:not_found	-
 update_ticket_status#status	staff@cc	base	ok	category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
+update_ticket_status#status	staff@cc	cc_guest_only	ok	category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
+update_ticket_status#status	staff@cc	cc_on	ok	category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
+update_ticket_status#status	staff@cc	cc_scope_on	refused:forbidden	-
 update_ticket_status#status	staff@cc	mcp_off	404:not_found	-
 update_ticket_status#status	staff@out	base	ok	category_id,created_at,description_format,description~,id,priority,reporter_user_id,sla_paused_seconds,source_channel,status_id,subject~,tracking_number,updated_at
 update_ticket_status#status	staff@out	mcp_off	404:not_found	-

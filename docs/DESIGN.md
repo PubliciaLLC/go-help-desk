@@ -10613,7 +10613,7 @@ sign-in, which the matrix does not do (its sessions are minted), and
 Each profile flips the settings a gate names. The class of
 each answer and the **keys** of its body are compared with two checked-in files,
 `backend/internal/server/testdata/parity/rest.golden` (28,934 rows over 266 route
-keys) and `mcp.golden` (5,128 rows over 33 tool keys). **The cross product is committed, with no
+keys) and `mcp.golden` (5,206 rows over 33 tool keys; where copy recipients are on, the signed-in copies are sent every tool that names a ticket). **The cross product is committed, with no
 sampling.** A class is the status class with the error code where the code says
 which answer it is: `2xx`, `3xx` (the single-sign-on login routes and
 `GET /auth/verify-email` redirect), `401:<code>` (`unauthorized`,
