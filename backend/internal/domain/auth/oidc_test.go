@@ -421,9 +421,10 @@ func TestVerifyIDToken_GarbageToken(t *testing.T) {
 	require.Error(t, err)
 }
 
-// TestDecodeClaims documents that EmailVerified is decoded off the ID token —
-// the value is available to callers, it is simply never consulted (defect 3).
-func TestDecodeClaims(t *testing.T) {
+// TestOIDCClaims_DecodeFromAnIDToken documents that EmailVerified is decoded off
+// the ID token — the value is available to callers, it is simply never consulted
+// (defect 3). The claim tags are what adoption by email reads.
+func TestOIDCClaims_DecodeFromAnIDToken(t *testing.T) {
 	idp := newFakeIDP(t)
 	p, err := auth.NewOIDCProvider(context.Background(), idp.config("http://app.test/callback"))
 	require.NoError(t, err)
@@ -439,8 +440,8 @@ func TestDecodeClaims(t *testing.T) {
 		tok, err := p.VerifyIDToken(context.Background(), raw, "claims-nonce")
 		require.NoError(t, err)
 
-		claims, err := auth.DecodeClaims(tok)
-		require.NoError(t, err)
+		var claims auth.OIDCClaims
+		require.NoError(t, tok.Claims(&claims))
 		require.Equal(t, "sub-claims", claims.Subject)
 		require.Equal(t, "claims@example.com", claims.Email)
 		require.Equal(t, "Claims User", claims.Name)
