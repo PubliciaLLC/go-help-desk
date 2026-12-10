@@ -293,7 +293,7 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - An empty body is `400 bad_request` ("a JSON body is required") except on three routes that read it as `{}`: `PATCH /tickets/{id}`, `POST /tickets/{id}/resolve` and `POST /guest/resend`. Duplicate keys are not detected (the last wins), and keys match declared fields without regard to case; the settings and custom-field-values maps keep their keys exact.
 - **Not done, deliberately:** no `ETag`/`If-Match` on `PATCH` and no idempotency key on creates.
 
-#### Migrations in this release (000072 to 000080)
+#### Migrations in this release (000072 to 000081)
 
 - **000072 `api_keys_owner_cleanup`**: deletes keys of deleted, disabled and requester owners and writes the audit rows (above). **Irreversible**; the `down` does nothing.
 - **000073 `pending_registration_token_hash`**: signup links are hashed. The up adds `token_hash` and relaxes the old `token` column. **The down deletes every pending signup made since the upgrade** (the old column cannot hold them), so those people sign up again; accounts already verified are not affected. **Stop every 1.2 replica before migrating:** a 1.2 process cannot read a pending signup written by 1.3.0 (its `token` is NULL) and its links do not open 1.3.0 rows.
@@ -310,7 +310,9 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 
 - **000080 `retired_beta_keys`**: deletes the settings rows for `attachment_vt_lookup`, `attachment_vt_api_key`, `attachment_reputation_provider` and `attachment_reputation_api_key`, sealed or plaintext. These four keys were retired inside the 1.3.0 beta and never shipped, so nothing live is lost: 1.2.0 never read them and no release reads them. The `down` does nothing; a deleted value is not restored.
 
-**The newest migration in 1.3.0 is 000080** (the startup log says `database migrated from 21 to 80`). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
+- **000081 `group_archive`**: adds `groups.active` (every existing group is active, no rewrite) and makes `tickets.assignee_group_id` `ON DELETE RESTRICT`, so the database refuses to delete a group a ticket holds. The constraint is re-created under lock, which checks every ticket once at start-up: seconds on a large table. The down puts `ON DELETE SET NULL` back and drops `groups.active`, so **every archived group is active again** and can be routed to. Group audit entries already written stay in `audit_log`.
+
+**The newest migration in 1.3.0 is 000081** (the startup log says `database migrated from 21 to 81`). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
 
 ### One set of rules for the web, the API and MCP
 
@@ -1627,7 +1629,7 @@ Changing a ticket's category (`PATCH /tickets/{id}` with `category_id`, or the c
 
 The server now says what it did to the schema, once, at startup, before it opens the port:
 
-- `database migrated from 21 to 80`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
+- `database migrated from 21 to 81`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
 - `database schema at 80, no migrations needed`: an ordinary restart.
 
 The line carries `from` and `to` fields as well. Use it to check that an upgrade ran before you look anywhere else. Migrations still run on their own, before the server accepts traffic, and a failed one still stops the start with `running migrations: ...`.
@@ -1653,6 +1655,8 @@ The ones these notes describe: 000038 (webhook ticket filter column), 000039 (re
 **Migrations 000072 to 000074** are the API hardening: 000072 deletes the API keys of deleted, disabled and requester owners and writes an audit entry per account (irreversible; run the query in *Keys follow their owner* first), 000073 stores signup-link tokens hashed (stop every 1.2 replica before migrating; its rollback deletes the pending signups made since), and 000074 adds `oauth_clients.last_used_at`. The two after them, the audit trail's provenance and the MCP connections' tables, are described under *Migrations in this release*. The runner never applies a version below the one a database is already at: a beta database that saw other numbers for the same features must be rebuilt.
 
 **Migration 000079 `ticket_ccs`** creates the copy recipient tables and the columns on guest links, replies, attachments and password reset links (see *Copy Recipients (CC)*). It has no data step: no copy exists until someone adds one, and no settings row is written. Copies stay off after the upgrade because `ticket_cc_enabled` is absent, and an absent value reads as off.
+
+**Migration 000081 `group_archive`** adds `groups.active` and puts `ON DELETE SET NULL` back on `tickets.assignee_group_id`. The down drops the column: the archive state is lost, so **every archived group is active again** and can be routed to; group audit entries already written stay in `audit_log`.
 
 A database that ran a 1.3.0 beta build containing `000046` before `000043` to `000045` were merged would skip them: see *Ticket Followers (#441)*.
 

@@ -46,7 +46,7 @@ erDiagram
     types |o--o{ tickets : "type_id RESTRICT, composite with category_id"
     items |o--o{ tickets : "item_id RESTRICT"
     statuses ||--o{ tickets : "status_id RESTRICT"
-    groups |o--o{ tickets : "assignee_group_id SET NULL"
+    groups |o--o{ tickets : "assignee_group_id RESTRICT"
     users |o--o{ tickets : "reporter_user_id, assignee_user_id SET NULL"
     tickets ||--o{ ticket_replies : "ticket_id CASCADE"
     users |o--o{ ticket_replies : "author_id SET NULL"
@@ -272,7 +272,7 @@ overwritten as the ticket changes; the history of its changes is kept in other t
 | `priority` | `text` | no | `'medium'` | CHECK in (`critical`, `high`, `medium`, `low`) | 000001 |
 | `status_id` | `uuid` | no | none | FK `statuses`, RESTRICT | 000001 |
 | `assignee_user_id` | `uuid` | yes | none | FK `users`, SET NULL | 000001 |
-| `assignee_group_id` | `uuid` | yes | none | FK `groups`, SET NULL | 000001 |
+| `assignee_group_id` | `uuid` | yes | none | FK `groups`, RESTRICT (SET NULL before 000081) | 000001, 000081 |
 | `reporter_user_id` | `uuid` | yes | none | FK `users`, SET NULL | 000001 |
 | `guest_email` | `text` | yes | none | none | 000001 |
 | `resolution_notes` | `text` | yes | none | none | 000001 |

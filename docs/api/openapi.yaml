@@ -15424,11 +15424,12 @@ components:
     Group:
       description: A named group of staff that tickets can be assigned to.
       type: object
-      required: [id, name, description]
+      required: [id, name, description, active]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         name: {type: string}
         description: {type: string}
+        active: {type: boolean, description: "false when archived: kept for the tickets that hold it, never offered for a new assignment."}
     CannedResponse:
       description: A reusable reply template. With neither category_id nor type_id it is global; with category_id alone it applies to that category; with both, to that category and type. Absent ids are omitted, never null.
       type: object

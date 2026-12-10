@@ -19,7 +19,7 @@ func (s *Service) Create(ctx context.Context, name, description string) (Group, 
 	if name == "" {
 		return Group{}, fmt.Errorf("group name: %w", ErrValidation)
 	}
-	g := Group{ID: uuid.New(), Name: name, Description: description}
+	g := Group{ID: uuid.New(), Name: name, Description: description, Active: true}
 	if err := s.store.Create(ctx, g); err != nil {
 		return Group{}, fmt.Errorf("creating group: %w", err)
 	}

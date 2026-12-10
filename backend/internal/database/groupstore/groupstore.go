@@ -43,7 +43,7 @@ func (s *Store) GetByID(ctx context.Context, id uuid.UUID) (group.Group, error) 
 		}
 		return group.Group{}, fmt.Errorf("getting group %s: %w", id, err)
 	}
-	return group.Group{ID: r.ID, Name: r.Name, Description: r.Description}, nil
+	return group.Group{ID: r.ID, Name: r.Name, Description: r.Description, Active: r.Active}, nil
 }
 
 func (s *Store) Update(ctx context.Context, g group.Group) error {
@@ -51,6 +51,7 @@ func (s *Store) Update(ctx context.Context, g group.Group) error {
 		ID:          g.ID,
 		Name:        g.Name,
 		Description: g.Description,
+		Active:      g.Active,
 	})
 	if err != nil {
 		if isGroupNameTaken(err) {
@@ -68,7 +69,7 @@ func (s *Store) List(ctx context.Context) ([]group.Group, error) {
 	}
 	out := make([]group.Group, len(rows))
 	for i, r := range rows {
-		out[i] = group.Group{ID: r.ID, Name: r.Name, Description: r.Description}
+		out[i] = group.Group{ID: r.ID, Name: r.Name, Description: r.Description, Active: r.Active}
 	}
 	return out, nil
 }
@@ -115,7 +116,7 @@ func (s *Store) ListGroupsForUser(ctx context.Context, userID uuid.UUID) ([]grou
 	}
 	out := make([]group.Group, len(rows))
 	for i, r := range rows {
-		out[i] = group.Group{ID: r.ID, Name: r.Name, Description: r.Description}
+		out[i] = group.Group{ID: r.ID, Name: r.Name, Description: r.Description, Active: r.Active}
 	}
 	return out, nil
 }
@@ -204,7 +205,7 @@ func (s *Store) ListGroupsInScope(ctx context.Context, categoryID uuid.UUID, typ
 	}
 	out := make([]group.Group, len(rows))
 	for i, r := range rows {
-		out[i] = group.Group{ID: r.ID, Name: r.Name, Description: r.Description}
+		out[i] = group.Group{ID: r.ID, Name: r.Name, Description: r.Description, Active: r.Active}
 	}
 	return out, nil
 }
@@ -219,7 +220,7 @@ func (s *Store) ListGroupsForExactScope(ctx context.Context, categoryID uuid.UUI
 	}
 	out := make([]group.Group, len(rows))
 	for i, r := range rows {
-		out[i] = group.Group{ID: r.ID, Name: r.Name, Description: r.Description}
+		out[i] = group.Group{ID: r.ID, Name: r.Name, Description: r.Description, Active: r.Active}
 	}
 	return out, nil
 }

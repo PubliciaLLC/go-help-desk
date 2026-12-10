@@ -11,6 +11,9 @@ type Group struct {
 	ID          uuid.UUID `json:"id"`
 	Name        string    `json:"name"`
 	Description string    `json:"description"`
+	// Active is false for an archived group: kept for the tickets that hold it,
+	// never offered for a new assignment (000081).
+	Active bool `json:"active"`
 }
 
 // GroupScope defines which Category/Type combinations a group handles.

@@ -185,3 +185,14 @@ func TestGroupService_AddScope_ListScopes_RemoveScope(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, scopes)
 }
+
+// A new group is active: the store is handed Active true, so the row and the
+// returned value agree (000081 defaults the column to true as well).
+func TestCreate_IsActive(t *testing.T) {
+	st := newFakeGroupStore()
+	svc := group.NewService(st)
+	g, err := svc.Create(context.Background(), "Desk", "")
+	require.NoError(t, err)
+	require.True(t, g.Active)
+	require.True(t, st.groups[g.ID].Active, "the store is handed an active group")
+}
