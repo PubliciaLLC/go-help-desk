@@ -1,9 +1,11 @@
 package server_test
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -66,4 +68,42 @@ func TestOAuthToken_Refusals(t *testing.T) {
 			require.NotContains(t, body, "access_token")
 		}
 	})
+}
+
+// A client_id Postgres cannot hold (a NUL, or bytes that are not UTF-8) names no
+// client, so it is the usual invalid_client refusal and not a fault: a 500 with
+// an ERROR line on a healthy database, as it was before the lookup guard.
+func TestOAuthToken_AClientIDPostgresCannotHoldIsInvalidClient(t *testing.T) {
+	cases := []struct {
+		name     string
+		in       tokenReq
+		wantAuth bool // the Basic challenge: only when Basic named the client
+	}{
+		{"JSON NUL", tokenReq{contentType: "application/json",
+			body: `{"grant_type":"client_credentials","client_id":"c\u0000","client_secret":"s"}`}, false},
+		{"form NUL", tokenReq{contentType: formType,
+			body: form("grant_type", "client_credentials", "client_id", "c\x00", "client_secret", "s")}, false},
+		{"form bad UTF-8", tokenReq{contentType: formType,
+			body: form("grant_type", "client_credentials", "client_id", "c\xff", "client_secret", "s")}, false},
+		{"Basic NUL", tokenReq{contentType: formType, body: form("grant_type", "client_credentials"),
+			basic: "Basic " + base64.StdEncoding.EncodeToString([]byte("c%00:s"))}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, cleanup := newHarness(t)
+			defer cleanup()
+			logs := captureSignInLog(t)
+
+			res := h.postToken(t, tc.in)
+
+			require.Equal(t, http.StatusUnauthorized, res.status, res.body)
+			require.Equal(t, "invalid_client", res.code, res.body)
+			require.NotContains(t, logs.String(), "level=ERROR")
+			if tc.wantAuth {
+				require.True(t, strings.HasPrefix(res.header.Get("WWW-Authenticate"), "Basic"))
+			} else {
+				require.Empty(t, res.header.Get("WWW-Authenticate"))
+			}
+		})
+	}
 }

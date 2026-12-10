@@ -5,7 +5,9 @@ package database
 
 import (
 	"database/sql"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -93,4 +95,12 @@ func Int64Ptr(n sql.NullInt64) *int64 {
 	}
 	v := n.Int64
 	return &v
+}
+
+// StorableText reports whether s can be compared with a text column: valid
+// UTF-8 with no NUL, which Postgres refuses (SQLSTATE 22021). A lookup by a
+// key that fails this matches no row, so callers answer their ordinary miss
+// instead of sending it to the database.
+func StorableText(s string) bool {
+	return utf8.ValidString(s) && !strings.ContainsRune(s, 0)
 }
