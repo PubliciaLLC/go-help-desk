@@ -294,7 +294,7 @@ func TestMFAVerify_CleanupWithAnUnreadablePasskeyPolicyIs500(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	s := restrictedStaffSession(t, h)
-	enrollMFA(t, context.Background(), h.userSvc, h.staffID)
+	enrollMFA(t, context.Background(), h.userStore, h.staffID)
 	_, secret := h.staffTOTP(t)
 
 	healthy, healthyBody := s.send(t, http.MethodPost, "/api/v1/auth/local/mfa/verify", map[string]any{"code": wrongCode(t, secret)})
