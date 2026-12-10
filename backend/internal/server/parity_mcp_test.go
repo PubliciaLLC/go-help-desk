@@ -358,9 +358,10 @@ func (r mcpReply) row(key, caller, profile string) parityRow {
 // mcpSensitive is the keys a profile has something to say about, besides the read
 // keys of the requester callers (which every profile runs: the #711 class).
 func mcpSensitive(profile string, k mcpKey) bool {
+	if parityScopeEnforced(profile) && k.Tickets {
+		return true
+	}
 	switch profile {
-	case "scope_on":
-		return k.Tickets
 	case "available_staff":
 		return k.Key == "list_tickets#scope_unassigned"
 	case "reopen_staff", "reopen_admin":

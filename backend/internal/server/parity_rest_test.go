@@ -83,7 +83,7 @@ func parityProfileSelection(c parityCaller, profile string) []string {
 		// The base is where every caller sends every key. Elsewhere staff@out is staff
 		// except in scope_on, and req@other is not found for the ticket in any profile, so
 		// the keys under a ticket are sent in all of them (R.21, S1).
-		if profile != "scope_on" && profile != "cc_scope_on" && c.Persona != capability.Requester {
+		if !parityScopeEnforced(profile) && c.Persona != capability.Requester {
 			return nil
 		}
 		var out []string
@@ -227,7 +227,7 @@ func parityProfileKeys(profile string, p capability.Persona) []string {
 		if !ok {
 			continue
 		}
-		hit := profile == "scope_on" && parityTicketReading(key)
+		hit := parityScopeEnforced(profile) && parityTicketReading(key)
 		for _, r := range rules {
 			if r.Gate != "" && parityProfileSaysSomething(profile, r.Gate, p) {
 				hit = true
@@ -770,22 +770,27 @@ func TestParityMatrix_RESTPlanShape(t *testing.T) {
 			require.GreaterOrEqual(t, profiles[p.Name][id], get, "%s reads every GET key in %s", id, p.Name)
 		}
 	}
-	// scope_on: every key that reads tickets, for the staff callers, and staff@out
-	// the keys under a ticket.
-	for _, id := range []string{"staff", "staff_key:tickets:read", "oauth", "admin"} {
-		for _, k := range parityRouteKeys() {
-			if !parityTicketReading(k) {
-				continue
-			}
-			if _, skipped := harnessSkips[k]; skipped {
-				continue
-			}
-			require.Contains(t, parityProfileSelection(parityCallerOrPanic(id), "scope_on"), k, "%s sends %s in scope_on", id, k)
+	// Every profile that enforces scope (scope_on, cc_scope_on): every key that reads
+	// tickets, for the staff callers, and staff@out the keys under a ticket.
+	for _, p := range capability.Profiles {
+		if !parityScopeEnforced(p.Name) {
+			continue
 		}
-	}
-	for _, k := range parityRouteKeys() {
-		if _, skipped := harnessSkips[k]; !skipped && capability.ObjectChecked(k) {
-			require.Contains(t, parityProfileSelection(parityCallerOrPanic("staff@out"), "scope_on"), k)
+		for _, id := range []string{"staff", "staff_key:tickets:read", "oauth", "admin"} {
+			for _, k := range parityRouteKeys() {
+				if !parityTicketReading(k) {
+					continue
+				}
+				if _, skipped := harnessSkips[k]; skipped {
+					continue
+				}
+				require.Contains(t, parityProfileSelection(parityCallerOrPanic(id), p.Name), k, "%s sends %s in %s", id, k, p.Name)
+			}
+		}
+		for _, k := range parityRouteKeys() {
+			if _, skipped := harnessSkips[k]; !skipped && capability.ObjectChecked(k) {
+				require.Contains(t, parityProfileSelection(parityCallerOrPanic("staff@out"), p.Name), k, "staff@out sends %s in %s", k, p.Name)
+			}
 		}
 	}
 	require.Empty(t, parityProfileSelection(parityCallerOrPanic("staff@out"), "guests_on"))
