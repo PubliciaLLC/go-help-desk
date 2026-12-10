@@ -8691,17 +8691,17 @@ any one fails:
   a person should be told.
 - The metadata, register and token endpoints answer `404`.
 - `/oauth/revoke` keeps working: removing access is always allowed.
-
-A switch that **cannot be read** is not off. Metadata, register, token and
-authorize answer `500` `{"error": "server_error"}` (authorize as JSON, with no
-redirect and no cookie), and the consent routes answer `500 internal_error`; each
-is logged at `ERROR`. Revoke keeps working.
 - Connection tokens are refused on `/mcp`: a plain `401`, with no
   `resource_metadata`. While `mcp_enabled` is off the answer on `/mcp` is the plain
   `404` every caller gets, a token's included, and nothing is revoked.
 - Connections are **kept**, so switching back on restores them, each subject
   to its expiry. The administrator who switches it off is offered
   **Disconnect all connections** at the same moment (below).
+
+A switch that **cannot be read** is not off. Metadata, register, token and
+authorize answer `500` `{"error": "server_error"}` (authorize as JSON, with no
+redirect and no cookie), and the consent routes answer `500 internal_error`; each
+is logged at `ERROR`. Revoke keeps working.
 
 #### Metadata
 
