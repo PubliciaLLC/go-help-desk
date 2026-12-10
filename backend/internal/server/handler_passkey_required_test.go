@@ -301,7 +301,7 @@ func TestChangePassword_CarriesPasskeyOwed(t *testing.T) {
 
 // The sole administrator can recover: sign in, register a key, in.
 func TestSoleAdministrator_PasskeyRequiredWithNoFactorCanSelfRecover(t *testing.T) {
-	h, cleanup := newHarness(t)
+	h, cleanup := newSoleAdminHarness(t, true)
 	defer cleanup()
 	requireSoleAdministrator(t, h)
 	requirePasskeysFor(t, h, "admin")

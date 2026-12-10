@@ -19,7 +19,7 @@ import (
 // transaction (ClearFactors, then Unlock); the command itself is in package
 // main and is tested there.
 func TestPasskeysUnavailable_AfterUnlockThePasskeyOnlyAdminSignsInAndMustChangeThePassword(t *testing.T) {
-	h, cleanup := newHarnessPasskeysOff(t)
+	h, cleanup := newSoleAdminHarness(t, false)
 	defer cleanup()
 	ctx := context.Background()
 	requireSoleAdministrator(t, h)

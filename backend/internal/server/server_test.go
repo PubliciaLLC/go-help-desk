@@ -252,6 +252,14 @@ func newIsolatedHarness(t *testing.T) (*harness, func()) {
 	return newHarnessOn(t, testutil.NewIsolatedDB, 0, "", nil, true)
 }
 
+// newSoleAdminHarness is a harness on a database of its own, for a test about
+// the last administrator: on a shared database a committed account from
+// elsewhere means the seeded administrator is not the last one.
+func newSoleAdminHarness(t *testing.T, passkeys bool) (*harness, func()) {
+	t.Helper()
+	return newHarnessOn(t, testutil.NewIsolatedDB, 0, "", nil, passkeys)
+}
+
 // newCommittedHarness is newIsolatedHarness without the one rolled-back
 // transaction: the server runs on the database's connection pool, every write
 // commits, and requests may overlap on connections of their own.
