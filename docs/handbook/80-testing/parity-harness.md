@@ -153,7 +153,7 @@ Not applicable: the harness has no UI.
 ## Configuration
 
 - `-update-parity` (Go test flag, default off): writes the goldens instead of comparing (Rule 15). CONTRIBUTING.md gives the regenerate command `./scripts/test-db.sh test ./internal/server/ -run 'TestParityMatrix' -update-parity`, then a full run of `./scripts/test-db.sh test ./internal/server/ ./internal/domain/capability/` without the flag and without `-run`. (doc: CONTRIBUTING.md, section "The parity matrix (routes, tools, and who may call them)") (src: backend/internal/server/parity_golden_test.go#updateParity)
-- `TEST_DATABASE_URL`: the database the matrix needs. Without it the matrix's tests skip. The caller-table, plan, golden-file, classifier and guard unit tests need no database. See [[backend-integration-tests]].
+- `TEST_DATABASE_URL`: the database the matrix needs. Without it the matrix's tests skip (under `CI=true` they fail unless `TEST_DATABASE_OPTIONAL=1` is set). The caller-table, plan, golden-file, classifier and guard unit tests need no database. See [[backend-integration-tests]].
 
 No setting key is read by the harness. The settings it changes are the profiles' `Sets` maps in `capability.Profiles`.
 

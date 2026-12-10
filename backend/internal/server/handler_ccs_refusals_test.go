@@ -3,8 +3,8 @@ package server_test
 import (
 	"context"
 	"encoding/json"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil/dbenv"
 	"net/http"
-	"os"
 	"strconv"
 	"testing"
 
@@ -125,9 +125,7 @@ func ccRefusalRows(t *testing.T) []ccRefusal {
 // refusals answer the same status, code, field and body, and the other
 // refusals answer their own code and field, through the real add route.
 func TestCCAdd_RefusalsOverHTTP(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set — skipping integration test")
-	}
+	dbenv.URL(t)
 	rows := ccRefusalRows(t)
 	wantNeutral := 0
 	for _, row := range rows {
