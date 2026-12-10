@@ -137,8 +137,8 @@ jobs:
 
       - name: Fetch the release tags
         # TestVersion_MatchesTheLatestTag compares the version constant with the newest
-        # vX.Y.Z tag. actions/checkout fetches no tags by default, and under CI=true
-        # that test fails when there are none.
+        # vX.Y.Z tag. actions/checkout fetches no tags by default, and without them
+        # that test skips, so this step is what makes it run.
         run: git fetch --no-tags --depth=1 origin "+refs/tags/v*:refs/tags/v*"
 
       - uses: actions/setup-go@v5
@@ -336,8 +336,8 @@ jobs:
 
       - name: Fetch the release tags
         # TestVersion_MatchesTheLatestTag compares the version constant with the newest
-        # vX.Y.Z tag. actions/checkout fetches no tags by default, and under CI=true
-        # that test fails when there are none.
+        # vX.Y.Z tag. actions/checkout fetches no tags by default, and without them
+        # that test skips, so this step is what makes it run.
         run: git fetch --no-tags --depth=1 origin "+refs/tags/v*:refs/tags/v*"
 
       - uses: actions/setup-go@v5
