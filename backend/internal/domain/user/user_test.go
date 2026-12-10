@@ -26,6 +26,8 @@ func TestUser_Validate(t *testing.T) {
 		{name: "whitespace email", mutate: func(u *user.User) { u.Email = "   " }, wantErr: true},
 		{name: "empty display name", mutate: func(u *user.User) { u.DisplayName = "" }, wantErr: true},
 		{name: "whitespace display name", mutate: func(u *user.User) { u.DisplayName = "   " }, wantErr: true},
+		{name: "display name with a NUL", mutate: func(u *user.User) { u.DisplayName = "A\x00" }, wantErr: true},
+		{name: "display name not UTF-8", mutate: func(u *user.User) { u.DisplayName = "A\xff" }, wantErr: true},
 		{name: "invalid role", mutate: func(u *user.User) { u.Role = "superuser" }, wantErr: true},
 		{name: "admin role", mutate: func(u *user.User) { u.Role = user.RoleAdmin }, wantErr: false},
 		{name: "staff role", mutate: func(u *user.User) { u.Role = user.RoleStaff }, wantErr: false},

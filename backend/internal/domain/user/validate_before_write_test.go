@@ -28,6 +28,11 @@ func TestValidateDisplayName(t *testing.T) {
 
 	_, err = user.ValidateDisplayName("   ")
 	require.True(t, errors.Is(err, user.ErrValidation))
+
+	for _, bad := range []string{"A\x00", "A\xff"} {
+		_, err = user.ValidateDisplayName(bad)
+		require.True(t, errors.Is(err, user.ErrValidation), "%q is not storable text", bad)
+	}
 }
 
 func TestCheckNewPassword(t *testing.T) {
