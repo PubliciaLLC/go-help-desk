@@ -345,7 +345,6 @@ Each bullet is marked as in *API hardening*: **From 1.2** means a 1.2.x install 
 - **Refusal order on `POST /tickets`** (Beta only): a request the caller may not make is refused first (a requester naming a reporter gets `403` even with no subject); a `source_channel` refusal comes before "subject is required"; a credential with no user behind it gets `403 user_identity_required` after subject, category and channel and before the classification and custom-field checks; the text checks (a NUL byte, invalid UTF-8) come before a requester's classification words. **Not a change:** the classification is refused before the custom fields, and its words are the same for every caller ("type_id does not belong to category_id"), as before 1.3.0.
 - **Audit entries gain `via` and `credential_kind`** (Beta only), and the admin-wide view gains `credential_id`. `via` is `web`, `api`, `mcp`, `guest`, `system` or `cli`. `credential_kind` is `api_key`, `oauth_client` or `oauth_token`, and null for a person's session. The per-ticket feed never sends `credential_id`. Entries from before 1.3.0 have all three null and match no `via` filter.
 - **`GET /admin/audit` takes `via` and `credential_id`** (Beta only). A `via` that is not one of the six values and a `credential_id` that is not a UUID are `400 bad_request`. The Audit Log page has a Door filter, door and credential chips (a key's or client's chip links to its row), **What this key did** and **What this client did** on the key and client pages, and the changed field's name on a changed custom field. The **Actor** filter is a search over accounts (see `/staff` above).
-
 - **A COMMIT whose outcome is unknown is `500 outcome_unknown`** (Beta only). A write that fails at COMMIT may have been saved. Its answer is `500 outcome_unknown` with "the change may have been saved; check before trying again", not `internal_error`: look before repeating the request, or a retry files it twice.
 
 #### MCP
@@ -367,7 +366,6 @@ Each bullet is marked as in *API hardening*: **From 1.2** means a 1.2.x install 
 - **`add_reply` refuses a blank body** (From 1.2), and a public reply that reopens a ticket does so to the real reopen target. `create_follow_up`'s `source_channel` is `mcp`.
 - **Annotations are set** (From 1.2): the read tools are read-only, the three that mail people are open-world, and `update_ticket_status` is destructive. (Beta only) `assign_ticket` and `update_ticket_status` are no longer marked idempotent: a repeat writes a second history or audit entry.
 - **Audit entries written over MCP say `via: mcp`** (Beta only), and tickets and follow-ups filed over MCP are `source_channel: mcp` (Beta only).
-
 - **MCP: a COMMIT whose outcome is unknown** (Beta only) answers "<op>: the change may have been saved; check before trying again", not "<op> failed". Look before repeating the call.
 
 #### MCP can be turned off, and its limits
