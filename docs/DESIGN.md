@@ -4540,7 +4540,7 @@ administrator's reset ends every session anyway.
 `[]`, auth-critical so machine credentials cannot change it) lists roles whose
 members must finish **every sign-in with a passkey**. For them a TOTP code still
 proves a factor, but it does not pass MFA. With the list empty, which is how an
-upgrade leaves it (migration 000066), every path behaves as before.
+upgrade leaves it (migration 000066), every path behaves as before. A read of this setting or of `mfa_enabled` that fails refuses the sign-in rather than reading as off (see Other protections).
 
 - **A listed role is MFA-enforced, computed when read.** `MFARequiredFor(role)`
   is `mfa_enabled` and the role is in `mfa_enforced_roles` **or**
@@ -7478,6 +7478,7 @@ so they are not removed as dead weight:
   restart does not clear it and replicas share it; `AUTH_RATE_LIMIT_PER_MINUTE=0`
   disables it and every per-address budget that shares the figure (signup, verify-email, the guest form, guest field lookup, guest follow-up and resend, forgot and reset password, and the wrong-current-password count with the change form and `/me/reauth`). A negative value stops the server at start. The MFA failed-attempt count is on
   the user row and does survive a restart.
+- **Sign-in policy that cannot be read refuses the sign-in.** `saml_enabled`, `mfa_enabled`, `mfa_enforced_roles`, `passkey_required_roles` are read when a password, SSO or signup-verification sign-in, the TOTP cleanup step, the removal of your own passkey or `POST /me/reauth` decides. A read that fails answers `500 internal_error` (the OIDC callback redirects to `/login?error=internal_error`), is logged at ERROR with the setting's name, and happens before any session is written; a verification link is not spent. No row is the default. A stored value that does not parse reads as before (off, or no roles). The display readers (providers, signup status, warnings) are unchanged.
 - **Ticket list paging.** `GET /tickets` takes `?limit=` (default 100, maximum
   200) and `?offset=`. Offset-based, not page-based. The window is cut in SQL by
   the one list query (`ListTicketsFiltered`), whatever the caller's role or queue,

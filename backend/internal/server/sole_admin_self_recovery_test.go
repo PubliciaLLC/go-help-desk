@@ -60,7 +60,9 @@ func TestSoleAdministrator_CanSelfRecoverWithNoSecondFactor(t *testing.T) {
 	})
 	require.Equal(t, http.StatusNoContent, setRes.StatusCode,
 		"could not turn MFA enforcement on: %s", setBody)
-	require.True(t, h.adminSvc.MFARequiredFor(ctx, "admin"),
+	mfaReq, mfaErr := h.adminSvc.MFARequiredFor(ctx, "admin")
+	require.NoError(t, mfaErr)
+	require.True(t, mfaReq,
 		"precondition: this instance must actually demand MFA of administrators")
 
 	// The sole administrator, whose authenticator is gone — lost phone, or an

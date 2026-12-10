@@ -35,7 +35,7 @@ func TestMFARequiredFor_PasskeyRequiredImpliesEnforced(t *testing.T) {
 			require.NoError(t, svc.SetBool(ctx, admin.KeyMFAEnabled, tc.mfaOn))
 			require.NoError(t, svc.SetRaw(ctx, admin.KeyMFAEnforcedRoles, []byte(tc.enforced)))
 			require.NoError(t, svc.SetRaw(ctx, admin.KeyPasskeyRequiredRoles, []byte(tc.passkey)))
-			require.Equal(t, tc.want, svc.MFARequiredFor(ctx, tc.role))
+			wantBool(t, tc.want)(svc.MFARequiredFor(ctx, tc.role))
 		})
 	}
 }
@@ -61,7 +61,7 @@ func TestPasskeyRequiredFor(t *testing.T) {
 			svc := admin.NewService(newFakeAdminStore())
 			require.NoError(t, svc.SetBool(ctx, admin.KeyMFAEnabled, tc.mfaOn))
 			require.NoError(t, svc.SetRaw(ctx, admin.KeyPasskeyRequiredRoles, []byte(tc.passkey)))
-			require.Equal(t, tc.want, svc.PasskeyRequiredFor(ctx, tc.role))
+			wantBool(t, tc.want)(svc.PasskeyRequiredFor(ctx, tc.role))
 		})
 	}
 }
@@ -69,7 +69,7 @@ func TestPasskeyRequiredFor(t *testing.T) {
 func TestPasskeyRequiredRoles_UnsetReadsEmpty(t *testing.T) {
 	svc := admin.NewService(newFakeAdminStore())
 	require.Empty(t, svc.PasskeyRequiredRoles(context.Background()))
-	require.False(t, svc.PasskeyRequiredFor(context.Background(), "admin"))
+	wantBool(t, false)(svc.PasskeyRequiredFor(context.Background(), "admin"))
 }
 
 func TestPasskeyRequiredRoles_IsAuthCriticalAndKnown(t *testing.T) {

@@ -99,7 +99,7 @@ route ([[fresh-proof-reauth]]); the settings page ([[settings]]).
 2. A listed role whose only factor is a passkey the server cannot check, while passkeys are unavailable: the sign-in is refused with `403 passkey_unavailable`, and the policy does not apply. (test: backend/internal/server/passkeys_unavailable_test.go#TestPasskeysUnavailable_PasskeyOnlyNonAdminIsRefused)
 3. A listed role with a TOTP and no key: the code is verified, and a key must be registered before the session is whole. (test: backend/internal/server/handler_passkey_required_test.go#TestLogin_PasskeyRequiredRole_TOTPOnlyVerifiesThenRegistersAKey)
 4. The saver's own role is newly listed, the saver holds no key, and passkeys are unavailable: refused with a message that names `BASE_URL`. (test: backend/internal/server/handler_passkey_required_test.go#TestPatchSettings_PasskeyRequiredRoles_RefusalNamesBaseURLOnlyWhenPasskeysAreOff)
-5. The setting holds a damaged value: it reads as no roles. (src: backend/internal/domain/admin/service.go#Service.PasskeyRequiredRoles) No test in the paths read pins this case.
+5. The setting holds a damaged value: it reads as no roles. A read of the setting that fails is different: the sign-in is refused with `500 internal_error`, logged, before any session is written. The display readers (providers, signup status, warnings) still read a failed row as no roles. (src: backend/internal/domain/admin/service.go#Service.PasskeyRequiredRoles) No test in the paths read pins this case.
 
 ## Flows
 

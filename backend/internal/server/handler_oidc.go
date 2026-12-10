@@ -256,7 +256,11 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	// account is a plain user, and an unknown subject is never adopted onto an
 	// administrator (canAdoptByEmail), so anything else could not get through.
 	// A disabled administrator passes this and is refused by the upsert.
-	samlOn := s.adminSvc.SAMLEnabled(r.Context())
+	samlOn, err := s.adminSvc.ReadSAMLEnabled(r.Context())
+	if err != nil {
+		failInternal(err)
+		return
+	}
 	if samlOn {
 		role := user.RoleUser
 		if known, err := s.users.GetByOIDCSubject(r.Context(), claims.Subject); err == nil {
@@ -327,7 +331,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	// given a passkey-grade assertion (#616c): see signInSSO.
 	to, err := s.signInSSO(w, r, u, claims.AssertedMFA(), claims.AssertedPasskey(), claims.AuthenticatedAt())
 	if err != nil {
-		handleError(w, err)
+		failInternal(err)
 		return
 	}
 
