@@ -835,8 +835,10 @@ paths:
       description: >-
         Deletes the server-side session row the cookie points at and tells the
         browser to drop the cookie. Needs no credential, and answers 204 whether or
-        not a session existed. The cookie is dropped either way; if the session row
-        cannot be read or deleted the answer is 500 internal_error.
+        not a session existed. The cookie is dropped even when the delete fails; if
+        the session row cannot be deleted the answer is 500 internal_error. A row
+        that cannot be read is the 500 of every route, and the cookie is left as it
+        was.
       tags: ['Authentication']
       x-ghd-handler: handleLogout
       security: []
@@ -844,7 +846,7 @@ paths:
         '204':
           $ref: '#/components/responses/NoContent'
         '500':
-          description: The session row could not be read or deleted. The cookie is still cleared.
+          description: The session row could not be deleted. The cookie is still cleared. (A row that cannot be read is also a 500, from the session check on every route, with the cookie left as it was.)
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -1146,7 +1148,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '500':
-          description: A fault reading whether connections are on, or the allowed-apps list, is 500 server_error.
+          description: A fault finding the client, or in the token store or the rate limit while the token is issued, is 500 server_error.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/OAuthError'}
