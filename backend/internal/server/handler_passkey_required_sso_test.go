@@ -62,10 +62,14 @@ func TestOIDCCallback_PasskeyRequired(t *testing.T) {
 			func(t *testing.T, oh *oidcHarness, u user.User) { addKey(t, oh.harness, u.ID) },
 			"/login?sso_step=passkey", http.StatusForbidden, true},
 		{"an authenticator is verified first", true, nil,
-			func(t *testing.T, oh *oidcHarness, u user.User) { enrollMFA(t, context.Background(), oh.userSvc, u.ID) },
+			func(t *testing.T, oh *oidcHarness, u user.User) {
+				enrollMFA(t, context.Background(), oh.userStore, u.ID)
+			},
 			"/login?sso_step=verify_then_passkey_enroll", http.StatusForbidden, true},
 		{"an authenticator, provider already asserted MFA", true, []string{"mfa"},
-			func(t *testing.T, oh *oidcHarness, u user.User) { enrollMFA(t, context.Background(), oh.userSvc, u.ID) },
+			func(t *testing.T, oh *oidcHarness, u user.User) {
+				enrollMFA(t, context.Background(), oh.userStore, u.ID)
+			},
 			"/login?sso_step=passkey_enroll", http.StatusForbidden, true},
 		{"a role not listed goes straight in", false, nil, nil, "/", http.StatusOK, false},
 	}

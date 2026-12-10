@@ -24,12 +24,12 @@ import (
 //
 // :execrows plus a rows-affected check closes it at the one place both
 // callers already share.
-func TestClearMFA_ReportsNotFoundForANonexistentUser(t *testing.T) {
+func TestClearFactors_ReportsNotFoundForANonexistentUser(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
 	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
 
-	err := store.ClearMFA(context.Background(), uuid.New())
+	_, err := store.ClearFactors(context.Background(), uuid.New(), nil, user.ConnReasonMFAReset)
 
 	require.Error(t, err, "clearing MFA on an id that matches no row must fail, not silently succeed")
 	require.True(t, errors.Is(err, user.ErrNotFound), "got %v, want it to wrap user.ErrNotFound", err)

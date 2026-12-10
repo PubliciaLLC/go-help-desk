@@ -69,7 +69,7 @@ adding a migration ([[schema-changes]]); the Compose file ([[docker-and-compose]
 
 ## Edge cases
 
-1. A database at version 21 with no 1.3.0 activity, started on 1.3.0: applies migrations 22 to 78 and logs `from 21 to 78`. The test checks the newest embedded version, not the number 78. (test: backend/internal/database/migrate_report_test.go#TestMigrateReport_SaysWhatRan)
+1. A database at version 21 with no 1.3.0 activity, started on 1.3.0: applies migrations 22 to 80 and logs `from 21 to 80`. The test checks the newest embedded version, not the number 80. (test: backend/internal/database/migrate_report_test.go#TestMigrateReport_SaysWhatRan)
 2. A restart on a current database: logs `no migrations needed`. (test: backend/internal/database/migrate_report_test.go#TestMigrateReport_SaysWhatRan)
 3. A failed migration: `run` returns `running migrations:` and the server does not start. The upgrade notes say a failed migration can leave the database marked dirty, and tell the operator to restore the backup rather than continue. (src: backend/cmd/server/main.go#run) (doc: docs/upgrade-notes-1.3.0.md, section "Procedure")
 4. A 1.3.0 beta database that saw different numbers for the same features: the runner does not reapply lower numbers, and the upgrade notes say such a database must be rebuilt. (src: backend/internal/database/migrate.go#MigrateReport) (doc: docs/upgrade-notes-1.3.0.md, section "Migrations")

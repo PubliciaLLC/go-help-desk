@@ -34,23 +34,23 @@ func TestSettings_ReportWhetherASecretIsSetWithoutReturningIt(t *testing.T) {
 		return out
 	}
 
-	const flag = admin.KeyAttachmentReputationAPIKey + "_set"
+	const flag = admin.KeyAttachmentReputationPolySwarmKey + "_set"
 
 	t.Run("unset reads false", func(t *testing.T) {
 		got := read(t)
 		require.JSONEq(t, "false", string(got[flag]))
-		require.NotContains(t, got, admin.KeyAttachmentReputationAPIKey,
+		require.NotContains(t, got, admin.KeyAttachmentReputationPolySwarmKey,
 			"the key itself is never returned")
 	})
 
 	t.Run("a stored key reads true and is still not returned", func(t *testing.T) {
 		res, body := s.send(t, http.MethodPatch, "/api/v1/admin/settings",
-			map[string]any{admin.KeyAttachmentReputationAPIKey: "a-real-looking-key-0123456789"})
+			map[string]any{admin.KeyAttachmentReputationPolySwarmKey: "a-real-looking-key-0123456789"})
 		require.Equal(t, http.StatusNoContent, res.StatusCode, "%s", body)
 
 		got := read(t)
 		require.JSONEq(t, "true", string(got[flag]))
-		require.NotContains(t, got, admin.KeyAttachmentReputationAPIKey)
+		require.NotContains(t, got, admin.KeyAttachmentReputationPolySwarmKey)
 		require.NotContains(t, string(body), "a-real-looking-key",
 			"no response may carry the key back")
 
@@ -62,7 +62,7 @@ func TestSettings_ReportWhetherASecretIsSetWithoutReturningIt(t *testing.T) {
 
 	t.Run("whitespace is not a configured key", func(t *testing.T) {
 		res, _ := s.send(t, http.MethodPatch, "/api/v1/admin/settings",
-			map[string]any{admin.KeyAttachmentReputationAPIKey: "   "})
+			map[string]any{admin.KeyAttachmentReputationPolySwarmKey: "   "})
 		require.Equal(t, http.StatusNoContent, res.StatusCode)
 		require.JSONEq(t, "false", string(read(t)[flag]),
 			"an operator who pasted a stray space has not configured a key, and telling "+
@@ -71,7 +71,7 @@ func TestSettings_ReportWhetherASecretIsSetWithoutReturningIt(t *testing.T) {
 
 	t.Run("clearing it reads false again", func(t *testing.T) {
 		res, _ := s.send(t, http.MethodPatch, "/api/v1/admin/settings",
-			map[string]any{admin.KeyAttachmentReputationAPIKey: ""})
+			map[string]any{admin.KeyAttachmentReputationPolySwarmKey: ""})
 		require.Equal(t, http.StatusNoContent, res.StatusCode)
 		require.JSONEq(t, "false", string(read(t)[flag]))
 	})

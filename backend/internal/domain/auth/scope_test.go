@@ -197,8 +197,9 @@ func TestFullAccessRequiresEveryScopeListed(t *testing.T) {
 
 // #371: the audit log is written only by the running server, so no machine
 // credential may hold audit:write. It is refused at creation, offered by no
-// picker, cannot be passed on by a credential that holds it, and grants
-// nothing if a row already carries it.
+// picker, cannot be granted to a credential that could create credentials (a
+// credential cannot create credentials, see the machine-credential refusals), and
+// grants nothing if a row already carries it.
 func TestAuditHasNoWriteScope(t *testing.T) {
 	all := scopeStrings(auth.All())
 	require.Contains(t, all, "audit:read")
@@ -207,9 +208,6 @@ func TestAuditHasNoWriteScope(t *testing.T) {
 	err := auth.ValidateScopes([]string{"tickets:read", "audit:write"})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "audit:write", "the error must name the offending scope")
-
-	_, ok := auth.Subset([]string{"audit:write"}, []string{"audit:write"})
-	require.False(t, ok, "a credential holding audit:write must not pass it on")
 }
 
 // ScopesForRole is the most a key owned by that role may carry (#450). The
@@ -292,8 +290,6 @@ func TestRequesterSearchScope(t *testing.T) {
 		err := auth.ValidateScopes([]string{"requester_search:write"})
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "requester_search:write")
-		_, ok := auth.Subset([]string{"requester_search:write"}, []string{"requester_search:write"})
-		require.False(t, ok)
 	})
 
 	// Rule 4: no wildcard, and a key that exists today must not gain free-text
@@ -324,11 +320,5 @@ func TestRequesterSearchScope(t *testing.T) {
 		require.NoError(t, auth.WithinRole("staff", []string{scope}))
 		require.Error(t, auth.WithinRole("user", []string{scope}))
 		require.Error(t, auth.WithinRole("", []string{scope}))
-	})
-
-	// A credential cannot pass on a search permission it does not hold.
-	t.Run("a credential cannot mint it for itself", func(t *testing.T) {
-		_, ok := auth.Subset([]string{"credentials:write", "tickets:write"}, []string{scope})
-		require.False(t, ok)
 	})
 }

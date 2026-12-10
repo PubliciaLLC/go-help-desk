@@ -23,7 +23,3 @@ func viewerOfActor(a ticket.Actor) viewer.Viewer {
 func addLinkAs(svc *ticket.Service, ctx context.Context, src, dst uuid.UUID, lt ticket.LinkType, a ticket.Actor) error {
 	return svc.AddLink(ctx, viewerOfActor(a), src, dst, lt, a)
 }
-
-func resolveAsDuplicateAs(svc *ticket.Service, ctx context.Context, src, dst uuid.UUID, notes string, a ticket.Actor) (ticket.Ticket, error) {
-	return svc.ResolveAsDuplicate(ctx, viewerOfActor(a), src, dst, notes, a)
-}

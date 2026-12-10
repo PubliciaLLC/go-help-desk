@@ -119,20 +119,6 @@ func (s *Service) PatchFieldDef(ctx context.Context, id uuid.UUID, p FieldDefPat
 	})
 }
 
-// UpdateFieldDef replaces the definition with def, under the same rules and the
-// same audit as PatchFieldDef.
-//
-// Deprecated: the routes use PatchFieldDef, which applies a patch to the row as
-// it is under the lock; this takes a whole definition read earlier. It stays
-// because tests call it.
-func (s *Service) UpdateFieldDef(ctx context.Context, def FieldDef, actorID *uuid.UUID) error {
-	_, err := s.change(ctx, def.ID, actorID, func(cur FieldDef) FieldDef {
-		def.CreatedAt = cur.CreatedAt
-		return def
-	})
-	return err
-}
-
 func (s *Service) change(ctx context.Context, id uuid.UUID, actor *uuid.UUID, apply func(cur FieldDef) FieldDef) (FieldDef, error) {
 	return s.store.UpdateFieldDef(ctx, id, func(cur FieldDef, held Held) (FieldDef, []audit.Entry, error) {
 		next := apply(cur)
@@ -551,17 +537,6 @@ func refusal(def FieldDef, value string, reason Reason) error {
 		return Invalid(fmt.Sprintf("value %q is not a number for field %q", value, def.Name))
 	}
 	return Invalid(fmt.Sprintf("value %q is not a valid option for field %q", value, def.Name))
-}
-
-// SetValue is WriteValues for one field, so it takes the same lock on the
-// definition: a write that skipped it could land between an admin change's check
-// and its commit.
-//
-// Deprecated: nothing in production calls it any more; the routes write through
-// SetValues and creation through SetCreationValues. It stays because tests call
-// it, and CLAUDE.md asks that nothing be removed without a deprecation first.
-func (s *Service) SetValue(ctx context.Context, ticketID, fieldDefID uuid.UUID, value string) error {
-	return s.WriteValues(ctx, ticketID, map[uuid.UUID]string{fieldDefID: value})
 }
 
 // WriteValues stores values for several fields of one ticket, all or none: every

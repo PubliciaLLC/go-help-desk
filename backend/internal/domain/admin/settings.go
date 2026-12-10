@@ -133,56 +133,6 @@ const (
 	// and raises nothing.
 	KeySLAAlertsEnabled = "sla_alerts_enabled"
 
-	// Deprecated: replaced by the per-provider settings below, and read by
-	// nothing.
-	//
-	// These named VirusTotal because it was the only service considered. There
-	// are now four, each with its own toggle and its own key, so a key called
-	// "attachment_vt_api_key" holding a MetaDefender key would be a lie in the
-	// settings table.
-	//
-	// Note this pair was superseded twice: first by
-	// KeyAttachmentReputationProvider and KeyAttachmentReputationAPIKey, which
-	// are themselves now deprecated a few lines below. Pointing a reader at a
-	// replacement that is also dead is worse than pointing at nothing, so this
-	// names the live settings instead.
-	//
-	// Kept declared for one release rather than deleted outright. An instance
-	// that set either still has the row, and a constant that no longer exists
-	// makes that row unexplainable to the next person who finds it. They are
-	// removed, with a migration that deletes the rows, in the release after
-	// this one.
-	//
-	// Nothing reads them. An operator who set a VirusTotal key before this
-	// change has to paste it into the new field, which is stated in the
-	// release notes; silently copying a secret from one key to another is not
-	// something to do on somebody's behalf.
-	KeyAttachmentVTLookup = "attachment_vt_lookup"  // Deprecated: unused.
-	KeyAttachmentVTAPIKey = "attachment_vt_api_key" // Deprecated: unused.
-
-	// Deprecated: replaced by the seven per-provider settings below, and read
-	// by nothing.
-	//
-	// One selected provider could not express the thing operators actually
-	// wanted — two services answering different questions about the same file
-	// — and the single key it went with destroyed the key you had already
-	// pasted every time you switched. Worse, it carried a state that could not
-	// be refused: a commercial provider selected with no key was "configured"
-	// and silently did nothing.
-	//
-	// Kept declared for one release rather than deleted outright, exactly as
-	// the attachment_vt_* pair above is. An instance that set either still has
-	// the row, and a constant that no longer exists makes that row
-	// unexplainable to the next person who finds it. They are removed, with a
-	// migration that deletes the rows, in the release after this one.
-	//
-	// Nothing reads them. An operator who configured a provider and a key
-	// before this change has to re-enter that key against the provider they
-	// want, which is stated in the release notes; silently copying a secret
-	// from one key to another is not something to do on somebody's behalf.
-	KeyAttachmentReputationProvider = "attachment_reputation_provider" // Deprecated: unused.
-	KeyAttachmentReputationAPIKey   = "attachment_reputation_api_key"  // Deprecated: unused.
-
 	// Whether this instance asks each reputation service about a quarantined
 	// attachment's SHA-256, and the key it asks with.
 	//
@@ -684,10 +634,6 @@ func settingPolicy() map[string]SettingPolicy {
 		KeyReopenWindowDays: session, KeyReopenTargetStatusName: session,
 		KeySiteName: session, KeySiteShortName: session,
 		KeyClosedReopenPolicy: session, KeyAuditMaskRequesterNames: session,
-		// The two deprecated reputation settings read by nothing, still
-		// writable and (the keys) still never shown.
-		KeyAttachmentVTLookup: session, KeyAttachmentVTAPIKey: secret(WriterSession),
-		KeyAttachmentReputationProvider: session, KeyAttachmentReputationAPIKey: secret(WriterSession),
 		KeyAttachmentReputationVirusTotalEnabled: session, KeyAttachmentReputationVirusTotalKey: secret(WriterSession),
 		KeyAttachmentReputationMetaDefenderEnabled: session, KeyAttachmentReputationMetaDefenderKey: secret(WriterSession),
 		KeyAttachmentReputationPolySwarmEnabled: session, KeyAttachmentReputationPolySwarmKey: secret(WriterSession),

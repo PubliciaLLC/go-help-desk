@@ -50,8 +50,8 @@ func newWarnFixture(t *testing.T, h *harness) warnFixture {
 		elsewhere: h.mkField(t, "Elsewhere", customfield.FieldTypeText, nil, 9),
 	}
 	f.retired = f.selectF
-	f.inactive.Active = false
-	require.NoError(t, h.customFieldSvc.UpdateFieldDef(ctx, f.inactive, nil))
+	_, err := h.customFieldSvc.PatchFieldDef(ctx, f.inactive.ID, customfield.FieldDefPatch{Active: new(bool)}, nil)
+	require.NoError(t, err)
 	code, body := h.patchField(t, f.selectF.ID, map[string]any{"options": []string{"red", "blue"}, "retired_options": []string{"green"}})
 	require.Equal(t, http.StatusOK, code, string(body))
 	return f

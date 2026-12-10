@@ -32,7 +32,7 @@ func TestFollowUpLink_OnlyTheFollowUpActionMarksIt(t *testing.T) {
 	t.Run("requester follow-up", func(t *testing.T) {
 		h := newHarness(t)
 		orig := closedWithEverything(t, h)
-		_, err := h.svc.CreateRequesterFollowUp(ctx, orig.ID, "GHD", ticket.ChannelWeb, reporterActor(orig), openAlways)
+		_, err := requesterFollowUp(h, ctx, orig.ID, "GHD", ticket.ChannelWeb, reporterActor(orig), openAlways)
 		require.NoError(t, err)
 		require.True(t, h.store.links[orig.ID][0].FollowUp)
 	})
@@ -55,9 +55,9 @@ func TestRequesterFollowUp_OnlyAFollowUpLinkUsesUpTheOne(t *testing.T) {
 	require.NoError(t, addLinkAs(h.svc, ctx, orig.ID, other.ID, ticket.LinkParentChild,
 		ticket.Actor{UserID: ptr(uuid.New()), Role: user.RoleStaff}))
 
-	_, err := h.svc.CreateRequesterFollowUp(ctx, orig.ID, "GHD", ticket.ChannelWeb, reporterActor(orig), openAlways)
+	_, err := requesterFollowUp(h, ctx, orig.ID, "GHD", ticket.ChannelWeb, reporterActor(orig), openAlways)
 	require.NoError(t, err)
-	_, err = h.svc.CreateRequesterFollowUp(ctx, orig.ID, "GHD", ticket.ChannelWeb, reporterActor(orig), openAlways)
+	_, err = requesterFollowUp(h, ctx, orig.ID, "GHD", ticket.ChannelWeb, reporterActor(orig), openAlways)
 	require.ErrorIs(t, err, ticket.ErrFollowUpExists)
 }
 
@@ -79,7 +79,7 @@ func TestFollowUp_ARefusedRequestTakesNoTrackingNumber(t *testing.T) {
 			}
 			return x
 		}
-		_, err := h.svc.CreateRequesterFollowUp(ctx, orig.ID, "GHD", ticket.ChannelWeb, reporterActor(orig), openAlways)
+		_, err := requesterFollowUp(h, ctx, orig.ID, "GHD", ticket.ChannelWeb, reporterActor(orig), openAlways)
 		require.ErrorIs(t, err, ticket.ErrFollowUpExists)
 		require.Zero(t, h.store.seq, "the loser must not consume a number")
 	})
@@ -94,7 +94,7 @@ func TestFollowUp_ARefusedRequestTakesNoTrackingNumber(t *testing.T) {
 			}
 			return x
 		}
-		_, err := h.svc.CreateRequesterFollowUp(ctx, orig.ID, "GHD", ticket.ChannelWeb, reporterActor(orig), openAlways)
+		_, err := requesterFollowUp(h, ctx, orig.ID, "GHD", ticket.ChannelWeb, reporterActor(orig), openAlways)
 		require.ErrorIs(t, err, ticket.ErrNotClosed)
 		require.Zero(t, h.store.seq)
 	})
@@ -102,7 +102,7 @@ func TestFollowUp_ARefusedRequestTakesNoTrackingNumber(t *testing.T) {
 	t.Run("a winner still gets the next number", func(t *testing.T) {
 		h := newHarness(t)
 		orig := closedWithEverything(t, h)
-		got, err := h.svc.CreateRequesterFollowUp(ctx, orig.ID, "GHD", ticket.ChannelWeb, reporterActor(orig), openAlways)
+		got, err := requesterFollowUp(h, ctx, orig.ID, "GHD", ticket.ChannelWeb, reporterActor(orig), openAlways)
 		require.NoError(t, err)
 		require.EqualValues(t, 1, h.store.seq)
 		require.Contains(t, string(got.TrackingNumber), "-000001")
@@ -177,7 +177,7 @@ func TestCreate_OnlyAFollowUpRaisesAFollowUpEvent(t *testing.T) {
 		tk, _ := guestTicket(t, h)
 		require.NoError(t, h.svc.Close(ctx, tk.ID, staff))
 		h.dispatcher.events = nil
-		_, err := h.svc.CreateRequesterFollowUp(ctx, tk.ID, "GHD", ticket.ChannelGuest, guestActor, openAlways)
+		_, err := requesterFollowUp(h, ctx, tk.ID, "GHD", ticket.ChannelGuest, guestActor, openAlways)
 		require.NoError(t, err)
 		require.True(t, lastEventOfType(t, h, notification.EventTicketCreated).FollowUp)
 	})
@@ -211,7 +211,7 @@ func TestFollowUpOf(t *testing.T) {
 	t.Run("the follow-up", func(t *testing.T) {
 		h := newHarness(t)
 		orig := closedWithEverything(t, h)
-		made, err := h.svc.CreateRequesterFollowUp(ctx, orig.ID, "GHD", ticket.ChannelWeb, reporterActor(orig), openAlways)
+		made, err := requesterFollowUp(h, ctx, orig.ID, "GHD", ticket.ChannelWeb, reporterActor(orig), openAlways)
 		require.NoError(t, err)
 		got, err := h.svc.FollowUpOf(ctx, orig.ID, seeAll)
 		require.NoError(t, err)

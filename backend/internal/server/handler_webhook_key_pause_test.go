@@ -24,13 +24,6 @@ import (
 
 const hooksPath = "/api/v1/admin/webhooks"
 
-func (h *harness) adminKeyID(t *testing.T) uuid.UUID {
-	t.Helper()
-	k, err := h.authStore.GetByHash(context.Background(), auth.HashToken(h.adminKey))
-	require.NoError(t, err)
-	return k.ID
-}
-
 // mintAdminKey makes a second administrator key, so a test can revoke or expire
 // the key a hook is tied to without losing the harness's own.
 func (h *harness) mintAdminKey(t *testing.T, scopes ...string) (raw string, id uuid.UUID) {

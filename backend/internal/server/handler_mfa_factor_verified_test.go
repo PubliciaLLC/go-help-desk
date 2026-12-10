@@ -214,7 +214,7 @@ func TestMFA_ConfirmReChecksEvenWhenTheSessionSurvives(t *testing.T) {
 	var staged map[string]string
 	require.NoError(t, json.Unmarshal(body, &staged))
 
-	enrollMFA(t, ctx, h.userSvc, h.staffID) // the factor appears; no session ends
+	enrollMFA(t, ctx, h.userStore, h.staffID) // the factor appears; no session ends
 	before, err := h.userSvc.GetByID(ctx, h.staffID)
 	require.NoError(t, err)
 
