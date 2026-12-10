@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math"
@@ -59,13 +60,22 @@ func refund(ctx context.Context, cs []registerCharge) {
 // metadata create nothing and so cost nothing: their attempt is refunded.
 func (s *Server) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	if !s.connectionsEffective(ctx) {
+	on, err := s.connectionsState(ctx)
+	if err != nil {
+		oauthConnectionsFault(ctx, w, err)
+		return
+	}
+	if !on {
 		oauthNotFound(w, r)
 		return
 	}
-	allow, ok := s.redirectAllowList(ctx)
-	if !ok {
+	allow, err := s.redirectAllowList(ctx)
+	if errors.Is(err, errAllowListUnusable) {
 		oauthNotFound(w, r)
+		return
+	}
+	if err != nil {
+		oauthConnectionsFault(ctx, w, err)
 		return
 	}
 
@@ -139,22 +149,29 @@ func (s *Server) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {
 	oauthJSON(w, http.StatusCreated, body)
 }
 
-// redirectAllowList reads mcp_connection_redirect_hosts. ok is false when it
-// cannot be read or parsed: an unreadable restriction must never become no
-// restriction, so the caller answers "unavailable". The log names the setting
-// and never its value.
-func (s *Server) redirectAllowList(ctx context.Context) (connection.AllowList, bool) {
+// errAllowListUnusable is the allow-list that is stored but does not parse. The
+// endpoints answer "unavailable" for it: a setting someone must fix, not a fault.
+var errAllowListUnusable = errors.New("the redirect allow-list cannot be parsed")
+
+// redirectAllowList reads mcp_connection_redirect_hosts. An unreadable
+// restriction must never become no restriction, so a read that fails or a value
+// that does not parse is an error and the caller refuses: errAllowListUnusable for
+// the value (the caller answers "unavailable"), anything else for a fault (the
+// caller answers 500). The log names the setting and never its value.
+func (s *Server) redirectAllowList(ctx context.Context) (connection.AllowList, error) {
 	raw, present, err := s.adminSvc.MCPConnectionRedirectHosts(ctx)
-	if err == nil {
-		var list connection.AllowList
-		list, err = connection.ParseAllowList(raw, present)
-		if err == nil {
-			return list, true
-		}
+	if err != nil {
+		slog.ErrorContext(ctx, "reading the redirect allow-list failed; MCP connections refused",
+			"setting", admin.KeyMCPConnectionRedirectHosts, "error", err)
+		return connection.AllowList{}, fmt.Errorf("reading the redirect allow-list: %w", err)
 	}
-	slog.ErrorContext(ctx, "MCP connections are unavailable: the redirect allow-list cannot be read; fix or clear the setting",
-		"setting", admin.KeyMCPConnectionRedirectHosts, "error", err)
-	return connection.AllowList{}, false
+	list, err := connection.ParseAllowList(raw, present)
+	if err != nil {
+		slog.ErrorContext(ctx, "MCP connections are unavailable: the redirect allow-list cannot be parsed; fix or clear the setting",
+			"setting", admin.KeyMCPConnectionRedirectHosts, "error", err)
+		return connection.AllowList{}, fmt.Errorf("%w: %w", errAllowListUnusable, err)
+	}
+	return list, nil
 }
 
 // readRegistration reads and decodes the body. Unknown members are ignored

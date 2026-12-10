@@ -2384,8 +2384,8 @@ paths:
         grant_types, response_types and token_endpoint_auth_method are replaced by the
         server's values. When the administrator has set a list of apps that may connect
         (mcp_connection_redirect_hosts), a redirect URI outside it is 400
-        invalid_redirect_uri, and a list that cannot be read answers 404 like a feature
-        that is off. Registering identical metadata again (loopback ports ignored)
+        invalid_redirect_uri, and a list that does not parse answers 404 like a feature
+        that is off; a list that cannot be read is 500 server_error. Registering identical metadata again (loopback ports ignored)
         returns the same client_id. Limits per client address (a /64 for IPv6): 20 new
         registrations an hour per address and name, and 200 an hour per address; a
         refusal is 429 temporarily_unavailable with Retry-After. At most 1,000
@@ -2415,7 +2415,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/OAuthError'}
         '404':
-          description: Connections are not available on this help desk, or the list of allowed apps cannot be read.
+          description: Connections are not available on this help desk, or the list of allowed apps does not parse (a read that fails is 500 server_error).
           content:
             application/json:
               schema: {$ref: '#/components/schemas/OAuthError'}

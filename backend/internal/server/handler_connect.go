@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -111,13 +112,24 @@ func (s *Server) expireConnectCookie(w http.ResponseWriter) {
 // is not so it has written the answer.
 func (s *Server) connectOpen(w http.ResponseWriter, r *http.Request) (connection.AllowList, bool) {
 	ctx := r.Context()
-	if !s.connectionsEffective(ctx) {
+	on, err := s.connectionsState(ctx)
+	if err != nil {
+		slog.ErrorContext(ctx, "reading whether MCP connections are on failed", "error", err)
+		Error(w, http.StatusInternalServerError, "internal_error", "an internal error occurred")
+		return connection.AllowList{}, false
+	}
+	if !on {
 		connectUnavailable(w)
 		return connection.AllowList{}, false
 	}
-	allow, ok := s.redirectAllowList(ctx)
-	if !ok {
+	allow, err := s.redirectAllowList(ctx)
+	if errors.Is(err, errAllowListUnusable) {
 		connectUnavailable(w)
+		return connection.AllowList{}, false
+	}
+	if err != nil {
+		slog.ErrorContext(ctx, "reading the redirect allow-list failed", "error", err)
+		Error(w, http.StatusInternalServerError, "internal_error", "an internal error occurred")
 		return connection.AllowList{}, false
 	}
 	if a := authmw.GetActor(r); a != nil && a.Machine {

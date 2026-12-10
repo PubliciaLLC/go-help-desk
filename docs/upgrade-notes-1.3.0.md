@@ -377,6 +377,8 @@ Each bullet is marked as in *API hardening*: **From 1.2** means a 1.2.x install 
 
 ### MCP connections: people connect their own AI assistant (new in 1.3.0)
 
+- (Beta only) A fault reading whether connections are on, or reading the allowed-apps list, is `500 server_error` on the OAuth endpoints (`500 internal_error` on the consent routes), not `404` or the unavailable page. A list that does not parse is still unavailable.
+
 Any person, a requester included, can approve an AI assistant (Claude, ChatGPT, Cursor, VS Code, MCP Inspector, a script) in the browser. The assistant gets its **own token**, which lasts an hour, is refreshed by the app and can be revoked, and acts as that person with exactly their access, on `/mcp` only. Nothing is shared: no cookie, no API key. The full specification is *API → MCP connections: OAuth authorization code with PKCE*. **It is off after an upgrade and on for a fresh install**, and the post-upgrade wizard has a step for it.
 
 Each bullet is marked as in *API hardening*: **From 1.2** means a 1.2.x install meets it, **Beta only** means it exists only in 1.3.0 beta builds that never shipped as a release.

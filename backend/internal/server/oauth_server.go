@@ -90,7 +90,12 @@ func oauthNotFound(w http.ResponseWriter, _ *http.Request) {
 // oauthMethodNotAllowed is 405 for a known path with the wrong method, but only
 // while connections are effective: while off, every method is 404.
 func (s *Server) oauthMethodNotAllowed(w http.ResponseWriter, r *http.Request) {
-	if !s.connectionsEffective(r.Context()) {
+	on, err := s.connectionsState(r.Context())
+	if err != nil {
+		oauthConnectionsFault(r.Context(), w, err)
+		return
+	}
+	if !on {
 		oauthNotFound(w, r)
 		return
 	}

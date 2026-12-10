@@ -8688,6 +8688,11 @@ any one fails:
   a person should be told.
 - The metadata, register and token endpoints answer `404`.
 - `/oauth/revoke` keeps working: removing access is always allowed.
+
+A switch that **cannot be read** is not off. Metadata, register, token and
+authorize answer `500` `{"error": "server_error"}` (authorize as JSON, with no
+redirect and no cookie), and the consent routes answer `500 internal_error`; each
+is logged at `ERROR`. Revoke keeps working.
 - Connection tokens are refused on `/mcp`: a plain `401`, with no
   `resource_metadata`. While `mcp_enabled` is off the answer on `/mcp` is the plain
   `404` every caller gets, a token's included, and nothing is revoked.
@@ -8922,10 +8927,11 @@ The help suggests `https://claude.ai/api/mcp/auth_callback`,
 `https://claude.com/api/mcp/auth_callback`,
 `https://chatgpt.com/connector_platform_oauth_redirect` and `localhost`.
 
-**The list fails closed.** If the stored value cannot be read or parsed,
-register, authorize and approve all answer **unavailable**, and the server
-logs at `ERROR` naming the setting. An unreadable restriction must never
-become no restriction.
+**The list fails closed.** If the stored value does not parse, register,
+authorize and approve all answer **unavailable**, and the server logs at `ERROR`
+naming the setting. If the read itself fails, the answer is the `500` server
+fault of *Turned off*. Either way an unreadable restriction never becomes no
+restriction.
 
 #### The authorization request (`GET /oauth/authorize`)
 
@@ -8935,7 +8941,7 @@ error by itself, and never to an address it has not vetted.
 1. **Errors shown on the page.** Never redirected. The browser goes to
    `/connect?error=<code>`, which says what went wrong and offers nothing to
    continue. `<code>` is one of a fixed list:
-   - `unavailable`: the feature is off, or the allow-list is unreadable;
+   - `unavailable`: the feature is off, or the allow-list does not parse;
    - `rate_limited`: 60 a minute per address (/64 for IPv6), or this address
      already holds 10 live pending requests for this app, or 100 in all, or
      the table holds 100,000 live rows (below);
