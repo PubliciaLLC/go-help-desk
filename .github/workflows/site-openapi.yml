@@ -139,6 +139,10 @@ jobs:
           cache-dependency-path: backend/go.sum
       - name: Spec tests
         working-directory: backend
+        env:
+          # No database here on purpose (see the unit-test step in ci.yml); none of
+          # the selected tests need one, and a future one must not break publishing.
+          TEST_DATABASE_OPTIONAL: "1"
         run: go test -count=1 -run 'TestOpenAPISpec|TestDiffRoutes|TestCallerSentence' ./internal/server
 
   publish:

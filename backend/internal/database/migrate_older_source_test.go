@@ -3,9 +3,9 @@ package database
 import (
 	"context"
 	"database/sql"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil/dbenv"
 	"io/fs"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -85,10 +85,7 @@ func olderMigrationFiles(t *testing.T, max uint) fs.FS {
 // without TEST_DATABASE_URL, like every database test.
 func scratchMigrateDB(t *testing.T) string {
 	t.Helper()
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL not set — skipping integration test")
-	}
+	dsn := dbenv.URL(t)
 	name := "ghd_olderbin_" + strings.ReplaceAll(uuid.NewString()[:8], "-", "")
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)

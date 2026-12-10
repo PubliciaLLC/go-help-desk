@@ -227,7 +227,7 @@ func TestPatchUser_RefusedRequestChangesNothing(t *testing.T) {
 // Refusals that depend on the database's state, not the body, are also found
 // before the first write (#419): a last-administrator guard and a taken email.
 func TestPatchUser_LastAdminRefusalClearsNothingFirst(t *testing.T) {
-	h, cleanup := newHarness(t)
+	h, cleanup := newSoleAdminHarness(t, true)
 	defer cleanup()
 	ctx := context.Background()
 	requireSoleAdministrator(t, h)

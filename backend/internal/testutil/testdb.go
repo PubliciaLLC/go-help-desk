@@ -5,7 +5,7 @@ package testutil
 import (
 	"context"
 	"database/sql"
-	"os"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil/dbenv"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -26,10 +26,7 @@ type DB struct {
 // Call t.Cleanup on the returned closer.
 func NewDB(t *testing.T) (*DB, func()) {
 	t.Helper()
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL not set — skipping integration test")
-	}
+	dsn := dbenv.URL(t)
 
 	ctx := context.Background()
 	pool, err := database.New(ctx, dsn, "go-help-desk-test")

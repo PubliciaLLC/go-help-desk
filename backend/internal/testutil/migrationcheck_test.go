@@ -5,9 +5,9 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil/dbenv"
 	"io/fs"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -34,10 +34,7 @@ func testCtx(t *testing.T) context.Context {
 // it writes cannot disturb, or be disturbed by, any other package's run.
 func freshDSN(t *testing.T) string {
 	t.Helper()
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL not set — skipping integration test")
-	}
+	dsn := dbenv.URL(t)
 	name := "ghd_migcheck_" + strings.ReplaceAll(uuid.NewString()[:8], "-", "")
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)

@@ -2,8 +2,8 @@ package userstore_test
 
 import (
 	"context"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil/dbenv"
 	"net/url"
-	"os"
 	"testing"
 	"time"
 
@@ -290,7 +290,7 @@ func TestEnableMFAIfStillEnrolled_ResetWins(t *testing.T) {
 // results shows it, so the property is asserted.
 func requireOwnDatabase(t *testing.T, db *testutil.DB) {
 	t.Helper()
-	u, err := url.Parse(os.Getenv("TEST_DATABASE_URL"))
+	u, err := url.Parse(dbenv.URL(t))
 	require.NoError(t, err)
 	var current string
 	require.NoError(t, db.SQL.QueryRow(`SELECT current_database()`).Scan(&current))
