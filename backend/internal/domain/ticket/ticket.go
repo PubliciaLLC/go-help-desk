@@ -822,37 +822,8 @@ func closedRefusal(status Status) error {
 	return nil
 }
 
-// CanUserUpdate returns nil if the actor may modify this ticket.
-// Rules:
-//   - Admins and staff: always allowed (staff permission scoping is enforced
-//     at the service layer, not here).
-//   - Users: allowed only on their own tickets, and only while the ticket is
-//     not Closed. If the ticket is Resolved, the reopen window must not have
-//     expired.
-func CanUserUpdate(t Ticket, u user.User, status Status, reopenWindowDays int) error {
-	if u.Role == user.RoleAdmin || u.Role == user.RoleStaff {
-		return nil
-	}
-	// User role from here down.
-
-	// Ownership. This comment promised the rule for a long time while the code
-	// did not implement it, and the HTTP layer did not compensate: a reporting
-	// user could post into any ticket by id. The handlers now gate on
-	// visibility too, and this is the second line — a domain rule its callers
-	// already believed they were getting.
-	//
-	// A guest ticket has no reporter user, so no signed-in reporting user owns
-	// it.
-	if t.ReporterUserID == nil || *t.ReporterUserID != u.ID {
-		return ErrForbidden
-	}
-
-	return lifecycleAllowsReply(t, status, reopenWindowDays)
-}
-
 // CanAccessUpdate is the reply door's rule for one ticket, as the persona the
-// caller reaches it by (a: the Access the per-ticket check gave). It replaces
-// CanUserUpdate there. Staff and administrators are not asked (scope was decided
+// caller reaches it by (a: the Access the per-ticket check gave). Staff and administrators are not asked (scope was decided
 // by Access). A copy is asked the lifecycle rule like a requester, but a copy
 // at read is refused: copies that cannot write are refused here, before any
 // lifecycle check, so a read-only copy learns nothing about the ticket's state.
@@ -874,7 +845,8 @@ func CanAccessUpdate(t Ticket, a Access, status Status, reopenWindowDays int) er
 	return ErrForbidden
 }
 
-// CanGuestUpdate is CanUserUpdate without the ownership comparison.
+// CanGuestUpdate is the lifecycle rule for a guest reply: the rules that hold
+// whoever is asking, with no ownership comparison.
 //
 // A guest holds a token that names one ticket, so ownership was decided before
 // this is reached — there is nothing here to compare, since a guest ticket has
@@ -882,7 +854,7 @@ func CanAccessUpdate(t Ticket, a Access, status Status, reopenWindowDays int) er
 // closed to the customer who opened it too, and the reopen window does not
 // widen because the reply arrived by link rather than by login.
 //
-// Separate from CanUserUpdate rather than a flag on Actor because skipping an
+// Separate from CanAccessUpdate rather than a flag on Actor because skipping an
 // ownership check is not something a caller should be able to ask for by
 // setting a struct field. One function, one call site.
 func CanGuestUpdate(t Ticket, status Status, reopenWindowDays int) error {
@@ -905,25 +877,6 @@ func lifecycleAllowsReply(t Ticket, status Status, reopenWindowDays int) error {
 		if time.Now().After(deadline) {
 			return ErrReopenWindowClosed
 		}
-	}
-	return nil
-}
-
-// CanAssign returns nil if the actor with the given role may set or clear a
-// ticket's assignee.
-//
-// DESIGN.md gives assignment to Staff ("Assign tickets to any staff member or
-// group"); the User row covers creating, viewing and updating their own
-// tickets and says nothing about assignment. Being able to see a ticket is a
-// separate question from being able to direct work on it — the subtree
-// middleware answers the first, this answers the second.
-//
-// Deliberately a predicate rather than a check inside Service.Assign: routing
-// rules auto-assign on create via SystemActor, and authorisation belongs to
-// the caller, as it does for CanTransitionStatus.
-func CanAssign(role user.Role) error {
-	if role == user.RoleUser {
-		return ErrForbidden
 	}
 	return nil
 }

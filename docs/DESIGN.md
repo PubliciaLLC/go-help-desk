@@ -369,8 +369,8 @@ it.)
   (`400`, as for a direct submission). What is kept still passes the creation
   rule a requester has (`requesterClassificationOpen`). Staff follow-ups are
   unchanged (`ticket.Service.CreateRequesterFollowUpKeeping`, with the levels as
-  its `catalogue.Levels` argument; the older `CreateRequesterFollowUp` is
-  deprecated and kept for one release).
+  its `catalogue.Levels` argument; the older `CreateRequesterFollowUp` was
+  removed before 1.3.0 shipped).
 - **Catalogue answers, in one table** (`200 []` is "nothing here" everywhere):
 
   | Caller | Categories | Types | Items |
@@ -1057,8 +1057,7 @@ they attempt answers `403` (owner default, R0 Q1).
   site that decides the side reads that method: the reply's side, the reopen rule,
   `FromRequester`, the SLA first response, the follow-up rule and the Closed
   lock (`refuseRequesterOnClosed`, which locks by the requester side for all
-  three callers, reply and attachment paths included). The `CanUserUpdate`
-  callers move to `CanAccessUpdate`.
+  three callers, reply and attachment paths included).
 - **A reply's side is recorded, not derived (R0 M7).** `ticket_replies.by_cc` is
   set when the reply is written and never changed. The side of a past reply, the
   "awaiting reply" term and the label read it. `cc_id` stays as the link for
@@ -5574,7 +5573,7 @@ is nothing for a guest to change to reach a different ticket. Which types are ac
 
 Every attachment upload — authenticated or guest — is authorized the same
 way a reply is (`CanUploadAttachment` / `CanGuestUploadAttachment`, reusing
-`CanUserUpdate` / `CanGuestUpdate`): a reporting user must own the ticket,
+`CanAccessUpdate` / `CanGuestUpdate`): a reporting user must own the ticket,
 and neither a Closed ticket nor a Resolved one past its reopen window
 accepts a new attachment from anybody but staff or an admin. A Closed ticket is
 read-only to **every requester** (#349): a guest's upload is refused with the
@@ -10497,8 +10496,7 @@ the table where a handler or a tool used to compare roles
 words, a session-only cell answers `session_required` to a machine credential,
 and own, in-scope and gated cells pass to the object check or the setting reader
 that already decides them; `RequireWith` asks the gate too). The domain rules
-that already take the role (`CanTransitionStatus`, `CanAssign`,
-`IncludeInternalFor`, `ReplyRecipient`, …) stay, named in the table as what
+that already take the role (`CanTransitionStatus`, `ReplyRecipient`, …) stay, named in the table as what
 enforces the cell. The package imports `viewer` and `auth` (for a tool's scope).
 It is not the v3 custom-roles feature: there is no storage, no editor, and the
 built-in roles are the only personas.
@@ -11506,7 +11504,7 @@ raises into the transaction's collector; none dispatches after the commit.
 
 | Producer (who calls it) | Kinds it raises | What the event carries |
 | --- | --- | --- |
-| `create` (REST and guest `POST` ticket, MCP `create_ticket`, `CreateFollowUp`, `CreateRequesterFollowUp`) | `ticket.created`; plus `ticket.assigned` when routing picked someone (REST create, REST follow-up and guest follow-up only; guest create, MCP `create_ticket` and MCP `create_follow_up` pass no candidates) | Recipient = guest address and the guest-link flag for a guest. For routing, the `RoutedAssignment` flag (below). |
+| `create` (REST and guest `POST` ticket, MCP `create_ticket`, `CreateFollowUp`, `CreateRequesterFollowUpKeeping`) | `ticket.created`; plus `ticket.assigned` when routing picked someone (REST create, REST follow-up and guest follow-up only; guest create, MCP `create_ticket` and MCP `create_follow_up` pass no candidates) | Recipient = guest address and the guest-link flag for a guest. For routing, the `RoutedAssignment` flag (below). |
 | same, follow-up only | `ticket.linked` **on the original ticket** (its own event: one per ticket) | `target_id` = the new ticket, `link_type` = `parent_child` |
 | `UpdateStatus` (MCP `update_ticket_status`; REST `PATCH status_id` runs the same in-transaction step inside `Update`) | the status kinds | `new_status_id`; recipient = guest (none when closing); guest-link flag unless closing |
 | `Assign` (MCP `assign_ticket`; REST `PATCH` assignee or `clear_assignee` runs the same step inside `Update`) | `ticket.assigned`, only when the assignee user or group moved. A clear of an assigned ticket is a change; a clear of an unassigned one, or assigning the person and group already held, raises nothing (ruling 16). The audit entry is still written, as for a same-status move. | |
