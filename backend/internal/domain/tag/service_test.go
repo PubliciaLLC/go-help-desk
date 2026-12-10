@@ -44,3 +44,29 @@ func TestResolve_EmptyNameIsErrValidation(t *testing.T) {
 		}
 	}
 }
+
+// searchStore records whether a search reached the store.
+type searchStore struct {
+	Store
+	searched bool
+}
+
+func (s *searchStore) Search(_ context.Context, _ string) ([]Tag, error) {
+	s.searched = true
+	return nil, nil
+}
+
+// A search prefix with a NUL, or bytes that are not UTF-8, names no stored tag:
+// it is refused as invalid before the store is asked (Postgres would fault).
+func TestSearch_ANULPrefixIsErrValidation(t *testing.T) {
+	for _, prefix := range []string{"ha\x00", "\xff"} {
+		st := &searchStore{}
+		_, err := NewService(st).Search(context.Background(), prefix)
+		if !errors.Is(err, ErrValidation) {
+			t.Errorf("Search(%q): got %v, want ErrValidation", prefix, err)
+		}
+		if st.searched {
+			t.Errorf("Search(%q) reached the store", prefix)
+		}
+	}
+}

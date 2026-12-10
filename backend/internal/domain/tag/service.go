@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -37,6 +38,11 @@ func (s *Service) ListAll(ctx context.Context) ([]Tag, error) {
 
 // Search returns active tags whose name starts with prefix (for autocomplete).
 func (s *Service) Search(ctx context.Context, prefix string) ([]Tag, error) {
+	// Checked on the raw prefix: ToLower would quietly rewrite bytes that are not
+	// UTF-8. A prefix Postgres cannot hold names no stored tag.
+	if !utf8.ValidString(prefix) || strings.ContainsRune(prefix, 0) {
+		return nil, fmt.Errorf("%w: q must be valid UTF-8 with no NUL character", ErrValidation)
+	}
 	p := strings.ToLower(strings.TrimSpace(prefix))
 	if p == "" {
 		return s.store.ListActive(ctx)
