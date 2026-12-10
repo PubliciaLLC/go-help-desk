@@ -1147,10 +1147,10 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '500':
-          description: A fault finding the client, or in the token store or the rate limit while the token is issued, is 500 server_error.
+          description: A fault looking up the client, or signing the token, is 500 internal_error.
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/OAuthError'}
+              schema: {$ref: '#/components/schemas/Error'}
   /api/v1/auth/oidc/callback:
     get:
       operationId: oidcCallback
