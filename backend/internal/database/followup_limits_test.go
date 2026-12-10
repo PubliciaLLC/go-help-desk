@@ -15,6 +15,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/categorystore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/ticketstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/txrunner"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/category"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
@@ -236,7 +237,7 @@ func TestRequesterFollowUp_ALostDoubleSubmitLeavesNoGapInTheNumbers(t *testing.T
 			go func() {
 				defer wg.Done()
 				<-start
-				_, errs[i] = svc.CreateRequesterFollowUp(ctx, orig.ID, "DBL", ticket.ChannelGuest, ticket.Actor{Role: user.RoleUser}, open)
+				_, errs[i] = svc.CreateRequesterFollowUpKeeping(ctx, orig.ID, "DBL", ticket.ChannelGuest, ticket.Actor{Role: user.RoleUser}, catalogue.Levels{}, func(ctx context.Context, c uuid.UUID, ty, _ *uuid.UUID) error { return open(ctx, c, ty) })
 			}()
 		}
 		close(start)

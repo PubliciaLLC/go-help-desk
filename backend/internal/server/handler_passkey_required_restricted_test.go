@@ -54,7 +54,7 @@ func TestPasskeyRequiredRole_ARestrictedSessionCannotLiftWithTOTPAlone(t *testin
 func TestPasskeyRequiredRole_PasskeysUnavailableStillLiftsWithTOTP(t *testing.T) {
 	h, cleanup := newHarnessPasskeysOff(t)
 	defer cleanup()
-	enrollMFA(t, context.Background(), h.userSvc, h.staffID)
+	enrollMFA(t, context.Background(), h.userStore, h.staffID)
 	requirePasskeysFor(t, h, "staff")
 
 	s, got := loginAs(t, h, "staff@test.local")

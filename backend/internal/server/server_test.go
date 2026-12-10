@@ -349,7 +349,7 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 	// resend budget is charged, see it happen the moment the request returns.
 	// Bound to the server once it exists; the ticket service needs a
 	// dispatcher before then.
-	dispatcher := &sendTimeDispatcher{next: notify.NewMulti()}
+	dispatcher := &sendTimeDispatcher{next: notification.Noop{}}
 	// Joins the harness transaction rather than beginning a second one; see
 	// testutil.JoiningTxRunner for why a real runner cannot work here.
 	ticketSvc := ticket.NewService(tStore, tStore, dispatcher, auStore, testutil.NewJoiningTxRunner(q, dispatcher), slaPolicySvc)
@@ -453,10 +453,8 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 	cfg := &config.Config{
 		SessionSecret: "test-session-secret-32-bytes-long!",
 		JWTSecret:     "test-jwt-secret",
-		// Production requires BASE_URL, and TOTP enrolment uses it as the
-		// issuer — without it EnrollMFA fails with "Issuer must be set", which
-		// is a harness gap rather than a behaviour worth testing. http:// on
-		// purpose: an https base URL would set Secure on the session cookie,
+		// Production requires BASE_URL, and TOTP enrolment over HTTP uses it as
+		// the issuer. http:// on purpose: an https base URL would set Secure on the session cookie,
 		// which httptest's plaintext requests would then drop.
 		BaseURL:    "http://localhost:8080",
 		ClamAVAddr: clamAVAddr,
@@ -2120,7 +2118,7 @@ func newBareHarnessMode(t *testing.T, committed bool, mutate func(*config.Config
 	tagSvc := tag.NewService(tagSt)
 	customFieldSvc := customfield.NewService(cfStore)
 	cannedResponseSvc := cannedresponse.NewService(crStore)
-	dispatcher := notify.NewMulti()
+	dispatcher := notification.Noop{}
 	// Joins the harness transaction rather than beginning a second one; see
 	// testutil.JoiningTxRunner for why a real runner cannot work here.
 	ticketSvc := ticket.NewService(tStore, tStore, dispatcher, auStore, testutil.NewJoiningTxRunner(q, dispatcher), nil)
@@ -2258,17 +2256,21 @@ func TestSetup_MissingFields(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 }
 
-// enrollMFA runs the normal enrollment flow end-to-end so the user ends up
-// with MFAEnabled=true in the DB.
-func enrollMFA(t *testing.T, ctx context.Context, userSvc *user.Service, id uuid.UUID) {
+// enrollMFA gives the account an authenticator app in the store, so the user
+// ends up with MFAEnabled=true in the DB. It has no session effects: it is the
+// state a finished enrolment leaves, without the enrolment flow.
+func enrollMFA(t *testing.T, ctx context.Context, store *userstore.Store, id uuid.UUID) {
 	t.Helper()
-	// false: this helper performs FIRST enrolment, which needs no prior
-	// challenge. Re-enrolment is guarded — see user.ErrMFAAlreadyEnrolled.
-	secret, _, err := userSvc.EnrollMFA(ctx, id, "test", false)
+	setTOTP(t, ctx, store, id)
+}
+
+// setTOTP writes a fresh TOTP secret for the account, enabled, and returns it.
+func setTOTP(t *testing.T, ctx context.Context, store *userstore.Store, id uuid.UUID) string {
+	t.Helper()
+	key, err := totp.Generate(totp.GenerateOpts{Issuer: "test", AccountName: "test@test.local"})
 	require.NoError(t, err)
-	code, err := totp.GenerateCode(secret, time.Now())
-	require.NoError(t, err)
-	require.NoError(t, userSvc.ConfirmMFAEnrollment(ctx, id, code))
+	require.NoError(t, store.SetMFA(ctx, id, key.Secret(), true))
+	return key.Secret()
 }
 
 // freshTOTPCode returns a code for secret that the account has not used yet
@@ -2310,7 +2312,7 @@ func TestLocalLogin_MFADisabled_HolderIsStillAskedForTheFactor(t *testing.T) {
 	ctx := context.Background()
 
 	// The account holds a factor while the global MFA setting is disabled.
-	enrollMFA(t, ctx, h.userSvc, h.staffID)
+	enrollMFA(t, ctx, h.userStore, h.staffID)
 
 	resp := h.doUnauth(t, http.MethodPost, "/api/v1/auth/local/login", map[string]any{
 		"email":    "staff@test.local",
@@ -2393,7 +2395,7 @@ func TestLocalLogin_MFAEnrolled_DemandsVerification(t *testing.T) {
 
 	// Global enabled and user enrolled → mfa_needed (verify flow).
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMFAEnabled, true))
-	enrollMFA(t, ctx, h.userSvc, h.staffID)
+	enrollMFA(t, ctx, h.userStore, h.staffID)
 
 	resp := h.doUnauth(t, http.MethodPost, "/api/v1/auth/local/login", map[string]any{
 		"email":    "staff@test.local",

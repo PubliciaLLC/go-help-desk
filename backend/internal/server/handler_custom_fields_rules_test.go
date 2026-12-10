@@ -109,8 +109,8 @@ func TestCreateTicket_RequiredOnlyWhereTheFormRequiresIt(t *testing.T) {
 	}, nil)
 	require.NoError(t, err)
 	off := h.requireField(t, "Off", customfield.FieldTypeText, nil)
-	off.Active = false
-	require.NoError(t, h.customFieldSvc.UpdateFieldDef(ctx, off, nil))
+	_, err = h.customFieldSvc.PatchFieldDef(ctx, off.ID, customfield.FieldDefPatch{Active: new(bool)}, nil)
+	require.NoError(t, err)
 	typ, err := h.categorySvc.CreateType(ctx, h.catID, "Hardware", 1)
 	require.NoError(t, err)
 	typed := h.mkField(t, "Typed", customfield.FieldTypeText, nil, 3)

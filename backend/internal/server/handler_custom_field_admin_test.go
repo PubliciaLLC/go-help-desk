@@ -80,7 +80,7 @@ func (h *harness) newTicket(t *testing.T, typeID, itemID *uuid.UUID) ticket.Tick
 func (h *harness) holds(t *testing.T, def customfield.FieldDef, value string) ticket.Ticket {
 	t.Helper()
 	tk := h.newTicket(t, nil, nil)
-	require.NoError(t, h.customFieldSvc.SetValue(context.Background(), tk.ID, def.ID, value))
+	require.NoError(t, h.customFieldSvc.WriteValues(context.Background(), tk.ID, map[uuid.UUID]string{def.ID: value}))
 	return tk
 }
 
@@ -222,7 +222,7 @@ func TestFieldOrder_ValuesRouteOrderUnchanged(t *testing.T) {
 
 	tk := h.newTicket(t, &f.typeID, &f.itemID)
 	for _, d := range []customfield.FieldDef{cat, typ, item} {
-		require.NoError(t, h.customFieldSvc.SetValue(context.Background(), tk.ID, d.ID, "v"))
+		require.NoError(t, h.customFieldSvc.WriteValues(context.Background(), tk.ID, map[uuid.UUID]string{d.ID: "v"}))
 	}
 	res := h.do(t, http.MethodGet, "/api/v1/tickets/"+tk.ID.String()+"/custom-fields", nil)
 	var got []customfield.TicketFieldValue
@@ -485,8 +485,8 @@ func TestReorder_SetsTheNumbersAndLeavesAttachmentsAlone(t *testing.T) {
 	a := h.mkField(t, "A", customfield.FieldTypeText, nil, 1)
 	b := h.mkField(t, "B", customfield.FieldTypeText, nil, 2)
 	inactive := h.mkField(t, "C inactive", customfield.FieldTypeText, nil, 3)
-	inactive.Active = false
-	require.NoError(t, h.customFieldSvc.UpdateFieldDef(context.Background(), inactive, nil))
+	_, err := h.customFieldSvc.PatchFieldDef(context.Background(), inactive.ID, customfield.FieldDefPatch{Active: new(bool)}, nil)
+	require.NoError(t, err)
 	asg := h.attach(t, a, customfield.CategoryScope, h.catID, 77)
 
 	code, body := h.cf(t, http.MethodPut, cfAdmin+"/order", map[string]any{
@@ -701,7 +701,7 @@ func TestTypeLock(t *testing.T) {
 	code, body = h.patchField(t, def.ID, map[string]any{"field_type": "textarea", "name": "Cost 2"})
 	require.Equal(t, http.StatusOK, code, string(body))
 
-	require.NoError(t, h.customFieldSvc.SetValue(context.Background(), tk.ID, def.ID, ""))
+	require.NoError(t, h.customFieldSvc.WriteValues(context.Background(), tk.ID, map[uuid.UUID]string{def.ID: ""}))
 	code, body = h.patchField(t, def.ID, map[string]any{"field_type": "number"})
 	require.Equal(t, http.StatusOK, code, "unlocked again once the value is cleared: %s", body)
 }
@@ -714,7 +714,7 @@ func TestRetiredOptions_OverREST(t *testing.T) {
 	sel := h.mkField(t, "Brand", customfield.FieldTypeSelect, []string{"Dell", "HP"}, 1)
 	h.attach(t, sel, customfield.CategoryScope, h.catID, 1)
 	tk := h.newTicket(t, nil, nil)
-	require.NoError(t, h.customFieldSvc.SetValue(context.Background(), tk.ID, sel.ID, "HP"))
+	require.NoError(t, h.customFieldSvc.WriteValues(context.Background(), tk.ID, map[uuid.UUID]string{sel.ID: "HP"}))
 	code, body := h.patchField(t, sel.ID, map[string]any{"options": []string{"Dell"}, "retired_options": []string{"HP"}})
 	require.Equal(t, http.StatusOK, code, string(body))
 
@@ -881,5 +881,5 @@ func TestPatch_NonSelectFieldTakesRetiredOptionsLikeOptions(t *testing.T) {
 
 	// And it changes nothing about how the field is written: any text is a value.
 	tk := h.newTicket(t, nil, nil)
-	require.NoError(t, h.customFieldSvc.SetValue(context.Background(), tk.ID, text.ID, "b"))
+	require.NoError(t, h.customFieldSvc.WriteValues(context.Background(), tk.ID, map[uuid.UUID]string{text.ID: "b"}))
 }

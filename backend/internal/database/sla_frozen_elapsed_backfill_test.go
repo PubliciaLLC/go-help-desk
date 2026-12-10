@@ -31,7 +31,7 @@ import (
 // (read from disk, not reimplemented) — the ALTER TABLE half already ran when
 // the test database's schema was set up — against a row seeded to exactly
 // reproduce that shape, and checks the backfilled value matches what
-// sla.Elapsed computes live for the same instant.
+// sla.ElapsedFrom computes live for the same instant.
 func TestMigration_FrozenElapsedBackfillClipsPendingTime(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
@@ -119,12 +119,12 @@ func TestMigration_FrozenElapsedBackfillClipsPendingTime(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, rec.ResponseElapsedAtMetSeconds)
 
-	// What sla.Elapsed computes live for the same ticket shape and instant —
+	// What sla.ElapsedFrom computes live for the same ticket shape and instant —
 	// the backfilled value must match this exactly, not the old formula's
 	// over-count.
-	want := int64(sla.Elapsed(tk, firstResponseAt) / time.Second)
+	want := int64(sla.ElapsedFrom(tk.CreatedAt, 0, tk, firstResponseAt) / time.Second)
 	require.Equal(t, want, *rec.ResponseElapsedAtMetSeconds,
-		"the backfilled value must equal sla.Elapsed's own pending-aware computation, not over-count by the open Pending interval")
+		"the backfilled value must equal sla.ElapsedFrom's own pending-aware computation, not over-count by the open Pending interval")
 
 	// Sanity: the buggy formula (no pending clip) would have produced
 	// firstResponseAt - created - priorPausedSeconds, i.e. 3h - 10m — provably

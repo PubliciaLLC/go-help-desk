@@ -21,7 +21,7 @@ func TestSecondStep_AHolderIsAskedWhateverTheSetting(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
-	enrollMFA(t, ctx, h.userSvc, h.staffID)
+	enrollMFA(t, ctx, h.userStore, h.staffID)
 
 	for _, on := range []bool{false, true, false} {
 		require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMFAEnabled, on))
@@ -50,17 +50,13 @@ func TestSecondStep_AHoldersPasswordSessionFromBeforeIsRestrictedOnce(t *testing
 
 	s := staffPasswordLogin(t, h)
 	// The factor is added by a write that does not come from this session.
-	secret, _, err := h.userSvc.EnrollMFA(ctx, h.staffID, "test", false)
-	require.NoError(t, err)
-	code, err := totp.GenerateCode(secret, time.Now())
-	require.NoError(t, err)
-	require.NoError(t, h.userSvc.ConfirmMFAEnrollment(ctx, h.staffID, code))
+	secret := setTOTP(t, ctx, h.userStore, h.staffID)
 
 	res, body := s.send(t, http.MethodGet, "/api/v1/tickets", nil)
 	require.Equal(t, http.StatusForbidden, res.StatusCode, "body: %s", body)
 	refusedAsCleanup(t, res, body, "the password-only session of a factor holder with the setting off")
 
-	code, err = totp.GenerateCode(secret, time.Now())
+	code, err := totp.GenerateCode(secret, time.Now())
 	require.NoError(t, err)
 	res, body = s.send(t, http.MethodPost, "/api/v1/auth/local/mfa/verify", map[string]any{"code": code})
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)

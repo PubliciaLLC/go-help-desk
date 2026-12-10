@@ -161,7 +161,7 @@ func TestReply_ReadOnlyCCRefusedByTheService(t *testing.T) {
 }
 
 // CanAccessUpdate is the one rule for when a persona may write on a ticket. It
-// replaces CanUserUpdate on the reply door.
+// is the reply door's one rule.
 func TestCanAccessUpdate_Table(t *testing.T) {
 	open := ticket.Ticket{}
 	resolvedOld := time.Now().Add(-30 * 24 * time.Hour)
@@ -182,6 +182,9 @@ func TestCanAccessUpdate_Table(t *testing.T) {
 		{"an administrator is not asked", open, ticket.Access{Open: true, Persona: capability.Admin}, statusClosed, nil},
 		{"the requester on an open ticket", open, ticket.Access{Open: true, Persona: capability.Requester}, statusOpen, nil},
 		{"the requester on a closed ticket", open, ticket.Access{Open: true, Persona: capability.Requester}, statusClosed, ticket.ErrClosed},
+		{"the requester, resolved inside the window", resolvedRecent, ticket.Access{Open: true, Persona: capability.Requester}, statusResolved, nil},
+		{"the requester, resolved past the window", resolvedLong, ticket.Access{Open: true, Persona: capability.Requester}, statusResolved, ticket.ErrReopenWindowClosed},
+		{"the requester, resolved with no timestamp", open, ticket.Access{Open: true, Persona: capability.Requester}, statusResolved, ticket.ErrReopenWindowClosed},
 		{"a copy that may reply, open", open, ticket.Access{Open: true, Persona: capability.CC, CCAccess: ticket.CCReply}, statusOpen, nil},
 		{"a copy that may reply, resolved inside the window", resolvedRecent, ticket.Access{Open: true, Persona: capability.CC, CCAccess: ticket.CCReply}, statusResolved, nil},
 		{"a copy that may reply, resolved past the window", resolvedLong, ticket.Access{Open: true, Persona: capability.CC, CCAccess: ticket.CCReply}, statusResolved, ticket.ErrReopenWindowClosed},

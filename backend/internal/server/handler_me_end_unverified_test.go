@@ -61,7 +61,7 @@ func verifiedStaff(h *harness, proved string) auth.SessionData {
 func TestEndUnverified_RestrictedCallerIsEndedAndSignedOut(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	enrollMFA(t, context.Background(), h.userSvc, h.staffID)
+	enrollMFA(t, context.Background(), h.userStore, h.staffID)
 	require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyMFAEnabled, true))
 	fp := auth.TOTPFingerprint(staffSecret(t, h))
 
@@ -91,7 +91,7 @@ func TestEndUnverified_RestrictedCallerIsEndedAndSignedOut(t *testing.T) {
 func TestEndUnverified_VerifiedCallerIsKept(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	enrollMFA(t, context.Background(), h.userSvc, h.staffID)
+	enrollMFA(t, context.Background(), h.userStore, h.staffID)
 	require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyMFAEnabled, true))
 	fp := auth.TOTPFingerprint(staffSecret(t, h))
 
@@ -124,7 +124,7 @@ func TestEndUnverified_AppsBox(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h, cleanup := newHarness(t)
 			defer cleanup()
-			enrollMFA(t, context.Background(), h.userSvc, h.staffID)
+			enrollMFA(t, context.Background(), h.userStore, h.staffID)
 			require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyMFAEnabled, true))
 			fp := auth.TOTPFingerprint(staffSecret(t, h))
 			mintConnection(t, h, h.staffID, user.RoleStaff, "tickets:read")
@@ -158,7 +158,7 @@ func TestEndUnverified_NoSecondFactorIs409AndEndsNothing(t *testing.T) {
 func TestEndUnverified_MachineCredentialsAreRefused(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	enrollMFA(t, context.Background(), h.userSvc, h.staffID)
+	enrollMFA(t, context.Background(), h.userStore, h.staffID)
 	require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyMFAEnabled, true))
 	_, token, _ := h.staffWithKey(t)
 
@@ -189,7 +189,7 @@ func TestEndUnverified_BodyIsValidatedAndRefusalsEndNothing(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h, cleanup := newHarness(t)
 			defer cleanup()
-			enrollMFA(t, context.Background(), h.userSvc, h.staffID)
+			enrollMFA(t, context.Background(), h.userStore, h.staffID)
 			require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyMFAEnabled, true))
 			fp := auth.TOTPFingerprint(staffSecret(t, h))
 			caller := h.sessionCookieFor(t, verifiedStaff(h, "totp:"+fp))
@@ -226,7 +226,7 @@ func TestEndUnverified_GateLetsARestrictedSessionThroughAndNothingBeside(t *test
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	s := restrictedStaffSession(t, h)
-	enrollMFA(t, context.Background(), h.userSvc, h.staffID)
+	enrollMFA(t, context.Background(), h.userStore, h.staffID)
 	require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyMFAEnabled, true))
 
 	res, body := s.send(t, http.MethodPost, endUnverifiedPath, map[string]any{"disconnect_apps": false})
@@ -250,7 +250,7 @@ func TestEndUnverified_GateLetsARestrictedSessionThroughAndNothingBeside(t *test
 func TestEndUnverified_RestrictedCallerWithAppsBoxIs403AndEndsNothing(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	enrollMFA(t, context.Background(), h.userSvc, h.staffID)
+	enrollMFA(t, context.Background(), h.userStore, h.staffID)
 	require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyMFAEnabled, true))
 	mintConnection(t, h, h.staffID, user.RoleStaff, "tickets:read")
 	caller := h.sessionCookieFor(t, auth.SessionData{UserID: h.staffID, Role: user.RoleStaff, MFAPassed: true})

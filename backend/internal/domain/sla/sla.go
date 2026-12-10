@@ -80,9 +80,10 @@ type Record struct {
 	SupersededAt *time.Time `json:"superseded_at,omitempty"`
 }
 
-// Elapsed is the time a ticket has spent counting toward its targets as of at:
-// wall-clock since creation, less every Pending interval that has closed,
-// less the open one when the ticket is Pending at at.
+// ElapsedFrom is the time a ticket has spent counting toward its targets as of
+// at: wall-clock since start, less every Pending interval that has closed, less
+// the open one when the ticket is Pending at at. The ticket's own clock is
+// ElapsedFrom(t.CreatedAt, 0, t, at); the record's is Record.Elapsed.
 //
 // The open interval is clipped to at so a reading taken "as of" an instant
 // before the ticket went Pending — the resolution time, re-read later — does
@@ -91,20 +92,12 @@ type Record struct {
 // This formula is mirrored in SQL by ListSLABreachCandidates, and the two
 // must change together: SQL elapsed must stay greater than or equal to Go
 // elapsed (for example, if business hours are added later), so the query
-// remains a superset of what EvaluateBreaches would stamp.
+// remains a superset of what SweepBreaches stamps.
 //
 // It is mirrored a second time by ListTicketsFiltered (the ticket list's SLA
 // filter and sort), which must change with it too. That copy has to be equal to
 // this one, not a superset: it decides which tickets the indicator shows red or
 // amber. TestListFiltered_SLAAgreesWithStatusFor holds it there.
-func Elapsed(t ticket.Ticket, at time.Time) time.Duration {
-	return ElapsedFrom(t.CreatedAt, 0, t, at)
-}
-
-// ElapsedFrom is Elapsed with the clock starting at start and the ticket's
-// pause total counted from pausedBase: at - start - (t.SLAPausedSeconds -
-// pausedBase), less the open Pending interval. Elapsed(t, at) is
-// ElapsedFrom(t.CreatedAt, 0, t, at).
 //
 // pausedBase includes the part of a Pending interval that was open at start.
 // When that interval closes, SLAPausedSeconds grows by its whole length, so
@@ -112,7 +105,7 @@ func Elapsed(t ticket.Ticket, at time.Time) time.Duration {
 // interval (taken from its own start) cancels the base and the reading stays
 // at zero.
 //
-// Like Elapsed, this is mirrored in SQL by ListSLABreachCandidates and by
+// Like this formula, the same one is mirrored in SQL by ListSLABreachCandidates and by
 // ListTicketsFiltered; all three change together.
 func ElapsedFrom(start time.Time, pausedBase int64, t ticket.Ticket, at time.Time) time.Duration {
 	e := at.Sub(start) - time.Duration(t.SLAPausedSeconds-pausedBase)*time.Second
@@ -124,7 +117,7 @@ func ElapsedFrom(start time.Time, pausedBase int64, t ticket.Ticket, at time.Tim
 
 // Elapsed is the record's own elapsed time: from StartedAt (or the ticket's
 // creation when nil) and PausedSecondsAtStart. A record with no StartedAt
-// reads exactly as the package-level Elapsed does.
+// reads the same as a record whose start is the ticket's creation.
 func (r Record) Elapsed(t ticket.Ticket, at time.Time) time.Duration {
 	start := t.CreatedAt
 	if r.StartedAt != nil {

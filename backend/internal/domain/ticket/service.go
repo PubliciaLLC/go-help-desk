@@ -436,7 +436,7 @@ func (s *Service) carryValues(ctx context.Context, from, to Ticket, requester bo
 	}
 }
 
-// CreateRequesterFollowUp opens a follow-up of a Closed ticket on behalf of its
+// CreateRequesterFollowUpKeeping opens a follow-up of a Closed ticket on behalf of its
 // REQUESTER (#349): the account holder who reported it (actor.UserID set), or
 // the guest whose link reached it (actor.UserID nil, Role RoleUser). Staff and
 // admin use CreateFollowUp.
@@ -457,34 +457,12 @@ func (s *Service) carryValues(ctx context.Context, from, to Ticket, requester bo
 // transaction that creates the ticket and its link. Per-address rate limits are
 // the caller's, as for a normal guest ticket.
 //
-// Deprecated: since #711 the levels a requester's follow-up carries are the
-// caller's choice, made from the levels that requester sees. This keeps the
-// shape before it (the type for an account holder, never the item) for callers
-// that have not moved; use CreateRequesterFollowUpKeeping. Removed in a later
-// release, in a commit of its own.
-func (s *Service) CreateRequesterFollowUp(
-	ctx context.Context,
-	originalID uuid.UUID,
-	trackingPrefix string,
-	channel SourceChannel,
-	actor Actor,
-	open func(ctx context.Context, categoryID uuid.UUID, typeID *uuid.UUID) error,
-	route ...Assignment,
-) (Ticket, error) {
-	var open3 func(context.Context, uuid.UUID, *uuid.UUID, *uuid.UUID) error
-	if open != nil {
-		open3 = func(ctx context.Context, c uuid.UUID, ty, _ *uuid.UUID) error { return open(ctx, c, ty) }
-	}
-	return s.CreateRequesterFollowUpKeeping(ctx, originalID, trackingPrefix, channel, actor,
-		catalogue.Levels{Types: actor.UserID != nil}, open3, route...)
-}
-
-// CreateRequesterFollowUpKeeping is CreateRequesterFollowUp where keep says
-// whether the original's type and item are carried (#711: a requester's or a
-// guest's follow-up keeps what they were allowed to see, so it lands where the
-// original did; an item needs its type). The caller has already dropped a level
-// the original holds that is archived now, and routes on what is kept. open
-// then judges the classification as it will be filed, the item included.
+// keep says whether the original's type and item are carried (#711: a
+// requester's or a guest's follow-up keeps what they were allowed to see, so it
+// lands where the original did; an item needs its type). The caller has already
+// dropped a level the original holds that is archived now, and routes on what
+// is kept. open then judges the classification as it will be filed, the item
+// included.
 func (s *Service) CreateRequesterFollowUpKeeping(
 	ctx context.Context,
 	originalID uuid.UUID,
@@ -755,7 +733,7 @@ func (s *Service) validateClassification(ctx context.Context, in CreateInput, fo
 	// Nobody newly picks an archived node (#421). A follow-up is exempt: it
 	// copies the closed ticket's classification, which may have been retired
 	// since, and that is not a new pick. A requester's follow-up is held to
-	// the active-only rule by its own caller (see CreateRequesterFollowUp).
+	// the active-only rule by its own caller (see CreateRequesterFollowUpKeeping).
 	if followUpOf == nil {
 		if err := s.refuseArchivedPick(ctx, in.CategoryID, in.TypeID, in.ItemID, nil); err != nil {
 			return err
@@ -1314,7 +1292,7 @@ func (s *Service) recordResolvedAfterStatus(ctx context.Context, t Ticket, newSt
 // states and it used to set StatusID alone.
 //
 // A ticket moved to Resolved this way had a NULL resolved_at, and
-// CanUserUpdate reads that as "resolved but no timestamp — treat as
+// lifecycleAllowsReply reads that as "resolved but no timestamp — treat as
 // permanently resolved", so the reporter was refused inside an open reopen
 // window. It was also invisible to ListResolvedBefore and so would never
 // auto-close. Moving OFF Resolved without clearing the timestamp is the
@@ -1988,7 +1966,7 @@ func (s *Service) AddReply(ctx context.Context, ticketID uuid.UUID, body string,
 //
 // The caller has already resolved a token to this ticket, so ownership is
 // settled before this is reached — which is why the ownership half of
-// CanUserUpdate is skipped and the lifecycle half is not. A closed ticket is
+// the ownership half of the old reply rule is skipped and the lifecycle half is not. A closed ticket is
 // closed to the customer who opened it, and the reopen window does not widen
 // because the reply arrived by link rather than by login.
 //
@@ -2472,7 +2450,7 @@ func isWriterRow(r CCRecord, actor Actor) bool {
 }
 
 // replyAccess is the persona an actor writes a reply as, for CanAccessUpdate.
-// It mirrors the ownership rule CanUserUpdate applied before copies existed:
+// It mirrors the ownership rule the reply door applied before copies existed:
 // staff and administrators are not asked, and anybody else must be the reporter.
 // A copy is its own persona with its tier, whatever role its account holds.
 func replyAccess(t Ticket, actor Actor) Access {

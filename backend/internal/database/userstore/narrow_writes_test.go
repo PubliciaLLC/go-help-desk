@@ -264,7 +264,8 @@ func TestEnableMFAIfStillEnrolled_ResetWins(t *testing.T) {
 		u := seed(t)
 
 		// The administrator's reset, landing while the code is being checked.
-		require.NoError(t, store.ClearMFA(ctx, u.ID))
+		_, cerr := store.ClearFactors(ctx, u.ID, nil, user.ConnReasonMFAReset)
+		require.NoError(t, cerr)
 
 		applied, err := store.EnableMFAIfStillEnrolled(ctx, u.ID)
 		require.NoError(t, err)

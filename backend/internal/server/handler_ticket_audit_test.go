@@ -72,7 +72,7 @@ func TestListTicketAudit_ShowsWhatHappenedOldestFirstWithTheActorNamed(t *testin
 
 // #129 exists so a reporting user can see "who changed this and when"
 // without new access-control thinking — but assignment is staff/admin-only
-// (ticket.CanAssign), and nothing else discloses a staff member's identity
+// (the ticket.assign capability cell), and nothing else discloses a staff member's identity
 // to a reporting user: the ticket's own assignee_user_id is a bare UUID, and
 // GET /api/v1/staff, the only place that resolves one to a name, 403s a
 // RoleUser caller. A reporting user must not be able to learn who assigned

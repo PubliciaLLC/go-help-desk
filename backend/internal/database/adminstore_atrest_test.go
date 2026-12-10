@@ -146,23 +146,23 @@ func TestAdminStore_SPPairKeyIsSealedCertIsNot(t *testing.T) {
 func TestAdminStore_SwappedSecretsReadAsUnreadable(t *testing.T) {
 	f := newAtRestFx(t)
 	require.NoError(t, f.store.Set(f.ctx, admin.KeyOIDCClientSecret, []byte(`"oidc-value"`)))
-	require.NoError(t, f.store.Set(f.ctx, admin.KeyAttachmentVTAPIKey, []byte(`"vt-value"`)))
+	require.NoError(t, f.store.Set(f.ctx, admin.KeyAttachmentReputationPolySwarmKey, []byte(`"vt-value"`)))
 
 	oidc := f.raw(t, admin.KeyOIDCClientSecret)
-	f.setRaw(t, admin.KeyAttachmentVTAPIKey, oidc)
+	f.setRaw(t, admin.KeyAttachmentReputationPolySwarmKey, oidc)
 
-	_, err := f.store.Get(f.ctx, admin.KeyAttachmentVTAPIKey)
+	_, err := f.store.Get(f.ctx, admin.KeyAttachmentReputationPolySwarmKey)
 	require.ErrorIs(t, err, admin.ErrSecretUnreadable)
 	require.False(t, errors.Is(err, admin.ErrSettingNotFound), "unreadable is not unset")
 	require.NotContains(t, err.Error(), "enc:v1:", "the error carries no ciphertext")
 
 	all, err := f.store.List(f.ctx)
 	require.NoError(t, err)
-	_, present := all[admin.KeyAttachmentVTAPIKey]
+	_, present := all[admin.KeyAttachmentReputationPolySwarmKey]
 	require.False(t, present, "an unreadable value is omitted from the list")
 	require.Contains(t, all, admin.KeyOIDCClientSecret, "the value that still opens is listed")
 
-	many, err := f.store.GetMany(f.ctx, []string{admin.KeyAttachmentVTAPIKey})
+	many, err := f.store.GetMany(f.ctx, []string{admin.KeyAttachmentReputationPolySwarmKey})
 	require.NoError(t, err)
 	require.Empty(t, many)
 }
@@ -199,9 +199,9 @@ func TestAdminStore_NonStringSecretRoundTrips(t *testing.T) {
 	for _, v := range []string{`42`, `{"not":"a string"}`, `true`} {
 		t.Run(v, func(t *testing.T) {
 			f := newAtRestFx(t)
-			require.NoError(t, f.store.Set(f.ctx, admin.KeyAttachmentVTAPIKey, []byte(v)))
-			require.True(t, strings.HasPrefix(f.raw(t, admin.KeyAttachmentVTAPIKey), `"enc:v1:`))
-			got, err := f.store.Get(f.ctx, admin.KeyAttachmentVTAPIKey)
+			require.NoError(t, f.store.Set(f.ctx, admin.KeyAttachmentReputationPolySwarmKey, []byte(v)))
+			require.True(t, strings.HasPrefix(f.raw(t, admin.KeyAttachmentReputationPolySwarmKey), `"enc:v1:`))
+			got, err := f.store.Get(f.ctx, admin.KeyAttachmentReputationPolySwarmKey)
 			require.NoError(t, err)
 			require.JSONEq(t, v, string(got))
 		})

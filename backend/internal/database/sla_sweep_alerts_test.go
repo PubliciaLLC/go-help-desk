@@ -513,3 +513,45 @@ func TestSweepAlerts_ASupersededRecordIsNeitherStampedNorAnnounced(t *testing.T)
 	require.Empty(t, current)
 	require.Equal(t, stampSet{}, stampsOf(all[0]))
 }
+
+// A ticket parked in Pending is judged on the clock it ran, not the wall clock.
+// This one is three hours old but went Pending ten minutes after it opened, so
+// it has run for ten minutes of a sixty-minute response target. A control ticket
+// of the same age that never paused is stamped by the same sweep, which shows
+// the pause is what keeps the first one clear.
+func TestSweepBreaches_APausedTicketIsNotStamped(t *testing.T) {
+	f := newSweepPG(t)
+	p := f.policy(t, 60, 480)
+	paused, _ := f.ticket(t, 3*time.Hour, p)
+	control, _ := f.ticket(t, 3*time.Hour, p)
+
+	got, err := f.ts.GetByID(f.ctx, paused.ID)
+	require.NoError(t, err)
+	pendingSince := paused.CreatedAt.Add(10 * time.Minute)
+	got.PendingSince = &pendingSince
+	require.NoError(t, f.ts.Update(f.ctx, got))
+
+	f.sweep(t, f.now, true)
+
+	require.True(t, f.row(t, control.ID).ResponseBreachedAt.Valid, "the control, unpaused, is stamped")
+	require.Equal(t, stampSet{}, stampsOf(f.row(t, paused.ID)), "the paused ticket is not stamped")
+	require.Empty(t, f.outbox(t, paused.ID), "and nothing is announced for it")
+}
+
+// A breach stamp is a fact about the clock when it was taken. Widening the
+// policy afterwards does not clear it, and a later pass does not write it again.
+func TestSweepBreaches_AStampSurvivesAPolicyEdit(t *testing.T) {
+	f := newSweepPG(t)
+	p := f.policy(t, 30, 480)
+	tk, _ := f.ticket(t, time.Hour, p)
+
+	f.sweep(t, f.now, true)
+	first := f.row(t, tk.ID).ResponseBreachedAt
+	require.True(t, first.Valid)
+
+	p.ResponseTargetMin = 600
+	require.NoError(t, f.ss.UpdatePolicy(f.ctx, p))
+	f.sweep(t, f.now.Add(time.Minute), true)
+
+	require.Equal(t, first, f.row(t, tk.ID).ResponseBreachedAt, "the stamp keeps its first value")
+}

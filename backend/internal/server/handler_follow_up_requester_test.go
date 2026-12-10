@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
@@ -348,7 +349,7 @@ func TestGuestFollowUp_EveryRefusalIsTheGenericNotFound(t *testing.T) {
 		// A guest token can only exist for a guest ticket; this is the service's
 		// own answer if one were somehow presented.
 		reporterTk := reporterClosedTicket(t, h)
-		_, err := h.ticketSvc.CreateRequesterFollowUp(ctx, reporterTk.ID, "GHD", ticket.ChannelWeb, ticket.Actor{Role: user.RoleUser}, nil)
+		_, err := h.ticketSvc.CreateRequesterFollowUpKeeping(ctx, reporterTk.ID, "GHD", ticket.ChannelWeb, ticket.Actor{Role: user.RoleUser}, catalogue.Levels{}, nil)
 		require.ErrorIs(t, err, ticket.ErrForbidden)
 	})
 }
