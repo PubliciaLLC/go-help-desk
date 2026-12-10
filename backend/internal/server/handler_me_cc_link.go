@@ -21,7 +21,12 @@ import (
 func (s *Server) handleMeCCLink(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	a := authmw.GetActor(r)
-	if !s.adminSvc.TicketCCEnabled(ctx) {
+	sw, err := s.adminSvc.ReadGuestSwitches(ctx)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	if !sw.TicketCC {
 		refuseCCsOff(w)
 		return
 	}

@@ -336,6 +336,7 @@ Each bullet is marked as in *API hardening*: **From 1.2** means a 1.2.x install 
 
 #### REST: every caller
 
+- **The copy routes answer `500`, not `403` "copy recipients are turned off", when the switch cannot be read** (Beta only). The same goes for `/me/cc-link`, a create with `cc`, a staff filing on someone's behalf with no account (`500`, not `400 reporter_email`) and the anonymous catalogue (`500`, not `401`).
 - **A guest or copy link whose token, ticket or switch cannot be read answers `500 internal_error`, not `404`** (From 1.2 for the guest's own link; Beta only for copy links and the copy switches). The public guest routes answer `500` for a switch they cannot read.
 - **A copy's mail, or a guest's or copy's link resend, whose switch cannot be read at send time is retried** (Beta only). It was dropped and logged as "nobody to send it to". The guest's own resend was dropped the same way from 1.2.
 - **An unknown `scope` on `GET /tickets` is `400 bad_request` "unknown scope"** (From 1.2). It was read as `mine`. The value is case-sensitive, so `?scope=Mine` is `400` too; an absent or empty `scope` is still the default.

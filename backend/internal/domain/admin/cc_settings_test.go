@@ -33,8 +33,10 @@ func TestGuestPosition_Table(t *testing.T) {
 			require.NoError(t, svc.SetBool(ctx, admin.KeyGuestSubmissionEnabled, tc.submission))
 			require.NoError(t, svc.SetBool(ctx, admin.KeyGuestCCEnabled, tc.guestCC))
 
-			require.Equal(t, tc.want, svc.GuestPosition(ctx))
-			require.Equal(t, tc.linksOK, svc.GuestCCLinksAllowed(ctx))
+			sw, err := svc.ReadGuestSwitches(ctx)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, sw.Position())
+			require.Equal(t, tc.linksOK, sw.Position() != admin.GuestPositionOff)
 		})
 	}
 }

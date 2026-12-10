@@ -1593,7 +1593,12 @@ func (s *Server) requireSignedInOrGuestsEnabled(next http.Handler) http.Handler 
 			signedIn.ServeHTTP(w, r)
 			return
 		}
-		if s.adminSvc.GuestSubmissionEnabled(r.Context()) {
+		submission, err := s.adminSvc.ReadGuestSubmission(r.Context())
+		if err != nil {
+			handleError(w, err)
+			return
+		}
+		if submission {
 			next.ServeHTTP(w, r)
 			return
 		}

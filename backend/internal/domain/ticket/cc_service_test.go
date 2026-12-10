@@ -69,6 +69,8 @@ type ccEnv struct {
 	// noEmailOnly closes the guest position's email-only copies for the ticket
 	// (EmailOnlyOK false). Off by default, so the other tests keep the position on.
 	noEmailOnly bool
+	// emailOnlyErr is what the position read answers when it fails (a fault).
+	emailOnlyErr error
 	// lookups counts the holder lookups the copy writes ran: an address that
 	// reached one has spent its units.
 	lookups int
@@ -107,7 +109,7 @@ func (e *ccEnv) wire(store ratelimit.Store) {
 			e.lookups++
 			return e.holders[email], nil
 		},
-		EmailOnlyOK: func(context.Context, ticket.Ticket) bool { return !e.noEmailOnly },
+		EmailOnlyOK: func(context.Context, ticket.Ticket) (bool, error) { return !e.noEmailOnly, e.emailOnlyErr },
 		OutsideScope: func(_ context.Context, _ ticket.Ticket, id uuid.UUID) (bool, error) {
 			return e.outside[id], nil
 		},
@@ -322,6 +324,24 @@ func TestAddCCs_NoAccountAddressIsNeutralForTheRequester(t *testing.T) {
 
 	_, err = env.add(env.staff(), false, "nobody@external.example")
 	require.ErrorIs(t, err, ticket.ErrCCNeedsAccount, "staff are told why")
+}
+
+// A position that cannot be read is a fault of the add, not a copy the position
+// refused: nothing is stored, and the answer is not one of the refusals a
+// requester is shown.
+func TestAddCCs_AnEmailOnlyFaultFailsTheAdd(t *testing.T) {
+	env := newCCEnv(t)
+	boom := errors.New("reading the guest position: the database is down")
+	env.emailOnlyErr = boom
+
+	_, err := env.add(env.requester(), false, "nobody@external.example")
+	require.ErrorIs(t, err, boom)
+	require.NotErrorIs(t, err, ticket.ErrCCAddressUnavailable)
+	require.NotErrorIs(t, err, ticket.ErrCCNeedsAccount)
+
+	rows, err := env.h.svc.CopiesOf(context.Background(), env.tk.ID)
+	require.NoError(t, err)
+	require.Empty(t, rows, "nothing is stored")
 }
 
 func TestAddCCs_PerAddressDayIsTheNeutral422(t *testing.T) {

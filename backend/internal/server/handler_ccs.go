@@ -58,10 +58,14 @@ func (s *Server) ccDeps() ticket.CCDeps {
 			}
 			return &u, nil
 		},
-		EmailOnlyOK: func(ctx context.Context, t ticket.Ticket) bool {
+		EmailOnlyOK: func(ctx context.Context, t ticket.Ticket) (bool, error) {
 			// The position that lets a copy link reach a ticket is the one that
 			// lets an address with no account be copied on it.
-			return ccLinkMayReach(s.adminSvc.TicketCCEnabled(ctx), s.adminSvc.GuestPosition(ctx), guestTicket(t))
+			sw, err := s.adminSvc.ReadGuestSwitches(ctx)
+			if err != nil {
+				return false, err
+			}
+			return ccLinkMayReach(sw.TicketCC, sw.Position(), guestTicket(t)), nil
 		},
 		OutsideScope: func(ctx context.Context, t ticket.Ticket, id uuid.UUID) (bool, error) {
 			u, err := s.users.GetByID(ctx, id)
@@ -105,9 +109,10 @@ func refuseCCsOff(w http.ResponseWriter) {
 // all because the guest position is Off (S6, the owner's ruling): with no guest
 // submission and no guest copies, only staff copy. The refusal is the one copy
 // recipients being off gets, so the answer cannot say whether an address has an
-// account. Staff copy in every position.
-func (s *Server) requesterCopiesOff(ctx context.Context, v viewer.Viewer) bool {
-	return !v.IsStaff() && s.adminSvc.GuestPosition(ctx) == admin.GuestPositionOff
+// account. Staff copy in every position. sw is the switches as the caller read
+// them; the caller answers a read that failed.
+func requesterCopiesOff(v viewer.Viewer, sw admin.GuestSwitches) bool {
+	return !v.IsStaff() && sw.Position() == admin.GuestPositionOff
 }
 
 // GET /api/v1/tickets/{id}/ccs
@@ -118,9 +123,16 @@ func (s *Server) handleListCCs(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	t := ticketFrom(r)
 	v := authmw.GetViewer(r)
-	if !v.IsStaff() && v.CC == nil && !s.adminSvc.TicketCCEnabled(ctx) {
-		refuseCCsOff(w)
-		return
+	if !v.IsStaff() && v.CC == nil {
+		sw, err := s.adminSvc.ReadGuestSwitches(ctx)
+		if err != nil {
+			handleError(w, err)
+			return
+		}
+		if !sw.TicketCC {
+			refuseCCsOff(w)
+			return
+		}
 	}
 	rows, err := s.tickets.CopiesOf(ctx, t.ID)
 	if err != nil {
@@ -148,7 +160,12 @@ func (s *Server) handleAddCCs(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusForbidden, "forbidden", ccsMayNotAddWords)
 		return
 	}
-	if !s.adminSvc.TicketCCEnabled(ctx) || s.requesterCopiesOff(ctx, v) {
+	sw, err := s.adminSvc.ReadGuestSwitches(ctx)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	if !sw.TicketCC || requesterCopiesOff(v, sw) {
 		refuseCCsOff(w)
 		return
 	}
@@ -205,9 +222,16 @@ func (s *Server) handleRemoveCC(w http.ResponseWriter, r *http.Request) {
 	}
 	// Staff remove a copy whether or not the switch is on, so an administrator
 	// can clear the list the switch has hidden; a copy or a requester may not.
-	if !v.IsStaff() && !s.adminSvc.TicketCCEnabled(ctx) {
-		refuseCCsOff(w)
-		return
+	if !v.IsStaff() {
+		sw, err := s.adminSvc.ReadGuestSwitches(ctx)
+		if err != nil {
+			handleError(w, err)
+			return
+		}
+		if !sw.TicketCC {
+			refuseCCsOff(w)
+			return
+		}
 	}
 	actor, ok := ticket.ActorOf(v)
 	if !ok {

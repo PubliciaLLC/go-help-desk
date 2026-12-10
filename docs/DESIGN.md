@@ -1262,7 +1262,10 @@ they attempt answers `403` (owner default, R0 Q1).
   are refused in the copy-recipients-off words whatever the address, so the
   answer says nothing about accounts there either. Those are the switch's
   words, as the S6 ruling set them, so a requester in Off reads "turned off"
-  beside the copy list on the ticket page. **Accepted (Fable nit 7, 2026-12-09):**
+  beside the copy list on the ticket page. A switch that cannot be read is not
+  "off": the copy routes, `/me/cc-link`, create with `cc`, a staff filing on
+  someone's behalf with no account and the anonymous catalogue answer `500
+  internal_error`, logged, in place of those words. **Accepted (Fable nit 7, 2026-12-09):**
   a position-only sentence would not leak account existence, but it would be a
   second refusal text for one state, and changing the words is the owner's
   ruling to make, not a wording fix. In the conversation a CC's reply is labelled by the CC

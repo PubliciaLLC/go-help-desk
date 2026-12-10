@@ -268,9 +268,16 @@ func (s *Server) handleCreateTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	// Copies at creation are refused before anything else is read, as every
 	// refusal of the create door is, while copy recipients are off (WP-11).
-	if len(body.CC) > 0 && (!s.adminSvc.TicketCCEnabled(r.Context()) || s.requesterCopiesOff(r.Context(), authmw.GetViewer(r))) {
-		refuseCCsOff(w)
-		return
+	if len(body.CC) > 0 {
+		sw, err := s.adminSvc.ReadGuestSwitches(r.Context())
+		if err != nil {
+			handleError(w, err)
+			return
+		}
+		if !sw.TicketCC || requesterCopiesOff(authmw.GetViewer(r), sw) {
+			refuseCCsOff(w)
+			return
+		}
 	}
 
 	out, err := s.CreateTicket(r.Context(), authmw.GetViewer(r), ticket.CreateRequest{
@@ -422,7 +429,11 @@ func (s *Server) ResolveOnBehalf(ctx context.Context, actorID uuid.UUID, in *tic
 			in.FiledBy = nil
 			return nil
 		}
-		if !s.adminSvc.GuestSubmissionEnabled(ctx) {
+		sw, err := s.adminSvc.ReadGuestSwitches(ctx)
+		if err != nil {
+			return fmt.Errorf("reading the guest switches for a filing on someone's behalf: %w", err)
+		}
+		if !sw.Submission {
 			return &OnBehalfError{Status: http.StatusBadRequest, Code: "bad_request",
 				Message: "reporter_email has no account, and guest submission is off, so the link to the ticket could not be used"}
 		}

@@ -253,6 +253,8 @@ func (s *Service) SetSAMLMetadataXML(ctx context.Context, xml string) error {
 }
 
 // GuestSubmissionEnabled returns whether unauthenticated ticket submission is allowed.
+// For display only: a decision reads ReadGuestSubmission or ReadGuestSwitches, which
+// return the read error.
 func (s *Service) GuestSubmissionEnabled(ctx context.Context) bool {
 	v, _ := s.GetBool(ctx, KeyGuestSubmissionEnabled)
 	return v
@@ -433,18 +435,6 @@ func (s *Service) ReadGuestSwitches(ctx context.Context) (GuestSwitches, error) 
 		CCUploads:    snap.bool(ctx, KeyTicketCCAttachmentsEnabled),
 		GuestUploads: snap.bool(ctx, KeyGuestAttachmentsEnabled),
 	}, nil
-}
-
-// GuestPosition is what a guest may do on the help desk, derived from the two
-// guest switches in one place. See PositionOf.
-func (s *Service) GuestPosition(ctx context.Context) GuestPosition {
-	return PositionOf(s.GuestSubmissionEnabled(ctx), s.GuestCCEnabled(ctx))
-}
-
-// GuestCCLinksAllowed reports whether a guest-held CC link may be used at all:
-// guest submission implies CC links, and so does copy recipients only.
-func (s *Service) GuestCCLinksAllowed(ctx context.Context) bool {
-	return s.GuestPosition(ctx) != GuestPositionOff
 }
 
 // TicketCCMaxPerTicket is the most CCs one ticket may hold, 1 to 25, 10 by
