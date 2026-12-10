@@ -333,3 +333,26 @@ func TestLocalSignInFailure_StoreFaultIsLoggedByStateOnly(t *testing.T) {
 		require.NotContains(t, buf.String(), form, "the typed value is never logged")
 	}
 }
+
+// An account read that faults is not a wrong password: it is a 500, and it is not
+// counted against the sign-in budget. Otherwise a database incident turns every
+// sign-in into a counted wrong guess, and the budget locks out the people who
+// were right.
+func TestLocalSignIn_AnAccountReadFaultIs500AndIsNotCounted(t *testing.T) {
+	h, cleanup := newHarnessWithRateLimit(t, 1)
+	defer cleanup()
+	s := &session{h: h}
+
+	f := failStatement(h, "name: GetUserByEmail :one")
+	for i := 0; i < 2; i++ {
+		res, body := postSignIn(t, h, s, map[string]any{"email": "staff@test.local", "password": "password"})
+		res.Body.Close()
+		requireInternal(t, res.StatusCode, string(body))
+	}
+	require.Positive(t, f.hits)
+
+	f.match = ""
+	res, body := postSignIn(t, h, s, map[string]any{"email": "staff@test.local", "password": "not-the-password"})
+	res.Body.Close()
+	require.Equal(t, http.StatusUnauthorized, res.StatusCode, "the budget was not spent by the faults: %s", string(body))
+}

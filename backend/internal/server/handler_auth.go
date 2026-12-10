@@ -116,6 +116,10 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 			// A store fault, not a wrong password. Logged by its SQLSTATE alone: the
 			// store's error names the address it was looking up, so its text is not.
 			slog.ErrorContext(r.Context(), "reading the account for a sign-in failed", "sqlstate", sqlStateOf(err))
+			// Not counted, and not a wrong password: the fault does not depend on
+			// whether the address has an account, so it is no oracle.
+			Error(w, http.StatusInternalServerError, "internal_error", "an internal error occurred")
+			return
 		}
 		if !s.countFailedSignIn(w, r, loginKey, u.ID) {
 			return

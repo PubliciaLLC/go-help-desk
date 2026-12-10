@@ -823,6 +823,11 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '500':
+          description: The account could not be read. Not a wrong password, and not counted against the sign-in budget.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /api/v1/auth/local/logout:
     post:
       operationId: logout
