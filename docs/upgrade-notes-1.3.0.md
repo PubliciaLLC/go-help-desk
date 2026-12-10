@@ -1124,7 +1124,7 @@ The following variables are now honoured when set in `docker/.env`. They are aut
 #### `AUTH_RATE_LIMIT_PER_MINUTE`
 
 - **Default**: `10`
-- **Description**: Failed password attempts per account per minute before a 429 response (sign-in and wrong current passwords on `PATCH /me/password`, each counted separately). `0` disables both password-attempt limiting and signup limiting. The counters are in the database, so a restart does not clear them and replicas share one budget (see *Rate Limits Are Kept in the Database*).
+- **Description**: Failed password attempts per account per minute before a 429 response (sign-in and wrong current passwords on `PATCH /me/password`, each counted separately). `0` disables password-attempt limiting and every per-address budget that shares this figure (signup, verify-email, the guest form, guest field lookup, guest follow-up and resend, forgot and reset password, and the wrong-current-password count with the change form and `/me/reauth`). A negative value stops the server at start, as `ACTOR_` and `OAUTH_` already do. The counters are in the database, so a restart does not clear them and replicas share one budget (see *Rate Limits Are Kept in the Database*).
 - **Note**: TOTP verification has its own strict budget (durable on the user row) and is not affected by this setting.
 
 #### `AUTH_THROTTLE_DELAY`

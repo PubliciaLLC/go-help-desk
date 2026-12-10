@@ -155,9 +155,8 @@ unmapped and without a zone, as an IPv4 address or, for IPv6, its `/64` prefix (
 11. Two MCP connections of one account: they share the account's machine bucket. (test: backend/internal/server/mcp_connection_test.go#TestActorLimit_ConnectionSharesTheAccountBucket)
 12. A guest upload refused by the per-ticket cap: spends neither budget. (test: backend/internal/server/handler_guest_attachment_limits_test.go#TestGuestUploadLimits_ARefusedByCapUploadDoesNotSpendTheRate)
 13. 30 registrations refused for a bad redirect URI: nothing spent. (test: backend/internal/server/oauth_register_test.go#TestRegister_Limits)
-14. `ACTOR_RATE_LIMIT_PER_MINUTE=-1` or `OAUTH_RATE_LIMIT_PER_MINUTE=-1`: the server refuses to start. `AUTH_THROTTLE_DELAY=0` likewise, unless `GHD_ALLOW_ZERO_AUTH_THROTTLE=1`. (test: backend/internal/config/trusted_proxies_test.go#TestLoad_NegativeActorRateLimitIsRefused) (test: backend/internal/config/config_test.go#TestLoad_OAuthRateLimitPerMinuteRefusesNegative) (test: backend/internal/config/config_test.go#TestLoad_AuthThrottleDelay)
-15. A negative `AUTH_RATE_LIMIT_PER_MINUTE`: accepted at start and read as off by the limiter. (src: backend/internal/config/config.go#Load) (src: backend/internal/ratelimit/ratelimit.go#Limiter.TakeWithLimit)
-   > [!question] No test pins this, and `Load` validates the other two limits' sign. Is a negative value meant to be refused like `ACTOR_RATE_LIMIT_PER_MINUTE`?
+14. `AUTH_RATE_LIMIT_PER_MINUTE=-1`, `ACTOR_RATE_LIMIT_PER_MINUTE=-1` or `OAUTH_RATE_LIMIT_PER_MINUTE=-1`: the server refuses to start. `AUTH_THROTTLE_DELAY=0` likewise, unless `GHD_ALLOW_ZERO_AUTH_THROTTLE=1`. (test: backend/internal/config/trusted_proxies_test.go#TestLoad_NegativeActorRateLimitIsRefused) (test: backend/internal/config/config_test.go#TestLoad_OAuthRateLimitPerMinuteRefusesNegative) (test: backend/internal/config/config_test.go#TestLoad_AuthThrottleDelay)
+15. A negative `AUTH_RATE_LIMIT_PER_MINUTE` is refused at start, so the limiter never sees it. (src: backend/internal/config/config.go#Load)
 
 ## Flows
 
@@ -252,7 +251,7 @@ No page of its own. The web client shows the `429` message of the route that ref
 
 | Variable | Default | Effect here |
 |---|---|---|
-| `AUTH_RATE_LIMIT_PER_MINUTE` ([[env-vars]]) | `10` | Budget of every `auth:*` key; `0` turns all nine off. |
+| `AUTH_RATE_LIMIT_PER_MINUTE` ([[env-vars]]) | `10` | Budget of every `auth:*` key; `0` turns all nine off; negative stops the server. |
 | `AUTH_THROTTLE_DELAY` ([[env-vars]]) | `1s` | The tarpit's delay; must be above zero unless `GHD_ALLOW_ZERO_AUTH_THROTTLE=1` (test only). |
 | `ACTOR_RATE_LIMIT_PER_MINUTE` ([[env-vars]]) | `300` | Each actor bucket's budget; `0` off; negative stops the server. |
 | `OAUTH_RATE_LIMIT_PER_MINUTE` ([[env-vars]]) | `600` | `oauth-token` budget; `0` off; negative stops the server. |

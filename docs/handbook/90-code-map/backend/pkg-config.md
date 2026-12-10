@@ -80,7 +80,7 @@ The package reads the process environment into one `Config` struct, checks a sho
 14. `EmailEnabled` is true only when both `SMTP_HOST` and `SMTP_FROM` are non-empty. `EmailStatus` says `email enabled` in that case. When exactly one of the two is set it reports a misconfiguration; when neither is set it reports a choice, not a mistake. (src: backend/internal/config/config.go#Config.EmailStatus) (test: backend/internal/config/email_status_test.go#TestEmailStatus) (test: backend/internal/config/config_test.go#TestConfig_EmailEnabled)
 15. `InsecureSecret` returns true for an empty string, for an exact example value (case-insensitive, trimmed), and for any string that contains one of the markers `change-me`, `changeme`, `insecure`, `example` or `placeholder`. (src: backend/internal/config/insecure.go#InsecureSecret) (test: backend/internal/config/insecure_test.go#TestInsecureSecret_Placeholders) (test: backend/internal/config/insecure_test.go#TestInsecureSecret_AcceptsRealSecrets)
 16. `InsecureSecrets` names `SESSION_SECRET` when `InsecureSecret` is true for it. It names `JWT_SECRET` only when the value is at least 32 bytes, is not an exact example, and passes `InsecureSecret`. It returns names, never values. (src: backend/internal/config/insecure.go#Config.InsecureSecrets) (test: backend/internal/config/insecure_test.go#TestConfig_InsecureSecrets_NamesNotValues) (test: backend/internal/config/insecure_test.go#TestConfig_InsecureSecrets_ExampleJWTSecretIsDiscardedNotFlagged) (test: backend/internal/config/insecure_test.go#TestConfig_InsecureSecrets_LongPlaceholderJWTSecretIsFlagged) (test: backend/internal/config/insecure_test.go#TestConfig_InsecureSecrets_ShortPlaceholderJWTSecretIsNotFlagged)
-17. `Load` does not range-check `AUTH_RATE_LIMIT_PER_MINUTE`: a negative value is accepted as read. (src: backend/internal/config/config.go#Load) No test pins this.
+17. `Load` refuses a negative `AUTH_RATE_LIMIT_PER_MINUTE`, as it does the other rate-limit variables; `0` is the documented off. (src: backend/internal/config/config.go#Load)
 
 ## Edge cases
 
@@ -151,7 +151,7 @@ Every variable the package reads. The default is the struct tag, and empty means
 | `DATABASE_URL` | required | `DatabaseURL` | the Postgres connection |
 | `HTTP_PORT` | 8080 | `HTTPPort` | the listen port (`:N` on all interfaces) |
 | `BASE_URL` | required | `BaseURL` | the public base URL; the server uses it for cookies, the origin guard, OIDC and SAML URLs, and email links |
-| `AUTH_RATE_LIMIT_PER_MINUTE` | 10 | `AuthRateLimitPerMinute` | failed password attempts per account and signups per address per minute; 0 off |
+| `AUTH_RATE_LIMIT_PER_MINUTE` | 10 | `AuthRateLimitPerMinute` | the sign-in failure count and every per-address form budget, a minute; 0 off; negative refused |
 | `AUTH_THROTTLE_DELAY` | 1s | `AuthThrottleDelay` | the wait before a password check for an account over its budget; must be positive unless the test switch is set |
 | `OAUTH_RATE_LIMIT_PER_MINUTE` | 600 | `OAuthRateLimitPerMinute` | requests a minute to `/oauth/token` from one address; 0 off; negative refused |
 | `ACTOR_RATE_LIMIT_PER_MINUTE` | 300 | `ActorRateLimitPerMinute` | authenticated writes and MCP calls per account per minute; 0 off; negative refused |

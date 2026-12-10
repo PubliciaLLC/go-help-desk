@@ -20,28 +20,30 @@ type Config struct {
 	BaseURL  string `envconfig:"BASE_URL" required:"true"`
 
 	// Auth
-	// AuthRateLimitPerMinute caps FAILED password attempts per account per
-	// minute, and signup attempts per source address per minute. 0 disables
-	// both, which the test harness uses — a suite logging in hundreds of times
-	// a second is not an attack.
+	// AuthRateLimitPerMinute is the per-minute figure for the sign-in and form
+	// budgets. 0 turns off: the sign-in failure count and its tarpit, the
+	// wrong-current-password count (change form and /me/reauth), and every
+	// per-address budget that shares this figure (signup, verify-email GET and
+	// POST, guest form, guest field lookup, guest follow-up, guest resend,
+	// forgot-password with the sign-in mail, reset-password). The test harness
+	// uses 0: a suite logging in hundreds of times a second is not an attack.
+	// A negative value is refused at start.
 	//
-	// Not TOTP: those are counted durably on the user row, because a counter a
-	// restart clears is not a limit on a six-digit secret. See
-	// user.MFAMaxFailedAttempts.
-	//
-	// Only failures count and a correct password is always honoured, so this
-	// cannot be used to lock someone out of their own account.
+	// Failures only: a correct password is always honoured, so this cannot be
+	// used to lock someone out of their own account. It is not TOTP: those are
+	// counted durably on the user row (see user.MFAMaxFailedAttempts).
 	//
 	// It caps the status code, not the guessing: see AuthThrottleDelay, which
 	// is what actually limits throughput.
 	AuthRateLimitPerMinute int `envconfig:"AUTH_RATE_LIMIT_PER_MINUTE" default:"10"`
 
-	// OAuthRateLimitPerMinute is how many requests a minute /oauth/token takes
-	// from one address (an IPv6 address counts as its /64). Looser than
-	// AuthRateLimitPerMinute on purpose: a connected app refreshes its token in
-	// the background, and every app behind one office address shares the count.
-	// The other OAuth endpoints (register, authorize, revoke) have fixed budgets.
-	// 0 turns the limit off.
+	// OAuthRateLimitPerMinute is how many requests a minute the MCP connection
+	// endpoint /oauth/token takes from one address (an IPv6 address counts as
+	// its /64). /api/v1/auth/oauth/token has no limit by design (DESIGN.md,
+	// "OAuth token endpoint (C-09)"). Looser than AuthRateLimitPerMinute on
+	// purpose: a connected app refreshes its token in the background, and every
+	// app behind one office address shares the count. The other OAuth endpoints
+	// (register, authorize, revoke) have fixed budgets. 0 turns the limit off.
 	OAuthRateLimitPerMinute int `envconfig:"OAUTH_RATE_LIMIT_PER_MINUTE" default:"600"`
 
 	// AuthThrottleDelay is how long a login for an account that has spent its
@@ -169,6 +171,11 @@ func Load() (*Config, error) {
 		if !allowZero {
 			return nil, fmt.Errorf("AUTH_THROTTLE_DELAY must be a positive duration such as 1s; 0 removes the sign-in delay for accounts that have used up their failed-attempt budget, which makes online password guessing much faster")
 		}
+	}
+
+	// 0 is the documented off; a negative number is a typo, not a choice.
+	if cfg.AuthRateLimitPerMinute < 0 {
+		return nil, fmt.Errorf("AUTH_RATE_LIMIT_PER_MINUTE must be 0 (no limit) or a positive number a minute, got %d; 0 turns off the sign-in count and tarpit and every per-address form budget", cfg.AuthRateLimitPerMinute)
 	}
 
 	if cfg.ActorRateLimitPerMinute < 0 {

@@ -69,7 +69,7 @@ Not applicable: environment variables are not stored. The database settings they
 2. `Config` declares 21 fields with an `envconfig` tag, and `Load` reads one more variable directly, `GHD_ALLOW_ZERO_AUTH_THROTTLE`, so the config package reads 22 names. (src: backend/internal/config/config.go#Config) (src: backend/internal/config/config.go#Load)
 3. A `Load` error stops the start: `run` returns `loading config: ...`, and `main` logs `fatal` at ERROR and exits with status 1. (src: backend/cmd/server/main.go#run) (src: backend/cmd/server/main.go#main)
 4. `AUTH_THROTTLE_DELAY` of zero or less is refused unless `GHD_ALLOW_ZERO_AUTH_THROTTLE` is `1`. (src: backend/internal/config/config.go#Load) (test: backend/internal/config/config_test.go#TestLoad_AuthThrottleDelay)
-5. A negative `ACTOR_RATE_LIMIT_PER_MINUTE` or `OAUTH_RATE_LIMIT_PER_MINUTE` is refused, because a negative limit would switch the limit off. (src: backend/internal/config/config.go#Load) (test: backend/internal/config/trusted_proxies_test.go#TestLoad_NegativeActorRateLimitIsRefused) (test: backend/internal/config/config_test.go#TestLoad_OAuthRateLimitPerMinuteRefusesNegative)
+5. A negative `AUTH_RATE_LIMIT_PER_MINUTE`, `ACTOR_RATE_LIMIT_PER_MINUTE` or `OAUTH_RATE_LIMIT_PER_MINUTE` is refused, because a negative limit would switch the limit off. (src: backend/internal/config/config.go#Load) (test: backend/internal/config/trusted_proxies_test.go#TestLoad_NegativeActorRateLimitIsRefused) (test: backend/internal/config/config_test.go#TestLoad_OAuthRateLimitPerMinuteRefusesNegative)
 6. A `SETUP_TOKEN` that is set and shorter than 16 bytes is refused, and the error names the variable without echoing the value. (src: backend/internal/config/config.go#minSetupTokenLen) (test: backend/internal/config/config_test.go#TestLoad_SetupTokenMinimumLength)
 7. `APP_ENV` has no effect on behaviour. When it is present in the environment at all, start logs one INFO line saying it is ignored. (src: backend/cmd/server/main.go#appEnvNotice) (test: backend/cmd/server/appenv_test.go#TestAppEnvNotice)
 8. `LOG_LEVEL` that `slog.Level` cannot parse is replaced by `info` with a WARN line. (src: backend/cmd/server/main.go#run)
@@ -87,7 +87,7 @@ Not applicable: environment variables are not stored. The database settings they
 
 > [!question] No test pins edge case 4. Is byte length the intent, and should the messages say bytes?
 
-5. A negative `AUTH_RATE_LIMIT_PER_MINUTE`: `Load` has no check for it and accepts it. The other two rate-limit variables refuse a negative value. (src: backend/internal/config/config.go#Load)
+5. A negative `AUTH_RATE_LIMIT_PER_MINUTE` is refused at start, as the other two rate-limit variables are. (src: backend/internal/config/config.go#Load)
 
 > [!question] No test pins edge case 5. The field comment says nothing about negative values. Is accepting it intended?
 
@@ -358,8 +358,6 @@ Reading the environment writes no audit entry and raises no event. The `APP_ENV`
 
 > [!question] `SETUP_TOKEN` in `docker/docker-compose.yml` says nothing reads it. The code reads it. See the `SETUP_TOKEN` H3.
 
-> [!question] The `AUTH_RATE_LIMIT_PER_MINUTE` field comment is narrower than its use. See the H3 for this variable.
 
 > [!question] Edge case 4: length in bytes or characters for `SESSION_SECRET` and `SETUP_TOKEN`.
 
-> [!question] Edge case 5: negative `AUTH_RATE_LIMIT_PER_MINUTE` is accepted. Intended?

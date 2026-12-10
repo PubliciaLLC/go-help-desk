@@ -7474,7 +7474,7 @@ so they are not removed as dead weight:
   not per source address — an address-keyed limit is defeated by any proxy or a
   forged forwarding header. The password counter is in the database (see Rate limits), so a
   restart does not clear it and replicas share it; `AUTH_RATE_LIMIT_PER_MINUTE=0`
-  disables it and the signup limit with it. The MFA failed-attempt count is on
+  disables it and every per-address budget that shares the figure (signup, verify-email, the guest form, guest field lookup, guest follow-up and resend, forgot and reset password, and the wrong-current-password count with the change form and `/me/reauth`). A negative value stops the server at start. The MFA failed-attempt count is on
   the user row and does survive a restart.
 - **Ticket list paging.** `GET /tickets` takes `?limit=` (default 100, maximum
   200) and `?offset=`. Offset-based, not page-based. The window is cut in SQL by
