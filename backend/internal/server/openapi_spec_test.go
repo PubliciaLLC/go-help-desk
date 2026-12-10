@@ -14,7 +14,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -212,7 +211,7 @@ type probeOAuthClients struct{}
 // service user it acts as.
 func (probeOAuthClients) GetWithUser(_ context.Context, id string) (auth.OAuthClient, user.User, error) {
 	if id != "probe" {
-		return auth.OAuthClient{}, user.User{}, errors.New("unknown client")
+		return auth.OAuthClient{}, user.User{}, auth.ErrNotFound
 	}
 	return auth.OAuthClient{ClientID: id}, user.User{ID: uuid.New(), DisplayName: "probe", Role: user.RoleStaff, ServiceAccount: true}, nil
 }
@@ -229,12 +228,12 @@ const probeJWTSecret = "openapi-probe-secret"
 // OAuth client lookup (a method value). Everything else is captured, not
 // called, until a request reaches it.
 func routeOnlyServer(keys map[string]probeKey) *Server {
-	lookup := authmw.APIKeyAuthFunc(func(_ context.Context, hashed string) (auth.APIKey, user.User, error) {
+	lookup := authmw.APIKeyAuthFunc(func(_ context.Context, hashed string) (auth.APIKey, user.User, bool, error) {
 		k, ok := keys[hashed]
 		if !ok {
-			return auth.APIKey{}, user.User{}, errors.New("unknown key")
+			return auth.APIKey{}, user.User{}, false, nil
 		}
-		return auth.APIKey{Scopes: k.scopes}, user.User{ID: uuid.New(), Role: k.role}, nil
+		return auth.APIKey{Scopes: k.scopes}, user.User{ID: uuid.New(), Role: k.role}, true, nil
 	})
 	return New(&config.Config{JWTSecret: probeJWTSecret}, probeSessionStore{}, nil, &ticket.Service{},
 		nil, nil, nil, nil, nil, nil, nil, nil, nil, lookup, probeOAuthClients{}, nil, nil, nil, nil)
@@ -992,8 +991,8 @@ func TestOpenAPISpec_FrameMatchesCode(t *testing.T) {
 
 	// The guest prefix is the one the auth probe never sends.
 	reached := false
-	h := authmw.GuestAuth(func(context.Context, string) (string, uuid.UUID, error) {
-		return "5b0f3c2e-8d41-4c6a-9f27-0a1b2c3d4e5f", uuid.Nil, nil
+	h := authmw.GuestAuth(func(context.Context, string) (string, uuid.UUID, bool, error) {
+		return "5b0f3c2e-8d41-4c6a-9f27-0a1b2c3d4e5f", uuid.Nil, true, nil
 	}, nil)(
 		http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
 	req := httptest.NewRequest(http.MethodGet, "/", nil)

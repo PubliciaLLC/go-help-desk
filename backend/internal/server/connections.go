@@ -66,22 +66,25 @@ func (s *Server) buildOAuthLimiters() {
 	s.connectPageLimiter = ratelimit.New(s.rateStore, "connect-page", connectPagePerMinute, time.Minute)
 }
 
-// connectionsEffective reports whether connections are on right now: the
-// administrator's switch is on, BASE_URL is usable, MCP itself is on, and a
-// connection service is wired. Any one failing is "turned off" in DESIGN's
-// sense: authorize sends the browser to the unavailable page, metadata,
-// register and token answer 404, and revoke keeps working.
-//
-// It reads the setting on every call, so a switch flipped by an administrator
-// takes effect on the next request with no restart.
+// connectionsEffective reports whether connections are on right now, for the
+// display reads only (the Account page and the admin notice): a fault reading the
+// settings is logged and read as off. The routes decide with connectionsState,
+// which returns the fault. It reads the setting on every call, so a switch
+// flipped by an administrator takes effect on the next request with no restart.
 func (s *Server) connectionsEffective(ctx context.Context) bool {
-	if s.connections == nil {
+	on, err := s.connectionsState(ctx)
+	if err != nil {
+		slog.ErrorContext(ctx, "reading whether MCP connections are on failed; shown as off", "error", err)
 		return false
 	}
-	if ok, _ := usableBaseURL(s.cfg.BaseURL); !ok {
-		return false
-	}
-	return s.adminSvc.MCPConnectionsEnabled(ctx) && s.mcpOn(ctx)
+	return on
+}
+
+// oauthConnectionsFault answers a fault reading whether connections are on: the
+// OAuth router's server_error, logged once. The client hears nothing of the cause.
+func oauthConnectionsFault(ctx context.Context, w http.ResponseWriter, err error) {
+	slog.ErrorContext(ctx, "reading whether MCP connections are on failed", "error", err)
+	oauthError(w, http.StatusInternalServerError, "server_error", "")
 }
 
 // connectionsNeedHTTPS is the security warning mcp_connections_need_https: the
@@ -93,24 +96,6 @@ func (s *Server) connectionsNeedHTTPS(ctx context.Context) bool {
 		return false
 	}
 	return s.adminSvc.MCPConnectionsEnabled(ctx)
-}
-
-// mcpOn is whether the MCP endpoint is on: the mcp_enabled setting, which is on
-// when absent. It is not the mcpEnabled middleware (that one answers the 404 on
-// /mcp itself); this is the question connections ask, because a connection is a
-// credential for /mcp and means nothing while /mcp is off.
-//
-// A setting that cannot be read is neither on nor a decision to turn it off.
-// Connections treat it as off, since "could not check" must never open the
-// surface that mints credentials, and log it at error level once per call: the
-// caller is told nothing of the cause.
-func (s *Server) mcpOn(ctx context.Context) bool {
-	on, err := s.adminSvc.MCPEnabled(ctx)
-	if err != nil {
-		slog.ErrorContext(ctx, "reading mcp_enabled failed; MCP connections are treated as off", "error", err)
-		return false
-	}
-	return on
 }
 
 // usableBaseURL says whether BASE_URL can be the issuer of an OAuth server: https

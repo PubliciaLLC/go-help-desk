@@ -135,10 +135,14 @@ func (s *Store) New(r *http.Request, name string) (*sessions.Session, error) {
 	}
 
 	row, err := s.q.GetSession(r.Context(), id)
-	if err != nil {
-		// Includes sql.ErrNoRows, which is the normal outcome after a session
-		// is revoked or expires. Not an error the caller can do anything with.
+	if errors.Is(err, sql.ErrNoRows) {
+		// The normal outcome after a session is revoked or expires: a fresh session.
 		return session, nil
+	}
+	if err != nil {
+		// A row that cannot be read is a fault, not a signed-out browser. The
+		// session is non-nil: gorilla's registry sets its name on it.
+		return session, fmt.Errorf("reading session: %w", err)
 	}
 
 	// GetSession embeds the session row because it joins users to exclude
@@ -196,13 +200,16 @@ func (s *Store) New(r *http.Request, name string) (*sessions.Session, error) {
 // taken beforehand is equally dead.
 func (s *Store) Save(r *http.Request, w http.ResponseWriter, session *sessions.Session) error {
 	if session.Options != nil && session.Options.MaxAge < 0 {
+		// The browser forgets the id whatever happened to the row: the row's fault
+		// is the caller's to report, and it is reported after the cookie is gone.
+		var err error
 		if session.ID != "" {
-			if _, err := s.q.DeleteSession(r.Context(), session.ID); err != nil {
-				return fmt.Errorf("deleting session: %w", err)
+			if _, derr := s.q.DeleteSession(r.Context(), session.ID); derr != nil {
+				err = fmt.Errorf("deleting session: %w", derr)
 			}
 		}
 		http.SetCookie(w, s.cookie(session.Name(), "", -1))
-		return nil
+		return err
 	}
 
 	if session.ID == "" {

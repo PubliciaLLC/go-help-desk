@@ -1283,3 +1283,35 @@ func TestConnectionToken_OwnerStateDecidedByService(t *testing.T) {
 		})
 	}
 }
+
+// A read that fails after a concurrent registration is a fault, not "not found":
+// the two sentinels must not read as the answer to the other one.
+func TestRegister_AStoreFaultAfterInsertIsNotNotFound(t *testing.T) {
+	e := newEnv(t)
+	in := RegistrationInput{Name: sp("Claude"), RedirectURIs: []string{webRedirect}}
+	_, _, _ = e.svc.Register(ctx, in)
+	// The first read misses (the race), the insert collides, and the re-read faults.
+	racing := &faultAfterMiss{fake: e.f}
+	svc := NewService(racing, e.f, Config{Issuer: testIssuer}, func() time.Time { return e.f.now })
+	_, _, err := svc.Register(ctx, in)
+	if err == nil || errors.Is(err, ErrNotFound) || errors.Is(err, ErrClientExists) {
+		t.Fatalf("a fault must be the error, and not a sentinel: %v", err)
+	}
+	if !errors.Is(err, errFault) {
+		t.Fatalf("the fault is wrapped: %v", err)
+	}
+}
+
+// faultAfterMiss misses the first read and then faults every read.
+type faultAfterMiss struct {
+	*fake
+	missed bool
+}
+
+func (m *faultAfterMiss) ClientByMetadataHash(context.Context, string) (Client, bool, error) {
+	if !m.missed {
+		m.missed = true
+		return Client{}, false, nil
+	}
+	return Client{}, false, errFault
+}

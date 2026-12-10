@@ -214,6 +214,9 @@ func refusal(owner dbgen.User, held int64, checkedAgainst user.Role) error {
 
 func (s *Store) GetByHash(ctx context.Context, hashed string) (auth.APIKey, error) {
 	r, err := s.q.GetAPIKeyByHash(ctx, hashed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return auth.APIKey{}, fmt.Errorf("API key: %w", auth.ErrNotFound)
+	}
 	if err != nil {
 		return auth.APIKey{}, fmt.Errorf("getting API key: %w", err)
 	}

@@ -295,6 +295,8 @@ func (s *Service) SetSAMLMetadataXML(ctx context.Context, xml string) error {
 }
 
 // GuestSubmissionEnabled returns whether unauthenticated ticket submission is allowed.
+// For display only: a decision reads ReadGuestSubmission or ReadGuestSwitches, which
+// return the read error.
 func (s *Service) GuestSubmissionEnabled(ctx context.Context) bool {
 	v, _ := s.GetBool(ctx, KeyGuestSubmissionEnabled)
 	return v
@@ -423,16 +425,58 @@ func (s *Service) TicketCCAttachmentsEnabled(ctx context.Context) bool {
 	return v
 }
 
-// GuestPosition is what a guest may do on the help desk, derived from the two
-// guest switches in one place. See PositionOf.
-func (s *Service) GuestPosition(ctx context.Context) GuestPosition {
-	return PositionOf(s.GuestSubmissionEnabled(ctx), s.GuestCCEnabled(ctx))
+// GuestSwitches are the five switches that decide what a guest link, a copy and a
+// copy's mail may do, read together.
+type GuestSwitches struct {
+	Submission   bool // guest_submission_enabled
+	GuestCC      bool // guest_cc_enabled
+	TicketCC     bool // ticket_cc_enabled
+	CCUploads    bool // ticket_cc_attachments_enabled
+	GuestUploads bool // guest_attachments_enabled, the switch alone
 }
 
-// GuestCCLinksAllowed reports whether a guest-held CC link may be used at all:
-// guest submission implies CC links, and so does copy recipients only.
-func (s *Service) GuestCCLinksAllowed(ctx context.Context) bool {
-	return s.GuestPosition(ctx) != GuestPositionOff
+// Position is the guest position the two guest switches give. See PositionOf.
+func (g GuestSwitches) Position() GuestPosition { return PositionOf(g.Submission, g.GuestCC) }
+
+// guestSwitchKeys are the keys ReadGuestSwitches reads, in one statement.
+var guestSwitchKeys = []string{
+	KeyGuestSubmissionEnabled, KeyGuestCCEnabled, KeyTicketCCEnabled,
+	KeyTicketCCAttachmentsEnabled, KeyGuestAttachmentsEnabled,
+}
+
+// ReadGuestSubmission reads guest_submission_enabled alone, for the public guest
+// routes that decide on it and nothing else (one key, not the batch). A key with
+// no row, or a value that is not a boolean, is off. A read that fails is an error.
+func (s *Service) ReadGuestSubmission(ctx context.Context) (bool, error) {
+	raw, err := s.store.Get(ctx, KeyGuestSubmissionEnabled)
+	if errors.Is(err, ErrSettingNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("reading guest_submission_enabled: %w", err)
+	}
+	var v bool
+	if json.Unmarshal(raw, &v) != nil {
+		return false, nil
+	}
+	return v, nil
+}
+
+// ReadGuestSwitches reads the five guest switches together. A key with no row, or
+// a value that is not a boolean, is off, as on every other path. A read that
+// fails is an error, never "off": a decision that reads it must answer the fault.
+func (s *Service) ReadGuestSwitches(ctx context.Context) (GuestSwitches, error) {
+	snap, err := s.Snapshot(ctx, guestSwitchKeys...)
+	if err != nil {
+		return GuestSwitches{}, fmt.Errorf("reading the guest switches: %w", err)
+	}
+	return GuestSwitches{
+		Submission:   snap.bool(ctx, KeyGuestSubmissionEnabled),
+		GuestCC:      snap.bool(ctx, KeyGuestCCEnabled),
+		TicketCC:     snap.bool(ctx, KeyTicketCCEnabled),
+		CCUploads:    snap.bool(ctx, KeyTicketCCAttachmentsEnabled),
+		GuestUploads: snap.bool(ctx, KeyGuestAttachmentsEnabled),
+	}, nil
 }
 
 // TicketCCMaxPerTicket is the most CCs one ticket may hold, 1 to 25, 10 by

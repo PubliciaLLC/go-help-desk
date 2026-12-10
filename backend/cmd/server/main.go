@@ -63,7 +63,6 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/mcp"
-	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 	"github.com/publiciallc/go-help-desk/backend/internal/server"
 	"github.com/publiciallc/go-help-desk/backend/internal/server/notify"
 	"github.com/publiciallc/go-help-desk/backend/internal/ui"
@@ -503,17 +502,7 @@ func run() error {
 		Secure:   auth.SecureCookies(cfg.BaseURL),
 	}).WithDB(sqlDB)
 
-	apiKeyLookup := authmw.APIKeyAuthFunc(func(ctx context.Context, hashed string) (auth.APIKey, user.User, error) {
-		key, err := authStore.GetByHash(ctx, hashed)
-		if err != nil {
-			return auth.APIKey{}, user.User{}, err
-		}
-		u, err := userSvc.GetByID(ctx, key.UserID)
-		if err != nil {
-			return auth.APIKey{}, user.User{}, err
-		}
-		return key, u, nil
-	})
+	apiKeyLookup := server.APIKeyLookup(authStore, userSvc)
 
 	// ── HTTP server ───────────────────────────────────────────────────────────
 	// Passkeys. The relying party is derived from BASE_URL: a credential is

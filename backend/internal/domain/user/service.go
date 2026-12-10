@@ -581,7 +581,15 @@ func (s *Service) VerifyPasswordForSignIn(ctx context.Context, email, plain stri
 }
 
 func (s *Service) verifyPassword(ctx context.Context, email, plain string, enforceExpiry, samlEnabled bool) (User, error) {
-	u, err := s.store.GetByEmail(ctx, strings.ToLower(strings.TrimSpace(email)))
+	email = strings.ToLower(strings.TrimSpace(email))
+	if strings.ContainsRune(email, 0) {
+		// Postgres refuses a NUL byte in text, so no account can have this
+		// address. It is a miss like any other: the same work, and the same
+		// answer, rather than a fault reading the account.
+		s.compareAgainstDummyHash(plain)
+		return User{}, ErrNotFound
+	}
+	u, err := s.store.GetByEmail(ctx, email)
 	if err != nil {
 		// Spend the same work on a miss as on a hit. Returning here without
 		// hashing made a nonexistent address answer in microseconds while a

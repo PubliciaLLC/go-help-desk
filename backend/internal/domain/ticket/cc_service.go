@@ -118,7 +118,7 @@ type CCDeps struct {
 	LookupHolder func(context.Context, string) (*user.User, error)
 	// EmailOnlyOK reports whether the guest position allows copies to addresses
 	// without an account, for this ticket. Nil means it does not.
-	EmailOnlyOK func(context.Context, Ticket) bool
+	EmailOnlyOK func(context.Context, Ticket) (bool, error)
 	// OutsideScope reports whether a staff account copied on the ticket could
 	// not see it by scope when it was added (cc_outside_scope). Nil means it
 	// is never outside.
@@ -622,7 +622,14 @@ func (s *Service) planCopy(ctx context.Context, st Store, t Ticket, email string
 	if err != nil {
 		return ccPlan{}, err
 	}
-	emailOnly := s.cc.EmailOnlyOK != nil && s.cc.EmailOnlyOK(ctx, t)
+	emailOnly := false
+	if s.cc.EmailOnlyOK != nil {
+		// A position that cannot be read fails the add: it is not "no copy".
+		emailOnly, err = s.cc.EmailOnlyOK(ctx, t)
+		if err != nil {
+			return ccPlan{}, fmt.Errorf("reading whether email-only copies are allowed: %w", err)
+		}
+	}
 	verdict := CheckCCAdd(CCAddInput{
 		Address:        email,
 		Holder:         holder,

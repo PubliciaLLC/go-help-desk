@@ -43,9 +43,6 @@ const (
 // dedupe. It makes the copy's own link when the copy has none of its account's.
 // ok is false when nobody is to be mailed; that is settled, not retried.
 func (s *Server) PrepareCCMail(ctx context.Context, ev notification.Event) (notification.Event, bool, error) {
-	if !s.adminSvc.TicketCCEnabled(ctx) {
-		return ev, false, nil
-	}
 	ccID := uuid.Nil
 	switch {
 	case len(ev.CCMail) > 0:
@@ -53,6 +50,14 @@ func (s *Server) PrepareCCMail(ctx context.Context, ev notification.Event) (noti
 	case len(ev.CCAdded) > 0:
 		ccID = ev.CCAdded[0]
 	default:
+		return ev, false, nil
+	}
+	// A switch that cannot be read is not "off": the mail is retried, not settled.
+	sw, err := s.adminSvc.ReadGuestSwitches(ctx)
+	if err != nil {
+		return ev, false, fmt.Errorf("reading the copy switches: %w", err)
+	}
+	if !sw.TicketCC {
 		return ev, false, nil
 	}
 	t, err := s.tickets.GetByID(ctx, ev.TicketID)
@@ -100,7 +105,7 @@ func (s *Server) PrepareCCMail(ctx context.Context, ev notification.Event) (noti
 	}
 	// An email-only copy follows the position as its link does; a linked copy
 	// is not paused by it.
-	emailOnlyOK := ccLinkMayReach(true, s.adminSvc.GuestPosition(ctx), guestTicket(t))
+	emailOnlyOK := ccLinkMayReach(true, sw.Position(), guestTicket(t))
 	m, mail := ticket.DecideCopyMail(rec, acct, emailOnlyOK, taken...)
 	if !mail {
 		return ev, false, nil

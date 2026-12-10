@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -45,11 +46,15 @@ func ownGuestLink(r *http.Request) bool {
 	return authmw.GetViewer(r).GuestCCID == uuid.Nil
 }
 
-// guestOwnLinkMayReach is the gate of a route that only the guest's own link
-// may use (follow-up, and until WP-21 the writes too): the link is the guest's,
-// and guest submission is on.
-func (s *Server) guestOwnLinkMayReach(r *http.Request) bool {
-	return ownGuestLink(r) && s.adminSvc.GuestSubmissionEnabled(r.Context())
+// guestLinkMayReach is the gate of a read on the ticket a guest-token request
+// reached. The guest's link reads in guest submission. A CC's link reads by the
+// position rule for the kind of ticket it is on. own is the request carrying the
+// guest's own link, as opposed to a CC's.
+func guestLinkMayReach(own bool, sw admin.GuestSwitches, t ticket.Ticket) bool {
+	if own {
+		return sw.Submission
+	}
+	return ccLinkMayReach(sw.TicketCC, sw.Position(), guestTicket(t))
 }
 
 // guestUploadsMayReach is the gate of an upload through a guest-token link
@@ -57,21 +62,44 @@ func (s *Server) guestOwnLinkMayReach(r *http.Request) bool {
 // does for a read. The guest's own link also needs guest_attachments_enabled
 // and guest submission (through guestLinkMayReach). A copy's link needs only
 // ticket_cc_attachments_enabled, and the position that admits its link (S8).
-func (s *Server) guestUploadsMayReach(r *http.Request, t ticket.Ticket) bool {
-	ctx := r.Context()
-	if ownGuestLink(r) {
-		return s.adminSvc.GuestUploadsSwitch(ctx) && s.guestLinkMayReach(r, t)
+func guestUploadsMayReach(own bool, sw admin.GuestSwitches, t ticket.Ticket) bool {
+	if own {
+		return sw.GuestUploads && guestLinkMayReach(own, sw, t)
 	}
-	return s.adminSvc.TicketCCAttachmentsEnabled(ctx) && s.guestLinkMayReach(r, t)
+	return sw.CCUploads && guestLinkMayReach(own, sw, t)
 }
 
-// guestLinkMayReach is the gate of a read on the ticket a guest-token request
-// reached. The guest's link reads in guest submission. A CC's link reads by the
-// position rule for the kind of ticket it is on.
-func (s *Server) guestLinkMayReach(r *http.Request, t ticket.Ticket) bool {
-	ctx := r.Context()
-	if ownGuestLink(r) {
-		return s.adminSvc.GuestSubmissionEnabled(ctx)
+// guestCCsMayReach is the gate of a copy route a guest's link reaches: copy
+// recipients are on, and the link reaches the ticket (the guest position and
+// the kind of ticket, as for every guest read).
+func guestCCsMayReach(own bool, sw admin.GuestSwitches, t ticket.Ticket) bool {
+	return sw.TicketCC && guestLinkMayReach(own, sw, t)
+}
+
+// admitGuest is the ticket a guest-token request reached, once gate admits it.
+// It returns false when it has answered: the generic 404 for every "no" (no
+// ticket, or a gate that says no), and a logged 500 for a fault (the ticket or
+// the switches could not be read). The switches are read here, once, for every
+// guest-token route.
+func (s *Server) admitGuest(w http.ResponseWriter, r *http.Request,
+	gate func(own bool, sw admin.GuestSwitches, t ticket.Ticket) bool) (ticket.Ticket, bool) {
+	t, err := s.guestTicketFromRequest(r)
+	if errors.Is(err, ticket.ErrNotFound) {
+		guestNotFound(w)
+		return ticket.Ticket{}, false
 	}
-	return ccLinkMayReach(s.adminSvc.TicketCCEnabled(ctx), s.adminSvc.GuestPosition(ctx), guestTicket(t))
+	if err != nil {
+		handleError(w, err)
+		return ticket.Ticket{}, false
+	}
+	sw, err := s.adminSvc.ReadGuestSwitches(r.Context())
+	if err != nil {
+		handleError(w, err)
+		return ticket.Ticket{}, false
+	}
+	if !gate(ownGuestLink(r), sw, t) {
+		guestNotFound(w)
+		return ticket.Ticket{}, false
+	}
+	return t, true
 }

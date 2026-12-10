@@ -166,7 +166,7 @@ flowchart TD
     A[Authorization ApiKey header] --> B{SessionAuth: explicit credential?}
     B -->|yes| C[cookie ignored]
     C --> D[APIKeyAuth: SHA-256 of the value after ApiKey, look up hashed_token, then the owner]
-    D -->|lookup fails| X[anonymous, a guarded route answers 401]
+    D -->|lookup fails| X[500 internal_error, logged; not anonymous]
     D -->|found| E{now at or after expires_at?}
     E -->|yes| X
     E -->|no| F{owner active?}

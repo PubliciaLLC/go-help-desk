@@ -30,9 +30,11 @@ func GuestTicketID(r *http.Request) (string, bool) {
 
 // GuestTokenResolver turns a raw token into the one ticket it names, and the
 // copy row it belongs to when it is a CC's own link (ccID is uuid.Nil for the
-// guest's own link). It returns an error for every reason a token does not
-// resolve, and the caller cannot tell them apart.
-type GuestTokenResolver func(ctx context.Context, raw string) (ticketID string, ccID uuid.UUID, err error)
+// guest's own link). found is false for every reason a token does not resolve
+// (unknown, rotated away, revoked, expired, a closed ticket on a write); the
+// caller cannot tell them apart. err is a fault looking the token up, and says
+// nothing about whether the token is real.
+type GuestTokenResolver func(ctx context.Context, raw string) (ticketID string, ccID uuid.UUID, found bool, err error)
 
 // GuestLevels is what a guest sees of the catalogue now: the settings read once,
 // for the viewer GuestAuth builds. The server provides it (it owns the settings).
@@ -46,13 +48,18 @@ type GuestLevels func(ctx context.Context) (catalogue.Levels, error)
 // that two middlewares both feel entitled to read is a credential whose rules
 // nobody owns.
 //
-// Every failure is 404 with an identical body. Not 401, which would invite a
+// Every refusal is 404 with an identical body. Not 401, which would invite a
 // retry, and not 403, which would confirm the token was real and only lacked
 // permission. Expired, rotated away, never issued, and naming a closed ticket
 // are one answer, because distinguishing them tells whoever is guessing that
 // they guessed something that once existed. So is a token that resolves to an id
 // that is not a ticket id (a UUID, and not the nil one): no resolver returns one,
 // and a guest viewer must always carry a real ticket id for the doors to compare.
+//
+// A fault looking the token up is a 500 internal_error, logged, and the handler
+// does not run. It does not depend on whether the token is real, so it is no
+// oracle, and answering it 404 would tell a guest to ask for a new link, which
+// rotates the one they hold.
 //
 // A guest request that passes gets a Guest viewer bound to that ticket, with the
 // catalogue levels a guest has right now (levels, one read of the settings; nil
@@ -74,8 +81,13 @@ func GuestAuth(resolve GuestTokenResolver, levels GuestLevels) func(http.Handler
 				guestNotFound(w)
 				return
 			}
-			ticketID, ccID, err := resolve(r.Context(), raw)
+			ticketID, ccID, found, err := resolve(r.Context(), raw)
 			if err != nil {
+				slog.ErrorContext(r.Context(), "looking up a guest token failed; refusing", "error", err)
+				apierr.Write(w, http.StatusInternalServerError, "internal_error", "an internal error occurred")
+				return
+			}
+			if !found {
 				guestNotFound(w)
 				return
 			}

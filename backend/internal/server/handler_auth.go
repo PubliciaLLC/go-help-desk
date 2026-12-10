@@ -123,6 +123,10 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 			// A store fault, not a wrong password. Logged by its SQLSTATE alone: the
 			// store's error names the address it was looking up, so its text is not.
 			slog.ErrorContext(r.Context(), "reading the account for a sign-in failed", "sqlstate", sqlStateOf(err))
+			// Not counted, and not a wrong password: the fault does not depend on
+			// whether the address has an account, so it is no oracle.
+			Error(w, http.StatusInternalServerError, "internal_error", "an internal error occurred")
+			return
 		}
 		if !s.countFailedSignIn(w, r, loginKey, u.ID) {
 			return
@@ -317,10 +321,32 @@ func passwordResetRequiredMessage(resetByEmail, queued bool) string {
 }
 
 // POST /api/v1/auth/local/logout
+//
+// The cookie is always expired: the person asked to sign out, and the browser
+// must forget the id whatever the server could do. A row that cannot be deleted
+// or read is still a 500 internal_error, logged, not a 204 that tells the person
+// the session ended while the server may still hold it; that row lives until it
+// expires or is revoked. A read fault reaches here through SessionAuth
+// (middleware.LogoutPath), which lets this route answer it.
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
-	session, _ := s.sessions.Get(r, auth.SessionName)
+	session, err := s.sessions.Get(r, auth.SessionName)
+	if err != nil {
+		// No row id was read, so the store deletes nothing here: the save only
+		// expires the cookie.
+		slog.ErrorContext(r.Context(), "reading the session at logout failed", "error", err)
+		session.Options = &sessions.Options{MaxAge: -1}
+		if err := session.Save(r, w); err != nil {
+			slog.ErrorContext(r.Context(), "expiring the cookie at logout failed", "error", err)
+		}
+		Error(w, http.StatusInternalServerError, "internal_error", "an internal error occurred")
+		return
+	}
 	session.Options = &sessions.Options{MaxAge: -1}
-	_ = session.Save(r, w)
+	if err := session.Save(r, w); err != nil {
+		slog.ErrorContext(r.Context(), "ending a session at logout failed", "error", err)
+		Error(w, http.StatusInternalServerError, "internal_error", "an internal error occurred")
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

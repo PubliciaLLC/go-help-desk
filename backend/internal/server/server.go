@@ -145,7 +145,7 @@ func (s *Server) ProtectMCP(next http.Handler) http.Handler {
 	chain = authmw.CleanupOnlyGate(cleanupOnlyAllow())(chain)
 	chain = s.mcpChallenge(chain)
 	chain = authmw.ConnectionAuth(s.connectionLookup, s.connectionsState, s.mcpAudience(), s.connectionUsed)(chain)
-	chain = authmw.BearerAuth(s.cfg.JWTSecret, s.oauthClientStore.GetWithUser)(chain)
+	chain = authmw.BearerAuth(s.cfg.JWTSecret, s.oauthClientLookup)(chain)
 	chain = authmw.APIKeyAuth(s.apiKeyLookup, s.apiKeyUsedHook())(chain)
 	chain = authmw.SessionAuth(s.sessions)(chain)
 
@@ -955,7 +955,7 @@ func (s *Server) buildRouter() *chi.Mux {
 	// Auth middleware chain: each layer runs only when no prior actor is set.
 	r.Use(authmw.SessionAuth(s.sessions))
 	r.Use(authmw.APIKeyAuth(s.apiKeyLookup, s.apiKeyUsedHook()))
-	r.Use(authmw.BearerAuth(s.cfg.JWTSecret, s.oauthClientStore.GetWithUser))
+	r.Use(authmw.BearerAuth(s.cfg.JWTSecret, s.oauthClientLookup))
 	// After the three credentials, so the actor is set, and before routing and
 	// before RequireMFA: a restricted session (S1) reaches only cleanupOnlyAllow,
 	// whatever its role and whatever routes it names.
@@ -1599,7 +1599,12 @@ func (s *Server) requireSignedInOrGuestsEnabled(next http.Handler) http.Handler 
 			signedIn.ServeHTTP(w, r)
 			return
 		}
-		if s.adminSvc.GuestSubmissionEnabled(r.Context()) {
+		submission, err := s.adminSvc.ReadGuestSubmission(r.Context())
+		if err != nil {
+			handleError(w, err)
+			return
+		}
+		if submission {
 			next.ServeHTTP(w, r)
 			return
 		}

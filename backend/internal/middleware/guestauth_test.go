@@ -30,16 +30,16 @@ func guestHandler(t *testing.T, resolve authmw.GuestTokenResolver) http.Handler 
 }
 
 func alwaysResolves(id string) authmw.GuestTokenResolver {
-	return func(context.Context, string) (string, uuid.UUID, error) { return id, uuid.Nil, nil }
+	return func(context.Context, string) (string, uuid.UUID, bool, error) { return id, uuid.Nil, true, nil }
 }
 
 // The middleware admits a request whose token resolves, and hands the handler
 // the ticket rather than the token.
 func TestGuestAuth_AdmitsAResolvableToken(t *testing.T) {
 	var seen string
-	h := guestHandler(t, func(_ context.Context, raw string) (string, uuid.UUID, error) {
+	h := guestHandler(t, func(_ context.Context, raw string) (string, uuid.UUID, bool, error) {
 		seen = raw
-		return guestTicket, uuid.Nil, nil
+		return guestTicket, uuid.Nil, true, nil
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -65,8 +65,8 @@ func TestGuestAuth_EveryRefusalIsIdentical(t *testing.T) {
 		{"bearer is not guest", "Bearer ", alwaysResolves(guestTicket)},
 		{"empty token", "Guest ", alwaysResolves(guestTicket)},
 		{"whitespace token", "Guest    ", alwaysResolves(guestTicket)},
-		{"token does not resolve", "Guest abc123", func(context.Context, string) (string, uuid.UUID, error) {
-			return "", uuid.Nil, errNope
+		{"token does not resolve", "Guest abc123", func(context.Context, string) (string, uuid.UUID, bool, error) {
+			return "", uuid.Nil, false, nil
 		}},
 	}
 
@@ -113,4 +113,25 @@ func TestGuestAuth_TicketIsAbsentWithoutTheMiddleware(t *testing.T) {
 	req.Header.Set("Authorization", "Guest abc123")
 	_, ok := authmw.GuestTicketID(req)
 	require.False(t, ok)
+}
+
+// A fault looking the token up is not a refused token. It is a 500, logged,
+// and the handler does not run: a healthy token must not be told it is bad
+// because the database could not look.
+func TestGuestAuth_AResolverFaultIs500(t *testing.T) {
+	ran := false
+	faulty := func(context.Context, string) (string, uuid.UUID, bool, error) {
+		return "", uuid.Nil, false, errors.New("pq: the database is down at 10.0.0.5")
+	}
+	h := authmw.GuestAuth(faulty, nil)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { ran = true }))
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Authorization", "Guest abc123")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusInternalServerError, rec.Code)
+	require.Contains(t, rec.Body.String(), "internal_error")
+	require.NotContains(t, rec.Body.String(), "not_found")
+	require.False(t, ran)
+	require.NotContains(t, rec.Body.String(), "abc123")
 }

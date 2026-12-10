@@ -333,3 +333,48 @@ func TestLocalSignInFailure_StoreFaultIsLoggedByStateOnly(t *testing.T) {
 		require.NotContains(t, buf.String(), form, "the typed value is never logged")
 	}
 }
+
+// An account read that faults is not a wrong password: it is a 500, and it is not
+// counted against the sign-in budget. Otherwise a database incident turns every
+// sign-in into a counted wrong guess, and the budget locks out the people who
+// were right.
+func TestLocalSignIn_AnAccountReadFaultIs500AndIsNotCounted(t *testing.T) {
+	h, cleanup := newHarnessWithRateLimit(t, 1)
+	defer cleanup()
+	s := &session{h: h}
+
+	f := failStatement(h, "name: GetUserByEmail :one")
+	for i := 0; i < 2; i++ {
+		res, body := postSignIn(t, h, s, map[string]any{"email": "staff@test.local", "password": "password"})
+		res.Body.Close()
+		requireInternal(t, res.StatusCode, string(body))
+	}
+	require.Positive(t, f.hits)
+
+	f.match = ""
+	res, body := postSignIn(t, h, s, map[string]any{"email": "staff@test.local", "password": "not-the-password"})
+	res.Body.Close()
+	require.Equal(t, http.StatusUnauthorized, res.StatusCode, "the budget was not spent by the faults: %s", string(body))
+}
+
+// An address with a NUL byte is a typed value no account can have. Postgres
+// refuses it on the lookup (SQLSTATE 22021), which must not read as a fault: it
+// is the usual wrong-password answer, and it is counted like one.
+func TestLocalSignIn_ANULInTheAddressIsANoAndIsCounted(t *testing.T) {
+	h, cleanup := newHarnessWithRateLimit(t, 1)
+	defer cleanup()
+	buf := captureSignInLog(t)
+	s := &session{h: h}
+
+	res, body := postSignIn(t, h, s, map[string]any{"email": "staff\x00@test.local", "password": "password"})
+	res.Body.Close()
+	require.Equal(t, http.StatusUnauthorized, res.StatusCode, string(body))
+	require.Contains(t, string(body), "invalid_credentials")
+	require.NotContains(t, buf.String(), "level=ERROR", "a NUL in the address is not a fault")
+	require.Len(t, signInFailureLines(buf.String()), 1)
+	require.Contains(t, signInFailureLines(buf.String())[0], "reason=invalid_credentials")
+
+	res, _ = postSignIn(t, h, s, map[string]any{"email": "staff\x00@test.local", "password": "password"})
+	res.Body.Close()
+	require.Equal(t, http.StatusTooManyRequests, res.StatusCode, "the NUL attempt spent the budget")
+}

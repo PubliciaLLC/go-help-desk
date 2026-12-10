@@ -1262,7 +1262,10 @@ they attempt answers `403` (owner default, R0 Q1).
   are refused in the copy-recipients-off words whatever the address, so the
   answer says nothing about accounts there either. Those are the switch's
   words, as the S6 ruling set them, so a requester in Off reads "turned off"
-  beside the copy list on the ticket page. **Accepted (Fable nit 7, 2026-12-09):**
+  beside the copy list on the ticket page. A switch that cannot be read is not
+  "off": the copy routes, `/me/cc-link`, create with `cc`, a staff filing on
+  someone's behalf with no account and the anonymous catalogue answer `500
+  internal_error`, logged, in place of those words. **Accepted (Fable nit 7, 2026-12-09):**
   a position-only sentence would not leak account existence, but it would be a
   second refusal text for one state, and changing the words is the owner's
   ruling to make, not a wording fix. In the conversation a CC's reply is labelled by the CC
@@ -1294,7 +1297,8 @@ they attempt answers `403` (owner default, R0 Q1).
   address sends that CC a link of their own (budget
   `guest-resend:<ticket id>:<cc id>`, so a CC cannot spend the guest's), under
   the same eligibility checks as any CC mail; the request side is unchanged (no
-  lookup, `202`). Resend for a CC works while `ticket_cc_enabled` is on,
+  lookup, `202`). A switch read at send time that fails is retried by the
+  outbox, not settled as "nobody to send to". Resend for a CC works while `ticket_cc_enabled` is on,
   **whether or not guest submission is on** (the route answers while either
   is on; with guest submission off only CC addresses match). A CC's link works
   while `ticket_cc_enabled` is on and, on a guest's ticket, while
@@ -1363,7 +1367,9 @@ they attempt answers `403` (owner default, R0 Q1).
 - **Setting.** `ticket_cc_enabled` (**Admin → System → General → Tickets →
   Copy recipients (CC)**, beside the limits), session-only like the guest
   settings because it widens what holders of a link can do. **An absent value
-  reads as off**, so an upgraded install starts with copies off; setup writes
+  reads as off**, so an upgraded install starts with copies off. A copy switch
+  that cannot be read is a fault, never "off": a route answers `500`, and a
+  copy's mail or link resend is retried by the outbox, not settled; setup writes
   it on for a fresh install when email is configured. Migration 000079 writes
   no settings row for it (no data step), and a stored value is always kept. The post-upgrade wizard (1.3.0) gains a step for it. **The guest position (owner, O6, D3).** Guests have three positions:
 "Guest submission" (`guest_submission_enabled`), "Copy recipients only" and
@@ -2421,7 +2427,7 @@ Scope does two separate jobs: it can restrict what staff see, and it routes new 
 3. `auto_assign_user_ids`: a list of staff the tickets are dealt out to round-robin. The rotation is in memory, per server process. A listed user the assignment refuses (deleted, disabled or no longer staff) is skipped and the next one tried, so a departed colleague does not silently take every Nth ticket out of the queue.
 4. Otherwise the ticket stays unassigned.
 
-Routing is best-effort in one respect: a candidate that cannot be given a ticket (a departed colleague still on the round-robin list, a group that no longer exists) is skipped for the next, and if none is acceptable the ticket is left unassigned and the creation succeeds. A database error while checking a candidate is not skipped: it aborts the create. It runs for every door that creates a ticket: `POST /tickets`, a guest submission (`POST /guest/tickets`), MCP `create_ticket`, and the three follow-ups (`POST /tickets/{id}/follow-up`, `POST /guest/follow-up`, MCP `create_follow_up`). They all call the one routing rule (`Server.Routing`; MCP reaches it through `mcp.Router`), so a rule cannot apply to one door and not another. Until 1.3.0 the guest form and the two MCP tools skipped it, so a ticket filed through them was never given to anyone; a follow-up is routed on its original's category and type (a guest's, while Types is shown to guests, #711; otherwise on the category alone), and the guest form on the category and the type the guest chose (the category alone while Types is not shown to guests). `auto_assign_group_id` (a UUID string) and `auto_assign_user_ids` (an array of UUID strings) are set on **Admin → Routing** (a group picker and a staff checklist, with the rules above listed in order) or through `PATCH /admin/settings`. Saving is checked: a group id that names no group, or a user id that names no one or someone who is neither staff nor an administrator, is refused with 400 `invalid_auto_assign` and nothing in the request is written (before #447 such an id was saved and then skipped at routing time). An empty value clears the setting.
+Routing is best-effort in one respect: a candidate that cannot be given a ticket (a departed colleague still on the round-robin list, a group that no longer exists) is skipped for the next, and if none is acceptable the ticket is left unassigned and the creation succeeds. A database error while checking a candidate is not skipped: it aborts the create. So does a failure reading the group rule, before a tracking number is taken. It runs for every door that creates a ticket: `POST /tickets`, a guest submission (`POST /guest/tickets`), MCP `create_ticket`, and the three follow-ups (`POST /tickets/{id}/follow-up`, `POST /guest/follow-up`, MCP `create_follow_up`). They all call the one routing rule (`Server.Routing`; MCP reaches it through `mcp.Router`), so a rule cannot apply to one door and not another. Until 1.3.0 the guest form and the two MCP tools skipped it, so a ticket filed through them was never given to anyone; a follow-up is routed on its original's category and type (a guest's, while Types is shown to guests, #711; otherwise on the category alone), and the guest form on the category and the type the guest chose (the category alone while Types is not shown to guests). `auto_assign_group_id` (a UUID string) and `auto_assign_user_ids` (an array of UUID strings) are set on **Admin → Routing** (a group picker and a staff checklist, with the rules above listed in order) or through `PATCH /admin/settings`. Saving is checked: a group id that names no group, or a user id that names no one or someone who is neither staff nor an administrator, is refused with 400 `invalid_auto_assign` and nothing in the request is written (before #447 such an id was saved and then skipped at routing time). An empty value clears the setting.
 
 ### Branding
 
@@ -3715,7 +3721,7 @@ Every rate limit counts in the database, in one table, `rate_limit_counters` (mi
 - **Fails closed.** A counter that cannot be read or written is an error and never an allow: the route answers `500` and nothing is filed or mailed (`TestRateLimits_FailClosedWhenTheCounterCannotBeUsed`). The forgot-password send returns the error so the worker retries it. The sign-in tarpit is the one exception: it only delays, so a count that cannot be read there is logged and the delay skipped, because refusing would keep somebody out of their own account over a database fault, and the wrong guess that follows has to be counted and so refuses anyway.
 - **Bounded.** A key used again after its window ended is replaced in place, and rows whose window has ended are deleted every five minutes by the sweep in `cmd/server/main.go` (`DeleteExpired`, in batches of 5,000 so a large backlog is many short statements; `window_end` is indexed). The table therefore holds about one row per key used in the last window. Some keys are chosen by the caller (an email address typed into the sign-in form, a source address), so a burst of made-up keys is a burst of rows, gone at the first sweep after their minute ends (`TestSweepDeletesExpiredRowsAndOnlyThose`, `TestAnExpiredWindowIsReplacedNotAdded`).
 - **Not here.** The MFA failed-attempt count is on the user row with its own escalating lock. The sign-in tarpit's queue of waiting requests stays in memory: it is who is waiting in this process now, not a count. The attachment reputation lookup's daily budget stays in memory, a courtesy cap and not a control (see Reputation lookup).
-- **A failed sign-in leaves a trace (S-22).** Every failed local password sign-in writes one server log line at info, `local sign-in failed`, with `reason` (`invalid_credentials`, or `locked` when the budget refused it), `client_addr` (the client address, as the request has it) and `user_id` when the address matched an account. The line carries no value derived from the typed address: not the limiter key, which is an unsalted hash of it and dictionary-attackable, so it is absent on purpose. The typed password and address are never logged, and a malformed address is not an error. A store fault reading the account is logged at error with its SQLSTATE alone (`sqlstate`), because the store's own error names the address it was looking up, and a right password for a SAML-only account logs as `invalid_credentials`, like a wrong one. The response does not change. When a failure is the one that takes an account's count to the limit (`ratelimit.Taken.Reached`, once per window), the server writes one audit entry, `entity_type: "user"`, `action: "login_throttled"`, **no actor**, `after: {count, window_seconds}`, on that account, written in the background as a key's last use is (so the response does not wait for it). Further refusals in the same window add nothing, and an address with no account is never audited.
+- **A failed sign-in leaves a trace (S-22).** Every failed local password sign-in writes one server log line at info, `local sign-in failed`, with `reason` (`invalid_credentials`, or `locked` when the budget refused it), `client_addr` (the client address, as the request has it) and `user_id` when the address matched an account. The line carries no value derived from the typed address: not the limiter key, which is an unsalted hash of it and dictionary-attackable, so it is absent on purpose. The typed password and address are never logged, and a malformed address is not an error. A store fault reading the account is logged at error with its SQLSTATE alone (`sqlstate`), because the store's own error names the address it was looking up, and a right password for a SAML-only account logs as `invalid_credentials`, like a wrong one. A store fault reading the account answers `500 internal_error` and is not counted against the budget: it does not depend on whether the address has an account, and counting it would make a database incident lock out everyone. The other failures' response does not change. When a failure is the one that takes an account's count to the limit (`ratelimit.Taken.Reached`, once per window), the server writes one audit entry, `entity_type: "user"`, `action: "login_throttled"`, **no actor**, `after: {count, window_seconds}`, on that account, written in the background as a key's last use is (so the response does not wait for it). Further refusals in the same window add nothing, and an address with no account is never audited.
 - **Wiring.** `cmd/server` passes the store with `WithRateLimitStore`. A server built without one has no in-memory fallback: a limiter that is on refuses every request, so a deployment that forgot the wiring fails loudly and a test that never reaches a limiter is unaffected.
 
 ### Passkeys (WebAuthn)
@@ -4971,6 +4977,12 @@ straight away. Reading and writing are different lookups:
   the refusal does not reveal that the ticket exists. A request that races the
   close past the middleware is mapped to the same `404`, not the `409` a
   signed-in reporter gets: see "Races" below.
+- **A fault is not a refusal.** A fault resolving the token, reading the ticket
+  or reading a guest switch is `500 internal_error`, logged, and never the
+  generic `404`. It does not depend on whether the token is real, so it is no
+  oracle, and a `404` would send a guest to ask for a new link, which rotates
+  the one they hold. The public guest routes with no token answer the same way
+  for a switch they cannot read.
 
 The replacement link is created when the email carrying it is **sent**, not
 inside the transaction of the change (#164). Notifications are queued in an
@@ -6150,6 +6162,8 @@ Three things stop it, all of them tested:
   attachment regardless of what the server said. An allow list of `document`,
   `empty` and absent, so a destination nobody has invented yet is refused.
 
+A download's own failures are answered as what they are. A file the row names that is missing from disk is 404 `file not found on disk` and is logged at error, because it is lost data. A file that is there but cannot be opened is 500 `internal_error`, not a 404 that hides the fault.
+
 Two limits, stated because they are easy to forget:
 
 - **Absent is allowed**, so the check does not apply to command-line clients or
@@ -6898,8 +6912,12 @@ Tests: `TestOriginPolicy_Allows` (the comparison), `TestMCPOrigin_*` (the check 
 | AI assistants of any person (requester, staff, administrator) | OAuth 2.1 authorization code + PKCE (1.3.0) | The person approves the app in the browser; the app gets its own one-hour token, refreshed and revocable, acting as that person with exactly their access, on `/mcp` only. See [MCP connections](#mcp-connections-oauth-authorization-code-with-pkce-130) |
 | MCP | Inherits from above | Served at `/mcp` (Streamable HTTP) and `/mcp/sse` + `/mcp/message` (SSE), behind the authentication methods of `/api/` (a session, an API key, an OAuth client) and, on `/mcp` only, a connection token; scopes are enforced per tool. It calls the domain services directly, not the REST API, so a rule that lives in a REST handler would not apply to it. Since 1.3.0 no rule does: what a caller may see or set is decided by the viewer-keyed functions in the domain and by the shared doors (`Server.CreateTicket`, `AddReply`, `CreateFollowUp`, `ListTickets`, `TicketView`), which both surfaces call. Requesters hold no API key: a requester reaches MCP by a web session, through an OAuth client whose service user has the user role, or through a connection token that acts as them (MCP connections). |
 
-Sessions are server-side rows, not self-contained cookies, because that is the
-only shape in which a session can be revoked. Logout, a password change, an MFA
+A session row that cannot be read is a `500`, not "no session": the browser is
+not sent to sign in for an outage. Logout always clears the cookie. Logout that cannot
+delete or read the row answers `500`; the server-side session may still exist
+until it expires or is revoked. Sessions are server-side rows, not
+self-contained cookies, because that is the only shape in which a session can be
+revoked. Logout, a password change, an MFA
 reset, a role change, disabling and deleting all take effect on the next
 request. A session whose owner is disabled or deleted stops loading whether or
 not anything deleted it, and the session id rotates on login and on any
@@ -8693,6 +8711,11 @@ any one fails:
   to its expiry. The administrator who switches it off is offered
   **Disconnect all connections** at the same moment (below).
 
+A switch that **cannot be read** is not off. Metadata, register, token and
+authorize answer `500` `{"error": "server_error"}` (authorize as JSON, with no
+redirect and no cookie), and the consent routes answer `500 internal_error`; each
+is logged at `ERROR`. Revoke keeps working.
+
 #### Metadata
 
 **Protected resource metadata** is served at four paths. Claude requires the
@@ -8921,10 +8944,11 @@ The help suggests `https://claude.ai/api/mcp/auth_callback`,
 `https://claude.com/api/mcp/auth_callback`,
 `https://chatgpt.com/connector_platform_oauth_redirect` and `localhost`.
 
-**The list fails closed.** If the stored value cannot be read or parsed,
-register, authorize and approve all answer **unavailable**, and the server
-logs at `ERROR` naming the setting. An unreadable restriction must never
-become no restriction.
+**The list fails closed.** If the stored value does not parse, register,
+authorize and approve all answer **unavailable**, and the server logs at `ERROR`
+naming the setting. If the read itself fails, the answer is the `500` server
+fault of *Turned off*. Either way an unreadable restriction never becomes no
+restriction.
 
 #### The authorization request (`GET /oauth/authorize`)
 
@@ -8934,7 +8958,7 @@ error by itself, and never to an address it has not vetted.
 1. **Errors shown on the page.** Never redirected. The browser goes to
    `/connect?error=<code>`, which says what went wrong and offers nothing to
    continue. `<code>` is one of a fixed list:
-   - `unavailable`: the feature is off, or the allow-list is unreadable;
+   - `unavailable`: the feature is off, or the allow-list does not parse;
    - `rate_limited`: 60 a minute per address (/64 for IPv6), or this address
      already holds 10 live pending requests for this app, or 100 in all, or
      the table holds 100,000 live rows (below);
@@ -9365,8 +9389,10 @@ the token only when all of these hold:
 Every refusal is the same `401` with the same body as a request with no
 credential. **If the lookup itself fails, the answer is `500`, not `401`**:
 "could not check" is neither a bad token nor a way in. The same holds when the
-connections switch cannot be read. (An API key whose lookup fails is still a
-`401`.)
+connections switch cannot be read. The same holds for an API key, an OAuth client
+and a session: a lookup that fails is `500 internal_error`, never "signed out" or
+a bad credential. A key or client that is not there, or whose owner is gone, is
+still the `401` it was.
 
 It then attaches:
 

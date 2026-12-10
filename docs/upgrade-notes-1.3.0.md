@@ -340,6 +340,14 @@ Each bullet is marked as in *API hardening*: **From 1.2** means a 1.2.x install 
 
 #### REST: every caller
 
+- **A ticket whose routing cannot be read is refused with `500`** (From 1.2 for `POST /tickets`; Beta only for a guest submission and the follow-ups). A 1.2 install filed a `POST /tickets` with the fallback routing, and no tracking number is taken now.
+- **A stored attachment that cannot be opened is `500 internal_error`, not `404`** (From 1.2 for the download). A missing file is still `404 "file not found on disk"`, and is now logged at error: it is lost data.
+- **A password sign-in whose account cannot be read is `500 internal_error`, not `401 invalid_credentials`, and is not counted against the sign-in budget** (From 1.2: 1.2 counted it and answered `401`). A database incident no longer turns every sign-in into a counted wrong guess.
+- **Logout whose session row cannot be deleted or read answers `500 internal_error`, not `204`** (From 1.2). The cookie is expired either way; the server-side session may still exist until it expires or is revoked.
+- **An API key, OAuth client token or session that cannot be looked up because of a server fault is `500 internal_error`, not `401`** (From 1.2). On `/mcp` a key is no longer told to start the OAuth sign-in during an outage. A key or client that does not exist, or whose owner is gone, is still `401`.
+- **The copy routes answer `500`, not `403` "copy recipients are turned off", when the switch cannot be read** (Beta only). The same goes for `/me/cc-link`, a create with `cc`, a staff filing on someone's behalf with no account (`500`, not `400 reporter_email`) and the anonymous catalogue (`500`, not `401`).
+- **A guest or copy link whose token, ticket or switch cannot be read answers `500 internal_error`, not `404`** (Beta only). The public guest routes answer `500` for a switch they cannot read.
+- **A copy's mail, or a guest's or copy's link resend, whose switch cannot be read at send time is retried** (Beta only). It was dropped and logged as "nobody to send it to".
 - **An unknown `scope` on `GET /tickets` is `400 bad_request` "unknown scope"** (From 1.2). It was read as `mine`. The value is case-sensitive, so `?scope=Mine` is `400` too; an absent or empty `scope` is still the default.
 - **`GET /staff` no longer lists other requesters** (Beta only: 1.2 has no such route). It names staff and administrators (disabled ones too, `assignable: false`) and any account that currently holds a ticket. A requester's name reaches staff on the ticket that is about them. A script that picked a requester out of `/staff` should use `GET /users/lookup` (session only) or send `reporter_email`. The Audit Log's Actor filter takes its names from `GET /admin/users` with a search.
 - **An assignee a ticket cannot be given to is refused in one sentence** (From 1.2 for the refusal: 1.2 accepted any account id; Beta only for the wording, which replaces four texts). The sentence begins "validation failed: that account cannot be given a ticket", so an id no longer tells a caller whether the account is deleted, disabled or a requester.
@@ -379,6 +387,8 @@ Each bullet is marked as in *API hardening*: **From 1.2** means a 1.2.x install 
 - **Every MCP tool call is logged at INFO as `mcp tool`** (Beta only), with `tool`, `actor_id`, `kind`, `credential`, `credential_id`, `ticket`, `outcome` and `ms`. `outcome` is `ok`, `refused` or `error` (the server's own fault, or a recovered panic, which the caller sees as "internal error"). No other argument and no result text is logged, and the ticket identifier is cut to 64 characters.
 
 ### MCP connections: people connect their own AI assistant (new in 1.3.0)
+
+- (Beta only) A fault reading whether connections are on, or reading the allowed-apps list, is `500 server_error` on the OAuth endpoints (`500 internal_error` on the consent routes), not `404` or the unavailable page. A list that does not parse is still unavailable.
 
 Any person, a requester included, can approve an AI assistant (Claude, ChatGPT, Cursor, VS Code, MCP Inspector, a script) in the browser. The assistant gets its **own token**, which lasts an hour, is refreshed by the app and can be revoked, and acts as that person with exactly their access, on `/mcp` only. Nothing is shared: no cookie, no API key. The full specification is *API → MCP connections: OAuth authorization code with PKCE*. **It is off after an upgrade and on for a fresh install**, and the post-upgrade wizard has a step for it.
 

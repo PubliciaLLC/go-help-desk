@@ -124,7 +124,7 @@ func (s *Store) FindPolicy(ctx context.Context, priority ticket.Priority, catego
 		CategoryID: categoryID,
 	})
 	if err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("finding SLA policy: %w", err)

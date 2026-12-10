@@ -51,12 +51,15 @@ func oauthJSON(w http.ResponseWriter, status int, v any) {
 }
 
 // effectiveIssuer is the issuer while connections are effective, and false
-// otherwise (the caller answers 404).
-func (s *Server) effectiveIssuer(r *http.Request) (string, bool) {
-	if !s.connectionsEffective(r.Context()) {
-		return "", false
+// otherwise (the caller answers 404). err is a fault reading the switches: the
+// caller answers 500, not 404.
+func (s *Server) effectiveIssuer(r *http.Request) (string, bool, error) {
+	on, err := s.connectionsState(r.Context())
+	if err != nil || !on {
+		return "", false, err
 	}
-	return Issuer(s.cfg.BaseURL)
+	issuer, ok := Issuer(s.cfg.BaseURL)
+	return issuer, ok, nil
 }
 
 // handleProtectedResource serves RFC 9728 metadata. Claude requires the
@@ -65,7 +68,11 @@ func (s *Server) effectiveIssuer(r *http.Request) (string, bool) {
 // the origin). Everything comes from BASE_URL, never from Host.
 func (s *Server) handleProtectedResource(suffix string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		issuer, ok := s.effectiveIssuer(r)
+		issuer, ok, err := s.effectiveIssuer(r)
+		if err != nil {
+			oauthConnectionsFault(r.Context(), w, err)
+			return
+		}
 		if !ok {
 			oauthNotFound(w, r)
 			return
@@ -85,7 +92,11 @@ func (s *Server) handleProtectedResource(suffix string) http.HandlerFunc {
 // client_id_metadata_document_supported: clients then fall back to
 // registration.
 func (s *Server) handleAuthorizationServer(w http.ResponseWriter, r *http.Request) {
-	issuer, ok := s.effectiveIssuer(r)
+	issuer, ok, err := s.effectiveIssuer(r)
+	if err != nil {
+		oauthConnectionsFault(r.Context(), w, err)
+		return
+	}
 	if !ok {
 		oauthNotFound(w, r)
 		return

@@ -268,9 +268,16 @@ func (s *Server) handleCreateTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	// Copies at creation are refused before anything else is read, as every
 	// refusal of the create door is, while copy recipients are off (WP-11).
-	if len(body.CC) > 0 && (!s.adminSvc.TicketCCEnabled(r.Context()) || s.requesterCopiesOff(r.Context(), authmw.GetViewer(r))) {
-		refuseCCsOff(w)
-		return
+	if len(body.CC) > 0 {
+		sw, err := s.adminSvc.ReadGuestSwitches(r.Context())
+		if err != nil {
+			handleError(w, err)
+			return
+		}
+		if !sw.TicketCC || requesterCopiesOff(authmw.GetViewer(r), sw) {
+			refuseCCsOff(w)
+			return
+		}
 	}
 
 	out, err := s.CreateTicket(r.Context(), authmw.GetViewer(r), ticket.CreateRequest{
@@ -422,7 +429,11 @@ func (s *Server) ResolveOnBehalf(ctx context.Context, actorID uuid.UUID, in *tic
 			in.FiledBy = nil
 			return nil
 		}
-		if !s.adminSvc.GuestSubmissionEnabled(ctx) {
+		sw, err := s.adminSvc.ReadGuestSwitches(ctx)
+		if err != nil {
+			return fmt.Errorf("reading the guest switches for a filing on someone's behalf: %w", err)
+		}
+		if !sw.Submission {
 			return &OnBehalfError{Status: http.StatusBadRequest, Code: "bad_request",
 				Message: "reporter_email has no account, and guest submission is off, so the link to the ticket could not be used"}
 		}
@@ -1045,19 +1056,25 @@ func (s *Server) handleListLinks(w http.ResponseWriter, r *http.Request) {
 // the guest form, and the MCP tools through mcp.Router), because a follow-up is a
 // new ticket and goes through the same routing (#349). The ticket service assigns
 // the first one the assignment accepts, inside the create's transaction (#506).
-func (s *Server) Routing(ctx context.Context, categoryID uuid.UUID, typeID *uuid.UUID) []ticket.Assignment {
-	if matched, _ := s.groups.GetGroupsForTicket(ctx, categoryID, typeID); len(matched) > 0 {
+func (s *Server) Routing(ctx context.Context, categoryID uuid.UUID, typeID *uuid.UUID) ([]ticket.Assignment, error) {
+	matched, err := s.groups.GetGroupsForTicket(ctx, categoryID, typeID)
+	if err != nil {
+		// A rule that cannot be read is not "no rule": the create is refused, and
+		// no tracking number is taken, rather than filed on the fallback.
+		return nil, fmt.Errorf("routing the ticket: %w", err)
+	}
+	if len(matched) > 0 {
 		gid := matched[0].ID
-		return []ticket.Assignment{{GroupID: &gid}}
+		return []ticket.Assignment{{GroupID: &gid}}, nil
 	}
 	if gid := s.adminSvc.AutoAssignGroupID(ctx); gid != nil {
-		return []ticket.Assignment{{GroupID: gid}}
+		return []ticket.Assignment{{GroupID: gid}}, nil
 	}
 	uids := s.adminSvc.AutoAssignUserIDs(ctx)
 	if len(uids) == 0 {
-		return nil
+		return nil, nil
 	}
-	return s.roundRobin(uids)
+	return s.roundRobin(uids), nil
 }
 
 // roundRobin offers every user, rotated from the next slot. The turn is taken

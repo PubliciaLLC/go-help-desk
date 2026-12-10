@@ -108,6 +108,10 @@ func setActor(r *http.Request, a *Actor) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), actorKey, a))
 }
 
+// LogoutPath is the one route that may reach its handler when the session cannot
+// be read (see SessionAuth), so that the handler can expire the cookie.
+const LogoutPath = "/api/v1/auth/local/logout"
+
 // SessionAuth reads the session cookie and attaches an Actor to the context.
 // Requests without a valid session are passed through unchanged — use
 // RequireRole downstream to gate specific endpoints.
@@ -135,7 +139,20 @@ func SessionAuth(store sessions.Store) func(http.Handler) http.Handler {
 				"store_err", err,
 				"is_new", session.IsNew,
 			)
-			if err != nil || session.IsNew {
+			if err != nil {
+				// Logout answers this fault itself, so it can still expire the cookie:
+				// the person asked to sign out. Nothing else is let through.
+				if r.Method == http.MethodPost && r.URL.EscapedPath() == LogoutPath {
+					next.ServeHTTP(w, r)
+					return
+				}
+				// A session that cannot be read is a fault, not a signed-out browser:
+				// answering it as "no session" would send the person to sign in.
+				slog.ErrorContext(r.Context(), "reading the session failed; refusing", "error", err)
+				apierr.Write(w, http.StatusInternalServerError, "internal_error", "an internal error occurred")
+				return
+			}
+			if session.IsNew {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -185,15 +202,19 @@ func SessionAuth(store sessions.Store) func(http.Handler) http.Handler {
 }
 
 // APIKeyAuthFunc is the callback used to look up an API key by its hashed token.
-// It returns the key and the owning user. Return a non-nil error to reject.
-type APIKeyAuthFunc func(ctx context.Context, hashed string) (auth.APIKey, user.User, error)
+// It returns the key and the owning user. found is false for a key that does not
+// exist or whose owner is gone; err is a fault and nothing else. A fault is a
+// 500, never "no such key": an outage must not look like a revoked credential.
+type APIKeyAuthFunc func(ctx context.Context, hashed string) (key auth.APIKey, owner user.User, found bool, err error)
 
 // OAuthClientLookupFunc resolves an OAuth client by its client ID, together
 // with the service user it acts as, in one round trip. BearerAuth calls it on
 // every request so that deleting a client revokes its outstanding tokens;
 // without it a token stays valid for its full hour no matter what the
-// administrator does, which is not a revocation mechanism at all.
-type OAuthClientLookupFunc func(ctx context.Context, clientID string) (auth.OAuthClient, user.User, error)
+// administrator does, which is not a revocation mechanism at all. found is false
+// for a client that does not exist or whose service user is gone; err is a fault
+// and nothing else, answered 500.
+type OAuthClientLookupFunc func(ctx context.Context, clientID string) (client auth.OAuthClient, owner user.User, found bool, err error)
 
 // APIKeyMarkUsedFunc is called inline, once the request is authenticated, to
 // update last_used_at; see APIKeyAuth.
@@ -239,8 +260,13 @@ func APIKeyAuth(lookup APIKeyAuthFunc, markUsed APIKeyMarkUsedFunc) func(http.Ha
 				return
 			}
 			hashed := auth.HashToken(raw[len(apiKeyScheme):])
-			key, u, err := lookup(r.Context(), hashed)
+			key, u, found, err := lookup(r.Context(), hashed)
 			if err != nil {
+				slog.ErrorContext(r.Context(), "looking up an API key failed; refusing", "error", err)
+				apierr.Write(w, http.StatusInternalServerError, "internal_error", "an internal error occurred")
+				return
+			}
+			if !found {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -405,8 +431,13 @@ func BearerAuth(jwtSecret string, lookup OAuthClientLookupFunc) func(http.Handle
 				next.ServeHTTP(w, r)
 				return
 			}
-			c, u, err := lookup(r.Context(), claims.ClientID)
+			c, u, found, err := lookup(r.Context(), claims.ClientID)
 			if err != nil {
+				slog.ErrorContext(r.Context(), "looking up an OAuth client failed; refusing", "error", err)
+				apierr.Write(w, http.StatusInternalServerError, "internal_error", "an internal error occurred")
+				return
+			}
+			if !found {
 				next.ServeHTTP(w, r)
 				return
 			}

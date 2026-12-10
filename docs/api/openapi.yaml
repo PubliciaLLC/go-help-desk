@@ -826,6 +826,11 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '500':
+          description: The account could not be read. Not a wrong password, and not counted against the sign-in budget.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /api/v1/auth/local/logout:
     post:
       operationId: logout
@@ -833,13 +838,20 @@ paths:
       description: >-
         Deletes the server-side session row the cookie points at and tells the
         browser to drop the cookie. Needs no credential, and answers 204 whether or
-        not a session existed.
+        not a session existed. The cookie is always dropped. If the session row
+        cannot be deleted or read the answer is 500 internal_error, and the
+        server-side session may still exist until it expires or is revoked.
       tags: ['Authentication']
       x-ghd-handler: handleLogout
       security: []
       responses:
         '204':
           $ref: '#/components/responses/NoContent'
+        '500':
+          description: The session row could not be deleted or read. The cookie is still expired; the server-side session may still exist until it expires or is revoked.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /api/v1/auth/local/mfa/verify:
     post:
       operationId: mfaVerify
@@ -1134,6 +1146,11 @@ paths:
             unsupported_media_type: the Content-Type is neither application/x-www-form-urlencoded
             nor application/json, or there is none. Written here and not by reference because
             the shared response names application/json alone.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '500':
+          description: A fault looking up the client, or signing the token, is 500 internal_error.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -2280,6 +2297,11 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/OAuthError'}
+        '500':
+          description: A fault reading whether connections are on is 500 server_error, not 404.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
   /.well-known/oauth-protected-resource/mcp:
     get:
       operationId: oauthProtectedResourceMcp
@@ -2312,6 +2334,11 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/OAuthError'}
+        '500':
+          description: A fault reading whether connections are on is 500 server_error, not 404.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
   /.well-known/oauth-protected-resource/mcp/sse:
     get:
       operationId: oauthProtectedResourceMcpSse
@@ -2335,6 +2362,11 @@ paths:
               schema: {$ref: '#/components/schemas/OAuthProtectedResourceMetadata'}
         '404':
           description: Connections are not available on this help desk.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+        '500':
+          description: A fault reading whether connections are on is 500 server_error, not 404.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/OAuthError'}
@@ -2369,6 +2401,11 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/OAuthError'}
+        '500':
+          description: "A fault reading whether connections are on is 500 server_error, not 404, because the help desk is on and \"no such endpoint\" would be a lie."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
   /oauth/register:
     post:
       operationId: oauthRegister
@@ -2387,8 +2424,8 @@ paths:
         grant_types, response_types and token_endpoint_auth_method are replaced by the
         server's values. When the administrator has set a list of apps that may connect
         (mcp_connection_redirect_hosts), a redirect URI outside it is 400
-        invalid_redirect_uri, and a list that cannot be read answers 404 like a feature
-        that is off. Registering identical metadata again (loopback ports ignored)
+        invalid_redirect_uri, and a list that does not parse answers 404 like a feature
+        that is off; a list that cannot be read is 500 server_error. Registering identical metadata again (loopback ports ignored)
         returns the same client_id. Limits per client address (a /64 for IPv6): 20 new
         registrations an hour per address and name, and 200 an hour per address; a
         refusal is 429 temporarily_unavailable with Retry-After. At most 1,000
@@ -2418,7 +2455,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/OAuthError'}
         '404':
-          description: Connections are not available on this help desk, or the list of allowed apps cannot be read.
+          description: Connections are not available on this help desk, or the list of allowed apps does not parse (a read that fails is 500 server_error).
           content:
             application/json:
               schema: {$ref: '#/components/schemas/OAuthError'}
@@ -3889,6 +3926,11 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          description: A fault reading whether connections are on, or the allowed-apps list, is 500 internal_error.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /api/v1/connect/approve:
     post:
       operationId: connectApprove
@@ -3987,6 +4029,11 @@ paths:
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          description: A fault reading whether connections are on, or the allowed-apps list, is 500 internal_error.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /api/v1/connect/deny:
     post:
       operationId: connectDeny
@@ -4043,6 +4090,11 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          description: A fault reading whether connections are on, or the allowed-apps list, is 500 internal_error.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /api/v1/me/connections:
     get:
       operationId: listMyConnections
@@ -9542,8 +9594,9 @@ paths:
         an attachment that belongs to another ticket gets exactly the answer, in
         the same words, as one that does not exist, so a caller who may open one
         ticket learns nothing about an attachment id that is not theirs. A missing
-        file on disk is 404 not_found ("file not found on disk"). A reporting user asking for a ticket that is not theirs gets
-        the ticket 404 instead.
+        file on disk is 404 not_found ("file not found on disk") and is logged at error;
+        a file that is there but cannot be opened is 500 internal_error. A reporting
+        user asking for a ticket that is not theirs gets the ticket 404 instead.
         The filename in Content-Disposition is the stored name made safe for a
         header: control characters and path separators are removed, it is cut to
         200 bytes keeping the extension, and the plain form replaces every
@@ -9672,6 +9725,11 @@ paths:
               description: bytes */total.
               schema:
                 type: string
+        '500':
+          description: The stored file is there but cannot be opened, which is a 500 internal_error. A file missing on disk is the 404 above.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /api/v1/tickets/{id}/attachments/{attachId}/reputation:
     parameters:
       - $ref: '#/components/parameters/TicketRef'
@@ -14880,7 +14938,8 @@ components:
       description: |
         Browser session. An opaque id; the session is a server-side row, so
         logout, password change, MFA reset, role change and disabling revoke
-        it on the next request. Set by the sign-in routes; HttpOnly,
+        it on the next request. A session row that cannot be read is 500
+        internal_error, not 401. Set by the sign-in routes; HttpOnly,
         SameSite=Lax, 7-day lifetime, and Secure when the instance's BASE_URL
         is https. A session that has passed the password
         but not the second factor is refused by every operation whose
@@ -14891,7 +14950,8 @@ components:
       name: Authorization
       description: |
         Send `Authorization: ApiKey <token>`. Acts at the owning user's role
-        and counts as having passed MFA. The values listed in an operation's
+        and counts as having passed MFA. A fault looking the key up is 500
+        internal_error, not 401. The values listed in an operation's
         security requirement are the one scope that operation needs; GET
         needs resource:read, every other method resource:write, and write
         implies read. An empty list means the operation reaches a key with no
@@ -14908,7 +14968,7 @@ components:
         not the form encoding RFC 6749 section 4.4 specifies, so a generic
         OAuth client would be refused. The client acts as its service user (staff
         or user, never admin), so it never reaches an admin-only operation. Deleting the client revokes its
-        tokens on the next request. Scope values as for apiKey.
+        tokens on the next request. A fault looking the client up is 500 internal_error, not 401; a client that does not exist, or whose service user is gone, is 401. Scope values as for apiKey.
     guestToken:
       type: apiKey
       in: header
@@ -14917,7 +14977,8 @@ components:
         Send `Authorization: Guest <token>`, the per-ticket token from a guest
         link. It names exactly one ticket; there is no id in any guest path.
         Every failure (missing, malformed, expired, rotated, closed ticket on
-        a write route) is the same 404 not_found.
+        a write route) is the same 404 not_found. A fault looking the token,
+        its ticket or a guest switch up is 500 internal_error, not 404.
   parameters:
     TicketRef:
       name: id

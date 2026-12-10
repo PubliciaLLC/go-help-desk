@@ -96,7 +96,11 @@ func (s *Server) CreateTicket(ctx context.Context, v viewer.Viewer, req ticket.C
 		in.ReporterUserID = &reporter
 	}
 	in.TrackingPrefix = s.adminSvc.TicketPrefix(ctx)
-	in.AutoAssign = s.Routing(ctx, in.CategoryID, in.TypeID)
+	route, err := s.Routing(ctx, in.CategoryID, in.TypeID)
+	if err != nil {
+		return ticket.CreatedTicket{}, err
+	}
+	in.AutoAssign = route
 
 	t, err := s.tickets.Create(ctx, in)
 	if err != nil {
@@ -259,9 +263,19 @@ func (s *Server) CreateFollowUp(ctx context.Context, v viewer.Viewer, orig ticke
 		if keep.Types {
 			routed = orig.TypeID
 		}
+		route, rerr := s.Routing(ctx, orig.CategoryID, routed)
+		if rerr != nil {
+			return nil, rerr
+		}
 		t, err = s.tickets.CreateRequesterFollowUpKeeping(ctx, orig.ID, prefix, channel, actor,
-			keep, s.requesterClassificationOpen, s.Routing(ctx, orig.CategoryID, routed)...)
+			keep, s.requesterClassificationOpen, route...)
 	} else {
+		// The routing lookup comes first: a fault in it refuses the follow-up
+		// before anything is spent.
+		route, rerr := s.Routing(ctx, orig.CategoryID, orig.TypeID)
+		if rerr != nil {
+			return nil, rerr
+		}
 		// A follow-up of a guest ticket mails that address a new link on a staff
 		// member's say-so, as reporter_email does (#290): it takes a unit of the
 		// same hourly budget. Refused before the create; a follow-up the service
@@ -271,8 +285,7 @@ func (s *Server) CreateFollowUp(ctx context.Context, v viewer.Viewer, orig ticke
 				return nil, err
 			}
 		}
-		t, err = s.tickets.CreateFollowUp(ctx, orig.ID, prefix, channel, actor,
-			s.Routing(ctx, orig.CategoryID, orig.TypeID)...)
+		t, err = s.tickets.CreateFollowUp(ctx, orig.ID, prefix, channel, actor, route...)
 	}
 	if err != nil {
 		return nil, err

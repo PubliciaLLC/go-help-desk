@@ -89,3 +89,18 @@ func TestRequesterFollowUp_ATypeOrItemReadFaultIsAFaultNotARefusal(t *testing.T)
 		})
 	}
 }
+
+// A staff follow-up is routed too. A group lookup that fails is a 500, and the
+// follow-up is not filed: the ticket count does not move.
+func TestStaffFollowUp_ARoutingFaultIs500AndFilesNothing(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	closed := reporterClosedTicket(t, h)
+	before := ticketCount(t, h)
+
+	f := failStatement(h, "name: ListGroupsInScope :many")
+	res := h.doSession(t, h.session(t, asStaff), http.MethodPost, "/api/v1/tickets/"+closed.ID.String()+"/follow-up", nil)
+	requireInternal(t, res.StatusCode, readBody(t, res))
+	require.Positive(t, f.hits)
+	require.Equal(t, before, ticketCount(t, h), "nothing was filed")
+}

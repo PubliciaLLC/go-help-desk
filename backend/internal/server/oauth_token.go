@@ -77,7 +77,12 @@ func oauthClientID(r *http.Request, f url.Values) (id string, basic, conflict bo
 // not an issue is the one invalid_grant.
 func (s *Server) handleConnectionToken(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	if !s.connectionsEffective(ctx) {
+	on, cerr := s.connectionsState(ctx)
+	if cerr != nil {
+		oauthConnectionsFault(ctx, w, cerr)
+		return
+	}
+	if !on {
 		oauthNotFound(w, r)
 		return
 	}
