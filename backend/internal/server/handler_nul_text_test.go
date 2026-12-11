@@ -74,18 +74,21 @@ func TestPutCustomFields_ANULValueIs400(t *testing.T) {
 	require.Equal(t, "kept", h.storedValues(t, tk.ID.String())[notes.ID.String()])
 }
 
-// On create, a staff value with a NUL is dropped and reported as a warning, the
-// ticket is still filed, and nothing is logged as an error.
-func TestCreateTicket_ANULCustomValueIsAWarning(t *testing.T) {
+// On create, a staff value with a NUL is a 400 like the guest form's: nothing is
+// filed, and there is no not_saved warning for it (the value never reaches a
+// write). No error is logged.
+func TestCreateTicket_ANULCustomValueIs400(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	logs := captureSignInLog(t)
 	notes := h.mkField(t, "Notes", customfield.FieldTypeText, nil, 2)
 	h.attach(t, notes, customfield.CategoryScope, h.catID, 2)
+	before := ticketCount(t, h)
 
 	code, body := h.postTicket(t, "staff", map[string]string{notes.ID.String(): "a\x00b"})
-	require.Equal(t, http.StatusCreated, code, string(body))
-	require.Contains(t, string(body), `"reason":"not_saved"`)
+	require.Equal(t, http.StatusBadRequest, code, string(body))
+	require.NotContains(t, string(body), "not_saved")
+	require.Equal(t, before, ticketCount(t, h))
 	require.NotContains(t, logs.String(), "level=ERROR")
 }
 

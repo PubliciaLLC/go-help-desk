@@ -899,7 +899,27 @@ func (s *Service) CheckCreation(ctx context.Context, v viewer.Viewer, categoryID
 			hasRequired = true
 		}
 	}
+	if err := checkCreationNUL(offered, raw); err != nil {
+		return false, err
+	}
 	return hasRequired, checkRequired(offered, raw, false)
+}
+
+// checkCreationNUL refuses a value with a NUL on a create, before anything is
+// filed, as the guest form does. It is a refusal and not a warning: a dropped
+// value is silently lost, and Postgres could never hold it. Invalid UTF-8 is
+// still dropped with a not_saved warning.
+func checkCreationNUL(offered []Assignment, raw map[string]string) error {
+	values, _ := valuesByID(raw)
+	for _, a := range offered {
+		if a.FieldDef == nil {
+			continue
+		}
+		if v, ok := values[a.FieldDefID]; ok && strings.ContainsRune(v, 0) {
+			return refusalFor(*a.FieldDef, v, ReasonNotSaved, false)
+		}
+	}
+	return nil
 }
 
 // GuestFields is the fields an anonymous visitor filing under the category is
