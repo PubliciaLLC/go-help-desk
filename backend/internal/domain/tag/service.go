@@ -41,7 +41,7 @@ func (s *Service) Search(ctx context.Context, prefix string) ([]Tag, error) {
 	// on it. Bytes that are not UTF-8 are not refused: ToLower writes them as
 	// U+FFFD, which Postgres holds, and a search answered 200 for them in 1.2.
 	if strings.ContainsRune(prefix, 0) {
-		return nil, fmt.Errorf("%w: q must not contain a NUL character", ErrValidation)
+		return nil, fmt.Errorf("search prefix must not contain a NUL character: %w", ErrValidation)
 	}
 	p := strings.ToLower(strings.TrimSpace(prefix))
 	if p == "" {

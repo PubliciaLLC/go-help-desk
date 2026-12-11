@@ -32,6 +32,9 @@ func TestVerifyEmail_ANULInTheNameIs400AndTheLinkStillWorks(t *testing.T) {
 		map[string]any{"token": link, "display_name": "A\x00", "password": "new-chooses-this"})
 	require.Equal(t, http.StatusBadRequest, res.StatusCode, string(body))
 	require.Contains(t, string(body), `"bad_request"`)
+	// The message names the field and not the layer that refused it.
+	require.Contains(t, string(body), "display name must be valid UTF-8")
+	require.NotContains(t, string(body), "creating user")
 	require.NotContains(t, logs.String(), "level=ERROR")
 
 	res, body = s.send(t, http.MethodPost, "/api/v1/auth/verify-email",

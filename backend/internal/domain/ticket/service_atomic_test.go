@@ -7,9 +7,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 )
 
 // Every composite ticket operation writes to several tables — the ticket row,
@@ -302,6 +304,22 @@ func TestResolveAsDuplicate_UserMayNotResolve(t *testing.T) {
 	links, _ := h.store.ListLinks(context.Background(), source.ID)
 	require.Empty(t, links)
 	require.Equal(t, 0, h.atomic.rollbacks) // error was before InTx
+}
+
+// Authorisation comes before validation: a caller without the links capability
+// is refused as forbidden even when the notes hold a NUL, and nothing is written.
+func TestResolveAsDuplicate_CapabilityBeforeNotesCheck(t *testing.T) {
+	h := newHarness(t)
+	source := h.seedOpen()
+	target := h.seedOpen()
+	userID := uuid.New()
+	v := viewer.Viewer{Kind: viewer.Requester, UserID: userID}
+
+	_, err := h.svc.ResolveAsDuplicate(context.Background(), v, source.ID, target.ID, "a\x00b",
+		ticket.Actor{UserID: &userID, Role: user.RoleStaff})
+
+	require.ErrorIs(t, err, capability.ErrForbidden)
+	require.Equal(t, 0, h.store.updates)
 }
 
 func TestResolveAsDuplicate_AuditFailureRollsBackTheLink(t *testing.T) {

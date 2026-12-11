@@ -9,14 +9,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A ticket identifier holding a NUL (or bytes that are not UTF-8) names no
-// ticket, so it is the ordinary not found. It used to reach Postgres as a
-// tracking number and fault (SQLSTATE 22021): a 500 with an ERROR line.
+// A ticket identifier holding a NUL names no ticket, so it is the ordinary not
+// found. It used to reach Postgres as a tracking number and fault (SQLSTATE
+// 22021): a 500 with an ERROR line. The lower-case rows go through
+// CanonicalIdentifier's ToUpper first, so they reach the store's guard with the
+// NUL still in them and fail without it. Bytes that are not UTF-8 never reach
+// the store this way: ToUpper turns each into U+FFFD, a valid character, so that
+// half of the guard is pinned by database.TestStorableText instead.
 func TestTicketByIdentifier_ANULIsNotFound(t *testing.T) {
 	cases := []string{
 		"/api/v1/tickets/GHD-2026-000001%00",
 		"/api/v1/tickets/GHD-2026-000001%00/replies",
-		"/api/v1/tickets/GHD-2026-%FF",
+		"/api/v1/tickets/ghd-2026-000001%00",
+		"/api/v1/tickets/ghd-2026-000001%00/replies",
 	}
 	for _, path := range cases {
 		t.Run(path, func(t *testing.T) {

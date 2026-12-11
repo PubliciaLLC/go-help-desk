@@ -273,6 +273,11 @@ func (s *Service) Verify(ctx context.Context, token, displayName, password strin
 	if errors.Is(err, user.ErrEmailTaken) {
 		return user.User{}, ErrAlreadyRegistered
 	}
+	// A refusal of the input is the caller's answer as it is; only a fault is
+	// wrapped with where it came from.
+	if errors.Is(err, user.ErrValidation) {
+		return user.User{}, err
+	}
 	if err != nil {
 		return user.User{}, fmt.Errorf("creating user: %w", err)
 	}
