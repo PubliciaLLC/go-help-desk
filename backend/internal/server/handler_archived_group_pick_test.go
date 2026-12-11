@@ -153,3 +153,24 @@ func TestPatchTicket_UserOnlyAssignKeepsAnArchivedGroup(t *testing.T) {
 	require.NotNil(t, tk.AssigneeGroupID, "a person alone does not clear the archived group")
 	require.Equal(t, g.ID, *tk.AssigneeGroupID)
 }
+
+// The other half of the user-only rule: a person named alone on a ticket that
+// an ACTIVE group holds still clears that group, as it always has. Only an
+// archived group is kept.
+func TestPatchTicket_UserOnlyAssignClearsAnActiveGroup(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	g, err := h.groupSvc.Create(ctx, "Cleared When Active", "")
+	require.NoError(t, err)
+	id := createTicketAsAdmin(t, h, "user-only on an active group")
+	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/tickets/"+id, map[string]any{"assignee_group_id": g.ID.String()})
+	require.Equal(t, http.StatusOK, res.StatusCode, readBody(t, res))
+
+	res = h.doAsAdmin(t, http.MethodPatch, "/api/v1/tickets/"+id, map[string]any{"assignee_user_id": h.adminID.String()})
+	require.Equal(t, http.StatusOK, res.StatusCode, readBody(t, res))
+	tk, err := h.ticketSvc.GetByID(ctx, uuid.MustParse(id))
+	require.NoError(t, err)
+	require.NotNil(t, tk.AssigneeUserID)
+	require.Nil(t, tk.AssigneeGroupID, "a person alone clears an active group")
+}

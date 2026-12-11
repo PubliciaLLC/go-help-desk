@@ -6538,7 +6538,7 @@ paths:
                   description: The status to move the ticket to. Staff and administrators only.
                   $ref: '#/components/schemas/Uuid'
                 assignee_user_id:
-                  description: Staff or administrator account to assign the ticket to.
+                  description: Staff or administrator account to assign the ticket to. Named alone (no assignee_group_id), it clears an active group the ticket holds and keeps an archived one (the group is not a new pick).
                   $ref: '#/components/schemas/Uuid'
                 assignee_group_id:
                   description: Group to assign the ticket to. An archived group cannot be given a ticket, so it is 400 bad_request, unless it is the group the ticket already holds (sending that back is not a new pick).
@@ -10519,8 +10519,8 @@ paths:
                 $ref: '#/components/schemas/Error'
         '409':
           description: >-
-            group_in_use, when a ticket holds the group (it is used by N ticket(s);
-            archive it instead), or group_is_auto_assign, when it is the catch-all
+            group_in_use, when a ticket holds the group (the message is "This group is used by
+            tickets, so it cannot be deleted. Archive it instead."), or group_is_auto_assign, when it is the catch-all
             group. Nothing changed.
           content:
             application/json:

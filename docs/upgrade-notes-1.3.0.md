@@ -487,7 +487,7 @@ Groups are archived the way categories, types and items are: `PATCH /api/v1/admi
 
 A group delete no longer moves any ticket, so it sends no `ticket.assigned` (the 1.3.0 betas sent one per ticket; 1.2 never did). **To retire a group, archive it.** To delete one that holds tickets, reassign them first. A closed ticket cannot be reassigned, so a group with closed tickets stays archived for good.
 
-Assigning a group that does not exist, or one that is archived and not already the ticket's group, answers `400` with "validation failed: that group cannot be given a ticket: it does not exist or is archived" (the 1.3.0 betas said "no such group"). A `409` for a held group reads "This group is used by tickets, so it cannot be deleted. Archive it instead." (the betas sent the Go error chain).
+Assigning a group that does not exist, or one that is archived and not already the ticket's group, answers `400` with "validation failed: that group cannot be given a ticket: it does not exist or is archived" (the 1.3.0 betas said "no such group"). A `409` for a held group reads "This group is used by tickets, so it cannot be deleted. Archive it instead."
 
 A user named alone on a ticket (no group in the request) keeps the ticket's group when that group is archived: the group is not a new pick, and only an explicit change to another group changes it. An active group is still cleared, as before. "Assign to me" keeps the group either way.
 
