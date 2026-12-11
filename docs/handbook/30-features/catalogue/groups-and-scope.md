@@ -157,7 +157,7 @@ The list does not reuse the viewer's loaded scope. Just before its query runs, t
 | POST | `/api/v1/admin/groups` | createGroup | Administrators (AdminOther). A key needs `groups:write`. |
 | GET | `/api/v1/admin/groups/{id}` | getGroup | Administrators (AdminOther). A key needs `groups:read`. |
 | PATCH | `/api/v1/admin/groups/{id}` | updateGroup | Administrators (AdminOther). A key needs `groups:write`. |
-| DELETE | `/api/v1/admin/groups/{id}` | deleteGroup | Administrators (AdminOther). A key needs `groups:write`; it unassigns the group's tickets. |
+| DELETE | `/api/v1/admin/groups/{id}` | deleteGroup | Administrators (AdminOther). A key needs `groups:write`; it deletes only a group no ticket holds, of any status (`409 group_in_use` otherwise). |
 | GET | `/api/v1/admin/groups/{id}/members` | listGroupMembers | Administrators. A key needs `groups:read`. |
 | POST | `/api/v1/admin/groups/{id}/members` | addGroupMember | An administrator's session only (AdminOtherSession). |
 | DELETE | `/api/v1/admin/groups/{id}/members/{userId}` | removeGroupMember | An administrator's session only (AdminOtherSession). |
