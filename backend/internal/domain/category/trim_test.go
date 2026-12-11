@@ -22,9 +22,9 @@ func TestService_UpdateTrimsTheName(t *testing.T) {
 	require.NoError(t, err)
 
 	cat.Name, tp.Name, it.Name = "  Cat  ", "  Type ", " Item"
-	require.NoError(t, svc.UpdateCategory(ctx, cat))
-	require.NoError(t, svc.UpdateType(ctx, tp))
-	require.NoError(t, svc.UpdateItem(ctx, it))
+	require.NoError(t, svc.UpdateCategory(ctx, cat, nil))
+	require.NoError(t, svc.UpdateType(ctx, tp, nil))
+	require.NoError(t, svc.UpdateItem(ctx, it, nil))
 
 	gotC, err := svc.GetCategory(ctx, cat.ID)
 	require.NoError(t, err)

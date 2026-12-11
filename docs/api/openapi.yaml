@@ -6551,10 +6551,10 @@ paths:
                   description: The status to move the ticket to. Staff and administrators only.
                   $ref: '#/components/schemas/Uuid'
                 assignee_user_id:
-                  description: Staff or administrator account to assign the ticket to.
+                  description: Staff or administrator account to assign the ticket to. Named alone (no assignee_group_id), it clears an active group the ticket holds and keeps an archived one (the group is not a new pick).
                   $ref: '#/components/schemas/Uuid'
                 assignee_group_id:
-                  description: Group to assign the ticket to.
+                  description: Group to assign the ticket to. An archived group cannot be given a ticket, so it is 400 bad_request, unless it is the group the ticket already holds (sending that back is not a new pick).
                   $ref: '#/components/schemas/Uuid'
                 clear_assignee:
                   description: When true, unassigns the ticket and ignores assignee_user_id and assignee_group_id.
@@ -8737,7 +8737,7 @@ paths:
         - auto_assign_group_id is the id of an existing group, or empty or null to
           turn the catch-all off. auto_assign_user_ids is an array of ids of
           existing staff or administrator accounts, or empty or null to turn the
-          round-robin off. Anything else is refused with 400 invalid_auto_assign.
+          round-robin off. Anything else is refused with 400 invalid_auto_assign. A group that is archived is refused the same way (auto_assign_group_id: group <id> is archived).
           Before this check an id that did not parse, or named nobody, was saved
           and then skipped when a ticket was routed.
         - saml_metadata_url, saml_metadata_xml, saml_cert_pem, saml_key_pem,
@@ -10358,7 +10358,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '409':
           description: >-
-            group_name_taken, when another group already has this name.
+            group_name_taken, when another group already has this name. group_is_auto_assign,
+            when the group is the catch-all (Admin → Routing) and the body archives it.
           content:
             application/json:
               schema:
@@ -10424,6 +10425,12 @@ paths:
         the body holds. A blank name answers 400 bad_request, and a name held by
         another group answers 409 group_name_taken. The name is trimmed of
         surrounding spaces before it is stored.
+        Archiving: active false archives the group. It stops being offered for a new
+        assignment, and it stays in every list with active false, for the tickets that
+        hold it. The catch-all group (Admin → Routing) cannot be archived: 409
+        group_is_auto_assign. Restoring is active true. Archiving and restoring are
+        audited in the same transaction (entity_type group, action group_archived or
+        group_restored, with group_name); a rename or membership change is not.
       tags: ['Admin: Groups']
       x-ghd-handler: handleUpdateGroup
       security:
@@ -10444,6 +10451,9 @@ paths:
                 description:
                   type: string
                   description: New description. Omit to keep the current one.
+                active:
+                  type: boolean
+                  description: false archives the group, true restores it. Omit to keep the current state.
       responses:
         '200':
           description: The group after the change.
@@ -10473,7 +10483,8 @@ paths:
                 $ref: '#/components/schemas/Error'
         '409':
           description: >-
-            group_name_taken, when another group already has this name.
+            group_name_taken, when another group already has this name. group_is_auto_assign,
+            when the group is the catch-all (Admin → Routing) and the body archives it.
           content:
             application/json:
               schema:
@@ -10484,16 +10495,16 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
     delete:
       operationId: deleteGroup
-      summary: Delete a group.
+      summary: Delete a group that no ticket holds.
       description: >-
         Administrators only (second factor required).
-        Deletes the group together with its memberships and scopes. Every ticket
-        assigned to the group, open or not, is taken off it (their assigned user, if
-        any, is kept) and gets an "unassigned" audit entry naming the administrator.
-        The unassignments, their audit entries and the delete are one transaction:
-        if any part fails, none is applied. Each ticket is announced to webhooks as
-        ticket.assigned (cleared), with this administrator as the actor, in the same
-        transaction. No staff email is sent. An unknown id answers 404 not_found.
+        Deletes a group together with its memberships and scopes, and writes one
+        group_deleted audit entry (group_name before, nothing after) in the same
+        transaction. Only a group no ticket holds, of any status, is deleted: one
+        that a ticket holds answers 409 group_in_use and changes nothing, and so does
+        the catch-all group (Admin → Routing), which answers 409 group_is_auto_assign.
+        Archive a group that tickets hold instead (PATCH with active false). No
+        webhook event and no staff email is sent. An unknown id answers 404 not_found.
       tags: ['Admin: Groups']
       x-ghd-handler: handleDeleteGroup
       security:
@@ -10518,6 +10529,15 @@ paths:
         '404':
           description: >-
             not_found, for an id that names no group.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: >-
+            group_in_use, when a ticket holds the group (the message is "This group is used by
+            tickets, so it cannot be deleted. Archive it instead."), or group_is_auto_assign, when it is the catch-all
+            group. Nothing changed.
           content:
             application/json:
               schema:
@@ -12978,7 +12998,7 @@ paths:
       description: >-
         Administrators only (second factor required).
         Partial update. An absent field is unchanged. Setting active to false
-        archives the category: the catalogue that guests and reporting users see
+        archives the category (audited: entity_type category, action category_archived or category_restored, with cti_path; the change and its entry commit together, and a rename alone is not audited): the catalogue that guests and reporting users see
         stops listing it, and tickets that already use it keep it. The name is
         trimmed, as on create, and the response is the saved row. An empty or
         whitespace-only name is refused with 400 bad_request, and an unknown id with
@@ -13039,7 +13059,7 @@ paths:
       summary: Delete a category.
       description: >-
         Administrators only (second factor required).
-        Hard delete. The category's types and, through them, its items are removed
+        Hard delete. Audited in the same transaction (entity_type category, action category_deleted, with cti_path); a refused delete writes nothing. The category's types and, through them, its items are removed
         by cascade, and so are the SLA policies scoped to it, the group scopes that
         name it and the canned responses scoped to it. A category that a ticket uses,
         or whose type or item a ticket uses, is refused with 409 category_in_use. So is a category with an SLA policy
@@ -13402,7 +13422,7 @@ paths:
       description: >-
         Administrators only (second factor required).
         Partial update of the type identified by typeId. An absent field is unchanged,
-        and active set to false archives the type. The category of a type cannot be
+        and active set to false archives the type (audited in the same transaction: entity_type type, action type_archived or type_restored, with cti_path). The category of a type cannot be
         changed here, and the body does not declare category_id, so sending one is 400
         unknown_field. A type that is not in
         the category named by {id} answers 404 not_found. The name is trimmed, as on
@@ -13465,7 +13485,7 @@ paths:
       summary: Delete a type.
       description: >-
         Administrators only (second factor required).
-        Hard delete. The type's items are removed by cascade, and so are the canned
+        Hard delete. Audited in the same transaction (entity_type type, action type_deleted, with cti_path); a refused delete writes nothing. The type's items are removed by cascade, and so are the canned
         responses and the group scope entries scoped to the type. Deleting a type that
         a ticket uses, or whose item a ticket uses, is refused with 409
         type_in_use. Custom-field assignments made to the type or its
@@ -13840,7 +13860,7 @@ paths:
       description: >-
         Administrators only (second factor required).
         Partial update of the item identified by itemId. An absent field is unchanged,
-        and active set to false archives the item. The type of an item cannot be
+        and active set to false archives the item (audited in the same transaction: entity_type item, action item_archived or item_restored, with cti_path). The type of an item cannot be
         changed here, and the body does not declare type_id, so sending one is 400
         unknown_field. An item that is not in the
         type named by {typeId}, or a type that is not in the category named by {id},
@@ -13903,7 +13923,7 @@ paths:
       summary: Delete an item.
       description: >-
         Administrators only (second factor required).
-        Hard delete of the item identified by itemId. Deleting an item that a ticket
+        Hard delete of the item identified by itemId. Audited in the same transaction (entity_type item, action item_deleted, with cti_path); a refused delete writes nothing. Deleting an item that a ticket
         uses is refused with 409 item_in_use. Custom-field assignments
         made to the item are removed in the same statement, so a refused delete leaves
         them in place. An unknown id answers 404 not_found, and so does an item that is
@@ -15440,11 +15460,12 @@ components:
     Group:
       description: A named group of staff that tickets can be assigned to.
       type: object
-      required: [id, name, description]
+      required: [id, name, description, active]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         name: {type: string}
         description: {type: string}
+        active: {type: boolean, description: "false when archived: kept for the tickets that hold it, never offered for a new assignment."}
     CannedResponse:
       description: A reusable reply template. With neither category_id nor type_id it is global; with category_id alone it applies to that category; with both, to that category and type. Absent ids are omitted, never null.
       type: object

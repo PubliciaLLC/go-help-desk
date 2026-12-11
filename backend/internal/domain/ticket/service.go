@@ -983,7 +983,7 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 		var routed *Assignment
 		for i := range in.AutoAssign {
 			c := in.AutoAssign[i]
-			err := checkAssignable(ctx, st, c.UserID, c.GroupID)
+			err := checkAssignable(ctx, st, nil, c.UserID, c.GroupID)
 			if errors.Is(err, ErrValidation) {
 				continue
 			}
@@ -1477,7 +1477,7 @@ func (s *Service) ValidatePatch(ctx context.Context, v viewer.Viewer, id uuid.UU
 		}
 	}
 	if p.Assign != nil {
-		if err := s.ValidateAssignment(ctx, p.Assign.UserID, p.Assign.GroupID); err != nil {
+		if err := s.ValidateAssignment(ctx, id, p.Assign.UserID, p.Assign.GroupID); err != nil {
 			return err
 		}
 	}
@@ -1545,10 +1545,12 @@ func (s *Service) Update(ctx context.Context, ticketID uuid.UUID, p Patch, actor
 }
 
 // checkAssignable is the assignment's own refusal: the user must be somebody
-// a ticket can be given to, and the group must exist. Assign asks it on the
+// a ticket can be given to, and the group must exist and be active. An
+// archived group is refused as a new pick unless it is current, the group the
+// ticket holds (nil when there is none, as at create). Assign asks it on the
 // locked row, where it is the guarantee; ValidateAssignment asks it ahead of
 // the first write, where it is the early answer.
-func checkAssignable(ctx context.Context, st Store, assigneeUserID, assigneeGroupID *uuid.UUID) error {
+func checkAssignable(ctx context.Context, st Store, current, assigneeUserID, assigneeGroupID *uuid.UUID) error {
 	if assigneeUserID != nil {
 		ok, err := st.IsAssignableUser(ctx, *assigneeUserID)
 		if err != nil {
@@ -1558,16 +1560,22 @@ func checkAssignable(ctx context.Context, st Store, assigneeUserID, assigneeGrou
 			return fmt.Errorf("%w: that account cannot be given a ticket — it may be deleted, disabled, or not staff", ErrValidation)
 		}
 	}
-	if assigneeGroupID != nil {
+	if assigneeGroupID != nil && !sameGroup(current, assigneeGroupID) {
 		ok, err := st.IsAssignableGroup(ctx, *assigneeGroupID)
 		if err != nil {
 			return err
 		}
 		if !ok {
-			return fmt.Errorf("%w: no such group", ErrValidation)
+			return fmt.Errorf("%w: that group cannot be given a ticket: it does not exist or is archived", ErrValidation)
 		}
 	}
 	return nil
+}
+
+// sameGroup reports whether group is the group a ticket already holds. Sending
+// that group back is not a new pick, so an archived one is kept ("Assign to me").
+func sameGroup(current, group *uuid.UUID) bool {
+	return current != nil && group != nil && *current == *group
 }
 
 // ValidateAssignment runs the checks Assign makes on its assignee and group,
@@ -1576,8 +1584,12 @@ func checkAssignable(ctx context.Context, st Store, assigneeUserID, assigneeGrou
 // request unapplied (#468). Assign still checks on the locked row, so this is
 // the early answer, not the guarantee: an account disabled between the two is
 // refused by Assign, after anything saved before it.
-func (s *Service) ValidateAssignment(ctx context.Context, assigneeUserID, assigneeGroupID *uuid.UUID) error {
-	return checkAssignable(ctx, s.store, assigneeUserID, assigneeGroupID)
+func (s *Service) ValidateAssignment(ctx context.Context, ticketID uuid.UUID, assigneeUserID, assigneeGroupID *uuid.UUID) error {
+	cur, err := s.store.GetByID(ctx, ticketID)
+	if err != nil {
+		return err
+	}
+	return checkAssignable(ctx, s.store, cur.AssigneeGroupID, assigneeUserID, assigneeGroupID)
 }
 
 // Assign sets the assignee user and/or group on a ticket.
@@ -1615,8 +1627,21 @@ func (s *Service) assignInTx(ctx context.Context, st Store, au audit.Store, ch *
 	//
 	// A check the caller makes is a check every future caller has to
 	// remember to make. This one is where the write is.
-	if err := checkAssignable(ctx, st, assigneeUserID, assigneeGroupID); err != nil {
+	if err := checkAssignable(ctx, st, t.AssigneeGroupID, assigneeUserID, assigneeGroupID); err != nil {
 		return Ticket{}, err
+	}
+	// A person named alone (the picker sends no group) keeps the group the
+	// ticket holds when that group is archived: nothing was picked, and an
+	// archived group is only ever left by an explicit change to another group.
+	// An active group is still cleared, as it always was.
+	if assigneeUserID != nil && assigneeGroupID == nil && t.AssigneeGroupID != nil {
+		active, err := st.IsAssignableGroup(ctx, *t.AssigneeGroupID)
+		if err != nil {
+			return Ticket{}, err
+		}
+		if !active {
+			assigneeGroupID = t.AssigneeGroupID
+		}
 	}
 
 	before := ticketMap(t)
@@ -3604,8 +3629,8 @@ func (s *Service) UnassignForUser(ctx context.Context, actorID, userID uuid.UUID
 	return moved, err
 }
 
-// raiseUnassigned announces a ticket the bulk unassignment took off a user or a
-// group: ticket.assigned with the field cleared, webhooks only (#630, D41).
+// raiseUnassigned announces a ticket the bulk unassignment took off a user:
+// ticket.assigned with the field cleared, webhooks only (#630, D41).
 // t is the ticket after the unassignment.
 func raiseUnassigned(ch *notification.Changes, t Ticket, actorID *uuid.UUID, change notification.Change) {
 	ev := raiseOn(t, Actor{UserID: actorID}, time.Now())
@@ -3613,52 +3638,6 @@ func raiseUnassigned(ch *notification.Changes, t Ticket, actorID *uuid.UUID, cha
 	ev.Changes = []notification.Change{change}
 	ev.SuppressStaffMail = true
 	ch.Raise(ev)
-}
-
-// DeleteGroup deletes a group and returns every ticket it held to the queue,
-// reporting how many moved. actorID is nil when no person is behind the call.
-//
-// All of it in one transaction with the audit entries (#419). The database
-// clears assignee_group_id by itself when the group row goes, so the tickets
-// used to lose their group with nothing in the trail to say so: the same gap
-// UnassignForUser closed for a deleted user.
-//
-// Every ticket is announced to webhooks, with staff mail suppressed, exactly as
-// UnassignForUser does (#630, D41).
-//
-// This is the one place the ticket service deletes something that is not a
-// ticket. Atomic hands out only the ticket and audit stores, and the audit
-// entries must commit with the unassignment they describe, so the delete rides
-// along rather than running in a second transaction.
-//
-// Every ticket, not only open ones: the foreign key would clear a closed
-// ticket's group as well, and the trail should say what actually happened.
-func (s *Service) DeleteGroup(ctx context.Context, actorID *uuid.UUID, groupID uuid.UUID) (int, error) {
-	var moved int
-	err := s.atomic.InTx(ctx, func(st Store, au audit.Store, ch *notification.Changes) error {
-		ids, err := st.UnassignForGroup(ctx, groupID)
-		if err != nil {
-			return err
-		}
-		for _, id := range ids {
-			before := map[string]any{"assignee_group_id": groupID.String()}
-			after := map[string]any{"assignee_group_id": nil}
-			if err := au.Create(ctx, auditEntry(actorID, "ticket", id, "unassigned", before, after)); err != nil {
-				return fmt.Errorf("auditing unassignment: %w", err)
-			}
-			t, err := st.GetByID(ctx, id)
-			if err != nil {
-				return fmt.Errorf("reading unassigned ticket: %w", err)
-			}
-			raiseUnassigned(ch, t, actorID, notification.IDChange("assignee_group_id", &groupID, nil))
-		}
-		if err := st.DeleteGroup(ctx, groupID); err != nil {
-			return err
-		}
-		moved = len(ids)
-		return nil
-	})
-	return moved, err
 }
 
 // ErrValidation wraps input-validation failures, so callers — the HTTP

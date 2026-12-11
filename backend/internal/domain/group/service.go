@@ -19,7 +19,7 @@ func (s *Service) Create(ctx context.Context, name, description string) (Group, 
 	if name == "" {
 		return Group{}, fmt.Errorf("group name: %w", ErrValidation)
 	}
-	g := Group{ID: uuid.New(), Name: name, Description: description}
+	g := Group{ID: uuid.New(), Name: name, Description: description, Active: true}
 	if err := s.store.Create(ctx, g); err != nil {
 		return Group{}, fmt.Errorf("creating group: %w", err)
 	}
@@ -30,12 +30,12 @@ func (s *Service) GetByID(ctx context.Context, id uuid.UUID) (Group, error) {
 	return s.store.GetByID(ctx, id)
 }
 
-func (s *Service) Update(ctx context.Context, g Group) error {
+func (s *Service) Update(ctx context.Context, g Group, actor *uuid.UUID) error {
 	g.Name = strings.TrimSpace(g.Name)
 	if g.Name == "" {
 		return fmt.Errorf("group name: %w", ErrValidation)
 	}
-	return s.store.Update(ctx, g)
+	return s.store.Update(ctx, g, actor)
 }
 
 func (s *Service) List(ctx context.Context) ([]Group, error) {
@@ -109,4 +109,12 @@ func (s *Service) GetGroupsForTicket(ctx context.Context, categoryID uuid.UUID, 
 // (category-level when typeID is nil, type-specific otherwise).
 func (s *Service) ListGroupsForExactScope(ctx context.Context, categoryID uuid.UUID, typeID *uuid.UUID) ([]Group, error) {
 	return s.store.ListGroupsForExactScope(ctx, categoryID, typeID)
+}
+
+// Delete removes a group no ticket holds. See Store.Delete.
+func (s *Service) Delete(ctx context.Context, id uuid.UUID, actor *uuid.UUID) error {
+	if err := s.store.Delete(ctx, id, actor); err != nil {
+		return fmt.Errorf("deleting group: %w", err)
+	}
+	return nil
 }

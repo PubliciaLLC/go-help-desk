@@ -58,6 +58,8 @@ type fakeStore struct {
 	// (a service account, a requester). See followers_test.go.
 	followers map[uuid.UUID]map[uuid.UUID]time.Time
 	notPeople map[uuid.UUID]bool
+	// archivedGroups are groups IsAssignableGroup refuses (archived, S-4).
+	archivedGroups map[uuid.UUID]bool
 
 	tickets map[uuid.UUID]ticket.Ticket
 	// attachments are the rows GetAttachmentByID finds.
@@ -85,7 +87,6 @@ type fakeStore struct {
 
 	// Injectable failures.
 	errUpdate        error
-	errDeleteGroup   error
 	errCreate        error
 	errCreateReply   error
 	errGetByID       error
@@ -498,8 +499,8 @@ func (f *fakeStore) UserExists(_ context.Context, id uuid.UUID) (bool, error) {
 	return !f.deletedUsers[id], nil
 }
 
-func (f *fakeStore) IsAssignableGroup(context.Context, uuid.UUID) (bool, error) {
-	return true, nil
+func (f *fakeStore) IsAssignableGroup(_ context.Context, id uuid.UUID) (bool, error) {
+	return !f.archivedGroups[id], nil
 }
 
 // UnassignForUser clears the assignee on every open ticket held by a user.
@@ -517,26 +518,6 @@ func (f *fakeStore) UnassignForUser(_ context.Context, userID uuid.UUID) ([]uuid
 		moved = append(moved, id)
 	}
 	return moved, nil
-}
-
-// UnassignForGroup clears the group on every ticket held by it, whatever
-// state the ticket is in: the foreign key would clear them anyway.
-func (f *fakeStore) UnassignForGroup(_ context.Context, groupID uuid.UUID) ([]uuid.UUID, error) {
-	var moved []uuid.UUID
-	for id, t := range f.tickets {
-		if t.AssigneeGroupID == nil || *t.AssigneeGroupID != groupID {
-			continue
-		}
-		t.AssigneeGroupID = nil
-		f.tickets[id] = t
-		moved = append(moved, id)
-	}
-	return moved, nil
-}
-
-// DeleteGroup is where a test makes the last step of a group delete fail.
-func (f *fakeStore) DeleteGroup(_ context.Context, _ uuid.UUID) error {
-	return f.errDeleteGroup
 }
 
 func (f *fakeStore) ListResolvedBefore(_ context.Context, before time.Time, resolvedStatusID uuid.UUID, limit int) ([]ticket.Ticket, error) {

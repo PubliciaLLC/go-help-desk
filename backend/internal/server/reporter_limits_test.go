@@ -48,7 +48,7 @@ func TestCreateTicket_AReporterIsHeldToTheRoleTable(t *testing.T) {
 		archived, err := h.categorySvc.CreateCategory(ctx, "Retired", 99)
 		require.NoError(t, err)
 		archived.Active = false
-		require.NoError(t, h.categorySvc.UpdateCategory(ctx, archived))
+		require.NoError(t, h.categorySvc.UpdateCategory(ctx, archived, nil))
 
 		res := h.doAsUser(t, http.MethodPost, "/api/v1/tickets", map[string]any{
 			"subject": "Into the archive", "description": "x",
@@ -67,7 +67,7 @@ func TestCreateTicket_AReporterIsHeldToTheRoleTable(t *testing.T) {
 		retired, err := h.categorySvc.CreateType(ctx, h.catID, "Retired type", 97)
 		require.NoError(t, err)
 		retired.Active = false
-		require.NoError(t, h.categorySvc.UpdateType(ctx, retired))
+		require.NoError(t, h.categorySvc.UpdateType(ctx, retired, nil))
 
 		res := h.doAsUser(t, http.MethodPost, "/api/v1/tickets", map[string]any{
 			"subject": "Under a retired type", "description": "x",

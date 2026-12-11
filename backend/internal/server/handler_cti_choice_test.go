@@ -76,11 +76,11 @@ func buildChoiceTree(t *testing.T, h *harness) choiceTree {
 	ai, err := h.categorySvc.GetItem(ctx, archItem.ID)
 	require.NoError(t, err)
 	ai.Active = false
-	require.NoError(t, h.categorySvc.UpdateItem(ctx, ai))
+	require.NoError(t, h.categorySvc.UpdateItem(ctx, ai, nil))
 	at, err := h.categorySvc.GetType(ctx, archTyp.ID)
 	require.NoError(t, err)
 	at.Active = false
-	require.NoError(t, h.categorySvc.UpdateType(ctx, at))
+	require.NoError(t, h.categorySvc.UpdateType(ctx, at, nil))
 
 	c = choiceTree{
 		cat: cat.ID, otherCat: other.ID, typ: typ.ID, otherTyp: otherTyp.ID, foreignTyp: foreign.ID,
@@ -378,7 +378,7 @@ func TestCTIChoice_RequesterOn_StillHeldToAnActiveCategory(t *testing.T) {
 	c, err := h.categorySvc.GetCategory(ctx, tree.cat)
 	require.NoError(t, err)
 	c.Active = false
-	require.NoError(t, h.categorySvc.UpdateCategory(ctx, c))
+	require.NoError(t, h.categorySvc.UpdateCategory(ctx, c, nil))
 
 	code, body := requesterCreate(t, h, map[string]any{
 		"category_id": tree.cat.String(), "type_id": tree.typ.String(), "item_id": tree.item.String()})

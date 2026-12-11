@@ -727,7 +727,7 @@ func TestGroupStore(t *testing.T) {
 	cs := categorystore.New(q)
 
 	// Create a group.
-	g := group.Group{ID: uuid.New(), Name: "Infra", Description: "Infrastructure team"}
+	g := group.Group{ID: uuid.New(), Name: "Infra", Description: "Infrastructure team", Active: true}
 	require.NoError(t, gs.Create(ctx, g))
 
 	got, err := gs.GetByID(ctx, g.ID)
@@ -736,7 +736,7 @@ func TestGroupStore(t *testing.T) {
 
 	// Update the group.
 	g.Description = "Updated desc"
-	require.NoError(t, gs.Update(ctx, g))
+	require.NoError(t, gs.Update(ctx, g, nil))
 	got, err = gs.GetByID(ctx, g.ID)
 	require.NoError(t, err)
 	require.Equal(t, "Updated desc", got.Description)
@@ -798,9 +798,9 @@ func TestGroupStore(t *testing.T) {
 	require.Empty(t, scopes)
 
 	// Delete.
-	// Groups are deleted through the ticket store, which unassigns their tickets
-	// in the same transaction (#419); the group store has no delete of its own.
-	require.NoError(t, ticketstore.New(q).DeleteGroup(ctx, g.ID))
+	// An unused group is deleted through the group store (S-4); its members and
+	// scope rows go with it.
+	require.NoError(t, gs.Delete(ctx, g.ID, nil))
 	_, err = gs.GetByID(ctx, g.ID)
 	require.Error(t, err)
 }

@@ -20,7 +20,7 @@ func TestMCP_ListCategoriesIncludeInactiveIsForStaff(t *testing.T) {
 	retired, err := h.categorySvc.CreateCategory(ctx, "Retired Hardware", 90)
 	require.NoError(t, err)
 	require.NoError(t, h.categorySvc.UpdateCategory(ctx, category.Category{
-		ID: retired.ID, Name: retired.Name, SortOrder: retired.SortOrder, Active: false}))
+		ID: retired.ID, Name: retired.Name, SortOrder: retired.SortOrder, Active: false}, nil))
 
 	for who, tc := range map[string]struct {
 		key  string

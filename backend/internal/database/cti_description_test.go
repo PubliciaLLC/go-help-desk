@@ -63,11 +63,11 @@ func TestCategoryStore_DescriptionRoundTrip(t *testing.T) {
 
 	// Update changes it, and clearing it with "" leaves none.
 	gotCat.Description = "  Changed  "
-	require.NoError(t, svc.UpdateCategory(ctx, gotCat))
+	require.NoError(t, svc.UpdateCategory(ctx, gotCat, nil))
 	gotType.Description = ""
-	require.NoError(t, svc.UpdateType(ctx, gotType))
+	require.NoError(t, svc.UpdateType(ctx, gotType, nil))
 	gotItem.Description = "Item text"
-	require.NoError(t, svc.UpdateItem(ctx, gotItem))
+	require.NoError(t, svc.UpdateItem(ctx, gotItem, nil))
 	gotCat, _ = svc.GetCategory(ctx, cat.ID)
 	gotType, _ = svc.GetType(ctx, tp.ID)
 	gotItem, _ = svc.GetItem(ctx, it.ID)
@@ -76,9 +76,9 @@ func TestCategoryStore_DescriptionRoundTrip(t *testing.T) {
 	// Archiving keeps it: the archived list (staff see archived rows) still has it.
 	gotCat.Active, gotType.Active, gotItem.Active = false, false, false
 	gotType.Description = "Kept"
-	require.NoError(t, svc.UpdateCategory(ctx, gotCat))
-	require.NoError(t, svc.UpdateType(ctx, gotType))
-	require.NoError(t, svc.UpdateItem(ctx, gotItem))
+	require.NoError(t, svc.UpdateCategory(ctx, gotCat, nil))
+	require.NoError(t, svc.UpdateType(ctx, gotType, nil))
+	require.NoError(t, svc.UpdateItem(ctx, gotItem, nil))
 	all, err := svc.ListCategories(ctx, false)
 	require.NoError(t, err)
 	archived := findCategory(t, all, cat.ID)

@@ -4,6 +4,11 @@ INSERT INTO categories (id, name, description, sort_order, active) VALUES ($1, $
 -- name: GetCategory :one
 SELECT * FROM categories WHERE id = $1;
 
+-- name: GetCategoryForUpdate :one
+-- Locks the row for the change and its audit entry (categorystore): two
+-- archives of one node write one entry.
+SELECT * FROM categories WHERE id = $1 FOR UPDATE;
+
 -- name: UpdateCategory :exec
 UPDATE categories SET name = $2, description = $3, sort_order = $4, active = $5 WHERE id = $1;
 
@@ -62,6 +67,9 @@ INSERT INTO types (id, category_id, name, description, sort_order, active) VALUE
 -- name: GetType :one
 SELECT * FROM types WHERE id = $1;
 
+-- name: GetTypeForUpdate :one
+SELECT * FROM types WHERE id = $1 FOR UPDATE;
+
 -- name: UpdateType :exec
 UPDATE types SET category_id = $2, name = $3, description = $4, sort_order = $5, active = $6 WHERE id = $1;
 
@@ -105,6 +113,9 @@ INSERT INTO items (id, type_id, name, description, sort_order, active) VALUES ($
 
 -- name: GetItem :one
 SELECT * FROM items WHERE id = $1;
+
+-- name: GetItemForUpdate :one
+SELECT * FROM items WHERE id = $1 FOR UPDATE;
 
 -- name: UpdateItem :exec
 UPDATE items SET type_id = $2, name = $3, description = $4, sort_order = $5, active = $6 WHERE id = $1;

@@ -92,7 +92,7 @@ func TestWebhookEventSource_PlacementNamesTheIdsAsTheyAreNow(t *testing.T) {
 	require.Empty(t, got.Group)
 	require.Empty(t, got.Assignee)
 
-	require.NoError(t, h.categorySvc.UpdateItem(ctx, category.Item{ID: c.item, TypeID: c.typ, Name: "Battery pack", SortOrder: 1, Active: true}))
+	require.NoError(t, h.categorySvc.UpdateItem(ctx, category.Item{ID: c.item, TypeID: c.typ, Name: "Battery pack", SortOrder: 1, Active: true}, nil))
 	got, err = src.Placement(ctx, *facts.State)
 	require.NoError(t, err)
 	require.Equal(t, "Battery pack", got.Item, "named as it is when the message is built")

@@ -20,10 +20,10 @@ func TestGroupService_BlankNameIsErrValidation(t *testing.T) {
 	g, err := svc.Create(ctx, "Ops", "")
 	require.NoError(t, err)
 
-	err = svc.Update(ctx, group.Group{ID: g.ID, Name: " "})
+	err = svc.Update(ctx, group.Group{ID: g.ID, Name: " "}, nil)
 	require.ErrorIs(t, err, group.ErrValidation)
 
-	require.NoError(t, svc.Update(ctx, group.Group{ID: g.ID, Name: "  Ops2  "}))
+	require.NoError(t, svc.Update(ctx, group.Group{ID: g.ID, Name: "  Ops2  "}, nil))
 	got, err := svc.GetByID(ctx, g.ID)
 	require.NoError(t, err)
 	require.Equal(t, "Ops2", got.Name)

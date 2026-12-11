@@ -103,7 +103,7 @@ export function RoutingPage() {
                 onChange={(e) => { setSaved(false); setGroupDraft(e.target.value) }}
               >
                 <option value="">None</option>
-                {groupList.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+                {groupList.filter((g) => g.active || g.id === group).map((g) => <option key={g.id} value={g.id}>{g.active ? g.name : `${g.name} (archived)`}</option>)}
               </Select>
             </CardContent>
           </Card>

@@ -17,10 +17,16 @@ import (
 )
 
 // Store implements category.Store.
-type Store struct{ q *dbgen.Queries }
+type Store struct {
+	q  *dbgen.Queries
+	db *sql.DB // nil: writes join the transaction q is already bound to
+}
 
-// New returns a Store backed by the given Queries.
+// New returns a Store backed by the given Queries; its writes join the caller's transaction.
 func New(q *dbgen.Queries) *Store { return &Store{q: q} }
+
+// NewWithDB returns a Store whose audited changes run in their own transaction on db.
+func NewWithDB(q *dbgen.Queries, db *sql.DB) *Store { return &Store{q: q, db: db} }
 
 func (s *Store) CreateCategory(ctx context.Context, c category.Category) error {
 	return s.q.CreateCategory(ctx, dbgen.CreateCategoryParams{
@@ -82,13 +88,21 @@ func (s *Store) ItemNames(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]s
 	return out, nil
 }
 
-func (s *Store) UpdateCategory(ctx context.Context, c category.Category) error {
-	return s.q.UpdateCategory(ctx, dbgen.UpdateCategoryParams{
-		ID:          c.ID,
-		Name:        c.Name,
-		Description: c.Description,
-		SortOrder:   int32(c.SortOrder),
-		Active:      c.Active,
+func (s *Store) UpdateCategory(ctx context.Context, c category.Category, actor *uuid.UUID) error {
+	return s.inTx(ctx, "updating category", func(q *dbgen.Queries) error {
+		cur, err := q.GetCategoryForUpdate(ctx, c.ID)
+		if err != nil {
+			return lockedErr(err, "category", c.ID)
+		}
+		return activeChange(ctx, q, actor, category.AuditCategory, c.ID, cur.Active, c.Active, func() error {
+			return q.UpdateCategory(ctx, dbgen.UpdateCategoryParams{
+				ID:          c.ID,
+				Name:        c.Name,
+				Description: c.Description,
+				SortOrder:   int32(c.SortOrder),
+				Active:      c.Active,
+			})
+		})
 	})
 }
 
@@ -105,29 +119,38 @@ func (s *Store) UpdateCategory(ctx context.Context, c category.Category) error {
 // do: the statement writes them itself, so it is the one audit insert that does
 // not go through auditstore.Store.Create.
 func (s *Store) DeleteCategory(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) error {
-	tickets, err := s.q.CountTicketsByCategory(ctx, id)
-	if err != nil {
-		return fmt.Errorf("counting tickets for category %s: %w", id, err)
-	}
-	records, err := s.q.CountSLARecordsByCategory(ctx, database.NullUUID(&id))
-	if err != nil {
-		return fmt.Errorf("counting SLA records for category %s: %w", id, err)
-	}
-	if tickets > 0 || records > 0 {
-		return fmt.Errorf("%w: it is used by %d ticket(s) and %d SLA record(s)", category.ErrCategoryInUse, tickets, records)
-	}
-	via, kind, cid := auditstore.ProvenanceFromContext(ctx)
-	n, err := s.q.DeleteCategory(ctx, dbgen.DeleteCategoryParams{ID: id, ActorID: database.NullUUID(actorID), Via: via, CredentialKind: kind, CredentialID: cid})
-	if err != nil {
-		if isForeignKeyViolation(err) {
-			return fmt.Errorf("%w: %s was attached to it while it was being deleted", category.ErrCategoryInUse, blocker(err))
+	return s.inTx(ctx, "deleting category", func(q *dbgen.Queries) error {
+		tickets, err := q.CountTicketsByCategory(ctx, id)
+		if err != nil {
+			return fmt.Errorf("counting tickets for category %s: %w", id, err)
 		}
-		return fmt.Errorf("deleting category %s: %w", id, err)
-	}
-	if n == 0 {
-		return fmt.Errorf("category %s: %w", id, category.ErrNotFound)
-	}
-	return nil
+		records, err := q.CountSLARecordsByCategory(ctx, database.NullUUID(&id))
+		if err != nil {
+			return fmt.Errorf("counting SLA records for category %s: %w", id, err)
+		}
+		if tickets > 0 || records > 0 {
+			return fmt.Errorf("%w: it is used by %d ticket(s) and %d SLA record(s)", category.ErrCategoryInUse, tickets, records)
+		}
+		cur, err := q.GetCategoryForUpdate(ctx, id)
+		if err != nil {
+			return lockedErr(err, "category", id)
+		}
+		if err := deletedEntry(ctx, q, actorID, category.AuditCategory, id, cur.Active); err != nil {
+			return err
+		}
+		via, kind, cid := auditstore.ProvenanceFromContext(ctx)
+		n, err := q.DeleteCategory(ctx, dbgen.DeleteCategoryParams{ID: id, ActorID: database.NullUUID(actorID), Via: via, CredentialKind: kind, CredentialID: cid})
+		if err != nil {
+			if isForeignKeyViolation(err) {
+				return fmt.Errorf("%w: %s was attached to it while it was being deleted", category.ErrCategoryInUse, blocker(err))
+			}
+			return fmt.Errorf("deleting category %s: %w", id, err)
+		}
+		if n == 0 {
+			return fmt.Errorf("category %s: %w", id, category.ErrNotFound)
+		}
+		return nil
+	})
 }
 
 func (s *Store) ListCategories(ctx context.Context, activeOnly bool) ([]category.Category, error) {
@@ -168,39 +191,56 @@ func (s *Store) GetType(ctx context.Context, id uuid.UUID) (category.Type, error
 	return category.Type{ID: r.ID, CategoryID: r.CategoryID, Name: r.Name, Description: r.Description, SortOrder: int(r.SortOrder), Active: r.Active}, nil
 }
 
-func (s *Store) UpdateType(ctx context.Context, t category.Type) error {
-	return s.q.UpdateType(ctx, dbgen.UpdateTypeParams{
-		ID:          t.ID,
-		CategoryID:  t.CategoryID,
-		Name:        t.Name,
-		Description: t.Description,
-		SortOrder:   int32(t.SortOrder),
-		Active:      t.Active,
+func (s *Store) UpdateType(ctx context.Context, t category.Type, actor *uuid.UUID) error {
+	return s.inTx(ctx, "updating type", func(q *dbgen.Queries) error {
+		cur, err := q.GetTypeForUpdate(ctx, t.ID)
+		if err != nil {
+			return lockedErr(err, "type", t.ID)
+		}
+		return activeChange(ctx, q, actor, category.AuditType, t.ID, cur.Active, t.Active, func() error {
+			return q.UpdateType(ctx, dbgen.UpdateTypeParams{
+				ID:          t.ID,
+				CategoryID:  t.CategoryID,
+				Name:        t.Name,
+				Description: t.Description,
+				SortOrder:   int32(t.SortOrder),
+				Active:      t.Active,
+			})
+		})
 	})
 }
 
 // DeleteType refuses a type that tickets use. A ticket holding one of its
 // items holds the type too, so the one count covers the cascade to items.
 func (s *Store) DeleteType(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) error {
-	tickets, err := s.q.CountTicketsByType(ctx, database.NullUUID(&id))
-	if err != nil {
-		return fmt.Errorf("counting tickets for type %s: %w", id, err)
-	}
-	if tickets > 0 {
-		return fmt.Errorf("%w: it is used by %d ticket(s)", category.ErrTypeInUse, tickets)
-	}
-	via, kind, cid := auditstore.ProvenanceFromContext(ctx)
-	n, err := s.q.DeleteType(ctx, dbgen.DeleteTypeParams{ID: id, ActorID: database.NullUUID(actorID), Via: via, CredentialKind: kind, CredentialID: cid})
-	if err != nil {
-		if isForeignKeyViolation(err) {
-			return fmt.Errorf("%w: %s was attached to it while it was being deleted", category.ErrTypeInUse, blocker(err))
+	return s.inTx(ctx, "deleting type", func(q *dbgen.Queries) error {
+		tickets, err := q.CountTicketsByType(ctx, database.NullUUID(&id))
+		if err != nil {
+			return fmt.Errorf("counting tickets for type %s: %w", id, err)
 		}
-		return fmt.Errorf("deleting type %s: %w", id, err)
-	}
-	if n == 0 {
-		return fmt.Errorf("type %s: %w", id, category.ErrNotFound)
-	}
-	return nil
+		if tickets > 0 {
+			return fmt.Errorf("%w: it is used by %d ticket(s)", category.ErrTypeInUse, tickets)
+		}
+		cur, err := q.GetTypeForUpdate(ctx, id)
+		if err != nil {
+			return lockedErr(err, "type", id)
+		}
+		if err := deletedEntry(ctx, q, actorID, category.AuditType, id, cur.Active); err != nil {
+			return err
+		}
+		via, kind, cid := auditstore.ProvenanceFromContext(ctx)
+		n, err := q.DeleteType(ctx, dbgen.DeleteTypeParams{ID: id, ActorID: database.NullUUID(actorID), Via: via, CredentialKind: kind, CredentialID: cid})
+		if err != nil {
+			if isForeignKeyViolation(err) {
+				return fmt.Errorf("%w: %s was attached to it while it was being deleted", category.ErrTypeInUse, blocker(err))
+			}
+			return fmt.Errorf("deleting type %s: %w", id, err)
+		}
+		if n == 0 {
+			return fmt.Errorf("type %s: %w", id, category.ErrNotFound)
+		}
+		return nil
+	})
 }
 
 func (s *Store) ListTypes(ctx context.Context, categoryID uuid.UUID, activeOnly bool) ([]category.Type, error) {
@@ -241,37 +281,54 @@ func (s *Store) GetItem(ctx context.Context, id uuid.UUID) (category.Item, error
 	return category.Item{ID: r.ID, TypeID: r.TypeID, Name: r.Name, Description: r.Description, SortOrder: int(r.SortOrder), Active: r.Active}, nil
 }
 
-func (s *Store) UpdateItem(ctx context.Context, i category.Item) error {
-	return s.q.UpdateItem(ctx, dbgen.UpdateItemParams{
-		ID:          i.ID,
-		TypeID:      i.TypeID,
-		Name:        i.Name,
-		Description: i.Description,
-		SortOrder:   int32(i.SortOrder),
-		Active:      i.Active,
+func (s *Store) UpdateItem(ctx context.Context, i category.Item, actor *uuid.UUID) error {
+	return s.inTx(ctx, "updating item", func(q *dbgen.Queries) error {
+		cur, err := q.GetItemForUpdate(ctx, i.ID)
+		if err != nil {
+			return lockedErr(err, "item", i.ID)
+		}
+		return activeChange(ctx, q, actor, category.AuditItem, i.ID, cur.Active, i.Active, func() error {
+			return q.UpdateItem(ctx, dbgen.UpdateItemParams{
+				ID:          i.ID,
+				TypeID:      i.TypeID,
+				Name:        i.Name,
+				Description: i.Description,
+				SortOrder:   int32(i.SortOrder),
+				Active:      i.Active,
+			})
+		})
 	})
 }
 
 func (s *Store) DeleteItem(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) error {
-	tickets, err := s.q.CountTicketsByItem(ctx, database.NullUUID(&id))
-	if err != nil {
-		return fmt.Errorf("counting tickets for item %s: %w", id, err)
-	}
-	if tickets > 0 {
-		return fmt.Errorf("%w: it is used by %d ticket(s)", category.ErrItemInUse, tickets)
-	}
-	via, kind, cid := auditstore.ProvenanceFromContext(ctx)
-	n, err := s.q.DeleteItem(ctx, dbgen.DeleteItemParams{ID: id, ActorID: database.NullUUID(actorID), Via: via, CredentialKind: kind, CredentialID: cid})
-	if err != nil {
-		if isForeignKeyViolation(err) {
-			return fmt.Errorf("%w: %s was attached to it while it was being deleted", category.ErrItemInUse, blocker(err))
+	return s.inTx(ctx, "deleting item", func(q *dbgen.Queries) error {
+		tickets, err := q.CountTicketsByItem(ctx, database.NullUUID(&id))
+		if err != nil {
+			return fmt.Errorf("counting tickets for item %s: %w", id, err)
 		}
-		return fmt.Errorf("deleting item %s: %w", id, err)
-	}
-	if n == 0 {
-		return fmt.Errorf("item %s: %w", id, category.ErrNotFound)
-	}
-	return nil
+		if tickets > 0 {
+			return fmt.Errorf("%w: it is used by %d ticket(s)", category.ErrItemInUse, tickets)
+		}
+		cur, err := q.GetItemForUpdate(ctx, id)
+		if err != nil {
+			return lockedErr(err, "item", id)
+		}
+		if err := deletedEntry(ctx, q, actorID, category.AuditItem, id, cur.Active); err != nil {
+			return err
+		}
+		via, kind, cid := auditstore.ProvenanceFromContext(ctx)
+		n, err := q.DeleteItem(ctx, dbgen.DeleteItemParams{ID: id, ActorID: database.NullUUID(actorID), Via: via, CredentialKind: kind, CredentialID: cid})
+		if err != nil {
+			if isForeignKeyViolation(err) {
+				return fmt.Errorf("%w: %s was attached to it while it was being deleted", category.ErrItemInUse, blocker(err))
+			}
+			return fmt.Errorf("deleting item %s: %w", id, err)
+		}
+		if n == 0 {
+			return fmt.Errorf("item %s: %w", id, category.ErrNotFound)
+		}
+		return nil
+	})
 }
 
 func (s *Store) ListItems(ctx context.Context, typeID uuid.UUID, activeOnly bool) ([]category.Item, error) {

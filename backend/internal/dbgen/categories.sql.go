@@ -311,6 +311,25 @@ func (q *Queries) GetCategory(ctx context.Context, id uuid.UUID) (Category, erro
 	return i, err
 }
 
+const getCategoryForUpdate = `-- name: GetCategoryForUpdate :one
+SELECT id, name, sort_order, active, description FROM categories WHERE id = $1 FOR UPDATE
+`
+
+// Locks the row for the change and its audit entry (categorystore): two
+// archives of one node write one entry.
+func (q *Queries) GetCategoryForUpdate(ctx context.Context, id uuid.UUID) (Category, error) {
+	row := q.db.QueryRowContext(ctx, getCategoryForUpdate, id)
+	var i Category
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.SortOrder,
+		&i.Active,
+		&i.Description,
+	)
+	return i, err
+}
+
 const getCategoryNamesByIDs = `-- name: GetCategoryNamesByIDs :many
 SELECT id, name FROM categories WHERE id = ANY($1::uuid[])
 `
@@ -363,6 +382,24 @@ func (q *Queries) GetItem(ctx context.Context, id uuid.UUID) (Item, error) {
 	return i, err
 }
 
+const getItemForUpdate = `-- name: GetItemForUpdate :one
+SELECT id, type_id, name, sort_order, active, description FROM items WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) GetItemForUpdate(ctx context.Context, id uuid.UUID) (Item, error) {
+	row := q.db.QueryRowContext(ctx, getItemForUpdate, id)
+	var i Item
+	err := row.Scan(
+		&i.ID,
+		&i.TypeID,
+		&i.Name,
+		&i.SortOrder,
+		&i.Active,
+		&i.Description,
+	)
+	return i, err
+}
+
 const getItemNamesByIDs = `-- name: GetItemNamesByIDs :many
 SELECT id, name FROM items WHERE id = ANY($1::uuid[])
 `
@@ -401,6 +438,24 @@ SELECT id, category_id, name, sort_order, active, description FROM types WHERE i
 
 func (q *Queries) GetType(ctx context.Context, id uuid.UUID) (Type, error) {
 	row := q.db.QueryRowContext(ctx, getType, id)
+	var i Type
+	err := row.Scan(
+		&i.ID,
+		&i.CategoryID,
+		&i.Name,
+		&i.SortOrder,
+		&i.Active,
+		&i.Description,
+	)
+	return i, err
+}
+
+const getTypeForUpdate = `-- name: GetTypeForUpdate :one
+SELECT id, category_id, name, sort_order, active, description FROM types WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) GetTypeForUpdate(ctx context.Context, id uuid.UUID) (Type, error) {
+	row := q.db.QueryRowContext(ctx, getTypeForUpdate, id)
 	var i Type
 	err := row.Scan(
 		&i.ID,

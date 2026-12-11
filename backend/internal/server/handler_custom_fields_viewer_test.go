@@ -277,7 +277,7 @@ func TestTicketFields_RequesterOnlyFormRows(t *testing.T) {
 		cat, err := h.categorySvc.GetCategory(ctx, f.tree.cat)
 		require.NoError(t, err)
 		cat.Active = false
-		require.NoError(t, h.categorySvc.UpdateCategory(ctx, cat))
+		require.NoError(t, h.categorySvc.UpdateCategory(ctx, cat, nil))
 		require.Empty(t, cfList(t, h.doAsUser(t, http.MethodGet, q, nil)))
 		require.NotEmpty(t, cfList(t, h.do(t, http.MethodGet, q, nil)))
 	})
@@ -447,7 +447,7 @@ func TestArchivedLevel(t *testing.T) {
 	cat, err := h.categorySvc.GetCategory(ctx, tree.cat)
 	require.NoError(t, err)
 	cat.Active = false
-	require.NoError(t, h.categorySvc.UpdateCategory(ctx, cat))
+	require.NoError(t, h.categorySvc.UpdateCategory(ctx, cat, nil))
 	got, err := h.ticketSvc.ArchivedLevel(ctx, tree.cat, idp(tree.archTyp), nil)
 	require.NoError(t, err)
 	require.Equal(t, "category", got)

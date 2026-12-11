@@ -295,7 +295,7 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - An empty body is `400 bad_request` ("a JSON body is required") except on three routes that read it as `{}`: `PATCH /tickets/{id}`, `POST /tickets/{id}/resolve` and `POST /guest/resend`. Duplicate keys are not detected (the last wins), and keys match declared fields without regard to case; the settings and custom-field-values maps keep their keys exact.
 - **Not done, deliberately:** no `ETag`/`If-Match` on `PATCH` and no idempotency key on creates.
 
-#### Migrations in this release (000072 to 000080)
+#### Migrations in this release (000072 to 000081)
 
 - **000072 `api_keys_owner_cleanup`**: deletes keys of deleted, disabled and requester owners and writes the audit rows (above). **Irreversible**; the `down` does nothing.
 - **000073 `pending_registration_token_hash`**: signup links are hashed. The up adds `token_hash` and relaxes the old `token` column. **The down deletes every pending signup made since the upgrade** (the old column cannot hold them), so those people sign up again; accounts already verified are not affected. **Stop every 1.2 replica before migrating:** a 1.2 process cannot read a pending signup written by 1.3.0 (its `token` is NULL) and its links do not open 1.3.0 rows.
@@ -312,7 +312,9 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 
 - **000080 `retired_beta_keys`**: deletes the settings rows for `attachment_vt_lookup`, `attachment_vt_api_key`, `attachment_reputation_provider` and `attachment_reputation_api_key`, sealed or plaintext. These four keys were retired inside the 1.3.0 beta and never shipped, so nothing live is lost: 1.2.0 never read them and no release reads them. The `down` does nothing; a deleted value is not restored.
 
-**The newest migration in 1.3.0 is 000080** (the startup log says `database migrated from 21 to 80`). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
+- **000081 `group_archive`**: adds `groups.active` (every existing group is active, no rewrite) and makes `tickets.assignee_group_id` `ON DELETE RESTRICT`, so the database refuses to delete a group a ticket holds. The constraint is re-created under lock, which checks every ticket once at start-up: seconds on a large table. The down puts `ON DELETE SET NULL` back and drops `groups.active`, so **every archived group is active again** and can be routed to. Group audit entries already written stay in `audit_log`.
+
+**The newest migration in 1.3.0 is 000081** (the startup log says `database migrated from 21 to 81`). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
 
 ### One set of rules for the web, the API and MCP
 
@@ -357,6 +359,7 @@ Each bullet is marked as in *API hardening*: **From 1.2** means a 1.2.x install 
 - **Filing on someone's behalf by address** (`reporter_email`) (Beta only): the match ignores case, so a stored `Legacy@Example.com` is found by the lower-cased address that a typed one arrives as (it used to become a guest ticket). **The address of a disabled account files a guest ticket and the address is mailed a guest link**, like an address with no account, and an administrator who disabled an account may not expect mail to it. With guest submission off it is the same `400` a stranger's address gets, so the two cannot be told apart. A deleted or service account's address was already a guest ticket.
 - **`source_channel: "phone"` naming yourself is `400` "phone is for staff filing on someone's behalf"** (Beta only): `reporter_user_id` or `reporter_email` that is the caller's own is not on someone's behalf.
 - **Refusal order on `POST /tickets`** (Beta only): a request the caller may not make is refused first (a requester naming a reporter gets `403` even with no subject); a `source_channel` refusal comes before "subject is required"; a credential with no user behind it gets `403 user_identity_required` after subject, category and channel and before the classification and custom-field checks; the text checks (a NUL byte, invalid UTF-8) come before a requester's classification words. **Not a change:** the classification is refused before the custom fields, and its words are the same for every caller ("type_id does not belong to category_id"), as before 1.3.0.
+- **(From 1.2.) Archiving, restoring and deleting a category, type or item is audited.** Each writes one entry (`category_archived`, `category_restored`, `category_deleted` and the same for `type` and `item`) with `cti_path` and `active`, in the same transaction as the change. A failed audit write now fails the change with `500`, where a CTI archive or delete could not fail that way before. Renames and other edits are still not audited. Groups are audited the same way: `group_archived`, `group_restored` and `group_deleted`, with `group_name` (see *A Group That Tickets Use Can No Longer Be Deleted*).
 - **Audit entries gain `via` and `credential_kind`** (Beta only), and the admin-wide view gains `credential_id`. `via` is `web`, `api`, `mcp`, `guest`, `system` or `cli`. `credential_kind` is `api_key`, `oauth_client` or `oauth_token`, and null for a person's session. The per-ticket feed never sends `credential_id`. Entries from before 1.3.0 have all three null and match no `via` filter.
 - **`GET /admin/audit` takes `via` and `credential_id`** (Beta only). A `via` that is not one of the six values and a `credential_id` that is not a UUID are `400 bad_request`. The Audit Log page has a Door filter, door and credential chips (a key's or client's chip links to its row), **What this key did** and **What this client did** on the key and client pages, and the changed field's name on a changed custom field. The **Actor** filter is a search over accounts (see `/staff` above).
 - **A COMMIT whose outcome is unknown is `500 outcome_unknown`** (Beta only). A ticket change (a ticket, reply, copy, follow-up or attachment) that fails at COMMIT may have been saved. Its answer is `500 outcome_unknown` with "the change may have been saved; check before trying again", not `internal_error`: look before repeating the request, or a retry files it twice.
@@ -477,6 +480,20 @@ Previously the server let staff and administrators create tickets under, and rec
 - A PATCH that carries a refused classification now changes nothing: the status and assignee in the same request are no longer applied before the 400.
 
 What to check: scripts or integrations that file or reclassify tickets as staff or admin into an archived node will start getting 400. Unarchive the node (Admin → Categories) or file into an active one.
+
+### A Group That Tickets Use Can No Longer Be Deleted; Archive It (From 1.2)
+
+`DELETE /api/v1/admin/groups/{id}` used to take the group off every ticket that held it, open or closed, and then delete it. It now deletes only a group that no ticket holds now (of any status) and that is not the catch-all routing group (`auto_assign_group_id`). Otherwise it answers **`409 group_in_use`** (or **`409 group_is_auto_assign`**) and changes nothing. The database refuses the delete too: `tickets.assignee_group_id` is now `ON DELETE RESTRICT` (migration 000081).
+
+Groups are archived the way categories, types and items are: `PATCH /api/v1/admin/groups/{id}` with `{"active": false}` archives a group and `{"active": true}` restores it. An archived group keeps its tickets, members and scope, still appears in lists (with `"active": false`), in reports and in filters, and can no longer be given a ticket or have tickets routed to it. Every group response carries the new `active` field. Archiving and restoring are audited (`group_archived` and `group_restored`, with `group_name`); a successful delete writes one `group_deleted` entry.
+
+A group delete no longer moves any ticket, so it sends no `ticket.assigned` (the 1.3.0 betas sent one per ticket; 1.2 never did). **To retire a group, archive it.** To delete one that holds tickets, reassign them first. A closed ticket cannot be reassigned, so a group with closed tickets stays archived for good. Deleting a group that no ticket holds now is allowed, even if a ticket held it earlier and was moved away: ticket history shows a group as its id, not its name, whether the group exists, is archived or has been deleted, so deleting it changes nothing there; archive instead to keep the group in the group lists, reports and filters.
+
+Assigning a group that does not exist, or one that is archived and not already the ticket's group, answers `400` with "validation failed: that group cannot be given a ticket: it does not exist or is archived" (the 1.3.0 betas said "no such group"). A `409` for a held group reads "This group is used by tickets, so it cannot be deleted. Archive it instead."
+
+A user named alone on a ticket (no group in the request) keeps the ticket's group when that group is archived: the group is not a new pick, and only an explicit change to another group changes it. An active group is still cleared, as before. "Assign to me" keeps the group either way.
+
+What to check: scripts that delete groups as a clean-up will start getting `409`; archive instead. Migration 000081 scans `tickets` once under lock at start-up (seconds on a large table).
 
 ### Registered Users No Longer Receive the Item, and Anonymous Scripts No Longer Read Types and Items (#711)
 
@@ -1429,13 +1446,13 @@ Every delivery now carries two headers: `X-GHD-Delivery`, a UUID that stays the 
 
 ### Writes That Used to Announce Nothing (#630)
 
-Five writes changed a ticket and told nobody: removing a link, uploading an attachment, following, unfollowing, and the bulk unassignments when a user or a group is deleted. Each now raises its event in the same database transaction as the change, as every other ticket event does. No migration.
+Five writes changed a ticket and told nobody: removing a link, uploading an attachment, following, unfollowing, and the bulk unassignments when a user is deleted. Each now raises its event in the same database transaction as the change, as every other ticket event does. No migration.
 
 **If you have a webhook on "All events" (`*`), or one with an empty event list, read this.** It starts receiving two new events:
 
 - **`ticket.unlinked`**: a link was removed. Sent for the ticket the link was on (the source), like `ticket.linked`. `Payload` has `target_id` and `link_type`. No email.
 - **`ticket.attachment_added`**: a file was uploaded to a ticket, by staff, the requester or a guest. `Payload` has `attachment_id`; read the ticket through the API for the file's name and size. **No email is sent for an upload**: a file usually comes with a reply, which already mails. An upload and a reply sent with it are two deliveries.
-- **Deleting a user or a group now sends `ticket.assigned`**, one delivery per ticket that moved (every ticket the group held, open or not; the user's open tickets), with the deleting administrator as the actor. 1.2.x and the earlier 1.3 betas sent nothing. **No staff email goes out for these**: nobody is told "assigned to you" about a ticket nobody assigned to them. The follow that goes with a deleted user's assignment is announced as `ticket.unfollowed`, below.
+- **Deleting a user now sends `ticket.assigned`**, one delivery per open ticket that moved, with the deleting administrator as the actor. 1.2.x and the earlier 1.3 betas sent nothing. A group delete moves no ticket now, so it sends nothing (see *A Group That Tickets Use Can No Longer Be Deleted*). **No staff email goes out for these**: nobody is told "assigned to you" about a ticket nobody assigned to them. The follow that goes with a deleted user's assignment is announced as `ticket.unfollowed`, below.
 
 If a receiver switches on the event name and treats an unknown name as an error, it will now see these. To keep a hook as it was, list the events it wants by name in Admin → Webhooks instead of "All events".
 
@@ -1458,7 +1475,7 @@ If a receiver switches on the event name and treats an unknown name as an error,
 Scripts and API keys that call the admin API can see these changes. Nothing needs doing in the admin UI.
 
 - **Deleting a category, type or item also deletes its custom-field assignments** (a category's include those of its types and items). They used to be left behind, pointing at a record that no longer existed. Assignments left over from deletes made on earlier versions are removed once by migration 000039 (those whose category, type or item no longer exists); it cannot be undone, and the rows it removes pointed at nothing.
-- **Deleting a group now writes an `unassigned` audit entry for every ticket it held**, open or not, in the same transaction as the delete. Before, the tickets silently lost their group with no entry. The entry's before and after values name `assignee_group_id`, which the audit view now shows.
+- **Deleting a group that a ticket holds is refused**, so no ticket loses its group. A group no ticket holds is deleted with one `group_deleted` audit entry, in the same transaction as the delete.
 - **`PATCH /admin/users/{id}` checks every field before it writes any.** `{"disabled": true, "email": "bad"}` answers 400 and leaves the account enabled; it used to disable the account, end its sessions and then answer 400. The same goes for an email another account holds (409) and a change that would remove the last active administrator (400): both are refused before anything is written, where `{"reset_mfa": true, "role": "user"}` on the only administrator used to clear their factors and then answer 400.
 - **Soft-deleted accounts answer 404** to `PATCH /admin/users/{id}` (for any body, `{}` included, which used to answer 200 with the deleted record) and to `POST /admin/users/{id}/password` (which used to set the deleted account's password and answer 204).
 - **Same order of checks for a session and an API key** on the password reset and on PATCH: the body is checked first (400), then the caller (403), then the account (404). Before, an API key aimed at an administrator or a deleted account got 403 or 404 before its body was looked at.
@@ -1624,7 +1641,7 @@ In 1.2.x, deleting a user left their open tickets pointing at them. Such a ticke
 
 - **Which tickets:** open ones (neither Resolved nor Closed) whose assignee is a deleted user. Resolved and Closed tickets are history and keep the person who handled them. A **disabled** user is still in the user list, so their tickets are left alone.
 - **What you see afterwards:** those tickets are in the unassigned queue, and each has an `unassigned` entry on its Activity feed and in the admin audit view, naming the deleted user it had. The entry has **no actor**, because no person ran the migration. Their `updated_at` is set to the time of the upgrade.
-- **Nothing else changes.** No mail is sent, no webhook or event is raised, and no SLA clock moves. A group assignment needs nothing: deleting a group has always cleared it. (This is about the migration. A delete done after the upgrade is announced to webhooks, one `ticket.assigned` per ticket, with no staff mail: see "Writes That Used to Announce Nothing (#630)".)
+- **Nothing else changes.** No mail is sent, no webhook or event is raised, and no SLA clock moves. A group assignment needs nothing. (This is about the migration. A user delete done after the upgrade is announced to webhooks, one `ticket.assigned` per ticket, with no staff mail: see "Writes That Used to Announce Nothing (#630)". A group delete after the upgrade moves no ticket: see "A Group That Tickets Use Can No Longer Be Deleted; Archive It".)
 - **Rolling back:** the `down` migration does nothing. The tickets stay unassigned; the audit entries record who they had.
 
 ### The Audit Log Page Is for Administrators Only
@@ -1674,8 +1691,8 @@ Changing a ticket's category (`PATCH /tickets/{id}` with `category_id`, or the c
 
 The server now says what it did to the schema, once, at startup, before it opens the port:
 
-- `database migrated from 21 to 80`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
-- `database schema at 80, no migrations needed`: an ordinary restart.
+- `database migrated from 21 to 81`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
+- `database schema at 81, no migrations needed`: an ordinary restart.
 
 The line carries `from` and `to` fields as well. Use it to check that an upgrade ran before you look anywhere else. Migrations still run on their own, before the server accepts traffic, and a failed one still stops the start with `running migrations: ...`.
 
@@ -1700,6 +1717,8 @@ The ones these notes describe: 000038 (webhook ticket filter column), 000039 (re
 **Migrations 000072 to 000074** are the API hardening: 000072 deletes the API keys of deleted, disabled and requester owners and writes an audit entry per account (irreversible; run the query in *Keys follow their owner* first), 000073 stores signup-link tokens hashed (stop every 1.2 replica before migrating; its rollback deletes the pending signups made since), and 000074 adds `oauth_clients.last_used_at`. The two after them, the audit trail's provenance and the MCP connections' tables, are described under *Migrations in this release*. The runner never applies a version below the one a database is already at: a beta database that saw other numbers for the same features must be rebuilt.
 
 **Migration 000079 `ticket_ccs`** creates the copy recipient tables and the columns on guest links, replies, attachments and password reset links (see *Copy Recipients (CC)*). It has no data step: no copy exists until someone adds one, and no settings row is written. Copies stay off after the upgrade because `ticket_cc_enabled` is absent, and an absent value reads as off.
+
+**Migration 000081 `group_archive`** adds `groups.active` and makes `tickets.assignee_group_id` `ON DELETE RESTRICT`. The down puts `ON DELETE SET NULL` back and drops the column: the archive state is lost, so **every archived group is active again** and can be routed to; group audit entries already written stay in `audit_log`.
 
 A database that ran a 1.3.0 beta build containing `000046` before `000043` to `000045` were merged would skip them: see *Ticket Followers (#441)*.
 
@@ -1747,6 +1766,7 @@ Each `down` migration undoes its `up`. These are dropped or deleted, and cannot 
 - **OAuth client last-used** (000074): `oauth_clients.last_used_at` is dropped, so the "Last used" column starts again at "Never used" after you upgrade. Nothing else changes.
 - **Audit provenance** (000075): `audit_log.via`, `credential_kind` and `credential_id`, their three constraints and `audit_log_credential_idx` are dropped. **Every entry's door and credential is lost for good**, those written under 1.3.0 included: the Audit Log shows no "via" chip and no Door filter result, and re-upgrading does not bring them back (the entries carry nothing to rebuild them from). The entries themselves, their actors and their diffs stay.
 - **MCP connections** (000076): `oauth_public_clients`, `oauth_grants`, `oauth_authorization_requests` and `oauth_tokens` are dropped, and so are `users.session_epoch` and `sessions.account_epoch`. Before the columns go, every session whose epoch is not its account's is deleted: those are sessions a recovery ended (a password or MFA reset, a disable, sign out everywhere) that only the epoch kept dead, and 1.2.0, which has no epoch, would load them again. **Every connection ends** (each assistant answers `401` and must be connected again from its app, after you upgrade again), every app that registered itself is forgotten, and every pending approval is lost. The two settings rows stay, and 1.2.0 never reads them. Audit entries about connections stay in `audit_log`.
+- **Group archive state** (000081): `groups.active` is dropped, so every archived group is active again and can be given tickets and routed to, and the database again sets a group to empty on a ticket when the group is deleted (`ON DELETE SET NULL`). Group audit entries stay in `audit_log`.
 - **Used SAML hand-over cookies** (000035): the table `spent_saml_handovers` is dropped. It holds only short-lived replay-protection rows, and 1.2.0 does not make those cookies single-use.
 - **Rate-limit counters** (000063): the table `rate_limit_counters` is dropped, so every limit starts again with a full budget. Nothing else is stored in it, and 1.2.0 counts in memory.
 - **Ticket list indexes** (000060, 000061): the four indexes `tickets_updated_at_idx`, `tickets_guest_name_trgm_idx`, `tickets_guest_email_trgm_idx` and `tickets_type_id_idx` are dropped. Nothing is lost, and 1.2.0 has no query that uses them; upgrading again recreates them.
@@ -1842,4 +1862,4 @@ cd docker
 
 5. **Check it.** Sign in as an administrator, open a few tickets, and download an attachment. `SELECT version, dirty FROM schema_migrations` should say `21 | f`. `docker compose port db 5432` should say `127.0.0.1:5432`.
 
-To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 3, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 80`).
+To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 3, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 81`).

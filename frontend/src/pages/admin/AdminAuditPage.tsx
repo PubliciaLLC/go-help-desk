@@ -11,6 +11,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { AuditDiff } from '@/components/AuditDiff'
 import { CustomFieldAuditContext } from '@/components/admin/CustomFieldAuditContext'
 import { CredentialAuditContext } from '@/components/admin/CredentialAuditContext'
+import { CatalogueAuditContext } from '@/components/admin/CatalogueAuditContext'
 import { AuditProvenance } from '@/components/AuditProvenance'
 import { DOOR_LABELS } from '@/lib/auditDoors'
 import { parseAuditSearch } from '@/lib/auditSearch'
@@ -36,7 +37,7 @@ const DATE_RANGE_REFUSALS = ['date_range_too_long', 'invalid_date_range']
 // own comment: "ticket", "user", "group", etc.) — a starting set, not an
 // enum the server enforces. The filter still accepts any string typed
 // directly; this is only what the dropdown offers.
-const ENTITY_TYPES = ['ticket', 'user', 'group', 'sla_policy', 'category', 'custom_field', 'oauth_client', 'webhook', 'oauth_grant', 'oauth_connections']
+const ENTITY_TYPES = ['ticket', 'user', 'group', 'sla_policy', 'category', 'type', 'item', 'custom_field', 'oauth_client', 'webhook', 'oauth_grant', 'oauth_connections']
 
 function labelFor(action: string): string {
   return action.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())
@@ -370,6 +371,7 @@ export function AdminAuditPage() {
                       <td className="px-4 py-3">
                         <span className="font-medium text-fg">{isReplyAction(e.action) ? replyActionLabel(e.action) : (followEntryLabel(e) ?? labelFor(e.action))}</span>
                         {e.entity_type === 'custom_field' && <CustomFieldAuditContext before={e.before} after={e.after} />}
+                        <CatalogueAuditContext entityType={e.entity_type} before={e.before} after={e.after} />
                         {e.action === CUSTOM_FIELD_CHANGED && <ChangedFieldName before={e.before} after={e.after} />}
                         {(e.entity_type === 'oauth_client' || e.entity_type === 'webhook') && (
                           <CredentialAuditContext entityType={e.entity_type} before={e.before} after={e.after} />

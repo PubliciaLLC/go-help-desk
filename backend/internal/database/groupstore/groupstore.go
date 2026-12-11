@@ -15,10 +15,16 @@ import (
 )
 
 // Store implements group.Store.
-type Store struct{ q *dbgen.Queries }
+type Store struct {
+	q  *dbgen.Queries
+	db *sql.DB // nil: writes join the transaction q is already bound to
+}
 
-// New returns a Store backed by the given Queries.
+// New returns a Store backed by the given Queries; its writes join the caller's transaction.
 func New(q *dbgen.Queries) *Store { return &Store{q: q} }
+
+// NewWithDB returns a Store whose archive, restore and delete run in their own transaction on db.
+func NewWithDB(q *dbgen.Queries, db *sql.DB) *Store { return &Store{q: q, db: db} }
 
 func (s *Store) Create(ctx context.Context, g group.Group) error {
 	err := s.q.CreateGroup(ctx, dbgen.CreateGroupParams{
@@ -43,22 +49,29 @@ func (s *Store) GetByID(ctx context.Context, id uuid.UUID) (group.Group, error) 
 		}
 		return group.Group{}, fmt.Errorf("getting group %s: %w", id, err)
 	}
-	return group.Group{ID: r.ID, Name: r.Name, Description: r.Description}, nil
+	return group.Group{ID: r.ID, Name: r.Name, Description: r.Description, Active: r.Active}, nil
 }
 
-func (s *Store) Update(ctx context.Context, g group.Group) error {
-	err := s.q.UpdateGroup(ctx, dbgen.UpdateGroupParams{
-		ID:          g.ID,
-		Name:        g.Name,
-		Description: g.Description,
-	})
-	if err != nil {
-		if isGroupNameTaken(err) {
-			return fmt.Errorf("%w: %s", group.ErrNameTaken, g.Name)
+func (s *Store) Update(ctx context.Context, g group.Group, actor *uuid.UUID) error {
+	return s.inTx(ctx, "updating group", func(q *dbgen.Queries) error {
+		cur, err := lockGroup(ctx, q, g.ID)
+		if err != nil {
+			return err
 		}
-		return fmt.Errorf("updating group: %w", err)
-	}
-	return nil
+		err = q.UpdateGroup(ctx, dbgen.UpdateGroupParams{
+			ID:          g.ID,
+			Name:        g.Name,
+			Description: g.Description,
+			Active:      g.Active,
+		})
+		if err != nil {
+			if isGroupNameTaken(err) {
+				return fmt.Errorf("%w: %s", group.ErrNameTaken, g.Name)
+			}
+			return fmt.Errorf("updating group: %w", err)
+		}
+		return writeAudit(ctx, q, group.ActiveChangeEntry(actor, cur, g))
+	})
 }
 
 func (s *Store) List(ctx context.Context) ([]group.Group, error) {
@@ -68,7 +81,7 @@ func (s *Store) List(ctx context.Context) ([]group.Group, error) {
 	}
 	out := make([]group.Group, len(rows))
 	for i, r := range rows {
-		out[i] = group.Group{ID: r.ID, Name: r.Name, Description: r.Description}
+		out[i] = group.Group{ID: r.ID, Name: r.Name, Description: r.Description, Active: r.Active}
 	}
 	return out, nil
 }
@@ -115,7 +128,7 @@ func (s *Store) ListGroupsForUser(ctx context.Context, userID uuid.UUID) ([]grou
 	}
 	out := make([]group.Group, len(rows))
 	for i, r := range rows {
-		out[i] = group.Group{ID: r.ID, Name: r.Name, Description: r.Description}
+		out[i] = group.Group{ID: r.ID, Name: r.Name, Description: r.Description, Active: r.Active}
 	}
 	return out, nil
 }
@@ -204,7 +217,7 @@ func (s *Store) ListGroupsInScope(ctx context.Context, categoryID uuid.UUID, typ
 	}
 	out := make([]group.Group, len(rows))
 	for i, r := range rows {
-		out[i] = group.Group{ID: r.ID, Name: r.Name, Description: r.Description}
+		out[i] = group.Group{ID: r.ID, Name: r.Name, Description: r.Description, Active: r.Active}
 	}
 	return out, nil
 }
@@ -219,7 +232,7 @@ func (s *Store) ListGroupsForExactScope(ctx context.Context, categoryID uuid.UUI
 	}
 	out := make([]group.Group, len(rows))
 	for i, r := range rows {
-		out[i] = group.Group{ID: r.ID, Name: r.Name, Description: r.Description}
+		out[i] = group.Group{ID: r.ID, Name: r.Name, Description: r.Description, Active: r.Active}
 	}
 	return out, nil
 }
@@ -259,4 +272,45 @@ func isGroupScopeTypeFKViolation(err error) bool {
 func isGroupScopeTypeCategoryFKViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == "group_scopes_type_category_fk"
+}
+
+// Delete removes a group no ticket holds, with its members and scope rows (they
+// cascade), and writes its group_deleted entry in the same transaction. The row is
+// locked first and the count runs after the lock, so a ticket assigned in the
+// meantime is seen. The database's RESTRICT (000081) refuses a delete a ticket
+// still holds, and that is mapped to the same answer.
+func (s *Store) Delete(ctx context.Context, id uuid.UUID, actor *uuid.UUID) error {
+	return s.inTx(ctx, "deleting group", func(q *dbgen.Queries) error {
+		cur, err := lockGroup(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		n, err := q.CountTicketsByGroup(ctx, database.NullUUID(&id))
+		if err != nil {
+			return fmt.Errorf("counting tickets for group %s: %w", id, err)
+		}
+		if n > 0 {
+			return fmt.Errorf("%w: it is used by %d ticket(s); archive it instead", group.ErrInUse, n)
+		}
+		entry := group.DeletedEntry(actor, cur)
+		if err := writeAudit(ctx, q, &entry); err != nil {
+			return err
+		}
+		rows, err := q.DeleteGroup(ctx, id)
+		if err != nil {
+			if isTicketGroupFKViolation(err) {
+				return fmt.Errorf("%w: a ticket was assigned to it while it was being deleted", group.ErrInUse)
+			}
+			return fmt.Errorf("deleting group %s: %w", id, err)
+		}
+		if rows == 0 {
+			return fmt.Errorf("group %s: %w", id, group.ErrNotFound)
+		}
+		return nil
+	})
+}
+
+func isTicketGroupFKViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == "tickets_assignee_group_id_fkey"
 }

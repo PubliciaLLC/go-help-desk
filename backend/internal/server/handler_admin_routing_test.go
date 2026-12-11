@@ -127,9 +127,9 @@ func TestAutoAssign_RefusalWritesNothing(t *testing.T) {
 	require.Nil(t, h.adminSvc.AutoAssignGroupID(ctx))
 }
 
-// Only "no such group" and "not eligible" are the administrator's mistake. A
-// lookup that fails for any other reason is ours, and must not be reported as
-// a bad id.
+// Only the refusals that name a group or account that cannot be given work are
+// the administrator's mistake. A lookup that fails for any other
+// reason is ours, and must not be reported as a bad id.
 func TestAutoAssign_ALookupFaultIsA500NotA400(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()

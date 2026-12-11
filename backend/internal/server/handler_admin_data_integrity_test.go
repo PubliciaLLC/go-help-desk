@@ -10,7 +10,6 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/group"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
@@ -127,60 +126,48 @@ func TestDeleteCategory_RefusedKeepsItsFieldAssignments(t *testing.T) {
 // ── Deleting a group ─────────────────────────────────────────────────────────
 
 // The database cleared assignee_group_id by itself, with nothing in the trail.
-func TestDeleteGroup_UnassignsItsTicketsWithAnAuditEntryEach(t *testing.T) {
+// A group that a ticket holds is not deleted (S-4): the delete answers 409
+// group_in_use and nothing changes. No ticket loses its group, and no entry is
+// written, open or closed.
+func TestDeleteGroup_HeldGroupAnswers409AndKeepsEveryTicket(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
-	gid := mkGroup(t, h, "Doomed")
-	other := mkGroup(t, h, "Survivor")
+	gid := mkGroup(t, h, "Held")
 
-	mk := func(subject string, g uuid.UUID) ticket.Ticket {
+	mk := func(subject string) ticket.Ticket {
 		tk, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
 			Subject: subject, Description: "x", CategoryID: h.catID, ReporterUserID: &h.staffID,
 		})
 		require.NoError(t, err)
-		_, err = h.ticketSvc.Assign(ctx, tk.ID, nil, &g, ticket.SystemActor)
+		_, err = h.ticketSvc.Assign(ctx, tk.ID, nil, &gid, ticket.SystemActor)
 		require.NoError(t, err)
 		return tk
 	}
-	open := mk("open", gid)
-	closed := mk("resolved", gid)
+	open := mk("open")
+	closed := mk("resolved")
 	res := h.doAsAdmin(t, http.MethodPost, "/api/v1/tickets/"+closed.ID.String()+"/resolve", map[string]any{})
 	res.Body.Close()
 	require.Equal(t, http.StatusOK, res.StatusCode)
-	elsewhere := mk("someone else's", other)
 
 	res = h.doAsAdmin(t, http.MethodDelete, adminAPI+"/groups/"+gid.String(), nil)
-	res.Body.Close()
-	require.Equal(t, http.StatusNoContent, res.StatusCode)
+	body := readBody(t, res)
+	require.Equal(t, http.StatusConflict, res.StatusCode, body)
+	require.Contains(t, body, "group_in_use")
 
 	_, err := h.groupSvc.GetByID(ctx, gid)
-	require.ErrorIs(t, err, group.ErrNotFound)
-
-	unassigned := func(id uuid.UUID) []string {
-		entries, err := h.auditStore.ListByEntity(ctx, "ticket", id, 50, 0)
-		require.NoError(t, err)
-		var actors []string
-		for _, e := range entries {
-			if e.Action == "unassigned" {
-				require.NotNil(t, e.ActorID)
-				actors = append(actors, e.ActorID.String())
-				require.Equal(t, gid.String(), e.Before["assignee_group_id"])
-			}
-		}
-		return actors
-	}
+	require.NoError(t, err, "the group is still there")
 	for _, tk := range []ticket.Ticket{open, closed} {
 		got, err := h.ticketSvc.GetByID(ctx, tk.ID)
 		require.NoError(t, err)
-		require.Nil(t, got.AssigneeGroupID, "%s still names the deleted group", tk.Subject)
-		require.Equal(t, []string{h.adminID.String()}, unassigned(tk.ID),
-			"%s: exactly one entry, naming who deleted the group", tk.Subject)
+		require.NotNil(t, got.AssigneeGroupID, "%s keeps the group", tk.Subject)
+		require.Equal(t, gid, uuid.UUID(*got.AssigneeGroupID))
+		entries, err := h.auditStore.ListByEntity(ctx, "ticket", tk.ID, 50, 0)
+		require.NoError(t, err)
+		for _, e := range entries {
+			require.NotEqual(t, "unassigned", e.Action, "%s: a refused delete unassigns nothing", tk.Subject)
+		}
 	}
-	got, err := h.ticketSvc.GetByID(ctx, elsewhere.ID)
-	require.NoError(t, err)
-	require.NotNil(t, got.AssigneeGroupID)
-	require.Empty(t, unassigned(elsewhere.ID))
 }
 
 // ── PATCH /admin/users/{id} ──────────────────────────────────────────────────

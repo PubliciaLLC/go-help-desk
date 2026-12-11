@@ -565,7 +565,7 @@ func parityTicket(route, variant string, c parityCaller, fx *parityFixture) uuid
 // {id} the segment before it says what it is the id of.
 func parityParam(prev, name, route, variant string, c parityCaller, fx *parityFixture) string {
 	x := fx.parityExtras
-	// The three deletes of the choice tree are sent what nothing uses (a delete of
+	// The three deletes of the choice tree (and of a group) are sent what nothing uses (a delete of
 	// an entry a ticket points at is 409 in_use, which is the cell's business no
 	// more than a body fault is): an empty category; a type with nothing under it;
 	// an item.
@@ -578,6 +578,10 @@ func parityParam(prev, name, route, variant string, c parityCaller, fx *parityFi
 		return parityID(map[string]uuid.UUID{"id": x.spareCat, "typeId": x.emptyType}[name])
 	case "DELETE /api/v1/admin/categories/{id}/types/{typeId}/items/{itemId}":
 		return parityID(map[string]uuid.UUID{"id": x.spareCat, "typeId": x.spareType, "itemId": x.spareItem}[name])
+	case "DELETE /api/v1/admin/groups/{id}":
+		// A group no ticket holds: a group in use is 409 group_in_use (S-4), which is
+		// the cell's business no more than a body fault is.
+		return parityID(x.spareGroup)
 	case "DELETE /api/v1/admin/sla/policies/{id}":
 		return parityID(x.spareSLA)
 	case "DELETE /api/v1/me/api-keys/{id}":
@@ -946,6 +950,7 @@ func parityBodyFault(c parityCaller, key, profile, class string) []string {
 // request two ways.
 type parityExtras struct {
 	emptyCat, spareCat, spareType, emptyType, spareItem uuid.UUID
+	spareGroup                                          uuid.UUID // a group no ticket holds and not the catch-all (DELETE /groups/{id})
 	spareSLA                                            uuid.UUID
 	ownKey                                              map[uuid.UUID]uuid.UUID // account -> a key it owns
 	callerKey                                           map[string]uuid.UUID    // key caller -> the key it is (a machine credential may revoke only itself)
@@ -982,6 +987,10 @@ func parityAddExtras(e *parityEnv) {
 	it, err := h.categorySvc.CreateItem(ctx, x.spareType, "Parity spare item", 1)
 	require.NoError(t, err)
 	x.spareItem = it.ID
+
+	sg, err := h.groupSvc.Create(ctx, "Parity spare group", "")
+	require.NoError(t, err)
+	x.spareGroup = sg.ID
 
 	res := h.doSession(t, h.session(t, asAdmin), http.MethodPost, "/api/v1/admin/sla/policies",
 		map[string]any{"name": "Parity spare SLA", "response_target_min": 60, "resolution_target_min": 480})

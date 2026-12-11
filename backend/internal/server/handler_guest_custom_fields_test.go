@@ -134,7 +134,7 @@ func TestGuestFields_Gates(t *testing.T) {
 	t.Run("an archived category", func(t *testing.T) {
 		archived, err := h.categorySvc.CreateCategory(ctx, "Archived", 8)
 		require.NoError(t, err)
-		err = h.categorySvc.UpdateCategory(ctx, category.Category{ID: archived.ID, Name: "Archived", SortOrder: 8, Active: false})
+		err = h.categorySvc.UpdateCategory(ctx, category.Category{ID: archived.ID, Name: "Archived", SortOrder: 8, Active: false}, nil)
 		require.NoError(t, err)
 		code, _ := h.guestFields(t, archived.ID.String())
 		require.Equal(t, http.StatusBadRequest, code)
