@@ -38,7 +38,20 @@ func (s spOnlyACS) GetServiceProvider(_ *http.Request, id string) (*saml.EntityD
 	}, nil
 }
 
+// newFakeIdP is an https identity provider, which a saved metadata URL must be.
 func newFakeIdP(t *testing.T, acs string) *fakeIdP {
+	t.Helper()
+	return newFakeIdPOn(t, acs, httptest.NewTLSServer)
+}
+
+// newPlainFakeIdP is an http identity provider. Only a stored legacy URL can
+// hold one (a 1.2 install, or the database), so only a test of that uses it.
+func newPlainFakeIdP(t *testing.T, acs string) *fakeIdP {
+	t.Helper()
+	return newFakeIdPOn(t, acs, httptest.NewServer)
+}
+
+func newFakeIdPOn(t *testing.T, acs string, start func(http.Handler) *httptest.Server) *fakeIdP {
 	t.Helper()
 	block, _ := pem.Decode([]byte(validSAMLKey))
 	key, err := x509.ParseECPrivateKey(block.Bytes)
@@ -48,7 +61,7 @@ func newFakeIdP(t *testing.T, acs string) *fakeIdP {
 	require.NoError(t, err)
 
 	f := &fakeIdP{}
-	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	f.srv = start(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.idp.ServeMetadata(w, r)
 	}))
 	t.Cleanup(f.srv.Close)

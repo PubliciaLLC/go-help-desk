@@ -30,7 +30,7 @@ func gatedServer(t *testing.T, handler http.HandlerFunc) (srv *httptest.Server, 
 	start := make(chan struct{})
 	gate := make(chan struct{})
 	var once, relOnce sync.Once
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		once.Do(func() { close(start) })
 		<-gate
 		handler(w, r)

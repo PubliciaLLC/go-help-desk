@@ -2,6 +2,8 @@ package server_test
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -466,7 +468,7 @@ const samlIDPMetadataXML = `<?xml version="1.0" encoding="UTF-8"?>
 // fail in this sandbox and never answers at all.
 func newFakeSAMLIdP(t *testing.T) *httptest.Server {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(samlIDPMetadataXML))
 	}))
 	t.Cleanup(srv.Close)
@@ -747,4 +749,15 @@ func TestUpdateSettings_SAMLFieldBlankWarnsWithoutRefusing(t *testing.T) {
 	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 	require.Contains(t, string(body), "saml-admin-settings@test.local",
 		"the warning must name the administrator who would be stranded")
+}
+
+// testTLSClient trusts the certificate every httptest TLS server shares, so a
+// test identity provider can be https, which a saved metadata URL must be.
+// 15 s, as the server's own client.
+func testTLSClient() *http.Client {
+	ts := httptest.NewTLSServer(http.NotFoundHandler())
+	defer ts.Close()
+	pool := x509.NewCertPool()
+	pool.AddCert(ts.Certificate())
+	return &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}}
 }
