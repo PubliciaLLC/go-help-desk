@@ -43,7 +43,7 @@ const (
 // dedupe. It makes the copy's own link when the copy has none of its account's.
 // ok is false when nobody is to be mailed; that is settled, not retried.
 func (s *Server) PrepareCCMail(ctx context.Context, ev notification.Event) (notification.Event, bool, error) {
-	ccID := uuid.Nil
+	var ccID uuid.UUID
 	switch {
 	case len(ev.CCMail) > 0:
 		ccID = ev.CCMail[0]
