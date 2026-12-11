@@ -285,7 +285,9 @@ func (s *Server) SetSAMLMetadataClientForTest(c *http.Client) { s.samlMetadataCl
 func (s *Server) SetAdminServiceForTest(a *admin.Service) { s.adminSvc = a }
 
 // ReloadSAMLForTest runs the reload startup and the settings PATCH use.
-func (s *Server) ReloadSAMLForTest(ctx context.Context) error { return s.reloadSAML(ctx) }
+func (s *Server) ReloadSAMLForTest(ctx context.Context) error {
+	return s.reloadSAML(ctx, samlLoadSaved)
+}
 
 // SaveAuditMaskForTest is the mask setting's save and audit entry, which the
 // handler runs on the request's context, so a test can hand it one that is

@@ -1296,10 +1296,22 @@ func (s *Server) InitOIDC(ctx context.Context) error {
 }
 
 func (s *Server) InitSAML(ctx context.Context) {
-	if err := s.reloadSAML(ctx); err != nil {
+	if err := s.reloadSAML(ctx, samlLoadStartup); err != nil {
 		slog.Warn("SAML middleware not loaded at startup", "error", err)
 	}
 }
+
+// samlLoad says why a SAML middleware is being built, which decides how the
+// metadata URL may be fetched. Startup loads a stored URL as it always has. A
+// save refuses an https URL that redirects to http. The hourly refresh does
+// that too, and also refuses any URL that is not https.
+type samlLoad int
+
+const (
+	samlLoadStartup samlLoad = iota
+	samlLoadSaved
+	samlLoadRefreshed
+)
 
 // buildSAMLMiddleware is buildOIDCProvider's SAML counterpart: constructs a
 // middleware from CANDIDATE settings without touching the live s.samlHandler.
@@ -1326,24 +1338,19 @@ func (s *Server) InitSAML(ctx context.Context) {
 // functions): the row being persisted has no live process to fall back on,
 // so reachable is false whenever cfg itself fails to build, regardless of
 // what a DIFFERENT, currently-live config says.
-func (s *Server) buildSAMLMiddleware(ctx context.Context, c samlSettings) (reachable bool, mw *samlsp.Middleware, commit bool, err error) {
-	return s.buildSAMLMiddlewareWith(ctx, c, false)
-}
-
-// buildSAMLMiddlewareWith is buildSAMLMiddleware with the metadata fetch
-// optionally limited to https (the unattended refresh).
-func (s *Server) buildSAMLMiddlewareWith(ctx context.Context, c samlSettings, httpsOnly bool) (reachable bool, mw *samlsp.Middleware, commit bool, err error) {
+func (s *Server) buildSAMLMiddleware(ctx context.Context, c samlSettings, load samlLoad) (reachable bool, mw *samlsp.Middleware, commit bool, err error) {
 	if !samlFieldsLookConfigured(c) {
 		return false, nil, true, nil
 	}
 	mw, buildErr := auth.NewSAMLMiddleware(ctx, auth.SAMLConfig{
-		BaseURL:     s.cfg.BaseURL,
-		MetadataURL: c.MetadataURL,
-		MetadataXML: []byte(c.MetadataXML),
-		CertPEM:     []byte(c.CertPEM),
-		KeyPEM:      []byte(c.KeyPEM),
-		HTTPSOnly:   httpsOnly,
-		HTTPClient:  s.samlMetadataClient,
+		BaseURL:            s.cfg.BaseURL,
+		MetadataURL:        c.MetadataURL,
+		MetadataXML:        []byte(c.MetadataXML),
+		CertPEM:            []byte(c.CertPEM),
+		KeyPEM:             []byte(c.KeyPEM),
+		HTTPSOnly:          load == samlLoadRefreshed,
+		RefuseHTTPRedirect: load != samlLoadStartup,
+		HTTPClient:         s.samlMetadataClient,
 	})
 	if buildErr != nil {
 		return false, nil, false, buildErr
@@ -1372,19 +1379,19 @@ func (s *Server) commitSAMLMiddleware(mw *samlsp.Middleware, c samlSettings) {
 // the crewjam/saml middleware, and stores it for use by the request handlers.
 // Serialised with every other reload, which holds the lock across read, build
 // and commit.
-func (s *Server) reloadSAML(ctx context.Context) error {
+func (s *Server) reloadSAML(ctx context.Context, load samlLoad) error {
 	s.samlReloadMu.Lock()
 	defer s.samlReloadMu.Unlock()
 	c, err := s.readSAMLSettings(ctx)
 	if err != nil {
 		return err // keep what is running
 	}
-	return s.reloadSAMLLocked(ctx, c)
+	return s.reloadSAMLLocked(ctx, c, load)
 }
 
 // reloadSAMLLocked loads c, which the caller read while holding samlReloadMu.
-func (s *Server) reloadSAMLLocked(ctx context.Context, c samlSettings) error {
-	_, mw, commit, err := s.buildSAMLMiddleware(ctx, c)
+func (s *Server) reloadSAMLLocked(ctx context.Context, c samlSettings, load samlLoad) error {
+	_, mw, commit, err := s.buildSAMLMiddleware(ctx, c, load)
 	if !commit {
 		return err
 	}
@@ -1458,7 +1465,7 @@ func (s *Server) RefreshSAML(ctx context.Context) {
 	s.samlMu.RUnlock()
 
 	if live == nil || c != builtFrom {
-		if err := s.reloadSAMLLocked(ctx, c); err != nil {
+		if err := s.reloadSAMLLocked(ctx, c, samlLoadSaved); err != nil {
 			slog.WarnContext(ctx, "SAML reload failed; keeping the running configuration", "error", err)
 		}
 		return
@@ -1473,7 +1480,7 @@ func (s *Server) RefreshSAML(ctx context.Context) {
 		return
 	}
 
-	_, mw, commit, err := s.buildSAMLMiddlewareWith(ctx, c, true)
+	_, mw, commit, err := s.buildSAMLMiddleware(ctx, c, samlLoadRefreshed)
 	if !commit || mw == nil {
 		if errors.Is(err, auth.ErrIdPMetadataInvalid) {
 			// Reachable and answering, but with certificates the library could
