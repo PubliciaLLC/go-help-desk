@@ -71,6 +71,29 @@ func TestDeleteGroup_HeldAnswers409AndChangesNothing(t *testing.T) {
 	require.Len(t, groupAuditEntries(t, h, g.ID), before, "a refused delete writes no entry")
 }
 
+// A group a ticket held and was moved away from is held by no ticket now, so it
+// is deleted (204). "Holds now", not "ever held": the rule reads the current group.
+func TestDeleteGroup_HeldThenMovedAwayAnswers204(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	old, err := h.groupSvc.Create(ctx, "Moved Away Desk", "")
+	require.NoError(t, err)
+	other, err := h.groupSvc.Create(ctx, "Receiving Desk", "")
+	require.NoError(t, err)
+	id := createTicketAsAdmin(t, h, "was on the desk, then moved")
+	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/tickets/"+id, map[string]any{"assignee_group_id": old.ID.String()})
+	require.Equal(t, http.StatusOK, res.StatusCode)
+	res = h.doAsAdmin(t, http.MethodPatch, "/api/v1/tickets/"+id, map[string]any{"assignee_group_id": other.ID.String()})
+	require.Equal(t, http.StatusOK, res.StatusCode)
+
+	res = h.doAsAdmin(t, http.MethodDelete, "/api/v1/admin/groups/"+old.ID.String(), nil)
+	body := readBody(t, res)
+	require.Equal(t, http.StatusNoContent, res.StatusCode, body)
+	_, err = h.groupSvc.GetByID(ctx, old.ID)
+	require.ErrorIs(t, err, group.ErrNotFound)
+}
+
 // The catch-all group cannot be deleted: 409 group_is_auto_assign, nothing changes.
 func TestDeleteGroup_CatchAllAnswers409(t *testing.T) {
 	h, cleanup := newHarness(t)
