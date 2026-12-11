@@ -16,6 +16,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
@@ -304,8 +305,8 @@ func (s *Server) handlePasskeyRegisterStart(w http.ResponseWriter, r *http.Reque
 //
 // Query: name, and disconnect_apps (the owner's apps box). Adding a key ends no
 // session, so disconnect_other_sessions is refused here, and both flags are
-// read BEFORE the challenge is taken: a refused request leaves the ceremony
-// answerable.
+// read BEFORE the challenge is taken, and so is the name, which must be valid
+// UTF-8 with no NUL: a refused request leaves the ceremony answerable.
 func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Request) {
 	if !s.requireFactorOrFirstEnrolment(w, r) || !requirePasskeyNotHeld(w, r) {
 		return
@@ -326,6 +327,10 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 	// refuses the whole request and nothing is half done.
 	if disconnectApps && s.connections == nil {
 		handleError(w, errors.New("the server has no connection service"))
+		return
+	}
+	if rawName := r.URL.Query().Get("name"); !database.StorableText(rawName) {
+		handleError(w, fmt.Errorf("%w: the passkey name must be valid UTF-8 with no NUL character", user.ErrValidation))
 		return
 	}
 	if !capPasskeyBody(w, r) {

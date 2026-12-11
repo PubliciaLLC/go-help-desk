@@ -4431,7 +4431,7 @@ new proof has to be recorded. On a removal it is re-issued only when it has to c
 | Route | Input | Answers |
 |---|---|---|
 | `POST /me/mfa/enroll/confirm` | body `code`, `disconnect_other_sessions`, `disconnect_apps` | 200 `{replaced, sessions_ended, caller_restricted}`, and `caller_restricted` is always false here; 400 for the sessions box on an add; 401 `session_ended` from a stale session |
-| `POST /me/passkeys/register/finish` | query `name`, `disconnect_apps` | 200 `{sessions_ended}`; 400 for `disconnect_other_sessions` (any value), checked before the challenge is taken |
+| `POST /me/passkeys/register/finish` | query `name`, `disconnect_apps` | 200 `{sessions_ended}`; 400 for `disconnect_other_sessions` (any value) and for a `name` holding a NUL or bytes that are not UTF-8, both checked before the challenge is taken |
 | `DELETE /me/passkeys/{id}` | query `disconnect_other_sessions`, `disconnect_apps` | 200 `{sessions_ended, caller_restricted, mfa_enrollment_needed, passkey_enrollment_needed, second_step_at_next_sign_in}`; 401 `session_ended`; 404; 409 `last_passkey_required`, only while an authenticator app remains |
 | `POST /me/sessions/end-unverified` | body `disconnect_apps` (optional) | 200 `{sessions_ended, connections_ended, signed_out}`; 403 `mfa_cleanup_required` when a restricted caller sends the apps box (nothing ends); 409 `no_second_factor`; 500 `sessions_not_ended` |
 | `POST /auth/local/mfa/verify` | body `code` | 204 on a correct code; for a restricted session in a passkey-required role whose account holds no passkey, 200 `{passkey_enrollment_needed: true}` on a correct code, and the session owes a passkey; 403 `passkey_required` when the account holds one. Now also reachable by a restricted session |
