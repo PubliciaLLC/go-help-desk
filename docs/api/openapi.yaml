@@ -5521,7 +5521,7 @@ paths:
         - name: q
           in: query
           required: false
-          description: Name prefix to match. Optional. Must be valid UTF-8 with no NUL character (400 bad_request otherwise).
+          description: Name prefix to match. Optional. Must not contain a NUL character (400 bad_request otherwise).
           schema:
             type: string
       responses:

@@ -62,7 +62,7 @@ The package owns ticket tags: a label with a globally unique, lower-case name th
 
 > [!question] Rule 5 means a database error on the lookup is treated as "the tag does not exist", and `Create` is attempted. The store's `GetByName` wraps the query error. The comment says "If the tag does not exist it is created". No test pins the non-not-found case. (src: backend/internal/domain/tag/service.go#Service.Resolve) (src: backend/internal/database/tagstore/tagstore.go#Store.GetByName)
 
-6. `Search` trims and lower-cases the prefix. An empty result lists active tags; otherwise it passes `prefix%` to the store as a SQL `LIKE` pattern. (src: backend/internal/domain/tag/service.go#Service.Search)
+6. `Search` refuses a prefix with a NUL (`400 bad_request`), then trims and lower-cases it. An empty result lists active tags; otherwise it passes `prefix%` to the store as a SQL `LIKE` pattern. (src: backend/internal/domain/tag/service.go#Service.Search)
 7. The `LIKE` pattern is not escaped: a `%` or `_` in the prefix is a wildcard. The query returns at most 20 rows. (src: backend/internal/domain/tag/service.go#Service.Search) (src: backend/queries/tags.sql:7)
 
 > [!question] Rule 7: a prefix of `_` matches any one character, and `%` matches any run. No test pins this, and the code does not escape either character.

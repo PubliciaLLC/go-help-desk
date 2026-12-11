@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -38,10 +37,11 @@ func (s *Service) ListAll(ctx context.Context) ([]Tag, error) {
 
 // Search returns active tags whose name starts with prefix (for autocomplete).
 func (s *Service) Search(ctx context.Context, prefix string) ([]Tag, error) {
-	// Checked on the raw prefix: ToLower would quietly rewrite bytes that are not
-	// UTF-8. A prefix Postgres cannot hold names no stored tag.
-	if !utf8.ValidString(prefix) || strings.ContainsRune(prefix, 0) {
-		return nil, fmt.Errorf("%w: q must be valid UTF-8 with no NUL character", ErrValidation)
+	// Checked on the raw prefix. A NUL names no stored tag, and Postgres faults
+	// on it. Bytes that are not UTF-8 are not refused: ToLower writes them as
+	// U+FFFD, which Postgres holds, and a search answered 200 for them in 1.2.
+	if strings.ContainsRune(prefix, 0) {
+		return nil, fmt.Errorf("%w: q must not contain a NUL character", ErrValidation)
 	}
 	p := strings.ToLower(strings.TrimSpace(prefix))
 	if p == "" {
@@ -54,6 +54,11 @@ func (s *Service) Search(ctx context.Context, prefix string) ([]Tag, error) {
 // it is created. If the tag exists but is deleted, ErrDeleted is returned so
 // the caller can inform the user that only an admin may restore it.
 func (s *Service) Resolve(ctx context.Context, rawName string) (Tag, error) {
+	// A NUL is refused before the store is asked: Postgres faults on it, on the
+	// lookup and on the insert alike (SQLSTATE 22021).
+	if strings.ContainsRune(rawName, 0) {
+		return Tag{}, fmt.Errorf("%w: tag name must not contain a NUL character", ErrValidation)
+	}
 	name := strings.ToLower(strings.TrimSpace(rawName))
 	if name == "" {
 		return Tag{}, fmt.Errorf("%w: tag name must not be empty", ErrValidation)

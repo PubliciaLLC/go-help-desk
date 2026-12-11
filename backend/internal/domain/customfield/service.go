@@ -473,6 +473,9 @@ func checkValue(def FieldDef, value string) (stored string, reason Reason) {
 	if !def.Active {
 		return "", ReasonInactive
 	}
+	if !storableText(value) {
+		return "", ReasonNotSaved
+	}
 	if def.FieldType == FieldTypeNumber {
 		value = strings.TrimSpace(value)
 	}
@@ -480,6 +483,13 @@ func checkValue(def FieldDef, value string) (stored string, reason Reason) {
 		return "", ReasonTooLong
 	}
 	return checkRest(def, value)
+}
+
+// storableText is whether value is text a text column holds: valid UTF-8 with no
+// NUL. Postgres faults on anything else (SQLSTATE 22021), so it is refused here,
+// before any door writes it.
+func storableText(value string) bool {
+	return utf8.ValidString(value) && !strings.ContainsRune(value, 0)
 }
 
 // checkRest is checkValue after the length: what the type itself requires.
@@ -535,6 +545,9 @@ func refusal(def FieldDef, value string, reason Reason) error {
 		return Invalid(fmt.Sprintf("value %q is a retired option for field %q", value, def.Name))
 	case ReasonNotANumber:
 		return Invalid(fmt.Sprintf("value %q is not a number for field %q", value, def.Name))
+	case ReasonNotSaved:
+		// Not echoed: it holds the character the help desk cannot store.
+		return Invalid(fmt.Sprintf("value for field %q has a character the help desk cannot store", def.Name))
 	}
 	return Invalid(fmt.Sprintf("value %q is not a valid option for field %q", value, def.Name))
 }

@@ -56,10 +56,10 @@ func (s *searchStore) Search(_ context.Context, _ string) ([]Tag, error) {
 	return nil, nil
 }
 
-// A search prefix with a NUL, or bytes that are not UTF-8, names no stored tag:
-// it is refused as invalid before the store is asked (Postgres would fault).
+// A search prefix with a NUL names no stored tag: it is refused as invalid
+// before the store is asked (Postgres would fault).
 func TestSearch_ANULPrefixIsErrValidation(t *testing.T) {
-	for _, prefix := range []string{"ha\x00", "\xff"} {
+	for _, prefix := range []string{"ha\x00", "\x00"} {
 		st := &searchStore{}
 		_, err := NewService(st).Search(context.Background(), prefix)
 		if !errors.Is(err, ErrValidation) {
@@ -68,5 +68,50 @@ func TestSearch_ANULPrefixIsErrValidation(t *testing.T) {
 		if st.searched {
 			t.Errorf("Search(%q) reached the store", prefix)
 		}
+	}
+}
+
+// resolveStore records whether a name reached the store.
+type resolveStore struct {
+	Store
+	reached bool
+}
+
+func (s *resolveStore) GetByName(_ context.Context, _ string) (Tag, error) {
+	s.reached = true
+	return Tag{}, ErrNotFound
+}
+
+func (s *resolveStore) Create(_ context.Context, _ string) (Tag, error) {
+	s.reached = true
+	return Tag{}, nil
+}
+
+// A tag name with a NUL names no tag Postgres can hold: it is refused before
+// the store is asked, on the ticket route and the admin route alike (both
+// call Resolve), instead of faulting in the insert (SQLSTATE 22021).
+func TestResolve_ANULNameIsErrValidation(t *testing.T) {
+	for _, name := range []string{"ha\x00", "\x00"} {
+		st := &resolveStore{}
+		_, err := NewService(st).Resolve(context.Background(), name)
+		if !errors.Is(err, ErrValidation) {
+			t.Errorf("Resolve(%q): got %v, want ErrValidation", name, err)
+		}
+		if st.reached {
+			t.Errorf("Resolve(%q) reached the store", name)
+		}
+	}
+}
+
+// Bytes that are not UTF-8 are not a fault in a search: ToLower writes them as
+// U+FFFD, which Postgres holds, and a search answered 200 in 1.2. Only a NUL is
+// refused.
+func TestSearch_InvalidUTF8StillSearches(t *testing.T) {
+	st := &searchStore{}
+	if _, err := NewService(st).Search(context.Background(), "\xff"); err != nil {
+		t.Fatalf("Search(invalid UTF-8): got %v, want nil", err)
+	}
+	if !st.searched {
+		t.Errorf("Search(invalid UTF-8) did not reach the store")
 	}
 }
