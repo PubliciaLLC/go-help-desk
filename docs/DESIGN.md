@@ -180,12 +180,12 @@ changes for an instance until an administrator writes one.
   carries only `category_id`, `type_id` and `item_id`, no names and so no
   descriptions, and the webhook and event payloads carry ids too, so nothing
   there changes; the audit view resolves names only.
-- **Audit.** Creating, editing, archiving and deleting a category, type or item
-  is not audited today (the only entries the CTI routes write are the
-  `custom_field_detached` entries a delete takes with it, and a ticket's
-  `classified`). A description edit is the same kind of edit, so it is covered by
-  exactly what covers the others: nothing new is written. Adding a mechanism to
-  audit CTI edits is a separate decision, not part of this change.
+- **Audit.** Archiving, restoring and deleting a category, type or item is audited
+  (1.3.0): `<entity>_archived`, `<entity>_restored` and `<entity>_deleted`, with
+  `cti_path` and `active`, in the same transaction as the change, written only on a
+  change of `active` (a refused delete writes nothing). Creating, renaming, and
+  editing a description or sort order are not audited; a failed audit write fails
+  the change with 500.
 - **No import, export or copy.** There is no CTI import, export or clone
   feature, so there is nothing to carry the field through.
 

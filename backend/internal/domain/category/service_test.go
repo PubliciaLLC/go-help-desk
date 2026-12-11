@@ -36,7 +36,7 @@ func (f *fakeCategoryStore) GetCategory(_ context.Context, id uuid.UUID) (catego
 	}
 	return c, nil
 }
-func (f *fakeCategoryStore) UpdateCategory(_ context.Context, c category.Category) error {
+func (f *fakeCategoryStore) UpdateCategory(_ context.Context, c category.Category, _ *uuid.UUID) error {
 	f.cats[c.ID] = c
 	return nil
 }
@@ -62,7 +62,7 @@ func (f *fakeCategoryStore) GetType(_ context.Context, id uuid.UUID) (category.T
 	}
 	return t, nil
 }
-func (f *fakeCategoryStore) UpdateType(_ context.Context, t category.Type) error {
+func (f *fakeCategoryStore) UpdateType(_ context.Context, t category.Type, _ *uuid.UUID) error {
 	f.types[t.ID] = t
 	return nil
 }
@@ -90,7 +90,7 @@ func (f *fakeCategoryStore) GetItem(_ context.Context, id uuid.UUID) (category.I
 	}
 	return i, nil
 }
-func (f *fakeCategoryStore) UpdateItem(_ context.Context, i category.Item) error {
+func (f *fakeCategoryStore) UpdateItem(_ context.Context, i category.Item, _ *uuid.UUID) error {
 	f.items[i.ID] = i
 	return nil
 }

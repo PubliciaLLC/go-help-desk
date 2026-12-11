@@ -27,9 +27,9 @@ func TestService_BlankNameIsErrValidation(t *testing.T) {
 		"create category": func() error { _, err := svc.CreateCategory(ctx, " ", 1); return err },
 		"create type":     func() error { _, err := svc.CreateType(ctx, cat.ID, " ", 1); return err },
 		"create item":     func() error { _, err := svc.CreateItem(ctx, tp.ID, " ", 1); return err },
-		"update category": func() error { c := cat; c.Name = " "; return svc.UpdateCategory(ctx, c) },
-		"update type":     func() error { x := tp; x.Name = " "; return svc.UpdateType(ctx, x) },
-		"update item":     func() error { x := it; x.Name = " "; return svc.UpdateItem(ctx, x) },
+		"update category": func() error { c := cat; c.Name = " "; return svc.UpdateCategory(ctx, c, nil) },
+		"update type":     func() error { x := tp; x.Name = " "; return svc.UpdateType(ctx, x, nil) },
+		"update item":     func() error { x := it; x.Name = " "; return svc.UpdateItem(ctx, x, nil) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			require.ErrorIs(t, call(), category.ErrValidation)

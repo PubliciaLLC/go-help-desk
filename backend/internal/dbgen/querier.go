@@ -718,6 +718,9 @@ type Querier interface {
 	GetAttachmentReputation(ctx context.Context, arg GetAttachmentReputationParams) (AttachmentReputation, error)
 	GetCannedResponse(ctx context.Context, id uuid.UUID) (CannedResponse, error)
 	GetCategory(ctx context.Context, id uuid.UUID) (Category, error)
+	// Locks the row for the change and its audit entry (categorystore): two
+	// archives of one node write one entry.
+	GetCategoryForUpdate(ctx context.Context, id uuid.UUID) (Category, error)
 	// The audit view's name lookup (1.3.0): one statement for every id on a page,
 	// never one per id. An id with no row is simply absent from the result.
 	GetCategoryNamesByIDs(ctx context.Context, ids []uuid.UUID) ([]GetCategoryNamesByIDsRow, error)
@@ -734,6 +737,7 @@ type Querier interface {
 	GetGroup(ctx context.Context, id uuid.UUID) (Group, error)
 	GetInstanceSecret(ctx context.Context, name string) ([]byte, error)
 	GetItem(ctx context.Context, id uuid.UUID) (Item, error)
+	GetItemForUpdate(ctx context.Context, id uuid.UUID) (Item, error)
 	GetItemNamesByIDs(ctx context.Context, ids []uuid.UUID) ([]GetItemNamesByIDsRow, error)
 	// The record a ticket most recently stopped having. Read, in the same
 	// transaction that holds the ticket's row lock, when a ticket with no current
@@ -907,6 +911,7 @@ type Querier interface {
 	// a read-only link beside the existing ones rather than rotating them.
 	GetTicketIDByTrackingAndGuestEmail(ctx context.Context, arg GetTicketIDByTrackingAndGuestEmailParams) (uuid.UUID, error)
 	GetType(ctx context.Context, id uuid.UUID) (Type, error)
+	GetTypeForUpdate(ctx context.Context, id uuid.UUID) (Type, error)
 	GetTypeNamesByIDs(ctx context.Context, ids []uuid.UUID) ([]GetTypeNamesByIDsRow, error)
 	// This is the lookup behind password login, OIDC adoption by address and
 	// password reset, so it is where a service account (an OAuth client's

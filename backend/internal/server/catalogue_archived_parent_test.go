@@ -52,16 +52,16 @@ func TestCatalogue_ArchivedParentServesNoChildrenToNonStaff(t *testing.T) {
 
 	// The type is archived, its category is not: its item is not offered.
 	tp.Active = false
-	require.NoError(t, h.categorySvc.UpdateType(ctx, tp))
+	require.NoError(t, h.categorySvc.UpdateType(ctx, tp, nil))
 	require.Equal(t, 0, count(asGuest(itemsPath)))
 	require.Equal(t, 0, count(asUser(itemsPath)))
 	require.Equal(t, 1, count(asStaff(itemsPath)))
 	tp.Active = true
-	require.NoError(t, h.categorySvc.UpdateType(ctx, tp))
+	require.NoError(t, h.categorySvc.UpdateType(ctx, tp, nil))
 
 	// The category is archived: neither its types nor their items are offered.
 	cat.Active = false
-	require.NoError(t, h.categorySvc.UpdateCategory(ctx, cat))
+	require.NoError(t, h.categorySvc.UpdateCategory(ctx, cat, nil))
 	for _, who := range []string{"guest", "user"} {
 		require.Equal(t, 0, count(everyone[who](typesPath)), who)
 		require.Equal(t, 0, count(everyone[who](itemsPath)), who)

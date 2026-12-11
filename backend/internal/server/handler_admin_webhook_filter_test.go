@@ -313,7 +313,7 @@ func TestWebhookCreate_AcceptsAnInactiveCategory(t *testing.T) {
 	cat, err := h.categorySvc.CreateCategory(ctx, "Legacy", 99)
 	require.NoError(t, err)
 	cat.Active = false
-	require.NoError(t, h.categorySvc.UpdateCategory(ctx, cat))
+	require.NoError(t, h.categorySvc.UpdateCategory(ctx, cat, nil))
 
 	res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks", map[string]any{
 		"url": "https://8.8.8.8/hook", "events": []string{"*"},

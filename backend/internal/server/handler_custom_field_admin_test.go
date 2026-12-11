@@ -349,7 +349,7 @@ func TestPlacements_PathsIdsAndTreeOrder(t *testing.T) {
 	t.Run("an archived node is marked", func(t *testing.T) {
 		archived := t1
 		archived.Active = false
-		require.NoError(t, h.categorySvc.UpdateType(ctx, archived))
+		require.NoError(t, h.categorySvc.UpdateType(ctx, archived, nil))
 		_, body := h.cf(t, http.MethodGet, cfAdmin+"/"+def.ID.String()+"/assignments", nil)
 		var again []placementJSON
 		require.NoError(t, json.Unmarshal(body, &again))

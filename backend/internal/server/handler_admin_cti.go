@@ -174,7 +174,7 @@ func (s *Server) handleUpdateCategory(w http.ResponseWriter, r *http.Request) {
 	if body.Active != nil {
 		existing.Active = *body.Active
 	}
-	if err := s.categories.UpdateCategory(r.Context(), existing); err != nil {
+	if err := s.categories.UpdateCategory(r.Context(), existing, actorIDOf(r)); err != nil {
 		handleError(w, err)
 		return
 	}
@@ -271,7 +271,7 @@ func (s *Server) handleUpdateType(w http.ResponseWriter, r *http.Request) {
 	if body.Active != nil {
 		existing.Active = *body.Active
 	}
-	if err := s.categories.UpdateType(r.Context(), existing); err != nil {
+	if err := s.categories.UpdateType(r.Context(), existing, actorIDOf(r)); err != nil {
 		handleError(w, err)
 		return
 	}
@@ -365,7 +365,7 @@ func (s *Server) handleUpdateItem(w http.ResponseWriter, r *http.Request) {
 	if body.Active != nil {
 		existing.Active = *body.Active
 	}
-	if err := s.categories.UpdateItem(r.Context(), existing); err != nil {
+	if err := s.categories.UpdateItem(r.Context(), existing, actorIDOf(r)); err != nil {
 		handleError(w, err)
 		return
 	}
