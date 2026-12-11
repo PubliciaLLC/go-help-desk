@@ -6541,7 +6541,7 @@ paths:
                   description: Staff or administrator account to assign the ticket to.
                   $ref: '#/components/schemas/Uuid'
                 assignee_group_id:
-                  description: Group to assign the ticket to.
+                  description: Group to assign the ticket to. An archived group cannot be given a ticket, so it is 400 bad_request, unless it is the group the ticket already holds (sending that back is not a new pick).
                   $ref: '#/components/schemas/Uuid'
                 clear_assignee:
                   description: When true, unassigns the ticket and ignores assignee_user_id and assignee_group_id.
@@ -8723,7 +8723,7 @@ paths:
         - auto_assign_group_id is the id of an existing group, or empty or null to
           turn the catch-all off. auto_assign_user_ids is an array of ids of
           existing staff or administrator accounts, or empty or null to turn the
-          round-robin off. Anything else is refused with 400 invalid_auto_assign.
+          round-robin off. Anything else is refused with 400 invalid_auto_assign. A group that is archived is refused the same way (auto_assign_group_id: group <id> is archived).
           Before this check an id that did not parse, or named nobody, was saved
           and then skipped when a ticket was routed.
         - saml_metadata_url, saml_metadata_xml, saml_cert_pem, saml_key_pem,

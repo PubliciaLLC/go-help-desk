@@ -1026,8 +1026,9 @@ func refusef(format string, a ...any) error { return autoAssignRefusal(fmt.Sprin
 
 // validateAutoAssign checks the two routing fallbacks in a settings body.
 //
-// The group must exist. Each user must exist and be able to hold work, which
-// is staff or admin; a reporting user is refused because the assignment would
+// The group must exist and not be archived (an archived group is never routed
+// to, so the catch-all would dangle). Each user must exist and be able to hold
+// work, which is staff or admin; a reporting user is refused because the assignment would
 // refuse them at routing time and the round-robin would skip them forever. A
 // disabled account is accepted: it is skipped while disabled and takes its
 // turn again when re-enabled, which is what an administrator suspending
@@ -1044,11 +1045,15 @@ func (s *Server) validateAutoAssign(ctx context.Context, body map[string]json.Ra
 			if err != nil {
 				return refusef("auto_assign_group_id %q is not a group id", v)
 			}
-			if _, err := s.groups.GetByID(ctx, id); err != nil {
+			g, err := s.groups.GetByID(ctx, id)
+			if err != nil {
 				if errors.Is(err, group.ErrNotFound) {
 					return refusef("auto_assign_group_id: no group with id %s", id)
 				}
 				return fmt.Errorf("checking auto_assign_group_id: %w", err)
+			}
+			if !g.Active {
+				return refusef("auto_assign_group_id: group %s is archived", id)
 			}
 		}
 	}

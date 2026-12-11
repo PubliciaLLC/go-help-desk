@@ -2423,8 +2423,8 @@ Scope does two separate jobs: it can restrict what staff see, and it routes new 
 
 **Routing: auto-assignment.** A newly created ticket is routed once, at creation, by the first rule that matches (the assignment is made by the system, so its audit entry has no actor):
 
-1. A group whose scope covers the ticket's Category (or Category + Type). The ticket is assigned to that group; if several match, the first by name.
-2. `auto_assign_group_id`: one catch-all group for everything the rule above did not match.
+1. A group whose scope covers the ticket's Category (or Category + Type), and that is not archived. The ticket is assigned to that group; if several match, the first by name.
+2. `auto_assign_group_id`: one catch-all group for everything the rule above did not match. It cannot be archived or deleted (`409 group_is_auto_assign`), and an archived group cannot be saved as it.
 3. `auto_assign_user_ids`: a list of staff the tickets are dealt out to round-robin. The rotation is in memory, per server process. A listed user the assignment refuses (deleted, disabled or no longer staff) is skipped and the next one tried, so a departed colleague does not silently take every Nth ticket out of the queue.
 4. Otherwise the ticket stays unassigned.
 

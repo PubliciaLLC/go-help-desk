@@ -983,7 +983,7 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 		var routed *Assignment
 		for i := range in.AutoAssign {
 			c := in.AutoAssign[i]
-			err := checkAssignable(ctx, st, c.UserID, c.GroupID)
+			err := checkAssignable(ctx, st, nil, c.UserID, c.GroupID)
 			if errors.Is(err, ErrValidation) {
 				continue
 			}
@@ -1477,7 +1477,7 @@ func (s *Service) ValidatePatch(ctx context.Context, v viewer.Viewer, id uuid.UU
 		}
 	}
 	if p.Assign != nil {
-		if err := s.ValidateAssignment(ctx, p.Assign.UserID, p.Assign.GroupID); err != nil {
+		if err := s.ValidateAssignment(ctx, id, p.Assign.UserID, p.Assign.GroupID); err != nil {
 			return err
 		}
 	}
@@ -1545,10 +1545,12 @@ func (s *Service) Update(ctx context.Context, ticketID uuid.UUID, p Patch, actor
 }
 
 // checkAssignable is the assignment's own refusal: the user must be somebody
-// a ticket can be given to, and the group must exist. Assign asks it on the
+// a ticket can be given to, and the group must exist and be active. An
+// archived group is refused as a new pick unless it is current, the group the
+// ticket holds (nil when there is none, as at create). Assign asks it on the
 // locked row, where it is the guarantee; ValidateAssignment asks it ahead of
 // the first write, where it is the early answer.
-func checkAssignable(ctx context.Context, st Store, assigneeUserID, assigneeGroupID *uuid.UUID) error {
+func checkAssignable(ctx context.Context, st Store, current, assigneeUserID, assigneeGroupID *uuid.UUID) error {
 	if assigneeUserID != nil {
 		ok, err := st.IsAssignableUser(ctx, *assigneeUserID)
 		if err != nil {
@@ -1558,16 +1560,22 @@ func checkAssignable(ctx context.Context, st Store, assigneeUserID, assigneeGrou
 			return fmt.Errorf("%w: that account cannot be given a ticket — it may be deleted, disabled, or not staff", ErrValidation)
 		}
 	}
-	if assigneeGroupID != nil {
+	if assigneeGroupID != nil && !sameGroup(current, assigneeGroupID) {
 		ok, err := st.IsAssignableGroup(ctx, *assigneeGroupID)
 		if err != nil {
 			return err
 		}
 		if !ok {
-			return fmt.Errorf("%w: no such group", ErrValidation)
+			return fmt.Errorf("%w: that group cannot be given a ticket: it does not exist or is archived", ErrValidation)
 		}
 	}
 	return nil
+}
+
+// sameGroup reports whether group is the group a ticket already holds. Sending
+// that group back is not a new pick, so an archived one is kept ("Assign to me").
+func sameGroup(current, group *uuid.UUID) bool {
+	return current != nil && group != nil && *current == *group
 }
 
 // ValidateAssignment runs the checks Assign makes on its assignee and group,
@@ -1576,8 +1584,12 @@ func checkAssignable(ctx context.Context, st Store, assigneeUserID, assigneeGrou
 // request unapplied (#468). Assign still checks on the locked row, so this is
 // the early answer, not the guarantee: an account disabled between the two is
 // refused by Assign, after anything saved before it.
-func (s *Service) ValidateAssignment(ctx context.Context, assigneeUserID, assigneeGroupID *uuid.UUID) error {
-	return checkAssignable(ctx, s.store, assigneeUserID, assigneeGroupID)
+func (s *Service) ValidateAssignment(ctx context.Context, ticketID uuid.UUID, assigneeUserID, assigneeGroupID *uuid.UUID) error {
+	cur, err := s.store.GetByID(ctx, ticketID)
+	if err != nil {
+		return err
+	}
+	return checkAssignable(ctx, s.store, cur.AssigneeGroupID, assigneeUserID, assigneeGroupID)
 }
 
 // Assign sets the assignee user and/or group on a ticket.
@@ -1615,7 +1627,7 @@ func (s *Service) assignInTx(ctx context.Context, st Store, au audit.Store, ch *
 	//
 	// A check the caller makes is a check every future caller has to
 	// remember to make. This one is where the write is.
-	if err := checkAssignable(ctx, st, assigneeUserID, assigneeGroupID); err != nil {
+	if err := checkAssignable(ctx, st, t.AssigneeGroupID, assigneeUserID, assigneeGroupID); err != nil {
 		return Ticket{}, err
 	}
 

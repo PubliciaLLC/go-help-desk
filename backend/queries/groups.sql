@@ -65,6 +65,7 @@ SELECT DISTINCT g.* FROM groups g
 JOIN group_scopes gs ON g.id = gs.group_id
 WHERE gs.category_id = $1
 AND (gs.type_id IS NULL OR gs.type_id = $2)
+AND g.active
 ORDER BY g.name;
 
 -- name: ListGroupsForExactScope :many

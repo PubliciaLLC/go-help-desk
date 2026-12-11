@@ -131,9 +131,9 @@ WHERE id = $1
 FOR SHARE;
 
 -- name: IsAssignableGroup :one
--- Whether a group can be given a ticket. An unknown id used to reach the
--- foreign key and answer 500 for what is a caller's typo.
-SELECT EXISTS (SELECT 1 FROM groups WHERE id = $1);
+-- Whether a group can be given a ticket: it exists and is not archived. An unknown
+-- id used to reach the foreign key and answer 500 for what is a caller's typo.
+SELECT EXISTS (SELECT 1 FROM groups WHERE id = $1 AND active);
 
 -- name: UnassignTicketsForUser :many
 -- Takes a departing user off every ticket still assigned to them, and says

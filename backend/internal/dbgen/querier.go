@@ -992,8 +992,8 @@ type Querier interface {
 	// The token lives ttl_seconds, or until its connection ends if that is sooner.
 	// Returns the seconds it has left, the token response's expires_in.
 	InsertToken(ctx context.Context, arg InsertTokenParams) (int32, error)
-	// Whether a group can be given a ticket. An unknown id used to reach the
-	// foreign key and answer 500 for what is a caller's typo.
+	// Whether a group can be given a ticket: it exists and is not archived. An unknown
+	// id used to reach the foreign key and answer 500 for what is a caller's typo.
 	IsAssignableGroup(ctx context.Context, id uuid.UUID) (bool, error)
 	// Whether a user can be given a ticket: the account exists, is not deleted,
 	// is not disabled, and is staff. A reporting user is not a queue, and neither

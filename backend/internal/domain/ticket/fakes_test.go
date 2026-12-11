@@ -58,6 +58,8 @@ type fakeStore struct {
 	// (a service account, a requester). See followers_test.go.
 	followers map[uuid.UUID]map[uuid.UUID]time.Time
 	notPeople map[uuid.UUID]bool
+	// archivedGroups are groups IsAssignableGroup refuses (archived, S-4).
+	archivedGroups map[uuid.UUID]bool
 
 	tickets map[uuid.UUID]ticket.Ticket
 	// attachments are the rows GetAttachmentByID finds.
@@ -498,8 +500,8 @@ func (f *fakeStore) UserExists(_ context.Context, id uuid.UUID) (bool, error) {
 	return !f.deletedUsers[id], nil
 }
 
-func (f *fakeStore) IsAssignableGroup(context.Context, uuid.UUID) (bool, error) {
-	return true, nil
+func (f *fakeStore) IsAssignableGroup(_ context.Context, id uuid.UUID) (bool, error) {
+	return !f.archivedGroups[id], nil
 }
 
 // UnassignForUser clears the assignee on every open ticket held by a user.

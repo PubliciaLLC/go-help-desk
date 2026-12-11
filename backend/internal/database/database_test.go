@@ -727,7 +727,7 @@ func TestGroupStore(t *testing.T) {
 	cs := categorystore.New(q)
 
 	// Create a group.
-	g := group.Group{ID: uuid.New(), Name: "Infra", Description: "Infrastructure team"}
+	g := group.Group{ID: uuid.New(), Name: "Infra", Description: "Infrastructure team", Active: true}
 	require.NoError(t, gs.Create(ctx, g))
 
 	got, err := gs.GetByID(ctx, g.ID)

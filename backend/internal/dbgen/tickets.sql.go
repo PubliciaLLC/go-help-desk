@@ -950,11 +950,11 @@ func (q *Queries) GetTicketByTrackingNumber(ctx context.Context, trackingNumber 
 }
 
 const isAssignableGroup = `-- name: IsAssignableGroup :one
-SELECT EXISTS (SELECT 1 FROM groups WHERE id = $1)
+SELECT EXISTS (SELECT 1 FROM groups WHERE id = $1 AND active)
 `
 
-// Whether a group can be given a ticket. An unknown id used to reach the
-// foreign key and answer 500 for what is a caller's typo.
+// Whether a group can be given a ticket: it exists and is not archived. An unknown
+// id used to reach the foreign key and answer 500 for what is a caller's typo.
 func (q *Queries) IsAssignableGroup(ctx context.Context, id uuid.UUID) (bool, error) {
 	row := q.db.QueryRowContext(ctx, isAssignableGroup, id)
 	var exists bool
