@@ -80,6 +80,7 @@ Not applicable: the tests hold their own fixtures in `frontend/e2e/mock.ts` and 
 5. The sandboxed HTML preview of an email template is not blocked by the page's policy, and runs nothing. (test: frontend/e2e-csp/email-template-preview.spec.ts#"the sandboxed preview is not blocked by the page policy, and runs nothing")
 6. A hostile post is formatted in the worker under the CSP, and the output degrades to plain text. (test: frontend/e2e-csp/worker-under-csp.spec.ts#"hostile input still degrades to plain text under the CSP")
 7. A post that runs over its time budget is shown as written, its worker is terminated, and the next post formats. (test: frontend/e2e/markdown-dos.spec.ts#"a post that overruns the time budget is shown as written, its worker is terminated, and the next post formats")
+8. `passkey-step-up.spec.ts` runs only in Chromium: it skips other browsers, because its CDP virtual authenticator is Chromium-only. It goes in by `localhost` and not `127.0.0.1`, because a WebAuthn relying-party id cannot be an IP address. It checks the Account page's click-to-add after a step-up: no options request on load, one after the proof, and the key created by the click. (spec: DESIGN.md, section "Passkeys (WebAuthn)")
 
 ## Flows
 
