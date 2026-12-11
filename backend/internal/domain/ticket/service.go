@@ -3432,10 +3432,22 @@ func (s *Service) ListStatuses(ctx context.Context) ([]Status, error) {
 // (and trimmed) row disagreed with it (#285). Mirrors
 // category.Service.CreateCategory, which returns the saved Category for the
 // same reason.
+// checkStatusText refuses a NUL in a status's name or colour: Postgres cannot
+// store the character.
+func checkStatusText(st Status) error {
+	if err := CheckFreeText("name", st.Name); err != nil {
+		return err
+	}
+	return CheckFreeText("color", st.Color)
+}
+
 func (s *Service) AddStatus(ctx context.Context, st Status) (Status, error) {
 	st.Name = strings.TrimSpace(st.Name)
 	if st.Name == "" {
 		return Status{}, ErrInvalidStatusName
+	}
+	if err := checkStatusText(st); err != nil {
+		return Status{}, err
 	}
 	st.Active = true
 	if err := s.statuses.CreateStatus(ctx, st); err != nil {
@@ -3463,6 +3475,9 @@ func (s *Service) SaveStatus(ctx context.Context, st Status) (Status, error) {
 	st.Name = strings.TrimSpace(st.Name)
 	if st.Name == "" {
 		return Status{}, ErrInvalidStatusName
+	}
+	if err := checkStatusText(st); err != nil {
+		return Status{}, err
 	}
 	current, err := s.getStatusByID(ctx, st.ID)
 	if err != nil {

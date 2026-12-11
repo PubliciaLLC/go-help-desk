@@ -132,4 +132,46 @@ func TestAdminWrites_ANULIsABadRequest(t *testing.T) {
 			return http.MethodPatch, nulBase + "/custom-fields/" + id, map[string]any{"options": []string{nul}}
 		}},
 	})
+	runNULWrites(t, []nulWrite{
+		{"create SLA policy name", func(t *testing.T, h *harness, c string) (string, string, any) {
+			return http.MethodPost, nulBase + "/sla/policies", slaBody(nul)
+		}},
+		{"patch SLA policy name", func(t *testing.T, h *harness, c string) (string, string, any) {
+			id := nulMake(t, h, c, nulBase+"/sla/policies", slaBody("Gold"))
+			return http.MethodPatch, nulBase + "/sla/policies/" + id, slaBody(nul)
+		}},
+		{"create status name", func(t *testing.T, h *harness, c string) (string, string, any) {
+			return http.MethodPost, nulBase + "/statuses", map[string]any{"name": nul, "color": "#ff0000"}
+		}},
+		{"create status colour", func(t *testing.T, h *harness, c string) (string, string, any) {
+			return http.MethodPost, nulBase + "/statuses", map[string]any{"name": "Escalated", "color": nul}
+		}},
+		{"patch status name", func(t *testing.T, h *harness, c string) (string, string, any) {
+			id := nulMake(t, h, c, nulBase+"/statuses", map[string]any{"name": "Escalated", "color": "#ff0000"})
+			return http.MethodPatch, nulBase + "/statuses/" + id, map[string]any{"name": nul, "color": "#ff0000"}
+		}},
+		{"patch status colour", func(t *testing.T, h *harness, c string) (string, string, any) {
+			id := nulMake(t, h, c, nulBase+"/statuses", map[string]any{"name": "Escalated", "color": "#ff0000"})
+			return http.MethodPatch, nulBase + "/statuses/" + id, map[string]any{"name": "Escalated", "color": nul}
+		}},
+		{"create canned response name", func(t *testing.T, h *harness, c string) (string, string, any) {
+			return http.MethodPost, nulBase + "/canned-responses", map[string]any{"name": nul, "body": "b"}
+		}},
+		{"create canned response body", func(t *testing.T, h *harness, c string) (string, string, any) {
+			return http.MethodPost, nulBase + "/canned-responses", map[string]any{"name": "C1", "body": nul}
+		}},
+		{"patch canned response name", func(t *testing.T, h *harness, c string) (string, string, any) {
+			id := nulMake(t, h, c, nulBase+"/canned-responses", map[string]any{"name": "C1", "body": "b"})
+			return http.MethodPatch, nulBase + "/canned-responses/" + id, map[string]any{"name": nul, "body": "b"}
+		}},
+		{"patch canned response body", func(t *testing.T, h *harness, c string) (string, string, any) {
+			id := nulMake(t, h, c, nulBase+"/canned-responses", map[string]any{"name": "C1", "body": "b"})
+			return http.MethodPatch, nulBase + "/canned-responses/" + id, map[string]any{"name": "C1", "body": nul}
+		}},
+	})
+}
+
+// slaBody is a valid SLA policy body with the given name.
+func slaBody(name string) map[string]any {
+	return map[string]any{"name": name, "response_target_min": 60, "resolution_target_min": 480}
 }
