@@ -90,7 +90,7 @@ Not applicable: this note is a catalogue. The order in which refusals are reache
 Counted at `verified_at` with a throw-away Go program that parses every non-test `.go` file
 under `backend/internal` and `backend/cmd` (`go/ast`), finds every call of `Error`,
 `server.Error`, `apierr.Write` and `oauthError`, and groups the calls by code; the ten codes
-passed as variables were followed to their values by hand (rule 2). 495 calls were found at `verified_at` (505 on the CC build: 447 of `Error`, 24 of `apierr.Write` and 34 of `oauthError`). The `outcome_unknown` answer added in `handleError` since then is one more `Error` call, so the current counts are 496 (506 on the CC build: 448 of `Error`, the same 24 and 34). Since the previous count, the two
+passed as variables were followed to their values by hand (rule 2). 495 calls were found at `verified_at` (505 on the CC build: 447 of `Error`, 24 of `apierr.Write` and 34 of `oauthError`). The `outcome_unknown` answer added in `handleError` since then is one more `Error` call, so the current counts are 497 (507 on the CC build: 449 of `Error`, the same 24 and 34), and the SAML https refusal in `handleSaveSAMLConfig` is one more `Error` call. Since the previous count, the two
 `saml_required` refusals in the local sign-in handler are gone (a right password for a
 SAML-only account now answers `invalid_credentials`), and two calls were added: the
 `webhook_secret_unreadable` 409 and a second `invalid_mfa_code` 401 for a replayed code. The
@@ -188,7 +188,7 @@ function; when more than three functions write a code, the count and one example
 | `invalid_theme` | `400` | (composed at run time) | (src: backend/internal/server/handler_me.go#Server.handleUpdateAppearance) |
 | `invalid_ticket_prefix` | `400` | ticket prefix must be 1-8 characters, uppercase letters or digits only | (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) |
 | `invalid_type` | `400` | (composed at run time) | (src: backend/internal/server/handler_logo.go#Server.handleUploadLogo) (src: backend/internal/server/handler_site_icon.go#Server.handleUploadSiteIcon) |
-| `invalid_url` | `400` | (composed at run time) | (src: backend/internal/server/handler_admin_credentials.go#Server.handleCreateWebhook) (src: backend/internal/server/handler_admin_credentials.go#Server.handleUpdateWebhook) |
+| `invalid_url` | `400` | (composed at run time) | (src: backend/internal/server/handler_admin_credentials.go#Server.handleCreateWebhook) (src: backend/internal/server/handler_admin_credentials.go#Server.handleUpdateWebhook) (src: backend/internal/server/handler_admin_sso.go#Server.handleSaveSAMLConfig) |
 | `item_in_use` | `409` | (composed at run time) | (src: backend/internal/server/respond.go#handleError) |
 | `last_passkey_required` | `409` | Your role requires a passkey. Add another passkey before removing this one. | (src: backend/internal/server/handler_passkeys.go#Server.handleDeletePasskey) |
 | `link_already_exists` | `409` | this link already exists | (src: backend/internal/server/respond.go#handleError) |

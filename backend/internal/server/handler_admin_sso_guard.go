@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
@@ -192,3 +193,17 @@ func oidcConfigComplete(cfg auth.OIDCConfig) bool {
 // so it needs the identical check).
 var errIncompleteOIDCConfig = fmt.Errorf(
 	"%w: enable OIDC only with an issuer URL, a client id and a client secret", user.ErrValidation)
+
+// metadataURLRefusal is the refusal for a metadata URL a request sets, or "".
+// Only https: the metadata decides whose signature signs anyone in, so it is not
+// fetched in the clear, at a save any more than at the hourly refresh. A URL
+// already stored is not judged again here (see the http_url security warning).
+func metadataURLRefusal(field, raw string) string {
+	if raw == "" {
+		return ""
+	}
+	if u, err := url.Parse(raw); err != nil || u.Scheme != "https" {
+		return field + " must be an https URL: the identity provider's metadata decides who can sign in, so it is not fetched over plain http"
+	}
+	return ""
+}

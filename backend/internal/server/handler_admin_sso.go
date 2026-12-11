@@ -396,6 +396,13 @@ func (s *Server) handleSaveSAMLConfig(w http.ResponseWriter, r *http.Request) {
 			"regenerate_cert cannot be combined with cert_pem or key_pem")
 		return
 	}
+	// An https URL only, and before the lock, the merge, the generation and any fetch.
+	if body.MetadataURL != nil {
+		if msg := metadataURLRefusal("metadata_url", *body.MetadataURL); msg != "" {
+			Error(w, http.StatusBadRequest, "invalid_url", msg)
+			return
+		}
+	}
 
 	ctx := r.Context()
 
