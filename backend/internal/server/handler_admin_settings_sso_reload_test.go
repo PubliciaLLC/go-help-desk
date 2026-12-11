@@ -57,7 +57,7 @@ func TestPatchSettings_SAMLReloadFailureWarnsAndKeepsTheLiveHandler(t *testing.T
 	})
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
 
-	html := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	html := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("<html>internal admin console</html>"))
 	}))
 	defer html.Close()
@@ -126,7 +126,7 @@ func TestPatchSettings_OIDCReloadFailureWarnsAndKeepsTheLiveProvider(t *testing.
 	})
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
 
-	dead := httptest.NewServer(http.NotFoundHandler())
+	dead := httptest.NewTLSServer(http.NotFoundHandler())
 	deadURL := dead.URL
 	dead.Close()
 

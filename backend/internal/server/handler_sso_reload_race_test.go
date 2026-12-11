@@ -24,19 +24,27 @@ import (
 // it time to finish if nothing stops it, then release the older one.
 
 // gatedServer answers handler after release is closed, and says when the first
-// request arrived.
+// request arrived. It is https, for a SAML metadata URL, which must be https.
 func gatedServer(t *testing.T, handler http.HandlerFunc) (srv *httptest.Server, started <-chan struct{}, release func()) {
 	t.Helper()
-	start := make(chan struct{})
+	return gatedServerOn(t, handler, httptest.NewTLSServer)
+}
+
+// gatedServerOn is gatedServer with the server built by listen. An OIDC issuer
+// stays http (gatedServerOn with httptest.NewServer): go-oidc fetches its
+// discovery document with a client that trusts no test certificate.
+func gatedServerOn(t *testing.T, handler http.HandlerFunc, listen func(http.Handler) *httptest.Server) (srv *httptest.Server, started <-chan struct{}, release func()) {
+	t.Helper()
+	startCh := make(chan struct{})
 	gate := make(chan struct{})
 	var once, relOnce sync.Once
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		once.Do(func() { close(start) })
+	srv = listen(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		once.Do(func() { close(startCh) })
 		<-gate
 		handler(w, r)
 	}))
 	t.Cleanup(func() { relOnce.Do(func() { close(gate) }); srv.Close() })
-	return srv, start, func() { relOnce.Do(func() { close(gate) }) }
+	return srv, startCh, func() { relOnce.Do(func() { close(gate) }) }
 }
 
 func TestReloadSAML_ANewerReloadIsNotOverwrittenByAnOlderSlowOne(t *testing.T) {
@@ -79,7 +87,7 @@ func TestReloadOIDC_ANewerReloadIsNotOverwrittenByAnOlderSlowOne(t *testing.T) {
 	idp2 := newFakeOIDC(t)
 
 	var slowURL string
-	slow, started, release := gatedServer(t, func(w http.ResponseWriter, _ *http.Request) {
+	slow, started, release := gatedServerOn(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"issuer":                                slowURL,
@@ -90,7 +98,7 @@ func TestReloadOIDC_ANewerReloadIsNotOverwrittenByAnOlderSlowOne(t *testing.T) {
 			"response_types_supported":              []string{"code"},
 			"subject_types_supported":               []string{"public"},
 		})
-	})
+	}, httptest.NewServer)
 	slowURL = slow.URL
 	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
 		Enabled: true, IssuerURL: slow.URL, ClientID: idp2.clientID, ClientSecret: idp2.clientSecret,

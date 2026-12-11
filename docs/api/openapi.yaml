@@ -453,7 +453,14 @@ paths:
         anything is saved, and a mismatch is refused with invalid_cert_key.
         metadata_url and metadata_xml are alternatives. A save that would leave
         both non-empty, counting stored values the request does not clear, is
-        refused with saml_metadata_conflict. metadata_xml is parsed before
+        refused with saml_metadata_conflict. A metadata_url that is not empty
+        must be an https URL: any other scheme, or none, is refused with
+        invalid_url before anything is read, fetched or stored. A URL already
+        stored is not judged again by a save that does not send it. An https
+        URL never follows a redirect to http, on a save, the hourly refresh or
+        start-up: one that does is not loaded, and SAML stays unavailable until
+        the URL is changed to its final https address or the metadata XML is pasted.
+        metadata_xml is parsed before
         anything is saved, with the same parser a fetched URL goes through. A
         document that is not SAML metadata, has no IDPSSODescriptor, or has no
         signing certificate that parses as X.509 is refused with
@@ -502,7 +509,7 @@ paths:
               properties:
                 metadata_url:
                   type: [string, 'null']
-                  description: The identity provider's metadata URL. Omitted or null keeps the stored value; "" clears it.
+                  description: The identity provider's metadata URL. Must be https. Omitted or null keeps the stored value; "" clears it.
                 metadata_xml:
                   type: [string, 'null']
                   maxLength: 262144
@@ -548,7 +555,8 @@ paths:
             administrator able to sign in. invalid_cert_key: the certificate and
             private key are invalid or do not match, only one of them was supplied, or
             regenerate_cert was sent with one of them. saml_metadata_conflict: the
-            save would leave both metadata_url and metadata_xml set.
+            save would leave both metadata_url and metadata_xml set. invalid_url:
+            metadata_url is not an https URL.
             invalid_saml_metadata: metadata_xml does not parse, is not SAML
             metadata, has no IDPSSODescriptor, or has no signing certificate
             that parses as X.509. saml_metadata_too_large:
@@ -8270,8 +8278,9 @@ paths:
                     description: |
                       Present only when SAML is loaded and the hourly refresh of the
                       IdP metadata cannot do its job or declined what it fetched.
-                      http_url: the metadata URL is not https, so it is never
-                      refreshed. entity_id_changed: the refreshed metadata names a
+                      http_url: the stored metadata URL is not https (only a URL saved
+                      saved by an earlier version can be), so it is never refreshed; save an https URL.
+                      entity_id_changed: the refreshed metadata names a
                       different entity ID. metadata_invalid: the refreshed metadata has
                       a signing certificate that cannot be read, or none, so it was
                       not applied. new_certificate: the refreshed metadata
@@ -8765,6 +8774,8 @@ paths:
           262144 bytes; either refusal is 400 bad_request. Declared encodings
           (UTF-16 included) in the XML declaration are accepted: the text is
           already UTF-8, and the XML is stored as sent.
+        - saml_metadata_url, when sent and not empty, must be an https URL; otherwise
+          400 bad_request, and nothing is written.
         - A body that names saml_metadata_url, saml_metadata_xml, saml_cert_pem or
           saml_key_pem loads the saved SAML configuration into the running server,
           and one that names oidc_enabled, oidc_issuer_url, oidc_client_id,

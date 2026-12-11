@@ -580,6 +580,7 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 	)
 
 	dispatcher.prepare = srv.PrepareGuestLink
+	srv.SetSAMLMetadataClientForTest(testTLSClient())
 	resetNow.Dispatcher = notify.NewVerificationDispatcher(registrationSvc.SendVerification).
 		WithPasswordReset(srv.SendPasswordReset)
 	h := &harness{
