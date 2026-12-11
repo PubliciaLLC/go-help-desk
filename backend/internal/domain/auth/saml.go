@@ -107,12 +107,8 @@ type SAMLConfig struct {
 	KeyPEM  []byte
 	// HTTPSOnly refuses a metadata URL that is not https, so nothing is fetched.
 	// For the periodic refresh, which runs unattended and may swap what the SP
-	// trusts. It also implies RefuseHTTPRedirect.
+	// trusts.
 	HTTPSOnly bool
-	// RefuseHTTPRedirect refuses a redirect that leaves https, for an https
-	// metadata URL. A save and the refresh set it.
-	// Startup does not, so a stored URL loads as it did before the rule existed.
-	RefuseHTTPRedirect bool
 	// HTTPClient fetches the metadata URL. Nil means a client with
 	// metadataFetchTimeout. Tests give one that trusts their TLS server.
 	HTTPClient *http.Client
@@ -166,7 +162,7 @@ func NewSAMLMiddleware(ctx context.Context, cfg SAMLConfig) (*samlsp.Middleware,
 			return nil, fmt.Errorf("parsing IdP metadata XML: %w", err)
 		}
 	} else {
-		idpMeta, err = fetchIdPMetadata(ctx, cfg.MetadataURL, cfg.HTTPClient, cfg.HTTPSOnly, cfg.RefuseHTTPRedirect)
+		idpMeta, err = fetchIdPMetadata(ctx, cfg.MetadataURL, cfg.HTTPClient, cfg.HTTPSOnly)
 		if err != nil {
 			return nil, err
 		}
@@ -281,7 +277,7 @@ func refusesNameIDPolicy(response string) bool {
 }
 
 // fetchIdPMetadata fetches and parses the IdP metadata at rawURL.
-func fetchIdPMetadata(ctx context.Context, rawURL string, client *http.Client, httpsOnly, refuseRedirect bool) (*saml.EntityDescriptor, error) {
+func fetchIdPMetadata(ctx context.Context, rawURL string, client *http.Client, httpsOnly bool) (*saml.EntityDescriptor, error) {
 	metadataURL, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, fmt.Errorf("parsing IdP metadata URL: %w", err)
@@ -305,13 +301,16 @@ func fetchIdPMetadata(ctx context.Context, rawURL string, client *http.Client, h
 		copied := *client
 		c = &copied
 	}
-	if (httpsOnly || refuseRedirect) && metadataURL.Scheme == "https" {
+	if metadataURL.Scheme == "https" {
 		// The default policy follows a redirect to http, which would put the
-		// trust anchor back in the clear. An https URL that the caller holds to the
-		// rule never gets that; a legacy http URL keeps the default policy.
+		// trust anchor back in the clear, and whoever is on that path could swap
+		// the signing certificate. An https URL never gets that, at any load. The
+		// refusal names the host and says what to change; it does not echo the
+		// redirect target, which may carry anything. A stored http URL keeps the
+		// default policy, as it always has.
 		c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 			if req.URL.Scheme != "https" {
-				return errors.New("the IdP metadata URL redirected away from https")
+				return fmt.Errorf("the IdP metadata URL on %s redirects to %s, which is not https: an https metadata URL must not redirect to http, so change the saved metadata URL to its final https address", metadataURL.Host, req.URL.Scheme)
 			}
 			if len(via) >= 10 {
 				return errors.New("stopped after 10 redirects")

@@ -1206,11 +1206,6 @@ func (s *Server) handleGetSiteConfig(w http.ResponseWriter, r *http.Request) {
 	JSON(w, http.StatusOK, cfg)
 }
 
-// InitSAML reads SAML config from the database and initialises the SP
-// middleware if the cert, the key and the IdP metadata (a URL or pasted XML) are present.
-// It is called once at startup; a non-fatal error is logged and ignored so
-// that the server starts even when SAML is not yet configured.
-
 // buildOIDCProvider constructs an OIDC provider from CANDIDATE settings
 // without touching the live s.oidcProvider — split out of InitOIDC so the
 // settings-save handler can learn what reachability will ACTUALLY be
@@ -1295,6 +1290,10 @@ func (s *Server) InitOIDC(ctx context.Context) error {
 	return nil
 }
 
+// InitSAML reads SAML config from the database and initialises the SP
+// middleware if the cert, the key and the IdP metadata (a URL or pasted XML) are present.
+// It is called once at startup; a non-fatal error is logged and ignored so
+// that the server starts even when SAML is not yet configured.
 func (s *Server) InitSAML(ctx context.Context) {
 	if err := s.reloadSAML(ctx, samlLoadStartup); err != nil {
 		slog.Warn("SAML middleware not loaded at startup", "error", err)
@@ -1302,9 +1301,9 @@ func (s *Server) InitSAML(ctx context.Context) {
 }
 
 // samlLoad says why a SAML middleware is being built, which decides how the
-// metadata URL may be fetched. Startup loads a stored URL as it always has. A
-// save refuses an https URL that redirects to http. The hourly refresh does
-// that too, and also refuses any URL that is not https.
+// metadata URL may be fetched. Every load refuses an https URL that redirects
+// to http, startup included. The hourly refresh also refuses any URL that is
+// not https.
 type samlLoad int
 
 const (
@@ -1343,14 +1342,13 @@ func (s *Server) buildSAMLMiddleware(ctx context.Context, c samlSettings, load s
 		return false, nil, true, nil
 	}
 	mw, buildErr := auth.NewSAMLMiddleware(ctx, auth.SAMLConfig{
-		BaseURL:            s.cfg.BaseURL,
-		MetadataURL:        c.MetadataURL,
-		MetadataXML:        []byte(c.MetadataXML),
-		CertPEM:            []byte(c.CertPEM),
-		KeyPEM:             []byte(c.KeyPEM),
-		HTTPSOnly:          load == samlLoadRefreshed,
-		RefuseHTTPRedirect: load != samlLoadStartup,
-		HTTPClient:         s.samlMetadataClient,
+		BaseURL:     s.cfg.BaseURL,
+		MetadataURL: c.MetadataURL,
+		MetadataXML: []byte(c.MetadataXML),
+		CertPEM:     []byte(c.CertPEM),
+		KeyPEM:      []byte(c.KeyPEM),
+		HTTPSOnly:   load == samlLoadRefreshed,
+		HTTPClient:  s.samlMetadataClient,
 	})
 	if buildErr != nil {
 		return false, nil, false, buildErr

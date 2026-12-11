@@ -456,7 +456,10 @@ paths:
         refused with saml_metadata_conflict. A metadata_url that is not empty
         must be an https URL: any other scheme, or none, is refused with
         invalid_url before anything is read, fetched or stored. A URL already
-        stored is not judged again by a save that does not send it.
+        stored is not judged again by a save that does not send it. An https
+        URL never follows a redirect to http, on a save, the hourly refresh or
+        start-up: one that does is not loaded, and SAML stays unavailable until
+        the URL is changed to its final https address or the metadata XML is pasted.
         metadata_xml is parsed before
         anything is saved, with the same parser a fetched URL goes through. A
         document that is not SAML metadata, has no IDPSSODescriptor, or has no

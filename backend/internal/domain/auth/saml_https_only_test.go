@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -69,7 +70,8 @@ func TestNewSAMLMiddleware_HTTPSOnly(t *testing.T) {
 		}
 	})
 
-	// A save and the hourly refresh refuse the redirect; startup follows it.
+	// An https URL never follows a redirect to http, at any load: not a save, not
+	// the hourly refresh, and not startup either.
 	redirecting := func(t *testing.T) (tls *httptest.Server, plainHits *atomic.Int64) {
 		t.Helper()
 		hits := &atomic.Int64{}
@@ -82,26 +84,36 @@ func TestNewSAMLMiddleware_HTTPSOnly(t *testing.T) {
 		return tls, hits
 	}
 
-	t.Run("a save refuses a redirect from https to http", func(t *testing.T) {
-		tls, plainHits := redirecting(t)
-		c := cfg(tls.URL, tls.Client(), false)
-		c.RefuseHTTPRedirect = true
-		_, err := auth.NewSAMLMiddleware(context.Background(), c)
-		if err == nil || !strings.Contains(err.Error(), "redirected away from https") {
-			t.Fatalf("err = %v, want a refusal of the redirect away from https", err)
+	for _, httpsOnly := range []bool{true, false} {
+		name := "startup (not https-only)"
+		if httpsOnly {
+			name = "a save or the refresh (https-only)"
 		}
-		if plainHits.Load() != 0 {
-			t.Fatal("the http redirect target was requested")
-		}
-	})
+		t.Run("an https URL that redirects to http is refused at "+name, func(t *testing.T) {
+			tls, plainHits := redirecting(t)
+			_, err := auth.NewSAMLMiddleware(context.Background(), cfg(tls.URL, tls.Client(), httpsOnly))
+			if err == nil || !strings.Contains(err.Error(), "redirects to http") {
+				t.Fatalf("err = %v, want a refusal of the redirect to http", err)
+			}
+			if u, _ := url.Parse(tls.URL); !strings.Contains(err.Error(), u.Host) {
+				t.Fatalf("err = %v, want the metadata URL's host named", err)
+			}
+			if plainHits.Load() != 0 {
+				t.Fatal("the http redirect target was requested")
+			}
+		})
+	}
 
-	t.Run("startup follows a redirect from https to http, as a stored URL always has", func(t *testing.T) {
-		tls, plainHits := redirecting(t)
-		if _, err := auth.NewSAMLMiddleware(context.Background(), cfg(tls.URL, tls.Client(), false)); err != nil {
+	// A stored http URL is judged as it always was: its redirects are followed.
+	t.Run("a stored http URL that redirects to http still loads at startup", func(t *testing.T) {
+		plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { serve(w, r) }))
+		defer plain.Close()
+		start := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, plain.URL, http.StatusFound)
+		}))
+		defer start.Close()
+		if _, err := auth.NewSAMLMiddleware(context.Background(), cfg(start.URL, nil, false)); err != nil {
 			t.Fatalf("startup: %v", err)
-		}
-		if plainHits.Load() != 1 {
-			t.Fatalf("the redirect target was requested %d times, want 1", plainHits.Load())
 		}
 	})
 }
