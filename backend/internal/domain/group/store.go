@@ -11,7 +11,7 @@ type Store interface {
 	// Groups
 	Create(ctx context.Context, g Group) error
 	GetByID(ctx context.Context, id uuid.UUID) (Group, error)
-	Update(ctx context.Context, g Group) error
+	Update(ctx context.Context, g Group, actor *uuid.UUID) error
 	List(ctx context.Context) ([]Group, error)
 
 	// Members

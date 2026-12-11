@@ -10408,6 +10408,12 @@ paths:
         the body holds. A blank name answers 400 bad_request, and a name held by
         another group answers 409 group_name_taken. The name is trimmed of
         surrounding spaces before it is stored.
+        Archiving: active false archives the group. It stops being offered for a new
+        assignment, and it stays in every list with active false, for the tickets that
+        hold it. The catch-all group (Admin → Routing) cannot be archived: 409
+        group_is_auto_assign. Restoring is active true. Archiving and restoring are
+        audited in the same transaction (entity_type group, action group_archived or
+        group_restored, with group_name); a rename or membership change is not.
       tags: ['Admin: Groups']
       x-ghd-handler: handleUpdateGroup
       security:
@@ -10428,6 +10434,9 @@ paths:
                 description:
                   type: string
                   description: New description. Omit to keep the current one.
+                active:
+                  type: boolean
+                  description: false archives the group, true restores it. Omit to keep the current state.
       responses:
         '200':
           description: The group after the change.

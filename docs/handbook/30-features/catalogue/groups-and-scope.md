@@ -199,7 +199,7 @@ Environment variables: none.
 
 - Deleting a group raises the `ticket.assigned` event kind for each ticket it unassigns. (src: backend/internal/domain/ticket/service.go#raiseUnassigned) (see [[events-and-outbox]])
 - Deleting a group writes one `unassigned` audit entry on entity `ticket` for each ticket it returns to the queue, naming the administrator. (src: backend/internal/domain/ticket/service.go#Service.DeleteGroup) (see [[audit]])
-- Creating, renaming and deleting a group, and adding or removing a member or a scope row, write no audit entry. (src: backend/internal/server/handler_admin_groups.go#Server.handleCreateGroup) No test pins the absence.
+- Archiving and restoring a group write one audit entry each, on entity `group` (`group_archived` and `group_restored`), with `group_name` and `active` before and after, in the same transaction as the change. A refused archive (the catch-all group, 409) writes nothing. Creating or renaming a group, and adding or removing a member or a scope row, write no audit entry. (src: backend/internal/server/handler_admin_groups.go#Server.handleCreateGroup) No test pins the absence.
 - Turning `ticket_scope_enforced` on or off writes no audit entry, like the other plain settings. The save is `handleUpdateSettings`, which writes the body's keys through `SetRaw` and writes no audit entry itself. (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) No test pins the absence.
 
 ## Security notes

@@ -736,7 +736,7 @@ func TestGroupStore(t *testing.T) {
 
 	// Update the group.
 	g.Description = "Updated desc"
-	require.NoError(t, gs.Update(ctx, g))
+	require.NoError(t, gs.Update(ctx, g, nil))
 	got, err = gs.GetByID(ctx, g.ID)
 	require.NoError(t, err)
 	require.Equal(t, "Updated desc", got.Description)

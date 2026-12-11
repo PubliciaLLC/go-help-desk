@@ -735,6 +735,8 @@ type Querier interface {
 	GetEmailTemplateOverrides(ctx context.Context, names []string) ([]EmailTemplateOverride, error)
 	GetGrantWithClient(ctx context.Context, id uuid.UUID) (GetGrantWithClientRow, error)
 	GetGroup(ctx context.Context, id uuid.UUID) (Group, error)
+	// Locks the row for an archive or restore and its audit entry (groupstore).
+	GetGroupForUpdate(ctx context.Context, id uuid.UUID) (Group, error)
 	GetInstanceSecret(ctx context.Context, name string) ([]byte, error)
 	GetItem(ctx context.Context, id uuid.UUID) (Item, error)
 	GetItemForUpdate(ctx context.Context, id uuid.UUID) (Item, error)

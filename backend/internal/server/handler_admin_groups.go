@@ -72,6 +72,7 @@ func (s *Server) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name        *string `json:"name"`
 		Description *string `json:"description"`
+		Active      *bool   `json:"active"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -82,7 +83,13 @@ func (s *Server) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 	if body.Description != nil {
 		existing.Description = *body.Description
 	}
-	if err := s.groups.Update(r.Context(), existing); err != nil {
+	if body.Active != nil {
+		if !*body.Active && s.refuseCatchAllGroup(w, r, id) {
+			return
+		}
+		existing.Active = *body.Active
+	}
+	if err := s.groups.Update(r.Context(), existing, actorIDOf(r)); err != nil {
 		handleError(w, err)
 		return
 	}

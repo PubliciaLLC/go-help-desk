@@ -306,7 +306,7 @@ func run() error {
 	uStore := userstore.NewWithDB(q, sqlDB).WithKey(atKey)
 	tStore := ticketstore.NewWithDB(q, sqlDB)
 	cStore := categorystore.NewWithDB(q, sqlDB)
-	gStore := groupstore.New(q)
+	gStore := groupstore.NewWithDB(q, sqlDB)
 	aStore := adminstore.NewWithDB(q, sqlDB).WithKey(atKey)
 	auStore := auditstore.New(q)
 	slStore := slastore.New(q)

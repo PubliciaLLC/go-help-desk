@@ -4,6 +4,10 @@ INSERT INTO groups (id, name, description) VALUES ($1, $2, $3);
 -- name: GetGroup :one
 SELECT * FROM groups WHERE id = $1;
 
+-- name: GetGroupForUpdate :one
+-- Locks the row for an archive or restore and its audit entry (groupstore).
+SELECT * FROM groups WHERE id = $1 FOR UPDATE;
+
 -- name: UpdateGroup :exec
 UPDATE groups SET name = $2, description = $3, active = $4 WHERE id = $1;
 

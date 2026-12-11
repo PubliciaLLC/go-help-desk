@@ -15,10 +15,16 @@ import (
 )
 
 // Store implements group.Store.
-type Store struct{ q *dbgen.Queries }
+type Store struct {
+	q  *dbgen.Queries
+	db *sql.DB // nil: writes join the transaction q is already bound to
+}
 
-// New returns a Store backed by the given Queries.
+// New returns a Store backed by the given Queries; its writes join the caller's transaction.
 func New(q *dbgen.Queries) *Store { return &Store{q: q} }
+
+// NewWithDB returns a Store whose archive, restore and delete run in their own transaction on db.
+func NewWithDB(q *dbgen.Queries, db *sql.DB) *Store { return &Store{q: q, db: db} }
 
 func (s *Store) Create(ctx context.Context, g group.Group) error {
 	err := s.q.CreateGroup(ctx, dbgen.CreateGroupParams{
@@ -46,20 +52,26 @@ func (s *Store) GetByID(ctx context.Context, id uuid.UUID) (group.Group, error) 
 	return group.Group{ID: r.ID, Name: r.Name, Description: r.Description, Active: r.Active}, nil
 }
 
-func (s *Store) Update(ctx context.Context, g group.Group) error {
-	err := s.q.UpdateGroup(ctx, dbgen.UpdateGroupParams{
-		ID:          g.ID,
-		Name:        g.Name,
-		Description: g.Description,
-		Active:      g.Active,
-	})
-	if err != nil {
-		if isGroupNameTaken(err) {
-			return fmt.Errorf("%w: %s", group.ErrNameTaken, g.Name)
+func (s *Store) Update(ctx context.Context, g group.Group, actor *uuid.UUID) error {
+	return s.inTx(ctx, "updating group", func(q *dbgen.Queries) error {
+		cur, err := lockGroup(ctx, q, g.ID)
+		if err != nil {
+			return err
 		}
-		return fmt.Errorf("updating group: %w", err)
-	}
-	return nil
+		err = q.UpdateGroup(ctx, dbgen.UpdateGroupParams{
+			ID:          g.ID,
+			Name:        g.Name,
+			Description: g.Description,
+			Active:      g.Active,
+		})
+		if err != nil {
+			if isGroupNameTaken(err) {
+				return fmt.Errorf("%w: %s", group.ErrNameTaken, g.Name)
+			}
+			return fmt.Errorf("updating group: %w", err)
+		}
+		return writeAudit(ctx, q, group.ActiveChangeEntry(actor, cur, g))
+	})
 }
 
 func (s *Store) List(ctx context.Context) ([]group.Group, error) {

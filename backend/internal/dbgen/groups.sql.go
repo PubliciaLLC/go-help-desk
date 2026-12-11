@@ -84,6 +84,23 @@ func (q *Queries) GetGroup(ctx context.Context, id uuid.UUID) (Group, error) {
 	return i, err
 }
 
+const getGroupForUpdate = `-- name: GetGroupForUpdate :one
+SELECT id, name, description, active FROM groups WHERE id = $1 FOR UPDATE
+`
+
+// Locks the row for an archive or restore and its audit entry (groupstore).
+func (q *Queries) GetGroupForUpdate(ctx context.Context, id uuid.UUID) (Group, error) {
+	row := q.db.QueryRowContext(ctx, getGroupForUpdate, id)
+	var i Group
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Description,
+		&i.Active,
+	)
+	return i, err
+}
+
 const listGroupMembers = `-- name: ListGroupMembers :many
 SELECT user_id FROM group_members WHERE group_id = $1
 `

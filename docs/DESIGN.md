@@ -2415,6 +2415,7 @@ did.
 - Scope is derived **exclusively from group membership** (no direct Category assignment to individual staff)
 - Solo admin scenario: assign all categories to a single group
 - **Deleting a group** takes every ticket off it, open or not, and writes an `unassigned` audit entry for each one naming the administrator, in the same transaction as the delete. If any part fails, nothing is applied. The group row is locked first, so a ticket cannot be assigned to it between the unassignment and the delete.
+- **Archive** (1.3.0, S-4): `PATCH /admin/groups/{id}` with `{"active": false}` archives a group; `{"active": true}` restores it. An archived group keeps its tickets (open ones too; its members keep working them), its members, its scope and its name. Lists and reports still show it, marked `active: false`. Nobody newly picks it: a ticket assignment naming it is refused, and routing skips it. Archiving hides no ticket from anyone (visibility is unchanged). The catch-all group (`auto_assign_group_id`) cannot be archived (`409 group_is_auto_assign`), and an archived group cannot be saved as the catch-all. Archiving and restoring write one audit entry each (`group_archived`, `group_restored`, with `group_name` and `active`), in the same transaction as the change; a refused change writes nothing.
 
 Scope does two separate jobs: it can restrict what staff see, and it routes new tickets.
 
@@ -7082,7 +7083,7 @@ A scope is `resource:action`, where action is `read` or `write`. `audit` and
 | `audit` | The admin-wide audit view (`/admin/audit`), administrators only: staff get `403` whatever scope their credential holds, and a key owned by staff cannot be given `audit:read`. A signed-in administrator needs no scope; an administrator's API key needs `audit:read`, which an administrator grants on purpose and which `tickets:read` does not imply. There is no `audit:write`: only the running server writes audit entries, so granting it to an API key or OAuth client is refused like an unknown scope, and one stored before the refusal ([#371](https://github.com/PubliciaLLC/go-help-desk/issues/371)) grants nothing, not even `audit:read` |
 | `requester_search` | The free-text `requester` filter on `GET /tickets` and the same argument of the MCP `list_tickets` tool: tickets whose reporter's name or email, or whose guest name or email, contains the text. **It gates a parameter, not a route**, so the handler checks it and the router cannot. It is **never implied** by another scope (`tickets:read`, `users:read` and `tickets:write` do not grant it, and a key that exists before the scope does not gain it), and nothing is implied by it. A key owned by **staff or an administrator** may hold it, and so may an OAuth client, whose service user is staff; a requester never owns a key. A browser session needs no scope: staff and administrators may send free text on the web (Erik, 2026-11-10: "free text on web, api keys need explicit freetext search permission"). It does **not** open `GET /users/lookup`, which stays session-only ([#290](https://github.com/PubliciaLLC/go-help-desk/issues/290)), and the id-based `reporter_id` filter needs only `tickets:read`. There is no `requester_search:write`: it is refused like an unknown scope, and one stored by hand grants nothing |
 | `users` | Reading users, and the requester lookup (`GET /users/lookup`, #444). **Read only for keys:** keys can't write users, so `users:write` is no longer offered by the catalogue or the pickers (it still parses, so a stored key or a script that names it keeps working, and it opens nothing) |
-| `groups` | Groups, their members, and their category/type scopes. `groups:write` covers creating, renaming and deleting groups; **membership and scope writes are session-only** (keys can't write users), so it opens neither |
+| `groups` | Groups, their members, and their category/type scopes. `groups:write` covers creating, renaming, archiving and restoring groups (and, from the delete rule, deleting one no ticket uses); **membership and scope writes are session-only** (keys can't write users), so it opens neither |
 | `categories` | Categories, types, items, and custom-field assignments |
 | `tags` | Tag administration |
 | `canned_responses` | Canned response templates |
@@ -7163,7 +7164,7 @@ as that person (no second factor), and from that session create an API key
 (`POST /me/api-keys`) that survives the revocation of the key that started it;
 re-addressing an account would send its reset link (#451) to whoever holds the
 key. A key that can write users can make itself a person, so it cannot write
-them. Group create, rename and delete, and the rest of the admin surface, are
+them. Group create, rename, archive and restore, and the rest of the admin surface, are
 unchanged.
 
 What this does not change, and is not a hole this rule closes: **OIDC sign-in

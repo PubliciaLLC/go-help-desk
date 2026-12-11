@@ -36,7 +36,7 @@ func (f *fakeGroupStore) GetByID(_ context.Context, id uuid.UUID) (group.Group, 
 	}
 	return g, nil
 }
-func (f *fakeGroupStore) Update(_ context.Context, g group.Group) error {
+func (f *fakeGroupStore) Update(_ context.Context, g group.Group, _ *uuid.UUID) error {
 	f.groups[g.ID] = g
 	return nil
 }

@@ -30,12 +30,12 @@ func (s *Service) GetByID(ctx context.Context, id uuid.UUID) (Group, error) {
 	return s.store.GetByID(ctx, id)
 }
 
-func (s *Service) Update(ctx context.Context, g Group) error {
+func (s *Service) Update(ctx context.Context, g Group, actor *uuid.UUID) error {
 	g.Name = strings.TrimSpace(g.Name)
 	if g.Name == "" {
 		return fmt.Errorf("group name: %w", ErrValidation)
 	}
-	return s.store.Update(ctx, g)
+	return s.store.Update(ctx, g, actor)
 }
 
 func (s *Service) List(ctx context.Context) ([]Group, error) {

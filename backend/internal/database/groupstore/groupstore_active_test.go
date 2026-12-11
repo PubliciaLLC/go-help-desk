@@ -42,7 +42,7 @@ func TestGroupStore_EveryReadCarriesActive(t *testing.T) {
 	require.True(t, got.Active, "a freshly created group is active")
 
 	g.Active = false
-	require.NoError(t, groups.Update(ctx, g))
+	require.NoError(t, groups.Update(ctx, g, nil))
 
 	byID, err := groups.GetByID(ctx, g.ID)
 	require.NoError(t, err)
