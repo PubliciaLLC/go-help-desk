@@ -128,6 +128,12 @@ func TestCTIDelete_WritesADeletedEntryAndARefusalWritesNone(t *testing.T) {
 	require.Equal(t, "Hardware › Laptop › Dell", f.str(`SELECT before->>'cti_path' FROM audit_log WHERE entity_id = $1 AND action = 'item_deleted'`, f.it.ID))
 	require.Equal(t, 0, f.count(`SELECT count(*) FROM audit_log WHERE entity_id = $1 AND action = 'item_deleted' AND after IS NOT NULL`, f.it.ID))
 
+	// An unused type is deleted with one entry, the same as an item.
+	spare := category.Type{ID: uuid.New(), CategoryID: f.cat.ID, Name: "Tablet", SortOrder: 2, Active: true}
+	require.NoError(t, f.store.CreateType(ctx, spare))
+	require.NoError(t, f.svc.DeleteType(ctx, spare.ID, &f.admin))
+	require.Equal(t, 1, f.count(`SELECT count(*) FROM audit_log WHERE entity_type = 'type' AND entity_id = $1 AND action = 'type_deleted'`, spare.ID))
+
 	// A type a ticket holds is refused, and writes no entry.
 	f.insertTicketOn(f.tp.ID)
 	err := f.svc.DeleteType(ctx, f.tp.ID, &f.admin)
