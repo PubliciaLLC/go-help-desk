@@ -12633,16 +12633,16 @@ Guests are offered the fields an administrator chose for them, through their own
 
 ## CTI-Linked Group Management
 
-Admins can manage which groups handle each CTI node directly from the CTI editor (**Admin → Categories**), without navigating to the Groups page.
+Admins can manage which groups handle each CTI node directly from the CTI editor (**Admin → Categories**), without navigating to the Groups page. The group picker there offers active groups only (an archived group already attached is still listed, labelled "(archived)").
 
-The same editor archives and restores a category, type or item (#446): an archive button on each row sends `active: false`, after a confirmation that says requesters will no longer see it or be able to file new tickets under it; a restore button sends `active: true` with no confirmation. Archived rows are greyed and labelled **Archived**. Deleting an entry that tickets use is refused with `409` (`category_in_use`, `type_in_use`, `item_in_use`), and the dialog then suggests archiving instead.
+The same editor archives and restores a category, type or item (#446): an archive button on each row sends `active: false`, after a confirmation that says requesters will no longer see it or be able to file new tickets under it; a restore button sends `active: true` with no confirmation. Archived rows are greyed and labelled **Archived**. Deleting an entry that tickets use is refused with `409` (`category_in_use`, `type_in_use`, `item_in_use`), and the dialog then suggests archiving instead. Archiving, restoring and deleting are audited (`<entity>_archived`, `<entity>_restored`, `<entity>_deleted`), and a refused delete writes nothing; the editor needs no change for that.
 
 - Each expanded row, at all three levels, also has an optional **Description** (1.3.0; see Data Model → Ticket Classification → Descriptions).
 - Each expanded **Category** row shows a **Groups** subsection listing groups assigned at the category level (type_id = NULL in `group_scopes`).
 - Each expanded **Type** row shows a **Groups** subsection listing groups assigned to that specific category + type pair.
 - **Items do not have a group management section** — items do not factor into scope per the scope model.
 - The "Add group" dropdown shows active groups not already assigned at that node.
-- Adding or removing a group here is equivalent to using the Groups page; both update the same `group_scopes` table.
+- Adding or removing a group here is equivalent to using the Groups page; both update the same `group_scopes` table. Archiving and restoring a group, and deleting one no ticket holds, are on the Groups page only (S-4).
 
 ---
 

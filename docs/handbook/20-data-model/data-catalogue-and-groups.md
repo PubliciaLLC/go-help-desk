@@ -56,7 +56,7 @@ erDiagram
     categories ||--o{ tickets : "category_id RESTRICT"
     types |o--o{ tickets : "type_id RESTRICT, and (category_id, type_id) NO ACTION"
     items |o--o{ tickets : "item_id RESTRICT"
-    groups |o--o{ tickets : "assignee_group_id SET NULL"
+    groups |o--o{ tickets : "assignee_group_id RESTRICT"
 ```
 
 Caption: the six tables of this group, their foreign keys to each other, and the ticket columns that point into the tree and at a group. Drawn from the foreign keys in the migrations: (src: backend/internal/database/migrations/000001_init.up.sql:40) (src: backend/internal/database/migrations/000001_init.up.sql:73) (src: backend/internal/database/migrations/000013_type_category_consistency.up.sql:19)
@@ -142,7 +142,7 @@ One row is one staff group, a named pool of people who can be assigned tickets a
 | `description` | `text` | no | `''` | none; no length limit | 000001 | Free text. |
 
 - **Indexes**: `groups_pkey` (unique, `id`); `groups_name_key` (unique, `name`). (src: backend/internal/database/migrations/000001_init.up.sql:58)
-- **Foreign keys**: none of its own. Referenced by `group_members.group_id` (CASCADE), `group_scopes.group_id` (CASCADE) and `tickets.assignee_group_id` (SET NULL). (src: backend/internal/database/migrations/000001_init.up.sql:120)
+- **Foreign keys**: none of its own. Referenced by `group_members.group_id` (CASCADE), `group_scopes.group_id` (CASCADE) and `tickets.assignee_group_id` (RESTRICT from 000081; SET NULL). (src: backend/internal/database/migrations/000001_init.up.sql:120)
 - **CHECK constraints**: none.
 - **Triggers**: None.
 - **Data-repair migrations**: None.
@@ -225,7 +225,7 @@ E. The admin update handlers never move a type or an item. They ignore `category
 
 F. Membership does not check the role of the user, or whether the account is deleted, disabled or a service account. Mail excludes those people at read time (`ListMailableGroupMembers`). A service account may be a member: an OAuth client's groups are its service user's. (src: backend/internal/server/handler_admin_groups.go#Server.handleAddGroupMember) (src: backend/queries/groups.sql:25) (src: backend/queries/auth.sql:143)
 
-G. Creating or renaming a category, type, item or group, adding or removing a member, and adding or removing a scope write no audit entry. Deleting a category, type or item writes `custom_field_detached` entries for the custom field assignments it takes with it. Archiving, restoring and deleting a group write `group_archived`, `group_restored` and `group_deleted` entries in the same transaction as the change (1.3.0). A group delete writes no `unassigned` entry, since it unassigns nothing. DESIGN.md says the same for the CTI nodes. (src: backend/internal/server/handler_admin_groups.go#Server.handleDeleteGroup) (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)")
+G. Creating or renaming a category, type, item or group, adding or removing a member, and adding or removing a scope write no audit entry. Deleting a category, type or item writes `custom_field_detached` entries for the custom field assignments it takes with it. Archiving, restoring and deleting a category, type, item or group writes `<entity>_archived`, `<entity>_restored` and `<entity>_deleted` entries in the same transaction as the change (1.3.0). A group delete writes no `unassigned` entry, since it unassigns nothing. (src: backend/internal/server/handler_admin_groups.go#Server.handleDeleteGroup) (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)")
 
 ## Edge cases
 
@@ -238,8 +238,8 @@ G. Creating or renaming a category, type, item or group, adding or removing a me
 > [!question] No test pins this. Is a silent no-op the intended answer for a repeated scope?
 
 3. A scope that names a type of another category is refused with `group.ErrInvalidReference`. Its subtest "type of another category" asserts that error. (test: backend/internal/database/fkmapping_test.go#TestGroupStore_ForeignKeyViolations) (src: backend/internal/database/groupstore/groupstore.go#Store.AddScope)
-4. Deleting a group that a ticket holds is refused (`group_in_use`, 409) and changes nothing, open, resolved or closed. The 1.3.0 tests for this are on the branch and are described in prose until they are merged.
-5. A ticket that is assigned to a group while the group is being deleted is counted after the lock is taken, so the delete is refused as in use. The database's RESTRICT is the second guard.
+4. Deleting a group that a ticket holds is refused (`group_in_use`, 409) and changes nothing, open, resolved or closed. The 1.3.0 tests for this are on the branch and are described in prose until they are merged. (spec: DESIGN.md, section "Groups & Scope")
+5. A ticket that is assigned to a group while the group is being deleted is counted after the lock is taken, so the delete is refused as in use. The database's RESTRICT is the second guard. (spec: DESIGN.md, section "Groups & Scope")
 6. Creating a type under a missing category answers not found, not a foreign key error. (test: backend/internal/database/fkmapping_test.go#TestCategoryStore_CreateUnderMissingParent_IsErrNotFound)
 7. A category that has an SLA record under one of its policies is refused, and the answer counts the SLA records. (src: backend/internal/database/categorystore/categorystore.go#Store.DeleteCategory) (test: backend/internal/server/handler_admin_clienterrors_cti_test.go#TestAdminCTI_DeleteCategory_BlockedBySLARecord)
 

@@ -62,7 +62,7 @@ Out: the table's columns, indexes and CHECKs ([[data-audit]]); the per-ticket fe
 
 ### What is written
 
-1. The code writes 69 distinct action names on 11 entity types, listed in the catalogue below. The count is of the catalogue table (`sessions_revoked_by_owner` is in two rows and counts once), and each name was checked with `grep -F` against non-test Go. The writers include the `Action:` fields, `auditEntry(...)` calls and the at-rest command recorder. (src: backend/internal/domain/ticket/service.go#auditEntry) (src: backend/internal/domain/customfield/audit.go#newEntry) (src: backend/internal/domain/connection/entries.go#UserRevokedEntry) (src: backend/internal/server/credentials_audit.go#credentialEntry) (src: backend/internal/database/atreststore/ops.go#recordVia)
+1. The code writes 81 distinct action names on 15 entity types, listed in the catalogue below (1.3.0: the four new `group`, `category`, `type` and `item` rows, 12 names, are built by concatenation, `<entity> + "_archived"` and so on, so `grep -F` finds only the one literal). The count is of the catalogue table (`sessions_revoked_by_owner` is in two rows and counts once), and each name was checked with `grep -F` against non-test Go. The writers include the `Action:` fields, `auditEntry(...)` calls and the at-rest command recorder. (src: backend/internal/domain/ticket/service.go#auditEntry) (src: backend/internal/domain/customfield/audit.go#newEntry) (src: backend/internal/domain/connection/entries.go#UserRevokedEntry) (src: backend/internal/server/credentials_audit.go#credentialEntry) (src: backend/internal/database/atreststore/ops.go#recordVia)
 2. Every write in Go goes through `auditstore.Store.Create`. Four SQL statements in `backend/queries` insert into `audit_log`: `CreateAuditEntry`, which `Store.Create` runs, and the three category-node deletes, which insert on their own; a test fails if a fifth appears or one of them omits a provenance column. Migrations `000053` and `000072` also inserted rows once. (src: backend/internal/database/auditstore/auditstore.go#Store.Create) (src: backend/queries/categories.sql:34) (test: backend/internal/database/auditstore/provenance_test.go#TestAuditInsertsNameProvenance)
 3. The store stamps `created_at` with the Go clock and ignores the entry's own `CreatedAt`. (src: backend/internal/database/auditstore/auditstore.go#Store.Create)
 4. An entry with an empty `Via` takes the provenance the context carries; with none, `via`, `credential_kind` and `credential_id` are NULL. A door outside the six, or a credential kind outside the three, is stored as NULL rather than refused, so a bad value cannot roll back the change. (src: backend/internal/database/auditstore/auditstore.go#provenanceColumns) (test: backend/internal/database/auditstore/provenance_test.go#TestAuditProvenance_UnknownValuesAreStoredNull) (spec: DESIGN.md, section "MCP hardening (1.3.0)")
@@ -238,6 +238,10 @@ The catalogue of action names, grouped by entity type. "Tx" is written in the ch
 | `webhook` | `webhook_created`, `webhook_updated`, `webhook_deleted`, `webhook_reapproved` | authstore `*Audited` methods | tx |
 | `oauth_grant` | `connection_approved`, `connection_revoked` | connection service | tx |
 | `oauth_connections` | `all_connections_revoked` | connection service | tx |
+| `group` | `group_archived`, `group_restored`, `group_deleted` | `groupstore` `Update` and `Delete`, in their transaction (the entry names the group and, for an archive, the active flag) | tx |
+| `category` | `category_archived`, `category_restored`, `category_deleted` | `categorystore` `UpdateCategory` and `DeleteCategory`, in their transaction; `cti_path` and `active` | tx |
+| `type` | `type_archived`, `type_restored`, `type_deleted` | `categorystore` `UpdateType` and `DeleteType`, in their transaction | tx |
+| `item` | `item_archived`, `item_restored`, `item_deleted` | `categorystore` `UpdateItem` and `DeleteItem`, in their transaction | tx |
 | `setting` | `saml_cert_generated`, `saml_cert_regenerated`, `site_icon_uploaded`, `site_icon_background_changed`, `site_icon_removed` | adminstore, siteiconstore | tx |
 | `setting` | `audit_mask_changed` | `Server.auditMaskChange` | best effort |
 | `email_template` | `email_template_saved`, `email_template_reverted` | emailtemplatestore | tx |
@@ -293,13 +297,13 @@ The retention sweep writes no audit entry; it logs `purged expired audit entries
 - [x] C3 MCP twins listed (none)
 - [x] C4 settings keys linked; no environment variable
 - [x] C5 rules and edge cases numbered and cited
-- [x] C6 audit actions listed (69 names, 11 entity types)
+- [x] C6 audit actions listed (81 names, 15 entity types)
 - [x] C7 UI pages and components named
 - [x] C8 pinning tests named
 - [x] C9 related ADRs linked (0003, 0005, 0026)
 - [x] C10 open questions flagged
 - [x] C11 facts stated here
-- [ ] Feature-specific: build `audit.Redact` with the 80-key allow-list and the deny-list, and prove it with the `audit` package tests (they need no database).
+- [ ] Feature-specific: build `audit.Redact` with the 102-key allow-list and the deny-list, and prove it with the `audit` package tests (they need no database).
 - [ ] Feature-specific: build the admin view so the tests in `handler_admin_audit*_test.go` and `handler_audit_*_test.go` pass.
 - [ ] Feature-specific: build the sweep so `auditretention_test.go` and `purge_test.go` pass.
 
@@ -311,6 +315,6 @@ The retention sweep writes no audit entry; it logs `purged expired audit entries
 
 > [!question] A change to `audit_retention_days` writes no audit entry, though DESIGN calls shortening it "the one setting that destroys evidence". Only `audit_mask_changed` is written by the settings handler. Is an entry intended?
 
-> [!question] The Audit Log page's Entity type list offers `group`, `sla_policy` and `category`, which no writer uses, and omits `setting`, `api_key` and `email_template`, which writers do use. The filter still accepts any typed value through the API, but the page offers only the list.
+> [!question] The Audit Log page's Entity type list offers `group`, `category`, `type` and `item` (1.3.0), and `sla_policy`, which no writer uses; it omits `setting`, `api_key`, `email_template` and `secrets`, which writers do use. The filter still accepts any typed value through the API, but the page offers only the list.
 
 > [!question] `account_unlock` writes five keys that are not allow-listed; two of them show as `[redacted]` because their names contain "password", which reads as a secret change rather than a flag. Is that the intended display?

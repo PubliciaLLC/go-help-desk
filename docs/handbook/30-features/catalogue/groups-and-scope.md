@@ -58,14 +58,14 @@ Out: attaching a group to a category or type, and routing ([[cti-linked-groups]]
 | `groups` | the group, with a unique name | [[data-catalogue-and-groups#groups]] |
 | `group_members` | which user is in which group; read by the scope load and by queues | [[data-catalogue-and-groups#group_members]] |
 | `group_scopes` | which category, or which type, a group covers | [[data-catalogue-and-groups#group_scopes]] |
-| `tickets` | `assignee_group_id` (ON DELETE SET NULL) and the classification columns that scope matches | [[data-tickets]] |
+| `tickets` | `assignee_group_id` (ON DELETE RESTRICT from 000081, SET NULL before) and the classification columns that scope matches | [[data-tickets]] |
 | `settings` | `ticket_scope_enforced` and `available_queue_roles` as rows | [[settings-keys]] |
 
 Facts a rebuilder needs from the migrations:
 
 - `groups.name` is `TEXT NOT NULL UNIQUE`, compared exactly as written. (src: backend/internal/database/migrations/000001_init.up.sql:60)
 - `group_members` has the composite primary key `(group_id, user_id)`, both columns cascade on delete. Migration 000021 adds an index on `user_id`, because the scope lookup for each page otherwise took 105 ms in the migration's own measurement. (src: backend/internal/database/migrations/000001_init.up.sql:67) (src: backend/internal/database/migrations/000021_search_indexes.up.sql:36)
-- `tickets.assignee_group_id` is `ON DELETE SET NULL`. (src: backend/internal/database/migrations/000001_init.up.sql:120)
+- `tickets.assignee_group_id` is `ON DELETE RESTRICT` from 000081 (`SET NULL` in 000001). (src: backend/internal/database/migrations/000001_init.up.sql:120)
 
 ## Rules
 
