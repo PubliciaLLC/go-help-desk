@@ -1145,6 +1145,9 @@ func (s *Server) ssoSettingsWarning(ctx context.Context, body map[string]json.Ra
 		if err := unmarshalSetting(raw, "saml_metadata_url", &c.MetadataURL); err != nil {
 			return "", err
 		}
+		if msg := metadataURLRefusal("saml_metadata_url", c.MetadataURL); msg != "" {
+			return "", fmt.Errorf("%w: %s", user.ErrValidation, msg)
+		}
 	}
 	if raw, ok := body[admin.KeySAMLMetadataXML]; ok {
 		if err := unmarshalSetting(raw, "saml_metadata_xml", &c.MetadataXML); err != nil {

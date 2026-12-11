@@ -449,16 +449,16 @@ func TestGetSAMLConfig_WithNoCertificate(t *testing.T) {
 // behave the same way.
 func TestSaveSAMLConfig_MetadataFailureIsNotEchoed(t *testing.T) {
 	const marker = "INTERNAL-ONLY: aws_secret_access_key=PROBE-SECRET-42"
-	forbidden := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	forbidden := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = w.Write([]byte(marker))
 	}))
 	defer forbidden.Close()
-	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	page := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("<html><body>INTERNAL-PAGE</body></html>"))
 	}))
 	defer page.Close()
-	dead := httptest.NewServer(http.NotFoundHandler())
+	dead := httptest.NewTLSServer(http.NotFoundHandler())
 	deadURL := dead.URL
 	dead.Close()
 
@@ -481,7 +481,7 @@ func TestSaveSAMLConfig_MetadataFailureIsNotEchoed(t *testing.T) {
 			res, body := putSAML(t, sess, map[string]any{"metadata_url": tc.url})
 			require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 			require.Contains(t, string(body), sentence)
-			for _, leak := range append(tc.leak, strings.TrimPrefix(tc.url, "http://")) {
+			for _, leak := range append(tc.leak, strings.TrimPrefix(tc.url, "https://")) {
 				require.NotContains(t, string(body), leak)
 			}
 		})

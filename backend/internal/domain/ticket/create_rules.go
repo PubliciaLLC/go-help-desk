@@ -114,7 +114,8 @@ func withWarnings(x any, ws []Warning) ([]byte, error) {
 	if _, dup := keys["warnings"]; dup {
 		return nil, errors.New(`a created ticket already has a "warnings" key`)
 	}
-	out := make([]byte, 0, len(b)+len(w)+16)
+	// append sizes the slice: no capacity is computed from the inputs.
+	var out []byte
 	out = append(out, b[:len(b)-1]...)
 	if len(b) > 2 {
 		out = append(out, ',')
