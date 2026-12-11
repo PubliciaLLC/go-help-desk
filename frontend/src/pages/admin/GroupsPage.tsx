@@ -10,7 +10,7 @@ import {
   removeGroupMember,
 } from '@/api/admin'
 import { listAllUsers } from '@/api/admin'
-import { extractError } from '@/api/client'
+import { extractError, extractErrorCode } from '@/api/client'
 import { Layout } from '@/components/Layout'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
@@ -18,7 +18,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Select } from '@/components/ui/select'
-import { PlusIcon, Trash2Icon, UsersIcon, PencilIcon, XIcon, CheckIcon } from 'lucide-react'
+import { PlusIcon, Trash2Icon, UsersIcon, PencilIcon, XIcon, CheckIcon, ArchiveIcon, ArchiveRestoreIcon } from 'lucide-react'
 import type { Group, User } from '@/api/types'
 
 // ── Inline editable group name ────────────────────────────────────────────────
@@ -182,14 +182,25 @@ function MembersPanel({ group, allUsers }: { group: Group; allUsers: User[] }) {
 
 // ── Group row ─────────────────────────────────────────────────────────────────
 
-function GroupRow({ group, allUsers, onDelete }: { group: Group; allUsers: User[]; onDelete: () => void }) {
+// An archived group keeps its tickets and members; it is greyed and labelled.
+// Archiving asks first (it changes what can be assigned); restoring does not.
+function GroupRow({ group, allUsers, onArchive, onRestore, onDelete }: {
+  group: Group
+  allUsers: User[]
+  onArchive: () => void
+  onRestore: () => void
+  onDelete: () => void
+}) {
   const [expanded, setExpanded] = useState(false)
 
   return (
-    <Card>
+    <Card data-archived={!group.active} className={group.active ? '' : 'opacity-70'}>
       <CardHeader className="py-3 px-4">
         <div className="flex items-center justify-between gap-3">
-          <GroupNameEditor group={group} onSaved={() => {}} />
+          <div className="flex min-w-0 items-center gap-2">
+            <GroupNameEditor group={group} onSaved={() => {}} />
+            {!group.active && <span className="rounded bg-muted-strong px-1.5 py-0.5 text-xs text-fg">Archived</span>}
+          </div>
           <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => setExpanded((v) => !v)}
@@ -198,6 +209,15 @@ function GroupRow({ group, allUsers, onDelete }: { group: Group; allUsers: User[
               <UsersIcon className="h-3.5 w-3.5" />
               Members
             </button>
+            {group.active ? (
+              <button onClick={onArchive} className="text-fg-faint hover:text-warning-fg" title="Archive group">
+                <ArchiveIcon className="h-4 w-4" />
+              </button>
+            ) : (
+              <button onClick={onRestore} className="text-fg-faint hover:text-success-fg" title="Restore group">
+                <ArchiveRestoreIcon className="h-4 w-4" />
+              </button>
+            )}
             <button
               onClick={onDelete}
               className="text-fg-faint hover:text-danger-fg"
@@ -225,6 +245,7 @@ export function GroupsPage() {
   const [newDesc, setNewDesc] = useState('')
   const [formError, setFormError] = useState('')
   const [pendingDelete, setPendingDelete] = useState<Group | null>(null)
+  const [pendingArchive, setPendingArchive] = useState<Group | null>(null)
 
   const { data: groups = [], isLoading } = useQuery({
     queryKey: ['groups'],
@@ -261,6 +282,18 @@ export function GroupsPage() {
     },
   })
 
+  const activeMutation = useMutation({
+    mutationFn: ({ id, active }: { id: string; active: boolean }) => updateGroup(id, { active }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['groups'] })
+      setPendingArchive(null)
+    },
+  })
+
+  // A group a ticket holds is refused (409 group_in_use): the dialog then offers
+  // to archive it instead, which is the way out the server points to.
+  const inUse = deleteMutation.isError && extractErrorCode(deleteMutation.error) === 'group_in_use'
+
   return (
     <Layout>
       <div className="space-y-6">
@@ -270,7 +303,7 @@ export function GroupsPage() {
 
         <p className="text-sm text-fg-faint">
           Groups are named pools of staff members. Tickets can be assigned to a group; any member
-          can view and act on those tickets.
+          can view and act on those tickets. A group that tickets hold is archived rather than deleted.
         </p>
 
         {/* Create form */}
@@ -309,6 +342,10 @@ export function GroupsPage() {
           </CardContent>
         </Card>
 
+        {activeMutation.isError && !pendingArchive && (
+          <p role="alert" className="text-sm text-danger-fg">{extractError(activeMutation.error)}</p>
+        )}
+
         {/* Group list */}
         {isLoading ? (
           <p className="text-sm text-fg-faint">Loading…</p>
@@ -321,6 +358,8 @@ export function GroupsPage() {
                 key={g.id}
                 group={g}
                 allUsers={allUsers}
+                onArchive={() => setPendingArchive(g)}
+                onRestore={() => activeMutation.mutate({ id: g.id, active: true })}
                 onDelete={() => setPendingDelete(g)}
               />
             ))}
@@ -328,14 +367,38 @@ export function GroupsPage() {
         )}
       </div>
       <ConfirmDialog
+        open={pendingArchive !== null}
+        onOpenChange={(open) => { if (!open) { setPendingArchive(null); activeMutation.reset() } }}
+        error={activeMutation.isError ? extractError(activeMutation.error) : undefined}
+        title={`Archive group "${pendingArchive?.name ?? ''}"?`}
+        description="It can no longer be given new tickets, and new tickets are no longer routed to it. Tickets it already has keep it, including open ones; its members can still see and work them. You can restore it at any time."
+        confirmLabel="Archive group"
+        destructive={false}
+        isPending={activeMutation.isPending}
+        onConfirm={() => { if (pendingArchive) activeMutation.mutate({ id: pendingArchive.id, active: false }) }}
+      />
+      <ConfirmDialog
         open={pendingDelete !== null}
         onOpenChange={(open) => { if (!open) { setPendingDelete(null); deleteMutation.reset() } }}
         error={deleteMutation.isError ? extractError(deleteMutation.error) : undefined}
         title={`Delete group "${pendingDelete?.name ?? ''}"?`}
-        description="Members will be unassigned and tickets currently routed to this group will need to be reassigned."
-        confirmLabel="Delete group"
+        description={inUse
+          ? 'Tickets hold this group, so it cannot be deleted. Archive it instead: its tickets keep it, and it is no longer offered for new ones.'
+          : 'Only a group that no ticket holds can be deleted. Its members and category links go with it.'}
+        confirmLabel={inUse ? 'Archive instead' : 'Delete group'}
+        destructive={!inUse}
         isPending={deleteMutation.isPending}
-        onConfirm={() => { if (pendingDelete) deleteMutation.mutate(pendingDelete.id) }}
+        onConfirm={() => {
+          if (!pendingDelete) return
+          if (inUse) {
+            // Archive instead: hand over to the archive dialog for this group.
+            setPendingArchive(pendingDelete)
+            setPendingDelete(null)
+            deleteMutation.reset()
+            return
+          }
+          deleteMutation.mutate(pendingDelete.id)
+        }}
       />
     </Layout>
   )

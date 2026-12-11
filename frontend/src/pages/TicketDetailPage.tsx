@@ -145,7 +145,7 @@ function AssigneePanel({ ticketId, assigneeUserId, assigneeGroupId, users, haveS
         ) : currentGroup ? (
           <span className="inline-flex items-center gap-1 font-medium">
             <span className="h-2 w-2 rounded-full bg-chart-blue" />
-            {currentGroup.name}
+            {currentGroup.name}{currentGroup.active ? '' : ' (archived)'}
           </span>
         ) : assigneeUserId && haveStaffList ? (
           // Assigned to somebody who is not in the list of people work can be
@@ -204,7 +204,7 @@ function AssigneePanel({ ticketId, assigneeUserId, assigneeGroupId, users, haveS
             ? staffUsers.map((u) => (
                 <option key={u.id} value={u.id}>{u.display_name}</option>
               ))
-            : groups.map((g) => (
+            : groups.filter((g) => g.active).map((g) => (
                 <option key={g.id} value={g.id}>{g.name}</option>
               ))}
         </Select>

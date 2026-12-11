@@ -555,7 +555,7 @@ export const LONG_EMAIL = 'e'.repeat(60) + '.' + 'f'.repeat(60) + '@' + 'g'.repe
 
 export const SAML_CERT = '-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUQ0hlYXBlc3RDZXJ0\n-----END CERTIFICATE-----\n'
 
-const LONG_GROUP = { id: 'grp-1', name: LONG_NAME, description: LONG_DESC }
+const LONG_GROUP = { id: 'grp-1', name: LONG_NAME, description: LONG_DESC, active: true }
 
 // ── Site icon (#708) ─────────────────────────────────────────────────────────
 
@@ -668,7 +668,7 @@ export async function mockAdminApi(
   const n = opts.short ? 'Short' : LONG_NAME
   const d = opts.short ? 'Short' : LONG_DESC
   const u = opts.short ? 'https://x.example.com/h' : LONG_ADMIN_URL
-  const group = { id: 'grp-1', name: n, description: d }
+  const group = { id: 'grp-1', name: n, description: d, active: true }
   const byPath: Record<string, unknown> = {
     '/api/v1/admin/users': opts.short ? [SHORT_USER] : [LONG_USER],
     [`/api/v1/admin/users/${LONG_USER.id}`]: LONG_USER,
