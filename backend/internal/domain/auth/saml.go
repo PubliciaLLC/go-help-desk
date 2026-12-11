@@ -305,8 +305,8 @@ func fetchIdPMetadata(ctx context.Context, rawURL string, client *http.Client, h
 		// The default policy follows a redirect to http, which would put the
 		// trust anchor back in the clear, and whoever is on that path could swap
 		// the signing certificate. An https URL never gets that, at any load. The
-		// refusal names the host and says what to change; it does not echo the
-		// redirect target, which may carry anything. A stored http URL keeps the
+		// refusal names the host and says what to change. No response carries the
+		// redirect target; the log may, because the client's error does. A stored http URL keeps the
 		// default policy, as it always has.
 		c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 			if req.URL.Scheme != "https" {

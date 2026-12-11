@@ -50,7 +50,7 @@ func TestInitSAML_AStoredHTTPSURLThatRedirectsToHTTPIsRefused(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, logs.String(), u.Host, "the log must name the metadata URL's host")
 	require.Contains(t, logs.String(), "redirects to http", "the log must say what went wrong")
-	require.Contains(t, logs.String(), "change", "the log must say what to change")
+	require.Contains(t, logs.String(), "final https address", "the log must say what to change")
 
 	got := samlRequiredNotLoaded(t, sess)
 	require.Equal(t, map[string]any{"reason": "not_loaded"}, got, "the security warnings must show SAML is not loaded")
@@ -75,7 +75,6 @@ func TestSaveSAMLConfig_AnHTTPSURLThatRedirectsToHTTPIsNotFollowed(t *testing.T)
 
 // TestRefreshSAML_ARetryWithNothingLoadedRefusesARedirectToHTTP: an IdP that is
 // down at boot leaves nothing loaded, and the hourly tick retries the stored
-// is down at boot leaves nothing loaded, and the hourly tick retries the stored
 // URL as a save does. It refuses the redirect to http, as every load does.
 func TestRefreshSAML_ARetryWithNothingLoadedRefusesARedirectToHTTP(t *testing.T) {
 	h, cleanup := newHarness(t)
