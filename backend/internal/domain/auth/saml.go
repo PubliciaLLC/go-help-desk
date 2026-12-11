@@ -105,10 +105,9 @@ type SAMLConfig struct {
 	// CertPEM and KeyPEM are the PEM-encoded SP signing certificate and private key.
 	CertPEM []byte
 	KeyPEM  []byte
-	// HTTPSOnly refuses a metadata URL that is not https, and a redirect that
-	// leaves https, so nothing is fetched. For the periodic refresh, which runs
-	// unattended and may swap what the SP trusts; a save by an administrator
-	// does not set it.
+	// HTTPSOnly refuses a metadata URL that is not https, so nothing is fetched.
+	// For the periodic refresh, which runs unattended and may swap what the SP
+	// trusts.
 	HTTPSOnly bool
 	// HTTPClient fetches the metadata URL. Nil means a client with
 	// metadataFetchTimeout. Tests give one that trusts their TLS server.
@@ -302,12 +301,16 @@ func fetchIdPMetadata(ctx context.Context, rawURL string, client *http.Client, h
 		copied := *client
 		c = &copied
 	}
-	if httpsOnly {
+	if metadataURL.Scheme == "https" {
 		// The default policy follows a redirect to http, which would put the
-		// trust anchor back in the clear.
+		// trust anchor back in the clear, and whoever is on that path could swap
+		// the signing certificate. An https URL never gets that, at any load. The
+		// refusal names the host and says what to change. No response carries the
+		// redirect target; the log may, because the client's error does. A stored http URL keeps the
+		// default policy, as it always has.
 		c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 			if req.URL.Scheme != "https" {
-				return errors.New("the IdP metadata URL redirected away from https")
+				return fmt.Errorf("the IdP metadata URL on %s redirects to %s, which is not https: an https metadata URL must not redirect to http, so change the saved metadata URL to its final https address", metadataURL.Host, req.URL.Scheme)
 			}
 			if len(via) >= 10 {
 				return errors.New("stopped after 10 redirects")

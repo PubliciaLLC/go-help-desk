@@ -317,7 +317,8 @@ func TestRefreshSAML_DoesNothingForAnHTTPURLAndSaysWhy(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
-	idp := newFakeIdP(t, h.cfgBaseURL()+"/api/v1/auth/saml/acs")
+	// A stored legacy URL: only a 1.2 install, or the database, can hold an http one.
+	idp := newPlainFakeIdP(t, h.cfgBaseURL()+"/api/v1/auth/saml/acs")
 	require.NoError(t, h.adminSvc.SetSAMLConfig(ctx, idp.srv.URL, validSAMLCert, validSAMLKey))
 	h.srv.InitSAML(ctx)
 	sess := adminSession(t, h)
@@ -459,7 +460,7 @@ func TestRefreshSAML_AFailedSettingsReadKeepsTheLiveConfiguration(t *testing.T) 
 func certlessIdP(t *testing.T) *httptest.Server {
 	t.Helper()
 	var srv *httptest.Server
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		md := saml.EntityDescriptor{
 			EntityID: srv.URL + "/idp",
 			IDPSSODescriptors: []saml.IDPSSODescriptor{{

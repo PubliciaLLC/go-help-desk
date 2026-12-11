@@ -110,14 +110,18 @@ connections ([[secrets-and-crypto]]).
     identity provider on a private network is normal. It is bounded by a 15-second
     timeout and a 4 MiB body cap, and the save handler tells the administrator only
     that the metadata could not be loaded, not the fetch error. (src: backend/internal/domain/auth/saml.go#fetchIdPMetadata) The same rule is pinned for SAML by `TestSaveSAMLConfig_MetadataFailureIsNotEchoed` in `handler_admin_saml_spcert_test.go`. (src: backend/internal/domain/auth/saml.go#maxMetadataBytes) (src: backend/internal/server/handler_admin_sso.go#Server.handleSaveSAMLConfig) (spec: DESIGN.md, section "Other protections") (spec: DESIGN.md, section "Small items")
-11. A load that an administrator chose fetches an `http` metadata URL as given and
-    follows redirects with Go's default policy. The loads are the save (`PUT /admin/saml`,
+11. A load that an administrator chose fetches the URL as given. A save refuses a URL that
+    is not `https` (rule 30 of the SAML handbook page), before anything is fetched. On every load (a
+    save, the `PATCH /admin/settings` reload, the hourly refresh and start-up), an `https` URL
+    refuses a redirect away from `https` or past 10 redirects, so an `https` URL that redirects to
+    `http` is not loaded and SAML stays off until the redirect stops or an administrator fixes the URL (the upgrade note
+    says so). An `http` URL saved by an earlier version is still fetched at start-up and at the
+    reloads, following redirects with Go's default policy, and the `http_url` warning asks for `https`. The loads are the save (`PUT /admin/saml`,
     `handleSaveSAMLConfig`), the `PATCH /admin/settings` door (`reloadSSOAfterSettings`),
     start-up (`InitSAML`), and the hourly `RefreshSAML` when nothing is loaded yet or the
-    stored settings differ from the ones the running middleware was built from. Only the
-    unattended re-read of unchanged settings (the other branch of `RefreshSAML`) is
-    limited: it does nothing for a URL that is not `https`, and its fetch refuses a
-    redirect away from `https` or past 10 redirects. (src: backend/internal/domain/auth/saml.go#SAMLConfig.HTTPSOnly) (src: backend/internal/server/server.go#Server.RefreshSAML) (src: backend/internal/server/server.go#Server.reloadSAMLLocked)
+    stored settings differ from the ones the running middleware was built from. The unattended
+    re-read of unchanged settings (the other branch of `RefreshSAML`) also refuses an
+    `http` URL without fetching it. (src: backend/internal/domain/auth/saml.go#SAMLConfig.HTTPSOnly) (src: backend/internal/server/server.go#Server.RefreshSAML) (src: backend/internal/server/server.go#Server.reloadSAMLLocked)
 12. OIDC discovery, the key set fetch and the token exchange are not address-guarded,
     for the same reason, and each is bounded by 15 seconds. Discovery and the key set read at most 1 MiB; the token exchange's response is read by `golang.org/x/oauth2`, which stops at 1 MiB. The save routes tell the administrator only that the provider could not be reached, not the error. (src: backend/internal/domain/auth/oidc.go#NewOIDCProvider) (src: backend/internal/domain/auth/oidc.go#oidcFetchTimeout)
 13. Reputation lookups go only to each provider's fixed `https` base URL (VirusTotal,

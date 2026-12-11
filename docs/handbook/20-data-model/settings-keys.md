@@ -179,7 +179,7 @@ Policy: (src: backend/internal/domain/admin/settings.go#settingPolicy). Validati
 | Key | Value and PATCH check | Absent reads as | Writer, dump | Read by | Owner |
 |---|---|---|---|---|---|
 | `saml_enabled` | boolean; a string or null is refused | `false` (seeded `false`) | step-up, shown | `Service.SAMLEnabled` | [[saml]] |
-| `saml_metadata_url` | string; a null or a wrong type is refused (`bad_request`). The SSO guard also runs (see below) | `""` | step-up, shown | `Service.GetSAMLConfig`, `Service.SAMLSettings` | [[saml]] |
+| `saml_metadata_url` | string; a null, a wrong type, or a non-empty value that is not an https URL is refused (`bad_request`). The SSO guard also runs (see below) | `""` | step-up, shown | `Service.GetSAMLConfig`, `Service.SAMLSettings` | [[saml]] |
 | `saml_metadata_xml` | string; a null or a wrong type is refused (`bad_request`). The XML is parsed and refused when it does not parse or is too large (see below) | `""` | step-up, shown | `Service.SAMLSettings`, `Service.GetSAMLMetadataXML` | [[saml]] |
 | `saml_cert_pem` | string; a null or a wrong type is refused (`bad_request`). The SSO guard also runs (see below). Written with `saml_key_pem` by `Store.SetSAMLSPPair` | `""` | step-up, shown | `Service.GetSAMLConfig` | [[saml]] |
 | `saml_key_pem` | string, write-only secret | not set | step-up, flag | `Service.GetSAMLConfig` | [[saml]] |
@@ -199,6 +199,7 @@ Policy: (src: backend/internal/domain/admin/settings.go#settingPolicy). Validati
 
 **The SSO guard.** `ssoSettingsWarning` runs when the body names any of `saml_metadata_url`, `saml_metadata_xml`, `saml_cert_pem` or `saml_key_pem`, or any of `oidc_enabled`, `oidc_issuer_url`, `oidc_client_id` or `oidc_client_secret`. It does not run for `oidc_redirect_url` or for `saml_enabled`. It type-checks each of those keys in the body, and a null or a wrong type is `400 bad_request`. Then it refuses, always with `400 bad_request`:
 
+- A non-empty `saml_metadata_url` that is not an https URL (`bad_request`, naming `saml_metadata_url`).
 - SAML metadata given both as a URL and as XML, or XML that does not parse or is too large. The refusal text is the one the dedicated SAML endpoint gives, but the PATCH answers with the `bad_request` code, not that endpoint's codes (`saml_metadata_conflict`, `invalid_saml_metadata`, `saml_metadata_too_large`).
 - `oidc_enabled` true with a blank issuer URL, client id or client secret.
 - A change that leaves every active administrator without a way to sign in (`user.ErrWouldOrphanInstance`). When only some administrators would be left without one, the save goes ahead and the response carries a warning that names them.

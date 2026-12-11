@@ -240,7 +240,7 @@ func (s *Server) samlIdPCertificateWarning() *samlIdPCertStatus {
 func (s *Server) reloadSSOAfterSettings(ctx context.Context, body map[string]json.RawMessage) string {
 	var warning string
 	if touchesSAML(body) {
-		if err := s.reloadSAML(ctx); err != nil {
+		if err := s.reloadSAML(ctx, samlLoadSaved); err != nil {
 			slog.Error("SAML reload after a settings change failed", "error", err)
 			warning = "SAML config saved, but the identity provider metadata could not be loaded. Check the metadata URL and the server log."
 		}
@@ -394,6 +394,13 @@ func (s *Server) handleSaveSAMLConfig(w http.ResponseWriter, r *http.Request) {
 			"regenerate_cert cannot be combined with cert_pem or key_pem")
 		return
 	}
+	// An https URL only, and before the lock, the merge, the generation and any fetch.
+	if body.MetadataURL != nil {
+		if msg := metadataURLRefusal("metadata_url", *body.MetadataURL); msg != "" {
+			Error(w, http.StatusBadRequest, "invalid_url", msg)
+			return
+		}
+	}
 
 	ctx := r.Context()
 
@@ -466,7 +473,7 @@ func (s *Server) handleSaveSAMLConfig(w http.ResponseWriter, r *http.Request) {
 	// Built against the CANDIDATE fields, before anything is persisted — same
 	// reasoning as handleSaveOIDCConfig: the guard needs to know whether SAML
 	// will really answer, not just whether the fields are non-empty.
-	reachable, mw, commit, buildErr := s.buildSAMLMiddleware(ctx, c)
+	reachable, mw, commit, buildErr := s.buildSAMLMiddleware(ctx, c, samlLoadSaved)
 
 	warning, err := s.refuseIfOrphaning(ctx, reachable, s.oidcReachableNow())
 	if err != nil {

@@ -33,11 +33,12 @@ An install whose `BASE_URL` is not what people type in the address bar is **lock
 #### Before you upgrade (From 1.2 unless marked)
 
 1. **Check `BASE_URL`** (above).
-2. **Have every administrator who signs in only through single sign-on add an authenticator app or a passkey first, on 1.2, before you upgrade.** After the upgrade, adding either one needs a proof of identity from the last 15 minutes (see *Confirm it's you*), and an administrator whose identity provider does not send the time of authentication cannot give one. The way out is then another administrator, or the operator running `server unlock <email>` on the server. The notice on that person's Account page ("Add an authenticator app or a passkey, so you can confirm it's you if your identity provider is unavailable") shows the same circle after the upgrade: it asks for something the person may be unable to do. Do it beforehand.
-3. **Run the key query** (below) to see whose API keys the upgrade deletes, and move those scripts to an account that keeps its keys.
-4. **Stop every 1.2 replica before the first 1.3.0 one migrates** (migration 000073, below). Two versions must not serve at once across it.
-5. **List your own reverse proxies** in `TRUSTED_PROXIES` if you want per-address limits to see real clients (below), and set `SETUP_TOKEN` if the install is not yet configured and reachable.
-6. Read the rest of this section against your scripts and receivers.
+2. **If you use SAML with a metadata URL, check that the URL does not redirect to `http`.** Run `curl -sSL -o /dev/null -D - "<your metadata URL>"`, which sends a GET like the server and prints the headers of every hop, and look for any `http://` Location header, in any letter case. Any such header is the problem: on 1.3.0 an `https` metadata URL that redirects to `http` stops loading, at start-up as well as on save, and SAML sign-in stays unavailable after the first restart until an administrator fixes the URL. Before you upgrade, change the URL to the final `https://` address (or paste the metadata XML). Who can still sign in in the meantime depends on "Require SAML"; see *SAML: the identity provider's metadata URL must be https* below.
+3. **Have every administrator who signs in only through single sign-on add an authenticator app or a passkey first, on 1.2, before you upgrade.** After the upgrade, adding either one needs a proof of identity from the last 15 minutes (see *Confirm it's you*), and an administrator whose identity provider does not send the time of authentication cannot give one. The way out is then another administrator, or the operator running `server unlock <email>` on the server. The notice on that person's Account page ("Add an authenticator app or a passkey, so you can confirm it's you if your identity provider is unavailable") shows the same circle after the upgrade: it asks for something the person may be unable to do. Do it beforehand.
+4. **Run the key query** (below) to see whose API keys the upgrade deletes, and move those scripts to an account that keeps its keys.
+5. **Stop every 1.2 replica before the first 1.3.0 one migrates** (migration 000073, below). Two versions must not serve at once across it.
+6. **List your own reverse proxies** in `TRUSTED_PROXIES` if you want per-address limits to see real clients (below), and set `SETUP_TOKEN` if the install is not yet configured and reachable.
+7. Read the rest of this section against your scripts and receivers.
 
 #### What an existing install or script sees (From 1.2 unless marked)
 
@@ -693,6 +694,49 @@ Two requests that used to succeed now fail.
 - **`PATCH /api/v1/admin/users/{id}` with `reset_mfa: true` on your own account answers `409 own_account`**, and nothing in the request is applied. The user page no longer offers Reset MFA or Remove on your own account. Manage your own authenticator and passkeys from the Account page; another administrator, or `reset-factors` on the server, resets yours. `reset_mfa: false` and every other edit of your own account are unchanged.
 
 What to check: a script that clears an administrator's own MFA through the API now gets `409`; use another administrator or the server command.
+
+### SAML: the identity provider's metadata URL must be https (From 1.2)
+
+Saving a SAML metadata URL that is not `https://` is now refused, before anything is fetched:
+`PUT /api/v1/admin/saml` answers `400 invalid_url` and `PATCH /api/v1/admin/settings`
+(`saml_metadata_url`) answers `400 bad_request`, each with a message that says the URL must be
+https. `ftp:`, `file:` and `gopher:` URLs, which were saved and then failed to load, are refused
+the same way. An `https` URL never follows a redirect to `http`: not on a save, not on the hourly refresh, and not at start-up either.
+
+- **What you see after the upgrade: an `https` metadata URL that redirects to `http` stops
+  loading, and that includes start-up.** The redirect is refused on every fetch, because the
+  cleartext leg would let someone on the path swap the signing certificate. After the first
+  restart on 1.3.0 the server starts with SAML off, and **SAML sign-in is unavailable until an
+  administrator fixes the URL**. This does not turn password sign-in back on for everyone. Who
+  can still sign in depends on "Require SAML for staff and users":
+  - **Switch on:** staff and requesters cannot sign in at all. A correct password is answered
+    `401 invalid_credentials`, and an OIDC sign-in is refused with `saml_required`.
+    Administrators keep password and OIDC sign-in and should fix the URL. The security
+    warnings show SAML as not loaded, and the server problems bar shows a red notice.
+  - **Switch off:** anyone with a password or OIDC keeps signing in that way. Nothing appears
+    in the security warnings; only the server log shows that SAML did not load.
+  - An administrator who signs in only through SAML has no other way in while SAML is not
+    loaded, whatever the switch says. Another administrator can fix the URL, or the operator can
+    run `server unlock <email>` on the server. It replaces the account's password with a
+    generated one, prints it, and sets the account to change its password at the next
+    sign-in.
+
+  Check before you upgrade (step 2 above): run `curl -sSL -o /dev/null -D - "<metadata URL>"`
+  and look for any `http://` Location header, in any letter case.
+- A stored `http` URL keeps loading at start-up, and the security warnings already say "SAML
+  metadata is not refreshed automatically" for it. **But the next time anyone saves the SAML
+  settings in the web interface, the save is refused until a stored `http` URL is https**,
+  because the form always sends the URL. The identity provider's certificate rollover needs that
+  form save (regenerating the help desk's own certificate alone is not refused), so change the
+  URL before you need it.
+- **What to do:** use your identity provider's https metadata address (every hosted provider
+  publishes one), or paste the metadata XML instead. If your provider serves metadata only over
+  plain http on a private network, download the XML and paste it. If the https address redirects
+  to `http`, the help desk will not load it, at start-up or on save: point the URL at the final
+  `https` address, or paste the XML. Until you do, SAML sign-in does not work.
+- **Why:** the metadata decides which certificate the help desk trusts to sign anyone in.
+  Fetched over plain http, anyone on the path can swap it. The hourly refresh already refused
+  http for that reason; a save now does the same.
 
 ### Also breaking, described elsewhere
 
@@ -1517,11 +1561,11 @@ SELECT id, email, deleted_at FROM users WHERE email LIKE 'deleted-%@invalid' ORD
 
 - **A SAML assertion can be used once.** The library accepted the same signed response again for about 90 seconds; it is now refused (`403`) on its second use, on every replica. An identity provider that reuses assertion IDs breaks the SAML specification and will be refused from its second sign-in. If the database cannot record the assertion, sign-in fails rather than going ahead.
 - **The IdP metadata URL is read every hour,** not only at start and on save. A signing certificate your IdP removes stops being trusted by itself; a *new* signing certificate is never applied by the refresh (see below), so a certificate rollover needs one administrator re-save. Pasted XML is never refreshed: paste the new metadata when your IdP changes its signing certificate. Because this runs unattended and decides which certificate can sign people in, it is limited:
-  - **https only.** An `http://` metadata URL is never refreshed (and a redirect away from https is refused). Administrators see a warning ("SAML metadata is not refreshed automatically"); use an `https://` URL. Saving and loading an http URL by hand is unchanged.
+  - **https only.** An `http://` metadata URL is never refreshed (and a redirect away from https is refused). Administrators see a warning ("SAML metadata is not refreshed automatically"); use an `https://` URL. Saving an http URL is now refused (see *SAML: the identity provider's metadata URL must be https* under Breaking changes); one stored before the upgrade still loads.
   - **Same EntityID.** Refreshed metadata for a different entity ID is not applied.
   - **A new signing certificate is never applied by the refresh.** The refresh applies metadata only if its signing certificates are the ones in use or fewer (a removed certificate stops being trusted on its own). If the metadata adds a certificate, whether beside the old one or replacing it, nothing from it is applied, SAML keeps working on the saved configuration, and administrators see a red notice: "The identity provider published a new signing certificate. Re-save the SAML settings to trust it", with the new certificate's SHA-256 fingerprint and expiry to compare with your identity provider's. Saving the SAML settings again (Admin → System → Authentication, SAML) trusts it. **So a certificate rollover needs one administrator re-save after your identity provider publishes the new certificate, and before the old one expires** (the expiry banner starts 30 days ahead).
   - **Fetched metadata with no signing certificate, or one that cannot be read, is not loaded** (the library would fail every sign-in), at startup, on a manual save and on the hourly refresh, as pasted XML always was. The hourly refresh keeps the running configuration and administrators see a notice; saving such a URL by hand saves it, warns that the metadata could not be loaded, and keeps the running configuration.
-  - A change you saved on another replica is loaded within the hour without these tests, since it is your own change. If your IdP was unreachable when the server started, each hourly tick retries the load the way startup did.
+  - A change you saved on another replica is loaded within the hour without these tests, since it is your own change. If your IdP was unreachable when the server started, each hourly tick retries the load as a save does. An `https` URL that redirects to `http` is refused on every load, so it stays unloaded until the redirect stops or an administrator saves the final `https` address. Once the IdP or proxy stops redirecting, the next hourly retry or a restart loads it (see *SAML: the identity provider's metadata URL must be https*).
   - A database read that fails during the hourly tick leaves SAML as it is.
   - A SAML save can wait up to 15 seconds once an hour while the refresh fetches your metadata.
 - **Reloads no longer race.** Saving SAML or OIDC settings, the settings PATCH and the hourly refresh take turns, so a slow older reload cannot overwrite a newer save.
@@ -1654,7 +1698,7 @@ The line carries `from` and `to` fields as well. Use it to check that an upgrade
 ## Upgrade steps
 
 1. **Check `BASE_URL`, then take a database backup, and keep `SESSION_SECRET` safe apart from it** (see *Secrets at rest*). `BASE_URL` must be exactly the address people type in the browser, or every browser write is refused, sign-in included (see *API hardening* at the top of Breaking changes). Have every administrator who signs in only through single sign-on add an authenticator app or a passkey **before** you upgrade, and run the pre-upgrade key query from *Keys follow their owner*. Stop every 1.2 replica before the first 1.3.0 one starts. **Take a database backup.** If the server generates its JWT signing key (`JWT_SECRET` unset, shorter than 32 bytes, or an example value), the key is stored in the database, so every backup contains it: protect backups accordingly.
-2. **Check your scripts and receivers against Breaking changes.** In particular: any POST with a JSON body that does not send `Content-Type: application/json`, any misspelt field; any cookie-jar script that runs more than 15 minutes (call `POST /api/v1/me/reauth` first); anything that uses an API key to change settings, statuses, the logo, plugins, OAuth clients or webhooks; any webhook receiver that should verify the V2 signature and then require it; anything that uses an API key to create keys or OAuth clients, write users or groups, set passwords or change emails; any key-creating script that sends no `expires_at`; any raw-JSON webhook receiver that reads more than ids; any SMTP setup that sends a password without TLS or sets `SMTP_USER` against a server with no AUTH; any script that files or reclassifies tickets into an archived category, type or item; any script that creates tickets in a category with a required custom field, or attaches one field at more than one level of a category; any requester-role script that edits custom fields, reads links, or reads `assignee_user_id` or `author_id`; any MCP client that reads `subject` or any other string as plain text, sends an argument a tool does not declare, or passes `source_channel`; any script that sends an unknown `scope` to `GET /tickets`; any requester-role script that sets `priority` on `POST /tickets`; any MCP client that reads `description` from `list_tickets` rows (send `include_description: true`) or sends `limit: 0` or a wrong-typed argument.
+2. **Check your scripts and receivers against Breaking changes.** In particular: any POST with a JSON body that does not send `Content-Type: application/json`, any misspelt field; any cookie-jar script that runs more than 15 minutes (call `POST /api/v1/me/reauth` first); anything that uses an API key to change settings, statuses, the logo, plugins, OAuth clients or webhooks; any webhook receiver that should verify the V2 signature and then require it; anything that uses an API key to create keys or OAuth clients, write users or groups, set passwords or change emails; any key-creating script that sends no `expires_at`; any raw-JSON webhook receiver that reads more than ids; any SMTP setup that sends a password without TLS or sets `SMTP_USER` against a server with no AUTH; any SAML configuration whose IdP metadata URL is `http://` (change it to https, or paste the XML); any script that files or reclassifies tickets into an archived category, type or item; any script that creates tickets in a category with a required custom field, or attaches one field at more than one level of a category; any requester-role script that edits custom fields, reads links, or reads `assignee_user_id` or `author_id`; any MCP client that reads `subject` or any other string as plain text, sends an argument a tool does not declare, or passes `source_channel`; any script that sends an unknown `scope` to `GET /tickets`; any requester-role script that sets `priority` on `POST /tickets`; any MCP client that reads `description` from `list_tickets` rows (send `include_description: true`) or sends `limit: 0` or a wrong-typed argument.
 3. **Staff email:** on an upgraded install, staff email starts switched off for everyone (migration 000052); turn it on under Admin → System → Email → Notifications when ready. SLA alert mail and SLA webhook events also start off (migration 000067): turn on **SLA alerts** under Admin → System → Email → Notifications when your receivers and staff are ready (see *SLA Breach and At-Risk Alerts (#670)*).
 4. **Restart on 1.3.0** (`docker compose up -d` from the `docker/` directory). Migrations run automatically at start-up, in number order.
 5. **After the first start:** on a database with many replies, reply search comes on by itself when the background fill and index build are done (see *Search Can Include Replies (Migration 000062)*); OAuth clients fetch a new access token once if the JWT key was replaced; give each OAuth client a group before turning ticket scope enforcement on; tell people who rarely sign in that passwords on an old hash must be reset within 30 days of the first start of 1.3.0 (administrators are exempt).
