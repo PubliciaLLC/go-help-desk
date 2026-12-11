@@ -494,7 +494,8 @@ function PasskeySection() {
   function add(fromPanel: boolean) {
     if (afterVerify?.preparing) return
     setError('')
-    const held = prepared && usable ? prepared : undefined
+    // Checked now, not at render: a rotation elsewhere on the page does not re-render this section.
+    const held = prepared && registrationUsable(prepared) ? prepared : undefined
     if (fromPanel && !held) {
       void prepare()
       return

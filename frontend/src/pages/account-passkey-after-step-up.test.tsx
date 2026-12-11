@@ -205,6 +205,29 @@ describe('adding a passkey after a step-up (#632)', () => {
     expect(create).not.toHaveBeenCalled()
   })
 
+  it('a password change after the step-up makes the held options unusable at the click', async () => {
+    // The password change rotates the session in another section of the page.
+    // PasskeySection does not re-render for it, so the click must check again.
+    const user = userEvent.setup()
+    await stepUpThroughAdd(user)
+    await user.type(screen.getByLabelText('Current password'), 'old-pass-1')
+    await user.type(screen.getByLabelText('New password'), 'new-pass-2')
+    await user.type(screen.getByLabelText('Confirm new password'), 'new-pass-2')
+    await user.click(screen.getByRole('button', { name: 'Change password' }))
+    await screen.findByText('Password changed.')
+    const before = startCount()
+
+    await user.click(screen.getByRole('button', { name: 'Verified, add the passkey' }))
+    await waitFor(() => expect(startCount()).toBe(before + 1))
+    expect(create).not.toHaveBeenCalled()
+
+    const fresh = await screen.findByRole('button', { name: 'Verified, add the passkey' })
+    await waitFor(() => expect(document.activeElement).toBe(fresh))
+    fireEvent.click(fresh)
+    expect(create).toHaveBeenCalledTimes(1)
+    expect(startCount()).toBe(before + 1)
+  })
+
   it('a refusal on the click says so and keeps the button, with the same options', async () => {
     const user = userEvent.setup()
     const button = await stepUpThroughAdd(user)
