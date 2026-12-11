@@ -3623,8 +3623,8 @@ func (s *Service) UnassignForUser(ctx context.Context, actorID, userID uuid.UUID
 	return moved, err
 }
 
-// raiseUnassigned announces a ticket the bulk unassignment took off a user or a
-// group: ticket.assigned with the field cleared, webhooks only (#630, D41).
+// raiseUnassigned announces a ticket the bulk unassignment took off a user:
+// ticket.assigned with the field cleared, webhooks only (#630, D41).
 // t is the ticket after the unassignment.
 func raiseUnassigned(ch *notification.Changes, t Ticket, actorID *uuid.UUID, change notification.Change) {
 	ev := raiseOn(t, Actor{UserID: actorID}, time.Now())
