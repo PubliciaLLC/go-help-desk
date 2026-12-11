@@ -303,7 +303,7 @@ The retention sweep writes no audit entry; it logs `purged expired audit entries
 - [x] C9 related ADRs linked (0003, 0005, 0026)
 - [x] C10 open questions flagged
 - [x] C11 facts stated here
-- [ ] Feature-specific: build `audit.Redact` with the 102-key allow-list and the deny-list, and prove it with the `audit` package tests (they need no database).
+- [ ] Feature-specific: build `audit.Redact` with the 103-key allow-list and the deny-list, and prove it with the `audit` package tests (they need no database).
 - [ ] Feature-specific: build the admin view so the tests in `handler_admin_audit*_test.go` and `handler_audit_*_test.go` pass.
 - [ ] Feature-specific: build the sweep so `auditretention_test.go` and `purge_test.go` pass.
 
