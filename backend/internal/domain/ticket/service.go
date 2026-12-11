@@ -3419,6 +3419,15 @@ func (s *Service) ListStatuses(ctx context.Context) ([]Status, error) {
 	return s.statuses.ListStatuses(ctx)
 }
 
+// checkStatusText refuses a NUL in a status's name or colour: Postgres cannot
+// store the character.
+func checkStatusText(st Status) error {
+	if err := CheckFreeText("name", st.Name); err != nil {
+		return err
+	}
+	return CheckFreeText("color", st.Color)
+}
+
 // AddStatus creates a new custom status entry. The name is checked for
 // emptiness here (NOT NULL alone doesn't reject "") and for uniqueness at the
 // store, which maps the statuses_name_key violation to ErrStatusNameTaken
@@ -3432,15 +3441,6 @@ func (s *Service) ListStatuses(ctx context.Context) ([]Status, error) {
 // (and trimmed) row disagreed with it (#285). Mirrors
 // category.Service.CreateCategory, which returns the saved Category for the
 // same reason.
-// checkStatusText refuses a NUL in a status's name or colour: Postgres cannot
-// store the character.
-func checkStatusText(st Status) error {
-	if err := CheckFreeText("name", st.Name); err != nil {
-		return err
-	}
-	return CheckFreeText("color", st.Color)
-}
-
 func (s *Service) AddStatus(ctx context.Context, st Status) (Status, error) {
 	st.Name = strings.TrimSpace(st.Name)
 	if st.Name == "" {

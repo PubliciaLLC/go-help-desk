@@ -199,7 +199,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 
 	// A token holding a claim the help desk cannot store is a token it cannot
 	// use. Decided here, with the signature and nonce checks above, so nothing
-	// is looked up or written for it on any path below (J1).
+	// is looked up or written for it on any path below.
 	if !storableClaims(claims) {
 		fail("invalid_id_token")
 		return

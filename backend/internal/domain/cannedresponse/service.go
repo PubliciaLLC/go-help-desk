@@ -51,8 +51,6 @@ func validateSortOrder(sortOrder int) error {
 	return nil
 }
 
-// Create validates and persists a new canned response, returning the
-// as-persisted record (including the database-assigned created_at).
 // checkText refuses a blank name or body, and a NUL in either: Postgres cannot
 // store the character.
 func checkText(name, body string) error {
@@ -71,6 +69,8 @@ func checkText(name, body string) error {
 	return nil
 }
 
+// Create validates and persists a new canned response, returning the
+// as-persisted record (including the database-assigned created_at).
 func (s *Service) Create(ctx context.Context, name, body string, categoryID, typeID *uuid.UUID, sortOrder int) (CannedResponse, error) {
 	name = strings.TrimSpace(name)
 	body = strings.TrimSpace(body)

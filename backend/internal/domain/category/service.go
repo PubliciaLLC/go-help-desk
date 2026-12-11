@@ -22,9 +22,6 @@ const MaxDescription = 500
 // strip the same set, so a text the form accepts is not refused here for its length.
 func trimmable(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' }
 
-// cleanDescription trims a description and refuses one that is too long or
-// holds a NUL, which text columns cannot store. Empty means none. The text is
-// otherwise kept verbatim: it is plain text, never parsed.
 // checkName refuses an empty name, and one holding a NUL, which Postgres cannot store
 // (SQLSTATE 22021). The caller has trimmed it.
 func checkName(kind, name string) error {
@@ -37,6 +34,9 @@ func checkName(kind, name string) error {
 	return nil
 }
 
+// cleanDescription trims a description and refuses one that is too long or
+// holds a NUL, which text columns cannot store. Empty means none. The text is
+// otherwise kept verbatim: it is plain text, never parsed.
 func cleanDescription(d string) (string, error) {
 	d = strings.TrimFunc(d, trimmable)
 	if n := utf8.RuneCountInString(d); n > MaxDescription {

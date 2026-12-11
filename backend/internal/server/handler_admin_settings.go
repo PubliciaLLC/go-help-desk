@@ -901,6 +901,13 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A NUL anywhere in the body is refused before the first write, so a
+	// refused body writes nothing, not even the keys beside the bad one.
+	if err := refuseUnstorableSettings(body); err != nil {
+		handleError(w, err)
+		return
+	}
+
 	// #300's guard, and the reason it lives here too rather than only on the
 	// two dedicated PUT endpoints: this generic PATCH can set oidc_enabled or
 	// blank a SAML field exactly as they would, since the settings table only
@@ -909,13 +916,6 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	// and unlike those, this one had no guard at all. See ssoSettingsWarning's
 	// own comment for why the reachability read here is the simpler
 	// field-completeness kind rather than a real construction attempt.
-	// Placed after every check of the body and before the first write (J6): a
-	// refused body writes nothing, not even the keys beside the bad one.
-	if err := refuseUnstorableSettings(body); err != nil {
-		handleError(w, err)
-		return
-	}
-
 	warning, err := s.ssoSettingsWarning(r.Context(), body)
 	if err != nil {
 		handleError(w, err)

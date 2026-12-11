@@ -66,7 +66,7 @@ func (s *Server) handleSaveOIDCConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Refused before the lock, the stored read and any write: the column is
-	// jsonb, which cannot hold a NUL (J6).
+	// jsonb, which cannot hold a NUL.
 	for _, f := range []struct{ name, v string }{
 		{"issuer_url", body.IssuerURL},
 		{"client_id", body.ClientID},
