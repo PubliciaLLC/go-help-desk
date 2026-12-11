@@ -20,6 +20,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/antivirus"
+	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/atreststore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/reputation"
@@ -908,6 +909,13 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	// and unlike those, this one had no guard at all. See ssoSettingsWarning's
 	// own comment for why the reachability read here is the simpler
 	// field-completeness kind rather than a real construction attempt.
+	// Placed after every check of the body and before the first write (J6): a
+	// refused body writes nothing, not even the keys beside the bad one.
+	if err := refuseUnstorableSettings(body); err != nil {
+		handleError(w, err)
+		return
+	}
+
 	warning, err := s.ssoSettingsWarning(r.Context(), body)
 	if err != nil {
 		handleError(w, err)
@@ -1254,6 +1262,39 @@ func refuseNullSetting(raw json.RawMessage, name string) error {
 		return fmt.Errorf("%w: %s must not be null", user.ErrValidation, name)
 	}
 	return nil
+}
+
+// refuseUnstorableSettings refuses a body that holds a NUL in any setting
+// value, keys in sorted order so the answer is the same every time.
+func refuseUnstorableSettings(body map[string]json.RawMessage) error {
+	keys := make([]string, 0, len(body))
+	for k := range body {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		if err := refuseUnstorableSetting(body[k], k); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// refuseUnstorableSetting refuses a value with a NUL in any string, a list
+// element or an object key included. The settings column is jsonb, which cannot
+// hold the character (SQLSTATE 22P05). raw is one value that decodeJSON has
+// already parsed, so the only error Token returns is the end of the value.
+func refuseUnstorableSetting(raw json.RawMessage, name string) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil
+		}
+		if str, ok := tok.(string); ok && !database.StorableText(str) {
+			return fmt.Errorf("%w: %s must not contain a NUL character", user.ErrValidation, name)
+		}
+	}
 }
 
 // unmarshalSetting decodes a PATCH /admin/settings field into dst, refusing
