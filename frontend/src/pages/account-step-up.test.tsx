@@ -26,6 +26,12 @@ vi.mock('@/api/passkeys', async (orig) => {
     ...actual,
     listPasskeys: vi.fn(),
     addPasskey: vi.fn(),
+    // The options are fetched once after the step-up (#632); no network here.
+    prepareRegistration: vi.fn(async () => ({
+      options: {} as PublicKeyCredentialCreationOptions,
+      fetchedAt: Date.now(),
+      rotation: rotationCount(),
+    })),
     removePasskey: vi.fn(),
     signInWithPasskey: vi.fn(),
     browserSupportsPasskeys: vi.fn(() => true),
@@ -45,7 +51,8 @@ vi.mock('@/api/auth', () => ({
 vi.mock('@/hooks/useSiteBranding', () => ({ useSiteBranding: () => ({ name: 'Help Desk', logoURL: null }) }))
 
 import { AccountPage } from './AccountPage'
-import { listPasskeys, addPasskey, removePasskey, signInWithPasskey } from '@/api/passkeys'
+import { listPasskeys, addPasskey, prepareRegistration, removePasskey, signInWithPasskey } from '@/api/passkeys'
+import { rotationCount } from '@/api/client'
 import { enrollMFAStart, verifyMFA } from '@/api/auth'
 
 // What axios throws for an error response, so extractError and
@@ -103,7 +110,9 @@ beforeEach(() => {
 afterEach(() => vi.clearAllMocks())
 
 describe('adding a passkey to an account with an authenticator app', () => {
-  it('asks for a code, verifies it, then adds the passkey', async () => {
+  // Reversed by #632: adding a passkey is a WebAuthn prompt, and Safari refuses
+  // one that is not started from a click. The page used to add by itself here.
+  it('asks for a code, verifies it, then offers the button that adds the passkey', async () => {
     const user = userEvent.setup()
     vi.mocked(addPasskey).mockRejectedValueOnce(MFA_REQUIRED()).mockResolvedValue({ sessions_ended: 0 })
     vi.mocked(verifyMFA).mockResolvedValue({})
@@ -123,11 +132,18 @@ describe('adding a passkey to an account with an authenticator app', () => {
     await user.click(within(panel).getByRole('button', { name: 'Verify' }))
 
     await waitFor(() => expect(verifyMFA).toHaveBeenCalledWith('123456'))
-    // Retried with what the person had already typed.
-    await waitFor(() => expect(addPasskey).toHaveBeenCalledTimes(2))
-    expect(addPasskey).toHaveBeenLastCalledWith('Work laptop')
+    // The options are fetched once, and nothing is added until the button is clicked.
+    const button = await screen.findByRole('button', { name: 'Verified, add the passkey' })
+    expect(prepareRegistration).toHaveBeenCalledTimes(1)
+    expect(addPasskey).toHaveBeenCalledTimes(1)
     await waitFor(() => expect(stepUp()).toBeNull())
     expect(screen.queryByRole('alert')).toBeNull()
+
+    // The name typed earlier is what the click adds, with the held options.
+    await user.click(button)
+    await waitFor(() => expect(addPasskey).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(addPasskey).mock.calls[1][0]).toBe('Work laptop')
+    expect(vi.mocked(addPasskey).mock.calls[1][2]).toEqual(expect.objectContaining({ fetchedAt: expect.any(Number) }))
   })
 
   it('explains what is being asked, and does not also show the refusal as an error', async () => {
