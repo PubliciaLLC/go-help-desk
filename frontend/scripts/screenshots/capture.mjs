@@ -184,9 +184,19 @@ async function ensureBlindOAuthClient(ctx) {
 // made by the server on the first save, which is what shot 56 shows. The file's
 // leading comment is for whoever maintains it; a file from a real identity
 // provider has none, so it is dropped.
-const IDP_METADATA = fs
-  .readFileSync(new URL('./idp-metadata.xml', import.meta.url), 'utf8')
-  .replace(/<!--[\s\S]*?-->\s*/g, '')
+// The first comment is cut by position, with the whitespace after it; the XML
+// declaration before it stays.
+function dropFirstComment(xml) {
+  const start = xml.indexOf('<!--')
+  if (start < 0) return xml
+  const end = xml.indexOf('-->', start)
+  if (end < 0) return xml
+  return xml.slice(0, start) + xml.slice(end + 3).trimStart()
+}
+
+const IDP_METADATA = dropFirstComment(
+  fs.readFileSync(new URL('./idp-metadata.xml', import.meta.url), 'utf8'),
+)
 
 async function sendJSON(ctx, method, url, data) {
   const r = await ctx.request.fetch(url, { method, data })
