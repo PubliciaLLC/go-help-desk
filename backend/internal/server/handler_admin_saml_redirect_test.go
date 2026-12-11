@@ -58,3 +58,24 @@ func TestSaveSAMLConfig_AnHTTPSURLThatRedirectsToHTTPIsNotFollowed(t *testing.T)
 	require.Equal(t, int64(0), hits.Load(), "the http redirect target was requested by a save")
 	require.Equal(t, false, adminGet(t, sess, samlPath)["live"], "a redirected save must not go live")
 }
+
+// TestRefreshSAML_ARetryWithNothingLoadedRefusesARedirectToHTTP: an IdP that is
+// down at boot leaves nothing loaded, and the hourly tick retries the stored
+// URL as a save does. It must refuse the redirect to http as a save does. Start-up
+// is the only load that follows it.
+func TestRefreshSAML_ARetryWithNothingLoadedRefusesARedirectToHTTP(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	sess := adminSession(t, h)
+
+	plain, hits := plainIdP(t)
+	tlsIdP := redirectingTLSIdP(t, plain.URL+"/metadata")
+	h.srv.SetSAMLMetadataClientForTest(tlsIdP.Client())
+	require.NoError(t, h.adminSvc.SetSAMLConfig(ctx, tlsIdP.URL, validSAMLCert, validSAMLKey))
+
+	h.srv.RefreshSAML(ctx)
+
+	require.Equal(t, false, adminGet(t, sess, samlPath)["live"], "the hourly retry loaded a redirect to http")
+	require.Equal(t, int64(0), hits.Load(), "the hourly retry requested the http redirect target")
+}
