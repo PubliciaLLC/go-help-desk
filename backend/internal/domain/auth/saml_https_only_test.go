@@ -45,7 +45,7 @@ func TestNewSAMLMiddleware_HTTPSOnly(t *testing.T) {
 		}
 	})
 
-	t.Run("an http URL still loads when https is not required (a manual save)", func(t *testing.T) {
+	t.Run("an http URL still loads when https is not required (a stored URL, at startup)", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(serve))
 		defer srv.Close()
 		if _, err := auth.NewSAMLMiddleware(context.Background(), cfg(srv.URL, nil, false)); err != nil {
@@ -63,6 +63,23 @@ func TestNewSAMLMiddleware_HTTPSOnly(t *testing.T) {
 		defer tls.Close()
 		if _, err := auth.NewSAMLMiddleware(context.Background(), cfg(tls.URL, tls.Client(), true)); err == nil {
 			t.Fatal("followed a redirect to http")
+		}
+		if plainHits.Load() != 0 {
+			t.Fatal("the http redirect target was requested")
+		}
+	})
+
+	t.Run("a redirect from https to http is refused even when https is not required", func(t *testing.T) {
+		var plainHits atomic.Int64
+		plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { plainHits.Add(1); serve(w, r) }))
+		defer plain.Close()
+		tls := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, plain.URL, http.StatusFound)
+		}))
+		defer tls.Close()
+		_, err := auth.NewSAMLMiddleware(context.Background(), cfg(tls.URL, tls.Client(), false))
+		if err == nil || !strings.Contains(err.Error(), "redirected away from https") {
+			t.Fatalf("err = %v, want a refusal of the redirect away from https", err)
 		}
 		if plainHits.Load() != 0 {
 			t.Fatal("the http redirect target was requested")

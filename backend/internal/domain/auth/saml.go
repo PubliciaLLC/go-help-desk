@@ -105,10 +105,10 @@ type SAMLConfig struct {
 	// CertPEM and KeyPEM are the PEM-encoded SP signing certificate and private key.
 	CertPEM []byte
 	KeyPEM  []byte
-	// HTTPSOnly refuses a metadata URL that is not https, and a redirect that
-	// leaves https, so nothing is fetched. For the periodic refresh, which runs
-	// unattended and may swap what the SP trusts; a save by an administrator
-	// does not set it.
+	// HTTPSOnly refuses a metadata URL that is not https, so nothing is fetched.
+	// For the periodic refresh, which runs unattended and may swap what the SP
+	// trusts. A redirect that leaves https is refused for every https URL,
+	// whatever HTTPSOnly says.
 	HTTPSOnly bool
 	// HTTPClient fetches the metadata URL. Nil means a client with
 	// metadataFetchTimeout. Tests give one that trusts their TLS server.
@@ -302,9 +302,10 @@ func fetchIdPMetadata(ctx context.Context, rawURL string, client *http.Client, h
 		copied := *client
 		c = &copied
 	}
-	if httpsOnly {
+	if httpsOnly || metadataURL.Scheme == "https" {
 		// The default policy follows a redirect to http, which would put the
-		// trust anchor back in the clear.
+		// trust anchor back in the clear. An https URL never gets that, whoever
+		// fetches it; a legacy http URL keeps the default policy.
 		c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 			if req.URL.Scheme != "https" {
 				return errors.New("the IdP metadata URL redirected away from https")
