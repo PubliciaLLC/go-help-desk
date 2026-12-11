@@ -109,7 +109,7 @@ connections ([[secrets-and-crypto]]).
 10. The SAML metadata fetch is not address-guarded, by decision: a self-hosted
     identity provider on a private network is normal. It is bounded by a 15-second
     timeout and a 4 MiB body cap, and the save handler tells the administrator only
-    that the metadata could not be loaded, not the fetch error. (src: backend/internal/domain/auth/saml.go#fetchIdPMetadata) (src: backend/internal/domain/auth/saml.go#maxMetadataBytes) (src: backend/internal/server/handler_admin_sso.go#Server.handleSaveSAMLConfig) (spec: DESIGN.md, section "Other protections") (spec: DESIGN.md, section "Small items")
+    that the metadata could not be loaded, not the fetch error. (src: backend/internal/domain/auth/saml.go#fetchIdPMetadata) The same rule is pinned for SAML by `TestSaveSAMLConfig_MetadataFailureIsNotEchoed` in `handler_admin_saml_spcert_test.go`. (src: backend/internal/domain/auth/saml.go#maxMetadataBytes) (src: backend/internal/server/handler_admin_sso.go#Server.handleSaveSAMLConfig) (spec: DESIGN.md, section "Other protections") (spec: DESIGN.md, section "Small items")
 11. A load that an administrator chose fetches an `http` metadata URL as given and
     follows redirects with Go's default policy. The loads are the save (`PUT /admin/saml`,
     `handleSaveSAMLConfig`), the `PATCH /admin/settings` door (`reloadSSOAfterSettings`),
@@ -119,7 +119,7 @@ connections ([[secrets-and-crypto]]).
     limited: it does nothing for a URL that is not `https`, and its fetch refuses a
     redirect away from `https` or past 10 redirects. (src: backend/internal/domain/auth/saml.go#SAMLConfig.HTTPSOnly) (src: backend/internal/server/server.go#Server.RefreshSAML) (src: backend/internal/server/server.go#Server.reloadSAMLLocked)
 12. OIDC discovery, the key set fetch and the token exchange are not address-guarded,
-    for the same reason, and each is bounded by 15 seconds. (src: backend/internal/domain/auth/oidc.go#NewOIDCProvider) (src: backend/internal/domain/auth/oidc.go#oidcFetchTimeout)
+    for the same reason, and each is bounded by 15 seconds. Discovery and the key set read at most 1 MiB; the token exchange's response is read by `golang.org/x/oauth2`, which stops at 1 MiB. The save routes tell the administrator only that the provider could not be reached, not the error. (src: backend/internal/domain/auth/oidc.go#NewOIDCProvider) (src: backend/internal/domain/auth/oidc.go#oidcFetchTimeout)
 13. Reputation lookups go only to each provider's fixed `https` base URL (VirusTotal,
     MetaDefender, PolySwarm, CIRCL hashlookup); the override `WithBaseURL` is for tests
     and no production caller passes it. The client has a 15-second timeout, follows no

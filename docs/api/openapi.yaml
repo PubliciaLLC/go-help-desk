@@ -321,7 +321,7 @@ paths:
           description: >-
             Saved. The body is {ok: true} when nothing needs reporting, {ok: true,
             warning} when saving would strand some administrators, or {warning}
-            alone when the identity provider could not be reached after the save.
+            alone when the identity provider could not be reached after the save. The warning never includes the error; the reason is in the server log.
           content:
             application/json:
               schema:

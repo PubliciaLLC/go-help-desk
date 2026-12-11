@@ -43,14 +43,12 @@ function conn(i: number, over: Partial<AdminConnectionView> = {}): AdminConnecti
 let settings: Record<string, unknown>
 let policy: Record<string, unknown>
 let all: AdminConnectionView[]
-let total: number | undefined
 let countFails: boolean
 
 beforeEach(() => {
   settings = { mcp_connections_enabled: true }
   policy = { step_up: ['mcp_connections_enabled', 'mcp_connection_redirect_hosts'], server_kept: [], connections_base_url: { usable: true, reason: '' } }
   all = []
-  total = undefined
   countFails = false
   useAuthStore.setState({
     user: {
@@ -68,7 +66,7 @@ beforeEach(() => {
       if (p.limit === 1 && countFails) return Promise.reject(Object.assign(new Error('x'), { isAxiosError: true, response: { status: 500, data: { error: { code: 'internal_error', message: 'no count' } } } }))
       const off = p.offset ?? 0
       const lim = p.limit ?? 100
-      return Promise.resolve({ data: all.slice(off, off + lim), headers: { 'x-total-count': String(total ?? all.length) } })
+      return Promise.resolve({ data: all.slice(off, off + lim), headers: { 'x-total-count': String(all.length) } })
     }
     return Promise.resolve({ data: [] })
   }) as never)
