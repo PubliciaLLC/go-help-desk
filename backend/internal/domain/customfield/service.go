@@ -29,7 +29,13 @@ func (s *Service) CreateFieldDefLimited(ctx context.Context, name string, fieldT
 	if name == "" {
 		return FieldDef{}, Invalid("field name is required")
 	}
+	if strings.ContainsRune(name, 0) {
+		return FieldDef{}, Invalid(nulNameMsg)
+	}
 	if err := validateFieldType(fieldType); err != nil {
+		return FieldDef{}, err
+	}
+	if err := checkOptionText(options, nil); err != nil {
 		return FieldDef{}, err
 	}
 	if fieldType == FieldTypeSelect {
@@ -135,7 +141,15 @@ func checkChange(cur, next FieldDef, held Held) error {
 	if next.Name == "" {
 		return Invalid("field name is required")
 	}
+	if strings.ContainsRune(next.Name, 0) {
+		return Invalid(nulNameMsg)
+	}
 	if err := validateFieldType(next.FieldType); err != nil {
+		return err
+	}
+	// Every type: a stored row cannot hold a NUL, so this cannot block a legacy
+	// row the way the blank and repeated checks below are guarded.
+	if err := checkOptionText(next.Options, next.RetiredOptions); err != nil {
 		return err
 	}
 	// Checked on every change, since a change of type can leave the limit above
@@ -221,6 +235,19 @@ func checkMaxLength(ft FieldType, own *int) error {
 	}
 	if cap := MaxChars(ft); *own < 1 || *own >= cap {
 		return Invalid(fmt.Sprintf("the maximum length must be between 1 and %d characters, less than the %d a field of this type takes", cap-1, cap))
+	}
+	return nil
+}
+
+const nulNameMsg = "field name must not contain a NUL character"
+
+// checkOptionText refuses a NUL in any option, in use or retired. Postgres
+// cannot store the character in the jsonb options column (SQLSTATE 22P05).
+func checkOptionText(options, retired []string) error {
+	for _, o := range append(slices.Clone(options), retired...) {
+		if strings.ContainsRune(o, 0) {
+			return Invalid("an option must not contain a NUL character")
+		}
 	}
 	return nil
 }

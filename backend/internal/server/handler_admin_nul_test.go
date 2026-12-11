@@ -110,5 +110,26 @@ func TestAdminWrites_ANULIsABadRequest(t *testing.T) {
 			id := nulMake(t, h, c, nulBase+"/groups", map[string]any{"name": "Ops"})
 			return http.MethodPatch, nulBase + "/groups/" + id, map[string]any{"name": "Ops", "description": nul}
 		}},
+		{"create custom field name", func(t *testing.T, h *harness, c string) (string, string, any) {
+			return http.MethodPost, nulBase + "/custom-fields", map[string]any{"name": nul, "field_type": "text"}
+		}},
+		{"create select option", func(t *testing.T, h *harness, c string) (string, string, any) {
+			return http.MethodPost, nulBase + "/custom-fields", map[string]any{"name": "Pick", "field_type": "select", "options": []string{nul}}
+		}},
+		{"create text option", func(t *testing.T, h *harness, c string) (string, string, any) {
+			return http.MethodPost, nulBase + "/custom-fields", map[string]any{"name": "Note", "field_type": "text", "options": []string{nul}}
+		}},
+		{"patch custom field name", func(t *testing.T, h *harness, c string) (string, string, any) {
+			id := nulMake(t, h, c, nulBase+"/custom-fields", map[string]any{"name": "Serial", "field_type": "text"})
+			return http.MethodPatch, nulBase + "/custom-fields/" + id, map[string]any{"name": nul}
+		}},
+		{"patch select options", func(t *testing.T, h *harness, c string) (string, string, any) {
+			id := nulMake(t, h, c, nulBase+"/custom-fields", map[string]any{"name": "Pick", "field_type": "select", "options": []string{"a"}})
+			return http.MethodPatch, nulBase + "/custom-fields/" + id, map[string]any{"options": []string{nul}}
+		}},
+		{"patch text options", func(t *testing.T, h *harness, c string) (string, string, any) {
+			id := nulMake(t, h, c, nulBase+"/custom-fields", map[string]any{"name": "Note", "field_type": "text"})
+			return http.MethodPatch, nulBase + "/custom-fields/" + id, map[string]any{"options": []string{nul}}
+		}},
 	})
 }
