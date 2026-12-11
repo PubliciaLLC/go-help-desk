@@ -72,7 +72,7 @@ func TestRedact_MatchesRegardlessOfCaseAndSeparators(t *testing.T) {
 }
 
 // The keys real writers put in Before/After that are safe to show: ids,
-// statuses, flags and counts from ticketMap, UnassignForUser, DeleteGroup, ResetMFA and
+// statuses, flags and counts from ticketMap, UnassignForUser, ResetMFA and
 // cmd/server/resetfactors.go. They are shown as written.
 func TestRedact_ShowsTheAllowListedFields(t *testing.T) {
 	m := map[string]any{

@@ -251,7 +251,7 @@ const redactedPlaceholder = "[redacted]"
 // shownKeys is every Before/After key the audit view may show, normalised
 // (normaliseKey). Each is an id, a status, a flag or a count, written by
 // ticketMap and the ticket audit paths (including the priority change's
-// reason, SLA outcome and record ids), UnassignForUser, DeleteGroup,
+// reason, SLA outcome and record ids), UnassignForUser,
 // user.ResetMFA, the API key audit paths in handler_admin_credentials.go and
 // cmd/server/resetfactors.go (whose os_user and host say who ran it, as
 // actor_name does for everyone else), and the OAuth client and webhook paths in

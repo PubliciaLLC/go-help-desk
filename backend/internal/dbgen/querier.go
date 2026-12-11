@@ -1408,14 +1408,6 @@ type Querier interface {
 	// connection, which is what lets the second find the first's spend and land in
 	// the grace window.
 	LockGrantOfRefreshToken(ctx context.Context, tokenHash string) (uuid.UUID, error)
-	// Deprecated (S-4): only the removed unassign-on-delete path uses this; a group
-	// a ticket holds is no longer deleted. Kept until the next commit removes it.
-	// Locks the group row so nothing can be assigned to it until the transaction
-	// ends. A ticket's assignee_group_id takes a share lock on the group it names,
-	// and this conflicts with that. Without it a ticket assigned between
-	// UnassignTicketsForGroup and the delete would lose its group silently, which
-	// is the gap this exists to close.
-	LockGroup(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	LockSiteIcon(ctx context.Context) (LockSiteIconRow, error)
 	// A person editing a ticket's custom field values reads what it holds in order
 	// to say what changed (the audit entry's "before"). Two editors reading it at
@@ -2029,12 +2021,6 @@ type Querier interface {
 	// put the stored counter back below one a cloned key has already used, and the
 	// clone check (#616b) compares against what is stored here.
 	TouchWebAuthnCredential(ctx context.Context, arg TouchWebAuthnCredentialParams) error
-	// Deprecated (S-4): only the removed unassign-on-delete path uses this. Kept until
-	// the next commit removes it.
-	// Takes every ticket off a group that is about to be deleted, and says which.
-	// All of them, resolved and closed too: the foreign key (ON DELETE SET NULL)
-	// would clear those anyway, and the audit trail should record it.
-	UnassignTicketsForGroup(ctx context.Context, assigneeGroupID uuid.NullUUID) ([]uuid.UUID, error)
 	// Takes a departing user off every ticket still assigned to them, and says
 	// which ones.
 	//
