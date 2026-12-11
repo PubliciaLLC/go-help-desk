@@ -6076,8 +6076,8 @@ paths:
         `retired_option` (a select value that has been retired),
         `not_an_option` (a select value in neither list), `not_a_number` (a number
         field's value is not a number; see putTicketCustomFields) and `not_saved`
-        (a value that is not valid UTF-8, which the database cannot hold, or a write that
-        failed, the lookup included; for a failed write every non-empty entry gets this
+        (a write that failed, the lookup included (a value that is not valid UTF-8 cannot arrive:
+        the JSON decoder replaces its bytes with U+FFFD, so it is stored, not reported); for a failed write every non-empty entry gets this
         reason and nothing was written; a value with a NUL character is not this, it is
         refused with 400 before the ticket is created). Requesters receive `warnings`
         on their own tickets too: it names only the keys they sent.
