@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -136,8 +135,7 @@ func (s *Server) handleSaveOIDCConfig(w http.ResponseWriter, r *http.Request) {
 		// whatever guard ran on field-completeness alone would have called
 		// it reachable and said nothing.
 		slog.Error("OIDC provider reload failed", "error", buildErr)
-		reloadWarning := fmt.Sprintf(
-			"OIDC config saved, but the identity provider could not be reached: %s", buildErr)
+		reloadWarning := "OIDC config saved, but the identity provider could not be reached. Check the issuer URL and the server log."
 		if warning != "" {
 			reloadWarning = warning + " " + reloadWarning
 		}

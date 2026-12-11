@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -438,4 +439,51 @@ func TestGetSAMLConfig_WithNoCertificate(t *testing.T) {
 	require.Equal(t, "", got["cert_pem"])
 	require.Nil(t, got["cert_not_after"])
 	require.Equal(t, false, got["cert_generated"])
+}
+
+// TestSaveSAMLConfig_MetadataFailureIsNotEchoed pins that PUT /admin/saml
+// answers a failed metadata fetch with the fixed sentence and nothing of what
+// the URL returned. The metadata URL is the administrator's own input, so the
+// error describes whatever it reached: a 403 page, a closed port, or an HTML
+// page where the metadata should be. The OIDC save and the settings PATCH
+// behave the same way.
+func TestSaveSAMLConfig_MetadataFailureIsNotEchoed(t *testing.T) {
+	const marker = "INTERNAL-ONLY: aws_secret_access_key=PROBE-SECRET-42"
+	forbidden := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(marker))
+	}))
+	defer forbidden.Close()
+	page := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("<html><body>INTERNAL-PAGE</body></html>"))
+	}))
+	defer page.Close()
+	dead := httptest.NewTLSServer(http.NotFoundHandler())
+	deadURL := dead.URL
+	dead.Close()
+
+	const sentence = "SAML config saved, but the identity provider metadata could not be loaded. Check the metadata URL and the server log."
+	cases := []struct {
+		name string
+		url  string
+		leak []string
+	}{
+		{name: "metadata answers 403 with a body", url: forbidden.URL, leak: []string{marker, "PROBE-SECRET", "403"}},
+		{name: "metadata on a closed port", url: deadURL, leak: []string{"connection refused"}},
+		{name: "metadata answers an HTML page", url: page.URL, leak: []string{"INTERNAL-PAGE", "html", "EntityDescriptor"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, cleanup := newHarness(t)
+			defer cleanup()
+			sess := adminSession(t, h)
+
+			res, body := putSAML(t, sess, map[string]any{"metadata_url": tc.url})
+			require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
+			require.Contains(t, string(body), sentence)
+			for _, leak := range append(tc.leak, strings.TrimPrefix(tc.url, "https://")) {
+				require.NotContains(t, string(body), leak)
+			}
+		})
+	}
 }

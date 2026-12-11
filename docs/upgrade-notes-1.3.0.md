@@ -269,6 +269,7 @@ Other webhook changes:
 - **`GET` and `POST /auth/verify-email` are limited per address** (above).
 - **Password reset.** A made-up reset link is refused before the password is hashed. No change for a real link.
 - **SAML.** Identity-provider metadata fetched from a URL is refused over **4 MiB**, with an error naming the limit.
+- **OIDC.** A discovery document or key set over **1 MiB** is refused; the provider is not loaded (or a sign-in fails) and the server log names the limit.
 
 #### Headers (From 1.2)
 
@@ -1541,6 +1542,7 @@ SELECT id, email, deleted_at FROM users WHERE email LIKE 'deleted-%@invalid' ORD
 - **"Staff and users cannot sign in" is now a server problem.** While "Require SAML for staff and users" is on and SAML is not loaded (the IdP metadata, certificate or key is missing, or the metadata could not be loaded), administrators see a red notice in the server problems bar and on the dashboard's health card, linking to System → Authentication → SAML. It goes away by itself when SAML loads or the switch is turned off; nothing to restart. `GET /admin/security-warnings` gains `saml_required_not_loaded: {reason}` (`incomplete` or `not_loaded`), present only in that state. Nothing is shown while the switch is off.
 - **Pasted metadata with `encoding="UTF-16"`** (or any declared encoding) is accepted.
 - **`PATCH /admin/settings` now loads SAML and OIDC changes** into the running server, as `PUT /admin/saml` and `PUT /admin/oidc` do; before, they took effect at the next restart. When the new configuration cannot be loaded, the response is `200` with a `warning` and the running configuration is kept.
+- **(Beta only.) Saving OIDC no longer shows the identity provider's answer.** When `PUT /admin/oidc` cannot reach the provider, the `warning` is "OIDC config saved, but the identity provider could not be reached. Check the issuer URL and the server log."; the reason is in the server log.
 - **Not checked here:** sign-in against a real Microsoft Entra ID tenant (#619 part 4) needs a person with a tenant. It is not verified.
 
 ### Admin API: additive and corrected answers (#419, response half)

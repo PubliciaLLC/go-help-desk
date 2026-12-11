@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -760,4 +761,53 @@ func testTLSClient() *http.Client {
 	pool := x509.NewCertPool()
 	pool.AddCert(ts.Certificate())
 	return &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}}
+}
+
+// TestSaveOIDCConfig_DiscoveryFailureIsNotEchoed pins that PUT /admin/oidc
+// does not return the discovery error. The issuer URL is the administrator's
+// own input, so the error describes whatever that URL reached: a 403 page
+// from an internal service, or "connection refused" for a closed port. Echoed
+// back, the form becomes a reader of the operator's private network. The
+// settings PATCH and PUT /admin/saml already answer with the fixed sentence;
+// the reason goes to the server log.
+func TestSaveOIDCConfig_DiscoveryFailureIsNotEchoed(t *testing.T) {
+	const marker = "INTERNAL-ONLY: aws_secret_access_key=PROBE-SECRET-42"
+	internal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(marker))
+	}))
+	defer internal.Close()
+	dead := httptest.NewServer(http.NotFoundHandler())
+	deadURL := dead.URL
+	dead.Close()
+
+	cases := []struct {
+		name   string
+		issuer string
+	}{
+		{name: "issuer answers 403 with a body", issuer: internal.URL},
+		{name: "issuer on a closed port", issuer: deadURL},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, cleanup := newHarness(t)
+			defer cleanup()
+			sess := adminSession(t, h)
+
+			res, body := sess.send(t, http.MethodPut, "/api/v1/admin/oidc", map[string]any{
+				"enabled":       true,
+				"issuer_url":    tc.issuer,
+				"client_id":     "c",
+				"client_secret": "s",
+			})
+			require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
+			require.JSONEq(t,
+				`{"warning":"OIDC config saved, but the identity provider could not be reached. Check the issuer URL and the server log."}`,
+				string(body))
+			for _, leak := range []string{marker, "PROBE-SECRET", "403", "connection refused",
+				strings.TrimPrefix(tc.issuer, "http://")} {
+				require.NotContains(t, string(body), leak)
+			}
+		})
+	}
 }

@@ -7558,7 +7558,7 @@ so they are not removed as dead weight:
   only an administrator can configure a hook, and the class is all they see.
   The SAML metadata and OIDC issuer URLs are deliberately *not* address-checked — a self-hosted identity provider on a
   private network is a normal topology — and are restricted by who may set them
-  instead. The metadata URL must be https at save, and a save or the hourly refresh never follows an https metadata URL to http (startup follows it, as a stored URL always has).
+  instead. The metadata URL must be https at save, and a save or the hourly refresh never follows an https metadata URL to http (startup follows it, as a stored URL always has). Both fetches are bounded (15 seconds; 4 MiB for SAML metadata, 1 MiB for an OIDC discovery document or key set), and no save route returns the fetch error to the caller: it can carry the body of whatever the URL reached, so it goes to the server log.
 - **Webhook payloads never carry the text of an internal note.** A staff-only
   note is its own event, `ticket.note_added`
   ([#448](https://github.com/PubliciaLLC/go-help-desk/issues/448)), so a hook
@@ -8503,6 +8503,7 @@ new cases here.
   cookie in a browser that skipped 1.2 is harmless and expires on its own.
 - **SAML metadata fetch is capped at 4 MiB**, beside its 15-second timeout; a
   larger document is refused with an error naming the limit.
+- **OIDC discovery and key-set responses are capped at 1 MiB**, beside their 15-second timeout; a larger one fails the load (startup, either save, or a sign-in's key fetch) and the server log names the limit. The token response is capped at 1 MiB by `golang.org/x/oauth2` itself.
 
 #### What an existing install or script sees
 
