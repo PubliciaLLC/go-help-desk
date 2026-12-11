@@ -63,9 +63,6 @@ func (s *Server) handleOIDCLogin(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, req.URL, http.StatusFound)
 }
 
-// loginRefused sends a browser that came back from the identity provider to
-// the login page with one of our own fixed codes, never anything from the
-// request. The page turns the code into text; JSON here was shown raw (#401).
 // storableClaims reports whether every claim the callback may look up or write can
 // be held by Postgres: the subject, and the four the display name is chosen from.
 // The address is not one of them: it has its own refusal (invalid_email), and an
@@ -80,6 +77,9 @@ func storableClaims(c auth.OIDCClaims) bool {
 	return true
 }
 
+// loginRefused sends a browser that came back from the identity provider to
+// the login page with one of our own fixed codes, never anything from the
+// request. The page turns the code into text; JSON here was shown raw (#401).
 func loginRefused(w http.ResponseWriter, r *http.Request, code string) {
 	http.Redirect(w, r, "/login?error="+url.QueryEscape(code), http.StatusSeeOther)
 }
