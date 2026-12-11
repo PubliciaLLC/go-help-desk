@@ -87,7 +87,13 @@ func pageValues(q url.Values, def, maxLimit int) (limit, offset int, err error) 
 		if !ok || n < 1 {
 			return 0, 0, errInvalidLimit
 		}
-		limit = int(min(n, int64(maxLimit)))
+		// The clamps are comparisons before the conversion, not min: a static
+		// checker sees the bound. A limit above MaxInt32 is capped there first,
+		// and maxLimit (at most 200) after it.
+		if n > math.MaxInt32 {
+			n = math.MaxInt32
+		}
+		limit = min(int(n), maxLimit)
 	}
 	if v := q.Get("offset"); v != "" {
 		n, ok := wholeNumber(v)
@@ -98,7 +104,10 @@ func pageValues(q url.Values, def, maxLimit int) (limit, offset int, err error) 
 		// int32, so an offset above MaxInt32 wraps: 2147483648 became negative
 		// and Postgres answered "OFFSET must not be negative" as a 500, and
 		// 4294967296 wrapped to 0 and quietly returned page one.
-		offset = int(min(n, math.MaxInt32))
+		if n > math.MaxInt32 {
+			n = math.MaxInt32
+		}
+		offset = int(n)
 	}
 	return limit, offset, nil
 }

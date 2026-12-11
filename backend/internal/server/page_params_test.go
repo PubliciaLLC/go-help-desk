@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -113,4 +114,54 @@ func TestPageParams_RefusesABadLimitOrOffset(t *testing.T) {
 		require.False(t, refusePaging(rr, errors.New("something else")))
 		require.Zero(t, rr.Body.Len(), "an error that is not a paging one is left to the caller")
 	})
+}
+
+// TestPageValues_IntegerBoundaries pins the limit and offset at the edges of
+// int32 and int64, for both surfaces (REST: 100 and 200; MCP: 20 and 100). The
+// clamps may be written in any shape, but these results must not move.
+func TestPageValues_IntegerBoundaries(t *testing.T) {
+	type bound struct {
+		name                string
+		query               string
+		limitREST, limitMCP int
+		wantOffset          int
+	}
+	cases := []bound{
+		{name: "no parameters", query: "", limitREST: 100, limitMCP: 20},
+		{name: "limit 200", query: "limit=200", limitREST: 200, limitMCP: 100},
+		{name: "limit 101", query: "limit=101", limitREST: 101, limitMCP: 100},
+		{name: "limit MaxInt32", query: "limit=2147483647", limitREST: 200, limitMCP: 100},
+		{name: "limit 2^31", query: "limit=2147483648", limitREST: 200, limitMCP: 100},
+		{name: "limit 2^32", query: "limit=4294967296", limitREST: 200, limitMCP: 100},
+		{name: "limit MaxInt64", query: "limit=9223372036854775807", limitREST: 200, limitMCP: 100},
+		{name: "limit 23 digits", query: "limit=12345678901234567890123", limitREST: 200, limitMCP: 100},
+		{name: "offset below MaxInt32", query: "offset=2147483646", limitREST: 100, limitMCP: 20, wantOffset: 2147483646},
+		{name: "offset MaxInt32", query: "offset=2147483647", limitREST: 100, limitMCP: 20, wantOffset: math.MaxInt32},
+		{name: "offset 2^31", query: "offset=2147483648", limitREST: 100, limitMCP: 20, wantOffset: math.MaxInt32},
+		{name: "offset 2^32", query: "offset=4294967296", limitREST: 100, limitMCP: 20, wantOffset: math.MaxInt32},
+		{name: "offset MaxInt64", query: "offset=9223372036854775807", limitREST: 100, limitMCP: 20, wantOffset: math.MaxInt32},
+		{name: "offset 23 digits", query: "offset=12345678901234567890123", limitREST: 100, limitMCP: 20, wantOffset: math.MaxInt32},
+	}
+	for _, surface := range []struct {
+		name          string
+		def, maxLimit int
+		limit         func(bound) int
+	}{
+		{"REST", restPageDefault, restPageMax, func(b bound) int { return b.limitREST }},
+		{"MCP", mcpPageDefault, mcpPageMax, func(b bound) int { return b.limitMCP }},
+	} {
+		for _, tc := range cases {
+			t.Run(surface.name+"/"+tc.name, func(t *testing.T) {
+				q, err := url.ParseQuery(tc.query)
+				require.NoError(t, err)
+				limit, offset, err := pageValues(q, surface.def, surface.maxLimit)
+				require.NoError(t, err)
+				require.Equal(t, surface.limit(tc), limit)
+				require.Equal(t, tc.wantOffset, offset)
+				require.Positive(t, limit)
+				require.GreaterOrEqual(t, offset, 0)
+				require.LessOrEqual(t, offset, math.MaxInt32)
+			})
+		}
+	}
 }
