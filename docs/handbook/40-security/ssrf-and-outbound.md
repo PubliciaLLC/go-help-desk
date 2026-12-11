@@ -114,7 +114,7 @@ connections ([[secrets-and-crypto]]).
     is not `https` (rule 30 of the SAML handbook page), before anything is fetched. On every load (a
     save, the `PATCH /admin/settings` reload, the hourly refresh and start-up), an `https` URL
     refuses a redirect away from `https` or past 10 redirects, so an `https` URL that redirects to
-    `http` is not loaded and SAML stays off until an administrator fixes the URL (the upgrade note
+    `http` is not loaded and SAML stays off until the redirect stops or an administrator fixes the URL (the upgrade note
     says so). An `http` URL saved by an earlier version is still fetched at start-up and at the
     reloads, following redirects with Go's default policy, and the `http_url` warning asks for `https`. The loads are the save (`PUT /admin/saml`,
     `handleSaveSAMLConfig`), the `PATCH /admin/settings` door (`reloadSSOAfterSettings`),

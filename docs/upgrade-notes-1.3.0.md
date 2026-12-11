@@ -33,7 +33,7 @@ An install whose `BASE_URL` is not what people type in the address bar is **lock
 #### Before you upgrade (From 1.2 unless marked)
 
 1. **Check `BASE_URL`** (above).
-2. **If you use SAML with a metadata URL, check that the URL does not redirect to `http`.** Run `curl -sIL "<your metadata URL>"` and read every `Location:` header in the output. Any `Location: http://…` is the problem: on 1.3.0 an `https` metadata URL that redirects to `http` stops loading, at start-up as well as on save, and SAML sign-in stays unavailable after the first restart until an administrator fixes the URL. Before you upgrade, change the URL to the final `https://` address (or paste the metadata XML). See *SAML: the identity provider's metadata URL must be https* below.
+2. **If you use SAML with a metadata URL, check that the URL does not redirect to `http`.** Run `curl -sSL -o /dev/null -D - "<your metadata URL>"`, which sends a GET like the server and prints the headers of every hop, and look for any `http://` Location header, in any letter case. Any such header is the problem: on 1.3.0 an `https` metadata URL that redirects to `http` stops loading, at start-up as well as on save, and SAML sign-in stays unavailable after the first restart until an administrator fixes the URL. Before you upgrade, change the URL to the final `https://` address (or paste the metadata XML). Who can still sign in in the meantime depends on "Require SAML"; see *SAML: the identity provider's metadata URL must be https* below.
 3. **Have every administrator who signs in only through single sign-on add an authenticator app or a passkey first, on 1.2, before you upgrade.** After the upgrade, adding either one needs a proof of identity from the last 15 minutes (see *Confirm it's you*), and an administrator whose identity provider does not send the time of authentication cannot give one. The way out is then another administrator, or the operator running `server unlock <email>` on the server. The notice on that person's Account page ("Add an authenticator app or a passkey, so you can confirm it's you if your identity provider is unavailable") shows the same circle after the upgrade: it asks for something the person may be unable to do. Do it beforehand.
 4. **Run the key query** (below) to see whose API keys the upgrade deletes, and move those scripts to an account that keeps its keys.
 5. **Stop every 1.2 replica before the first 1.3.0 one migrates** (migration 000073, below). Two versions must not serve at once across it.
@@ -689,10 +689,23 @@ the same way. An `https` URL never follows a redirect to `http`: not on a save, 
 - **What you see after the upgrade: an `https` metadata URL that redirects to `http` stops
   loading, and that includes start-up.** The redirect is refused on every fetch, because the
   cleartext leg would let someone on the path swap the signing certificate. After the first
-  restart on 1.3.0, **SAML sign-in is unavailable until an administrator fixes the URL**. The
-  security warnings show SAML as not loaded when "Require SAML" is on. Check before you upgrade
-  (step 2 above): run `curl -sIL "<metadata URL>"` and look at every `Location:` header; any
-  `http://` location is the problem.
+  restart on 1.3.0 the server starts with SAML off, and **SAML sign-in is unavailable until an
+  administrator fixes the URL**. This does not turn password sign-in back on for everyone. Who
+  can still sign in depends on "Require SAML for staff and users":
+  - **Switch on:** staff and requesters cannot sign in at all. A correct password is answered
+    `401 invalid_credentials`, and an OIDC sign-in is refused with `saml_required`.
+    Administrators keep password and OIDC sign-in and should fix the URL. The security
+    warnings show SAML as not loaded, and the server problems bar shows a red notice.
+  - **Switch off:** anyone with a password or OIDC keeps signing in that way. Nothing appears
+    in the security warnings; only the server log shows that SAML did not load.
+  - An administrator who signs in only through SAML has no other way in while SAML is not
+    loaded, whatever the switch says. Another administrator can fix the URL, or the operator can
+    run `server unlock <email>` on the server. It replaces the account's password with a
+    generated one, prints it, and sets the account to change its password at the next
+    sign-in.
+
+  Check before you upgrade (step 2 above): run `curl -sSL -o /dev/null -D - "<metadata URL>"`
+  and look for any `http://` Location header, in any letter case.
 - A stored `http` URL keeps loading at start-up, and the security warnings already say "SAML
   metadata is not refreshed automatically" for it. **But the next time anyone saves the SAML
   settings in the web interface, the save is refused until a stored `http` URL is https**,
@@ -1535,7 +1548,7 @@ SELECT id, email, deleted_at FROM users WHERE email LIKE 'deleted-%@invalid' ORD
   - **Same EntityID.** Refreshed metadata for a different entity ID is not applied.
   - **A new signing certificate is never applied by the refresh.** The refresh applies metadata only if its signing certificates are the ones in use or fewer (a removed certificate stops being trusted on its own). If the metadata adds a certificate, whether beside the old one or replacing it, nothing from it is applied, SAML keeps working on the saved configuration, and administrators see a red notice: "The identity provider published a new signing certificate. Re-save the SAML settings to trust it", with the new certificate's SHA-256 fingerprint and expiry to compare with your identity provider's. Saving the SAML settings again (Admin → System → Authentication, SAML) trusts it. **So a certificate rollover needs one administrator re-save after your identity provider publishes the new certificate, and before the old one expires** (the expiry banner starts 30 days ahead).
   - **Fetched metadata with no signing certificate, or one that cannot be read, is not loaded** (the library would fail every sign-in), at startup, on a manual save and on the hourly refresh, as pasted XML always was. The hourly refresh keeps the running configuration and administrators see a notice; saving such a URL by hand saves it, warns that the metadata could not be loaded, and keeps the running configuration.
-  - A change you saved on another replica is loaded within the hour without these tests, since it is your own change. If your IdP was unreachable when the server started, each hourly tick retries the load as a save does. An `https` URL that redirects to `http` is refused on every load, so it stays unloaded until an administrator fixes the URL (see *SAML: the identity provider's metadata URL must be https*).
+  - A change you saved on another replica is loaded within the hour without these tests, since it is your own change. If your IdP was unreachable when the server started, each hourly tick retries the load as a save does. An `https` URL that redirects to `http` is refused on every load, so it stays unloaded until the redirect stops or an administrator saves the final `https` address. Once the IdP or proxy stops redirecting, the next hourly retry or a restart loads it (see *SAML: the identity provider's metadata URL must be https*).
   - A database read that fails during the hourly tick leaves SAML as it is.
   - A SAML save can wait up to 15 seconds once an hour while the refresh fetches your metadata.
 - **Reloads no longer race.** Saving SAML or OIDC settings, the settings PATCH and the hourly refresh take turns, so a slow older reload cannot overwrite a newer save.
