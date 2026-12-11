@@ -910,12 +910,21 @@ func (s *Service) CheckCreation(ctx context.Context, v viewer.Viewer, categoryID
 // value is silently lost, and Postgres could never hold it. Invalid UTF-8 is
 // still dropped with a not_saved warning.
 func checkCreationNUL(offered []Assignment, raw map[string]string) error {
-	values, _ := valuesByID(raw)
+	// Every spelling of an id counts, so the answer does not depend on which
+	// entry the map yields last. The offered list then fixes the order of refusals.
+	nul := map[uuid.UUID]string{}
+	for key, v := range raw {
+		id, err := uuid.Parse(key)
+		if err != nil || !strings.ContainsRune(v, 0) {
+			continue
+		}
+		nul[id] = v
+	}
 	for _, a := range offered {
 		if a.FieldDef == nil {
 			continue
 		}
-		if v, ok := values[a.FieldDefID]; ok && strings.ContainsRune(v, 0) {
+		if v, ok := nul[a.FieldDefID]; ok {
 			return refusalFor(*a.FieldDef, v, ReasonNotSaved, false)
 		}
 	}
