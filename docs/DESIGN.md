@@ -7165,7 +7165,7 @@ as that person (no second factor), and from that session create an API key
 re-addressing an account would send its reset link (#451) to whoever holds the
 key. A key that can write users can make itself a person, so it cannot write
 them. Group create, rename, archive and restore, and the rest of the admin surface, are
-unchanged.
+unchanged. Group delete is also open to the key, but only for a group that no ticket of any status holds and that is not the catch-all (409 otherwise).
 
 What this does not change, and is not a hole this rule closes: **OIDC sign-in
 can adopt an existing account by email** (`canAdoptByEmail`): when a verified

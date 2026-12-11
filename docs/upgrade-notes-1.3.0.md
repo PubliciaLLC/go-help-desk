@@ -1641,7 +1641,7 @@ Changing a ticket's category (`PATCH /tickets/{id}` with `category_id`, or the c
 The server now says what it did to the schema, once, at startup, before it opens the port:
 
 - `database migrated from 21 to 81`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
-- `database schema at 80, no migrations needed`: an ordinary restart.
+- `database schema at 81, no migrations needed`: an ordinary restart.
 
 The line carries `from` and `to` fields as well. Use it to check that an upgrade ran before you look anywhere else. Migrations still run on their own, before the server accepts traffic, and a failed one still stops the start with `running migrations: ...`.
 
@@ -1667,7 +1667,7 @@ The ones these notes describe: 000038 (webhook ticket filter column), 000039 (re
 
 **Migration 000079 `ticket_ccs`** creates the copy recipient tables and the columns on guest links, replies, attachments and password reset links (see *Copy Recipients (CC)*). It has no data step: no copy exists until someone adds one, and no settings row is written. Copies stay off after the upgrade because `ticket_cc_enabled` is absent, and an absent value reads as off.
 
-**Migration 000081 `group_archive`** adds `groups.active` and puts `ON DELETE SET NULL` back on `tickets.assignee_group_id`. The down drops the column: the archive state is lost, so **every archived group is active again** and can be routed to; group audit entries already written stay in `audit_log`.
+**Migration 000081 `group_archive`** adds `groups.active` and makes `tickets.assignee_group_id` `ON DELETE RESTRICT`. The down puts `ON DELETE SET NULL` back and drops the column: the archive state is lost, so **every archived group is active again** and can be routed to; group audit entries already written stay in `audit_log`.
 
 A database that ran a 1.3.0 beta build containing `000046` before `000043` to `000045` were merged would skip them: see *Ticket Followers (#441)*.
 
@@ -1715,6 +1715,7 @@ Each `down` migration undoes its `up`. These are dropped or deleted, and cannot 
 - **OAuth client last-used** (000074): `oauth_clients.last_used_at` is dropped, so the "Last used" column starts again at "Never used" after you upgrade. Nothing else changes.
 - **Audit provenance** (000075): `audit_log.via`, `credential_kind` and `credential_id`, their three constraints and `audit_log_credential_idx` are dropped. **Every entry's door and credential is lost for good**, those written under 1.3.0 included: the Audit Log shows no "via" chip and no Door filter result, and re-upgrading does not bring them back (the entries carry nothing to rebuild them from). The entries themselves, their actors and their diffs stay.
 - **MCP connections** (000076): `oauth_public_clients`, `oauth_grants`, `oauth_authorization_requests` and `oauth_tokens` are dropped, and so are `users.session_epoch` and `sessions.account_epoch`. Before the columns go, every session whose epoch is not its account's is deleted: those are sessions a recovery ended (a password or MFA reset, a disable, sign out everywhere) that only the epoch kept dead, and 1.2.0, which has no epoch, would load them again. **Every connection ends** (each assistant answers `401` and must be connected again from its app, after you upgrade again), every app that registered itself is forgotten, and every pending approval is lost. The two settings rows stay, and 1.2.0 never reads them. Audit entries about connections stay in `audit_log`.
+- **Group archive state** (000081): `groups.active` is dropped, so every archived group is active again and can be given tickets and routed to, and the database again sets a group to empty on a ticket when the group is deleted (`ON DELETE SET NULL`). Group audit entries stay in `audit_log`.
 - **Used SAML hand-over cookies** (000035): the table `spent_saml_handovers` is dropped. It holds only short-lived replay-protection rows, and 1.2.0 does not make those cookies single-use.
 - **Rate-limit counters** (000063): the table `rate_limit_counters` is dropped, so every limit starts again with a full budget. Nothing else is stored in it, and 1.2.0 counts in memory.
 - **Ticket list indexes** (000060, 000061): the four indexes `tickets_updated_at_idx`, `tickets_guest_name_trgm_idx`, `tickets_guest_email_trgm_idx` and `tickets_type_id_idx` are dropped. Nothing is lost, and 1.2.0 has no query that uses them; upgrading again recreates them.
@@ -1810,4 +1811,4 @@ cd docker
 
 5. **Check it.** Sign in as an administrator, open a few tickets, and download an attachment. `SELECT version, dirty FROM schema_migrations` should say `21 | f`. `docker compose port db 5432` should say `127.0.0.1:5432`.
 
-To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 3, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 80`).
+To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 3, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 81`).

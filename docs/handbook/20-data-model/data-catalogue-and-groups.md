@@ -142,11 +142,11 @@ One row is one staff group, a named pool of people who can be assigned tickets a
 | `description` | `text` | no | `''` | none; no length limit | 000001 | Free text. |
 
 - **Indexes**: `groups_pkey` (unique, `id`); `groups_name_key` (unique, `name`). (src: backend/internal/database/migrations/000001_init.up.sql:58)
-- **Foreign keys**: none of its own. Referenced by `group_members.group_id` (CASCADE), `group_scopes.group_id` (CASCADE) and `tickets.assignee_group_id` (RESTRICT from 000081; SET NULL). (src: backend/internal/database/migrations/000001_init.up.sql:120)
+- **Foreign keys**: none of its own. Referenced by `group_members.group_id` (CASCADE), `group_scopes.group_id` (CASCADE) and `tickets.assignee_group_id` (RESTRICT from 000081; SET NULL before). (src: backend/internal/database/migrations/000001_init.up.sql:120)
 - **CHECK constraints**: none.
 - **Triggers**: None.
 - **Data-repair migrations**: None.
-- **Queries**: `backend/queries/groups.sql` (`CreateGroup`, `GetGroup`, `UpdateGroup`, `DeleteGroup`, `ListGroups`). `backend/queries/tickets.sql` (`LockGroup`, `UnassignTicketsForGroup`) is used by the delete. Stores: `groupstore.Store` (`Create`, `GetByID`, `Update`, `List`) and `ticketstore.Store` (`UnassignForGroup`, `DeleteGroup`).
+- **Queries**: `backend/queries/groups.sql` (`CreateGroup`, `GetGroup`, `GetGroupForUpdate`, `UpdateGroup`, `DeleteGroup`, `ListGroups`, `CountTicketsByGroup`). The delete counts with `CountTicketsByGroup` after locking the row with `GetGroupForUpdate`. Stores: `groupstore.Store` (`Create`, `GetByID`, `Update`, `List`, `Delete`).
 - **Who writes it**: `group.Service.Create`, `Update` (rename, archive and restore) and `Delete` through the admin group handlers. Delete goes through the group store, which counts the tickets that hold the group and refuses when there are any, in the same transaction as its audit entry. (src: backend/internal/server/handler_admin_groups.go#Server.handleDeleteGroup)
 - **Lifecycle**: created with no members and no scopes, and active (`groups.active`, migration 000081). Archiving sets `active` false: the group keeps its tickets, members and scopes and cannot be newly picked. A rename that collides with another group's name is refused with `group_name_taken`. Delete: the row is locked, then the tickets that hold the group are counted. Any ticket of any status means `group_in_use` and nothing changes; otherwise the `group_deleted` entry is written and the row is deleted, and the memberships and scopes go with it by cascade. (prose only: the archive column and the delete are 1.3.0 branch changes)
 - **Used by**: [[groups-and-scope]], [[cti-linked-groups]], [[data-tickets]], [[viewer-layer]], [[pkg-group]].

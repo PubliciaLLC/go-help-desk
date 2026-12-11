@@ -10342,7 +10342,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '409':
           description: >-
-            group_name_taken, when another group already has this name.
+            group_name_taken, when another group already has this name. group_is_auto_assign,
+            when the group is the catch-all (Admin → Routing) and the body archives it.
           content:
             application/json:
               schema:
@@ -10466,7 +10467,8 @@ paths:
                 $ref: '#/components/schemas/Error'
         '409':
           description: >-
-            group_name_taken, when another group already has this name.
+            group_name_taken, when another group already has this name. group_is_auto_assign,
+            when the group is the catch-all (Admin → Routing) and the body archives it.
           content:
             application/json:
               schema:
