@@ -184,17 +184,20 @@ async function ensureBlindOAuthClient(ctx) {
 // made by the server on the first save, which is what shot 56 shows. The file's
 // leading comment is for whoever maintains it; a file from a real identity
 // provider has none, so it is dropped.
-// The first comment is cut by position, with the whitespace after it; the XML
-// declaration before it stays.
-function dropFirstComment(xml) {
-  const start = xml.indexOf('<!--')
-  if (start < 0) return xml
-  const end = xml.indexOf('-->', start)
+// Only a leading comment is cut, the one before the first element, with the
+// whitespace after it; the XML declaration and the whitespace before the
+// comment stay. Found by position, not by a pattern.
+function dropLeadingComment(xml) {
+  const close = xml.indexOf('?>')
+  let at = xml.startsWith('<?xml') && close >= 0 ? close + 2 : 0
+  while (at < xml.length && ' \t\r\n'.includes(xml[at])) at++
+  if (!xml.startsWith('<!--', at)) return xml
+  const end = xml.indexOf('-->', at)
   if (end < 0) return xml
-  return xml.slice(0, start) + xml.slice(end + 3).trimStart()
+  return xml.slice(0, at) + xml.slice(end + 3).trimStart()
 }
 
-const IDP_METADATA = dropFirstComment(
+const IDP_METADATA = dropLeadingComment(
   fs.readFileSync(new URL('./idp-metadata.xml', import.meta.url), 'utf8'),
 )
 
