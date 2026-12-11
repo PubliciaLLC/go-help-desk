@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"time"
@@ -145,6 +146,44 @@ func (c OIDCClaims) AssertedMFA() bool {
 // the exchange runs on the caller's context, so Exchange sets it itself.
 const oidcFetchTimeout = 15 * time.Second
 
+// oidcMaxResponseBytes bounds a discovery document or key set. Real ones are a
+// few KiB; the token response is capped at 1 MiB by golang.org/x/oauth2.
+const oidcMaxResponseBytes = 1 << 20
+
+var errOIDCResponseTooLarge = errors.New("OIDC response is larger than 1 MiB")
+
+// cappedTransport hands back response bodies that fail once more than max
+// bytes are read. go-oidc reads discovery and the key set with io.ReadAll, so
+// the client it is given is the only place a bound can go.
+type cappedTransport struct{ max int64 }
+
+func (t cappedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	resp.Body = &cappedBody{ReadCloser: resp.Body, left: t.max}
+	return resp, nil
+}
+
+// cappedBody reads at most left bytes; one more byte is an error.
+type cappedBody struct {
+	io.ReadCloser
+	left int64
+}
+
+func (b *cappedBody) Read(p []byte) (int, error) {
+	if int64(len(p)) > b.left+1 {
+		p = p[:b.left+1]
+	}
+	n, err := b.ReadCloser.Read(p)
+	b.left -= int64(n)
+	if b.left < 0 {
+		return n, errOIDCResponseTooLarge
+	}
+	return n, err
+}
+
 // NewOIDCProvider initializes an OIDC provider using discovery.
 func NewOIDCProvider(
 	ctx context.Context,
@@ -158,8 +197,12 @@ func NewOIDCProvider(
 	//
 	// Not address-guarded, for the same reason as the SAML metadata fetch: a
 	// self-hosted IdP on a private network is a normal topology and refusing it
-	// would break working installs.
-	ctx = oidc.ClientContext(ctx, &http.Client{Timeout: oidcFetchTimeout})
+	// would break working installs. The same client reads the discovery document
+	// and, later, the key set, so it also caps the body of each.
+	ctx = oidc.ClientContext(ctx, &http.Client{
+		Timeout:   oidcFetchTimeout,
+		Transport: cappedTransport{max: oidcMaxResponseBytes},
+	})
 
 	provider, err := oidc.NewProvider(
 		ctx,
