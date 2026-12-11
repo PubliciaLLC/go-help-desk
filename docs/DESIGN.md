@@ -12561,7 +12561,9 @@ response's `warnings` array, one entry per dropped field with a reason:
 `invalid_field_id`, `duplicate_field_id`, `not_on_ticket`, `inactive`,
 `retired_option`, `not_an_option`, `not_a_number`, `too_long` or `not_saved`
 (`too_long` only as a backstop: a value over its limit is refused with `400`
-before the ticket is created). The entry's
+before the ticket is created). `not_saved` is a value that is not valid UTF-8, or a write
+that failed; a value with a NUL character is refused with `400` before anything is created,
+so it is never reported here. The entry's
 `field_id` is the key exactly as sent, and entries are sorted by it. Two keys
 that spell the same field id (upper and lower case, say) get
 `duplicate_field_id` and neither is written, because which value to keep would

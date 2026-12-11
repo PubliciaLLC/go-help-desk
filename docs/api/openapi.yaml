@@ -6076,8 +6076,10 @@ paths:
         `retired_option` (a select value that has been retired),
         `not_an_option` (a select value in neither list), `not_a_number` (a number
         field's value is not a number; see putTicketCustomFields) and `not_saved`
-        (anything else, including the lookup failing; every non-empty entry then
-        gets this reason and nothing was written). Requesters receive `warnings`
+        (a value that is not valid UTF-8, which the database cannot hold, or a write that
+        failed, the lookup included; for a failed write every non-empty entry gets this
+        reason and nothing was written; a value with a NUL character is not this, it is
+        refused with 400 before the ticket is created). Requesters receive `warnings`
         on their own tickets too: it names only the keys they sent.
         A field the ticket's classification requires is the exception: it is checked
         before the ticket is created, for every caller (staff and administrators
@@ -6095,7 +6097,8 @@ paths:
         custom_fields. They carry their original's values (see that route), which usually satisfies it.
         A value over the longest its field's type takes (255 characters for text, number and select;
         10,000 for textarea; characters, not bytes) is refused with 400 before the ticket is created,
-        for any field and any caller, naming the field and the limit and not repeating the value.
+        for any field and any caller, naming the field and the limit and not repeating the value. A value with a NUL
+        character is refused the same way, for any field and any caller.
         If the values cannot be saved after the ticket was created (a database fault) and the
         classification has a required field, the answer is 500 internal_error naming the ticket
         that was filed; with no required field the answer stays 201 with `not_saved` warnings.
@@ -7270,7 +7273,7 @@ paths:
             `bad_request`: invalid JSON (for example a value that is not a
             string); invalid field_def_id (a key that is not a UUID); a field that
             is not on this ticket; the same field twice under different spellings of
-            its id; or a value the field refuses (not one of a select field's options
+            its id; or a value the field refuses, including one with a NUL character (not one of a select field's options
             in use, a retired option, a value that is not a number for a number
             field, or the field is deactivated). Nothing is written.
           content:
@@ -7539,8 +7542,8 @@ paths:
         '400':
           description: |
             `bad_request`: invalid JSON; resolve_as_duplicate with a link type other than duplicate_of;
-            or an unknown link type (invalid link type). `cannot_link_self`: the
-            target is this ticket.
+            or an unknown link type (invalid link type); or a `resolution_notes` with a NUL
+            character. `cannot_link_self`: the target is this ticket.
           content:
             application/json:
               schema:
@@ -7939,7 +7942,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Ticket'
         '400':
-          description: "`bad_request`: the body is present but is not valid JSON."
+          description: "`bad_request`: the body is present but is not valid JSON, or `notes` holds a NUL character."
           content:
             application/json:
               schema:
@@ -8063,7 +8066,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Tag'
         '400':
-          description: "`bad_request`: the name is empty or blank, or the body is not valid JSON (the decoder's refusals are `unknown_field`, below the shared 413 and 415)."
+          description: "`bad_request`: the name is empty or blank, the name holds a NUL character, or the body is not valid JSON (the decoder's refusals are `unknown_field`, below the shared 413 and 415)."
           content:
             application/json:
               schema:
