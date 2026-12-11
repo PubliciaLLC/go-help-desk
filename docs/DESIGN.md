@@ -2086,7 +2086,7 @@ The snapshot measures ignore the period (they are "now") and honour the filters:
   | `from_zero` | `kind` is `relative` and `prev` is 0 (a relative change from 0 has no value) | `null` |
   | `change` | otherwise | `relative`: `(cur − prev) / prev`; `points`: `cur − prev` (both fractions, so −0.031 is 3.1 points down); rounded to four places |
 
-  So a previous rate of 0 (no reopens last period, which is common) is data and gives a `points` change, and a previous count of 0 is data and gives `from_zero`; only a `null` previous value is "no data". The direction that counts as better is presentation and stays in the browser (below); the arithmetic does not. `by_priority` always has the four priorities, in that order, zeros included. `by_category`, `by_assignee` and `by_group` hold only rows above zero, largest first, then by name; the `null` row (no person, no group) is last whatever its count. Names are the current names, of deleted and disabled people and archived categories too (their tickets still exist). `backlog.buckets` always has the four, in order. `filters` echoes what was applied (`priority` sorted in the fixed order). `sla_enabled` is the toggle as now (read failure: `false`), sent so the page can say why the SLA figures are thin; the figures are computed either way from the records that exist.
+  So a previous rate of 0 (no reopens last period, which is common) is data and gives a `points` change, and a previous count of 0 is data and gives `from_zero`; only a `null` previous value is "no data". The direction that counts as better is presentation and stays in the browser (below); the arithmetic does not. `by_priority` always has the four priorities, in that order, zeros included. `by_category`, `by_assignee` and `by_group` hold only rows above zero, largest first, then by name; the `null` row (no person, no group) is last whatever its count. Names are the current names, of deleted and disabled people and archived categories and groups too (their tickets still exist). `backlog.buckets` always has the four, in order. `filters` echoes what was applied (`priority` sorted in the fixed order). `sla_enabled` is the toggle as now (read failure: `false`), sent so the page can say why the SLA figures are thin; the figures are computed either way from the records that exist.
 - Errors: `401`/`403` as for `GET /tickets`, `403` for a requester; the `400`s above and the dashboard's two `tz` messages; a store failure is `500 internal_error` for the whole response. Nothing is cached on the server.
 
 **SQL.** All queries live in `queries/tickets.sql` under a `-- KPI reports (#131)` heading, each carrying the visibility block between its markers, so `TestSQL_DashboardQueriesShareTheListRule` (which compares every block in that file with the list query's) covers them with no change. Every query takes the visibility parameters, `tz`, and the three filters as `sqlc.narg(category_id)`, `sqlc.arg(priorities)::text[]` (`cardinality(...) = 0` is unfiltered) and `sqlc.narg(assignee_group_id)`, written as the list writes them. A period's instants come from its dates in one CTE, `w`: `since_at = (from_day::timestamp) AT TIME ZONE tz` and `until_at = ((to_day + 1)::timestamp) AT TIME ZONE tz`, and every range test is `>= since_at AND < until_at`.
@@ -2414,7 +2414,7 @@ did.
 - **Items do not factor into scope** — staff in-scope for a Type see all Items under it
 - Scope is derived **exclusively from group membership** (no direct Category assignment to individual staff)
 - Solo admin scenario: assign all categories to a single group
-- **Deleting a group** takes every ticket off it, open or not, and writes an `unassigned` audit entry for each one naming the administrator, in the same transaction as the delete. If any part fails, nothing is applied. The group row is locked first, so a ticket cannot be assigned to it between the unassignment and the delete.
+- **Deleting a group** (1.3.0, S-4) deletes only a group no ticket holds, of any status, and is not the catch-all group: `DELETE /admin/groups/{id}` answers `409 group_in_use` (or `409 group_is_auto_assign`) and changes nothing otherwise. The delete writes one `group_deleted` audit entry, in the same transaction, and its members and scope rows go with it. A group in use is archived instead (see Archive). Nothing is unassigned, so no ticket is announced and no staff mail is sent.
 - **Archive** (1.3.0, S-4): `PATCH /admin/groups/{id}` with `{"active": false}` archives a group; `{"active": true}` restores it. An archived group keeps its tickets (open ones too; its members keep working them), its members, its scope and its name. Lists and reports still show it, marked `active: false`. Nobody newly picks it: a ticket assignment naming it is refused, and routing skips it. Archiving hides no ticket from anyone (visibility is unchanged). The catch-all group (`auto_assign_group_id`) cannot be archived (`409 group_is_auto_assign`), and an archived group cannot be saved as the catch-all. Archiving and restoring write one audit entry each (`group_archived`, `group_restored`, with `group_name` and `active`), in the same transaction as the change; a refused change writes nothing.
 
 Scope does two separate jobs: it can restrict what staff see, and it routes new tickets.
@@ -11570,17 +11570,17 @@ raises into the transaction's collector; none dispatches after the commit.
 | `CreateAttachment`, `CreateGuestAttachment` (REST and guest upload) | `ticket.attachment_added`, in the transaction that writes the row, so a refused or failed upload announces nothing | `attachment_id`. **No mail** (D39): a file usually comes with a reply, which already mails. An upload plus a reply is two deliveries. |
 | `Follow`, `Unfollow` (REST `PUT` and `DELETE /follow`); `AddFollower`, `RemoveFollower` (REST `PUT` and `DELETE /followers/{userId}`, #695) | `ticket.followed` or `ticket.unfollowed`, only when it changed something, in the transaction that writes the follower row and its audit entry. **Opt-in by name.** The actor is whoever acted. | `user_id` (the person followed or unfollowed, not their name). No mail. |
 | `UnassignForUser` (an administrator deletes a user) | `ticket.assigned` per open ticket the user held, the assignee cleared, with the deleting administrator as the actor; plus `ticket.unfollowed` when the user followed it (the follow goes with the assignment). **Staff mail is suppressed.** | `user_id` only when an unfollow rides along. `Changes` has `assignee_user_id`. |
-| `DeleteGroup` (an administrator deletes a group) | `ticket.assigned` per ticket the group held, open or not, the group cleared, with the deleting administrator as the actor. **Staff mail is suppressed.** | `Changes` has `assignee_group_id`. |
 | `sla.Service.SweepBreaches` (the SLA sweep, every minute; `domain/sla`) | At most one per ticket per pass, in one transaction through `ticket.Atomic` that stamps every crossing the pass found on that ticket, so the stamps and the event commit together: `sla.breached` when a fresh breach was newly stamped (naming any fresh at-risk of the other target too), else `sla.at_risk` when a fresh at-risk was, else nothing. Only while `sla_alerts_enabled` is on. Never merged with a ticket kind. | `targets`, `policy_id`, `record_id`, and on `sla.breached` `at_risk_targets` when any; no actor; `Ticket` read in the transaction; the typed `SLA` field for mail. Staff mail under the SLA alerts switch (SLA Tracking → Breach and at-risk notifications) |
 | `RequestGuestLink` (guest "resend my link") | `guest.link_resent` through `OutboxDispatcher` | what the guest typed; no ticket id |
 | `registration.Service.Signup` | `registration.verify` through `OutboxDispatcher` | `pending_id` only |
 
-The bulk unassignments announce to webhooks and **mail no staff** (D41). The
+The bulk unassignments (a deleted user's tickets) announce to webhooks and **mail no staff** (D41). The
 event carries a `SuppressStaffMail` flag (`notification.Event`, kept in the
 outbox row). `MailsStaff` is false for it, so no `email` row is queued, and the
-staff fan-out also refuses it if a row exists anyway. Without that, a group
-delete would mail each member and follower "assigned" once per ticket in a
-burst. A deleted user's group, and the tickets' followers, hear nothing. The
+staff fan-out also refuses it if a row exists anyway. Without that, a user delete
+would mail each follower "assigned" once per ticket in a burst. A deleted user's
+group, and the tickets' followers, hear nothing. (A group delete no longer unassigns
+anything, so it announces nothing: S-4.) The
 `staff.*` events are not produced by domain code at all: the worker makes them
 (Staff email).
 
@@ -12116,8 +12116,8 @@ from `Ticket`, after the commit.
   - `*` hooks start receiving `ticket.priority_changed` and `ticket.classified`.
   - `*` hooks also start receiving `ticket.unlinked` and `ticket.attachment_added`
     (#630). They do **not** receive `ticket.followed` or `ticket.unfollowed`.
-  - A deleted user's tickets, and a deleted group's, are announced to `*` hooks as
-    `ticket.assigned` (cleared), one per ticket, with no staff mail (#630).
+  - A deleted user's tickets are announced to `*` hooks as `ticket.assigned` (cleared),
+    one per ticket, with no staff mail (#630). A group delete announces nothing: 1.3.0 deletes only a group no ticket holds (S-4).
   - The raw body of `ticket.replied` and `ticket.note_added` now carries
     `reply_id` in `Payload`.
   - A status change to the status the ticket already has no longer announces

@@ -41,6 +41,19 @@ func (q *Queries) AddGroupScope(ctx context.Context, arg AddGroupScopeParams) er
 	return err
 }
 
+const countTicketsByGroup = `-- name: CountTicketsByGroup :one
+SELECT count(*) FROM tickets WHERE assignee_group_id = $1
+`
+
+// Every ticket that holds the group, of any status: a group any of them holds is
+// archived, not deleted (groupstore.Delete).
+func (q *Queries) CountTicketsByGroup(ctx context.Context, assigneeGroupID uuid.NullUUID) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countTicketsByGroup, assigneeGroupID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createGroup = `-- name: CreateGroup :exec
 INSERT INTO groups (id, name, description) VALUES ($1, $2, $3)
 `

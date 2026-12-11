@@ -265,7 +265,7 @@ func TestWebhookUpdate_OtherFieldsAreNotGatedOnTheFilter(t *testing.T) {
 	require.NoError(t, err)
 	stored.Filter = notification.WebhookFilter{GroupIDs: []uuid.UUID{grp.ID}}
 	require.NoError(t, h.authStore.UpdateWebhook(ctx, stored))
-	_, err = h.ticketSvc.DeleteGroup(ctx, nil, grp.ID)
+	err = h.groupSvc.Delete(ctx, grp.ID, nil)
 	require.NoError(t, err)
 
 	res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
@@ -336,7 +336,7 @@ func TestWebhookUpdate_RefusesAFilterNamingADeletedCategoryOrGroup(t *testing.T)
 	require.NoError(t, h.categorySvc.DeleteCategory(ctx, cat.ID, nil))
 	grp, err := h.groupSvc.Create(ctx, "Gone", "")
 	require.NoError(t, err)
-	_, err = h.ticketSvc.DeleteGroup(ctx, nil, grp.ID)
+	err = h.groupSvc.Delete(ctx, grp.ID, nil)
 	require.NoError(t, err)
 
 	for _, tc := range []struct {

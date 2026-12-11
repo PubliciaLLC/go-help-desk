@@ -49,4 +49,7 @@ var (
 	ErrNameTaken = errors.New("name taken")
 	// ErrInvalidReference is returned when a user_id does not exist.
 	ErrInvalidReference = errors.New("invalid reference")
+	// ErrInUse is returned when a group a ticket holds is deleted: such a group is
+	// archived instead (S-4). The database refuses it too (ON DELETE RESTRICT).
+	ErrInUse = errors.New("group in use")
 )

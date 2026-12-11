@@ -798,9 +798,9 @@ func TestGroupStore(t *testing.T) {
 	require.Empty(t, scopes)
 
 	// Delete.
-	// Groups are deleted through the ticket store, which unassigns their tickets
-	// in the same transaction (#419); the group store has no delete of its own.
-	require.NoError(t, ticketstore.New(q).DeleteGroup(ctx, g.ID))
+	// An unused group is deleted through the group store (S-4); its members and
+	// scope rows go with it.
+	require.NoError(t, gs.Delete(ctx, g.ID, nil))
 	_, err = gs.GetByID(ctx, g.ID)
 	require.Error(t, err)
 }

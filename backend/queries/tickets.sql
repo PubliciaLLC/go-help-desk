@@ -156,6 +156,8 @@ WHERE assignee_user_id = $1
 RETURNING id;
 
 -- name: LockGroup :one
+-- Deprecated (S-4): only the removed unassign-on-delete path uses this; a group
+-- a ticket holds is no longer deleted. Kept until the next commit removes it.
 -- Locks the group row so nothing can be assigned to it until the transaction
 -- ends. A ticket's assignee_group_id takes a share lock on the group it names,
 -- and this conflicts with that. Without it a ticket assigned between
@@ -164,6 +166,8 @@ RETURNING id;
 SELECT id FROM groups WHERE id = $1 FOR UPDATE;
 
 -- name: UnassignTicketsForGroup :many
+-- Deprecated (S-4): only the removed unassign-on-delete path uses this. Kept until
+-- the next commit removes it.
 -- Takes every ticket off a group that is about to be deleted, and says which.
 -- All of them, resolved and closed too: the foreign key (ON DELETE SET NULL)
 -- would clear those anyway, and the audit trail should record it.

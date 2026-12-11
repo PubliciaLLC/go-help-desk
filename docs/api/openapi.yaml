@@ -10477,16 +10477,16 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
     delete:
       operationId: deleteGroup
-      summary: Delete a group.
+      summary: Delete a group that no ticket holds.
       description: >-
         Administrators only (second factor required).
-        Deletes the group together with its memberships and scopes. Every ticket
-        assigned to the group, open or not, is taken off it (their assigned user, if
-        any, is kept) and gets an "unassigned" audit entry naming the administrator.
-        The unassignments, their audit entries and the delete are one transaction:
-        if any part fails, none is applied. Each ticket is announced to webhooks as
-        ticket.assigned (cleared), with this administrator as the actor, in the same
-        transaction. No staff email is sent. An unknown id answers 404 not_found.
+        Deletes a group together with its memberships and scopes, and writes one
+        group_deleted audit entry (group_name before, nothing after) in the same
+        transaction. Only a group no ticket holds, of any status, is deleted: one
+        that a ticket holds answers 409 group_in_use and changes nothing, and so does
+        the catch-all group (Admin → Routing), which answers 409 group_is_auto_assign.
+        Archive a group that tickets hold instead (PATCH with active false). No
+        webhook event and no staff email is sent. An unknown id answers 404 not_found.
       tags: ['Admin: Groups']
       x-ghd-handler: handleDeleteGroup
       security:
@@ -10511,6 +10511,15 @@ paths:
         '404':
           description: >-
             not_found, for an id that names no group.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: >-
+            group_in_use, when a ticket holds the group (it is used by N ticket(s);
+            archive it instead), or group_is_auto_assign, when it is the catch-all
+            group. Nothing changed.
           content:
             application/json:
               schema:

@@ -273,3 +273,44 @@ func isGroupScopeTypeCategoryFKViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == "group_scopes_type_category_fk"
 }
+
+// Delete removes a group no ticket holds, with its members and scope rows (they
+// cascade), and writes its group_deleted entry in the same transaction. The row is
+// locked first and the count runs after the lock, so a ticket assigned in the
+// meantime is seen. The database's RESTRICT (000081) refuses a delete a ticket
+// still holds, and that is mapped to the same answer.
+func (s *Store) Delete(ctx context.Context, id uuid.UUID, actor *uuid.UUID) error {
+	return s.inTx(ctx, "deleting group", func(q *dbgen.Queries) error {
+		cur, err := lockGroup(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		n, err := q.CountTicketsByGroup(ctx, database.NullUUID(&id))
+		if err != nil {
+			return fmt.Errorf("counting tickets for group %s: %w", id, err)
+		}
+		if n > 0 {
+			return fmt.Errorf("%w: it is used by %d ticket(s); archive it instead", group.ErrInUse, n)
+		}
+		entry := group.DeletedEntry(actor, cur)
+		if err := writeAudit(ctx, q, &entry); err != nil {
+			return err
+		}
+		rows, err := q.DeleteGroup(ctx, id)
+		if err != nil {
+			if isTicketGroupFKViolation(err) {
+				return fmt.Errorf("%w: a ticket was assigned to it while it was being deleted", group.ErrInUse)
+			}
+			return fmt.Errorf("deleting group %s: %w", id, err)
+		}
+		if rows == 0 {
+			return fmt.Errorf("group %s: %w", id, group.ErrNotFound)
+		}
+		return nil
+	})
+}
+
+func isTicketGroupFKViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == "tickets_assignee_group_id_fkey"
+}

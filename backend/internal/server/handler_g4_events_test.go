@@ -115,8 +115,9 @@ func TestUpload_AnnouncesAttachmentAdded(t *testing.T) {
 	require.Empty(t, evs[0].Recipient, "D39: no mail for an upload")
 }
 
-// A group delete announces each ticket to webhooks...
-func TestDeleteGroup_AnnouncesEachTicketItHeld(t *testing.T) {
+// A group that a ticket holds is not deleted (S-4), so the delete announces
+// nothing: no ticket is cleared, so there is no ticket.assigned to send.
+func TestDeleteGroup_InUseAnnouncesNothing(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	g := mkGroup(t, h, "Desk")
@@ -129,29 +130,21 @@ func TestDeleteGroup_AnnouncesEachTicketItHeld(t *testing.T) {
 
 	res = h.doAsAdmin(t, http.MethodDelete, "/api/v1/admin/groups/"+g.String(), nil)
 	res.Body.Close()
-	require.Equal(t, http.StatusNoContent, res.StatusCode)
+	require.Equal(t, http.StatusConflict, res.StatusCode)
 
-	require.Len(t, h.dispatcher.queued, 1)
-	ev := h.dispatcher.queued[0]
-	require.Equal(t, notification.EventTicketAssigned, ev.Type)
-	require.Equal(t, tk.ID, ev.TicketID)
-	require.Equal(t, &h.adminID, ev.ActorID)
-	require.True(t, ev.SuppressStaffMail)
-	require.Nil(t, ev.Ticket.AssigneeGroupID)
+	require.Empty(t, h.dispatcher.queued, "a refused delete clears no ticket and announces nothing")
 }
 
-// ...and mails nobody: the people who follow the tickets would otherwise each
-// get an "assigned" mail per ticket.
-func TestDeleteGroup_MailsNobody(t *testing.T) {
+// ...and a refused delete mails nobody either: the followers of the held ticket
+// are not told it was almost unassigned.
+func TestDeleteGroup_InUseMailsNobody(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
 	m := wireStaffMail(t, h)
 	g := mkGroup(t, h, "Desk")
 	tk := newStaffTicket(t, h)
-	// The staff member follows the ticket, so an assignment mails them: once the
-	// group is gone the ticket has no group, and the follower is the one person
-	// a mail for the cleared assignment could still reach.
+	// The staff member follows the ticket, so an assignment mails them: the control.
 	require.NoError(t, h.ticketSvc.Follow(ctx, tk.ID, ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff}))
 	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/tickets/"+tk.ID.String(), map[string]any{"assignee_group_id": g})
 	res.Body.Close()
@@ -160,9 +153,9 @@ func TestDeleteGroup_MailsNobody(t *testing.T) {
 
 	res = h.doAsAdmin(t, http.MethodDelete, "/api/v1/admin/groups/"+g.String(), nil)
 	res.Body.Close()
-	require.Equal(t, http.StatusNoContent, res.StatusCode)
+	require.Equal(t, http.StatusConflict, res.StatusCode)
 
-	require.Empty(t, m.recipients(t), "deleting the group mails nobody")
+	require.Empty(t, m.recipients(t), "a refused delete mails nobody")
 	require.Empty(t, m.sent.got)
 }
 

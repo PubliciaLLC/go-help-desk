@@ -84,3 +84,8 @@ ORDER BY g.name;
 SELECT gm.group_id, gs.category_id, gs.type_id
 FROM group_members gm LEFT JOIN group_scopes gs ON gs.group_id = gm.group_id
 WHERE gm.user_id = $1 ORDER BY gm.group_id;
+
+-- name: CountTicketsByGroup :one
+-- Every ticket that holds the group, of any status: a group any of them holds is
+-- archived, not deleted (groupstore.Delete).
+SELECT count(*) FROM tickets WHERE assignee_group_id = $1;

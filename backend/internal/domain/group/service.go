@@ -110,3 +110,11 @@ func (s *Service) GetGroupsForTicket(ctx context.Context, categoryID uuid.UUID, 
 func (s *Service) ListGroupsForExactScope(ctx context.Context, categoryID uuid.UUID, typeID *uuid.UUID) ([]Group, error) {
 	return s.store.ListGroupsForExactScope(ctx, categoryID, typeID)
 }
+
+// Delete removes a group no ticket holds. See Store.Delete.
+func (s *Service) Delete(ctx context.Context, id uuid.UUID, actor *uuid.UUID) error {
+	if err := s.store.Delete(ctx, id, actor); err != nil {
+		return fmt.Errorf("deleting group: %w", err)
+	}
+	return nil
+}

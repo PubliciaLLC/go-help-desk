@@ -258,6 +258,9 @@ type Querier interface {
 	// tickets.category_id is ON DELETE RESTRICT. Counting first turns the raw
 	// foreign-key 500 into a 409 that says how many tickets are in the way (#418).
 	CountTicketsByCategory(ctx context.Context, categoryID uuid.UUID) (int64, error)
+	// Every ticket that holds the group, of any status: a group any of them holds is
+	// archived, not deleted (groupstore.Delete).
+	CountTicketsByGroup(ctx context.Context, assigneeGroupID uuid.NullUUID) (int64, error)
 	CountTicketsByItem(ctx context.Context, itemID uuid.NullUUID) (int64, error)
 	CountTicketsByStatus(ctx context.Context, statusID uuid.UUID) (int64, error)
 	// A ticket that holds an item also holds that item's type, so this covers
@@ -1405,6 +1408,8 @@ type Querier interface {
 	// connection, which is what lets the second find the first's spend and land in
 	// the grace window.
 	LockGrantOfRefreshToken(ctx context.Context, tokenHash string) (uuid.UUID, error)
+	// Deprecated (S-4): only the removed unassign-on-delete path uses this; a group
+	// a ticket holds is no longer deleted. Kept until the next commit removes it.
 	// Locks the group row so nothing can be assigned to it until the transaction
 	// ends. A ticket's assignee_group_id takes a share lock on the group it names,
 	// and this conflicts with that. Without it a ticket assigned between
@@ -2024,6 +2029,8 @@ type Querier interface {
 	// put the stored counter back below one a cloned key has already used, and the
 	// clone check (#616b) compares against what is stored here.
 	TouchWebAuthnCredential(ctx context.Context, arg TouchWebAuthnCredentialParams) error
+	// Deprecated (S-4): only the removed unassign-on-delete path uses this. Kept until
+	// the next commit removes it.
 	// Takes every ticket off a group that is about to be deleted, and says which.
 	// All of them, resolved and closed too: the foreign key (ON DELETE SET NULL)
 	// would clear those anyway, and the audit trail should record it.

@@ -360,6 +360,7 @@ func (s *Store) UnassignForUser(ctx context.Context, userID uuid.UUID) ([]uuid.U
 	return ids, nil
 }
 
+// Deprecated: see ticket.Service.DeleteGroup (S-4). Kept until the next commit removes it.
 // UnassignForGroup takes every ticket off a group, and returns their ids.
 // The group row is locked first (LockGroup), so the unassign and the delete
 // that follows in the same transaction see the same set of tickets.
@@ -377,6 +378,7 @@ func (s *Store) UnassignForGroup(ctx context.Context, groupID uuid.UUID) ([]uuid
 	return ids, nil
 }
 
+// Deprecated: see ticket.Service.DeleteGroup (S-4). Kept until the next commit removes it.
 // DeleteGroup removes the group row. See ticket.Service.DeleteGroup for why a
 // group is deleted from the ticket store.
 func (s *Store) DeleteGroup(ctx context.Context, groupID uuid.UUID) error {

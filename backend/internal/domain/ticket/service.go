@@ -3621,6 +3621,10 @@ func raiseUnassigned(ch *notification.Changes, t Ticket, actorID *uuid.UUID, cha
 	ch.Raise(ev)
 }
 
+// Deprecated: a group that a ticket holds is no longer deleted; the database
+// refuses it (ON DELETE RESTRICT, migration 000081) and the group is archived
+// instead (S-4). Deleting an unused group is group.Service.Delete. This path is
+// kept only until the next commit removes it: nothing calls it from the server.
 // DeleteGroup deletes a group and returns every ticket it held to the queue,
 // reporting how many moved. actorID is nil when no person is behind the call.
 //

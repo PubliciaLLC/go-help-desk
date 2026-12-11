@@ -135,6 +135,7 @@ function; when more than three functions write a code, the count and one example
 | `follower_cannot_view_ticket` | `422` | that person cannot see this ticket, so they cannot follow it | (src: backend/internal/server/handler_followers.go#Server.handleAddFollower) |
 | `follower_not_eligible` | `422` | (composed at run time) | (src: backend/internal/server/respond.go#handleError) |
 | `forbidden` | `403` | session not available to this caller | 9 functions in 7 files, for example (src: backend/internal/mcp/server.go#writeSessionRefused) |
+| `group_in_use` | `409` | (composed at run time) | (src: backend/internal/server/respond.go#handleError) |
 | `group_is_auto_assign` | `409` | This group is the catch-all for new tickets (Admin → Routing). Choose another group there, or clear it, first. | (src: backend/internal/server/handler_admin_groups_catchall.go#Server.refuseCatchAllGroup) |
 | `group_name_taken` | `409` | (composed at run time) | (src: backend/internal/server/respond.go#handleError) |
 | `guest_attachment_limit` | `409` | (composed at run time) | (src: backend/internal/server/handler_attachments.go#Server.storeUploadedAttachment) (src: backend/internal/server/handler_guest.go#Server.handleGuestUploadAttachment) |
