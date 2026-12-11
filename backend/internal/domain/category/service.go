@@ -25,6 +25,18 @@ func trimmable(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' }
 // cleanDescription trims a description and refuses one that is too long or
 // holds a NUL, which text columns cannot store. Empty means none. The text is
 // otherwise kept verbatim: it is plain text, never parsed.
+// checkName refuses an empty name, and one holding a NUL, which Postgres cannot store
+// (SQLSTATE 22021). The caller has trimmed it.
+func checkName(kind, name string) error {
+	if name == "" {
+		return fmt.Errorf("%s name: %w", kind, ErrValidation)
+	}
+	if strings.ContainsRune(name, 0) {
+		return fmt.Errorf("%s name must not contain a NUL character: %w", kind, ErrValidation)
+	}
+	return nil
+}
+
 func cleanDescription(d string) (string, error) {
 	d = strings.TrimFunc(d, trimmable)
 	if n := utf8.RuneCountInString(d); n > MaxDescription {
@@ -61,8 +73,8 @@ func (s *Service) CreateCategoryWithDescription(ctx context.Context, name, descr
 		SortOrder:   sortOrder,
 		Active:      true,
 	}
-	if c.Name == "" {
-		return Category{}, fmt.Errorf("category name: %w", ErrValidation)
+	if err := checkName("category", c.Name); err != nil {
+		return Category{}, err
 	}
 	if err := s.store.CreateCategory(ctx, c); err != nil {
 		return Category{}, fmt.Errorf("creating category: %w", err)
@@ -74,8 +86,8 @@ func (s *Service) UpdateCategory(ctx context.Context, c Category, actor *uuid.UU
 	// Trimmed on update as on create, so the stored name is the one the
 	// handler reads back.
 	c.Name = strings.TrimSpace(c.Name)
-	if c.Name == "" {
-		return fmt.Errorf("category name: %w", ErrValidation)
+	if err := checkName("category", c.Name); err != nil {
+		return err
 	}
 	var err error
 	if c.Description, err = cleanDescription(c.Description); err != nil {
@@ -118,8 +130,8 @@ func (s *Service) CreateTypeWithDescription(ctx context.Context, categoryID uuid
 		SortOrder:   sortOrder,
 		Active:      true,
 	}
-	if tp.Name == "" {
-		return Type{}, fmt.Errorf("type name: %w", ErrValidation)
+	if err := checkName("type", tp.Name); err != nil {
+		return Type{}, err
 	}
 	if err := s.store.CreateType(ctx, tp); err != nil {
 		return Type{}, fmt.Errorf("creating type: %w", err)
@@ -131,8 +143,8 @@ func (s *Service) UpdateType(ctx context.Context, tp Type, actor *uuid.UUID) err
 	// Trimmed on update as on create, so the stored name is the one the
 	// handler reads back.
 	tp.Name = strings.TrimSpace(tp.Name)
-	if tp.Name == "" {
-		return fmt.Errorf("type name: %w", ErrValidation)
+	if err := checkName("type", tp.Name); err != nil {
+		return err
 	}
 	var err error
 	if tp.Description, err = cleanDescription(tp.Description); err != nil {
@@ -174,8 +186,8 @@ func (s *Service) CreateItemWithDescription(ctx context.Context, typeID uuid.UUI
 		SortOrder:   sortOrder,
 		Active:      true,
 	}
-	if it.Name == "" {
-		return Item{}, fmt.Errorf("item name: %w", ErrValidation)
+	if err := checkName("item", it.Name); err != nil {
+		return Item{}, err
 	}
 	if err := s.store.CreateItem(ctx, it); err != nil {
 		return Item{}, fmt.Errorf("creating item: %w", err)
@@ -187,8 +199,8 @@ func (s *Service) UpdateItem(ctx context.Context, it Item, actor *uuid.UUID) err
 	// Trimmed on update as on create, so the stored name is the one the
 	// handler reads back.
 	it.Name = strings.TrimSpace(it.Name)
-	if it.Name == "" {
-		return fmt.Errorf("item name: %w", ErrValidation)
+	if err := checkName("item", it.Name); err != nil {
+		return err
 	}
 	var err error
 	if it.Description, err = cleanDescription(it.Description); err != nil {
