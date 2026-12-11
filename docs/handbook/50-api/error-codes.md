@@ -90,11 +90,11 @@ Not applicable: this note is a catalogue. The order in which refusals are reache
 Counted at `verified_at` with a throw-away Go program that parses every non-test `.go` file
 under `backend/internal` and `backend/cmd` (`go/ast`), finds every call of `Error`,
 `server.Error`, `apierr.Write` and `oauthError`, and groups the calls by code; the ten codes
-passed as variables were followed to their values by hand (rule 2). 495 calls were found at `verified_at` (505 on the CC build: 447 of `Error`, 24 of `apierr.Write` and 34 of `oauthError`). The `outcome_unknown` answer added in `handleError` since then is one more `Error` call, so the current counts are 496 (506 on the CC build: 448 of `Error`, the same 24 and 34). Since the previous count, the two
+passed as variables were followed to their values by hand (rule 2). 495 calls were found at `verified_at` (505 on the CC build: 447 of `Error`, 24 of `apierr.Write` and 34 of `oauthError`). The `outcome_unknown` answer added in `handleError` since then is one more `Error` call, so the counts after that call are 496 (506 on the CC build: 448 of `Error`, the same 24 and 34). The two group codes add two more `Error` calls (`group_in_use` in `handleError`, `group_is_auto_assign` in `refuseCatchAllGroup`), so 498 (508 on the CC build: 450 of `Error`). Walked again at the branch tip, where the copy code is in the tree and there is no separate CC figure, the count is 515: 452 of `Error`, 28 of `apierr.Write` and 35 of `oauthError`. Since the previous count, the two
 `saml_required` refusals in the local sign-in handler are gone (a right password for a
 SAML-only account now answers `invalid_credentials`), and two calls were added: the
 `webhook_secret_unreadable` 409 and a second `invalid_mfa_code` 401 for a replayed code. The
-CC build adds ten `Error` calls, all of them with codes already listed, and the four copy codes (below) are written through a variable in `ccAnswerErr`, so the walk does not see them; the 178 literal envelope codes at `verified_at` are 179 with `outcome_unknown`. "Where" names the enclosing
+CC build adds ten `Error` calls, all of them with codes already listed, and the four copy codes (below) are written through a variable in `ccAnswerErr`, so the walk does not see them; the 178 literal envelope codes at `verified_at` are 179 with `outcome_unknown`, and 181 with the two group codes, as rule 2 says. "Where" names the enclosing
 function; when more than three functions write a code, the count and one example are given.
 
 | Code | Status | Example message | Where |
@@ -135,7 +135,7 @@ function; when more than three functions write a code, the count and one example
 | `follower_cannot_view_ticket` | `422` | that person cannot see this ticket, so they cannot follow it | (src: backend/internal/server/handler_followers.go#Server.handleAddFollower) |
 | `follower_not_eligible` | `422` | (composed at run time) | (src: backend/internal/server/respond.go#handleError) |
 | `forbidden` | `403` | session not available to this caller | 9 functions in 7 files, for example (src: backend/internal/mcp/server.go#writeSessionRefused) |
-| `group_in_use` | `409` | (composed at run time) | (src: backend/internal/server/respond.go#handleError) |
+| `group_in_use` | `409` | This group is used by tickets, so it cannot be deleted. Archive it instead. | (on the 1.3.0 branch, mapped from `group.ErrInUse` in `handleError` in `respond.go`; not at `verified_at`) |
 | `group_is_auto_assign` | `409` | This group is the catch-all for new tickets (Admin → Routing). Choose another group there, or clear it, first. | (on the 1.3.0 branch, written by `refuseCatchAllGroup` in `handler_admin_groups_catchall.go`; not at `verified_at`) |
 | `group_name_taken` | `409` | (composed at run time) | (src: backend/internal/server/respond.go#handleError) |
 | `guest_attachment_limit` | `409` | (composed at run time) | (src: backend/internal/server/handler_attachments.go#Server.storeUploadedAttachment) (src: backend/internal/server/handler_guest.go#Server.handleGuestUploadAttachment) |

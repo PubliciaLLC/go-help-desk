@@ -298,7 +298,7 @@ Environment variables: none. This part reads no `GHD_` setting.
 
 > [!question] Items have no index on `type_id`, and the cascade from a type reads `items` without one. Is that acceptable at the expected size? (src: backend/internal/database/migrations/000001_init.up.sql:48)
 
-> [!question] CTI node creates, edits and archives are not audited, although the spec says so on purpose and the tree decides what every ticket may be filed under. The spec calls adding such an audit "a separate decision". Is the gap accepted for 1.3.0? (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)")
+> [!question] CTI node creates and edits are not audited (archives, restores and deletes are, rule 33), although the spec says so on purpose and the tree decides what every ticket may be filed under. The spec calls adding such an audit "a separate decision". Is the gap accepted for 1.3.0? (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)")
 
 > [!question] An administrator-owned API key with `categories:write` can rename, archive and delete nodes, and it is not refused the way membership and scope writes are. The spec's scope table says `categories` covers types, items and field assignments. Is a machine write to the tree intended? (spec: DESIGN.md, section "Credential Scopes")
 

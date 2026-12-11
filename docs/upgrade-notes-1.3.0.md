@@ -485,7 +485,11 @@ What to check: scripts or integrations that file or reclassify tickets as staff 
 
 Groups are archived the way categories, types and items are: `PATCH /api/v1/admin/groups/{id}` with `{"active": false}` archives a group and `{"active": true}` restores it. An archived group keeps its tickets, members and scope, still appears in lists (with `"active": false`), in reports and in filters, and can no longer be given a ticket or have tickets routed to it. Every group response carries the new `active` field. Archiving and restoring are audited (`group_archived` and `group_restored`, with `group_name`); a successful delete writes one `group_deleted` entry.
 
-Webhook receivers no longer get one `ticket.assigned` per ticket when a group is deleted, because a delete can no longer touch a ticket. **To retire a group, archive it.** To delete one that holds tickets, reassign them first. A closed ticket cannot be reassigned, so a group with closed tickets stays archived for good.
+A group delete no longer moves any ticket, so it sends no `ticket.assigned` (the 1.3.0 betas sent one per ticket; 1.2 never did). **To retire a group, archive it.** To delete one that holds tickets, reassign them first. A closed ticket cannot be reassigned, so a group with closed tickets stays archived for good.
+
+Assigning a group that does not exist, or one that is archived and not already the ticket's group, answers `400` with "validation failed: that group cannot be given a ticket: it does not exist or is archived" (the 1.3.0 betas said "no such group"). A `409` for a held group reads "This group is used by tickets, so it cannot be deleted. Archive it instead." (the betas sent the Go error chain).
+
+A user named alone on a ticket (no group in the request) keeps the ticket's group when that group is archived: the group is not a new pick, and only an explicit change to another group changes it. An active group is still cleared, as before. "Assign to me" keeps the group either way.
 
 What to check: scripts that delete groups as a clean-up will start getting `409`; archive instead. Migration 000081 scans `tickets` once under lock at start-up (seconds on a large table).
 
@@ -1397,13 +1401,13 @@ Every delivery now carries two headers: `X-GHD-Delivery`, a UUID that stays the 
 
 ### Writes That Used to Announce Nothing (#630)
 
-Five writes changed a ticket and told nobody: removing a link, uploading an attachment, following, unfollowing, and the bulk unassignments when a user or a group is deleted. Each now raises its event in the same database transaction as the change, as every other ticket event does. No migration.
+Five writes changed a ticket and told nobody: removing a link, uploading an attachment, following, unfollowing, and the bulk unassignments when a user is deleted. Each now raises its event in the same database transaction as the change, as every other ticket event does. No migration.
 
 **If you have a webhook on "All events" (`*`), or one with an empty event list, read this.** It starts receiving two new events:
 
 - **`ticket.unlinked`**: a link was removed. Sent for the ticket the link was on (the source), like `ticket.linked`. `Payload` has `target_id` and `link_type`. No email.
 - **`ticket.attachment_added`**: a file was uploaded to a ticket, by staff, the requester or a guest. `Payload` has `attachment_id`; read the ticket through the API for the file's name and size. **No email is sent for an upload**: a file usually comes with a reply, which already mails. An upload and a reply sent with it are two deliveries.
-- **Deleting a user or a group now sends `ticket.assigned`**, one delivery per ticket that moved (every ticket the group held, open or not; the user's open tickets), with the deleting administrator as the actor. 1.2.x and the earlier 1.3 betas sent nothing. **No staff email goes out for these**: nobody is told "assigned to you" about a ticket nobody assigned to them. The follow that goes with a deleted user's assignment is announced as `ticket.unfollowed`, below.
+- **Deleting a user now sends `ticket.assigned`**, one delivery per open ticket that moved, with the deleting administrator as the actor. 1.2.x and the earlier 1.3 betas sent nothing. A group delete moves no ticket now, so it sends nothing (see *A Group That Tickets Use Can No Longer Be Deleted*). **No staff email goes out for these**: nobody is told "assigned to you" about a ticket nobody assigned to them. The follow that goes with a deleted user's assignment is announced as `ticket.unfollowed`, below.
 
 If a receiver switches on the event name and treats an unknown name as an error, it will now see these. To keep a hook as it was, list the events it wants by name in Admin → Webhooks instead of "All events".
 
@@ -1426,7 +1430,7 @@ If a receiver switches on the event name and treats an unknown name as an error,
 Scripts and API keys that call the admin API can see these changes. Nothing needs doing in the admin UI.
 
 - **Deleting a category, type or item also deletes its custom-field assignments** (a category's include those of its types and items). They used to be left behind, pointing at a record that no longer existed. Assignments left over from deletes made on earlier versions are removed once by migration 000039 (those whose category, type or item no longer exists); it cannot be undone, and the rows it removes pointed at nothing.
-- **Deleting a group now writes an `unassigned` audit entry for every ticket it held**, open or not, in the same transaction as the delete. Before, the tickets silently lost their group with no entry. The entry's before and after values name `assignee_group_id`, which the audit view now shows.
+- **Deleting a group that a ticket holds is refused**, so no ticket loses its group. A group no ticket holds is deleted with one `group_deleted` audit entry, in the same transaction as the delete.
 - **`PATCH /admin/users/{id}` checks every field before it writes any.** `{"disabled": true, "email": "bad"}` answers 400 and leaves the account enabled; it used to disable the account, end its sessions and then answer 400. The same goes for an email another account holds (409) and a change that would remove the last active administrator (400): both are refused before anything is written, where `{"reset_mfa": true, "role": "user"}` on the only administrator used to clear their factors and then answer 400.
 - **Soft-deleted accounts answer 404** to `PATCH /admin/users/{id}` (for any body, `{}` included, which used to answer 200 with the deleted record) and to `POST /admin/users/{id}/password` (which used to set the deleted account's password and answer 204).
 - **Same order of checks for a session and an API key** on the password reset and on PATCH: the body is checked first (400), then the caller (403), then the account (404). Before, an API key aimed at an administrator or a deleted account got 403 or 404 before its body was looked at.
@@ -1590,7 +1594,7 @@ In 1.2.x, deleting a user left their open tickets pointing at them. Such a ticke
 
 - **Which tickets:** open ones (neither Resolved nor Closed) whose assignee is a deleted user. Resolved and Closed tickets are history and keep the person who handled them. A **disabled** user is still in the user list, so their tickets are left alone.
 - **What you see afterwards:** those tickets are in the unassigned queue, and each has an `unassigned` entry on its Activity feed and in the admin audit view, naming the deleted user it had. The entry has **no actor**, because no person ran the migration. Their `updated_at` is set to the time of the upgrade.
-- **Nothing else changes.** No mail is sent, no webhook or event is raised, and no SLA clock moves. A group assignment needs nothing: deleting a group has always cleared it. (This is about the migration. A delete done after the upgrade is announced to webhooks, one `ticket.assigned` per ticket, with no staff mail: see "Writes That Used to Announce Nothing (#630)".)
+- **Nothing else changes.** No mail is sent, no webhook or event is raised, and no SLA clock moves. A group assignment needs nothing. (This is about the migration. A user delete done after the upgrade is announced to webhooks, one `ticket.assigned` per ticket, with no staff mail: see "Writes That Used to Announce Nothing (#630)". A group delete after the upgrade moves no ticket: see "A Group That Tickets Use Can No Longer Be Deleted; Archive It".)
 - **Rolling back:** the `down` migration does nothing. The tickets stay unassigned; the audit entries record who they had.
 
 ### The Audit Log Page Is for Administrators Only
