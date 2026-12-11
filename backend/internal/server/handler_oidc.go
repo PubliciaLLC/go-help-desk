@@ -300,7 +300,15 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, user.ErrEmailRequired):
 			fail("email_not_verified")
 		case errors.Is(err, user.ErrValidation):
-			fail("invalid_email")
+			// On a first sign-in the address was checked above, so a
+			// validation refusal here is the name claim (checked when the
+			// account is created, e.g. a NUL). That is an identity claim the
+			// help desk cannot use, not an address.
+			if _, emailErr := user.ValidateEmail(email); emailErr != nil {
+				fail("invalid_email")
+			} else {
+				fail("invalid_id_token")
+			}
 		case errors.Is(err, user.ErrDomainNotAllowed):
 			fail("domain_not_allowed")
 		case errors.Is(err, user.ErrEmailTaken):
