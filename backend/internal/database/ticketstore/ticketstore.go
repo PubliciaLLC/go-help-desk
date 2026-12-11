@@ -342,7 +342,7 @@ func (s *Store) IsAssignableUser(ctx context.Context, userID uuid.UUID) (bool, e
 	return true, nil
 }
 
-// IsAssignableGroup reports whether a group exists.
+// IsAssignableGroup reports whether a group exists and is not archived.
 func (s *Store) IsAssignableGroup(ctx context.Context, groupID uuid.UUID) (bool, error) {
 	ok, err := s.q.IsAssignableGroup(ctx, groupID)
 	if err != nil {
