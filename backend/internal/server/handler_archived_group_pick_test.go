@@ -130,3 +130,26 @@ func TestAssignTicket_ArchivedGroupIsRefusedOverMCP(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, tk.AssigneeGroupID)
 }
+
+// A person named alone on a ticket that an archived group holds keeps that
+// group: the picker sends the user only, and the group is not a new pick.
+// Only an explicit group change away from it changes the group.
+func TestPatchTicket_UserOnlyAssignKeepsAnArchivedGroup(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	g, err := h.groupSvc.Create(ctx, "Kept When Archived", "")
+	require.NoError(t, err)
+	id := createTicketAsAdmin(t, h, "user-only on an archived group")
+	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/tickets/"+id, map[string]any{"assignee_group_id": g.ID.String()})
+	require.Equal(t, http.StatusOK, res.StatusCode, readBody(t, res))
+	archiveGroup(t, h, g)
+
+	res = h.doAsAdmin(t, http.MethodPatch, "/api/v1/tickets/"+id, map[string]any{"assignee_user_id": h.adminID.String()})
+	require.Equal(t, http.StatusOK, res.StatusCode, readBody(t, res))
+	tk, err := h.ticketSvc.GetByID(ctx, uuid.MustParse(id))
+	require.NoError(t, err)
+	require.NotNil(t, tk.AssigneeUserID)
+	require.NotNil(t, tk.AssigneeGroupID, "a person alone does not clear the archived group")
+	require.Equal(t, g.ID, *tk.AssigneeGroupID)
+}

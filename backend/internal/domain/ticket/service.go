@@ -1630,6 +1630,19 @@ func (s *Service) assignInTx(ctx context.Context, st Store, au audit.Store, ch *
 	if err := checkAssignable(ctx, st, t.AssigneeGroupID, assigneeUserID, assigneeGroupID); err != nil {
 		return Ticket{}, err
 	}
+	// A person named alone (the picker sends no group) keeps the group the
+	// ticket holds when that group is archived: nothing was picked, and an
+	// archived group is only ever left by an explicit change to another group.
+	// An active group is still cleared, as it always was.
+	if assigneeUserID != nil && assigneeGroupID == nil && t.AssigneeGroupID != nil {
+		active, err := st.IsAssignableGroup(ctx, *t.AssigneeGroupID)
+		if err != nil {
+			return Ticket{}, err
+		}
+		if !active {
+			assigneeGroupID = t.AssigneeGroupID
+		}
+	}
 
 	before := ticketMap(t)
 	previous, previousGroup := t.AssigneeUserID, t.AssigneeGroupID
