@@ -308,7 +308,9 @@ function GroupsSubsection({
   const removeError = removeMutation.isError ? extractError(removeMutation.error) : ''
 
   const assignedIds = new Set(assignedGroups.map((g) => g.id))
-  const available = allGroups.filter((g) => !assignedIds.has(g.id))
+  // An archived group is never offered for a new scope, but one already in scope
+  // stays listed, labelled (S-4).
+  const available = allGroups.filter((g) => g.active && !assignedIds.has(g.id))
 
   return (
     <div className="px-3 py-2 border-t border-border">
@@ -323,7 +325,7 @@ function GroupsSubsection({
             key={g.id}
             className="inline-flex max-w-full items-center gap-1 rounded-full bg-selected px-2.5 py-0.5 text-xs font-medium text-selected-fg"
           >
-            <span className="min-w-0 wrap-anywhere">{g.name}</span>
+            <span className="min-w-0 wrap-anywhere">{g.active ? g.name : `${g.name} (archived)`}</span>
             <button
               onClick={() => removeMutation.mutate(g.id)}
               className="shrink-0 text-link hover:text-selected-fg"

@@ -58,14 +58,14 @@ Out: attaching a group to a category or type, and routing ([[cti-linked-groups]]
 | `groups` | the group, with a unique name | [[data-catalogue-and-groups#groups]] |
 | `group_members` | which user is in which group; read by the scope load and by queues | [[data-catalogue-and-groups#group_members]] |
 | `group_scopes` | which category, or which type, a group covers | [[data-catalogue-and-groups#group_scopes]] |
-| `tickets` | `assignee_group_id` (ON DELETE SET NULL) and the classification columns that scope matches | [[data-tickets]] |
+| `tickets` | `assignee_group_id` (ON DELETE RESTRICT from 000081, SET NULL before) and the classification columns that scope matches | [[data-tickets]] |
 | `settings` | `ticket_scope_enforced` and `available_queue_roles` as rows | [[settings-keys]] |
 
 Facts a rebuilder needs from the migrations:
 
 - `groups.name` is `TEXT NOT NULL UNIQUE`, compared exactly as written. (src: backend/internal/database/migrations/000001_init.up.sql:60)
 - `group_members` has the composite primary key `(group_id, user_id)`, both columns cascade on delete. Migration 000021 adds an index on `user_id`, because the scope lookup for each page otherwise took 105 ms in the migration's own measurement. (src: backend/internal/database/migrations/000001_init.up.sql:67) (src: backend/internal/database/migrations/000021_search_indexes.up.sql:36)
-- `tickets.assignee_group_id` is `ON DELETE SET NULL`. (src: backend/internal/database/migrations/000001_init.up.sql:120)
+- `tickets.assignee_group_id` is `ON DELETE RESTRICT` from 000081 (`SET NULL` in 000001). (src: backend/internal/database/migrations/000001_init.up.sql:120)
 
 ## Rules
 
@@ -99,10 +99,10 @@ Facts a rebuilder needs from the migrations:
     A request that names `reporter_id`, `requester` or `assignee_group_id` is not on a queue for `mine`, `unassigned`, `all` and `visible`. For those four the scope is then neither applied nor refused: `all` and `visible` list what the visibility rule admits, and the group filter's own check (Rule 17) still applies to a named group. `assigned_to_me` and `my_groups` still apply their predicate when a named set is present. So with a named set, `all` and `unassigned` are not refused to a non-administrator, because their scope is not applied.19. The Available queue is open to an administrator always, and to a staff member only when `available_queue_roles` lists `staff`. A missing row lists no role. (src: backend/internal/domain/admin/service.go#Service.AvailableQueueAllowed) (src: backend/internal/domain/admin/service.go#Service.AvailableQueueRoles) (test: backend/internal/domain/admin/available_queue_test.go#TestAvailableQueueAllowed)
 20. The `unassigned` queue is a ticket with no assignee user and no assignee group. The `my_groups` queue is a ticket whose assignee group is one of the caller's groups. (src: backend/queries/tickets.sql:262)
 21. Under enforcement, a staff member's `visible` search returns what their scope admits, and nothing more. The search term never widens it. (src: backend/queries/tickets.sql:262) (test: backend/internal/database/ticketstore_search_test.go#TestListFiltered_ScopedVisibility)
-22. A group is deleted in one transaction. The group row is locked first, so no ticket can be assigned to it during the delete. Every ticket that names the group is unassigned, open or closed. Each one gets an `unassigned` audit entry naming the actor. The group row is then deleted, and its memberships and scope rows go with it by cascade. If any step fails, nothing is applied. (src: backend/internal/domain/ticket/service.go#Service.DeleteGroup) (src: backend/internal/database/ticketstore/ticketstore.go#Store.UnassignForGroup) (src: backend/queries/tickets.sql:158) (src: backend/queries/tickets.sql:166) (test: backend/internal/database/group_delete_test.go#TestDeleteGroup_CommitsTheUnassignmentTheAuditAndTheDelete) (test: backend/internal/database/group_delete_test.go#TestDeleteGroup_AFailedDeleteRollsBackTheUnassignmentAndItsAudit) (test: backend/internal/database/group_delete_test.go#TestDeleteGroup_AnAssignmentDuringTheDeleteWaitsThenFails)
-23. Deleting an unknown group is 404 `not_found`. (src: backend/internal/database/ticketstore/ticketstore.go#Store.UnassignForGroup) (test: backend/internal/database/ticketstore/unassign_group_test.go#TestGroupDelete_UnknownGroupIsNotFound)
+22. A group is deleted only when no ticket holds it, of any status, and it is not the catch-all group. The check and the delete are one transaction: the group row is locked first, the tickets that hold it are counted, and then the `group_deleted` audit entry is written and the row removed. The database refuses a delete a ticket still holds (the foreign key is `ON DELETE RESTRICT` from migration 000081), and that refusal is answered the same way. A group a ticket holds answers 409 `group_in_use` and nothing changes. The catch-all group answers 409 `group_is_auto_assign`. An unused group's memberships and scope rows go with it by cascade. (src: backend/queries/groups.sql:10) (src: backend/internal/server/handler_admin_groups.go#Server.handleDeleteGroup) (on the 1.3.0 branch, `handleError` in `respond.go` maps the refusal; not at this note's `verified_at`). The tests that pin this are on the 1.3.0 branch, so they are named in prose here until they are merged: a delete of a group held by an open, a resolved or a closed ticket, and a delete that an assignment races.
+23. Deleting an unknown group is 404 `not_found`. (src: backend/internal/server/handler_admin_groups.go#Server.handleDeleteGroup) The test for it is on the 1.3.0 branch, not yet on the target tip.
 24. A staff member may add another staff member as a follower only when that person can see the ticket under this rule. (src: backend/internal/server/handler_followers.go#Server.handleAddFollower) (test: backend/internal/server/handler_followers_add_test.go#TestAddFollower_TheTargetMustBeAbleToSeeTheTicketUnderScope)
-25. Every staff member and administrator reads the group list at `GET /api/v1/groups`, which returns each group's id, name and description. Membership and scope are not in that list. (src: backend/internal/server/routes.go#Server.groupsRouter) (src: backend/internal/server/handler_admin_groups.go#Server.handleListGroups)
+25. Every staff member and administrator reads the group list at `GET /api/v1/groups`, which returns each group's id, name, description and `active` flag (false for an archived group). Membership and scope are not in that list. (src: backend/internal/server/routes.go#Server.groupsRouter) (src: backend/internal/server/handler_admin_groups.go#Server.handleListGroups)
 26. Turning enforcement on warns when a machine client's service user is in no group, and the client then sees no tickets. The settings save returns the warning with its answer. (src: backend/internal/server/handler_admin_settings.go#Server.scopeEnforcementWarning) (test: backend/internal/server/service_account_actor_test.go#TestOAuthClient_ScopeEnforcementFollowsItsServiceUser)
 
 ## Edge cases
@@ -157,7 +157,7 @@ The list does not reuse the viewer's loaded scope. Just before its query runs, t
 | POST | `/api/v1/admin/groups` | createGroup | Administrators (AdminOther). A key needs `groups:write`. |
 | GET | `/api/v1/admin/groups/{id}` | getGroup | Administrators (AdminOther). A key needs `groups:read`. |
 | PATCH | `/api/v1/admin/groups/{id}` | updateGroup | Administrators (AdminOther). A key needs `groups:write`. |
-| DELETE | `/api/v1/admin/groups/{id}` | deleteGroup | Administrators (AdminOther). A key needs `groups:write`; it unassigns the group's tickets. |
+| DELETE | `/api/v1/admin/groups/{id}` | deleteGroup | Administrators (AdminOther). A key needs `groups:write`; it deletes only a group no ticket holds, of any status (`409 group_in_use` otherwise). |
 | GET | `/api/v1/admin/groups/{id}/members` | listGroupMembers | Administrators. A key needs `groups:read`. |
 | POST | `/api/v1/admin/groups/{id}/members` | addGroupMember | An administrator's session only (AdminOtherSession). |
 | DELETE | `/api/v1/admin/groups/{id}/members/{userId}` | removeGroupMember | An administrator's session only (AdminOtherSession). |
@@ -197,16 +197,15 @@ Environment variables: none.
 
 ## Events and audit
 
-- Deleting a group raises the `ticket.assigned` event kind for each ticket it unassigns. (src: backend/internal/domain/ticket/service.go#raiseUnassigned) (see [[events-and-outbox]])
-- Deleting a group writes one `unassigned` audit entry on entity `ticket` for each ticket it returns to the queue, naming the administrator. (src: backend/internal/domain/ticket/service.go#Service.DeleteGroup) (see [[audit]])
-- Creating, renaming and deleting a group, and adding or removing a member or a scope row, write no audit entry. (src: backend/internal/server/handler_admin_groups.go#Server.handleCreateGroup) No test pins the absence.
+- A group delete raises no event. It unassigns nothing, so there is no `ticket.assigned` for it (1.3.0). (src: backend/internal/server/handler_admin_groups.go#Server.handleDeleteGroup)
+- Deleting an unused group writes one `group_deleted` audit entry on entity `group`, with `group_name` before and nothing after, in the same transaction as the delete. Archiving and restoring a group write `group_archived` and `group_restored` the same way. Creating or renaming a group, and adding or removing a member or a scope row, write no audit entry. (src: backend/internal/server/handler_admin_groups.go#Server.handleDeleteGroup) No test pins the absence.
 - Turning `ticket_scope_enforced` on or off writes no audit entry, like the other plain settings. The save is `handleUpdateSettings`, which writes the body's keys through `SetRaw` and writes no audit entry itself. (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) No test pins the absence.
 
 ## Security notes
 
 - **Scope is an authorisation decision.** A staff member's reach is their memberships. Adding someone to a group, or attaching a group to a node, widens what they may open. Both are session-only writes by an administrator. (src: backend/internal/server/routes.go#Server.adminRouter) See [[adr-0013-viewer-layer]].
 - **Enforcement fails closed on a damaged value and on a failed read of the viewer.** The one exception is the security-warnings page (Edge case 9), which fails open. (src: backend/internal/domain/admin/service.go#scopeEnforcedFrom) (src: backend/internal/server/viewer.go#Server.finish)
-- **A key can delete a group.** `groups:write` covers group creation, rename and delete. A delete unassigns the group's tickets and writes an audit entry for each, so the effect is visible but not refused. (spec: DESIGN.md, section "Credential Scopes") (src: backend/internal/server/routes.go#Server.adminRouter)
+- **A key can archive a group, and can delete one only when no ticket holds it.** `groups:write` covers group creation, rename, archive and restore, and the delete of an unused group. Nothing a key does to a group unassigns a ticket, so the effect is never a silent change to a ticket. (spec: DESIGN.md, section "Credential Scopes")
 - **The membership list is not in the staff list.** `GET /api/v1/groups` answers ids and names only, to any staff member. (src: backend/internal/server/handler_admin_groups.go#Server.handleListGroups)
 
 ## Tests that pin it
@@ -221,8 +220,7 @@ Environment variables: none.
 - `backend/internal/database/ticketstore_search_test.go#TestListFiltered_ScopedVisibility`: the list query applies the rule.
 - `backend/internal/database/groupstore_staff_scope_test.go#TestGroupStore_StaffScopeForUser_OneStatement`: the scope loads in one statement.
 - `backend/internal/domain/admin/snapshot_test.go#TestTicketScopeEnforced_ADamagedValueReadsAsEnforced`: a non-boolean value reads as on.
-- `backend/internal/database/group_delete_test.go#TestDeleteGroup_CommitsTheUnassignmentTheAuditAndTheDelete`: the delete unassigns, audits and removes the row.
-- `backend/internal/database/group_delete_test.go#TestDeleteGroup_AFailedDeleteRollsBackTheUnassignmentAndItsAudit`: a failed delete undoes the unassignment and its audit.
+- The 1.3.0 delete tests (on the branch, not yet on the tip): an unused group is deleted with its members and scope and one `group_deleted` entry; a group held by an open, a resolved or a closed ticket answers in-use and nothing changes; a failed audit write leaves the group in place.
 - `backend/internal/server/handler_admin_clienterrors_groups_test.go#TestAdminGroups_ClientErrors`: the group name rules and the 404 answers.
 - `backend/internal/domain/admin/available_queue_test.go#TestAvailableQueueAllowed`: the Available queue's role rule.
 
@@ -246,7 +244,5 @@ Environment variables: none.
 > [!question] Membership is not checked for role or account state. A requester, a disabled user or a service account can be added to a group, and the list of members does not say so. Should the add refuse them? (Rule 4)
 
 > [!question] The security-warnings page reads the scope setting in a way that fails open, against ADR-0013's rule for routes that build a viewer. (Edge case 9)
-
-> [!question] A group can be deleted by a key that holds `groups:write`, with no session and no second step. The delete is audited, but it is destructive. Should the delete be session-only, as membership and scope writes are? (Rule 22)
 
 > [!question] Group names are unique but case-sensitive, and deleted users keep their memberships. Both are as the schema allows. Are they intended? (Edge cases 7 and 8)

@@ -58,7 +58,7 @@ func TestService_Description(t *testing.T) {
 		"category/update": func(svc *category.Service, d string) (string, error) {
 			c, _ := svc.CreateCategory(ctx, "C", 1)
 			c.Description = d
-			if err := svc.UpdateCategory(ctx, c); err != nil {
+			if err := svc.UpdateCategory(ctx, c, nil); err != nil {
 				return "", err
 			}
 			got, err := svc.GetCategory(ctx, c.ID)
@@ -77,7 +77,7 @@ func TestService_Description(t *testing.T) {
 			c, _ := svc.CreateCategory(ctx, "C", 1)
 			tp, _ := svc.CreateType(ctx, c.ID, "T", 1)
 			tp.Description = d
-			if err := svc.UpdateType(ctx, tp); err != nil {
+			if err := svc.UpdateType(ctx, tp, nil); err != nil {
 				return "", err
 			}
 			got, err := svc.GetType(ctx, tp.ID)
@@ -98,7 +98,7 @@ func TestService_Description(t *testing.T) {
 			tp, _ := svc.CreateType(ctx, c.ID, "T", 1)
 			it, _ := svc.CreateItem(ctx, tp.ID, "I", 1)
 			it.Description = d
-			if err := svc.UpdateItem(ctx, it); err != nil {
+			if err := svc.UpdateItem(ctx, it, nil); err != nil {
 				return "", err
 			}
 			got, err := svc.GetItem(ctx, it.ID)

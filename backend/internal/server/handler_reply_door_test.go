@@ -425,7 +425,7 @@ func TestFollowUp_ValidationIs400(t *testing.T) {
 	cat, err := h.categorySvc.GetCategory(ctx, h.catID)
 	require.NoError(t, err)
 	cat.Active = false
-	require.NoError(t, h.categorySvc.UpdateCategory(ctx, cat))
+	require.NoError(t, h.categorySvc.UpdateCategory(ctx, cat, nil))
 
 	res := h.doAsUser(t, http.MethodPost, "/api/v1/tickets/"+closed.ID.String()+"/follow-up", nil)
 	b := readAll(t, res)

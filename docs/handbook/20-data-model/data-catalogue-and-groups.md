@@ -56,7 +56,7 @@ erDiagram
     categories ||--o{ tickets : "category_id RESTRICT"
     types |o--o{ tickets : "type_id RESTRICT, and (category_id, type_id) NO ACTION"
     items |o--o{ tickets : "item_id RESTRICT"
-    groups |o--o{ tickets : "assignee_group_id SET NULL"
+    groups |o--o{ tickets : "assignee_group_id RESTRICT"
 ```
 
 Caption: the six tables of this group, their foreign keys to each other, and the ticket columns that point into the tree and at a group. Drawn from the foreign keys in the migrations: (src: backend/internal/database/migrations/000001_init.up.sql:40) (src: backend/internal/database/migrations/000001_init.up.sql:73) (src: backend/internal/database/migrations/000013_type_category_consistency.up.sql:19)
@@ -142,13 +142,13 @@ One row is one staff group, a named pool of people who can be assigned tickets a
 | `description` | `text` | no | `''` | none; no length limit | 000001 | Free text. |
 
 - **Indexes**: `groups_pkey` (unique, `id`); `groups_name_key` (unique, `name`). (src: backend/internal/database/migrations/000001_init.up.sql:58)
-- **Foreign keys**: none of its own. Referenced by `group_members.group_id` (CASCADE), `group_scopes.group_id` (CASCADE) and `tickets.assignee_group_id` (SET NULL). (src: backend/internal/database/migrations/000001_init.up.sql:120)
+- **Foreign keys**: none of its own. Referenced by `group_members.group_id` (CASCADE), `group_scopes.group_id` (CASCADE) and `tickets.assignee_group_id` (RESTRICT from 000081; SET NULL before). (src: backend/internal/database/migrations/000001_init.up.sql:120)
 - **CHECK constraints**: none.
 - **Triggers**: None.
 - **Data-repair migrations**: None.
-- **Queries**: `backend/queries/groups.sql` (`CreateGroup`, `GetGroup`, `UpdateGroup`, `DeleteGroup`, `ListGroups`). `backend/queries/tickets.sql` (`LockGroup`, `UnassignTicketsForGroup`) is used by the delete. Stores: `groupstore.Store` (`Create`, `GetByID`, `Update`, `List`) and `ticketstore.Store` (`UnassignForGroup`, `DeleteGroup`).
-- **Who writes it**: `group.Service.Create` and `Update` through the admin group handlers. Delete goes through `ticket.Service.DeleteGroup`, not the group store, because it must unassign the group's tickets in the same transaction. (src: backend/internal/domain/ticket/service.go#Service.DeleteGroup)
-- **Lifecycle**: created with no members and no scopes. There is no archive flag. A rename that collides with another group's name is refused with `group_name_taken`. Delete: the row is locked, every ticket that names the group is unassigned and audited (open and closed), then the row is deleted. The memberships and scopes go with it by cascade. (src: backend/internal/database/ticketstore/ticketstore.go#Store.UnassignForGroup) (src: backend/internal/database/ticketstore/ticketstore.go#Store.DeleteGroup)
+- **Queries**: `backend/queries/groups.sql` (`CreateGroup`, `GetGroup`, `GetGroupForUpdate`, `UpdateGroup`, `DeleteGroup`, `ListGroups`, `CountTicketsByGroup`). The delete counts with `CountTicketsByGroup` after locking the row with `GetGroupForUpdate`. Stores: `groupstore.Store` (`Create`, `GetByID`, `Update`, `List`, `Delete`).
+- **Who writes it**: `group.Service.Create`, `Update` (rename, archive and restore) and `Delete` through the admin group handlers. Delete goes through the group store, which counts the tickets that hold the group and refuses when there are any, in the same transaction as its audit entry. (src: backend/internal/server/handler_admin_groups.go#Server.handleDeleteGroup)
+- **Lifecycle**: created with no members and no scopes, and active (`groups.active`, migration 000081). Archiving sets `active` false: the group keeps its tickets, members and scopes and cannot be newly picked. A rename that collides with another group's name is refused with `group_name_taken`. Delete: the row is locked, then the tickets that hold the group are counted. Any ticket of any status means `group_in_use` and nothing changes; otherwise the `group_deleted` entry is written and the row is deleted, and the memberships and scopes go with it by cascade. (prose only: the archive column and the delete are 1.3.0 branch changes)
 - **Used by**: [[groups-and-scope]], [[cti-linked-groups]], [[data-tickets]], [[viewer-layer]], [[pkg-group]].
 
 ## group_members
@@ -206,7 +206,7 @@ Rules the schema enforces. Each one holds whatever the application does.
 8. A user holds at most one membership in each group. (src: backend/internal/database/migrations/000001_init.up.sql:67)
 9. A group holds at most one scope row for each (category, type) pair. The unique index also covers the whole-category row: the NULL type counts as one value, so the database refuses a second row with no type for the same group and category. The application's add turns that refusal into a silent no-op: `AddScope` inserts with `ON CONFLICT DO NOTHING`, and a repeat writes nothing and reports no error. That no-op is application behaviour, not schema. (src: backend/internal/database/migrations/000001_init.up.sql:79) (src: backend/internal/database/migrations/000001_init.up.sql:80) (src: backend/queries/groups.sql:47) (src: backend/internal/database/groupstore/groupstore.go#Store.AddScope)
 10. A group scope names a category and optionally a type. It cannot name an item, because the table has no item column. (src: backend/internal/database/migrations/000001_init.up.sql:73)
-11. Deleting a group deletes its memberships and its scopes. It sets `tickets.assignee_group_id` to NULL on every ticket that named it. The application unassigns those tickets first, with an audit entry for each. (src: backend/internal/database/migrations/000001_init.up.sql:65) (src: backend/internal/database/migrations/000001_init.up.sql:120) (src: backend/internal/domain/ticket/service.go#Service.DeleteGroup)
+11. Deleting a group deletes its memberships and its scopes, and only a group no ticket holds can be deleted: `tickets.assignee_group_id` is `ON DELETE RESTRICT` from migration 000081 (it was `SET NULL` in 000001, which is why a delete used to unassign every ticket). (src: backend/internal/database/migrations/000001_init.up.sql:120)
 12. Archiving a node does not change any child row. `active` is a plain boolean with no constraint that ties a child to an active parent. (src: backend/internal/database/migrations/000001_init.up.sql:35) (src: backend/internal/database/migrations/000001_init.up.sql:43) (src: backend/internal/database/migrations/000001_init.up.sql:51)
 
 ### Enforced only by the application
@@ -225,7 +225,7 @@ E. The admin update handlers never move a type or an item. They ignore `category
 
 F. Membership does not check the role of the user, or whether the account is deleted, disabled or a service account. Mail excludes those people at read time (`ListMailableGroupMembers`). A service account may be a member: an OAuth client's groups are its service user's. (src: backend/internal/server/handler_admin_groups.go#Server.handleAddGroupMember) (src: backend/queries/groups.sql:25) (src: backend/queries/auth.sql:143)
 
-G. Creating or renaming a category, type, item or group, adding or removing a member, and adding or removing a scope write no audit entry. Deleting a category, type or item writes `custom_field_detached` entries for the custom field assignments it takes with it. Deleting a group writes an `unassigned` entry for each ticket it returns to the queue. DESIGN.md says the same for the CTI nodes. (src: backend/internal/server/handler_admin_groups.go#Server.handleDeleteGroup) (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)")
+G. Creating or renaming a category, type, item or group, adding or removing a member, and adding or removing a scope write no audit entry. Deleting a category, type or item writes `custom_field_detached` entries for the custom field assignments it takes with it. Archiving, restoring and deleting a category, type, item or group writes `<entity>_archived`, `<entity>_restored` and `<entity>_deleted` entries in the same transaction as the change (1.3.0). A group delete writes no `unassigned` entry, since it unassigns nothing. (src: backend/internal/server/handler_admin_groups.go#Server.handleDeleteGroup) (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)")
 
 ## Edge cases
 
@@ -238,8 +238,8 @@ G. Creating or renaming a category, type, item or group, adding or removing a me
 > [!question] No test pins this. Is a silent no-op the intended answer for a repeated scope?
 
 3. A scope that names a type of another category is refused with `group.ErrInvalidReference`. Its subtest "type of another category" asserts that error. (test: backend/internal/database/fkmapping_test.go#TestGroupStore_ForeignKeyViolations) (src: backend/internal/database/groupstore/groupstore.go#Store.AddScope)
-4. Deleting a group that holds tickets unassigns every one of them, open and closed, writes one audit entry for each, and deletes the group, in one transaction. (test: backend/internal/database/group_delete_test.go#TestDeleteGroup_CommitsTheUnassignmentTheAuditAndTheDelete) (test: backend/internal/database/group_delete_test.go#TestDeleteGroup_AFailedDeleteRollsBackTheUnassignmentAndItsAudit)
-5. A ticket that is assigned to a group while the group is being deleted waits for the delete, then fails. (test: backend/internal/database/group_delete_test.go#TestDeleteGroup_AnAssignmentDuringTheDeleteWaitsThenFails)
+4. Deleting a group that a ticket holds is refused (`group_in_use`, 409) and changes nothing, open, resolved or closed. The 1.3.0 tests for this are on the branch and are described in prose until they are merged. (spec: DESIGN.md, section "Groups & Scope")
+5. A ticket that is assigned to a group while the group is being deleted is counted after the lock is taken, so the delete is refused as in use. The database's RESTRICT is the second guard. (spec: DESIGN.md, section "Groups & Scope")
 6. Creating a type under a missing category answers not found, not a foreign key error. (test: backend/internal/database/fkmapping_test.go#TestCategoryStore_CreateUnderMissingParent_IsErrNotFound)
 7. A category that has an SLA record under one of its policies is refused, and the answer counts the SLA records. (src: backend/internal/database/categorystore/categorystore.go#Store.DeleteCategory) (test: backend/internal/server/handler_admin_clienterrors_cti_test.go#TestAdminCTI_DeleteCategory_BlockedBySLARecord)
 

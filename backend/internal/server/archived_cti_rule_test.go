@@ -86,18 +86,18 @@ func (a archivedTree) archive(t *testing.T, h *harness) {
 		it, err := h.categorySvc.GetItem(ctx, id)
 		require.NoError(t, err)
 		it.Active = false
-		require.NoError(t, h.categorySvc.UpdateItem(ctx, it))
+		require.NoError(t, h.categorySvc.UpdateItem(ctx, it, nil))
 	}
 	for _, id := range []uuid.UUID{a.typeUnderArc, a.typeArch} {
 		ty, err := h.categorySvc.GetType(ctx, id)
 		require.NoError(t, err)
 		ty.Active = false
-		require.NoError(t, h.categorySvc.UpdateType(ctx, ty))
+		require.NoError(t, h.categorySvc.UpdateType(ctx, ty, nil))
 	}
 	c, err := h.categorySvc.GetCategory(ctx, a.catArchived)
 	require.NoError(t, err)
 	c.Active = false
-	require.NoError(t, h.categorySvc.UpdateCategory(ctx, c))
+	require.NoError(t, h.categorySvc.UpdateCategory(ctx, c, nil))
 }
 
 // classification is the body fields of a create or a reclassify.

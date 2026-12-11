@@ -265,7 +265,7 @@ func TestWebhookUpdate_OtherFieldsAreNotGatedOnTheFilter(t *testing.T) {
 	require.NoError(t, err)
 	stored.Filter = notification.WebhookFilter{GroupIDs: []uuid.UUID{grp.ID}}
 	require.NoError(t, h.authStore.UpdateWebhook(ctx, stored))
-	_, err = h.ticketSvc.DeleteGroup(ctx, nil, grp.ID)
+	err = h.groupSvc.Delete(ctx, grp.ID, nil)
 	require.NoError(t, err)
 
 	res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
@@ -313,7 +313,7 @@ func TestWebhookCreate_AcceptsAnInactiveCategory(t *testing.T) {
 	cat, err := h.categorySvc.CreateCategory(ctx, "Legacy", 99)
 	require.NoError(t, err)
 	cat.Active = false
-	require.NoError(t, h.categorySvc.UpdateCategory(ctx, cat))
+	require.NoError(t, h.categorySvc.UpdateCategory(ctx, cat, nil))
 
 	res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/webhooks", map[string]any{
 		"url": "https://8.8.8.8/hook", "events": []string{"*"},
@@ -336,7 +336,7 @@ func TestWebhookUpdate_RefusesAFilterNamingADeletedCategoryOrGroup(t *testing.T)
 	require.NoError(t, h.categorySvc.DeleteCategory(ctx, cat.ID, nil))
 	grp, err := h.groupSvc.Create(ctx, "Gone", "")
 	require.NoError(t, err)
-	_, err = h.ticketSvc.DeleteGroup(ctx, nil, grp.ID)
+	err = h.groupSvc.Delete(ctx, grp.ID, nil)
 	require.NoError(t, err)
 
 	for _, tc := range []struct {

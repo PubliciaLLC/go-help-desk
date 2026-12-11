@@ -251,7 +251,7 @@ const redactedPlaceholder = "[redacted]"
 // shownKeys is every Before/After key the audit view may show, normalised
 // (normaliseKey). Each is an id, a status, a flag or a count, written by
 // ticketMap and the ticket audit paths (including the priority change's
-// reason, SLA outcome and record ids), UnassignForUser, DeleteGroup,
+// reason, SLA outcome and record ids), UnassignForUser,
 // user.ResetMFA, the API key audit paths in handler_admin_credentials.go and
 // cmd/server/resetfactors.go (whose os_user and host say who ran it, as
 // actor_name does for everyone else), and the OAuth client and webhook paths in
@@ -337,6 +337,11 @@ var shownKeys = map[string]bool{
 	// option_value and scope_path because the plain "name" and "value" are where
 	// other entries keep text that stays hidden.
 	// Shown for EVERY entity type, so no other writer may reuse these key names.
+	// A group, category, type or item archived, restored or deleted (1.3.0): the
+	// node's name and its path, text an administrator wrote and never ticket
+	// content. Shown for EVERY entity type, so no other writer may reuse these
+	// key names.
+	"ctipath": true, "groupname": true,
 	"fieldname": true, "optionvalue": true, "scopepath": true,
 	// A custom field value changed on a ticket (custom_field_changed, 1.3.0 H3):
 	// the field's id (a UUID) and whether it holds a value on each side (a flag).

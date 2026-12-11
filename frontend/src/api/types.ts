@@ -637,6 +637,8 @@ export interface Group {
   id: string
   name: string
   description: string
+  // false when archived: kept for the tickets that hold it, never offered for a new assignment.
+  active: boolean
 }
 
 export interface Tag {

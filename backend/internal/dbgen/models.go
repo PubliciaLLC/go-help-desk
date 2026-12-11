@@ -122,6 +122,7 @@ type Group struct {
 	ID          uuid.UUID `json:"id"`
 	Name        string    `json:"name"`
 	Description string    `json:"description"`
+	Active      bool      `json:"active"`
 }
 
 type GroupMember struct {

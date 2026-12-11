@@ -2,6 +2,7 @@ package database_test
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
 
@@ -12,25 +13,27 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/categorystore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/groupstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/ticketstore"
-	"github.com/publiciallc/go-help-desk/backend/internal/database/txrunner"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
-	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/category"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/group"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
 
-// groupFixture is committed rows, because the tests below need separate
-// connections to see each other (see ticket_concurrency_test.go).
+// Deleting a group (S-4, 1.3.0) deletes only a group no ticket holds. A group
+// a ticket holds is refused as group.ErrInUse and nothing changes: no ticket
+// loses its group, and no audit entry is written. The rows are committed (the
+// race test needs two connections), so each test makes its own database.
+
+// groupFixture is one group, one reporter and two tickets: f.ticket is held by
+// f.group, f.spare is not.
 type groupFixture struct {
 	db       *testutil.DB
 	ts       *ticketstore.Store
 	group    group.Group
 	ticket   ticket.Ticket
-	spare    ticket.Ticket // not assigned to the group; the one a late assignment targets
+	spare    ticket.Ticket
 	reporter user.User
 }
 
@@ -51,7 +54,7 @@ func newGroupFixture(t *testing.T) *groupFixture {
 	require.NoError(t, us.Create(ctx, f.reporter))
 	cat := category.Category{ID: uuid.New(), Name: "GroupDel " + uuid.NewString()[:8], SortOrder: 1, Active: true}
 	require.NoError(t, cs.CreateCategory(ctx, cat))
-	f.group = group.Group{ID: uuid.New(), Name: "ghd-groupdel-" + uuid.NewString()[:8]}
+	f.group = group.Group{ID: uuid.New(), Name: "ghd-groupdel-" + uuid.NewString()[:8], Active: true}
 	require.NoError(t, gs.Create(ctx, f.group))
 
 	newSt, err := ts.GetStatusByName(ctx, ticket.StatusNameNew)
@@ -69,14 +72,6 @@ func newGroupFixture(t *testing.T) *groupFixture {
 	f.spare.TrackingNumber = ticket.TrackingNumber("GDEL-" + uuid.NewString()[:8])
 	f.spare.AssigneeGroupID = nil
 	require.NoError(t, ts.Create(ctx, f.spare))
-
-	t.Cleanup(func() {
-		_, _ = db.SQL.Exec(`DELETE FROM audit_log WHERE entity_id = $1`, f.ticket.ID)
-		_, _ = db.SQL.Exec(`DELETE FROM tickets WHERE id = ANY($1)`, []uuid.UUID{f.ticket.ID, f.spare.ID})
-		_, _ = db.SQL.Exec(`DELETE FROM groups WHERE id = $1`, f.group.ID)
-		_, _ = db.SQL.Exec(`DELETE FROM users WHERE id = $1`, f.reporter.ID)
-		_, _ = db.SQL.Exec(`DELETE FROM categories WHERE id = $1`, cat.ID)
-	})
 	return f
 }
 
@@ -87,113 +82,134 @@ func (f *groupFixture) heldGroup(t *testing.T) *uuid.UUID {
 	return got.AssigneeGroupID
 }
 
-func (f *groupFixture) service(t *testing.T) *ticket.Service {
-	t.Helper()
-	svc := ticket.NewService(f.ts, f.ts, notification.Noop{}, auditstore.New(f.db.Queries),
-		txrunner.New(f.db.SQL, nil, nil), nil)
-	require.NoError(t, svc.LoadSystemStatuses(context.Background()))
-	return svc
-}
-
-// While a group delete is open, assigning a ticket to that group waits, and
-// fails once the delete commits. The group row is locked first; without it the
-// assignment slips in after the unassignment, and the foreign key clears it at
-// the delete with no audit entry, which is the gap the delete exists to close.
-//
-// Staged on two connections rather than raced: a race passes with or without
-// the lock. Verified by removing the LockGroup call, which makes this fail.
-func TestDeleteGroup_AnAssignmentDuringTheDeleteWaitsThenFails(t *testing.T) {
+// TestGroupDelete_RefusesAGroupAnyTicketHolds: an open, a resolved and a closed
+// ticket each block the delete on its own, and the refusal changes nothing.
+func TestGroupDelete_RefusesAGroupAnyTicketHolds(t *testing.T) {
 	f := newGroupFixture(t)
 	ctx := context.Background()
+	gs := groupstore.New(f.db.Queries)
 
-	tx1, err := f.db.SQL.Begin()
-	require.NoError(t, err)
-	defer func() { _ = tx1.Rollback() }()
-	st1 := ticketstore.New(dbgen.New(tx1))
-	_, err = st1.UnassignForGroup(ctx, f.group.ID) // takes the group lock
-	require.NoError(t, err)
+	for _, name := range []string{ticket.StatusNameNew, ticket.StatusNameResolved, ticket.StatusNameClosed} {
+		st, err := f.ts.GetStatusByName(ctx, name)
+		require.NoError(t, err)
+		tk, err := f.ts.GetByID(ctx, f.ticket.ID)
+		require.NoError(t, err)
+		tk.StatusID = st.ID
+		require.NoError(t, f.ts.Update(ctx, tk))
 
-	assigned := make(chan error, 1)
-	go func() {
-		_, err := f.db.SQL.ExecContext(ctx,
-			`UPDATE tickets SET assignee_group_id = $1 WHERE id = $2`, f.group.ID, f.spare.ID)
-		assigned <- err
-	}()
-
-	select {
-	case err := <-assigned:
-		t.Fatalf("an assignment to the group went through while its delete was open (err=%v); "+
-			"it would be cleared by the foreign key with no audit entry", err)
-	case <-time.After(400 * time.Millisecond):
+		err = gs.Delete(ctx, f.group.ID, nil)
+		require.ErrorIs(t, err, group.ErrInUse, "a %s ticket holds the group", name)
+		require.Contains(t, err.Error(), "archive it instead")
+		require.NotNil(t, f.heldGroup(t), "the ticket keeps its group")
 	}
-
-	require.NoError(t, st1.DeleteGroup(ctx, f.group.ID))
-	require.NoError(t, tx1.Commit())
-
-	select {
-	case err := <-assigned:
-		require.Error(t, err, "assigning to a group that was just deleted must fail, not be silently cleared")
-	case <-time.After(5 * time.Second):
-		t.Fatal("the waiting assignment never returned after the delete committed")
-	}
-	require.Nil(t, f.heldGroup(t))
-	spare, err := f.ts.GetByID(ctx, f.spare.ID)
+	_, err := gs.GetByID(ctx, f.group.ID)
+	require.NoError(t, err, "the group is still there")
+	entries, err := auditstore.New(f.db.Queries).ListByEntity(ctx, "group", f.group.ID, 10, 0)
 	require.NoError(t, err)
-	require.Nil(t, spare.AssigneeGroupID)
+	require.Empty(t, entries, "a refused delete writes no entry")
 }
 
-// A failure at the last step leaves the tickets' group and the audit trail as
-// they were. The failure is a trigger that refuses this one group's delete; it
-// names the group so other packages running against the same database are not
-// affected while it exists.
-func TestDeleteGroup_AFailedDeleteRollsBackTheUnassignmentAndItsAudit(t *testing.T) {
+// TestGroupDelete_UnusedGroupGoesWithItsMembersAndScopesAndIsAudited: the
+// group, its member and its scope row go; one group_deleted entry names it.
+func TestGroupDelete_UnusedGroupGoesWithItsMembersAndScopesAndIsAudited(t *testing.T) {
 	f := newGroupFixture(t)
 	ctx := context.Background()
+	gs := groupstore.New(f.db.Queries)
+	unused := group.Group{ID: uuid.New(), Name: "Unused desk " + uuid.NewString()[:8], Active: true}
+	require.NoError(t, gs.Create(ctx, unused))
+	require.NoError(t, gs.AddMember(ctx, unused.ID, f.reporter.ID))
+	require.NoError(t, gs.AddScope(ctx, group.GroupScope{GroupID: unused.ID, CategoryID: f.ticket.CategoryID}))
+	actor := f.reporter.ID
 
-	fn := "ghd_test_rgd_" + f.group.ID.String()[:8]
-	_, err := f.db.SQL.Exec(`
-		CREATE FUNCTION ` + fn + `() RETURNS trigger LANGUAGE plpgsql AS $$
-		BEGIN
-			IF OLD.name = '` + f.group.Name + `' THEN RAISE EXCEPTION 'refused for the test'; END IF;
-			RETURN OLD;
-		END $$`)
+	require.NoError(t, gs.Delete(ctx, unused.ID, &actor))
+
+	_, err := gs.GetByID(ctx, unused.ID)
+	require.ErrorIs(t, err, group.ErrNotFound)
+	members, err := gs.ListMembers(ctx, unused.ID)
 	require.NoError(t, err)
-	_, err = f.db.SQL.Exec(`
-		CREATE TRIGGER ` + fn + ` BEFORE DELETE ON groups
-		FOR EACH ROW EXECUTE FUNCTION ` + fn + `()`)
+	require.Empty(t, members)
+	scopes, err := gs.ListScopes(ctx, unused.ID)
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		_, _ = f.db.SQL.Exec(`DROP TRIGGER IF EXISTS ` + fn + ` ON groups`)
-		_, _ = f.db.SQL.Exec(`DROP FUNCTION IF EXISTS ` + fn + `()`)
-	})
+	require.Empty(t, scopes)
 
-	_, err = f.service(t).DeleteGroup(ctx, nil, f.group.ID)
-	require.Error(t, err)
-
-	held := f.heldGroup(t)
-	require.NotNil(t, held, "the ticket lost its group although the delete failed")
-	require.Equal(t, f.group.ID, *held)
-	entries, err := auditstore.New(f.db.Queries).ListByEntity(ctx, "ticket", f.ticket.ID, 10, 0)
-	require.NoError(t, err)
-	require.Empty(t, entries, "an audit entry survived the rolled-back delete")
-	_, err = groupstore.New(f.db.Queries).GetByID(ctx, f.group.ID)
-	require.NoError(t, err, "the group is gone")
-}
-
-// And the same path, succeeding, for the real service on a real transaction.
-func TestDeleteGroup_CommitsTheUnassignmentTheAuditAndTheDelete(t *testing.T) {
-	f := newGroupFixture(t)
-	ctx := context.Background()
-
-	moved, err := f.service(t).DeleteGroup(ctx, nil, f.group.ID)
-	require.NoError(t, err)
-	require.Equal(t, 1, moved)
-
-	require.Nil(t, f.heldGroup(t))
-	entries, err := auditstore.New(f.db.Queries).ListByEntity(ctx, "ticket", f.ticket.ID, 10, 0)
+	entries, err := auditstore.New(f.db.Queries).ListByEntity(ctx, "group", unused.ID, 10, 0)
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
-	require.Equal(t, "unassigned", entries[0].Action)
-	_, err = groupstore.New(f.db.Queries).GetByID(ctx, f.group.ID)
-	require.ErrorIs(t, err, group.ErrNotFound)
+	require.Equal(t, "group_deleted", entries[0].Action)
+	require.Equal(t, unused.Name, entries[0].Before["group_name"])
+	require.Nil(t, entries[0].After)
+	require.Equal(t, actor, *entries[0].ActorID)
+}
+
+func TestGroupDelete_UnknownGroupIsNotFound(t *testing.T) {
+	db, closeDB := testutil.NewDB(t)
+	defer closeDB()
+	q, _, rollback := testutil.TxQueriesTx(t, db)
+	defer rollback()
+	require.ErrorIs(t, groupstore.New(q).Delete(context.Background(), uuid.New(), nil), group.ErrNotFound)
+}
+
+// TestGroupDelete_AnAssignmentDuringTheDeleteMakesItInUse: a ticket is assigned
+// to the group while its delete waits on the group's lock. The delete runs after
+// the assignment commits, so it sees the ticket and answers ErrInUse.
+func TestGroupDelete_AnAssignmentDuringTheDeleteMakesItInUse(t *testing.T) {
+	f := newGroupFixture(t)
+	ctx := context.Background()
+	gs := groupstore.NewWithDB(f.db.Queries, f.db.SQL)
+
+	// Hold a ticket's assignment to the group open on one connection.
+	partner, err := f.db.SQL.Begin()
+	require.NoError(t, err)
+	defer func() { _ = partner.Rollback() }()
+	_, err = partner.ExecContext(ctx, `UPDATE tickets SET assignee_group_id = $1 WHERE id = $2`, f.group.ID, f.spare.ID)
+	require.NoError(t, err)
+
+	done := make(chan error, 1)
+	go func() { done <- gs.Delete(ctx, f.group.ID, nil) }()
+	waitForLockWait(t, f.db.SQL)
+
+	require.NoError(t, partner.Commit())
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, group.ErrInUse, "the delete counts after the lock, so it sees the new ticket")
+	case <-time.After(10 * time.Second):
+		t.Fatal("the delete never returned after the assignment committed")
+	}
+	_, err = gs.GetByID(ctx, f.group.ID)
+	require.NoError(t, err, "the group still exists")
+	entries, err := auditstore.New(f.db.Queries).ListByEntity(ctx, "group", f.group.ID, 10, 0)
+	require.NoError(t, err)
+	require.Empty(t, entries, "no group_deleted entry for a refused delete")
+}
+
+// waitForLockWait returns once some statement on the database is blocked on a
+// lock, so the test knows the delete is waiting behind the open transaction.
+func waitForLockWait(t *testing.T, db *sql.DB) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		var n int
+		require.NoError(t, db.QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()`).Scan(&n))
+		if n > 0 {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("the delete never waited on a lock")
+}
+
+// TestGroupDelete_RolledBackWithTheChange: an audit entry the table refuses (an
+// actor that is no user) fails the delete, and the unused group stays.
+func TestGroupDelete_RolledBackWithTheChange(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	defer closeDB()
+	ctx := context.Background()
+	gs := groupstore.NewWithDB(db.Queries, db.SQL)
+	g := group.Group{ID: uuid.New(), Name: "Ghost delete " + uuid.NewString()[:8], Active: true}
+	require.NoError(t, gs.Create(ctx, g))
+	ghost := uuid.New()
+
+	require.Error(t, gs.Delete(ctx, g.ID, &ghost))
+	_, err := gs.GetByID(ctx, g.ID)
+	require.NoError(t, err, "the group survived the failed audit write")
 }

@@ -19,8 +19,8 @@ vi.mock('@tanstack/react-router', () => ({
 import { RoutingPage } from './RoutingPage'
 
 const GROUPS = [
-  { id: 'g-1', name: 'Service Desk', description: '' },
-  { id: 'g-2', name: 'Networking', description: '' },
+  { id: 'g-1', name: 'Service Desk', description: '', active: true },
+  { id: 'g-2', name: 'Networking', description: '', active: true },
 ]
 const STAFF = [
   { id: 's-1', display_name: 'Ada Admin', assignable: true },

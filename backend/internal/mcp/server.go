@@ -903,7 +903,7 @@ func (s *Server) registerTools() {
 		mcpgo.WithDescription("Assign a ticket to a user or group, or take it off whoever has it. Who may call it: staff and administrators only; a requester is refused. Who is mailed is decided by the help desk's notification rules, as for the same change in the web interface."),
 		mcpgo.WithString("ticket_id", mcpgo.Required(), mcpgo.Description("Ticket UUID or tracking number")),
 		mcpgo.WithString("assignee_user_id", mcpgo.Description("User UUID to assign to")),
-		mcpgo.WithString("assignee_group_id", mcpgo.Description("Group UUID to assign to")),
+		mcpgo.WithString("assignee_group_id", mcpgo.Description("Group UUID to assign to. An archived group cannot be given a ticket")),
 		mcpgo.WithBoolean("clear_assignee", mcpgo.Description(
 			"Take the ticket off whoever has it. Required to unassign: omitting "+
 				"both ids is refused rather than treated as unassigning, because "+

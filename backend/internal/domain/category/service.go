@@ -70,7 +70,7 @@ func (s *Service) CreateCategoryWithDescription(ctx context.Context, name, descr
 	return c, nil
 }
 
-func (s *Service) UpdateCategory(ctx context.Context, c Category) error {
+func (s *Service) UpdateCategory(ctx context.Context, c Category, actor *uuid.UUID) error {
 	// Trimmed on update as on create, so the stored name is the one the
 	// handler reads back.
 	c.Name = strings.TrimSpace(c.Name)
@@ -81,7 +81,7 @@ func (s *Service) UpdateCategory(ctx context.Context, c Category) error {
 	if c.Description, err = cleanDescription(c.Description); err != nil {
 		return err
 	}
-	return s.store.UpdateCategory(ctx, c)
+	return s.store.UpdateCategory(ctx, c, actor)
 }
 
 func (s *Service) DeleteCategory(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) error {
@@ -127,7 +127,7 @@ func (s *Service) CreateTypeWithDescription(ctx context.Context, categoryID uuid
 	return tp, nil
 }
 
-func (s *Service) UpdateType(ctx context.Context, tp Type) error {
+func (s *Service) UpdateType(ctx context.Context, tp Type, actor *uuid.UUID) error {
 	// Trimmed on update as on create, so the stored name is the one the
 	// handler reads back.
 	tp.Name = strings.TrimSpace(tp.Name)
@@ -138,7 +138,7 @@ func (s *Service) UpdateType(ctx context.Context, tp Type) error {
 	if tp.Description, err = cleanDescription(tp.Description); err != nil {
 		return err
 	}
-	return s.store.UpdateType(ctx, tp)
+	return s.store.UpdateType(ctx, tp, actor)
 }
 
 func (s *Service) DeleteType(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) error {
@@ -183,7 +183,7 @@ func (s *Service) CreateItemWithDescription(ctx context.Context, typeID uuid.UUI
 	return it, nil
 }
 
-func (s *Service) UpdateItem(ctx context.Context, it Item) error {
+func (s *Service) UpdateItem(ctx context.Context, it Item, actor *uuid.UUID) error {
 	// Trimmed on update as on create, so the stored name is the one the
 	// handler reads back.
 	it.Name = strings.TrimSpace(it.Name)
@@ -194,7 +194,7 @@ func (s *Service) UpdateItem(ctx context.Context, it Item) error {
 	if it.Description, err = cleanDescription(it.Description); err != nil {
 		return err
 	}
-	return s.store.UpdateItem(ctx, it)
+	return s.store.UpdateItem(ctx, it, actor)
 }
 
 func (s *Service) DeleteItem(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) error {

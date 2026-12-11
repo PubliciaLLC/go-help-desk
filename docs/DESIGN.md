@@ -180,12 +180,12 @@ changes for an instance until an administrator writes one.
   carries only `category_id`, `type_id` and `item_id`, no names and so no
   descriptions, and the webhook and event payloads carry ids too, so nothing
   there changes; the audit view resolves names only.
-- **Audit.** Creating, editing, archiving and deleting a category, type or item
-  is not audited today (the only entries the CTI routes write are the
-  `custom_field_detached` entries a delete takes with it, and a ticket's
-  `classified`). A description edit is the same kind of edit, so it is covered by
-  exactly what covers the others: nothing new is written. Adding a mechanism to
-  audit CTI edits is a separate decision, not part of this change.
+- **Audit.** Archiving, restoring and deleting a category, type or item is audited
+  (1.3.0): `<entity>_archived`, `<entity>_restored` and `<entity>_deleted`, with
+  `cti_path` and `active`, in the same transaction as the change, written only on a
+  change of `active` (a refused delete writes nothing). Creating, renaming, and
+  editing a description or sort order are not audited; a failed audit write fails
+  the change with 500.
 - **No import, export or copy.** There is no CTI import, export or clone
   feature, so there is nothing to carry the field through.
 
@@ -410,7 +410,7 @@ Core fields (all editions):
 - **Item** (optional, depends on Type having Items defined)
 - **Priority** (a fixed set of four: `critical`, `high`, `medium`, `low`; the set is not configurable). Set at creation; staff and admin can change it afterwards (`PATCH /tickets/{id}`), which re-matches the ticket's SLA policy for the new priority without restarting its clock. Refused on a Resolved or Closed ticket (see SLA Tracking → Re-matching when priority changes, #443). On the ticket page it is a select in the **Details** card, shown to staff and admin only (a reporting user sees the badge), and disabled with a one-line reason on a Resolved or Closed ticket; a refusal shows the server's message and leaves the old value
 - **Status** (customizable statuses per instance, see Ticket Lifecycle below)
-- **Assignee** (staff member or group). On the ticket page, staff and admin get an **Assign to me** button in the Assignee panel, offered only when the ticket has no assignee user (#444): it is hidden once the ticket is assigned to anyone, me included, on a Resolved or Closed ticket, and for a reporting user. **It keeps the ticket's group.** The server's assign sets the user and the group from the request, so a user-only `PATCH` would clear the group; the button sends `assignee_user_id` together with the ticket's own `assignee_group_id` (the key is omitted when there is no group). Picking a user from the list, by contrast, replaces the group, as before
+- **Assignee** (staff member or group). On the ticket page, staff and admin get an **Assign to me** button in the Assignee panel, offered only when the ticket has no assignee user (#444): it is hidden once the ticket is assigned to anyone, me included, on a Resolved or Closed ticket, and for a reporting user. **It keeps the ticket's group.** The server's assign sets the user and the group from the request, so a user-only `PATCH` would clear the group; the button sends `assignee_user_id` together with the ticket's own `assignee_group_id` (the key is omitted when there is no group). Picking a user from the list, by contrast, replaces the group, as before (an archived group the ticket holds is kept: a person named alone is not a new pick)
 - **Attachments** (file uploads)
 - **Replies/thread** (staff and user messages). **Append-only by design.** A reply cannot be edited or deleted, by anyone; a correction is a new reply. Decided on #468 (2026-10-13).
 - **Linked tickets** (related, parent/child, caused-by, duplicate-of — can link to any ticket including Closed)
@@ -2086,7 +2086,7 @@ The snapshot measures ignore the period (they are "now") and honour the filters:
   | `from_zero` | `kind` is `relative` and `prev` is 0 (a relative change from 0 has no value) | `null` |
   | `change` | otherwise | `relative`: `(cur − prev) / prev`; `points`: `cur − prev` (both fractions, so −0.031 is 3.1 points down); rounded to four places |
 
-  So a previous rate of 0 (no reopens last period, which is common) is data and gives a `points` change, and a previous count of 0 is data and gives `from_zero`; only a `null` previous value is "no data". The direction that counts as better is presentation and stays in the browser (below); the arithmetic does not. `by_priority` always has the four priorities, in that order, zeros included. `by_category`, `by_assignee` and `by_group` hold only rows above zero, largest first, then by name; the `null` row (no person, no group) is last whatever its count. Names are the current names, of deleted and disabled people and archived categories too (their tickets still exist). `backlog.buckets` always has the four, in order. `filters` echoes what was applied (`priority` sorted in the fixed order). `sla_enabled` is the toggle as now (read failure: `false`), sent so the page can say why the SLA figures are thin; the figures are computed either way from the records that exist.
+  So a previous rate of 0 (no reopens last period, which is common) is data and gives a `points` change, and a previous count of 0 is data and gives `from_zero`; only a `null` previous value is "no data". The direction that counts as better is presentation and stays in the browser (below); the arithmetic does not. `by_priority` always has the four priorities, in that order, zeros included. `by_category`, `by_assignee` and `by_group` hold only rows above zero, largest first, then by name; the `null` row (no person, no group) is last whatever its count. Names are the current names, of deleted and disabled people and archived categories and groups too (their tickets still exist). `backlog.buckets` always has the four, in order. `filters` echoes what was applied (`priority` sorted in the fixed order). `sla_enabled` is the toggle as now (read failure: `false`), sent so the page can say why the SLA figures are thin; the figures are computed either way from the records that exist.
 - Errors: `401`/`403` as for `GET /tickets`, `403` for a requester; the `400`s above and the dashboard's two `tz` messages; a store failure is `500 internal_error` for the whole response. Nothing is cached on the server.
 
 **SQL.** All queries live in `queries/tickets.sql` under a `-- KPI reports (#131)` heading, each carrying the visibility block between its markers, so `TestSQL_DashboardQueriesShareTheListRule` (which compares every block in that file with the list query's) covers them with no change. Every query takes the visibility parameters, `tz`, and the three filters as `sqlc.narg(category_id)`, `sqlc.arg(priorities)::text[]` (`cardinality(...) = 0` is unfiltered) and `sqlc.narg(assignee_group_id)`, written as the list writes them. A period's instants come from its dates in one CTE, `w`: `since_at = (from_day::timestamp) AT TIME ZONE tz` and `until_at = ((to_day + 1)::timestamp) AT TIME ZONE tz`, and every range test is `>= since_at AND < until_at`.
@@ -2414,7 +2414,8 @@ did.
 - **Items do not factor into scope** — staff in-scope for a Type see all Items under it
 - Scope is derived **exclusively from group membership** (no direct Category assignment to individual staff)
 - Solo admin scenario: assign all categories to a single group
-- **Deleting a group** takes every ticket off it, open or not, and writes an `unassigned` audit entry for each one naming the administrator, in the same transaction as the delete. If any part fails, nothing is applied. The group row is locked first, so a ticket cannot be assigned to it between the unassignment and the delete.
+- **Deleting a group** (1.3.0, S-4) deletes only a group no ticket holds, of any status, and is not the catch-all group: `DELETE /admin/groups/{id}` answers `409 group_in_use` (or `409 group_is_auto_assign`) and changes nothing otherwise. The delete writes one `group_deleted` audit entry, in the same transaction, and its members and scope rows go with it. A group in use is archived instead (see Archive). Nothing is unassigned, so no ticket is announced and no staff mail is sent.
+- **Archive** (1.3.0, S-4): `PATCH /admin/groups/{id}` with `{"active": false}` archives a group; `{"active": true}` restores it. An archived group keeps its tickets (open ones too; its members keep working them), its members, its scope and its name. Lists and reports still show it, marked `active: false`. Nobody newly picks it: a ticket assignment naming it is refused, and routing skips it. A person named alone on a ticket it holds (the ticket page's user picker, or a REST or MCP assignment with no group) keeps it: the group the ticket holds is not a new pick, and only an explicit change to another group changes it. An active group is still cleared by a user-only assignment, as before. Archiving hides no ticket from anyone (visibility is unchanged). The catch-all group (`auto_assign_group_id`) cannot be archived (`409 group_is_auto_assign`), and an archived group cannot be saved as the catch-all. Archiving and restoring write one audit entry each (`group_archived`, `group_restored`, with `group_name` and `active`), in the same transaction as the change; a refused change writes nothing.
 
 Scope does two separate jobs: it can restrict what staff see, and it routes new tickets.
 
@@ -2422,8 +2423,8 @@ Scope does two separate jobs: it can restrict what staff see, and it routes new 
 
 **Routing: auto-assignment.** A newly created ticket is routed once, at creation, by the first rule that matches (the assignment is made by the system, so its audit entry has no actor):
 
-1. A group whose scope covers the ticket's Category (or Category + Type). The ticket is assigned to that group; if several match, the first by name.
-2. `auto_assign_group_id`: one catch-all group for everything the rule above did not match.
+1. A group whose scope covers the ticket's Category (or Category + Type), and that is not archived. The ticket is assigned to that group; if several match, the first by name.
+2. `auto_assign_group_id`: one catch-all group for everything the rule above did not match. It cannot be archived or deleted (`409 group_is_auto_assign`), and an archived group cannot be saved as it.
 3. `auto_assign_user_ids`: a list of staff the tickets are dealt out to round-robin. The rotation is in memory, per server process. A listed user the assignment refuses (deleted, disabled or no longer staff) is skipped and the next one tried, so a departed colleague does not silently take every Nth ticket out of the queue.
 4. Otherwise the ticket stays unassigned.
 
@@ -6857,7 +6858,7 @@ Exposes help desk operations as an MCP server for AI tool integration, over two 
 | `list_ticket_fields` | any signed-in user | `category_id` required; `type_id` and `item_id` optional. The custom fields the new-ticket form would show there (#627): shown on the form and active, at their most specific attachment, in the form's order. Each is `id`, `name`, `field_type`, `options` (select, in use only), `required`, `max_length` (the longest value, in characters) and `level`. These are the ids and options `create_ticket`'s `custom_fields` takes. A field hidden from the form, deactivated, or attached at a level not asked for is not listed. A level the caller may not see is not resolved, so a requester who is not shown items gets no item-level fields whatever `item_id` they send (#711). |
 | `create_ticket` | any signed-in user (requesters since 1.3.0) | Through the same door as `POST /tickets` (`Server.CreateTicket`), so a requester is held to exactly the REST requester rules: category and type, the item only while Items is shown to them, the form's custom fields; `priority` other than medium, a type while Types is hidden and an item while Items is hidden are filed without and reported under `warnings` (`not_offered`, with `field` naming the member); `reporter_user_id` and `reporter_email` are refused ("only staff can file a ticket for someone else"). For staff and administrators: Category required; Type and Item optional. `reporter_user_id` or `reporter_email` (with `guest_name`, always required with the address) names the subject of the ticket; both are absent by default and the caller is the subject. `description` is Markdown unless `format: "plain"` is passed (#443); an invalid `format` is a tool error. The ticket is recorded as `mcp` (#130), including one filed for someone else; a `source_channel` argument is refused as any undeclared argument is (`unknown argument: "source_channel"`) and nothing is written. The classification words are REST's for every caller ("type_id does not belong to category_id"; "validation failed: category_id is not an active category"), and `reporter_user_id` is held to the requester picker's rule (an account it would not offer is "reporter_user_id is not an account a ticket can be filed for"; your own id is accepted). `custom_fields` (an object of field id to string, #627) is held to the REST rules from the same code: a field the classification requires must have a usable value or the call is a tool error and nothing is created (#626); any other value that cannot be written is dropped and returned under `warnings`, as on REST. A value that is not a string, or a `custom_fields` that is not an object, is a tool error. |
 | `add_reply` | any signed-in user (requesters since 1.3.0), on a ticket they may see | `ticket_id` is a UUID or tracking number. Through the same door as `POST /tickets/{id}/replies` (`Server.AddReply`): an empty or blank `body` is refused, a requester may not post `internal` (refused) and their reply on a Resolved ticket reopens it within the window exactly as on the web. A public reply emails the requester exactly as the REST reply does (#442): the guest's address (with a guest link) or the reporting account's, through one shared rule, `ticket.Service.ReplyRecipient`. No mail is sent when the requester has no address on record or the account is gone, or when the requester is a staff member or administrator writing the reply on a ticket they filed (they are not mailed a copy of their own reply, over REST or MCP; an ordinary requester replying on their own ticket still is); the reply is still saved. `internal: true` posts a staff-only note and never notifies the requester. There is no `notify_customer` option over MCP: a public reply always notifies. `body` is Markdown unless `format: "plain"` is passed (#443). |
-| `assign_ticket` | staff, admin | `ticket_id` is a UUID or tracking number. To a user (`assignee_user_id`) or a group (`assignee_group_id`). To take the ticket off whoever has it, pass `clear_assignee: true` (the audit entry is `unassigned`); it cannot be combined with an assignee id, and omitting everything is refused rather than read as unassigning, because that silently took tickets off the people working them. |
+| `assign_ticket` | staff, admin | `ticket_id` is a UUID or tracking number. To a user (`assignee_user_id`) or a group (`assignee_group_id`); a user alone keeps the ticket's group when that group is archived (it is cleared when it is active, as before). To take the ticket off whoever has it, pass `clear_assignee: true` (the audit entry is `unassigned`); it cannot be combined with an assignee id, and omitting everything is refused rather than read as unassigning, because that silently took tickets off the people working them. |
 | `update_ticket_status` | staff, admin | `ticket_id` is a UUID or tracking number. Target status must be one the caller's role may transition to. A ticket in Closed cannot be moved out of it unless `closed_reopen_policy` lets the caller's role (#349; off by default): the result says reopening is disabled or restricted and points at `create_follow_up`. There is no separate reopen tool and never was; this is MCP's path out of Closed, through the same service rule as REST. A move out of Resolved or Closed is a reopen like any other (flagged, priority raised on the first, SLA restarted, staff mailed), with the caller as the actor. |
 | `create_follow_up` | any signed-in user (requesters since 1.3.0) | `ticket_id` (UUID or tracking number) of a **Closed** ticket. Opens a new, linked ticket (see Closed is terminal); refused for a ticket that is not closed. Through the same door as `POST /tickets/{id}/follow-up` (`Server.CreateFollowUp`): a requester follows up their own ticket, once, keeping what they could choose (#711), as on the web. |
 
@@ -7082,7 +7083,7 @@ A scope is `resource:action`, where action is `read` or `write`. `audit` and
 | `audit` | The admin-wide audit view (`/admin/audit`), administrators only: staff get `403` whatever scope their credential holds, and a key owned by staff cannot be given `audit:read`. A signed-in administrator needs no scope; an administrator's API key needs `audit:read`, which an administrator grants on purpose and which `tickets:read` does not imply. There is no `audit:write`: only the running server writes audit entries, so granting it to an API key or OAuth client is refused like an unknown scope, and one stored before the refusal ([#371](https://github.com/PubliciaLLC/go-help-desk/issues/371)) grants nothing, not even `audit:read` |
 | `requester_search` | The free-text `requester` filter on `GET /tickets` and the same argument of the MCP `list_tickets` tool: tickets whose reporter's name or email, or whose guest name or email, contains the text. **It gates a parameter, not a route**, so the handler checks it and the router cannot. It is **never implied** by another scope (`tickets:read`, `users:read` and `tickets:write` do not grant it, and a key that exists before the scope does not gain it), and nothing is implied by it. A key owned by **staff or an administrator** may hold it, and so may an OAuth client, whose service user is staff; a requester never owns a key. A browser session needs no scope: staff and administrators may send free text on the web (Erik, 2026-11-10: "free text on web, api keys need explicit freetext search permission"). It does **not** open `GET /users/lookup`, which stays session-only ([#290](https://github.com/PubliciaLLC/go-help-desk/issues/290)), and the id-based `reporter_id` filter needs only `tickets:read`. There is no `requester_search:write`: it is refused like an unknown scope, and one stored by hand grants nothing |
 | `users` | Reading users, and the requester lookup (`GET /users/lookup`, #444). **Read only for keys:** keys can't write users, so `users:write` is no longer offered by the catalogue or the pickers (it still parses, so a stored key or a script that names it keeps working, and it opens nothing) |
-| `groups` | Groups, their members, and their category/type scopes. `groups:write` covers creating, renaming and deleting groups; **membership and scope writes are session-only** (keys can't write users), so it opens neither |
+| `groups` | Groups, their members, and their category/type scopes. `groups:write` covers creating, renaming, archiving and restoring groups (and, from the delete rule, deleting one no ticket uses); **membership and scope writes are session-only** (keys can't write users), so it opens neither |
 | `categories` | Categories, types, items, and custom-field assignments |
 | `tags` | Tag administration |
 | `canned_responses` | Canned response templates |
@@ -7163,8 +7164,8 @@ as that person (no second factor), and from that session create an API key
 (`POST /me/api-keys`) that survives the revocation of the key that started it;
 re-addressing an account would send its reset link (#451) to whoever holds the
 key. A key that can write users can make itself a person, so it cannot write
-them. Group create, rename and delete, and the rest of the admin surface, are
-unchanged.
+them. Group create, rename, archive and restore, and the rest of the admin surface, are
+unchanged. Group delete is also open to the key, but only for a group that no ticket of any status holds and that is not the catch-all (409 otherwise).
 
 What this does not change, and is not a hole this rule closes: **OIDC sign-in
 can adopt an existing account by email** (`canAdoptByEmail`): when a verified
@@ -11570,17 +11571,17 @@ raises into the transaction's collector; none dispatches after the commit.
 | `CreateAttachment`, `CreateGuestAttachment` (REST and guest upload) | `ticket.attachment_added`, in the transaction that writes the row, so a refused or failed upload announces nothing | `attachment_id`. **No mail** (D39): a file usually comes with a reply, which already mails. An upload plus a reply is two deliveries. |
 | `Follow`, `Unfollow` (REST `PUT` and `DELETE /follow`); `AddFollower`, `RemoveFollower` (REST `PUT` and `DELETE /followers/{userId}`, #695) | `ticket.followed` or `ticket.unfollowed`, only when it changed something, in the transaction that writes the follower row and its audit entry. **Opt-in by name.** The actor is whoever acted. | `user_id` (the person followed or unfollowed, not their name). No mail. |
 | `UnassignForUser` (an administrator deletes a user) | `ticket.assigned` per open ticket the user held, the assignee cleared, with the deleting administrator as the actor; plus `ticket.unfollowed` when the user followed it (the follow goes with the assignment). **Staff mail is suppressed.** | `user_id` only when an unfollow rides along. `Changes` has `assignee_user_id`. |
-| `DeleteGroup` (an administrator deletes a group) | `ticket.assigned` per ticket the group held, open or not, the group cleared, with the deleting administrator as the actor. **Staff mail is suppressed.** | `Changes` has `assignee_group_id`. |
 | `sla.Service.SweepBreaches` (the SLA sweep, every minute; `domain/sla`) | At most one per ticket per pass, in one transaction through `ticket.Atomic` that stamps every crossing the pass found on that ticket, so the stamps and the event commit together: `sla.breached` when a fresh breach was newly stamped (naming any fresh at-risk of the other target too), else `sla.at_risk` when a fresh at-risk was, else nothing. Only while `sla_alerts_enabled` is on. Never merged with a ticket kind. | `targets`, `policy_id`, `record_id`, and on `sla.breached` `at_risk_targets` when any; no actor; `Ticket` read in the transaction; the typed `SLA` field for mail. Staff mail under the SLA alerts switch (SLA Tracking → Breach and at-risk notifications) |
 | `RequestGuestLink` (guest "resend my link") | `guest.link_resent` through `OutboxDispatcher` | what the guest typed; no ticket id |
 | `registration.Service.Signup` | `registration.verify` through `OutboxDispatcher` | `pending_id` only |
 
-The bulk unassignments announce to webhooks and **mail no staff** (D41). The
+The bulk unassignments (a deleted user's tickets) announce to webhooks and **mail no staff** (D41). The
 event carries a `SuppressStaffMail` flag (`notification.Event`, kept in the
 outbox row). `MailsStaff` is false for it, so no `email` row is queued, and the
-staff fan-out also refuses it if a row exists anyway. Without that, a group
-delete would mail each member and follower "assigned" once per ticket in a
-burst. A deleted user's group, and the tickets' followers, hear nothing. The
+staff fan-out also refuses it if a row exists anyway. Without that, a user delete
+would mail each follower "assigned" once per ticket in a burst. A deleted user's
+group, and the tickets' followers, hear nothing. (A group delete no longer unassigns
+anything, so it announces nothing: S-4.) The
 `staff.*` events are not produced by domain code at all: the worker makes them
 (Staff email).
 
@@ -11649,7 +11650,7 @@ name as `Type`), plus the signature. `*` does not include `ticket.followed` and
 | Upload an attachment | `attachment_added` | 1 (and a reply sent with it is a second delivery) |
 | Follow or unfollow | `followed` or `unfollowed` | 0: only a hook that lists it by name |
 | Reassign a ticket away from a follower | `assigned` + `unfollowed` | 1 (a `*` hook is told `assigned`; the unfollow is for hooks that list it) |
-| Delete a user, or a group (per ticket held) | `assigned` (cleared) | 1 per ticket, **no staff mail** |
+| Delete a user (per ticket held) | `assigned` (cleared) | 1 per ticket, **no staff mail** |
 | (no user action) The SLA sweep newly stamps a fresh breach of one or both targets, with or without a fresh at-risk of the other | `sla.breached` (with `at_risk_targets` when the other target went at risk) | 1 per ticket per pass; 0 while `sla_alerts_enabled` is off or every crossing is stale |
 | (no user action) The SLA sweep newly stamps a fresh at-risk of one or both targets and no fresh breach | `sla.at_risk` | 1 per ticket per pass; 0 while `sla_alerts_enabled` is off or the crossing is stale |
 
@@ -12116,8 +12117,8 @@ from `Ticket`, after the commit.
   - `*` hooks start receiving `ticket.priority_changed` and `ticket.classified`.
   - `*` hooks also start receiving `ticket.unlinked` and `ticket.attachment_added`
     (#630). They do **not** receive `ticket.followed` or `ticket.unfollowed`.
-  - A deleted user's tickets, and a deleted group's, are announced to `*` hooks as
-    `ticket.assigned` (cleared), one per ticket, with no staff mail (#630).
+  - A deleted user's tickets are announced to `*` hooks as `ticket.assigned` (cleared),
+    one per ticket, with no staff mail (#630). A group delete announces nothing: 1.3.0 deletes only a group no ticket holds (S-4).
   - The raw body of `ticket.replied` and `ticket.note_added` now carries
     `reply_id` in `Payload`.
   - A status change to the status the ticket already has no longer announces
@@ -12633,16 +12634,16 @@ Guests are offered the fields an administrator chose for them, through their own
 
 ## CTI-Linked Group Management
 
-Admins can manage which groups handle each CTI node directly from the CTI editor (**Admin → Categories**), without navigating to the Groups page.
+Admins can manage which groups handle each CTI node directly from the CTI editor (**Admin → Categories**), without navigating to the Groups page. The group picker there offers active groups only (an archived group already attached is still listed, labelled "(archived)").
 
-The same editor archives and restores a category, type or item (#446): an archive button on each row sends `active: false`, after a confirmation that says requesters will no longer see it or be able to file new tickets under it; a restore button sends `active: true` with no confirmation. Archived rows are greyed and labelled **Archived**. Deleting an entry that tickets use is refused with `409` (`category_in_use`, `type_in_use`, `item_in_use`), and the dialog then suggests archiving instead.
+The same editor archives and restores a category, type or item (#446): an archive button on each row sends `active: false`, after a confirmation that says requesters will no longer see it or be able to file new tickets under it; a restore button sends `active: true` with no confirmation. Archived rows are greyed and labelled **Archived**. Deleting an entry that tickets use is refused with `409` (`category_in_use`, `type_in_use`, `item_in_use`), and the dialog then suggests archiving instead. Archiving, restoring and deleting are audited (`<entity>_archived`, `<entity>_restored`, `<entity>_deleted`), and a refused delete writes nothing; the editor needs no change for that.
 
 - Each expanded row, at all three levels, also has an optional **Description** (1.3.0; see Data Model → Ticket Classification → Descriptions).
 - Each expanded **Category** row shows a **Groups** subsection listing groups assigned at the category level (type_id = NULL in `group_scopes`).
 - Each expanded **Type** row shows a **Groups** subsection listing groups assigned to that specific category + type pair.
 - **Items do not have a group management section** — items do not factor into scope per the scope model.
 - The "Add group" dropdown shows active groups not already assigned at that node.
-- Adding or removing a group here is equivalent to using the Groups page; both update the same `group_scopes` table.
+- Adding or removing a group here is equivalent to using the Groups page; both update the same `group_scopes` table. Archiving and restoring a group, and deleting one no ticket holds, are on the Groups page only (S-4).
 
 ---
 

@@ -379,6 +379,11 @@ func handleError(w http.ResponseWriter, err error) {
 		Error(w, http.StatusConflict, "group_name_taken", err.Error())
 		return
 	}
+	// 409: a group a ticket holds is archived instead of deleted (S-4).
+	if errors.Is(err, group.ErrInUse) {
+		Error(w, http.StatusConflict, "group_in_use", "This group is used by tickets, so it cannot be deleted. Archive it instead.")
+		return
+	}
 	// 409: category, type, or item is referenced by tickets or SLA records.
 	if errors.Is(err, category.ErrCategoryInUse) {
 		Error(w, http.StatusConflict, "category_in_use", err.Error())

@@ -128,7 +128,7 @@ func TestRequesterFollowUp_AnAccountHolderIsHeldToTheCreationRules(t *testing.T)
 		require.NoError(t, err)
 		require.NoError(t, h.ticketSvc.Close(ctx, other.ID, ticket.Actor{UserID: &h.adminID, Role: user.RoleAdmin}))
 		cat.Active = false
-		require.NoError(t, h.categorySvc.UpdateCategory(ctx, cat))
+		require.NoError(t, h.categorySvc.UpdateCategory(ctx, cat, nil))
 
 		res := h.doAsUser(t, http.MethodPost, "/api/v1/tickets/"+other.ID.String()+"/follow-up", nil)
 		body := readBody(t, res)
@@ -460,7 +460,7 @@ func TestGuestFollowUp_AnArchivedCategoryIsA400WithTheReason(t *testing.T) {
 	require.NoError(t, err)
 	closeGuestTicket(t, h, tk)
 	cat.Active = false
-	require.NoError(t, h.categorySvc.UpdateCategory(ctx, cat))
+	require.NoError(t, h.categorySvc.UpdateCategory(ctx, cat, nil))
 
 	res := h.doGuest(t, http.MethodPost, "/api/v1/guest/follow-up", token, nil)
 	body := readBody(t, res)

@@ -293,7 +293,7 @@ func newParityFixture(t *testing.T, h *harness) *parityFixture {
 	item, err := h.categorySvc.GetItem(ctx, tree.item)
 	require.NoError(t, err)
 	item.Name = canaryItem
-	require.NoError(t, h.categorySvc.UpdateItem(ctx, item))
+	require.NoError(t, h.categorySvc.UpdateItem(ctx, item, nil))
 
 	g1, err := h.groupSvc.Create(ctx, "Parity in scope", "")
 	require.NoError(t, err)

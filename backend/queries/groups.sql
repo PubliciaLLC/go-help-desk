@@ -4,8 +4,12 @@ INSERT INTO groups (id, name, description) VALUES ($1, $2, $3);
 -- name: GetGroup :one
 SELECT * FROM groups WHERE id = $1;
 
+-- name: GetGroupForUpdate :one
+-- Locks the row for an archive or restore and its audit entry (groupstore).
+SELECT * FROM groups WHERE id = $1 FOR UPDATE;
+
 -- name: UpdateGroup :exec
-UPDATE groups SET name = $2, description = $3 WHERE id = $1;
+UPDATE groups SET name = $2, description = $3, active = $4 WHERE id = $1;
 
 -- name: DeleteGroup :execrows
 DELETE FROM groups WHERE id = $1;
@@ -61,6 +65,7 @@ SELECT DISTINCT g.* FROM groups g
 JOIN group_scopes gs ON g.id = gs.group_id
 WHERE gs.category_id = $1
 AND (gs.type_id IS NULL OR gs.type_id = $2)
+AND g.active
 ORDER BY g.name;
 
 -- name: ListGroupsForExactScope :many
@@ -79,3 +84,8 @@ ORDER BY g.name;
 SELECT gm.group_id, gs.category_id, gs.type_id
 FROM group_members gm LEFT JOIN group_scopes gs ON gs.group_id = gm.group_id
 WHERE gm.user_id = $1 ORDER BY gm.group_id;
+
+-- name: CountTicketsByGroup :one
+-- Every ticket that holds the group, of any status: a group any of them holds is
+-- archived, not deleted (groupstore.Delete).
+SELECT count(*) FROM tickets WHERE assignee_group_id = $1;

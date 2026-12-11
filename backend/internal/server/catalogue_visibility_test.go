@@ -39,11 +39,11 @@ func TestCatalogue_ArchivedRowsAreStaffOnly(t *testing.T) {
 	require.NoError(t, err)
 
 	retired.Active = false
-	require.NoError(t, h.categorySvc.UpdateCategory(ctx, retired))
+	require.NoError(t, h.categorySvc.UpdateCategory(ctx, retired, nil))
 	retiredType.Active = false
-	require.NoError(t, h.categorySvc.UpdateType(ctx, retiredType))
+	require.NoError(t, h.categorySvc.UpdateType(ctx, retiredType, nil))
 	retiredItem.Active = false
-	require.NoError(t, h.categorySvc.UpdateItem(ctx, retiredItem))
+	require.NoError(t, h.categorySvc.UpdateItem(ctx, retiredItem, nil))
 
 	names := func(t *testing.T, res *http.Response) []string {
 		t.Helper()

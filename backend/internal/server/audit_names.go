@@ -29,9 +29,10 @@ const (
 // names. Deliberately a short list, not "any key ending in _id": a key is
 // resolved only once it is also on audit.Redact's allow-list, because a name
 // says more than its id does. assignee_group_id is allow-listed but has no
-// lookup on purpose: only a group delete writes it, and the group is gone by
-// the time anyone reads the entry, so a lookup could never find a name and the
-// raw id is all there is to show. category_id, type_id and item_id are written
+// lookup on purpose: routing at create writes it into the ticket's `assigned`
+// entry, and the group may later be archived or deleted (a delete no longer
+// strips tickets, S-4, but a group no ticket holds can still go), so the raw id
+// is what the history shows in every case. category_id, type_id and item_id are written
 // by a reclassification (`classified`) and are allow-listed with it; a category,
 // type or item that has since been deleted has no name left, and keeps its id.
 // Their names are admin-written catalogue labels, never ticket content.

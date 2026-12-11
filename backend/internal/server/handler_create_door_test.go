@@ -225,7 +225,7 @@ func TestCreate_ClassificationRefusedBeforeRequiredFields(t *testing.T) {
 	retired, err := h.categorySvc.CreateCategory(ctx, "Retired", 80)
 	require.NoError(t, err)
 	retired.Active = false
-	require.NoError(t, h.categorySvc.UpdateCategory(ctx, retired))
+	require.NoError(t, h.categorySvc.UpdateCategory(ctx, retired, nil))
 	serial := h.mkField(t, "Serial", customfield.FieldTypeText, nil, 1)
 	attachRequired := func(scope customfield.ScopeType, id uuid.UUID) {
 		_, err := h.customFieldSvc.Attach(ctx, customfield.Assignment{

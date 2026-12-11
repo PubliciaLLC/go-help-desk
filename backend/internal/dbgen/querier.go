@@ -258,6 +258,9 @@ type Querier interface {
 	// tickets.category_id is ON DELETE RESTRICT. Counting first turns the raw
 	// foreign-key 500 into a 409 that says how many tickets are in the way (#418).
 	CountTicketsByCategory(ctx context.Context, categoryID uuid.UUID) (int64, error)
+	// Every ticket that holds the group, of any status: a group any of them holds is
+	// archived, not deleted (groupstore.Delete).
+	CountTicketsByGroup(ctx context.Context, assigneeGroupID uuid.NullUUID) (int64, error)
 	CountTicketsByItem(ctx context.Context, itemID uuid.NullUUID) (int64, error)
 	CountTicketsByStatus(ctx context.Context, statusID uuid.UUID) (int64, error)
 	// A ticket that holds an item also holds that item's type, so this covers
@@ -718,6 +721,9 @@ type Querier interface {
 	GetAttachmentReputation(ctx context.Context, arg GetAttachmentReputationParams) (AttachmentReputation, error)
 	GetCannedResponse(ctx context.Context, id uuid.UUID) (CannedResponse, error)
 	GetCategory(ctx context.Context, id uuid.UUID) (Category, error)
+	// Locks the row for the change and its audit entry (categorystore): two
+	// archives of one node write one entry.
+	GetCategoryForUpdate(ctx context.Context, id uuid.UUID) (Category, error)
 	// The audit view's name lookup (1.3.0): one statement for every id on a page,
 	// never one per id. An id with no row is simply absent from the result.
 	GetCategoryNamesByIDs(ctx context.Context, ids []uuid.UUID) ([]GetCategoryNamesByIDsRow, error)
@@ -732,8 +738,11 @@ type Querier interface {
 	GetEmailTemplateOverrides(ctx context.Context, names []string) ([]EmailTemplateOverride, error)
 	GetGrantWithClient(ctx context.Context, id uuid.UUID) (GetGrantWithClientRow, error)
 	GetGroup(ctx context.Context, id uuid.UUID) (Group, error)
+	// Locks the row for an archive or restore and its audit entry (groupstore).
+	GetGroupForUpdate(ctx context.Context, id uuid.UUID) (Group, error)
 	GetInstanceSecret(ctx context.Context, name string) ([]byte, error)
 	GetItem(ctx context.Context, id uuid.UUID) (Item, error)
+	GetItemForUpdate(ctx context.Context, id uuid.UUID) (Item, error)
 	GetItemNamesByIDs(ctx context.Context, ids []uuid.UUID) ([]GetItemNamesByIDsRow, error)
 	// The record a ticket most recently stopped having. Read, in the same
 	// transaction that holds the ticket's row lock, when a ticket with no current
@@ -907,6 +916,7 @@ type Querier interface {
 	// a read-only link beside the existing ones rather than rotating them.
 	GetTicketIDByTrackingAndGuestEmail(ctx context.Context, arg GetTicketIDByTrackingAndGuestEmailParams) (uuid.UUID, error)
 	GetType(ctx context.Context, id uuid.UUID) (Type, error)
+	GetTypeForUpdate(ctx context.Context, id uuid.UUID) (Type, error)
 	GetTypeNamesByIDs(ctx context.Context, ids []uuid.UUID) ([]GetTypeNamesByIDsRow, error)
 	// This is the lookup behind password login, OIDC adoption by address and
 	// password reset, so it is where a service account (an OAuth client's
@@ -985,8 +995,8 @@ type Querier interface {
 	// The token lives ttl_seconds, or until its connection ends if that is sooner.
 	// Returns the seconds it has left, the token response's expires_in.
 	InsertToken(ctx context.Context, arg InsertTokenParams) (int32, error)
-	// Whether a group can be given a ticket. An unknown id used to reach the
-	// foreign key and answer 500 for what is a caller's typo.
+	// Whether a group can be given a ticket: it exists and is not archived. An unknown
+	// id used to reach the foreign key and answer 500 for what is a caller's typo.
 	IsAssignableGroup(ctx context.Context, id uuid.UUID) (bool, error)
 	// Whether a user can be given a ticket: the account exists, is not deleted,
 	// is not disabled, and is staff. A reporting user is not a queue, and neither
@@ -1398,12 +1408,6 @@ type Querier interface {
 	// connection, which is what lets the second find the first's spend and land in
 	// the grace window.
 	LockGrantOfRefreshToken(ctx context.Context, tokenHash string) (uuid.UUID, error)
-	// Locks the group row so nothing can be assigned to it until the transaction
-	// ends. A ticket's assignee_group_id takes a share lock on the group it names,
-	// and this conflicts with that. Without it a ticket assigned between
-	// UnassignTicketsForGroup and the delete would lose its group silently, which
-	// is the gap this exists to close.
-	LockGroup(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	LockSiteIcon(ctx context.Context) (LockSiteIconRow, error)
 	// A person editing a ticket's custom field values reads what it holds in order
 	// to say what changed (the audit entry's "before"). Two editors reading it at
@@ -2017,10 +2021,6 @@ type Querier interface {
 	// put the stored counter back below one a cloned key has already used, and the
 	// clone check (#616b) compares against what is stored here.
 	TouchWebAuthnCredential(ctx context.Context, arg TouchWebAuthnCredentialParams) error
-	// Takes every ticket off a group that is about to be deleted, and says which.
-	// All of them, resolved and closed too: the foreign key (ON DELETE SET NULL)
-	// would clear those anyway, and the audit trail should record it.
-	UnassignTicketsForGroup(ctx context.Context, assigneeGroupID uuid.NullUUID) ([]uuid.UUID, error)
 	// Takes a departing user off every ticket still assigned to them, and says
 	// which ones.
 	//

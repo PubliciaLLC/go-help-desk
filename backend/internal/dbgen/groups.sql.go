@@ -41,6 +41,19 @@ func (q *Queries) AddGroupScope(ctx context.Context, arg AddGroupScopeParams) er
 	return err
 }
 
+const countTicketsByGroup = `-- name: CountTicketsByGroup :one
+SELECT count(*) FROM tickets WHERE assignee_group_id = $1
+`
+
+// Every ticket that holds the group, of any status: a group any of them holds is
+// archived, not deleted (groupstore.Delete).
+func (q *Queries) CountTicketsByGroup(ctx context.Context, assigneeGroupID uuid.NullUUID) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countTicketsByGroup, assigneeGroupID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createGroup = `-- name: CreateGroup :exec
 INSERT INTO groups (id, name, description) VALUES ($1, $2, $3)
 `
@@ -69,13 +82,35 @@ func (q *Queries) DeleteGroup(ctx context.Context, id uuid.UUID) (int64, error) 
 }
 
 const getGroup = `-- name: GetGroup :one
-SELECT id, name, description FROM groups WHERE id = $1
+SELECT id, name, description, active FROM groups WHERE id = $1
 `
 
 func (q *Queries) GetGroup(ctx context.Context, id uuid.UUID) (Group, error) {
 	row := q.db.QueryRowContext(ctx, getGroup, id)
 	var i Group
-	err := row.Scan(&i.ID, &i.Name, &i.Description)
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Description,
+		&i.Active,
+	)
+	return i, err
+}
+
+const getGroupForUpdate = `-- name: GetGroupForUpdate :one
+SELECT id, name, description, active FROM groups WHERE id = $1 FOR UPDATE
+`
+
+// Locks the row for an archive or restore and its audit entry (groupstore).
+func (q *Queries) GetGroupForUpdate(ctx context.Context, id uuid.UUID) (Group, error) {
+	row := q.db.QueryRowContext(ctx, getGroupForUpdate, id)
+	var i Group
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Description,
+		&i.Active,
+	)
 	return i, err
 }
 
@@ -134,7 +169,7 @@ func (q *Queries) ListGroupScopes(ctx context.Context, groupID uuid.UUID) ([]Gro
 }
 
 const listGroups = `-- name: ListGroups :many
-SELECT id, name, description FROM groups ORDER BY name
+SELECT id, name, description, active FROM groups ORDER BY name
 `
 
 func (q *Queries) ListGroups(ctx context.Context) ([]Group, error) {
@@ -146,7 +181,12 @@ func (q *Queries) ListGroups(ctx context.Context) ([]Group, error) {
 	var items []Group
 	for rows.Next() {
 		var i Group
-		if err := rows.Scan(&i.ID, &i.Name, &i.Description); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Description,
+			&i.Active,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -161,7 +201,7 @@ func (q *Queries) ListGroups(ctx context.Context) ([]Group, error) {
 }
 
 const listGroupsForExactScope = `-- name: ListGroupsForExactScope :many
-SELECT DISTINCT g.id, g.name, g.description FROM groups g
+SELECT DISTINCT g.id, g.name, g.description, g.active FROM groups g
 JOIN group_scopes gs ON g.id = gs.group_id
 WHERE gs.category_id = $1
 AND (gs.type_id = $2 OR (gs.type_id IS NULL AND $2::uuid IS NULL))
@@ -183,7 +223,12 @@ func (q *Queries) ListGroupsForExactScope(ctx context.Context, arg ListGroupsFor
 	var items []Group
 	for rows.Next() {
 		var i Group
-		if err := rows.Scan(&i.ID, &i.Name, &i.Description); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Description,
+			&i.Active,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -198,7 +243,7 @@ func (q *Queries) ListGroupsForExactScope(ctx context.Context, arg ListGroupsFor
 }
 
 const listGroupsForUser = `-- name: ListGroupsForUser :many
-SELECT g.id, g.name, g.description FROM groups g
+SELECT g.id, g.name, g.description, g.active FROM groups g
 JOIN group_members gm ON g.id = gm.group_id
 WHERE gm.user_id = $1
 ORDER BY g.name
@@ -213,7 +258,12 @@ func (q *Queries) ListGroupsForUser(ctx context.Context, userID uuid.UUID) ([]Gr
 	var items []Group
 	for rows.Next() {
 		var i Group
-		if err := rows.Scan(&i.ID, &i.Name, &i.Description); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Description,
+			&i.Active,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -228,10 +278,11 @@ func (q *Queries) ListGroupsForUser(ctx context.Context, userID uuid.UUID) ([]Gr
 }
 
 const listGroupsInScope = `-- name: ListGroupsInScope :many
-SELECT DISTINCT g.id, g.name, g.description FROM groups g
+SELECT DISTINCT g.id, g.name, g.description, g.active FROM groups g
 JOIN group_scopes gs ON g.id = gs.group_id
 WHERE gs.category_id = $1
 AND (gs.type_id IS NULL OR gs.type_id = $2)
+AND g.active
 ORDER BY g.name
 `
 
@@ -249,7 +300,12 @@ func (q *Queries) ListGroupsInScope(ctx context.Context, arg ListGroupsInScopePa
 	var items []Group
 	for rows.Next() {
 		var i Group
-		if err := rows.Scan(&i.ID, &i.Name, &i.Description); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Description,
+			&i.Active,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -380,16 +436,22 @@ func (q *Queries) StaffScopeForUser(ctx context.Context, userID uuid.UUID) ([]St
 }
 
 const updateGroup = `-- name: UpdateGroup :exec
-UPDATE groups SET name = $2, description = $3 WHERE id = $1
+UPDATE groups SET name = $2, description = $3, active = $4 WHERE id = $1
 `
 
 type UpdateGroupParams struct {
 	ID          uuid.UUID `json:"id"`
 	Name        string    `json:"name"`
 	Description string    `json:"description"`
+	Active      bool      `json:"active"`
 }
 
 func (q *Queries) UpdateGroup(ctx context.Context, arg UpdateGroupParams) error {
-	_, err := q.db.ExecContext(ctx, updateGroup, arg.ID, arg.Name, arg.Description)
+	_, err := q.db.ExecContext(ctx, updateGroup,
+		arg.ID,
+		arg.Name,
+		arg.Description,
+		arg.Active,
+	)
 	return err
 }

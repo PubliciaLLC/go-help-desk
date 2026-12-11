@@ -11,7 +11,7 @@ type Store interface {
 	// Groups
 	Create(ctx context.Context, g Group) error
 	GetByID(ctx context.Context, id uuid.UUID) (Group, error)
-	Update(ctx context.Context, g Group) error
+	Update(ctx context.Context, g Group, actor *uuid.UUID) error
 	List(ctx context.Context) ([]Group, error)
 
 	// Members
@@ -34,6 +34,11 @@ type Store interface {
 	// ListGroupsForExactScope returns groups with exactly this scope entry
 	// (type_id=nil means category-level only; non-nil means that specific type).
 	ListGroupsForExactScope(ctx context.Context, categoryID uuid.UUID, typeID *uuid.UUID) ([]Group, error)
+
+	// Delete removes a group that no ticket holds, with its members and scope rows,
+	// and audits it with actor (nil when no person is behind the call). A group a
+	// ticket holds answers ErrInUse and changes nothing.
+	Delete(ctx context.Context, id uuid.UUID, actor *uuid.UUID) error
 }
 
 // ScopeLoader is what a Store implements to answer a staff member's whole scope

@@ -118,7 +118,7 @@ erDiagram
     statuses ||--o{ tickets : "status_id RESTRICT"
     users |o--o{ tickets : "reporter_user_id SET NULL"
     users |o--o{ tickets : "assignee_user_id SET NULL"
-    groups |o--o{ tickets : "assignee_group_id SET NULL"
+    groups |o--o{ tickets : "assignee_group_id RESTRICT"
     tickets ||--o{ ticket_status_history : "ticket_id CASCADE"
     statuses |o--o{ ticket_status_history : "from_status_id NO ACTION"
     statuses ||--o{ ticket_status_history : "to_status_id NO ACTION"
@@ -238,7 +238,7 @@ Groups [[data-notifications]], [[data-audit]], [[data-instance-and-misc]].
 | `ticket_status_history` | `to_status_id` | `statuses(id)` | NO ACTION | `ticket_status_history_to_status_id_fkey` | 000008 |
 | `ticket_tags` | `tag_id` | `tags(id)` | CASCADE | `ticket_tags_tag_id_fkey` | 000004 |
 | `ticket_tags` | `ticket_id` | `tickets(id)` | CASCADE | `ticket_tags_ticket_id_fkey` | 000004 |
-| `tickets` | `assignee_group_id` | `groups(id)` | SET NULL | `tickets_assignee_group_id_fkey` | 000001 |
+| `tickets` | `assignee_group_id` | `groups(id)` | RESTRICT (SET NULL before 000081) | `tickets_assignee_group_id_fkey` | 000001, 000081 |
 | `tickets` | `assignee_user_id` | `users(id)` | SET NULL | `tickets_assignee_user_id_fkey` | 000001 |
 | `tickets` | `category_id, type_id` | `types(category_id, id)` | NO ACTION | `tickets_type_category_fk` | 000013 |
 | `tickets` | `category_id` | `categories(id)` | RESTRICT | `tickets_category_id_fkey` | 000001 |
@@ -267,7 +267,7 @@ Tables with no foreign key of their own (some are referenced): `attachment_reput
 ## Edge cases
 
 1. A user who changed a ticket's status cannot be hard-deleted (`ticket_status_history.changed_by_user_id` is `NO ACTION`); users are only soft-deleted, so the application never meets this, but the `down` of `000041` clears that column for service users before deleting them. (src: backend/internal/database/migrations/000041_oauth_client_service_users.down.sql:6)
-2. Deleting a group leaves its tickets unassigned from the group (`SET NULL`), which is why `000053` needed no group repair. (src: backend/internal/database/migrations/000053_unassign_deleted_assignees.up.sql:25)
+2. Before 000081, deleting a group left its tickets unassigned from the group (`SET NULL`), which is why `000053` needed no group repair; from 000081 a group a ticket holds cannot be deleted (`RESTRICT`). (src: backend/internal/database/migrations/000053_unassign_deleted_assignees.up.sql:25)
 
 ## References the schema does not enforce
 

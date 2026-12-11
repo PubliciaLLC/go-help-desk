@@ -107,7 +107,8 @@ function AssigneePanel({ ticketId, assigneeUserId, assigneeGroupId, users, haveS
 
   // The ticket's group is sent back with the user. The server's Assign sets
   // both assignee fields from the request, so a user-only PATCH would clear the
-  // group; "Assign to me" keeps it (#444). The key is left out when there is no
+  // group; "Assign to me" keeps it (#444). A user-only PATCH keeps an archived
+  // group (the server does; S-4) but clears an active one. The key is left out when there is no
   // group, so the body is exactly {assignee_user_id} then.
   const assignToMeMutation = useMutation({
     mutationFn: () =>
@@ -145,7 +146,7 @@ function AssigneePanel({ ticketId, assigneeUserId, assigneeGroupId, users, haveS
         ) : currentGroup ? (
           <span className="inline-flex items-center gap-1 font-medium">
             <span className="h-2 w-2 rounded-full bg-chart-blue" />
-            {currentGroup.name}
+            {currentGroup.name}{currentGroup.active ? '' : ' (archived)'}
           </span>
         ) : assigneeUserId && haveStaffList ? (
           // Assigned to somebody who is not in the list of people work can be
@@ -204,7 +205,7 @@ function AssigneePanel({ ticketId, assigneeUserId, assigneeGroupId, users, haveS
             ? staffUsers.map((u) => (
                 <option key={u.id} value={u.id}>{u.display_name}</option>
               ))
-            : groups.map((g) => (
+            : groups.filter((g) => g.active).map((g) => (
                 <option key={g.id} value={g.id}>{g.name}</option>
               ))}
         </Select>

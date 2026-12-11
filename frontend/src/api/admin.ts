@@ -183,9 +183,18 @@ export async function createGroup(input: { name: string; description?: string })
   return res.data
 }
 
-export async function updateGroup(id: string, patch: Partial<Pick<Group, 'name' | 'description'>>): Promise<Group> {
+export async function updateGroup(id: string, patch: Partial<Pick<Group, 'name' | 'description' | 'active'>>): Promise<Group> {
   const res = await api.patch<Group>(`/admin/groups/${seg(id)}`, patch)
   return res.data
+}
+
+// Archiving keeps a group and its tickets, and stops new assignments (S-4).
+export function archiveGroup(id: string): Promise<Group> {
+  return updateGroup(id, { active: false })
+}
+
+export function restoreGroup(id: string): Promise<Group> {
+  return updateGroup(id, { active: true })
 }
 
 export async function deleteGroup(id: string): Promise<void> {
