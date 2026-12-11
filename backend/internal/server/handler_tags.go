@@ -90,6 +90,10 @@ func (s *Server) handleListActiveTags(w http.ResponseWriter, r *http.Request) {
 	prefix := r.URL.Query().Get("q")
 	tags, err := s.tags.Search(r.Context(), prefix)
 	if err != nil {
+		if errors.Is(err, tag.ErrValidation) {
+			handleError(w, err)
+			return
+		}
 		Error(w, http.StatusInternalServerError, "list_failed", err.Error())
 		return
 	}

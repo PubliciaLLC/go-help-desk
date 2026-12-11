@@ -79,6 +79,22 @@ func TestMCPCreateTicket_ReportsDroppedValuesAsWarnings(t *testing.T) {
 	require.Empty(t, h.storedValues(t, created.ID))
 }
 
+// A value with a NUL on create_ticket is refused as a 400 and files nothing, the
+// same as the staff REST create: no ticket, and no not_saved warning.
+func TestMCPCreateTicket_ANULValueIs400(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	s := mcpFieldSession(t, h)
+	notes := h.mkField(t, "Notes", customfield.FieldTypeText, nil, 1)
+	h.attach(t, notes, customfield.CategoryScope, h.catID, 1)
+	before := ticketCount(t, h)
+
+	text, isErr := h.mcpCreate(t, s, map[string]any{notes.ID.String(): "a\x00b"})
+	require.True(t, isErr, "a NUL in a custom field value refuses the create: %s", text)
+	require.NotContains(t, text, "not_saved")
+	require.Equal(t, before, ticketCount(t, h))
+}
+
 func TestMCPCreateTicket_CustomFieldsMustBeAnObjectOfStrings(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()

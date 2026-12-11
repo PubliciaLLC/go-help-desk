@@ -2598,6 +2598,9 @@ func (s *Service) Resolve(ctx context.Context, ticketID uuid.UUID, notes string,
 	if err := CanTransitionStatus(s.sys.resolved, actor.Role); err != nil {
 		return Ticket{}, fmt.Errorf("cannot resolve ticket: %w", err)
 	}
+	if err := CheckFreeText("notes", notes); err != nil {
+		return Ticket{}, err
+	}
 	var t Ticket
 	var alreadyResolved bool
 	now := time.Now()
@@ -2650,6 +2653,9 @@ func (s *Service) ResolveAsDuplicate(ctx context.Context, v viewer.Viewer, sourc
 		return Ticket{}, fmt.Errorf("cannot resolve ticket: %w", err)
 	}
 	if err := capability.Require(v, capability.TicketLinksWrite); err != nil {
+		return Ticket{}, err
+	}
+	if err := CheckFreeText("resolution_notes", notes); err != nil {
 		return Ticket{}, err
 	}
 	if sourceID == targetID {

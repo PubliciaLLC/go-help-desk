@@ -385,6 +385,9 @@ func (s *Store) ListOAuthClientsWithoutGroups(ctx context.Context) ([]string, er
 // its outstanding tokens stop working; the user's own state (disabled, deleted)
 // is returned for the caller to judge.
 func (s *Store) GetWithUser(ctx context.Context, clientID string) (auth.OAuthClient, user.User, error) {
+	if !database.StorableText(clientID) {
+		return auth.OAuthClient{}, user.User{}, fmt.Errorf("OAuth client %q: %w", clientID, auth.ErrNotFound)
+	}
 	r, err := s.q.GetOAuthClientWithUser(ctx, clientID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return auth.OAuthClient{}, user.User{}, fmt.Errorf("OAuth client %q: %w", clientID, auth.ErrNotFound)

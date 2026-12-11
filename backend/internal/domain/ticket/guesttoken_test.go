@@ -679,3 +679,30 @@ func TestIssueCCLink_ClosedTicketAddsBesideTheOthers(t *testing.T) {
 	_, err = h.svc.GuestLinkForToken(ctx, second.GuestToken)
 	require.NoError(t, err)
 }
+
+// A resend whose tracking number or address holds a NUL (or is not UTF-8) names
+// nothing stored, so nothing is queued: the outbox could not hold it, and the
+// send-time lookup would fault on it (SQLSTATE 22021). The caller still gets
+// the quiet 202 of an unknown tracking number.
+func TestRequestGuestLink_ANULInEitherHalfQueuesNothing(t *testing.T) {
+	cases := []struct {
+		name, tracking, email string
+	}{
+		{"NUL in the tracking number", "GHD-2026-000001\x00", "guest@example.test"},
+		{"NUL in the address", "GHD-2026-000001", "guest\x00@example.test"},
+		{"bad UTF-8 in the tracking number", "GHD-2026-\xff", "guest@example.test"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			require.NoError(t, h.svc.RequestGuestLink(context.Background(), tc.tracking, tc.email))
+			require.Empty(t, h.dispatcher.events)
+		})
+	}
+
+	t.Run("a well-formed request is still queued", func(t *testing.T) {
+		h := newHarness(t)
+		require.NoError(t, h.svc.RequestGuestLink(context.Background(), "GHD-2026-000001", "guest@example.test"))
+		require.Len(t, h.dispatcher.events, 1)
+	})
+}

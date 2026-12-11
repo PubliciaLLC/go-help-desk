@@ -345,6 +345,9 @@ func ParseListFilter(q url.Values) (Filter, error) {
 		err error
 	)
 	f.Query = strings.TrimSpace(q.Get("q"))
+	if CheckFreeText("q", f.Query) != nil {
+		return Filter{}, invalid("q must be valid UTF-8 with no NUL character")
+	}
 
 	if f.SearchReplies, err = parseBool(q, "search_replies", false); err != nil {
 		return Filter{}, err
@@ -436,6 +439,9 @@ func ParseListFilter(q url.Values) (Filter, error) {
 	f.ExcludeClosed = !includeClosed && len(f.StatusIDs) == 0
 
 	if r := strings.TrimSpace(q.Get("requester")); r != "" {
+		if CheckFreeText("requester", r) != nil {
+			return Filter{}, invalid("requester must be valid UTF-8 with no NUL character")
+		}
 		if n := utf8.RuneCountInString(r); n < 2 || n > 254 {
 			return Filter{}, invalid("requester must be 2 to 254 characters")
 		}

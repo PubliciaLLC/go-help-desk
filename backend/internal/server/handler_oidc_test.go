@@ -1138,3 +1138,24 @@ func TestOIDCCallback_QuotedEmailIsRefusedNotAnInternalError(t *testing.T) {
 	_, ok = findUser(t, oh.harness, "john doe@test.local")
 	require.False(t, ok, "normalized version must not create a user account")
 }
+
+// A first sign-in whose name claim holds a NUL is refused with the code for an
+// identity claim the help desk cannot use, not invalid_email (which is about
+// the address), and nothing is created or logged as a fault.
+func TestOIDCCallback_ANULInTheNameClaimIsRefusedAsInvalidIDToken(t *testing.T) {
+	oh, cleanup := newOIDCHarness(t)
+	defer cleanup()
+	logs := captureSignInLog(t)
+
+	resp := oh.login(t, fakeOIDCClaims{
+		Subject:       "nul-name-sub",
+		Email:         "nul-name@test.local",
+		EmailVerified: true,
+		Name:          "Jo\x00hn",
+	})
+
+	requireLoginRefused(t, oh.harness, resp, "invalid_id_token")
+	_, ok := findUser(t, oh.harness, "nul-name@test.local")
+	require.False(t, ok, "a name the database cannot store must not create an account")
+	require.NotContains(t, logs.String(), "level=ERROR")
+}

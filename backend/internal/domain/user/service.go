@@ -529,6 +529,9 @@ func ValidateDisplayName(displayName string) (string, error) {
 	if name == "" {
 		return "", fmt.Errorf("%w: display name is required", ErrValidation)
 	}
+	if err := checkDisplayText(name); err != nil {
+		return "", err
+	}
 	return name, nil
 }
 

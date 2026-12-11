@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database/setupstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
@@ -100,6 +101,10 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		UpdatedAt: now,
 	}
 	if err := u.Validate(); err != nil {
+		handleError(w, err)
+		return
+	}
+	if err := ticket.CheckFreeText("category", strings.TrimSpace(body.Category)); err != nil {
 		handleError(w, err)
 		return
 	}

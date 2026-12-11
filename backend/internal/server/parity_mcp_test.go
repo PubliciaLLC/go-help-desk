@@ -653,7 +653,7 @@ var mcpClassRules = func() []struct {
 		{"invalid_argument", regexp.MustCompile(`^[a-z_]+ must be an id; to take the ticket off whoever has it, pass clear_assignee: true$`)},
 		{"invalid_argument", regexp.MustCompile(`^(clear_assignee cannot be combined with an assignee id|give assignee_user_id or assignee_group_id, or clear_assignee: true to take the ticket off whoever has it)$`)},
 		{"invalid_argument", regexp.MustCompile(`^(limit|offset) must be a whole number from [01]$`)},
-		{"invalid_argument", regexp.MustCompile(`^(unknown scope|SLA tracking is off|requester must be 2 to 254 characters|too many [a-z_]+ values \(max \d+\)|[a-z_]+ must be before [a-z_]+)$`)},
+		{"invalid_argument", regexp.MustCompile(`^(unknown scope|SLA tracking is off|requester must be 2 to 254 characters|q must be valid UTF-8 with no NUL character|requester must be valid UTF-8 with no NUL character|too many [a-z_]+ values \(max \d+\)|[a-z_]+ must be before [a-z_]+)$`)},
 	}
 }()
 

@@ -6,6 +6,7 @@ import (
 	"net/mail"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -186,6 +187,16 @@ func asciiLower(s string) string {
 	return string(b)
 }
 
+// checkDisplayText refuses a display name Postgres cannot store (a NUL, or bytes
+// that are not UTF-8): a NUL is refused at every write, so nothing faults in
+// the database and the caller is told what was wrong.
+func checkDisplayText(name string) error {
+	if !utf8.ValidString(name) || strings.ContainsRune(name, 0) {
+		return fmt.Errorf("%w: display name must be valid UTF-8 with no NUL character", ErrValidation)
+	}
+	return nil
+}
+
 func (u *User) Validate() error {
 	// The parsed form is kept, not discarded. ValidateEmail accepts the
 	// angle-bracket spelling — mail.ParseAddress does — and throwing its
@@ -199,6 +210,9 @@ func (u *User) Validate() error {
 	u.Email = addr
 	if strings.TrimSpace(u.DisplayName) == "" {
 		return fmt.Errorf("%w: display name is required", ErrValidation)
+	}
+	if err := checkDisplayText(u.DisplayName); err != nil {
+		return err
 	}
 	switch u.Role {
 	case RoleAdmin, RoleStaff, RoleUser:

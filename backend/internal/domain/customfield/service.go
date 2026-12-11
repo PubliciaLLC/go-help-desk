@@ -473,6 +473,9 @@ func checkValue(def FieldDef, value string) (stored string, reason Reason) {
 	if !def.Active {
 		return "", ReasonInactive
 	}
+	if !storableText(value) {
+		return "", ReasonNotSaved
+	}
 	if def.FieldType == FieldTypeNumber {
 		value = strings.TrimSpace(value)
 	}
@@ -480,6 +483,13 @@ func checkValue(def FieldDef, value string) (stored string, reason Reason) {
 		return "", ReasonTooLong
 	}
 	return checkRest(def, value)
+}
+
+// storableText is whether value is text a text column holds: valid UTF-8 with no
+// NUL. Postgres faults on anything else (SQLSTATE 22021), so it is refused here,
+// before any door writes it.
+func storableText(value string) bool {
+	return utf8.ValidString(value) && !strings.ContainsRune(value, 0)
 }
 
 // checkRest is checkValue after the length: what the type itself requires.
@@ -535,6 +545,9 @@ func refusal(def FieldDef, value string, reason Reason) error {
 		return Invalid(fmt.Sprintf("value %q is a retired option for field %q", value, def.Name))
 	case ReasonNotANumber:
 		return Invalid(fmt.Sprintf("value %q is not a number for field %q", value, def.Name))
+	case ReasonNotSaved:
+		// Not echoed: it holds the character the help desk cannot store.
+		return Invalid(fmt.Sprintf("value for field %q has a character the help desk cannot store", def.Name))
 	}
 	return Invalid(fmt.Sprintf("value %q is not a valid option for field %q", value, def.Name))
 }
@@ -886,7 +899,36 @@ func (s *Service) CheckCreation(ctx context.Context, v viewer.Viewer, categoryID
 			hasRequired = true
 		}
 	}
+	if err := checkCreationNUL(offered, raw); err != nil {
+		return false, err
+	}
 	return hasRequired, checkRequired(offered, raw, false)
+}
+
+// checkCreationNUL refuses a value with a NUL on a create, before anything is
+// filed, as the guest form does. It is a refusal and not a warning: a dropped
+// value is silently lost, and Postgres could never hold it. Invalid UTF-8 is
+// still dropped with a not_saved warning.
+func checkCreationNUL(offered []Assignment, raw map[string]string) error {
+	// Every spelling of an id counts, so the answer does not depend on which
+	// entry the map yields last. The offered list then fixes the order of refusals.
+	nul := map[uuid.UUID]string{}
+	for key, v := range raw {
+		id, err := uuid.Parse(key)
+		if err != nil || !strings.ContainsRune(v, 0) {
+			continue
+		}
+		nul[id] = v
+	}
+	for _, a := range offered {
+		if a.FieldDef == nil {
+			continue
+		}
+		if v, ok := nul[a.FieldDefID]; ok {
+			return refusalFor(*a.FieldDef, v, ReasonNotSaved, false)
+		}
+	}
+	return nil
 }
 
 // GuestFields is the fields an anonymous visitor filing under the category is
