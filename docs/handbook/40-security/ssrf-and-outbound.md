@@ -111,9 +111,11 @@ connections ([[secrets-and-crypto]]).
     timeout and a 4 MiB body cap, and the save handler tells the administrator only
     that the metadata could not be loaded, not the fetch error. (src: backend/internal/domain/auth/saml.go#fetchIdPMetadata) (src: backend/internal/domain/auth/saml.go#maxMetadataBytes) (src: backend/internal/server/handler_admin_sso.go#Server.handleSaveSAMLConfig) (spec: DESIGN.md, section "Other protections") (spec: DESIGN.md, section "Small items")
 11. A load that an administrator chose fetches the URL as given. A save refuses a URL that
-    is not `https` (rule 30 of the SAML handbook page), before anything is fetched. An `https`
-    URL, on every load, refuses a redirect away from `https` or past 10 redirects. An `http` URL
-    stored before 1.3.0 is still fetched at start-up and at the reloads, following redirects with
+    is not `https` (rule 30 of the SAML handbook page), before anything is fetched. On a save, on
+    the `PATCH /admin/settings` reload and on the hourly refresh, an `https` URL refuses a redirect
+    away from `https` or past 10 redirects. Start-up loads a stored `https` URL with its redirects
+    followed, as 1.2 did, so an upgrade does not switch SAML off. An `http` URL saved by an
+    earlier version is still fetched at start-up and at the reloads, following redirects with
     Go's default policy, and the `http_url` warning asks for `https`. The loads are the save (`PUT /admin/saml`,
     `handleSaveSAMLConfig`), the `PATCH /admin/settings` door (`reloadSSOAfterSettings`),
     start-up (`InitSAML`), and the hourly `RefreshSAML` when nothing is loaded yet or the

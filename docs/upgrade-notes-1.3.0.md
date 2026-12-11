@@ -682,16 +682,23 @@ Saving a SAML metadata URL that is not `https://` is now refused, before anythin
 `PUT /api/v1/admin/saml` answers `400 invalid_url` and `PATCH /api/v1/admin/settings`
 (`saml_metadata_url`) answers `400 bad_request`, each with a message that says the URL must be
 https. `ftp:`, `file:` and `gopher:` URLs, which were saved and then failed to load, are refused
-the same way. An `https` URL that redirects to `http` no longer loads.
+the same way. A save and the hourly refresh also refuse to follow an `https` URL's redirect to `http`; start-up still loads a stored URL with its redirects followed, as 1.2 did.
 
-- **What you see after the upgrade:** nothing breaks by itself. An http URL saved under 1.2 keeps
+- **What you see after the upgrade:** nothing breaks by itself. A stored `http` URL keeps
   loading at start-up, and the security warnings already say "SAML metadata is not refreshed
-  automatically" for it. **But the next time anyone saves the SAML settings in the web
-  interface, the save is refused until the URL is https**, because the form always sends the URL.
-  A certificate rollover needs that save, so change the URL before you need it.
+  automatically" for it. A stored `https` URL that redirects to `http` also keeps loading at
+  start-up, because start-up follows the redirect as before; the hourly refresh does not follow
+  it, so it keeps the running configuration and logs why. **But the next time anyone saves the
+  SAML settings in the web interface, the save is refused until a stored `http` URL is https**,
+  because the form always sends the URL. The identity provider's certificate rollover needs that
+  form save (regenerating the help desk's own certificate alone is not refused), so change the
+  URL before you need it.
 - **What to do:** use your identity provider's https metadata address (every hosted provider
   publishes one), or paste the metadata XML instead. If your provider serves metadata only over
-  plain http on a private network, download the XML and paste it.
+  plain http on a private network, download the XML and paste it. If the https address redirects
+  to `http`, point the URL at the final `https` address or paste the XML: until then a save of that
+  URL is stored but not loaded (the save says the metadata could not be loaded, and the running
+  configuration stays), and the hourly refresh cannot re-fetch it.
 - **Why:** the metadata decides which certificate the help desk trusts to sign anyone in.
   Fetched over plain http, anyone on the path can swap it. The hourly refresh already refused
   http for that reason; a save now does the same.

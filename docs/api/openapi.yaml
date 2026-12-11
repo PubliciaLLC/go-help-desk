@@ -8271,7 +8271,7 @@ paths:
                       Present only when SAML is loaded and the hourly refresh of the
                       IdP metadata cannot do its job or declined what it fetched.
                       http_url: the stored metadata URL is not https (only a URL saved
-                      before 1.3.0 can be), so it is never refreshed; save an https URL.
+                      saved by an earlier version can be), so it is never refreshed; save an https URL.
                       entity_id_changed: the refreshed metadata names a
                       different entity ID. metadata_invalid: the refreshed metadata has
                       a signing certificate that cannot be read, or none, so it was

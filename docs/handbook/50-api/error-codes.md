@@ -90,7 +90,7 @@ Not applicable: this note is a catalogue. The order in which refusals are reache
 Counted at `verified_at` with a throw-away Go program that parses every non-test `.go` file
 under `backend/internal` and `backend/cmd` (`go/ast`), finds every call of `Error`,
 `server.Error`, `apierr.Write` and `oauthError`, and groups the calls by code; the ten codes
-passed as variables were followed to their values by hand (rule 2). 495 calls were found at `verified_at` (505 on the CC build: 447 of `Error`, 24 of `apierr.Write` and 34 of `oauthError`). The `outcome_unknown` answer added in `handleError` since then is one more `Error` call, so the current counts are 497 (507 on the CC build: 449 of `Error`, the same 24 and 34), and the SAML https refusal in `handleSaveSAMLConfig` is one more `Error` call. Since the previous count, the two
+passed as variables were followed to their values by hand (rule 2). 495 calls were found at `verified_at` (505 on the CC build: 447 of `Error`, 24 of `apierr.Write` and 34 of `oauthError`). The `outcome_unknown` answer added in `handleError` since then is one more `Error` call, and the SAML https refusal in `handleSaveSAMLConfig` is another, so the current counts are 497 (507 on the CC build: 449 of `Error`, the same 24 and 34). Since the previous count, the two
 `saml_required` refusals in the local sign-in handler are gone (a right password for a
 SAML-only account now answers `invalid_credentials`), and two calls were added: the
 `webhook_secret_unreadable` 409 and a second `invalid_mfa_code` 401 for a replayed code. The
