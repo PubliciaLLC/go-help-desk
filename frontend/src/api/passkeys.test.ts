@@ -1,6 +1,15 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { api } from './client'
-import { addPasskey, signInWithPasskey, b64urlToBytes, bytesToB64url, wasCancelled } from './passkeys'
+import { api, rotationCount } from './client'
+import {
+  addPasskey,
+  prepareRegistration,
+  registrationUsable,
+  REGISTRATION_MAX_AGE_MS,
+  signInWithPasskey,
+  b64urlToBytes,
+  bytesToB64url,
+  wasCancelled,
+} from './passkeys'
 
 // The browser's credentials API speaks ArrayBuffer and the server speaks
 // base64url in JSON. Everything here is about that boundary, because a
@@ -166,6 +175,58 @@ describe('signing in with a passkey', () => {
     // unmarshals this into a byte slice and "" is a zero-length handle,
     // which is a different claim from "the authenticator sent none".
     expect(b.response.userHandle).toBeNull()
+  })
+})
+
+describe('held registration options (#632)', () => {
+  const START = {
+    publicKey: { challenge: CHALLENGE, rp: { id: 'localhost' }, user: { id: USER_ID }, pubKeyCredParams: [] },
+  }
+
+  it('prepareRegistration asks the server for options and does not touch the browser', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: START } as any)
+
+    const prepared = await prepareRegistration()
+
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(post.mock.calls[0][0]).toBe('/me/passkeys/register/start')
+    expect(create).not.toHaveBeenCalled()
+    expect(Array.from(new Uint8Array(prepared.options.challenge as ArrayBuffer))).toEqual([1, 2, 3, 4])
+    expect(prepared.rotation).toBe(rotationCount())
+  })
+
+  it('addPasskey with prepared options calls the browser before anything is awaited, and starts nothing', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const post = vi.spyOn(api, 'post').mockResolvedValueOnce({ data: START } as any)
+    const prepared = await prepareRegistration()
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    post.mockClear().mockResolvedValue({ data: { sessions_ended: 0 } } as any)
+
+    const done = addPasskey('Work laptop', {}, prepared)
+
+    // No await has run yet: the browser has already been asked.
+    expect(create).toHaveBeenCalledTimes(1)
+    expect(post).not.toHaveBeenCalled()
+    await done
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(post.mock.calls[0][0]).toBe('/me/passkeys/register/finish?name=Work%20laptop')
+  })
+
+  it('registrationUsable: fresh, too old, and after a session-rotating call in this tab', async () => {
+    const p = { options: {} as PublicKeyCredentialCreationOptions, fetchedAt: 1_000_000, rotation: rotationCount() }
+    expect(registrationUsable(p, 1_000_000)).toBe(true)
+    expect(registrationUsable(p, 1_000_000 + REGISTRATION_MAX_AGE_MS - 1)).toBe(true)
+    expect(registrationUsable(p, 1_000_000 + REGISTRATION_MAX_AGE_MS)).toBe(false)
+
+    const original = api.defaults.adapter
+    api.defaults.adapter = async (config) => ({ data: {}, status: 200, statusText: '', headers: {}, config }) as never
+    try {
+      await api.post('/me/passkeys/register/start')
+    } finally {
+      api.defaults.adapter = original
+    }
+    expect(registrationUsable(p, 1_000_000)).toBe(false)
   })
 })
 

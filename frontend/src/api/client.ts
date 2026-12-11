@@ -87,6 +87,15 @@ function isProofCall(config: { url?: string } | undefined): boolean {
   return PROOF_PATHS.includes(pathOf(config))
 }
 
+/**
+ * How many session-rotating calls have settled in this tab. Rises by one per
+ * call, however it ended. Read-only: a caller compares two readings to learn
+ * whether the session id changed underneath it (see registrationUsable).
+ */
+export function rotationCount(): number {
+  return rotations
+}
+
 // Counts a rotating call once, when it settles, however it settled.
 function settleRotation(config: { _rotates?: boolean } | undefined) {
   if (!config?._rotates) return
