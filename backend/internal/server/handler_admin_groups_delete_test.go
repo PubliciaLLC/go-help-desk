@@ -60,6 +60,7 @@ func TestDeleteGroup_HeldAnswers409AndChangesNothing(t *testing.T) {
 	body := readBody(t, res)
 	require.Equal(t, http.StatusConflict, res.StatusCode, body)
 	require.Contains(t, body, "group_in_use")
+	require.Contains(t, body, `"message":"This group is used by tickets, so it cannot be deleted. Archive it instead."`, "a clean sentence, with no Go wrap prefix")
 
 	_, err = h.groupSvc.GetByID(ctx, g.ID)
 	require.NoError(t, err, "the group is still there")
