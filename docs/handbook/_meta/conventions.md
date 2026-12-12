@@ -73,11 +73,11 @@ aliases: []
 | Key | Required on | Values |
 |---|---|---|
 | `title` | every note | Human title. Matches the H1. |
-| `type` | every note | `home`, `moc`, `chapter`, `note`, `package`, `table-group`, `adr`, `glossary`, `meta`, `template`, `review` |
+| `type` | every note | `home`, `moc`, `chapter`, `note`, `package`, `table-group`, `adr`, `glossary`, `meta`, `template` |
 | `area` | every note | `meta`, `overview`, `architecture`, `data-model`, `features`, `security`, `api`, `frontend`, `operations`, `testing`, `code-map`, `decisions`, `rebuild` |
 | `status` | every note | See [[conventions#Status values]]. |
 | `verified_at` | every note | Full 40-character commit sha. See [[conventions#How verified_at works]]. |
-| `reviewed_by` | every note | `""`, `fable`, `opus` or `owner`. Set by the reviewer, never by the author. |
+| `reviewed_by` | every note | `""`, `fable`, `opus` or `owner`. Set only to match a recorded review verdict. |
 | `owner_area` | chapter, note, package, table-group, adr | `backend`, `frontend`, `ops`, `security`, `data` |
 | `code_sources` | chapter, note, package, table-group, adr | Repo-relative paths or globs (`**` allowed) of the code the note describes. Drives the source map and the staleness warning. May be `[]`. |
 | `design_sections` | chapter, note, package, table-group, adr | Exact DESIGN.md heading text, without the `#` marks. May be `[]`. |
@@ -315,7 +315,6 @@ When unsure, write a question callout and stop. Never guess:
 | `adr` | [[template-adr]] | One decision (folder `95-decisions/`), named `adr-NNNN-slug`. |
 | `moc` | none | A map of content: a short introduction, an ordered list of its notes with one line each, then related DESIGN.md sections as plain-text references. A map of content holds no rules. |
 | `meta` | none | Notes about the handbook itself (folder `_meta/`). |
-| `review` | none | One review record (folder `_meta/reviews/`). |
 
 ## What "rebuildable" means: the per-chapter checklist
 
@@ -378,8 +377,12 @@ Feature-specific items are listed in each chapter's brief and copied into its ch
    - Elsewhere: pass = at most 1 wrong, and it is fixed.
    - Fail: the author fixes; the reviewer draws a **new** sample. A second fail sends the
      whole note to a full re-verification by Opus.
-   - The reviewer writes `_meta/reviews/<note-name>-review.md` (type `review`: claims
-     sampled, verdicts, omissions) and sets `reviewed_by` and `status: reviewed`.
+   - The verdict is recorded in the body of the pull request that carries the reviewed note
+     (not in the repository), with the claims sampled, the verdicts and the omissions. The
+     frontmatter (`reviewed_by`, `status: reviewed`) is set in that pull request after the
+     verdict, and only to match the recorded verdict. No review record file is kept in
+     `_meta/`: the pull request body is the record. (Review records written before this rule
+     were deleted from `_meta/reviews/`; the commit history of that folder has them.)
 3. **Opus first pass** (outline and rules list before the author writes) for: architecture,
    the security spine, the data-model spine and ERD, viewer layer and capability table, MCP
    connections, events and outbox, and the rebuild guide.

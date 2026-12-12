@@ -79,7 +79,7 @@ How to read the table:
 | H4 | Copy that names a place | Copy that names a place | 3360 | [[settings]] |  |
 | H4 | Phone layout | Phone layout | 3408 | [[small-screens]] | [[settings]] |
 | H4 | Docs, screenshots and tests | Docs, screenshots and tests | 3425 | [[settings]] | [[frontend-unit-tests]] |
-| H4 | Decisions taken without the owner | Decisions taken without the owner | 3579 | [[settings]] | [[adr-candidates]] |
+| H4 | Decisions taken without the owner | Decisions taken without the owner | 3579 | [[settings]] |  |
 | H2 | Authentication | Authentication | 3667 | [[authn-overview]] |  |
 | H3 | Local Auth (Default) | Local Auth (Default) | 3669 | [[local-auth-and-passwords]] |  |
 | H3 | Forgot password (#451) | Forgot password (#451) | 3678 | [[local-auth-and-passwords]] |  |
@@ -202,7 +202,7 @@ Judgement calls a reviewer may want to change (each still maps to a planned note
 - `Tech Stack` (line 30) has no dedicated note. It maps to [[system-context]].
 - `Other protections` (line 7499) and `Small items` (under API hardening) are catch-alls that cover several features. They map to [[threat-model]] and [[request-policy]] respectively.
 - The container headings `Data Model`, `Submission, Attachments and Small Screens` and `API` map to their area maps of content ([[moc-data-model]], [[moc-features]], [[moc-api]]), because each has no body of its own.
-- `Decisions taken without the owner` (under `Settings pages under System`) maps to [[settings]] and lists its decisions in [[adr-candidates]].
+- `Decisions taken without the owner` (under `Settings pages under System`) maps to [[settings]]. No note records each decision it lists yet (the candidate list that named them was removed from the repository).
 
 ## Counts
 
@@ -215,7 +215,6 @@ Per-target count (Primary = rows whose target is this note; Also = rows where it
 
 | Note | Primary | Also |
 |---|---|---|
-| [[adr-candidates]] | 0 | 1 |
 | [[api-conventions]] | 1 | 0 |
 | [[api-keys]] | 0 | 1 |
 | [[appearance-dark-mode]] | 9 | 1 |
