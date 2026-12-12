@@ -11,7 +11,7 @@ code_sources:
 design_sections:
   - "Notifications (v1)"
   - "Ticket Events: One Change, One Event"
-migrations: ["000006", "000026", "000031", "000034", "000037", "000038", "000042", "000051", "000052"]
+migrations: ["000001", "000006", "000026", "000031", "000034", "000037", "000038", "000042", "000050", "000051", "000052"]
 openapi_tags: []
 aliases: [notify package, notification senders code map, outbox worker code map]
 ---
