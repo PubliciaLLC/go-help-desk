@@ -397,7 +397,9 @@ through MCP calls only `get_ticket`
   (`frontend/src/pages/NewTicketPage.tsx`), bounded by `ticket_cc_max_per_ticket` from `/site`.
 - `frontend/src/components/ticket/CanReplyBox.tsx#CanReplyBox`: the staff "Can reply" box.
 - `frontend/src/components/ticket/RelationPicker.tsx`: the picker above the requester's ticket list, with
-  three options: "All" (`all`), "My requests" (`mine`) and "Copied to me" (`cc`).
+  three options: "All" (`all`), "My requests" (`mine`) and "Copied to me" (`cc`). It shows only for a
+  requester while `/site` reports `ticket_cc_enabled` on (`frontend/src/pages/TicketListPage.tsx`). The
+  default is `mine`, which is sent as no parameter.
 - `frontend/src/pages/GuestTicketViewPage.tsx#GuestTicketViewPage`: the guest and copy link page, with
   "Remove me" for a copy and the sign-in path for a converted link.
 - `frontend/src/pages/admin/settings/sections/TicketsSection.tsx#TicketsSection`: the copy switches and
@@ -511,3 +513,5 @@ Their subjects use `backend/internal/server/notify/templates.go#subjectRef`.
 > [!question] DESIGN says rotation "revokes" the copy's earlier tokens. The code deletes them (`backend/internal/domain/ticket/guesttoken.go#Service.IssueCCLink`, through `DeleteCCGuestTokens`), and sets `revoked_at` only on conversion. The viewer sees the same result. Recorded for the spec owner as a wording difference.
 
 > [!question] Mail subjects differ from DESIGN. DESIGN gives "You were copied on a ticket" and "A copy recipient was added to your ticket". The templates use `subjectRef`, so the subjects read "You have been copied on [tracking]" and "A copy recipient was added to [tracking]" (`backend/internal/server/notify/templates.go#subjectRef`). Owner to rule which text is the product's.
+
+> [!question] DESIGN says the requester's ticket list picker has two choices, "My requests" and "Copied to me", and that the picker offers no "All". The code offers three: "All" (`all`), "My requests" (`mine`) and "Copied to me" (`cc`), in `frontend/src/components/ticket/RelationPicker.tsx`. Owner to rule which the spec keeps.
