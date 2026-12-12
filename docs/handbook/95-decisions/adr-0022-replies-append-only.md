@@ -48,7 +48,9 @@ DESIGN does not name a rejected alternative for this rule. The reply rule is sta
 - The thread and the activity history can be relied on. An entry that was written stays as it was written.
 - A mistake in a reply is corrected by a second reply. A requester or staff member who wants a reply hidden has no route to do it.
 - DESIGN's account-deletion rule says there is no hard delete and no anonymisation, and that replies keep the person's display name. That is how the thread is kept. DESIGN does not say how a request to erase a person's words in a reply is handled. This is an open question, not an answer. See the callout below.
-- A reply row's `author_id` is null only for a reply written by someone with no account: a guest, or a copy recipient writing through their own link (a signed-in copy has an author). (src: backend/queries/tickets.sql:171) (spec: DESIGN.md, section "Dashboard")
+- A reply row's `author_id` is null only for a reply written by someone with no account: a guest, or a copy recipient writing through their own link (a signed-in copy has an author). (src: backend/internal/domain/ticket/service.go#Service.AddCopyReplyByLink) (spec: DESIGN.md, section "Dashboard")
+
+> [!question] The comments on `CreateReply` (backend/queries/tickets.sql, lines 170 and 171), on `Reply.AuthorID` and on `Service.AddGuestReply` still say that a guest's reply is the only one with no author. Since #737 a copy recipient's reply by link has none either. Should those comments be corrected? (src: backend/internal/domain/ticket/ticket.go#Reply) (src: backend/internal/domain/ticket/service.go#Service.AddGuestReply)
 - Deleting a ticket row would cascade to its replies (`ticket_replies.ticket_id` is `ON DELETE CASCADE`, migration 000001). No route deletes a ticket, so the cascade is not reachable through the API.
 
 > [!question] No erasure path for reply text.
@@ -74,7 +76,7 @@ A new ADR that supersedes this one, with a decision on erasure and moderation. U
 - (src: backend/internal/domain/ticket/store.go#Store)
 - (src: backend/internal/database/ticketstore/ticketstore.go#Store.CreateReply)
 - (src: backend/internal/database/ticketstore/ticketstore.go#Store.ListReplies)
-- (src: backend/queries/tickets.sql:187)
+- (src: backend/queries/tickets.sql:170)
 - (src: backend/internal/server/handler_tickets.go#Server.handleAddReply)
 - (src: backend/internal/server/handler_tickets.go#Server.handleListReplies)
 - (src: backend/internal/server/routes.go#Server.ticketRouter)
