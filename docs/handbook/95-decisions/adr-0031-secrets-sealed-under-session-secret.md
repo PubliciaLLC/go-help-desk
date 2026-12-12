@@ -87,8 +87,9 @@ The TOTP fingerprint is stored in `users.mfa_fp` over the plaintext secret, so s
 - The down refuses while sealed: (test: backend/internal/database/migration_000078_secrets_at_rest_test.go#TestMigration078_DownRefusesWhileSealed)
 - An older server refuses a newer schema: (test: backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceRefusesNewerSchema)
 - Rotation, adoption and rollback: (test: backend/internal/database/atreststore/rotate_test.go#TestRotate_RefusesWhileAServerIsConnected) (test: backend/internal/database/atreststore/adopt_test.go#TestAdopt_DiscardsOnlyUnreadable) (test: backend/internal/database/atreststore/unseal_test.go#TestUnseal_RefusesIfAnythingUnreadable)
-
 - The fence refuses while a server is connected: (test: backend/internal/database/atreststore/adopt_test.go#TestAdopt_RefusesWhileAServerIsConnected) (test: backend/internal/database/atreststore/unseal_test.go#TestUnseal_RefusesWhileAServerIsConnected)
+
+> [!question] No test pins that the fence's name matches the server's. The fence matches the server by the pool name `go-help-desk`, written once in `main.go` and once as `serverAppName`. If one is renamed, the fence silently stops fencing. (src: backend/internal/database/atreststore/ops.go#serverAppName) (src: backend/cmd/server/main.go#run)
+
 - A value sealed under another key, with no check row, refuses: (test: backend/internal/database/atreststore/open_test.go#TestOpen_NoCheckRowButForeignSealedValueRefuses)
-> [!question] No test pins this. The fence matches the server by the pool name `go-help-desk`, written once in `main.go` and once as `serverAppName`. If one is renamed, the fence silently stops fencing. (src: backend/internal/database/atreststore/ops.go#serverAppName) (src: backend/cmd/server/main.go#run)
 - An unreadable webhook secret never sends: (test: backend/internal/server/notify/webhook_atrest_test.go#TestWebhookDispatch_UnreadableSecretNeverSends)
