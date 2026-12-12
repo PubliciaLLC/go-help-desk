@@ -124,7 +124,7 @@ The `Key…` constants (one per row of the settings table) are not repeated here
 5. The zero `Snapshot` answers off for every key. (test: backend/internal/domain/admin/snapshot_test.go#TestSnapshot_ZeroValueAnswersOff)
 6. A logo URL that is not `/api/v1/logo` with an optional query reads as no logo, whatever an earlier release stored. (test: backend/internal/domain/admin/site_logo_test.go#TestSite_LogoURLOnlyIfSameSitePath)
 7. An empty allowed-types array means this instance takes no attachments, and is not the same as unset. (src: backend/internal/domain/admin/service.go#Service.AllowedTypes)
-   > [!question] No test pins this.
+   (No test pins this.)
 
 ## Who calls it
 
@@ -168,4 +168,4 @@ The `Key…` constants (one per row of the settings table) are not repeated here
 
 > [!question] Rule 7 (attachment scan policy) is pinned by server-package tests, not by a test in this package. The default depends on the scanner address, which comes from configuration. Add a unit test in this package before a rebuild relies on the derivation.
 
-> [!question] Rule 6: the doc comment says the off default is deliberate, because the scoped visibility in DESIGN.md was never implemented in a release. DESIGN.md states the same default (section "Groups & Scope": "Visibility: `ticket_scope_enforced`, off by default"), so code and specification agree.
+Rule 6: the doc comment says the off default is deliberate, because the scoped visibility in DESIGN.md was never implemented in a release. DESIGN.md states the same default (section "Groups & Scope": "Visibility: `ticket_scope_enforced`, off by default"), so code and specification agree.
