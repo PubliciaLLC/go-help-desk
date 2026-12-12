@@ -4,7 +4,7 @@ type: package
 area: code-map
 owner_area: backend
 status: draft
-verified_at: e732b69b64130313d8a4959069e1ff855a217956
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/notification/**
@@ -31,16 +31,21 @@ The package owns the event: the value a change produces and that the outbox stor
 
 | Symbol | Kind | What it does |
 |---|---|---|
-| `EventType` | type | A string kind. 26 constants of this type are declared in `notification.go`, covering tickets, guests, registration, password reset, staff mail and SLA (src: backend/internal/domain/notification/notification.go#EventType) |
-| `Event` | type | One announcement. Its JSON-tagged fields are the webhook body. Its `json:"-"` fields are typed routing data, such as Recipient, TrackingNumber, GuestToken and StaffUserID, which never reach a webhook (src: backend/internal/domain/notification/notification.go#Event) |
+| `EventType` | type | A string kind. 26 constants of this type are declared in `notification.go`, covering tickets, guests, registration, password reset, staff mail, SLA and, since 1.3.0, `ticket.cc_added`. `ticket.cc_added` is internal: the "you were copied" mail and the requester's notice are rows made from it, no hook is told of it, and it is in neither `KindOrder` nor `WebhookEvents`. `EventType.IsSLA` is true for the two SLA events (src: backend/internal/domain/notification/notification.go#EventType) (src: backend/internal/domain/notification/notification.go#EventTicketCCAdded) |
+| `Event` | type | One announcement. Its five untagged fields (`Type`, `TicketID`, `ActorID`, `Payload`, `OccurredAt`) are the webhook body. Every other field is `json:"-"`: typed routing data such as `Recipient`, `TrackingNumber`, `GuestToken` and `StaffUserID`, which never reach a webhook (src: backend/internal/domain/notification/notification.go#Event) |
+| `Event` copy fields | field | Ids only, because an address is read when the mail is sent: `CCMail` (the copies mailed about this change), `CCAdded` (the copies this change added), `CCNotifyRequester` (tell the requester a copy was added on their behalf), `CCRequesterGuest` (that requester is a guest, so the notice names `/track`), `CCWriter` (the copy who wrote the change, or nil), `CCFromCopy` (a copy, acting as itself, made the change, which charges the copy budget), `CCStaff` (the staff the change mails, set by the splitter so a copy who is also staff is not mailed twice), and two never stored, set at send time: `CCReadOnly` and `CCAddedByRequester` (src: backend/internal/domain/notification/notification.go#Event) |
+| `TicketState`, `Placement`, `SLAAlert`, `SLATarget` | type | The ticket as committed (status, assignee, group, priority, category, type, item, reopen count), the names behind those ids for a Slack or Teams line (never queued), and the SLA event's breached and at-risk targets (src: backend/internal/domain/notification/notification.go#TicketState) (src: backend/internal/domain/notification/notification.go#SLAAlert) |
+| `WebhookEvents`, `OptInWebhookEvents` | var | The 17 event names a hook may subscribe to, and the two (`ticket.followed`, `ticket.unfollowed`) a hook only gets when it names them explicitly (src: backend/internal/domain/notification/channels.go#WebhookEvents) |
+| `StaffSwitch`, `OverrideMode`, `StaffPrefs`, `StaffOverrides`, `StaffCandidate`, `StaffRecipient`, `ValidOverrideMode` | type, func | The five staff mail switches (`assigned`, `activity`, `group`, `follow`, `sla`), the administrator's three modes (`user`, `on`, `off`), and the inputs and outputs of `StaffRecipients`. `StaffOverrides.Forced` says whether a switch is forced (src: backend/internal/domain/notification/staff.go#StaffSwitch) (src: backend/internal/domain/notification/staff.go#StaffOverrides.Forced) |
+| `OutboxRow`, `NewRow`, `ErrRawGuestToken` | type, var | A claimed outbox row (id, channel, serialised event, attempt count including this claim), a child row for the splitter, and the encoder's refusal (src: backend/internal/domain/notification/outbox.go#OutboxRow) (src: backend/internal/domain/notification/codec.go#ErrRawGuestToken) |
 | `Event.AllKinds` | method | The kinds of an event, with the Type first when Kinds is empty (src: backend/internal/domain/notification/notification.go#Event.AllKinds) |
 | `Change` | type | One field moving from one value to another, as ids or enums only (src: backend/internal/domain/notification/changes.go#Change) |
 | `IDChange`, `ValueChange` | func | Constructors for a nullable id change and an always-set value change (src: backend/internal/domain/notification/changes.go#IDChange) |
 | `KindOrder` | var | The fixed order of kinds, from the most important. The two SLA kinds are last (src: backend/internal/domain/notification/changes.go#KindOrder) |
 | `Changes` | type | The per-transaction collector. It merges raises for one ticket into one event (src: backend/internal/domain/notification/changes.go#Changes) |
-| `Changes.Raise` | method | Adds a raise; an event with no kinds is ignored (src: backend/internal/domain/notification/changes.go#Changes.Raise) |
+| `Changes.Raise` | method | Adds a raise; an event with no kinds and no type is ignored. A type with no kinds becomes a one-kind event. Copy recipient ids merge as a set in the order raised, and the copy writer is the last one named (src: backend/internal/domain/notification/changes.go#Changes.Raise) |
 | `Changes.Events` | method | The merged events, in the order tickets were first raised (src: backend/internal/domain/notification/changes.go#Changes.Events) |
-| `Carries` | func | Whether a channel (`email`, `webhook`, `verification`) can deliver an event at all (src: backend/internal/domain/notification/channels.go#Carries) |
+| `Carries` | func | Whether a channel (`email`, `webhook`, `verification`) can deliver an event at all. An event with copy rows (`CCMail`, `CCAdded` or `CCNotifyRequester`) is carried by `email` (src: backend/internal/domain/notification/channels.go#Carries) |
 | `Event.MailsStaff` | method | Whether the event can mean staff mail. An event with `SuppressStaffMail` never does (src: backend/internal/domain/notification/channels.go#Event.MailsStaff) |
 | `IsWebhookEvent`, `IsOptInWebhookEvent` | func | Whether a name is a webhook event (or `*`), and whether an event is opt-in (src: backend/internal/domain/notification/channels.go#IsWebhookEvent) |
 | `StaffOverrides.Allows` | method | An administrator's on or off for a switch, or else the person's own preference (src: backend/internal/domain/notification/staff.go#StaffOverrides.Allows) |
@@ -57,11 +62,11 @@ The package owns the event: the value a change produces and that the outbox stor
 
 ## Rules
 
-1. `Changes` merges every raise for one ticket into one event. Kinds are a set in `KindOrder`. A change is keyed by its field: the first "from" is kept and the last "to" is taken. A payload key from a later raise replaces an earlier one. (src: backend/internal/domain/notification/changes.go#Changes.Raise) (test: backend/internal/domain/notification/changes_test.go#TestChanges_MergesRaisesForOneTicketIntoOneEvent) (test: backend/internal/domain/notification/changes_test.go#TestChanges_KindsAreInTheFixedOrder)
+1. `Changes` merges every raise for one ticket into one event. Kinds are a set in `KindOrder`. A change is keyed by its field: the first "from" is kept and the last "to" is taken. A payload key from a later raise replaces an earlier one. The strings (tracking number, recipient, subject, status name) are the last non-empty one, the flags are true if any piece said so, and the actor is the first piece's. (src: backend/internal/domain/notification/changes.go#Changes.Raise) (test: backend/internal/domain/notification/changes_test.go#TestChanges_MergesRaisesForOneTicketIntoOneEvent) (test: backend/internal/domain/notification/changes_test.go#TestChanges_KindsAreInTheFixedOrder)
 2. The collector keeps one event per ticket, and the events stay in the order their tickets were first raised. (src: backend/internal/domain/notification/changes.go#Changes.Raise) (test: backend/internal/domain/notification/changes_test.go#TestChanges_OneEventPerTicket)
 3. The event's `Type` is the first kind in `KindOrder`. (src: backend/internal/domain/notification/changes.go#Changes.Raise) (test: backend/internal/domain/notification/changes_test.go#TestChanges_KindsAreInTheFixedOrder)
 4. A raise with no kinds is ignored. It is not merged, and it is not written. (src: backend/internal/domain/notification/changes.go#Changes.Raise) (test: backend/internal/domain/notification/changes_test.go#TestChanges_AnEventWithNoKindsIsIgnored)
-5. `Carries("email", ev)` is false for `password.reset_requested`, which has its own channel. It is true for an event with a recipient, a guest link, a staff user, or a kind that may mean staff mail. (src: backend/internal/domain/notification/channels.go#Carries)
+5. `Carries("email", ev)` is false for `password.reset_requested`, which has its own channel. It is true for an event with a recipient, a guest link, a staff user, a copy row or a kind that may mean staff mail. (src: backend/internal/domain/notification/channels.go#Carries)
 6. `Carries("verification", ev)` is true only for `registration.verify` and `password.reset_requested`. (src: backend/internal/domain/notification/channels.go#Carries)
 7. `Carries("webhook", ev)` is true when any kind is a webhook event. Any channel name other than `email`, `webhook` and `verification` is passed through: `Carries` returns true for it. (src: backend/internal/domain/notification/channels.go#Carries) (test: backend/internal/domain/notification/sla_alert_test.go#TestCarries_SLAEvents)
 8. The SLA kinds are webhook events, they are not opt-in, and they are last in `KindOrder`. (test: backend/internal/domain/notification/sla_alert_test.go#TestSLAEvents_AreOrdinaryWebhookEventsAndLast)
@@ -70,7 +75,12 @@ The package owns the event: the value a change produces and that the outbox stor
 11. A webhook filter with no conditions admits every ticket. A condition on a missing ticket admits the event with `known` false, and the caller delivers and logs. (src: backend/internal/domain/notification/webhook_filter.go#WebhookFilter.Admits) (test: backend/internal/domain/notification/webhook_filter_test.go#TestWebhookFilter_Admits)
 12. `Invert` flips the match of a non-empty filter. (src: backend/internal/domain/notification/webhook_filter.go#WebhookFilter.Admits) (test: backend/internal/domain/notification/webhook_filter_test.go#TestWebhookFilter_Admits)
 13. Encoding refuses an event with a raw guest token. (src: backend/internal/domain/notification/codec.go#EncodeEvent) (test: backend/internal/domain/notification/codec_test.go#TestEncodeEvent_RefusesARawGuestToken)
-14. Recipient, tracking number, guest token and attributes never reach a webhook body. (test: backend/internal/domain/notification/notification_test.go#TestEvent_RecipientAndTrackingNumberStayOutOfTheWebhookPayload) (test: backend/internal/domain/notification/notification_test.go#TestEvent_GuestTokenStaysOutOfTheWebhookPayload)
+14. Recipient, tracking number, guest token and attributes never reach a webhook body. The copy fields are excluded from the JSON too, so a webhook body is the same with copies on as with them off. (test: backend/internal/domain/notification/notification_test.go#TestEvent_RecipientAndTrackingNumberStayOutOfTheWebhookPayload) (test: backend/internal/domain/notification/notification_test.go#TestEvent_GuestTokenStaysOutOfTheWebhookPayload) (test: backend/internal/domain/notification/cc_event_test.go#TestEvent_CCFieldsAreNotJSON)
+15. `ticket.cc_added` is internal: it is not a webhook event and is in neither `WebhookEvents` nor `KindOrder`. (src: backend/internal/domain/notification/notification.go#EventTicketCCAdded) (test: backend/internal/domain/notification/cc_event_test.go#TestEventTicketCCAdded_IsInternal)
+16. An event that carries copy rows (`CCMail`, `CCAdded`, or `CCNotifyRequester`) is carried by the `email` channel even with no recipient, link or staff user, because a copy's address is read when the copy is sent. (src: backend/internal/domain/notification/channels.go#Carries) (test: backend/internal/domain/notification/cc_event_test.go#TestCarries_CCRowsReachTheEmailChannel)
+17. A merge keeps copy ids as a set in the order raised, ORs the requester-notice flags and the copy-origin flag, and takes the last non-nil copy writer. (src: backend/internal/domain/notification/changes.go#Changes.Raise) (test: backend/internal/domain/notification/cc_event_test.go#TestChanges_MergesCCFields)
+18. The outbox codec writes the copy ids, the requester-notice flags, the writer, the staff ids and the copy-origin flag, and a row queued before copies existed reads as having none. `CCReadOnly` and `CCAddedByRequester` are never stored. (src: backend/internal/domain/notification/codec.go#EncodeEvent) (test: backend/internal/domain/notification/cc_event_test.go#TestEventCodec_RoundTripsCCFields) (test: backend/internal/domain/notification/cc_event_test.go#TestEvent_CCRequesterGuestSurvivesTheOutbox) (test: backend/internal/domain/notification/codec_test.go#TestOutboxRecord_CoversEveryEventField)
+19. The webhook events a hook may subscribe to are the 17 names in `WebhookEvents`, and `*` stands for all of them. The two follow events are opt-in. (src: backend/internal/domain/notification/channels.go#IsWebhookEvent) (test: backend/internal/domain/notification/g4_events_test.go#TestOptInWebhookEvents)
 
 ## Edge cases
 
@@ -85,8 +95,8 @@ The package owns the event: the value a change produces and that the outbox stor
 - `backend/internal/database/outboxstore/outboxstore.go` implements `Outbox`, `HealthReader` and `Splitter`.
 - `backend/internal/database/txrunner/txrunner.go` writes the merged event before a transaction commits (src: backend/internal/database/txrunner/txrunner.go#Runner).
 - `backend/internal/database/authstore/authstore.go` and `backend/internal/database/ticketstore/ticketstore.go` import the package.
-- Nine `backend/internal/server` files import the package: `credentials_audit.go`, `handler_admin_credentials.go`, `handler_admin_settings.go`, `handler_guest.go`, `handler_me.go`, `handler_password_reset.go`, `server.go`, `ticket_scope.go` and `webhook_source.go`.
-- `backend/internal/server/notify/*.go` imports the package for the event, the webhook filter and the staff recipients. The notify files are not traced here.
+- Ten `backend/internal/server` files import the package: `cc_mail.go`, `credentials_audit.go`, `handler_admin_credentials.go`, `handler_admin_settings.go`, `handler_guest.go`, `handler_me.go`, `handler_password_reset.go`, `server.go`, `ticket_scope.go` and `webhook_source.go`. `backend/internal/testutil/txrunner.go` imports it too.
+- `backend/internal/server/notify/` (`cc_mail.go`, `email.go`, `format.go`, `format_jira.go`, `outbox.go`, `split.go`, `staff.go`, `webhook.go`, `webhook_body.go`) imports the package for the event, the webhook filter, the staff recipients and the splitter. The notify files are not traced here.
 - `backend/cmd/server/outbox_wiring.go` lists the channels (`email`, `webhook`, `verification`) and wires the senders.
 
 ## Tests
@@ -97,6 +107,7 @@ The package owns the event: the value a change produces and that the outbox stor
 - `backend/internal/domain/notification/webhook_filter_test.go`: the admit rule, the encoding and the type and item conditions.
 - `backend/internal/domain/notification/codec_test.go`: the round trip, the old shape, the raw guest token refusal and a test that the outbox record covers every event field.
 - `backend/internal/domain/notification/notification_test.go`: the fields that stay out of the webhook payload.
+- `backend/internal/domain/notification/cc_event_test.go`: the internal copy event, copy rows on the email channel, the merge, the codec round trip and the copy fields staying out of the JSON.
 - `backend/internal/domain/notification/g4_events_test.go`: the event names (`TestNewEventNames_AreWebhookEventsAndOrdered`), the opt-in webhook events (`TestOptInWebhookEvents`) and the staff-mail suppression flag (`TestEvent_SuppressStaffMail`, `TestEvent_SuppressStaffMail_RoundTripsAndMerges`).
 
 ## Chapters it serves
@@ -121,6 +132,6 @@ The package owns the event: the value a change produces and that the outbox stor
 
 > [!question] `Carries` passes through any channel name it does not know (rule 7). The code comment and the switch do not say whether that is intended. Confirm, or make an unknown channel an error.
 
-> [!question] The comment on `StaffRecipients` says the actor check runs "after the switches". The code skips the actor first. The outcome is the same: the actor is never mailed. Correct the comment, or say which order is meant.
+> [!question] The comment on `StaffRecipients` says the actor check runs "after the switches". The code skips the actor first, and a person is marked as seen only once a switch lets them through. The outcome is the same: the actor is never mailed. Correct the comment, or say which order is meant. (src: backend/internal/domain/notification/staff.go#StaffRecipients)
 
 > [!question] No test pins the `email` rule for a `password.reset_requested` event (rule 5). The comment cites the signup mail (#451). A rebuild should add the test.
