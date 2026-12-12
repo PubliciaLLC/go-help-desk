@@ -3,9 +3,9 @@ title: Ticket model and statuses
 type: chapter
 area: features
 owner_area: backend
-status: draft
+status: reviewed
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
-reviewed_by: ""
+reviewed_by: opus
 code_sources:
   - backend/internal/domain/ticket/ticket.go
   - backend/internal/domain/ticket/service.go
@@ -164,7 +164,7 @@ struct carries, not the full filter.
 46. A reply's format must be `plain` or `markdown`. (src: backend/internal/domain/ticket/service.go#Service.addReply) (test: backend/internal/domain/ticket/text_format_test.go#TestAddReply_RefusesAnEmptyOrUnknownFormat)
 47. An internal note is a reply with `internal` true. Only staff and administrators may post one. The reply code sets the notify flag to false and clears the reporter address for an internal note, whatever `notify_customer` says, so no customer mail is sent for it. (src: backend/internal/domain/ticket/reply_rules.go#ShapeReply) (test: backend/internal/domain/ticket/reply_rules_test.go#TestShapeReply) (test: backend/internal/server/handler_staff_email_test.go#TestStaffEmail_StaffRepliesAndInternalNotesMailNobody)
 48. Staff and administrators may set `notify_customer` to false. Anyone else who sends it gets a warning with reason `not_offered` and the reply is still sent. (src: backend/internal/domain/ticket/reply_rules.go#ShapeReply) (src: backend/internal/domain/capability/caps.go#TicketReplySilent)
-49. A reporter does not read internal notes. The reply list drops them for any caller who is not staff or an administrator. A copy is judged by its tier: a copy at the reply-notes tier reads them, and no other copy does, whatever its role ([[requester-view-and-visibility]] rule 11). (src: backend/internal/domain/ticket/ticket.go#VisibleReplies) (test: backend/internal/server/handler_ticket_access_test.go#TestListReplies_HidesInternalNotesFromTheReporter)
+49. A reporter does not read internal notes. The reply list drops them for any caller who is not staff or an administrator. A copy is judged by its tier: a copy at the reply-notes tier reads them, and no other copy does, whatever its role ([[requester-view-and-visibility]] rule 11). (src: backend/internal/domain/ticket/ticket.go#VisibleReplies) (src: backend/internal/domain/ticket/requester_view.go#seesNotes) (test: backend/internal/server/handler_ticket_access_test.go#TestListReplies_HidesInternalNotesFromTheReporter)
 50. A guest reply has no author. A reply made by an account carries that account as its author. A copy's reply through its own link also has no author, and carries `by_cc` and the copy row ([[copy-recipients]]). (src: backend/internal/domain/ticket/ticket.go#Reply) (src: backend/internal/domain/ticket/service.go#Service.addReply)
 51. Who may post a reply is decided by the capability rows `ticket.reply.public` and `ticket.reply.internal`: a guest only through a link while guest submission is on, a requester on their own ticket, a copy recipient at a tier that may reply ([[copy-recipients]]), staff in scope, and administrators. Internal notes are for staff and administrators only. (src: backend/internal/domain/ticket/reply_rules.go#ShapeReply) (src: backend/internal/domain/capability/caps.go#TicketReplyPublic) (src: backend/internal/domain/capability/caps.go#TicketReplyInternal) [[capability-table]] owns the full matrix.
 52. Attachments belong to a ticket. They are uploaded and downloaded. The product has no previewer for them. (spec: DESIGN.md, section "Tickets (v1)") See [[attachment-download-only]] and [[adr-0004-attachments-download-only]].

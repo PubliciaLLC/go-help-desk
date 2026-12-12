@@ -3,9 +3,9 @@ title: Followers and activity
 type: chapter
 area: features
 owner_area: backend
-status: draft
+status: reviewed
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
-reviewed_by: ""
+reviewed_by: opus
 code_sources:
   - backend/internal/domain/ticket/followers.go
   - backend/internal/domain/ticket/followers_test.go
@@ -201,7 +201,7 @@ No environment variable applies to this feature.
 
 Audit actions written, each by its exact name:
 
-- `cc_added`, `cc_removed` and `cc_access_changed`: written when a copy recipient is added, removed or has its access tier changed. The activity feed shows them as "Copy added", "Copy removed" and "Copy access changed". The entry holds the copy's ids, who added it, its tier and flags, never an address. Who may copy and the tiers are in [[copy-recipients]]. (src: backend/internal/domain/ticket/cc_service.go#AuditActionCCAdded) (src: frontend/src/components/ticket/AuditFeed.tsx#ACTION_LABELS)
+- `cc_added`, `cc_removed` and `cc_access_changed`: written when a copy recipient is added, removed or has its access tier changed. The activity feed shows them as "Copy added", "Copy removed" and "Copy access changed". The entry holds the copy's ids, which side added it (`requester` or `staff`), its tier, its flags and, for a linked copy, the account's role and whether it is outside scope; never an address. Who may copy and the tiers are in [[copy-recipients]]. (src: backend/internal/domain/ticket/cc_service.go#AuditActionCCAdded) (src: frontend/src/components/ticket/AuditFeed.tsx#ACTION_LABELS)
 - `followed`: written when a follower row is added. Before `{"following": false}`, after `{"following": true}`. When somebody else is added, `follower_user_id` is in `after`.
 - `unfollowed`: written when a follower row is removed. Before `{"following": true}`, after `{"following": false}`. When somebody else is removed, `follower_user_id` is in `before`. A reassignment writes it with `assignee_user_id` in before and after, and the actor is the person who reassigned.
 
