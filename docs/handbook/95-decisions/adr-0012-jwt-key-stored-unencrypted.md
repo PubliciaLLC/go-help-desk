@@ -51,7 +51,7 @@ The key signs only the OAuth client-credentials JWTs. Browser sessions do not us
 
 ## Since then (#729)
 
-Commit #729 seals the other stored secrets under `SESSION_SECRET` (see [[adr-0031-secrets-sealed-under-session-secret]]). DESIGN keeps this key out of that rule and says so in terms: do not seal it the same way. The reasons DESIGN gives are that the server regenerates the key silently when it cannot read it, and that its tokens last one hour. The decision here is unchanged at 8e0829e9. (spec: DESIGN.md, section "Authentication Methods") (src: backend/internal/middleware/auth.go#BearerAuth)
+#729 seals the other stored secrets under `SESSION_SECRET` (see [[adr-0031-secrets-sealed-under-session-secret]]). DESIGN keeps this key out of that rule and says so in terms: do not seal it the same way. The reasons DESIGN gives are that the server regenerates the key silently when it cannot read it, and that its tokens last one hour. The decision here is unchanged at 8e0829e9. (spec: DESIGN.md, section "Authentication Methods") (src: backend/internal/middleware/auth.go#BearerAuth)
 
 ## Alternatives rejected
 
