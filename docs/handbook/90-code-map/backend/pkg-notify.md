@@ -4,7 +4,7 @@ type: package
 area: code-map
 owner_area: backend
 status: draft
-verified_at: 77ea943e4f5d8972c9df203dafea4d00cc39ee6a
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/server/notify/**
@@ -21,13 +21,13 @@ aliases: [notify package, notification senders code map, outbox worker code map]
 
 ## Responsibility
 
-This package turns a domain notification event into a message on a channel. It has four channels: email (SMTP), outgoing webhooks (with their own signed POST), a payload formatter per chat or ticket system, and the outbox worker that delivers queued rows. It also has the fan-out that decides who receives a staff mail, the splitter that turns one change into one mail per recipient, the guest-link step that rotates a token at send time, and the template and HTML validators that refuse an operator's template before it is saved.
+This package turns a domain notification event into a message on a channel. It has four parts: email (SMTP), outgoing webhooks (with their own signed POST), a payload formatter per chat or ticket system, and the outbox worker that delivers queued rows. It also has the fan-out that decides who receives a staff mail, the splitter that turns one change into one mail per recipient (the requester, each staff member and, since #696, each copy recipient), the two send-time steps that run just before the email is sent (the guest-link step that rotates a token, and the copy-recipient step that re-reads the copy row), and the template and HTML validators that refuse an operator's template before it is saved.
 
-It does not decide that an event happened. The domain packages raise events (`domain/notification`), and `cmd/server` wires the dispatchers into a chain. It does not store the outbox; `domain/notification.Outbox` is the interface and `database/outboxstore` implements it.
+It does not decide that an event happened. The domain packages raise events (`domain/notification`), and `cmd/server` wires the dispatchers into a chain. It does not store the outbox; `domain/notification.Outbox` is the interface and `database/outboxstore` implements it. A ticket change is not queued by anything in this package: the transaction runner writes the change's outbox rows inside the change's own transaction (#506), and this package reads them back when the worker claims them (src: backend/internal/server/notify/outbox.go#OutboxDispatcher).
 
 ## Imports
 
-- Used, per `go list` at the pinned sha: `internal/config`, `internal/database/authstore`, `internal/domain/auth`, `internal/domain/emailtemplate`, `internal/domain/notification`, `internal/domain/ticket`, `internal/domain/user`, `internal/safehttp`. The `go list` output lists these eight.
+- Used, per `go list` at the pinned sha: `internal/config`, `internal/database/authstore`, `internal/domain/auth`, `internal/domain/emailtemplate`, `internal/domain/notification`, `internal/domain/ticket`, `internal/domain/user`, `internal/safehttp`. The `go list` output lists these eight. Outside the module it uses the standard library (`net/smtp`, `crypto/tls`, `html/template`, `text/template`) and `google/uuid`.
 - Allowed by [[layering-and-dependencies]]: the notify package is a transport adapter. It reaches the domain packages it formats and the `authstore` read model for webhook rows. The import of `database/authstore` is a departure that [[layering-and-dependencies]] is the place to read about.
 - Forbidden: `internal/server` itself (notify is imported by `server`, not the reverse).
 
@@ -37,23 +37,30 @@ It does not decide that an event happened. The domain packages raise events (`do
 
 | Symbol | Kind | What it does |
 |---|---|---|
-| `Multi`, `NewMulti`, `Multi.Dispatch` | type, func, method | Calls every dispatcher even when one fails, and returns the first error (src: backend/internal/server/notify/multi.go#Multi.Dispatch). |
-| `OutboxDispatcher`, `NewOutboxDispatcher`, `OutboxDispatcher.Dispatch` | type, func, method | Queues one outbox row per channel that carries the event, and sends nothing itself (src: backend/internal/server/notify/outbox.go#OutboxDispatcher.Dispatch). |
-| `ChangeSplitter`, `ChangeSplitter.Dispatch` | type, method | Splits one change into one queued mail per recipient, by a child key (src: backend/internal/server/notify/split.go#ChangeSplitter.Dispatch) (src: backend/internal/server/notify/split.go#childKey). |
-| `StaffFanout`, `StaffFanout.Dispatch` | type, method | Decides which staff members a change is mailed to, from assignee, group and followers, and the reply rule (src: backend/internal/server/notify/staff.go#StaffFanout.Dispatch) (src: backend/internal/server/notify/staff.go#StaffFanout.candidates). |
+| `OutboxDispatcher`, `NewOutboxDispatcher`, `OutboxDispatcher.Dispatch` | type, func, method | Queues one outbox row per channel that carries the event (`notification.Carries`), on a context detached from the request, and sends nothing itself. Ticket changes no longer come through it. It remains for the events that are not changes to a ticket: the guest link resend, signup verification and password reset (src: backend/internal/server/notify/outbox.go#OutboxDispatcher.Dispatch). `OutboxDispatcher.Channels` returns a copy of the channel list so startup can check the wiring (src: backend/internal/server/notify/outbox.go#OutboxDispatcher.Channels). |
+| `ChangeSplitter`, `NewChangeSplitter`, `ChangeSplitter.Dispatch` | type, func, method | The first stop of the email channel. A row with no `Kinds` is not a change and goes straight to the rest of the channel. A change is split by `StaffFanout` into the requester's mail and one mail per staff member, plus the copy rows from `copyMails`, all queued together and the change's own row taken in one `Split` (src: backend/internal/server/notify/split.go#ChangeSplitter.Dispatch) (src: backend/internal/server/notify/split.go#queueChildren). Each child's id is derived from the parent's id and `childKey`: `staff:<id>`, `cc-notice`, `cc-added:<id>`, `cc:<id>` or `requester` (src: backend/internal/server/notify/split.go#childKey). |
+| `copyMails` | func | Builds the copy rows of a change from the change's ids and typed ticket fields and nothing else: one copy mail per copy to be mailed (the copy who wrote the change excluded, and only when the requester is mailed about the change, S17), one "you were copied" mail per copy added, and one notice to the requester when a copy was added on their behalf. Each copy row names the staff the change mails (`CCStaff`) so a copy who is staff is not mailed twice. A copy's address is read at send time (src: backend/internal/server/notify/split.go#copyMails). |
+| `StaffFanout`, `StaffFanout.Dispatch` | type, method | Decides which staff members a change is mailed to, from assignee, group and followers, the reply rule and the SLA switch, and drops the staff mail when it shares an address with the requester's or an earlier staff mail (the staff mail wins) (src: backend/internal/server/notify/staff.go#StaffFanout.Dispatch) (src: backend/internal/server/notify/staff.go#StaffFanout.candidates). |
 | `StaffMailDispatcher`, `StaffMailDispatcher.Dispatch` | type, method | Fills a staff mail's recipient from the account as it is at send time. It drops the mail when the account can no longer receive staff mail, or when `StaffAccess.StillEntitled` says the person no longer holds or can see the ticket. A failed read is returned, so the worker retries it (src: backend/internal/server/notify/staff.go#StaffMailDispatcher.Dispatch) (src: backend/internal/server/notify/staff.go#StaffAccess). |
-| `GuestLinkDispatcher` | type | Runs the send-time half of a guest link (it rotates the token and returns the event with the new token), then the channel it wraps (src: backend/internal/server/notify/outbox.go#GuestLinkDispatcher.Dispatch). |
-| `VerificationDispatcher` | type | Sends account verification and password-reset mail through their own send functions (src: backend/internal/server/notify/outbox.go#VerificationDispatcher.Dispatch). |
+| `GuestLinkDispatcher` | type | Runs the send-time half of a guest link (it rotates the token and returns the event with the new token), then the channel it wraps. A copy's mail is passed on untouched, so the requester's link is never minted for it (S2) (src: backend/internal/server/notify/outbox.go#GuestLinkDispatcher.Dispatch). |
+| `CCMailDispatcher`, `CCMailPrep`, `NewCCMailDispatcher` | type, func | The copy step. A copy's mail (`isCopyMail`: a copy row of a change, or "you were copied") has its guest-link fields cleared and goes through `CCMailPrep`, which re-reads the copy row, the switches and the account and returns the event with the copy's address, its own link and the read-only flag. `ok` false is settled and logged as "nobody to send it to"; `ErrCCBudgetSpent` is settled and logged as spent; any other error is retried. Every other event goes straight on (src: backend/internal/server/notify/cc_mail.go#CCMailDispatcher.Dispatch) (src: backend/internal/server/notify/cc_mail.go#ErrCCBudgetSpent). |
+| `NewEmailChannel` | func | The send side of the email channel in the order the worker runs it: the staff step, then the guest-link step, then the copy step, then the send. The server and the tests both build the channel through it (src: backend/internal/server/notify/cc_mail.go#NewEmailChannel). |
+| `VerificationDispatcher` | type | Sends account verification and password-reset mail through their own send functions; a password-reset event with no reset step fails rather than being settled as sent (src: backend/internal/server/notify/outbox.go#VerificationDispatcher.Dispatch). |
+
+`Multi` and `NewMulti` no longer exist (removed by #738 as unused).
+
 
 ### The outbox worker
 
 | Symbol | Kind | What it does |
 |---|---|---|
 | `Worker`, `NewWorker` | type, func | The worker and its defaults: poll every 5 seconds, claim batches of 4, lease 10 minutes, send timeout 1 minute, channel overrun 40 seconds, 8 attempts, failed rows kept 30 days (src: backend/internal/server/notify/outbox.go#NewWorker). |
-| `Worker.Run` | method | Drains the queue, then waits for a wake, the poll tick or the hourly cleanup. It reduces the batch so that every row fits inside the lease (src: backend/internal/server/notify/outbox.go#Worker.Run) (src: backend/internal/server/notify/outbox.go#Worker.safeBatch). |
+| `RowID`, `LastAttempt`, `WithDeliveryForTest` | func | Context readers for a send-time step: the id of the queued row being delivered (stable across a row's retries, so it is the webhook delivery id), and whether the worker will give up on the row if this attempt fails. `WithDeliveryForTest` plants a row id (#738 removed `Attempt`) (src: backend/internal/server/notify/outbox.go#RowID) (src: backend/internal/server/notify/outbox.go#LastAttempt) (src: backend/internal/server/notify/outbox.go#WithDeliveryForTest). |
+| `Worker.Wake` | method | Asks the worker to look now; it never blocks (src: backend/internal/server/notify/outbox.go#Worker.Wake). |
+| `Worker.Run` | method | Drains the queue, then waits for a wake, the poll tick or the hourly cleanup (`DeleteFailedBefore` on rows older than `KeepFailed`). It reduces the batch so that every row fits inside the lease (src: backend/internal/server/notify/outbox.go#Worker.Run) (src: backend/internal/server/notify/outbox.go#Worker.safeBatch). |
 | `Worker.RunOnce` | method | Claims one batch and settles each row (src: backend/internal/server/notify/outbox.go#Worker.RunOnce). |
-| `Worker.deliver` | method | Sends one row under the send timeout. Success deletes the row. A permanent error, or the last attempt, fails the row. Otherwise it reschedules with the backoff, or with the receiver's `Retry-After` when that is longer, capped at one hour (src: backend/internal/server/notify/outbox.go#Worker.deliver). |
-| `defaultBackoff` | func | 30 seconds, doubling, capped at one hour (src: backend/internal/server/notify/outbox.go#defaultBackoff). |
+| `Worker.deliver` | method | Sends one row under the send timeout. Success deletes the row. A permanent error, or the last attempt, fails the row. Otherwise it reschedules with the backoff, or with the receiver's `Retry-After` when that is longer, capped at one hour (`maxRetryAfter`). A row with an unknown channel, an undecodable event, or a panic in the send is failed at once, not retried. Settling runs on a context detached from the worker's shutdown (src: backend/internal/server/notify/outbox.go#Worker.deliver). |
+| `defaultBackoff` | func | 30 seconds, doubling, capped at one hour: waits of 30 s, 1, 2, 4, 8, 16 and 32 minutes after attempts 1 to 7, 63 minutes 30 seconds in all, which the code comment calls "a little over an hour" (src: backend/internal/server/notify/outbox.go#defaultBackoff). |
 | `Worker.fail` | method | Redacts email addresses from the reason and marks the row failed (src: backend/internal/server/notify/outbox.go#Worker.fail). |
 | `redactAddresses` | func | Hides anything shaped like an email address in a stored or logged error (src: backend/internal/server/notify/outbox.go#redactAddresses). |
 | `ErrPermanent` | var | Marks an error that a retry cannot fix, such as a template that will not render (src: backend/internal/server/notify/email.go#ErrPermanent). |
@@ -64,9 +71,10 @@ It does not decide that an event happened. The domain packages raise events (`do
 |---|---|---|
 | `EmailDispatcher` | type | Renders and sends mail (src: backend/internal/server/notify/email.go#EmailDispatcher). |
 | `NewEmailDispatcher` | func | Builds it from the config (src: backend/internal/server/notify/email.go#NewEmailDispatcher). |
-| `EmailDispatcher.Dispatch` | method | Does nothing when email is not enabled, and nothing when the event has no recipient (src: backend/internal/server/notify/email.go#EmailDispatcher.Dispatch). |
-| `EmailDispatcher.sendMessage` | method | Builds the multipart message and sends it (src: backend/internal/server/notify/email.go#EmailDispatcher.sendMessage). |
-| `sendMail` | func | `net/smtp` with the TLS rules in its comment: implicit TLS on port 465, STARTTLS elsewhere, and plain SMTP only to a private address when there is no password (src: backend/internal/server/notify/email.go#sendMail). |
+| `EmailDispatcher.Dispatch` | method | Does nothing when email is not enabled, and nothing when the event has no recipient. A copy's mail (`isCopyMail`) is sent with an `Auto-Submitted: auto-generated` header and ends with the copy notice (`ccNotice`: why they got it, who added them by role and never by name, how to stop, and how to contact the site); a read-only copy's mail also ends with the fixed read-only sentence. The requester's mail has neither (src: backend/internal/server/notify/email.go#EmailDispatcher.Dispatch) (src: backend/internal/server/notify/cc_mail.go#ccNotice). |
+| `emailTemplateFor` | func | Maps an event type to a template file; a `ticket.cc_added` event picks `ticket_cc_added_notice_guest.tmpl` for a guest requester's notice, `ticket_cc_added_notice.tmpl` for another requester's, and `ticket_cc_added.tmpl` for the copy itself. For a guest requester's notice the link is the `/track` page, not a minted link, because minting one would rotate the link they hold (src: backend/internal/server/notify/email.go#emailTemplateFor) (src: backend/internal/server/notify/email.go#EmailDispatcher.eventToEmail). |
+| `EmailDispatcher.sendMessage`, `EmailDispatcher.sendMessageWith` | method | Builds the message (text only, or multipart/alternative with the HTML last) and sends it. `sendMessageWith` writes extra header lines after `Subject`, each passed through `sanitizeHeader`; the lines are the server's own, never request text (src: backend/internal/server/notify/email.go#EmailDispatcher.sendMessage) (src: backend/internal/server/notify/email.go#EmailDispatcher.sendMessageWith). |
+| `sendMail` | func | `net/smtp` with the TLS rules in its comment: implicit TLS on port 465, STARTTLS elsewhere. A password is never sent unencrypted, and neither is a user name: with no STARTTLS offered the send fails when `SMTP_PASSWORD` or `SMTP_USER` is set. With neither set, plain SMTP is allowed only to a private address (loopback, RFC 1918, `fc00::/7`, judged on the address the connection reached); a public address still needs TLS. TLS 1.2 minimum. Authentication (`AUTH PLAIN`) runs after STARTTLS, and a configured user with no `AUTH` offered fails (src: backend/internal/server/notify/email.go#sendMail). |
 | `smtpOptionsFor`, `usesImplicitTLS` | func | Reads the SMTP host, port, user and password from the config, and chooses implicit TLS for 465 (src: backend/internal/server/notify/email.go#smtpOptionsFor) (src: backend/internal/server/notify/email.go#usesImplicitTLS). |
 | `isPrivateIP` | func | Loopback and RFC 1918 or `fc00::/7` only. Link-local and carrier-grade NAT are not private here (src: backend/internal/server/notify/email.go#isPrivateIP). |
 | `smtpTimeout` | const | 20 seconds, for the dial and for the whole conversation (src: backend/internal/server/notify/email.go#smtpTimeout). |
@@ -77,13 +85,15 @@ It does not decide that an event happened. The domain packages raise events (`do
 | Symbol | Kind | What it does |
 |---|---|---|
 | `WebhookDispatcher` | type | Fans an event out to the enabled webhooks that subscribe to it, and records each result (src: backend/internal/server/notify/webhook.go#WebhookDispatcher). |
-| `WebhookDispatcher.Dispatch` | method | Pauses, filters and fans out (src: backend/internal/server/notify/webhook.go#WebhookDispatcher.Dispatch). A hook with `Paused` set is not sent and its queued copy is dropped with `DropPaused` (src: backend/internal/server/notify/webhook.go#WebhookDispatcher.paused). The store sets `Paused` for two causes: an API key that is no longer active, and a stored signing secret that cannot be opened, which also clears the secret and sets `SecretUnreadable` (src: backend/internal/database/authstore/authstore.go#SecretUnreadableReason) (src: backend/internal/database/authstore/authstore.go#WebhookConfig). |
+| `WebhookDispatcher.Dispatch` | method | Ignores an event none of whose kinds is a webhook event (so `guest.link_resent` is never sent). With a queue, an event with no `TargetWebhook` is fanned out and one with a target is delivered; without a queue it posts to every enabled, unpaused, subscribed hook whose filter admits the ticket, in a goroutine each, and failures are recorded and not returned (src: backend/internal/server/notify/webhook.go#WebhookDispatcher.Dispatch). A hook with `Paused` set is not sent and its queued copy is dropped with `DropPaused` (src: backend/internal/server/notify/webhook.go#WebhookDispatcher.paused). The store sets `Paused` for two causes: an API key that is no longer active, and a stored signing secret that cannot be opened, which also clears the secret and sets `SecretUnreadable` (src: backend/internal/database/authstore/authstore.go#SecretUnreadableReason) (src: backend/internal/database/authstore/authstore.go#WebhookConfig). |
+| `WebhookDispatcher.fanOut` | method | Turns the webhook channel's one row for a change into one row per subscribed, unpaused hook, each holding the event as that hook needs it (`rowFor`: never an address, and for a raw hook ids only). Since #740 all the rows are queued and the fan-out row is taken in one transaction (`queueChildren`, the same `Split` the email split uses): a fan-out that fails part way queues nothing and is tried again whole, and one that committed is never run again. Each per-hook row id is `uuid.NewSHA1(parent, hook id)` (src: backend/internal/server/notify/webhook.go#WebhookDispatcher.fanOut) (src: backend/internal/server/notify/webhook_body.go#rowFor) (test: backend/internal/server/notify/webhook_fanout_pg_test.go#TestFanOut_ARerunOfATakenParentQueuesNothing). |
+| `WebhookDispatcher.deliverQueued` | method | One attempt at one hook's row. It settles, without failing, a row whose hook is deleted, disabled, paused, no longer subscribed, pointed at another URL (`urlHash` differs), or whose filter no longer admits the ticket, marking the history entry dropped with the matching reason (`DropDisabled`, `DropPaused`, `DropUnsubscribed`, `DropURLChanged`, `DropFilter`, `DropUnbuildable`). It posts with the row id as the delivery id. Retry applies to timeouts, DNS, TLS and connection errors, to a 5xx and to a 429; a refused address, any other status or an unbuildable request is not retried. A receiver's `Retry-After` is returned to the worker. On the last attempt the row's content is scrubbed (src: backend/internal/server/notify/webhook.go#WebhookDispatcher.deliverQueued) (src: backend/internal/server/notify/webhook.go#shouldRetry) (src: backend/internal/server/notify/webhook.go#WebhookDispatcher.scrubFailedRow). |
 | `WebhookDispatcher.post` | method | One attempt: a POST with the delivery and event headers, and the signature headers when the hook has a secret. A non-2xx status returns the `Retry-After` the receiver asked for (src: backend/internal/server/notify/webhook.go#WebhookDispatcher.post). |
-| `WebhookDispatcher.Redeliver` | method | Sends a recorded delivery again (src: backend/internal/server/notify/webhook.go#WebhookDispatcher.Redeliver). |
+| `WebhookDispatcher.Redeliver` | method | Queues a recorded delivery again as a new delivery with a new id. It refuses with `ErrWebhookNotFound`, `ErrWebhookDisabled`, `ErrWebhookPaused`, `ErrDeliveryNotFound`, `ErrWebhookNotSubscribed`, `ErrWebhookFilterExcludes` or `ErrWebhookFilterUnverifiable`, and for a chat or ticket-system hook rebuilds the message from the ticket as it is now, because the kept copy has no content (src: backend/internal/server/notify/webhook.go#WebhookDispatcher.Redeliver). |
 | `SignatureV2Header` | const | `X-GHD-Signature-V2`: HMAC-SHA256 over the timestamp, the delivery id and the body (src: backend/internal/server/notify/webhook.go#SignatureV2Header). |
 | `SignatureHeader`, `LegacySignatureHeader` | const | Body-only signatures, `X-GHD-Signature` and `X-OHD-Signature`, both marked deprecated in the code (src: backend/internal/server/notify/webhook.go#SignatureHeader) (src: backend/internal/server/notify/webhook.go#LegacySignatureHeader). |
 | `DeliveryHeader`, `EventHeader`, `TimestampHeader` | const | `X-GHD-Delivery`, `X-GHD-Event`, `X-GHD-Timestamp` (src: backend/internal/server/notify/webhook.go#DeliveryHeader). |
-| `classifyDeliveryError` | func | Maps a transport error to a stored error code, including `blocked_address` (src: backend/internal/server/notify/webhook.go#classifyDeliveryError). |
+| `classifyDeliveryError`, `DeliveryErrors` | func, var | Maps a transport error to one of seven stored classes: `http_status`, `timeout`, `dns`, `tls`, `blocked_address` (safehttp refused an internal address), `connection` and `other`. A class, never a message (src: backend/internal/server/notify/webhook.go#classifyDeliveryError) (src: backend/internal/server/notify/webhook.go#DeliveryErrors). |
 | `Format`, `Formats` | type, var | Five payload formats: `raw`, `slack`, `teams`, `discord`, `jira` (src: backend/internal/server/notify/format.go#Format) (src: backend/internal/server/notify/format.go#Formats). |
 | `summarize`, `renderers` | func, var | One summary of an event, rendered by the format's renderer (src: backend/internal/server/notify/format.go#summarize) (src: backend/internal/server/notify/format.go#renderers). The renderers are `renderSlack`, `renderTeams`, `renderDiscord` and `renderJIRA`. |
 
@@ -92,31 +102,37 @@ It does not decide that an event happened. The domain packages raise events (`do
 | Symbol | Kind | What it does |
 |---|---|---|
 | `Templates` | func | The registry: one entry per content template in `contentDefs`, plus the header and footer shells (src: backend/internal/server/notify/templates.go#Templates). |
-| `contentDefs` | var | The content templates by name. Its length is 24 (counted with `awk` on the block, see the method below). |
+| `contentDefs` | var | The content templates by name. Its length is 27 at the pinned sha (the entries of the block, counted with `awk`), and `templates/` holds 27 `.tmpl` files. The three added by #696 are `ticket_cc_added`, `ticket_cc_added_notice` and `ticket_cc_added_notice_guest` (src: backend/internal/server/notify/templates.go#contentDefs). |
 | `ValidateTemplate` | func | Checks a subject and body before they are saved. It walks the parsed template, and each field is checked against the variables the template declares and its size (src: backend/internal/server/notify/templates.go#ValidateTemplate) (src: backend/internal/server/notify/templates.go#checkText). |
 | `ValidateHTML`, `RenderHTML` | func | Checks an operator's HTML against an element and attribute allow list and refuses a template call outside text or a link href (src: backend/internal/server/notify/html_validate.go#ValidateHTML) (src: backend/internal/server/notify/html_validate.go#RenderHTML). |
-| `OverCapHTML`, `CheckJoinedHTML` | func | The joined size of a mail's HTML against the cap (src: backend/internal/server/notify/html_joined.go#OverCapHTML). |
+| `OverCapHTML`, `CheckJoinedHTML` | func | The joined size of a mail's HTML (header, body, footer) against the cap, measured with worst-case values so what passes a save cannot fail a send. The copy notice is joined to every content template's HTML part, so its worst-case size (`ccNoticeWorstBytes`) is added to each total (src: backend/internal/server/notify/html_joined.go#OverCapHTML) (src: backend/internal/server/notify/html_joined.go#CheckJoinedHTML). |
 
 ## Flows
 
-The channel wiring is set in `cmd/server/main.go` (the `outboxSenders` map, built by (src: backend/cmd/server/outbox_wiring.go#outboxSenderMap)). It has three channels: `email`, `webhook` and `verification`. The `email` channel is a chain: `ChangeSplitter`, then `StaffMailDispatcher`, then `GuestLinkDispatcher`, then `EmailDispatcher`. `Multi` is defined in this package, but no non-test code in `cmd` or `internal` calls `NewMulti` (grep at the pinned sha), so it is not in the production path.
+The channel wiring is set in `cmd/server/main.go` (the `outboxSenders` map, built by (src: backend/cmd/server/outbox_wiring.go#outboxSenderMap)). It has three channels, `email`, `webhook` and `verification` (`outboxChannels`), and `checkOutboxWiring` refuses to start when a queued channel has no sender or `verification` is not queued. The `email` channel is a chain built by `NewChangeSplitter(NewEmailChannel(emailDisp, userSvc, srv, srv.PrepareGuestLink, srv.PrepareCCMail), ...)`: a row meets `ChangeSplitter` first; what the splitter passes on or queues then meets `StaffMailDispatcher`, then `GuestLinkDispatcher`, then `CCMailDispatcher`, then `EmailDispatcher` (src: backend/cmd/server/main.go#run) (src: backend/internal/server/notify/cc_mail.go#NewEmailChannel). The `webhook` channel is `WebhookDispatcher` with a queue, and `verification` is `VerificationDispatcher`. No `Multi` dispatcher exists any more.
 
 ```mermaid
 flowchart LR
-    E[domain event] --> OD[OutboxDispatcher writes one row per channel]
-    OD --> RE[(row: email)]
-    OD --> RW[(row: webhook)]
+    TX[ticket change, written in its own transaction by txrunner] --> RE[(row: email, with Kinds)]
+    TX --> RW[(row: webhook)]
+    OD[OutboxDispatcher: guest link resend, signup, password reset] --> RE2[(row: email, no Kinds)]
     OD --> RV[(row: verification)]
     RE --> W[Worker.RunOnce]
+    RE2 --> W
+    RW --> W
+    RV --> W
     W --> CS[ChangeSplitter]
-    CS --> SM[StaffMailDispatcher]
+    CS -->|children: requester, staff, copies| RC[(child rows: email)]
+    RC --> SM[StaffMailDispatcher]
+    CS -->|no Kinds| SM
     SM --> GL[GuestLinkDispatcher]
-    GL --> EM[EmailDispatcher]
-    RW --> WH[WebhookDispatcher.Dispatch]
-    RV --> VD[VerificationDispatcher]
+    GL --> CC[CCMailDispatcher]
+    CC --> EM[EmailDispatcher]
+    W --> WH[WebhookDispatcher]
+    W --> VD[VerificationDispatcher]
 ```
 
-Caption: how a domain event reaches a sender. `OutboxDispatcher` queues rows and sends nothing; the worker hands each row to the dispatcher for its channel. A change with `Kinds` is split by `ChangeSplitter` into one email row per recipient, and the change's own row is settled. (src: backend/internal/server/notify/outbox.go#OutboxDispatcher.Dispatch) (src: backend/internal/server/notify/outbox.go#Worker.RunOnce) (src: backend/internal/server/notify/split.go#ChangeSplitter.Dispatch) (src: backend/cmd/server/outbox_wiring.go#outboxSenderMap)
+Caption: how a domain event reaches a sender. A ticket change's rows are written in the change's own transaction; `OutboxDispatcher` queues only the events that are not changes to a ticket. The worker hands each row to the dispatcher for its channel. `ChangeSplitter` settles a change's email row and queues one child row per recipient in one transaction. (src: backend/internal/server/notify/outbox.go#OutboxDispatcher.Dispatch) (src: backend/internal/server/notify/outbox.go#Worker.RunOnce) (src: backend/internal/server/notify/split.go#ChangeSplitter.Dispatch) (src: backend/cmd/server/outbox_wiring.go#outboxSenderMap)
 
 The outbox row lifecycle, as the worker sees it:
 
@@ -134,28 +150,31 @@ Caption: the states the worker moves a row through (src: backend/internal/server
 
 ## Who calls it
 
-- `cmd/server/main.go` builds the dispatchers, the webhook dispatcher and the worker (about lines 375-606), and starts `outboxWorker.Run` in a goroutine.
-- `internal/server/handler_admin_email_templates.go` calls `notify.Templates`, `notify.BrokenTemplatesFor`, `notify.ValidateTemplate` and `notify.ValidateHTML` (lines 173, 188, 301, 513). Its preview and test-send paths use the `EmailDispatcher` methods through an interface.
-- `internal/server/handler_admin_credentials.go` calls `notify.IsWebhookEvent` and reads `notify.WebhookEvents` when a webhook's event list is saved (lines 730-732).
-- Three more `internal/server` files import the package: `handler_admin_webhook_history.go`, `handler_password_reset.go` and `webhook_source.go`.
-- `internal/server` builds `notify.WebhookDispatcher` through `cmd/server`; the server's own `reputation` and `safehttp` use are not in this package.
+- `cmd/server/main.go` builds the dispatchers, the webhook dispatcher and the worker, and starts `outboxWorker.Run` in a goroutine on the scheduler context; the worker stops when that context ends, and rows still queued stay queued (src: backend/cmd/server/main.go#run).
+- `internal/server/cc_mail.go` implements `PrepareCCMail`, the `CCMailPrep` the email channel runs, and holds the per-copy mail budgets (10 mails an hour for a change a copy made, 10 for every other change) (src: backend/internal/server/cc_mail.go#Server.PrepareCCMail).
+- `internal/server/handler_admin_email_templates.go` calls `notify.Templates`, `notify.BrokenTemplatesFor`, `notify.ValidateTemplate` and `notify.ValidateHTML`. Its preview and test-send paths use the `EmailDispatcher` methods through an interface.
+- `internal/server/handler_admin_credentials.go` calls `notify.IsWebhookEvent` and reads `notify.WebhookEvents` when a webhook's event list is saved.
+- Three more `internal/server` files import the package: `handler_admin_webhook_history.go`, `handler_password_reset.go` and `webhook_source.go` (the `EventSource` implementation).
 
 ## Tests
 
-The package has 40 test files and 456 `Test` functions (counted with `grep -h '^func Test' server/notify/*_test.go | wc -l`). Files with `_pg` in the name, for example `webhook_placement_pg_test.go`, are database tests; this note did not check their skip guard. Names read for this note:
+The package has 41 test files and 476 `Test` functions (counted with `grep -h '^func Test' server/notify/*_test.go | wc -l`). Files with `_pg` in the name, for example `webhook_placement_pg_test.go` and `webhook_fanout_pg_test.go`, open the test database through `testutil.NewDB` (which skips when no database is configured, and fails under `CI=true` unless the job says otherwise; see [[pkg-testutil]]). The tests were read at the pinned sha; none was run for this note. Names read for this note:
 
 - (test: backend/internal/server/notify/outbox_test.go#TestWorker_RetriesWithBackoffThenFails): a failing channel is retried, then fails.
 - (test: backend/internal/server/notify/outbox_test.go#TestDefaultBackoff): the schedule is 30 seconds at attempt 1, one minute at 2, four minutes at 4, and one hour at 20.
 - (test: backend/internal/server/notify/outbox_test.go#TestWorker_RedactsTheRawErrorExactlyOnce): the stored and logged error is redacted once.
-- (test: backend/internal/server/notify/outbox_test.go#TestRedactAddresses_IsLinear): the redaction does not take quadratic time on a hostile input. The test name is cited; its body was not read.
-- (test: backend/internal/server/notify/outbox_test.go#TestWorker_ABatchFitsInsideItsLease): a batch fits inside the lease. Body not read.
+- (test: backend/internal/server/notify/outbox_test.go#TestRedactAddresses_IsLinear): redaction of three hostile shapes (an unclosed quoted local part of 128 KB, and two unclosed IP literals) finishes within 5 seconds, or 60 seconds under `-race`; the unbounded pattern took about 31 seconds.
+- (test: backend/internal/server/notify/outbox_test.go#TestWorker_ABatchFitsInsideItsLease): the default batch of 4 fits in the 10-minute lease at 1 minute 40 seconds a send, `safeBatch` never goes below one row, and a lease with room for fewer rows reduces the batch.
 - (test: backend/internal/server/notify/permanent_test.go#TestWorker_PermanentErrorFailsAtOnce) (test: backend/internal/server/notify/permanent_test.go#TestWorker_OrdinaryErrorStillRetries): a permanent error is not retried, and an ordinary one is.
-- (test: backend/internal/server/notify/email_injection_test.go#TestEmail_SubjectCannotInjectAHeader) (test: backend/internal/server/notify/email_injection_test.go#TestEmail_RecipientCannotInjectAHeader): header injection is refused. Bodies not read.
-- (test: backend/internal/server/notify/multi_test.go#TestMulti_AllDispatchersCalled) (test: backend/internal/server/notify/multi_test.go#TestMulti_FirstErrorReturned): every dispatcher is called and the first error is returned.
-- (test: backend/internal/server/notify/webhook_signature_v2_test.go#TestWebhookSignatureV2_EachRetrySignsAnew) (test: backend/internal/server/notify/webhook_signature_v2_test.go#TestWebhookSignatureV2_ChangingTheDeliveryIDBreaksVerification): the v2 signature. Bodies not read.
+- (test: backend/internal/server/notify/email_injection_test.go#TestEmail_SubjectCannotInjectAHeader) (test: backend/internal/server/notify/email_injection_test.go#TestEmail_RecipientCannotInjectAHeader): header injection is refused.
+- (test: backend/internal/server/notify/webhook_signature_v2_test.go#TestWebhookSignatureV2_EachRetrySignsAnew) (test: backend/internal/server/notify/webhook_signature_v2_test.go#TestWebhookSignatureV2_ChangingTheDeliveryIDBreaksVerification): the v2 signature.
 - (test: backend/internal/server/notify/webhook_atrest_test.go#TestWebhookSignatureV2_SealedSecretSignsWithPlaintext): a sealed signing secret is read back as plaintext by `authstore` and the v2 signature verifies with it.
 - (test: backend/internal/server/notify/webhook_atrest_test.go#TestWebhookDispatch_UnreadableSecretNeverSends): a hook with `SecretUnreadable` and `Paused` set receives no request, so it is never sent signed with a wrong key or unsigned.
-- (test: backend/internal/server/notify/split_test.go#TestChangeSplitter_OneRowBecomesTheRequestersMailAndOnePerStaffMember)
+- (test: backend/internal/server/notify/webhook_fanout_pg_test.go#TestFanOut_ARerunOfATakenParentQueuesNothing): a fan-out that committed is not run again after a lease expiry (#740).
+- (test: backend/internal/server/notify/split_test.go#TestChangeSplitter_OneRowBecomesTheRequestersMailAndOnePerStaffMember) (test: backend/internal/server/notify/split_test.go#TestChangeSplitter_ASecondSplitOfTheSameRowQueuesNothingNew) (test: backend/internal/server/notify/split_test.go#TestChangeSplitter_AFailedInsertLeavesNoChildAndEachMailIsSentOnce): the split, its idempotence and its all-or-nothing queueing.
+- (test: backend/internal/server/notify/split_test.go#TestSplit_CCRowsFresh) (test: backend/internal/server/notify/split_test.go#TestSplit_CCRowsNeverCarryAGuestLink) (test: backend/internal/server/notify/split_test.go#TestSplit_CCRowsNameTheStaffMailed): the copy rows are built fresh from ids, carry no guest link, and name the staff mailed.
+- (test: backend/internal/server/notify/cc_mail_test.go#TestCCMail_AutoSubmittedOnCCOnly) (test: backend/internal/server/notify/cc_mail_test.go#TestCCMail_EveryCopyMailEndsWithTheNotice) (test: backend/internal/server/notify/cc_mail_test.go#TestCCMail_RequesterMailHasNoNotice) (test: backend/internal/server/notify/cc_mail_test.go#TestCCMail_CopyRowNeverGetsAGuestLink) (test: backend/internal/server/notify/cc_mail_test.go#TestCCMail_ABudgetSpentIsLoggedAsSpent): the `Auto-Submitted` header and the notice are on a copy's mail and not the requester's, a copy's mail never gets the requester's link, and a spent budget is settled and logged.
+- (test: backend/internal/server/notify/cc_mail_test.go#TestCCMail_NoticeCountsAgainstTheSizeLimit) (test: backend/internal/server/notify/cc_mail_test.go#TestCCNotice_GuestRequesterIsSentTheRequestPage): the notice counts against the HTML size cap, and a guest requester's notice links the `/track` page.
 
 ## Chapters it serves
 
@@ -177,10 +196,6 @@ The package has 40 test files and 456 `Test` functions (counted with `grep -h '^
 
 ## Open questions
 
-> [!question] The `outbox.go` comment on `defaultBackoff` says eight attempts "span a little over an hour". The code retries after failed attempts one to seven, with waits of `defaultBackoff(1)` to `defaultBackoff(7)`: 30 s, 1 min, 2 min, 4 min, 8 min, 16 min and 32 min. Those add to 63 minutes 30 seconds. The one-hour cap in `defaultBackoff` is not reached with the eight-attempt limit; it applies only to a `Retry-After` longer than the schedule (capped by `maxRetryAfter`).
-
-> [!question] `Worker.deliver` says a panic fails the row and is "not retried even when the panic came after a guest link was rotated". The code path is `Worker.deliver`'s deferred recover. [[guest-access]] is the chapter that should state what the guest does next; this note does not.
+> [!question] `Worker.deliver` says a panic fails the row and is "not retried even when the panic came after a guest link was rotated". The code path is `Worker.deliver`'s deferred recover. [[guest-access]] is the chapter that should state what the guest does next (the comment says the guest asks for a new link through `/resend`); this note does not.
 
 > [!question] `WebhookDispatcher.paused` logs "its API key, or that key's owner, is no longer active" for every paused hook. A hook paused because its secret cannot be read gets the same log line, which names the wrong cause. The admin page carries the right reason (`authstore.SecretUnreadableReason`).
-
-> [!question] `redactAddresses` is documented as linear, and the test `TestRedactAddresses_IsLinear` is cited for it. The body was not read, so whether the bound is enforced by a test is unverified here.
