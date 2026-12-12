@@ -105,7 +105,7 @@ The package holds the rules that decide how a person or a machine proves who it 
 2. `NewSAMLMiddleware` refuses pasted identity-provider metadata that is not valid XML, with `ErrIdPMetadataInvalid`. (test: backend/internal/domain/auth/saml_test.go#TestNewSAMLMiddleware_RefusesInvalidMetadataXML)
 3. An API key whose expiry has passed is expired. (test: backend/internal/domain/auth/apikey_expired_test.go#TestAPIKey_Expired)
 4. An OIDC `auth_time` that is absent, not a number, zero, negative or absurdly large reads as no authentication time, and an `amr` claim that is one string reads as a list of one. (test: backend/internal/domain/auth/provedat_test.go#TestOIDCClaims_AuthenticatedAt) (test: backend/internal/domain/auth/oidc_amr_test.go#TestOIDCClaims_AMRDecodesFromStringOrArray)
-5. `passkeyRequiredStep` does not read `PasskeysUsable`. Every caller sets `PasskeyRequired` through `passkeyRequiredFor`, which answers false while passkeys are unavailable, so the policy step never runs for an unusable passkey (src: backend/internal/server/handler_passkeys.go#passkeyRequiredFor) (src: backend/internal/domain/auth/secondstep.go#SignInFacts)
+5. `passkeyRequiredStep` does not read `PasskeysUsable`. Every caller sets `PasskeyRequired` through `passkeyRequiredFor`, which answers false while passkeys are unavailable, so the policy step never runs for an unusable passkey (src: backend/internal/server/handler_passkeys.go#Server.passkeyRequiredFor) (src: backend/internal/domain/auth/secondstep.go#SignInFacts)
 
 ## Who calls it
 
