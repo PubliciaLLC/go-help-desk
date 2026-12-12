@@ -126,6 +126,8 @@ type rig struct {
 	audit  *fakeAudit
 	logs   *bytes.Buffer
 	saml   bool
+	// samlErr is what the SAML switch read answers: a fault.
+	samlErr error
 }
 
 func newRig(accounts ...user.User) *rig {
@@ -137,7 +139,7 @@ func newRig(accounts ...user.User) *rig {
 		r.users.byEmail[u.Email] = u
 	}
 	r.svc = NewService(r.store, r.users, r.mailer, r.queue, r.audit,
-		func(context.Context) bool { return r.saml }, "https://help.example.com",
+		func(context.Context) (bool, error) { return r.saml, r.samlErr }, "https://help.example.com",
 		slog.New(slog.NewTextHandler(r.logs, nil)))
 	return r
 }
@@ -283,6 +285,46 @@ func TestSend_AMailFailureIsReturnedForRetry(t *testing.T) {
 	err := r.svc.Send(context.Background(), request(t, r, u.Email), allow)
 
 	require.ErrorContains(t, err, "connection refused")
+}
+
+// A read of the SAML switch that fails is returned for the worker to retry. It
+// is never taken as off: that would mail a reset link (a credential) to an
+// account that SAML says must not have a password route. An account the send
+// would never mail is not read for at all, so no retry is spent on it.
+func TestSend_AnUnreadableSAMLSwitchIsRetriedNotSent(t *testing.T) {
+	fault := errors.New("pq: the database is down")
+	cases := []struct {
+		name     string
+		account  user.User
+		samlErr  error
+		saml     bool
+		wantErr  bool
+		wantMail bool
+	}{
+		{"an active account whose switch cannot be read", account(user.RoleUser), fault, false, true, false},
+		{"the same account with the switch readable and off", account(user.RoleUser), nil, false, false, true},
+		{"a disabled account whose switch cannot be read", func() user.User { u := account(user.RoleUser); u.Disabled = true; return u }(), fault, false, false, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(tc.account)
+			r.saml, r.samlErr = tc.saml, tc.samlErr
+
+			err := r.svc.Send(context.Background(), request(t, r, tc.account.Email), allow)
+
+			if tc.wantErr {
+				require.ErrorIs(t, err, fault, "a read that fails is returned so the worker retries")
+			} else {
+				require.NoError(t, err)
+			}
+			if tc.wantMail {
+				require.Equal(t, 1, r.mailer.sent)
+			} else {
+				require.Zero(t, r.mailer.sent, "a mail went out")
+				require.Zero(t, r.store.issues, "a token was issued")
+			}
+		})
+	}
 }
 
 func TestSend_RefusesAnEventThatIsNotAReset(t *testing.T) {

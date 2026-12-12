@@ -163,7 +163,7 @@ factors ([[mfa-totp]]); the limiter store ([[rate-limits]]).
 20. The worker decides at send time. `Service.Send` mails nothing, and does not retry, when the
     address matches no account, when the account is disabled or deleted, when the account is a
     service account, when `saml_enabled` limits password sign-in to administrators and the account
-    is not one, or when the account has no password. (src: backend/internal/domain/passwordreset/service.go#Service.Send) (test: backend/internal/domain/passwordreset/service_test.go#TestSend_DecidesAtSendTime) (test: backend/internal/server/handler_password_reset_test.go#TestForgotPassword_NoLinkForAnAccountThatCannotHaveOne)
+    is not one, or when the account has no password. A read of `saml_enabled` that fails is returned, so the worker retries the row; it is never taken as off. (src: backend/internal/domain/passwordreset/service.go#Service.Send) (test: backend/internal/domain/passwordreset/service_test.go#TestSend_DecidesAtSendTime) (test: backend/internal/server/handler_password_reset_test.go#TestForgotPassword_NoLinkForAnAccountThatCannotHaveOne)
 21. An account is mailed at most once per five minutes. The budget key is `password-reset:<account id>`,
     charged once per queued row by `AllowOnce`, and it is charged only for an account that passed rule
     20. A refused send leaves the earlier link valid. (src: backend/internal/server/handler_password_reset.go#Server.SendPasswordReset) (src: backend/internal/ratelimit/ratelimit.go#Limiter.AllowOnce) (test: backend/internal/server/handler_password_reset_test.go#TestForgotPassword_AnAccountIsMailedAtMostOncePerBudget) (test: backend/internal/domain/passwordreset/service_test.go#TestSend_AMailFailureIsReturnedForRetry)

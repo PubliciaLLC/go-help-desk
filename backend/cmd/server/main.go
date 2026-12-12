@@ -439,7 +439,7 @@ func run() error {
 	// verification; the send-time step is the server's (SendPasswordReset), wired
 	// below once it exists. The link's host is BASE_URL, never the request's.
 	passwordResetSvc := passwordreset.NewService(passwordresetstore.NewWithDB(q, sqlDB), userSvc, emailDisp, dispatcher, auStore,
-		adminSvc.SAMLEnabled, cfg.BaseURL, slog.Default())
+		adminSvc.ReadSAMLEnabled, cfg.BaseURL, slog.Default())
 
 	// ── Plugin registry ───────────────────────────────────────────────────────
 	pluginRegistry := plugin.NewRegistry()

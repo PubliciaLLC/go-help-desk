@@ -26,8 +26,9 @@ type Service struct {
 	queue notification.Dispatcher
 	audit audit.Store
 	// samlEnabled reads the setting at the moment it is asked, so a change
-	// takes effect without a restart.
-	samlEnabled func(context.Context) bool
+	// takes effect without a restart. A read that fails is returned, so the
+	// worker retries; it is never taken as off.
+	samlEnabled func(context.Context) (bool, error)
 	baseURL     string
 	log         *slog.Logger
 }
@@ -35,7 +36,7 @@ type Service struct {
 // NewService returns a Service. log records a lost audit entry (see Reset); nil
 // means slog.Default().
 func NewService(store Store, users Users, mailer Mailer, queue notification.Dispatcher, auditStore audit.Store,
-	samlEnabled func(context.Context) bool, baseURL string, log *slog.Logger) *Service {
+	samlEnabled func(context.Context) (bool, error), baseURL string, log *slog.Logger) *Service {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -93,7 +94,14 @@ func (s *Service) Send(ctx context.Context, ev notification.Event, allow func(us
 	if err != nil {
 		return fmt.Errorf("looking up the account: %w", err)
 	}
-	if !u.IsActive() || !user.IsLocalAuthAllowed(u, s.samlEnabled(ctx)) {
+	if !u.IsActive() {
+		return nil
+	}
+	samlOn, err := s.samlEnabled(ctx)
+	if err != nil {
+		return fmt.Errorf("deciding whether the account may have a reset link: %w", err)
+	}
+	if !user.IsLocalAuthAllowed(u, samlOn) {
 		return nil
 	}
 	// An account with no password signs in through an identity provider, and
