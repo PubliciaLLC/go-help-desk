@@ -142,6 +142,6 @@ The package owns custom fields: the field definitions an administrator makes, wh
 
 ## Open questions
 
-> [!question] `CheckRequired` says the check and the create are "not one transaction" and that this is accepted. Confirm that the window is accepted, not an oversight. (src: backend/internal/domain/customfield/service.go#Service.CheckRequired)
+`CheckRequired` says the check and the create are "not one transaction" and that this is accepted: a field made required between them lets one ticket through without it. (src: backend/internal/domain/customfield/service.go#Service.CheckRequired)
 
-> [!question] `Service.UpdateFieldDef` and `Service.SetValue`, both deprecated, were removed in #738, and the store interface keeps the deprecated `UpsertValue` and `DeleteValue`, which only tests call. Confirm that removing the two service methods in a separate change after the deprecation meets the "No breaking changes" rule, and record when `UpsertValue` and `DeleteValue` go too. (src: backend/internal/domain/customfield/store.go#Store) (doc: .claude/CLAUDE.md, section "No breaking changes")
+`Service.UpdateFieldDef` and `Service.SetValue`, both deprecated, were removed in #738. The store interface keeps the deprecated `UpsertValue` and `DeleteValue`, which only tests call. (src: backend/internal/domain/customfield/store.go#Store) (doc: .claude/CLAUDE.md, section "No breaking changes")
