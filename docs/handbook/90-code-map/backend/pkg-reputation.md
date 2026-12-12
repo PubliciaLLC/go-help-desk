@@ -8,6 +8,7 @@ verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/reputation/**
+  - backend/internal/server/reputation.go
 design_sections:
   - "Reputation lookup"
   - "Attachment scanning"

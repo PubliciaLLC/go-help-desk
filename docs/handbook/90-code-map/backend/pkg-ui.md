@@ -8,6 +8,7 @@ verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/ui/**
+  - backend/internal/server/spa.go
 design_sections: []
 migrations: []
 openapi_tags: []
