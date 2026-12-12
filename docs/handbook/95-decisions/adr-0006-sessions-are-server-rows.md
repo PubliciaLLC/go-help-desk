@@ -4,7 +4,7 @@ type: adr
 area: decisions
 owner_area: security
 status: draft
-verified_at: 35d81b6a9055b94482a280c846fa433113b0535e
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/database/sessionstore/sessionstore.go
@@ -37,15 +37,19 @@ The browser holds an HttpOnly cookie whose value is a signed, opaque session id.
 
 On each request, the session read loads the row and joins its owner. A session loads only when it has not expired, and either it has no owner yet, or its owner is not disabled, not deleted, not a service account, and the row's `account_epoch` equals the owner's `session_epoch` (the epoch is ADR-0007). A session with no owner yet loads with no join check. (src: backend/queries/sessions.sql:1) (src: backend/internal/database/sessionstore/sessionstore.go#Store.New)
 
-A request that carries an `Authorization` header that begins `ApiKey ` or `Bearer ` (the scheme and the trailing space; the match is exact and case-sensitive) is never authenticated by the cookie. A bad credential in that header authenticates nobody. Any other scheme leaves the session in place. (src: backend/internal/middleware/auth.go#SessionAuth) (src: backend/internal/middleware/auth.go#hasExplicitCredential)
+A request that carries an `Authorization` header that begins `ApiKey ` or `Bearer ` (the scheme and the trailing space; the match is exact and case-sensitive) is never authenticated by the cookie. A credential in that header that names nothing (an unknown key, a client that is gone) authenticates nobody and does not fall back to the session. A fault while looking the credential up is a different thing: the API key and OAuth client lookups return `found` apart from `err`, and a fault answers 500 `internal_error`, so an outage cannot look like a revoked credential. Any other scheme leaves the session in place. (src: backend/internal/middleware/auth.go#SessionAuth) (src: backend/internal/middleware/auth.go#hasExplicitCredential) (src: backend/internal/middleware/auth.go#APIKeyAuthFunc) (src: backend/internal/middleware/auth.go#OAuthClientLookupFunc)
 
-The session id is 32 random bytes, unpadded base64url, and the cookie carries it encoded by gorilla's `securecookie` with the configured hash and block keys. The cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` when `auth.SecureCookies(BaseURL)` says so. A corrupt payload loads as a new, empty session. (src: backend/internal/database/sessionstore/sessionstore.go#newSessionID)
+A session row that cannot be read is a fault and not a signed-out browser. `Store.New` treats only `sql.ErrNoRows` as a fresh session (the normal result after a revoke or an expiry); any other read error comes back as an error, and `SessionAuth` answers it 500 `internal_error` and logs it, so the person is not sent to sign in over a database outage. The one exception is `POST /api/v1/auth/local/logout` (`middleware.LogoutPath`), which is let through so the handler can still expire the cookie. (src: backend/internal/database/sessionstore/sessionstore.go#Store.New) (src: backend/internal/middleware/auth.go#SessionAuth) (src: backend/internal/middleware/auth.go#LogoutPath) (test: backend/internal/database/sessionstore/read_fault_test.go#TestNew_AReadFaultIsAnError) (test: backend/internal/middleware/credential_fault_test.go#TestSessionAuth_ReadFaultPassesOnlyPOSTLogout)
+
+Logout always expires the cookie. `Store.Save` with a negative `MaxAge` deletes the row, sets the expiring cookie whatever happened to the row, and then returns the delete error if there was one; `handleLogout` answers a row it could not read or delete as 500 `internal_error`, not 204, because the server may still hold the session. (src: backend/internal/database/sessionstore/sessionstore.go#Store.Save) (src: backend/internal/server/handler_auth.go#Server.handleLogout) (test: backend/internal/database/sessionstore/logout_fault_test.go#TestSave_ADeleteThatFailsStillClearsTheCookie) (test: backend/internal/server/handler_logout_fault_test.go#TestLogout_ADeleteFaultIs500AndClearsTheCookie)
+
+The session id is 32 random bytes, unpadded base64url, and the cookie carries it encoded by gorilla's `securecookie` with the configured hash and block keys. The cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` when `auth.SecureCookies(BaseURL)` says so. A cookie that does not decode, an unknown id or an expired row, and a stored payload that does not decode, each load as a new, empty session. (src: backend/internal/database/sessionstore/sessionstore.go#newSessionID)
 
 The session id changes when a person signs in and whenever privilege changes. The old row and the new one are written in one transaction: `Store.Rotate` takes the account's row FOR KEY SHARE, deletes the old row, and inserts the new row under a new id. It returns false, and writes no cookie, when the old row is already gone (the session ended while the request was in flight). (src: backend/internal/database/sessionstore/sessionstore.go#Store.Rotate) `Server.mintSession` refuses that case with `errSessionEnded` and writes nothing. (src: backend/internal/server/handler_auth.go#Server.mintSession)
 
 Lifetimes:
 
-- A signed-in session lives 7 days, set as `86400 * 7` seconds in the session options. There is no idle timeout: the comment in `main` says refreshing it would mean re-saving on every request. (src: backend/cmd/server/main.go#main)
+- A signed-in session lives 7 days, set as `86400 * 7` seconds in the session options. There is no idle timeout: the comment in `main` says refreshing it would mean re-saving on every request. (src: backend/cmd/server/main.go#run)
 - A session that belongs to nobody yet, such as the OIDC state or a passkey challenge, lives 10 minutes (`PreLoginWindow`). (src: backend/internal/domain/auth/session.go#PreLoginWindow)
 - A half-signed-in session, waiting for a second factor, ends with its pending deadline: 5 minutes for a code, 15 minutes for enrolment. (src: backend/internal/domain/auth/session.go#MFACodeWindow) (src: backend/internal/domain/auth/session.go#MFAEnrolWindow)
 
@@ -71,9 +75,9 @@ The OAuth client-credentials JWT is a different credential. It keeps a JWT shape
 ## Code that enforces it
 
 - `Store.New`: loads the row from the cookie's id, through `GetSession`, decodes the payload, and takes the role and the epoch from the database. It also recomputes `CleanupOnly` (the restricted flag) from the factors the account holds on that load, and never trusts the stored value. `Store.Get` only returns gorilla's per-request cache and calls `Store.New` on a miss. (src: backend/internal/database/sessionstore/sessionstore.go#Store.New) (src: backend/internal/database/sessionstore/sessionstore.go#Store.Get)
-- `Store.Save`: upserts the row and writes the signed cookie. (src: backend/internal/database/sessionstore/sessionstore.go#Store.Save)
+- `Store.Save`: upserts the row and writes the signed cookie; with a negative `MaxAge` it deletes the row and always expires the cookie. (src: backend/internal/database/sessionstore/sessionstore.go#Store.Save)
 - `GetSession` query: the only read path, with the owner join, the expiry check and the epoch check. (src: backend/queries/sessions.sql:1)
-- `SessionAuth`: reads the cookie, refuses to read it when an explicit credential is present, and builds the actor from the session payload. (src: backend/internal/middleware/auth.go#SessionAuth)
+- `SessionAuth`: reads the cookie, refuses to read it when an explicit credential is present, answers a read fault 500 (except logout), deletes a half-signed-in session past its deadline, and builds the actor from the session payload. (src: backend/internal/middleware/auth.go#SessionAuth)
 - `hasExplicitCredential`: reports whether the request has an API key or bearer header. (src: backend/internal/middleware/auth.go#hasExplicitCredential)
 - `Store.Rotate`: deletes the old row and writes the new one under a new id, in one transaction. (src: backend/internal/database/sessionstore/sessionstore.go#Store.Rotate)
 - `Server.mintSession`: hands the id change to `Store.Rotate` and refuses a session whose row has already ended. (src: backend/internal/server/handler_auth.go#Server.mintSession)
@@ -88,6 +92,9 @@ The OAuth client-credentials JWT is a different credential. It keeps a JWT shape
 - (test: backend/internal/middleware/auth_test.go#TestSessionAuth_KeyHeaderDoesNotReadTheSession): a request with a key header does not read the session.
 - (test: backend/internal/server/handler_session_revocation_test.go#TestSessionFixation_IdRotatesOnPrivilegeChange): the id changes on privilege change.
 - (test: backend/internal/server/handler_session_revocation_test.go#TestSessionRevocation): revocation takes effect on the next request.
+- (test: backend/internal/database/sessionstore/read_fault_test.go#TestNew_AReadFaultIsAnError): a read fault is an error and not a fresh session.
+- (test: backend/internal/database/sessionstore/read_fault_test.go#TestNew_ANotFoundRowIsStillAFreshSession): a missing row is still a fresh session.
+- (test: backend/internal/middleware/credential_fault_test.go#TestSessionAuth_AStoreFaultIs500): a session store fault answers 500.
 
 ## Do not "fix"
 
@@ -106,6 +113,6 @@ A decision to accept that a stolen session cannot be revoked before it expires, 
 - (src: backend/internal/database/sessionstore/sessionstore.go#Store.Save)
 - (src: backend/internal/middleware/auth.go#SessionAuth)
 - (src: backend/internal/server/handler_auth.go#Server.mintSession)
-- (src: backend/cmd/server/main.go#main)
+- (src: backend/cmd/server/main.go#run)
 - (test: backend/internal/database/sessionstore/sessionstore_test.go#TestStore_DisabledUsersSessionDoesNotLoad)
 - Introducing commit f80295b1 (2026-09-13), cited for the date only.

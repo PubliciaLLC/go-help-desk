@@ -4,7 +4,7 @@ type: adr
 area: decisions
 owner_area: backend
 status: draft
-verified_at: 35d81b6a9055b94482a280c846fa433113b0535e
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/capability/**
@@ -28,13 +28,13 @@ Before 1.3.0, each handler and each tool compared the caller's role with a const
 
 `internal/domain/capability` holds every capability against every persona, as Go data. Nothing is stored in the database, and there is no editor.
 
-- **Capabilities.** The package declares 102 `Cap` constants. (src: backend/internal/domain/capability/capability.go#Cap) The count is from a grep of `caps.go` at HEAD, and `table.go` has one row for each.
+- **Capabilities.** The package declares 109 `Cap` constants, in `caps.go`, and `table.go` has one row for each (109 rows). Seven were added by the copy-recipient work (#737): `TicketCCsRead`, `TicketCCsAdd`, `TicketCCsRemove`, `TicketCCsGrantReply`, `TicketCreateCC`, `ListRelation` and `AccountCCLink`. The count is from a grep of `Cap = "` in `caps.go` at 8e0829e9 and from `len(Caps())`. (src: backend/internal/domain/capability/capability.go#Cap) (src: backend/internal/domain/capability/caps.go#TicketCCsRead) (src: backend/internal/domain/capability/caps.go#AccountCCLink)
 - **Personas.** Six columns: anonymous, guest, requester, CC, staff and administrator. (src: backend/internal/domain/capability/capability.go#Persona) CC is a per-ticket party, not a kind of viewer. (src: backend/internal/domain/capability/capability.go#Party)
 - **Cells.** Each cell is one of seven values: allowed, refused, own, in scope, session only, gated, or no such door. (src: backend/internal/domain/capability/capability.go#Cell) A cell may also carry the setting that gates it, the MCP tool that mirrors it, the words of its refusal, and a reason (`Why`) that is required for some cells. (src: backend/internal/domain/capability/capability.go#Rule)
 - **The table is built in code.** (src: backend/internal/domain/capability/table.go#buildTable)
-- **Services ask the table.** `Require(v, c)` answers the role question. It refuses a refused cell with `ErrForbidden` and its words, and it refuses a session-only cell to a machine credential with `ErrSessionRequired`. (src: backend/internal/domain/capability/capability.go#Require) `RequireWith` also asks the gate of a cell. (src: backend/internal/domain/capability/capability.go#RequireWith) The count of call sites is from a grep at HEAD: 21 calls in 9 non-test files.
-- **Departures are declared.** An answer that differs from its cell is declared with a reason, in `Exceptions`, `Quirks` and `Twins`. (src: backend/internal/domain/capability/exceptions.go#Exceptions) (src: backend/internal/domain/capability/exceptions.go#Quirks) (src: backend/internal/domain/capability/twins.go#Twins)
-- **Routes and tools are mapped.** `RouteCaps` maps each route to the capabilities it exercises, and `ToolCaps` maps each MCP tool to its capability. (src: backend/internal/domain/capability/routes.go#RouteCaps) (src: backend/internal/domain/capability/tools.go#ToolCaps)
+- **Services ask the table.** `Require(v, c)` answers the role question. It refuses a refused cell with `ErrForbidden` and its words, and it refuses a session-only cell to a machine credential with `ErrSessionRequired`. (src: backend/internal/domain/capability/capability.go#Require) `RequireWith` also asks the gate of a cell. (src: backend/internal/domain/capability/capability.go#RequireWith) The count of call sites is from a grep of `capability.Require(` and `capability.RequireWith(` outside tests at 8e0829e9: 25 calls in 9 files (21 at the earlier pin). The number is a prompt, not a rule: it moves whenever a door adds a check.
+- **Departures are declared.** An answer that differs from its cell is declared with a reason, in `Exceptions` (94 entries at 8e0829e9), `Quirks` (1) and `Twins` (11, one per MCP tool). (src: backend/internal/domain/capability/exceptions.go#Exceptions) (src: backend/internal/domain/capability/exceptions.go#Quirks) (src: backend/internal/domain/capability/twins.go#Twins)
+- **Routes and tools are mapped.** `RouteCaps` maps each route to the capabilities it exercises (271 keys at 8e0829e9), and `ToolCaps` maps each MCP tool to its capability (11 tools). (src: backend/internal/domain/capability/routes.go#RouteCaps) (src: backend/internal/domain/capability/tools.go#ToolCaps)
 - **Machine scope is not here.** Which scope a machine credential needs for a REST route is in the route policy. The capability table refers to it. (see [[adr-0017-route-policy-table]])
 
 The specification says the built-in roles are the only personas, and that this is not the v3 custom-roles feature. (spec: DESIGN.md, section "The capability table and the parity matrix (1.3.0)")
@@ -47,8 +47,7 @@ The specification says the built-in roles are the only personas, and that this i
 - A forgotten cell refuses, because the zero value of `Cell` is `Refused`.
 - A departure from the table has to be declared with a reason. A declared departure that nothing uses fails the suite too. The specification states this. (spec: DESIGN.md, section "The capability table and the parity matrix (1.3.0)")
 - Changing a role's answer is a table edit that the parity matrix then checks. It is not a search through handlers.
-- The `CC` column has cells but no caller in this table. `RequireWith` always asks for the persona with `PartyNone`, so the party is not used at run time. (spec: DESIGN.md, section "The capability table and the parity matrix (1.3.0)") (src: backend/internal/domain/capability/capability.go#PersonaOf)
-  - Superseded in part (#696, copy recipients): the `CC` column has callers since 1.3.0. A copy's persona is decided per ticket by Access (`requireTicketAccess`, MCP `resolveTicket`), and the column is exercised on the ticket routes. The `parityUnexercised` list records the rest.
+- The `CC` column is read through the party, not through `Require`. `RequireWith` always asks `PersonaOf(v, PartyNone)`, so a viewer answers from the Requester, Staff or Admin column as its kind says. A copy recipient's persona is decided per ticket by `Service.Access`, which passes `PartyCC` and gets the `CC` persona for a requester or staff viewer with a live copy row who is not otherwise in reach; `Access.AsCopy` then makes the viewer a Requester with the copy attached, so `Require` answers a copy from the Requester column and the CC column is what the ticket doors, the parity matrix and the tests read. A test holds the CC column to the Requester's cell, whole, on ten rows off a ticket, and to the Requester's cell or narrower on a ticket's own keys, apart from three differences the design keeps on purpose and the test names. At the earlier pin this note said the column had no caller; that stopped being true when the copy routes landed (#737). (src: backend/internal/domain/capability/capability.go#PersonaOf) (src: backend/internal/domain/ticket/visibility.go#Service.Access) (src: backend/internal/server/ticket_access.go#Server.requireTicketAccess) (test: backend/internal/domain/capability/capability_test.go#TestCapability_CCEqualsRequesterOffTicket) (test: backend/internal/domain/capability/capability_test.go#TestCapability_CCColumnOnTicketKeysIsTheRequestersOrNarrower)
 - A `NoSuchDoor` cell is refused with `ErrForbidden`, the same as `Refused`. It carries no words of its own. (src: backend/internal/domain/capability/capability.go#RequireWith)
 - The scope a machine credential needs for an MCP tool is in this package too, in `ToolScopes`. Only the REST route scope lives in the route policy. (src: backend/internal/domain/capability/tools.go#ToolScopes)
 - The table itself is unexported, so nothing outside the package can write it. The read-only accessors are `Allowed`, `Lookup`, `Caps` and `Rows`. (src: backend/internal/domain/capability/capability.go#Allowed) (src: backend/internal/domain/capability/capability.go#Lookup) (src: backend/internal/domain/capability/capability.go#Caps) (src: backend/internal/domain/capability/capability.go#Rows)
@@ -74,6 +73,8 @@ The specification says the built-in roles are the only personas, and that this i
 - `backend/internal/domain/capability/capability_test.go#TestRequire_Semantics`: what `Require` answers for each cell.
 - `backend/internal/domain/capability/departures_test.go#TestExceptions_EveryOneIsTracedToTheCodeAndNoneIsMissing`: every declared departure is traced to a file and name in the code, and every traced departure is declared.
 - `backend/internal/domain/capability/routes_test.go#TestCapability_ExceptionsNameRealCells`: each declared departure names a real cell.
+- `backend/internal/domain/capability/capability_test.go#TestCapability_CCEqualsRequesterOffTicket`: off a ticket the CC column answers as the requester's.
+- `backend/internal/domain/capability/capability_test.go#TestCapability_CCColumnOnTicketKeysIsTheRequestersOrNarrower`: on a ticket's own keys the CC cell is the requester's or narrower, with the three intended differences pinned by name.
 
 ## Do not "fix"
 

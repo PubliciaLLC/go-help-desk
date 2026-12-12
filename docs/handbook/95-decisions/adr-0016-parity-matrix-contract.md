@@ -4,7 +4,7 @@ type: adr
 area: decisions
 owner_area: backend
 status: draft
-verified_at: 35d81b6a9055b94482a280c846fa433113b0535e
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/server/parity_*_test.go
@@ -42,12 +42,16 @@ DESIGN and the comment above `harnessSkips` name the subtest `TestParityHarness_
 
 A new route, tool or caller is not done until the matrix covers it. (spec: DESIGN.md, section "The capability table and the parity matrix (1.3.0)")
 
-**Since then.** The golden files changed with two later pieces of work, and each change shows as a diff a reviewer reads:
+**Size today.** `rest.golden` holds 32,962 rows over 266 route keys, 53 callers and 22 profile names; `mcp.golden` holds 5,378 rows over 33 tool keys (a tool and its variant is one key), 53 callers and 22 profile names (counted from the files at this commit, one row to a line). The REST golden has `sso_on` and no `mcp_off`; the MCP golden has `mcp_off` and no `sso_on`. A row is five tab-separated fields: route or tool key, caller, profile, class, and the body keys.
 
-- **#730.** `GET /api/v1/admin/saml` and `GET /api/v1/admin/oidc` answer `403 session_required` to an API key with `settings:read`, where the golden recorded `2xx`. The key's settings dump loses the SSO keys it showed (nine in the golden row). The `add_reply` internal-note rows for a requester on another person's ticket changed from `refused:not_found` to `refused:forbidden` for the MCP tool. REST keeps `not_found`, and the twin test now requires `assign_ticket`, `update_ticket_status` and `add_reply` each to show the declared refusal-order difference, not only the total across tools.
+**Since then.** The golden files changed with later pieces of work, and each change shows as a diff a reviewer reads:
+
 - **#729.** The security-warnings golden rows gained the `secrets_at_rest` keys (`key_id`, `plaintext`, `unreadable`, `unreadable_totp_accounts`).
-
-The whole golden diff since 886631b1 is those rows: 17 MCP `add_reply` rows, two SSO rows, three security-warnings rows and the settings row for the key. The caller list is unchanged in this range. (src: backend/internal/server/parity_harness_test.go#parityCallers) (test: backend/internal/server/parity_rest_test.go#TestParityMatrix_REST) (test: backend/internal/server/parity_mcp_test.go#TestParityMatrix_MCPGolden)
+- **#730.** `GET /api/v1/admin/saml` and `GET /api/v1/admin/oidc` answer `403 session_required` to an API key with `settings:read`, where the golden recorded `2xx`. The key's settings dump lost the SSO keys it showed. The `add_reply` internal-note rows for a requester on another person's ticket changed from `refused:not_found` to `refused:forbidden` for the MCP tool. REST keeps `404 not_found`, and the twin test requires `assign_ticket`, `update_ticket_status` and `add_reply` each to show the declared refusal-order difference, not only the total across tools. (test: backend/internal/server/parity_twins_test.go#TestParityTwins_ToolAndRESTTwinAgree)
+- **#737 (copy recipients).** Four callers joined the list, `cc`, `cc_link`, `cc_link_ro` and `staff@cc`, which took it from 49 to 53. Four profiles came with them (`cc_on`, `cc_guest_only`, `cc_scope_on`, `cc_uploads_off`), and each copy is read as the persona its row makes it, per profile. (src: backend/internal/server/parity_harness_test.go#parityCallers) (test: backend/internal/server/parity_harness_selftest_test.go#TestParityCopyCallers_ReadAsTheCopyTheyAre) (test: backend/internal/server/parity_harness_selftest_test.go#TestParityCopyCallers_OutFollowsTheSwitches)
+- **#738.** The retired settings keys `attachment_vt_api_key_set` and `attachment_reputation_api_key_set` left the settings rows of the golden, three rows changed.
+- **#739.** Every profile that enforces ticket scope now gets the scope coverage, not only `scope_on`: the harness asks `parityScopeEnforced`, which reads the gate `ticket_scope_enforced`, instead of a profile name. The MCP matrix sends the signed-in copies (`cc`, `staff@cc`) every ticket tool where copies are on. Both goldens grew with the `cc_scope_on` and `cc_uploads_off` rows. (src: backend/internal/server/parity_bodies_test.go#parityScopeEnforced) (test: backend/internal/server/parity_mcp_test.go#TestParityMCPCells_CopiesAreSentEveryTicketToolWhereCopiesAreOn)
+- **#748 (group archive).** `DELETE /api/v1/admin/groups/{id}` is sent a spare group that no ticket holds, because a group in use answers `409 group_in_use`, which is not the cell's business. The group list rows changed with the new `active` field. (src: backend/internal/server/parity_bodies_test.go#parityExtras)
 
 ## Consequences
 

@@ -4,7 +4,7 @@ type: adr
 area: decisions
 owner_area: security
 status: draft
-verified_at: 35d81b6a9055b94482a280c846fa433113b0535e
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/safehttp/safehttp.go
@@ -12,6 +12,7 @@ code_sources:
   - backend/internal/server/handler_admin_credentials.go
   - backend/internal/domain/auth/oidc.go
   - backend/internal/domain/auth/saml.go
+  - backend/internal/server/handler_admin_sso_guard.go
   - backend/internal/domain/admin/settings.go
 design_sections:
   - "Other protections"
@@ -64,6 +65,7 @@ The SAML metadata URL and the OIDC issuer URL are not address-checked. They are 
 - The identity-provider reads are session only (#730). `GET /api/v1/admin/saml` and `GET /api/v1/admin/oidc` refuse machine credentials (`DenyMachineCredentials`), and their capability is `admin.sso.read`, which a key does not hold. A key holding `settings:read` could read them before. The metadata URL and issuer show how sign-in is wired, and the handler blanks only the secrets. The address rule is unchanged: these URLs are still not address-checked, and their protection is still who may set them. (src: backend/internal/server/routes.go#Server.adminRouter) (src: backend/internal/domain/admin/settings.go#SettingPolicy) (src: backend/internal/domain/capability/table.go#buildTable)
 - The settings dump hides the same `saml_*` and `oidc_*` rows, flags included, from a machine credential (`SessionRead`). (src: backend/internal/server/handler_admin_settings.go#Server.handleGetSettings) (test: backend/internal/domain/admin/settings_policy_test.go#TestSettingPolicy_SSOKeysAreSessionReadOnly)
 - The REST parity matrix pins the refusal: its golden file, `backend/internal/server/testdata/parity/rest.golden`, records `403 session_required` for a key holding `settings:read` on both reads, and the test fails when the server answers otherwise. (test: backend/internal/server/parity_rest_test.go#TestParityMatrix_REST)
+- **The identity-provider fetches got scheme and size rules, not an address check (#744, #746).** A SAML metadata URL that is saved must be `https`, on both `PUT /api/v1/admin/saml` and the settings `PATCH`; a URL already stored as `http` is not judged again at a save (a security warning covers it). An `https` metadata URL that redirects to `http` is refused at every load (start-up, a save, the hourly refresh), because the metadata decides whose signature signs anyone in; the refresh also refuses any URL that is not `https`. The OIDC discovery document and key set are each read through a client that fails once a response passes 1 MiB. None of this checks the address the host resolves to, so these URLs can still name an internal host, and the rule that only an administrator with a fresh proof may set them is still the protection. (src: backend/internal/server/handler_admin_sso_guard.go#metadataURLRefusal) (src: backend/internal/domain/auth/saml.go#fetchIdPMetadata) (src: backend/internal/domain/auth/oidc.go#cappedTransport) (test: backend/internal/server/handler_admin_saml_https_test.go#TestSaveSAMLConfig_RefusesAMetadataURLThatIsNotHTTPS) (test: backend/internal/server/handler_admin_saml_redirect_test.go#TestSaveSAMLConfig_AnHTTPSURLThatRedirectsToHTTPIsNotFollowed)
 
 ## Consequences
 

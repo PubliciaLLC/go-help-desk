@@ -4,7 +4,7 @@ type: adr
 area: decisions
 owner_area: backend
 status: draft
-verified_at: 35d81b6a9055b94482a280c846fa433113b0535e
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/user/service.go
@@ -45,7 +45,7 @@ The detached write covers these entries:
 - `passkey_clone_suspected`, from `Service.RecordPasskeyCloneSuspected`, with no actor.
 - `email_released` and `replaced_deleted_user`, from `Service.releaseAudit`, written when a new account takes over a deleted account's address. (src: backend/internal/domain/user/service.go#Service.releaseAudit)
 - `saml_relinked`, from `Service.upsertSAMLOnce`, on a context detached with `context.WithoutCancel`. (src: backend/internal/domain/user/service.go#Service.upsertSAMLOnce)
-- `password_reset_by_email`, from `Service.Reset` in the password-reset domain, through its own `Service.writeAudit`. (src: backend/internal/domain/passwordreset/service.go#Service.writeAudit)
+- `password_reset_by_email`, from `Service.Reset` in the password-reset domain, through its own `Service.writeAudit`, with no actor (nobody was signed in). `Reset` detaches the context with `context.WithoutCancel` before it redeems the link, and returns the spent link's account and the address the reset proves, which the copy-recipient conversion uses. (src: backend/internal/domain/passwordreset/service.go#Service.Reset) (src: backend/internal/domain/passwordreset/service.go#Service.writeAudit)
 - The per-key entries `api_key_issued` and `api_key_revoked`, written by `Server.auditAPIKey` through `Server.writeAudit`. (src: backend/internal/server/handler_admin_credentials.go#Server.writeAudit)
 - `sessions_revoked_by_owner`, written by the self-service session revoke through `Server.writeAudit`. (src: backend/internal/server/handler_me_sessions.go#Server.handleRevokeMySessions)
 
@@ -53,23 +53,25 @@ The detached write covers these entries:
 
 The passkey self-removal is not detached. `Store.RemoveOwnPasskey` writes `passkey_removed`, with the user as actor, and `sessions_revoked_by_owner` when the sign-out-others box is set, through `writeAudit` on the transaction that does the removal. An audit failure there undoes the removal. (src: backend/internal/database/userstore/factor_change.go#Store.RemoveOwnPasskey) `SetSessionMFA` writes `mfa_replaced`, and `SetSessionMFA`, `EndOthersOnFirstFactor` and `EndRestrictedSessions` write `sessions_revoked_by_owner` (scope `other`, `first_factor` or `restricted`) the same way. Only the self-service session revoke (`handleRevokeMySessions`) writes `sessions_revoked_by_owner` detached. (src: backend/internal/database/userstore/factor_change.go#Store.SetSessionMFA) (src: backend/internal/database/userstore/factor_change.go#EndOthersOnFirstFactor) (src: backend/internal/database/userstore/factor_change.go#Store.EndRestrictedSessions) `Service.RemoveOwnPasskey` detaches the context and returns the store's result; it writes nothing itself. (src: backend/internal/domain/user/service.go#Service.RemoveOwnPasskey)
 
-The entries that describe a bulk end of credentials are not detached. `api_keys_revoked` and `connections_revoked` are written inside the same transaction as the change they describe, by the store. If either entry cannot be written, the whole change is undone. (src: backend/internal/database/userstore/userstore.go#Store.lifecycleWrite) This covers the administrator's password reset with "also revoke API keys": when `revokeKeys` is set, `Store.AdminSetPassword` passes a sweep that deletes the account's keys into `lifecycleWrite` as a step after the password statement, so the key deletion and its `api_keys_revoked` entry commit together. (src: backend/internal/database/userstore/userstore.go#Store.AdminSetPassword)
+The role change entry is not detached either. `Store.SetRoleUnlessLastAdmin` writes `user.role_changed` (actor, account, role before and after, and how many of the account's copy rows changed tier) after the role statement and inside the same `lifecycleWrite` transaction, so a role change whose entry cannot be written is undone. (src: backend/internal/database/userstore/userstore.go#Store.SetRoleUnlessLastAdmin) (src: backend/internal/database/userstore/userstore.go#Store.writeRoleChanged)
+
+The entries that describe a bulk end of credentials are not detached. `api_keys_revoked` and `connections_revoked` are written inside the same transaction as the change they describe, by the store. If either entry cannot be written, the whole change is undone. (src: backend/internal/database/userstore/userstore.go#Store.lifecycleWrite) This covers the administrator's password reset with "also revoke API keys": when `revokeKeys` is set, `Store.AdminSetPassword` passes a sweep that deletes the account's keys into `lifecycleWrite` as a step after the password statement, so the key deletion and its `api_keys_revoked` entry commit together. The same transaction ends the account's MCP connections and writes `connections_revoked`, so a reset of a factor or a password has two audit writes: the transactional connection entry inside the change and the detached `mfa_reset` or `password_reset_by_admin` entry after it. (src: backend/internal/database/userstore/userstore.go#Store.AdminSetPassword) (src: backend/internal/domain/user/service.go#Service.ResetMFA)
 
 ## Consequences
 
-- No cited test fails the audit insert inside `lifecycleWrite`. The claim that a failed bulk entry undoes the change rests on the code and on DESIGN.
-- A change can land without its audit entry. The entry is lost if the process fails between the two writes, or if the write itself fails and is only logged. This is the accepted risk. It is not yet a row in [[accepted-risks]] at this commit, and it has to be added there. It is a visibility gap, not a control gap.
+- A failed `connections_revoked` entry undoes the change, for each of the account lifecycle operations including the password reset and the MFA reset (test: backend/internal/database/userstore/connection_lifecycle_race_test.go#TestLifecycle_AuditFailureUndoesTheChange). No test makes the `api_keys_revoked` insert fail on its own; that half rests on the code, on `TestAdminPasswordReset_AKeyRevocationThatFailsChangesNothing` (a failing key revocation) and on DESIGN.
+- A change can land without its audit entry. The entry is lost if the process fails between the two writes, or if the write itself fails and is only logged. This is the accepted risk. It is not a row in [[accepted-risks]] at 8e0829e9 (the register has no row for a lost best-effort audit entry), and it has to be added there; that note is outside this ADR's refresh. It is a visibility gap, not a control gap.
 - The detached write is a second guarantee: hanging up after the change cannot suppress the entry, and a change that landed cannot be reported as a failure.
 - The exception is wider than the `.claude/CLAUDE.md` bullet says. The bullet names only `writeAuditEntry` for `ResetMFA` and `AdminSetPassword`. The code also detaches the passkey, password-reset-by-email and per-key entries listed above. See the question below.
-- The bulk credential-end entries, and the passkey self-removal entry, are the opposite case. They are part of the change, so an audit failure undoes the change. A rebuilder who treats every account entry as best effort would break that rule.
+- The bulk credential-end entries, the role change entry and the passkey self-removal entry are the opposite case. They are part of the change, so an audit failure undoes the change. A rebuilder who treats every account entry as best effort would break that rule.
 
 > [!question] `.claude/CLAUDE.md` calls this "the one exception to the `ticket.Atomic` rule", and DESIGN's passkey and password-reset sections describe the same best-effort shape for other entries. The code detaches the entries listed in the Decision, and most of them are not named in the bullet. Should the bullet name them all? This ADR records what the code does and does not decide the wording.
 
-> [!question] DESIGN, "Credential Scopes", says the entry for a revoke-on-reset (`api_keys_revoked`) is "best effort and detached from the request". The code writes it inside the same transaction, through `lifecycleWrite`. DESIGN's own lifecycle section and its password-reset section say "same transaction". This ADR follows the code. DESIGN and the code disagree, and the owner needs to decide which is meant.
+DESIGN and the code agree on the revoke-on-reset entry at 8e0829e9. DESIGN, "Credential Scopes", now says `api_keys_revoked` is written in the reset's own transaction and that a revoke that fails undoes the reset, with the whole reset detached from the request. At the earlier pin this ADR carried a question saying DESIGN called the entry best effort and detached; that disagreement no longer exists, so the question is closed here and not repeated. (spec: DESIGN.md, section "Credential Scopes") (src: backend/internal/database/userstore/userstore.go#Store.lifecycleWrite)
 
 ## Since then
 
-`Store.lifecycleWrite` now runs its transaction under `dbretry.Do`. A transaction that Postgres aborts for a deadlock or a serialization conflict is run again from the start, up to three attempts in all (`dbretry.Attempts`), and it changed nothing the first time. The transactional rule is unchanged: a failed `api_keys_revoked` or `connections_revoked` write still undoes the change, and the detached write for the other entries is still not retried. (src: backend/internal/database/userstore/userstore.go#Store.lifecycleWrite)
+`Store.lifecycleWrite` runs its transaction under `dbretry.Do`. A transaction that Postgres aborts for a deadlock or a serialization conflict is run again from the start, up to three attempts in all (`dbretry.Attempts`), and it changed nothing the first time. The transactional rule is unchanged: a failed `api_keys_revoked` or `connections_revoked` write still undoes the change, and the detached write for the other entries is still not retried. (src: backend/internal/database/userstore/userstore.go#Store.lifecycleWrite) (src: backend/internal/database/dbretry/dbretry.go#Attempts)
 
 ## Alternatives rejected
 
@@ -86,7 +88,7 @@ The entries that describe a bulk end of credentials are not detached. `api_keys_
 - `Service.RecordPasskeyCloneSuspected`: writes the clone entry on a detached context. (src: backend/internal/domain/user/service.go#Service.RecordPasskeyCloneSuspected)
 - `Service.writeAudit` in the password-reset domain: the same best-effort shape for `password_reset_by_email`. (src: backend/internal/domain/passwordreset/service.go#Service.writeAudit)
 - `Server.writeAudit`: the server's best-effort, detached write. The key paths use it, and so do `auditMaskChange` in `handler_admin_audit.go`, `handleRevokeMySessions` in `handler_me_sessions.go` (`sessions_revoked_by_owner`) and `handleTestEmailTemplate` in `handler_admin_email_templates.go`. (src: backend/internal/server/handler_admin_credentials.go#Server.writeAudit)
-- `Store.lifecycleWrite`: the transactional side. It writes `api_keys_revoked` and `connections_revoked` in the same transaction as the change. (src: backend/internal/database/userstore/userstore.go#Store.lifecycleWrite)
+- `Store.lifecycleWrite`: the transactional side. It writes `api_keys_revoked` and `connections_revoked` in the same transaction as the change, and the role change entry is written inside it by `Store.SetRoleUnlessLastAdmin`. (src: backend/internal/database/userstore/userstore.go#Store.lifecycleWrite)
 
 ## Tests that pin it
 
@@ -97,6 +99,8 @@ The entries that describe a bulk end of credentials are not detached. `api_keys_
 - (test: backend/internal/server/handler_apikey_audit_detached_test.go#TestAPIKeyAudit_IsWrittenEvenIfTheRequestWasCancelled): the per-key entry survives a cancelled request.
 - (test: backend/internal/database/userstore/session_epoch_test.go#TestAdminPasswordReset_AKeyRevocationThatFailsChangesNothing): a key revocation that fails in the transaction undoes the password reset, which pins the transactional side.
 - (test: backend/internal/database/userstore/session_epoch_test.go#TestAdminPasswordReset_RevokesKeysInItsTransaction): the key deletion and its entry commit with the reset.
+- (test: backend/internal/database/userstore/connection_lifecycle_race_test.go#TestLifecycle_AuditFailureUndoesTheChange): a refused `connections_revoked` entry undoes the role change, disable, delete, password reset, MFA reset and the other lifecycle operations.
+- (test: backend/internal/database/userstore/role_changed_audit_test.go#TestRoleChange_WritesOneEntryWithBeforeAndAfter): a role change writes one `user.role_changed` entry with the role before and after.
 
 No test in this list pins the detached write for `password_reset_by_email` or `passkey_clone_suspected`. They are stated here from the code only. The passkey self-removal entry is asserted by (test: backend/internal/database/userstore/factor_change_test.go#TestRemoveOwnPasskey_Case3_TiedSessionsAreDeletedCallerRestricted), but no test in this list pins that it commits with the removal.
 
@@ -104,7 +108,7 @@ No test in this list pins the detached write for `password_reset_by_email` or `p
 
 - Do not move the account-recovery audit write into the change's transaction. A logging fault would then fail a reset, which the recorded decision rejects.
 - Do not use the request's context for these writes. Keep the detach, or a caller can suppress the entry by disconnecting.
-- Do not make the bulk credential-end entries (`api_keys_revoked`, `connections_revoked`) best effort. They are written inside the change on purpose, and an entry that cannot be written undoes the change.
+- Do not make the bulk credential-end entries (`api_keys_revoked`, `connections_revoked`) or the role change entry (`user.role_changed`) best effort. They are written inside the change on purpose, and an entry that cannot be written undoes the change.
 
 ## What would reverse it
 

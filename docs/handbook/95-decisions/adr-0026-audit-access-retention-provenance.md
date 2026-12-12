@@ -4,7 +4,7 @@ type: adr
 area: decisions
 owner_area: security
 status: draft
-verified_at: 35d81b6a9055b94482a280c846fa433113b0535e
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/audit/audit.go
@@ -62,6 +62,8 @@ Provenance is the third question. An entry should say which door made the change
 ## Since then
 
 - A spent sign-in budget is audited on the account (#732). When the sign-in budget for an address is spent and the address matches an account, the server writes a `login_throttled` entry on that account, in the background, with `count` and `window_seconds`. The allow-list holds `window_seconds` as `windowseconds`, because keys are compared lower-cased with every non-letter and non-digit removed. The free-text search looks the key up as written, `window_seconds`. Each failed sign-in is logged, not audited. An address with no account is never audited. (src: backend/internal/server/handler_auth.go#Server.countFailedSignIn) (src: backend/internal/domain/audit/audit.go#normaliseKey) (src: backend/internal/domain/audit/search.go#searchSpellings) (test: backend/internal/domain/audit/audit_allowlist_internal_test.go#TestRedact_LoginThrottleKeysAreShown) (test: backend/internal/server/handler_auth_signin_failure_test.go#TestLoginThrottle_AuditsOnceWhenTheBudgetIsSpent)
+- **New entries join the allow-list one key at a time (#737, #748).** The decision still holds: a key is shown only because `shownKeys` names it. A role change shows the role before and after and two counts of copy rows whose tier moved with it (`ccgrantswidened`, `ccgrantsnarrowed`). A copy row's entries show its ids, how and by whom it was added and its flags and tier, and never its address. Archiving, restoring or deleting a group or a category, type or item shows the node's name and path (`groupname`, `ctipath`), which is text an administrator wrote and not ticket content, so it is shown for every entity type and no other writer may reuse those key names. (src: backend/internal/domain/audit/audit.go#shownKeys) (test: backend/internal/domain/audit/audit_allowlist_internal_test.go#TestShownKeys_NoneLooksLikeASecret)
+- **A statement that writes its own audit rows takes the same provenance.** The category-node deletes write their audit entries in the SQL statement itself, so they read the door and credential from the context through `ProvenanceFromContext` instead of the store's `Create`. (src: backend/internal/database/auditstore/auditstore.go#ProvenanceFromContext) (test: backend/internal/database/categorystore/provenance_test.go#TestAuditProvenance_CategoryNodeDeleteRecordsIt)
 
 ## Consequences
 

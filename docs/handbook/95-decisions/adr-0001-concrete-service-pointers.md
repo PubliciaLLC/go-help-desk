@@ -4,7 +4,7 @@ type: adr
 area: decisions
 owner_area: backend
 status: draft
-verified_at: 886631b18f9ba3a9c5a949dc7a1539b284799d34
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/server/server.go
@@ -23,7 +23,7 @@ aliases: [ADR-0001, concrete service pointers]
 
 The HTTP server in `backend/internal/server` needs its domain services. Raised earlier as an architecture finding (#73), the proposal was to put interfaces between `Server` and each service so that HTTP tests could run without Postgres. The code comment above `Server.ProtectMCP` records the measurements that led to keeping concrete types. The comment's reasons: the handlers call a large number of service methods, so an interface per service means a long list of interface declarations and fake methods; the slow-test problem was bcrypt cost at production settings (#68), not coupling; and the project rule is not to mock the database, because service-level fakes hide the bugs that matter (missing claims, unique-index behaviour, foreign-key violations). (src: backend/internal/server/server.go#Server.ProtectMCP)
 
-The comment's counts were true when it was written. Commit bb366a97 (#721) rewrote them; at 886631b1 they match the code (fourteen services, about 260 methods); see Consequences.
+The comment's counts were true when it was written. Commit bb366a97 (#721) rewrote them to fourteen services and about 260 methods. The service count still matches at 8e0829e9; the method count has grown since (see Consequences).
 
 ## Decision
 
@@ -34,8 +34,9 @@ The comment's counts were true when it was written. Commit bb366a97 (#721) rewro
 - Handlers call services directly. A new HTTP test needs Postgres, as the project's testing rules already require.
 - Changing a service's method set changes `Server` callers in the same package with no interface to update.
 - The struct also holds `setup *setupstore.Store`, a concrete store that is not a `*Service`. It is not counted in the 14 service pointers above. (src: backend/internal/server/server.go#Server)
-- The comment no longer names a count of interface fields. It describes them as "the fields that ARE interfaces (the stores and lookups)" and lists `AuthStoreIface`, `OAuthClientLookup`, `APIKeyAuthFunc`, `SessionStore` and `audit.Store`. The struct has more interface-typed fields than that list, among them `passkeyStore webauthn.Store`, `emailTemplates emailtemplate.Store`, `templateMailer TemplateMailer`, `siteIcons siteicon.Store`, `rateStore ratelimit.Store`, `plugins plugin.Registry`, `repStore reputation.Store`, `emailHealth notification.HealthReader` and `webhookRedeliverer WebhookRedeliverer`. Each is a store, registry or narrow contract at a package boundary, which fits the comment's reason. The list is not claimed to be complete. (src: backend/internal/server/server.go#Server)
-- The comment's counts match the code at 886631b1: it says fourteen services and about 260 methods. The struct has 14 concrete `*X.Service` pointer fields (`connections`, `users`, `tickets`, `registration`, `passwordReset`, `categories`, `passkeys`, `groups`, `tags`, `adminSvc`, `customFields`, `slaPolicies`, `cannedResponses`, `reports`). A grep of non-test files in `backend/internal/server` finds 258 distinct `s.<service>.<Method>(` call pairs at 886631b1 (255 at the pinned sha e732b69b). That grep is a text match and was not checked against the compiler.
+- The comment does not name a count of interface fields. It describes them as "the fields that ARE interfaces (the stores and lookups: AuthStoreIface, OAuthClientLookup, APIKeyAuthFunc, SessionStore, audit.Store and the like)". At 8e0829e9 the struct has 13 interface-typed fields and one function-typed one: `sessions SessionStore`, `authStore AuthStoreIface`, `oauthClientStore OAuthClientLookup`, `auditStore audit.Store`, `passkeyStore webauthn.Store`, `emailTemplates emailtemplate.Store`, `templateMailer TemplateMailer`, `siteIcons siteicon.Store`, `rateStore ratelimit.Store`, `plugins plugin.Registry`, `repStore reputation.Store`, `emailHealth notification.HealthReader` and `webhookRedeliverer WebhookRedeliverer`, with `apiKeyLookup authmw.APIKeyAuthFunc` the function type. Each is a store, registry or narrow contract at a package boundary, which fits the comment's reason. (src: backend/internal/server/server.go#Server)
+- The struct has 14 concrete `*X.Service` pointer fields, the same fourteen the comment names: `connections`, `users`, `tickets`, `registration`, `passwordReset`, `categories`, `passkeys` (a `*webauthn.Service`), `groups`, `tags`, `adminSvc`, `customFields`, `slaPolicies`, `cannedResponses`, `reports`. The count of service methods called from the package is now larger than the comment's "about 260": a text match over the non-test files of `backend/internal/server` finds 284 distinct `s.<service>.<Method>(` pairs at 8e0829e9 (258 at 886631b1, 255 at e732b69b). The match was not checked against the compiler. The direction of the comment's argument holds, because more methods make an interface per service costlier, but the figure in the comment is out of date. (src: backend/internal/server/server.go#Server)
+> [!question] The comment above `ProtectMCP` in `server.go` still says "about 260 methods called from this package at 1.3.0"; the count at 8e0829e9 is 284 by the match described above. The decision is unaffected. Whether to update the comment is a code change outside the handbook.
 
 
 ## Code that enforces it
@@ -44,7 +45,7 @@ Nothing enforces this at compile time or by a check. The shape is the code itsel
 
 ## Tests that pin it
 
-No test pins this choice. The server package's tests run against a real database, which is the project rule, and the server package has no fake that stands in for a domain service: a grep of the server tests for fake types finds only identity-provider fakes (`fakeOIDC`, `fakeIdP`). A test that required an interface would be the way to pin the reverse.
+No test pins this choice. The server package's tests run against a real database, which is the project rule, and the server package has no fake that stands in for a domain service: a grep of the server tests for `fake`, `stub` and `mock` types finds the identity-provider fakes (`fakeOIDC`, `fakeOIDCClaims`, `fakeIdP`) and two one-method lookups for the API key credential check (`fakeKeys`, `fakeOwners`), which stand in for narrow stores, not services (src: backend/internal/server/credential_lookup_test.go#fakeKeys). A test that required an interface would be the way to pin the reverse.
 
 ## Do not "fix"
 
