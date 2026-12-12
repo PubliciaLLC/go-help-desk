@@ -218,7 +218,7 @@ The symbols below are exported from the package and not named in the table above
 
 ## Edge cases
 
-1. A change by a requester to the status Closed: refused by Rule 1. (src: backend/internal/domain/ticket/ticket.go#CanTransitionStatus)
+1. A change by a requester to the status Closed: refused by Rule 1. (src: backend/internal/domain/ticket/ticket.go#CanTransitionStatus) (test: backend/internal/domain/ticket/ticket_test.go#TestCanTransitionStatus)
 2. A ticket that stops qualifying between the auto-close listing and its row lock is left alone: `AutoClose` passes an eligibility test to `close`, which re-reads the row under the lock and makes no write, history row or notification for it. (src: backend/internal/domain/ticket/service.go#Service.close) (test: backend/internal/domain/ticket/service_lifecycle_test.go#TestAutoClose_SkipsTicketReopenedAfterListing)
 3. A reply of exactly 50,000 bytes: accepted; one more byte: `ErrReplyTooLong`. The count is bytes, so 25,000 two-byte characters are accepted and 25,001 are refused. Pinned by `TestAddReply_LengthLimit` (test: backend/internal/domain/ticket/reply_length_test.go#TestAddReply_LengthLimit) (src: backend/internal/domain/ticket/service.go#MaxReplyLength)
 4. Closing a ticket that is already Closed changes nothing and returns zero closed. (test: backend/internal/domain/ticket/closed_terminal_test.go#TestClosedIsTerminal_CloseIsIdempotent)
@@ -294,5 +294,5 @@ The package has 554 test functions in 77 test files, counted from the code. The 
 
 Rule 3 and [[adr-0002-close-skips-transition-check]] say `Close` and `AutoClose` do not check the transition by design. The test that pins it is `TestClose_BypassesTransitionRules` (test: backend/internal/domain/ticket/service_lifecycle_test.go#TestClose_BypassesTransitionRules).
 
-Not stated as rules in this note: the reply search match (`reply_match.go`: `ReplyMatches`, `ReplyMatch`, `ReplySearchMeta.ExcerptsApply`), the list-filter parser beyond the `q` value, the guest's copy-link paths, and the follow-up fields not named in Rules 39 to 41. The reply search and the filter parser are in [[ticket-list-views-and-filters]]; the guest's and a copy's own links are in [[guest-access]].
+Not stated as rules in this note: the reply search match (`reply_match.go`: `ReplyMatches`, `ReplyMatch`, `ReplySearchMeta.ExcerptsApply`), the list-filter parser beyond the `q` value, the guest's copy-link paths, and the follow-up fields not named in Rules 39 to 41. The reply search is in [[ticket-search]] and the filter parser in [[ticket-list-views-and-filters]]; the guest's and a copy's own links are in [[guest-access]].
 
