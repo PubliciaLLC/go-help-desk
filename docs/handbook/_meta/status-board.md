@@ -227,8 +227,6 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[moc-rebuild]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[rebuild-acceptance]] | draft | 35d81b6a9055b94482a280c846fa433113b0535e |
 | [[rebuild-guide]] | draft | 35d81b6a9055b94482a280c846fa433113b0535e |
-| [[adr-candidates]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
-| [[adr-triage]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[conventions]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[design-map]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[moc-meta]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |

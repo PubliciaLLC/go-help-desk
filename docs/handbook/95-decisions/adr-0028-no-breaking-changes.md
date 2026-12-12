@@ -57,7 +57,7 @@ The 404 change is the one place where item 3 is carried out in code. The helper 
 - Nothing in the test suite enforces this rule. Item 3 depends on the author listing the change.
 
 > [!question] Which rule governs a security break?
-> CLAUDE.md says no exception. DESIGN and the 1.3.0 upgrade notes make one for security fixes. Owner decision needed: either CLAUDE.md gets the exception, with its conditions, or the 1.3.0 breaks are re-read against CLAUDE.md. This is the open finding F7 in [[adr-triage]].
+> CLAUDE.md says no exception. DESIGN and the 1.3.0 upgrade notes make one for security fixes. Owner decision needed: either CLAUDE.md gets the exception, with its conditions, or the 1.3.0 breaks are re-read against CLAUDE.md. This is an open owner question.
 
 ## Tests that pin it
 
