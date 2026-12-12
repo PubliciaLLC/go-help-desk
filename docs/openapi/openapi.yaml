@@ -339,6 +339,7 @@ paths:
             bad_request: the body is not JSON, OIDC is being enabled without an
             issuer URL, client ID and client secret, or the save would leave no
             active administrator able to sign in. The message says which.
+            Also refused with 400 bad_request for `issuer_url`, `client_id` or `client_secret` holding a NUL (nothing is saved).
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -2739,7 +2740,10 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/CannedResponse'}
         '400':
-          $ref: '#/components/responses/BadRequest'
+          description: Malformed body, path id or query value (`bad_request`, `invalid_id` and similar; `unknown_field` for a field the operation does not take). Also refused with 400 bad_request for a NUL in the name or the body.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -2814,7 +2818,10 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/CannedResponse'}
         '400':
-          $ref: '#/components/responses/BadRequest'
+          description: Malformed body, path id or query value (`bad_request`, `invalid_id` and similar; `unknown_field` for a field the operation does not take). Also refused with 400 bad_request for a NUL in the name or the body.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -4721,7 +4728,8 @@ paths:
         session that a recovery of the account ended while the request was in flight (the first or a later
         one) answers 401 session_ended: the key is not stored, and nothing is ended a second time.
         The name query parameter labels the key. A name longer than 128 bytes is cut short on a character
-        boundary, not refused. Session only: refused to API keys, OAuth clients and MCP connections. If the account
+        boundary, not refused. A name holding a NUL, or bytes that are not UTF-8, is refused with 400 bad_request
+        before the challenge is taken, so the same answer finishes with a good name. Session only: refused to API keys, OAuth clients and MCP connections. If the account
         already has a second factor, the session must have proved one, or the answer is 403 mfa_required.
         disconnect_other_sessions in the query, whatever its value, is refused with 400 bad_request before the
         challenge is taken, so the ceremony stays answerable: adding a key ends no other session.
@@ -4744,7 +4752,7 @@ paths:
         - name: name
           in: query
           required: false
-          description: Label for the new key. Optional. Truncated to 128 bytes.
+          description: Label for the new key. Optional. Truncated to 128 bytes; a value with a NUL, or bytes that are not UTF-8, is refused with 400.
           schema:
             type: string
         - name: disconnect_apps
@@ -4787,7 +4795,7 @@ paths:
             no_challenge when no registration is in progress in this session. challenge_expired when the challenge
             has timed out. registration_refused when the authenticator's response did not verify, including a
             body that is not JSON. bad_request when disconnect_other_sessions is given (adding a key ends no other
-            session), or disconnect_apps is not true or false; both are checked before the challenge is taken.
+            session), disconnect_apps is not true or false, or name holds a NUL or bytes that are not UTF-8; all are checked before the challenge is taken.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -8852,6 +8860,7 @@ paths:
             invalid_ticket_prefix, invalid_scanner_address, invalid_allowed_types,
             invalid_reputation_config, invalid_staff_email_override,
             invalid_site_short_name.
+            Also refused with 400 bad_request for a value holding a NUL in any string, a list element or an object key included, or a string that is not UTF-8 or holds a lone surrogate escape (nothing is written).
           content:
             application/json:
               schema:
@@ -10348,6 +10357,7 @@ paths:
           description: >-
             bad_request, with message "invalid JSON" when the body does not decode,
             or for a blank name.
+            Also refused with 400 bad_request for a NUL in the name or the description.
           content:
             application/json:
               schema:
@@ -10466,6 +10476,7 @@ paths:
             bad_request, with message "invalid group ID" for a path id that is not a
             UUID, or "invalid JSON" for a body that does not decode. A blank name is also
             bad_request.
+            Also refused with 400 bad_request for a NUL in the name or the description.
           content:
             application/json:
               schema:
@@ -12942,7 +12953,10 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Category'}
         '400':
-          $ref: '#/components/responses/BadRequest'
+          description: Malformed body, path id or query value (`bad_request`, `invalid_id` and similar; `unknown_field` for a field the operation does not take). Also refused with 400 bad_request for a NUL in the name or the description.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -13039,7 +13053,10 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Category'}
         '400':
-          $ref: '#/components/responses/BadRequest'
+          description: Malformed body, path id or query value (`bad_request`, `invalid_id` and similar; `unknown_field` for a field the operation does not take). Also refused with 400 bad_request for a NUL in the name or the description.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -13386,7 +13403,10 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/CategoryType'}
         '400':
-          $ref: '#/components/responses/BadRequest'
+          description: Malformed body, path id or query value (`bad_request`, `invalid_id` and similar; `unknown_field` for a field the operation does not take). Also refused with 400 bad_request for a NUL in the name or the description.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -13465,7 +13485,10 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/CategoryType'}
         '400':
-          $ref: '#/components/responses/BadRequest'
+          description: Malformed body, path id or query value (`bad_request`, `invalid_id` and similar; `unknown_field` for a field the operation does not take). Also refused with 400 bad_request for a NUL in the name or the description.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -13818,7 +13841,10 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/CategoryItem'}
         '400':
-          $ref: '#/components/responses/BadRequest'
+          description: Malformed body, path id or query value (`bad_request`, `invalid_id` and similar; `unknown_field` for a field the operation does not take). Also refused with 400 bad_request for a NUL in the name or the description.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -13903,7 +13929,10 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/CategoryItem'}
         '400':
-          $ref: '#/components/responses/BadRequest'
+          description: Malformed body, path id or query value (`bad_request`, `invalid_id` and similar; `unknown_field` for a field the operation does not take). Also refused with 400 bad_request for a NUL in the name or the description.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -14266,7 +14295,10 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/CustomFieldDef'}
         '400':
-          $ref: '#/components/responses/BadRequest'
+          description: Malformed body, path id or query value (`bad_request`, `invalid_id` and similar; `unknown_field` for a field the operation does not take). Also refused with 400 bad_request for a NUL in the name or an option.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -14383,7 +14415,10 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/CustomFieldDef'}
         '400':
-          $ref: '#/components/responses/BadRequest'
+          description: Malformed body, path id or query value (`bad_request`, `invalid_id` and similar; `unknown_field` for a field the operation does not take). Also refused with 400 bad_request for a NUL in the name or an option.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -14625,7 +14660,10 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/SlaPolicy'}
         '400':
-          $ref: '#/components/responses/BadRequest'
+          description: Malformed body, path id or query value (`bad_request`, `invalid_id` and similar; `unknown_field` for a field the operation does not take). Also refused with 400 bad_request for a NUL in the name.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -14700,7 +14738,10 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/SlaPolicy'}
         '400':
-          $ref: '#/components/responses/BadRequest'
+          description: Malformed body, path id or query value (`bad_request`, `invalid_id` and similar; `unknown_field` for a field the operation does not take). Also refused with 400 bad_request for a NUL in the name.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -14814,7 +14855,10 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Status'}
         '400':
-          $ref: '#/components/responses/BadRequest'
+          description: Malformed body, path id or query value (`bad_request`, `invalid_id` and similar; `unknown_field` for a field the operation does not take). Also refused with 400 bad_request for a NUL in the name or the colour.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -14901,7 +14945,10 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Status'}
         '400':
-          $ref: '#/components/responses/BadRequest'
+          description: Malformed body, path id or query value (`bad_request`, `invalid_id` and similar; `unknown_field` for a field the operation does not take). Also refused with 400 bad_request for a NUL in the name or the colour.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
