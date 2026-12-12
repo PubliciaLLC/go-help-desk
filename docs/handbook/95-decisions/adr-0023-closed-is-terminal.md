@@ -4,7 +4,7 @@ type: adr
 area: decisions
 owner_area: backend
 status: draft
-verified_at: 886631b18f9ba3a9c5a949dc7a1539b284799d34
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/ticket/ticket.go
@@ -43,15 +43,16 @@ Every way out of Closed asks the same predicate on the locked row. The ways are 
 
 Related: [[adr-0002-close-skips-transition-check]] covers `Close`, which moves a ticket into Closed. This ADR governs leaving Closed.
 
-The comment on `CanForceReopen` names `Service.forceReopenPolicy`. The method is `Service.forceReopenGate`, so the comment is stale. (src: backend/internal/domain/ticket/service.go#Service.forceReopenGate)
+The comment on `CanForceReopen` still names `Service.forceReopenPolicy` at this commit. The method is `Service.forceReopenGate`, so the comment is stale. (src: backend/internal/domain/ticket/service.go#Service.forceReopenGate)
 
 ## Consequences
 
 - A requester can never reopen or change a Closed ticket, whatever the instance setting says. Their follow-up is the path forward.
+- A copy recipient (1.3.0) is on the requester's side of this rule, whatever their account's role. A signed-in copy's reply or upload on a Closed ticket is `409 ticket_closed`, a copy's link is the guest's generic `404`, and a copy whose row is read-only is refused before the lifecycle is read, so it learns nothing of the ticket's state. The locked-row check runs for them too, because `refuseRequesterOnClosed` asks every requester-role actor. (src: backend/internal/domain/ticket/ticket.go#CanAccessUpdate) (src: backend/internal/domain/ticket/service.go#Service.refuseRequesterOnClosed) (test: backend/internal/server/handler_closed_readonly_test.go#TestGuest_EveryWriteRouteRefusesAClosedTicketWithTheGenericNotFound)
 - Staff are refused by default, with a `409 ticket_closed` whose message says why. Administrators can reopen only when the setting allows it.
 - The refusal depends on who asks. A guest's write gets the generic `404`. An account holder's reply or upload gets `409 ticket_closed`. A staff action gets `403`. (src: backend/internal/server/respond.go#handleError)
 - A forced reopen writes `forced_reopen: true` and the policy into the audit entry. (src: backend/internal/domain/ticket/service.go#forcedAudit)
-- The requester check runs again on the locked row for replies and uploads, through `refuseRequesterOnClosed`, so a ticket closed while the request waited is still refused. (src: backend/internal/domain/ticket/service.go#Service.addReply) (src: backend/internal/domain/ticket/service.go#Service.CreateAttachment)
+- The requester check runs again on the locked row for replies and uploads, through `refuseRequesterOnClosed`, so a ticket closed while the request waited is still refused. (src: backend/internal/domain/ticket/service.go#Service.addReply) (src: backend/internal/domain/ticket/service.go#Service.CreateAttachment) (src: backend/internal/domain/ticket/service.go#Service.refuseRequesterOnClosed)
 - Priority cannot change on a Resolved or Closed ticket either. The ADR's reclassification rule is one case of this. (spec: DESIGN.md, section "Closed is terminal and read-only")
 - The policy is read on every request and never cached, so a change applies to the next request. (spec: DESIGN.md, section "Closed is terminal and read-only")
 - Reclassifying a Resolved or Closed ticket is refused in every mode.

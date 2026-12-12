@@ -4,10 +4,11 @@ type: adr
 area: decisions
 owner_area: backend
 status: draft
-verified_at: e732b69b64130313d8a4959069e1ff855a217956
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/server/ticket_access.go
+  - backend/internal/server/notify/webhook.go
 design_sections:
   - "MCP Interface"
   - "Admin-Wide Audit View"
@@ -40,7 +41,9 @@ The rule as the code and DESIGN apply it:
 1. A change keeps existing behaviour and existing tests, as CLAUDE.md says. (doc: .claude/CLAUDE.md, section "No breaking changes")
 2. A new setting keeps the old behaviour when its key is absent. DESIGN's examples: an absent `closed_reopen_policy` reads as `off` (spec: DESIGN.md, section "Closed is terminal and read-only"), and an absent `audit_retention_days` means keep forever (spec: DESIGN.md, section "Admin-Wide Audit View"). A ticket-list setting whose key is absent reads as admins only, with no migration (spec: DESIGN.md, section "Ticket list views").
 3. Where a security fix must change a published answer, it is made on purpose, it is listed under "Breaking changes" in the release's upgrade notes, and it is not deferred to a major version. This item is the exception. It comes from DESIGN and the upgrade notes. CLAUDE.md does not contain it. (spec: DESIGN.md, section "MCP Interface") (doc: docs/upgrade-notes-1.3.0.md, section "Breaking changes (read first)")
-4. Removal is deprecated first, with a comment that says why, and the removal is a separate commit. (doc: .claude/CLAUDE.md, section "No breaking changes") An example of the deprecated state: the settings table still holds `attachment_vt_lookup`, marked `Deprecated: unused`. (src: backend/internal/domain/admin/settings.go#KeyAttachmentVTLookup)
+4. Removal is deprecated first, with a comment that says why, and the removal is a separate commit. (doc: .claude/CLAUDE.md, section "No breaking changes") An example of the deprecated state: the body-only webhook signature header `X-GHD-Signature` is marked `Deprecated`, kept unchanged so receivers that have not moved keep validating, and is to be removed in a future release. (src: backend/internal/server/notify/webhook.go#SignatureHeader) (src: backend/internal/server/notify/webhook.go#LegacySignatureHeader)
+
+The rule had one exception in practice, and #738 recorded it. Four settings keys (`attachment_vt_lookup`, `attachment_vt_api_key`, `attachment_reputation_provider`, `attachment_reputation_api_key`) were marked `Deprecated: unused`, with a comment saying they would be removed in the release after. They were added and retired inside the unreleased 1.3.0 beta, so #738 removed the constants and the table rows in the same release, after the commits that deprecated them, and migration 000080 deletes any row a beta database still holds. Nothing that shipped lost behaviour, which is why this is not a break. A key that had shipped would have to wait a release, as the rule says. (src: backend/internal/database/migrations/000080_retired_beta_keys.up.sql:1)
 
 The 404 change is the one place where item 3 is carried out in code. The helper that answers "not found" for a ticket the caller may not see is the reference for it. (src: backend/internal/server/ticket_access.go#ticketNotFound)
 

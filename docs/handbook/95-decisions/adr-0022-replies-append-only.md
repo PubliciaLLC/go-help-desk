@@ -4,18 +4,20 @@ type: adr
 area: decisions
 owner_area: backend
 status: draft
-verified_at: 35d81b6a9055b94482a280c846fa433113b0535e
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/ticket/store.go
   - backend/internal/database/ticketstore/ticketstore.go
   - backend/queries/tickets.sql
+  - backend/internal/database/replyindex/replyindex.go
   - backend/internal/server/handler_tickets.go
   - backend/internal/server/routes.go
 design_sections:
   - "Tickets (v1)"
 migrations:
   - "000001"
+  - "000079"
 openapi_tags:
   - "Tickets"
   - "Guest"
@@ -35,7 +37,7 @@ A reply is what the requester and staff said to each other, and the ticket histo
 
 A reply cannot be edited or deleted by anyone, the administrator included. A correction is a new reply. The reply store exposes only `CreateReply` and `ListReplies`, and the router has only `POST` and `GET` on `/tickets/{id}/replies`, plus `POST` on the guest route. (src: backend/internal/domain/ticket/store.go#Store) (src: backend/internal/server/routes.go#Server.ticketRouter) (src: backend/internal/server/routes.go#Server.guestRouter)
 
-The insert is the only statement that writes a reply's content. The `ticket_replies` rows are changed after insert only by the search-index maintenance, which rewrites the derived full-text column `body_tsv` from `body` and never changes `body` itself. No statement deletes a reply row. (src: backend/queries/tickets.sql:187) (src: backend/internal/database/replyindex/replyindex.go#Preparer.prepare) (src: backend/internal/database/replyindex/replyindex.go#Preparer.fillRowsOneByOne)
+The insert is the only statement that writes a reply's content. (src: backend/queries/tickets.sql:170) The `ticket_replies` rows are changed after insert in two ways, and neither touches `body`. The search-index maintenance rewrites the derived full-text column `body_tsv` from `body`. (src: backend/internal/database/replyindex/replyindex.go#Preparer.prepare) (src: backend/internal/database/replyindex/replyindex.go#Preparer.fillRowsOneByOne) And the foreign key `ticket_replies.cc_id` (migration 000079, `ON DELETE SET NULL`) clears the link to a copy-recipient row when that row is removed. The reply keeps its words, its `cc_email` and its side (`by_cc`), which the insert fixes, so removing a copy changes who the reply points at and nothing it says. (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:49) No statement deletes a reply row.
 
 ## Alternatives rejected
 
@@ -46,7 +48,7 @@ DESIGN does not name a rejected alternative for this rule. The reply rule is sta
 - The thread and the activity history can be relied on. An entry that was written stays as it was written.
 - A mistake in a reply is corrected by a second reply. A requester or staff member who wants a reply hidden has no route to do it.
 - DESIGN's account-deletion rule says there is no hard delete and no anonymisation, and that replies keep the person's display name. That is how the thread is kept. DESIGN does not say how a request to erase a person's words in a reply is handled. This is an open question, not an answer. See the callout below.
-- A reply row's `author_id` is null only for a reply written by a guest. (src: backend/queries/tickets.sql:188)
+- A reply row's `author_id` is null only for a reply written by someone with no account: a guest, or a copy recipient writing through their own link (a signed-in copy has an author). (src: backend/queries/tickets.sql:171) (spec: DESIGN.md, section "Dashboard")
 - Deleting a ticket row would cascade to its replies (`ticket_replies.ticket_id` is `ON DELETE CASCADE`, migration 000001). No route deletes a ticket, so the cascade is not reachable through the API.
 
 > [!question] No erasure path for reply text.

@@ -4,7 +4,7 @@ type: adr
 area: decisions
 owner_area: security
 status: draft
-verified_at: 35d81b6a9055b94482a280c846fa433113b0535e
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/server/origin_guard.go
@@ -54,7 +54,7 @@ The refusal message names the origin that was received and the one `BASE_URL` gi
 
 A target that is a map takes any key, so the unknown-member rule does not apply to it. The settings `PATCH` relies on this. (see [[adr-0019-settings-one-table]]) `decodeOptionalJSON` treats no body as `{}`, and `decodeJSONOr` takes the message for a wrong type. (src: backend/internal/server/respond.go#decodeJSON) (src: backend/internal/server/respond.go#readJSON) (src: backend/internal/server/respond.go#decodeOptionalJSON) (src: backend/internal/server/respond.go#decodeJSONOr) (test: backend/internal/server/error_shape_test.go#TestDecodeJSON_OversizeIs413)
 
-**3. The error shape.** Every refusal is written by one function, which writes one envelope with a code and a message. (src: backend/internal/server/respond.go#Error)
+**3. The error shape.** Every refusal is written by one function, which writes one envelope with a code and a message. (src: backend/internal/server/respond.go#Error) That function is a thin name for `apierr.Write`, which the middleware calls directly, so a refusal from the router and one from a handler have the same shape. (src: backend/internal/apierr/apierr.go#Write) A fault is in the same envelope: `handleError` answers an error it does not recognise as `500 internal_error`, and a commit whose outcome is unknown as `500 outcome_unknown` (so a client does not retry it blindly). (src: backend/internal/server/respond.go#handleError)
 
 Concurrency is not part of this. There is no `ETag` or `If-Match` on `PATCH`, on purpose. (spec: DESIGN.md, section "One request policy")
 
