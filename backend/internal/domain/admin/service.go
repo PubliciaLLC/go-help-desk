@@ -1196,7 +1196,16 @@ func (s *Service) AutoAssignUserIDs(ctx context.Context) []uuid.UUID {
 // An unrecognised stored value falls back the same way rather than being
 // treated as "off", so a typo cannot silently disable scanning.
 func (s *Service) AttachmentScanPolicy(ctx context.Context, addrConfigured bool) antivirus.Policy {
-	p, _ := s.ReadAttachmentScanPolicy(ctx, addrConfigured)
+	p, err := s.ReadAttachmentScanPolicy(ctx, addrConfigured)
+	if err != nil {
+		// Display only: the derived default, as before the erroring reader
+		// existed, so the scan status keeps its branch. Uploads still refuse
+		// through ReadAttachmentScanPolicy.
+		if addrConfigured {
+			return antivirus.PolicyRequired
+		}
+		return antivirus.PolicyOff
+	}
 	return p
 }
 

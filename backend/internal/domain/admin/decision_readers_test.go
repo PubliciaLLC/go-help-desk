@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/antivirus"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 )
 
@@ -122,4 +123,25 @@ func TestReadAttachmentScanPolicy(t *testing.T) {
 		require.ErrorIs(t, err, fault)
 		require.Contains(t, err.Error(), admin.KeyAttachmentScanPolicy)
 	})
+}
+
+// The display wrapper keeps the derived default on a fault: the scan status
+// switches on the policy, and "" falls to a branch that says uploads are
+// accepted unscanned, which is false while uploads are refused.
+func TestAttachmentScanPolicyDisplayOnFault(t *testing.T) {
+	cases := []struct {
+		name           string
+		addrConfigured bool
+		want           antivirus.Policy
+	}{
+		{"no address derives off", false, antivirus.PolicyOff},
+		{"an address derives required", true, antivirus.PolicyRequired},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeAdminStore()
+			svc := admin.NewService(failingKeyStore{fakeAdminStore: f, key: admin.KeyAttachmentScanPolicy, err: errors.New("pq: the database is down")})
+			require.Equal(t, tc.want, svc.AttachmentScanPolicy(context.Background(), tc.addrConfigured))
+		})
+	}
 }
