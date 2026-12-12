@@ -153,13 +153,13 @@ writer that skips the code can break them.
 7. The database holds one copy row per account per ticket, whatever address the row uses: a second row for the same account under another address is refused by `ticket_ccs_ticket_user`. (test: backend/internal/database/migration_000079_ticket_ccs_test.go#TestMigration000079_UniqueLinkedAccountPerTicket)
 8. A copy's link cannot name a copy row on another ticket: the composite foreign key refuses it. (test: backend/internal/database/migration_000079_ticket_ccs_test.go#TestMigration000079_CompositeFKRefusesACCLinkToAnotherTicket)
 9. A staff-added copy row without the staff grant, and a read-only row without a grant, are refused by the CHECKs. (test: backend/internal/database/migration_000079_ticket_ccs_test.go#TestMigration000079_ChecksRefuseAStaffRowWithoutGrant) (test: backend/internal/database/migration_000079_ticket_ccs_test.go#TestMigration000079_ChecksRefuseReadOnlyWithoutGrant)
-10. Deleting a user removes that user's linked copy row, and the address's opt-out row survives the deletion. (test: backend/internal/database/migration_000079_ticket_ccs_test.go#TestMigration000079_OptOutSurvivesUserSoftDelete)
+10. A soft delete of a user keeps the linked copy row (inert, see `GetLinkedTicketCC`) and the address's opt-out row. A hard delete removes the copy row by cascade and keeps the opt-out row. (test: backend/internal/database/migration_000079_ticket_ccs_test.go#TestMigration000079_OptOutSurvivesUserSoftDelete)
 
 ## Flows
 
 The ticket's status moves, as the code allows them. Staff and admin change a status through
 `updateStatusInTx` (PATCH and MCP), `resolveInTx` (Resolve, resolve as duplicate), `close` and
-`Reopen`; a requester's or guest's reply and the auto-close sweep go through the same timestamp
+`Reopen`; a requester's, guest's or copy recipient's reply and the auto-close sweep go through the same timestamp
 rule. The full rule set, with the refusals, is in [[ticket-lifecycle]].
 
 ```mermaid
@@ -172,8 +172,8 @@ stateDiagram-v2
     Open --> Resolved : staff or admin status change, resolve, resolve as duplicate
     New --> Closed : admin status change or close
     Open --> Closed : admin status change or close
-    Resolved --> New : staff or admin status change; requester or guest reply in window, target New
-    Resolved --> Open : staff or admin status change; requester or guest reply in window, target custom
+    Resolved --> New : staff or admin status change; requester, guest or copy reply in window, target New
+    Resolved --> Open : staff or admin status change; requester, guest or copy reply in window, target custom
     Resolved --> Resolved : resolve with new notes
     Resolved --> Closed : auto-close sweep after the window, admin status change or close
     Closed --> New : status change or POST reopen, if closed_reopen_policy allows the role
@@ -185,8 +185,8 @@ Caption: the status moves the code allows, between four groups: New, Open (any a
 status, including In Progress, Pending and admin-made statuses), Resolved and Closed. Staff and
 admin may move a ticket between any of them by a status change; only an admin sets Closed by a
 status change (`CanTransitionStatus`) or by the close button (`Server.handleCloseTicket`); the
-auto-close sweep closes Resolved tickets with no actor check. A requester or guest moves a
-ticket only by a reply inside the reopen window, and only from Resolved to the reopen target
+auto-close sweep closes Resolved tickets with no actor check. A requester, a guest or a copy
+recipient moves a ticket only by a reply inside the reopen window, and only from Resolved to the reopen target
 status (New unless an administrator picked another; an unknown or inactive target falls back to
 New). Leaving Closed, by a status change, a resolve or `Reopen`, needs `closed_reopen_policy` to
 allow the actor's role (`forceReopenGate`, `CanForceReopen`), never a requester's. A move into an
@@ -328,7 +328,7 @@ which the file says invents history for API and MCP tickets). (src: backend/inte
   - `000053` moves open tickets (neither resolved nor closed) off a user who was deleted under 1.2.x, writes an `unassigned` audit entry for each with no actor. (src: backend/internal/database/migrations/000053_unassign_deleted_assignees.up.sql:26)
   - `000055` and `000056` backfill existing rows with a default, then drop the default. (src: backend/internal/database/migrations/000056_ticket_source_channel.up.sql:21)
 - **Queries**: `backend/queries/tickets.sql` (`CreateTicket`, `GetTicketByID`, `GetTicketByIDForUpdate` with `FOR UPDATE`, `GetTicketByTrackingNumber`, `UpdateTicket`, `UpdateTicketCTI`, `UnassignTicketsForUser`, `ListResolvedTicketsBefore`, `ListTicketsFiltered`, and the KPI queries). Store: `ticketstore` (`Store.Create`, `Store.Update`, `Store.GetByIDForUpdate`). (src: backend/queries/tickets.sql:35) (src: backend/internal/database/ticketstore/ticketstore.go#Store.Update)
-- **Writers**: `UpdateTicket` overwrites every mutable column the lifecycle code owns in one statement: subject, description, type, item, priority, status, assignees, resolution notes, the three timestamps, the SLA pause and reopen columns. It does not touch `category_id` (`UpdateTicketCTI` does), the reporter, the guest fields, the format or the channel. Every status door reads the row with `FOR UPDATE` first, so two writers serialise. (src: backend/queries/tickets.sql:16)
+- **Writers**: `UpdateTicket` overwrites every mutable column the lifecycle code owns in one statement: subject, description, type, item, priority, status, assignees, resolution notes, the three timestamps, the SLA pause and reopen columns. It does not touch `category_id` (`UpdateTicketCTI` does), the reporter, the guest fields, the format or the channel. Every status door reads the row with `FOR UPDATE` first, so two writers serialise. (src: backend/queries/tickets.sql:35) (src: backend/queries/tickets.sql:16)
 - **Lifecycle**: created with status New and no timestamps; the status moves as the diagram in Flows shows. `resolved_at` is stamped on entry to Resolved from any other status; a move from Resolved to Resolved keeps it when it is already set. Entry to Resolved also clears `closed_at`. Entry to Closed leaves `resolved_at` alone, and `closed_at` is stamped on entry to Closed only when it is not already set. Entry to any status that is neither Resolved nor Closed, New included, clears both `resolved_at` and `closed_at`. (src: backend/internal/domain/ticket/service.go#applyStatusTimestamps)
 - **Enforced by the database**: the reporter-or-guest rule; the type-category key; the enumerations; the non-negative counters; the unique tracking number; the foreign keys (including RESTRICT on category, group (from `000081`), item and status, and the `tickets.status_id` block on deleting a status in use).
 - **Enforced only by the application**: the status moves and their permissions (`CanTransitionStatus`, `CanAccessUpdate`); the timestamps' consistency with the status; the item-to-type check (`CTIIsCoherent`); the length caps (500 bytes for the subject, 50,000 bytes for the description, counted with `len()`); the rule that a closed ticket takes no requester reply. (src: backend/internal/domain/ticket/ticket.go#CanAccessUpdate) (src: backend/internal/domain/ticket/ticket.go#CanTransitionStatus)
@@ -344,7 +344,7 @@ deleted by the application; a correction is a new reply (DESIGN.md, section "Tic
 |---|---|---|---|---|---|
 | `id` | `uuid` | no | `gen_random_uuid()` | primary key | 000001 |
 | `ticket_id` | `uuid` | no | none | FK `tickets`, CASCADE | 000001 |
-| `author_id` | `uuid` | yes | none | FK `users`, SET NULL; null for a guest's reply | 000001 |
+| `author_id` | `uuid` | yes | none | FK `users`, SET NULL; null when no account wrote the reply: a guest's reply, or a copy recipient's reply by its link (`by_cc` true). (src: backend/internal/domain/ticket/actor.go#GuestActor) | 000001 |
 | `body` | `text` | no | none | none (50,000-byte cap, counted with `len()`, is in the application) | 000001 |
 | `internal` | `boolean` | no | `false` | none | 000001 |
 | `created_at` | `timestamptz` | no | `now()` | none | 000001 |
@@ -365,7 +365,7 @@ order keeps a gap at position 4. (src: backend/internal/database/migrations/0000
 - **Trigger**: `ticket_replies_body_tsv_trg`, `BEFORE INSERT OR UPDATE OF body`, runs `ticket_replies_body_tsv()`, which sets `body_tsv` to `to_tsvector('english', left(NEW.body, 50000))`. The reply-index fill sets `body_tsv` itself, and its update does not name `body`, so the trigger does not fire for it. (src: backend/internal/database/migrations/000062_reply_search.up.sql:36) (src: backend/internal/database/migrations/000062_reply_search.up.sql:44)
 - **Data-repair migrations**: none. The fill of `body_tsv` for old rows runs in the server after start-up (`replyindex`); a reply too long for a `tsvector` is stored with an empty `body_tsv` so the fill can move past it. (src: backend/internal/database/replyindex/replyindex.go#Preparer.fillRowsOneByOne)
 - **Queries**: `backend/queries/tickets.sql` (`CreateReply`, `ListReplies`); `backend/queries/ticket_reply_search.sql` (`ReplyMatchesForTickets`, `ReplySearchReady`). Store: `ticketstore.Store.CreateReply`. (src: backend/internal/database/ticketstore/ticketstore.go#Store.CreateReply)
-- **Lifecycle**: one insert per reply. A requester's reply on a Resolved ticket inside the reopen window also moves the ticket to the reopen target status in the same transaction. (src: backend/internal/domain/ticket/service.go#Service.addReply) A copy recipient's reply names its copy row and its side in the same insert, so `by_cc` is fixed when the reply is written. (src: backend/queries/tickets.sql:170)
+- **Lifecycle**: one insert per reply. A requester's, guest's or copy recipient's reply on a Resolved ticket inside the reopen window also moves the ticket to the reopen target status in the same transaction. (src: backend/internal/domain/ticket/service.go#Service.addReply) (src: backend/internal/domain/ticket/actor.go#Actor.RequesterSide) A copy recipient's reply names its copy row and its side in the same insert, so `by_cc` is fixed when the reply is written. (src: backend/queries/tickets.sql:170)
 - **Enforced by the database**: the foreign keys, the body-format CHECK, the `body_tsv` trigger.
 - **Enforced only by the application**: append-only (the database accepts `UPDATE` and `DELETE`; probe on the scratch database: an `UPDATE` of `body` succeeded). Internal notes are hidden from requesters in the read path (`VisibleReplies`). The 50,000-byte cap (`MaxReplyLength`, counted with `len()`), and the refusal of a reply body that is not valid UTF-8 or holds a NUL byte (`CheckReplyText`, `CheckFreeText`). (src: backend/internal/domain/ticket/service.go#CheckReplyText) (src: backend/internal/domain/ticket/ticket.go#VisibleReplies)
 - **Used by**: [[ticket-lifecycle]], [[ticket-search]], [[text-formatting]], [[requester-view-and-visibility]].
@@ -391,7 +391,7 @@ The rows are never deleted by the application.
 - **Triggers**: none.
 - **Data-repair migrations**: `000025` and `000028` read this table to rebuild timestamps; they do not write it.
 - **Queries**: `backend/queries/status_history.sql` (`CreateStatusHistoryEntry`, `ListTicketStatusHistory`); `backend/queries/statuses.sql#CountStatusHistoryByStatus`. Store: `ticketstore.Store.CreateStatusHistoryEntry`. (src: backend/internal/database/ticketstore/ticketstore.go#Store.CreateStatusHistoryEntry)
-- **Writers**: every status door writes a row in the same transaction as the ticket update: create (from no status), status change, Resolve and resolve as duplicate, Close and the auto-close sweep (both through the unexported `close`), Reopen, and a requester's or guest's reply that reopens. `created_at` is the time the application reads when it builds the row, not the column default `NOW()`. (src: backend/internal/domain/ticket/service.go#statusHistoryEntry)
+- **Writers**: every status door writes a row in the same transaction as the ticket update: create (from no status), status change, Resolve and resolve as duplicate, Close and the auto-close sweep (both through the unexported `close`), Reopen, and a requester's, guest's or copy recipient's reply that reopens. `created_at` is the time the application reads when it builds the row, not the column default `NOW()`. (src: backend/internal/domain/ticket/service.go#statusHistoryEntry)
 - **Enforced by the database**: the foreign keys. A status with a history row cannot be deleted, and neither can a user named as `changed_by_user_id`.
 - **Enforced only by the application**: a row is written for every change (no trigger does it). A repeat of the current status is recorded by some doors and not others: `close` skips a ticket already Closed and Resolve with unchanged notes writes nothing, but a status change (PATCH or MCP) to the status the ticket already holds writes a row from X to X, and Resolve with new notes writes a row from Resolved to Resolved. (src: backend/internal/domain/ticket/service.go#Service.updateStatusInTx) (test: backend/internal/domain/ticket/resolve_idempotency_test.go#TestResolve_DifferentNotesUpdateOnReResolve)
 - **Used by**: [[ticket-lifecycle]], [[ticket-model-and-statuses]], [[data-audit]].

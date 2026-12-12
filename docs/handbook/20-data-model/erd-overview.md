@@ -23,8 +23,9 @@ not shown here; each table's columns are in its group note (see [[moc-data-model
 **Spec:** `DESIGN.md`, section "Data Model" describes tickets in prose; it has no diagram.
 The foreign keys through `000076` were read from the catalogue of a database built from all up
 migrations (`pg_constraint`) and cross-checked against the migration that adds each one. The seven
-keys that `000079` adds were read from its migration text at this pin, and the constraint names
-are the names PostgreSQL gives an unnamed inline `REFERENCES`.
+keys that `000079` adds were read from its migration text at this pin. Six of the constraint names
+are the names PostgreSQL gives an unnamed inline `REFERENCES`; `guest_access_tokens_cc_fk` is named
+in the migration. All seven match the catalogue.
 
 ## Scope
 
