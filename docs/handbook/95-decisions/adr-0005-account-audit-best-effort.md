@@ -39,7 +39,7 @@ An account-recovery change commits first. Its audit entry is then written in a s
 
 The detached write covers these entries:
 
-- `mfa_reset`, from `Service.ResetMFA`.
+- `mfa_reset`, from `Service.ResetMFA`. The server console's `reset-factors` command writes the same action itself, with no actor and `source: cli`, after `ClearFactors` returns; a failed write is logged and the command still succeeds. (src: backend/cmd/server/resetfactors.go#resetFactors)
 - `password_reset_by_admin`, from `Service.AdminResetPassword` (and `Service.AdminSetPassword`, which calls it).
 - `passkey_removed_by_admin`, from `Service.AdminRemovePasskey`.
 - `passkey_clone_suspected`, from `Service.RecordPasskeyCloneSuspected`, with no actor.
