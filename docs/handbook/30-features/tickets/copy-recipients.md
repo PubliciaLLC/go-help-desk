@@ -557,6 +557,8 @@ Their subjects use `backend/internal/server/notify/templates.go#subjectRef`.
 
 > [!question] The words of three refusals differ from DESIGN. The neutral `422 cc_address_unavailable`: DESIGN gives "That address cannot be added as a copy recipient. Ask the help desk if you need it added."; the code sends "that address cannot be copied". `409 cc_limit`: DESIGN gives "This ticket already has the most copy recipients it can have (10)."; the code sends "the ticket has the most copies it can have". `400 bad_request` for a `.invalid` address: DESIGN gives "that address cannot receive email (.invalid is a reserved domain)"; the code sends "that is not an address that can be copied". On the two add routes each code text is prefixed "adding copies: " (`backend/internal/domain/ticket/cc_service.go#ErrCCAddressUnavailable`, `#ErrCCLimit`, `#ErrCCInvalidAddress`). Owner to rule which words are the product's.
 
+> [!question] DESIGN gives the extra line on a link that no longer works as "If you have an account with the address this link was sent to, sign in to see the ticket." The page says "If you were copied on this ticket, Sign in to open it." (`frontend/src/pages/GuestTicketViewPage.tsx#BadLink`). Owner to rule which words are the product's.
+
 ## Questions for the owner
 
 Every question the chapter raises is a `> [!question]` callout, placed where it arises. This index
@@ -586,3 +588,4 @@ Under Open questions, numbered in the order they appear there:
 7. Which mail subjects are the product's.
 8. Whether the relation picker offers "All".
 9. Which refusal words are the product's.
+10. Which words the bad-link card uses.
