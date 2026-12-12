@@ -223,7 +223,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/domain/ticket/guesttoken.go` | [[adr-0008-secrets-stored-as-hashes]], [[copy-recipients]], [[data-instance-and-misc]], [[guest-access]], [[ticket-lifecycle]] |
 | `backend/internal/domain/ticket/list_result.go` | [[ticket-list-views-and-filters]], [[ticket-search]] |
 | `backend/internal/domain/ticket/reply_match.go` | [[ticket-search]] |
-| `backend/internal/domain/ticket/reply_rules.go` | [[adr-0013-viewer-layer]], [[ticket-model-and-statuses]], [[viewer-layer]] |
+| `backend/internal/domain/ticket/reply_rules.go` | [[adr-0013-viewer-layer]], [[copy-recipients]], [[ticket-model-and-statuses]], [[viewer-layer]] |
 | `backend/internal/domain/ticket/requester_view.go` | [[attachment-upload-and-storage]], [[copy-recipients]], [[follow-ups-and-linked-tickets]], [[requester-view-and-visibility]], [[text-formatting]], [[ticket-submission-by-role]], [[viewer-layer]] |
 | `backend/internal/domain/ticket/scope.go` | [[groups-and-scope]], [[requester-view-and-visibility]], [[ticket-list-views-and-filters]] |
 | `backend/internal/domain/ticket/service.go` | [[adr-0002-close-skips-transition-check]], [[adr-0023-closed-is-terminal]], [[attachment-download-only]], [[attachment-upload-and-storage]], [[copy-recipients]], [[cti-classification]], [[cti-linked-groups]], [[data-attachments]], [[follow-ups-and-linked-tickets]], [[text-formatting]], [[ticket-lifecycle]], [[ticket-model-and-statuses]], [[ticket-submission-by-role]] |
@@ -250,7 +250,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/middleware/*.go` | [[error-codes]] |
 | `backend/internal/middleware/actorlimit.go` | [[adr-0011-rate-limits-in-database]], [[api-keys]], [[mcp-server]], [[rate-limits]] |
 | `backend/internal/middleware/auth.go` | [[accepted-risks]], [[adr-0006-sessions-are-server-rows]], [[adr-0009-credentials-follow-owner]], [[adr-0017-route-policy-table]], [[api-keys]], [[auth-methods-and-scopes]], [[authn-overview]], [[credential-lifecycle]], [[data-credentials]], [[mcp-server]], [[mfa-totp]], [[oauth-clients-and-service-users]], [[passkey-required-roles]], [[request-policy]], [[secrets-and-crypto]], [[sessions-and-jwt]] |
-| `backend/internal/middleware/cleanup_gate.go` | [[authn-overview]], [[sessions-and-jwt]] |
+| `backend/internal/middleware/cleanup_gate.go` | [[authn-overview]], [[copy-recipients]], [[sessions-and-jwt]] |
 | `backend/internal/middleware/connection.go` | [[adr-0021-mcp-connections-oauth-pkce]], [[auth-methods-and-scopes]], [[authn-overview]], [[data-mcp-connections]], [[mcp-connections]] |
 | `backend/internal/middleware/credential.go` | [[viewer-layer]] |
 | `backend/internal/middleware/guestauth.go` | [[auth-methods-and-scopes]], [[authn-overview]], [[guest-access]], [[viewer-layer]] |
@@ -274,7 +274,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/server/attachment_storage.go` | [[attachment-upload-and-storage]] |
 | `backend/internal/server/audit_names.go` | [[audit]] |
 | `backend/internal/server/cc_mail.go` | [[copy-recipients]] |
-| `backend/internal/server/cleanup_gate.go` | [[accepted-risks]], [[authn-overview]], [[request-lifecycle]], [[sessions-and-jwt]], [[threat-model]] |
+| `backend/internal/server/cleanup_gate.go` | [[accepted-risks]], [[authn-overview]], [[copy-recipients]], [[request-lifecycle]], [[sessions-and-jwt]], [[threat-model]] |
 | `backend/internal/server/connections.go` | [[error-codes]], [[mcp-connections]], [[oauth-and-well-known]], [[rate-limits]] |
 | `backend/internal/server/credentials_audit.go` | [[audit]], [[data-credentials]], [[oauth-clients-and-service-users]], [[webhooks]] |
 | `backend/internal/server/doors.go` | [[adr-0013-viewer-layer]], [[copy-recipients]], [[cti-classification]], [[cti-linked-groups]], [[follow-ups-and-linked-tickets]], [[requester-view-and-visibility]], [[threat-model]], [[ticket-lifecycle]], [[ticket-list-views-and-filters]], [[ticket-submission-by-role]], [[viewer-layer]] |
@@ -326,7 +326,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/server/handler_site_icon.go` | [[branding-and-site-icon]], [[headers-and-csp]], [[xss-and-content]] |
 | `backend/internal/server/handler_sla.go` | [[sla-tracking]] |
 | `backend/internal/server/handler_tags.go` | [[tags]] |
-| `backend/internal/server/handler_tickets.go` | [[adr-0002-close-skips-transition-check]], [[adr-0022-replies-append-only]], [[api-conventions]], [[cti-classification]], [[cti-linked-groups]], [[follow-ups-and-linked-tickets]], [[followers-and-activity]], [[mcp-server]], [[requester-view-and-visibility]], [[ticket-lifecycle]], [[ticket-list-views-and-filters]], [[ticket-model-and-statuses]], [[ticket-search]], [[ticket-submission-by-role]] |
+| `backend/internal/server/handler_tickets.go` | [[adr-0002-close-skips-transition-check]], [[adr-0022-replies-append-only]], [[api-conventions]], [[copy-recipients]], [[cti-classification]], [[cti-linked-groups]], [[follow-ups-and-linked-tickets]], [[followers-and-activity]], [[mcp-server]], [[requester-view-and-visibility]], [[ticket-lifecycle]], [[ticket-list-views-and-filters]], [[ticket-model-and-statuses]], [[ticket-search]], [[ticket-submission-by-role]] |
 | `backend/internal/server/mcp_challenge.go` | [[data-mcp-connections]], [[mcp-connections]] |
 | `backend/internal/server/mcp_list_parity_test.go` | [[parity-harness]], [[parity-matrix]] |
 | `backend/internal/server/mcp_origin.go` | [[adr-0018-one-request-policy]], [[mcp-server]], [[request-policy]] |
@@ -521,9 +521,11 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/lib/auditDoors.ts` | [[audit]] |
 | `frontend/src/lib/auditSearch.ts` | [[audit]] |
 | `frontend/src/lib/branding.ts` | [[branding-and-site-icon]] |
+| `frontend/src/lib/ccLink.ts` | [[copy-recipients]] |
 | `frontend/src/lib/ctiDescription.ts` | [[cti-classification]] |
 | `frontend/src/lib/dashboard.ts` | [[dashboard]] |
 | `frontend/src/lib/format.ts` | [[dashboard]], [[kpi-reports]] |
+| `frontend/src/lib/guestReplyLabel.ts` | [[copy-recipients]] |
 | `frontend/src/lib/kpi.ts` | [[kpi-reports]] |
 | `frontend/src/lib/markdown*.ts` | [[markdown-pipeline]] |
 | `frontend/src/lib/markdown*.tsx` | [[markdown-pipeline]] |
@@ -541,6 +543,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/lib/reauth.ts` | [[api-client-and-data]], [[fresh-proof-reauth]], [[state-stores]] |
 | `frontend/src/lib/redirectAllowList.test.ts` | [[routing-and-guards]] |
 | `frontend/src/lib/redirectAllowList.ts` | [[routing-and-guards]] |
+| `frontend/src/lib/replyByline.ts` | [[copy-recipients]] |
 | `frontend/src/lib/returnTo.test.ts` | [[routing-and-guards]] |
 | `frontend/src/lib/returnTo.ts` | [[api-client-and-data]], [[routing-and-guards]], [[state-stores]] |
 | `frontend/src/lib/saveFile.ts` | [[kpi-reports]] |
@@ -567,7 +570,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/pages/ReportsPage.tsx` | [[kpi-reports]] |
 | `frontend/src/pages/SetupPage.tsx` | [[setup-and-first-run]] |
 | `frontend/src/pages/TicketDetailPage.tsx` | [[api-client-and-data]], [[small-screens]], [[ticket-lifecycle]] |
-| `frontend/src/pages/TicketListPage.tsx` | [[api-client-and-data]], [[small-screens]], [[ticket-list-views-and-filters]], [[ticket-search]] |
+| `frontend/src/pages/TicketListPage.tsx` | [[api-client-and-data]], [[copy-recipients]], [[small-screens]], [[ticket-list-views-and-filters]], [[ticket-search]] |
 | `frontend/src/pages/admin/**` | [[fe-pages-admin]] |
 | `frontend/src/pages/admin/AdminAuditPage.tsx` | [[audit]] |
 | `frontend/src/pages/admin/CannedResponsesPage.tsx` | [[canned-responses]] |
@@ -579,6 +582,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/pages/admin/settings/**` | [[settings-shell-and-drafts]], [[settings]] |
 | `frontend/src/pages/admin/settings/BrandingSettingsPage.tsx` | [[branding-and-site-icon]] |
 | `frontend/src/pages/admin/settings/ConnectionsSwitchOff.tsx` | [[mcp-connections]] |
+| `frontend/src/pages/admin/settings/GuestPositionGroup.tsx` | [[copy-recipients]] |
 | `frontend/src/pages/admin/settings/sections/ConnectedAppsOrgSection.tsx` | [[mcp-connections]] |
 | `frontend/src/pages/admin/settings/sections/IconSection.tsx` | [[branding-and-site-icon]] |
 | `frontend/src/pages/admin/settings/sections/IdentitySection.tsx` | [[branding-and-site-icon]] |
