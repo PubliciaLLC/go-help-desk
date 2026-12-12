@@ -279,6 +279,10 @@ Reply labels and shapes
 94. A reply answered on a link (the guest's or a copy's) carries `id`, `body`, `body_format`, `created_at`, `from_you` and `side`, and no name. `side` says who wrote the reply, from the viewer's seat: `you` (the viewer's own words, and the only case where `from_you` is true), `requester`, `copy` (another copy's words) or `support`. (src: backend/internal/domain/ticket/requester_view.go#guestSide) (src: backend/internal/domain/ticket/requester_view.go#replyView)
 95. The ticket page labels a reply that a copy wrote. Staff see "Copy recipient (address)". The copy who wrote it sees "You". Another copy sees "Another copy recipient", and a requester sees "Copy recipient". A linked copy's account name goes first, as "Name · label". On a link the labels are "You", "The requester", "Another copy recipient" and "Support". (src: frontend/src/lib/replyByline.ts#replyByline) (src: frontend/src/lib/guestReplyLabel.ts#guestReplyLabel)
 
+Guest copy routes
+
+96. The three guest copy routes are on the restricted-session allow-list by exact entry: `GET /api/v1/guest/ccs`, `POST /api/v1/guest/ccs`, and the prefix `DELETE /api/v1/guest/ccs/*`. A copy's link therefore works in a browser whose session is restricted. A route that is not on the list is refused with `403 mfa_cleanup_required` in a restricted session. (src: backend/internal/server/cleanup_gate.go#cleanupOnlyAllow) (src: backend/internal/middleware/cleanup_gate.go#CleanupOnlyGate) (test: backend/internal/server/handler_guest_cc_link_test.go#TestCCLink_WorksWithRestrictedCookie)
+
 ## Edge cases
 
 1. A requester adds an address that another copy of the ticket already holds: the answer is `200` with the existing row, and nothing is written. (test: backend/internal/domain/ticket/cc_service_test.go#TestAddCCs_RequesterReAddChangesNothing)
