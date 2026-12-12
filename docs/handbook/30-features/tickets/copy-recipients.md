@@ -294,8 +294,8 @@ Copies at creation
 
 ## Edge cases
 
-1. A requester adds an address that another copy of the ticket already holds: the answer is `200` with the existing row, and nothing is written. (test: backend/internal/domain/ticket/cc_service_test.go#TestAddCCs_RequesterReAddChangesNothing)
-2. A requester adds a second address for an account that is already a copy under its first address: `200` with the existing row. (test: backend/internal/domain/ticket/cc_service_test.go#TestAddCCs_LinkedAccountUnderNewAddressIsAlreadyThere)
+1. A requester adds an address that another copy of the ticket already holds: the answer is `200` with the copy list, in the caller's shape, and nothing is written. (test: backend/internal/domain/ticket/cc_service_test.go#TestAddCCs_RequesterReAddChangesNothing)
+2. A requester adds a second address for an account that is already a copy under its first address: `200` with the copy list, in the caller's shape, and nothing new is written. (test: backend/internal/domain/ticket/cc_service_test.go#TestAddCCs_LinkedAccountUnderNewAddressIsAlreadyThere)
 3. An add that would take the ticket past its cap is refused whole with `409 cc_limit`, and no row is written. (test: backend/internal/domain/ticket/cc_service_test.go#TestAddCCs_CapCountsNewRows)
 4. A requester adds an address whose per-day allowance is spent: the answer is the neutral `422 cc_address_unavailable`, and the hourly unit stays spent. (test: backend/internal/domain/ticket/cc_service_test.go#TestAddCCs_PerAddressDayIsTheNeutral422)
 5. The create is cancelled before it commits: the address's day unit is given back. (test: backend/internal/domain/ticket/cc_cancel_test.go#TestCreate_CancelledCreateGivesTheAddressDayBack)
@@ -307,7 +307,7 @@ Copies at creation
 11. A copy's link on a guest's ticket in Copy recipients only answers the generic `404`. (test: backend/internal/server/handler_guest_cc_link_test.go#TestCCLink_OnGuestTicketNeedsSubmission)
 12. A copy's upload through a read-only row is refused, and nothing is stored. (test: backend/internal/server/handler_attachments_cc_test.go#TestUploadAttachment_ReadOnlyCopyIs403AndStoresNothing)
 13. A guest's create that names copies is refused with `ErrForbidden`, because a guest has no account to charge the copy budgets to. The public form has no copy field. (src: backend/internal/domain/ticket/service.go#Service.create)
-    > [!question] No test pins this. The refusal is in `Service.create`, and the public route has no copy field; the signed-in create route is pinned by `TestCreateTicket_CopiesAreTheRequestersAndOffIs403` only for requesters.
+    No test pins the guest case. The refusal is in `Service.create`, and the public route has no copy field; the signed-in create route is pinned by `TestCreateTicket_CopiesAreTheRequestersAndOffIs403` only for requesters. This is a gap in the tests, not a difference from DESIGN.
 14. A staff member copied outside their scope gets the copy's view of the ticket, and a staff-only action answers `403`. (test: backend/internal/server/ticket_cc_access_test.go#TestCCPersona_StaffCopyGetsTheCopyViewAndNoPower)
 
 ## Flows
