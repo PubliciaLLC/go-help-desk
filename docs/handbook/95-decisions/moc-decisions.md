@@ -11,7 +11,7 @@ aliases: []
 
 Architecture decision records (ADRs). Each ADR states its decision status in its body. Every ADR is **Proposed** until the owner marks it Accepted; no author or reviewer may set Accepted (see [[conventions#Status values]]).
 
-Every note below is listed in [[note-inventory]]. The candidate list that feeds later ADRs lives in the meta folder.
+Every note below is listed in [[note-inventory]].
 
 ## Index
 

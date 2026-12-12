@@ -250,4 +250,5 @@ None. The attempt count (3) and the pause (10 to 50 ms) are constants, not setti
 > unretried. A deadlock in any of them is returned to the caller.
 
 > [!question] `.claude/CLAUDE.md` describes `ticket.Atomic` as taking "a `Store` and an
-> `audit.Store`"; the callback also takes `*notification.Changes`. The code shape is the one described here.
+> `audit.Store`"; the callback also takes
+> `*notification.Changes`. The code shape is the one described here.

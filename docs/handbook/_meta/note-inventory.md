@@ -20,7 +20,7 @@ of content are listed by [[home]]); **wp** (work package that writes it; `A1; B4
 created the stub and B4 completes it); **model** (who writes it); **type** (frontmatter
 `type` it will carry); **status** (its frontmatter status; `planned` if not yet written).
 
-Decision records beyond ADR-0004 get a row each when they are written. The triage that named ADR-0005 to ADR-0028 was removed in WP0 (OD8).
+Decision records beyond ADR-0004 get a row each when they are written. The triage that named ADR-0005 to ADR-0028 was removed from the repository (see the commit history of `_meta/`).
 Review records are not kept in the repository; the pull request body holds them (conventions, Review protocol).
 
 | note | folder | moc | wp | model | type | status |

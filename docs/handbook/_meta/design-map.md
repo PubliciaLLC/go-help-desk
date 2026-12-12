@@ -199,7 +199,7 @@ Judgement calls a reviewer may want to change (each still maps to a planned note
 - `Tech Stack` (line 30) has no dedicated note. It maps to [[system-context]].
 - `Other protections` (line 6394) and `Small items` (under API hardening) are catch-alls that cover several features. They map to [[threat-model]] and [[request-policy]] respectively.
 - The container headings `Data Model`, `Submission, Attachments and Small Screens` and `API` map to their area maps of content ([[moc-data-model]], [[moc-features]], [[moc-api]]), because each has no body of its own.
-- `Decisions taken without the owner` (under `Settings pages under System`) maps to [[settings]]. No note records each decision it lists yet (the candidate list that named them was removed in WP0).
+- `Decisions taken without the owner` (under `Settings pages under System`) maps to [[settings]]. No note records each decision it lists yet (the candidate list that named them was removed from the repository).
 
 ## Counts
 
