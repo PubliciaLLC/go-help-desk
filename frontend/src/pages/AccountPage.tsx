@@ -1,4 +1,5 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { isAxiosError } from 'axios'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { KeyRoundIcon, SmartphoneIcon, LockIcon, LogOutIcon, TrashIcon } from 'lucide-react'
 import { changePassword, enrollMFAStart, enrollMFAConfirm, verifyMFA } from '@/api/auth'
@@ -6,12 +7,17 @@ import { revokeAllSessions } from '@/api/sessions'
 import {
   addPasskey,
   listPasskeys,
+  prepareRegistration,
+  registrationUsable,
   removePasskey,
   signInWithPasskey,
   browserSupportsPasskeys,
   wasCancelled,
+  REGISTRATION_MAX_AGE_MS,
   type Passkey,
+  type PreparedRegistration,
 } from '@/api/passkeys'
+import type { PasskeyAddResult } from '@/api/types'
 import { extractError, extractErrorCode } from '@/api/client'
 import { Layout } from '@/components/Layout'
 import { Badge } from '@/components/ui/badge'
@@ -398,6 +404,10 @@ function PasskeyRow({ p, onRemove }: { p: Passkey; onRemove: (p: Passkey) => voi
 }
 
 type Flags = { sessions: boolean; apps: boolean }
+// The panel shown after a step-up, until the passkey is added (#632). prepared
+// is null while nothing usable is held: "Prepare again" fetches, and the next
+// click creates.
+type AfterVerify = { prepared: PreparedRegistration | null; preparing: boolean }
 const NO_FLAGS: Flags = { sessions: false, apps: false }
 
 function PasskeySection() {
@@ -417,32 +427,138 @@ function PasskeySection() {
 
   const passkeys = useQuery({ queryKey: ['passkeys'], queryFn: listPasskeys, enabled: supported })
 
-  const add = useMutation({
-    mutationFn: () => addPasskey(name.trim(), ...flagArgs({ disconnectApps: addApps })),
-    onSuccess: (res) => {
-      // The list as it was before this key: the account's first factor if it
-      // held no key and no authenticator. A first factor ends the sessions that
-      // did not use a second step; a later add ends none.
-      const first = !user?.mfa_enabled && (passkeys.data ?? []).length === 0
-      notice.show({
-        change: 'added', first, from: '', sessionsEnded: res.sessions_ended, sessionsBox: false, lastFactor: false,
-        appsEnded: addApps && apps.list.length > 0,
-      })
-      setName('')
-      setAddApps(false)
-      // A passkey is a way to confirm it is you: the notice has done its job.
-      if (user?.needs_backup_factor) setUser({ ...user, needs_backup_factor: false })
-      qc.invalidateQueries({ queryKey: ['passkeys'] })
-    },
-    onError: (err) => {
-      if (stepUp.offer(err, () => add.mutate())) return
-      // Dismissing the browser's prompt is a choice, not a failure. Showing
-      // "The operation either timed out or was not allowed" for it reads as
-      // something being broken.
-      if (wasCancelled(err)) return
+  // ── Adding a passkey (#632) ───────────────────────────────────────────────
+  // Adding a key ends in navigator.credentials.create, and Safari refuses that
+  // prompt unless it is started from a click. So after a step-up the page does
+  // not add by itself: it fetches the options once, here, and waits for a click.
+  // Nothing is fetched on page load or on a timer.
+  const [afterVerify, setAfterVerify] = useState<AfterVerify | null>(null)
+  const [adding, setAdding] = useState(false)
+  const panelButton = useRef<HTMLButtonElement>(null)
+  const [, setExpiry] = useState(0)
+  const prepared = afterVerify?.prepared ?? null
+  const usable = prepared !== null && registrationUsable(prepared)
+
+  // Re-renders when the held options expire, so the label turns to "Prepare
+  // again" without anyone clicking. It sends nothing; the click checks again.
+  useEffect(() => {
+    if (!prepared) return
+    const t = setTimeout(
+      () => setExpiry((n) => n + 1),
+      Math.max(0, prepared.fetchedAt + REGISTRATION_MAX_AGE_MS + 1 - Date.now()),
+    )
+    return () => clearTimeout(t)
+  }, [prepared])
+
+  // Focus moves to the button once it can be used, and the panel says so. It
+  // moves back to the button after a refusal too, because the button is
+  // disabled while the browser is asked and loses focus then.
+  const panelReady = afterVerify !== null && !afterVerify.preparing
+  const [refocus, setRefocus] = useState(0)
+  useEffect(() => {
+    if (panelReady) panelButton.current?.focus()
+  }, [panelReady, refocus])
+
+  // The one fetch of the options: after a step-up, or on "Prepare again".
+  async function prepare() {
+    setError('')
+    setAfterVerify({ prepared: null, preparing: true })
+    try {
+      setAfterVerify({ prepared: await prepareRegistration(), preparing: false })
+    } catch (err) {
+      if (stepUp.offer(err, () => void prepare())) {
+        setAfterVerify(null)
+        return
+      }
+      setAfterVerify({ prepared: null, preparing: false })
       setError(extractError(err))
-    },
-  })
+    }
+  }
+
+  function addSucceeded(res: PasskeyAddResult) {
+    // The list as it was before this key: the account's first factor if it
+    // held no key and no authenticator. A first factor ends the sessions that
+    // did not use a second step; a later add ends none.
+    const first = !user?.mfa_enabled && (passkeys.data ?? []).length === 0
+    notice.show({
+      change: 'added', first, from: '', sessionsEnded: res.sessions_ended, sessionsBox: false, lastFactor: false,
+      appsEnded: addApps && apps.list.length > 0,
+    })
+    setName('')
+    setAddApps(false)
+    // A passkey is a way to confirm it is you: the notice has done its job.
+    if (user?.needs_backup_factor) setUser({ ...user, needs_backup_factor: false })
+    void qc.invalidateQueries({ queryKey: ['passkeys'] })
+  }
+
+  // Adds from the form, or from the panel's button. With held options the
+  // browser is asked before anything is awaited: addPasskey calls create on
+  // its first line, so the click's user gesture is still live.
+  function add(fromPanel: boolean) {
+    if (afterVerify?.preparing) return
+    setError('')
+    // Checked now, not at render: a rotation elsewhere on the page does not re-render this section.
+    const held = prepared && registrationUsable(prepared) ? prepared : undefined
+    if (fromPanel && !held) {
+      void prepare()
+      return
+    }
+    const addFlags = flagArgs({ disconnectApps: addApps })
+    setAdding(true)
+    if (!held) {
+      void addPlain(addFlags[0] ?? {})
+      return
+    }
+    void settle(addPasskey(name.trim(), addFlags[0] ?? {}, held), held, afterVerify !== null)
+  }
+
+  // A plain add: the options are fetched inside the click, as they always were.
+  // If a "Confirm it's you" proof was needed to fetch them, the browser is not
+  // asked in this gesture (Safari would refuse it): the options are held and the
+  // panel asks for one more click (#632).
+  async function addPlain(opts: { disconnectApps?: boolean }) {
+    let fetched: PreparedRegistration
+    try {
+      fetched = await prepareRegistration()
+    } catch (err) {
+      setAdding(false)
+      if (!stepUp.offer(err, () => void prepare())) setError(extractError(err))
+      return
+    }
+    if (fetched.proved) {
+      setAdding(false)
+      setAfterVerify({ prepared: fetched, preparing: false })
+      return
+    }
+    await settle(addPasskey(name.trim(), opts, fetched), undefined, false)
+  }
+
+  async function settle(attempt: Promise<PasskeyAddResult>, held: PreparedRegistration | undefined, panelShowing: boolean) {
+    try {
+      addSucceeded(await attempt)
+      setAfterVerify(null)
+    } catch (err) {
+      if (stepUp.offer(err, () => void prepare())) {
+        setAfterVerify(null)
+        return
+      }
+      // Finish was sent, so the server took the staged challenge: it is spent.
+      // A browser refusal never reached finish, so the same options still stand.
+      if (held && isAxiosError(err)) setAfterVerify({ prepared: null, preparing: false })
+      // Dismissing the browser's prompt is a choice, not a failure. On the plain
+      // path there is nothing to say; from the panel, say the key was not made.
+      if (wasCancelled(err)) {
+        if (panelShowing) {
+          setError("The browser didn't create the passkey. Try again.")
+          setRefocus((n) => n + 1)
+        }
+        return
+      }
+      setError(extractError(err))
+    } finally {
+      setAdding(false)
+    }
+  }
 
   const remove = useMutation({
     mutationFn: ({ p, f }: { p: Passkey; f: Flags }) =>
@@ -548,8 +664,7 @@ function PasskeySection() {
         className="mt-4 flex flex-wrap items-end gap-2 border-t pt-4"
         onSubmit={(e) => {
           e.preventDefault()
-          setError('')
-          add.mutate()
+          add(false)
         }}
       >
         <div className="min-w-[12rem] flex-1">
@@ -568,10 +683,44 @@ function PasskeySection() {
             <AppsBox apps={apps.list} checked={addApps} onChange={setAddApps} />
           </div>
         )}
-        <Button type="submit" disabled={add.isPending}>
-          {add.isPending ? 'Waiting for your key…' : 'Add a passkey'}
+        <Button type="submit" disabled={adding || !!afterVerify?.preparing}>
+          {adding ? 'Waiting for your key…' : 'Add a passkey'}
         </Button>
       </form>
+      {/* The status line stays mounted, so the panel's text arrives as a change to
+          a live region rather than as new content (#632). */}
+      <div className={afterVerify ? 'mt-4 space-y-2 rounded-md border border-success-border bg-success-soft p-3' : undefined}>
+        <p role="status" className="text-xs text-fg-soft">
+          {afterVerify
+            ? afterVerify.preparing
+              ? 'Verified. Getting the passkey ready…'
+              : usable
+                ? 'You are verified. Click the button to add the passkey.'
+                : 'That took too long, or something changed on this page. Prepare the passkey again, then add it.'
+            : ''}
+        </p>
+        {afterVerify && (
+          <div className="flex gap-2">
+            <Button
+              ref={panelButton}
+              type="button"
+              disabled={afterVerify.preparing || adding}
+              onClick={() => add(true)}
+            >
+              {adding
+                ? 'Waiting for your key…'
+                : afterVerify.preparing
+                  ? 'Getting ready…'
+                  : usable
+                    ? 'Verified, add the passkey'
+                    : 'Prepare again'}
+            </Button>
+            <Button type="button" variant="ghost" size="sm" disabled={adding} onClick={() => setAfterVerify(null)}>
+              Cancel
+            </Button>
+          </div>
+        )}
+      </div>
       <Notice kind="error">{error}</Notice>
       {notice.outcome && <FactorChangeNotice outcome={notice.outcome} />}
       {stepUp.panel}

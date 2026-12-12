@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from 'axios'
-import { api } from './client'
+import { api, rotationCount } from './client'
 import { reauth } from '@/lib/reauth'
 
 // H1/H2 step-up. A 403 `reauth_required` opens the dialog once and, when the
@@ -401,6 +401,26 @@ describe('401 after a proof', () => {
     await expect(api.get('/tickets')).rejects.toBeDefined()
     expect(calls.filter((c) => c.url === '/tickets')).toHaveLength(1)
     expect(assigned).toBe('/login')
+  })
+})
+
+describe('rotationCount', () => {
+  it('rises once per settled rotating call, success or refusal, and not for other calls', async () => {
+    serve((_c, n) => {
+      if (n === 1) return { status: 200, data: {} }
+      if (n === 2) return refused('mfa_required')
+      return { status: 200, data: [] }
+    })
+    const before = rotationCount()
+
+    await api.post('/me/passkeys/register/start')
+    expect(rotationCount()).toBe(before + 1)
+
+    await expect(api.post('/me/passkeys/register/start')).rejects.toBeTruthy()
+    expect(rotationCount()).toBe(before + 2)
+
+    await api.get('/me/passkeys')
+    expect(rotationCount()).toBe(before + 2)
   })
 })
 

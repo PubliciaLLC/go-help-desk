@@ -18,7 +18,9 @@ vi.mock('@tanstack/react-router', () => ({
 }))
 vi.mock('@/api/passkeys', async (orig) => {
   const actual = await orig<typeof import('@/api/passkeys')>()
-  return { ...actual, listPasskeys: vi.fn().mockResolvedValue([]), addPasskey: vi.fn().mockResolvedValue({ sessions_ended: 0 }), browserSupportsPasskeys: vi.fn(() => true) }
+  // A plain add fetches the options first (#632); no network here.
+  const prepared = async () => ({ options: {} as PublicKeyCredentialCreationOptions, fetchedAt: Date.now(), rotation: 0, proved: false })
+  return { ...actual, listPasskeys: vi.fn().mockResolvedValue([]), addPasskey: vi.fn().mockResolvedValue({ sessions_ended: 0 }), prepareRegistration: vi.fn(prepared), browserSupportsPasskeys: vi.fn(() => true) }
 })
 vi.mock('@/hooks/useSiteBranding', () => ({ useSiteBranding: () => ({ name: 'Help Desk', logoURL: null }) }))
 
@@ -85,7 +87,7 @@ describe('the notice after the person has done what it asks', () => {
     await userEvent.type(await screen.findByLabelText('Name this key'), 'Laptop')
     await userEvent.click(screen.getByRole('button', { name: 'Add a passkey' }))
 
-    await waitFor(() => expect(addPasskey).toHaveBeenCalledWith('Laptop'))
+    await waitFor(() => expect(addPasskey).toHaveBeenCalledWith('Laptop', {}, expect.anything()))
     await waitFor(() => expect(screen.queryByText(NOTICE)).toBeNull())
     expect(useAuthStore.getState().user?.needs_backup_factor).toBe(false)
   })

@@ -80,6 +80,7 @@ Not applicable: the tests hold their own fixtures in `frontend/e2e/mock.ts` and 
 5. The sandboxed HTML preview of an email template is not blocked by the page's policy, and runs nothing. (test: frontend/e2e-csp/email-template-preview.spec.ts#"the sandboxed preview is not blocked by the page policy, and runs nothing")
 6. A hostile post is formatted in the worker under the CSP, and the output degrades to plain text. (test: frontend/e2e-csp/worker-under-csp.spec.ts#"hostile input still degrades to plain text under the CSP")
 7. A post that runs over its time budget is shown as written, its worker is terminated, and the next post formats. (test: frontend/e2e/markdown-dos.spec.ts#"a post that overruns the time budget is shown as written, its worker is terminated, and the next post formats")
+8. `passkey-step-up.spec.ts` runs only in Chromium: it skips other browsers, because its CDP virtual authenticator is Chromium-only. It goes in by `localhost` and not `127.0.0.1`, because a WebAuthn relying-party id cannot be an IP address. It checks the Account page's click-to-add after a step-up: no options request on load, one after the proof, and the key created by the click. (spec: DESIGN.md, section "Passkeys (WebAuthn)")
 
 ## Flows
 
@@ -147,15 +148,15 @@ Not applicable.
 
 ## Counts
 
-Counted at verified_at (886631b1).
+Counted from the tree as it stands when this page is written, not at verified_at (886631b1), which is older.
 
-- Spec files in `frontend/e2e`: 28. In `frontend/e2e-csp`: 4 (`find ... -name '*.spec.ts' | wc -l`).
-- Call sites of `test(` across all 32 files: 213 at the start of a line (218 anywhere on a line, by a line regex). `test.describe` call sites: 85. Skipped tests: 2 (`reports.spec.ts`, `theme.spec.ts`), from `grep -E 'test\.(skip|fixme|only)'`.
+- Spec files in `frontend/e2e`: 30. In `frontend/e2e-csp`: 4 (`find ... -name '*.spec.ts' | wc -l`).
+- Call sites of `test(` across all 34 files: 221 at the start of a line (226 anywhere on a line, by a line regex). `test.describe` call sites: 86. Skipped tests: 3 (`reports.spec.ts`, `theme.spec.ts`, `passkey-step-up.spec.ts`), from `grep -E 'test\.(skip|fixme|only)'`.
 - `test(` call sites per spec, largest first: `mobile-layout.spec.ts` 44, `ticket-filters.spec.ts` 15, `theme.spec.ts` 12, `custom-fields.spec.ts` 11, `markdown.spec.ts` 10. The `e2e-csp` files hold 7 call sites in total.
 - Axe cases: 17 (the entries of `CASES`, lines 80 to 113 of `axe-theme.spec.ts`; two entries are written over several lines (`guest submit` and `mfa cleanup`; the `mfa cleanup` entry is the one for the restricted-session screen)). Axe tests in all: 38 (17 per theme at 1280 pixels, plus 2 per theme at 375 pixels), from the two `for` loops over `['light', 'dark']` and the `filter` on `login` and `ticket list`. Each browser project runs them, so 76 across `chromium` and `webkit`.
-- Files that call `page.route` or a mock helper: 28 of 28 in `frontend/e2e`.
+- Files that call `page.route` or a mock helper: 30 of 30 in `frontend/e2e`. 23 call `page.route` directly; the other 7 (`branding-icon`, `dashboard`, `lazy-layout`, `long-text`, `reports`, `select`, `ticket-views`) call `mockApi`, `mockCti`, `mockSiteIcon`, `mockAdminApi` or `mockConnect` from `e2e/mock.ts`, which call `page.route`.
 
-The list of spec files that CONTRIBUTING.md names is incomplete. It names 10 of the 29 files in `frontend/e2e`.
+The list of spec files that CONTRIBUTING.md names is incomplete. It names 10 of the 30 files in `frontend/e2e`.
 
 ## Rebuild checklist
 

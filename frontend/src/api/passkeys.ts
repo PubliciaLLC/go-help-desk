@@ -1,4 +1,4 @@
-import { api } from './client'
+import { api, proofsAnswered, rotationCount } from './client'
 import { seg } from './seg'
 import type { PasskeyAddResult, PasskeyRemoveResult } from './types'
 
@@ -115,13 +115,30 @@ export async function listPasskeys(): Promise<Passkey[]> {
 }
 
 /**
- * Runs the registration ceremony and stores the result under `name`.
- *
- * The name goes in the query string because that is where the handler reads
- * it from: the request body is the attestation, which the WebAuthn library
- * parses whole and would reject with an extra field in it.
+ * Registration options as the server minted them, decoded, with when they
+ * arrived and the session-rotation count at that moment (see registrationUsable).
+ * `proved` is true when a "Confirm it's you" proof was answered while they were
+ * being fetched: the browser must then not be asked in that same gesture (#632).
  */
-export async function addPasskey(name: string, opts: { disconnectApps?: boolean } = {}): Promise<PasskeyAddResult> {
+export interface PreparedRegistration {
+  options: PublicKeyCredentialCreationOptions
+  fetchedAt: number
+  rotation: number
+  proved: boolean
+}
+
+// The server forgets a staged challenge 5 minutes after minting it
+// (challengeTTL, backend/internal/domain/webauthn/service.go). Options older
+// than this are not handed to the browser, which leaves at least 2 minutes for
+// the person to touch the key and for finish to land.
+export const REGISTRATION_MAX_AGE_MS = 3 * 60_000
+
+/**
+ * Asks the server for registration options and decodes them. Does not touch
+ * the browser, so it can run before the person has clicked anything.
+ */
+export async function prepareRegistration(): Promise<PreparedRegistration> {
+  const proofsBefore = proofsAnswered()
   const start = await api.post<CreationOptionsJSON>('/me/passkeys/register/start')
   const { challenge, user, excludeCredentials, ...rest } = start.data.publicKey
   const options: PublicKeyCredentialCreationOptions = {
@@ -133,6 +150,48 @@ export async function addPasskey(name: string, opts: { disconnectApps?: boolean 
     user: { ...user, id: b64urlToBytes(user.id) },
     excludeCredentials: decodeDescriptors(excludeCredentials),
   }
+  // The rotation count is read after the await on purpose: the start itself
+  // rotates the session, and the interceptor has counted that by now. Read
+  // before the call it would be stale by one at once. A rotation elsewhere
+  // that settles inside the window is counted in too, so it is not caught here;
+  // the server's finish refusal still guards that case.
+  return {
+    options,
+    fetchedAt: Date.now(),
+    rotation: rotationCount(),
+    proved: proofsAnswered() !== proofsBefore,
+  }
+}
+
+/**
+ * Whether held options can still be answered. False once they are
+ * REGISTRATION_MAX_AGE_MS old, or once any session-rotating call in this tab
+ * has settled since they were fetched. That catches a key removed or added
+ * here, a password change, another step-up and an authenticator enrolment,
+ * each of which can replace or clear the one staged challenge.
+ */
+export function registrationUsable(p: PreparedRegistration, now = Date.now()): boolean {
+  return now - p.fetchedAt < REGISTRATION_MAX_AGE_MS && p.rotation === rotationCount()
+}
+
+/**
+ * Runs the registration ceremony and stores the result under `name`.
+ *
+ * With `prepared`, the browser is asked before anything is awaited, so a
+ * caller in a click handler keeps the user gesture (Safari needs it). Without
+ * it, the options are fetched first, as they always were. Freshness is the
+ * caller's to check (registrationUsable); this does not.
+ *
+ * The name goes in the query string because that is where the handler reads
+ * it from: the request body is the attestation, which the WebAuthn library
+ * parses whole and would reject with an extra field in it.
+ */
+export async function addPasskey(
+  name: string,
+  opts: { disconnectApps?: boolean } = {},
+  prepared?: PreparedRegistration,
+): Promise<PasskeyAddResult> {
+  const options = prepared ? prepared.options : (await prepareRegistration()).options
 
   const cred = (await navigator.credentials.create({ publicKey: options })) as PublicKeyCredential | null
   if (!cred) throw new Error('no passkey was created')

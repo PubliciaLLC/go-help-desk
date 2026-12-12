@@ -18,7 +18,9 @@ vi.mock('@tanstack/react-router', () => ({
 }))
 vi.mock('@/api/passkeys', async (orig) => {
   const actual = await orig<typeof import('@/api/passkeys')>()
-  return { ...actual, listPasskeys: vi.fn().mockResolvedValue([]), addPasskey: vi.fn().mockResolvedValue(undefined), browserSupportsPasskeys: vi.fn(() => true) }
+  // A plain add fetches the options first (#632); no network here.
+  const prepared = async () => ({ options: {} as PublicKeyCredentialCreationOptions, fetchedAt: Date.now(), rotation: 0, proved: false })
+  return { ...actual, listPasskeys: vi.fn().mockResolvedValue([]), addPasskey: vi.fn().mockResolvedValue(undefined), prepareRegistration: vi.fn(prepared), browserSupportsPasskeys: vi.fn(() => true) }
 })
 vi.mock('@/hooks/useSiteBranding', () => ({ useSiteBranding: () => ({ name: 'Help Desk', logoURL: null }) }))
 
