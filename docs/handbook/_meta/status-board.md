@@ -86,7 +86,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[sla-tracking]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
 | [[copy-recipients]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[cti-classification]] | reviewed | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[follow-ups-and-linked-tickets]] | reviewed | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[follow-ups-and-linked-tickets]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[followers-and-activity]] | reviewed | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[requester-view-and-visibility]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[tags]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
