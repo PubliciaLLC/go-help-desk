@@ -4,12 +4,13 @@ type: adr
 area: decisions
 owner_area: security
 status: draft
-verified_at: 35d81b6a9055b94482a280c846fa433113b0535e
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/server/route_policy_test.go
   - backend/internal/middleware/auth.go
   - backend/internal/server/server.go
+  - backend/internal/server/routes.go
 design_sections:
   - "Routes: one table of who may call what"
 migrations: []
@@ -35,7 +36,7 @@ What changes is that every route the router serves has a recorded row in `routeP
 - a class: `public` (no credential), `guest` (a per-ticket guest token), `session` (a signed-in session; machine credentials refused), or `machine` with the scopes an API key needs and the scopes an OAuth client needs; (src: backend/internal/server/route_policy_test.go#routeClass)
 - a step-up mark: `none`, `always` (the router asks for a fresh proof) or `conditional` (the handler asks, for some bodies). (src: backend/internal/server/route_policy_test.go#stepUp)
 
-The file has 218 rows: 28 `public`, 7 `guest`, 77 `session` and 106 `machine` (counted on the CC build). The counts are from a count of the rows in the file, not from running the walk. The three `conditional` rows are `PATCH /api/v1/admin/settings`, `PATCH /api/v1/admin/users/{id}` and `PATCH /api/v1/admin/webhooks/{id}`. `TestRoutePolicy_EveryMachineRouteIsListed` walks the real router and fails when a route has no row, when a row has no route, or when the measured class, scopes or step-up answer differs from its row. (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_EveryMachineRouteIsListed) Outside the walk, and so outside the table, are the MCP mounts (`/mcp`, `/mcp/sse`, `/mcp/message`), the SPA and static files, and the root endpoints `/.well-known/*` and `/oauth/*`. Those sit on the bare mux or a router of their own. The MCP tools are covered by the MCP tool table instead. (spec: DESIGN.md, section "Routes: one table of who may call what")
+The file has 218 rows: 28 `public`, 7 `guest`, 77 `session` and 106 `machine` (counted from the rows of `routePolicy` at this commit, not from running the walk). The copy-recipient routes of #737 account for 7 of them: `GET`, `POST` and `DELETE` under `/api/v1/guest/ccs` are `guest`, `POST /api/v1/me/cc-link` and `POST` and `DELETE` under `/api/v1/tickets/{id}/ccs` are `session`, and `GET /api/v1/tickets/{id}/ccs` is `machine` with `tickets:read`. (src: backend/internal/server/route_policy_test.go#routePolicy) The three `conditional` rows are `PATCH /api/v1/admin/settings`, `PATCH /api/v1/admin/users/{id}` and `PATCH /api/v1/admin/webhooks/{id}`. `TestRoutePolicy_EveryMachineRouteIsListed` walks the real router and fails when a route has no row, when a row has no route, or when the measured class, scopes or step-up answer differs from its row. (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_EveryMachineRouteIsListed) Outside the walk, and so outside the table, are the MCP mounts (`/mcp`, `/mcp/sse`, `/mcp/message`), the SPA and static files, and the root endpoints `/.well-known/*` and `/oauth/*`. Those sit on the bare mux or a router of their own. The MCP tools are covered by the MCP tool table instead. (spec: DESIGN.md, section "Routes: one table of who may call what")
 
 The table is the one source of machine scope for a REST route. The capability table refers to it rather than keeping a second copy. (spec: DESIGN.md, section "Routes: one table of who may call what")
 

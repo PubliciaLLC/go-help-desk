@@ -4,7 +4,7 @@ type: adr
 area: decisions
 owner_area: security
 status: draft
-verified_at: 35d81b6a9055b94482a280c846fa433113b0535e
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/mcp/untrusted.go
@@ -58,6 +58,9 @@ The code comment says the marker is not a security boundary. A model may still f
 ## Since then
 
 - The internal-note check of `add_reply` runs before the ticket is looked up (#730). `handleAddReply` asks the capability table for `TicketReplyInternal` first, so a requester gets the same refusal for any ticket id, and the reply door asks again. The answer depends on the caller alone. (src: backend/internal/mcp/server.go#Server.handleAddReply) (test: backend/internal/mcp/authz_test.go#TestAddReply_InternalNoteAsksTheCapabilityBeforeTheTicket)
+
+- **A copy recipient is reached through the same ticket lookup (#737).** `resolveTicket` now asks the ticket service for access to the ticket and returns the viewer the ticket is reached by. For a person copied on a ticket they could not otherwise open, that viewer is a requester with the copy row attached, whatever their account's role, and the tools that read the viewer after the lookup (`get_ticket`, `list_attachments`, `add_reply`, `assign_ticket`, `update_ticket_status`, `create_follow_up`) use it. `assign_ticket` and `update_ticket_status` ask the capability table again with that viewer, so a copy is refused as a requester is. The tool still does not build a viewer of its own: the narrowing is done by the ticket service, and REST narrows the same way, which is what keeps the two surfaces answering alike. (src: backend/internal/mcp/server.go#Server.resolveTicket) (test: backend/internal/server/parity_mcp_test.go#TestParityMCPCells_CopiesAreSentEveryTicketToolWhereCopiesAreOn)
+- **An unknown commit outcome is told as such (#740).** A tool whose commit may have gone through answers that the change may have been saved and to check before repeating, as REST's `500 outcome_unknown` does; it is logged as a fault. (src: backend/internal/mcp/server.go#storeErr)
 
 ## Consequences
 
