@@ -283,6 +283,11 @@ Guest copy routes
 
 96. The three guest copy routes are on the restricted-session allow-list by exact entry: `GET /api/v1/guest/ccs`, `POST /api/v1/guest/ccs`, and the prefix `DELETE /api/v1/guest/ccs/*`. A copy's link therefore works in a browser whose session is restricted. A route that is not on the list is refused with `403 mfa_cleanup_required` in a restricted session. (src: backend/internal/server/cleanup_gate.go#cleanupOnlyAllow) (src: backend/internal/middleware/cleanup_gate.go#CleanupOnlyGate) (test: backend/internal/server/handler_guest_cc_link_test.go#TestCCLink_WorksWithRestrictedCookie)
 
+Refusals and their fields
+
+97. A refusal of one address carries `field` in the error object, beside `code` and `message`: `emails[n]` on the add routes and `cc[n]` on `POST /tickets`, where n is the address's place in the request. The refusals that name an address are `bad_request`, `cc_is_requester`, `cc_address_unavailable` and `cc_needs_account`. `cc_limit` and `429 rate_limited` name no field. (src: backend/internal/server/handler_ccs.go#ccFieldAnswer) (src: backend/internal/domain/ticket/cc_service.go#CCFieldError) (test: backend/internal/server/handler_ccs_refusals_test.go#TestCCAdd_RefusalsOverHTTP)
+98. A copy at `read` writes nothing, and each of its refusals is decided before the reply budget is charged. A `read` copy that replies in a session gets `403 forbidden` with "you were copied on this ticket to read it"; through its link the answer is the generic `404 not_found`. A `read` copy's upload is `403` in a session and the generic `404` through its link. A copy at `reply` or `reply_notes` that sends `internal: true` in a session gets `403 forbidden` with "only staff can post internal notes"; through a link the flag is accepted and ignored. (src: backend/internal/domain/ticket/reply_rules.go#ShapeReply) (src: backend/internal/server/handler_guest.go#Server.handleGuestAddReply) (test: backend/internal/server/handler_guest_cc_reply_test.go#TestGuestReplyByCCLink_ReadOnlyIs404)
+
 ## Edge cases
 
 1. A requester adds an address that another copy of the ticket already holds: the answer is `200` with the existing row, and nothing is written. (test: backend/internal/domain/ticket/cc_service_test.go#TestAddCCs_RequesterReAddChangesNothing)
