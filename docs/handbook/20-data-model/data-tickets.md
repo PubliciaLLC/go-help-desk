@@ -4,7 +4,7 @@ type: table-group
 area: data-model
 owner_area: data
 status: draft
-verified_at: 886631b18f9ba3a9c5a949dc7a1539b284799d34
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/database/migrations/**
@@ -13,6 +13,7 @@ code_sources:
   - backend/queries/status_history.sql
   - backend/queries/tags.sql
   - backend/queries/ticket_followers.sql
+  - backend/queries/ticket_ccs.sql
   - backend/internal/database/ticketstore/**
   - backend/internal/database/tagstore/tagstore.go
   - backend/internal/database/replyindex/replyindex.go
@@ -26,15 +27,17 @@ design_sections:
   - Tags
   - Linked Tickets
   - Timer Mechanics (pause / resume)
-migrations: ["000001", "000004", "000005", "000006", "000007", "000008", "000013", "000014", "000021", "000022", "000025", "000028", "000046", "000047", "000053", "000055", "000056", "000060", "000061", "000062", "000064", "000068"]
+  - Ticket CC recipients
+migrations: ["000001", "000004", "000005", "000006", "000007", "000008", "000013", "000014", "000021", "000022", "000025", "000028", "000046", "000047", "000053", "000055", "000056", "000060", "000061", "000062", "000064", "000068", "000079", "000081"]
 openapi_tags: []
 aliases: [ticket tables, ticket schema]
 ---
 # Data model: tickets
 
-The eight tables that hold a ticket and everything kept against it: the ticket row itself, its
-replies, its status history, the status list, its links to other tickets, its followers, and
-its tags (the `tags` table and the `ticket_tags` join). The tickets feature owns them; the
+The ten tables that hold a ticket and everything kept against it: the ticket row itself, its
+replies, its status history, the status list, its links to other tickets, its followers, its
+tags (the `tags` table and the `ticket_tags` join), and its copied recipients (`ticket_ccs` and
+`ticket_cc_optouts`, added by `000079`). The tickets feature owns them; the
 ticket lifecycle, follow-ups, followers, tags and search chapters read and write them. The
 group also owns the sequence `ticket_seq`, which numbers tickets. The `tickets` row refers
 into the catalogue (categories, types, items), the groups and the users, which belong to other
@@ -59,16 +62,19 @@ erDiagram
     users ||--o{ ticket_followers : "user_id CASCADE"
     tickets ||--o{ ticket_tags : "ticket_id CASCADE"
     tags ||--o{ ticket_tags : "tag_id CASCADE"
+    tickets ||--o{ ticket_ccs : "ticket_id CASCADE"
+    users |o--o{ ticket_ccs : "user_id CASCADE, added_by_user_id SET NULL"
+    tickets ||--o{ ticket_cc_optouts : "ticket_id CASCADE"
+    ticket_ccs |o--o{ ticket_replies : "cc_id SET NULL"
 ```
 
 Caption: the tables of this group, their foreign keys and the ON DELETE action of each. The
-catalogue and user tables are other groups' tables, drawn for the references only. Drawn from
-the catalogue of a database built from every up migration at the pinned commit, with the
-actions as stated in `000001` and `000008`. (src: backend/internal/database/migrations/000001_init.up.sql:109) (src: backend/internal/database/migrations/000008_ticket_status_history.up.sql:1)
+catalogue and user tables are other groups' tables, drawn for the references only. The actions are
+as stated in `000001`, `000008` and `000079`. (src: backend/internal/database/migrations/000001_init.up.sql:109) (src: backend/internal/database/migrations/000008_ticket_status_history.up.sql:1) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:7)
 
 ## Scope
 
-In: the eight tables, the `ticket_seq` sequence, the one trigger on a reply, and the search
+In: the ten tables, the `ticket_seq` sequence, the one trigger on a reply, and the search
 columns on `tickets` and `ticket_replies`. The lifecycle rules are stated here only where the
 schema or the status tables hold the state; the full rule set is in [[ticket-lifecycle]].
 Out: the other groups' tables, the search indexes as a whole ([[search-and-indexes]]), the
@@ -88,13 +94,17 @@ order of migrations ([[migration-history]]) and the foreign-key catalogue ([[erd
 - **Link**: a row of `ticket_links`, a typed, directed relation between two tickets.
 - **Follow-up**: a new ticket opened from a closed one, joined to it by a `parent_child` link
   whose `follow_up` flag is true.
+- **Copy**: a row of `ticket_ccs`: an address copied on a ticket. A copy whose `user_id` is set belongs to an account; the section below gives the columns.
 
 ## Data
 
-Eight tables, one sequence, one trigger function, one trigger. Column counts at `000076`:
-`tickets` 28, `ticket_replies` 9 (the dropped `guest_token` leaves a gap in the column order),
-`ticket_status_history` 6, `statuses` 6, `ticket_links` 4, `ticket_followers` 3, `tags` 4,
-`ticket_tags` 2. (Read from `pg_attribute` of the scratch database built from every up file.)
+Ten tables, one sequence, one trigger function, one trigger. Column counts at `000081`:
+`tickets` 28, `ticket_replies` 12 (the dropped `guest_token` leaves a gap in the column order;
+`000079` added `cc_id`, `cc_email` and `by_cc`), `ticket_status_history` 6, `statuses` 6,
+`ticket_links` 4, `ticket_followers` 3, `tags` 4, `ticket_tags` 2, `ticket_ccs` 9 and
+`ticket_cc_optouts` 3. The counts of the first eight tables were read from `pg_attribute` at
+`000076`; migrations `000077` to `000081` change no column of them except `ticket_replies`. The
+counts of the two new tables are from their `CREATE TABLE` statements. (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:49)
 
 | Table | Role here | Data note |
 |---|---|---|
@@ -106,6 +116,8 @@ Eight tables, one sequence, one trigger function, one trigger. Column counts at 
 | `ticket_followers` | people following a ticket | this note |
 | `tags` | tag names | this note |
 | `ticket_tags` | tags on a ticket | this note |
+| `ticket_ccs` | copied recipients (1.3.0) | this note |
+| `ticket_cc_optouts` | addresses that removed their own copy (1.3.0) | this note |
 
 ## Rules
 
@@ -123,7 +135,7 @@ writer that skips the code can break them.
 8. *Database.* The three counters and timers on a ticket never go negative: `sla_paused_seconds`, `reopen_count` and `paused_seconds_at_last_reopen` each have a CHECK `>= 0`. (src: backend/internal/database/migrations/000025_sla_pause.up.sql:13) (src: backend/internal/database/migrations/000047_ticket_reopen_count.up.sql:11)
 9. *Application.* A ticket's status, and the timestamps that go with it (`resolved_at`, `closed_at`, `pending_since`), are kept consistent by the application only. No CHECK ties a status to a timestamp. (src: backend/internal/domain/ticket/service.go#applyStatusTimestamps)
 10. *Application.* The category, type and item of a ticket agree with each other. The item has no composite key to its type; the query `CTIIsCoherent` checks it before the insert, and again before a reclassification (`Service.ValidateCTI`, called by a PATCH and by `UpdateCTI`). (src: backend/queries/tickets.sql:57) (src: backend/internal/domain/ticket/service.go#Service.ValidateCTI)
-11. *Application.* A reply is append-only. No query or store method updates or deletes a reply body. The database itself allows an `UPDATE` (see the `ticket_replies` section below). (src: backend/queries/tickets.sql:187)
+11. *Application.* A reply is append-only. No query or store method updates or deletes a reply body. The database itself allows an `UPDATE` (see the `ticket_replies` section below). (src: backend/queries/tickets.sql:170)
 12. *Application.* A system status cannot be renamed, deactivated or deleted. The database allows all three. `Service.SaveStatus` refuses a rename and `Service.RemoveStatus` refuses a delete. A deactivation is refused earlier, in the HTTP handler `Server.handleUpdateStatus` (403 "cannot be deactivated"), before `SaveStatus` is called. (src: backend/internal/domain/ticket/service.go#Service.SaveStatus) (src: backend/internal/domain/ticket/service.go#Service.RemoveStatus) (src: backend/internal/server/handler_admin_statuses.go#Server.handleUpdateStatus)
 13. *Application.* Only a custom status can be deleted, and a status still used by a ticket or by a status change cannot be deleted. The query filters on kind; the foreign keys are the backstop. (src: backend/queries/statuses.sql:13) (test: backend/internal/database/ticketstore/status_violations_integration_test.go#TestDeleteStatus_TicketReferencingIt_ReturnsErrStatusInUse)
 14. *Application.* The ticket number is `PREFIX-YEAR-SEQUENCE`, with the sequence number taken from `ticket_seq` inside the create transaction. (src: backend/internal/domain/ticket/ticket.go#GenerateTrackingNumber) (src: backend/internal/domain/ticket/service.go#Service.create)
@@ -138,12 +150,16 @@ writer that skips the code can break them.
    > [!question] Migration `000001` says the unique key "prevents duplicate bidirectional links by canonicalising order", but nothing canonicalises the order and the key is directional. No test pins either behaviour. (src: backend/internal/database/migrations/000001_init.up.sql:149)
 5. Deleting a status that a ticket still holds is refused by the foreign key `tickets_status_id_fkey` (`RESTRICT`). (src: backend/internal/database/migrations/000001_init.up.sql:118)
 6. The database accepts a reply of any length. A direct insert with more than 50,000 characters is stored whole, and only its first 50,000 characters are searched. The application refuses a reply longer than `MaxReplyLength` (50,000 bytes) before the insert. Bytes are at least characters, so a reply the application accepts has at most 50,000 characters and the trigger's cut never applies to it. (src: backend/internal/database/migrations/000062_reply_search.up.sql:36) (src: backend/internal/domain/ticket/service.go#Service.addReply) (test: backend/internal/database/migration_000062_reply_search_test.go#TestMigration062_TriggerBoundsALongReply)
+7. The database holds one copy row per account per ticket, whatever address the row uses: a second row for the same account under another address is refused by `ticket_ccs_ticket_user`. (test: backend/internal/database/migration_000079_ticket_ccs_test.go#TestMigration000079_UniqueLinkedAccountPerTicket)
+8. A copy's link cannot name a copy row on another ticket: the composite foreign key refuses it. (test: backend/internal/database/migration_000079_ticket_ccs_test.go#TestMigration000079_CompositeFKRefusesACCLinkToAnotherTicket)
+9. A staff-added copy row without the staff grant, and a read-only row without a grant, are refused by the CHECKs. (test: backend/internal/database/migration_000079_ticket_ccs_test.go#TestMigration000079_ChecksRefuseAStaffRowWithoutGrant) (test: backend/internal/database/migration_000079_ticket_ccs_test.go#TestMigration000079_ChecksRefuseReadOnlyWithoutGrant)
+10. A soft delete of a user keeps the linked copy row (inert, see `GetLinkedTicketCC`) and the address's opt-out row. A hard delete removes the copy row by cascade and keeps the opt-out row. (test: backend/internal/database/migration_000079_ticket_ccs_test.go#TestMigration000079_OptOutSurvivesUserSoftDelete)
 
 ## Flows
 
 The ticket's status moves, as the code allows them. Staff and admin change a status through
 `updateStatusInTx` (PATCH and MCP), `resolveInTx` (Resolve, resolve as duplicate), `close` and
-`Reopen`; a requester's or guest's reply and the auto-close sweep go through the same timestamp
+`Reopen`; a requester's, guest's or copy recipient's reply and the auto-close sweep go through the same timestamp
 rule. The full rule set, with the refusals, is in [[ticket-lifecycle]].
 
 ```mermaid
@@ -156,8 +172,8 @@ stateDiagram-v2
     Open --> Resolved : staff or admin status change, resolve, resolve as duplicate
     New --> Closed : admin status change or close
     Open --> Closed : admin status change or close
-    Resolved --> New : staff or admin status change; requester or guest reply in window, target New
-    Resolved --> Open : staff or admin status change; requester or guest reply in window, target custom
+    Resolved --> New : staff or admin status change; requester, guest or copy reply in window, target New
+    Resolved --> Open : staff or admin status change; requester, guest or copy reply in window, target custom
     Resolved --> Resolved : resolve with new notes
     Resolved --> Closed : auto-close sweep after the window, admin status change or close
     Closed --> New : status change or POST reopen, if closed_reopen_policy allows the role
@@ -169,8 +185,8 @@ Caption: the status moves the code allows, between four groups: New, Open (any a
 status, including In Progress, Pending and admin-made statuses), Resolved and Closed. Staff and
 admin may move a ticket between any of them by a status change; only an admin sets Closed by a
 status change (`CanTransitionStatus`) or by the close button (`Server.handleCloseTicket`); the
-auto-close sweep closes Resolved tickets with no actor check. A requester or guest moves a
-ticket only by a reply inside the reopen window, and only from Resolved to the reopen target
+auto-close sweep closes Resolved tickets with no actor check. A requester, a guest or a copy
+recipient moves a ticket only by a reply inside the reopen window, and only from Resolved to the reopen target
 status (New unless an administrator picked another; an unknown or inactive target falls back to
 New). Leaving Closed, by a status change, a resolve or `Reopen`, needs `closed_reopen_policy` to
 allow the actor's role (`forceReopenGate`, `CanForceReopen`), never a requester's. A move into an
@@ -206,6 +222,12 @@ the visibility rules do. See [[requester-view-and-visibility]].
 - `backend/internal/database/migration_000068_done_at_index_test.go#TestMigration068_TicketsDoneAtIndex`: the done-at index.
 - `backend/internal/database/migration_000062_reply_search_test.go#TestMigration062_TriggerBoundsALongReply`: the reply trigger and its 50,000-character limit.
 - `backend/internal/domain/ticket/closed_terminal_test.go#TestClosedIsTerminal_NoStatusChangeLeavesIt`: Closed is terminal.
+- `backend/internal/database/migration_000079_ticket_ccs_test.go#TestMigration000079_ChecksRefuseAStaffRowWithoutGrant`: the two flag CHECKs on `ticket_ccs`.
+- `backend/internal/database/migration_000079_ticket_ccs_test.go#TestMigration000079_UniqueLinkedAccountPerTicket`: one copy row per account per ticket.
+- `backend/internal/database/migration_000079_ticket_ccs_test.go#TestMigration000079_CompositeFKRefusesACCLinkToAnotherTicket`: a copy's link names a row on its own ticket only.
+- `backend/internal/database/migration_000079_ticket_ccs_test.go#TestMigration000079_OptOutSurvivesUserSoftDelete`: the opt-out row outlives the account.
+- `backend/internal/database/migration_000079_ticket_ccs_test.go#TestMigration000079_DeletingACCRowKeepsItsRepliesAndFiles`: a removed copy keeps its replies and files.
+- `backend/internal/domain/ticket/cc_link_reply_test.go#TestAddCopyReplyByLink_TheCopyReplies`: a copy with "can reply" replies by its link.
 
 ## Rebuild checklist
 
@@ -252,7 +274,7 @@ A status row is one row per name. The migration seeds five: New (system, sort 1)
 - **Writers and queries**: `backend/queries/statuses.sql` (`CreateStatus`, `UpdateStatus`, `DeleteStatus`, `ListStatuses`, and the counts). Store: `ticketstore` (`Store.CreateStatus`, `Store.UpdateStatus`, `Store.DeleteStatus`). Service: `ticket.Service.AddStatus`, `SaveStatus`, `RemoveStatus`. HTTP: `Server.handleCreateStatus`, `Server.handleUpdateStatus`, `Server.handleDeleteStatus`. (src: backend/internal/database/ticketstore/ticketstore.go#Store.DeleteStatus) (src: backend/internal/server/handler_admin_statuses.go#Server.handleCreateStatus)
 - **Lifecycle**: `LoadSystemStatuses` reads New, Resolved and Closed by name at start-up and fails start-up if one is missing. It does not check the kind. (src: backend/internal/domain/ticket/service.go#Service.LoadSystemStatuses) Pending is matched by name in the SLA pause rule, so renaming it stops the pause. (src: backend/internal/domain/ticket/ticket.go#StatusNamePending) A retired (`active = false`) status takes no new ticket and no move into it; a ticket already in it may leave. (src: backend/internal/domain/ticket/service.go#Service.updateStatusInTx)
 - **Enforced by the database**: unique name; kind in its CHECK; the foreign keys that stop a status in use from being deleted.
-- **Enforced only by the application**: a system status is not renamed (`SaveStatus` refuses it), not deactivated (`Server.handleUpdateStatus` refuses it before `SaveStatus`) and not deleted (`RemoveStatus` refuses it; `DeleteStatus` filters on kind); a new status is created with kind `custom` (`Server.handleCreateStatus` sets it; `AddStatus` does not). (src: backend/internal/server/handler_admin_statuses.go#Server.handleUpdateStatus) 
+- **Enforced only by the application**: a system status is not renamed (`SaveStatus` refuses it), not deactivated (`Server.handleUpdateStatus` refuses it before `SaveStatus`) and not deleted (`RemoveStatus` refuses it; `DeleteStatus` filters on kind); a new status is created with kind `custom` (`Server.handleCreateStatus` sets it; `AddStatus` does not). A status name or colour that is not valid UTF-8, or holds a NUL byte, is refused (`checkStatusText`, `CheckFreeText`). (src: backend/internal/server/handler_admin_statuses.go#Server.handleUpdateStatus)  (src: backend/internal/domain/ticket/service.go#checkStatusText)
 - **Used by**: [[ticket-model-and-statuses]], [[ticket-lifecycle]], [[ticket-list-views-and-filters]], [[sla-tracking]].
 
 ## tickets
@@ -297,7 +319,7 @@ which the file says invents history for API and MCP tickets). (src: backend/inte
 
 - **Primary key**: `id`.
 - **Indexes** (15 besides the key): `tickets_tracking_number_key` (unique); `tickets_status_idx` (`status_id`); `tickets_reporter_idx` (`reporter_user_id`, partial `IS NOT NULL`); `tickets_assignee_user_idx` (`assignee_user_id`, partial); `tickets_assignee_group_idx` (`assignee_group_id`, partial); `tickets_created_at_idx` (`created_at DESC`); `tickets_updated_at_idx` (`updated_at DESC`); `tickets_category_id_idx` (`category_id`); `tickets_type_id_idx` (`type_id`, partial `IS NOT NULL`); `tickets_resolved_at_open_idx` (`resolved_at`, partial `closed_at IS NULL`, for the auto-close sweep); `tickets_done_at_idx` (`COALESCE(resolved_at, closed_at)`); `tickets_search_vector_idx` (GIN); `tickets_tracking_number_trgm_idx` (GIN, trigram); `tickets_guest_name_trgm_idx` and `tickets_guest_email_trgm_idx` (GIN, trigram). (src: backend/internal/database/migrations/000021_search_indexes.up.sql:17) (src: backend/internal/database/migrations/000068_tickets_done_at_index.up.sql:14)
-- **Foreign keys**: `category_id` to `categories(id)`, RESTRICT. `type_id` to `types(id)`, RESTRICT, and the composite `(category_id, type_id)` to `types(category_id, id)` with no ON DELETE clause, so NO ACTION. `item_id` to `items(id)`, RESTRICT. `status_id` to `statuses(id)`, RESTRICT. `assignee_user_id` and `reporter_user_id` to `users(id)`, SET NULL. `assignee_group_id` to `groups(id)`, RESTRICT from migration 000081 (SET NULL before it). (src: backend/internal/database/migrations/000001_init.up.sql:114) (src: backend/internal/database/migrations/000013_type_category_consistency.up.sql:22)
+- **Foreign keys**: `category_id` to `categories(id)`, RESTRICT. `type_id` to `types(id)`, RESTRICT, and the composite `(category_id, type_id)` to `types(category_id, id)` with no ON DELETE clause, so NO ACTION. `item_id` to `items(id)`, RESTRICT. `status_id` to `statuses(id)`, RESTRICT. `assignee_user_id` and `reporter_user_id` to `users(id)`, SET NULL. `assignee_group_id` to `groups(id)`, RESTRICT from migration 000081 (SET NULL before it). (src: backend/internal/database/migrations/000001_init.up.sql:114) (src: backend/internal/database/migrations/000013_type_category_consistency.up.sql:22) (src: backend/internal/database/migrations/000081_group_archive.up.sql:9)
 - **CHECK constraints**: `ticket_reporter_or_guest` (`reporter_user_id IS NOT NULL OR guest_email IS NOT NULL`); `tickets_priority_check`; `tickets_description_format_check`; `tickets_source_channel_check`; `tickets_sla_paused_seconds_check`; `tickets_reopen_count_check`; `tickets_paused_seconds_at_last_reopen_check`. (src: backend/internal/database/migrations/000001_init.up.sql:117) (src: backend/internal/database/migrations/000055_text_format.up.sql:14)
 - **Triggers**: none. (The only trigger in the schema is on `ticket_replies`.)
 - **Data-repair migrations that touched this table**:
@@ -306,15 +328,15 @@ which the file says invents history for API and MCP tickets). (src: backend/inte
   - `000053` moves open tickets (neither resolved nor closed) off a user who was deleted under 1.2.x, writes an `unassigned` audit entry for each with no actor. (src: backend/internal/database/migrations/000053_unassign_deleted_assignees.up.sql:26)
   - `000055` and `000056` backfill existing rows with a default, then drop the default. (src: backend/internal/database/migrations/000056_ticket_source_channel.up.sql:21)
 - **Queries**: `backend/queries/tickets.sql` (`CreateTicket`, `GetTicketByID`, `GetTicketByIDForUpdate` with `FOR UPDATE`, `GetTicketByTrackingNumber`, `UpdateTicket`, `UpdateTicketCTI`, `UnassignTicketsForUser`, `ListResolvedTicketsBefore`, `ListTicketsFiltered`, and the KPI queries). Store: `ticketstore` (`Store.Create`, `Store.Update`, `Store.GetByIDForUpdate`). (src: backend/queries/tickets.sql:35) (src: backend/internal/database/ticketstore/ticketstore.go#Store.Update)
-- **Writers**: `UpdateTicket` overwrites every mutable column the lifecycle code owns in one statement: subject, description, type, item, priority, status, assignees, resolution notes, the three timestamps, the SLA pause and reopen columns. It does not touch `category_id` (`UpdateTicketCTI` does), the reporter, the guest fields, the format or the channel. Every status door reads the row with `FOR UPDATE` first, so two writers serialise. (src: backend/queries/tickets.sql:16)
+- **Writers**: `UpdateTicket` overwrites every mutable column the lifecycle code owns in one statement: subject, description, type, item, priority, status, assignees, resolution notes, the three timestamps, the SLA pause and reopen columns. It does not touch `category_id` (`UpdateTicketCTI` does), the reporter, the guest fields, the format or the channel. Every status door reads the row with `FOR UPDATE` first, so two writers serialise. (src: backend/queries/tickets.sql:35) (src: backend/queries/tickets.sql:16)
 - **Lifecycle**: created with status New and no timestamps; the status moves as the diagram in Flows shows. `resolved_at` is stamped on entry to Resolved from any other status; a move from Resolved to Resolved keeps it when it is already set. Entry to Resolved also clears `closed_at`. Entry to Closed leaves `resolved_at` alone, and `closed_at` is stamped on entry to Closed only when it is not already set. Entry to any status that is neither Resolved nor Closed, New included, clears both `resolved_at` and `closed_at`. (src: backend/internal/domain/ticket/service.go#applyStatusTimestamps)
-- **Enforced by the database**: the reporter-or-guest rule; the type-category key; the enumerations; the non-negative counters; the unique tracking number; the foreign keys (including RESTRICT on category, item, status, and the `tickets.status_id` block on deleting a status in use).
-- **Enforced only by the application**: the status moves and their permissions (`CanTransitionStatus`, `CanAccessUpdate`); the timestamps' consistency with the status; the item-to-type check (`CTIIsCoherent`); the length caps (500 bytes for the subject, 50,000 bytes for the description, counted with `len()`); the rule that a closed ticket takes no requester reply. (src: backend/internal/domain/ticket/ticket.go#CanUserUpdate) (src: backend/internal/domain/ticket/ticket.go#CanTransitionStatus)
+- **Enforced by the database**: the reporter-or-guest rule; the type-category key; the enumerations; the non-negative counters; the unique tracking number; the foreign keys (including RESTRICT on category, group (from `000081`), item and status, and the `tickets.status_id` block on deleting a status in use).
+- **Enforced only by the application**: the status moves and their permissions (`CanTransitionStatus`, `CanAccessUpdate`); the timestamps' consistency with the status; the item-to-type check (`CTIIsCoherent`); the length caps (500 bytes for the subject, 50,000 bytes for the description, counted with `len()`); the rule that a closed ticket takes no requester reply. (src: backend/internal/domain/ticket/ticket.go#CanAccessUpdate) (src: backend/internal/domain/ticket/ticket.go#CanTransitionStatus)
 - **Used by**: [[ticket-model-and-statuses]], [[ticket-lifecycle]], [[follow-ups-and-linked-tickets]], [[requester-view-and-visibility]], [[ticket-search]], [[ticket-list-views-and-filters]], [[sla-tracking]], [[cti-classification]], [[pkg-ticket]].
 
 ## ticket_replies
 
-A message on a ticket's thread, from a staff member, the reporter or a guest. An internal note
+A message on a ticket's thread, from a staff member, the reporter, a guest or a copy recipient. An internal note
 is a reply with `internal = true`, which only staff may read. A reply is never edited or
 deleted by the application; a correction is a new reply (DESIGN.md, section "Tickets (v1)").
 
@@ -322,27 +344,30 @@ deleted by the application; a correction is a new reply (DESIGN.md, section "Tic
 |---|---|---|---|---|---|
 | `id` | `uuid` | no | `gen_random_uuid()` | primary key | 000001 |
 | `ticket_id` | `uuid` | no | none | FK `tickets`, CASCADE | 000001 |
-| `author_id` | `uuid` | yes | none | FK `users`, SET NULL; null for a guest's reply | 000001 |
+| `author_id` | `uuid` | yes | none | FK `users`, SET NULL; null when no account wrote the reply: a guest's reply, or a copy recipient's reply by its link. A copy signed in to its account writes its account id here, and its reply also has `by_cc` true. The `CreateReply` query comment says only a guest's reply is null; it predates copies. (src: backend/internal/domain/ticket/actor.go#GuestActor) (src: backend/internal/domain/ticket/actor.go#ActorOf) | 000001 |
 | `body` | `text` | no | none | none (50,000-byte cap, counted with `len()`, is in the application) | 000001 |
 | `internal` | `boolean` | no | `false` | none | 000001 |
 | `created_at` | `timestamptz` | no | `now()` | none | 000001 |
 | `notify_customer` | `boolean` | no | `true` | none | 000006 |
 | `body_format` | `text` | no | none (dropped after backfill) | CHECK in (`plain`, `markdown`) | 000055 |
 | `body_tsv` | `tsvector` | yes | none | set by trigger and by the reply-index fill | 000062 |
+| `cc_id` | `uuid` | yes | none | FK `ticket_ccs(id)`, SET NULL; names the copy row of a copy recipient's reply, and is cleared when that row is removed | 000079 |
+| `cc_email` | `text` | yes | none | none; the copy's address, read from its row when the reply is written; not cleared when the row is removed | 000079 |
+| `by_cc` | `boolean` | no | `false` | none; the side of the reply, set when it is written and never changed | 000079 |
 
 Column `guest_token` (created in `000001`, never written) is dropped by `000022`; the column
 order keeps a gap at position 4. (src: backend/internal/database/migrations/000022_guest_access_tokens.up.sql:50)
 
 - **Primary key**: `id`.
-- **Indexes**: `ticket_replies_pkey`; `ticket_replies_ticket_idx` (`ticket_id`). The two reply-search indexes (`ticket_replies_created_at_idx`, `ticket_replies_body_tsv_idx`) are built by the server after start-up, not by a migration. See [[search-and-indexes]]. (src: backend/internal/database/replyindex/replyindex.go#Preparer.prepare)
-- **Foreign keys**: `ticket_id` to `tickets(id)`, CASCADE; `author_id` to `users(id)`, SET NULL.
+- **Indexes**: `ticket_replies_pkey`; `ticket_replies_ticket_idx` (`ticket_id`); `ticket_replies_cc_id` (`cc_id`, partial `WHERE cc_id IS NOT NULL`, from `000079`, so removing a copy row does not scan the replies). (src: backend/internal/database/migrations/000001_init.up.sql:171) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:56) (test: backend/internal/database/migration_000079_ticket_ccs_test.go#TestMigration000079_CCReferencesAreIndexed) The two reply-search indexes (`ticket_replies_created_at_idx`, `ticket_replies_body_tsv_idx`) are built by the server after start-up, not by a migration. See [[search-and-indexes]]. (src: backend/internal/database/replyindex/replyindex.go#Preparer.prepare)
+- **Foreign keys**: `ticket_id` to `tickets(id)`, CASCADE; `author_id` to `users(id)`, SET NULL; `cc_id` to `ticket_ccs(id)`, SET NULL. (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:49)
 - **CHECK constraints**: `ticket_replies_body_format_check`.
 - **Trigger**: `ticket_replies_body_tsv_trg`, `BEFORE INSERT OR UPDATE OF body`, runs `ticket_replies_body_tsv()`, which sets `body_tsv` to `to_tsvector('english', left(NEW.body, 50000))`. The reply-index fill sets `body_tsv` itself, and its update does not name `body`, so the trigger does not fire for it. (src: backend/internal/database/migrations/000062_reply_search.up.sql:36) (src: backend/internal/database/migrations/000062_reply_search.up.sql:44)
 - **Data-repair migrations**: none. The fill of `body_tsv` for old rows runs in the server after start-up (`replyindex`); a reply too long for a `tsvector` is stored with an empty `body_tsv` so the fill can move past it. (src: backend/internal/database/replyindex/replyindex.go#Preparer.fillRowsOneByOne)
 - **Queries**: `backend/queries/tickets.sql` (`CreateReply`, `ListReplies`); `backend/queries/ticket_reply_search.sql` (`ReplyMatchesForTickets`, `ReplySearchReady`). Store: `ticketstore.Store.CreateReply`. (src: backend/internal/database/ticketstore/ticketstore.go#Store.CreateReply)
-- **Lifecycle**: one insert per reply. A requester's reply on a Resolved ticket inside the reopen window also moves the ticket to the reopen target status in the same transaction. (src: backend/internal/domain/ticket/service.go#Service.addReply)
+- **Lifecycle**: one insert per reply. A requester's, guest's or copy recipient's reply on a Resolved ticket inside the reopen window also moves the ticket to the reopen target status in the same transaction. (src: backend/internal/domain/ticket/service.go#Service.addReply) (src: backend/internal/domain/ticket/actor.go#Actor.RequesterSide) A copy recipient's reply names its copy row and its side in the same insert, so `by_cc` is fixed when the reply is written. (src: backend/queries/tickets.sql:170)
 - **Enforced by the database**: the foreign keys, the body-format CHECK, the `body_tsv` trigger.
-- **Enforced only by the application**: append-only (the database accepts `UPDATE` and `DELETE`; probe on the scratch database: an `UPDATE` of `body` succeeded). Internal notes are hidden from requesters in the read path (`VisibleReplies`). The 50,000-byte cap (`MaxReplyLength`, counted with `len()`). (src: backend/internal/domain/ticket/ticket.go#VisibleReplies)
+- **Enforced only by the application**: append-only (the database accepts `UPDATE` and `DELETE`; probe on the scratch database: an `UPDATE` of `body` succeeded). Internal notes are hidden from requesters in the read path (`VisibleReplies`). The 50,000-byte cap (`MaxReplyLength`, counted with `len()`), and the refusal of a reply body that is not valid UTF-8 or holds a NUL byte (`CheckReplyText`, `CheckFreeText`). (src: backend/internal/domain/ticket/service.go#CheckReplyText) (src: backend/internal/domain/ticket/ticket.go#VisibleReplies)
 - **Used by**: [[ticket-lifecycle]], [[ticket-search]], [[text-formatting]], [[requester-view-and-visibility]].
 
 ## ticket_status_history
@@ -366,7 +391,7 @@ The rows are never deleted by the application.
 - **Triggers**: none.
 - **Data-repair migrations**: `000025` and `000028` read this table to rebuild timestamps; they do not write it.
 - **Queries**: `backend/queries/status_history.sql` (`CreateStatusHistoryEntry`, `ListTicketStatusHistory`); `backend/queries/statuses.sql#CountStatusHistoryByStatus`. Store: `ticketstore.Store.CreateStatusHistoryEntry`. (src: backend/internal/database/ticketstore/ticketstore.go#Store.CreateStatusHistoryEntry)
-- **Writers**: every status door writes a row in the same transaction as the ticket update: create (from no status), status change, Resolve and resolve as duplicate, Close and the auto-close sweep (both through the unexported `close`), Reopen, and a requester's or guest's reply that reopens. `created_at` is the time the application reads when it builds the row, not the column default `NOW()`. (src: backend/internal/domain/ticket/service.go#statusHistoryEntry)
+- **Writers**: every status door writes a row in the same transaction as the ticket update: create (from no status), status change, Resolve and resolve as duplicate, Close and the auto-close sweep (both through the unexported `close`), Reopen, and a requester's, guest's or copy recipient's reply that reopens. `created_at` is the time the application reads when it builds the row, not the column default `NOW()`. (src: backend/internal/domain/ticket/service.go#statusHistoryEntry)
 - **Enforced by the database**: the foreign keys. A status with a history row cannot be deleted, and neither can a user named as `changed_by_user_id`.
 - **Enforced only by the application**: a row is written for every change (no trigger does it). A repeat of the current status is recorded by some doors and not others: `close` skips a ticket already Closed and Resolve with unchanged notes writes nothing, but a status change (PATCH or MCP) to the status the ticket already holds writes a row from X to X, and Resolve with new notes writes a row from Resolved to Resolved. (src: backend/internal/domain/ticket/service.go#Service.updateStatusInTx) (test: backend/internal/domain/ticket/resolve_idempotency_test.go#TestResolve_DifferentNotesUpdateOnReResolve)
 - **Used by**: [[ticket-lifecycle]], [[ticket-model-and-statuses]], [[data-audit]].
@@ -439,7 +464,7 @@ A tag name. Tags are shared across tickets; a tag is never removed, only soft-de
 - **Triggers**: none.
 - **Data-repair migrations**: none.
 - **Queries**: `backend/queries/tags.sql` (`ListActiveTags`, `ListAllTags`, `SearchActiveTags`, `GetTagByName`, `CreateTag`, `SoftDeleteTag`, `RestoreTag`). Store: `tagstore.Store.Create`, `SoftDelete`, `Restore`, `GetByName`. (src: backend/internal/database/tagstore/tagstore.go#Store.SoftDelete)
-- **Writers**: `tag.Service.Resolve` lower-cases and trims the name, then finds it or creates it. A soft-deleted tag is refused with `ErrDeleted`; only an administrator restores it (`Server.handleAdminRestoreTag`). (src: backend/internal/domain/tag/service.go#Service.Resolve) (src: backend/internal/server/handler_tags.go#Server.handleAdminRestoreTag)
+- **Writers**: `tag.Service.Resolve` refuses a name with a NUL byte before the store is asked (`ErrValidation`), lower-cases and trims the name, then finds it or creates it. (src: backend/internal/domain/tag/service.go#Service.Resolve) A soft-deleted tag is refused with `ErrDeleted`; only an administrator restores it (`Server.handleAdminRestoreTag`). (src: backend/internal/domain/tag/service.go#Service.Resolve) (src: backend/internal/server/handler_tags.go#Server.handleAdminRestoreTag)
 - **Lifecycle**: created live; soft-deleted (`deleted_at` set once, kept on a second delete); restored by clearing `deleted_at`. The row is never removed, so `ticket_tags` rows keep resolving.
 - **Enforced by the database**: unique name; the soft-delete column.
 - **Enforced only by the application**: lower case and trimming; the non-empty name; the refusal to use a deleted tag; the administrator-only restore.
@@ -468,11 +493,75 @@ The join: a tag on a ticket.
 - **Enforced only by the application**: the refusal of a deleted tag.
 - **Used by**: [[tags]].
 
+## ticket_ccs
+
+One row is one address copied on a ticket (a "copy"). A copy whose `user_id` is set belongs to an
+account; a copy without one is an email-only row for an address that has no account yet. The
+requester or a staff member adds a copy; a copy can remove itself, and a staff member or the
+requester can remove a copy the rules allow. The feature is described in [[copy-recipients]]
+(planned): the rules, the copy link and the limits. The table was added by `000079`, and the
+columns on the replies, the attachments and the guest links that point at a copy were added by the
+same migration. (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:5)
+
+| Column | Type | Null | Default | Constraints | Since migration |
+|---|---|---|---|---|---|
+| `id` | `uuid` | no | none | primary key (`ticket_ccs_pkey`). The Go code supplies the id. | 000079 |
+| `ticket_id` | `uuid` | no | none | FK `tickets`, CASCADE; `UNIQUE (ticket_id, email)` (`ticket_ccs_ticket_id_email_key`); `UNIQUE (id, ticket_id)` (`ticket_ccs_id_ticket_id_key`) | 000079 |
+| `email` | `text` | no | none | CHECK `email = lower(email)` and `octet_length(email) <= 254` (`ticket_ccs_email_check`). The length is in bytes. | 000079 |
+| `user_id` | `uuid` | yes | none | FK `users`, CASCADE; null for an email-only copy | 000079 |
+| `added_by` | `text` | no | none | CHECK in (`requester`, `staff`) (`ticket_ccs_added_by_check`) | 000079 |
+| `can_reply` | `boolean` | no | none | none. The migration's comment says it is true except for a staff-added guest without "Can reply", and that it is never lowered. | 000079 |
+| `staff_grant` | `boolean` | no | none | none. A staff or administrator add sets it; it is never cleared. | 000079 |
+| `added_by_user_id` | `uuid` | yes | none | FK `users`, SET NULL | 000079 |
+| `created_at` | `timestamptz` | no | `now()` | none | 000079 |
+
+- **Primary key**: `id`. There is no default: the application supplies a uuid on every insert. (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:6)
+- **Indexes**: `ticket_ccs_pkey`; the two unique constraints, each with its own index; `ticket_ccs_ticket_user`, a unique index on `(ticket_id, user_id)` where `user_id` is set, so one account has at most one copy per ticket; `ticket_ccs_user`, on `user_id` where it is set; `ticket_ccs_email_only`, on `email` where `user_id` is null. (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:19) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:23)
+- **Foreign keys**: `ticket_id` to `tickets(id)`, CASCADE; `user_id` to `users(id)`, CASCADE; `added_by_user_id` to `users(id)`, SET NULL. (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:7) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:9) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:17)
+- **CHECK constraints**: two table CHECKs, unnamed in the migration (PostgreSQL names them `ticket_ccs_check` and `ticket_ccs_check1`): `added_by <> 'staff' OR staff_grant` (a staff add always sets the staff grant) and `can_reply OR staff_grant` (a copy has at least one of the two). The `added_by` and `email` CHECKs are column checks, named `ticket_ccs_added_by_check` and `ticket_ccs_email_check`. (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:15) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:16)
+- **Triggers**: none.
+- **Data-repair migrations**: none. `000079` has no data step: no copy exists until someone adds one.
+- **Referenced by** (added by `000079` in the same migration): `guest_access_tokens (cc_id, ticket_id)` as a composite FK with CASCADE (see [[data-instance-and-misc]]), `ticket_replies.cc_id` with SET NULL (see the `ticket_replies` section above), and `attachments.cc_id` with SET NULL. (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:42) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:49) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:52)
+- **Queries**: `backend/queries/ticket_ccs.sql`: `InsertTicketCC` (line 1, `ON CONFLICT DO NOTHING`), `UpsertTicketCC` (line 12), `ListTicketCCs` (line 33), `CountTicketCCs` (line 39, read under the ticket row lock), `DeleteTicketCC` (line 45), `GetLinkedTicketCC` (line 62), `ListCopiedTicketIDs` (line 75), `EmailOnlyCCsForUpdate` (line 82), `LockCCUserID` (line 94), `LinkTicketCC` (line 101), and `GetRevokedCCLinkByTokenHash` (line 122), which reads a revoked copy link that has not expired and joins `ticket_ccs` for the row's account, so `POST /me/cc-link` can find the ticket. Store: `ticketstore.Store.InsertCC`, `UpsertCC`, `ListCCs`, `CountCCs`, `DeleteCC`, `LinkedCCFor` (in `ccs.go`) and `EmailOnlyCCsForUpdate`, `LockCCRow`, `LinkCC` (in `cc_convert.go`). (src: backend/internal/database/ticketstore/ccs.go#Store.InsertCC) (src: backend/internal/database/ticketstore/cc_convert.go#Store.EmailOnlyCCsForUpdate)
+- **Writers**: `Service.AddCCs` (an add on an existing ticket) and `Service.create` (copies given with a new ticket, written in the create transaction) each plan every address (`planCopies`) and write it (`writeCopies`, which calls `writeCopy` for each address). `writeCopy` calls `InsertCC` for a requester's add, which never changes an existing row, and `UpsertCC` for a staff add, which raises `can_reply` or `staff_grant` on an existing row and never lowers them. `Service.RemoveCC` calls `DeleteCC`. `Service.ConvertEmailOnlyCCs` links an email-only row with `LinkCC` and revokes its guest links with `RevokeCCTokens`. It deletes the row instead (`deleteConvertedCC`) when the account is the requester, or when the account already has a copy on the ticket; in the second case the links move to that copy first. (src: backend/internal/domain/ticket/cc_service.go#Service.writeCopy) (src: backend/internal/domain/ticket/service.go#Service.create) (src: backend/internal/domain/ticket/cc_service.go#Service.RemoveCC) (src: backend/internal/domain/ticket/cc_convert.go#Service.ConvertEmailOnlyCCs)
+- **Readers**: `ListCCs` (the ticket views, the copy mail, the guest-token read and the access checks), `LinkedCCFor` (three callers: the access check for a signed-in account, `Service.Access` in `visibility.go`; `CCLinkTicket`, behind `POST /me/cc-link`; and `convertCC`, which finds the surviving row of a merge), `ListCopiedTicketIDs` (the "copied" arm of the ticket list), `CountCCs` (the cap on copies, read under the ticket lock). (src: backend/internal/domain/ticket/visibility.go#Service.Access) (src: backend/internal/database/ticketstore/ticketstore.go#Store.filterParams) (src: backend/queries/ticket_ccs.sql:75)
+- **Lifecycle**: a copy is inserted, possibly upgraded by a staff add, and linked to an account when its address converts. It is deleted by `RemoveCC`; by `deleteConvertedCC` when an email-only row converts for the requester (`convertCC`) or merges into the account's existing copy; by the cascade from its ticket; or by the cascade from its account (`user_id`, ON DELETE CASCADE). When a duplicate row is merged into the account's existing copy, `RepointCCGuestTokens` moves the merged row's guest links to the surviving row and revokes them. (src: backend/queries/ticket_ccs.sql:113)
+- **Enforced by the database**: one row per address per ticket; one row per account per ticket (partial unique index); the lower-case and length checks on `email`; the `added_by` values; the two flag CHECKs; the FKs and their actions.
+- **Enforced only by the application**: the address rules (`normaliseCCAddress`, `maxCCAddressOctets`); who may add or remove a copy (`CheckCCAdd`, `CCMayRemove`); the cap on copies per ticket (read under the ticket lock, `CountCCs`); a deleted, disabled or service account's copy is inert (`GetLinkedTicketCC` filters on all three, `ticket_ccs.sql` lines 71 to 73). (src: backend/internal/domain/ticket/cc.go#normaliseCCAddress) (src: backend/internal/domain/ticket/cc.go#CCMayRemove)
+- **Used by**: [[copy-recipients]] (planned), [[data-instance-and-misc]] (`guest_access_tokens`), [[data-audit]] (`cc_added`, `cc_removed`, `cc_access_changed`, `cc_linked` audit actions: see [[pkg-ticket]]).
+
+## ticket_cc_optouts
+
+One row is "remove me": an address that removed its own copy from a ticket. The row is keyed by
+address, not by account, so it survives the account being deleted. A staff add of the same address
+clears the row. (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:27)
+
+| Column | Type | Null | Default | Constraints | Since migration |
+|---|---|---|---|---|---|
+| `ticket_id` | `uuid` | no | none | FK `tickets`, CASCADE; part of primary key | 000079 |
+| `email` | `text` | no | none | CHECK `email = lower(email)` (`ticket_cc_optouts_email_check`); part of primary key | 000079 |
+| `created_at` | `timestamptz` | no | `now()` | none | 000079 |
+
+- **Primary key**: `(ticket_id, email)`, named `ticket_cc_optouts_pkey`. (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:33)
+- **Indexes**: `ticket_cc_optouts_pkey` only.
+- **Foreign keys**: `ticket_id` to `tickets(id)`, CASCADE. There is no foreign key to `users`: the row is keyed by address on purpose. (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:30)
+- **CHECK constraints**: `ticket_cc_optouts_email_check` (`email = lower(email)`). Unlike `ticket_ccs.email`, there is no length check. (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:31)
+- **Triggers**: none.
+- **Data-repair migrations**: none.
+- **Queries**: `backend/queries/ticket_ccs.sql`: `AddTicketCCOptOut` (line 49, `ON CONFLICT DO NOTHING`), `DeleteTicketCCOptOut` (line 54), `TicketCCOptedOut` (line 59). Store: `ticketstore.Store.AddCCOptOut`, `ClearCCOptOut`, `IsCCOptedOut` (in `ccs.go`). (src: backend/internal/database/ticketstore/ccs.go#Store.AddCCOptOut)
+- **Writers**: `Service.RemoveCC` calls `AddCCOptOut` only when the copy removes its own row: the actor is the copy itself, either by its link or signed in as the copy's account (`ActorOf` sets the copy's row for a signed-in account that is the copy too). `Service.writeCopy` calls `ClearCCOptOut` when the plan's clear flag is set for a staff add. (src: backend/internal/domain/ticket/cc_service.go#Service.RemoveCC) (src: backend/internal/domain/ticket/cc_service.go#Service.writeCopy)
+- **Readers**: `Service.planCopy` calls `IsCCOptedOut` while it plans an add. What the plan does with an opted-out address is a copy rule, stated in the planned chapter [[copy-recipients]], not in this note. (src: backend/internal/domain/ticket/cc_service.go#Service.planCopy) (src: backend/internal/database/ticketstore/ccs.go#Store.IsCCOptedOut)
+- **Lifecycle**: one row per address per ticket, inserted by a self-removal and deleted by a staff add of that address; removed with its ticket by the cascade.
+- **Enforced by the database**: one row per address per ticket; the lower-case CHECK; the cascade from the ticket.
+- **Enforced only by the application**: which removals write a row (only the copy's own removal), and the rule that a staff add clears it.
+- **Used by**: [[copy-recipients]] (planned).
+
 ## Rebuild notes for this group
 
-- The eight tables, the sequence and the trigger above are the whole group. Recreate them in
+- The ten tables, the sequence and the trigger above are the whole group. Recreate them in
   the order of the migrations: `statuses` and `tickets` before `ticket_replies`, and the
-  composite `(category_id, type_id)` key on `types` before `tickets`.
+  composite `(category_id, type_id)` key on `types` before `tickets`. `ticket_ccs` comes after
+  `tickets` and `users`; `ticket_replies.cc_id` and `attachments.cc_id` come after `ticket_ccs`.
 - Seed the five statuses by name. The code finds New, Resolved and Closed by name at start-up.
 - Keep `ticket_seq` a bigint sequence starting at 1. The tracking number is built in Go.
 - Keep the reply trigger. The reply search reads `body_tsv`, not `body`.

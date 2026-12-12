@@ -29,6 +29,7 @@ Every note below is listed in [[note-inventory]], which gives each note's status
 - [[tags]]: Tags.
 - [[ticket-list-views-and-filters]]: List views, filters, sort, counts.
 - [[ticket-search]]: Full-text search including replies.
+- [[copy-recipients]]: Copied recipients (CC) on a ticket: adding, removing, the copy link and conversion to an account.
 
 ### Catalogue
 
