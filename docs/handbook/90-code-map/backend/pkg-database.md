@@ -44,6 +44,7 @@ The core package opens the Postgres pool, runs the embedded migrations, and prov
 | `latestVersion` | func | The highest version number among the `*.up.sql` files of a file system. (src: backend/internal/database/migrate.go#latestVersion) |
 | `MigrateURL` | func | Rewrites a `postgres://` or `postgresql://` URL to the `pgx5://` scheme the migrate driver needs. Other strings are returned unchanged. (src: backend/internal/database/migrate.go#MigrateURL) |
 | `Migration` | type | `From` and `To`, the schema versions a migrate call started and ended on. (src: backend/internal/database/migrate.go#Migration) |
+| `Migration.String` | method | "database schema at N, no migrations needed" when `From` equals `To`, otherwise "database migrated from F to T". `cmd/server` logs this text (src: backend/internal/database/migrate.go#Migration.String) (test: backend/internal/database/migrate_report_test.go#TestMigrateReport_SaysWhatRan). |
 | `Migrate` | func | Runs `MigrateReport` and discards the report. (src: backend/internal/database/migrate.go#Migrate) |
 | `MigrateReport` | func | Runs every pending up migration and returns the versions before and after. It passes the embedded `MigrationFiles` to `migrateReport`. (src: backend/internal/database/migrate.go#MigrateReport) |
 | `schemaVersion` | func | Reads the current version, and 0 when none is recorded. (src: backend/internal/database/migrate.go#schemaVersion) |
@@ -70,7 +71,7 @@ The core package opens the Postgres pool, runs the embedded migrations, and prov
 
 - `cmd/server/main.go` calls `MigrateReport` (with `MigrateURL`), `New`, and `NewSecretStore`. The resolution of the JWT key reads the secret store. (src: backend/cmd/server/main.go#run)
 - `cmd/server/unlock.go`, `resetfactors.go`, `secrets.go` and `prepare_reply_search.go` call `New` (as `go-help-desk-cli`); the last also calls `ReplySearchSchemaSQL`.
-- `internal/testutil` calls `New`, `Migrate` and `MigrationFiles` to build the test databases. (src: backend/internal/testutil/testdb.go#NewDB)
+- `internal/testutil` calls `New`, `Migrate` and `MigrationFiles` to build the test databases. (src: backend/internal/testutil/testdb.go#NewDB) (src: backend/internal/testutil/migrationcheck.go#migrateAndVerify)
 - The store packages call `InTx`, `InSnapshot`, `LockForFactorWrite`, `LockForCredentialWrite` and the converters. Eleven store packages (`adminstore`, `authstore`, `categorystore`, `connectionstore`, `customfieldstore`, `emailtemplatestore`, `groupstore`, `outboxstore`, `passwordresetstore`, `siteiconstore`, `userstore`) and `txrunner` import `dbretry` (non-test files, counted with `grep` at the pinned sha); see [[pkg-database-stores]].
 - `internal/server` handlers call `StorableText` to refuse a NUL byte or invalid UTF-8 in a caller's text as a real client error before it reaches a query (src: backend/internal/server/handler_passkeys.go#Server.handlePasskeyRegisterFinish).
 
@@ -196,8 +197,9 @@ Not applicable: the package writes no events and no audit entries.
 - `backend/internal/database/secretstore_test.go#TestResolveJWTSecret_AgainstRealStore_SurvivesRestart`: the JWT key survives a restart (name only; body not read for this note).
 - `backend/internal/database/dbretry/dbretry_test.go#TestIsRetryable`, `#TestDo_Attempts`, `#TestDo_ACancelledContextStopsTheRetries`: the retry rule.
 - `backend/internal/database/convert_text_test.go#TestStorableText`: six cases (empty, ASCII, multi-byte UTF-8, a trailing NUL, a NUL in the middle, a byte that is not UTF-8).
-- `backend/internal/database/secretstore_test.go#TestSecretStore_CheckConstraint`: a name outside the allowed list is refused by the table's CHECK.
-- The `database` test directory holds 113 `_test.go` files in all (counted at the pinned sha), most of them store and migration tests that need Postgres; the ones cited here are the ones that pin the core package.
+- `backend/internal/database/secretstore_test.go#TestSecretStore_CheckConstraint`: a value shorter than 32 bytes is refused by the table's CHECK.
+- `backend/internal/database/secretstore_test.go#TestSecretStore_UnknownName`: a name outside the allowed list is refused by the table's CHECK.
+- The top `database` directory holds 113 `_test.go` files (214 with the store sub-packages; counted at the pinned sha), most of them store and migration tests that need Postgres; the ones cited here are the ones that pin the core package.
 
 Only the `dbretry` tests and `TestStorableText` are DB-free; the others need Postgres (they use `testutil.NewDB` or `dbenv.URL`, so they skip without a database, or fail under `CI=true` unless the job sets `TEST_DATABASE_OPTIONAL=1`; see [[pkg-testutil]]). The nullable converters have no test (Rule 13).
 
