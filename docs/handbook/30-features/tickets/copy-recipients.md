@@ -59,6 +59,15 @@ code_sources:
   - frontend/src/pages/GuestTicketViewPage.tsx
   - frontend/src/pages/AfterUpgradePage.tsx
   - frontend/src/pages/admin/settings/sections/TicketsSection.tsx
+  - frontend/src/pages/admin/settings/GuestPositionGroup.tsx
+  - frontend/src/pages/TicketListPage.tsx
+  - frontend/src/lib/ccLink.ts
+  - frontend/src/lib/replyByline.ts
+  - frontend/src/lib/guestReplyLabel.ts
+  - backend/internal/domain/ticket/reply_rules.go
+  - backend/internal/server/handler_tickets.go
+  - backend/internal/server/cleanup_gate.go
+  - backend/internal/middleware/cleanup_gate.go
 design_sections:
   - Ticket CC recipients
 migrations: ["000079"]
