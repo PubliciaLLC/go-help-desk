@@ -46,12 +46,12 @@ The package owns the event: the value a change produces and that the outbox stor
 | `Changes.Raise` | method | Adds a raise; an event with no kinds and no type is ignored. A type with no kinds becomes a one-kind event. Copy recipient ids merge as a set in the order raised, and the copy writer is the last one named (src: backend/internal/domain/notification/changes.go#Changes.Raise) |
 | `Changes.Events` | method | The merged events, in the order tickets were first raised (src: backend/internal/domain/notification/changes.go#Changes.Events) |
 | `Carries` | func | Whether a channel (`email`, `webhook`, `verification`) can deliver an event at all. An event with copy rows (`CCMail`, `CCAdded` or `CCNotifyRequester`) is carried by `email` (src: backend/internal/domain/notification/channels.go#Carries) |
-| `Event.MailsStaff` | method | Whether the event can mean staff mail. An event with `SuppressStaffMail` never does (src: backend/internal/domain/notification/channels.go#Event.MailsStaff) |
+| `Event.MailsStaff` | method | Whether the event can mean staff mail. An event with `SuppressStaffMail` never does. The kinds that can mean staff mail are `ticket.assigned`, `ticket.reopened`, either SLA kind, and `ticket.replied` when `FromRequester` is set (src: backend/internal/domain/notification/channels.go#Event.MailsStaff) |
 | `IsWebhookEvent`, `IsOptInWebhookEvent` | func | Whether a name is a webhook event (or `*`), and whether an event is opt-in (src: backend/internal/domain/notification/channels.go#IsWebhookEvent) |
 | `StaffOverrides.Allows` | method | An administrator's on or off for a switch, or else the person's own preference (src: backend/internal/domain/notification/staff.go#StaffOverrides.Allows) |
 | `StaffRecipients` | func | One entry per person who qualifies, after the switch check and the rule that nobody is told about their own action (src: backend/internal/domain/notification/staff.go#StaffRecipients) |
 | `WebhookFilter` | type | Category, priority, group, type and item lists, and an Invert flag (src: backend/internal/domain/notification/webhook_filter.go#WebhookFilter) |
-| `WebhookFilter.Admits` | method | Whether a ticket passes the filter; a nil ticket is admitted with `known` false (src: backend/internal/domain/notification/webhook_filter.go#WebhookFilter.Admits) |
+| `WebhookFilter.Admits` | method | Whether a ticket passes the filter. An empty filter answers `(true, true)` whatever the ticket is; a nil ticket under a filter with a condition is admitted with `known` false (rule 11) (src: backend/internal/domain/notification/webhook_filter.go#WebhookFilter.Admits) |
 | `EncodeEvent`, `DecodeEvent` | func | The outbox codec. Encoding refuses an event that carries a raw guest token (src: backend/internal/domain/notification/codec.go#EncodeEvent) |
 | `Outbox` | interface | Enqueue, Claim with a lease, Delete, Retry, Fail and DeleteFailedBefore (src: backend/internal/domain/notification/outbox.go#Outbox) |
 | `Splitter` | interface | Queues child rows and settles the parent row in one transaction (src: backend/internal/domain/notification/outbox.go#Splitter) |
@@ -66,7 +66,7 @@ The package owns the event: the value a change produces and that the outbox stor
 2. The collector keeps one event per ticket, and the events stay in the order their tickets were first raised. (src: backend/internal/domain/notification/changes.go#Changes.Raise) (test: backend/internal/domain/notification/changes_test.go#TestChanges_OneEventPerTicket)
 3. The event's `Type` is the first kind in `KindOrder`. (src: backend/internal/domain/notification/changes.go#Changes.Raise) (test: backend/internal/domain/notification/changes_test.go#TestChanges_KindsAreInTheFixedOrder)
 4. A raise with no kinds and no type is ignored: it is not merged and not written. A raise with a type and no kinds is taken as a one-kind event. (src: backend/internal/domain/notification/changes.go#Changes.Raise) (test: backend/internal/domain/notification/changes_test.go#TestChanges_AnEventWithNoKindsIsIgnored)
-5. `Carries("email", ev)` is false for `password.reset_requested`, which has its own channel. It is true for an event with a recipient, a guest link, a staff user, a copy row or a kind that may mean staff mail. (src: backend/internal/domain/notification/channels.go#Carries)
+5. `Carries("email", ev)` is false for `password.reset_requested`, which has its own channel. It is true for an event with a recipient, a guest link, a staff user, a copy row or, when `Kinds` is set, a kind that may mean staff mail (`len(ev.Kinds) > 0 && ev.MailsStaff()`). (src: backend/internal/domain/notification/channels.go#Carries)
 6. `Carries("verification", ev)` is true only for `registration.verify` and `password.reset_requested`. (src: backend/internal/domain/notification/channels.go#Carries)
 7. `Carries("webhook", ev)` is true when any kind is a webhook event. Any channel name other than `email`, `webhook` and `verification` is passed through: `Carries` returns true for it. (src: backend/internal/domain/notification/channels.go#Carries) (test: backend/internal/domain/notification/sla_alert_test.go#TestCarries_SLAEvents)
 8. The SLA kinds are webhook events, they are not opt-in, and they are last in `KindOrder`. (test: backend/internal/domain/notification/sla_alert_test.go#TestSLAEvents_AreOrdinaryWebhookEventsAndLast)
@@ -130,8 +130,8 @@ The package owns the event: the value a change produces and that the outbox stor
 
 ## Open questions
 
-> [!question] `Carries` passes through any channel name it does not know (rule 7). The code comment and the switch do not say whether that is intended. Confirm, or make an unknown channel an error.
+`Carries` passes through any channel name it does not know (rule 7). The code comment and the switch do not say whether that is intended.
 
-> [!question] The comment on `StaffRecipients` says the actor check runs "after the switches". The code skips the actor first, and a person is marked as seen only once a switch lets them through. The outcome is the same: the actor is never mailed. Correct the comment, or say which order is meant. (src: backend/internal/domain/notification/staff.go#StaffRecipients)
+> [!question] The comment on `StaffRecipients` says the actor check runs "after the switches". The code skips the actor first, and a person is marked as seen only once a switch lets them through. The outcome is the same: the actor is never mailed. Which order is meant? (src: backend/internal/domain/notification/staff.go#StaffRecipients)
 
-> [!question] No test pins the `email` rule for a `password.reset_requested` event (rule 5). The comment cites the signup mail (#451). A rebuild should add the test.
+No test pins the `email` rule for a `password.reset_requested` event (rule 5). The comment cites the signup mail (#451).
