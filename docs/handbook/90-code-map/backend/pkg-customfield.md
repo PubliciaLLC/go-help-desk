@@ -4,7 +4,7 @@ type: package
 area: code-map
 owner_area: backend
 status: draft
-verified_at: e732b69b64130313d8a4959069e1ff855a217956
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/customfield/**
@@ -40,15 +40,23 @@ The package owns custom fields: the field definitions an administrator makes, wh
 | `FieldDef` | type | A definition: name, type, options, retired options, number, active flag and an optional lower limit (src: backend/internal/domain/customfield/customfield.go#FieldDef) |
 | `FieldDef.EffectiveMaxLength` | method | The administrator's limit when set, else the type's (src: backend/internal/domain/customfield/customfield.go#FieldDef.EffectiveMaxLength) |
 | `Assignment` | type | One attachment of a field to a node, with its visible-on-new and required flags and the guest flag (src: backend/internal/domain/customfield/customfield.go#Assignment) |
-| `Reason` | type | Why a value was not written. Ten constants, such as `too_long`, `not_offered` and `retired_option` (src: backend/internal/domain/customfield/customfield.go#Reason) |
+| `Reason` | type | Why a value was not written. Ten constants: `invalid_field_id`, `duplicate_field_id`, `not_on_ticket`, `not_offered`, `inactive`, `retired_option`, `not_an_option`, `not_a_number`, `too_long` and `not_saved` (src: backend/internal/domain/customfield/customfield.go#Reason) |
 | `Warning` | type | A value dropped when a ticket was created (src: backend/internal/domain/customfield/customfield.go#Warning) |
+| `ErrNotFound`, `ErrValidation`, `ErrConflict`, `ErrInvalidReference`, `ErrForbidden` | var | The five error kinds a door maps (src: backend/internal/domain/customfield/customfield.go#ErrValidation) |
 | `Invalid`, `Conflict`, `InvalidReference`, `Forbidden` | func | Constructors of the error kinds a door maps to 400, 409 and 403 (src: backend/internal/domain/customfield/customfield.go#Invalid) |
-| `Store`, `Held` | interface | Persistence for definitions, assignments, values and the audit writes (src: backend/internal/domain/customfield/store.go#Store) |
+| `Store`, `Held` | interface | Persistence for definitions, assignments, values and the audit writes. Every method that changes a definition or an attachment writes its audit entries in the same transaction. `UpsertValue` and `DeleteValue` are deprecated, kept in the interface because implementations and tests outside the package use them, and nothing in production calls them (src: backend/internal/domain/customfield/store.go#Store) (src: backend/internal/domain/customfield/store.go#Held) |
 | `Service` | type | Holds one `Store` (src: backend/internal/domain/customfield/service.go#Service) |
 | `Service.CreateFieldDefLimited` | method | Creates a definition with an optional lower limit (src: backend/internal/domain/customfield/service.go#Service.CreateFieldDefLimited) |
 | `Service.PatchFieldDef` | method | Applies a patch under a lock on the row, and refuses an option a ticket holds and a type change once a value exists (src: backend/internal/domain/customfield/service.go#Service.PatchFieldDef) |
 | `Service.ReorderFieldDefs` | method | Sets the field numbers from the full list of ids (src: backend/internal/domain/customfield/service.go#Service.ReorderFieldDefs) |
 | `Service.Usage` | method | How many tickets hold a value, and per option for a select field (src: backend/internal/domain/customfield/service.go#Service.Usage) |
+| `Service.WriteValues` | method | Stores values for several fields of one ticket, all or none, each checked under a lock on its definition. It reads what the ticket holds first, so a value already stored that is over a lowered limit is left alone (src: backend/internal/domain/customfield/service.go#Service.WriteValues) |
+| `Service.CopyValues` | method | Carries a ticket's values to a follow-up. Staff carry every field that resolves on the new classification; a requester carries only the fields the form shows. A refused value is a warning and does not stop the rest (src: backend/internal/domain/customfield/service.go#Service.CopyValues) |
+| `Service.GuestFields` | method | The category's own attachments that an administrator offered to guests, shown on the new-ticket form, with an active field (src: backend/internal/domain/customfield/service.go#Service.GuestFields) |
+| `FieldDefPatch`, `Service.ListFieldDefs`, `Service.GetFieldDef`, `Service.ListPlacements`, `Service.CreateAssignment`, `Service.UpdateAssignment`, `Service.DeleteAssignment`, `Service.ListAssignments`, `Service.GetAssignment`, `Service.ListValuesForTicket` | type, method | The patch shape and the plain reads and writes the admin routes use (src: backend/internal/domain/customfield/service.go#FieldDefPatch) |
+| `Facts`, `FormField`, `ValueView` | type | One ticket's classification, one row of a form and one value as a viewer sees it (src: backend/internal/domain/customfield/viewer_rules.go#Facts) (src: backend/internal/domain/customfield/viewer_rules.go#FormField) (src: backend/internal/domain/customfield/viewer_rules.go#ValueView) |
+| `ActionValueChanged` | const | `custom_field_changed`, the ticket's audit entry for a value changed after creation (src: backend/internal/domain/customfield/audit.go#ActionValueChanged) |
+| `IsNumber` | func | Whether a string is a number the number field accepts (src: backend/internal/domain/customfield/number.go#IsNumber) |
 | `Service.Attach` | method | Attaches a field to a node (src: backend/internal/domain/customfield/service.go#Service.Attach) |
 | `Service.ResolveFieldsForCTI` | method | The fields for a category, type and item, one per field, at its most specific attachment (src: backend/internal/domain/customfield/service.go#Service.ResolveFieldsForCTI) |
 | `checkValue` | func | The value check, in the order the rules below state (src: backend/internal/domain/customfield/service.go#checkValue) |
@@ -64,8 +72,8 @@ The package owns custom fields: the field definitions an administrator makes, wh
 
 1. A value is at most `MaxChars` of its type, in characters and not bytes. `checkValue` checks the length before the type's own rule, so a refusal never echoes a long value. (src: backend/internal/domain/customfield/service.go#checkValue) (src: backend/internal/domain/customfield/service.go#tooLong) (test: backend/internal/domain/customfield/service_limits_test.go#TestValueLimits_ByFieldType) (test: backend/internal/domain/customfield/service_limits_test.go#TestSetValues_RefusesAValueOverTheLimit)
 2. A number field and a select field are held to 255 characters, whatever the type's own limit. (test: backend/internal/domain/customfield/service_limits_test.go#TestSetValues_NumberAndSelectAreHeldTo255) (test: backend/internal/domain/customfield/service_limits_test.go#TestFieldDef_RefusesAnOptionOver255Characters)
-3. `checkValue` refuses a value for a deactivated field, a clear included, and an empty value is otherwise exempt. (src: backend/internal/domain/customfield/service.go#checkValue) (test: backend/internal/domain/customfield/service_test.go#TestSetValues)
-4. A select value must be one of the options in use. A retired option is refused, though a ticket that holds it keeps showing it. (src: backend/internal/domain/customfield/service.go#checkValue) (test: backend/internal/domain/customfield/service_test.go#TestSetValue_RefusesARetiredOption)
+3. `checkValue` refuses a value for a deactivated field, a clear included, and an empty value is otherwise exempt. The checks run in this order: active, storable text, trim (a number only), length, then the type's own rule. (src: backend/internal/domain/customfield/service.go#checkValue) (test: backend/internal/domain/customfield/service_test.go#TestSetValues)
+4. A select value must be one of the options in use. A retired option is refused, though a ticket that holds it keeps showing it. (src: backend/internal/domain/customfield/service.go#checkValue) (test: backend/internal/domain/customfield/service_test.go#TestWriteValues_RefusesARetiredOption)
 5. A number is stored trimmed. Text that is only spaces is a clear. (src: backend/internal/domain/customfield/service.go#checkValue) (test: backend/internal/domain/customfield/service_test.go#TestSetValues_NumberFields)
 6. An option may not be blank, and may not appear twice across the options and the retired options. The comparison is exact and case-sensitive. (src: backend/internal/domain/customfield/service.go#checkOptionLists) (test: backend/internal/domain/customfield/service_rules_test.go#TestFieldDef_RefusesBlankAndDuplicateOptions)
 7. A new option may not be longer than 255 characters. An option the field already has is exempt, so it can be shortened. (src: backend/internal/domain/customfield/service.go#checkOptionLength) (test: backend/internal/domain/customfield/service_legacy_options_test.go#TestLegacyLongOption_CanBeShortenedAndDoesNotBlockOtherEdits)
@@ -78,9 +86,15 @@ The package owns custom fields: the field definitions an administrator makes, wh
 14. `RequireWrite` returns the capability table's refusal unchanged. (src: backend/internal/domain/customfield/viewer_rules.go#RequireWrite) (test: backend/internal/domain/customfield/viewer_rules_test.go#TestRequireWrite_IsTheCapabilityRefusalUntouched)
 15. `SetValues` is all or nothing. A value equal to the stored one is not a change and writes no entry. An empty request writes no entry. (src: backend/internal/domain/customfield/viewer_rules.go#Service.SetValues) (test: backend/internal/domain/customfield/viewer_rules_test.go#TestSetValues_NoChangeNoEntry) (test: backend/internal/domain/customfield/viewer_rules_test.go#TestSetValues_AuditsEachChangedField)
 16. `SetValues` refuses a requester before it parses the body. (test: backend/internal/domain/customfield/viewer_rules_test.go#TestSetValues_RefusesRequesterBeforeParsing)
-17. A value written at creation drops, and reports as a warning, any field the viewer may not see or the ticket does not have. Warning reasons are `not_offered` and `not_on_ticket`. (src: backend/internal/domain/customfield/service.go#Service.SetCreationValues) (test: backend/internal/domain/customfield/service_test.go#TestSetCreationValues_WarningsNameEachDroppedField)
+17. A value written at creation drops, and reports as a warning, any field the viewer may not see or the ticket does not have. Warning reasons are `not_offered` and `not_on_ticket`, `invalid_field_id` for a key that is not a UUID, `duplicate_field_id` (neither entry is written) when two keys spell one field id, the value reasons of `checkValue`, and `not_saved` for a failed write. A failed read of the ticket's fields returns `not_saved` for every entry and an error. Warnings are sorted by field id. (src: backend/internal/domain/customfield/service.go#Service.SetCreationValues) (test: backend/internal/domain/customfield/service_test.go#TestSetCreationValues_WarningsNameEachDroppedField)
 18. A guest's creation writes only the fields offered to guests. A value for any other field is dropped with the warning `not_on_ticket`. (src: backend/internal/domain/customfield/service.go#Service.SetGuestCreationValues) (test: backend/internal/domain/customfield/service_rules_test.go#TestSetGuestCreationValues_WritesOnlyWhatIsOffered)
 19. An option in use is listed by `Usage`, then the retired options, then any stored value that is in neither list. The counts are advisory. (src: backend/internal/domain/customfield/service.go#Service.Usage) (test: backend/internal/domain/customfield/service_test.go#TestUsage)
+20. A value with a NUL byte or invalid UTF-8 is not storable and is refused with the reason `not_saved`; the refusal says the value has a character the help desk cannot store and does not echo it. A NUL in a field's name or in any option, in use or retired, is `ErrValidation` on create and on change. (src: backend/internal/domain/customfield/service.go#storableText) (src: backend/internal/domain/customfield/service.go#checkOptionText) (test: backend/internal/domain/customfield/checkvalue_text_test.go#TestCheckValue_NotStorableTextIsNotSaved) (test: backend/internal/domain/customfield/nul_text_test.go#TestFieldDef_NULInNameOrOptionIsErrValidation)
+21. A creation that names a value with a NUL byte is refused before anything is filed (`CheckCreation`), under every spelling of the field id, as the guest form is. A value with invalid UTF-8 is dropped with the warning `not_saved` instead. (src: backend/internal/domain/customfield/service.go#checkCreationNUL) (test: backend/internal/domain/customfield/checkcreation_nul_test.go#TestCheckCreationNUL_AnySpellingOfTheIdRefuses)
+22. A field is attached at one level of a category, its types and their items: attaching it where it already is gives a conflict ("this field is already assigned here"), and attaching it below or above an existing attachment on the same branch is refused with the path of the existing one. The store checks this under a lock on the definition. (src: backend/internal/database/customfieldstore/customfieldstore.go#refuseOverlap)
+23. A definition change and a value write run in one transaction with their audit entries, and the store runs the transaction again (up to three attempts) when Postgres aborts it to break a lock cycle, so the decision functions keep no state between calls. (src: backend/internal/database/customfieldstore/customfieldstore.go#Store.inTx) (src: backend/internal/domain/customfield/store.go#Store)
+24. `CheckGuestValues` refuses a key that is not a UUID or not a field offered to guests with "custom_fields names a field that is not offered to guests", a field listed twice, and a retired option as an unknown option. (src: backend/internal/domain/customfield/service.go#Service.CheckGuestValues) (test: backend/internal/domain/customfield/service_limits_test.go#TestCheckGuestValues_RetiredOptionReadsLikeAnUnknownOne)
+25. `CheckRequired` refuses a missing required field (visible on the new-ticket form, required, active) by name, one field in the singular and several in a list; a value that is only spaces counts as missing. (src: backend/internal/domain/customfield/service.go#checkRequired) (test: backend/internal/domain/customfield/service_limits_test.go#TestCheckRequired_RefusesAValueOverTheLimitOnAnyField)
 
 ## Edge cases
 
@@ -92,7 +106,7 @@ The package owns custom fields: the field definitions an administrator makes, wh
 ## Who calls it
 
 - `backend/internal/server/handler_custom_fields.go`, `handler_admin_cti.go`, `doors.go` and `handler_guest.go` import the package. The admin and ticket-value routes sit in the first two files.
-- `backend/internal/server/respond.go` maps the error kinds (src: backend/internal/server/respond.go#handleError).
+- `backend/internal/server/server.go` builds it, and `respond.go` maps the error kinds (src: backend/internal/server/respond.go#handleError).
 - `backend/internal/mcp/server.go` and `backend/internal/mcp/untrusted.go` import the package.
 - `backend/internal/database/customfieldstore/customfieldstore.go` implements `Store` and `Held`.
 - `backend/cmd/server/main.go` builds the service.
@@ -103,6 +117,7 @@ The package owns custom fields: the field definitions an administrator makes, wh
 - `backend/internal/domain/customfield/viewer_rules_test.go`: the requester and staff rules for forms, values and writes.
 - `backend/internal/domain/customfield/audit_test.go` and `audit_guests_test.go`: the audit entries.
 - `backend/internal/domain/customfield/errors_test.go`: the error kinds.
+- `backend/internal/domain/customfield/nul_text_test.go`, `checkvalue_text_test.go` and `checkcreation_nul_test.go`: a NUL or invalid UTF-8 is refused, or dropped with `not_saved`, before it reaches Postgres.
 - `backend/internal/domain/customfield/viewer_keys_test.go`: `TestRequesterKeys_EveryFieldValueKeyIsClassified` and `TestRequesterKeys_EveryFormFieldKeyIsClassified`.
 - `backend/internal/domain/customfield/number_test.go`: `TestIsNumber`.
 
@@ -128,4 +143,4 @@ The package owns custom fields: the field definitions an administrator makes, wh
 
 > [!question] `CheckRequired` says the check and the create are "not one transaction" and that this is accepted. Confirm that the window is accepted, not an oversight. (src: backend/internal/domain/customfield/service.go#Service.CheckRequired)
 
-> [!question] `UpdateFieldDef` is marked deprecated, and `SetValue` is marked deprecated. Both are kept because tests call them. The project rule is to deprecate before removing, so no action is needed here. Record the removal date when one is set. (doc: .claude/CLAUDE.md, section "No breaking changes")
+> [!question] `Service.UpdateFieldDef` and `Service.SetValue`, both deprecated, were removed in #738, and the store interface keeps the deprecated `UpsertValue` and `DeleteValue`, which only tests call. Confirm that removing the two service methods in a separate change after the deprecation meets the "No breaking changes" rule, and record when `UpsertValue` and `DeleteValue` go too. (src: backend/internal/domain/customfield/store.go#Store) (doc: .claude/CLAUDE.md, section "No breaking changes")

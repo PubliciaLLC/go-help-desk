@@ -4,7 +4,7 @@ type: package
 area: code-map
 owner_area: backend
 status: draft
-verified_at: e732b69b64130313d8a4959069e1ff855a217956
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/passwordreset/**
@@ -12,7 +12,7 @@ code_sources:
   - backend/queries/password_reset.sql
 design_sections:
   - Forgot password (#451)
-migrations: []
+migrations: ["000049", "000079"]
 openapi_tags: []
 aliases: [passwordreset package, forgot password package]
 ---
@@ -22,7 +22,7 @@ aliases: [passwordreset package, forgot password package]
 
 ## Responsibility
 
-The package runs "forgot password": it queues a request for an address, decides at send time whether an account may be mailed a link, makes the one live link for the account, and spends the link when the person sets a new password. It never signs anybody in. The service makes no HTTP decision and never reads a request; the handler and the notification worker call it. Persistence is the `Store` here, and the store performs the password change, the session end and the link spend in one statement.
+The package runs "forgot password": it queues a request for an address, decides at send time whether an account may be mailed a link, makes the one live link for the account and records the address it was mailed to, and spends the link when the person sets a new password. A completed reset reports the address it proves, so the caller can convert copy-recipient rows for that address (#737, migration 000079). It never signs anybody in. The service makes no HTTP decision and never reads a request; the handler and the notification worker call it. Persistence is the `Store` here, and the store performs the password change, the session end and the link spend in one statement.
 
 ## Imports
 
@@ -36,14 +36,17 @@ The package runs "forgot password": it queues a request for an address, decides 
 | `TokenTTL` | const | 30 minutes, the life of a link (src: backend/internal/domain/passwordreset/passwordreset.go#TokenTTL) |
 | `ErrNotAnAddress`, `ErrTokenInvalid` | var | A string that is not an address, and a link that does not work (src: backend/internal/domain/passwordreset/passwordreset.go#ErrTokenInvalid) |
 | `ErrPasswordTooShort`, `ErrPasswordTooLong` | var | Aliases of the user package's password errors (src: backend/internal/domain/passwordreset/passwordreset.go#ErrPasswordTooShort) |
-| `Store` | interface | `Issue`, `Redeem` and `IsLive` (src: backend/internal/domain/passwordreset/passwordreset.go#Store) |
+| `Store` | interface | `Issue(ctx, userID, tokenHash, sentTo, ttl)`, `Redeem(ctx, tokenHash, passwordHash)` returning a `Spent`, and `IsLive` (src: backend/internal/domain/passwordreset/passwordreset.go#Store) |
+| `Spent` | type | What `Redeem` returns for a link it spent: the account id, the address the link was mailed to (empty for a link sent before that was recorded) and the account's address as it is when the link is spent (src: backend/internal/domain/passwordreset/passwordreset.go#Spent) |
+| `Result` | type | What `Reset` returns: the account id and `ProvedAddress`, the address the reset proves for copy conversion. It is the address mailed when that is still the account's address (compared without regard to case), lower-cased, and empty otherwise (src: backend/internal/domain/passwordreset/passwordreset.go#Result) |
 | `Users` | interface | `GetByEmail` and `HashPassword`, satisfied by the user service (src: backend/internal/domain/passwordreset/passwordreset.go#Users) |
 | `Mailer` | interface | `SendPasswordResetEmail` (src: backend/internal/domain/passwordreset/passwordreset.go#Mailer) |
 | `Service` | type | The store, users, mailer, the notification queue, the audit store, the SAML switch, the base URL and the logger (src: backend/internal/domain/passwordreset/service.go#Service) |
 | `NewService` | func | Builds the service. A nil logger means `slog.Default()` (src: backend/internal/domain/passwordreset/service.go#NewService) |
 | `Service.Request` | method | Validates the address and queues one event. It does not look the account up (src: backend/internal/domain/passwordreset/service.go#Service.Request) |
 | `Service.Send` | method | Decides whether to mail, makes and stores the token, and mails the link (src: backend/internal/domain/passwordreset/service.go#Service.Send) |
-| `Service.Reset` | method | Checks the password, checks the link, hashes the password, redeems the link and writes the audit entry (src: backend/internal/domain/passwordreset/service.go#Service.Reset) |
+| `Service.Reset` | method | Checks the password, checks the link, hashes the password, redeems the link, writes the audit entry and returns a `Result` (src: backend/internal/domain/passwordreset/service.go#Service.Reset) |
+| `provedAddress` | func | The address a spent link proves: the one it was mailed to, when the account still holds it (src: backend/internal/domain/passwordreset/service.go#provedAddress) |
 | `Service.writeAudit` | method | Writes the entry. A failure is logged and not returned (src: backend/internal/domain/passwordreset/service.go#Service.writeAudit) |
 
 ## Rules
@@ -53,23 +56,25 @@ The package runs "forgot password": it queues a request for an address, decides 
 3. `Send` mails nothing and returns nil, so the worker does not retry, when the address has no account, the account is not active, or local sign-in is not allowed for it. (src: backend/internal/domain/passwordreset/service.go#Service.Send) (test: backend/internal/domain/passwordreset/service_test.go#TestSend_DecidesAtSendTime)
 4. `Send` also mails nothing, and returns nil, for an account with an empty password hash, which signs in through an identity provider. (src: backend/internal/domain/passwordreset/service.go#Service.Send) (test: backend/internal/domain/passwordreset/service_test.go#TestSend_DecidesAtSendTime)
 5. `Send` charges the caller's budget with `allow` before it makes a token. If `allow` refuses, nothing is mailed. (src: backend/internal/domain/passwordreset/service.go#Service.Send) (test: backend/internal/domain/passwordreset/service_test.go#TestSend_DecidesAtSendTime)
-6. `Send` makes a token, stores only its hash with `Issue`, and mails the raw token to the account's own address, not the address typed. The link is good for `TokenTTL`. (src: backend/internal/domain/passwordreset/service.go#Service.Send) (test: backend/internal/domain/passwordreset/service_test.go#TestSend_MailsALinkWhoseTokenIsStoredHashed) (src: backend/queries/password_reset.sql:9)
+6. `Send` makes a token, stores only its hash with `Issue` together with the account's address (`sent_to`; an empty address stores NULL), and mails the raw token to the account's own address, not the address typed. The link is good for `TokenTTL`. (src: backend/internal/domain/passwordreset/service.go#Service.Send) (test: backend/internal/domain/passwordreset/service_test.go#TestSend_MailsALinkWhoseTokenIsStoredHashed) (test: backend/internal/domain/passwordreset/service_test.go#TestSend_RecordsTheAddressMailed) (src: backend/queries/password_reset.sql:11) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:59)
 7. A send failure is returned to the caller, which is the notification worker. (test: backend/internal/domain/passwordreset/service_test.go#TestSend_AMailFailureIsReturnedForRetry)
 8. `Send` refuses an event that is not a password reset event. (test: backend/internal/domain/passwordreset/service_test.go#TestSend_RefusesAnEventThatIsNotAReset)
 9. `Reset` checks the password against the user rules first. A refused password leaves the link unspent. (src: backend/internal/domain/passwordreset/service.go#Service.Reset) (test: backend/internal/domain/passwordreset/service_test.go#TestReset_RefusesAPasswordTheRulesRefuseWithoutSpendingTheLink)
 10. `Reset` asks `IsLive` before it hashes the password. A link that is not live returns `ErrTokenInvalid` with no password hash. (src: backend/internal/domain/passwordreset/service.go#Service.Reset) (test: backend/internal/domain/passwordreset/service_test.go#TestReset_UnknownTokenDoesNoBcrypt)
 11. `IsLive` is a check only. `Redeem` decides, so a link that dies between the two calls is still refused. (test: backend/internal/domain/passwordreset/service_test.go#TestReset_LiveTokenStillRedeemedAtomically)
-12. `Redeem` runs in one statement: it deletes the link, sets the password hash, clears `must_change_password`, adds one to `session_epoch`, and deletes the account's sessions, MCP grants and pending MCP authorisations. (src: backend/queries/password_reset.sql:39) (src: backend/internal/database/passwordresetstore/passwordresetstore.go#Store.Redeem) (test: backend/internal/database/passwordresetstore_test.go#TestPasswordResetStore_RedeemSetsThePasswordAndEndsEverySession) (DB test. It pins the password, the sessions and `must_change_password`. No test pins the `session_epoch` increment, the MCP grant deletion or the pending-request deletion.)
+12. `Redeem` runs in one statement: it deletes the link, sets the password hash, clears `must_change_password`, adds one to `session_epoch`, and deletes the account's sessions, MCP grants and pending MCP authorisations. (src: backend/queries/password_reset.sql:44) (src: backend/internal/database/passwordresetstore/passwordresetstore.go#Store.Redeem) (test: backend/internal/database/passwordresetstore_test.go#TestPasswordResetStore_RedeemSetsThePasswordAndEndsEverySession) (DB test. It pins the password, the sessions and `must_change_password`. No test pins the `session_epoch` increment, the MCP grant deletion or the pending-request deletion.)
 13. `Redeem` also deletes the account's MCP connections that the statement could not see, and writes a connection-revocation audit entry when any were revoked. DESIGN.md (section "Forgot password (#451)") says the one statement that spends the link also deletes them; the code runs a second statement in the same transaction. (src: backend/internal/database/passwordresetstore/passwordresetstore.go#Store.Redeem)
-
-> [!question] No test pins this.
+   > [!question] No test pins this.
 14. The reset audit entry has action `password_reset_by_email`, entity type `user`, no actor, and `sessions_revoked: true`. (src: backend/internal/domain/passwordreset/service.go#Service.Reset) (test: backend/internal/domain/passwordreset/service_test.go#TestReset_SetsThePasswordAndRecordsIt)
 15. A failed audit write is logged, and the reset still succeeds. (src: backend/internal/domain/passwordreset/service.go#Service.writeAudit) (test: backend/internal/domain/passwordreset/service_test.go#TestReset_ALostAuditEntryDoesNotUndoTheReset)
-16. The audit entry is written with a context that ignores cancellation, so a caller that hung up still gets it. (src: backend/internal/domain/passwordreset/service.go#Service.Reset) (test: backend/internal/domain/passwordreset/service_test.go#TestReset_TheAuditEntryIsWrittenEvenIfTheCallerHungUp)
+16. The audit entry is written with a context that ignores cancellation, so a caller that hung up still gets it. The detached context starts before `Redeem`, so the redeem does not fail with a false 500 for a reset that already landed. (src: backend/internal/domain/passwordreset/service.go#Service.Reset) (test: backend/internal/domain/passwordreset/service_test.go#TestReset_TheAuditEntryIsWrittenEvenIfTheCallerHungUp)
+17. `Reset` returns the address the link was mailed to as `ProvedAddress` only when it equals the account's current address (case-insensitively), and returns it lower-cased. A link sent before the address was recorded, or whose account changed address since, proves nothing and gives an empty string. (src: backend/internal/domain/passwordreset/service.go#provedAddress) (test: backend/internal/domain/passwordreset/service_test.go#TestReset_ConvertsOnlyWhenSentToIsCurrent)
+18. The reset handler converts copy-recipient rows for the proved address after the reset commits, and only then answers 204. It gives the person no session. (src: backend/internal/server/handler_password_reset.go#Server.handleResetPassword) (spec: DESIGN.md, section "Forgot password (#451)")
+19. `Store.Redeem` runs in a transaction that retries a deadlock or serialisation failure up to three times, and each attempt starts clean. (src: backend/internal/database/passwordresetstore/passwordresetstore.go#Store.Redeem) (test: backend/internal/database/passwordresetstore/redeem_retry_test.go#TestRedeem_SurvivesADeadlock) (DB test)
 
 ## Edge cases
 
-1. A link for an account that is disabled, deleted, a service account, or has no password is spent by `Redeem` and refused with `ErrTokenInvalid`. The statement deletes the link before it tests the account. (src: backend/queries/password_reset.sql:39) (src: backend/internal/database/passwordresetstore/passwordresetstore.go#Store.Redeem) (test: backend/internal/database/passwordresetstore_test.go#TestPasswordReset_ALinkForAnAccountThatCannotTakeItIsSpent) (DB test)
+1. A link for an account that is disabled, deleted, a service account, or has no password is spent by `Redeem` and refused with `ErrTokenInvalid`. The statement deletes the link before it tests the account. (src: backend/queries/password_reset.sql:44) (src: backend/internal/database/passwordresetstore/passwordresetstore.go#Store.Redeem) (test: backend/internal/database/passwordresetstore_test.go#TestPasswordReset_ALinkForAnAccountThatCannotTakeItIsSpent) (DB test)
 
 2. A link that is unknown, expired, already used or replaced is refused by the store with `ErrTokenInvalid`. (src: backend/internal/database/passwordresetstore/passwordresetstore.go#Store.Redeem) (test: backend/internal/database/passwordresetstore_test.go#TestPasswordResetStore_AnUnknownLinkChangesNothing) (test: backend/internal/database/passwordresetstore_test.go#TestPasswordResetStore_AnExpiredLinkDoesNotWork) (test: backend/internal/database/passwordresetstore_test.go#TestPasswordResetStore_ALinkWorksOnce) (test: backend/internal/database/passwordresetstore_test.go#TestPasswordResetStore_ANewLinkReplacesTheOldOne) (DB tests)
 3. A reset that the store refuses with `ErrTokenInvalid` writes no audit entry and returns the error unchanged. (test: backend/internal/domain/passwordreset/service_test.go#TestReset_ALinkThatDoesNotWorkChangesNothing)
@@ -77,7 +82,7 @@ The package runs "forgot password": it queues a request for an address, decides 
 
 ## Who calls it
 
-- `backend/internal/server/handler_password_reset.go`: `Server.requestPasswordReset` calls `Request`, and the reset handler calls `Reset`.
+- `backend/internal/server/handler_password_reset.go`: `Server.requestPasswordReset` calls `Request`, and the reset handler calls `Reset` and passes the result's user id and proved address to `convertCopies`.
 - `backend/internal/server/handler_password_reset.go#Server.SendPasswordReset` is the send-time hook. It builds the budget closure and calls `Send`.
 - `backend/internal/server/notify/outbox.go` has a case for `password.reset_requested`.
 - `backend/internal/database/passwordresetstore/passwordresetstore.go` implements `Store`.
@@ -85,7 +90,7 @@ The package runs "forgot password": it queues a request for an address, decides 
 
 ## Tests
 
-- `backend/internal/domain/passwordreset/service_test.go`: fourteen tests covering request, send, reset, the audit fallback, the no-hash path and the atomic redeem. None needs Postgres.
+- `backend/internal/domain/passwordreset/service_test.go`: sixteen tests covering request, send, the recorded address, reset, the proved address, the audit fallback, the no-hash path and the atomic redeem. None needs Postgres.
 - `backend/internal/database/passwordresetstore/redeem_retry_test.go`: `TestRedeem_SurvivesADeadlock` (Postgres).
 - `backend/internal/database/passwordresetstore_test.go`: the store tests for redeem, single use, replacement, expiry, disabled accounts and `IsLive` (Postgres).
 

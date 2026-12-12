@@ -3,7 +3,7 @@ title: "Package viewer"
 type: package
 area: code-map
 status: draft
-verified_at: e732b69b64130313d8a4959069e1ff855a217956
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 owner_area: backend
 code_sources:
@@ -20,7 +20,7 @@ aliases: [viewer type, viewer layer types]
 
 ## Responsibility
 
-The package defines the `Viewer`: the one value that describes who is making a request, what they are allowed to see, and how they proved it. It defines the kinds of caller (anonymous, guest, requester, staff, admin), the channels a request arrives by, the credential kinds, and the staff scope. It maps an account's role to a kind. It does not decide what a viewer may do; the capability table and the ticket rules do that, and both read the `Viewer`. The viewer layer rule is in [[viewer-layer]].
+The package defines the `Viewer`: the one value that describes who is making a request, what they are allowed to see, and how they proved it. It defines the kinds of caller (anonymous, guest, requester, staff, admin), the channels a request arrives by, the credential kinds, the staff scope, and, since 1.3.0, the tier a copy recipient holds on a ticket and the copy party a viewer reaches a ticket by. There is no `CC` kind: whether a requester is a copy is a per-ticket party, not a property of the caller. It maps an account's role to a kind. It does not decide what a viewer may do; the capability table and the ticket rules do that, and both read the `Viewer`. The viewer layer rule is in [[viewer-layer]].
 
 **Spec:** `DESIGN.md`, section "One rule per question: the viewer layer (1.3.0)". DESIGN.md wins on conflict.
 
@@ -40,16 +40,20 @@ The package defines the `Viewer`: the one value that describes who is making a r
 | `CredentialKind` | type | `""` (none), `session`, `api_key`, `oauth_client`, `oauth_token`. (src: backend/internal/domain/viewer/viewer.go#CredentialKind) |
 | `ScopeRule` | type | A category and an optional type: a group's scope entry. A nil type is a category-level scope. (src: backend/internal/domain/viewer/viewer.go#ScopeRule) |
 | `Scope` | type | Whether staff scope is enforced, the group IDs, and the scope rules. (src: backend/internal/domain/viewer/viewer.go#Scope) |
-| `Viewer` | type | One request's caller: kind, user ID, guest ticket, levels, scope, channel, credential kind, credential ID, machine flag and scopes. (src: backend/internal/domain/viewer/viewer.go#Viewer) |
+| `Viewer` | type | One request's caller: kind, user ID, guest ticket (`GuestTicketID`), the copy row a copy's own link belongs to (`GuestCCID`, `uuid.Nil` for the guest's own link; set only with `GuestTicketID`), levels, scope, channel, credential kind, credential ID, machine flag, scopes, and the three copy fields below. (src: backend/internal/domain/viewer/viewer.go#Viewer) |
+| `CCAccess`, `CCRead`, `CCReply`, `CCReplyNotes`, `CCAccess.String` | type, consts, method | What a copy recipient may do on one ticket, as an ordered `int`: read the public replies (`read`), reply and attach as the requester's side does (`reply`), and also read the internal notes (`reply_notes`). It lives here because the viewer carries it, and the ticket package aliases it, so the two cannot drift. (src: backend/internal/domain/viewer/viewer.go#CCAccess) (src: backend/internal/domain/viewer/viewer.go#CCAccess.String) |
+| `CCParty` | type | Set on a viewer that reaches a ticket as a copy: `RowID` is the `ticket_ccs` row and `Access` the tier that row gives on that ticket. The viewer is a requester whatever role the account holds. (src: backend/internal/domain/viewer/viewer.go#CCParty) |
+| `Viewer.CC`, `Viewer.TicketCCEnabled`, `Viewer.TicketCCAttachmentsEnabled` | fields | The copy party (nil unless the request reaches its ticket as a copy), and the `ticket_cc_enabled` and `ticket_cc_attachments_enabled` switches as the viewer was built: a copy row reaches nothing while the first is off, and a copy's upload is refused while the second is off. (src: backend/internal/domain/viewer/viewer.go#Viewer) |
 | `Viewer.IsStaff` | method | True for `Staff` and `Admin`. (src: backend/internal/domain/viewer/viewer.go#Viewer.IsStaff) |
 | `Viewer.Who` | method | Maps the kind to a `catalogue.Who`. (src: backend/internal/domain/viewer/viewer.go#Viewer.Who) |
 | `KindOfRole` | func | Maps a role and a fully-signed-in flag to a kind. (src: backend/internal/domain/viewer/viewer.go#KindOfRole) |
 
 ## Who calls it
 
-- `internal/middleware` carries the `Viewer` on the request: `WithViewer`, `ViewerFrom`, `GetViewer`, and `BuildViewer`, which runs a build function per request. (src: backend/internal/middleware/viewer.go#BuildViewer) (src: backend/internal/middleware/viewer.go#GetViewer)
-- `internal/server` builds it for each actor: `buildViewer`, `buildCatalogueViewer` and `viewerForUser`, then `loadScope` for staff scope. (src: backend/internal/server/viewer.go#Server.buildViewer) (src: backend/internal/server/viewer.go#Server.loadScope)
-- `internal/mcp` reads it (`server.go`, `envelope.go`). The domain packages `ticket`, `customfield` and `capability` import the package and take a `Viewer` as an argument; the files that do so were listed by grep, not all read.
+- `internal/middleware` carries the `Viewer` on the request: `WithViewer`, `ViewerFrom`, `GetViewer`, and `BuildViewer`, which runs a build function per request. `guestauth.go` builds the guest viewer for a link (with `GuestTicketID` and `GuestCCID`), and `credential.go` and `provenance.go` also import the package. (src: backend/internal/middleware/viewer.go#BuildViewer) (src: backend/internal/middleware/viewer.go#GetViewer) (src: backend/internal/middleware/guestauth.go#GuestAuth)
+- `internal/server` builds it for each actor: `buildViewer`, `buildCatalogueViewer` and `viewerForUser`, then `finish`, which sets the catalogue levels, the two copy switches (read with the other viewer settings in one snapshot) and, for staff, the scope through `loadScope`. (src: backend/internal/server/viewer.go#Server.buildViewer) (src: backend/internal/server/viewer.go#Server.finish) (src: backend/internal/server/viewer.go#Server.loadScope)
+- `ticket.Access.AsCopy` installs `CC` on a viewer: a requester with the copy row attached and no staff scope, so every requester rule applies at once. (src: backend/internal/domain/ticket/visibility.go#Access.AsCopy)
+- `internal/mcp` reads it (`server.go`, `envelope.go`). The domain packages `ticket` (`actor.go`, `cc.go`, `cc_mail.go`, `cc_service.go`, `create_rules.go`, `filter.go`, `reply_rules.go`, `requester_view.go`, `scope.go`, `service.go`, `statuses_with_counts.go`, `visibility.go`), `customfield` (`service.go`, `viewer_rules.go`) and `capability` (`capability.go`) import the package and take a `Viewer` as an argument. Server files that import it include `doors.go`, `handler_ccs.go`, `handler_custom_fields.go`, `handler_dashboard.go`, `handler_tickets.go`, `source_channel.go` and `ticket_view.go`.
 
 ## Rules
 
@@ -61,6 +65,8 @@ The package defines the `Viewer`: the one value that describes who is making a r
 6. The zero `Viewer` is `Anonymous`. (src: backend/internal/domain/viewer/viewer.go#Anonymous) (test: backend/internal/domain/viewer/viewer_test.go#TestViewer_ZeroValueIsAnonymous)
 7. `Scope.Enforced` is false when the instance does not limit staff to their groups. The field comment says staff then see every ticket and the group and scope lists are not loaded. (src: backend/internal/domain/viewer/viewer.go#Scope)
 8. `Viewer.Machine` is documented as true for a request that acts through a key, an OAuth client or a token rather than a web session. The package does not set it. (src: backend/internal/domain/viewer/viewer.go#Viewer)
+9. `CCAccess` is ordered: `CCRead` is zero, then `CCReply`, then `CCReplyNotes`, so a higher tier does everything a lower one does and the zero tier is the least. `String` gives `read`, `reply` and `reply_notes`, and `CCTier(n)` for a value nobody defined. (src: backend/internal/domain/viewer/viewer.go#CCAccess) (src: backend/internal/domain/viewer/viewer.go#CCAccess.String) (test: backend/internal/domain/ticket/cc_test.go#TestCCTier_String)
+10. A viewer is a copy only when `CC` is non-nil, and `CC` is set by the ticket package for one ticket: it is set when a signed-in requester or staff member has no other access to the ticket and holds a live copy row while the copy switch is on. It is never set by this package. (src: backend/internal/domain/viewer/viewer.go#CCParty) (src: backend/internal/domain/ticket/visibility.go#Service.Access) (test: backend/internal/domain/ticket/access_test.go#TestAsCopy_IsRequesterShaped)
 
 ## Edge cases
 
@@ -104,6 +110,7 @@ Not applicable: the package writes no events or audit entries.
 - `backend/internal/domain/viewer/viewer_test.go#TestViewer_ZeroValueIsAnonymous`: the zero value.
 - `backend/internal/domain/viewer/viewer_test.go#TestViewer_IsStaffAndWho`: `IsStaff` and `Who` (name only).
 - `backend/internal/domain/viewer/viewer_test.go#TestKind_String`: the names of the kinds (name only).
+- The copy tier and party are pinned in the ticket package: `backend/internal/domain/ticket/cc_test.go` (`TestCCTier_String`, `TestEffectiveCCAccess_Matrix`) and `access_test.go` (`TestAsCopy_IsRequesterShaped`, `TestAsCopy_CarriesTheTier`).
 
 ## Rebuild checklist
 
@@ -117,7 +124,7 @@ Not applicable: the package writes no events or audit entries.
 - [ ] C8 pinning tests named
 - [ ] C9 related ADRs: [[adr-0013-viewer-layer]]
 - [ ] C10 open questions flagged
-- [ ] C11 the kinds, the channels, the credential kinds and the role mapping are stated here
+- [ ] C11 the kinds, the channels, the credential kinds, the copy tier and party, and the role mapping are stated here
 - [ ] A rebuild has the same five kinds in the same order, the same zero value, and the same role mapping.
 
 ## Open questions

@@ -4,7 +4,7 @@ type: package
 area: code-map
 owner_area: backend
 status: draft
-verified_at: 886631b18f9ba3a9c5a949dc7a1539b284799d34
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/audit/**
@@ -33,8 +33,9 @@ The package defines what an audit entry is, the store interface that writes and 
 
 | Symbol | Kind | What it does |
 |---|---|---|
-| `Entry` | type | One change: ID, actor, entity type and ID, action, before and after maps, time, and the three provenance fields (src: backend/internal/domain/audit/audit.go#Entry) |
+| `Entry` | type | One change: ID, actor (nil for a system action), entity type and ID, action, before and after maps (nil for a create or a delete), time, and the three provenance fields `Via`, `CredentialKind` and `CredentialID` (src: backend/internal/domain/audit/audit.go#Entry) |
 | `Store` | interface | `Create`, `ListByEntity`, `ListByEntityActions`, `Search`, `DeleteOlderThan` (src: backend/internal/domain/audit/audit.go#Store) |
+| `DetailsSkippedNoRange` | const | `"no_date_range"`, the value the admin response gives for `details_skipped_reason` when a text search had no date range (src: backend/internal/domain/audit/audit.go#DetailsSkippedNoRange) |
 | `ActionFilter` | type | `Only` and `Exclude` lists of actions (src: backend/internal/domain/audit/audit.go#ActionFilter) |
 | `Page` | type | One page of results, the total (capped), and whether more exist (src: backend/internal/domain/audit/audit.go#Page) |
 | `Filter` | type | Optional narrowing for the admin search: entity type, action, actor, date range, text, door, credential, requester masking and excluded actions (src: backend/internal/domain/audit/audit.go#Filter) |
@@ -42,9 +43,11 @@ The package defines what an audit entry is, the store interface that writes and 
 | `TotalCap` | const | 10,000, the most matches a search counts (src: backend/internal/domain/audit/audit.go#TotalCap) |
 | `DetailsSearchMaxDays`, `DetailsSearchMaxSpan` | const | 90 days, and 90 days plus one hour as the span limit (src: backend/internal/domain/audit/audit.go#DetailsSearchMaxSpan) |
 | `Redact` | func | Returns copies of a before and after map that show only allow-listed keys, with secret-looking keys shown as a placeholder (src: backend/internal/domain/audit/audit.go#Redact) |
-| `SearchableKeys` | func | The keys a text search reads in the change details: the shown keys that do not look like secrets (src: backend/internal/domain/audit/search.go#SearchableKeys) |
+| `shownKeys` | var | The allow-list: 103 normalised keys at the pinned commit, counted from the map. A key is added here by the change that writes it (src: backend/internal/domain/audit/audit.go#shownKeys) |
+| `SearchableKeys` | func | The keys a text search reads in the change details: the shown keys that do not look like secrets, by their exact spelling, sorted. 103 at the pinned commit, one spelling for each shown key (src: backend/internal/domain/audit/search.go#SearchableKeys) |
+| `searchSpellings` | var | Each shown key spelled the way its writer writes it, because a direct key lookup in the database is about ten times cheaper than comparing normalised keys (src: backend/internal/domain/audit/search.go#searchSpellings) |
 | `Provenance` | type | The door (`Via`), the credential kind and the credential ID of a write (src: backend/internal/domain/audit/provenance.go#Provenance) |
-| `Vias`, `ValidVia` | func | The six doors: `web`, `api`, `mcp`, `guest`, `system` and `cli` (src: backend/internal/domain/audit/provenance.go#Vias) |
+| `Vias`, `ValidVia` | func | The six doors: `web` (a person's session), `api` (an API key or OAuth client), `mcp`, `guest`, `system` (scheduled work) and `cli` (a command on the server). A test holds the set equal to migration 000075 (src: backend/internal/domain/audit/provenance.go#Vias) |
 | `CredentialKinds`, `ValidCredentialKind` | func | The three credential kinds: `api_key`, `oauth_client` and `oauth_token` (src: backend/internal/domain/audit/provenance.go#CredentialKinds) |
 | `WithProvenance`, `ProvenanceFrom` | func | Carry a provenance on a context (src: backend/internal/domain/audit/provenance.go#WithProvenance) |
 
@@ -57,10 +60,16 @@ The package defines what an audit entry is, the store interface that writes and 
 5. A text search looks in the change details only when it has both ends of a date range no longer than 90 days and an hour. A range longer than that is refused by `DateRangeTooLong`. A reversed range is refused by `DateRangeReversed`. (src: backend/internal/domain/audit/audit.go#Filter.SearchesDetails) (src: backend/internal/domain/audit/audit.go#Filter.DateRangeTooLong) (test: backend/internal/domain/audit/details_search_test.go#TestFilter_DetailsSearch) (test: backend/internal/domain/audit/details_search_test.go#TestDetailsSearchMaxSpan_IsNinetyDaysAndAnHour)
 6. The span limit is 90 days plus one hour, so a range that the page offers across a clock change is not refused. The test pins the constant's value. (src: backend/internal/domain/audit/audit.go#DetailsSearchMaxSpan) (test: backend/internal/domain/audit/details_search_test.go#TestDetailsSearchMaxSpan_IsNinetyDaysAndAnHour)
 7. The total for a search is capped at `TotalCap`, and `Page.TotalCapped` says when the cap was reached. (src: backend/internal/domain/audit/audit.go#TotalCap) (test: backend/internal/database/auditstore_total_cap_test.go#TestAuditStore_Search_TotalIsCapped) (DB test)
-8. The provenance door is one of six closed values, and a credential kind is one of three. A value outside those sets is not stored. (src: backend/internal/domain/audit/provenance.go#ValidVia) (test: backend/internal/database/auditstore/provenance_test.go#TestAuditProvenance_UnknownValuesAreStoredNull) (DB test)
+8. The provenance door is one of six closed values, and a credential kind is one of three. A door outside the set is stored as null, and a kind outside the set, a kind without an id or an id without a kind drops the whole credential; the entry itself is always kept, because an audit write runs inside the business transaction and a refused entry would roll the change back with it. (src: backend/internal/domain/audit/provenance.go#ValidVia) (src: backend/internal/database/auditstore/auditstore.go#provenanceColumns) (test: backend/internal/database/auditstore/provenance_test.go#TestAuditProvenance_UnknownValuesAreStoredNull) (DB test)
 9. The store fills an empty `Via` from the context. An entry written with no provenance in the context is stored with null provenance. `Store.Create` stamps `created_at` with the store's clock (`time.Now()`), not with the entry's own time. (src: backend/internal/database/auditstore/auditstore.go#Store.Create) (test: backend/internal/database/auditstore/provenance_test.go#TestAuditProvenance_StoreFillsFromTheContext) (test: backend/internal/database/auditstore/provenance_test.go#TestAuditProvenance_NoneIsNull) (DB tests)
 10. `Store.Create` ignores the errors from encoding the before and after maps, and writes the value as null when encoding fails. (src: backend/internal/database/auditstore/auditstore.go#Store.Create) (No test pins this.)
 11. The owner's own factor-change entries (S1) show counts, a scope and flags. The allow-list (`shownKeys`) and the searchable spellings both include `sessions_ended`, `caller_restricted`, `caller_ended`, `scope`, `count` and `enrolment_required`. (src: backend/internal/domain/audit/audit.go#shownKeys) (src: backend/internal/domain/audit/search.go#searchSpellings) (test: backend/internal/domain/audit/audit_factor_change_test.go#TestRedact_FactorChangeKeysAreShown) (test: backend/internal/domain/audit/audit_factor_change_test.go#TestSearchableKeys_FactorChangeKeys)
+12. The 1.3.0 copy-recipient entries show only ids, fixed words and flags, never the address: `cc_id`, `cc_user_id`, `cc_added_by`, `cc_can_reply`, `cc_staff_grant`, `cc_access`, `cc_user_role`, `cc_outside_scope`, `cc_removed_by`, and for a link `merged` and `cc_linked_via`. Like the other shared names they are shown for every entity type, so no other writer may reuse them. (src: backend/internal/domain/audit/audit.go#shownKeys) (test: backend/internal/domain/audit/audit_searchable_test.go#TestSearchableKeys_EveryShownKeyHasASpelling)
+13. A role change shows `role` (before and after) and the counts `cc_grants_widened` and `cc_grants_narrowed`, which say how many copy rows changed tier with it and write no address. (src: backend/internal/domain/audit/audit.go#shownKeys) (test: backend/internal/domain/audit/audit_role_changed_test.go#TestRoleChanged_KeysAreShown)
+14. A group, category, type or item that is archived, restored or deleted (#748) writes the node's `group_name` or `cti_path`, text an administrator wrote and never ticket content. A bare `name` stays hidden. (src: backend/internal/domain/audit/audit.go#shownKeys) (test: backend/internal/domain/audit/audit_catalogue_test.go#TestRedact_CatalogueNodeKeysAreShown)
+15. A sign-in budget spent on an account (`login_throttled`) shows `count` and `window_seconds`. (src: backend/internal/domain/audit/audit.go#shownKeys) (test: backend/internal/domain/audit/audit_allowlist_internal_test.go#TestRedact_LoginThrottleKeysAreShown)
+16. `Store.Search` fetches one row more than the page and asks the count for `TotalCap + 1` matches, so "more than the cap" is told apart from "exactly the cap" without counting further. `HasMore` comes from the extra row, not from the total. (src: backend/internal/database/auditstore/auditstore.go#Store.Search) (test: backend/internal/database/auditstore_total_cap_test.go#TestAuditStore_Search_TotalIsCapped) (DB test)
+17. `Store.DeleteOlderThan` deletes in batches of 5,000 rows (`SKIP LOCKED`), stops when a batch is short or the context is cancelled, and returns the running total with an error because committed batches stay deleted. (src: backend/internal/database/auditstore/auditstore.go#Store.DeleteOlderThan) (test: backend/internal/database/auditstore/purge_test.go#TestDeleteOlderThan_DeletesInBatchesAndReportsTheTotal) (test: backend/internal/database/auditstore/purge_test.go#TestDeleteOlderThan_StopsBetweenBatchesWhenCancelled) (DB tests)
 
 ## Edge cases
 
@@ -71,18 +80,19 @@ The package defines what an audit entry is, the store interface that writes and 
 
 - Every domain package that writes an audit entry (the domain imports are listed by [[layering-and-dependencies]]).
 - `backend/internal/database/auditstore/auditstore.go` implements `Store`.
-- Ten `backend/internal/server` files import the package: `handler_admin_audit.go`, `handler_me_sessions.go`, `credentials_audit.go`, `handler_admin_credentials.go`, `handler_admin_email_templates.go`, `handler_admin_sso.go`, `handler_site_icon.go`, `handler_tickets.go`, `routes.go` and `server.go`. `internal/mcp/server.go` imports it, and so do nine store packages (`adminstore`, `auditstore`, `authstore`, `connectionstore`, `customfieldstore`, `emailtemplatestore`, `passwordresetstore`, `siteiconstore`, `userstore`) and `txrunner`.
-- `backend/cmd/server/main.go`, `backend/cmd/server/resetfactors.go` and `backend/cmd/server/unlock.go` import the package. `auditretention.go` does not; the retention sweep reaches `DeleteOlderThan` through a value passed to it (src: backend/internal/domain/audit/audit.go#Store).
-- `backend/internal/middleware/provenance.go` imports the package. Its use of `WithProvenance` is not traced here.
+- Eleven `backend/internal/server` files import the package: `handler_admin_audit.go`, `handler_auth.go`, `handler_me_sessions.go`, `credentials_audit.go`, `handler_admin_credentials.go`, `handler_admin_email_templates.go`, `handler_admin_sso.go`, `handler_site_icon.go`, `handler_tickets.go`, `routes.go` and `server.go`. `handler_admin_audit.go` and `handler_tickets.go` call `Redact` before a diff leaves the server. `internal/mcp/server.go` imports it and sets the MCP door.
+- Twelve store packages import it: `adminstore`, `atreststore`, `auditstore`, `authstore`, `connectionstore`, `customfieldstore`, `emailtemplatestore`, `groupstore`, `passwordresetstore`, `siteiconstore`, `txrunner` and `userstore`; so does `internal/testutil/txrunner.go`.
+- Domain packages that write entries: `admin`, `category`, `connection`, `customfield`, `emailtemplate`, `group`, `passwordreset`, `siteicon`, `sla`, `ticket` (the copy-recipient files `cc_service.go` and `cc_convert.go` among them) and `user`.
+- `backend/cmd/server/main.go` (the `system` door on the root context), `backend/cmd/server/resetfactors.go` and `backend/cmd/server/unlock.go` (the `cli` door) import the package. `auditretention.go` does not; the retention sweep reaches `DeleteOlderThan` through a value passed to it (src: backend/internal/domain/audit/audit.go#Store).
+- `backend/internal/middleware/provenance.go` imports the package and sets the door on each request's context, from the actor in one middleware and from a fixed door in the other (src: backend/internal/middleware/provenance.go#Provenance).
 
 ## Tests
 
-- `backend/internal/domain/audit/audit_redact_test.go`, `audit_allowlist_internal_test.go`, `audit_searchable_test.go`, `audit_connection_test.go`, `audit_custom_field_changed_test.go`: the allow-list and the search keys.
+- `backend/internal/domain/audit/audit_redact_test.go`, `audit_allowlist_internal_test.go`, `audit_searchable_test.go`, `audit_connection_test.go`, `audit_custom_field_changed_test.go`, `audit_catalogue_test.go` and `audit_role_changed_test.go`: the allow-list and the search keys, including the group and CTI node keys and the role-change keys.
 - `backend/internal/domain/audit/details_search_test.go`: the date-range rules.
 - `backend/internal/domain/audit/audit_json_test.go`: the JSON contract of an entry.
 - `backend/internal/domain/audit/provenance_test.go`: `TestProvenance_ContextRoundTrip`.
 - `backend/internal/domain/audit/audit_siteicon_test.go`: `TestRedact_SiteIconKeysAreShown` (the site-icon keys are not redacted).
-- `backend/internal/domain/audit/audit_siteicon_test.go`: the site-icon audit entries.
 - `backend/internal/domain/audit/audit_factor_change_test.go`: the factor-change keys (S1) are shown and searchable.
 - `backend/internal/database/auditstore/`: the provenance, purge and search tests (Postgres).
 

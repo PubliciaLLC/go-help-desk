@@ -4,7 +4,7 @@ type: package
 area: code-map
 owner_area: security
 status: draft
-verified_at: 77ea943e4f5d8972c9df203dafea4d00cc39ee6a
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/capability/**
@@ -21,11 +21,11 @@ aliases: [capability package, capability table package]
 
 ## Responsibility
 
-The package is the one table of what each kind of caller may do. Each row is a capability, each column one of six personas, and each cell says whether the persona reaches the capability, and under what condition. The package also holds the route map (which REST route needs which capability), the MCP tool map and the scope each tool needs, the twin list (which MCP tool mirrors which REST route), the declared departures from the table, and the gates that open a cell while a setting is on. It answers "may this viewer do this?" for a role. It does not read a setting itself, and it does not check an object: a cell that depends on the object is answered with nil here, and the object check (`ticket.CanView` and its neighbours) decides. The parity tests hold the table, the router and the MCP tools to one another.
+The package is the one table of what each kind of caller may do. Each row is a capability, each column one of six personas, and each cell says whether the persona reaches the capability, and under what condition. The package also holds the route map (which REST route needs which capability), the MCP tool map and the scope each tool needs, the twin list (which MCP tool mirrors which REST route), the declared departures from the table, and the gates that open a cell while a setting is on. It answers "may this viewer do this?" for a role. It does not read a setting itself, and it does not check an object: a cell that depends on the object is answered with nil here, and the object check (`ticket.CanView` and its neighbours) decides. The parity tests hold the table, the router and the MCP tools to one another. At the pinned commit the table has 109 capability rows, `RouteCaps` has 271 route keys, there are 21 profiles, 20 gate keys, 11 MCP tools and twins, 94 declared exceptions and 1 quirk (counted from the package, not copied). (src: backend/internal/domain/capability/capability.go#Caps) (src: backend/internal/domain/capability/routes.go#RouteCaps)
 
 ## Imports
 
-- Allowed: the standard library, and two domain packages: `auth` (the machine scope type used by `ToolScopes`) and `viewer` (the viewer type that `Require` takes). See [[layering-and-dependencies]].
+- Allowed: the standard library, and two domain packages: `auth` (the machine scope type used by `ToolScopes`, in `tools.go`) and `viewer` (the viewer type that `Require` takes, in `capability.go`). See [[layering-and-dependencies]].
 - Forbidden: `internal/database`, `internal/dbgen`, `internal/server`, `internal/middleware`, `internal/mcp`, `internal/config`, and any other infrastructure package. Settings are read through a `func(gate string) bool` the caller passes.
 
 ## Key types and functions
@@ -33,11 +33,12 @@ The package is the one table of what each kind of caller may do. Each row is a c
 | Symbol | Kind | What it does |
 |---|---|---|
 | `Persona` | type | Six values: `Anonymous`, `Guest`, `Requester`, `CC`, `Staff` and `Admin`. These are the table's columns (src: backend/internal/domain/capability/capability.go#Persona) |
-| `PersonaOf` | func | Maps a viewer and its party on one ticket to a persona. `CC` is a party, not a kind of viewer (src: backend/internal/domain/capability/capability.go#PersonaOf) |
-| `Party`, `PartyNone`, `PartyCC` | type, const | A viewer's relation to one ticket (src: backend/internal/domain/capability/capability.go#Party) |
+| `PersonaOf` | func | Maps a viewer and its party on one ticket to a persona. `CC` is a party, not a kind of viewer: a requester or a staff member with `PartyCC` reads the `CC` column, an administrator is always `Admin`, and a guest is never promoted (src: backend/internal/domain/capability/capability.go#PersonaOf) |
+| `Party`, `PartyNone`, `PartyCC` | type, const | A viewer's relation to one ticket. `ticket.Service.Access` decides it, and returns the `CC` persona only when the viewer cannot otherwise view the ticket and holds a live copy row while copy recipients are on (src: backend/internal/domain/capability/capability.go#Party) (src: backend/internal/domain/ticket/visibility.go#Service.Access) |
 | `Cap` | type | The name of a capability, a lower-case dotted string (src: backend/internal/domain/capability/capability.go#Cap) |
 | `Cell` | type | Seven values: `Refused`, `Yes`, `Own`, `InScope`, `SessionOnly`, `Gated` and `NoSuchDoor`. The zero value is `Refused` (src: backend/internal/domain/capability/capability.go#Cell) |
 | `Rule` | type | One cell with its gate key, its MCP tool, the reason it needs and the words a refusal uses (src: backend/internal/domain/capability/capability.go#Rule) |
+| `TicketCCsRead`, `TicketCCsAdd`, `TicketCCsRemove`, `TicketCCsGrantReply`, `TicketCreateCC`, `ListRelation`, `AccountCCLink` | const | The copy-recipient capabilities (1.3.0): the copy list, adding, removing, the staff-only "Can reply" box, copies at creation, the picker's relation filter and a signed-in person converting an old copy link to the account. The requester, copy and staff cells are gated on `ticket_cc_enabled` (`ListRelation` is not), and none has an MCP tool (src: backend/internal/domain/capability/caps.go#TicketCCsRead) (src: backend/internal/domain/capability/caps.go#AccountCCLink) (src: backend/internal/domain/capability/table.go#buildTable) |
 | `Refusal` | type | The error `Require` returns. It wraps `ErrForbidden` or `ErrSessionRequired` (src: backend/internal/domain/capability/capability.go#Refusal) |
 | `Require` | func | The role question. It returns nil for `Yes`, `Own`, `InScope` and `Gated`, and a refusal otherwise (src: backend/internal/domain/capability/capability.go#Require) |
 | `RequireWith` | func | `Require` with a setting reader. A cell whose gate is off is refused first (src: backend/internal/domain/capability/capability.go#RequireWith) |
@@ -47,16 +48,16 @@ The package is the one table of what each kind of caller may do. Each row is a c
 | `table`, `buildTable`, `row` | var, func | The table itself, unexported. `row` spreads a row's tool and reason over six cells (src: backend/internal/domain/capability/table.go#buildTable) (src: backend/internal/domain/capability/table.go#row) |
 | `RouteCaps` | var | Route key to the capabilities that route needs (src: backend/internal/domain/capability/routes.go#RouteCaps) |
 | `Door`, `BodyCaps`, `ObjectChecked`, `OutOfReach`, `ReachOf`, `SplitKey`, `AnonymousAs` | func, var | Reads of the route map: the door, the body capabilities, whether an object check runs, what an out-of-reach route answers, and the reach of a route (src: backend/internal/domain/capability/routes.go#Door) (src: backend/internal/domain/capability/routes.go#AnonymousAs) |
-| `Profiles` | var | Named settings profiles that flip gates together (src: backend/internal/domain/capability/routes.go#Profiles) |
+| `Profiles`, `Profile` | var, type | Named settings profiles that flip gates together: 15 settings profiles plus the four copy profiles `cc_on`, `cc_guest_only`, `cc_uploads_off` and `cc_scope_on`, `connections_on` and `signup_on`, 21 in all (src: backend/internal/domain/capability/routes.go#Profiles) |
 | `ToolCaps` | var | MCP tool name to capability. It has eleven entries (src: backend/internal/domain/capability/tools.go#ToolCaps) |
 | `ToolScopes` | var | MCP tool name to the machine scope it needs. A session carries no scopes and is not asked (src: backend/internal/domain/capability/tools.go#ToolScopes) |
 | `Twin`, `Twins`, `UntrustedText` | type, var | A REST route and its MCP tool, with any known difference between them (src: backend/internal/domain/capability/twins.go#Twins) |
-| `Exception`, `Exceptions`, `Quirk`, `Quirks` | type, var | Declared places where a door's answer departs from its cell, each with a reason (src: backend/internal/domain/capability/exceptions.go#Exceptions) |
-| `Gates`, `GateOpen`, `GateReads`, `ProfileTouches`, `SettingValue` | func | The gate keys, whether a gate is open for a persona, the settings a gate reads, and the profile that changes one (src: backend/internal/domain/capability/gates.go#GateOpen) |
+| `Exception`, `Exceptions`, `Quirk`, `Quirks`, `Condition`, `GateState`, `EveryPersona` | type, var, const | Declared places where a door's answer departs from its cell, each with a reason, an extra answer class it may give, the persona it is about (or `EveryPersona`), whether it holds only for a machine credential, and the gate states and object state under which it holds. A quirk is a difference in what a body says, not in the class of answer (src: backend/internal/domain/capability/exceptions.go#Exceptions) (src: backend/internal/domain/capability/exceptions.go#Exception.Holds) |
+| `Gates`, `GateOpen`, `GateReads`, `ProfileTouches`, `SettingValue`, `BaseProfile` | func, const | The 20 gate keys with their shipped defaults, whether a gate is open for a persona in a profile, the settings a gate reads, and the profile that changes one. Three gates read more than one setting: `guests_show_types` and `guest_attachments_enabled` need guest submission on, and `guests_show_items` needs guest submission and `guests_show_types` (src: backend/internal/domain/capability/gates.go#GateOpen) (src: backend/internal/domain/capability/gates.go#GateReads) |
 
 ## Rules
 
-1. `PersonaOf` maps a viewer kind to a persona. A requester who is copied on the ticket is `CC`. An unknown viewer kind is `Anonymous`. `RequireWith` always asks with `PartyNone` (`PersonaOf(v, PartyNone)`), so the `CC` column is never the answer it gives. No non-test code in the package passes `PartyCC` to `PersonaOf`. (src: backend/internal/domain/capability/capability.go#PersonaOf) (test: backend/internal/domain/capability/capability_test.go#TestPersonaOf)
+1. `PersonaOf` maps a viewer kind to a persona. A requester or a staff member who is copied on the ticket (`PartyCC`) reads the `CC` column; an administrator stays `Admin` and a guest stays `Guest`. An unknown viewer kind is `Anonymous`. `RequireWith` always asks with `PartyNone` (`PersonaOf(v, PartyNone)`), so the `CC` column is never the answer it gives. The persona for a ticket is decided in `ticket.Service.Access`, which sets `capability.CC` itself and does not pass `PartyCC` to `PersonaOf`; no non-test code does. (src: backend/internal/domain/capability/capability.go#PersonaOf) (src: backend/internal/domain/ticket/visibility.go#Service.Access) (test: backend/internal/domain/capability/capability_test.go#TestPersonaOf)
 2. `Require` refuses a `Refused` or `NoSuchDoor` cell with `ErrForbidden`. It refuses a `SessionOnly` cell with `ErrSessionRequired` for a machine credential, and allows it for a session. It allows `Yes`, `Own`, `InScope` and `Gated`. (src: backend/internal/domain/capability/capability.go#RequireWith) (test: backend/internal/domain/capability/capability_test.go#TestRequire_Semantics)
 3. An unknown capability is refused with `ErrForbidden`. (src: backend/internal/domain/capability/capability.go#RequireWith) (test: backend/internal/domain/capability/capability_test.go#TestRequire_Semantics)
 4. `RequireWith` refuses a cell whose gate is closed before it looks at the cell's own answer, and gives the cell's words. (src: backend/internal/domain/capability/capability.go#RequireWith) (test: backend/internal/domain/capability/capability_test.go#TestRequireWith_TheGateOfTheCell)
@@ -71,18 +72,25 @@ The package is the one table of what each kind of caller may do. Each row is a c
 13. Every name in `AnonymousAs` is a real public route. (src: backend/internal/domain/capability/routes.go#AnonymousAs) (test: backend/internal/domain/capability/routes_test.go#TestCapability_AnonymousAsNamesRealPublicRoutes)
 14. Each profile flips real settings. (src: backend/internal/domain/capability/routes.go#Profiles) (test: backend/internal/domain/capability/routes_test.go#TestCapability_ProfilesFlipRealSettings)
 15. `AdminSSORead` is the capability of `GET /api/v1/admin/saml` and `GET /api/v1/admin/oidc`. Before the SSO configuration became session-only to read, these two routes needed `AdminSettingsRead`. The `AdminSSORead` row is `Refused` for the five non-admin personas and `SessionOnly` for Admin, so a machine credential is refused the SSO configuration even with the settings read scope. The route class of both routes is `classSession` in `routePolicy` (`backend/internal/server/route_policy_test.go`), and `TestRoutePolicy_EveryMachineRouteIsListed` checks the measured class of each route against that row. (src: backend/internal/domain/capability/table.go#buildTable) (src: backend/internal/domain/capability/routes.go#RouteCaps) (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_EveryMachineRouteIsListed) No test in this package pins the `AdminSSORead` cell itself.
+16. Off a ticket, a copy recipient is a requester: on ten rows (`fields.form`, `fields.values.at_create`, `ticket.create`, `.type`, `.item`, `.priority`, `.on_behalf`, `.phone`, `ticket.reopen_closed` and `account.api_keys.list_revoke`) the CC column is the requester's cell, whole. On a ticket's own keys it is the requester's cell or narrower, except three differences kept on purpose: a copy may not follow up a Closed ticket, and may reply and attach where a requester may do so only as the reporter. (src: backend/internal/domain/capability/table.go#buildTable) (test: backend/internal/domain/capability/capability_test.go#TestCapability_CCEqualsRequesterOffTicket) (test: backend/internal/domain/capability/capability_test.go#TestCapability_CCColumnOnTicketKeysIsTheRequestersOrNarrower)
+17. The copy-recipient capabilities for a requester, a copy and staff are gated on `ticket_cc_enabled` (the picker's `list.relation` is ungated), and a guest's cells for the list, add and remove are `Own` while guest submission is on; a guest has no cell for the "Can reply" box or for copies at creation. A copy never adds another (`copy recipients cannot add others`). The "Can reply" box is staff's: a requester or a copy who sends it is refused (`can_reply is set by staff only`). Removing, adding and creating with copies are session acts, so a machine credential is told to use a session. No copy capability has an MCP tool. (src: backend/internal/domain/capability/table.go#buildTable) (test: backend/internal/domain/capability/capability_test.go#TestCapability_ToolsPerPersona) (spec: DESIGN.md, section "Ticket CC recipients")
+18. The copy routes are `GET`, `POST` and `DELETE` on `/api/v1/tickets/{id}/ccs`, the same three on `/api/v1/guest/ccs`, the `#cc` and `#cc_can_reply` variants of `POST /api/v1/tickets`, and `POST /api/v1/me/cc-link`. A staff member copied outside their scope reads the `CC` column on that ticket (the `cc_scope_on` profile). (src: backend/internal/domain/capability/routes.go#RouteCaps) (test: backend/internal/domain/capability/doors_test.go#TestRouteCaps_AVariantKeepsItsRoutesDoorUnlessItIsDeclared) (test: backend/internal/domain/capability/gates_test.go#TestProfiles_CopyProfilesOpenTheirSwitches)
+19. The gates `ticket_cc_enabled`, `guest_cc_enabled` and `ticket_cc_attachments_enabled` default to closed in every profile that does not set them. `ticket_cc_attachments_enabled` is read by itself; the guest position is checked by the link. (src: backend/internal/domain/capability/gates.go#settingDefault) (test: backend/internal/domain/capability/gates_test.go#TestGateOpen_KnowsEveryGateThatIsNamed) (test: backend/internal/domain/capability/gates_test.go#TestProfiles_CopyProfilesOpenTheirSwitches)
+20. An exception holds only for the persona it names (or every persona), only for a machine credential when it says so, and only while every gate state in its condition reads as stated for that persona in the run. (src: backend/internal/domain/capability/exceptions.go#Exception.Holds) (test: backend/internal/domain/capability/routes_test.go#TestException_HoldsOnlyWhereItsConditionIs)
 
 ## Edge cases
 
 1. A viewer kind the table does not know is `Anonymous`. (test: backend/internal/domain/capability/capability_test.go#TestPersonaOf)
 2. A machine credential asking for a session-only cell gets `ErrSessionRequired`, not `ErrForbidden`. (test: backend/internal/domain/capability/capability_test.go#TestRequire_Semantics)
 3. The guest gates hang on guest submission. (test: backend/internal/domain/capability/gates_test.go#TestGateOpen_TheGuestGatesHangOnGuestSubmission)
+4. A staff member copied on a ticket reads the `CC` column and an administrator copied on it stays `Admin`. (test: backend/internal/domain/capability/capability_test.go#TestPersonaOf)
+5. A guest is not promoted by a party: `PersonaOf` with `PartyCC` on a guest viewer is still `Guest`. (test: backend/internal/domain/capability/capability_test.go#TestPersonaOf)
 
 ## Who calls it
 
-- `backend/internal/server/doors.go`, `handler_tickets.go` and `handler_attachments.go` call `Require` and use the capability constants, such as `TicketClose` and `TicketLinksWrite`. `backend/internal/server/respond.go` maps `Refusal`, `ErrForbidden` and `ErrSessionRequired` to HTTP answers.
+- `backend/internal/server/doors.go`, `handler_tickets.go`, `handler_attachments.go` and `ticket_access.go` call `Require` and use the capability constants, such as `TicketClose` and `TicketLinksWrite`. `backend/internal/server/respond.go` maps `Refusal`, `ErrForbidden` and `ErrSessionRequired` to HTTP answers.
 - `backend/internal/mcp/envelope.go` uses `Allowed`, `ToolCaps` and `ToolScopes`. `backend/internal/mcp/server.go` uses `Require`, `ToolScopes` and the capability constants.
-- `backend/internal/domain/ticket/` (`service.go`, `create_rules.go`, `reply_rules.go`, `statuses_with_counts.go`) and `backend/internal/domain/customfield/viewer_rules.go` call `Require` or use the constants.
+- `backend/internal/domain/ticket/` (`service.go`, `ticket.go`, `visibility.go`, `create_rules.go`, `reply_rules.go`, `statuses_with_counts.go`) and `backend/internal/domain/customfield/viewer_rules.go` call `Require` or use the constants. `visibility.go` (`Service.Access`) is where the `CC` persona is chosen.
 - No file outside this package calls `RequireWith` (a grep of the tree at the pinned commit). Its only caller is `Require`.
 
 ## Tests
@@ -95,6 +103,7 @@ The package is the one table of what each kind of caller may do. Each row is a c
 - `backend/internal/domain/capability/gates_test.go`: the gate answers, the profiles and the audit mask.
 - `backend/internal/domain/capability/departures_test.go`: the traced exceptions and quirks.
 - `backend/internal/domain/capability/connections_test.go`: the connection cells.
+- `backend/internal/domain/capability/capability_test.go` (`TestPersonaOf`, `TestCapability_CCEqualsRequesterOffTicket`, `TestCapability_CCColumnOnTicketKeysIsTheRequestersOrNarrower`) and `gates_test.go` (`TestProfiles_CopyProfilesOpenTheirSwitches`): the CC column and the copy profiles.
 
 ## Chapters it serves
 
@@ -115,8 +124,8 @@ The package is the one table of what each kind of caller may do. Each row is a c
 
 ## Open questions
 
-> [!question] The `Persona` comment has the sentence "viewer (see Party)." twice. This is a typo, not a behaviour. Fix it when the comment is next edited.
-
 > [!question] `RequireWith` is documented as the call for "a caller that has a reader", but no caller outside the package uses it at the pinned commit. Confirm where a gate is enforced for each door before a rebuild relies on `RequireWith`.
 
 > [!question] Rule 9 says the table's row names the tool. The test checks this for the eleven tools in `ToolCaps`. A tool added to `ToolCaps` without a matching row fails the test, but a row that names no tool is not checked against `ToolCaps`. Confirm that this is the intent.
+
+> [!question] `ListRelation` (`list.relation`) is a table row that no `RouteCaps` key names. `backend/internal/domain/capability/routes_test.go` lists it as exempt ("WP-12 adds its route"), yet the ticket list filter already reads `relation` (`backend/internal/domain/ticket/filter.go`). Confirm whether `GET /api/v1/tickets#?relation=cc` should be a route key. (src: backend/internal/domain/capability/table.go#buildTable) (test: backend/internal/domain/capability/routes_test.go#TestCapability_NoOrphanRows)
