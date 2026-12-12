@@ -118,13 +118,12 @@ The `Key…` constants (one per row of the settings table) are not repeated here
 ## Edge cases
 
 1. A setting name that is not a known key refuses the whole PATCH body with `400 unknown_setting` and writes nothing (#421). The check is in the settings handler, before any validation can write. (src: backend/internal/domain/admin/settings.go#KnownKeys) (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (test: backend/internal/server/handler_admin_settings_unknown_test.go#TestUpdateSettings_UnknownKeyRefusesTheWholeBody)
-2. An invalid infected-file handling value or mismatch handling value is refused at save time. At read time the reader falls back to refusing. (src: backend/internal/domain/admin/settings.go#ValidInfectedHandling) (src: backend/internal/domain/admin/settings.go#ValidMismatchHandling)
+2. An invalid infected-file handling value or mismatch handling value is refused at save time. At read time the reader falls back to refusing. (src: backend/internal/domain/admin/settings.go#ValidInfectedHandling) (src: backend/internal/domain/admin/settings.go#ValidMismatchHandling) (test: backend/internal/server/handler_admin_settings_choice_test.go#TestSettings_ChoiceSettingsRefusalsAreUnchanged) (test: backend/internal/server/handler_attachments_mismatch_handling_test.go#TestSettings_RefuseAnInvalidMismatchHandling)
 3. A reputation refresh value that does not parse as a duration falls back to biweekly. (test: backend/internal/domain/admin/reputation_refresh_test.go#TestAdminService_ReputationRefresh_UnparseableFallsBackToBiweekly)
 4. A `Snapshot` read that fails, on the batch path or the per-key fallback, is an error and not "every setting is off". A key the snapshot was not asked for is read from the store on demand. (test: backend/internal/domain/admin/snapshot_test.go#TestSnapshot_ABatchFaultIsAnError) (test: backend/internal/domain/admin/snapshot_test.go#TestSnapshot_AFaultOnTheFallbackPathIsAnError) (test: backend/internal/domain/admin/snapshot_test.go#TestSnapshot_AKeyNotAskedForIsReadFromTheStore)
 5. The zero `Snapshot` answers off for every key. (test: backend/internal/domain/admin/snapshot_test.go#TestSnapshot_ZeroValueAnswersOff)
 6. A logo URL that is not `/api/v1/logo` with an optional query reads as no logo, whatever an earlier release stored. (test: backend/internal/domain/admin/site_logo_test.go#TestSite_LogoURLOnlyIfSameSitePath)
-7. An empty allowed-types array means this instance takes no attachments, and is not the same as unset. (src: backend/internal/domain/admin/service.go#Service.AllowedTypes)
-   > [!question] No test pins this.
+7. An empty allowed-types array means this instance takes no attachments, and is not the same as unset. (src: backend/internal/domain/admin/service.go#Service.AllowedTypes) (test: backend/internal/server/handler_attachments_allowlist_test.go#TestUpload_AnEmptyAllowlistMeansNoAttachmentsNotUnset) (DB test)
 
 ## Who calls it
 
@@ -166,6 +165,6 @@ The `Key…` constants (one per row of the settings table) are not repeated here
 
 ## Open questions
 
-> [!question] Rule 7 (attachment scan policy) is pinned by server-package tests, not by a test in this package. The default depends on the scanner address, which comes from configuration. Add a unit test in this package before a rebuild relies on the derivation.
+Rule 7 (attachment scan policy) is pinned by server-package tests, not by a test in this package. The default depends on the scanner address, which comes from configuration.
 
 Rule 6: the doc comment says the off default is deliberate, because the scoped visibility in DESIGN.md was never implemented in a release. DESIGN.md states the same default (section "Groups & Scope": "Visibility: `ticket_scope_enforced`, off by default"), so code and specification agree.
