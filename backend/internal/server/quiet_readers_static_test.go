@@ -19,7 +19,7 @@ import (
 // quietReaders are the admin.Service readers that answer a failed read as off,
 // none or the default. A decision reads the erroring twin (ReadSAMLEnabled,
 // ReadAllowedEmailDomains, MFARequiredFor, PasskeyRequiredFor,
-// ReadAPIKeyMaxLifetimeYears, ReadAttachmentScanAddress).
+// ReadAPIKeyMaxLifetimeYears, ReadAttachmentScanAddress, ReadAttachmentScanPolicy).
 var quietReaders = map[string]bool{
 	"SAMLEnabled":            true,
 	"AllowedEmailDomains":    true,
@@ -28,6 +28,7 @@ var quietReaders = map[string]bool{
 	"PasskeyRequiredRoles":   true,
 	"APIKeyMaxLifetimeYears": true,
 	"AttachmentScanAddress":  true,
+	"AttachmentScanPolicy":   true,
 }
 
 // quietReadersMay are the functions allowed to call a quiet reader: display
@@ -91,7 +92,7 @@ func TestQuietSettingReaders_DecideNothing(t *testing.T) {
 			offenders = append(offenders, fn+" calls "+strings.Join(where, ", "))
 		}
 	}
-	require.Empty(t, offenders, "a decision must read the erroring reader (ReadSAMLEnabled, ReadAllowedEmailDomains, MFARequiredFor, PasskeyRequiredFor, ReadAPIKeyMaxLifetimeYears, ReadAttachmentScanAddress); a display function may call a quiet one")
+	require.Empty(t, offenders, "a decision must read the erroring reader (ReadSAMLEnabled, ReadAllowedEmailDomains, MFARequiredFor, PasskeyRequiredFor, ReadAPIKeyMaxLifetimeYears, ReadAttachmentScanAddress, ReadAttachmentScanPolicy); a display function may call a quiet one")
 
 	// The allow-list must not rot: each entry still calls a quiet reader.
 	for fn := range quietReadersMay {
