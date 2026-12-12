@@ -109,8 +109,8 @@ Status codes that the provider answers with, and how each is classed:
 
 ### The shared HTTP client
 
-- Each provider embeds `client`: one `http.Client` with a 15-second timeout, and `CheckRedirect` returning `http.ErrUseLastResponse`, so a redirect is never followed (a custom key header would travel with it) and the body fails to decode as `unavailable` (src: backend/internal/reputation/client.go#newClient).
-- The key goes in a header (`x-apikey` for VirusTotal, `apikey` for MetaDefender, `Authorization` for PolySwarm), never the URL, and no error text carries it. At most 1 MiB of body is read (`maxBody`) (src: backend/internal/reputation/client.go#client.get).
+- Each provider embeds `client`: one `http.Client` with a 15-second timeout, and `CheckRedirect` returning `http.ErrUseLastResponse`, so a redirect is never followed (a custom key header would travel with it). The 3xx answer itself comes back, and each `Lookup` classes a status it does not list as `unavailable` with the reason "unexpected status" (for example `virustotal: unexpected status 302`); only a 200 body is decoded. The comment in `newClient` says the body fails to decode, which is not what the code does (src: backend/internal/reputation/client.go#newClient) (src: backend/internal/reputation/virustotal.go#VirusTotal.Lookup).
+- The key goes in a header (`x-apikey` for VirusTotal, `apikey` for MetaDefender, `Authorization` for PolySwarm), never the URL, and no error text carries it. Every request carries `Accept: application/json`. At most 1 MiB of body is read (`maxBody`) (src: backend/internal/reputation/client.go#client.get).
 - A provider built with an empty key returns `unavailable` wrapping `ErrNoAPIKey` without a request (src: backend/internal/reputation/virustotal.go#VirusTotal.Lookup).
 - `WithBaseURL` points a provider at another origin for tests; it is not wired to a setting and must not be without going through `internal/safehttp` (src: backend/internal/reputation/client.go#WithBaseURL).
 
