@@ -222,7 +222,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[adr-0029-last-admin-credential-guard]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[adr-0030-circl-known-malicious-unread]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[adr-0031-secrets-sealed-under-session-secret]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[moc-decisions]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
+| [[moc-decisions]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[moc-rebuild]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[rebuild-acceptance]] | draft | 35d81b6a9055b94482a280c846fa433113b0535e |
 | [[rebuild-guide]] | draft | 35d81b6a9055b94482a280c846fa433113b0535e |
