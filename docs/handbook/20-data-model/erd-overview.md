@@ -4,29 +4,31 @@ type: note
 area: data-model
 owner_area: data
 status: draft
-verified_at: 886631b18f9ba3a9c5a949dc7a1539b284799d34
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/database/migrations/**
 design_sections:
   - Data Model
-migrations: ["000001", "000004", "000008", "000009", "000012", "000013", "000020", "000022", "000029", "000037", "000041", "000046", "000049", "000050", "000057", "000070", "000076"]
+migrations: ["000001", "000004", "000008", "000009", "000012", "000013", "000020", "000022", "000029", "000037", "000041", "000046", "000049", "000050", "000057", "000070", "000076", "000078", "000079", "000081"]
 openapi_tags: []
 aliases: [ERD, entity relationship diagram]
 ---
 # Entity-relationship overview
 
-How the 46 tables refer to each other: six diagrams, one per area, then every foreign key
+How the 49 tables refer to each other: six diagrams, one per area, then every foreign key
 with its `ON DELETE` action, then the references the schema does **not** enforce. Columns are
 not shown here; each table's columns are in its group note (see [[moc-data-model]]).
 
 **Spec:** `DESIGN.md`, section "Data Model" describes tickets in prose; it has no diagram.
-Every line below was read from the catalogue of a database built from all up migrations at
-the pinned commit (`pg_constraint`), and cross-checked against the migration that adds it.
+The foreign keys through `000076` were read from the catalogue of a database built from all up
+migrations (`pg_constraint`) and cross-checked against the migration that adds each one. The seven
+keys that `000079` adds were read from its migration text at this pin, and the constraint names
+are the names PostgreSQL gives an unnamed inline `REFERENCES`.
 
 ## Scope
 
-In: every foreign key (55), its columns, target, `ON DELETE` action and introducing
+In: every foreign key (62), its columns, target, `ON DELETE` action and introducing
 migration; tables that have no foreign key; logical references without a foreign key.
 Out: columns, CHECKs and indexes ([[schema-conventions]] and the `data-*` notes); the order
 of changes ([[migration-history]]).
@@ -44,7 +46,7 @@ of changes ([[migration-history]]).
 
 | Table | Role here | Data note |
 |---|---|---|
-| all 46 | nodes of the diagrams | the group note named in [[moc-data-model]] |
+| all 49 | nodes of the diagrams | the group note named in [[moc-data-model]] |
 
 ## Diagrams
 
@@ -126,7 +128,8 @@ erDiagram
 ```
 
 Group [[data-tickets]]. A ticket's classification and status can never be deleted from under
-it; a group can, and the ticket keeps its row with the group reference cleared. A user cannot be
+it. A group cannot be deleted while a ticket holds it: since `000081` `assignee_group_id` is
+`RESTRICT`. Before `000081` the delete cleared the reference (`SET NULL`). A user cannot be
 hard-deleted while they are the reporter of a ticket with no guest email: `reporter_user_id` is
 `ON DELETE SET NULL`, but the reporter-or-guest CHECK refuses the cleared value, so the delete fails
 (probed on a scratch database). The application soft-deletes users, so it never meets this.
@@ -147,6 +150,13 @@ erDiagram
     tags ||--o{ ticket_tags : "tag_id CASCADE"
     tickets ||--o{ attachments : "ticket_id CASCADE"
     tickets ||--o{ guest_access_tokens : "ticket_id CASCADE"
+    tickets ||--o{ ticket_ccs : "ticket_id CASCADE"
+    users |o--o{ ticket_ccs : "user_id CASCADE"
+    users |o--o{ ticket_ccs : "added_by_user_id SET NULL"
+    tickets ||--o{ ticket_cc_optouts : "ticket_id CASCADE"
+    ticket_ccs |o--o{ ticket_replies : "cc_id SET NULL"
+    ticket_ccs |o--o{ attachments : "cc_id SET NULL"
+    ticket_ccs ||--o{ guest_access_tokens : "cc_id and ticket_id CASCADE"
     tickets ||--o{ ticket_custom_field_values : "ticket_id CASCADE"
     custom_field_defs ||--o{ ticket_custom_field_values : "field_def_id RESTRICT"
     custom_field_defs ||--o{ custom_field_assignments : "field_def_id CASCADE"
@@ -156,7 +166,8 @@ erDiagram
 ```
 
 Groups [[data-tickets]], [[data-attachments]], [[data-custom-fields]], [[data-sla]];
-`guest_access_tokens` is in [[data-instance-and-misc]]. No query deletes a ticket, so the
+`ticket_ccs` and `ticket_cc_optouts` are in [[data-tickets]], and `guest_access_tokens` is in
+[[data-instance-and-misc]]. The copy columns and keys are from `000079`. No query deletes a ticket, so the
 `CASCADE` lines matter only for a hand-run delete. (src: backend/internal/database/migrations/000046_ticket_followers.up.sql:9)
 
 ### Notifications, audit and instance tables
@@ -177,6 +188,10 @@ erDiagram
     instance_secrets {
         text name PK
     }
+    secret_key_check {
+        boolean id PK
+        text key_id
+    }
     rate_limit_counters {
         text key PK
     }
@@ -190,13 +205,14 @@ Groups [[data-notifications]], [[data-audit]], [[data-instance-and-misc]].
 
 ## Every foreign key
 
-55 foreign keys. "Since" is the migration that added the constraint.
+62 foreign keys. "Since" is the migration that added the constraint.
 
 | Child table | Columns | References | ON DELETE | Constraint | Since |
 |---|---|---|---|---|---|
 | `api_keys` | `created_by` | `users(id)` | SET NULL | `api_keys_created_by_fkey` | 000050 |
 | `api_keys` | `user_id` | `users(id)` | CASCADE | `api_keys_user_id_fkey` | 000001 |
 | `attachments` | `ticket_id` | `tickets(id)` | CASCADE | `attachments_ticket_id_fkey` | 000001 |
+| `attachments` | `cc_id` | `ticket_ccs(id)` | SET NULL | `attachments_cc_id_fkey` | 000079 |
 | `audit_log` | `actor_id` | `users(id)` | SET NULL | `audit_log_actor_id_fkey` | 000001 |
 | `canned_responses` | `category_id, type_id` | `types(category_id, id)` | NO ACTION | `canned_responses_type_category_fk` | 000013 |
 | `canned_responses` | `category_id` | `categories(id)` | CASCADE | `canned_responses_category_id_fkey` | 000012 |
@@ -210,6 +226,7 @@ Groups [[data-notifications]], [[data-audit]], [[data-instance-and-misc]].
 | `group_scopes` | `group_id` | `groups(id)` | CASCADE | `group_scopes_group_id_fkey` | 000001 |
 | `group_scopes` | `type_id` | `types(id)` | CASCADE | `group_scopes_type_id_fkey` | 000001 |
 | `guest_access_tokens` | `ticket_id` | `tickets(id)` | CASCADE | `guest_access_tokens_ticket_id_fkey` | 000022 |
+| `guest_access_tokens` | `cc_id, ticket_id` | `ticket_ccs(id, ticket_id)` | CASCADE | `guest_access_tokens_cc_fk` | 000079 |
 | `items` | `type_id` | `types(id)` | CASCADE | `items_type_id_fkey` | 000001 |
 | `oauth_authorization_requests` | `client_id` | `oauth_public_clients(id)` | CASCADE | `oauth_authorization_requests_client_id_fkey` | 000076 |
 | `oauth_authorization_requests` | `grant_id` | `oauth_grants(id)` | SET NULL | `oauth_authorization_requests_grant_id_fkey` | 000076 |
@@ -224,6 +241,10 @@ Groups [[data-notifications]], [[data-audit]], [[data-instance-and-misc]].
 | `sla_policies` | `category_id` | `categories(id)` | CASCADE | `sla_policies_category_id_fkey` | 000001 |
 | `sla_records` | `policy_id` | `sla_policies(id)` | RESTRICT | `sla_records_policy_id_fkey` | 000001 |
 | `sla_records` | `ticket_id` | `tickets(id)` | CASCADE | `sla_records_ticket_id_fkey` | 000001 |
+| `ticket_cc_optouts` | `ticket_id` | `tickets(id)` | CASCADE | `ticket_cc_optouts_ticket_id_fkey` | 000079 |
+| `ticket_ccs` | `added_by_user_id` | `users(id)` | SET NULL | `ticket_ccs_added_by_user_id_fkey` | 000079 |
+| `ticket_ccs` | `ticket_id` | `tickets(id)` | CASCADE | `ticket_ccs_ticket_id_fkey` | 000079 |
+| `ticket_ccs` | `user_id` | `users(id)` | CASCADE | `ticket_ccs_user_id_fkey` | 000079 |
 | `ticket_custom_field_values` | `field_def_id` | `custom_field_defs(id)` | RESTRICT | `ticket_custom_field_values_field_def_id_fkey` | 000009 |
 | `ticket_custom_field_values` | `ticket_id` | `tickets(id)` | CASCADE | `ticket_custom_field_values_ticket_id_fkey` | 000009 |
 | `ticket_followers` | `ticket_id` | `tickets(id)` | CASCADE | `ticket_followers_ticket_id_fkey` | 000046 |
@@ -231,6 +252,7 @@ Groups [[data-notifications]], [[data-audit]], [[data-instance-and-misc]].
 | `ticket_links` | `source_ticket_id` | `tickets(id)` | CASCADE | `ticket_links_source_ticket_id_fkey` | 000001 |
 | `ticket_links` | `target_ticket_id` | `tickets(id)` | CASCADE | `ticket_links_target_ticket_id_fkey` | 000001 |
 | `ticket_replies` | `author_id` | `users(id)` | SET NULL | `ticket_replies_author_id_fkey` | 000001 |
+| `ticket_replies` | `cc_id` | `ticket_ccs(id)` | SET NULL | `ticket_replies_cc_id_fkey` | 000079 |
 | `ticket_replies` | `ticket_id` | `tickets(id)` | CASCADE | `ticket_replies_ticket_id_fkey` | 000001 |
 | `ticket_status_history` | `changed_by_user_id` | `users(id)` | NO ACTION | `ticket_status_history_changed_by_user_id_fkey` | 000008 |
 | `ticket_status_history` | `from_status_id` | `statuses(id)` | NO ACTION | `ticket_status_history_from_status_id_fkey` | 000008 |
@@ -253,7 +275,7 @@ Groups [[data-notifications]], [[data-audit]], [[data-instance-and-misc]].
 Tables with no foreign key of their own (some are referenced): `attachment_reputation`,
 `categories`, `custom_field_defs`, `groups`, `instance_secrets`, `notification_outbox`,
 `oauth_public_clients`, `pending_registrations`, `plugins`, `rate_limit_counters`,
-`settings`, `site_icon`, `spent_saml_handovers`, `statuses`, `tags`, `users`,
+`secret_key_check`, `settings`, `site_icon`, `spent_saml_handovers`, `statuses`, `tags`, `users`,
 `webhook_configs`.
 
 ## Rules
@@ -282,11 +304,13 @@ A rebuilder must keep these in the application (Go or SQL); the database accepts
 | `attachment_reputation.sha256` | `attachments.sha256` | A cache keyed by content hash, shared by every copy of a file |
 | `tickets.item_id` vs `type_id` | the item's own `type_id` | Only the type-to-category pair has a composite FK |
 | `pending_registrations.email` | a future `users.email` | No user exists until verification |
+| `ticket_replies.cc_email`, `attachments.cc_email` | the address of the copy row named by `cc_id` | Kept when the copy row is removed, so the reply still shows who sent it; only the `cc_id` link is cleared (`000079`) |
+| `ticket_cc_optouts.email` | a copy's address | Keyed by address, not account, so the opt-out survives the account's deletion (`000079`) |
 | `notification_outbox.event`, `webhook_deliveries.event` | ids inside JSON | Event payloads, not relations |
 | `sessions.account_epoch` | `users.session_epoch` | Compared by value: a session acts only while they match |
 | `settings.value` of some keys | status names, role names | Settings are key/value JSON |
 
-(src: backend/internal/database/migrations/000050_api_keys_created_by.up.sql:24) (src: backend/internal/database/migrations/000039_drop_orphaned_field_assignments.up.sql:4) (src: backend/internal/database/migrations/000075_audit_provenance.up.sql:8)
+(src: backend/internal/database/migrations/000050_api_keys_created_by.up.sql:24) (src: backend/internal/database/migrations/000039_drop_orphaned_field_assignments.up.sql:4) (src: backend/internal/database/migrations/000075_audit_provenance.up.sql:8) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:27) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:49)
 
 ## Flows
 
