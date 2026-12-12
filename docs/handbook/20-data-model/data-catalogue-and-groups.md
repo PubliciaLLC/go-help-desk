@@ -4,7 +4,7 @@ type: table-group
 area: data-model
 owner_area: data
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: e732b69b64130313d8a4959069e1ff855a217956
 reviewed_by: ""
 code_sources:
   - backend/internal/database/migrations/000001_init.up.sql

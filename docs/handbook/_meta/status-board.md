@@ -27,7 +27,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[transactions-and-atomic]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
 | [[data-attachments]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
 | [[data-audit]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
-| [[data-catalogue-and-groups]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[data-catalogue-and-groups]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[data-credentials]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
 | [[data-custom-fields]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[data-identity-and-sessions]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
