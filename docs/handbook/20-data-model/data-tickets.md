@@ -336,7 +336,7 @@ which the file says invents history for API and MCP tickets). (src: backend/inte
 
 ## ticket_replies
 
-A message on a ticket's thread, from a staff member, the reporter or a guest. An internal note
+A message on a ticket's thread, from a staff member, the reporter, a guest or a copy recipient. An internal note
 is a reply with `internal = true`, which only staff may read. A reply is never edited or
 deleted by the application; a correction is a new reply (DESIGN.md, section "Tickets (v1)").
 
@@ -344,7 +344,7 @@ deleted by the application; a correction is a new reply (DESIGN.md, section "Tic
 |---|---|---|---|---|---|
 | `id` | `uuid` | no | `gen_random_uuid()` | primary key | 000001 |
 | `ticket_id` | `uuid` | no | none | FK `tickets`, CASCADE | 000001 |
-| `author_id` | `uuid` | yes | none | FK `users`, SET NULL; null when no account wrote the reply: a guest's reply, or a copy recipient's reply by its link (`by_cc` true). (src: backend/internal/domain/ticket/actor.go#GuestActor) | 000001 |
+| `author_id` | `uuid` | yes | none | FK `users`, SET NULL; null when no account wrote the reply: a guest's reply, or a copy recipient's reply by its link. A copy signed in to its account writes its account id here, and its reply also has `by_cc` true. The `CreateReply` query comment says only a guest's reply is null; it predates copies. (src: backend/internal/domain/ticket/actor.go#GuestActor) (src: backend/internal/domain/ticket/actor.go#ActorOf) | 000001 |
 | `body` | `text` | no | none | none (50,000-byte cap, counted with `len()`, is in the application) | 000001 |
 | `internal` | `boolean` | no | `false` | none | 000001 |
 | `created_at` | `timestamptz` | no | `now()` | none | 000001 |
@@ -506,10 +506,10 @@ same migration. (src: backend/internal/database/migrations/000079_ticket_ccs.up.
 | Column | Type | Null | Default | Constraints | Since migration |
 |---|---|---|---|---|---|
 | `id` | `uuid` | no | none | primary key (`ticket_ccs_pkey`). The Go code supplies the id. | 000079 |
-| `ticket_id` | `uuid` | no | none | FK `tickets`, CASCADE; `UNIQUE (ticket_id, email)`; `UNIQUE (id, ticket_id)` | 000079 |
-| `email` | `text` | no | none | CHECK `email = lower(email)` and `octet_length(email) <= 254`. The length is in bytes. | 000079 |
+| `ticket_id` | `uuid` | no | none | FK `tickets`, CASCADE; `UNIQUE (ticket_id, email)` (`ticket_ccs_ticket_id_email_key`); `UNIQUE (id, ticket_id)` (`ticket_ccs_id_ticket_id_key`) | 000079 |
+| `email` | `text` | no | none | CHECK `email = lower(email)` and `octet_length(email) <= 254` (`ticket_ccs_email_check`). The length is in bytes. | 000079 |
 | `user_id` | `uuid` | yes | none | FK `users`, CASCADE; null for an email-only copy | 000079 |
-| `added_by` | `text` | no | none | CHECK in (`requester`, `staff`) | 000079 |
+| `added_by` | `text` | no | none | CHECK in (`requester`, `staff`) (`ticket_ccs_added_by_check`) | 000079 |
 | `can_reply` | `boolean` | no | none | none. The migration's comment says it is true except for a staff-added guest without "Can reply", and that it is never lowered. | 000079 |
 | `staff_grant` | `boolean` | no | none | none. A staff or administrator add sets it; it is never cleared. | 000079 |
 | `added_by_user_id` | `uuid` | yes | none | FK `users`, SET NULL | 000079 |
@@ -518,17 +518,17 @@ same migration. (src: backend/internal/database/migrations/000079_ticket_ccs.up.
 - **Primary key**: `id`. There is no default: the application supplies a uuid on every insert. (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:6)
 - **Indexes**: `ticket_ccs_pkey`; the two unique constraints, each with its own index; `ticket_ccs_ticket_user`, a unique index on `(ticket_id, user_id)` where `user_id` is set, so one account has at most one copy per ticket; `ticket_ccs_user`, on `user_id` where it is set; `ticket_ccs_email_only`, on `email` where `user_id` is null. (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:19) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:23)
 - **Foreign keys**: `ticket_id` to `tickets(id)`, CASCADE; `user_id` to `users(id)`, CASCADE; `added_by_user_id` to `users(id)`, SET NULL. (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:7) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:9) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:17)
-- **CHECK constraints**: two table CHECKs, unnamed in the migration (PostgreSQL names them `ticket_ccs_check` and `ticket_ccs_check1`): `added_by <> 'staff' OR staff_grant` (a staff add always sets the staff grant) and `can_reply OR staff_grant` (a copy has at least one of the two). The `added_by` and `email` CHECKs are column checks. (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:15) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:16)
+- **CHECK constraints**: two table CHECKs, unnamed in the migration (PostgreSQL names them `ticket_ccs_check` and `ticket_ccs_check1`): `added_by <> 'staff' OR staff_grant` (a staff add always sets the staff grant) and `can_reply OR staff_grant` (a copy has at least one of the two). The `added_by` and `email` CHECKs are column checks, named `ticket_ccs_added_by_check` and `ticket_ccs_email_check`. (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:15) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:16)
 - **Triggers**: none.
 - **Data-repair migrations**: none. `000079` has no data step: no copy exists until someone adds one.
 - **Referenced by** (added by `000079` in the same migration): `guest_access_tokens (cc_id, ticket_id)` as a composite FK with CASCADE (see [[data-instance-and-misc]]), `ticket_replies.cc_id` with SET NULL (see the `ticket_replies` section above), and `attachments.cc_id` with SET NULL. (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:42) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:49) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:52)
 - **Queries**: `backend/queries/ticket_ccs.sql`: `InsertTicketCC` (line 1, `ON CONFLICT DO NOTHING`), `UpsertTicketCC` (line 12), `ListTicketCCs` (line 33), `CountTicketCCs` (line 39, read under the ticket row lock), `DeleteTicketCC` (line 45), `GetLinkedTicketCC` (line 62), `ListCopiedTicketIDs` (line 75), `EmailOnlyCCsForUpdate` (line 82), `LockCCUserID` (line 94), `LinkTicketCC` (line 101), and `GetRevokedCCLinkByTokenHash` (line 122), which reads a revoked copy link that has not expired and joins `ticket_ccs` for the row's account, so `POST /me/cc-link` can find the ticket. Store: `ticketstore.Store.InsertCC`, `UpsertCC`, `ListCCs`, `CountCCs`, `DeleteCC`, `LinkedCCFor` (in `ccs.go`) and `EmailOnlyCCsForUpdate`, `LockCCRow`, `LinkCC` (in `cc_convert.go`). (src: backend/internal/database/ticketstore/ccs.go#Store.InsertCC) (src: backend/internal/database/ticketstore/cc_convert.go#Store.EmailOnlyCCsForUpdate)
-- **Writers**: `Service.AddCCs` decides each address and calls `writeCopy`. `writeCopy` calls `InsertCC` for a requester's add, which never changes an existing row, and `UpsertCC` for a staff add, which raises `can_reply` or `staff_grant` on an existing row and never lowers them. `Service.RemoveCC` calls `DeleteCC`. `Service.ConvertEmailOnlyCCs` links an email-only row with `LinkCC` and revokes its guest links with `RevokeCCTokens`. It deletes the row instead (`deleteConvertedCC`) when the account is the requester, or when the account already has a copy on the ticket; in the second case the links move to that copy first. (src: backend/internal/domain/ticket/cc_service.go#Service.writeCopy) (src: backend/internal/domain/ticket/cc_service.go#Service.RemoveCC) (src: backend/internal/domain/ticket/cc_convert.go#Service.ConvertEmailOnlyCCs)
-- **Readers**: `ListCCs` (the ticket views, the copy mail, the guest-token read and the access checks), `LinkedCCFor` (the access check for a signed-in account, in `visibility.go`), `ListCopiedTicketIDs` (the "copied" arm of the ticket list), `CountCCs` (the cap on copies, read under the ticket lock). (src: backend/internal/domain/ticket/visibility.go#Service.Access) (src: backend/internal/database/ticketstore/ticketstore.go#Store.filterParams) (src: backend/queries/ticket_ccs.sql:75)
-- **Lifecycle**: a copy is inserted, possibly upgraded by a staff add, linked to an account when its address converts, and deleted by `RemoveCC`, by the conversion of a duplicate row, or by the cascade from its ticket. When a duplicate row is merged into the account's existing copy, `RepointCCGuestTokens` moves the merged row's guest links to the surviving row and revokes them. (src: backend/queries/ticket_ccs.sql:113)
+- **Writers**: `Service.AddCCs` (an add on an existing ticket) and `Service.create` (copies given with a new ticket, written in the create transaction) each plan every address (`planCopies`) and write it (`writeCopies`, which calls `writeCopy` for each address). `writeCopy` calls `InsertCC` for a requester's add, which never changes an existing row, and `UpsertCC` for a staff add, which raises `can_reply` or `staff_grant` on an existing row and never lowers them. `Service.RemoveCC` calls `DeleteCC`. `Service.ConvertEmailOnlyCCs` links an email-only row with `LinkCC` and revokes its guest links with `RevokeCCTokens`. It deletes the row instead (`deleteConvertedCC`) when the account is the requester, or when the account already has a copy on the ticket; in the second case the links move to that copy first. (src: backend/internal/domain/ticket/cc_service.go#Service.writeCopy) (src: backend/internal/domain/ticket/service.go#Service.create) (src: backend/internal/domain/ticket/cc_service.go#Service.RemoveCC) (src: backend/internal/domain/ticket/cc_convert.go#Service.ConvertEmailOnlyCCs)
+- **Readers**: `ListCCs` (the ticket views, the copy mail, the guest-token read and the access checks), `LinkedCCFor` (three callers: the access check for a signed-in account, `Service.Access` in `visibility.go`; `CCLinkTicket`, behind `POST /me/cc-link`; and `convertCC`, which finds the surviving row of a merge), `ListCopiedTicketIDs` (the "copied" arm of the ticket list), `CountCCs` (the cap on copies, read under the ticket lock). (src: backend/internal/domain/ticket/visibility.go#Service.Access) (src: backend/internal/database/ticketstore/ticketstore.go#Store.filterParams) (src: backend/queries/ticket_ccs.sql:75)
+- **Lifecycle**: a copy is inserted, possibly upgraded by a staff add, and linked to an account when its address converts. It is deleted by `RemoveCC`; by `deleteConvertedCC` when an email-only row converts for the requester (`convertCC`) or merges into the account's existing copy; by the cascade from its ticket; or by the cascade from its account (`user_id`, ON DELETE CASCADE). When a duplicate row is merged into the account's existing copy, `RepointCCGuestTokens` moves the merged row's guest links to the surviving row and revokes them. (src: backend/queries/ticket_ccs.sql:113)
 - **Enforced by the database**: one row per address per ticket; one row per account per ticket (partial unique index); the lower-case and length checks on `email`; the `added_by` values; the two flag CHECKs; the FKs and their actions.
 - **Enforced only by the application**: the address rules (`normaliseCCAddress`, `maxCCAddressOctets`); who may add or remove a copy (`CheckCCAdd`, `CCMayRemove`); the cap on copies per ticket (read under the ticket lock, `CountCCs`); a deleted, disabled or service account's copy is inert (`GetLinkedTicketCC` filters on all three, `ticket_ccs.sql` lines 71 to 73). (src: backend/internal/domain/ticket/cc.go#normaliseCCAddress) (src: backend/internal/domain/ticket/cc.go#CCMayRemove)
-- **Used by**: [[copy-recipients]] (planned), [[data-instance-and-misc]] (`guest_access_tokens`), [[data-audit]] (`cc_added`, `cc_removed`, `cc_access_changed` audit actions: see [[pkg-ticket]]).
+- **Used by**: [[copy-recipients]] (planned), [[data-instance-and-misc]] (`guest_access_tokens`), [[data-audit]] (`cc_added`, `cc_removed`, `cc_access_changed`, `cc_linked` audit actions: see [[pkg-ticket]]).
 
 ## ticket_cc_optouts
 
@@ -539,13 +539,13 @@ clears the row. (src: backend/internal/database/migrations/000079_ticket_ccs.up.
 | Column | Type | Null | Default | Constraints | Since migration |
 |---|---|---|---|---|---|
 | `ticket_id` | `uuid` | no | none | FK `tickets`, CASCADE; part of primary key | 000079 |
-| `email` | `text` | no | none | CHECK `email = lower(email)`; part of primary key | 000079 |
+| `email` | `text` | no | none | CHECK `email = lower(email)` (`ticket_cc_optouts_email_check`); part of primary key | 000079 |
 | `created_at` | `timestamptz` | no | `now()` | none | 000079 |
 
-- **Primary key**: `(ticket_id, email)`. (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:33)
-- **Indexes**: the primary key only.
+- **Primary key**: `(ticket_id, email)`, named `ticket_cc_optouts_pkey`. (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:33)
+- **Indexes**: `ticket_cc_optouts_pkey` only.
 - **Foreign keys**: `ticket_id` to `tickets(id)`, CASCADE. There is no foreign key to `users`: the row is keyed by address on purpose. (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:30)
-- **CHECK constraints**: `email = lower(email)`. Unlike `ticket_ccs.email`, there is no length check. (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:31)
+- **CHECK constraints**: `ticket_cc_optouts_email_check` (`email = lower(email)`). Unlike `ticket_ccs.email`, there is no length check. (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:31)
 - **Triggers**: none.
 - **Data-repair migrations**: none.
 - **Queries**: `backend/queries/ticket_ccs.sql`: `AddTicketCCOptOut` (line 49, `ON CONFLICT DO NOTHING`), `DeleteTicketCCOptOut` (line 54), `TicketCCOptedOut` (line 59). Store: `ticketstore.Store.AddCCOptOut`, `ClearCCOptOut`, `IsCCOptedOut` (in `ccs.go`). (src: backend/internal/database/ticketstore/ccs.go#Store.AddCCOptOut)
