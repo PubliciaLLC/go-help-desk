@@ -555,3 +555,27 @@ Their subjects use `backend/internal/server/notify/templates.go#subjectRef`.
 
 > [!question] DESIGN says the requester's ticket list picker has two choices, "My requests" and "Copied to me", and that the picker offers no "All". The code offers three: "All" (`all`), "My requests" (`mine`) and "Copied to me" (`cc`), in `frontend/src/components/ticket/RelationPicker.tsx`. Owner to rule which the spec keeps.
 
+## Questions for the owner
+
+Every question the chapter raises is a `> [!question]` callout, placed where it arises. This index
+lists them. The author has decided none of them.
+
+Under a rule:
+
+- Rule 8: whether DESIGN's wording for an administrator copied outside their scope is kept.
+- Rule 23: which answer a service account's address gets, `400 bad_request` or `422 cc_address_unavailable`.
+- Rule 47: which template a linked copy gets for a reply that reopens.
+- Rule 60: the guest requester of a ticket that staff file with copies, who is sent the signed-in notice.
+- Rule 69: the links of a converted row when the account already copies the ticket.
+- Rule 74: whether a copy's reply counts for `awaiting_reply`.
+
+Under Open questions, numbered in the order they appear there:
+
+1. Whether a signed-in linked copy keeps access and mail in Off (rule 39).
+2. Whether the upload switch is refused without email.
+3. Which answer the requester side gets for a refused address.
+4. Whether a copy at `reply_notes` sees internal notes in the list search.
+5. Whether conversion excludes staff and administrator accounts.
+6. Whether rotation "revokes" a copy's earlier tokens, or deletes them.
+7. Which mail subjects are the product's.
+8. Whether the relation picker offers "All".
