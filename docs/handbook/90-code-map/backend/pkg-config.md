@@ -161,7 +161,7 @@ Every variable the package reads. The default is the struct tag, and empty means
 | `OAUTH_RATE_LIMIT_PER_MINUTE` | 600 | `OAuthRateLimitPerMinute` | requests a minute to the MCP connection endpoint `/oauth/token` from one address (an IPv6 address counts as its /64); 0 off; negative refused. `/api/v1/auth/oauth/token` has no limit by design |
 | `ACTOR_RATE_LIMIT_PER_MINUTE` | 300 | `ActorRateLimitPerMinute` | authenticated writes and MCP calls per account per minute; 0 off; negative refused |
 | `TRUSTED_PROXIES` | empty | `TrustedProxies` | the reverse proxies whose `X-Forwarded-For` is read |
-| `SETUP_TOKEN` | empty | `SetupToken` | required by `POST /setup` when set; 16 characters minimum |
+| `SETUP_TOKEN` | empty | `SetupToken` | required by `POST /api/v1/setup` when set (`GET /api/v1/setup/status` reports `token_required`); 16 characters minimum |
 | `SESSION_SECRET` | required | `SessionSecret` | the session cookie key material |
 | `JWT_SECRET` | empty | `JWTSecret` | the JWT signing key; `cmd/server` may replace it |
 | `SMTP_HOST` | empty | `SMTPHost` | with `SMTP_FROM`, turns email on |
