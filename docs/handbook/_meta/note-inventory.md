@@ -88,6 +88,7 @@ Review records in `_meta/reviews/` are not listed here.
 | ticket-submission-by-role | 30-features/tickets | moc-features | D7 | Haiku | chapter | draft |
 | text-formatting | 30-features/tickets | moc-features | D7 | Haiku | chapter | draft |
 | followers-and-activity | 30-features/tickets | moc-features | D8 | Haiku | chapter | draft |
+| copy-recipients | 30-features/tickets | moc-features | WP3 | Haiku (Opus outline) | chapter | planned |
 | tags | 30-features/tickets | moc-features | D8 | Haiku | chapter | draft |
 | ticket-list-views-and-filters | 30-features/tickets | moc-features | D9 | Haiku | chapter | draft |
 | ticket-search | 30-features/tickets | moc-features | D9 | Haiku | chapter | draft |
@@ -173,6 +174,7 @@ Review records in `_meta/reviews/` are not listed here.
 | end-to-end-and-csp-tests | 80-testing | moc-testing | I2 | Haiku | note | draft |
 | pkg-admin | 90-code-map/backend | moc-code-map | J1 | Haiku | package | draft |
 | pkg-attachment | 90-code-map/backend | moc-code-map | J1 | Haiku | package | draft |
+| pkg-atrest | 90-code-map/backend | moc-code-map | WP1 | Haiku | package | draft |
 | pkg-audit | 90-code-map/backend | moc-code-map | J1 | Haiku | package | draft |
 | pkg-auth | 90-code-map/backend | moc-code-map | J1 | Haiku | package | draft |
 | pkg-cannedresponse | 90-code-map/backend | moc-code-map | J1 | Haiku | package | draft |

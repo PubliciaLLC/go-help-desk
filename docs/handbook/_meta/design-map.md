@@ -44,6 +44,7 @@ How to read the table:
 | H4 | Closed is terminal and read-only | Closed is terminal and read-only | 524 | [[ticket-lifecycle]] |  |
 | H3 | What a requester sees of a ticket | What a requester sees of a ticket | 823 | [[requester-view-and-visibility]] |  |
 | H3 | Ticket Followers | Ticket Followers | 845 | [[followers-and-activity]] |  |
+| H3 | Ticket CC recipients | Ticket CC recipients | 859 | [[copy-recipients]] | [[data-tickets]] |
 | H3 | Ticket Activity Feed | Ticket Activity Feed | 859 | [[followers-and-activity]] | [[audit]] |
 | H3 | Admin-Wide Audit View | Admin-Wide Audit View | 871 | [[audit]] |  |
 | H3 | Tags | Tags | 898 | [[tags]] |  |
@@ -93,6 +94,7 @@ How to read the table:
 | H3 | Guest Submission (Optional, Off by Default) | Guest Submission (Optional, Off by Default) | 3923 | [[guest-access]] |  |
 | H3 | Small screens | Small screens | 4097 | [[small-screens]] |  |
 | H3 | Ticket text formatting | Ticket text formatting | 4225 | [[text-formatting]] |  |
+| H3 | Restricted sessions and own factor changes | Restricted sessions and own factor changes | 4216 | [[sessions-and-jwt]] | [[mfa-totp]] |
 | H3 | Ticket Submission by Role | Ticket Submission by Role | 4392 | [[ticket-submission-by-role]] |  |
 | H3 | Per-file size limit (#673) | Per-file size limit (#673) | 4607 | [[attachment-upload-and-storage]] |  |
 | H3 | Attachment scanning | Attachment scanning | 5058 | [[attachment-scanning]] |  |
@@ -109,6 +111,7 @@ How to read the table:
 | H4 | One request policy | One request policy | 6493 | [[request-policy]] |  |
 | H4 | Fresh proof for actions that make credentials (C-02) | Fresh proof for actions that make credentials (C-02) | 6696 | [[fresh-proof-reauth]] |  |
 | H4 | A credential's life follows its owner's (C-03, F5) | A credential's life follows its owner's (C-03, F5) | 6865 | [[credential-lifecycle]] |  |
+| H4 | Secrets at rest (1.3.0) | Secrets at rest (1.3.0) | 6969 | [[secrets-and-crypto]] | [[pkg-atrest]] |
 | H4 | Settings: one table (C-04, DE-9, C-20) | Settings: one table (C-04, DE-9, C-20) | 6992 | [[settings-keys]] | [[request-policy]] |
 | H4 | Routes: one table of who may call what | Routes: one table of who may call what | 7057 | [[route-map]] | [[request-policy]] |
 | H4 | Webhooks (C-08, DE-7, C-15) | Webhooks (C-08, DE-7, C-15) | 7133 | [[webhooks]] | [[request-policy]] |
