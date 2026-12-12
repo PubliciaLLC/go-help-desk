@@ -22,7 +22,7 @@ aliases: [atrest package, secrets at rest code map, sealing package]
 
 This package seals a secret before it is stored and opens it when it is read. The key is derived from `SESSION_SECRET`. The package holds no database code and no state beyond the key. It is the cipher half of secrets at rest. The start-time check, the operator commands and the row-level read and write paths live in `backend/internal/database/atreststore` and in the stores that call this package (see [[pkg-database-stores]]). The feature and its rules are in [[secrets-and-crypto]] and [[adr-0031-secrets-sealed-under-session-secret]].
 
-The package comment states the envelope and the binding. A sealed value is `enc:v1:<key id, 16 hex>:<base64url, unpadded, of nonce || ciphertext || tag>`. The envelope header and the location of the value (for example `settings/oidc_client_secret`) are the associated data, so an edited header, or a value copied to another row, does not open. (src: backend/internal/atrest/atrest.go#Key)
+The package comment states the envelope and the binding. A sealed value is `enc:v1:<key id, 16 hex>:<base64url, unpadded, of nonce || ciphertext || tag>`. The nonce is 12 random bytes and the tag is 16 bytes (the AES-GCM sizes that `cipher.NewGCM` gives). The envelope header and the location of the value (for example `settings/oidc_client_secret`) are the associated data, so an edited header, or a value copied to another row, does not open. (src: backend/internal/atrest/atrest.go#Key)
 
 Key derivation (`deriveBytes`):
 
@@ -43,7 +43,7 @@ Key derivation (`deriveBytes`):
 | `Key` | type | One derived key: its id (`id`) and an AES-256-GCM AEAD (`aead`). (src: backend/internal/atrest/atrest.go#Key) |
 | `DeriveKey` | func | Derives a `Key` from a `SESSION_SECRET` string. Returns `ErrSecretTooShort` for fewer than 32 bytes. (src: backend/internal/atrest/atrest.go#DeriveKey) |
 | `Key.ID` | method | The 16-hex key id that every envelope this key seals carries. (src: backend/internal/atrest/atrest.go#Key.ID) |
-| `Key.Seal` | method | Encrypts a plaintext for a location. The empty string returns the empty string, and nothing is encrypted. Otherwise it draws a fresh random nonce, so sealing the same text twice gives two values. (src: backend/internal/atrest/atrest.go#Key.Seal) |
+| `Key.Seal` | method | Encrypts a plaintext for a location. The empty string returns the empty string, and nothing is encrypted. Otherwise it draws a fresh random 12-byte nonce, so sealing the same text twice gives two values. (src: backend/internal/atrest/atrest.go#Key.Seal) |
 | `Key.Open` | method | Decrypts an envelope for a location. Returns `ErrNotSealed` when there is no `enc:` prefix, `ErrOtherKey` when the key id differs, and `ErrUnreadable` for any other failure: a malformed envelope, an unknown version, bad base64, a short payload, or an authentication failure. (src: backend/internal/atrest/atrest.go#Key.Open) |
 | `Key.ad` | method | The associated data: `enc:v1:<id>`, a NUL byte, then the location. (src: backend/internal/atrest/atrest.go#Key.ad) |
 | `IsSealed` | func | Reports whether a string has the `enc:` prefix. Any `enc:` value counts, including a future or damaged envelope, so it fails closed instead of being read as plaintext. (src: backend/internal/atrest/atrest.go#IsSealed) |
@@ -86,7 +86,7 @@ The exact list of which stored values are sealed, and under which location each 
 
 - [ ] Responsibility stated: a cipher with no database code, keyed from `SESSION_SECRET`
 - [ ] Key derivation: HKDF-SHA256, the two labels, 32 bytes for AES-256 and 8 bytes of key id, the 32-byte floor by `len()`
-- [ ] Envelope: `enc:v1:<16 hex>:<base64url unpadded>`, nonce then ciphertext then tag, AES-256-GCM
+- [ ] Envelope: `enc:v1:<16 hex>:<base64url unpadded>`, 12-byte random nonce, then ciphertext, then the 16-byte tag, AES-256-GCM
 - [ ] Associated data: `enc:v1:<id>` NUL location; a value moved to another location does not open
 - [ ] The empty string seals to the empty string
 - [ ] Errors: four kinds, none containing a value
