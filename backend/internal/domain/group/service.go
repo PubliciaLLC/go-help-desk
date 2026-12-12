@@ -16,8 +16,8 @@ func NewService(store Store) *Service { return &Service{store: store} }
 
 func (s *Service) Create(ctx context.Context, name, description string) (Group, error) {
 	name = strings.TrimSpace(name)
-	if name == "" {
-		return Group{}, fmt.Errorf("group name: %w", ErrValidation)
+	if err := checkText(name, description); err != nil {
+		return Group{}, err
 	}
 	g := Group{ID: uuid.New(), Name: name, Description: description, Active: true}
 	if err := s.store.Create(ctx, g); err != nil {
@@ -26,14 +26,29 @@ func (s *Service) Create(ctx context.Context, name, description string) (Group, 
 	return g, nil
 }
 
+// checkText refuses a blank name, and a NUL in the name or the description:
+// Postgres cannot store the character (SQLSTATE 22021).
+func checkText(name, description string) error {
+	if name == "" {
+		return fmt.Errorf("group name: %w", ErrValidation)
+	}
+	if strings.ContainsRune(name, 0) {
+		return fmt.Errorf("group name must not contain a NUL character: %w", ErrValidation)
+	}
+	if strings.ContainsRune(description, 0) {
+		return fmt.Errorf("group description must not contain a NUL character: %w", ErrValidation)
+	}
+	return nil
+}
+
 func (s *Service) GetByID(ctx context.Context, id uuid.UUID) (Group, error) {
 	return s.store.GetByID(ctx, id)
 }
 
 func (s *Service) Update(ctx context.Context, g Group, actor *uuid.UUID) error {
 	g.Name = strings.TrimSpace(g.Name)
-	if g.Name == "" {
-		return fmt.Errorf("group name: %w", ErrValidation)
+	if err := checkText(g.Name, g.Description); err != nil {
+		return err
 	}
 	return s.store.Update(ctx, g, actor)
 }

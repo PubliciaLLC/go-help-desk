@@ -1517,3 +1517,30 @@ func TestClose_IsIdempotent(t *testing.T) {
 	// No update.
 	require.Equal(t, 0, h.store.updates)
 }
+
+// A NUL in a status's name or colour is ErrValidation on add and on save:
+// Postgres cannot store the character.
+func TestStatus_NULInNameOrColourIsErrValidation(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	st, err := h.svc.AddStatus(ctx, ticket.Status{Name: "Escalated", Kind: ticket.StatusKindCustom, SortOrder: 20, Color: "#ff0000"})
+	require.NoError(t, err)
+
+	cases := map[string]func() error{
+		"add name": func() error {
+			_, err := h.svc.AddStatus(ctx, ticket.Status{Name: "a\x00b", Kind: ticket.StatusKindCustom, SortOrder: 21})
+			return err
+		},
+		"add colour": func() error {
+			_, err := h.svc.AddStatus(ctx, ticket.Status{Name: "B", Kind: ticket.StatusKindCustom, SortOrder: 21, Color: "a\x00b"})
+			return err
+		},
+		"save name":   func() error { x := st; x.Name = "a\x00b"; _, err := h.svc.SaveStatus(ctx, x); return err },
+		"save colour": func() error { x := st; x.Color = "a\x00b"; _, err := h.svc.SaveStatus(ctx, x); return err },
+	}
+	for name, call := range cases {
+		t.Run(name, func(t *testing.T) {
+			require.ErrorIs(t, call(), ticket.ErrValidation)
+		})
+	}
+}
