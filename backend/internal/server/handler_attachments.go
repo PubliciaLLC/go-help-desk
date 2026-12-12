@@ -1636,7 +1636,11 @@ func (s *Server) scanUpload(w http.ResponseWriter, r *http.Request, data []byte,
 		handleError(w, err)
 		return "", false
 	}
-	policy := s.adminSvc.AttachmentScanPolicy(ctx, sc.Configured())
+	policy, err := s.adminSvc.ReadAttachmentScanPolicy(ctx, sc.Configured())
+	if err != nil {
+		handleError(w, err)
+		return "", false
+	}
 	if policy == antivirus.PolicyOff {
 		return "", true
 	}

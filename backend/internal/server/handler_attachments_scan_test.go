@@ -453,3 +453,38 @@ func TestUpload_AnUnreadableScannerAddressIs500NotUnscanned(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, string(listed), "notes.txt", "a refused upload is not stored")
 }
+
+// The saved scan policy is read with the same care: "required" with no scanner
+// address refuses an unscannable upload (503), and a read of that policy that
+// fails must not derive "off" (no address) and store the file unscanned.
+func TestUpload_AnUnreadableScanPolicyIs500NotUnscanned(t *testing.T) {
+	h, cleanup := newHarnessWith(t, 0, "")
+	defer cleanup()
+	ctx := context.Background()
+	id := ticketForUpload(t, h)
+	require.NoError(t, h.adminSvc.SetString(ctx, admin.KeyAttachmentScanPolicy, "required"))
+
+	res := uploadAttachment(t, h, id, "notes.txt", []byte("pretend this is nasty"))
+	res.Body.Close()
+	require.Equal(t, http.StatusServiceUnavailable, res.StatusCode, "required with no scanner refuses while readable")
+
+	logs := captureLog(t)
+	failRead(t, h, admin.KeyAttachmentScanPolicy)
+	res = uploadAttachment(t, h, id, "notes.txt", []byte("pretend this is nasty"))
+	body, err := io.ReadAll(res.Body)
+	require.NoError(t, err)
+	res.Body.Close()
+	require.Equal(t, http.StatusInternalServerError, res.StatusCode, "body: %s", body)
+	require.Equal(t, "internal_error", errorCodeOfBody(t, body))
+	require.NotContains(t, string(body), "10.0.0.5")
+	require.Contains(t, logs.String(), admin.KeyAttachmentScanPolicy)
+
+	h.srv.SetAdminServiceForTest(h.adminSvc)
+	list := httptest.NewRequest(http.MethodGet, "/api/v1/tickets/"+id+"/attachments", nil)
+	list.Header.Set("Authorization", "ApiKey "+h.apiKey)
+	rec := httptest.NewRecorder()
+	h.srv.ServeHTTP(rec, list)
+	listed, err := io.ReadAll(rec.Body)
+	require.NoError(t, err)
+	require.NotContains(t, string(listed), "notes.txt", "a refused upload is not stored")
+}

@@ -85,3 +85,41 @@ func TestReadAttachmentScanAddress(t *testing.T) {
 		require.Empty(t, got)
 	})
 }
+
+// The scan policy decides whether an unscannable upload is refused or stored.
+// With no scanner address the derived policy is off, so a read that fails must
+// be an error: taken as the derived default it would store the file unscanned
+// when the administrator saved "required".
+func TestReadAttachmentScanPolicy(t *testing.T) {
+	cases := []struct {
+		name           string
+		raw            any // nil: no row
+		addrConfigured bool
+		want           string
+	}{
+		{"no row and no address is off", nil, false, "off"},
+		{"no row and an address is required", nil, true, "required"},
+		{"a saved policy is kept", "permissive", false, "permissive"},
+		{"an invalid value derives the default", "bogus", false, "off"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeAdminStore()
+			if tc.raw != nil {
+				seed(t, f, map[string]any{admin.KeyAttachmentScanPolicy: tc.raw})
+			}
+			got, err := admin.NewService(f).ReadAttachmentScanPolicy(context.Background(), tc.addrConfigured)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, string(got))
+		})
+	}
+
+	t.Run("a read that fails is an error that names the setting", func(t *testing.T) {
+		f := newFakeAdminStore()
+		fault := errors.New("pq: the database is down")
+		svc := admin.NewService(failingKeyStore{fakeAdminStore: f, key: admin.KeyAttachmentScanPolicy, err: fault})
+		_, err := svc.ReadAttachmentScanPolicy(context.Background(), false)
+		require.ErrorIs(t, err, fault)
+		require.Contains(t, err.Error(), admin.KeyAttachmentScanPolicy)
+	})
+}

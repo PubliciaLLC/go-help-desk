@@ -1196,14 +1196,30 @@ func (s *Service) AutoAssignUserIDs(ctx context.Context) []uuid.UUID {
 // An unrecognised stored value falls back the same way rather than being
 // treated as "off", so a typo cannot silently disable scanning.
 func (s *Service) AttachmentScanPolicy(ctx context.Context, addrConfigured bool) antivirus.Policy {
-	v, _ := s.GetString(ctx, KeyAttachmentScanPolicy)
+	p, _ := s.ReadAttachmentScanPolicy(ctx, addrConfigured)
+	return p
+}
+
+// ReadAttachmentScanPolicy is AttachmentScanPolicy for the decision made when
+// an upload is scanned. A read that FAILS is an error, never the derived
+// default: with no scanner address that default is "off", and a saved
+// "required" would then store the file unscanned.
+func (s *Service) ReadAttachmentScanPolicy(ctx context.Context, addrConfigured bool) (antivirus.Policy, error) {
+	raw, err := s.store.Get(ctx, KeyAttachmentScanPolicy)
+	if err != nil && !errors.Is(err, ErrSettingNotFound) {
+		return "", fmt.Errorf("reading %s: %w", KeyAttachmentScanPolicy, err)
+	}
+	var v string
+	if err == nil {
+		_ = json.Unmarshal(raw, &v)
+	}
 	if antivirus.ValidPolicy(v) {
-		return antivirus.Policy(v)
+		return antivirus.Policy(v), nil
 	}
 	if addrConfigured {
-		return antivirus.PolicyRequired
+		return antivirus.PolicyRequired, nil
 	}
-	return antivirus.PolicyOff
+	return antivirus.PolicyOff, nil
 }
 
 // AttachmentScanPolicyExplicit reports whether an administrator has saved a
