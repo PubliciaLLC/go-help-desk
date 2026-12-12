@@ -1559,9 +1559,11 @@ var (
 // environment is what the instance starts with, and an administrator can move
 // it without a redeploy.
 //
-// Never nil. An unconfigured one answers Unavailable to every scan, which the
-// policy then decides about — rather than a nil check a caller can forget,
-// turning "no scanner" into a dereference instead of a decision.
+// The Scanner is never nil when the error is nil. An unconfigured one answers
+// Unavailable to every scan, which the policy then decides about — rather than
+// a nil check a caller can forget, turning "no scanner" into a dereference
+// instead of a decision. When the saved address cannot be read the result is
+// (nil, err) and the caller refuses the upload.
 func (s *Server) scanner(ctx context.Context) (*antivirus.Scanner, error) {
 	addr, err := s.adminSvc.ReadAttachmentScanAddress(ctx)
 	if err != nil {

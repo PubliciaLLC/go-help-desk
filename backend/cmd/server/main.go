@@ -807,7 +807,7 @@ func emitOriginLine(log *slog.Logger, accepted, baseURL string) {
 // arm64 what turning it on costs. Separated from run() so it can be tested
 // without a config or a database.
 func emitScanWarning(log *slog.Logger, envAddr, settingAddr string) {
-	// The precedence is Server.scanner()'s, and it is copied rather than
+	// The precedence is Server.scannerAt's (the saved address, else CLAMAV_ADDR), and it is copied rather than
 	// re-decided: if these two ever disagree the warning is wrong again,
 	// which is the defect this replaced.
 	addr := settingAddr
