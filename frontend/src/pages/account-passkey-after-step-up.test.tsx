@@ -35,6 +35,11 @@ const OPTIONS = {
     pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
   },
 }
+// The options the server returns for the start sent again after "Confirm it's you": a different
+// challenge, so a test can tell which options the click used.
+const OPTIONS_AFTER_PROOF = {
+  publicKey: { ...OPTIONS.publicKey, challenge: 'BQYHCA' },
+}
 const MFA_REQUIRED: Answer = { status: 403, data: { error: { code: 'mfa_required', message: 'verify first' } } }
 const RECENT_PROOF: Answer = { status: 403, data: { error: { code: 'reauth_required', message: 'Confirm it\'s you' } } }
 const KEY: Passkey = {
@@ -44,6 +49,8 @@ const KEY: Passkey = {
 
 // What the server answers, per request, in order. Each test sets the queues it needs.
 let startAnswers: Answer[]
+// What a start answers once startAnswers is used up. A test that needs every start refused sets it.
+let startDefault: Answer
 let finishAnswers: Answer[]
 let keys: Passkey[]
 let calls: Array<{ method: string; url: string }>
@@ -54,7 +61,7 @@ const originalAdapter = api.defaults.adapter
 function answer(config: InternalAxiosRequestConfig): Answer {
   const method = (config.method ?? 'get').toLowerCase()
   const url = config.url ?? ''
-  if (method === 'post' && url === '/me/passkeys/register/start') return startAnswers.shift() ?? { status: 200, data: OPTIONS }
+  if (method === 'post' && url === '/me/passkeys/register/start') return startAnswers.shift() ?? startDefault
   if (method === 'post' && url.startsWith('/me/passkeys/register/finish')) {
     return finishAnswers.shift() ?? { status: 200, data: { sessions_ended: 0 } }
   }
@@ -66,6 +73,7 @@ function answer(config: InternalAxiosRequestConfig): Answer {
 
 beforeEach(() => {
   startAnswers = []
+  startDefault = { status: 200, data: OPTIONS }
   finishAnswers = []
   keys = []
   calls = []
@@ -140,8 +148,9 @@ function expireHeldOptions() {
 
 describe('adding a passkey after a step-up (#632)', () => {
   it('an old session opens no "Confirm it\'s you" on page load', async () => {
-    // The proof is older than 15 minutes: any fetch made on load would be refused.
-    startAnswers = [RECENT_PROOF]
+    // The proof is older than 15 minutes, and EVERY start is refused for it: a fetch made on load
+    // would open the dialog, which is what this test must catch.
+    startDefault = RECENT_PROOF
     renderWithQuery(<AccountPage />)
     await screen.findByText('No passkeys yet.')
     await flush()
@@ -293,6 +302,69 @@ describe('adding a passkey after a step-up (#632)', () => {
   })
 })
 
+/**
+ * A plain add whose start is refused for an old proof: the "Confirm it's you" dialog opens
+ * (the first start answers reauth_required), and the test answers it `proved`.
+ */
+async function addThroughDialog(user: ReturnType<typeof userEvent.setup>, proved: boolean) {
+  // The first refusal is resent once without asking (the rotation it was counted against has
+  // settled, so it is "old news"); the second asks the dialog. Only the answer after a proof is 200.
+  startAnswers = [RECENT_PROOF, RECENT_PROOF, { status: 200, data: OPTIONS_AFTER_PROOF }]
+  renderWithQuery(<AccountPage />)
+  await screen.findByText('No passkeys yet.')
+  await user.type(screen.getByLabelText('Name this key'), 'Work laptop')
+  await user.click(screen.getByRole('button', { name: 'Add a passkey' }))
+  await waitFor(() => expect(reauth.isOpen()).toBe(true))
+  act(() => reauth.settle(proved))
+}
+
+describe('adding a passkey when a proof is needed first (#632)', () => {
+  it('after "Confirm it\'s you" the options are held: create waits for the click, then runs once with the resent options', async () => {
+    const user = userEvent.setup()
+    await addThroughDialog(user, true)
+    const button = await screen.findByRole('button', { name: 'Verified, add the passkey' })
+    expect(startCount()).toBe(3)
+    expect(create).not.toHaveBeenCalled()
+    await waitFor(() => expect(document.activeElement).toBe(button))
+    expect(screen.getByText('Your second factor is verified. Add the passkey to carry on.').getAttribute('role')).toBe('status')
+
+    fireEvent.click(button)
+    expect(create).toHaveBeenCalledTimes(1)
+    expect(Array.from(new Uint8Array(create.mock.calls[0][0].publicKey.challenge))).toEqual([5, 6, 7, 8])
+    expect(startCount()).toBe(3)
+    await waitFor(() => expect(finishUrls()).toEqual(['/me/passkeys/register/finish?name=Work%20laptop']))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Verified, add the passkey' })).toBeNull())
+  })
+
+  it('a refusal on that click shows the message, keeps the button and focus on it, and the next click adds', async () => {
+    const user = userEvent.setup()
+    await addThroughDialog(user, true)
+    const button = await screen.findByRole('button', { name: 'Verified, add the passkey' })
+    create.mockRejectedValueOnce(new DOMException('', 'NotAllowedError'))
+
+    fireEvent.click(button)
+    expect((await screen.findByRole('alert')).textContent).toBe("The browser didn't create the passkey. Try again.")
+    const again = screen.getByRole('button', { name: 'Verified, add the passkey' })
+    await waitFor(() => expect(document.activeElement).toBe(again))
+
+    fireEvent.click(again)
+    expect(create).toHaveBeenCalledTimes(2)
+    expect(startCount()).toBe(3)
+    await waitFor(() => expect(finishUrls()).toHaveLength(1))
+  })
+
+  it('a dialog that is cancelled creates nothing, opens no panel and leaves the add button usable', async () => {
+    const user = userEvent.setup()
+    await addThroughDialog(user, false)
+    await flush()
+    expect(screen.getByRole('button', { name: 'Add a passkey' }).hasAttribute('disabled')).toBe(false)
+    expect(create).not.toHaveBeenCalled()
+    expect(startCount()).toBe(2)
+    expect(screen.queryByRole('button', { name: 'Verified, add the passkey' })).toBeNull()
+    expect(screen.queryByRole('group', { name: 'Verify your second factor' })).toBeNull()
+  })
+})
+
 describe('adding a passkey without a step-up (#632)', () => {
   it('still starts inside the click, and a finished add ends in the list', async () => {
     const user = userEvent.setup()
@@ -303,6 +375,7 @@ describe('adding a passkey without a step-up (#632)', () => {
 
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
     expect(startCount()).toBe(1)
+    expect(screen.queryByRole('button', { name: 'Verified, add the passkey' })).toBeNull()
     await waitFor(() => expect(finishUrls()).toEqual(['/me/passkeys/register/finish?name=Work%20laptop']))
   })
 

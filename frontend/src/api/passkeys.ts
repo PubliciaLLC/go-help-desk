@@ -1,4 +1,4 @@
-import { api, rotationCount } from './client'
+import { api, proofsAnswered, rotationCount } from './client'
 import { seg } from './seg'
 import type { PasskeyAddResult, PasskeyRemoveResult } from './types'
 
@@ -117,11 +117,14 @@ export async function listPasskeys(): Promise<Passkey[]> {
 /**
  * Registration options as the server minted them, decoded, with when they
  * arrived and the session-rotation count at that moment (see registrationUsable).
+ * `proved` is true when a "Confirm it's you" proof was answered while they were
+ * being fetched: the browser must then not be asked in that same gesture (#632).
  */
 export interface PreparedRegistration {
   options: PublicKeyCredentialCreationOptions
   fetchedAt: number
   rotation: number
+  proved: boolean
 }
 
 // The server forgets a staged challenge 5 minutes after minting it
@@ -135,6 +138,7 @@ export const REGISTRATION_MAX_AGE_MS = 3 * 60_000
  * the browser, so it can run before the person has clicked anything.
  */
 export async function prepareRegistration(): Promise<PreparedRegistration> {
+  const proofsBefore = proofsAnswered()
   const start = await api.post<CreationOptionsJSON>('/me/passkeys/register/start')
   const { challenge, user, excludeCredentials, ...rest } = start.data.publicKey
   const options: PublicKeyCredentialCreationOptions = {
@@ -146,7 +150,17 @@ export async function prepareRegistration(): Promise<PreparedRegistration> {
     user: { ...user, id: b64urlToBytes(user.id) },
     excludeCredentials: decodeDescriptors(excludeCredentials),
   }
-  return { options, fetchedAt: Date.now(), rotation: rotationCount() }
+  // The rotation count is read after the await on purpose: the start itself
+  // rotates the session, and the interceptor has counted that by now. Read
+  // before the call it would be stale by one at once. A rotation elsewhere
+  // that settles inside the window is counted in too, so it is not caught here;
+  // the server's finish refusal still guards that case.
+  return {
+    options,
+    fetchedAt: Date.now(),
+    rotation: rotationCount(),
+    proved: proofsAnswered() !== proofsBefore,
+  }
 }
 
 /**

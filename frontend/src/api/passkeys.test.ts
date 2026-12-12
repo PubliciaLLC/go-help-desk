@@ -1,5 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { AxiosError, type InternalAxiosRequestConfig } from 'axios'
 import { api, rotationCount } from './client'
+import { reauth } from '@/lib/reauth'
 import {
   addPasskey,
   prepareRegistration,
@@ -194,6 +196,36 @@ describe('held registration options (#632)', () => {
     expect(create).not.toHaveBeenCalled()
     expect(Array.from(new Uint8Array(prepared.options.challenge as ArrayBuffer))).toEqual([1, 2, 3, 4])
     expect(prepared.rotation).toBe(rotationCount())
+    expect(prepared.proved).toBe(false)
+  })
+
+  it('prepareRegistration reports a "Confirm it\'s you" proof answered while it fetched, and only then', async () => {
+    const original = api.defaults.adapter
+    const answer = (config: InternalAxiosRequestConfig, status: number, body: unknown) => {
+      const response = { data: body, status, statusText: '', headers: {}, config }
+      if (status >= 400) throw new AxiosError('failed', String(status), config, null, response as never)
+      return response as never
+    }
+    const refused = { error: { code: 'reauth_required', message: 'Confirm it\'s you' } }
+    try {
+      // The first refusal is resent without asking; the second opens the dialog.
+      let n = 0
+      api.defaults.adapter = async (config) => {
+        n++
+        if (n <= 2) return answer(config, 403, refused)
+        return answer(config, 200, START)
+      }
+      const fetching = prepareRegistration()
+      await vi.waitFor(() => expect(reauth.isOpen()).toBe(true))
+      reauth.settle(true)
+      expect((await fetching).proved).toBe(true)
+
+      api.defaults.adapter = async (config) => answer(config, 200, START)
+      expect((await prepareRegistration()).proved).toBe(false)
+    } finally {
+      api.defaults.adapter = original
+      if (reauth.isOpen()) reauth.settle(false)
+    }
   })
 
   it('addPasskey with prepared options calls the browser before anything is awaited, and starts nothing', async () => {
@@ -214,7 +246,7 @@ describe('held registration options (#632)', () => {
   })
 
   it('registrationUsable: fresh, too old, and after a session-rotating call in this tab', async () => {
-    const p = { options: {} as PublicKeyCredentialCreationOptions, fetchedAt: 1_000_000, rotation: rotationCount() }
+    const p = { options: {} as PublicKeyCredentialCreationOptions, fetchedAt: 1_000_000, rotation: rotationCount(), proved: false }
     expect(registrationUsable(p, 1_000_000)).toBe(true)
     expect(registrationUsable(p, 1_000_000 + REGISTRATION_MAX_AGE_MS - 1)).toBe(true)
     expect(registrationUsable(p, 1_000_000 + REGISTRATION_MAX_AGE_MS)).toBe(false)

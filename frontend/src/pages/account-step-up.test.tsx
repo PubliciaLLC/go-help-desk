@@ -31,6 +31,7 @@ vi.mock('@/api/passkeys', async (orig) => {
       options: {} as PublicKeyCredentialCreationOptions,
       fetchedAt: Date.now(),
       rotation: rotationCount(),
+      proved: false,
     })),
     removePasskey: vi.fn(),
     signInWithPasskey: vi.fn(),
@@ -106,6 +107,13 @@ async function removeIPhone(user: ReturnType<typeof userEvent.setup>) {
 beforeEach(() => {
   signedIn(true)
   vi.mocked(listPasskeys).mockResolvedValue([])
+  // A refusal set by one test must not outlive it (clearAllMocks keeps implementations).
+  vi.mocked(prepareRegistration).mockResolvedValue({
+    options: {} as PublicKeyCredentialCreationOptions,
+    fetchedAt: Date.now(),
+    rotation: rotationCount(),
+    proved: false,
+  })
 })
 afterEach(() => vi.clearAllMocks())
 
@@ -114,7 +122,9 @@ describe('adding a passkey to an account with an authenticator app', () => {
   // one that is not started from a click. The page used to add by itself here.
   it('asks for a code, verifies it, then offers the button that adds the passkey', async () => {
     const user = userEvent.setup()
-    vi.mocked(addPasskey).mockRejectedValueOnce(MFA_REQUIRED()).mockResolvedValue({ sessions_ended: 0 })
+    // The start (inside the plain add's fetch) is refused for the missing factor.
+    vi.mocked(prepareRegistration).mockRejectedValueOnce(MFA_REQUIRED())
+    vi.mocked(addPasskey).mockResolvedValue({ sessions_ended: 0 })
     vi.mocked(verifyMFA).mockResolvedValue({})
     renderWithQuery(<AccountPage />)
     await screen.findByText('No passkeys yet.')
@@ -124,7 +134,8 @@ describe('adding a passkey to an account with an authenticator app', () => {
 
     const panel = await screen.findByRole('group', { name: 'Verify your second factor' })
     // Nothing is retried until the factor has been proved.
-    expect(addPasskey).toHaveBeenCalledTimes(1)
+    expect(prepareRegistration).toHaveBeenCalledTimes(1)
+    expect(addPasskey).not.toHaveBeenCalled()
     // No passkeys on the account, so a passkey is not on offer.
     expect(within(panel).queryByRole('button', { name: /passkey/i })).toBeNull()
 
@@ -132,23 +143,23 @@ describe('adding a passkey to an account with an authenticator app', () => {
     await user.click(within(panel).getByRole('button', { name: 'Verify' }))
 
     await waitFor(() => expect(verifyMFA).toHaveBeenCalledWith('123456'))
-    // The options are fetched once, and nothing is added until the button is clicked.
+    // The options are fetched once after the proof, and nothing is added until the button is clicked.
     const button = await screen.findByRole('button', { name: 'Verified, add the passkey' })
-    expect(prepareRegistration).toHaveBeenCalledTimes(1)
-    expect(addPasskey).toHaveBeenCalledTimes(1)
+    expect(prepareRegistration).toHaveBeenCalledTimes(2)
+    expect(addPasskey).not.toHaveBeenCalled()
     await waitFor(() => expect(stepUp()).toBeNull())
     expect(screen.queryByRole('alert')).toBeNull()
 
     // The name typed earlier is what the click adds, with the held options.
     await user.click(button)
-    await waitFor(() => expect(addPasskey).toHaveBeenCalledTimes(2))
-    expect(vi.mocked(addPasskey).mock.calls[1][0]).toBe('Work laptop')
-    expect(vi.mocked(addPasskey).mock.calls[1][2]).toEqual(expect.objectContaining({ fetchedAt: expect.any(Number) }))
+    await waitFor(() => expect(addPasskey).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(addPasskey).mock.calls[0][0]).toBe('Work laptop')
+    expect(vi.mocked(addPasskey).mock.calls[0][2]).toEqual(expect.objectContaining({ fetchedAt: expect.any(Number) }))
   })
 
   it('explains what is being asked, and does not also show the refusal as an error', async () => {
     const user = userEvent.setup()
-    vi.mocked(addPasskey).mockRejectedValue(MFA_REQUIRED())
+    vi.mocked(prepareRegistration).mockRejectedValue(MFA_REQUIRED())
     renderWithQuery(<AccountPage />)
     await screen.findByText('No passkeys yet.')
 
@@ -160,7 +171,7 @@ describe('adding a passkey to an account with an authenticator app', () => {
 
   it('keeps the panel and shows the reason when the code is wrong, and does not retry', async () => {
     const user = userEvent.setup()
-    vi.mocked(addPasskey).mockRejectedValue(MFA_REQUIRED())
+    vi.mocked(prepareRegistration).mockRejectedValue(MFA_REQUIRED())
     vi.mocked(verifyMFA).mockRejectedValue(refused(401, 'invalid_mfa_code', 'invalid TOTP code'))
     renderWithQuery(<AccountPage />)
     await screen.findByText('No passkeys yet.')
@@ -171,13 +182,14 @@ describe('adding a passkey to an account with an authenticator app', () => {
     await user.click(within(panel).getByRole('button', { name: 'Verify' }))
 
     expect(await within(panel).findByText('invalid TOTP code')).toBeTruthy()
-    expect(addPasskey).toHaveBeenCalledTimes(1)
+    expect(prepareRegistration).toHaveBeenCalledTimes(1)
+    expect(addPasskey).not.toHaveBeenCalled()
     expect(stepUp()).not.toBeNull()
   })
 
   it('can be dismissed', async () => {
     const user = userEvent.setup()
-    vi.mocked(addPasskey).mockRejectedValue(MFA_REQUIRED())
+    vi.mocked(prepareRegistration).mockRejectedValue(MFA_REQUIRED())
     renderWithQuery(<AccountPage />)
     await screen.findByText('No passkeys yet.')
 

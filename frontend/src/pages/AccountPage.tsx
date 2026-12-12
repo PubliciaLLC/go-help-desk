@@ -450,11 +450,14 @@ function PasskeySection() {
     return () => clearTimeout(t)
   }, [prepared])
 
-  // Focus moves to the button once it can be used, and the panel says so.
+  // Focus moves to the button once it can be used, and the panel says so. It
+  // moves back to the button after a refusal too, because the button is
+  // disabled while the browser is asked and loses focus then.
   const panelReady = afterVerify !== null && !afterVerify.preparing
+  const [refocus, setRefocus] = useState(0)
   useEffect(() => {
     if (panelReady) panelButton.current?.focus()
-  }, [panelReady])
+  }, [panelReady, refocus])
 
   // The one fetch of the options: after a step-up, or on "Prepare again".
   async function prepare() {
@@ -501,11 +504,33 @@ function PasskeySection() {
       return
     }
     const addFlags = flagArgs({ disconnectApps: addApps })
-    const attempt = held
-      ? addPasskey(name.trim(), addFlags[0] ?? {}, held)
-      : addPasskey(name.trim(), ...addFlags)
     setAdding(true)
-    void settle(attempt, held, afterVerify !== null)
+    if (!held) {
+      void addPlain(addFlags[0] ?? {})
+      return
+    }
+    void settle(addPasskey(name.trim(), addFlags[0] ?? {}, held), held, afterVerify !== null)
+  }
+
+  // A plain add: the options are fetched inside the click, as they always were.
+  // If a "Confirm it's you" proof was needed to fetch them, the browser is not
+  // asked in this gesture (Safari would refuse it): the options are held and the
+  // panel asks for one more click (#632).
+  async function addPlain(opts: { disconnectApps?: boolean }) {
+    let fetched: PreparedRegistration
+    try {
+      fetched = await prepareRegistration()
+    } catch (err) {
+      setAdding(false)
+      if (!stepUp.offer(err, () => void prepare())) setError(extractError(err))
+      return
+    }
+    if (fetched.proved) {
+      setAdding(false)
+      setAfterVerify({ prepared: fetched, preparing: false })
+      return
+    }
+    await settle(addPasskey(name.trim(), opts, fetched), undefined, false)
   }
 
   async function settle(attempt: Promise<PasskeyAddResult>, held: PreparedRegistration | undefined, panelShowing: boolean) {
@@ -523,7 +548,10 @@ function PasskeySection() {
       // Dismissing the browser's prompt is a choice, not a failure. On the plain
       // path there is nothing to say; from the panel, say the key was not made.
       if (wasCancelled(err)) {
-        if (panelShowing) setError("The browser didn't create the passkey. Try again.")
+        if (panelShowing) {
+          setError("The browser didn't create the passkey. Try again.")
+          setRefocus((n) => n + 1)
+        }
         return
       }
       setError(extractError(err))
@@ -659,15 +687,19 @@ function PasskeySection() {
           {adding ? 'Waiting for your key…' : 'Add a passkey'}
         </Button>
       </form>
-      {afterVerify && (
-        <div className="mt-4 space-y-2 rounded-md border border-success-border bg-success-soft p-3">
-          <p role="status" className="text-xs text-fg-soft">
-            {afterVerify.preparing
+      {/* The status line stays mounted, so the panel's text arrives as a change to
+          a live region rather than as new content (#632). */}
+      <div className={afterVerify ? 'mt-4 space-y-2 rounded-md border border-success-border bg-success-soft p-3' : undefined}>
+        <p role="status" className="text-xs text-fg-soft">
+          {afterVerify
+            ? afterVerify.preparing
               ? 'Verified. Getting the passkey ready…'
               : usable
                 ? 'Your second factor is verified. Add the passkey to carry on.'
-                : 'That took too long, or something changed on this page. Prepare the passkey again, then add it.'}
-          </p>
+                : 'That took too long, or something changed on this page. Prepare the passkey again, then add it.'
+            : ''}
+        </p>
+        {afterVerify && (
           <div className="flex gap-2">
             <Button
               ref={panelButton}
@@ -687,8 +719,8 @@ function PasskeySection() {
               Cancel
             </Button>
           </div>
-        </div>
-      )}
+        )}
+      </div>
       <Notice kind="error">{error}</Notice>
       {notice.outcome && <FactorChangeNotice outcome={notice.outcome} />}
       {stepUp.panel}

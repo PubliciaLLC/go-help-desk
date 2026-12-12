@@ -96,6 +96,18 @@ export function rotationCount(): number {
   return rotations
 }
 
+let proofs = 0
+
+/**
+ * How many "Confirm it's you" dialogs have been answered with a proof in this
+ * tab, each one followed by a send of the refused request. Read-only: a caller
+ * compares two readings to learn whether a proof was needed during its call
+ * (prepareRegistration, #632).
+ */
+export function proofsAnswered(): number {
+  return proofs
+}
+
 // Counts a rotating call once, when it settles, however it settled.
 function settleRotation(config: { _rotates?: boolean } | undefined) {
   if (!config?._rotates) return
@@ -150,6 +162,7 @@ api.interceptors.response.use(
         return api.request(config)
       }
       if (await reauth.request()) {
+        proofs++
         config._reauthRetried = true
         return api.request(config)
       }

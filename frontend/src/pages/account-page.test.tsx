@@ -23,6 +23,13 @@ vi.mock('@/api/passkeys', async (orig) => {
     ...actual,
     listPasskeys: vi.fn(),
     addPasskey: vi.fn(),
+    // A plain add fetches the options first (#632); no network here.
+    prepareRegistration: vi.fn(async () => ({
+      options: {} as PublicKeyCredentialCreationOptions,
+      fetchedAt: Date.now(),
+      rotation: 0,
+      proved: false,
+    })),
     removePasskey: vi.fn(),
     browserSupportsPasskeys: vi.fn(() => true),
   }
@@ -160,7 +167,7 @@ describe('adding a passkey', () => {
 
     // Trimmed: a name with trailing spaces is a name the person cannot see
     // the end of, and it is stored verbatim.
-    await waitFor(() => expect(addPasskey).toHaveBeenCalledWith('Work laptop'))
+    await waitFor(() => expect(addPasskey).toHaveBeenCalledWith('Work laptop', {}, expect.objectContaining({ proved: false })))
     await waitFor(() => expect(vi.mocked(listPasskeys).mock.calls.length).toBeGreaterThan(1))
   })
 

@@ -26,6 +26,13 @@ vi.mock('@/api/passkeys', async (orig) => {
     ...actual,
     listPasskeys: vi.fn(),
     addPasskey: vi.fn(),
+    // A plain add fetches the options first (#632); no network here.
+    prepareRegistration: vi.fn(async () => ({
+      options: {} as PublicKeyCredentialCreationOptions,
+      fetchedAt: Date.now(),
+      rotation: 0,
+      proved: false,
+    })),
     removePasskey: vi.fn(),
     signInWithPasskey: vi.fn(),
     browserSupportsPasskeys: vi.fn(() => true),
@@ -310,7 +317,7 @@ describe('adding a passkey', () => {
     await userEvent.type(screen.getByLabelText('Name this key'), 'Laptop')
     await userEvent.click(within(form).getByRole('checkbox', { name: APPS }))
     await userEvent.click(screen.getByRole('button', { name: 'Add a passkey' }))
-    await waitFor(() => expect(addPasskey).toHaveBeenCalledWith('Laptop', { disconnectApps: true }))
+    await waitFor(() => expect(addPasskey).toHaveBeenCalledWith('Laptop', { disconnectApps: true }, expect.anything()))
     expect(await screen.findByText('Your connected apps were disconnected.')).toBeTruthy()
     expect(screen.queryByRole('group', { name: 'Sessions that did not use MFA' })).toBeNull()
   })
@@ -325,7 +332,7 @@ describe('adding a passkey', () => {
     expect(within(form).queryByRole('checkbox', { name: APPS })).toBeNull()
     await userEvent.type(screen.getByLabelText('Name this key'), 'Laptop')
     await userEvent.click(screen.getByRole('button', { name: 'Add a passkey' }))
-    await waitFor(() => expect(addPasskey).toHaveBeenCalledWith('Laptop'))
+    await waitFor(() => expect(addPasskey).toHaveBeenCalledWith('Laptop', {}, expect.anything()))
   })
 
   it('a first factor: says the second factor is on and how many other sessions were signed out, with no end step', async () => {

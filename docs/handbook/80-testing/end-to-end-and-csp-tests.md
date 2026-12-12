@@ -148,13 +148,13 @@ Not applicable.
 
 ## Counts
 
-Counted at verified_at (886631b1).
+Counted from the tree at the tip of `fix/passkey-click-632`, not at verified_at (886631b1), which is older.
 
-- Spec files in `frontend/e2e`: 28. In `frontend/e2e-csp`: 4 (`find ... -name '*.spec.ts' | wc -l`).
-- Call sites of `test(` across all 32 files: 213 at the start of a line (218 anywhere on a line, by a line regex). `test.describe` call sites: 85. Skipped tests: 2 (`reports.spec.ts`, `theme.spec.ts`), from `grep -E 'test\.(skip|fixme|only)'`.
+- Spec files in `frontend/e2e`: 30. In `frontend/e2e-csp`: 4 (`find ... -name '*.spec.ts' | wc -l`).
+- Call sites of `test(` across all 34 files: 221 at the start of a line (226 anywhere on a line, by a line regex). `test.describe` call sites: 86. Skipped tests: 3 (`reports.spec.ts`, `theme.spec.ts`, `passkey-step-up.spec.ts`), from `grep -E 'test\.(skip|fixme|only)'`.
 - `test(` call sites per spec, largest first: `mobile-layout.spec.ts` 44, `ticket-filters.spec.ts` 15, `theme.spec.ts` 12, `custom-fields.spec.ts` 11, `markdown.spec.ts` 10. The `e2e-csp` files hold 7 call sites in total.
 - Axe cases: 17 (the entries of `CASES`, lines 80 to 113 of `axe-theme.spec.ts`; two entries are written over several lines (`guest submit` and `mfa cleanup`; the `mfa cleanup` entry is the one for the restricted-session screen)). Axe tests in all: 38 (17 per theme at 1280 pixels, plus 2 per theme at 375 pixels), from the two `for` loops over `['light', 'dark']` and the `filter` on `login` and `ticket list`. Each browser project runs them, so 76 across `chromium` and `webkit`.
-- Files that call `page.route` or a mock helper: 28 of 28 in `frontend/e2e`.
+- Files that call `page.route` or a mock helper: 29 of 30 in `frontend/e2e` (`branding-icon.spec.ts` calls neither).
 
 The list of spec files that CONTRIBUTING.md names is incomplete. It names 10 of the 29 files in `frontend/e2e`.
 
