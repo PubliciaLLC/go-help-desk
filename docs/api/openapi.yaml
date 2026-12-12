@@ -3782,6 +3782,11 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+        '500':
+          description: The key-lifetime limit (api_key_max_lifetime_years) could not be read. No key was made.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
@@ -10134,6 +10139,11 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '500':
+          description: The key-lifetime limit (api_key_max_lifetime_years) could not be read. No key was made.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '409':
           description: >-
             too_many_keys: the account already holds 25 keys, expired ones included; revoke

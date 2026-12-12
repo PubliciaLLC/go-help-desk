@@ -766,15 +766,36 @@ func (s *Service) MCPConnectionRedirectHosts(ctx context.Context) (raw []byte, p
 	return raw, true, nil
 }
 
-// APIKeyMaxLifetimeYears is the longest a new API key may live, in years (1 to
-// 5), or APIKeyNoLimit (#450). Unset, unreadable or not one of those reads as
-// the default of 2: a damaged row must not quietly lift the cap.
+// APIKeyMaxLifetimeYears is the display form of ReadAPIKeyMaxLifetimeYears: the
+// limit, or the default when the read fails. Key creation reads the erroring
+// form.
 func (s *Service) APIKeyMaxLifetimeYears(ctx context.Context) int {
-	v, err := s.GetInt(ctx, KeyAPIKeyMaxLifetimeYears)
-	if err != nil || !ValidAPIKeyMaxLifetime(v) {
+	v, err := s.ReadAPIKeyMaxLifetimeYears(ctx)
+	if err != nil {
 		return APIKeyMaxLifetimeDefault
 	}
 	return v
+}
+
+// ReadAPIKeyMaxLifetimeYears is the longest a new API key may live, in years (1
+// to 5), or APIKeyNoLimit (#450), for the decision made when a key is created.
+// No row, a value that does not parse and one out of range read as the default
+// of 2, so a damaged row does not quietly lift the cap. A read that FAILS is an
+// error, never the default: that can be longer than the limit an administrator
+// set.
+func (s *Service) ReadAPIKeyMaxLifetimeYears(ctx context.Context) (int, error) {
+	raw, err := s.store.Get(ctx, KeyAPIKeyMaxLifetimeYears)
+	if errors.Is(err, ErrSettingNotFound) {
+		return APIKeyMaxLifetimeDefault, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("reading %s: %w", KeyAPIKeyMaxLifetimeYears, err)
+	}
+	var v int
+	if json.Unmarshal(raw, &v) != nil || !ValidAPIKeyMaxLifetime(v) {
+		return APIKeyMaxLifetimeDefault, nil
+	}
+	return v, nil
 }
 
 // AuditRetentionDays returns the audit-log retention window in days, or

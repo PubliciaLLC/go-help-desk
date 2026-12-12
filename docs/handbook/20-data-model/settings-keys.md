@@ -211,7 +211,7 @@ It runs after the per-key checks and before any value is written (see Flows).
 | Key | Value and PATCH check | Absent reads as | Writer, dump | Read by | Owner |
 |---|---|---|---|---|---|
 | `staff_can_create_api_keys` | boolean | `false` | step-up, shown | `Service.StaffCanCreateAPIKeys` | [[api-keys]] |
-| `api_key_max_lifetime_years` | integer 1 to 5, or -1 for no limit; 0 and 6 are refused | `2` (`APIKeyMaxLifetimeDefault`) | step-up, shown | `Service.APIKeyMaxLifetimeYears` (checked at key creation only) | [[api-keys]] |
+| `api_key_max_lifetime_years` | integer 1 to 5, or -1 for no limit; 0 and 6 are refused | `2` (`APIKeyMaxLifetimeDefault`) | step-up, shown | `Service.ReadAPIKeyMaxLifetimeYears` (checked at key creation; a read that fails is `500`), `Service.APIKeyMaxLifetimeYears` (display) | [[api-keys]] |
 | `mcp_enabled` | boolean | on: `Service.MCPEnabled` answers true when there is no row; a stored non-boolean is an error | session, shown | `Service.MCPEnabled` (the MCP endpoint and the connections path) | [[mcp-server]] |
 | `mcp_connections_enabled` | boolean; turning it on is refused `https_required` when `BASE_URL` cannot be the OAuth address | `false`; setup writes it on a fresh install | step-up, shown | `Service.MCPConnectionsEnabled`, `Service.ReadMCPConnectionsEnabled` | [[mcp-connections]] |
 | `mcp_connection_redirect_hosts` | JSON array of at most 50 entries, each an allow-list form that `connection.ParseAllowList` accepts | no restriction; an unreadable value fails closed | step-up, shown | `Service.MCPConnectionRedirectHosts` (src: backend/internal/server/oauth_register.go#Server.redirectAllowList) | [[mcp-connections]] |

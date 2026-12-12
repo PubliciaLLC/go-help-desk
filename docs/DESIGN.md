@@ -7454,8 +7454,10 @@ one is a permission decision with one switch and no per-user exceptions.
   `POST /admin/api-keys`, own or on someone's behalf, must expire, and no later
   than this: **2 years by default**, set on a slider with six stops, 1 to 5 years
   and Never. Stored as the integer 1 to 5, or `-1` for Never; `0`, `6`, a
-  fraction, a string and null are refused with 400, and an unreadable stored
-  value reads as 2. With a limit, a missing expiry is `400 expires_at_required`
+  fraction, a string and null are refused with 400, and a stored value that does
+  not parse or is out of range reads as 2. A read that fails when a key is made
+  answers `500 internal_error` and makes no key (it is not taken as 2, which can
+  be longer than the limit). With a limit, a missing expiry is `400 expires_at_required`
   and one past it `400 expires_at_too_far`, naming the limit; only with Never may
   `expires_at` be omitted. The setting is **auth-critical** (session only),
   because raising it, or choosing Never, widens how long a stolen key stays
