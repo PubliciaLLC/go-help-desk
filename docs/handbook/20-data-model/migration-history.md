@@ -4,7 +4,7 @@ type: note
 area: data-model
 owner_area: data
 status: draft
-verified_at: 886631b18f9ba3a9c5a949dc7a1539b284799d34
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/database/migrations/**
@@ -12,13 +12,13 @@ code_sources:
   - backend/internal/testutil/migrationcheck.go
   - backend/internal/database/replyindex/replyindex.go
 design_sections: []
-migrations: ["000001", "000021", "000022", "000028", "000039", "000041", "000043", "000050", "000052", "000053", "000062", "000065", "000072", "000073", "000076"]
+migrations: ["000001", "000021", "000022", "000028", "000039", "000041", "000043", "000050", "000052", "000053", "000062", "000065", "000072", "000073", "000076", "000077", "000078", "000079", "000080", "000081"]
 openapi_tags: []
 aliases: [migrations, schema history]
 ---
 # Migration history
 
-Every schema migration from `000001` to `000076`, in the order the server applies them, with
+Every schema migration from `000001` to `000081`, in the order the server applies them, with
 what each one does, whether it can be undone, and how the runner and the test guard treat
 the files. Read this before adding a migration or before upgrading or rolling back a
 database. The final schema these migrations produce is described table by table in the
@@ -48,18 +48,18 @@ step by step ([[schema-changes]]), the upgrade procedure ([[upgrade-and-rollback
 
 ## Data
 
-Every one of the 46 tables is created by a migration listed below; no migration drops a
+Every one of the 49 tables is created by a migration listed below; no migration drops a
 table except a `down` file. `schema_migrations` belongs to golang-migrate and
-`testutil_migration_checksums` exists only in test databases; neither is part of the 46.
+`testutil_migration_checksums` exists only in test databases; neither is part of the 49.
 
 | Table | Role here | Data note |
 |---|---|---|
-| all 46 | created and altered by these migrations | the group note named in [[moc-data-model]] |
+| all 49 | created and altered by these migrations | the group note named in [[moc-data-model]] |
 
 ## Rules
 
 1. The server applies every pending `up` migration at start-up, before it serves a request; a failure stops start-up with the error prefixed `running migrations:`. (src: backend/cmd/server/main.go#run) (src: backend/internal/database/migrate.go#MigrateReport)
-2. The migration files are embedded in the binary with `//go:embed migrations/*.sql`; the server needs no files on disk. (src: backend/internal/database/migrate.go#migrationsFS)
+2. The migration files are embedded in the binary with `//go:embed migrations/*.sql`; the server needs no files on disk. `MigrationFiles` returns them rooted at the `migrations` folder, and the runner reads that root. (src: backend/internal/database/migrate.go#migrationsFS) (src: backend/internal/database/migrate.go#MigrationFiles)
 3. The runner is golang-migrate v4 with its `pgx/v5` driver; `MigrateURL` turns a `postgres://` or `postgresql://` URL into the `pgx5://` scheme that driver expects. (src: backend/internal/database/migrate.go#MigrateURL)
 4. golang-migrate sends each file as one execution, which Postgres runs as one implicit transaction: a file applies completely or not at all, and `CREATE INDEX CONCURRENTLY` cannot appear in a migration. (test: backend/internal/database/migration_000062_reply_search_test.go#TestMigrate_ConcurrentIndexCannotRunInAMultiStatementFile)
 5. golang-migrate takes a Postgres advisory lock while it migrates, so several replicas starting at once apply each migration once; the replica that waited reports "no migrations needed". (src: backend/internal/database/migrate.go#MigrateReport) (test: backend/internal/database/migrate_report_test.go#TestMigrateReport_OnlyTheReplicaThatMigratedSaysSo)
@@ -80,6 +80,7 @@ table except a `down` file. `schema_migrations` belongs to golang-migrate and
 5. A fresh install migrates with no users: `000052` stores nothing and `000067` stores `sla_alerts_enabled = true`; an upgraded install (any non-service user exists) gets the three staff-email overrides and `staff_email_sla_override` as `"off"` and `sla_alerts_enabled = false`. (test: backend/internal/database/migration_000052_staff_email_off_test.go#TestMigration052_FreshInstallSetsNothing) (src: backend/internal/database/migrations/000067_sla_alerts.up.sql:33)
 6. `000072` run up, down and up again deletes nothing the second time and writes no second audit entry. (test: backend/internal/database/migration_000072_api_keys_owner_cleanup_test.go#TestMigration072_RunnerUpDownUp)
 7. Rolling back `000076` deletes every session whose `account_epoch` differs from its user's `session_epoch` before dropping the columns, so a session a recovery ended cannot come back. The delete runs only when both columns are found through the whole `search_path` (`to_regclass`), not `current_schema()`, so a role's schema ahead of `public` does not make the rollback skip it. (src: backend/internal/database/migrations/000076_mcp_connections.down.sql:15) (test: backend/internal/database/migration_000076_mcp_connections_test.go#TestMigration076_DownFindsSessionsThroughSearchPath)
+8. Applying `000081` scans `tickets` once under a lock, so a large `tickets` table takes seconds at start-up. Afterwards a group that a ticket holds cannot be deleted. (src: backend/internal/database/migrations/000081_group_archive.up.sql:8)
 
 ## The migrations in order
 
@@ -165,6 +166,11 @@ everything from `000022` is 1.3.0 (`git ls-tree` of the release tags).
 | 000074 | `oauth_clients.last_used_at` | Reverses |
 | 000075 | `audit_log.via`, `credential_kind`, `credential_id`, three CHECKs, `audit_log_credential_idx` | Reverses (provenance lost) |
 | 000076 | Creates `oauth_public_clients`, `oauth_grants`, `oauth_authorization_requests`, `oauth_tokens`; `users.session_epoch`, `sessions.account_epoch` | Deletes epoch-ended sessions, then reverses |
+| 000077 | `users.totp_last_step` (`bigint`, nullable, no default): the time step of the last TOTP code the account accepted; nothing is back-filled | Reverses (the recorded steps are lost) |
+| 000078 | Creates `secret_key_check` (one row: `key_id` and `canary`); adds `users.mfa_fp` (the TOTP fingerprint), back-filled over the plaintext TOTP secrets, with CHECK `users_mfa_fp_matches_secret`. Seals nothing: the first start does | Refuses while any stored secret is sealed, then drops `mfa_fp` and `secret_key_check` |
+| 000079 | Creates `ticket_ccs` and `ticket_cc_optouts`; adds `cc_id` and `revoked_at` to `guest_access_tokens` (with the composite FK and CHECK `guest_access_tokens_revoked_is_cc`), `cc_id`, `cc_email` and `by_cc` to `ticket_replies`, `cc_id` and `cc_email` to `attachments`, and `sent_to` to `password_reset_tokens`. No data step | Lossy: deletes copy links, then drops the copy tables and columns |
+| 000080 | Data repair: deletes the settings rows for `attachment_vt_lookup`, `attachment_vt_api_key`, `attachment_reputation_provider` and `attachment_reputation_api_key`, sealed or plaintext | `SELECT 1`: no inverse |
+| 000081 | `groups.active` (`boolean`, default `true`); `tickets.assignee_group_id` foreign key changed from `ON DELETE SET NULL` to `ON DELETE RESTRICT` | Puts `SET NULL` back and drops `active`: every archived group is active again |
 
 Sources: each row is the corresponding file in `backend/internal/database/migrations/`; the
 `down` column is the `.down.sql` file. (src: backend/internal/database/migrations/000001_init.up.sql:10)
@@ -181,6 +187,7 @@ These change or delete rows and cannot be undone by their `down` file. Take a ba
 | 000039 | Deletes orphaned `custom_field_assignments` | They pointed at nothing |
 | 000053 | Sets `assignee_user_id = NULL` on open tickets held by soft-deleted users | The audit entry records the old assignee |
 | 000072 | Deletes `api_keys` rows of deleted, disabled or `role = 'user'` owners | A key is stored only as its hash |
+| 000080 | Deletes the rows of the four retired `attachment_*` settings keys, sealed or plaintext | No inverse: a deleted value is not restored |
 
 `000028` also holds `LOCK TABLE statuses IN SHARE MODE` for its whole transaction, so it
 waits for, and then blocks, any concurrent status rename.
@@ -221,7 +228,7 @@ running cannot insert tickets or replies once they have run: stop every old inst
 `reopen_target_status_name` `"New"`. `000002`: three `saml_*` strings `""`. `000003`:
 `site_name` `"Go Help Desk"`, `site_logo_url` `""`. `000016`: `oidc_enabled` false and four
 `oidc_*` strings `""`. `000044`: `password_rehash_started_at`. `000052`, `000066`, `000067`:
-see the table above. Every later seed uses `ON CONFLICT DO NOTHING` except `000016`, whose plain `INSERT` has no conflict clause. Meaning of each key:
+see the table above. `000080` deletes four retired keys (see the table). Every later seed uses `ON CONFLICT DO NOTHING` except `000016`, whose plain `INSERT` has no conflict clause. Meaning of each key:
 [[settings-keys]]. (src: backend/internal/database/migrations/000001_init.up.sql:297)
 
 ## Flows
