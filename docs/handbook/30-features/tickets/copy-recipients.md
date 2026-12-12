@@ -211,6 +211,7 @@ The copy list
 
 43. Staff see each row's tier, flags and `added_by`. The account's name and state are shown only in a session, never to a machine credential. (src: backend/internal/server/handler_ccs.go#Server.staffCCRow) (src: backend/internal/server/handler_ccs.go#accountState)
 44. A requester sees every row's address, `added_by` and `removable`, and no account fields. (src: backend/internal/server/handler_ccs.go#Server.ccListFor) (src: backend/internal/server/handler_ccs.go#requesterCCList)
+    > [!question] DESIGN says the requester sees every row, "including one whose account has been deleted", and, for a linked copy whose account is deleted, that "the requester's side no longer sees it". The code lists every row to the requester (`backend/queries/ticket_ccs.sql:33`). Owner to rule which the spec keeps.
 45. A copy sees only its own row, with `self: true` and its tier. (src: backend/internal/server/handler_ccs.go#Server.ccListFor) (test: backend/internal/server/handler_ccs_routes_test.go#TestGuestCCs_CCLinkSeesItselfAndChangesNothingElse)
 46. The list answer carries `total`, the number of rows shown. (src: backend/internal/server/handler_ccs.go#ccsAnswer)
 
@@ -568,6 +569,7 @@ Under a rule:
 
 - Rule 8: whether DESIGN's wording for an administrator copied outside their scope is kept.
 - Rule 23: which answer a service account's address gets, `400 bad_request` or `422 cc_address_unavailable`.
+- Rule 44: whether the requester sees the row of a copy whose account is deleted.
 - Rule 47: which template a linked copy gets for a reply that reopens.
 - Rule 60: the guest requester of a ticket that staff file with copies, who is sent the signed-in notice.
 - Rule 69: the links of a converted row when the account already copies the ticket.
