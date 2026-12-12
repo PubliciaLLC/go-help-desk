@@ -141,7 +141,7 @@ No test starts `run` through to serving. The rest of the start-up order is read 
 - [ ] Tests named
 - [ ] Chapters linked
 - [ ] The start-up order (13 steps) and the ten goroutines with their stop conditions are listed
-- [ ] The six subcommands and what each writes to the audit trail are listed
+- [ ] The six subcommands are listed, with the audit entry each console command writes (`mfa_reset`, `account_unlock`)
 
 ## Open questions
 
