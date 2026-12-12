@@ -58,6 +58,12 @@ The rule the package exists for is that an absence never reads as safety. Only a
 | `Service.doLookup` | method | Spends budget, makes the call under the deadline, refuses a state outside the six, and writes the verdict unless it is `unavailable` (src: backend/internal/reputation/service.go#Service.doLookup). |
 | `Budget` | type | Per-provider allowances in memory, daily or hourly, and per minute for VirusTotal (src: backend/internal/reputation/budget.go#Budget). |
 | `Budget.Spend` | method | Takes one lookup, or returns `ErrRateLimited` (within the hour or minute) or `ErrQuotaExceeded` (the day) (src: backend/internal/reputation/budget.go#Budget.Spend). |
+| `Option` | type | A functional option for a provider's constructor, such as `WithBaseURL` (src: backend/internal/reputation/client.go#Option). |
+| `NewBudget` | func | Builds the one `Budget` the process shares (src: backend/internal/reputation/budget.go#NewBudget). |
+| `VirusTotal`, `MetaDefender`, `PolySwarm`, `CIRCL` | type | The four providers. Each embeds the shared `client` (src: backend/internal/reputation/virustotal.go#VirusTotal) (src: backend/internal/reputation/metadefender.go#MetaDefender) (src: backend/internal/reputation/polyswarm.go#PolySwarm) (src: backend/internal/reputation/circl.go#CIRCL). |
+| `Unseen`, `Unscanned`, `Clean`, `Detected`, `Unavailable`, `Known` | const | The Go names of the six states, with the strings in the `State` row (src: backend/internal/reputation/reputation.go#Unseen). |
+| `Service.RefreshAfter`, `Service.Deadline`, `Service.Group`, `Service.Now` | field | `RefreshAfter`: the age after which a verdict is re-checked, zero or less meaning never. `Deadline`: bounds the outbound call. `Group`: the `singleflight.Group` that collapses callers. `Now`: the clock (src: backend/internal/reputation/service.go#Service.RefreshAfter) (src: backend/internal/reputation/service.go#Service.Deadline) (src: backend/internal/reputation/service.go#Service.Group) (src: backend/internal/reputation/service.go#Service.Now). |
+| `Reputation.KnownFeeds` | field | The feed names that carry the file, set only for `known` (src: backend/internal/reputation/reputation.go#Reputation.KnownFeeds). |
 | `ErrTooSoon`, `ErrDetectionIsFinal`, `ErrNotCached`, `ErrRateLimited`, `ErrQuotaExceeded`, `ErrNoAPIKey`, `ErrDeadlinePassed` | var | The refusals a caller can tell apart. `ErrDetectionIsFinal` is returned for a `known` verdict as well as a detection (src: backend/internal/reputation/service.go#ErrTooSoon) (src: backend/internal/reputation/service.go#ErrDetectionIsFinal) (src: backend/internal/reputation/client.go#ErrRateLimited) (src: backend/internal/reputation/client.go#ErrNoAPIKey). |
 | `NewVirusTotal`, `NewMetaDefender`, `NewPolySwarm`, `NewCIRCL` | func | The four provider constructors (src: backend/internal/reputation/virustotal.go#NewVirusTotal) (src: backend/internal/reputation/metadefender.go#NewMetaDefender) (src: backend/internal/reputation/polyswarm.go#NewPolySwarm) (src: backend/internal/reputation/circl.go#NewCIRCL). |
 
@@ -67,10 +73,29 @@ The rule the package exists for is that an absence never reads as safety. Only a
 |---|---|
 | `unseen` | VirusTotal 404 whose body carries its not-found code (any other 404 is `unavailable`) (src: backend/internal/reputation/virustotal.go#VirusTotal.Lookup); MetaDefender 404 with code 404003 (src: backend/internal/reputation/metadefender.go#MetaDefender.Lookup); PolySwarm no instance (src: backend/internal/reputation/polyswarm.go#PolySwarm.Lookup); CIRCL 404 (src: backend/internal/reputation/circl.go#CIRCL.Lookup). |
 | `unscanned` | MetaDefender 404 with code 404011, "scanned as a private file" (src: backend/internal/reputation/metadefender.go#MetaDefender.Lookup); PolySwarm's `KNOWN_GOOD` state with no feed name, and any PolySwarm instance with no detections object or a total of zero (src: backend/internal/reputation/polyswarm.go#psVerdict). |
-| `clean` | A completed lookup with no engine flagging the file (src: backend/internal/reputation/virustotal.go#vtVerdict) (src: backend/internal/reputation/metadefender.go#mdVerdict). A VirusTotal answer with no `last_analysis_stats`, and a MetaDefender answer with no scan results or a scan under 100%, are `unavailable`, not `clean`. |
-| `detected` | At least one engine flagged the file (the same two functions). |
-| `known` | A named feed lists the hash. PolySwarm needs at least one feed name (src: backend/internal/reputation/polyswarm.go#psVerdict). CIRCL returns `known` for any record and attributes its feeds (src: backend/internal/reputation/circl.go#CIRCL.Lookup). |
+| `clean` | A completed lookup with no engine flagging the file (src: backend/internal/reputation/virustotal.go#vtVerdict) (src: backend/internal/reputation/metadefender.go#mdVerdict) (src: backend/internal/reputation/polyswarm.go#psVerdict). A VirusTotal answer with no `last_analysis_stats`, or whose stats hold no verdict at all (every engine timed out, failed or could not read the type), and a MetaDefender answer with no scan results, a scan under 100% or no engine run (`total_avs` 0), are `unavailable`, not `clean`. |
+| `detected` | At least one engine flagged the file (the same three functions). VirusTotal counts `malicious` only; `suspicious` is not a detection. |
+| `known` | A named feed lists the hash. PolySwarm needs at least one feed name (src: backend/internal/reputation/polyswarm.go#psVerdict). CIRCL returns `known` for any record that names at least one catalogue, and attributes its feeds; a record naming none is `unavailable` (src: backend/internal/reputation/circl.go#CIRCL.Lookup). |
 | `unavailable` | Transport failure, rate limit, quota, bad key, unexpected status, or a provider state outside the six. Never cached (src: backend/internal/reputation/service.go#Service.doLookup). |
+
+### Provider wire contract
+
+The request each provider makes, so that a rebuilder can reproduce it. `<sha256>` is the lower-case SHA-256 of the file.
+
+| Provider | Base URL | Lookup request | Key goes in | Per-hash link page |
+|---|---|---|---|---|
+| VirusTotal | `https://www.virustotal.com` | `GET /api/v3/files/<sha256>` | the `x-apikey` header | `https://www.virustotal.com/gui/file/<sha256>` |
+| MetaDefender | `https://api.metadefender.com` | `GET /v4/hash/<sha256>` | the `apikey` header | `https://metadefender.com/results/hash/<sha256>` |
+| PolySwarm | `https://api.polyswarm.network` | `GET /v3/search/hash/sha256?hash=<sha256>&community=default` | the `Authorization` header, as the whole value (no `Bearer ` prefix) | `https://polyswarm.network/scan/results/file/<sha256>` |
+| CIRCL | `https://hashlookup.circl.lu` | `GET /lookup/sha256/<sha256>` | no key | none: `HashLink` points at VirusTotal's page |
+
+(src: backend/internal/reputation/virustotal.go#VirusTotal.Lookup) (src: backend/internal/reputation/metadefender.go#MetaDefender.Lookup) (src: backend/internal/reputation/polyswarm.go#PolySwarm.Lookup) (src: backend/internal/reputation/circl.go#CIRCL.Lookup) (src: backend/internal/reputation/virustotal.go#VirusTotal.LinkURL) (src: backend/internal/reputation/metadefender.go#MetaDefender.LinkURL) (src: backend/internal/reputation/polyswarm.go#PolySwarm.LinkURL)
+
+Status codes that the provider answers with, and how each is classed:
+
+- VirusTotal: 404 with its not-found code is `unseen`; any other 404 is `unavailable`. A 429 with `TooManyRequestsError` is `unavailable` wrapping `ErrRateLimited`, with `QuotaExceededError` it is `unavailable` wrapping `ErrQuotaExceeded`, and any other 429 code is `unavailable`.
+- MetaDefender: 404 with 404003 is `unseen`, with 404011 is `unscanned`, and any other 404 is `unavailable`. A 429 with code 429001 is `unavailable` wrapping `ErrRateLimited`, and with 429000 it wraps `ErrQuotaExceeded`.
+- PolySwarm: 204 is "no instance" (`unseen`). Every 429 is `unavailable` wrapping `ErrRateLimited`, on purpose: both meanings of 429 are treated as a rate limit.
 
 ### CIRCL: what is read and what is not
 
