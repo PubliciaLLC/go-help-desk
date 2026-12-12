@@ -90,7 +90,8 @@ general ([[oidc]], [[saml]]); the settings that are step-up keys ([[settings-key
    signup verification; and `POST /me/reauth`. (src: backend/internal/server/handler_auth.go#Server.handleLocalLogin) (src: backend/internal/server/handler_auth.go#afterTOTPProof) (src: backend/internal/server/handler_passkeys.go#passkeyLoginSession) (src: backend/internal/server/handler_signup.go#Server.handleVerifyEmail) (src: backend/internal/server/handler_reauth.go#Server.handleReauth) (test: backend/internal/server/stepup_signin_test.go#TestProvedAt_SetBySignIn) (test: backend/internal/server/stepup_signin_test.go#TestReauth_MFAVerifyMidSessionRefreshesProvedAt) (test: backend/internal/server/stepup_passkey_handler_test.go#TestProvedAt_PasskeySignInHandlerIsAProof)
 6. `PATCH /me/password` sets `ProvedAt` to now only where sign-in would accept a
    password for the account (`user.IsLocalAuthAllowed`); otherwise it keeps the
-   earlier value. (src: backend/internal/server/handler_me.go#provedByPassword) (test: backend/internal/server/stepup_reauth_test.go#TestChangePassword_ProvesOnlyWhereSignInAcceptsAPassword)
+   earlier value. The `saml_enabled` read happens before the current password is checked; a read that
+   fails is `500 internal_error` and changes nothing, and is never taken as off. (src: backend/internal/server/handler_me.go#provedByPassword) (src: backend/internal/server/handler_me.go#Server.handleChangePassword) (test: backend/internal/server/stepup_reauth_test.go#TestChangePassword_ProvesOnlyWhereSignInAcceptsAPassword)
 7. An SSO sign-in sets `ProvedAt` to the provider's own time (OIDC `auth_time`, SAML
    `AuthnInstant`), never later than now, and to zero when the provider gave no time;
    except that a sign-in that leaves the session pending for a second factor is
