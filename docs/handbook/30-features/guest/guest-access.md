@@ -193,6 +193,10 @@ Stored counter keys. `Limiter.storeKey` puts the limiter's name first, so the ro
 
 ### Copy recipients: `GET`, `POST` and `DELETE /guest/ccs` (1.3.0, #696)
 
+The rules for copies as a whole (the three guest positions, who may add and remove, the budgets, the
+mail and the conversion on proof) are in [[copy-recipients]]. The paragraphs below cover the guest's
+routes only.
+
 A guest's own link lists, adds and removes copies on its ticket; a copy's link (`cc_id` set) sees and removes only its own row. Each route needs the ticket's copy switch (`ticket_cc_enabled`) and a guest position that lets the link reach copies (`ccLinkMayReach`: on a guest's ticket, guest submission; on an account's ticket, copy recipients only is enough). A copy's link cannot add. The token rotation and the send-time link of a copy follow the same rules as the guest's, per principal:
 
 - A copy's link is issued by `IssueCCLink`, under a lock on its row. It rotates only that copy's tokens (`DeleteCCGuestAccessTokens`), and a row that has since been linked to an account gets none. (CC build, #696, not on beta yet: `backend/internal/domain/ticket/guesttoken.go#Service.IssueCCLink`) (CC build, #696, not on beta yet: `backend/queries/guest_tokens.sql:58`) (spec: DESIGN.md, section "Guest Submission (Optional, Off by Default)")

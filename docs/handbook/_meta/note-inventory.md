@@ -84,9 +84,9 @@ Review records are not kept in the repository; the pull request body holds them 
 | follow-ups-and-linked-tickets | 30-features/tickets | moc-features | D5 | Haiku | chapter | draft |
 | requester-view-and-visibility | 30-features/tickets | moc-features | D6 | Haiku | chapter | draft |
 | ticket-submission-by-role | 30-features/tickets | moc-features | D7 | Haiku | chapter | draft |
+| copy-recipients | 30-features/tickets | moc-features | WP3 | Haiku | chapter | draft |
 | text-formatting | 30-features/tickets | moc-features | D7 | Haiku | chapter | draft |
 | followers-and-activity | 30-features/tickets | moc-features | D8 | Haiku | chapter | draft |
-| copy-recipients | 30-features/tickets | moc-features | WP3 | Haiku (Opus outline) | chapter | planned |
 | tags | 30-features/tickets | moc-features | D8 | Haiku | chapter | draft |
 | ticket-list-views-and-filters | 30-features/tickets | moc-features | D9 | Haiku | chapter | draft |
 | ticket-search | 30-features/tickets | moc-features | D9 | Haiku | chapter | draft |
