@@ -89,7 +89,7 @@ Out, with the note that holds the detail:
 
 - The guest's own link, its token table and the guest pages: [[guest-access]].
 - Who may do what on a ticket, the viewer and the capability table: [[viewer-layer]], [[capability-table]].
-- Follow-ups: a copy never opens one; the rule for requesters is in [[follow-ups-and-linked-tickets]].
+- Follow-ups: a copy never opens one, and a follow-up ticket starts with no copies; the rule for requesters is in [[follow-ups-and-linked-tickets]].
 - The ticket lifecycle that a copy's reply and a copy's upload obey: [[ticket-lifecycle]].
 - Upload type rules, scanning and storage: [[attachment-upload-and-storage]].
 - The outbox and its retries: [[events-and-outbox]]; mail templates: [[notifications-and-email]].
@@ -120,7 +120,7 @@ Out, with the note that holds the detail:
 
 | Table | Role here | Data note |
 |---|---|---|
-| `ticket_ccs` | One row per address on a ticket: `email` (lower-cased, at most 254 octets), `user_id` (null for email-only), `added_by`, `can_reply`, `staff_grant`, `added_by_user_id`, `created_at`. Unique on `(ticket_id, email)`, and a partial unique index `ticket_ccs_ticket_user` on `(ticket_id, user_id)` where `user_id` is set. Also `UNIQUE (id, ticket_id)` (the target of the token's composite foreign key); the indexes `ticket_ccs_user` and `ticket_ccs_email_only`; `CHECK (added_by <> 'staff' OR staff_grant)`, so a staff-added row carries `staff_grant`; and `CHECK (can_reply OR staff_grant)`, so a row without `can_reply` carries `staff_grant` and every requester's row can reply (rule 17). | [[data-tickets]] (the H2 for this table is added by the data-model work package) |
+| `ticket_ccs` | One row per address on a ticket: `email` (lower-cased, at most 254 octets), `user_id` (null for email-only), `added_by`, `can_reply`, `staff_grant`, `added_by_user_id`, `created_at`. Unique on `(ticket_id, email)`, and a partial unique index `ticket_ccs_ticket_user` on `(ticket_id, user_id)` where `user_id` is set. Also `UNIQUE (id, ticket_id)` (the target of the token's composite foreign key); the indexes `ticket_ccs_user` and `ticket_ccs_email_only`; `CHECK (added_by <> 'staff' OR staff_grant)`, so a staff-added row carries `staff_grant`; and `CHECK (can_reply OR staff_grant)`, so a row without `can_reply` carries `staff_grant` and every requester's row can reply (rule 17). `ticket_id` and `user_id` are `ON DELETE CASCADE`, and `added_by_user_id` is `ON DELETE SET NULL` (`backend/internal/database/migrations/000079_ticket_ccs.up.sql:7`, `:9`, `:17`). | [[data-tickets]] (the H2 for this table is added by the data-model work package) |
 | `ticket_cc_optouts` | One row per `(ticket_id, email)` a copy removed itself from. The address is lower-case by CHECK. Keyed by address, so it survives the account's deletion. | [[data-tickets]] |
 | `guest_access_tokens` | Adds `cc_id` (the copy row; a composite foreign key keeps it on the same ticket, cascade on delete) and `revoked_at`, with `CHECK (revoked_at IS NULL OR cc_id IS NOT NULL)`, so a guest's own token (`cc_id` null) is never revoked. | [[data-instance-and-misc#guest_access_tokens]] |
 | `ticket_replies` | Adds `cc_id` (nulled when the row is removed), `cc_email` (the address that wrote it) and `by_cc` (the side, set at write and never changed). | [[data-tickets#ticket_replies]] |
@@ -129,7 +129,10 @@ Out, with the note that holds the detail:
 
 Migration `000079_ticket_ccs` creates the two tables and adds the columns above (the `CREATE TABLE`
 statements are at `backend/internal/database/migrations/000079_ticket_ccs.up.sql:5` and `:29`). The
-migration writes no settings row; the switches read as their defaults.
+migration writes no settings row; the switches read as their defaults. The same migration adds the
+partial indexes `idx_guest_access_tokens_cc` (`backend/internal/database/migrations/000079_ticket_ccs.up.sql:45`),
+`ticket_replies_cc_id` (`:56`) and `attachments_cc_id` (`:57`). The table notes for those three tables
+are for the data-model work package.
 
 ## Rules
 
@@ -150,9 +153,9 @@ Model and tiers
 Who may add
 
 11. `AddCCs` refuses a copy with `ErrForbidden`, because a copy never adds. A guest's own link adds as the requester side. (src: backend/internal/domain/ticket/cc_service.go#Service.AddCCs)
-12. An add needs staff on the ticket or the requester side. A closed ticket refuses the add with `ErrClosed`, after the ticket is read under its row lock. In a session that answers `409 ticket_closed` ("this ticket is closed"); through a guest's own link it answers the generic `404 not_found`, because `guestWriteError` maps `ErrClosed` to 404. (src: backend/internal/domain/ticket/cc_service.go#Service.AddCCs) (src: backend/internal/server/respond.go#handleError) (src: backend/internal/server/handler_guest.go#guestWriteError)
+12. An add needs staff on the ticket or the requester side. A closed ticket refuses the add with `ErrClosed`, after the ticket is read under its row lock. In a session that answers `409 ticket_closed` ("this ticket is closed"); through a guest's own link it answers the generic `404 not_found`. The write lookup of the guest router refuses a Closed ticket before the handler runs, and `guestWriteError` maps `ErrClosed` to 404 for a close that lands in between. (src: backend/internal/server/routes.go#Server.resolveGuestTokenForWrite) (src: backend/internal/domain/ticket/cc_service.go#Service.AddCCs) (src: backend/internal/server/respond.go#handleError) (src: backend/internal/server/handler_guest.go#guestWriteError)
 13. The signed-in add route answers a copy `403 forbidden` with the words "copy recipients cannot add others". (src: backend/internal/server/handler_ccs.go#Server.handleAddCCs)
-14. In guest position Off, a requester's add answers `403 forbidden` with "copy recipients are turned off on this help desk", whatever the address. Staff are not affected. (src: backend/internal/server/handler_ccs.go#requesterCopiesOff) (spec: DESIGN.md, section "Ticket CC recipients")
+14. In guest position Off, a requester's add answers `403 forbidden` with "copy recipients are turned off on this help desk", whatever the address. Staff are not affected. With `ticket_cc_enabled` off, the add answers the same `403` to everyone, staff included. (src: backend/internal/server/handler_ccs.go#requesterCopiesOff) (src: backend/internal/server/handler_ccs.go#Server.handleAddCCs) (spec: DESIGN.md, section "Ticket CC recipients")
 15. The "Can reply" box is staff's. On `POST /tickets/{id}/ccs` a requester who sends it gets `400 bad_request` with "can_reply is set by staff only". A copy is refused the add first, with `403` (rule 13). On `POST /tickets` a requester or a copy who sends `cc_can_reply` gets the same `400` while copy recipients are on. (src: backend/internal/server/handler_ccs.go#Server.handleAddCCs) (src: backend/internal/domain/ticket/create_rules.go#ShapeCreate) (src: backend/internal/domain/capability/exceptions.go#Exceptions)
 16. A staff add of an address with no account makes an email-only copy that can reply only when the box is ticked. A new linked row from a staff add always gets `can_reply`. An existing linked row keeps its stored value: a converted read-only row stays read-only until staff tick the box on a re-add. (src: backend/internal/domain/ticket/cc_service.go#Service.planCopy)
 17. A requester's add always makes `can_reply` true. A staff add sets `staff_grant`. (src: backend/internal/domain/ticket/cc_service.go#Service.planCopy)
@@ -162,7 +165,7 @@ Who may add
 Addresses
 
 20. Every address is normalised first: `user.ValidateEmail` (ASCII, no display name, lower-cased), at most 254 octets, and not in a `.invalid` domain. A failure on any address refuses the whole add with `ErrCCInvalidAddress`. (src: backend/internal/domain/ticket/cc.go#normaliseCCAddress) (src: backend/internal/domain/user/user.go#ValidateEmail) (spec: DESIGN.md, section "Ticket CC recipients")
-21. The help desk's own sending address (from `SMTP_FROM`) is refused as a copy. (src: backend/internal/domain/ticket/cc.go#CheckCCAdd) (src: backend/internal/server/handler_ccs.go#Server.sendingAddress)
+21. The help desk's own sending address (from `SMTP_FROM`) is refused as a copy. It answers `400 bad_request`, and, unlike a malformed address, it is decided after the hourly unit is spent. (src: backend/internal/domain/ticket/cc.go#CheckCCAdd) (src: backend/internal/server/handler_ccs.go#Server.sendingAddress)
 22. The requester's own address is refused with `409 cc_is_requester`. (src: backend/internal/server/handler_ccs.go#ccAnswerErr) (test: backend/internal/server/handler_ccs_refusals_test.go#TestCCAdd_RefusalsOverHTTP)
 23. A service account's address is in the reserved `.invalid` domain, so rule 20 refuses it with `400 bad_request` on both sides, whoever adds it. `CheckCCAdd` also refuses a service-account holder (`CCRefusedService`, which answers the neutral `422`), but the wired holder lookup (`GetUserByEmail`) never returns a service account, so the code does not reach that branch. (src: backend/internal/domain/ticket/cc.go#CheckCCAdd) (src: backend/internal/domain/ticket/cc_service.go#Service.planCopy) (src: backend/internal/server/handler_ccs.go#Server.ccDeps) (src: backend/queries/users.sql:38) (src: backend/queries/auth.sql:104)
     > [!question] DESIGN gives a service account's address two answers: `400 bad_request`, because the address is in the `.invalid` domain, and `422 cc_address_unavailable` with words for staff, from its own bullet. The code answers `400 bad_request` on both sides. Owner to rule which answer the spec keeps.
@@ -176,7 +179,7 @@ Addresses
 Budgets on an add
 
 30. Each address that reaches the holder lookup spends one unit of the adder's hourly budget, and keeps it whatever the answer. A requester's key is `cc-add:<user id>` with the limit `ticket_cc_adds_per_hour` (default 10). A guest's key is `cc-add:guest:<digest of the guest address>`, or `cc-add:guest:<ticket id>` when the ticket has no guest address (`backend/internal/domain/ticket/actor.go#Actor.budgetKey`). Staff spend `cc-add-staff:<user id>` at 60 an hour (`CCStaffAddsPerHour`). (src: backend/internal/domain/ticket/cc_service.go#Service.planCopy) (src: backend/internal/domain/ticket/actor.go#Actor.budgetKey) (test: backend/internal/domain/ticket/cc_service_test.go#TestAddCCs_UnitsOfAddressesThatReachALookupStaySpent)
-31. A guest's add also spends a unit under the client's key, `cc-add:ip:<client digest>`. An IPv6 client is counted per /64. A request with no client address shares one key, so it is never unlimited. (src: backend/internal/domain/ticket/cc_service.go#Service.planCopy) (src: backend/internal/domain/ticket/actor.go#ClientPrefix) (test: backend/internal/domain/ticket/cc_guest_budget_test.go#TestGuestCopies_IPv6ClientIsCountedPerSixtyFourBits)
+31. A guest's add also spends a unit under the client's key, `cc-add:ip:<client digest>`. An IPv6 client is counted per /64. A request with no client address shares one key, so it is never unlimited. The client key is held to `ticket_cc_adds_per_hour` too. (src: backend/internal/domain/ticket/cc_service.go#Service.planCopy) (src: backend/internal/domain/ticket/actor.go#ClientPrefix) (test: backend/internal/domain/ticket/cc_guest_budget_test.go#TestGuestCopies_IPv6ClientIsCountedPerSixtyFourBits)
 32. A requester's new copy of an address spends that address's day unit, `cc-target:<SHA-256 of the address>`, whose limit is `ticket_cc_new_per_address_per_day` (default 3). Staff are exempt. The unit is taken after the whole add has passed its checks, and it is given back when the add does not commit. A refused day answers the neutral `422`. (src: backend/internal/domain/ticket/cc_service.go#Service.planCopies) (src: backend/internal/domain/ticket/cc_service.go#copyDays.refund) (test: backend/internal/domain/ticket/cc_service_test.go#TestAddCCs_PerAddressDayIsTheNeutral422)
 33. A guest's new copy also spends the guest side's day unit, `cc-add-guest:all` (limit `ticket_cc_guest_adds_per_day`, default 100), and that client's quarter of it, `cc-add-guest:client:<digest>`, which is never less than one. Only an add that commits spends it. (src: backend/internal/domain/ticket/cc_service.go#guestDayUnits) (src: backend/internal/domain/ticket/cc_service.go#guestClientShare) (test: backend/internal/domain/ticket/cc_guest_budget_test.go#TestGuestCopies_ANonCommittedAddGivesTheGuestDayBack)
 34. A refused unit is refunded, and so are the day units of an add that rolls back. An add whose commit outcome is unknown keeps its day units spent (fail closed). (src: backend/internal/domain/ticket/cc_service.go#Service.AddCCs) (src: backend/internal/domain/ticket/cc_service.go#takeCCUnits) (test: backend/internal/domain/ticket/cc_service_test.go#TestAddCCs_UnknownCommitKeepsTheDaySpent)
@@ -193,7 +196,7 @@ Removal
 
 40. `CCMayRemove` allows staff to remove any row, the requester side to remove only rows whose `added_by` is `requester`, and a copy to remove only its own row. Every other case is `ErrForbidden`. (src: backend/internal/domain/ticket/cc.go#CCMayRemove) (src: backend/internal/domain/ticket/cc_service.go#Service.RemoveCC) (test: backend/internal/domain/ticket/cc_service_test.go#TestRemoveCC_RequesterRemovesOnlyRowsTheyAdded)
 41. A copy that removes itself also writes an opt-out for its address. Removal by staff or by the requester side writes none. (src: backend/internal/domain/ticket/cc_service.go#Service.RemoveCC) (src: backend/queries/ticket_ccs.sql:49)
-42. A removed row is deleted, and its links go with it (`ON DELETE CASCADE`). A row that is not on the ticket answers `404 not_found`. A requester's refusal on a row staff added is `403 forbidden` in a session and the generic `404` through a link. (src: backend/internal/server/handler_ccs.go#Server.handleRemoveCC) (src: backend/internal/server/handler_guest.go#Server.handleGuestRemoveCC) (test: backend/internal/server/handler_ccs_routes_test.go#TestGuestRemoveCC_AStaffRowOnTheSameTicketIsTheSame404)
+42. A removed row is deleted, and its links go with it (`ON DELETE CASCADE`). A row that is not on the ticket answers `404 not_found`. A requester's refusal on a row staff added is `403 forbidden` in a session and the generic `404` through a link. A removal answers `204`. (src: backend/internal/server/handler_ccs.go#Server.handleRemoveCC) (src: backend/internal/server/handler_guest.go#Server.handleGuestRemoveCC) (test: backend/internal/server/handler_ccs_routes_test.go#TestGuestRemoveCC_AStaffRowOnTheSameTicketIsTheSame404)
 
 The copy list
 
@@ -226,7 +229,7 @@ Copy links
 61. A copy's link is a guest access token with `cc_id` set. Only its SHA-256 is stored. The raw value exists only in the mail, and it expires 30 days after issue (`GuestTokenTTL`). (src: backend/internal/domain/ticket/guesttoken.go#Service.IssueCCLink) (src: backend/internal/domain/ticket/guesttoken.go#GuestTokenTTL) (test: backend/internal/domain/ticket/guesttoken_test.go#TestGuestToken_IsStoredHashedNotRaw)
 62. A link is issued only for a row that is still email-only, under the row's lock. A row that is linked gets no token. (src: backend/internal/domain/ticket/guesttoken.go#Service.IssueCCLink) (test: backend/internal/domain/ticket/guesttoken_test.go#TestIssueCCLink_ALinkedRowGetsNoToken)
 63. Issuing on an open ticket deletes that copy's earlier tokens and creates one new token. Issuing on a Closed ticket adds a read-only token beside the existing ones. The guest's tokens are never touched. (src: backend/internal/domain/ticket/guesttoken.go#Service.IssueCCLink) (test: backend/internal/domain/ticket/guesttoken_test.go#TestIssueCCLink_RotatesOnlyThatCC) (test: backend/internal/domain/ticket/guesttoken_test.go#TestIssueCCLink_ClosedTicketAddsBesideTheOthers)
-64. A copy's resend request (`POST /guest/resend` with the address of an email-only copy) sends that copy its own link. The request answers `202` whether or not anything matched. It first spends the per-client unit `guest-resend:<client prefix>` on the login limiter, which the guest's resends share, and a `429` from that unit is not a `202`. The send is budgeted once per copy row in five minutes, under `guest-resend:<ticket id>:<copy id>`, so the guest's budget is not spent. Off answers `404`. (src: backend/internal/server/handler_guest.go#Server.handleGuestResend) (src: backend/internal/server/handler_guest.go#Server.handleGuestResend) (src: backend/internal/server/handler_guest.go#Server.prepareCCResend) (src: backend/internal/domain/ticket/guesttoken.go#Service.CCLinkTargetFor) (test: backend/internal/server/handler_guest_cc_link_test.go#TestGuestResend_ACopysBudgetIsOnePerRowPerFiveMinutes)
+64. A copy's resend request (`POST /guest/resend` with the tracking number and the address of an email-only copy) sends that copy its own link. The request answers `202` whether or not anything matched. It first spends the per-client unit `guest-resend:<client prefix>` on the login limiter, which the guest's resends share, and a `429` from that unit is not a `202`. The send is budgeted once per copy row in five minutes, under `guest-resend:<ticket id>:<copy id>`, so the guest's budget is not spent. Off answers `404`. (src: backend/internal/server/handler_guest.go#Server.handleGuestResend) (src: backend/internal/server/handler_guest.go#Server.prepareCCResend) (src: backend/internal/domain/ticket/guesttoken.go#Service.CCLinkTargetFor) (test: backend/internal/server/handler_guest_cc_link_test.go#TestGuestResend_ACopysBudgetIsOnePerRowPerFiveMinutes)
 65. A copy's link never follows up and never adds a copy. (src: backend/internal/server/handler_guest.go#Server.handleGuestFollowUp) (src: backend/internal/server/handler_guest.go#Server.handleGuestAddCC) (test: backend/internal/server/handler_guest_cc_link_test.go#TestCCLink_FollowUpIs404)
 66. A copy's link lists only its own row, with `self: true`. (src: backend/internal/server/handler_guest.go#Server.handleGuestListCCs) (test: backend/internal/server/handler_ccs_routes_test.go#TestGuestCCs_CCLinkSeesItselfAndChangesNothingElse)
 
@@ -255,14 +258,14 @@ Replies and uploads
 
 Relation filter
 
-82. A signed-in requester's ticket list takes `relation`: `mine` when absent, `cc` for the tickets where the caller is a linked copy, or `all` for both. Any other value is `400`. The copy tickets are added only while `ticket_cc_enabled` is on. (src: backend/queries/ticket_ccs.sql:75) (src: backend/internal/server/doors.go#Server.ListTickets) (spec: DESIGN.md, section "Ticket CC recipients")
+82. A signed-in requester's ticket list takes `relation`: `mine` when absent, `cc` for the tickets where the caller is a linked copy, or `all` for both. Any other value is `400`. The copy tickets are added only while `ticket_cc_enabled` is on. With the switch off, `cc` and `all` answer the caller's own tickets, as `mine` does, and not an empty list. (src: backend/internal/domain/ticket/filter.go#Filter.TakesReported) (src: backend/queries/ticket_ccs.sql:75) (src: backend/internal/server/doors.go#Server.ListTickets) (spec: DESIGN.md, section "Ticket CC recipients")
 83. An API key or OAuth client that sends `relation=all` or `cc` is refused `403 session_required`. Staff and administrators get `400 bad_request` for any `relation` value. (spec: DESIGN.md, section "Ticket CC recipients") (src: backend/internal/server/doors.go#Server.ListTickets)
 
 Setup, settings and roles
 
 84. Setup writes `ticket_cc_enabled` and `guest_cc_enabled` as true only when email is configured. (src: backend/internal/database/setupstore/setupstore.go#Store.Run) (src: backend/internal/server/handler_setup.go#Server.handleSetup)
 85. A copy switch that cannot be read answers `500 internal_error`, and is never read as off. (src: backend/internal/domain/admin/service.go#Service.ReadGuestSwitches) (test: backend/internal/server/handler_ccs_faults_test.go#TestCCRoutes_AnUnreadableSwitchIs500NotTurnedOff)
-86. The copy switches and limits are session-only settings, and the three copy switches (`guest_cc_enabled`, `ticket_cc_enabled`, `ticket_cc_attachments_enabled`) must be JSON booleans. (src: backend/internal/domain/admin/settings.go#settingPolicy) (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (test: backend/internal/domain/admin/cc_settings_test.go#TestCCLimits_DefaultsAndRanges)
+86. The copy switches and limits are session-only settings, and the three copy switches (`guest_cc_enabled`, `ticket_cc_enabled`, `ticket_cc_attachments_enabled`) must be JSON booleans. Turning `ticket_cc_enabled` or `guest_cc_enabled` on while email is not configured answers `400 email_required`. (src: backend/internal/domain/admin/settings.go#settingPolicy) (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (test: backend/internal/domain/admin/cc_settings_test.go#TestCCLimits_DefaultsAndRanges)
 87. A role change writes `user.role_changed` with the counts of copy rows whose tier changed in that transaction, as `cc_grants_widened` and `cc_grants_narrowed`. (src: backend/internal/database/userstore/userstore.go#Store.writeRoleChanged) (spec: DESIGN.md, section "Ticket CC recipients")
 
 Audit and events
@@ -392,6 +395,8 @@ The route registrations are in `backend/internal/server/routes.go#Server.ticketR
 under the operation ids above (`(src: docs/api/openapi.yaml#listTicketCCs)`,
 `(src: docs/api/openapi.yaml#guestAddCCs)`, `(src: docs/api/openapi.yaml#meCCLink)`).
 
+Bodies. The add takes `{"emails": [...], "can_reply": bool}` and answers `{"ccs": [...], "total": n}`, the copy list in the caller's shape. `POST /me/cc-link` takes `{"token"}` and answers `{"ticket_id"}`. (src: backend/internal/server/handler_ccs.go#Server.handleAddCCs) (src: backend/internal/server/handler_ccs.go#ccsAnswer) (src: backend/internal/server/handler_me_cc_link.go#Server.handleMeCCLink)
+
 Capability rows (eight, in `backend/internal/domain/capability/caps.go`): `ticket.ccs.account_state`,
 `ticket.ccs.read`, `ticket.ccs.add`, `ticket.ccs.remove`, `ticket.ccs.grant_reply` (the `can_reply` input
 of `addTicketCCs` and the `cc_can_reply` input of `createTicket`), `ticket.create.cc` (copies at creation, the `POST /tickets#cc` cell),
@@ -421,7 +426,12 @@ through MCP calls only `get_ticket`
   requester while `/site` reports `ticket_cc_enabled` on (`frontend/src/pages/TicketListPage.tsx`). The
   default is `mine`, which is sent as no parameter.
 - `frontend/src/pages/GuestTicketViewPage.tsx#GuestTicketViewPage`: the guest and copy link page, with
-  "Remove me" for a copy and the sign-in path for a converted link.
+  "Remove me" for a copy and the sign-in path for a converted link. On a link that no longer works the
+  card says "If you were copied on this ticket, Sign in to open it." (`GuestTicketViewPage.tsx#BadLink`).
+- `frontend/src/lib/ccLink.ts#keepCCLink`: keeps a copy's link in `sessionStorage` across the sign-in, so
+  `POST /me/cc-link` can trade it for the ticket.
+- `frontend/src/pages/admin/settings/GuestPositionGroup.tsx#GuestPositionGroup`: the three-position radio
+  group that sets the guest position from the switches.
 - `frontend/src/pages/admin/settings/sections/TicketsSection.tsx#TicketsSection`: the copy switches and
   limits on Admin → System → General → Tickets.
 
@@ -535,3 +545,4 @@ Their subjects use `backend/internal/server/notify/templates.go#subjectRef`.
 > [!question] Mail subjects differ from DESIGN. DESIGN gives "You were copied on a ticket" and "A copy recipient was added to your ticket". The templates use `subjectRef`, so the subjects read "You have been copied on [tracking]" and "A copy recipient was added to [tracking]" (`backend/internal/server/notify/templates.go#subjectRef`). Owner to rule which text is the product's.
 
 > [!question] DESIGN says the requester's ticket list picker has two choices, "My requests" and "Copied to me", and that the picker offers no "All". The code offers three: "All" (`all`), "My requests" (`mine`) and "Copied to me" (`cc`), in `frontend/src/components/ticket/RelationPicker.tsx`. Owner to rule which the spec keeps.
+
