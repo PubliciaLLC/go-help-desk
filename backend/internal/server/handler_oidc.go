@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
@@ -60,6 +61,20 @@ func (s *Server) handleOIDCLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	http.Redirect(w, r, req.URL, http.StatusFound)
+}
+
+// storableClaims reports whether every claim the callback may look up or write can
+// be held by Postgres: the subject, and the four the display name is chosen from.
+// The address is not one of them: it has its own refusal (invalid_email), and an
+// account that already exists keeps its stored address when the claim is unusable
+// (#389).
+func storableClaims(c auth.OIDCClaims) bool {
+	for _, v := range []string{c.Subject, c.Name, c.PreferredUsername, c.GivenName, c.FamilyName} {
+		if !database.StorableText(v) {
+			return false
+		}
+	}
+	return true
 }
 
 // loginRefused sends a browser that came back from the identity provider to
@@ -182,6 +197,14 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A token holding a claim the help desk cannot store is a token it cannot
+	// use. Decided here, with the signature and nonce checks above, so nothing
+	// is looked up or written for it on any path below.
+	if !storableClaims(claims) {
+		fail("invalid_id_token")
+		return
+	}
+
 	// A sign-in that was started as a re-authentication is only worth anything
 	// if the provider says it asked the person just now (C-02). Decided before
 	// anything is provisioned or replaced: a refusal leaves the session the
@@ -300,15 +323,9 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, user.ErrEmailRequired):
 			fail("email_not_verified")
 		case errors.Is(err, user.ErrValidation):
-			// On a first sign-in the address was checked above, so a
-			// validation refusal here is the name claim (checked when the
-			// account is created, e.g. a NUL). That is an identity claim the
-			// help desk cannot use, not an address.
-			if _, emailErr := user.ValidateEmail(email); emailErr != nil {
-				fail("invalid_email")
-			} else {
-				fail("invalid_id_token")
-			}
+			// The name claims are refused when the token is read (storableClaims),
+			// so a validation refusal here is the address.
+			fail("invalid_email")
 		case errors.Is(err, user.ErrDomainNotAllowed):
 			fail("domain_not_allowed")
 		case errors.Is(err, user.ErrEmailTaken):

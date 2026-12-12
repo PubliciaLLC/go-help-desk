@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -331,6 +332,9 @@ var ErrValidation = errors.New("validation failed")
 func validatePolicy(p Policy) error {
 	if p.Name == "" {
 		return fmt.Errorf("policy name is required: %w", ErrValidation)
+	}
+	if strings.ContainsRune(p.Name, 0) {
+		return fmt.Errorf("policy name must not contain a NUL character: %w", ErrValidation)
 	}
 	if p.Priority != nil && !p.Priority.Valid() {
 		return fmt.Errorf("invalid priority %q: %w", *p.Priority, ErrValidation)

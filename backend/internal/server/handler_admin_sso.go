@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -11,9 +12,11 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
@@ -60,6 +63,19 @@ func (s *Server) handleSaveOIDCConfig(w http.ResponseWriter, r *http.Request) {
 
 	if !decodeJSON(w, r, &body) {
 		return
+	}
+
+	// Refused before the lock, the stored read and any write: the column is
+	// jsonb, which cannot hold a NUL.
+	for _, f := range []struct{ name, v string }{
+		{"issuer_url", body.IssuerURL},
+		{"client_id", body.ClientID},
+		{"client_secret", body.ClientSecret},
+	} {
+		if !database.StorableText(f.v) {
+			handleError(w, fmt.Errorf("%w: %s must not contain a NUL character", user.ErrValidation, f.name))
+			return
+		}
 	}
 
 	ctx := r.Context()

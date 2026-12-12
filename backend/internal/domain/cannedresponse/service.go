@@ -51,16 +51,31 @@ func validateSortOrder(sortOrder int) error {
 	return nil
 }
 
+// checkText refuses a blank name or body, and a NUL in either: Postgres cannot
+// store the character.
+func checkText(name, body string) error {
+	if name == "" {
+		return fmt.Errorf("name is required: %w", ErrValidation)
+	}
+	if body == "" {
+		return fmt.Errorf("body is required: %w", ErrValidation)
+	}
+	if strings.ContainsRune(name, 0) {
+		return fmt.Errorf("name must not contain a NUL character: %w", ErrValidation)
+	}
+	if strings.ContainsRune(body, 0) {
+		return fmt.Errorf("body must not contain a NUL character: %w", ErrValidation)
+	}
+	return nil
+}
+
 // Create validates and persists a new canned response, returning the
 // as-persisted record (including the database-assigned created_at).
 func (s *Service) Create(ctx context.Context, name, body string, categoryID, typeID *uuid.UUID, sortOrder int) (CannedResponse, error) {
 	name = strings.TrimSpace(name)
 	body = strings.TrimSpace(body)
-	if name == "" {
-		return CannedResponse{}, fmt.Errorf("name is required: %w", ErrValidation)
-	}
-	if body == "" {
-		return CannedResponse{}, fmt.Errorf("body is required: %w", ErrValidation)
+	if err := checkText(name, body); err != nil {
+		return CannedResponse{}, err
 	}
 	if err := validateScope(categoryID, typeID); err != nil {
 		return CannedResponse{}, err
@@ -93,11 +108,8 @@ func (s *Service) Create(ctx context.Context, name, body string, categoryID, typ
 func (s *Service) Update(ctx context.Context, cr CannedResponse) (CannedResponse, error) {
 	cr.Name = strings.TrimSpace(cr.Name)
 	cr.Body = strings.TrimSpace(cr.Body)
-	if cr.Name == "" {
-		return CannedResponse{}, fmt.Errorf("name is required: %w", ErrValidation)
-	}
-	if cr.Body == "" {
-		return CannedResponse{}, fmt.Errorf("body is required: %w", ErrValidation)
+	if err := checkText(cr.Name, cr.Body); err != nil {
+		return CannedResponse{}, err
 	}
 	if err := validateScope(cr.CategoryID, cr.TypeID); err != nil {
 		return CannedResponse{}, err
