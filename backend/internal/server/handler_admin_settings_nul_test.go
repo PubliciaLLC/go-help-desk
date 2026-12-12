@@ -17,7 +17,7 @@ import (
 // A NUL in any string of a settings PATCH, a list element included, is a 400
 // that names the key and writes nothing. The column is jsonb, which cannot hold
 // the character: 1.2 and the Beta answered 500, and the keys before the bad one
-// were already written Secret keys are refused the same way.
+// were already written. Secret keys are refused the same way.
 func TestUpdateSettings_ANULInAnyStringIsRefusedWhole(t *testing.T) {
 	cases := []struct {
 		name string

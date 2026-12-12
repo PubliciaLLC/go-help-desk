@@ -65,7 +65,7 @@ func nulMake(t *testing.T, h *harness, cookie, path string, body any) string {
 
 const nulBase = "/api/v1/admin"
 
-// J3: the catalogue (categories, types, items) and groups.
+// The catalogue (categories, types, items) and groups.
 func TestAdminWrites_ANULIsABadRequest(t *testing.T) {
 	nul := "a\x00b"
 	runNULWrites(t, []nulWrite{
