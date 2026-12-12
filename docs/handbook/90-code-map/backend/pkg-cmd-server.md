@@ -4,7 +4,7 @@ type: package
 area: code-map
 owner_area: backend
 status: draft
-verified_at: 77ea943e4f5d8972c9df203dafea4d00cc39ee6a
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/cmd/server/**
@@ -23,7 +23,7 @@ This package is the `main` package of the one binary. It loads the configuration
 
 ## Imports
 
-- Used: every backend package the server needs. The import block lists the configuration, the at-rest key package (`atrest`), the database and its store packages (including `atreststore`), `dbgen`, the domain services (`admin`, `audit`, `auth`, `cannedresponse`, `category`, `connection`, `customfield`, `group`, `passwordreset`, `plugin`, `registration`, `report`, `sla`, `tag`, `ticket`, `user`), `mcp`, `middleware`, `server`, `server/notify`, `ui` and `updatecheck` (src: backend/cmd/server/main.go#run).
+- Used, per `go list` at the pinned sha: `internal/atrest`, `internal/config`, `internal/database`, `internal/dbgen`, 25 sub-packages of `internal/database` (`adminstore`, `atreststore`, `auditstore`, `authstore`, `cannedresponsestore`, `categorystore`, `connectionstore`, `customfieldstore`, `emailtemplatestore`, `groupstore`, `outboxstore`, `passwordresetstore`, `ratelimitstore`, `registrationstore`, `replyindex`, `reputationstore`, `sessionstore`, `setupstore`, `siteiconstore`, `slastore`, `tagstore`, `ticketstore`, `txrunner`, `userstore`, `webauthnstore`), the domain packages (`admin`, `audit`, `auth`, `cannedresponse`, `category`, `connection`, `customfield`, `group`, `notification`, `passwordreset`, `plugin`, `registration`, `report`, `sla`, `tag`, `ticket`, `user`, `webauthn`), `internal/mcp`, `internal/server`, `internal/server/notify`, `internal/ui` and `internal/updatecheck` (src: backend/cmd/server/main.go#run). It no longer imports `internal/middleware`: the API-key lookup is `server.APIKeyLookup` (#742). Outside the module it uses `pgx`, `gorilla/sessions`, `golang.org/x/crypto/bcrypt` (the `unlock` password) and `google/uuid`.
 - Allowed by [[layering-and-dependencies]]: the composition root, which imports the infrastructure and the domain packages together.
 - Forbidden: none is enforced for this package by the checker. Other packages must not import it; nothing does.
 
@@ -32,28 +32,68 @@ This package is the `main` package of the one binary. It loads the configuration
 | Symbol | Kind | What it does |
 |---|---|---|
 | `main` | func | Runs the argument check, then the subcommand that matches `os.Args[1]`, and otherwise `run` (src: backend/cmd/server/main.go#main). |
-| `run` | func | Loads the config, sets the JSON logger, checks the attachment directory, derives the at-rest key from `SESSION_SECRET` (`secretsKey`, which calls `atrest.DeriveKey`; a short secret refuses here, as a JSON ERROR line, before the migrations), migrates, opens the database pool (named `go-help-desk`), checks the secrets at rest (`atreststore.Open`, before any store is built), wires the stores and services (the session store is given the `*sql.DB` by `WithDB`, src: backend/cmd/server/main.go#run), starts the goroutines, and serves HTTP until a signal (src: backend/cmd/server/main.go#run). The stores that hold a secret (`uStore`, `aStore`, `authStore`) are given the key with `WithKey`. |
+| `run` | func | The server. Its steps are numbered in the next section: it loads the config, sets the JSON logger, derives the at-rest key before the database is touched, migrates, opens the pool (named `go-help-desk`), checks the secrets at rest before any store is built, wires the stores and services, builds the HTTP server, starts the goroutines in the table below, and serves HTTP until a signal (src: backend/cmd/server/main.go#run). The stores that hold a secret (`uStore`, `aStore`, `authStore`) are given the key with `WithKey`, and the session store is given the `*sql.DB` by `WithDB`. |
 | `secretsKey` | func | Derives the at-rest key from `SESSION_SECRET` with `atrest.DeriveKey`, and wraps the error for a short secret. It touches no database, and `run` calls it before the migrations (src: backend/cmd/server/main.go#run). |
 | `schedulerContext` | func | Returns a cancellable context stamped with the `system` audit door, for every scheduled job (src: backend/cmd/server/main.go#schedulerContext). |
 | `runSLASweepTick` | func | Runs one SLA breach sweep only when the live admin setting says SLA is on (src: backend/cmd/server/main.go#runSLASweepTick). |
 | `resolveJWTSecret` | func | Chooses the JWT signing key at start: the configured secret when it is long enough and not the example value, otherwise a key stored in the database (src: backend/cmd/server/jwtsecret.go#resolveJWTSecret). |
-| `appEnvNotice` | func | Says whether to log the notice that `APP_ENV` has no effect (src: backend/cmd/server/main.go#appEnvNotice). |
+| `appEnvNotice` | func | Says whether to log the notice that `APP_ENV` has no effect: it is logged whenever the variable is present in the environment, whatever its value, because `Config.AppEnv` defaults to `production` and so cannot tell unset from `production` (src: backend/cmd/server/main.go#appEnvNotice). |
+| `configurePasskeys` | func | Builds the WebAuthn service from `BASE_URL`, or returns nil and the reason when `BASE_URL` cannot be a relying-party id (an IP address, a single-label host, a non-ASCII host). That turns passkeys off and does not stop the server (#494); the reason is logged and shown to administrators (src: backend/cmd/server/passkeys.go#configurePasskeys). |
+| `emitAuditRetentionLog` | func | Logs once at start that audit retention is on and when the first sweep runs; says nothing when retention is forever (src: backend/cmd/server/auditretention.go#emitAuditRetentionLog). |
 | `emitOriginLine` | func | Logs the origins the request guard accepts, once at start (src: backend/cmd/server/main.go#emitOriginLine). |
 | `emitScanWarning` | func | Logs whether attachment scanning is on. The address is the admin setting's when set, otherwise the environment's. On arm64 it also logs what turning scanning on costs (src: backend/cmd/server/main.go#emitScanWarning). |
-| `runConnectionCleanup` | func | Calls the MCP connection cleanup every `connectionCleanupEvery` until its context ends (src: backend/cmd/server/main.go#runConnectionCleanup). |
-| `runAuditRetention` | func | Runs the audit-log retention sweep shortly after start and then daily (src: backend/cmd/server/auditretention.go#runAuditRetention). |
+| `runConnectionCleanup` | func | Calls the MCP connection cleanup every `connectionCleanupEvery` (10 minutes), each run under its own deadline `connectionCleanupTimeout` (2 minutes), until its context ends; each joined error is logged as a warning (src: backend/cmd/server/main.go#runConnectionCleanup). |
+| `runAuditRetention` | func | Runs the audit-log retention sweep 2 minutes after start (`auditRetentionFirstRun`) and then every 24 hours (`auditRetentionEvery`), skipping a sweep when retention is forever, and deleting entries older than the configured number of days with `auditstore.DeleteOlderThan` (src: backend/cmd/server/auditretention.go#runAuditRetention). |
 | `outboxChannels` | func | Lists the outbox channels the transactional runner must wake (src: backend/cmd/server/outbox_wiring.go#outboxChannels). |
 | `outboxSenderMap` | func | Maps each outbox channel to its dispatcher (src: backend/cmd/server/outbox_wiring.go#outboxSenderMap). |
 | `checkOutboxWiring` | func | Refuses to start when the outbox does not queue the `verification` channel, or when a queued channel has no sender (src: backend/cmd/server/outbox_wiring.go#checkOutboxWiring). |
-| `newGatedSLA` | func | Wraps the SLA service so that attaching a policy is skipped while the setting is off (src: backend/cmd/server/sla_wiring.go#newGatedSLA). |
-| `serverArgsProblem` | func | Returns the message for an argument the binary does not understand, so that a typo does not start a server. The accepted first arguments are `serverSubcommands`, six names (src: backend/cmd/server/args.go#serverArgsProblem) (src: backend/cmd/server/args.go#serverSubcommands). |
-| `secretsCommand` | func | The entry for `rotate-secrets`, `adopt-secrets-key` and `unseal-secrets`: parses `--confirm`, loads the config, opens the pool as `go-help-desk-cli`, and dispatches (src: backend/cmd/server/secrets.go#secretsCommand). |
+| `newGatedSLA`, `newLoggingSLA` | func | `newGatedSLA` wraps the SLA service so that attaching a policy is skipped while the live setting is off (the record methods always delegate, so a late breach is still stamped); `newLoggingSLA` logs the errors the ticket service discards at its boundary (src: backend/cmd/server/sla_wiring.go#newGatedSLA) (src: backend/cmd/server/sla_wiring.go#newLoggingSLA). |
+| `slaToggle`, `sweepSLA`, `logSLASweep` | func | The live SLA-enabled reader handed to the ticket service (an error counts as off), the sweep wrapper that reads `sla_alerts_enabled` on each tick and skips the tick when the read fails, and the one log line a sweep leaves (src: backend/cmd/server/sla_wiring.go#slaToggle) (src: backend/cmd/server/sla_wiring.go#sweepSLA) (src: backend/cmd/server/sla_wiring.go#logSLASweep). |
+| `serverArgsProblem` | func | Returns the message for an argument the binary does not understand, so that a typo does not start a server. The accepted first arguments are `serverSubcommands`, six names: `reset-factors`, `unlock`, `prepare-reply-search`, `rotate-secrets`, `adopt-secrets-key` and `unseal-secrets`. A first argument that starts with `/` also gets the hint that the container's entrypoint is already the server binary. The check runs first in `main`, and a refusal exits with code 2 (src: backend/cmd/server/args.go#serverArgsProblem) (src: backend/cmd/server/args.go#serverSubcommands) (src: backend/cmd/server/main.go#main). |
+| `secretsCommand` | func | The entry for `rotate-secrets`, `adopt-secrets-key` and `unseal-secrets` (`secretsSubcommands`): parses `--confirm` (without it the command only reports what it would do), refuses extra arguments, loads the config, opens the pool as `go-help-desk-cli` (which is how the fence tells the command from a running server), and dispatches (src: backend/cmd/server/secrets.go#secretsCommand) (src: backend/cmd/server/secrets.go#secretsSubcommands). |
 | `rotateSecrets` | func | Re-seals the stored secrets from the key that `SESSION_SECRET_PREVIOUS` derives to the key that `SESSION_SECRET` derives (src: backend/cmd/server/secrets.go#rotateSecrets). |
 | `adoptSecretsKey` | func | Clears the stored secrets that `SESSION_SECRET` cannot open, after listing them (src: backend/cmd/server/secrets.go#adoptSecretsKey). |
 | `unsealSecrets` | func | Writes every sealed stored secret back as plaintext and reports the count (src: backend/cmd/server/secrets.go#unsealSecrets). |
-| `resetFactors` | func | The `reset-factors` subcommand. It lowercases and trims the email, stamps the audit door as `cli`, and resets the account's second factors (src: backend/cmd/server/resetfactors.go#resetFactors). The password is left alone (test: backend/cmd/server/unlock_test.go#TestResetFactors_StillLeavesThePasswordAndTheFlagAlone). |
-| `unlock` | func | The `unlock` subcommand. It applies its effects together, prints a new password once, and refuses the accounts it cannot unlock (src: backend/cmd/server/unlock.go#unlock) (test: backend/cmd/server/unlock_test.go#TestUnlock_PrintsThePasswordOnceAndNeverLogsIt). |
-| `prepareReplySearchCommand` | func | The `prepare-reply-search` subcommand: fills and indexes the reply search column (src: backend/cmd/server/prepare_reply_search.go#prepareReplySearchCommand). |
+| `resetFactors` | func | The `reset-factors` subcommand. It lowercases and trims the email (an empty one is a usage error), stamps the audit door as `cli`, finds the account exactly (`GetByEmail`), and clears every factor and ends every session in one statement (`ClearFactors` with reason `mfa_reset`), so a failure leaves the account as it was. It writes one `mfa_reset` audit entry with no actor and `source`, `os_user`, `host`, `passkeys_removed`, `totp_cleared` and `sessions_revoked` in its detail; an entry that fails is logged and swallowed, because the recovery already succeeded. It prints the result to standard output (src: backend/cmd/server/resetfactors.go#resetFactors). The password is left alone (test: backend/cmd/server/unlock_test.go#TestResetFactors_StillLeavesThePasswordAndTheFlagAlone). |
+| `unlock` | func | The `unlock` subcommand: `reset-factors` plus everything else that keeps somebody out. In one transaction it clears the factors and ends the sessions (reason `unlocked`), enables the account, clears its MFA lockout, sets a new password with `must_change_password`, and writes an `account_unlock` audit entry; the audit write is inside the transaction, so a failed entry rolls the unlock back. The password is 24 characters from a 57-character alphabet that leaves out `0 O 1 l I` (`generatePassword`, `crypto/rand`), hashed at production bcrypt cost before the transaction opens, and printed once to the output writer only after the commit (never to the log or the entry). It refuses an unknown or deleted address and an OAuth client's service account, and warns when SAML is required so the password will not get the account in (src: backend/cmd/server/unlock.go#unlock) (src: backend/cmd/server/unlock.go#generatePassword) (test: backend/cmd/server/unlock_test.go#TestUnlock_PrintsThePasswordOnceAndNeverLogsIt). |
+| `prepareReplySearchCommand` | func | The `prepare-reply-search` subcommand: parses its flags (`--progress-interval`, `--maintenance-work-mem`, `--batch-size`), needs only `DATABASE_URL`, applies the schema, fills and indexes the reply search column with the same code the server's background task runs, and returns an exit code; it is interruptible and resumes where it stopped (src: backend/cmd/server/prepare_reply_search.go#prepareReplySearchCommand) (src: backend/cmd/server/prepare_reply_search.go#parsePrepareReplySearchFlags). |
+
+## Start-up order
+
+`run` does these in this order. The first failure returns an error, and `main` logs it at ERROR as `fatal` and exits with code 1 (src: backend/cmd/server/main.go#run) (src: backend/cmd/server/main.go#main):
+
+1. Install the signal context (interrupt and SIGTERM).
+2. Load the config (`config.Load`); a bad value stops the start here.
+3. Set the JSON logger at the configured level (an invalid `LOG_LEVEL` falls back to info), log the `APP_ENV` notice if the variable is present, check `ATTACHMENT_DIR` is writable (a failure is a warning: uploads are refused until it is fixed), and log the names of any example secrets at ERROR.
+4. Derive the at-rest key from `SESSION_SECRET` (`secretsKey`). Since #736 this is before the database is touched: a secret too short for the key stops the start with the schema as it was (test: backend/cmd/server/secrets_key_test.go#TestRun_ShortSessionSecretRefusesBeforeMigrating).
+5. Run the migrations (`database.MigrateReport`) and log what moved.
+6. Open the pool as `go-help-desk` and the `*sql.DB` over it.
+7. Check the secrets at rest (`atreststore.Open`): write the key check on a first run, stop when `SESSION_SECRET` does not open the stored secrets, and seal any plaintext secrets, logging the counts. This is before any store is built.
+8. Resolve the JWT signing key (`resolveJWTSecret`): an example value is discarded with a warning; a value of 32 bytes or more wins; otherwise a key is generated and stored in the database.
+9. Build the stores, the domain services, the SLA service (the gated and logging wrappers), the email dispatcher, the notification dispatchers, the registration and password-reset services, the plugin registry, the transaction runner and the ticket service. When `SLA_ENABLED` is true the setting is stored as true; it is never stored as false.
+10. Derive the session keys (`auth.DeriveSessionKeys`) and build the session store, the API-key lookup, the passkey service and the connection service.
+11. Build `server.New` with its options, hand it the secrets-at-rest report, initialise SAML and OIDC (an OIDC failure is a warning), build the MCP server and wrap its handler with `ProtectMCP`, and build the root mux with the SPA handler (src: backend/internal/server/rootmux.go#NewRootMux).
+12. Build the outbox worker and its senders, refuse to start when the wiring is wrong (`checkOutboxWiring`), and start the goroutines below.
+13. Build the `http.Server` (read timeout 15 s, write timeout 30 s, idle timeout 120 s), start the shutdown goroutine, log the accepted origin, and call `ListenAndServe`.
+
+## Goroutines started by `run`
+
+All but the last share `sweepCtx`: the signal context, made cancellable and stamped with the `system` audit door by `schedulerContext`. It ends when the process gets a signal or `run` returns (src: backend/cmd/server/main.go#schedulerContext).
+
+| # | Goroutine | Interval | What it does | Stops when |
+|---|---|---|---|---|
+| 1 | `outboxWorker.Run` | polls every 5 s, and on a wake | Delivers queued notification rows | `sweepCtx` ends; rows still queued stay queued |
+| 2 | `updatecheck.Run` | checks at once, then hourly | The opt-in release check; it makes no request unless an administrator turned it on, and then at most once a week | `sweepCtx` ends |
+| 3 | `replyindex.Run` | once | Fills the reply-search column and builds its indexes in the background; returns when reply search is ready, which on a prepared database is at once | it finishes, or `sweepCtx` ends |
+| 4 | Hourly sweep | 1 hour | Refreshes SAML metadata, deletes expired guest tokens, then deletes expired sessions, in that order so a failing session sweep does not starve the others | `sweepCtx` ends |
+| 5 | SLA sweep | `slaSweepInterval`, 1 minute | One breach sweep per tick, only when the live SLA setting is on (`runSLASweepTick`); always started, never gated on `SLA_ENABLED` | `sweepCtx` ends |
+| 6 | Auto-close | 5 minutes | Closes resolved tickets past the reopen window (read per tick), in batches of `autoCloseBatch` (500) | `sweepCtx` ends |
+| 7 | Rate-limit counter sweep | 5 minutes | `rateLimitStore.DeleteExpired` removes counters whose window has ended | `sweepCtx` ends |
+| 8 | `runConnectionCleanup` | 10 minutes | Removes expired MCP connection rows: requests, tokens, connections and clients | `sweepCtx` ends |
+| 9 | `runAuditRetention` | first after 2 minutes, then 24 hours | Deletes audit entries older than the configured retention | `sweepCtx` ends |
+| 10 | Shutdown | n/a | Waits for the signal, then calls `httpSrv.Shutdown` with a 15-second limit | `Shutdown` returns |
+
+(src: backend/cmd/server/main.go#run) (src: backend/cmd/server/auditretention.go#runAuditRetention) (src: backend/cmd/server/main.go#runConnectionCleanup) (src: backend/internal/server/notify/outbox.go#Worker.Run) (src: backend/internal/updatecheck/updatecheck.go#Checker.Run)
 
 ## Who calls it
 
@@ -62,18 +102,25 @@ This package is the `main` package of the one binary. It loads the configuration
 
 ## Tests
 
-- `backend/cmd/server/args_test.go` (`TestServerArgsProblem`): which argument lists are refused.
-- `backend/cmd/server/appenv_test.go` (`TestAppEnvNotice`): when the `APP_ENV` notice is logged.
-- `backend/cmd/server/jwtsecret_test.go` (`TestResolveJWTSecret_ExampleValueNeverSigns`, `TestResolveJWTSecret_RealLongValueStillWins`): the JWT key choice.
-- `backend/cmd/server/sla_wiring_test.go` (`TestRunSLASweepTick_SkipsSweepWhenDisabled`, `TestRunSLASweepTick_RunsAndPropagatesWhenEnabled`): the SLA tick gate.
-- `backend/cmd/server/auditretention_test.go` (`TestRunAuditRetention_SweepsShortlyAfterStartNotOnlyOnTheTicker`): the first audit sweep after start.
-- `backend/cmd/server/outbox_wiring_test.go` (`TestCheckOutboxWiring`, `TestOutboxSenderMap`): the outbox sender check.
-- `backend/cmd/server/unlock_test.go` (`TestUnlock_AppliesEveryEffectInOneGo`) and `backend/cmd/server/prepare_reply_search_test.go` (`TestPrepareReplySearchCommand_UsageAndExitCodes`): the two subcommands.
-- `backend/cmd/server/secrets_test.go` (`TestRotate_ThenStartWithNewKeyReadsSameSecrets`, `TestRotateSecrets_NeedsThePreviousSecret`): `rotate-secrets` end to end, and its refusal without `SESSION_SECRET_PREVIOUS`.
-- `backend/cmd/server/secrets_key_test.go` (`TestSecretsKey_MinimumLength`, `TestRun_ShortSessionSecretRefusesBeforeMigrating`): the at-rest key's minimum length, and that a short `SESSION_SECRET` stops `run` before the migrations. The second is database-backed and is skipped without `TEST_DATABASE_URL`.
-- `backend/cmd/server/atrest_wiring_test.go` (`TestSecretsAtRest_StoresAreWiredWithTheKey`): parses `main.go` and checks that `uStore`, `aStore` and `authStore` are built with a key. It reads source text, so it does not check the runtime wiring.
+The tests below were read at the pinned sha; none was run for this note. Those marked database-backed open the test database through `testutil` or `dbenv` (see [[pkg-testutil]]), and skip without one, or fail under `CI=true` unless the job sets `TEST_DATABASE_OPTIONAL=1`.
 
-No test in this package starts the whole `run` function. `TestRun_ShortSessionSecretRefusesBeforeMigrating` calls `run` with a short `SESSION_SECRET` only, which returns before anything is served. The rest of the start-up order is read from the code, not tested.
+- `backend/cmd/server/args_test.go` (`TestServerArgsProblem`, `TestServerArgs_KnowsSecretsSubcommands`, `TestMainRefusesAStrayArgument`): which argument lists are refused, that the three secrets commands are accepted, and that `main` refuses a stray argument.
+- `backend/cmd/server/appenv_test.go` (`TestAppEnvNotice`): when the `APP_ENV` notice is logged.
+- `backend/cmd/server/jwtsecret_test.go` (`TestResolveJWTSecret_ExampleValueNeverSigns`, `TestResolveJWTSecret_RealLongValueStillWins`, `TestResolveJWTSecret_ExampleAndStoredKeyAgreeAcrossRestarts`): the JWT key choice.
+- `backend/cmd/server/sla_wiring_test.go` (`TestRunSLASweepTick_SkipsSweepWhenDisabled`, `TestRunSLASweepTick_RunsAndPropagatesWhenEnabled`, `TestGatedSLA_ReadsTheSettingLiveNotOnceAtConstruction`, `TestSLAFullyActivatesFromTheDBSettingAloneNoEnvVar`), `sla_alerts_wiring_test.go` (`TestSweepSLA_AFailedSettingReadSkipsTheTick`) and `sla_toggle_test.go` (`TestSLAToggle_ReadsTheLiveSettingAndCountsAnErrorAsOff`): the SLA gate, the sweep tick and the live toggle.
+- `backend/cmd/server/auditretention_test.go` (`TestRunAuditRetention_SweepsShortlyAfterStartNotOnlyOnTheTicker`, `TestRunAuditRetention_NeverPurgesWhenRetentionIsForever`): the first audit sweep after start, and no purge when retention is forever.
+- `backend/cmd/server/connection_cleanup_test.go` (`TestConnectionCleanup_RunsPeriodicallyAndStopsWithContext`, `TestConnectionCleanup_EachRunHasADeadline`): the connection cleanup loop.
+- `backend/cmd/server/outbox_wiring_test.go` (`TestCheckOutboxWiring`, `TestOutboxSenderMap`, `TestOutboxChannels_PassTheStartupCheck`): the outbox sender check.
+- `backend/cmd/server/passkeys_test.go` (`TestConfigurePasskeys`): a `BASE_URL` that cannot be a relying-party id turns passkeys off with a reason.
+- `backend/cmd/server/unlock_test.go` (`TestUnlock_AppliesEveryEffectInOneGo`, `TestUnlock_PrintsThePasswordOnceAndNeverLogsIt`, `TestUnlock_RefusesWhatItCannotUnlock`, `TestUnlock_AFailureLeavesTheAccountAsItWasAndPrintsNothing`), `resetfactors_test.go` (`TestResetFactors_ClearsEveryFactorAndNothingElse`, `TestResetFactors_RevokesTheSessionsOpenedUnderTheOldFactor`), `resetfactors_atomic_test.go` (`TestResetFactors_AFailureEndingSessionsLeavesTheFactorsInPlace`) and `connections_test.go` (`TestUnlock_EndsTheAccountsConnections`, `TestResetFactors_EndsTheAccountsConnections`): the two console commands. Database-backed.
+- `backend/cmd/server/prepare_reply_search_test.go` (`TestParsePrepareReplySearchFlags`, `TestPrepareReplySearchCommand_UsageAndExitCodes`, `TestPrepareReplySearch_RunAgainSaysThereIsNothingToDo`): the `prepare-reply-search` flags, exit codes and idempotence.
+- `backend/cmd/server/secrets_test.go` (`TestRotate_ThenStartWithNewKeyReadsSameSecrets`, `TestRotateSecrets_NeedsThePreviousSecret`): `rotate-secrets` end to end, and its refusal without `SESSION_SECRET_PREVIOUS`.
+- `backend/cmd/server/secrets_key_test.go` (`TestSecretsKey_MinimumLength`, `TestRun_ShortSessionSecretRefusesBeforeMigrating`): the at-rest key's minimum length, and that a short `SESSION_SECRET` stops `run` before the migrations. The second is database-backed: it reads the URL with `dbenv.URL`. It is the only test that calls `run`, and `run` returns before anything is served.
+- `backend/cmd/server/atrest_wiring_test.go` (`TestSecretsAtRest_StoresAreWiredWithTheKey`): parses `main.go` and checks that `uStore`, `aStore` and `authStore` are built with a key. It reads source text, so it does not check the runtime wiring.
+- `backend/cmd/server/provenance_test.go` (`TestAuditProvenance_SchedulerIsSystem`, `TestAuditProvenance_CLIIsCLI`) and `scheduler_wiring_test.go` (`TestAuditProvenance_SchedulerJobsRunOnTheSchedulerRoot`): scheduled jobs write the `system` door and console commands the `cli` door.
+- `backend/cmd/server/originline_test.go` (`TestEmitOriginLine`) and `scanwarning_test.go` (`TestScanningOffWarning`): the two start-up log lines.
+
+No test starts `run` through to serving. The rest of the start-up order is read from the code, not tested.
 
 ## Chapters it serves
 
@@ -93,7 +140,9 @@ No test in this package starts the whole `run` function. `TestRun_ShortSessionSe
 - [ ] Callers listed
 - [ ] Tests named
 - [ ] Chapters linked
+- [ ] The start-up order (13 steps) and the ten goroutines with their stop conditions are listed
+- [ ] The six subcommands are listed, with the audit entry each console command writes (`mfa_reset`, `account_unlock`)
 
 ## Open questions
 
-> [!question] `run` is not covered by any test. The order of the start-up steps is stated in [[runtime-and-processes]] from the code. No test pins that order.
+> [!question] No test pins the order of the start-up steps beyond the first refusal. `TestRun_ShortSessionSecretRefusesBeforeMigrating` pins that the at-rest key is derived before the migrations (#736), and `TestSecretsAtRest_StoresAreWiredWithTheKey` reads `main.go` for the key wiring; nothing else calls `run`. The order is stated above and in [[runtime-and-processes]] from the code.

@@ -4,10 +4,11 @@ type: package
 area: code-map
 owner_area: backend
 status: draft
-verified_at: e732b69b64130313d8a4959069e1ff855a217956
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/reputation/**
+  - backend/internal/server/reputation.go
 design_sections:
   - "Reputation lookup"
   - "Attachment scanning"
@@ -49,12 +50,15 @@ The rule the package exists for is that an absence never reads as safety. Only a
 | `HashLink` | func | The VirusTotal report link for a hash. It sends nothing from this server (src: backend/internal/reputation/worst.go#HashLink). |
 | `Service` | type | One provider with its store, budget, refresh interval, deadline and singleflight group (src: backend/internal/reputation/service.go#Service). |
 | `NewService` | func | Builds a `Service` (src: backend/internal/reputation/service.go#NewService). |
+| `Store` | interface | The verdict cache: `Get` and `Put` keyed by hash and provider; `Get` returns `ErrNotCached` on a miss (src: backend/internal/reputation/service.go#Store). |
+| `ManualRefreshFloor` | const | 7 days, the shortest gap between two staff re-checks of one hash (src: backend/internal/reputation/service.go#ManualRefreshFloor). |
+| `Service.Provider` | method | The provider's name, so a caller holding several services can attribute each answer (src: backend/internal/reputation/service.go#Service.Provider). |
 | `Service.GetOrLookup` | method | Returns the cached verdict, or asks the provider when there is none or the stored one is past its interval (src: backend/internal/reputation/service.go#Service.GetOrLookup). |
 | `Service.Refresh` | method | A person's re-check. It refuses within `ManualRefreshFloor` (7 days), for a detection or a known file, and when nothing is cached (src: backend/internal/reputation/service.go#Service.Refresh). |
 | `Service.doLookup` | method | Spends budget, makes the call under the deadline, refuses a state outside the six, and writes the verdict unless it is `unavailable` (src: backend/internal/reputation/service.go#Service.doLookup). |
 | `Budget` | type | Per-provider allowances in memory, daily or hourly, and per minute for VirusTotal (src: backend/internal/reputation/budget.go#Budget). |
 | `Budget.Spend` | method | Takes one lookup, or returns `ErrRateLimited` (within the hour or minute) or `ErrQuotaExceeded` (the day) (src: backend/internal/reputation/budget.go#Budget.Spend). |
-| `ErrTooSoon`, `ErrDetectionIsFinal`, `ErrNotCached`, `ErrRateLimited`, `ErrQuotaExceeded`, `ErrDeadlinePassed` | var | The refusals a caller can tell apart (src: backend/internal/reputation/service.go#ErrTooSoon) (src: backend/internal/reputation/client.go#ErrRateLimited). |
+| `ErrTooSoon`, `ErrDetectionIsFinal`, `ErrNotCached`, `ErrRateLimited`, `ErrQuotaExceeded`, `ErrNoAPIKey`, `ErrDeadlinePassed` | var | The refusals a caller can tell apart. `ErrDetectionIsFinal` is returned for a `known` verdict as well as a detection (src: backend/internal/reputation/service.go#ErrTooSoon) (src: backend/internal/reputation/service.go#ErrDetectionIsFinal) (src: backend/internal/reputation/client.go#ErrRateLimited) (src: backend/internal/reputation/client.go#ErrNoAPIKey). |
 | `NewVirusTotal`, `NewMetaDefender`, `NewPolySwarm`, `NewCIRCL` | func | The four provider constructors (src: backend/internal/reputation/virustotal.go#NewVirusTotal) (src: backend/internal/reputation/metadefender.go#NewMetaDefender) (src: backend/internal/reputation/polyswarm.go#NewPolySwarm) (src: backend/internal/reputation/circl.go#NewCIRCL). |
 
 ### The six states and where each comes from
@@ -67,6 +71,22 @@ The rule the package exists for is that an absence never reads as safety. Only a
 | `detected` | At least one engine flagged the file (the same two functions). |
 | `known` | A named feed lists the hash. PolySwarm needs at least one feed name (src: backend/internal/reputation/polyswarm.go#psVerdict). CIRCL returns `known` for any record and attributes its feeds (src: backend/internal/reputation/circl.go#CIRCL.Lookup). |
 | `unavailable` | Transport failure, rate limit, quota, bad key, unexpected status, or a provider state outside the six. Never cached (src: backend/internal/reputation/service.go#Service.doLookup). |
+
+### CIRCL: what is read and what is not
+
+- `CIRCL` needs no key and sends no credential header (the shared client's `get` is called with an empty header name). Its client timeout is 3 seconds (`clTimeout`), where the other three use 15 seconds, so a CIRCL outage degrades to `unavailable` instead of holding a ticket page open (src: backend/internal/reputation/circl.go#clTimeout) (src: backend/internal/reputation/client.go#newClient).
+- `Lookup` refuses a value that is not 64 hexadecimal characters before it asks (`unavailable`), because CIRCL's own validation is looser and answers 404 for a malformed hash. A 400 from CIRCL is `unavailable`, not `unseen`, and so is any status other than 200, 404 or 400 (src: backend/internal/reputation/circl.go#validSHA256) (src: backend/internal/reputation/circl.go#CIRCL.Lookup).
+- A 200 is `known` only when the record names at least one catalogue. The feeds are `db`, `source` and the object form of `ProductCode.ProductName`, in that order (the order is the ranking), de-duplicated, empties dropped. A record with no name at all is `unavailable`, because `known` is final and an unattributed one would never be re-checked (src: backend/internal/reputation/circl.go#clFeeds) (src: backend/internal/reputation/circl.go#clVerdict).
+- Two fields of the real response are deliberately not decoded: `KnownMalicious` (it means these bytes have appeared in MalShare, and the files carrying it include `jquery-1.12.4.min.js`) and `hashlookup:trust` (a breadth counter: it starts at 50, adds 5 per parent archive, subtracts 20 for `KnownMalicious` and is capped at 100, so EICAR scores 100). Neither may change a verdict. This is a recorded architecture decision (doc: .claude/CLAUDE.md, section "Recorded architecture decisions") (src: backend/internal/reputation/circl.go#clRecord).
+- `LinkURL` is empty for CIRCL because it has no per-hash web page, and `HashLink` always points at VirusTotal's public report page whatever is enabled (src: backend/internal/reputation/circl.go#CIRCL.LinkURL) (src: backend/internal/reputation/worst.go#HashLink).
+- `NewCIRCL` takes only options, no key (src: backend/internal/reputation/circl.go#NewCIRCL).
+
+### The shared HTTP client
+
+- Each provider embeds `client`: one `http.Client` with a 15-second timeout, and `CheckRedirect` returning `http.ErrUseLastResponse`, so a redirect is never followed (a custom key header would travel with it) and the body fails to decode as `unavailable` (src: backend/internal/reputation/client.go#newClient).
+- The key goes in a header (`x-apikey` for VirusTotal, `apikey` for MetaDefender, `Authorization` for PolySwarm), never the URL, and no error text carries it. At most 1 MiB of body is read (`maxBody`) (src: backend/internal/reputation/client.go#client.get).
+- A provider built with an empty key returns `unavailable` wrapping `ErrNoAPIKey` without a request (src: backend/internal/reputation/virustotal.go#VirusTotal.Lookup).
+- `WithBaseURL` points a provider at another origin for tests; it is not wired to a setting and must not be without going through `internal/safehttp` (src: backend/internal/reputation/client.go#WithBaseURL).
 
 ### Expiry and refresh
 
@@ -82,6 +102,8 @@ The constants are in `reputation/budget.go`: `virusTotalDailyLimit` (500), `viru
 ## Who calls it
 
 - `internal/server` builds one `Service` per enabled provider ((src: backend/internal/server/reputation.go#Server.reputationServices), which builds through (src: backend/internal/server/reputation.go#Server.buildReputationServices)) with the server's `Budget` ((src: backend/internal/server/server.go#New), `repBudget: reputation.NewBudget()`). The provider constructors are chosen in (src: backend/internal/server/handler_attachments.go#Server.newReputationProvider).
+- `internal/server` stamps every request with a shared lookup deadline of 5 seconds (`reputationRequestBudget`) in the `reputationDeadline` middleware and caches the built services for the life of the request, so one page render asking many providers about many attachments is bounded in total. The middleware is installed for every route (src: backend/internal/server/reputation.go#reputationDeadline) (src: backend/internal/server/reputation.go#reputationRequestBudget) (src: backend/internal/server/server.go#Server.buildRouter). The server reads the provider toggles, keys and refresh interval from the settings on each request, builds a `Service` for a provider only when `CanLookup` allows it, and shares one `Budget` and one `singleflight.Group` across every service for the life of the process (`repBudget`, `repGroup`) (src: backend/internal/server/reputation.go#Server.buildReputationServices).
+- `cmd/server` wires the store with `server.WithReputationLookup(repStore)`, and a test passes `reputation.WithBaseURL` through the same option (src: backend/internal/server/server.go#WithReputationLookup).
 - `internal/server` calls `Service.GetOrLookup`, `Worst` and `Recheckable` when it renders a verdict (`server/reputation.go`), and `Service.Refresh` for the manual re-check and `HashLink` for the report link (`server/handler_attachments.go`).
 - `internal/database/reputationstore` implements `Store`.
 
@@ -94,11 +116,16 @@ The package's tests do not need a database; they use fake providers and stores. 
 - (test: backend/internal/reputation/budget_test.go#TestBudget_ARefusedLookupDoesNotSpendTheDailyAllowance): a refused lookup does not use the daily allowance.
 - (test: backend/internal/reputation/budget_circl_test.go#TestBudget_CIRCLIsMeteredEvenThoughNobodyPublishesALimit) (test: backend/internal/reputation/budget_polyswarm_test.go#TestBudget_PolySwarmAllowsSixtyLookupsAnHour): the hourly meters.
 - (test: backend/internal/reputation/redirect_test.go#TestProviders_DoNotFollowARedirect): a provider's redirect is not followed.
-- (test: backend/internal/reputation/metadefender_test.go#TestMetaDefender_Lookup_States) (test: backend/internal/reputation/metadefender_test.go#TestMetaDefender_Lookup_TheTwo404sDoNotCollapse) (line 188) is the second pin; its body was not read.
+- (test: backend/internal/reputation/metadefender_test.go#TestMetaDefender_Lookup_States) (test: backend/internal/reputation/metadefender_test.go#TestMetaDefender_Lookup_TheTwo404sDoNotCollapse): the MetaDefender state table, and the two 404 codes (404003 `unseen`, 404011 `unscanned`) staying apart.
 - (test: backend/internal/reputation/canlookup_test.go#TestCanLookup) (test: backend/internal/reputation/displayname_test.go#TestDisplayName): the key rule and the names.
 - (test: backend/internal/reputation/circl_test.go#TestCIRCL_NeverClaimsAScanHappened) (test: backend/internal/reputation/circl_test.go#TestCIRCL_RefusesAMalformedHashWithoutAsking): CIRCL's `known` is not a scan.
+- (test: backend/internal/reputation/circl_test.go#TestCIRCL_KnownMaliciousIsNotADetection) (test: backend/internal/reputation/circl_test.go#TestCIRCL_TrustScoreDoesNotChangeTheVerdict): a record carrying `KnownMalicious` is still `known` with no detections, and `hashlookup:trust` of 0, 20, 50 or 100 changes nothing.
+- (test: backend/internal/reputation/circl_test.go#TestCIRCL_ARecordWithNoNameBehindItIsNotKnown) (test: backend/internal/reputation/circl_test.go#TestCIRCL_AHungServiceGivesUpQuickly) (test: backend/internal/reputation/circl_test.go#TestCIRCL_FailuresAreUnavailable): a record with no catalogue name is `unavailable`, the 3-second CIRCL timeout, and a 400 or a 5xx is `unavailable`.
+- (test: backend/internal/reputation/known_test.go#TestKnown_NeverExpires) (test: backend/internal/reputation/known_feeds_test.go#TestKnown_WithNoFeedIsNotKnown): a `known` verdict is never re-fetched, and a `known` answer with no feed is not `known`.
+- (test: backend/internal/reputation/singleflight_cancel_test.go#TestGetOrLookup_OneCallersCancellationDoesNotAbortAnotherLiveCallers) (test: backend/internal/reputation/deadline_put_test.go#TestService_AVerdictInsideTheBudgetIsStillCached): the detached context under `Group.Do`, and the cache write using the caller's context rather than the deadline-bound one.
+- (test: backend/internal/reputation/worst_test.go#TestWorst_TheOrdering) (test: backend/internal/reputation/worst_test.go#TestRecheckable): the severity order and the re-check predicate.
 
-No test in this package was run for this note.
+No test in this package was run for this note. The edits to `budget_test.go`, `polyswarm_test.go` and `reputation_test.go` since the old pin only reword comments (the retired `attachment_reputation_provider` setting became "the per-provider reputation settings").
 
 ## Chapters it serves
 

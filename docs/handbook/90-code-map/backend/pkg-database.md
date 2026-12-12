@@ -3,7 +3,7 @@ title: "Package database"
 type: package
 area: code-map
 status: draft
-verified_at: 77ea943e4f5d8972c9df203dafea4d00cc39ee6a
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 owner_area: backend
 code_sources:
@@ -58,6 +58,7 @@ The core package opens the Postgres pool, runs the embedded migrations, and prov
 | `NewSecretStore` | func | Builds a `SecretStore` on the queries. (src: backend/internal/database/secretstore.go#NewSecretStore) |
 | `SecretStore.InsertIfAbsent` | method | Inserts a named secret, doing nothing when the name exists. (src: backend/internal/database/secretstore.go#SecretStore.InsertIfAbsent) |
 | `SecretStore.Get` | method | Reads a named secret. (src: backend/internal/database/secretstore.go#SecretStore.Get) |
+| `StorableText` | func | Reports whether a string can be compared with a Postgres text column: valid UTF-8 and no NUL byte (Postgres refuses it with SQLSTATE 22021). A lookup by a key that fails it matches no row, so a caller answers its ordinary miss and does not send it to the database. Used by the OIDC, passkey-name, settings and SSO handlers, `ticketstore` and `authstore` (#747, #749) (src: backend/internal/database/convert.go#StorableText) (test: backend/internal/database/convert_text_test.go#TestStorableText). |
 | `NullUUID`, `NullString`, `NullBool`, `NullTime`, `NullInt64` | funcs | Convert a pointer to the `sql.Null*` type; a nil pointer becomes an invalid value. (src: backend/internal/database/convert.go#NullUUID) (src: backend/internal/database/convert.go#NullString) (src: backend/internal/database/convert.go#NullBool) (src: backend/internal/database/convert.go#NullTime) (src: backend/internal/database/convert.go#NullInt64) |
 | `UUIDPtr`, `StringPtr`, `BoolPtr`, `TimePtr`, `Int64Ptr` | funcs | The reverse: an invalid `sql.Null*` becomes nil. (src: backend/internal/database/convert.go#UUIDPtr) (src: backend/internal/database/convert.go#StringPtr) (src: backend/internal/database/convert.go#BoolPtr) (src: backend/internal/database/convert.go#TimePtr) (src: backend/internal/database/convert.go#Int64Ptr) |
 | `dbretry.Attempts` | const | How many times a retryable write is tried: 3. (src: backend/internal/database/dbretry/dbretry.go#Attempts) |
@@ -68,9 +69,20 @@ The core package opens the Postgres pool, runs the embedded migrations, and prov
 ## Who calls it
 
 - `cmd/server/main.go` calls `MigrateReport` (with `MigrateURL`), `New`, and `NewSecretStore`. The resolution of the JWT key reads the secret store. (src: backend/cmd/server/main.go#run)
-- `cmd/server/unlock.go`, `resetfactors.go`, `secrets.go` and `prepare_reply_search.go` call `New`; the last also calls `ReplySearchSchemaSQL`.
+- `cmd/server/unlock.go`, `resetfactors.go`, `secrets.go` and `prepare_reply_search.go` call `New` (as `go-help-desk-cli`); the last also calls `ReplySearchSchemaSQL`.
 - `internal/testutil` calls `New`, `Migrate` and `MigrationFiles` to build the test databases. (src: backend/internal/testutil/testdb.go#NewDB)
-- The store packages call `InTx`, `InSnapshot`, `LockForFactorWrite` and the converters. Nine store packages and `txrunner` import `dbretry`; see [[pkg-database-stores]].
+- The store packages call `InTx`, `InSnapshot`, `LockForFactorWrite`, `LockForCredentialWrite` and the converters. Eleven store packages (`adminstore`, `authstore`, `categorystore`, `connectionstore`, `customfieldstore`, `emailtemplatestore`, `groupstore`, `outboxstore`, `passwordresetstore`, `siteiconstore`, `userstore`) and `txrunner` import `dbretry` (non-test files, counted with `grep` at the pinned sha); see [[pkg-database-stores]].
+- `internal/server` handlers call `StorableText` to refuse a NUL byte or invalid UTF-8 in a caller's text as a real client error before it reaches a query (src: backend/internal/server/handler_passkeys.go#Server.handlePasskeyRegisterFinish).
+
+## Migrations
+
+The embedded directory `backend/internal/database/migrations/` holds 160 files: 80 migrations, each as `NNNNNN_name.up.sql` and `NNNNNN_name.down.sql`. The numbers run from `000001` to `000081` with `000048` absent, so 81 numbers minus one gap is 80 (counted with `ls` at the pinned sha; every up file has a down file). `golang-migrate` records only the version number, so a gap is harmless but a number is never reused. The highest version is what `latestVersion` returns, and a database above it is refused (Rule 4a). The history and conventions are in [[migration-history]] and [[schema-conventions]]; the three migrations added since the earlier pin are:
+
+- `000079_ticket_ccs`: the copy recipients. Tables `ticket_ccs` and `ticket_cc_optouts`; `guest_access_tokens` gains `cc_id` and `revoked_at` (a composite foreign key to `ticket_ccs(id, ticket_id)`, so a copy's link cannot name another ticket's copy row); `ticket_replies` and `attachments` gain `cc_id` and `cc_email` (and replies `by_cc`), and `password_reset_tokens` gains `sent_to` (#737). The down file reverses it (test: backend/internal/database/migration_000079_ticket_ccs_test.go#TestMigration000079_UpDownUp).
+- `000080_retired_beta_keys`: deletes four settings keys that were added and retired inside the 1.3.0 beta (`attachment_vt_lookup`, `attachment_vt_api_key`, `attachment_reputation_provider`, `attachment_reputation_api_key`). Its down file restores nothing, because a deleted (possibly sealed) value cannot be restored; running it up again deletes nothing (#738) (test: backend/internal/database/migration_000080_retired_keys_test.go#TestMigration080_DeletesRetiredBetaKeysOnly).
+- `000081_group_archive`: adds `groups.active BOOLEAN NOT NULL DEFAULT TRUE` and replaces the foreign key `tickets.assignee_group_id` to `groups(id)` (was `ON DELETE SET NULL`) with `ON DELETE RESTRICT`, so a group a ticket points at cannot be deleted, only archived (#748). The up file scans `tickets` once under lock at start-up. The down file puts `SET NULL` back and drops the column (test: backend/internal/database/migration_000081_group_archive_test.go#TestMigration081_GroupsActiveAndRestrict).
+
+`ReplySearchSchemaSQL` reads `000062_reply_search.up.sql` from the embedded files for the `prepare-reply-search` command. 26 test files named `migration_0000NN_*_test.go` pin individual migrations; they need Postgres.
 
 ## Rules
 
@@ -88,6 +100,7 @@ The core package opens the Postgres pool, runs the embedded migrations, and prov
 11. `LockForFactorWrite` treats `sql.ErrNoRows` from the lock query as "session ended" and returns false with no error. Any other error is wrapped as `locking account`. (src: backend/internal/database/tx.go#LockForFactorWrite)
 12. `SecretStore.InsertIfAbsent` is a no-op on an existing name (the query uses `ON CONFLICT (name) DO NOTHING`). (src: backend/internal/database/secretstore.go#SecretStore.InsertIfAbsent) (src: backend/queries/instance_secrets.sql:2) (test: backend/internal/database/secretstore_test.go#TestSecretStore_InsertIfAbsentAndGet)
 13. The converters map a nil pointer to an invalid `sql.Null*` and back. (src: backend/internal/database/convert.go#NullString) (src: backend/internal/database/convert.go#StringPtr)
+13a. `StorableText` is true for the empty string, ASCII and multi-byte UTF-8, and false for a string that holds a NUL byte (at the start, the end or the middle) or is not valid UTF-8. (src: backend/internal/database/convert.go#StorableText) (test: backend/internal/database/convert_text_test.go#TestStorableText)
 14. `dbretry.IsRetryable` matches only SQLSTATE `40P01` and `40001`. Any other error, including a wrapped one that is not a `PgError`, is not retryable. (src: backend/internal/database/dbretry/dbretry.go#IsRetryable) (test: backend/internal/database/dbretry/dbretry_test.go#TestIsRetryable)
 15. `dbretry.Do` runs the function at most `Attempts` (3) times. It returns the first error that is not retryable, the error of the last attempt, or the context error if the pause is cancelled. (src: backend/internal/database/dbretry/dbretry.go#Do) (test: backend/internal/database/dbretry/dbretry_test.go#TestDo_Attempts) (test: backend/internal/database/dbretry/dbretry_test.go#TestDo_ACancelledContextStopsTheRetries)
 16. `dbretry.Do` uses `Pause` between attempts when the caller passes a nil pause. The pause is random between 10 and 50 ms. (src: backend/internal/database/dbretry/dbretry.go#Pause)
@@ -100,7 +113,7 @@ The core package opens the Postgres pool, runs the embedded migrations, and prov
 > [!question] No test pins this. The function has a branch for `pgx5://` by falling through, and no test passes that form.
 
 2. A database that is already at the latest version: `From` and `To` are equal, and the result says no migrations were needed. (test: backend/internal/database/migrate_report_test.go#TestMigrateReport_SaysWhatRan)
-2a. A database whose schema is newer than the build's highest migration (for example a 1.2 build on a 78 schema): refused before anything runs (Rule 4a). (test: backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceRefusesNewerSchema)
+2a. A database whose schema is newer than the build's highest migration (for example a build whose newest migration is 80, on a database at 81): refused before anything runs (Rule 4a). (test: backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceRefusesNewerSchema)
 3. A dirty database: `MigrateReport` refuses to run. (test: backend/internal/database/migrate_report_test.go#TestMigrateReport_RefusesADirtyDatabase)
 4. A deadlock (`40P01`) on the first attempt and success on the second: `Do` returns nil. (test: backend/internal/database/dbretry/dbretry_test.go#TestDo_Attempts)
 5. A context cancelled during the pause: `Do` returns the context error, not the last database error. (test: backend/internal/database/dbretry/dbretry_test.go#TestDo_ACancelledContextStopsTheRetries)
@@ -172,7 +185,7 @@ Not applicable: the package writes no events and no audit entries.
 - `backend/internal/database/migrate_report_test.go#TestMigrateReport_NewDatabaseStartsFromZero`: a new database reports 0.
 - `backend/internal/database/migrate_report_test.go#TestMigrateReport_OnlyTheReplicaThatMigratedSaysSo`: concurrent replicas; only the one that applied the migrations reports a change.
 - `backend/internal/database/migrate_report_test.go#TestMigrateReport_RefusesADirtyDatabase`: a dirty database is refused and the error says dirty, without the caller's prefix.
-- `backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceRefusesNewerSchema`: a set of files up to 77 refuses a database at 78, and the message names both versions.
+- `backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceRefusesNewerSchema`: a set of files up to 80 refuses a database at 81 (the migration directory holds up to 81), and the message names both versions.
 - `backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceAcceptsItsOwnSchema`: the embedded files start and re-run on their own schema.
 - `backend/internal/database/db_test.go#TestNew_SetsApplicationName`: `application_name` is the `appName` argument (needs Postgres).
 - `backend/internal/database/migration_000078_secrets_at_rest_test.go#TestMigration078_DownRefusesWhileSealed`: the down migration refuses while a secret is sealed (needs Postgres; the body is cited, not run here).
@@ -182,8 +195,11 @@ Not applicable: the package writes no events and no audit entries.
 - `backend/internal/database/secretstore_test.go#TestSecretStore_InsertIfAbsentRaceCondition`: concurrent inserts (name only; body not read for this note).
 - `backend/internal/database/secretstore_test.go#TestResolveJWTSecret_AgainstRealStore_SurvivesRestart`: the JWT key survives a restart (name only; body not read for this note).
 - `backend/internal/database/dbretry/dbretry_test.go#TestIsRetryable`, `#TestDo_Attempts`, `#TestDo_ACancelledContextStopsTheRetries`: the retry rule.
+- `backend/internal/database/convert_text_test.go#TestStorableText`: six cases (empty, ASCII, multi-byte UTF-8, a trailing NUL, a NUL in the middle, a byte that is not UTF-8).
+- `backend/internal/database/secretstore_test.go#TestSecretStore_CheckConstraint`: a name outside the allowed list is refused by the table's CHECK.
+- The `database` test directory holds 113 `_test.go` files in all (counted at the pinned sha), most of them store and migration tests that need Postgres; the ones cited here are the ones that pin the core package.
 
-Only the `dbretry` tests are DB-free; the others need Postgres and are cited by body or name as marked. The converters have no test (Rule 13).
+Only the `dbretry` tests and `TestStorableText` are DB-free; the others need Postgres (they use `testutil.NewDB` or `dbenv.URL`, so they skip without a database, or fail under `CI=true` unless the job sets `TEST_DATABASE_OPTIONAL=1`; see [[pkg-testutil]]). The nullable converters have no test (Rule 13).
 
 ## Rebuild checklist
 
@@ -202,6 +218,6 @@ Only the `dbretry` tests are DB-free; the others need Postgres and are cited by 
 
 ## Open questions
 
-> [!question] The converters in `convert.go` have no test. Their behaviour (nil to invalid, and back) is read from the code only. (src: backend/internal/database/convert.go#NullString)
+> [!question] The nullable converters in `convert.go` (`Null*` and `*Ptr`) have no test. Their behaviour (nil to invalid, and back) is read from the code only. (src: backend/internal/database/convert.go#NullString)
 
 > [!question] `dbretry.Attempts` is documented as three because a third abort in a row is "a lock-order bug, and it is returned". Whether any caller should treat a third abort differently is not stated. (src: backend/internal/database/dbretry/dbretry.go#Attempts)

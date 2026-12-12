@@ -3,7 +3,7 @@ title: "Package config"
 type: package
 area: code-map
 status: draft
-verified_at: e732b69b64130313d8a4959069e1ff855a217956
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 owner_area: backend
 code_sources:
@@ -55,10 +55,11 @@ The package reads the process environment into one `Config` struct, checks a sho
 
 ## Who calls it
 
-- `cmd/server` (`main.go`, `unlock.go`, `resetfactors.go`, `jwtsecret.go`) calls `Load` and reads the fields it needs. `resolveJWTSecret` also calls `IsExampleSecret`. (src: backend/cmd/server/main.go#run) (src: backend/cmd/server/jwtsecret.go#resolveJWTSecret)
+- `cmd/server` (`main.go`, `unlock.go`, `resetfactors.go` and `secrets.go`) calls `Load` and reads the fields it needs; the `rotate-secrets`, `adopt-secrets-key` and `unseal-secrets` commands read `SessionSecret` from it, and `SESSION_SECRET_PREVIOUS` is read there with `os.Getenv`, not through `Config`. `resolveJWTSecret` also calls `IsExampleSecret`. (src: backend/cmd/server/main.go#run) (src: backend/cmd/server/secrets.go#secretsCommand) (src: backend/cmd/server/jwtsecret.go#resolveJWTSecret)
 - `internal/server` reads the fields it needs: the throttle delay, the trusted proxies, the rate limits, the setup token, the JWT secret and `BaseURL`. (src: backend/internal/server/server.go#New)
 - `internal/server/notify` (`EmailDispatcher`) is built from the whole `Config` and reads the base URL and the SMTP fields. (src: backend/internal/server/notify/email.go#NewEmailDispatcher) (src: backend/internal/server/notify/email.go#smtpOptionsFor)
-- At start, `cmd/server` calls `EmailStatus` to log the email state, `InsecureSecrets` to log the placeholder names, and `LogLevel` to set the log level. (src: backend/cmd/server/main.go#run)
+- At start, `run` parses `LogLevel` (an invalid value logs a warning and falls back to info), logs a notice when `APP_ENV` is present in the environment because it has no effect (`appEnvNotice`), checks `AttachmentDir` is writable, logs the names from `InsecureSecrets` at ERROR, and logs `EmailStatus` at warning when misconfigured and at info otherwise. (src: backend/cmd/server/main.go#run) (src: backend/cmd/server/main.go#appEnvNotice)
+- `internal/server` returns `InsecureSecrets()` in the admin security-warnings answer. (src: backend/internal/server/handler_admin_settings.go#Server.handleGetSecurityWarnings)
 
 ## Rules
 
@@ -80,7 +81,8 @@ The package reads the process environment into one `Config` struct, checks a sho
 14. `EmailEnabled` is true only when both `SMTP_HOST` and `SMTP_FROM` are non-empty. `EmailStatus` says `email enabled` in that case. When exactly one of the two is set it reports a misconfiguration; when neither is set it reports a choice, not a mistake. (src: backend/internal/config/config.go#Config.EmailStatus) (test: backend/internal/config/email_status_test.go#TestEmailStatus) (test: backend/internal/config/config_test.go#TestConfig_EmailEnabled)
 15. `InsecureSecret` returns true for an empty string, for an exact example value (case-insensitive, trimmed), and for any string that contains one of the markers `change-me`, `changeme`, `insecure`, `example` or `placeholder`. (src: backend/internal/config/insecure.go#InsecureSecret) (test: backend/internal/config/insecure_test.go#TestInsecureSecret_Placeholders) (test: backend/internal/config/insecure_test.go#TestInsecureSecret_AcceptsRealSecrets)
 16. `InsecureSecrets` names `SESSION_SECRET` when `InsecureSecret` is true for it. It names `JWT_SECRET` only when the value is at least 32 bytes, is not an exact example, and passes `InsecureSecret`. It returns names, never values. (src: backend/internal/config/insecure.go#Config.InsecureSecrets) (test: backend/internal/config/insecure_test.go#TestConfig_InsecureSecrets_NamesNotValues) (test: backend/internal/config/insecure_test.go#TestConfig_InsecureSecrets_ExampleJWTSecretIsDiscardedNotFlagged) (test: backend/internal/config/insecure_test.go#TestConfig_InsecureSecrets_LongPlaceholderJWTSecretIsFlagged) (test: backend/internal/config/insecure_test.go#TestConfig_InsecureSecrets_ShortPlaceholderJWTSecretIsNotFlagged)
-17. `Load` refuses a negative `AUTH_RATE_LIMIT_PER_MINUTE`, as it does the other rate-limit variables; `0` is the documented off. (src: backend/internal/config/config.go#Load)
+17. `Load` refuses a negative `AUTH_RATE_LIMIT_PER_MINUTE`, as it does the other rate-limit variables (#741); `0` is the documented off. The message names the variable and says 0 turns off the sign-in count and tarpit and every per-address form budget. (src: backend/internal/config/config.go#Load) (test: backend/internal/config/config_test.go#TestLoad_AuthRateLimitPerMinuteRefusesNegative)
+18. `AUTH_RATE_LIMIT_PER_MINUTE` is the one figure behind the sign-in failure count and its tarpit, the wrong-current-password count (the change-password form and `/me/reauth`), and every per-address budget that shares it: signup, verify-email GET and POST, the guest form, guest field lookup, guest follow-up, guest resend, forgot-password with the sign-in mail, and reset-password. (src: backend/internal/config/config.go#Config.AuthRateLimitPerMinute)
 
 ## Edge cases
 
@@ -112,6 +114,8 @@ The package reads the process environment into one `Config` struct, checks a sho
 
 > [!question] No test pins this. `IsDevelopment` is a case-sensitive comparison, and no test uses a different case.
 
+17. `AUTH_RATE_LIMIT_PER_MINUTE` set to `-1` or `-10`: refused, naming the variable. `0` and `25`: accepted. (test: backend/internal/config/config_test.go#TestLoad_AuthRateLimitPerMinuteRefusesNegative)
+
 ## Flows
 
 ```mermaid
@@ -120,13 +124,14 @@ flowchart TB
     ep -->|"missing required or bad value"| err["Load returns error"]
     ep --> extra{"extra checks"}
     extra -->|"AUTH_THROTTLE_DELAY <= 0 and not GHD_ALLOW_ZERO_AUTH_THROTTLE=1"| err
+    extra -->|"AUTH_RATE_LIMIT_PER_MINUTE < 0"| err
     extra -->|"ACTOR_RATE_LIMIT_PER_MINUTE < 0"| err
     extra -->|"SETUP_TOKEN 1 to 15 bytes"| err
     extra -->|"OAUTH_RATE_LIMIT_PER_MINUTE < 0"| err
     extra -->|"all pass"| cfg["*Config returned to cmd/server"]
 ```
 
-The order of checks inside `Load` after envconfig: the throttle delay, the actor limit, the setup token, then the OAuth limit. The first failure is returned. Drawn from `Load`. (src: backend/internal/config/config.go#Load)
+The order of checks inside `Load` after envconfig: the throttle delay, the sign-in limit, the actor limit, the setup token, then the OAuth limit. The first failure is returned. Drawn from `Load`. (src: backend/internal/config/config.go#Load)
 
 ## Interfaces
 
@@ -151,9 +156,9 @@ Every variable the package reads. The default is the struct tag, and empty means
 | `DATABASE_URL` | required | `DatabaseURL` | the Postgres connection |
 | `HTTP_PORT` | 8080 | `HTTPPort` | the listen port (`:N` on all interfaces) |
 | `BASE_URL` | required | `BaseURL` | the public base URL; the server uses it for cookies, the origin guard, OIDC and SAML URLs, and email links |
-| `AUTH_RATE_LIMIT_PER_MINUTE` | 10 | `AuthRateLimitPerMinute` | the sign-in failure count and every per-address form budget, a minute; 0 off; negative refused |
+| `AUTH_RATE_LIMIT_PER_MINUTE` | 10 | `AuthRateLimitPerMinute` | the figure behind the sign-in failure count and tarpit, the wrong-current-password count and every per-address form budget (Rule 18), a minute; 0 off; negative refused |
 | `AUTH_THROTTLE_DELAY` | 1s | `AuthThrottleDelay` | the wait before a password check for an account over its budget; must be positive unless the test switch is set |
-| `OAUTH_RATE_LIMIT_PER_MINUTE` | 600 | `OAuthRateLimitPerMinute` | requests a minute to `/oauth/token` from one address; 0 off; negative refused |
+| `OAUTH_RATE_LIMIT_PER_MINUTE` | 600 | `OAuthRateLimitPerMinute` | requests a minute to the MCP connection endpoint `/oauth/token` from one address (an IPv6 address counts as its /64); 0 off; negative refused. `/api/v1/auth/oauth/token` has no limit by design |
 | `ACTOR_RATE_LIMIT_PER_MINUTE` | 300 | `ActorRateLimitPerMinute` | authenticated writes and MCP calls per account per minute; 0 off; negative refused |
 | `TRUSTED_PROXIES` | empty | `TrustedProxies` | the reverse proxies whose `X-Forwarded-For` is read |
 | `SETUP_TOKEN` | empty | `SetupToken` | required by `POST /setup` when set; 16 characters minimum |
@@ -173,7 +178,9 @@ Every variable the package reads. The default is the struct tag, and empty means
 
 The struct has 21 `envconfig` tags, which is the count of variables the decoder reads (counted by grep on `envconfig:"` in `config.go`). The table above has 22 rows because `GHD_ALLOW_ZERO_AUTH_THROTTLE` is read directly. The settings-keys and env-vars notes link here for each variable.
 
-The field comments say 0 switches the limit off. `Load` does not check the login or signup limit (Rule 17), so a negative value reaches the limiter unchecked. The limiter's handling of zero and negative values is outside this package. (src: backend/internal/config/config.go#Config.AuthRateLimitPerMinute)
+The field comments say 0 switches each limit off, and `Load` refuses a negative value for all three rate-limit variables (Rules 5, 6 and 17), so a negative number never reaches the limiter. The limiter treats any limit at or below zero as unlimited, which is why a typo is refused. (src: backend/internal/config/config.go#Config.AuthRateLimitPerMinute) (src: backend/internal/ratelimit/ratelimit.go#Limiter.TakeWithLimit)
+
+`SESSION_SECRET_PREVIOUS` is read by `cmd/server` with `os.Getenv` for the `rotate-secrets` command only, and `GHD_ALLOW_ZERO_AUTH_THROTTLE` is read by `Load` with `os.Getenv`; neither is a `Config` field.
 
 ## Events and audit
 
@@ -192,6 +199,8 @@ Not applicable: the package writes no events and no audit entries.
 - `backend/internal/config/config_test.go#TestLoad_Defaults`: the defaults for `HTTP_PORT`, `SMTP_PORT`, `ATTACHMENT_DIR`, `APP_ENV`, `SLA_ENABLED` and `OAUTH_RATE_LIMIT_PER_MINUTE`.
 - `backend/internal/config/config_test.go#TestLoad_OAuthRateLimitPerMinute`: a value of 1200 is read.
 - `backend/internal/config/config_test.go#TestLoad_AuthThrottleDelay`: accepted and refused values, and the test switch.
+- `backend/internal/config/config_test.go#TestLoad_AuthRateLimitPerMinuteRefusesNegative`: `-1` and `-10` refused with the variable named, `0` and `25` accepted.
+- `backend/internal/config/config_test.go#TestLoad_OAuthRateLimitPerMinuteRefusesNegative`: the same for the OAuth limit.
 - `backend/internal/config/config_test.go#TestLoad_SetupTokenMinimumLength`: 15 refused, 16 accepted.
 - `backend/internal/config/trusted_proxies_test.go#TestLoad_TrustedProxies`: list parsing, IPv6, mapped entries, and the two refusals.
 - `backend/internal/config/trusted_proxies_test.go#TestLoad_NegativeActorRateLimitIsRefused`: a negative actor limit.

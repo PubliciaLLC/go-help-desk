@@ -4,7 +4,7 @@ type: package
 area: code-map
 owner_area: backend
 status: draft
-verified_at: e732b69b64130313d8a4959069e1ff855a217956
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/ratelimit/**
@@ -38,15 +38,17 @@ It does not own the database. The `Store` is an interface, and the implementatio
 | `Store` | interface | `Take` (count one attempt, opening a window if none is live), `Refund`, `Spent` (count without counting an attempt), `Reset` (src: backend/internal/ratelimit/ratelimit.go#Store). |
 | `Count` | type | The attempt's count `N`, and the window's start and end (src: backend/internal/ratelimit/ratelimit.go#Count). |
 | `Limiter` | type | A limit, a window, a name that keeps keys apart from other limiters, a clock, and the tarpit's slots (src: backend/internal/ratelimit/ratelimit.go#Limiter). |
-| `New` | func | Returns a limiter. A limit of zero or less disables it (src: backend/internal/ratelimit/ratelimit.go#New). |
-| `Limiter.Take`, `Limiter.TakeWithLimit` | method | Counts an attempt and reports whether it is allowed, the window it was counted in, and the time until the key's window ends. `TakeWithLimit` takes the limit from the caller, for a limit an administrator can change while the server runs (src: backend/internal/ratelimit/ratelimit.go#Limiter.TakeWithLimit). |
+| `New` | func | Returns a limiter. A limit of zero or less disables it: `Allow`, `Take`, `Exceeded`, `Refund`, `Reset` and `AllowOnce` then return at once without a store call. `Refund` reads the constructor's limit, so a limiter whose real limit comes from `TakeWithLimit` is built with a nominal limit of 1 (src: backend/internal/ratelimit/ratelimit.go#New) (src: backend/internal/domain/ticket/cc_service.go#CCDeps). |
+| `Limiter.Take`, `Limiter.TakeWithLimit` | method | Counts an attempt and reports whether it is allowed, the window it was counted in, and the time until the key's window ends. `TakeWithLimit` takes the limit from the caller, for a limit an administrator can change while the server runs; a limit of zero or less allows everything without a store call (src: backend/internal/ratelimit/ratelimit.go#Limiter.TakeWithLimit). |
 | `Limiter.Allow` | method | `Take`, returning only the allowed flag (src: backend/internal/ratelimit/ratelimit.go#Limiter.Allow). |
 | `Limiter.AllowOnce` | method | Charges a queued send once per row id, even when the worker runs the row again (src: backend/internal/ratelimit/ratelimit.go#Limiter.AllowOnce). |
 | `Limiter.Refund` | method | Gives back one attempt in the window it was counted in (src: backend/internal/ratelimit/ratelimit.go#Limiter.Refund). |
 | `Limiter.Exceeded` | method | Asks whether the budget is spent, without counting (src: backend/internal/ratelimit/ratelimit.go#Limiter.Exceeded). |
 | `Limiter.Reset` | method | Clears a key after a successful authentication (src: backend/internal/ratelimit/ratelimit.go#Limiter.Reset). |
 | `Limiter.Tarpit` | method | Makes an over-budget caller wait for its turn, one at a time per key, and never refuses it (src: backend/internal/ratelimit/tarpit.go#Limiter.Tarpit). |
-| `Taken` | type | The outcome of a `Take`: `Allowed`, `Window`, `RetryAfter` (src: backend/internal/ratelimit/ratelimit.go#Taken). |
+| `Taken` | type | The outcome of a `Take`: `Allowed`, `Count` (the attempt count in the window, this attempt included; zero when the limiter is off), `Reached` (true only for the one attempt whose `Count` equals the limit, so never again in the same window and never when the limiter is off), `Window`, `RetryAfter` (src: backend/internal/ratelimit/ratelimit.go#Taken). |
+| `Limiter.Window` | method | How long a key's window lasts, as set at construction (src: backend/internal/ratelimit/ratelimit.go#Limiter.Window). |
+| `Limiter.SetClock` | method | Replaces the clock under the limiter's mutex; for tests (src: backend/internal/ratelimit/ratelimit.go#Limiter.SetClock). |
 | `onceMarkerWindow` | const | 24 hours, how long the charged-row marker is kept (src: backend/internal/ratelimit/ratelimit.go#onceMarkerWindow). |
 
 ### Behaviour the code states
@@ -56,19 +58,29 @@ It does not own the database. The `Store` is an interface, and the implementatio
 - `Tarpit` lets a caller wait at most one delay for its turn, and then holds the turn for one delay. Its doc comment says nobody waits longer than twice the delay. A caller that cannot get its turn within one delay goes ahead without a turn: it has waited one delay and does not wait a second (src: backend/internal/ratelimit/tarpit.go#Limiter.Tarpit). The slots are in memory, and a slot is removed when its last waiter leaves (src: backend/internal/ratelimit/tarpit.go#tarpitSlot). The slots are keyed by the caller's key alone, without the limiter's name, while the counts are keyed by name and key (src: backend/internal/ratelimit/tarpit.go#Limiter.Tarpit).
 - `AllowOnce` returns an error when its marker cannot be written, and the retry counts again (src: backend/internal/ratelimit/ratelimit.go#Limiter.AllowOnce).
 - `SetClock` replaces the limiter's clock; the tests use it to move the window (src: backend/internal/ratelimit/ratelimit.go#Limiter.SetClock).
+- `Reached` is `Count == limit`, where the limit is the one passed to `TakeWithLimit`. The attempt that takes the count to the limit is the only one that sees it, which lets a caller act once per window (one audit entry, not one per refused guess). The login handler uses it to write a `login_throttled` audit entry, off the response path, for an address that has an account (src: backend/internal/ratelimit/ratelimit.go#Limiter.TakeWithLimit) (src: backend/internal/server/handler_auth.go#Server.countFailedSignIn).
+- `AllowOnce` skips the charge when a marker for the row exists (`Spent` of the marker key above zero). Otherwise it takes one attempt, and if that is allowed it writes the marker with a 24-hour window, using the store's `Take` directly (src: backend/internal/ratelimit/ratelimit.go#Limiter.AllowOnce).
+- `Exceeded` is true when the count in the live window is at least the limiter's own limit; it takes no per-call limit (src: backend/internal/ratelimit/ratelimit.go#Limiter.Exceeded).
 - The limit is per key and per name. Two limiters with different names use different keys in the same store (src: backend/internal/ratelimit/ratelimit.go#Limiter.storeKey).
 
 ## Who calls it
 
 - `internal/server` constructs the limiters (src: backend/internal/server/server.go#New) (src: backend/internal/server/connections.go#Server.buildOAuthLimiters) and calls `Allow`, `Take`, `TakeWithLimit`, `Refund`, `Exceeded`, `Reset`, `AllowOnce` and `Tarpit` from the handlers (src: backend/internal/server/respond.go#allowOrRefuse) (src: backend/internal/server/respond.go#Server.tarpitIfExceeded) (src: backend/internal/server/handler_password_reset.go#allowOncePerRow).
 - `internal/middleware` takes a `*ratelimit.Limiter` in `ActorLimit` (src: backend/internal/middleware/actorlimit.go#ActorLimit).
+- `internal/domain/ticket` imports the package for the copy-recipient budgets: `CCDeps` holds four `*ratelimit.Limiter` fields (`Hourly`, `Daily`, `Staff`, `GuestDay`), and the copy writes spend and refund units through `takeCCUnit` and `refundCCUnit` (src: backend/internal/domain/ticket/cc_service.go#CCDeps) (src: backend/internal/domain/ticket/cc_service.go#takeCCUnit) (src: backend/internal/domain/ticket/cc_service.go#refundCCUnit). This is a domain package importing an infrastructure leaf, and [[layering-and-dependencies]] does not list it.
 - `internal/database/ratelimitstore` implements `Store`.
 
 ## Tests
 
-- (test: backend/internal/ratelimit/tarpit_test.go#TestTarpit_SlowsACallerAndNeverQueuesOneForLong): twelve concurrent callers over an over-budget key are each slowed by at least 90% of one delay, and the longest wait is under four delays. The bound in the test is four delays; the `Tarpit` doc comment says two. Like the other two tarpit tests it builds its limiter on `testutil.NewDB` (through `newLimiter` and `newStore`), so it needs Postgres and skips when `TEST_DATABASE_URL` is unset.
-- (test: backend/internal/ratelimit/tarpit_test.go#TestTarpit_SlowsASerialCaller) (test: backend/internal/ratelimit/tarpit_test.go#TestTarpit_DoesNothingWhenItShouldNot): the serial case and the no-op case.
-- (test: backend/internal/ratelimit/ratelimit_test.go#TestLimiter) (test: backend/internal/ratelimit/ratelimit_test.go#TestAllowOnce) (test: backend/internal/ratelimit/ratelimit_test.go#TestExceeded_DoesNotCount) (test: backend/internal/ratelimit/ratelimit_test.go#TestLimiter_StoreErrorIsAnErrorAndNotAnAllow): and the other counting tests. All but two open a database with `testutil.NewDB` and skip when `TEST_DATABASE_URL` is unset. `TestLimiter_StoreErrorIsAnErrorAndNotAnAllow` and `TestLimiter_RetryAfterIsNeverNegative` use in-memory stores (`failingStore`, `fixedStore`) and run without Postgres. They were read, not run, for this note.
+Every test in `ratelimit_test.go` that uses `newLimiter` or `newStore` opens a database with `testutil.NewDB` and a rolled-back transaction (`testutil.TxQueries`) and skips when no test database is configured (see [[pkg-testutil]]). The tests are in package `ratelimit_test` and import `internal/database/ratelimitstore` and `internal/testutil`; the package itself imports neither. They were read at the pinned sha, and they were not run for this note.
+
+- (test: backend/internal/ratelimit/tarpit_test.go#TestTarpit_SlowsACallerAndNeverQueuesOneForLong): twelve concurrent callers over an over-budget key (80 ms delay) are each slowed by at least 90% of one delay, and the longest wait is under four delays. The bound in the test is four delays; the `Tarpit` doc comment says two. Needs Postgres.
+- (test: backend/internal/ratelimit/tarpit_test.go#TestTarpit_SlowsASerialCaller): ten serial attempts at a 20 ms delay take at least nine delays.
+- (test: backend/internal/ratelimit/tarpit_test.go#TestTarpit_DoesNothingWhenItShouldNot): a limiter that is off, a zero delay and a cancelled context each return without sitting out the delay.
+- (test: backend/internal/ratelimit/ratelimit_test.go#TestLimiter) (test: backend/internal/ratelimit/ratelimit_test.go#TestLimiter_TakeWithLimitAndInjectedClock) (test: backend/internal/ratelimit/ratelimit_test.go#TestLimiter_RetryAfterIsTheTimeLeftInTheKeysWindow) (test: backend/internal/ratelimit/ratelimit_test.go#TestLimiter_EachKeyHasItsOwnWindow) (test: backend/internal/ratelimit/ratelimit_test.go#TestLimiter_CountsAreSharedThroughTheStore) (test: backend/internal/ratelimit/ratelimit_test.go#TestLimiter_NamesKeepLimitersApart): counting, windows, the per-key window, shared counts and name separation.
+- (test: backend/internal/ratelimit/ratelimit_test.go#TestExceeded_DoesNotCount) (test: backend/internal/ratelimit/ratelimit_test.go#TestAllowOnce): `Exceeded` counts nothing, and `AllowOnce` charges a row once across retries.
+- (test: backend/internal/ratelimit/ratelimit_test.go#TestLimiter_ReachedMarksTheAttemptThatTakesTheCountToTheLimit): `Count` rises by one per attempt, `Reached` is true only for the attempt that takes the count to the limit (the third of a limit of three), another key starts its own count, a limit of zero never reaches, and `Window()` returns the construction window. Needs Postgres.
+- (test: backend/internal/ratelimit/ratelimit_test.go#TestLimiter_StoreErrorIsAnErrorAndNotAnAllow) (test: backend/internal/ratelimit/ratelimit_test.go#TestLimiter_RetryAfterIsNeverNegative): these two use in-memory stores (`failingStore`, `fixedStore`) and run without Postgres.
 
 ## Chapters it serves
 

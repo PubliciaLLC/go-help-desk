@@ -4,7 +4,7 @@ type: package
 area: code-map
 owner_area: backend
 status: draft
-verified_at: e732b69b64130313d8a4959069e1ff855a217956
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/version/**
@@ -41,10 +41,11 @@ This package holds one value, `Version`, the application version string. The ser
 
 ## Tests
 
-- (test: backend/internal/version/version_test.go#TestVersion_MatchesTheLatestTag): runs `git tag --list "v*"` and fails when the newest tag is ahead of `Version`. Version components are compared as numbers, so `1.10.0` is newer than `1.9.0` (src: backend/internal/version/version_test.go#isNewer). It compares only release tags, `vX.Y.Z`: a prerelease tag such as `v1.3.0-rc.1` is not compared, because the constant would fail against it. It skips when git is unavailable or no release tag exists, in CI too. The CI jobs that run the Go tests fetch the release tags after checkout, so the comparison runs there. It does not fail when `Version` is ahead of the tags, which the test says is the normal state between a bump and a tag.
+- (test: backend/internal/version/version_test.go#TestVersion_MatchesTheLatestTag): runs `git tag --list "v*" --sort=-v:refname`, takes the newest release tag with `latestRelease`, and fails when that tag is ahead of `Version`. Version components are compared as numbers, so `1.10.0` is newer than `1.9.0` (src: backend/internal/version/version_test.go#isNewer). Only a tag of the form `vX.Y.Z` is a release (src: backend/internal/version/version_test.go#releaseTag): a prerelease tag such as `v1.3.0-rc.1` never decides the version, because `isNewer("1.3.0", "1.3.0-rc.1")` is false and a correct constant would fail against it (src: backend/internal/version/version_test.go#latestRelease). The test skips when git is unavailable, and when the checkout holds no release tag at all (a fork that did not copy the tags, a shallow clone), with a message telling the reader to run `git fetch --tags`. A tag that is ahead of the constant fails everywhere. The `backend` and `coverage` jobs of `.github/workflows/ci.yml` fetch the `v*` tags after checkout (`git fetch --no-tags --depth=1 origin "+refs/tags/v*:refs/tags/v*"`), so the comparison runs there. It does not fail when `Version` is ahead of the tags, which the test says is the normal state between a bump and a tag.
+- (test: backend/internal/version/version_test.go#TestLatestRelease) pins `latestRelease` with four table cases: a prerelease sorts before its release, a newer prerelease does not decide, a list holding only a prerelease yields no release, and an empty list yields none.
 - (test: backend/internal/version/version_test.go#TestVersion_IsNotAPlaceholder) `Version` does not contain `dev` and is not `0.0.0`.
 
-Both tests run without a database. They were read, and they were not run for this note.
+All three tests run without a database. They were read at the pinned sha, and they were not run for this note.
 
 ## Chapters it serves
 
@@ -64,6 +65,4 @@ Both tests run without a database. They were read, and they were not run for thi
 
 ## Open questions
 
-> [!question] The package comment (`version/version.go`, lines 1-5) and `CONTRIBUTING.md` (a build command at line 79) show an override with `go build -ldflags "-X ...internal/version.Version=..."`. The comment on the variable (lines 8-19) says no build overrides it, "not backend/Dockerfile, not the CI image job", and calls the `-ldflags` description out of date. The Dockerfile has no `ldflags` (`backend/Dockerfile`). `scripts/screenshots.sh` does pass `-ldflags -X ...Version=...` when it builds the server for the screenshot rig. So the variable comment is right about the release build and wrong about the scripts and CONTRIBUTING. Recorded; not decided here.
-
-The test compares against the tags in the local clone. A shallow clone without tags skips it. The `backend` and `coverage` jobs in `.github/workflows/ci.yml` fetch the release tags after checkout, so the check runs in CI.
+> [!question] The package comment (`version/version.go`) and `CONTRIBUTING.md` (the build command under its build section) show an override with `go build -ldflags "-X ...internal/version.Version=..."`. The comment on the variable says no build overrides it, "not backend/Dockerfile, not the CI image job", and calls the `-ldflags` description out of date. The Dockerfile has no `ldflags` (`backend/Dockerfile`), and the CI workflow does not pass one either. `scripts/screenshots.sh` does pass `-ldflags -X ...Version=...` when it builds the server for the screenshot rig. So the variable comment is right about the release build and wrong about the scripts and CONTRIBUTING. Recorded; not decided here.
