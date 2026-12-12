@@ -11,7 +11,7 @@ aliases: []
 
 Architecture decision records (ADRs). Each ADR states its decision status in its body. Every ADR is **Proposed** until the owner marks it Accepted; no author or reviewer may set Accepted (see [[conventions#Status values]]).
 
-Every note below is listed in [[note-inventory]]. The candidate list that feeds later ADRs lives in the meta folder.
+Every note below is listed in [[note-inventory]].
 
 ## Index
 
@@ -84,7 +84,6 @@ The date column says where each date comes from. A plain date is the day the dec
 - [[adr-0029-last-admin-credential-guard]]: The last-administrator guard counts administrators, not the ways they sign in.
 - [[adr-0030-circl-known-malicious-unread]]: CIRCL's KnownMalicious field and hashlookup:trust are not read, and CIRCL never returns a detection.
 - [[adr-0031-secrets-sealed-under-session-secret]]: Stored secrets are sealed under SESSION_SECRET, and the server refuses to start with a key that cannot open them.
-- `adr-candidates` (meta folder): decisions stated in docs/DESIGN.md that are not yet ADRs. Each row is a candidate, not a decision. Triage decides which become ADRs.
 
 ## How decisions are numbered
 

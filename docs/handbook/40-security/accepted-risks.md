@@ -170,8 +170,8 @@ This note is itself the security note. The threats these risks sit beside are in
 
 ## Sources still to harvest (for E3 and the ADR writers)
 
-- Each ADR from ADR-0005 to ADR-0028 whose Consequences names a risk: link the ADR in its
-  row, or add the row. See [[adr-triage]] for the list.
+- Each ADR from ADR-0005 on whose Consequences names a risk: link the ADR in its
+  row, or add the row. The ADRs are listed in [[moc-decisions]].
 - [[secrets-and-crypto]] (harvested: AR-24 to AR-29; it also explains AR-03 and AR-22), [[ssrf-and-outbound]], [[xss-and-content]], [[request-policy]],
   [[fresh-proof-reauth]], [[credential-lifecycle]]: each E-package note adds the accepted
   risks it finds, with this register's row format.

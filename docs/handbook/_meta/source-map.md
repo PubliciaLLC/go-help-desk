@@ -3,7 +3,7 @@ title: Source map
 type: meta
 area: meta
 status: draft
-verified_at: e732b69b64130313d8a4959069e1ff855a217956
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 ---
 # Source map
@@ -34,6 +34,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/antivirus/antivirus.go` | [[ssrf-and-outbound]] |
 | `backend/internal/apierr/**` | [[pkg-apierr]], [[request-lifecycle]], [[request-policy]] |
 | `backend/internal/apierr/apierr.go` | [[error-codes]], [[errors-and-envelope]] |
+| `backend/internal/atrest/**` | [[pkg-atrest]] |
 | `backend/internal/atrest/atrest.go` | [[adr-0031-secrets-sealed-under-session-secret]], [[rebuild-guide]], [[secrets-and-crypto]] |
 | `backend/internal/config/**` | [[env-vars]], [[pkg-config]] |
 | `backend/internal/config/config.go` | [[adr-0011-rate-limits-in-database]], [[attachment-scanning]], [[attachment-upload-and-storage]], [[configuration-loading]], [[mcp-server]], [[notifications-and-email]], [[rate-limits]], [[secrets-and-crypto]], [[setup-and-first-run]] |
@@ -42,6 +43,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/database/*store/**` | [[pkg-database-stores]] |
 | `backend/internal/database/adminstore/**` | [[data-instance-and-misc]], [[pkg-admin]], [[settings-keys]], [[settings]] |
 | `backend/internal/database/adminstore/adminstore.go` | [[saml]], [[secrets-and-crypto]] |
+| `backend/internal/database/atreststore/**` | [[data-instance-and-misc]] |
 | `backend/internal/database/atreststore/open.go` | [[adr-0031-secrets-sealed-under-session-secret]], [[rebuild-guide]], [[secrets-and-crypto]] |
 | `backend/internal/database/atreststore/ops.go` | [[adr-0031-secrets-sealed-under-session-secret]], [[secrets-and-crypto]] |
 | `backend/internal/database/auditstore/**` | [[audit]], [[data-audit]], [[pkg-audit]] |
@@ -108,6 +110,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/database/migrations/000076_mcp_connections.up.sql` | [[data-mcp-connections]] |
 | `backend/internal/database/migrations/000077_totp_last_step.up.sql` | [[secrets-and-crypto]] |
 | `backend/internal/database/migrations/000078_secrets_at_rest.up.sql` | [[adr-0031-secrets-sealed-under-session-secret]], [[secrets-and-crypto]] |
+| `backend/internal/database/migrations/000079_ticket_ccs.up.sql` | [[copy-recipients]] |
 | `backend/internal/database/outboxstore/**` | [[data-notifications]], [[notifications-and-email]] |
 | `backend/internal/database/outboxstore/outboxstore.go` | [[adr-0024-one-event-transactional-outbox]], [[adr-0025-consumer-is-a-channel-row]], [[events-and-outbox]] |
 | `backend/internal/database/passwordresetstore/**` | [[pkg-passwordreset]] |
@@ -121,11 +124,13 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/database/sessionstore/**` | [[sessions-and-jwt]] |
 | `backend/internal/database/sessionstore/sessionstore.go` | [[adr-0006-sessions-are-server-rows]], [[adr-0007-security-epoch]], [[authn-overview]], [[data-identity-and-sessions]], [[saml]], [[secrets-and-crypto]] |
 | `backend/internal/database/setupstore/**` | [[local-auth-and-passwords]], [[settings-keys]], [[setup-and-first-run]] |
-| `backend/internal/database/setupstore/setupstore.go` | [[transactions-and-atomic]] |
+| `backend/internal/database/setupstore/setupstore.go` | [[copy-recipients]], [[transactions-and-atomic]] |
 | `backend/internal/database/siteiconstore/**` | [[branding-and-site-icon]], [[data-instance-and-misc]] |
 | `backend/internal/database/slastore/**` | [[data-sla]], [[sla-tracking]] |
 | `backend/internal/database/tagstore/tagstore.go` | [[data-tickets]], [[tags]] |
 | `backend/internal/database/ticketstore/**` | [[data-tickets]], [[search-and-indexes]] |
+| `backend/internal/database/ticketstore/cc_convert.go` | [[copy-recipients]] |
+| `backend/internal/database/ticketstore/ccs.go` | [[copy-recipients]] |
 | `backend/internal/database/ticketstore/followers.go` | [[followers-and-activity]] |
 | `backend/internal/database/ticketstore/kpi.go` | [[kpi-reports]] |
 | `backend/internal/database/ticketstore/sla_rematch.go` | [[data-sla]] |
@@ -136,18 +141,18 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/database/userstore/**` | [[data-credentials]] |
 | `backend/internal/database/userstore/factor_change.go` | [[accepted-risks]], [[credential-lifecycle]], [[mfa-totp]], [[passkey-required-roles]], [[passkeys]], [[sessions-and-jwt]] |
 | `backend/internal/database/userstore/totp_seal.go` | [[mfa-totp]], [[secrets-and-crypto]] |
-| `backend/internal/database/userstore/userstore.go` | [[adr-0005-account-audit-best-effort]], [[adr-0009-credentials-follow-owner]], [[adr-0029-last-admin-credential-guard]], [[api-keys]], [[appearance-dark-mode]], [[credential-lifecycle]], [[data-identity-and-sessions]], [[mfa-totp]], [[oidc]], [[saml]], [[transactions-and-atomic]], [[users-and-user-management]] |
+| `backend/internal/database/userstore/userstore.go` | [[adr-0005-account-audit-best-effort]], [[adr-0009-credentials-follow-owner]], [[adr-0029-last-admin-credential-guard]], [[api-keys]], [[appearance-dark-mode]], [[copy-recipients]], [[credential-lifecycle]], [[data-identity-and-sessions]], [[mfa-totp]], [[oidc]], [[saml]], [[transactions-and-atomic]], [[users-and-user-management]] |
 | `backend/internal/database/webauthnstore/**` | [[passkeys]] |
 | `backend/internal/database/webauthnstore/webauthnstore.go` | [[data-identity-and-sessions]], [[transactions-and-atomic]] |
 | `backend/internal/dbgen/**` | [[pkg-dbgen]], [[schema-changes]], [[schema-conventions]] |
 | `backend/internal/domain/**` | [[layering-and-dependencies]] |
 | `backend/internal/domain/admin/**` | [[data-instance-and-misc]], [[pkg-admin]], [[settings-keys]] |
-| `backend/internal/domain/admin/service.go` | [[adr-0014-fail-closed-defaults]], [[adr-0026-audit-access-retention-provenance]], [[attachment-reputation]], [[attachment-scanning]], [[attachment-upload-and-storage]], [[groups-and-scope]], [[mcp-server]], [[mfa-totp]], [[passkey-required-roles]], [[saml]], [[secrets-and-crypto]], [[settings]], [[ticket-model-and-statuses]], [[users-and-user-management]] |
-| `backend/internal/domain/admin/settings.go` | [[adr-0019-settings-one-table]], [[adr-0026-audit-access-retention-provenance]], [[adr-0027-outbound-address-checks]], [[api-keys]], [[attachment-reputation]], [[attachment-scanning]], [[attachment-upload-and-storage]], [[oidc]], [[passkey-required-roles]], [[saml]], [[secrets-and-crypto]], [[settings]] |
+| `backend/internal/domain/admin/service.go` | [[adr-0014-fail-closed-defaults]], [[adr-0026-audit-access-retention-provenance]], [[attachment-reputation]], [[attachment-scanning]], [[attachment-upload-and-storage]], [[copy-recipients]], [[groups-and-scope]], [[mcp-server]], [[mfa-totp]], [[passkey-required-roles]], [[saml]], [[secrets-and-crypto]], [[settings]], [[ticket-model-and-statuses]], [[users-and-user-management]] |
+| `backend/internal/domain/admin/settings.go` | [[adr-0019-settings-one-table]], [[adr-0026-audit-access-retention-provenance]], [[adr-0027-outbound-address-checks]], [[api-keys]], [[attachment-reputation]], [[attachment-scanning]], [[attachment-upload-and-storage]], [[copy-recipients]], [[oidc]], [[passkey-required-roles]], [[saml]], [[secrets-and-crypto]], [[settings]] |
 | `backend/internal/domain/attachment/**` | [[attachment-upload-and-storage]], [[data-attachments]], [[pkg-attachment]] |
 | `backend/internal/domain/attachment/quarantine.go` | [[attachment-scanning]] |
 | `backend/internal/domain/audit/**` | [[audit]], [[data-audit]], [[pkg-audit]] |
-| `backend/internal/domain/audit/audit.go` | [[adr-0003-atomic-takes-audit-store]], [[adr-0026-audit-access-retention-provenance]] |
+| `backend/internal/domain/audit/audit.go` | [[adr-0003-atomic-takes-audit-store]], [[adr-0026-audit-access-retention-provenance]], [[copy-recipients]] |
 | `backend/internal/domain/audit/provenance.go` | [[adr-0026-audit-access-retention-provenance]] |
 | `backend/internal/domain/auth/**` | [[authn-overview]], [[pkg-auth]] |
 | `backend/internal/domain/auth/apikey.go` | [[adr-0008-secrets-stored-as-hashes]], [[api-keys]], [[data-credentials]], [[data-identity-and-sessions]], [[oauth-clients-and-service-users]], [[secrets-and-crypto]], [[self-service-signup]] |
@@ -166,8 +171,10 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/domain/cannedresponse/**` | [[canned-responses]], [[data-instance-and-misc]], [[pkg-cannedresponse]] |
 | `backend/internal/domain/capability/**` | [[adr-0015-capability-table]], [[capability-table]], [[parity-harness]], [[pkg-capability]], [[threat-model]] |
 | `backend/internal/domain/capability/capability.go` | [[adr-0014-fail-closed-defaults]], [[personas-and-roles]] |
-| `backend/internal/domain/capability/caps.go` | [[follow-ups-and-linked-tickets]], [[ticket-model-and-statuses]], [[ticket-submission-by-role]] |
-| `backend/internal/domain/capability/routes.go` | [[route-map]] |
+| `backend/internal/domain/capability/caps.go` | [[copy-recipients]], [[follow-ups-and-linked-tickets]], [[ticket-model-and-statuses]], [[ticket-submission-by-role]] |
+| `backend/internal/domain/capability/exceptions.go` | [[copy-recipients]] |
+| `backend/internal/domain/capability/gates.go` | [[copy-recipients]] |
+| `backend/internal/domain/capability/routes.go` | [[copy-recipients]], [[route-map]] |
 | `backend/internal/domain/capability/table.go` | [[mcp-server]], [[mcp-tools]], [[ticket-submission-by-role]] |
 | `backend/internal/domain/capability/tools.go` | [[adr-0020-mcp-mirrors-the-person]], [[auth-methods-and-scopes]], [[follow-ups-and-linked-tickets]], [[mcp-server]], [[mcp-tools]], [[ticket-model-and-statuses]] |
 | `backend/internal/domain/capability/twins.go` | [[mcp-server]], [[mcp-tools]] |
@@ -188,7 +195,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/domain/notification/changes.go` | [[adr-0024-one-event-transactional-outbox]], [[webhook-payloads]] |
 | `backend/internal/domain/notification/channels.go` | [[adr-0025-consumer-is-a-channel-row]], [[webhook-payloads]], [[webhooks]] |
 | `backend/internal/domain/notification/codec.go` | [[webhooks]] |
-| `backend/internal/domain/notification/notification.go` | [[adr-0024-one-event-transactional-outbox]], [[webhook-payloads]] |
+| `backend/internal/domain/notification/notification.go` | [[adr-0024-one-event-transactional-outbox]], [[copy-recipients]], [[webhook-payloads]] |
 | `backend/internal/domain/notification/staff.go` | [[followers-and-activity]] |
 | `backend/internal/domain/notification/webhook_filter.go` | [[webhooks]] |
 | `backend/internal/domain/passwordreset/**` | [[local-auth-and-passwords]], [[pkg-passwordreset]] |
@@ -204,24 +211,29 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/domain/tag/store.go` | [[tags]] |
 | `backend/internal/domain/tag/tag.go` | [[tags]] |
 | `backend/internal/domain/ticket/**` | [[data-tickets]], [[pkg-ticket]] |
-| `backend/internal/domain/ticket/actor.go` | [[viewer-layer]] |
-| `backend/internal/domain/ticket/create_rules.go` | [[adr-0013-viewer-layer]], [[cti-classification]], [[ticket-model-and-statuses]], [[ticket-submission-by-role]], [[viewer-layer]] |
+| `backend/internal/domain/ticket/actor.go` | [[copy-recipients]], [[viewer-layer]] |
+| `backend/internal/domain/ticket/cc.go` | [[copy-recipients]] |
+| `backend/internal/domain/ticket/cc_convert.go` | [[copy-recipients]] |
+| `backend/internal/domain/ticket/cc_link.go` | [[copy-recipients]] |
+| `backend/internal/domain/ticket/cc_mail.go` | [[copy-recipients]] |
+| `backend/internal/domain/ticket/cc_service.go` | [[copy-recipients]] |
+| `backend/internal/domain/ticket/create_rules.go` | [[adr-0013-viewer-layer]], [[copy-recipients]], [[cti-classification]], [[ticket-model-and-statuses]], [[ticket-submission-by-role]], [[viewer-layer]] |
 | `backend/internal/domain/ticket/events.go` | [[ticket-lifecycle]] |
-| `backend/internal/domain/ticket/filter.go` | [[api-conventions]], [[groups-and-scope]], [[requester-view-and-visibility]], [[ticket-list-views-and-filters]], [[ticket-search]] |
+| `backend/internal/domain/ticket/filter.go` | [[api-conventions]], [[copy-recipients]], [[groups-and-scope]], [[requester-view-and-visibility]], [[ticket-list-views-and-filters]], [[ticket-search]] |
 | `backend/internal/domain/ticket/followers.go` | [[followers-and-activity]] |
 | `backend/internal/domain/ticket/followers_test.go` | [[followers-and-activity]] |
-| `backend/internal/domain/ticket/guesttoken.go` | [[adr-0008-secrets-stored-as-hashes]], [[data-instance-and-misc]], [[guest-access]], [[ticket-lifecycle]] |
+| `backend/internal/domain/ticket/guesttoken.go` | [[adr-0008-secrets-stored-as-hashes]], [[copy-recipients]], [[data-instance-and-misc]], [[guest-access]], [[ticket-lifecycle]] |
 | `backend/internal/domain/ticket/list_result.go` | [[ticket-list-views-and-filters]], [[ticket-search]] |
 | `backend/internal/domain/ticket/reply_match.go` | [[ticket-search]] |
-| `backend/internal/domain/ticket/reply_rules.go` | [[adr-0013-viewer-layer]], [[ticket-model-and-statuses]], [[viewer-layer]] |
-| `backend/internal/domain/ticket/requester_view.go` | [[attachment-upload-and-storage]], [[follow-ups-and-linked-tickets]], [[requester-view-and-visibility]], [[text-formatting]], [[ticket-submission-by-role]], [[viewer-layer]] |
+| `backend/internal/domain/ticket/reply_rules.go` | [[adr-0013-viewer-layer]], [[copy-recipients]], [[ticket-model-and-statuses]], [[viewer-layer]] |
+| `backend/internal/domain/ticket/requester_view.go` | [[attachment-upload-and-storage]], [[copy-recipients]], [[follow-ups-and-linked-tickets]], [[requester-view-and-visibility]], [[text-formatting]], [[ticket-submission-by-role]], [[viewer-layer]] |
 | `backend/internal/domain/ticket/scope.go` | [[groups-and-scope]], [[requester-view-and-visibility]], [[ticket-list-views-and-filters]] |
-| `backend/internal/domain/ticket/service.go` | [[adr-0002-close-skips-transition-check]], [[adr-0023-closed-is-terminal]], [[attachment-download-only]], [[attachment-upload-and-storage]], [[cti-classification]], [[cti-linked-groups]], [[data-attachments]], [[follow-ups-and-linked-tickets]], [[text-formatting]], [[ticket-lifecycle]], [[ticket-model-and-statuses]], [[ticket-submission-by-role]] |
+| `backend/internal/domain/ticket/service.go` | [[adr-0002-close-skips-transition-check]], [[adr-0023-closed-is-terminal]], [[attachment-download-only]], [[attachment-upload-and-storage]], [[copy-recipients]], [[cti-classification]], [[cti-linked-groups]], [[data-attachments]], [[follow-ups-and-linked-tickets]], [[text-formatting]], [[ticket-lifecycle]], [[ticket-model-and-statuses]], [[ticket-submission-by-role]] |
 | `backend/internal/domain/ticket/sla_rematch.go` | [[sla-tracking]], [[ticket-lifecycle]] |
 | `backend/internal/domain/ticket/statuses_with_counts.go` | [[ticket-model-and-statuses]] |
 | `backend/internal/domain/ticket/store.go` | [[adr-0003-atomic-takes-audit-store]], [[adr-0022-replies-append-only]], [[adr-0024-one-event-transactional-outbox]], [[transactions-and-atomic]] |
 | `backend/internal/domain/ticket/ticket.go` | [[adr-0002-close-skips-transition-check]], [[adr-0023-closed-is-terminal]], [[attachment-reputation]], [[attachment-upload-and-storage]], [[follow-ups-and-linked-tickets]], [[requester-view-and-visibility]], [[text-formatting]], [[ticket-lifecycle]], [[ticket-model-and-statuses]] |
-| `backend/internal/domain/ticket/visibility.go` | [[adr-0013-viewer-layer]], [[attachment-upload-and-storage]], [[groups-and-scope]], [[requester-view-and-visibility]], [[ticket-list-views-and-filters]], [[viewer-layer]] |
+| `backend/internal/domain/ticket/visibility.go` | [[adr-0013-viewer-layer]], [[attachment-upload-and-storage]], [[copy-recipients]], [[groups-and-scope]], [[requester-view-and-visibility]], [[ticket-list-views-and-filters]], [[viewer-layer]] |
 | `backend/internal/domain/user/**` | [[pkg-user]], [[users-and-user-management]] |
 | `backend/internal/domain/user/connection_reasons.go` | [[credential-lifecycle]], [[passkeys]] |
 | `backend/internal/domain/user/service.go` | [[adr-0005-account-audit-best-effort]], [[adr-0009-credentials-follow-owner]], [[adr-0029-last-admin-credential-guard]], [[appearance-dark-mode]], [[credential-lifecycle]], [[idp-lockout-guard]], [[local-auth-and-passwords]], [[mfa-totp]], [[oauth-clients-and-service-users]], [[oidc]], [[passkeys]], [[saml]], [[secrets-and-crypto]], [[ticket-submission-by-role]], [[transactions-and-atomic]] |
@@ -240,7 +252,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/middleware/*.go` | [[error-codes]] |
 | `backend/internal/middleware/actorlimit.go` | [[adr-0011-rate-limits-in-database]], [[api-keys]], [[mcp-server]], [[rate-limits]] |
 | `backend/internal/middleware/auth.go` | [[accepted-risks]], [[adr-0006-sessions-are-server-rows]], [[adr-0009-credentials-follow-owner]], [[adr-0017-route-policy-table]], [[api-keys]], [[auth-methods-and-scopes]], [[authn-overview]], [[credential-lifecycle]], [[data-credentials]], [[mcp-server]], [[mfa-totp]], [[oauth-clients-and-service-users]], [[passkey-required-roles]], [[request-policy]], [[secrets-and-crypto]], [[sessions-and-jwt]] |
-| `backend/internal/middleware/cleanup_gate.go` | [[authn-overview]], [[sessions-and-jwt]] |
+| `backend/internal/middleware/cleanup_gate.go` | [[authn-overview]], [[copy-recipients]], [[sessions-and-jwt]] |
 | `backend/internal/middleware/connection.go` | [[adr-0021-mcp-connections-oauth-pkce]], [[auth-methods-and-scopes]], [[authn-overview]], [[data-mcp-connections]], [[mcp-connections]] |
 | `backend/internal/middleware/credential.go` | [[viewer-layer]] |
 | `backend/internal/middleware/guestauth.go` | [[auth-methods-and-scopes]], [[authn-overview]], [[guest-access]], [[viewer-layer]] |
@@ -263,10 +275,11 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/server/*.go` | [[pkg-server]] |
 | `backend/internal/server/attachment_storage.go` | [[attachment-upload-and-storage]] |
 | `backend/internal/server/audit_names.go` | [[audit]] |
-| `backend/internal/server/cleanup_gate.go` | [[accepted-risks]], [[authn-overview]], [[request-lifecycle]], [[sessions-and-jwt]], [[threat-model]] |
+| `backend/internal/server/cc_mail.go` | [[copy-recipients]] |
+| `backend/internal/server/cleanup_gate.go` | [[accepted-risks]], [[authn-overview]], [[copy-recipients]], [[request-lifecycle]], [[sessions-and-jwt]], [[threat-model]] |
 | `backend/internal/server/connections.go` | [[error-codes]], [[mcp-connections]], [[oauth-and-well-known]], [[rate-limits]] |
 | `backend/internal/server/credentials_audit.go` | [[audit]], [[data-credentials]], [[oauth-clients-and-service-users]], [[webhooks]] |
-| `backend/internal/server/doors.go` | [[adr-0013-viewer-layer]], [[cti-classification]], [[cti-linked-groups]], [[follow-ups-and-linked-tickets]], [[requester-view-and-visibility]], [[threat-model]], [[ticket-lifecycle]], [[ticket-list-views-and-filters]], [[ticket-submission-by-role]], [[viewer-layer]] |
+| `backend/internal/server/doors.go` | [[adr-0013-viewer-layer]], [[copy-recipients]], [[cti-classification]], [[cti-linked-groups]], [[follow-ups-and-linked-tickets]], [[requester-view-and-visibility]], [[threat-model]], [[ticket-lifecycle]], [[ticket-list-views-and-filters]], [[ticket-submission-by-role]], [[viewer-layer]] |
 | `backend/internal/server/handler_*.go` | [[error-codes]] |
 | `backend/internal/server/handler_admin_audit.go` | [[audit]], [[requester-view-and-visibility]], [[transactions-and-atomic]] |
 | `backend/internal/server/handler_admin_connections.go` | [[api-conventions]], [[mcp-connections]], [[users-and-user-management]] |
@@ -277,26 +290,29 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/server/handler_admin_passkeys.go` | [[passkeys]], [[users-and-user-management]] |
 | `backend/internal/server/handler_admin_plugins.go` | [[plugins-stub]], [[product-and-scope]] |
 | `backend/internal/server/handler_admin_settings*.go` | [[settings-keys]] |
-| `backend/internal/server/handler_admin_settings.go` | [[adr-0010-fresh-proof-for-credentials]], [[adr-0019-settings-one-table]], [[attachment-reputation]], [[attachment-scanning]], [[cti-linked-groups]], [[groups-and-scope]], [[idp-lockout-guard]], [[passkey-required-roles]], [[settings]], [[ticket-model-and-statuses]], [[update-check]] |
+| `backend/internal/server/handler_admin_settings.go` | [[adr-0010-fresh-proof-for-credentials]], [[adr-0019-settings-one-table]], [[attachment-reputation]], [[attachment-scanning]], [[copy-recipients]], [[cti-linked-groups]], [[groups-and-scope]], [[idp-lockout-guard]], [[passkey-required-roles]], [[settings]], [[ticket-model-and-statuses]], [[update-check]] |
 | `backend/internal/server/handler_admin_settings_connections.go` | [[mcp-connections]] |
 | `backend/internal/server/handler_admin_sso.go` | [[idp-lockout-guard]], [[oidc]], [[saml]] |
 | `backend/internal/server/handler_admin_sso_guard.go` | [[accepted-risks]], [[adr-0027-outbound-address-checks]], [[adr-0029-last-admin-credential-guard]], [[idp-lockout-guard]], [[oidc]], [[saml]] |
 | `backend/internal/server/handler_admin_statuses.go` | [[ticket-model-and-statuses]] |
 | `backend/internal/server/handler_admin_users.go` | [[adr-0029-last-admin-credential-guard]], [[api-conventions]], [[mfa-totp]], [[oauth-clients-and-service-users]], [[ticket-submission-by-role]], [[users-and-user-management]] |
 | `backend/internal/server/handler_admin_webhook_history.go` | [[webhooks]] |
-| `backend/internal/server/handler_attachments.go` | [[accepted-risks]], [[adr-0004-attachments-download-only]], [[adr-0030-circl-known-malicious-unread]], [[attachment-download-only]], [[attachment-reputation]], [[attachment-scanning]], [[attachment-upload-and-storage]], [[data-attachments]], [[threat-model]], [[xss-and-content]] |
+| `backend/internal/server/handler_attachments.go` | [[accepted-risks]], [[adr-0004-attachments-download-only]], [[adr-0030-circl-known-malicious-unread]], [[attachment-download-only]], [[attachment-reputation]], [[attachment-scanning]], [[attachment-upload-and-storage]], [[copy-recipients]], [[data-attachments]], [[threat-model]], [[xss-and-content]] |
 | `backend/internal/server/handler_auth.go` | [[adr-0006-sessions-are-server-rows]], [[local-auth-and-passwords]], [[mfa-totp]], [[oidc]], [[passkey-required-roles]], [[saml]], [[sessions-and-jwt]] |
 | `backend/internal/server/handler_cannedresponses.go` | [[canned-responses]] |
+| `backend/internal/server/handler_ccs.go` | [[copy-recipients]] |
 | `backend/internal/server/handler_closed_mcp_test.go` | [[adr-0023-closed-is-terminal]] |
 | `backend/internal/server/handler_closed_readonly_test.go` | [[adr-0023-closed-is-terminal]] |
 | `backend/internal/server/handler_connect.go` | [[mcp-connections]] |
 | `backend/internal/server/handler_custom_fields.go` | [[custom-fields]] |
 | `backend/internal/server/handler_dashboard.go` | [[dashboard]] |
 | `backend/internal/server/handler_followers.go` | [[followers-and-activity]] |
-| `backend/internal/server/handler_guest.go` | [[attachment-upload-and-storage]], [[cti-classification]], [[cti-linked-groups]], [[follow-ups-and-linked-tickets]], [[guest-access]], [[requester-view-and-visibility]], [[text-formatting]], [[ticket-lifecycle]], [[ticket-submission-by-role]] |
+| `backend/internal/server/handler_guest.go` | [[attachment-upload-and-storage]], [[copy-recipients]], [[cti-classification]], [[cti-linked-groups]], [[follow-ups-and-linked-tickets]], [[guest-access]], [[requester-view-and-visibility]], [[text-formatting]], [[ticket-lifecycle]], [[ticket-submission-by-role]] |
+| `backend/internal/server/handler_guest_position.go` | [[copy-recipients]] |
 | `backend/internal/server/handler_logo.go` | [[branding-and-site-icon]], [[headers-and-csp]] |
 | `backend/internal/server/handler_me.go` | [[appearance-dark-mode]], [[local-auth-and-passwords]], [[mfa-totp]], [[passkey-required-roles]], [[users-and-user-management]] |
 | `backend/internal/server/handler_me_apikeys.go` | [[api-keys]], [[data-credentials]] |
+| `backend/internal/server/handler_me_cc_link.go` | [[copy-recipients]] |
 | `backend/internal/server/handler_me_connections.go` | [[mcp-connections]] |
 | `backend/internal/server/handler_me_sessions.go` | [[mcp-connections]], [[sessions-and-jwt]], [[transactions-and-atomic]] |
 | `backend/internal/server/handler_oauth_token.go` | [[auth-methods-and-scopes]], [[data-credentials]], [[oauth-and-well-known]], [[oauth-clients-and-service-users]], [[request-policy]], [[secrets-and-crypto]], [[sessions-and-jwt]] |
@@ -304,6 +320,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/server/handler_passkeys.go` | [[mfa-totp]], [[passkey-required-roles]], [[passkeys]], [[request-policy]] |
 | `backend/internal/server/handler_password_reset.go` | [[local-auth-and-passwords]] |
 | `backend/internal/server/handler_post_upgrade.go` | [[post-upgrade-wizard]] |
+| `backend/internal/server/handler_proof_convert.go` | [[copy-recipients]] |
 | `backend/internal/server/handler_reauth.go` | [[fresh-proof-reauth]] |
 | `backend/internal/server/handler_reports.go` | [[kpi-reports]] |
 | `backend/internal/server/handler_setup.go` | [[local-auth-and-passwords]], [[secrets-and-crypto]], [[setup-and-first-run]] |
@@ -311,12 +328,13 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/server/handler_site_icon.go` | [[branding-and-site-icon]], [[headers-and-csp]], [[xss-and-content]] |
 | `backend/internal/server/handler_sla.go` | [[sla-tracking]] |
 | `backend/internal/server/handler_tags.go` | [[tags]] |
-| `backend/internal/server/handler_tickets.go` | [[adr-0002-close-skips-transition-check]], [[adr-0022-replies-append-only]], [[api-conventions]], [[cti-classification]], [[cti-linked-groups]], [[follow-ups-and-linked-tickets]], [[followers-and-activity]], [[mcp-server]], [[requester-view-and-visibility]], [[ticket-lifecycle]], [[ticket-list-views-and-filters]], [[ticket-model-and-statuses]], [[ticket-search]], [[ticket-submission-by-role]] |
+| `backend/internal/server/handler_tickets.go` | [[adr-0002-close-skips-transition-check]], [[adr-0022-replies-append-only]], [[api-conventions]], [[copy-recipients]], [[cti-classification]], [[cti-linked-groups]], [[follow-ups-and-linked-tickets]], [[followers-and-activity]], [[mcp-server]], [[requester-view-and-visibility]], [[ticket-lifecycle]], [[ticket-list-views-and-filters]], [[ticket-model-and-statuses]], [[ticket-search]], [[ticket-submission-by-role]] |
 | `backend/internal/server/mcp_challenge.go` | [[data-mcp-connections]], [[mcp-connections]] |
 | `backend/internal/server/mcp_list_parity_test.go` | [[parity-harness]], [[parity-matrix]] |
 | `backend/internal/server/mcp_origin.go` | [[adr-0018-one-request-policy]], [[mcp-server]], [[request-policy]] |
 | `backend/internal/server/notify/**` | [[data-notifications]], [[pkg-notify]] |
-| `backend/internal/server/notify/email.go` | [[email-templates]], [[local-auth-and-passwords]], [[notifications-and-email]], [[ssrf-and-outbound]], [[text-formatting]], [[ticket-submission-by-role]] |
+| `backend/internal/server/notify/cc_mail.go` | [[copy-recipients]] |
+| `backend/internal/server/notify/email.go` | [[copy-recipients]], [[email-templates]], [[local-auth-and-passwords]], [[notifications-and-email]], [[ssrf-and-outbound]], [[text-formatting]], [[ticket-submission-by-role]] |
 | `backend/internal/server/notify/format.go` | [[text-formatting]], [[webhook-payloads]], [[webhooks]] |
 | `backend/internal/server/notify/format_discord.go` | [[text-formatting]], [[webhook-payloads]] |
 | `backend/internal/server/notify/format_jira.go` | [[webhook-payloads]] |
@@ -327,10 +345,13 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/server/notify/html_validate.go` | [[email-templates]] |
 | `backend/internal/server/notify/multi.go` | [[notifications-and-email]] |
 | `backend/internal/server/notify/outbox.go` | [[adr-0024-one-event-transactional-outbox]], [[background-jobs]], [[events-and-outbox]], [[notifications-and-email]], [[self-service-signup]], [[webhooks]] |
-| `backend/internal/server/notify/split.go` | [[adr-0024-one-event-transactional-outbox]], [[events-and-outbox]], [[notifications-and-email]] |
-| `backend/internal/server/notify/staff.go` | [[followers-and-activity]], [[notifications-and-email]] |
+| `backend/internal/server/notify/split.go` | [[adr-0024-one-event-transactional-outbox]], [[copy-recipients]], [[events-and-outbox]], [[notifications-and-email]] |
+| `backend/internal/server/notify/staff.go` | [[copy-recipients]], [[followers-and-activity]], [[notifications-and-email]] |
 | `backend/internal/server/notify/templates.go` | [[email-templates]], [[notifications-and-email]] |
 | `backend/internal/server/notify/templates/**` | [[email-templates]] |
+| `backend/internal/server/notify/templates/ticket_cc_added.tmpl` | [[copy-recipients]] |
+| `backend/internal/server/notify/templates/ticket_cc_added_notice.tmpl` | [[copy-recipients]] |
+| `backend/internal/server/notify/templates/ticket_cc_added_notice_guest.tmpl` | [[copy-recipients]] |
 | `backend/internal/server/notify/testdata/golden/**` | [[rebuild-acceptance]] |
 | `backend/internal/server/notify/webhook.go` | [[adr-0024-one-event-transactional-outbox]], [[adr-0027-outbound-address-checks]], [[adr-0028-no-breaking-changes]], [[api-keys]], [[secrets-and-crypto]], [[ssrf-and-outbound]], [[webhook-payloads]], [[webhooks]] |
 | `backend/internal/server/notify/webhook_body.go` | [[webhook-payloads]], [[webhooks]] |
@@ -354,7 +375,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/server/saml_identity.go` | [[saml]] |
 | `backend/internal/server/security_headers.go` | [[api-conventions]], [[attachment-download-only]], [[end-to-end-and-csp-tests]], [[headers-and-csp]], [[request-lifecycle]], [[threat-model]] |
 | `backend/internal/server/security_headers_worker_test.go` | [[end-to-end-and-csp-tests]] |
-| `backend/internal/server/server.go` | [[adr-0001-concrete-service-pointers]], [[adr-0011-rate-limits-in-database]], [[adr-0017-route-policy-table]], [[adr-0018-one-request-policy]], [[adr-0020-mcp-mirrors-the-person]], [[adr-0021-mcp-connections-oauth-pkce]], [[attachment-reputation]], [[attachment-scanning]], [[authn-overview]], [[idp-lockout-guard]], [[layering-and-dependencies]], [[mcp-server]], [[oidc]], [[request-lifecycle]], [[route-map]], [[saml]], [[threat-model]] |
+| `backend/internal/server/server.go` | [[adr-0001-concrete-service-pointers]], [[adr-0011-rate-limits-in-database]], [[adr-0017-route-policy-table]], [[adr-0018-one-request-policy]], [[adr-0020-mcp-mirrors-the-person]], [[adr-0021-mcp-connections-oauth-pkce]], [[attachment-reputation]], [[attachment-scanning]], [[authn-overview]], [[copy-recipients]], [[idp-lockout-guard]], [[layering-and-dependencies]], [[mcp-server]], [[oidc]], [[request-lifecycle]], [[route-map]], [[saml]], [[threat-model]] |
 | `backend/internal/server/server_test.go` | [[backend-integration-tests]], [[parity-harness]], [[testing-strategy]] |
 | `backend/internal/server/setup_isolated_test.go` | [[backend-integration-tests]] |
 | `backend/internal/server/sla_wiring.go` | [[sla-tracking]] |
@@ -396,6 +417,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/queries/pending_registrations.sql` | [[data-identity-and-sessions]], [[self-service-signup]] |
 | `backend/queries/plugins.sql` | [[data-instance-and-misc]], [[plugins-stub]] |
 | `backend/queries/rate_limit.sql` | [[adr-0011-rate-limits-in-database]], [[data-instance-and-misc]], [[rate-limits]] |
+| `backend/queries/secret_key_check.sql` | [[data-instance-and-misc]] |
 | `backend/queries/sessions.sql` | [[adr-0006-sessions-are-server-rows]], [[adr-0007-security-epoch]], [[authn-overview]], [[data-identity-and-sessions]], [[saml]], [[secrets-and-crypto]], [[sessions-and-jwt]] |
 | `backend/queries/settings.sql` | [[data-instance-and-misc]], [[passkey-required-roles]], [[settings]] |
 | `backend/queries/setup.sql` | [[setup-and-first-run]] |
@@ -404,9 +426,10 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/queries/status_history.sql` | [[data-tickets]] |
 | `backend/queries/statuses.sql` | [[data-tickets]], [[ticket-model-and-statuses]] |
 | `backend/queries/tags.sql` | [[data-tickets]], [[tags]] |
+| `backend/queries/ticket_ccs.sql` | [[copy-recipients]], [[data-tickets]] |
 | `backend/queries/ticket_followers.sql` | [[data-tickets]], [[followers-and-activity]] |
 | `backend/queries/ticket_reply_search.sql` | [[ticket-search]] |
-| `backend/queries/tickets.sql` | [[adr-0022-replies-append-only]], [[cti-classification]], [[dashboard]], [[data-attachments]], [[data-tickets]], [[follow-ups-and-linked-tickets]], [[groups-and-scope]], [[kpi-reports]], [[ticket-lifecycle]], [[ticket-list-views-and-filters]], [[ticket-model-and-statuses]], [[ticket-search]] |
+| `backend/queries/tickets.sql` | [[adr-0022-replies-append-only]], [[copy-recipients]], [[cti-classification]], [[dashboard]], [[data-attachments]], [[data-tickets]], [[follow-ups-and-linked-tickets]], [[groups-and-scope]], [[kpi-reports]], [[ticket-lifecycle]], [[ticket-list-views-and-filters]], [[ticket-model-and-statuses]], [[ticket-search]] |
 | `backend/queries/users.sql` | [[adr-0007-security-epoch]], [[adr-0009-credentials-follow-owner]], [[adr-0029-last-admin-credential-guard]], [[api-keys]], [[appearance-dark-mode]], [[credential-lifecycle]], [[data-credentials]], [[data-identity-and-sessions]], [[data-mcp-connections]], [[idp-lockout-guard]], [[local-auth-and-passwords]], [[mfa-totp]], [[oauth-clients-and-service-users]], [[oidc]], [[post-upgrade-wizard]], [[saml]], [[secrets-and-crypto]], [[transactions-and-atomic]], [[users-and-user-management]] |
 | `backend/queries/webauthn.sql` | [[adr-0007-security-epoch]], [[data-identity-and-sessions]], [[passkeys]] |
 | `backend/queries/webhook_deliveries.sql` | [[data-notifications]], [[webhooks]] |
@@ -481,9 +504,13 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/components/theme/ThemeSwitch.tsx` | [[accessibility]] |
 | `frontend/src/components/ticket/**` | [[accessibility]] |
 | `frontend/src/components/ticket/AttachmentList.tsx` | [[attachment-reputation]] |
-| `frontend/src/components/ticket/AuditFeed.tsx` | [[followers-and-activity]] |
+| `frontend/src/components/ticket/AuditFeed.tsx` | [[copy-recipients]], [[followers-and-activity]] |
+| `frontend/src/components/ticket/CCChips.tsx` | [[copy-recipients]] |
+| `frontend/src/components/ticket/CanReplyBox.tsx` | [[copy-recipients]] |
 | `frontend/src/components/ticket/ClassificationPanel.tsx` | [[cti-classification]] |
+| `frontend/src/components/ticket/CopiedOnCard.tsx` | [[copy-recipients]] |
 | `frontend/src/components/ticket/FollowersPanel.tsx` | [[followers-and-activity]] |
+| `frontend/src/components/ticket/RelationPicker.tsx` | [[copy-recipients]] |
 | `frontend/src/components/ticket/ReplyComposer.tsx` | [[canned-responses]] |
 | `frontend/src/components/ticket/ReplyMatch.tsx` | [[text-formatting]] |
 | `frontend/src/components/ui/**` | [[accessibility]], [[ui-components]] |
@@ -497,9 +524,11 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/lib/auditDoors.ts` | [[audit]] |
 | `frontend/src/lib/auditSearch.ts` | [[audit]] |
 | `frontend/src/lib/branding.ts` | [[branding-and-site-icon]] |
+| `frontend/src/lib/ccLink.ts` | [[copy-recipients]] |
 | `frontend/src/lib/ctiDescription.ts` | [[cti-classification]] |
 | `frontend/src/lib/dashboard.ts` | [[dashboard]] |
 | `frontend/src/lib/format.ts` | [[dashboard]], [[kpi-reports]] |
+| `frontend/src/lib/guestReplyLabel.ts` | [[copy-recipients]] |
 | `frontend/src/lib/kpi.ts` | [[kpi-reports]] |
 | `frontend/src/lib/markdown*.ts` | [[markdown-pipeline]] |
 | `frontend/src/lib/markdown*.tsx` | [[markdown-pipeline]] |
@@ -517,6 +546,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/lib/reauth.ts` | [[api-client-and-data]], [[fresh-proof-reauth]], [[state-stores]] |
 | `frontend/src/lib/redirectAllowList.test.ts` | [[routing-and-guards]] |
 | `frontend/src/lib/redirectAllowList.ts` | [[routing-and-guards]] |
+| `frontend/src/lib/replyByline.ts` | [[copy-recipients]] |
 | `frontend/src/lib/returnTo.test.ts` | [[routing-and-guards]] |
 | `frontend/src/lib/returnTo.ts` | [[api-client-and-data]], [[routing-and-guards]], [[state-stores]] |
 | `frontend/src/lib/saveFile.ts` | [[kpi-reports]] |
@@ -533,17 +563,17 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/lint-bans.test.ts` | [[accessibility]], [[frontend-architecture]], [[frontend-unit-tests]] |
 | `frontend/src/main.tsx` | [[frontend-architecture]] |
 | `frontend/src/pages/*.tsx` | [[fe-pages]] |
-| `frontend/src/pages/AfterUpgradePage.tsx` | [[post-upgrade-wizard]] |
+| `frontend/src/pages/AfterUpgradePage.tsx` | [[copy-recipients]], [[post-upgrade-wizard]] |
 | `frontend/src/pages/ConnectPage.tsx` | [[mcp-connections]] |
 | `frontend/src/pages/DashboardPage.tsx` | [[dashboard]] |
 | `frontend/src/pages/GuestTicketPage.tsx` | [[guest-access]], [[ticket-submission-by-role]] |
-| `frontend/src/pages/GuestTicketViewPage.tsx` | [[guest-access]] |
+| `frontend/src/pages/GuestTicketViewPage.tsx` | [[copy-recipients]], [[guest-access]] |
 | `frontend/src/pages/GuestTrackPage.tsx` | [[guest-access]] |
 | `frontend/src/pages/NewTicketPage.tsx` | [[ticket-submission-by-role]] |
 | `frontend/src/pages/ReportsPage.tsx` | [[kpi-reports]] |
 | `frontend/src/pages/SetupPage.tsx` | [[setup-and-first-run]] |
 | `frontend/src/pages/TicketDetailPage.tsx` | [[api-client-and-data]], [[small-screens]], [[ticket-lifecycle]] |
-| `frontend/src/pages/TicketListPage.tsx` | [[api-client-and-data]], [[small-screens]], [[ticket-list-views-and-filters]], [[ticket-search]] |
+| `frontend/src/pages/TicketListPage.tsx` | [[api-client-and-data]], [[copy-recipients]], [[small-screens]], [[ticket-list-views-and-filters]], [[ticket-search]] |
 | `frontend/src/pages/admin/**` | [[fe-pages-admin]] |
 | `frontend/src/pages/admin/AdminAuditPage.tsx` | [[audit]] |
 | `frontend/src/pages/admin/CannedResponsesPage.tsx` | [[canned-responses]] |
@@ -555,6 +585,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/pages/admin/settings/**` | [[settings-shell-and-drafts]], [[settings]] |
 | `frontend/src/pages/admin/settings/BrandingSettingsPage.tsx` | [[branding-and-site-icon]] |
 | `frontend/src/pages/admin/settings/ConnectionsSwitchOff.tsx` | [[mcp-connections]] |
+| `frontend/src/pages/admin/settings/GuestPositionGroup.tsx` | [[copy-recipients]] |
 | `frontend/src/pages/admin/settings/sections/ConnectedAppsOrgSection.tsx` | [[mcp-connections]] |
 | `frontend/src/pages/admin/settings/sections/IconSection.tsx` | [[branding-and-site-icon]] |
 | `frontend/src/pages/admin/settings/sections/IdentitySection.tsx` | [[branding-and-site-icon]] |
@@ -563,6 +594,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/pages/admin/settings/sections/ReputationSection.tsx` | [[attachment-reputation]] |
 | `frontend/src/pages/admin/settings/sections/TicketLifecycleSection.tsx` | [[ticket-lifecycle]] |
 | `frontend/src/pages/admin/settings/sections/TicketVisibilitySection.tsx` | [[groups-and-scope]] |
+| `frontend/src/pages/admin/settings/sections/TicketsSection.tsx` | [[copy-recipients]] |
 | `frontend/src/pages/admin/settings/sections/UpdatesSection.tsx` | [[update-check]] |
 | `frontend/src/pages/admin/settings/useSettingsDraft.ts` | [[api-client-and-data]] |
 | `frontend/src/pages/attachments-download-only.test.tsx` | [[adr-0004-attachments-download-only]], [[attachment-download-only]] |
