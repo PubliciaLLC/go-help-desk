@@ -13,7 +13,7 @@ import (
 
 // Each row is a claim Postgres cannot store. Every path that looks up or writes
 // the subject or the name must answer invalid_id_token, with no ERROR line and
-// nothing changed (J1). Each row has its own harness: a failed write aborts the
+// nothing changed. Each row has its own harness: a failed write aborts the
 // transaction, so the first answer is the only one a harness can be asked for.
 func TestOIDCCallback_ANULInTheSubjectOrNameIsInvalidIDToken(t *testing.T) {
 	t.Run("adopt existing local account, name NUL", func(t *testing.T) {

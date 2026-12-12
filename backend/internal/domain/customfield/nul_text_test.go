@@ -11,7 +11,7 @@ import (
 
 // A NUL in a field's name or in any option is ErrValidation on create and on
 // change, whatever the type: Postgres cannot store the character, and the
-// options column is jsonb, which cannot hold it either (J4).
+// options column is jsonb, which cannot hold it either.
 func TestFieldDef_NULInNameOrOptionIsErrValidation(t *testing.T) {
 	ctx := context.Background()
 	svc := customfield.NewService(newFakeStore())

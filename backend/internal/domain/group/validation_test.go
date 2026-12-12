@@ -30,7 +30,7 @@ func TestGroupService_BlankNameIsErrValidation(t *testing.T) {
 }
 
 // A NUL in the name or the description is ErrValidation on create and update:
-// Postgres cannot store the character (J3).
+// Postgres cannot store the character.
 func TestGroupService_NULInNameOrDescriptionIsErrValidation(t *testing.T) {
 	svc := group.NewService(newFakeGroupStore())
 	ctx := context.Background()

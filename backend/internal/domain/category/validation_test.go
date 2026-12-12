@@ -38,7 +38,7 @@ func TestService_BlankNameIsErrValidation(t *testing.T) {
 }
 
 // A NUL in a name is refused with ErrValidation on every create and update, as
-// a blank name is: Postgres cannot store the character (J3).
+// a blank name is: Postgres cannot store the character.
 func TestService_NULInANameIsErrValidation(t *testing.T) {
 	ctx := context.Background()
 	store := newFakeCategoryStore()

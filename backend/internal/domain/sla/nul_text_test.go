@@ -10,7 +10,7 @@ import (
 )
 
 // A NUL in a policy's name is ErrValidation on create and update: Postgres
-// cannot store the character (J5).
+// cannot store the character.
 func TestSLAService_PolicyNameWithANULIsErrValidation(t *testing.T) {
 	ctx := context.Background()
 	svc := sla.NewService(newFakeSLAStore(), nil)

@@ -1281,20 +1281,76 @@ func refuseUnstorableSettings(body map[string]json.RawMessage) error {
 }
 
 // refuseUnstorableSetting refuses a value with a NUL in any string, a list
-// element or an object key included. The settings column is jsonb, which cannot
-// hold the character (SQLSTATE 22P05). raw is one value that decodeJSON has
-// already parsed, so the only error Token returns is the end of the value.
+// element or an object key included, or text that is not UTF-8 or has a lone
+// surrogate. The settings column is jsonb, which cannot hold any of them: the
+// NUL is SQLSTATE 22P05, the other two 22021 and 22P02. raw is one value that
+// decodeJSON has already parsed.
 func refuseUnstorableSetting(raw json.RawMessage, name string) error {
+	if unstorableText(raw) {
+		return fmt.Errorf("%w: %s must not contain a NUL character, invalid UTF-8 or a lone surrogate", user.ErrValidation, name)
+	}
+	return nil
+}
+
+// unstorableText reports whether one JSON value holds text jsonb cannot store.
+// The decoder replaces a raw byte that is not UTF-8 and a lone surrogate escape
+// with U+FFFD, so the decoded strings cannot show them: the raw bytes are
+// checked for those, and the decoded strings for the NUL, which is an escape in
+// the raw bytes.
+func unstorableText(raw []byte) bool {
+	if !utf8.Valid(raw) || hasLoneSurrogate(raw) {
+		return true
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	for {
 		tok, err := dec.Token()
 		if err != nil {
-			return nil
+			return false // the end of the value: decodeJSON has parsed it
 		}
 		if str, ok := tok.(string); ok && !database.StorableText(str) {
-			return fmt.Errorf("%w: %s must not contain a NUL character", user.ErrValidation, name)
+			return true
 		}
 	}
+}
+
+// hasLoneSurrogate reports whether raw holds a \u escape for a surrogate that is
+// not paired: a low half with no high half before it, or a high half without a
+// low half straight after it.
+func hasLoneSurrogate(raw []byte) bool {
+	for i := 0; i < len(raw); i++ {
+		if raw[i] != '\\' {
+			continue
+		}
+		u, ok := unicodeEscape(raw, i)
+		if !ok {
+			i++ // an escaped character such as \\ or \": skip it
+			continue
+		}
+		switch {
+		case u >= 0xDC00 && u <= 0xDFFF:
+			return true
+		case u >= 0xD800 && u <= 0xDBFF:
+			next, ok := unicodeEscape(raw, i+6)
+			if !ok || next < 0xDC00 || next > 0xDFFF {
+				return true
+			}
+			i += 6
+		}
+		i += 5
+	}
+	return false
+}
+
+// unicodeEscape returns the code unit of the \uXXXX escape that starts at raw[i].
+func unicodeEscape(raw []byte, i int) (rune, bool) {
+	if i+6 > len(raw) || raw[i] != '\\' || raw[i+1] != 'u' {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(string(raw[i+2:i+6]), 16, 16)
+	if err != nil {
+		return 0, false
+	}
+	return rune(n), true
 }
 
 // unmarshalSetting decodes a PATCH /admin/settings field into dst, refusing

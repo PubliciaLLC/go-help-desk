@@ -6,7 +6,8 @@ import (
 
 // refuseUnstorableSetting walks one JSON value's tokens: a NUL in a string, a
 // list element or an object key is refused, and the six characters \u0000 that
-// an escaped backslash leaves behind are not (J6).
+// an escaped backslash leaves behind are not. So is text jsonb cannot hold
+// without a NUL: a raw byte that is not UTF-8, or a lone surrogate escape.
 func TestRefuseUnstorableSetting(t *testing.T) {
 	cases := []struct {
 		name string
@@ -23,6 +24,14 @@ func TestRefuseUnstorableSetting(t *testing.T) {
 		{"object with NUL value", `{"k":"v\u0000"}`, true},
 		{"escaped backslash then u0000", `"\\u0000"`, false},
 		{"nested NUL value", `{"k":[{"x":"\u0000"}]}`, true},
+		{"raw invalid UTF-8 byte", "\"a\xffb\"", true},
+		{"lone high surrogate escape", `"a\ud800b"`, true},
+		{"lone low surrogate escape", `"a\udc00b"`, true},
+		{"high surrogate then non-surrogate", `"\ud800\u0041"`, true},
+		{"surrogate pair", `"\ud83d\ude00"`, false},
+		{"escaped backslash then ud800", `"\\ud800"`, false},
+		{"valid UTF-8 text", "\"caf\u00e9 \U0001F600\"", false},
+		{"literal U+FFFD", "\"\uFFFD\"", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

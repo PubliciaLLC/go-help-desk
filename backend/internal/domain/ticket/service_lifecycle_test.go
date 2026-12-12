@@ -1519,7 +1519,7 @@ func TestClose_IsIdempotent(t *testing.T) {
 }
 
 // A NUL in a status's name or colour is ErrValidation on add and on save:
-// Postgres cannot store the character (J5).
+// Postgres cannot store the character.
 func TestStatus_NULInNameOrColourIsErrValidation(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()

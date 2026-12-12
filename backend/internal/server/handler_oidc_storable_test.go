@@ -7,7 +7,7 @@ import (
 )
 
 // Each claim the callback reads into a lookup or a write must be checked, so
-// one row per field: a NUL in that field alone refuses the token (J1).
+// one row per field: a NUL in that field alone refuses the token.
 func TestStorableClaims(t *testing.T) {
 	cases := []struct {
 		name  string

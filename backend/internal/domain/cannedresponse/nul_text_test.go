@@ -10,7 +10,7 @@ import (
 )
 
 // A NUL in a canned response's name or body is ErrValidation on create and on
-// update: Postgres cannot store the character (J5).
+// update: Postgres cannot store the character.
 func TestService_NULInNameOrBodyIsErrValidation(t *testing.T) {
 	ctx := context.Background()
 	svc := cannedresponse.NewService(newFakeStore())

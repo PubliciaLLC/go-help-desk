@@ -3,7 +3,10 @@ package server_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -14,7 +17,7 @@ import (
 // A NUL in any string of a settings PATCH, a list element included, is a 400
 // that names the key and writes nothing. The column is jsonb, which cannot hold
 // the character: 1.2 and the Beta answered 500, and the keys before the bad one
-// were already written (J6). Secret keys are refused the same way.
+// were already written Secret keys are refused the same way.
 func TestUpdateSettings_ANULInAnyStringIsRefusedWhole(t *testing.T) {
 	cases := []struct {
 		name string
@@ -72,7 +75,7 @@ func TestUpdateSettings_ANULRefusesTheWholeBodyAndWritesNoKey(t *testing.T) {
 }
 
 // PUT /admin/oidc refuses a NUL in its issuer, client id or secret before it
-// saves anything (J6). Disabled, so no discovery is attempted.
+// saves anything. Disabled, so no discovery is attempted.
 func TestSaveOIDCConfig_ANULIsRefusedAndNothingIsSaved(t *testing.T) {
 	for _, field := range []string{"issuer_url", "client_id", "client_secret"} {
 		t.Run(field, func(t *testing.T) {
@@ -93,4 +96,61 @@ func TestSaveOIDCConfig_ANULIsRefusedAndNothingIsSaved(t *testing.T) {
 			require.NotContains(t, logs.String(), "level=ERROR")
 		})
 	}
+}
+
+// A value jsonb cannot hold, though it has no NUL: a raw byte that is not UTF-8,
+// or a lone surrogate escape. The decoder replaces both with U+FFFD before the
+// NUL check sees them, and the handler writes the raw bytes, so each one was a
+// 500 with an ERROR line, and the keys before it were already written. Each is
+// a 400 that names the key, and nothing is written.
+func TestUpdateSettings_AnUnstorableTextIsRefusedWhole(t *testing.T) {
+	keys := []string{
+		"site_name", "site_short_name", "oidc_issuer_url", "oidc_client_id",
+		"oidc_redirect_url", "reopen_target_status_name", "saml_cert_pem", "allowed_email_domains",
+	}
+	probes := map[string]string{
+		"raw invalid UTF-8 byte": "a\xffb",
+		"lone surrogate escape":  `a\ud800b`,
+	}
+	for probeName, probe := range probes {
+		for _, key := range keys {
+			t.Run(probeName+"/"+key, func(t *testing.T) {
+				h, cleanup := newHarness(t)
+				defer cleanup()
+				sess := signInAsAdmin(t, h)
+				ctx := context.Background()
+				res, body := sess.send(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{"ticket_prefix": "OLD"})
+				require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+				logs := captureSignInLog(t)
+
+				raw := `{"ticket_prefix":"ABC","` + key + `":"` + probe + `"}`
+				res, body = sendRawPatch(t, sess, "/api/v1/admin/settings", raw)
+
+				require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
+				require.Contains(t, string(body), "bad_request")
+				require.Contains(t, string(body), key)
+				require.NotContains(t, logs.String(), "level=ERROR")
+				after, err := h.adminSvc.GetString(ctx, admin.KeyTicketPrefix)
+				require.NoError(t, err)
+				require.Equal(t, "OLD", after, "a refused body must write no key, the valid one beside it included")
+			})
+		}
+	}
+}
+
+// sendRawPatch sends body as the request's bytes, which the JSON encoder in
+// session.send cannot do: the probes need bytes that are not valid UTF-8.
+func sendRawPatch(t *testing.T, s *session, path, body string) (*http.Response, []byte) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPatch, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	for _, c := range s.jar {
+		req.AddCookie(c)
+	}
+	rr := httptest.NewRecorder()
+	s.h.srv.ServeHTTP(rr, req)
+	res := rr.Result()
+	b, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	return res, b
 }

@@ -8860,7 +8860,7 @@ paths:
             invalid_ticket_prefix, invalid_scanner_address, invalid_allowed_types,
             invalid_reputation_config, invalid_staff_email_override,
             invalid_site_short_name.
-            Also refused with 400 bad_request for a value holding a NUL in any string, a list element or an object key included (nothing is written).
+            Also refused with 400 bad_request for a value holding a NUL in any string, a list element or an object key included, or a string that is not UTF-8 or holds a lone surrogate escape (nothing is written).
           content:
             application/json:
               schema:
