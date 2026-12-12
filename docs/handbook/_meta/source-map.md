@@ -3,7 +3,7 @@ title: Source map
 type: meta
 area: meta
 status: draft
-verified_at: e732b69b64130313d8a4959069e1ff855a217956
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 ---
 # Source map
@@ -34,6 +34,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/antivirus/antivirus.go` | [[ssrf-and-outbound]] |
 | `backend/internal/apierr/**` | [[pkg-apierr]], [[request-lifecycle]], [[request-policy]] |
 | `backend/internal/apierr/apierr.go` | [[error-codes]], [[errors-and-envelope]] |
+| `backend/internal/atrest/**` | [[pkg-atrest]] |
 | `backend/internal/atrest/atrest.go` | [[adr-0031-secrets-sealed-under-session-secret]], [[rebuild-guide]], [[secrets-and-crypto]] |
 | `backend/internal/config/**` | [[env-vars]], [[pkg-config]] |
 | `backend/internal/config/config.go` | [[adr-0011-rate-limits-in-database]], [[attachment-scanning]], [[attachment-upload-and-storage]], [[configuration-loading]], [[mcp-server]], [[notifications-and-email]], [[rate-limits]], [[secrets-and-crypto]], [[setup-and-first-run]] |
@@ -42,6 +43,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/database/*store/**` | [[pkg-database-stores]] |
 | `backend/internal/database/adminstore/**` | [[data-instance-and-misc]], [[pkg-admin]], [[settings-keys]], [[settings]] |
 | `backend/internal/database/adminstore/adminstore.go` | [[saml]], [[secrets-and-crypto]] |
+| `backend/internal/database/atreststore/**` | [[data-instance-and-misc]] |
 | `backend/internal/database/atreststore/open.go` | [[adr-0031-secrets-sealed-under-session-secret]], [[rebuild-guide]], [[secrets-and-crypto]] |
 | `backend/internal/database/atreststore/ops.go` | [[secrets-and-crypto]] |
 | `backend/internal/database/auditstore/**` | [[audit]], [[data-audit]], [[pkg-audit]] |
@@ -396,6 +398,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/queries/pending_registrations.sql` | [[data-identity-and-sessions]], [[self-service-signup]] |
 | `backend/queries/plugins.sql` | [[data-instance-and-misc]], [[plugins-stub]] |
 | `backend/queries/rate_limit.sql` | [[adr-0011-rate-limits-in-database]], [[data-instance-and-misc]], [[rate-limits]] |
+| `backend/queries/secret_key_check.sql` | [[data-instance-and-misc]] |
 | `backend/queries/sessions.sql` | [[adr-0006-sessions-are-server-rows]], [[adr-0007-security-epoch]], [[authn-overview]], [[data-identity-and-sessions]], [[saml]], [[secrets-and-crypto]], [[sessions-and-jwt]] |
 | `backend/queries/settings.sql` | [[data-instance-and-misc]], [[passkey-required-roles]], [[settings]] |
 | `backend/queries/setup.sql` | [[setup-and-first-run]] |
@@ -404,6 +407,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/queries/status_history.sql` | [[data-tickets]] |
 | `backend/queries/statuses.sql` | [[data-tickets]], [[ticket-model-and-statuses]] |
 | `backend/queries/tags.sql` | [[data-tickets]], [[tags]] |
+| `backend/queries/ticket_ccs.sql` | [[data-tickets]] |
 | `backend/queries/ticket_followers.sql` | [[data-tickets]], [[followers-and-activity]] |
 | `backend/queries/ticket_reply_search.sql` | [[ticket-search]] |
 | `backend/queries/tickets.sql` | [[adr-0022-replies-append-only]], [[cti-classification]], [[dashboard]], [[data-attachments]], [[data-tickets]], [[follow-ups-and-linked-tickets]], [[groups-and-scope]], [[kpi-reports]], [[ticket-lifecycle]], [[ticket-list-views-and-filters]], [[ticket-model-and-statuses]], [[ticket-search]] |
