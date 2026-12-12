@@ -498,7 +498,7 @@ Their subjects use `backend/internal/server/notify/templates.go#subjectRef`.
 ## Security notes
 
 - **Relay.** A copy never adds (rule 11), and the public form has no copy field. A copy's own link cannot follow up or add (rule 65). `(test: backend/internal/domain/ticket/cc_service_test.go#TestAddCCs_RequesterSideEveryWriteAsCCRefused)` pins the requester-side writes.
-- **Enumeration.** The requester side gets one neutral answer for every refusal of an address that rules 24, 27 and 32 describe, so a requester cannot tell from the answer whether an address has an account. Staff get the account-specific words, and in Off every requester gets the switch's words for every address (rule 14). Question 3 records the one answer that names a cause. The neutral `422` sends the error's text. On the two add routes the text is "adding copies: that address cannot be copied", because `Service.AddCCs` wraps every refusal with that prefix. On `POST /tickets` it is "that address cannot be copied", because the create does not wrap it (`backend/internal/domain/ticket/cc_service.go#ErrCCAddressUnavailable`, answered by `backend/internal/server/handler_ccs.go#ccAnswerErr`). DESIGN gives "That address cannot be added as a copy recipient. Ask the help desk if you need it added."; nothing in the code holds that sentence, so the words differ from the spec.
+- **Enumeration.** The requester side gets one neutral answer for every refusal of an address that rules 24, 27 and 32 describe, so a requester cannot tell from the answer whether an address has an account. Staff get the account-specific words, and in Off every requester gets the switch's words for every address (rule 14). Question 3 records the one answer that names a cause. The neutral `422` sends the error's text. On the two add routes the text is "adding copies: that address cannot be copied", because `Service.AddCCs` wraps every refusal with that prefix. On `POST /tickets` it is "that address cannot be copied", because the create does not wrap it (`backend/internal/domain/ticket/cc_service.go#ErrCCAddressUnavailable`, answered by `backend/internal/server/handler_ccs.go#ccAnswerErr`). The words differ from DESIGN's (question 9).
 - **Loop.** A copy's reply mails every other copy. The per-copy mail budgets (rule 53) and the reply budget (rule 76) bound that loop. `(test: backend/internal/server/handler_guest_cc_reply_test.go#TestCopyMail_ACopysRepliesCannotFloodTheOtherCopies)`
 - **Addresses in the audit.** Audit values never hold an address (rule 89).
 - **Link secrecy.** A copy's link is stored hashed and expires after 30 days (rule 61). A converted link no longer opens the ticket (rule 72).
@@ -555,6 +555,8 @@ Their subjects use `backend/internal/server/notify/templates.go#subjectRef`.
 
 > [!question] DESIGN says the requester's ticket list picker has two choices, "My requests" and "Copied to me", and that the picker offers no "All". The code offers three: "All" (`all`), "My requests" (`mine`) and "Copied to me" (`cc`), in `frontend/src/components/ticket/RelationPicker.tsx`. Owner to rule which the spec keeps.
 
+> [!question] The words of three refusals differ from DESIGN. The neutral `422 cc_address_unavailable`: DESIGN gives "That address cannot be added as a copy recipient. Ask the help desk if you need it added."; the code sends "that address cannot be copied". `409 cc_limit`: DESIGN gives "This ticket already has the most copy recipients it can have (10)."; the code sends "the ticket has the most copies it can have". `400 bad_request` for a `.invalid` address: DESIGN gives "that address cannot receive email (.invalid is a reserved domain)"; the code sends "that is not an address that can be copied". On the two add routes each code text is prefixed "adding copies: " (`backend/internal/domain/ticket/cc_service.go#ErrCCAddressUnavailable`, `#ErrCCLimit`, `#ErrCCInvalidAddress`). Owner to rule which words are the product's.
+
 ## Questions for the owner
 
 Every question the chapter raises is a `> [!question]` callout, placed where it arises. This index
@@ -583,3 +585,4 @@ Under Open questions, numbered in the order they appear there:
 6. Whether rotation "revokes" a copy's earlier tokens, or deletes them.
 7. Which mail subjects are the product's.
 8. Whether the relation picker offers "All".
+9. Which refusal words are the product's.
