@@ -8,12 +8,16 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
 var errNope = errors.New("nope")
+
+// guestTicket is a ticket id as a resolver returns it: a UUID.
+const guestTicket = "5b0f3c2e-8d41-4c6a-9f27-0a1b2c3d4e5f"
 
 func guestHandler(t *testing.T, resolve authmw.GuestTokenResolver) http.Handler {
 	t.Helper()
@@ -22,20 +26,20 @@ func guestHandler(t *testing.T, resolve authmw.GuestTokenResolver) http.Handler 
 		require.True(t, ok, "a request that reaches the handler must carry a ticket")
 		_, _ = w.Write([]byte(id))
 	})
-	return authmw.GuestAuth(resolve)(next)
+	return authmw.GuestAuth(resolve, nil)(next)
 }
 
 func alwaysResolves(id string) authmw.GuestTokenResolver {
-	return func(context.Context, string) (string, error) { return id, nil }
+	return func(context.Context, string) (string, uuid.UUID, bool, error) { return id, uuid.Nil, true, nil }
 }
 
 // The middleware admits a request whose token resolves, and hands the handler
 // the ticket rather than the token.
 func TestGuestAuth_AdmitsAResolvableToken(t *testing.T) {
 	var seen string
-	h := guestHandler(t, func(_ context.Context, raw string) (string, error) {
+	h := guestHandler(t, func(_ context.Context, raw string) (string, uuid.UUID, bool, error) {
 		seen = raw
-		return "the-ticket", nil
+		return guestTicket, uuid.Nil, true, nil
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -45,7 +49,7 @@ func TestGuestAuth_AdmitsAResolvableToken(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Equal(t, "abc123", seen, "the raw token reaches the resolver and nothing else")
-	require.Equal(t, "the-ticket", rec.Body.String())
+	require.Equal(t, guestTicket, rec.Body.String())
 }
 
 // Every refusal is the same refusal. A status or body that varied would tell
@@ -56,13 +60,13 @@ func TestGuestAuth_EveryRefusalIsIdentical(t *testing.T) {
 		header  string
 		resolve authmw.GuestTokenResolver
 	}{
-		{"no header", "", alwaysResolves("t")},
-		{"wrong scheme", "Bearer abc123", alwaysResolves("t")},
-		{"bearer is not guest", "Bearer ", alwaysResolves("t")},
-		{"empty token", "Guest ", alwaysResolves("t")},
-		{"whitespace token", "Guest    ", alwaysResolves("t")},
-		{"token does not resolve", "Guest abc123", func(context.Context, string) (string, error) {
-			return "", errNope
+		{"no header", "", alwaysResolves(guestTicket)},
+		{"wrong scheme", "Bearer abc123", alwaysResolves(guestTicket)},
+		{"bearer is not guest", "Bearer ", alwaysResolves(guestTicket)},
+		{"empty token", "Guest ", alwaysResolves(guestTicket)},
+		{"whitespace token", "Guest    ", alwaysResolves(guestTicket)},
+		{"token does not resolve", "Guest abc123", func(context.Context, string) (string, uuid.UUID, bool, error) {
+			return "", uuid.Nil, false, nil
 		}},
 	}
 
@@ -98,7 +102,7 @@ func TestGuestAuth_DoesNotProduceAnActor(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set("Authorization", "Guest abc123")
 	rec := httptest.NewRecorder()
-	authmw.GuestAuth(alwaysResolves("the-ticket"))(next).ServeHTTP(rec, req)
+	authmw.GuestAuth(alwaysResolves(guestTicket), nil)(next).ServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code)
 }
 
@@ -109,4 +113,25 @@ func TestGuestAuth_TicketIsAbsentWithoutTheMiddleware(t *testing.T) {
 	req.Header.Set("Authorization", "Guest abc123")
 	_, ok := authmw.GuestTicketID(req)
 	require.False(t, ok)
+}
+
+// A fault looking the token up is not a refused token. It is a 500, logged,
+// and the handler does not run: a healthy token must not be told it is bad
+// because the database could not look.
+func TestGuestAuth_AResolverFaultIs500(t *testing.T) {
+	ran := false
+	faulty := func(context.Context, string) (string, uuid.UUID, bool, error) {
+		return "", uuid.Nil, false, errors.New("pq: the database is down at 10.0.0.5")
+	}
+	h := authmw.GuestAuth(faulty, nil)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { ran = true }))
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Authorization", "Guest abc123")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusInternalServerError, rec.Code)
+	require.Contains(t, rec.Body.String(), "internal_error")
+	require.NotContains(t, rec.Body.String(), "not_found")
+	require.False(t, ran)
+	require.NotContains(t, rec.Body.String(), "abc123")
 }

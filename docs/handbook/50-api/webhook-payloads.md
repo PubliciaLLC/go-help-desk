@@ -1,0 +1,198 @@
+---
+title: Webhook payloads
+type: note
+area: api
+owner_area: backend
+status: draft
+verified_at: 886631b18f9ba3a9c5a949dc7a1539b284799d34
+reviewed_by: ""
+code_sources:
+  - backend/internal/server/notify/webhook.go
+  - backend/internal/server/notify/webhook_body.go
+  - backend/internal/server/notify/format.go
+  - backend/internal/server/notify/format_slack.go
+  - backend/internal/server/notify/format_teams.go
+  - backend/internal/server/notify/format_discord.go
+  - backend/internal/server/notify/format_jira.go
+  - backend/internal/domain/notification/notification.go
+  - backend/internal/domain/notification/channels.go
+  - backend/internal/domain/notification/changes.go
+design_sections:
+  - What subscribers are promised
+  - "One action, what a `*` hook receives"
+  - 5. How each consumer matches
+migrations: []
+openapi_tags: []
+aliases: [webhook body, webhook signature, payload formats]
+---
+# Webhook payloads
+
+What a webhook receiver gets on the wire: the HTTP request, the headers and how to verify the
+signature, the event names and which one a hook is told, the exact JSON of the `raw` format,
+and the message each chat or ITSM format (`slack`, `teams`, `discord`, `jira`) is built from.
+It is for whoever writes a receiver. How hooks are configured, filtered, queued, retried and
+recorded is in [[webhooks]]; how a change becomes one event is in [[events-and-outbox]].
+
+**Spec:** `DESIGN.md`, sections "What subscribers are promised", "One action, what a `*` hook
+receives" and "5. How each consumer matches". This note maps the spec to the code and states
+what a rebuilder needs. DESIGN.md wins on conflict.
+
+## Scope
+
+In: request method, headers, signatures; event names, opt-in names, the name a hook is told;
+the raw body and its per-name payload keys; the four rendered formats; what text may appear.
+
+Out: hook configuration, filters, retries, history and redelivery ([[webhooks]]); the outbox
+and the event model ([[events-and-outbox]]); outbound address checks ([[ssrf-and-outbound]]).
+
+## Concepts
+
+- **Kind**: one thing a change did (`ticket.assigned`, `ticket.reopened`). One change can carry several. (src: backend/internal/domain/notification/notification.go#EventType)
+- **Name told**: the one kind a hook's delivery is labelled with. (src: backend/internal/server/notify/webhook.go#subscribedKind)
+- **Opt-in kind**: a kind sent only to a hook that names it. (src: backend/internal/domain/notification/channels.go#OptInWebhookEvents)
+- **Summary**: the one intermediate form every chat or ITSM renderer reads. (src: backend/internal/server/notify/format.go#summary)
+- Also: [[glossary#Webhook]], [[glossary#Outbox]].
+
+## Data
+
+| Table | Role here | Data note |
+|---|---|---|
+| `webhook_configs` | `payload_format`, `events`, `secret` read per attempt | [[data-notifications#webhook_configs]] |
+| `notification_outbox` | the row a delivery is built from | [[data-notifications#notification_outbox]] |
+
+## Rules
+
+### The request
+
+1. Each attempt is a `POST` to the hook's URL with `Content-Type: application/json`, `X-GHD-Delivery` (the delivery id, the same on every retry of one delivery) and `X-GHD-Event` (the name told). (src: backend/internal/server/notify/webhook.go#WebhookDispatcher.post) (src: backend/internal/server/notify/webhook.go#DeliveryHeader) (spec: DESIGN.md, section "What subscribers are promised")
+2. A hook with a non-empty secret also gets `X-GHD-Timestamp` (the attempt's time in Unix seconds) and `X-GHD-Signature-V2`, whose value is `sha256=` and the lower-case hex HMAC-SHA256, keyed with the secret's bytes, of the timestamp, a `.`, the delivery id, a `.` and the body. Each retry signs again with a new timestamp and the hook's current secret. (src: backend/internal/server/notify/webhook.go#SignatureV2Header) (src: backend/internal/server/notify/webhook.go#hmacSHA256) (test: backend/internal/server/notify/webhook_signature_v2_test.go#TestWebhookSignatureV2_ReceiverRecomputesOverTimestampDeliveryAndBody) (test: backend/internal/server/notify/webhook_signature_v2_test.go#TestWebhookSignatureV2_EachRetrySignsAnew)
+3. The same hook also gets `X-GHD-Signature` and `X-OHD-Signature`, both `sha256=` and the hex HMAC-SHA256 of the body alone. Both are deprecated because they can be replayed; a receiver should verify `X-GHD-Signature-V2`. (src: backend/internal/server/notify/webhook.go#SignatureHeader) (src: backend/internal/server/notify/webhook.go#LegacySignatureHeader) (test: backend/internal/server/notify/webhook_signature_v2_test.go#TestWebhookSignatureV2_BodyOnlyHeadersAreUnchanged)
+4. A hook with no secret gets none of the four signature headers. (test: backend/internal/server/notify/webhook_signature_v2_test.go#TestWebhookSignatureV2_UnsignedHookCarriesNoSignatureHeaders)
+
+### Event names
+
+5. A hook may subscribe to 17 names: `ticket.created`, `ticket.assigned`, `ticket.status_changed`, `ticket.replied`, `ticket.note_added`, `ticket.resolved`, `ticket.closed`, `ticket.reopened`, `ticket.linked`, `ticket.priority_changed`, `ticket.classified`, `ticket.unlinked`, `ticket.attachment_added`, `ticket.followed`, `ticket.unfollowed`, `sla.breached` and `sla.at_risk`, or to `*`. Names are compared exactly and case-sensitively. (src: backend/internal/domain/notification/channels.go#WebhookEvents) (src: backend/internal/domain/notification/channels.go#IsWebhookEvent) (test: backend/internal/server/openapi_spec_test.go#TestOpenAPISpec_WebhookEventEnumMatchesCode)
+6. `*` and an empty list mean every name except the opt-in ones, `ticket.followed` and `ticket.unfollowed`, which a hook gets only by naming them. `guest.link_resent` and the other non-webhook event types are never sent, whatever the list says. (src: backend/internal/server/notify/webhook.go#subscribedKinds) (test: backend/internal/server/notify/g4_events_test.go#TestSubscribedKinds_FollowEventsAreOptInByName) (test: backend/internal/server/notify/webhook_test.go#TestDispatch_WildcardExcludesGuestLinkResent)
+7. A change is delivered once per hook, under the first of its kinds, in a fixed order, that the hook subscribes to. The order is `ticket.created`, `ticket.reopened`, `ticket.resolved`, `ticket.closed`, `ticket.status_changed`, `ticket.assigned`, `ticket.priority_changed`, `ticket.classified`, `ticket.replied`, `ticket.note_added`, `ticket.linked`, `ticket.unlinked`, `ticket.attachment_added`, `ticket.followed`, `ticket.unfollowed`, `sla.breached`, `sla.at_risk`. A change with no kind the hook subscribes to is not delivered to it. (src: backend/internal/domain/notification/changes.go#KindOrder) (src: backend/internal/server/notify/webhook.go#forHook) (test: backend/internal/server/notify/webhook_one_delivery_test.go#TestOneDelivery_AHookOnSeveralNamesGetsOneDelivery) (spec: DESIGN.md, section "One action, what a `*` hook receives")
+8. The name told is worked out again at every attempt from the hook's subscription as it is then. (src: backend/internal/server/notify/webhook.go#forHook) (test: backend/internal/server/notify/webhook_one_delivery_test.go#TestOneDelivery_ARetryRecomputesTheNameFromTheSubscriptionNow)
+
+### The raw format
+
+9. A hook whose `payload_format` is `raw` or empty receives a JSON object with exactly five keys, in this order: `Type` (the name told), `TicketID` (UUID), `ActorID` (UUID, or `null` for a change the system made), `Payload` (an object, or `null`), `OccurredAt` (RFC 3339 time). The keys are Go field names, capitalised, because these five fields of the event type have no JSON tag; every other field of the type is tagged `json:"-"` and is never sent. (src: backend/internal/server/notify/webhook_body.go#rawBody) (src: backend/internal/domain/notification/notification.go#Event) (test: backend/internal/server/notify/format_test.go#TestBodyFor_RawIsByteIdenticalRegression) (test: backend/internal/server/notify/webhook_one_delivery_test.go#TestOneDelivery_ASingleNameHookGetsExactlyTodaysBody)
+10. `Payload` carries only the ids that belong to the name told (an allow-list): `new_status_id` for `ticket.status_changed`; `target_id` for `ticket.linked`; `target_id` and `link_type` for `ticket.unlinked`; `reply_id` for `ticket.replied` and `ticket.note_added`; `attachment_id` for `ticket.attachment_added`; `user_id` for `ticket.followed` and `ticket.unfollowed`; `targets`, `policy_id` and `record_id` for `sla.at_risk`, and the same plus `at_risk_targets` for `sla.breached` when the sweep named one (absent, never an empty list, otherwise). Every other name sends `"Payload": null`. (src: backend/internal/server/notify/webhook_body.go#rawKeysFor) (test: backend/internal/server/notify/g4_events_test.go#TestRawBody_G4Names) (test: backend/internal/server/notify/sla_events_test.go#TestRawBody_SLAShapes) (test: backend/internal/server/notify/webhook_one_delivery_test.go#TestOneDelivery_TheNewNamesAreSubscribableAndCarryNoPayload)
+11. When the change also carries an opt-in kind that the hook named, the raw body adds that kind's keys (so a hook told `ticket.assigned` that named `ticket.unfollowed` still learns `user_id`). (src: backend/internal/server/notify/webhook_body.go#rawBody) (test: backend/internal/server/notify/g4_events_test.go#TestOneDelivery_AnUnfollowRidingAReassignmentStaysOptIn)
+12. A raw body never holds an address, a subject, a tracking number, a status name or any text; a receiver reads the ticket through the API by `TicketID`. (src: backend/internal/server/notify/webhook_body.go#keepOnly) (test: backend/internal/server/notify/g4_events_test.go#TestRawBody_G4Names) (spec: DESIGN.md, section "What subscribers are promised")
+13. A routed assignment made while a ticket is created names no actor under `ticket.assigned`; the same change told as `ticket.created` names the creator. (src: backend/internal/server/notify/webhook.go#forHook) (test: backend/internal/server/notify/webhook_one_delivery_test.go#TestOneDelivery_ARoutedCreateNamesNoActorUnderAssignedAndTheCreatorUnderCreated)
+
+### Chat and ITSM formats
+
+14. `slack`, `teams`, `discord` and `jira` bodies are rendered from a summary; an unknown format is not sent raw: the delivery is skipped and logged (on a queued delivery, marked dropped). (src: backend/internal/server/notify/format.go#bodyFor) (src: backend/internal/server/notify/format.go#renderers) (test: backend/internal/server/notify/format_test.go#TestBodyFor_UnknownFormatIsRefusedNotSentRaw)
+15. The summary's reference is the tracking number, else the ticket id; its link is `BASE_URL` + `/tickets/` + ticket id (the staff page, never a guest link); the subject has CR and LF replaced by spaces. (src: backend/internal/server/notify/format.go#summarize) (src: backend/internal/server/notify/format.go#sanitizeSubject) (src: backend/internal/server/notify/format.go#ref)
+16. Reply text appears only for a hook whose subscribed kinds include `ticket.replied`, only for a public reply, and cut to 1,000 runes; an internal note never carries text. (src: backend/internal/server/notify/format.go#summarize) (test: backend/internal/server/notify/webhook_one_delivery_test.go#TestReplyText_OnlyForHooksThatSubscribeToReplies) (test: backend/internal/server/notify/format_test.go#TestRender_InternalNoteBodyNeverLeavesTheServer)
+17. The status name appears only for a hook subscribed to `ticket.status_changed`, `ticket.resolved`, `ticket.closed` or `ticket.reopened`. (src: backend/internal/server/notify/format.go#statusFor) (test: backend/internal/server/notify/webhook_one_delivery_test.go#TestStatusName_OnlyForHooksThatSubscribeToAStatusKind)
+18. The headline is fixed text per name: "New ticket", "Assigned", "Status changed to <name>" (or "Status changed"), "New reply" (or "Internal note added" when a `ticket.replied` event is marked internal), "Internal note added", "Priority changed", "Reclassified", "Resolved", "Closed", "Reopened", "Linked to <id> (<type>)", "Unlinked from <id> (<type>)", "Attachment added", "Ticket followed", "Ticket unfollowed", "SLA breached" (or "SLA breached; another target at risk"), "SLA at risk". (src: backend/internal/server/notify/format.go#headline) (src: backend/internal/server/notify/format.go#headlineFor) (test: backend/internal/server/notify/sla_events_test.go#TestHeadline_SLA)
+19. When the change has other kinds the hook subscribes to, a line "Also: " lists them in words ("assigned, priority changed"), never their values. (src: backend/internal/server/notify/format.go#alsoLine) (test: backend/internal/server/notify/webhook_one_delivery_test.go#TestAlsoLine)
+20. On `ticket.created` only, Slack and Teams add where the ticket landed: "Category > Type > Item" and then "Group: G · Assignee: A" or "Unassigned", each name on one line and cut to 100 characters. (src: backend/internal/server/notify/format.go#placementLines) (src: backend/internal/server/notify/format.go#placementName)
+21. Slack: `{"text", "unfurl_links": false, "unfurl_media": false}`; the text is `*[<ref>]* <headline> — <subject>`, the placement lines, the Also line, the reply quoted with `> `, then `<url|Open ticket>`; `&`, `<` and `>` are escaped. (src: backend/internal/server/notify/format_slack.go#renderSlack) (src: backend/internal/server/notify/format_slack.go#slackEscape) (test: backend/internal/server/notify/format_test.go#TestRenderSlack)
+22. Teams: a `message` with one Adaptive Card (`application/vnd.microsoft.card.adaptive`, version 1.4) whose body is a `type` `AdaptiveCard`, `$schema` `http://adaptivecards.io/schemas/adaptive-card.json`, with `content.msteams` `{"width":"Full"}`; the outer `contentUrl` is `null`. The first text block is size `Medium` and weight `Bolder`; placement lines are `isSubtle` with spacing `Small`; every text block sets `wrap`. The text blocks are `[<ref>] <headline>`, the subject, the placement lines, the Also line and the reply, and one `Action.OpenUrl` "Open ticket". (src: backend/internal/server/notify/format_teams.go#renderTeams) (test: backend/internal/server/notify/format_test.go#TestRenderTeams)
+23. Discord: `{"content", "allowed_mentions": {"parse": []}, "flags": 4}` (no mentions, embeds suppressed); the content is `**[<ref>]** <headline> — <subject>`, the Also line and the quoted reply, cut so that it and a newline and the link fit in 1,900 UTF-16 code units. (src: backend/internal/server/notify/format_discord.go#renderDiscord) (src: backend/internal/server/notify/format_discord.go#discordContentLimit) (test: backend/internal/server/notify/format_test.go#TestRenderDiscord_StaysUnderContentLimit) (test: backend/internal/server/notify/format_test.go#TestRenderDiscord_AlwaysDisablesMentionParsing)
+24. Teams and Discord put a backslash before each of `[`, `]`, `(`, `)`, `*`, `_`, `~`, `|`, `#` and the backtick, and before `>` at the start of a line, in the headline, the subject, the placement lines, the Also line and the reply. The reference and the link are written by the server and are not escaped. (src: backend/internal/server/notify/format.go#escapeChatMarkdown) (test: backend/internal/server/notify/format_test.go#TestRenderTeams_EscapesMaskedLinkSyntax) (test: backend/internal/server/notify/format_test.go#TestRenderDiscord_EscapesMaskedLinkSyntax)
+25. JIRA: a JSON object with `event`, `ticket_id`, `tracking_number` (empty when unknown, never the id), `subject`, `url`, `occurred_at` (RFC 3339, UTC, whole seconds), and when they apply `internal` (on `ticket.replied` and `ticket.note_added` only), `body`, `status`, `priority` (on `ticket.created`), `linked_ticket_id` and `link_type` (on link changes) and `also`. (src: backend/internal/server/notify/format_jira.go#jiraBody) (src: backend/internal/server/notify/format_jira.go#renderJIRA) (test: backend/internal/server/notify/format_test.go#TestRenderJIRA)
+
+## Edge cases
+
+1. A hook on `ticket.status_changed` alone, for a change that also reopened the ticket: told `ticket.status_changed`, with only `new_status_id`. (test: backend/internal/server/notify/webhook_one_delivery_test.go#TestOneDelivery_ASingleNameHookGetsExactlyTodaysBody)
+2. A `*` hook and a `ticket.followed` change: nothing sent. (test: backend/internal/server/notify/g4_events_test.go#TestSubscribedKinds_FollowEventsAreOptInByName)
+3. A reply that also reopened, to a hook on `ticket.reopened` alone: no `reply_id` and no reply text. (test: backend/internal/server/notify/g4_events_test.go#TestRawBody_ReplyIDOnlyUnderTheReplyNames)
+4. A subject with a newline, on Discord: one line, the newline replaced. (test: backend/internal/server/notify/format_test.go#TestRenderDiscord_SubjectNewlineDoesNotForgeLines)
+5. Changing the delivery id breaks the V2 signature. (test: backend/internal/server/notify/webhook_signature_v2_test.go#TestWebhookSignatureV2_ChangingTheDeliveryIDBreaksVerification)
+6. A ticket filter on the hook does not change the raw body. (test: backend/internal/server/notify/webhook_test.go#TestDispatch_FilterDoesNotChangeTheRawBody)
+
+## Flows
+
+```mermaid
+sequenceDiagram
+    participant W as Outbox worker
+    participant D as Webhook dispatcher
+    participant R as Receiver
+    W->>D: one row for one hook
+    D->>D: forHook: name told and kinds, from the subscription now
+    D->>D: filter admits the ticket, placement names read
+    D->>D: rawBody (ids only), then bodyFor (raw bytes or a rendered format)
+    D->>R: POST body, X-GHD-Delivery, X-GHD-Event, signatures
+    R-->>D: status
+```
+
+Caption: how one queued delivery's body and headers are built, in code order; retries and
+history are in [[webhooks]]. (src: backend/internal/server/notify/webhook.go#WebhookDispatcher.deliverQueued) (src: backend/internal/server/notify/webhook.go#WebhookDispatcher.post)
+
+## Interfaces
+
+### REST
+
+The receiver's side is not a route of this server. The event-name enum in
+`docs/api/openapi.yaml` is held to the code by a test (rule 5). The hook administration routes
+are in [[webhooks]].
+
+### MCP tools
+
+Not applicable.
+
+### UI
+
+The format and event pickers are on the webhook admin page; see [[webhooks]].
+
+## Configuration
+
+- [[env-vars#BASE_URL]]: the base of the link in every rendered message.
+- The hook's own `payload_format`, `events` and `secret` (see [[webhooks]]).
+
+## Events and audit
+
+The events delivered are the ones ticket changes and the SLA sweep raise; see
+[[events-and-outbox]] and [[sla-tracking]]. Building a body writes no audit entry.
+
+## Security notes
+
+- Verify `X-GHD-Signature-V2` and refuse a stale `X-GHD-Timestamp`: the body-only signatures
+  can be replayed (rules 2 and 3).
+- The raw format is an allow-list of ids, so a key added to an event later stays off the wire
+  until someone decides it should go (rule 10).
+- Chat text is escaped per format and the subject is kept to one line, so reporter text cannot
+  forge a line, a link or a mention (rules 15, 21, 23, 24).
+- An internal note's text never leaves the server (rule 16).
+
+## Tests that pin it
+
+- `backend/internal/server/notify/format_test.go#TestBodyFor_RawIsByteIdenticalRegression`: the raw bytes.
+- `backend/internal/server/notify/g4_events_test.go#TestRawBody_G4Names`: payload keys per name.
+- `backend/internal/server/notify/sla_events_test.go#TestRawBody_SLAShapes`: SLA bodies.
+- `backend/internal/server/notify/webhook_signature_v2_test.go#TestWebhookSignatureV2_ReceiverRecomputesOverTimestampDeliveryAndBody`: the signature.
+- `backend/internal/server/notify/format_test.go#TestRenderSlack`, `#TestRenderTeams`, `#TestRenderDiscord`, `#TestRenderJIRA`: the four formats.
+- `backend/internal/server/notify/webhook_one_delivery_test.go#TestOneDelivery_AHookOnSeveralNamesGetsOneDelivery`: one delivery per change.
+
+## Rebuild checklist
+
+- [x] C1 tables linked
+- [x] C2 n/a: no route; hook routes in [[webhooks]]
+- [x] C3 n/a
+- [x] C4 `BASE_URL` linked
+- [x] C5 rules and edge cases numbered and cited
+- [x] C6 events linked
+- [x] C7 UI linked
+- [x] C8 pinning tests named
+- [x] C9 related ADRs: [[adr-0024-one-event-transactional-outbox]], [[adr-0027-outbound-address-checks]]
+- [x] C10 open questions flagged
+- [x] C11 headers, signature, names, raw body and formats are stated here
+- [x] Feature-specific: signature algorithm exactly (rule 2)
+
+## Open questions
+
+> [!question] The raw body's keys are capitalised Go field names (`Type`, `TicketID`, `ActorID`,
+> `Payload`, `OccurredAt`) while the payload keys inside are snake case. A golden test pins these
+> bytes on purpose, so changing the case would break receivers; noted for a rebuilder, who must
+> reproduce it exactly.
+
+> [!question] Slack and Teams show placement lines on `ticket.created`; Discord and JIRA do not
+> (`showsPlacement`). This is intended: DESIGN.md says placement is for Slack and Teams only, and
+> that Discord and Jira are not changed but could take the same lines. (spec: DESIGN.md, section "5. How each consumer matches")

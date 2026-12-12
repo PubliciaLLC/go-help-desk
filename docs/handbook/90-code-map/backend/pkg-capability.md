@@ -1,0 +1,122 @@
+---
+title: Package capability
+type: package
+area: code-map
+owner_area: security
+status: draft
+verified_at: 77ea943e4f5d8972c9df203dafea4d00cc39ee6a
+reviewed_by: ""
+code_sources:
+  - backend/internal/domain/capability/**
+design_sections:
+  - The capability table and the parity matrix (1.3.0)
+  - Capabilities (v2)
+migrations: []
+openapi_tags: []
+aliases: [capability package, capability table package]
+---
+# Package capability
+
+`backend/internal/domain/capability`
+
+## Responsibility
+
+The package is the one table of what each kind of caller may do. Each row is a capability, each column one of six personas, and each cell says whether the persona reaches the capability, and under what condition. The package also holds the route map (which REST route needs which capability), the MCP tool map and the scope each tool needs, the twin list (which MCP tool mirrors which REST route), the declared departures from the table, and the gates that open a cell while a setting is on. It answers "may this viewer do this?" for a role. It does not read a setting itself, and it does not check an object: a cell that depends on the object is answered with nil here, and the object check (`ticket.CanView` and its neighbours) decides. The parity tests hold the table, the router and the MCP tools to one another.
+
+## Imports
+
+- Allowed: the standard library, and two domain packages: `auth` (the machine scope type used by `ToolScopes`) and `viewer` (the viewer type that `Require` takes). See [[layering-and-dependencies]].
+- Forbidden: `internal/database`, `internal/dbgen`, `internal/server`, `internal/middleware`, `internal/mcp`, `internal/config`, and any other infrastructure package. Settings are read through a `func(gate string) bool` the caller passes.
+
+## Key types and functions
+
+| Symbol | Kind | What it does |
+|---|---|---|
+| `Persona` | type | Six values: `Anonymous`, `Guest`, `Requester`, `CC`, `Staff` and `Admin`. These are the table's columns (src: backend/internal/domain/capability/capability.go#Persona) |
+| `PersonaOf` | func | Maps a viewer and its party on one ticket to a persona. `CC` is a party, not a kind of viewer (src: backend/internal/domain/capability/capability.go#PersonaOf) |
+| `Party`, `PartyNone`, `PartyCC` | type, const | A viewer's relation to one ticket (src: backend/internal/domain/capability/capability.go#Party) |
+| `Cap` | type | The name of a capability, a lower-case dotted string (src: backend/internal/domain/capability/capability.go#Cap) |
+| `Cell` | type | Seven values: `Refused`, `Yes`, `Own`, `InScope`, `SessionOnly`, `Gated` and `NoSuchDoor`. The zero value is `Refused` (src: backend/internal/domain/capability/capability.go#Cell) |
+| `Rule` | type | One cell with its gate key, its MCP tool, the reason it needs and the words a refusal uses (src: backend/internal/domain/capability/capability.go#Rule) |
+| `Refusal` | type | The error `Require` returns. It wraps `ErrForbidden` or `ErrSessionRequired` (src: backend/internal/domain/capability/capability.go#Refusal) |
+| `Require` | func | The role question. It returns nil for `Yes`, `Own`, `InScope` and `Gated`, and a refusal otherwise (src: backend/internal/domain/capability/capability.go#Require) |
+| `RequireWith` | func | `Require` with a setting reader. A cell whose gate is off is refused first (src: backend/internal/domain/capability/capability.go#RequireWith) |
+| `Allowed` | func | Whether `Require` returns nil, for a listing that filters tools (src: backend/internal/domain/capability/capability.go#Allowed) |
+| `Lookup` | func | The rule for one capability and persona (src: backend/internal/domain/capability/capability.go#Lookup) |
+| `Caps`, `Rows` | func | Every capability, sorted, and a copy of the table (src: backend/internal/domain/capability/capability.go#Caps) |
+| `table`, `buildTable`, `row` | var, func | The table itself, unexported. `row` spreads a row's tool and reason over six cells (src: backend/internal/domain/capability/table.go#buildTable) (src: backend/internal/domain/capability/table.go#row) |
+| `RouteCaps` | var | Route key to the capabilities that route needs (src: backend/internal/domain/capability/routes.go#RouteCaps) |
+| `Door`, `BodyCaps`, `ObjectChecked`, `OutOfReach`, `ReachOf`, `SplitKey`, `AnonymousAs` | func, var | Reads of the route map: the door, the body capabilities, whether an object check runs, what an out-of-reach route answers, and the reach of a route (src: backend/internal/domain/capability/routes.go#Door) (src: backend/internal/domain/capability/routes.go#AnonymousAs) |
+| `Profiles` | var | Named settings profiles that flip gates together (src: backend/internal/domain/capability/routes.go#Profiles) |
+| `ToolCaps` | var | MCP tool name to capability. It has eleven entries (src: backend/internal/domain/capability/tools.go#ToolCaps) |
+| `ToolScopes` | var | MCP tool name to the machine scope it needs. A session carries no scopes and is not asked (src: backend/internal/domain/capability/tools.go#ToolScopes) |
+| `Twin`, `Twins`, `UntrustedText` | type, var | A REST route and its MCP tool, with any known difference between them (src: backend/internal/domain/capability/twins.go#Twins) |
+| `Exception`, `Exceptions`, `Quirk`, `Quirks` | type, var | Declared places where a door's answer departs from its cell, each with a reason (src: backend/internal/domain/capability/exceptions.go#Exceptions) |
+| `Gates`, `GateOpen`, `GateReads`, `ProfileTouches`, `SettingValue` | func | The gate keys, whether a gate is open for a persona, the settings a gate reads, and the profile that changes one (src: backend/internal/domain/capability/gates.go#GateOpen) |
+
+## Rules
+
+1. `PersonaOf` maps a viewer kind to a persona. A requester who is copied on the ticket is `CC`. An unknown viewer kind is `Anonymous`. `RequireWith` always asks with `PartyNone` (`PersonaOf(v, PartyNone)`), so the `CC` column is never the answer it gives. No non-test code in the package passes `PartyCC` to `PersonaOf`. (src: backend/internal/domain/capability/capability.go#PersonaOf) (test: backend/internal/domain/capability/capability_test.go#TestPersonaOf)
+2. `Require` refuses a `Refused` or `NoSuchDoor` cell with `ErrForbidden`. It refuses a `SessionOnly` cell with `ErrSessionRequired` for a machine credential, and allows it for a session. It allows `Yes`, `Own`, `InScope` and `Gated`. (src: backend/internal/domain/capability/capability.go#RequireWith) (test: backend/internal/domain/capability/capability_test.go#TestRequire_Semantics)
+3. An unknown capability is refused with `ErrForbidden`. (src: backend/internal/domain/capability/capability.go#RequireWith) (test: backend/internal/domain/capability/capability_test.go#TestRequire_Semantics)
+4. `RequireWith` refuses a cell whose gate is closed before it looks at the cell's own answer, and gives the cell's words. (src: backend/internal/domain/capability/capability.go#RequireWith) (test: backend/internal/domain/capability/capability_test.go#TestRequireWith_TheGateOfTheCell)
+5. `Lookup`, `Caps` and `Rows` read the table and never write it. `Rows` returns a copy. (src: backend/internal/domain/capability/capability.go#Rows) (test: backend/internal/domain/capability/capability_test.go#TestCapability_AccessorsAreReadOnly)
+6. Every row has one rule for each of the six personas, and every cell is one of the seven cell values. (test: backend/internal/domain/capability/capability_test.go#TestCapability_TableIsTotal)
+7. Every route in `RouteCaps` and every tool in `ToolCaps` names at least one capability, and each name is a row. (test: backend/internal/domain/capability/routes_test.go#TestCapability_EveryRouteAndToolHasACap) The account's own factor routes (`/api/v1/me/mfa/*` and `/api/v1/me/passkeys*`) and `POST /api/v1/me/sessions/end-unverified` (S1) map to `AccountSecurity` (src: backend/internal/domain/capability/routes.go#RouteCaps); no MCP tool maps to it, which `TestToolCaps_NoToolIsAccountSecurity` in `backend/internal/mcp/factor_tools_test.go` pins.
+8. A tool is recorded on a cell only for the personas that can hold an MCP session, which is requester and above, and only where the cell is reachable. (src: backend/internal/domain/capability/table.go#row) (test: backend/internal/domain/capability/capability_test.go#TestCapability_ToolsPerPersona)
+9. Each tool in `ToolCaps` has a scope in `ToolScopes`, and the row for its capability names the tool. (src: backend/internal/domain/capability/tools.go#ToolScopes) (test: backend/internal/domain/capability/tools_test.go#TestToolCaps_AreRowsThatNameTheirTool)
+10. The `Twins` list names real routes and tools, which share their door. Each difference from the REST route says why. (src: backend/internal/domain/capability/twins.go#Twins) (test: backend/internal/domain/capability/twins_test.go#TestTwins_NameRealRoutesAndToolsAndShareTheirDoor) (test: backend/internal/domain/capability/twins_test.go#TestTwins_EveryDifferenceSaysWhy)
+11. Each declared exception is traced to code, and none is missing. (src: backend/internal/domain/capability/exceptions.go#Exceptions) (test: backend/internal/domain/capability/departures_test.go#TestExceptions_EveryOneIsTracedToTheCodeAndNoneIsMissing)
+12. The guest routes are gated on guest submission and answer 404 when it is off. (src: backend/internal/domain/capability/routes.go#RouteCaps) (test: backend/internal/domain/capability/doors_test.go#TestGuestRoutes_AreGatedOnGuestSubmissionAndSay404)
+13. Every name in `AnonymousAs` is a real public route. (src: backend/internal/domain/capability/routes.go#AnonymousAs) (test: backend/internal/domain/capability/routes_test.go#TestCapability_AnonymousAsNamesRealPublicRoutes)
+14. Each profile flips real settings. (src: backend/internal/domain/capability/routes.go#Profiles) (test: backend/internal/domain/capability/routes_test.go#TestCapability_ProfilesFlipRealSettings)
+15. `AdminSSORead` is the capability of `GET /api/v1/admin/saml` and `GET /api/v1/admin/oidc`. Before the SSO configuration became session-only to read, these two routes needed `AdminSettingsRead`. The `AdminSSORead` row is `Refused` for the five non-admin personas and `SessionOnly` for Admin, so a machine credential is refused the SSO configuration even with the settings read scope. The route class of both routes is `classSession` in `routePolicy` (`backend/internal/server/route_policy_test.go`), and `TestRoutePolicy_EveryMachineRouteIsListed` checks the measured class of each route against that row. (src: backend/internal/domain/capability/table.go#buildTable) (src: backend/internal/domain/capability/routes.go#RouteCaps) (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_EveryMachineRouteIsListed) No test in this package pins the `AdminSSORead` cell itself.
+
+## Edge cases
+
+1. A viewer kind the table does not know is `Anonymous`. (test: backend/internal/domain/capability/capability_test.go#TestPersonaOf)
+2. A machine credential asking for a session-only cell gets `ErrSessionRequired`, not `ErrForbidden`. (test: backend/internal/domain/capability/capability_test.go#TestRequire_Semantics)
+3. The guest gates hang on guest submission. (test: backend/internal/domain/capability/gates_test.go#TestGateOpen_TheGuestGatesHangOnGuestSubmission)
+
+## Who calls it
+
+- `backend/internal/server/doors.go`, `handler_tickets.go` and `handler_attachments.go` call `Require` and use the capability constants, such as `TicketClose` and `TicketLinksWrite`. `backend/internal/server/respond.go` maps `Refusal`, `ErrForbidden` and `ErrSessionRequired` to HTTP answers.
+- `backend/internal/mcp/envelope.go` uses `Allowed`, `ToolCaps` and `ToolScopes`. `backend/internal/mcp/server.go` uses `Require`, `ToolScopes` and the capability constants.
+- `backend/internal/domain/ticket/` (`service.go`, `create_rules.go`, `reply_rules.go`, `statuses_with_counts.go`) and `backend/internal/domain/customfield/viewer_rules.go` call `Require` or use the constants.
+- No file outside this package calls `RequireWith` (a grep of the tree at the pinned commit). Its only caller is `Require`.
+
+## Tests
+
+- `backend/internal/domain/capability/capability_test.go`: the table's shape, the accessors, `Require` and `RequireWith`, the refusal words and the gate rules.
+- `backend/internal/domain/capability/routes_test.go`: the route map, the anonymous routes, the exceptions and the profiles.
+- `backend/internal/domain/capability/doors_test.go`: the doors, the guest routes and the object-checked paths.
+- `backend/internal/domain/capability/tools_test.go`: the tool map and the no-tool gate.
+- `backend/internal/domain/capability/twins_test.go`: the twins and their declared differences.
+- `backend/internal/domain/capability/gates_test.go`: the gate answers, the profiles and the audit mask.
+- `backend/internal/domain/capability/departures_test.go`: the traced exceptions and quirks.
+- `backend/internal/domain/capability/connections_test.go`: the connection cells.
+
+## Chapters it serves
+
+- [[capability-table]]: the table as a reader sees it.
+- [[parity-matrix]]: the matrix the tests hold the doors to.
+- [[viewer-layer]]: the viewer that `Require` takes.
+- [[mcp-server]]: the MCP tools and their scopes.
+- [[adr-0013-viewer-layer]], [[adr-0015-capability-table]], [[adr-0016-parity-matrix-contract]] and [[adr-0017-route-policy-table]].
+
+## Rebuild checklist
+
+- [ ] Responsibility stated in 2-3 sentences
+- [ ] Imports allowed and forbidden listed
+- [ ] Every exported type and function a caller uses is listed and cited
+- [ ] Callers listed
+- [ ] Tests named
+- [ ] Chapters linked
+
+## Open questions
+
+> [!question] The `Persona` comment has the sentence "viewer (see Party)." twice. This is a typo, not a behaviour. Fix it when the comment is next edited.
+
+> [!question] `RequireWith` is documented as the call for "a caller that has a reader", but no caller outside the package uses it at the pinned commit. Confirm where a gate is enforced for each door before a rebuild relies on `RequireWith`.
+
+> [!question] Rule 9 says the table's row names the tool. The test checks this for the eleven tools in `ToolCaps`. A tool added to `ToolCaps` without a matching row fails the test, but a row that names no tool is not checked against `ToolCaps`. Confirm that this is the intent.

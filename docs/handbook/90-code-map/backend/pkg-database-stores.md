@@ -1,0 +1,189 @@
+---
+title: "Database store packages"
+type: package
+area: code-map
+status: draft
+verified_at: 77ea943e4f5d8972c9df203dafea4d00cc39ee6a
+reviewed_by: ""
+owner_area: backend
+code_sources:
+  - backend/internal/database/*store/**
+  - backend/internal/database/txrunner/**
+  - backend/internal/database/replyindex/**
+design_sections: []
+migrations: []
+openapi_tags: []
+aliases: [store packages, stores table, database stores]
+---
+# Database store packages
+
+`backend/internal/database/*store` (23 packages), with the two packages that sit beside them, `txrunner` and `replyindex`
+
+## Responsibility
+
+Each store package is an adapter. It implements the persistence a domain package declares as an interface, by calling the generated queries in [[pkg-dbgen]], and it converts rows to domain types. A store holds no rule of its own that the domain does not already state. Apart from `cmd/server`, the production packages that import both a domain package and `dbgen` are the store packages; this is the layering rule in [[layering-and-dependencies]] rule 4. Two packages sit beside the stores: `txrunner`, which runs the ticket and audit writes of one change in one transaction and the outbox, and `replyindex`, which prepares the reply-search index with hand-written SQL.
+
+**Spec:** no DESIGN.md heading names these packages. The rules a store enforces are in the feature chapters linked from each row. DESIGN.md wins on conflict.
+
+## Imports
+
+- Allowed: `internal/dbgen` (every store), `internal/database` (the converters, the transaction helpers, and the secret store), `internal/database/dbretry` (retry), `internal/database/auditstore` (an audit row written in the same transaction), and the domain package whose interface the store implements. Three stores and `atreststore` also import `internal/atrest` (the sealing of stored values, see Rule 8) and `internal/domain/admin` for its secret keys and `ErrSecretKeyMissing`. A store also imports the other domain packages whose types its rows carry (the table lists them); it implements the interface of one. (src: backend/internal/database/txrunner/txrunner.go#Runner)
+- Three store packages import another store package: `userstore` imports `sessionstore` (for `DecodeData`), `webauthnstore` imports `userstore` (for `CallerMayAddPasskey` and `EndOthersOnFirstFactor`), and `authstore` imports `userstore`. (src: backend/internal/database/webauthnstore/webauthnstore.go#Store.CreateFromSession)
+- `ratelimitstore` and `reputationstore` implement interfaces of L2 packages (`internal/ratelimit`, `internal/reputation`) rather than of a domain package.
+- Forbidden: `internal/server`, `internal/mcp` and `internal/middleware`, which the layering rule keeps out of L2 and out of the stores.
+
+## The stores table
+
+Columns: the store package (folder under `backend/internal/database/`); the constructor or constructors; the domain or L2 package it adapts (its non-test imports); the interface assertion found, where the code has one; and whether `cmd/server` builds it. Every row is a store package in the folder list. A "wired" row means `cmd/server/main.go` constructs it at start-up (`run`), directly or through a server option.
+
+| Store | Constructors | Adapts (domain or L2 package) | Interface assertion found | Wired |
+|---|---|---|---|---|
+| `adminstore` | `New`, `NewWithDB`, and the method `WithKey` (the instance key for the secret settings) | `admin`, `audit`, `atrest` | comment only: "implements admin.Store, admin.ManyGetter and admin.SPPairStore" | yes |
+| `auditstore` | `New` | `audit` (used by `txrunner` and by stores that write audit rows) | none found | yes |
+| `authstore` | `New`, `NewWithDB`, and the method `WithKey` (the instance key for webhook signing secrets) | `auth`, `user`, `notification`, `audit`, `admin`, `atrest` | none found | yes |
+| `cannedresponsestore` | `New` | `cannedresponse` | none found | yes |
+| `categorystore` | `New` | `category` | none found | yes |
+| `connectionstore` | `New` (Store), `NewRunner` (Runner) | `connection`, `audit` | none in non-test code (`contract_test.go` asserts `connection.Store` and `connection.Atomic`); a comment on the runner says it "is a connection.Atomic" | yes |
+| `customfieldstore` | `New(q, db)` | `customfield`, `audit` | none found | yes |
+| `emailtemplatestore` | `New`, `NewWithDB` | `emailtemplate`, `audit` | none found | yes |
+| `groupstore` | `New` | `group` | `group.ScopeLoader` (comment on `StaffScopeForUser`) | yes |
+| `outboxstore` | `New`, `NewWithDB` | `notification` | `notification.Outbox`, `notification.Splitter`, `notification.HealthReader` | yes |
+| `passwordresetstore` | `New`, `NewWithDB` | `passwordreset`, `user`, `connection`, `audit` | none found | yes |
+| `ratelimitstore` | `New` | `internal/ratelimit` | none found | yes |
+| `registrationstore` | `New` | `registration` | none found | yes |
+| `reputationstore` | `New` | `internal/reputation` | `reputation.Store` | yes |
+| `sessionstore` | `New(q, hashKey, blockKey, opts)`, and the method `Store.WithDB` (gives the store a `*sql.DB` to open its own transactions on) | `auth`, `user` | none found | yes |
+| `setupstore` | `New(q, db)` | `admin`, `user` | none found | yes (as a server option) |
+| `siteiconstore` | `New`, `NewWithDB` | `siteicon`, `audit` | none found | yes (as a server option) |
+| `slastore` | `New` | `sla`, `ticket` | none found | yes |
+| `tagstore` | `New` | `tag` | none found | yes |
+| `ticketstore` | `New`, `NewWithDB` | `ticket`, `group`, `notification`, `report` | `report.Store` | yes |
+| `userstore` | `New`, `NewWithDB`, and the method `WithKey` (the instance key for TOTP secrets) | `user`, `audit`, `connection`, `webauthn`, `auth`, `admin`, `atrest` (and `sessionstore`, for `DecodeData`) | none found | yes |
+| `atreststore` | functions `Open`, `Adopt`, `Rotate` and `Unseal`, each taking the `*sql.DB` and the key (`Rotate` takes the old and the new key; no constructor) | none: it reads and rewrites the stored values through `dbgen`, using `admin` for the secret keys, `atrest` for the sealing, and `auditstore` (with `audit`) for the audit entries it writes | none found | yes (`Open` at start-up in `cmd/server/main.go`; the other three in the `secrets` command) |
+| `webauthnstore` | `New`, `NewWithDB` | `webauthn`, `user` (and `userstore`, for two of its helpers) | `webauthn.Store` | yes |
+
+The count of rows is 23 (counted with `ls -d internal/database/*store`). Constructor lists come from the function names in each package. A constructor that takes a `*sql.DB` (`NewWithDB`, or a second argument) can open its own transaction; one that takes only the queries does not.
+
+> [!question] Only four stores have an interface assertion in non-test code (`outboxstore`, `reputationstore`, `ticketstore`, `webauthnstore`), written as `var _` or a `_ X = (*Store)(nil)` line. The other stores satisfy their domain interface without a compile-time assertion; the compiler checks them where `cmd/server` passes them in. This note does not list which domain interface each unasserted store meets, because the wiring in `cmd/server` is the only place that shows it.
+
+### Non-store packages
+
+| Package | What it is | Wired |
+|---|---|---|
+| `txrunner` | `Runner` and `New(db, channels, wake)`: runs one change's writes (`ticketstore` and `auditstore` through the `ticket` and `audit` interfaces, plus notification changes) in one transaction and drives the outbox. It is a separate package because `ticketstore` imports `internal/database`. (src: backend/internal/database/txrunner/txrunner.go#New) | yes |
+| `replyindex` | `Preparer` and `New(db, log)`: builds the reply-search index and its trigger with hand-written DDL. It is the one place outside `dbgen` that runs hand-written SQL. (src: backend/internal/database/replyindex/replyindex.go#New) | yes (a background run and a command) |
+| `dbretry` | the retry rule; see [[pkg-database]]. | used by nine stores and `txrunner` |
+
+## Who calls it
+
+- `cmd/server/main.go` (`run`) builds each store and passes it to a domain service or a server option. (src: backend/cmd/server/main.go#run)
+- The domain packages call the stores only through their own interfaces, never by package name.
+- `internal/testutil` builds some stores for the integration tests (for example `txrunner.go` calls `ticketstore.New` and `auditstore.New` with a test queries object). (src: backend/internal/testutil/txrunner.go#JoiningTxRunner.InTx)
+
+## Rules
+
+1. A store implements the interface its domain package declares. The layering note states the rule (see [[layering-and-dependencies]] rule 4). (src: backend/internal/database/ticketstore/ticketstore.go#Store)
+2. Stores that call `database.InTx` run their multi-statement writes in one transaction, so a failure rolls them back. The callers found by grep are `setupstore`, `passwordresetstore`, `webauthnstore`, `sessionstore` (its `WithDB` form) and `userstore` (in `userstore.go` and `factor_change.go`). `customfieldstore` has its own `inTx` helper. (src: backend/internal/database/tx.go#InTx) (src: backend/internal/database/customfieldstore/customfieldstore.go#Store.inTx)
+3. The ticket change path builds `auditstore.New(q)` on the same transactional queries as the ticket store, so the audit row commits or rolls back with the change. (src: backend/internal/database/txrunner/txrunner.go#Runner.runOnce)
+4. `Runner.InTx` runs `runOnce` inside `dbretry.Do`. `runOnce` begins one transaction, runs the caller's function with the ticket store, the audit store and a fresh `notification.Changes`, writes one outbox row per channel for each change (`enqueue`), and commits. The wake function runs only after a commit that queued rows. (src: backend/internal/database/txrunner/txrunner.go#Runner.InTx) (src: backend/internal/database/txrunner/txrunner.go#Runner.runOnce) (src: backend/internal/database/txrunner/txrunner.go#Runner.enqueue)
+5. `Runner.InTx` retries a deadlock or serialization failure through `dbretry.Do` (up to three attempts, see [[pkg-database]]). Nine store packages and `txrunner` import `dbretry`; the store write paths that retry are not all listed here. (src: backend/internal/database/dbretry/dbretry.go#Do) (src: backend/internal/database/txrunner/txrunner.go#Runner.InTx)
+6. `outboxstore` asserts that it implements `notification.Outbox`, `notification.Splitter` and `notification.HealthReader`. (src: backend/internal/database/outboxstore/outboxstore.go#Store)
+7. `webauthnstore.CreateFromSession` writes a passkey in one transaction. It locks the account row, refuses a stale session, and refuses a second key when `firstOnly` is set and the account already holds a factor. It then calls `userstore.CallerMayAddPasskey`, writes the credential, and, for an account that held no factor, calls `userstore.EndOthersOnFirstFactor`, which returns how many sessions ended. (src: backend/internal/database/webauthnstore/webauthnstore.go#Store.CreateFromSession) (test: backend/internal/database/userstore/factor_change_test.go#TestCreateFromSession_FirstPasskey_EndsEveryOtherUnprovenSessionKeepsSSO)
+
+8. Three stores seal values at rest under the instance key, which `cmd/server` gives each one with `WithKey`. `adminstore` seals the secret settings (`admin.IsSecretKey`). `authstore` seals webhook signing secrets, under the location `webhook_configs.secret/<id>`. `userstore` seals TOTP secrets, under `users.mfa_secret/<id>`, and writes `users.mfa_fp` (the fingerprint of the plaintext) in the same statement. A store with no key refuses a secret write with `admin.ErrSecretKeyMissing`. A sealed value that does not open reads as unset: a setting as `admin.ErrSecretUnreadable` (left out of a listing), a webhook as a paused hook with `SecretUnreadable` set, and a TOTP secret as no secret, so verification fails closed. (src: backend/internal/database/adminstore/adminstore.go#Store.seal) (src: backend/internal/database/authstore/authstore.go#Store.sealSecret) (src: backend/internal/database/userstore/totp_seal.go#sealMFA) (src: backend/internal/database/userstore/totp_seal.go#revealMFA) (test: backend/internal/database/adminstore_atrest_test.go#TestAdminStore_WithoutKeyRefusesSecretWrite) (test: backend/internal/database/webhook_atrest_test.go#TestWebhookSecret_NoKeyRefusesSecretWrite) (test: backend/internal/database/userstore/userstore_atrest_test.go#TestUserStore_SwappedMFASecretsFailClosed)
+9. `userstore.Store.AcceptTOTPStep` records a TOTP step as the last one accepted and clears the attempt count, in one `UPDATE` (`queries/users.sql#AcceptTOTPStep`). It reports true only when the account is not deleted, has MFA enabled, still holds the secret (matched by its fingerprint `mfa_fp`, because the stored value is sealed), and the step is after the stored one (or none is stored). Two concurrent accepts of one code let exactly one win. (src: backend/internal/database/userstore/userstore.go#Store.AcceptTOTPStep) (src: backend/queries/users.sql:823) (test: backend/internal/database/userstore/totp_step_test.go#TestAcceptTOTPStep_OnlyOneOfTwoConcurrentAcceptsWins) (test: backend/internal/database/userstore/totp_step_test.go#TestAcceptTOTPStep_RefusesAStepAtOrBeforeTheLast) (test: backend/internal/database/userstore/totp_step_test.go#TestAcceptTOTPStep_RefusesWhenTheSecretChanged)
+10. `atreststore.Open` runs at every start, in `cmd/server/main.go` before the stores are built, under an advisory lock. It reads the `secret_key_check` row. When that row does not name this key, it looks for a sealed value under another key: if it finds one, it refuses the start and changes nothing; if it finds none, it writes or re-keys the canary. When the row names this key, the canary must open. Then it seals any secret still stored in clear and reports the values that do not open. (src: backend/internal/database/atreststore/open.go#Open) (src: backend/internal/database/atreststore/open.go#open) (test: backend/internal/database/atreststore/open_test.go#TestOpen_WrongKeyRefusesAndWritesNothing) (test: backend/internal/database/atreststore/open_test.go#TestOpen_WrongKeyWithNothingSealedRekeysCanary) (test: backend/internal/database/atreststore/open_test.go#TestOpen_FirstStartWritesCanaryAndSealsEveryLocation)
+
+> [!question] Rule 5 does not list every store write that retries. The imports show that `dbretry` is used; which call sites are wrapped was not traced for each store.
+
+## Edge cases
+
+1. `txrunner` on a change that queued no outbox rows: the transaction still commits, and `wake` is not called. No test pins this. (src: backend/internal/database/txrunner/txrunner.go#Runner.runOnce)
+
+> [!question] No test pins this. The branch is in `runOnce` (`queued && r.wake != nil`). (src: backend/internal/database/txrunner/txrunner.go#Runner.runOnce)
+
+2. The reply-search index preparation: `run` starts it in a goroutine (`go replyindex.New(...).Run(...)`), so start-up does not wait for it. No test pins this. (src: backend/cmd/server/main.go#run)
+
+> [!question] No test pins this. Whether the server serves requests before the index exists is not traced in this note. (src: backend/cmd/server/main.go#run)
+
+## Flows
+
+Not applicable: the stores are adapters; the flows they take part in are in [[transactions-and-atomic]] and [[events-and-outbox]]. The transaction shape of a ticket change, which uses `txrunner`, is:
+
+```mermaid
+sequenceDiagram
+    participant S as ticket service
+    participant R as txrunner.Runner
+    participant T as ticketstore (in tx)
+    participant A as auditstore (in tx)
+    participant O as outbox (in tx)
+    S->>R: InTx(fn)
+    R->>R: begin transaction
+    R->>T: fn writes the ticket
+    R->>A: fn writes the audit entry
+    R->>O: enqueue one row per channel per event
+    R->>R: commit
+    R-->>S: return; wake outbox if rows were queued
+```
+
+Caption: one change written in one transaction by `txrunner`, retried by `dbretry` on a deadlock. (src: backend/internal/database/txrunner/txrunner.go#Runner.runOnce)
+
+## Interfaces
+
+### REST
+
+Not applicable: the stores have no routes.
+
+### MCP tools
+
+Not applicable.
+
+### UI
+
+Not applicable.
+
+## Configuration
+
+Not applicable: no store reads settings or environment variables. The session store's cookie options come from `cmd/server` through the `sessions.Options` argument.
+
+## Events and audit
+
+The stores write the audit entries and outbox rows that their domain packages pass to them; the events they carry are in [[events-and-outbox]] and the audit actions in [[data-audit]].
+
+## Security notes
+
+- Every store statement goes through a `dbgen` query with bound parameters. The exceptions are the hand-written DDL and `SET LOCAL` statement in `replyindex` (see [[layering-and-dependencies]] Security notes), and the hand-written statements of `atreststore`: an advisory lock (`SELECT pg_advisory_xact_lock($1)`, with a bound key, taken by `open` in `atreststore/open.go` and by `begin` in `atreststore/ops.go`) and a count of the connections of the server application in `pg_stat_activity`, which the secrets commands use as a fence (`begin` in `atreststore/ops.go`).
+- `sessionstore` is built with the hash and block keys as arguments. (src: backend/internal/database/sessionstore/sessionstore.go#New)
+
+## Tests that pin it
+
+Most store tests sit in `backend/internal/database/` (the top-level test files, for example `database_test.go`) and need Postgres. The DB-free test in this area is in `dbretry` (see [[pkg-database]]). The names below were read in the file; their bodies were not all read for this note.
+
+- `backend/internal/database/database_test.go#TestTicketStore_CreateAndGet`: ticket create and read (name only).
+- `backend/internal/database/database_test.go#TestSLAStore_StampBreaches`: SLA breach stamping (name only).
+- `backend/internal/database/database_test.go#TestAuditStore_Search`: audit search (name only).
+- `backend/internal/database/txrunner` has two test files, `txrunner_test.go` and `retry_test.go`. No test in them is cited here.
+- `backend/internal/database/atreststore/rotate_test.go#TestRotate_RefusesWhileAServerIsConnected`: the secrets commands refuse while a server is connected (Postgres needed; body cited).
+
+> [!question] No test pins this for each store. The listing above is a sample. Which stores have a test that pins their transaction behaviour was not counted.
+
+## Rebuild checklist
+
+- [ ] C1 each store's tables are linked to its `data-*` note (see [[moc-data-model]])
+- [ ] C2 n/a: no routes
+- [ ] C3 n/a: no MCP tools
+- [ ] C4 n/a: no settings or environment variables read here
+- [ ] C5 rules and edge cases numbered and cited
+- [ ] C6 events and audit rows are named in the linked chapters
+- [ ] C7 n/a: no pages
+- [ ] C8 pinning tests named
+- [ ] C9 related ADRs: [[adr-0003-atomic-takes-audit-store]] (the audit store in the same transaction)
+- [ ] C10 open questions flagged
+- [ ] C11 the table of 23 stores and the two sibling packages is stated here
+- [ ] A rebuild gives each domain interface one store with the same transaction behaviour (`txrunner` for a ticket change, `InTx` for multi-statement writes).
+
+## Open questions
+
+> [!question] Nineteen of the 23 stores have no compile-time interface assertion in non-test code (see the stores table). The compile-time check is in `cmd/server` only.
+
+> [!question] `auditstore` is imported by several store packages. Whether each store's audit row shares the change's transaction was not verified for each one in this note. See [[adr-0003-atomic-takes-audit-store]].

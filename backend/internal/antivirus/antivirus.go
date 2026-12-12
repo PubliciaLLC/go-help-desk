@@ -86,7 +86,6 @@ var ErrNotConfigured = errors.New("no scanner is configured")
 type Scanner struct {
 	addr        string
 	dialTimeout time.Duration
-	scanTimeout time.Duration
 }
 
 // New returns a Scanner for addr, which may be "tcp://host:port" or
@@ -98,11 +97,17 @@ func New(addr string) *Scanner {
 	return &Scanner{
 		addr:        addr,
 		dialTimeout: 5 * time.Second,
-		// Generous: a 25 MB file over INSTREAM on a busy daemon is not fast,
-		// and a timeout that fires on a healthy scanner would produce
-		// Unavailable, which under PolicyRequired refuses a legitimate upload.
-		scanTimeout: 60 * time.Second,
 	}
+}
+
+// scanTimeoutFor is how long a scan of n bytes may take: one minute for every
+// 25 MiB, never less. A timeout that fires on a healthy scanner produces
+// Unavailable, which under PolicyRequired refuses a legitimate upload, so the
+// deadline grows with the file. It is exact at whole MiB for the same reason
+// as the transfer deadline: multiply before divide, and no bytes-per-second
+// constant that would truncate.
+func scanTimeoutFor(n int) time.Duration {
+	return max(time.Minute, time.Duration(n)*time.Second/(25<<20)*60)
 }
 
 // Configured reports whether an address was supplied at all.
@@ -129,8 +134,11 @@ func (s *Scanner) Ping(ctx context.Context) error {
 	if _, err := conn.Write([]byte("zPING\x00")); err != nil {
 		return fmt.Errorf("pinging scanner: %w", err)
 	}
+	// With z-commands clamd ends every reply with NUL, so a reply without one
+	// is not a reply, whatever its text. Any read error, before or after some
+	// text, is a failed ping.
 	reply, err := bufio.NewReader(conn).ReadString(0)
-	if err != nil && reply == "" {
+	if err != nil {
 		return fmt.Errorf("reading ping response: %w", err)
 	}
 	// Exact match, not a prefix: a daemon that answers anything else is not
@@ -144,8 +152,9 @@ func (s *Scanner) Ping(ctx context.Context) error {
 // Scan streams data to clamd and reports what it found, or that it could not
 // look.
 //
-// Every error path returns Unavailable. None returns Clean. That is the whole
-// contract: Clean is reachable only by a completed scan that found nothing.
+// Every error path returns Unavailable, including a read that fails after some
+// of the reply has arrived. None returns Clean. That is the whole contract:
+// Clean is reachable only by a completed scan that found nothing.
 func (s *Scanner) Scan(ctx context.Context, data []byte) Result {
 	if !s.Configured() {
 		return Result{Verdict: Unavailable, Reason: ErrNotConfigured}
@@ -156,12 +165,12 @@ func (s *Scanner) Scan(ctx context.Context, data []byte) Result {
 	}
 	defer func() { _ = conn.Close() }()
 
-	if err := conn.SetDeadline(time.Now().Add(s.scanTimeout)); err != nil {
+	if err := conn.SetDeadline(time.Now().Add(scanTimeoutFor(len(data)))); err != nil {
 		return unavailable("setting deadline", err)
 	}
 	// The deadline bounds a hung daemon; this bounds a client that gave up.
-	// Without it a cancelled upload still holds a goroutine, its 25 MB, and a
-	// clamd worker for the full minute — and clamd has a small thread pool, so
+	// Without it a cancelled upload still holds a goroutine, its bytes (up to the
+	// attachment_max_mb limit), and a clamd worker for the whole scan timeout — and clamd has a small thread pool, so
 	// a handful of abandoned uploads can deny scanning to everyone else, which
 	// under PolicyRequired denies attachments to everyone else.
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
@@ -195,8 +204,12 @@ func (s *Scanner) Scan(ctx context.Context, data []byte) Result {
 	// half ends in "OK" and the suffix test below would have called an
 	// infected file Clean. The delimiter is what makes the reply a reply
 	// rather than a guess about packet boundaries.
+	// With z-commands clamd ends every reply with NUL, so a reply without one
+	// is not a reply. Any read error, before or after some of the text, is
+	// unavailable, and the policy decides: required refuses with 503,
+	// permissive accepts with a WARN.
 	reply, err := bufio.NewReader(conn).ReadString(0)
-	if err != nil && reply == "" {
+	if err != nil {
 		return unavailable("reading verdict", err)
 	}
 	reply = strings.TrimRight(reply, "\x00\n")

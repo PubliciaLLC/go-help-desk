@@ -41,6 +41,19 @@ func (q *Queries) AddGroupScope(ctx context.Context, arg AddGroupScopeParams) er
 	return err
 }
 
+const countTicketsByGroup = `-- name: CountTicketsByGroup :one
+SELECT count(*) FROM tickets WHERE assignee_group_id = $1
+`
+
+// Every ticket that holds the group, of any status: a group any of them holds is
+// archived, not deleted (groupstore.Delete).
+func (q *Queries) CountTicketsByGroup(ctx context.Context, assigneeGroupID uuid.NullUUID) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countTicketsByGroup, assigneeGroupID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createGroup = `-- name: CreateGroup :exec
 INSERT INTO groups (id, name, description) VALUES ($1, $2, $3)
 `
@@ -56,23 +69,48 @@ func (q *Queries) CreateGroup(ctx context.Context, arg CreateGroupParams) error 
 	return err
 }
 
-const deleteGroup = `-- name: DeleteGroup :exec
+const deleteGroup = `-- name: DeleteGroup :execrows
 DELETE FROM groups WHERE id = $1
 `
 
-func (q *Queries) DeleteGroup(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.ExecContext(ctx, deleteGroup, id)
-	return err
+func (q *Queries) DeleteGroup(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteGroup, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const getGroup = `-- name: GetGroup :one
-SELECT id, name, description FROM groups WHERE id = $1
+SELECT id, name, description, active FROM groups WHERE id = $1
 `
 
 func (q *Queries) GetGroup(ctx context.Context, id uuid.UUID) (Group, error) {
 	row := q.db.QueryRowContext(ctx, getGroup, id)
 	var i Group
-	err := row.Scan(&i.ID, &i.Name, &i.Description)
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Description,
+		&i.Active,
+	)
+	return i, err
+}
+
+const getGroupForUpdate = `-- name: GetGroupForUpdate :one
+SELECT id, name, description, active FROM groups WHERE id = $1 FOR UPDATE
+`
+
+// Locks the row for an archive or restore and its audit entry (groupstore).
+func (q *Queries) GetGroupForUpdate(ctx context.Context, id uuid.UUID) (Group, error) {
+	row := q.db.QueryRowContext(ctx, getGroupForUpdate, id)
+	var i Group
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Description,
+		&i.Active,
+	)
 	return i, err
 }
 
@@ -131,7 +169,7 @@ func (q *Queries) ListGroupScopes(ctx context.Context, groupID uuid.UUID) ([]Gro
 }
 
 const listGroups = `-- name: ListGroups :many
-SELECT id, name, description FROM groups ORDER BY name
+SELECT id, name, description, active FROM groups ORDER BY name
 `
 
 func (q *Queries) ListGroups(ctx context.Context) ([]Group, error) {
@@ -143,7 +181,12 @@ func (q *Queries) ListGroups(ctx context.Context) ([]Group, error) {
 	var items []Group
 	for rows.Next() {
 		var i Group
-		if err := rows.Scan(&i.ID, &i.Name, &i.Description); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Description,
+			&i.Active,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -158,7 +201,7 @@ func (q *Queries) ListGroups(ctx context.Context) ([]Group, error) {
 }
 
 const listGroupsForExactScope = `-- name: ListGroupsForExactScope :many
-SELECT DISTINCT g.id, g.name, g.description FROM groups g
+SELECT DISTINCT g.id, g.name, g.description, g.active FROM groups g
 JOIN group_scopes gs ON g.id = gs.group_id
 WHERE gs.category_id = $1
 AND (gs.type_id = $2 OR (gs.type_id IS NULL AND $2::uuid IS NULL))
@@ -180,7 +223,12 @@ func (q *Queries) ListGroupsForExactScope(ctx context.Context, arg ListGroupsFor
 	var items []Group
 	for rows.Next() {
 		var i Group
-		if err := rows.Scan(&i.ID, &i.Name, &i.Description); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Description,
+			&i.Active,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -195,7 +243,7 @@ func (q *Queries) ListGroupsForExactScope(ctx context.Context, arg ListGroupsFor
 }
 
 const listGroupsForUser = `-- name: ListGroupsForUser :many
-SELECT g.id, g.name, g.description FROM groups g
+SELECT g.id, g.name, g.description, g.active FROM groups g
 JOIN group_members gm ON g.id = gm.group_id
 WHERE gm.user_id = $1
 ORDER BY g.name
@@ -210,7 +258,12 @@ func (q *Queries) ListGroupsForUser(ctx context.Context, userID uuid.UUID) ([]Gr
 	var items []Group
 	for rows.Next() {
 		var i Group
-		if err := rows.Scan(&i.ID, &i.Name, &i.Description); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Description,
+			&i.Active,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -225,10 +278,11 @@ func (q *Queries) ListGroupsForUser(ctx context.Context, userID uuid.UUID) ([]Gr
 }
 
 const listGroupsInScope = `-- name: ListGroupsInScope :many
-SELECT DISTINCT g.id, g.name, g.description FROM groups g
+SELECT DISTINCT g.id, g.name, g.description, g.active FROM groups g
 JOIN group_scopes gs ON g.id = gs.group_id
 WHERE gs.category_id = $1
 AND (gs.type_id IS NULL OR gs.type_id = $2)
+AND g.active
 ORDER BY g.name
 `
 
@@ -246,7 +300,12 @@ func (q *Queries) ListGroupsInScope(ctx context.Context, arg ListGroupsInScopePa
 	var items []Group
 	for rows.Next() {
 		var i Group
-		if err := rows.Scan(&i.ID, &i.Name, &i.Description); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Description,
+			&i.Active,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -260,7 +319,47 @@ func (q *Queries) ListGroupsInScope(ctx context.Context, arg ListGroupsInScopePa
 	return items, nil
 }
 
-const removeGroupMember = `-- name: RemoveGroupMember :exec
+const listMailableGroupMembers = `-- name: ListMailableGroupMembers :many
+SELECT gm.user_id
+FROM group_members gm
+JOIN users u ON u.id = gm.user_id
+WHERE gm.group_id = $1
+  AND u.deleted_at IS NULL
+  AND NOT u.disabled
+  AND NOT u.service_account
+  AND u.role IN ('staff', 'admin')
+ORDER BY gm.user_id
+`
+
+// The members of a group that staff email can go to (#441): active staff and
+// administrators, never a service account (#490), a disabled or deleted
+// account, or somebody moved to a requester role. The mail path checks each
+// person again in Go (User.CanReceiveStaffMail); this keeps them from being
+// offered as candidates in the first place.
+func (q *Queries) ListMailableGroupMembers(ctx context.Context, groupID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.QueryContext(ctx, listMailableGroupMembers, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const removeGroupMember = `-- name: RemoveGroupMember :execrows
 DELETE FROM group_members WHERE group_id = $1 AND user_id = $2
 `
 
@@ -269,12 +368,15 @@ type RemoveGroupMemberParams struct {
 	UserID  uuid.UUID `json:"user_id"`
 }
 
-func (q *Queries) RemoveGroupMember(ctx context.Context, arg RemoveGroupMemberParams) error {
-	_, err := q.db.ExecContext(ctx, removeGroupMember, arg.GroupID, arg.UserID)
-	return err
+func (q *Queries) RemoveGroupMember(ctx context.Context, arg RemoveGroupMemberParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, removeGroupMember, arg.GroupID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
-const removeGroupScope = `-- name: RemoveGroupScope :exec
+const removeGroupScope = `-- name: RemoveGroupScope :execrows
 DELETE FROM group_scopes
 WHERE group_id = $1 AND category_id = $2
 AND (type_id = $3 OR (type_id IS NULL AND $3::uuid IS NULL))
@@ -286,22 +388,70 @@ type RemoveGroupScopeParams struct {
 	TypeID     uuid.NullUUID `json:"type_id"`
 }
 
-func (q *Queries) RemoveGroupScope(ctx context.Context, arg RemoveGroupScopeParams) error {
-	_, err := q.db.ExecContext(ctx, removeGroupScope, arg.GroupID, arg.CategoryID, arg.TypeID)
-	return err
+func (q *Queries) RemoveGroupScope(ctx context.Context, arg RemoveGroupScopeParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, removeGroupScope, arg.GroupID, arg.CategoryID, arg.TypeID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const staffScopeForUser = `-- name: StaffScopeForUser :many
+SELECT gm.group_id, gs.category_id, gs.type_id
+FROM group_members gm LEFT JOIN group_scopes gs ON gs.group_id = gm.group_id
+WHERE gm.user_id = $1 ORDER BY gm.group_id
+`
+
+type StaffScopeForUserRow struct {
+	GroupID    uuid.UUID     `json:"group_id"`
+	CategoryID uuid.NullUUID `json:"category_id"`
+	TypeID     uuid.NullUUID `json:"type_id"`
+}
+
+// Everything the request viewer needs of a staff member's scope in one
+// statement: every group they belong to, each joined to the Category/Type pairs
+// that group covers. A group with no scope is one row whose category_id is NULL,
+// so membership is not lost.
+func (q *Queries) StaffScopeForUser(ctx context.Context, userID uuid.UUID) ([]StaffScopeForUserRow, error) {
+	rows, err := q.db.QueryContext(ctx, staffScopeForUser, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StaffScopeForUserRow
+	for rows.Next() {
+		var i StaffScopeForUserRow
+		if err := rows.Scan(&i.GroupID, &i.CategoryID, &i.TypeID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateGroup = `-- name: UpdateGroup :exec
-UPDATE groups SET name = $2, description = $3 WHERE id = $1
+UPDATE groups SET name = $2, description = $3, active = $4 WHERE id = $1
 `
 
 type UpdateGroupParams struct {
 	ID          uuid.UUID `json:"id"`
 	Name        string    `json:"name"`
 	Description string    `json:"description"`
+	Active      bool      `json:"active"`
 }
 
 func (q *Queries) UpdateGroup(ctx context.Context, arg UpdateGroupParams) error {
-	_, err := q.db.ExecContext(ctx, updateGroup, arg.ID, arg.Name, arg.Description)
+	_, err := q.db.ExecContext(ctx, updateGroup,
+		arg.ID,
+		arg.Name,
+		arg.Description,
+		arg.Active,
+	)
 	return err
 }

@@ -35,8 +35,7 @@ func (s *Server) handleCreateSLAPolicy(w http.ResponseWriter, r *http.Request) {
 		ResponseTargetMin   int        `json:"response_target_min"`
 		ResolutionTargetMin int        `json:"resolution_target_min"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	var priority *ticket.Priority
@@ -51,7 +50,7 @@ func (s *Server) handleCreateSLAPolicy(w http.ResponseWriter, r *http.Request) {
 		ResolutionTargetMin: body.ResolutionTargetMin,
 	})
 	if err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", err.Error())
+		handleError(w, err)
 		return
 	}
 	JSON(w, http.StatusCreated, p)
@@ -82,8 +81,7 @@ func (s *Server) handleUpdateSLAPolicy(w http.ResponseWriter, r *http.Request) {
 		ResponseTargetMin   *int       `json:"response_target_min"`
 		ResolutionTargetMin *int       `json:"resolution_target_min"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	if body.Name != nil {
@@ -108,7 +106,7 @@ func (s *Server) handleUpdateSLAPolicy(w http.ResponseWriter, r *http.Request) {
 		existing.ResolutionTargetMin = *body.ResolutionTargetMin
 	}
 	if err := s.slaPolicies.UpdatePolicy(r.Context(), existing); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", err.Error())
+		handleError(w, err)
 		return
 	}
 	JSON(w, http.StatusOK, existing)

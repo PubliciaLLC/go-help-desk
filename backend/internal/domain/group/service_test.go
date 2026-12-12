@@ -3,6 +3,7 @@ package group_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/google/uuid"
@@ -15,6 +16,10 @@ type fakeGroupStore struct {
 	groups  map[uuid.UUID]group.Group
 	members map[uuid.UUID][]uuid.UUID // groupID → []userID
 	scopes  map[uuid.UUID][]group.GroupScope
+
+	deleteErr error // what Delete answers
+	deleted   []uuid.UUID
+	deletedBy []*uuid.UUID
 }
 
 func newFakeGroupStore() *fakeGroupStore {
@@ -36,12 +41,8 @@ func (f *fakeGroupStore) GetByID(_ context.Context, id uuid.UUID) (group.Group, 
 	}
 	return g, nil
 }
-func (f *fakeGroupStore) Update(_ context.Context, g group.Group) error {
+func (f *fakeGroupStore) Update(_ context.Context, g group.Group, _ *uuid.UUID) error {
 	f.groups[g.ID] = g
-	return nil
-}
-func (f *fakeGroupStore) Delete(_ context.Context, id uuid.UUID) error {
-	delete(f.groups, id)
 	return nil
 }
 func (f *fakeGroupStore) List(_ context.Context) ([]group.Group, error) {
@@ -66,6 +67,9 @@ func (f *fakeGroupStore) RemoveMember(_ context.Context, groupID, userID uuid.UU
 	return nil
 }
 func (f *fakeGroupStore) ListMembers(_ context.Context, groupID uuid.UUID) ([]uuid.UUID, error) {
+	return f.members[groupID], nil
+}
+func (f *fakeGroupStore) ListMailableMembers(_ context.Context, groupID uuid.UUID) ([]uuid.UUID, error) {
 	return f.members[groupID], nil
 }
 func (f *fakeGroupStore) ListGroupsForUser(_ context.Context, userID uuid.UUID) ([]group.Group, error) {
@@ -185,4 +189,49 @@ func TestGroupService_AddScope_ListScopes_RemoveScope(t *testing.T) {
 	scopes, err = svc.ListScopes(context.Background(), g.ID)
 	require.NoError(t, err)
 	require.Empty(t, scopes)
+}
+
+// A new group is active: the store is handed Active true, so the row and the
+// returned value agree (000081 defaults the column to true as well).
+func TestCreate_IsActive(t *testing.T) {
+	st := newFakeGroupStore()
+	svc := group.NewService(st)
+	g, err := svc.Create(context.Background(), "Desk", "")
+	require.NoError(t, err)
+	require.True(t, g.Active)
+	require.True(t, st.groups[g.ID].Active, "the store is handed an active group")
+}
+
+func (f *fakeGroupStore) Delete(_ context.Context, id uuid.UUID, actor *uuid.UUID) error {
+	f.deletedBy = append(f.deletedBy, actor)
+	if f.deleteErr != nil {
+		return f.deleteErr
+	}
+	f.deleted = append(f.deleted, id)
+	return nil
+}
+
+// A group a ticket holds is refused as in use, and the service passes that
+// refusal on so the handler can answer 409 group_in_use.
+func TestDelete_InUseIsErrInUse(t *testing.T) {
+	st := newFakeGroupStore()
+	st.deleteErr = fmt.Errorf("%w: it is used by 1 ticket(s); archive it instead", group.ErrInUse)
+	svc := group.NewService(st)
+
+	err := svc.Delete(context.Background(), uuid.New(), nil)
+	require.ErrorIs(t, err, group.ErrInUse)
+	require.Empty(t, st.deleted)
+}
+
+// The actor the caller names reaches the store, which writes it on the entry.
+func TestDelete_PassesTheActor(t *testing.T) {
+	st := newFakeGroupStore()
+	svc := group.NewService(st)
+	g, err := svc.Create(context.Background(), "Unused", "")
+	require.NoError(t, err)
+	actor := uuid.New()
+
+	require.NoError(t, svc.Delete(context.Background(), g.ID, &actor))
+	require.Equal(t, []uuid.UUID{g.ID}, st.deleted)
+	require.Equal(t, []*uuid.UUID{&actor}, st.deletedBy)
 }

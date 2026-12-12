@@ -3,6 +3,7 @@ package tag
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
@@ -10,6 +11,10 @@ import (
 
 // ErrDeleted is returned when a staff member tries to use a soft-deleted tag.
 var ErrDeleted = errors.New("tag has been deleted and can only be restored by an admin")
+
+// ErrNotFound is returned when a tag id names no tag. The Postgres store
+// reports it when a delete or restore touches no row.
+var ErrNotFound = errors.New("tag not found")
 
 // Service encapsulates tag business logic.
 type Service struct {
@@ -32,6 +37,12 @@ func (s *Service) ListAll(ctx context.Context) ([]Tag, error) {
 
 // Search returns active tags whose name starts with prefix (for autocomplete).
 func (s *Service) Search(ctx context.Context, prefix string) ([]Tag, error) {
+	// Checked on the raw prefix. A NUL names no stored tag, and Postgres faults
+	// on it. Bytes that are not UTF-8 are not refused: ToLower writes them as
+	// U+FFFD, which Postgres holds, and a search answered 200 for them in 1.2.
+	if strings.ContainsRune(prefix, 0) {
+		return nil, fmt.Errorf("search prefix must not contain a NUL character: %w", ErrValidation)
+	}
 	p := strings.ToLower(strings.TrimSpace(prefix))
 	if p == "" {
 		return s.store.ListActive(ctx)
@@ -43,9 +54,14 @@ func (s *Service) Search(ctx context.Context, prefix string) ([]Tag, error) {
 // it is created. If the tag exists but is deleted, ErrDeleted is returned so
 // the caller can inform the user that only an admin may restore it.
 func (s *Service) Resolve(ctx context.Context, rawName string) (Tag, error) {
+	// A NUL is refused before the store is asked: Postgres faults on it, on the
+	// lookup and on the insert alike (SQLSTATE 22021).
+	if strings.ContainsRune(rawName, 0) {
+		return Tag{}, fmt.Errorf("%w: tag name must not contain a NUL character", ErrValidation)
+	}
 	name := strings.ToLower(strings.TrimSpace(rawName))
 	if name == "" {
-		return Tag{}, errors.New("tag name must not be empty")
+		return Tag{}, fmt.Errorf("%w: tag name must not be empty", ErrValidation)
 	}
 
 	existing, err := s.store.GetByName(ctx, name)

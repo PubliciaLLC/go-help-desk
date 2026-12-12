@@ -1,0 +1,203 @@
+---
+title: MCP tools
+type: note
+area: api
+owner_area: backend
+status: draft
+verified_at: f214aec8e7221b64a4d263775b059bbeebf9ad4b
+reviewed_by: ""
+code_sources:
+  - backend/internal/mcp/server.go
+  - backend/internal/mcp/envelope.go
+  - backend/internal/domain/capability/tools.go
+  - backend/internal/domain/capability/twins.go
+  - backend/internal/domain/capability/table.go
+design_sections:
+  - MCP Interface
+migrations: []
+openapi_tags: []
+aliases: [tool catalogue, MCP tool list]
+---
+# MCP tools
+
+The catalogue of the tools the MCP server registers, as a client author or a rebuilder needs
+it: each tool's arguments, the scope a machine credential needs, which persona the capability
+table lets call it, the REST route or routes that are its twin, and the differences between the
+two that are declared on purpose. How the transport, the chain, the untrusted-text wrapping and
+the per-call log work is in [[mcp-server]].
+
+**Spec:** `DESIGN.md`, section "MCP Interface". This note maps the spec to the code and states
+what a rebuilder needs. DESIGN.md wins on conflict.
+
+## Scope
+
+In: the eleven tools, their arguments (name, type, required, limits), scopes, persona cells,
+annotations, REST twins and declared differences; who is listed which tools.
+
+Out: the transports, the request chain, the body and stream caps, the untrusted-text rule and
+the log line ([[mcp-server]]); the ticket rules behind each tool (the chapters linked from each
+tool); MCP connection tokens ([[mcp-connections]]); the parity tests that compare a tool with its
+twin ([[parity-matrix]]).
+
+## Concepts
+
+- **Tool**: one named operation, registered with an input schema that forbids undeclared arguments. (src: backend/internal/mcp/server.go#newTool)
+- **Capability and cell**: the capability-table row a tool mirrors, and what each persona gets for it: `allowed`, `own` (the caller's own ticket), `in_scope` (what ticket visibility admits), `gated` (while a setting is on), `refused`, `no_such_door`. See [[capability-table]]. (src: backend/internal/domain/capability/capability.go#Cell)
+- **Twin**: the REST route or routes that answer the same question. See [[glossary#Door]]. (src: backend/internal/domain/capability/twins.go#Twin)
+- **Persona**: Anonymous, Guest, Requester, CC (a requester copied on one ticket), Staff, Admin. See [[glossary#Persona]].
+
+## Data
+
+Not applicable: the tools own no table; each calls the doors of the feature it mirrors.
+
+## Rules
+
+1. The server registers eleven tools: `get_ticket`, `list_attachments`, `create_ticket`, `add_reply`, `list_tickets`, `assign_ticket`, `update_ticket_status`, `create_follow_up`, `list_categories`, `list_ticket_fields` and `list_statuses`. A test holds the registered tools, `ToolCaps` and `ToolScopes` to each other, name for name. (src: backend/internal/mcp/server.go#Server.registerTools) (src: backend/internal/domain/capability/tools.go#ToolCaps) (test: backend/internal/mcp/envelope_test.go#TestToolCaps_EveryRegisteredToolHasARowAndViceVersa)
+2. The tools declare 57 arguments in all; every schema sets `additionalProperties` false, and the server also refuses an undeclared argument itself. (src: backend/internal/mcp/server.go#newTool) (test: backend/internal/mcp/envelope_test.go#TestEveryToolSchemaForbidsAdditionalProperties) (test: backend/internal/mcp/envelope_test.go#TestEveryToolRefusesUnknownArguments)
+3. The six read tools need `tickets:read` from a machine credential and the five write tools `tickets:write`; a session is not asked for a scope. (src: backend/internal/domain/capability/tools.go#ToolScopes) (spec: DESIGN.md, section "Credential Scopes")
+4. `tools/list` lists nothing to a caller who is not a requester, staff member or administrator; to those it lists each tool whose capability the caller's persona reaches and, for a machine credential, whose scope it holds. A tool left out of the list is still refused when called. (src: backend/internal/mcp/envelope.go#Server.toolFilter) (test: backend/internal/server/mcp_envelope_test.go#TestToolsList_PerCaller) (test: backend/internal/server/mcp_envelope_test.go#TestToolsList_ACallToAFilteredOutToolIsRefused)
+5. With the cells below, a requester is listed nine tools (all but `assign_ticket` and `update_ticket_status`), staff and administrators eleven, and a key holding only `tickets:read` the six read tools. (src: backend/internal/domain/capability/table.go#buildTable) (test: backend/internal/server/mcp_envelope_test.go#TestToolsList_PerCaller)
+6. The annotations are: the six read tools `readOnlyHint` and `idempotentHint`; `create_ticket`, `add_reply` and `create_follow_up` `openWorldHint` (they send mail); `update_ticket_status` `destructiveHint`. `assign_ticket` and `update_ticket_status` are not `idempotentHint`: a repeat writes a second history row or audit entry. (src: backend/internal/mcp/envelope.go#toolHints) (test: backend/internal/mcp/envelope_test.go#TestToolAnnotations)
+7. Each tool's description contains a sentence that starts "Who may call it:". (test: backend/internal/mcp/envelope_test.go#TestToolDescriptions_NameWhoMayCall)
+8. Every tool has a `Twin` naming its REST routes, and every twin declares the `untrusted_text` difference; other differences are declared per tool with the reason. (src: backend/internal/domain/capability/twins.go#Twins) (src: backend/internal/domain/capability/twins.go#UntrustedText) (spec: DESIGN.md, section "MCP Interface")
+9. A ticket argument (`id` or `ticket_id`) takes a UUID or a tracking number, resolved by the same function REST uses; one longer than 64 characters is refused before any lookup and not echoed. (src: backend/internal/mcp/server.go#Server.resolveTicket) (src: backend/internal/mcp/server.go#maxIdentifier) (test: backend/internal/mcp/arg_types_test.go#TestResolveTicket_RefusesALongIdentifierWithoutEchoingIt)
+10. A declared argument of the wrong JSON type is refused, and nothing is written: with "invalid <name>" for most arguments, with "reporter_email must be a string" and "custom_fields must be an object of field id to string value" for those two. A JSON `null` counts as not given, except for `format`, `reporter_email` and `custom_fields`, where it is refused. (src: backend/internal/mcp/server.go#mcpTextFormat) (src: backend/internal/mcp/server.go#customFieldArgs) (src: backend/internal/mcp/server.go#optionalBool) (src: backend/internal/mcp/server.go#optionalString) (test: backend/internal/mcp/arg_types_test.go#TestArguments_WrongTypeIsRefusedNotIgnored) (test: backend/internal/mcp/arg_types_test.go#TestArguments_NullAndRightTypeStillWork)
+11. `assign_ticket` asks the capability table before it resolves the ticket, so a requester is refused whatever id they send. (src: backend/internal/mcp/server.go#Server.handleAssignTicket) (test: backend/internal/mcp/authz_test.go#TestAssignAndStatus_RefuseARequester)
+12. `add_reply` with `internal` true asks the capability table (`ticket.reply.internal`) before it looks the ticket up, so a requester is refused the same sentence for any id, and the reply door asks again. With `internal` false the ticket is resolved first, as REST does, and the door decides the reply. (src: backend/internal/mcp/server.go#Server.handleAddReply) (test: backend/internal/mcp/authz_test.go#TestAddReply_InternalNoteAsksTheCapabilityBeforeTheTicket) (test: backend/internal/server/parity_twins_test.go#TestParityTwins_ToolAndRESTTwinAgree)
+
+## Edge cases
+
+1. A key with `tickets:read` calls `create_ticket`: the tool error "this credential does not carry the tickets:write scope" inside a `200`. (test: backend/internal/server/protect_mcp_scope_test.go#TestMCP_RestrictedKeyIsRefusedOverTheRealTransport)
+2. A requester calls `assign_ticket` or `update_ticket_status`: refused. (test: backend/internal/mcp/authz_test.go#TestAssignAndStatus_RefuseARequester)
+3. `list_tickets` with `limit` 200 or 100000: 100 rows, clamped, no error. (test: backend/internal/server/mcp_envelope_test.go#TestListPaging_SurfaceMaxima)
+4. `"internal": "true"` (a string) on `add_reply`: refused as "invalid internal", not read as a public reply. (test: backend/internal/mcp/arg_types_test.go#TestArguments_WrongTypeIsRefusedNotIgnored)
+5. An argument the tool does not declare: refused, the first one in sorted order named. (test: backend/internal/mcp/envelope_test.go#TestEveryToolRefusesUnknownArguments)
+
+## Flows
+
+Not applicable: the order of one call is drawn in [[mcp-server]].
+
+## Interfaces
+
+### REST
+
+Each tool's REST twin is in its row below; the routes are in [[route-map]].
+
+### MCP tools
+
+#### Who may call each tool
+
+The cell of the tool's capability for each persona, read from the capability table (a gate in
+brackets). Only Requester (and CC, a requester copied on a ticket), Staff and Admin can hold an MCP
+session, so the Anonymous and Guest columns never apply over MCP: the chain in front of `/mcp` admits only an authenticated actor, and every handler refuses a call with none (see [[mcp-server]]). A restricted session (one that has not used the account's second step) is refused by the chain with `403 mfa_cleanup_required` before any tool or `tools/list` runs. (src: backend/internal/server/server.go#Server.ProtectMCP) (src: backend/internal/middleware/cleanup_gate.go#CleanupOnlyGate) (test: backend/internal/server/cleanup_gate_test.go#TestCleanupGate_MCPChainRefusesARestrictedSession) Rule 4 keeps them out of the tool list as well.
+(src: backend/internal/domain/capability/table.go#buildTable) (src: backend/internal/domain/capability/tools.go#ToolCaps)
+
+| Tool | Capability | Scope | Anonymous | Guest | Requester | CC | Staff | Admin |
+|---|---|---|---|---|---|---|---|---|
+| `get_ticket` | `ticket.read` | `tickets:read` | refused | own [guest_submission_enabled] | own | own | in_scope | allowed |
+| `list_tickets` | `list.own` | `tickets:read` | refused | no_such_door | allowed | allowed | allowed | allowed |
+| `list_attachments` | `ticket.attachments.read` | `tickets:read` | refused | refused | own | own | in_scope | allowed |
+| `list_categories` | `catalogue.categories` | `tickets:read` | gated [guest_submission_enabled] | gated [guest_submission_enabled] | allowed | allowed | allowed | allowed |
+| `list_statuses` | `statuses.counts` | `tickets:read` | refused | refused | own | own | allowed | allowed |
+| `list_ticket_fields` | `fields.form` | `tickets:read` | refused | gated [guest_submission_enabled] | allowed | refused | allowed | allowed |
+| `create_ticket` | `ticket.create` | `tickets:write` | no_such_door | gated [guest_submission_enabled] | allowed | no_such_door | allowed | allowed |
+| `add_reply` | `ticket.reply.public` | `tickets:write` | refused | gated [guest_submission_enabled] | own | allowed | in_scope | allowed |
+| `create_follow_up` | `ticket.follow_up` | `tickets:write` | refused | gated [guest_submission_enabled] | own | refused | in_scope | allowed |
+| `assign_ticket` | `ticket.assign` | `tickets:write` | refused | refused | refused | refused | in_scope | allowed |
+| `update_ticket_status` | `ticket.status` | `tickets:write` | refused | refused | refused | refused | in_scope | allowed |
+
+#### Arguments
+
+Counted from `Server.registerTools`. `*` marks a required argument. (src: backend/internal/mcp/server.go#Server.registerTools)
+
+| Tool | Arguments |
+|---|---|
+| `get_ticket` (2) | `id`* string (UUID or tracking number); `include_replies` boolean (default true: replies and links included) |
+| `list_attachments` (1) | `ticket_id`* string |
+| `create_ticket` (12) | `subject`* string; `description` string; `format` `plain` or `markdown` (default markdown); `category_id`* UUID; `type_id`, `item_id` UUID; `priority` string: `critical`, `high`, `medium` or `low` (default medium; not an enum in the schema, the create door checks it); `reporter_user_id` UUID (staff and administrators; not with `reporter_email`); `reporter_email` string (staff and administrators; needs `guest_name`; each attempt that passes validation uses one of 40 an hour per staff member); `guest_name`, `guest_phone` string; `custom_fields` object of field id to string |
+| `add_reply` (4) | `ticket_id`* string; `body`* string; `format` `plain` or `markdown` (default markdown); `internal` boolean (staff and administrators; default false) |
+| `list_tickets` (27) | `assignee_user_id`, `assignee_group_id`, `status_id` UUID; `status_ids` array of at most 20 UUIDs; `include_closed` boolean; `awaiting_reply` boolean (staff and administrators); `priority` a string or an array of at most 20; `category_id`, `type_id`, `item_id`, `reporter_id` UUID; `requester` string of 2 to 254 characters (a machine credential needs `requester_search:read`); `created_after`, `created_before`, `updated_after`, `updated_before` RFC 3339; `source_channel` array of at most 20 of `web`, `api`, `mcp`, `guest`, `phone`; `scope` one of `mine`, `assigned_to_me`, `my_groups`, `unassigned`, `all`, `visible` (default `visible`); `held_by` `nobody`, `me`, `others`; `sla` `breached`, `at_risk`; `sort` `number`, `subject`, `status`, `priority`, `sla`, `created`, `updated`; `order` `asc`, `desc`; `q` string; `search_replies` boolean; `include_description` boolean (default false); `limit` 1 to 100 (default 20); `offset` |
+| `assign_ticket` (4) | `ticket_id`* string; `assignee_user_id`, `assignee_group_id` UUID; `clear_assignee` boolean (required to unassign: naming neither id is refused) |
+| `update_ticket_status` (2) | `ticket_id`* string; `status_id`* UUID |
+| `create_follow_up` (1) | `ticket_id`* string (the ticket must be Closed) |
+| `list_categories` (1) | `include_inactive` boolean (default false) |
+| `list_ticket_fields` (3) | `category_id`* UUID; `type_id`, `item_id` UUID |
+| `list_statuses` (0) | none |
+
+What each argument does to the ticket is in the chapters: [[ticket-submission-by-role]]
+(`create_ticket`), [[ticket-lifecycle]] (`add_reply`, `update_ticket_status`),
+[[ticket-list-views-and-filters]] and [[ticket-search]] (`list_tickets`), [[groups-and-scope]]
+(`assign_ticket`), [[follow-ups-and-linked-tickets]] (`create_follow_up`),
+[[cti-classification]] (`list_categories`), [[custom-fields]] (`list_ticket_fields`),
+[[ticket-model-and-statuses]] (`list_statuses`), [[attachment-upload-and-storage]]
+(`list_attachments`).
+
+#### REST twins and declared differences
+
+From `capability.Twins`; every twin also has the `untrusted_text` difference (rule 8). (src: backend/internal/domain/capability/twins.go#Twins)
+
+| Tool | REST twin | Declared differences besides `untrusted_text` |
+|---|---|---|
+| `get_ticket` | `GET /api/v1/tickets/{id}`, `/replies`, `/links`, `/custom-fields` | `include_replies: false` drops replies and links and keeps custom fields |
+| `list_tickets` | `GET /api/v1/tickets?scope=visible` | default scope `visible` (REST: `mine`); no description unless asked; page 20/100 (REST 100/200); rows lack `sla`, `can_reopen`, `has_quarantined_attachment`; a reply search adds `reply_match` and a second text block |
+| `list_attachments` | `GET /api/v1/tickets/{id}/attachments` | `reputation` and `reputation_url` always null |
+| `list_categories` | `GET /api/v1/categories`, `/{id}/types`, `/{id}/types/{typeId}/items` | retired entries only with `include_inactive: true` (REST gives staff them always); one nested tree in one call |
+| `list_statuses` | `GET /api/v1/statuses` | none |
+| `list_ticket_fields` | `GET /api/v1/tickets/fields` | its own shape (`level` for `scope_type`); drops fields not on the new-ticket form or inactive |
+| `create_ticket` | `POST /api/v1/tickets` | description Markdown by default (REST plain); no `source_channel`, the channel is `mcp` |
+| `add_reply` | `POST /api/v1/tickets/{id}/replies` | body Markdown by default; no `notify_customer`; refusal order for an internal note only: the tool asks the capability before the ticket is looked up, REST looks the ticket up first (rule 12) |
+| `assign_ticket` | `PATCH /api/v1/tickets/{id}` (assignee) | refusal order: the tool says forbidden where REST says not found |
+| `update_ticket_status` | `PATCH /api/v1/tickets/{id}` (status), `POST .../resolve`, `.../close`, `.../reopen` | refusal order; generic refusal words where `/close` and `/reopen` have their own |
+| `create_follow_up` | `POST /api/v1/tickets/{id}/follow-up` | the follow-up's channel is `mcp` |
+
+### UI
+
+Not applicable: the tools are used by MCP clients, not the app. The administrator's switch is
+in [[mcp-server]].
+
+## Configuration
+
+- [[settings-keys#mcp_enabled]]: while off, every MCP route answers `404` and no tool is reachable.
+- [[settings-keys#guest_submission_enabled]]: the gate in the cells above; it never opens a tool over MCP (rule 4).
+
+## Events and audit
+
+The write tools raise the events and write the audit entries of the doors they call, with the
+provenance `mcp`; see [[mcp-server]] and [[audit]].
+
+## Security notes
+
+- A tool can do no more than its caller's persona and, for a machine credential, its scope
+  (rules 3 and 4). See [[adr-0020-mcp-mirrors-the-person]].
+- The tools call the same doors as REST, so a rule kept in a door holds on both surfaces; the
+  differences that remain are declared (rule 8) and compared by the parity tests.
+- No tool reads or accepts a file; `list_attachments` returns metadata only.
+
+## Tests that pin it
+
+- `backend/internal/mcp/envelope_test.go#TestToolCaps_EveryRegisteredToolHasARowAndViceVersa`: the eleven tools and their rows.
+- `backend/internal/server/mcp_envelope_test.go#TestToolsList_PerCaller`: what each caller is listed.
+- `backend/internal/mcp/envelope_test.go#TestToolAnnotations`: annotations.
+- `backend/internal/mcp/envelope_test.go#TestEveryToolSchemaForbidsAdditionalProperties`: schemas.
+- `backend/internal/mcp/arg_types_test.go#TestArguments_WrongTypeIsRefusedNotIgnored`: argument types.
+- `backend/internal/domain/capability/twins_test.go`: the twins (see [[parity-matrix]]).
+
+## Rebuild checklist
+
+- [x] C1 n/a: no table
+- [x] C2 twins listed per tool
+- [x] C3 every tool listed with its REST twin
+- [x] C4 settings linked
+- [x] C5 rules and edge cases numbered and cited
+- [x] C6 audit linked
+- [x] C7 n/a
+- [x] C8 pinning tests named
+- [x] C9 related ADRs: [[adr-0020-mcp-mirrors-the-person]], [[adr-0015-capability-table]]
+- [x] C10 open questions flagged
+- [x] C11 arguments, scopes, cells and twins stated here
+
+## Open questions
+
+> [!question] The argument count (57) and the per-tool counts were counted by hand from
+> `Server.registerTools` and checked against a script that extracts the `mcpgo.With...` calls.
+> No test pins the counts.

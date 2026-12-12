@@ -5,9 +5,48 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
+
+// MaxDescription is the longest description, in characters (not bytes). The
+// database holds the same limit in a CHECK (migration 000069); this is the
+// check that answers with a message.
+const MaxDescription = 500
+
+// trimmable is what a description is trimmed of: Go's white space plus the byte
+// order mark, which a browser's trim() strips and TrimSpace keeps. (The other
+// difference, U+0085, Go already strips and the form strips as well.) Both sides
+// strip the same set, so a text the form accepts is not refused here for its length.
+func trimmable(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' }
+
+// checkName refuses an empty name, and one holding a NUL, which Postgres cannot store
+// (SQLSTATE 22021). The caller has trimmed it.
+func checkName(kind, name string) error {
+	if name == "" {
+		return fmt.Errorf("%s name: %w", kind, ErrValidation)
+	}
+	if strings.ContainsRune(name, 0) {
+		return fmt.Errorf("%s name must not contain a NUL character: %w", kind, ErrValidation)
+	}
+	return nil
+}
+
+// cleanDescription trims a description and refuses one that is too long or
+// holds a NUL, which text columns cannot store. Empty means none. The text is
+// otherwise kept verbatim: it is plain text, never parsed.
+func cleanDescription(d string) (string, error) {
+	d = strings.TrimFunc(d, trimmable)
+	if n := utf8.RuneCountInString(d); n > MaxDescription {
+		return "", fmt.Errorf("description is too long: %d characters, the limit is %d: %w", n, MaxDescription, ErrValidation)
+	}
+	if strings.ContainsRune(d, 0) {
+		return "", fmt.Errorf("description must not contain a NUL character: %w", ErrValidation)
+	}
+	return d, nil
+}
 
 // Service manages the CTI hierarchy.
 type Service struct{ store Store }
@@ -16,14 +55,26 @@ type Service struct{ store Store }
 func NewService(store Store) *Service { return &Service{store: store} }
 
 func (s *Service) CreateCategory(ctx context.Context, name string, sortOrder int) (Category, error) {
-	c := Category{
-		ID:        uuid.New(),
-		Name:      strings.TrimSpace(name),
-		SortOrder: sortOrder,
-		Active:    true,
+	return s.CreateCategoryWithDescription(ctx, name, "", sortOrder)
+}
+
+// CreateCategoryWithDescription is CreateCategory with the optional description
+// (see Description). It is a method of its own, not a new parameter, so the
+// callers that have no description (setup, most tests) stay as they are.
+func (s *Service) CreateCategoryWithDescription(ctx context.Context, name, description string, sortOrder int) (Category, error) {
+	description, err := cleanDescription(description)
+	if err != nil {
+		return Category{}, err
 	}
-	if c.Name == "" {
-		return Category{}, fmt.Errorf("category name is required")
+	c := Category{
+		ID:          uuid.New(),
+		Name:        strings.TrimSpace(name),
+		Description: description,
+		SortOrder:   sortOrder,
+		Active:      true,
+	}
+	if err := checkName("category", c.Name); err != nil {
+		return Category{}, err
 	}
 	if err := s.store.CreateCategory(ctx, c); err != nil {
 		return Category{}, fmt.Errorf("creating category: %w", err)
@@ -31,15 +82,22 @@ func (s *Service) CreateCategory(ctx context.Context, name string, sortOrder int
 	return c, nil
 }
 
-func (s *Service) UpdateCategory(ctx context.Context, c Category) error {
-	if strings.TrimSpace(c.Name) == "" {
-		return fmt.Errorf("category name is required")
+func (s *Service) UpdateCategory(ctx context.Context, c Category, actor *uuid.UUID) error {
+	// Trimmed on update as on create, so the stored name is the one the
+	// handler reads back.
+	c.Name = strings.TrimSpace(c.Name)
+	if err := checkName("category", c.Name); err != nil {
+		return err
 	}
-	return s.store.UpdateCategory(ctx, c)
+	var err error
+	if c.Description, err = cleanDescription(c.Description); err != nil {
+		return err
+	}
+	return s.store.UpdateCategory(ctx, c, actor)
 }
 
-func (s *Service) DeleteCategory(ctx context.Context, id uuid.UUID) error {
-	return s.store.DeleteCategory(ctx, id)
+func (s *Service) DeleteCategory(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) error {
+	return s.store.DeleteCategory(ctx, id, actorID)
 }
 
 func (s *Service) GetCategory(ctx context.Context, id uuid.UUID) (Category, error) {
@@ -51,19 +109,29 @@ func (s *Service) ListCategories(ctx context.Context, activeOnly bool) ([]Catego
 }
 
 func (s *Service) CreateType(ctx context.Context, categoryID uuid.UUID, name string, sortOrder int) (Type, error) {
+	return s.CreateTypeWithDescription(ctx, categoryID, name, "", sortOrder)
+}
+
+// CreateTypeWithDescription is CreateType with the optional description.
+func (s *Service) CreateTypeWithDescription(ctx context.Context, categoryID uuid.UUID, name, description string, sortOrder int) (Type, error) {
 	// Verify the category exists.
 	if _, err := s.store.GetCategory(ctx, categoryID); err != nil {
 		return Type{}, fmt.Errorf("category not found: %w", err)
 	}
-	tp := Type{
-		ID:         uuid.New(),
-		CategoryID: categoryID,
-		Name:       strings.TrimSpace(name),
-		SortOrder:  sortOrder,
-		Active:     true,
+	description, err := cleanDescription(description)
+	if err != nil {
+		return Type{}, err
 	}
-	if tp.Name == "" {
-		return Type{}, fmt.Errorf("type name is required")
+	tp := Type{
+		ID:          uuid.New(),
+		CategoryID:  categoryID,
+		Name:        strings.TrimSpace(name),
+		Description: description,
+		SortOrder:   sortOrder,
+		Active:      true,
+	}
+	if err := checkName("type", tp.Name); err != nil {
+		return Type{}, err
 	}
 	if err := s.store.CreateType(ctx, tp); err != nil {
 		return Type{}, fmt.Errorf("creating type: %w", err)
@@ -71,15 +139,22 @@ func (s *Service) CreateType(ctx context.Context, categoryID uuid.UUID, name str
 	return tp, nil
 }
 
-func (s *Service) UpdateType(ctx context.Context, tp Type) error {
-	if strings.TrimSpace(tp.Name) == "" {
-		return fmt.Errorf("type name is required")
+func (s *Service) UpdateType(ctx context.Context, tp Type, actor *uuid.UUID) error {
+	// Trimmed on update as on create, so the stored name is the one the
+	// handler reads back.
+	tp.Name = strings.TrimSpace(tp.Name)
+	if err := checkName("type", tp.Name); err != nil {
+		return err
 	}
-	return s.store.UpdateType(ctx, tp)
+	var err error
+	if tp.Description, err = cleanDescription(tp.Description); err != nil {
+		return err
+	}
+	return s.store.UpdateType(ctx, tp, actor)
 }
 
-func (s *Service) DeleteType(ctx context.Context, id uuid.UUID) error {
-	return s.store.DeleteType(ctx, id)
+func (s *Service) DeleteType(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) error {
+	return s.store.DeleteType(ctx, id, actorID)
 }
 
 func (s *Service) GetType(ctx context.Context, id uuid.UUID) (Type, error) {
@@ -91,18 +166,28 @@ func (s *Service) ListTypes(ctx context.Context, categoryID uuid.UUID, activeOnl
 }
 
 func (s *Service) CreateItem(ctx context.Context, typeID uuid.UUID, name string, sortOrder int) (Item, error) {
+	return s.CreateItemWithDescription(ctx, typeID, name, "", sortOrder)
+}
+
+// CreateItemWithDescription is CreateItem with the optional description.
+func (s *Service) CreateItemWithDescription(ctx context.Context, typeID uuid.UUID, name, description string, sortOrder int) (Item, error) {
 	if _, err := s.store.GetType(ctx, typeID); err != nil {
 		return Item{}, fmt.Errorf("type not found: %w", err)
 	}
-	it := Item{
-		ID:        uuid.New(),
-		TypeID:    typeID,
-		Name:      strings.TrimSpace(name),
-		SortOrder: sortOrder,
-		Active:    true,
+	description, err := cleanDescription(description)
+	if err != nil {
+		return Item{}, err
 	}
-	if it.Name == "" {
-		return Item{}, fmt.Errorf("item name is required")
+	it := Item{
+		ID:          uuid.New(),
+		TypeID:      typeID,
+		Name:        strings.TrimSpace(name),
+		Description: description,
+		SortOrder:   sortOrder,
+		Active:      true,
+	}
+	if err := checkName("item", it.Name); err != nil {
+		return Item{}, err
 	}
 	if err := s.store.CreateItem(ctx, it); err != nil {
 		return Item{}, fmt.Errorf("creating item: %w", err)
@@ -110,15 +195,22 @@ func (s *Service) CreateItem(ctx context.Context, typeID uuid.UUID, name string,
 	return it, nil
 }
 
-func (s *Service) UpdateItem(ctx context.Context, it Item) error {
-	if strings.TrimSpace(it.Name) == "" {
-		return fmt.Errorf("item name is required")
+func (s *Service) UpdateItem(ctx context.Context, it Item, actor *uuid.UUID) error {
+	// Trimmed on update as on create, so the stored name is the one the
+	// handler reads back.
+	it.Name = strings.TrimSpace(it.Name)
+	if err := checkName("item", it.Name); err != nil {
+		return err
 	}
-	return s.store.UpdateItem(ctx, it)
+	var err error
+	if it.Description, err = cleanDescription(it.Description); err != nil {
+		return err
+	}
+	return s.store.UpdateItem(ctx, it, actor)
 }
 
-func (s *Service) DeleteItem(ctx context.Context, id uuid.UUID) error {
-	return s.store.DeleteItem(ctx, id)
+func (s *Service) DeleteItem(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) error {
+	return s.store.DeleteItem(ctx, id, actorID)
 }
 
 func (s *Service) GetItem(ctx context.Context, id uuid.UUID) (Item, error) {
@@ -127,6 +219,21 @@ func (s *Service) GetItem(ctx context.Context, id uuid.UUID) (Item, error) {
 
 func (s *Service) ListItems(ctx context.Context, typeID uuid.UUID, activeOnly bool) ([]Item, error) {
 	return s.store.ListItems(ctx, typeID, activeOnly)
+}
+
+// CategoryNames, TypeNames and ItemNames name many ids with one statement each.
+// An id that no longer exists is absent from the map, which is how a caller
+// tells a deleted entry from one that was found.
+func (s *Service) CategoryNames(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	return s.store.CategoryNames(ctx, ids)
+}
+
+func (s *Service) TypeNames(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	return s.store.TypeNames(ctx, ids)
+}
+
+func (s *Service) ItemNames(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	return s.store.ItemNames(ctx, ids)
 }
 
 // unused import prevention

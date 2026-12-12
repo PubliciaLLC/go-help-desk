@@ -9,8 +9,8 @@ import {
   addGroupMember,
   removeGroupMember,
 } from '@/api/admin'
-import { listUsers } from '@/api/admin'
-import { extractError } from '@/api/client'
+import { listAllUsers } from '@/api/admin'
+import { extractError, extractErrorCode } from '@/api/client'
 import { Layout } from '@/components/Layout'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
@@ -18,7 +18,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Select } from '@/components/ui/select'
-import { PlusIcon, Trash2Icon, UsersIcon, PencilIcon, XIcon, CheckIcon } from 'lucide-react'
+import { PlusIcon, Trash2Icon, UsersIcon, PencilIcon, XIcon, CheckIcon, ArchiveIcon, ArchiveRestoreIcon } from 'lucide-react'
 import type { Group, User } from '@/api/types'
 
 // ── Inline editable group name ────────────────────────────────────────────────
@@ -43,14 +43,14 @@ function GroupNameEditor({ group, onSaved }: { group: Group; onSaved: () => void
 
   if (!editing) {
     return (
-      <div className="flex items-center gap-2">
-        <div>
-          <div className="font-medium text-gray-900">{group.name}</div>
-          {group.description && <div className="text-xs text-gray-500">{group.description}</div>}
+      <div className="flex min-w-0 items-center gap-2">
+        <div className="min-w-0 wrap-anywhere">
+          <div className="font-medium text-fg">{group.name}</div>
+          {group.description && <div className="text-xs text-fg-faint">{group.description}</div>}
         </div>
         <button
           onClick={() => setEditing(true)}
-          className="text-gray-400 hover:text-gray-600 ml-1"
+          className="shrink-0 text-fg-faint hover:text-fg-muted ml-1"
           title="Edit group"
         >
           <PencilIcon className="h-3.5 w-3.5" />
@@ -60,7 +60,7 @@ function GroupNameEditor({ group, onSaved }: { group: Group; onSaved: () => void
   }
 
   return (
-    <div className="space-y-1">
+    <div className="min-w-0 space-y-1">
       <Input
         value={name}
         onChange={(e) => setName(e.target.value)}
@@ -73,19 +73,19 @@ function GroupNameEditor({ group, onSaved }: { group: Group; onSaved: () => void
         className="h-7 text-xs"
         placeholder="Description (optional)"
       />
-      {error && <p className="text-xs text-red-600">{error}</p>}
+      {error && <p role="alert" className="text-xs text-danger-fg">{error}</p>}
       <div className="flex gap-1">
         <button
           onClick={() => mutation.mutate()}
           disabled={mutation.isPending}
-          className="text-green-600 hover:text-green-700"
+          className="text-success-fg hover:text-success-fg-strong"
           title="Save"
         >
           <CheckIcon className="h-4 w-4" />
         </button>
         <button
           onClick={() => { setEditing(false); setName(group.name); setDesc(group.description) }}
-          className="text-gray-400 hover:text-gray-600"
+          className="text-fg-faint hover:text-fg-muted"
           title="Cancel"
         >
           <XIcon className="h-4 w-4" />
@@ -129,19 +129,19 @@ function MembersPanel({ group, allUsers }: { group: Group; allUsers: User[] }) {
   return (
     <div className="space-y-3">
       {members.length === 0 ? (
-        <p className="text-xs text-gray-400">No members yet.</p>
+        <p className="text-xs text-fg-faint">No members yet.</p>
       ) : (
         <ul className="space-y-1">
           {members.map((m) => (
-            <li key={m.id} className="flex items-center justify-between text-sm">
-              <span>
+            <li key={m.id} className="flex items-center justify-between gap-2 text-sm">
+              <span className="min-w-0 wrap-anywhere">
                 {m.display_name}
-                <span className="ml-1 text-xs text-gray-400">{m.email}</span>
+                <span className="ml-1 text-xs text-fg-faint">{m.email}</span>
               </span>
               <button
                 onClick={() => removeMutation.mutate(m.id)}
                 disabled={removeMutation.isPending}
-                className="text-gray-400 hover:text-red-500"
+                className="shrink-0 text-fg-faint hover:text-danger-fg"
                 title="Remove member"
               >
                 <XIcon className="h-3.5 w-3.5" />
@@ -154,7 +154,7 @@ function MembersPanel({ group, allUsers }: { group: Group; allUsers: User[] }) {
       {eligible.length > 0 && (
         <div className="flex gap-2">
           <Select
-            className="h-8 text-xs flex-1"
+            className="h-8 min-w-0 text-xs flex-1"
             value={selectedUserId}
             onChange={(e) => setSelectedUserId(e.target.value)}
           >
@@ -175,32 +175,52 @@ function MembersPanel({ group, allUsers }: { group: Group; allUsers: User[] }) {
           </Button>
         </div>
       )}
-      {error && <p className="text-xs text-red-600">{error}</p>}
+      {error && <p role="alert" className="text-xs text-danger-fg">{error}</p>}
     </div>
   )
 }
 
 // ── Group row ─────────────────────────────────────────────────────────────────
 
-function GroupRow({ group, allUsers, onDelete }: { group: Group; allUsers: User[]; onDelete: () => void }) {
+// An archived group keeps its tickets and members; it is greyed and labelled.
+// Archiving asks first (it changes what can be assigned); restoring does not.
+function GroupRow({ group, allUsers, onArchive, onRestore, onDelete }: {
+  group: Group
+  allUsers: User[]
+  onArchive: () => void
+  onRestore: () => void
+  onDelete: () => void
+}) {
   const [expanded, setExpanded] = useState(false)
 
   return (
-    <Card>
+    <Card data-archived={!group.active} className={group.active ? '' : 'opacity-70'}>
       <CardHeader className="py-3 px-4">
         <div className="flex items-center justify-between gap-3">
-          <GroupNameEditor group={group} onSaved={() => {}} />
+          <div className="flex min-w-0 items-center gap-2">
+            <GroupNameEditor group={group} onSaved={() => {}} />
+            {!group.active && <span className="rounded bg-muted-strong px-1.5 py-0.5 text-xs text-fg">Archived</span>}
+          </div>
           <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => setExpanded((v) => !v)}
-              className="flex items-center gap-1 text-xs text-blue-600 hover:text-blue-800"
+              className="flex items-center gap-1 text-xs text-link hover:text-info-fg-strong"
             >
               <UsersIcon className="h-3.5 w-3.5" />
               Members
             </button>
+            {group.active ? (
+              <button onClick={onArchive} className="text-fg-faint hover:text-warning-fg" title="Archive group">
+                <ArchiveIcon className="h-4 w-4" />
+              </button>
+            ) : (
+              <button onClick={onRestore} className="text-fg-faint hover:text-success-fg" title="Restore group">
+                <ArchiveRestoreIcon className="h-4 w-4" />
+              </button>
+            )}
             <button
               onClick={onDelete}
-              className="text-gray-400 hover:text-red-500"
+              className="text-fg-faint hover:text-danger-fg"
               title="Delete group"
             >
               <Trash2Icon className="h-4 w-4" />
@@ -225,15 +245,22 @@ export function GroupsPage() {
   const [newDesc, setNewDesc] = useState('')
   const [formError, setFormError] = useState('')
   const [pendingDelete, setPendingDelete] = useState<Group | null>(null)
+  const [pendingArchive, setPendingArchive] = useState<Group | null>(null)
 
   const { data: groups = [], isLoading } = useQuery({
     queryKey: ['groups'],
     queryFn: listGroups,
   })
 
+  // Only staff and administrators can be members, and the picker has to offer
+  // every one of them: GET /admin/users is paged, so this reads all its pages
+  // (for these two roles, not for every account).
   const { data: allUsers = [] } = useQuery({
-    queryKey: ['users'],
-    queryFn: () => listUsers(),
+    queryKey: ['users', 'group-members-picker'],
+    queryFn: async () => [
+      ...(await listAllUsers({ role: 'staff' })),
+      ...(await listAllUsers({ role: 'admin' })),
+    ],
   })
 
   const createMutation = useMutation({
@@ -255,16 +282,28 @@ export function GroupsPage() {
     },
   })
 
+  const activeMutation = useMutation({
+    mutationFn: ({ id, active }: { id: string; active: boolean }) => updateGroup(id, { active }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['groups'] })
+      setPendingArchive(null)
+    },
+  })
+
+  // A group a ticket holds is refused (409 group_in_use): the dialog then offers
+  // to archive it instead, which is the way out the server points to.
+  const inUse = deleteMutation.isError && extractErrorCode(deleteMutation.error) === 'group_in_use'
+
   return (
     <Layout>
       <div className="space-y-6">
         <div className="flex items-center justify-between">
-          <h1 className="text-2xl font-bold text-gray-900">Groups</h1>
+          <h1 className="text-2xl font-bold text-fg">Groups</h1>
         </div>
 
-        <p className="text-sm text-gray-500">
+        <p className="text-sm text-fg-faint">
           Groups are named pools of staff members. Tickets can be assigned to a group; any member
-          can view and act on those tickets.
+          can view and act on those tickets. A group that tickets hold is archived rather than deleted.
         </p>
 
         {/* Create form */}
@@ -273,8 +312,8 @@ export function GroupsPage() {
             <CardTitle className="text-sm">New group</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
-            <div className="flex gap-3">
-              <div className="flex-1 space-y-1">
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <div className="min-w-0 flex-1 space-y-1">
                 <Label className="text-xs">Name</Label>
                 <Input
                   placeholder="e.g. Tier 1 Support"
@@ -282,7 +321,7 @@ export function GroupsPage() {
                   onChange={(e) => setNewName(e.target.value)}
                 />
               </div>
-              <div className="flex-1 space-y-1">
+              <div className="min-w-0 flex-1 space-y-1">
                 <Label className="text-xs">Description (optional)</Label>
                 <Input
                   placeholder="e.g. First-line help desk staff"
@@ -291,7 +330,7 @@ export function GroupsPage() {
                 />
               </div>
             </div>
-            {formError && <p className="text-sm text-red-600">{formError}</p>}
+            {formError && <p role="alert" className="text-sm text-danger-fg">{formError}</p>}
             <Button
               onClick={() => createMutation.mutate()}
               disabled={!newName.trim() || createMutation.isPending}
@@ -303,11 +342,15 @@ export function GroupsPage() {
           </CardContent>
         </Card>
 
+        {activeMutation.isError && !pendingArchive && (
+          <p role="alert" className="text-sm text-danger-fg">{extractError(activeMutation.error)}</p>
+        )}
+
         {/* Group list */}
         {isLoading ? (
-          <p className="text-sm text-gray-500">Loading…</p>
+          <p className="text-sm text-fg-faint">Loading…</p>
         ) : groups.length === 0 ? (
-          <p className="text-sm text-gray-500">No groups yet.</p>
+          <p className="text-sm text-fg-faint">No groups yet.</p>
         ) : (
           <div className="space-y-3">
             {groups.map((g) => (
@@ -315,6 +358,8 @@ export function GroupsPage() {
                 key={g.id}
                 group={g}
                 allUsers={allUsers}
+                onArchive={() => setPendingArchive(g)}
+                onRestore={() => activeMutation.mutate({ id: g.id, active: true })}
                 onDelete={() => setPendingDelete(g)}
               />
             ))}
@@ -322,13 +367,38 @@ export function GroupsPage() {
         )}
       </div>
       <ConfirmDialog
+        open={pendingArchive !== null}
+        onOpenChange={(open) => { if (!open) { setPendingArchive(null); activeMutation.reset() } }}
+        error={activeMutation.isError ? extractError(activeMutation.error) : undefined}
+        title={`Archive group "${pendingArchive?.name ?? ''}"?`}
+        description="It can no longer be given new tickets, and new tickets are no longer routed to it. Tickets it already has keep it, including open ones; its members can still see and work them. You can restore it at any time."
+        confirmLabel="Archive group"
+        destructive={false}
+        isPending={activeMutation.isPending}
+        onConfirm={() => { if (pendingArchive) activeMutation.mutate({ id: pendingArchive.id, active: false }) }}
+      />
+      <ConfirmDialog
         open={pendingDelete !== null}
-        onOpenChange={(open) => { if (!open) setPendingDelete(null) }}
+        onOpenChange={(open) => { if (!open) { setPendingDelete(null); deleteMutation.reset() } }}
+        error={deleteMutation.isError ? extractError(deleteMutation.error) : undefined}
         title={`Delete group "${pendingDelete?.name ?? ''}"?`}
-        description="Members will be unassigned and tickets currently routed to this group will need to be reassigned."
-        confirmLabel="Delete group"
+        description={inUse
+          ? 'Tickets hold this group, so it cannot be deleted. Archive it instead: its tickets keep it, and it is no longer offered for new ones.'
+          : 'Only a group that no ticket holds can be deleted. Its members and category links go with it.'}
+        confirmLabel={inUse ? 'Archive instead' : 'Delete group'}
+        destructive={!inUse}
         isPending={deleteMutation.isPending}
-        onConfirm={() => { if (pendingDelete) deleteMutation.mutate(pendingDelete.id) }}
+        onConfirm={() => {
+          if (!pendingDelete) return
+          if (inUse) {
+            // Archive instead: hand over to the archive dialog for this group.
+            setPendingArchive(pendingDelete)
+            setPendingDelete(null)
+            deleteMutation.reset()
+            return
+          }
+          deleteMutation.mutate(pendingDelete.id)
+        }}
       />
     </Layout>
   )

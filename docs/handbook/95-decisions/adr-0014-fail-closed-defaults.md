@@ -1,0 +1,109 @@
+---
+title: "ADR-0014: What the code does not recognise, or cannot read, refuses"
+type: adr
+area: decisions
+owner_area: security
+status: draft
+verified_at: 35d81b6a9055b94482a280c846fa433113b0535e
+reviewed_by: ""
+code_sources:
+  - backend/internal/domain/viewer/viewer.go
+  - backend/internal/middleware/viewer.go
+  - backend/internal/server/viewer.go
+  - backend/internal/domain/capability/capability.go
+  - backend/internal/domain/admin/service.go
+  - backend/internal/domain/connection/allowlist.go
+design_sections:
+  - "One rule per question: the viewer layer (1.3.0)"
+  - The capability table and the parity matrix (1.3.0)
+  - Redirect URIs
+migrations: []
+openapi_tags: []
+aliases: [ADR-0014, fail closed defaults]
+---
+# ADR-0014: What the code does not recognise, or cannot read, refuses
+
+- **Decision status:** Proposed
+- **Date:** 2026-11-29 (the viewer type first appears in source in commit 00e61550; the fail-closed read of the scope setting first appears in commit 1725fb8e, the same day; the date the decision was taken is not recorded)
+- **Decided by:** not recorded. The specification gives the 1.3.0 viewer principle to the owner (see [[adr-0013-viewer-layer]]), but does not say who decided the fail-closed rules.
+
+## Context
+
+Before 1.3.0, a failed read of `ticket_scope_enforced` read as off, so staff saw every ticket for as long as the read failed. An unrecognised role with enforcement off also saw every ticket. (spec: DESIGN.md, section "One rule per question: the viewer layer (1.3.0)")
+
+The specification adds that "refused" is the value an unfilled capability cell has, so a forgotten cell refuses. (spec: DESIGN.md, section "The capability table and the parity matrix (1.3.0)") The redirect allow-list fails closed. (spec: DESIGN.md, section "Redirect URIs")
+
+## Decision
+
+Where the code meets a value it does not know, or a read it cannot complete, the answer is the narrowest one. The rules are:
+
+1. **An unknown role is a requester.** `KindOfRole` returns Requester for any role other than `admin` and `staff`. (src: backend/internal/domain/viewer/viewer.go#KindOfRole)
+2. **A session not fully signed in is a requester.** `KindOfRole` takes a `fullySignedIn` flag. The server sets it only when MFA has passed and no password change is owed. (src: backend/internal/server/viewer.go#Server.buildViewer) The viewer of another account, built by `viewerForUser`, passes `true` because it reads the stored role, not a session. (src: backend/internal/server/viewer.go#Server.viewerForUser)
+3. **No viewer means Anonymous.** The zero `viewer.Viewer` is Anonymous and sees the least. A route that forgot its `BuildViewer` gets Anonymous, not a viewer with more power. (src: backend/internal/middleware/viewer.go#GetViewer)
+4. **A failed read answers 500 and the handler does not run.** A failed read of the settings or of a staff member's scope, on a route that builds a viewer, answers `500 internal_error`. (src: backend/internal/middleware/viewer.go#BuildViewer) (src: backend/internal/server/viewer.go#Server.finish)
+5. **A stored `ticket_scope_enforced` that is not a boolean reads as on**, on the snapshot path and on the service path. An absent row reads as off, which is the upgrade default. (src: backend/internal/domain/admin/service.go#scopeEnforcedFrom) (test: backend/internal/domain/admin/snapshot_test.go#TestTicketScopeEnforced_ADamagedValueReadsAsEnforced) (test: backend/internal/domain/admin/snapshot_test.go#TestTicketScopeEnforced_ValidValuesAndAbsence)
+   The code calls `ticket_scope_enforced` the one setting where a damaged value fails closed; other boolean settings do not read a damaged value as on. Four readers on `admin.Service` return an error for a stored value that is not a boolean, and the caller decides what the error answers: `MCPEnabled` (absent is on), `ReadMCPConnectionsEnabled` (absent is off), `SLAEnabled` and `SLAAlertsEnabled`. (src: backend/internal/domain/admin/service.go#Service.MCPEnabled) (src: backend/internal/domain/admin/service.go#Service.ReadMCPConnectionsEnabled) (src: backend/internal/domain/admin/service.go#Service.SLAEnabled) (src: backend/internal/domain/admin/service.go#Service.SLAAlertsEnabled) Read through the snapshot, a damaged `guests_show_items` or `users_show_items` reads as off. (test: backend/internal/domain/admin/snapshot_test.go#TestSnapshot_OtherDamagedValuesStayOff)
+6. **An unfilled capability cell refuses.** `Refused` is the zero value of `Cell`. (src: backend/internal/domain/capability/capability.go#Cell)
+7. **A capability the table does not hold is refused.** `Require` returns a refusal for a capability with no row. (src: backend/internal/domain/capability/capability.go#RequireWith)
+8. **An unreadable redirect allow-list answers "unavailable".** `ParseAllowList` returns an error the authorise page turns into "unavailable", never into "no restriction". (src: backend/internal/domain/connection/allowlist.go#ParseAllowList)
+9. **A rate counter that cannot be used refuses.** The request is not let through, and it is not answered `429`. On the three REST routes the cited test calls (a ticket filed with `reporter_email`, a guest submission and a sign-in with a wrong password), the answer is `500`. The first case also checks the code `internal_error` and that no `Retry-After` is sent. (test: backend/internal/server/handler_ratelimit_durable_test.go#TestRateLimits_FailClosedWhenTheCounterCannotBeUsed) The OAuth token and revoke endpoints answer `500` with the OAuth error `server_error` (`oauthAllow`); the authorize and register endpoints answer the same. (src: backend/internal/server/connections.go#oauthAllow) (src: backend/internal/server/oauth_authorize.go#Server.handleConnectionAuthorize) (src: backend/internal/server/oauth_register.go#Server.handleOAuthRegister) There is one exception. The sign-in tarpit only delays. When it cannot read the count, it logs the fault and skips the delay. The attempt then goes on to its count, which refuses if that count fails too. (src: backend/internal/server/respond.go#Server.tarpitIfExceeded) The rate-limit decision is recorded in [[adr-0011-rate-limits-in-database]].
+
+**Since then (#729).** A secret setting is stored sealed under `SESSION_SECRET` (see [[adr-0031-secrets-sealed-under-session-secret]]). A sealed value that does not open is a fault, not a value. `adminstore` `Store.Get` returns an error that wraps `admin.ErrSecretUnreadable`, and its listing (`revealAll`) leaves that row out, so a list reads it as unset. The start-time check logs a warning that names the unreadable locations. (src: backend/cmd/server/main.go#run) The service comment says a caller reads the error as unset, but what a given caller answers is that caller's own decision, and no test in this note pins it. (src: backend/internal/database/adminstore/adminstore.go#Store.Get) (src: backend/internal/database/adminstore/adminstore.go#Store.revealAll) (src: backend/internal/domain/admin/service.go#ErrSecretUnreadable)
+
+The one place where the runtime default is not deny is route admission for machine credentials. A route admits a key or an OAuth client unless it carries `DenyMachineCredentials`. That gap is closed by a test that records a class for every route, not by the router. (spec: DESIGN.md, section "Routes: one table of who may call what") See [[adr-0017-route-policy-table]].
+
+> [!question] Two warning reads are not fail-closed. `Service.TicketScopeEnforced` returns false when its store read fails. (src: backend/internal/domain/admin/service.go#Service.TicketScopeEnforced) Two admin warning paths use it: the warning a PATCH gives when it turns scope enforcement on (src: backend/internal/server/handler_admin_settings.go#Server.scopeEnforcementWarning), and the security-warnings list (src: backend/internal/server/handler_admin_settings.go#Server.handleGetSecurityWarnings). On a failed read, the first treats enforcement as off, so it gives the warning even when enforcement was already on (a repeated warning, not a missed one), and the second omits the unscoped-client list, which hides a real warning. (src: backend/internal/server/handler_admin_settings.go#Server.scopeEnforcementWarning) Neither decides access: the viewer path reads the setting through the snapshot, which fails with a 500. The specification's fail-closed rule is stated for routes that build a viewer, so these two are not a breach of it, but they read a fault as off. The owner should decide whether a warning read should fail closed too.
+
+## Consequences
+
+- A role added later, or a stored value that was never written by this code, gives the least power until a rule names it.
+- A forgotten capability cell refuses, so the parity matrix will show a `403` for it rather than a silent allow. (see [[adr-0016-parity-matrix-contract]])
+- A settings or scope read that fails makes every route that builds a viewer answer `500` until the read works again. A fault is visible to the caller, and no request acts on a half-built viewer.
+- Staff lose visibility during a fault rather than gaining it. That is the trade the specification chose.
+
+## Alternatives rejected
+
+- **A failed read means off.** This was the behaviour before 1.3.0, and the specification records the exposure it caused. (spec: DESIGN.md, section "One rule per question: the viewer layer (1.3.0)")
+- **An unknown role keeps staff visibility.** The specification records that an unrecognised role with enforcement off saw every ticket. (spec: DESIGN.md, section "One rule per question: the viewer layer (1.3.0)")
+
+## Code that enforces it
+
+- Unknown role and unfinished sign-in: (src: backend/internal/domain/viewer/viewer.go#KindOfRole).
+- Failed reads answer 500: (src: backend/internal/middleware/viewer.go#BuildViewer), (src: backend/internal/server/viewer.go#Server.finish).
+- Non-boolean scope setting reads as on: (src: backend/internal/domain/admin/service.go#scopeEnforcedFrom).
+- Unfilled cell and unknown capability refuse: (src: backend/internal/domain/capability/capability.go#Cell), (src: backend/internal/domain/capability/capability.go#RequireWith).
+- Unreadable redirect allow-list: (src: backend/internal/domain/connection/allowlist.go#ParseAllowList).
+
+## Tests that pin it
+
+- `backend/internal/domain/viewer/viewer_test.go#TestKindOfRole`: the kind for each role, and for a session not fully signed in.
+- `backend/internal/domain/admin/snapshot_test.go#TestTicketScopeEnforced_ADamagedValueReadsAsEnforced`: a damaged stored `ticket_scope_enforced` (`"yes"`, `1`, `null`, `{` and the empty string) reads as on, on both snapshot paths and in the service.
+- `backend/internal/domain/admin/snapshot_test.go#TestTicketScopeEnforced_ValidValuesAndAbsence`: an absent row reads as off.
+- `backend/internal/domain/ticket/visibility_test.go#TestTicketVisibility_UnknownRoleIsReporter`: an unknown role sees only what a requester sees.
+- `backend/internal/server/oauth_authorize_test.go#TestAuthorize_AllowListUnreadableFailsClosed`: an unreadable allow-list shows the "unavailable" page for each malformed value the test sends.
+- `backend/internal/server/handler_ratelimit_durable_test.go#TestRateLimits_FailClosedWhenTheCounterCannotBeUsed`: a rate-limited route refuses when its counter fails.
+
+## Do not "fix"
+
+Do not make an unknown role a staff or administrator role so that a new role "just works". Do not read a failed settings or scope read as off. Do not treat a missing cell as allowed. Do not return a redirect allow-list as unrestricted when it cannot be parsed.
+
+## What would reverse it
+
+A fail-open default would reverse it: a decision that a failed read is "off", or that an unknown role has staff power. That needs a new ADR that supersedes this one, and the tests above would change with it.
+
+## Sources
+
+- (spec: DESIGN.md, section "One rule per question: the viewer layer (1.3.0)")
+- (spec: DESIGN.md, section "The capability table and the parity matrix (1.3.0)")
+- (spec: DESIGN.md, section "Redirect URIs")
+- (src: backend/internal/domain/viewer/viewer.go#KindOfRole)
+- (src: backend/internal/middleware/viewer.go#BuildViewer)
+- (src: backend/internal/server/viewer.go#Server.finish)
+- (src: backend/internal/domain/admin/service.go#scopeEnforcedFrom)
+- (src: backend/internal/domain/capability/capability.go#Cell)
+- (src: backend/internal/domain/connection/allowlist.go#ParseAllowList)
+- (test: backend/internal/domain/viewer/viewer_test.go#TestKindOfRole)
+- (test: backend/internal/domain/admin/snapshot_test.go#TestTicketScopeEnforced_ADamagedValueReadsAsEnforced)
+- (test: backend/internal/domain/ticket/visibility_test.go#TestTicketVisibility_UnknownRoleIsReporter)
+- (test: backend/internal/server/oauth_authorize_test.go#TestAuthorize_AllowListUnreadableFailsClosed)
+- (test: backend/internal/server/handler_ratelimit_durable_test.go#TestRateLimits_FailClosedWhenTheCounterCannotBeUsed)
