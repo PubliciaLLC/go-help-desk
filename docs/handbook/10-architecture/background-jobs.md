@@ -210,7 +210,7 @@ check) are described in [[settings]].
 
 > [!question] Auto-close: DESIGN.md "Ticket Lifecycle" says the sweep "calls the same `Close`
 > operation". In code `AutoClose` calls the unexported `close`, and the exported `Close` is
-> called only by the close handler (triage finding F2). The behaviour is the same; the
+> called only by the close handler. The behaviour is the same; the
 > wording is not. The comment on `Service.Close` now says the scheduler calls `AutoClose`
 > (commit bb366a97, #721; true at 886631b1); DESIGN's sentence is unchanged.
 

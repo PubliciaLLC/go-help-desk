@@ -146,7 +146,7 @@ No test calls install or uninstall.
 - [ ] C6 no events and no audit entries (stated).
 - [ ] C7 no UI page (stated).
 - [ ] C8 pinning tests named.
-- [ ] C9 related ADRs: none. The trust-model ADR is in [[adr-triage]] as a later batch.
+- [ ] C9 related ADRs: none. No ADR is written for the trust model yet.
 - [ ] C10 open questions flagged below.
 - [ ] C11 every fact a rebuilder needs is stated here.
 - [ ] Feature-specific: a rebuilder must not build a plugin API from this note. The deferred list above is the whole of what DESIGN specifies.

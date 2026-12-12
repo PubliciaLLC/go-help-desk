@@ -182,4 +182,4 @@ The guard writes no audit entry. The writes it allows are audited through their 
 
 > [!question] An administrator with no password and no subject is counted as stranded for every SSO change (rule 3). No test pins that case. Should such an account count?
 
-> [!question] CLAUDE.md says the last-administrator guard gains a fourth case when passwordless sign-in is introduced. The handbook's ADR candidates list records this as an owner decision (C-205 in `docs/handbook/_meta/adr-candidates.md`), and no ADR is accepted for it yet. See [[moc-decisions]].
+> [!question] CLAUDE.md says the last-administrator guard is correct only while a password is always a way in. DESIGN's "Passkeys (WebAuthn)" section says the guard's fourth case (removing the last way to authenticate) belongs with passwordless sign-in. No ADR is written for it, and no owner decision is recorded in the handbook. See [[moc-decisions]].
