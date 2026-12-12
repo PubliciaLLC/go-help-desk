@@ -405,7 +405,7 @@ The route registrations are in `backend/internal/server/routes.go#Server.ticketR
 under the operation ids above (`(src: docs/api/openapi.yaml#listTicketCCs)`,
 `(src: docs/api/openapi.yaml#guestAddCCs)`, `(src: docs/api/openapi.yaml#meCCLink)`).
 
-Bodies. The add takes `{"emails": [...], "can_reply": bool}` and answers `{"ccs": [...], "total": n}`, the copy list in the caller's shape. `POST /me/cc-link` takes `{"token"}` and answers `{"ticket_id"}`. (src: backend/internal/server/handler_ccs.go#Server.handleAddCCs) (src: backend/internal/server/handler_ccs.go#ccsAnswer) (src: backend/internal/server/handler_me_cc_link.go#Server.handleMeCCLink)
+Bodies. The add takes `{"emails": [...], "can_reply": bool}` and answers `{"ccs": [...], "total": n}`, the copy list in the caller's shape. The guest add takes `{"emails": [...]}` only. `POST /me/cc-link` takes `{"token"}` and answers `{"ticket_id"}`. (src: backend/internal/server/handler_ccs.go#Server.handleAddCCs) (src: backend/internal/server/handler_ccs.go#ccsAnswer) (src: backend/internal/server/handler_me_cc_link.go#Server.handleMeCCLink)
 
 Capability rows (eight, in `backend/internal/domain/capability/caps.go`): `ticket.ccs.account_state`,
 `ticket.ccs.read`, `ticket.ccs.add`, `ticket.ccs.remove`, `ticket.ccs.grant_reply` (the `can_reply` input
@@ -536,7 +536,7 @@ Their subjects use `backend/internal/server/notify/templates.go#subjectRef`.
 - [ ] C9 Related ADRs: none records copy recipients.
 - [ ] C10 Open questions flagged (below).
 - [ ] C11 Every fact a rebuilder needs is stated here.
-- [ ] Feature-specific: the tier rules (3 and 4), the add order (11 to 35), the position reach (36 to 39), the mail rule (47 to 53), the notice text (54 to 56), the copy link lifecycle (61 to 64), conversion on proof (67 to 71), and the copy's reply and upload rules (74 to 81).
+- [ ] Feature-specific: the tier rules (3 and 4), the add order (11 to 35), the position reach (36 to 39), the mail rule (47 to 53), the notice text (54 to 56), the copy link lifecycle (61 to 64), conversion on proof (67 to 71), the copy's reply and upload rules (74 to 81), the relation filter, setup and switch rules (82 to 86), the audit, event, label and address rules (87 to 92), the reply shapes and labels (93 to 95), the allow-list entries (96), the refusal fields and a read-only copy's refusals (97, 98), and copies at creation (99).
 
 ## Open questions
 
