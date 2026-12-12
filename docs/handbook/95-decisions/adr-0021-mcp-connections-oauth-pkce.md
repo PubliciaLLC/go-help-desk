@@ -58,6 +58,8 @@ An approval creates a connection. The connection gives the app two opaque tokens
 
 A connection token acts as the person, at the person's current role. The connection stores its audience, the resource `<issuer>/mcp` (`resourcePath` is `/mcp`), and `ConnectionAuth` accepts a token only at that audience. `ConnectionAuth` is the last authenticator in the `ProtectMCP` chain, after the session, API key and OAuth client checks, and it is the only place that reads a connection token. It accepts a token only while connections are on; a refusal sets no actor, so the answer is the `401` of the role check whatever the cause, and a fault reading the switch or the token is a `500`, never a refusal. The token works on every MCP mount (`/mcp`, `/mcp/`, `/mcp/sse`, `/mcp/message`). On every `/api/v1` route a connection token is treated as no credential: the answer is the same as for a request with no credential. (src: backend/internal/middleware/connection.go#ConnectionAuth) (src: backend/internal/server/server.go#Server.ProtectMCP)
 
+> [!question] DESIGN's Authentication Methods table says a connection token is accepted "on `/mcp` only", beside the SSE mounts `/mcp/sse` and `/mcp/message`. The code accepts a connection token on every mount that `ProtectMCP` wraps, and a test opens `/mcp/sse` with one and gets 200. Is "only" meant against `/api/v1`, or against the SSE mounts? (src: backend/internal/server/server.go#Server.ProtectMCP) (spec: DESIGN.md, section "Authentication Methods")
+
 The protocol rules are fixed:
 
 - Only PKCE with method `S256` is accepted. A request with no challenge, or with `plain`, is refused. (src: backend/internal/domain/connection/service.go#Service.Authorize)
