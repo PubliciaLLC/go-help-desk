@@ -31,7 +31,7 @@ Ticket status changes are checked by `CanTransitionStatus`. It refuses any statu
 
 The other doors into Closed do ask the rule. `Service.UpdateStatus` and `Service.Update` (a patch that carries a status) go through `statusFor`, and `Resolve` and `ResolveAsDuplicate` call the rule for Resolved. The MCP status tool reaches the same `UpdateStatus`, so a staff member who moves a ticket to Closed by PATCH or by the tool is refused, and only `POST /api/v1/tickets/{id}/close` closes by hand. (src: backend/internal/domain/ticket/service.go#Service.statusFor) (src: backend/internal/domain/ticket/service.go#Service.UpdateStatus) (src: backend/internal/domain/ticket/service.go#Service.Update) (src: backend/internal/mcp/server.go#Server.handleUpdateTicketStatus)
 
-The code comment says the reason is that "the auto-close scheduler has no actor, and the authorisation decision belongs to the caller". That reason is weaker than it reads, see Consequences.
+The code comment says the reason is that "the scheduler has no actor, and for Close the authorisation decision belongs to the caller". That reason is weaker than it reads, see Consequences.
 
 ## Decision
 
