@@ -4,7 +4,7 @@ type: table-group
 area: data-model
 owner_area: data
 status: draft
-verified_at: e732b69b64130313d8a4959069e1ff855a217956
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/database/migrations/000001_init.up.sql
@@ -140,6 +140,7 @@ One row is one staff group, a named pool of people who can be assigned tickets a
 | `id` | `uuid` | no | `gen_random_uuid()` | primary key | 000001 | Key of the group. |
 | `name` | `text` | no | none | UNIQUE (`groups_name_key`) | 000001 | The group's name. Unique, compared exactly as written (no `lower()`). |
 | `description` | `text` | no | `''` | none; no length limit | 000001 | Free text. |
+| `active` | `boolean` | no | `true` | none | 000081 | `false` archives the group: it keeps its tickets, members and scopes and cannot be newly picked. |
 
 - **Indexes**: `groups_pkey` (unique, `id`); `groups_name_key` (unique, `name`). (src: backend/internal/database/migrations/000001_init.up.sql:58)
 - **Foreign keys**: none of its own. Referenced by `group_members.group_id` (CASCADE), `group_scopes.group_id` (CASCADE) and `tickets.assignee_group_id` (RESTRICT from 000081; SET NULL before). (src: backend/internal/database/migrations/000001_init.up.sql:120)
