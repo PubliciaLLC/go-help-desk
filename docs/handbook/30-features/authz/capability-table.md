@@ -37,7 +37,7 @@ In: the `Cap`, `Persona`, `Cell`, `Rule` and `Refusal` types; the table and how 
 capabilities with every cell; `PersonaOf`, `Require`, `RequireWith`, `Allowed` and their callers; how a
 refusal becomes a REST or MCP answer; `RouteCaps` and the route policy table; `ToolCaps` and
 `ToolScopes`; the declared departures (`Exceptions`, `Quirks`, `Twins`); the profiles and gates; the CC
-column; the tests that force a new capability, route or tool to be recorded.
+column (what a copy may do on a ticket and in each guest position is in [[copy-recipients]]); the tests that force a new capability, route or tool to be recorded.
 
 Out: how a request's caller is built ([[viewer-layer]]); the harness, its callers, its golden files and
 its guards in detail ([[parity-matrix]]); what each role is ([[personas-and-roles]]); the route list with
