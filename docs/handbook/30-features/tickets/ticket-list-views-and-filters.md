@@ -4,7 +4,7 @@ type: chapter
 area: features
 owner_area: backend
 status: draft
-verified_at: e732b69b64130313d8a4959069e1ff855a217956
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/ticket/filter.go
@@ -94,6 +94,8 @@ Out: the text search (`q`, `search_replies`) and its indexes, which are in [[tic
 31. `held_by` is staff and administrator only. A requester gets `403 forbidden` "held_by is not available to requesters". (src: backend/internal/domain/ticket/filter.go#requesterRules) (test: backend/internal/server/handler_tickets_views_test.go#TestListTickets_HeldBy)
 32. `awaiting_reply=true` is staff and administrator only. A requester sending it is `403` "awaiting_reply is not available to requesters". For staff it matches a ticket when all three hold: its status is neither the system Closed status nor the system Resolved status; it has no public reply, or its newest public reply has no author (a guest's reply) or an author whose role is not staff or administrator (a requester's reply); and the role is read whether or not the author's account is soft-deleted. Internal notes are never read, so a ticket whose only replies are internal notes matches. (src: backend/internal/domain/ticket/filter.go#requesterRules) (src: backend/queries/tickets.sql:476) (test: backend/internal/domain/ticket/filter_test.go#TestAllowedForViewer_AwaitingReply) (test: backend/internal/domain/ticket/filter_test.go#TestRequesterRules_AwaitingReplyIsStaffOnly) (test: backend/internal/database/ticketstore_awaiting_test.go#TestListFiltered_AwaitingReply)
 33. `GET /me` tells the web page which views to offer. For a person it carries `can_use_available_queue` (true for an administrator, and for staff while `available_queue_roles` lists `staff`), and `sla_enabled` for staff and administrators only. (src: backend/internal/server/handler_me.go#Server.meView) (test: backend/internal/server/handler_tickets_views_test.go#TestMe_CanUseAvailableQueue)
+
+36. `relation` chooses which of a requester's tickets the list takes: `mine` (the default, their own tickets), `cc` (only the tickets they are copied on) or `all` (both). It is read only with `ticket_cc_enabled` on. With the switch off, or for anybody who is not a requester, `relation` answers the caller's own tickets. A machine credential that asks for `cc` or `all` is refused with 403 `session_required` (`FilterSessionRequired`) and nothing is read. Staff and administrators are refused the parameter: it applies to requesters only (400, "relation applies to requesters only"). (src: backend/internal/domain/ticket/filter.go#ParseListFilter) (src: backend/internal/domain/ticket/filter.go#Filter.TakesCopied) (src: backend/internal/domain/ticket/filter.go#Filter.AllowedForViewer) (src: backend/internal/server/doors.go#Server.ListTickets) (src: backend/internal/database/ticketstore/ticketstore.go#Store.filterParams)
 
 ## Edge cases
 
