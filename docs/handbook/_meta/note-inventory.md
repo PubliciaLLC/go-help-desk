@@ -91,6 +91,7 @@ Review records in `_meta/reviews/` are not listed here.
 | tags | 30-features/tickets | moc-features | D8 | Haiku | chapter | draft |
 | ticket-list-views-and-filters | 30-features/tickets | moc-features | D9 | Haiku | chapter | draft |
 | ticket-search | 30-features/tickets | moc-features | D9 | Haiku | chapter | draft |
+| copy-recipients | 30-features/tickets | moc-features | D9 | Haiku | chapter | planned |
 | custom-fields | 30-features/fields | moc-features | D10 | Haiku | chapter | draft |
 | sla-tracking | 30-features/sla | moc-features | D11 | Haiku | chapter | draft |
 | notifications-and-email | 30-features/messaging | moc-features | D12 | Haiku | chapter | draft |

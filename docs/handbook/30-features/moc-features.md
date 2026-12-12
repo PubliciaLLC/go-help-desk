@@ -28,6 +28,7 @@ Every note below is listed in [[note-inventory]], which gives each note's status
 - [[tags]]: Tags.
 - [[ticket-list-views-and-filters]]: List views, filters, sort, counts.
 - [[ticket-search]]: Full-text search including replies.
+- [[copy-recipients]]: Copies on a ticket: who may be copied, the tiers, the copy links and mail (planned, WP3).
 
 ### Catalogue
 
