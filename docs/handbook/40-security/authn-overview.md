@@ -304,7 +304,7 @@ credential recorded by the store. See [[audit]] and [[credential-lifecycle]].
 
 ## Open questions
 
-> [!question] DESIGN.md "Passkeys (WebAuthn)" opens with "later an alternative to the password itself", while the same section says passwordless sign-in is not built. This note follows the code: a passkey is a second factor only (see [[adr-triage]], finding F6).
+> [!question] DESIGN.md "Passkeys (WebAuthn)" opens with "later an alternative to the password itself", while the same section says passwordless sign-in is not built. This note follows the code: a passkey is a second factor only.
 
 > [!question] DESIGN.md says "Actions that only remove someone else's access never ask", but the administrator's deletes of a person's connections and of a person's passkey ask for a fresh proof (`routes.go#Server.adminRouter`). The code asks; the spec says it should not. Which is intended is not settled here.
 

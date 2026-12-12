@@ -246,7 +246,7 @@ The key's label is never written to an entry (rules 16 and 18). See [[audit]].
 
 ## Open questions
 
-> [!question] DESIGN's "Passkeys (WebAuthn)" section opens by calling a passkey "later an alternative to the password itself", and says passwordless sign-in is not built. The code follows the second statement: a passkey is a second factor only. (See [[adr-triage]].)
+> [!question] DESIGN's "Passkeys (WebAuthn)" section opens by calling a passkey "later an alternative to the password itself", and says passwordless sign-in is not built. The code follows the second statement: a passkey is a second factor only.
 
 > [!question] DESIGN says "actions that only remove someone else's access never ask". The administrator's removal of a passkey asks for fresh proof (`RequireRecentAuth` on the route). The code asks, and the spec says it should not. Which is intended? (See [[adr-0010-fresh-proof-for-credentials]].)
 

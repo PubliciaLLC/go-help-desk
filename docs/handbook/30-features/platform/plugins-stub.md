@@ -113,7 +113,7 @@ Events raised: none. Plugins receive no events, because `Dispatch` has no caller
 
 - Nothing loads or runs third-party code in 1.x. No upload path exists, and install answers `501`.
 - A key with `plugins:write` can change the in-memory flag of a plugin. In 1.x the list is empty, so every id answers `404`, and the flag has no effect on any behaviour.
-- The trust model for v2 is in DESIGN: first-party and third-party plugins, the latter sandboxed with a restricted API surface (spec: DESIGN.md, section "Trust Model"). Nothing in 1.x implements it. No ADR records the trust model yet. [[adr-triage]] lists the founding answers, including the plugin trust model, as a later batch.
+- The trust model for v2 is in DESIGN: first-party and third-party plugins, the latter sandboxed with a restricted API surface (spec: DESIGN.md, section "Trust Model"). Nothing in 1.x implements it. No ADR records the trust model yet.
 
 ## Deferred to v2 (not built)
 

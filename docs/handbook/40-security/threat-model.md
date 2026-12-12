@@ -385,4 +385,4 @@ The abuse-case table names one test per case. The suites that hold the model as 
 
 > [!question] DESIGN.md says "Actions that only remove someone else's access never ask", but the administrator's deletes of a person's connections (`DELETE /api/v1/admin/users/{id}/connections`, `DELETE /api/v1/admin/users/{id}/connections/{grantId}`, `DELETE /api/v1/admin/connections`) and of a person's passkey ask for a fresh proof (`routes.go#Server.adminRouter`). The code asks; the spec says it should not. Which one is intended is not settled here (see rule 13).
 
-> [!question] `.claude/CLAUDE.md` calls `internal/domain` free of infrastructure and lists seven `internal/` packages. The security controls also live in `internal/safehttp`, `internal/ratelimit`, `internal/antivirus` and `internal/reputation`, which the CLAUDE.md layout does not list (see [[adr-triage]], finding F8).
+> [!question] `.claude/CLAUDE.md` calls `internal/domain` free of infrastructure and lists seven `internal/` packages. The security controls also live in `internal/safehttp`, `internal/ratelimit`, `internal/antivirus` and `internal/reputation`, which the CLAUDE.md layout does not list.
