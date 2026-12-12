@@ -64,9 +64,9 @@ The package defines the `Viewer`: the one value that describes who is making a r
 5. `Who` maps `Staff` and `Admin` to `catalogue.Staff`, `Requester` to `catalogue.Requester`, and `Guest` to `catalogue.Guest`. Every other kind, including `Anonymous`, maps to `catalogue.Unknown`. (src: backend/internal/domain/viewer/viewer.go#Viewer.Who)
 6. The zero `Viewer` is `Anonymous`. (src: backend/internal/domain/viewer/viewer.go#Anonymous) (test: backend/internal/domain/viewer/viewer_test.go#TestViewer_ZeroValueIsAnonymous)
 7. `Scope.Enforced` is false when the instance does not limit staff to their groups. The field comment says staff then see every ticket and the group and scope lists are not loaded. (src: backend/internal/domain/viewer/viewer.go#Scope)
-8. `Viewer.Machine` is documented as true for a request that acts through a key, an OAuth client or a token rather than a web session. The package does not set it. (src: backend/internal/domain/viewer/viewer.go#Viewer)
+8. `Viewer.Machine` is documented as true for a request that acts through a key, an OAuth client or a token rather than a web session. The package does not set it. The middleware sets `Actor.Machine` for an API key (`APIKeyAuth`), an OAuth client token (`BearerAuth`) and an MCP connection token (`ConnectionAuth`), and `Server.buildViewer` copies it to the viewer. (src: backend/internal/domain/viewer/viewer.go#Viewer) (src: backend/internal/middleware/auth.go#APIKeyAuth) (src: backend/internal/middleware/auth.go#BearerAuth) (src: backend/internal/middleware/connection.go#ConnectionAuth) (src: backend/internal/server/viewer.go#Server.buildViewer)
 9. `CCAccess` is ordered: `CCRead` is zero, then `CCReply`, then `CCReplyNotes`, so a higher tier does everything a lower one does and the zero tier is the least. `String` gives `read`, `reply` and `reply_notes`, and `CCTier(n)` for a value nobody defined. (src: backend/internal/domain/viewer/viewer.go#CCAccess) (src: backend/internal/domain/viewer/viewer.go#CCAccess.String) (test: backend/internal/domain/ticket/cc_test.go#TestCCTier_String)
-10. A viewer is a copy only when `CC` is non-nil, and `CC` is set by the ticket package for one ticket: it is set when a signed-in requester or staff member has no other access to the ticket and holds a live copy row while the copy switch is on. It is never set by this package. (src: backend/internal/domain/viewer/viewer.go#CCParty) (src: backend/internal/domain/ticket/visibility.go#Service.Access) (test: backend/internal/domain/ticket/access_test.go#TestAsCopy_IsRequesterShaped)
+10. A viewer is a copy only when `CC` is non-nil, and `CC` is set by the ticket package for one ticket: it is set when a signed-in requester or staff member has no other access to the ticket and holds a live copy row while the copy switch is on. It is never set by this package. (src: backend/internal/domain/viewer/viewer.go#CCParty) (src: backend/internal/domain/ticket/visibility.go#Service.Access) (test: backend/internal/domain/ticket/access_test.go#TestAsCopy_IsRequesterShaped) (src: backend/internal/domain/ticket/visibility.go#Access.AsCopy)
 
 ## Edge cases
 
@@ -129,4 +129,4 @@ Not applicable: the package writes no events or audit entries.
 
 ## Open questions
 
-> [!question] The `Machine` field is documented but not set in this package. Where the middleware and server set it was not traced in this note; [[viewer-layer]] is the chapter for that.
+No open questions at the pinned commit.
