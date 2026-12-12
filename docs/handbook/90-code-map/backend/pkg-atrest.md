@@ -26,7 +26,7 @@ The package comment states the envelope and the binding. A sealed value is `enc:
 
 Key derivation (`deriveBytes`):
 
-- The secret must be at least 32 bytes long. The check uses Go `len()`, so it counts bytes, not characters. It refuses with `ErrSecretTooShort`. (src: backend/internal/atrest/atrest.go#deriveBytes)
+- The secret must be at least 32 bytes long. The check uses Go `len()`, so it counts bytes, not characters. It refuses with `ErrSecretTooShort`. (src: backend/internal/atrest/atrest.go#deriveBytes) (spec: DESIGN.md, section "Secrets at rest (1.3.0)")
 - The AES-256 key is HKDF-SHA256 of the secret, with no salt and the info label `ghd secrets at rest v1`, 32 bytes long. (src: backend/internal/atrest/atrest.go#deriveBytes) (src: backend/internal/atrest/atrest.go#keyLabel)
 - The key id is HKDF-SHA256 of the same secret with the info label `ghd secrets key id v1`, 8 bytes long, written as 16 lower-case hex characters. (src: backend/internal/atrest/atrest.go#keyIDLabel) (src: backend/internal/atrest/atrest.go#keyIDLen)
 - The labels are part of the key. Changing one orphans every stored secret. The golden-value test pins the derived bytes. (src: backend/internal/atrest/atrest.go#keyLabel) (test: backend/internal/atrest/atrest_test.go#TestDeriveKey_GoldenValues)
@@ -58,7 +58,7 @@ Key derivation (`deriveBytes`):
 - `cmd/server/main.go`: `secretsKey` calls `atrest.DeriveKey` on `SESSION_SECRET` before the migrations run, so a short secret stops the start with the schema untouched. (src: backend/cmd/server/main.go#secretsKey) The start then calls `atreststore.Open` with that key. (src: backend/cmd/server/main.go#run)
 - `cmd/server/secrets.go`: the three operator commands derive keys with `DeriveKey`. `rotate-secrets` derives a second key from `SESSION_SECRET_PREVIOUS`. (src: backend/cmd/server/secrets.go#rotateSecrets)
 - `database/atreststore`: `Key.Seal` and `Key.Open` in the start check, the rotation, the adoption and the unseal. `IsSealed`, `KeyIDOf`, `EnvelopeIn` and `IsEmptyJSONString` classify stored values. (src: backend/internal/database/atreststore/open.go#classify) (src: backend/internal/database/atreststore/rotate.go#rotate)
-- `database/adminstore`: `EnvelopeIn`, `Reveal` and `Key.Seal` for the write-only setting secrets. (src: backend/internal/database/adminstore/adminstore.go#Store.reveal) (src: backend/internal/database/adminstore/adminstore.go#Store.seal) (src: backend/internal/database/adminstore/adminstore.go#Store.Set)
+- `database/adminstore`: `EnvelopeIn`, `Reveal`, `IsEmptyJSONString` and `Key.Seal` for the write-only setting secrets. (src: backend/internal/database/adminstore/adminstore.go#Store.reveal) (src: backend/internal/database/adminstore/adminstore.go#Store.seal) (src: backend/internal/database/adminstore/adminstore.go#Store.Set)
 - `database/authstore`: `Reveal` for a webhook signing secret, and `Key.Seal` when one is written. (src: backend/internal/database/authstore/authstore.go#Store.webhookFromRow) (src: backend/internal/database/authstore/authstore.go#Store.sealSecret) (src: backend/internal/database/authstore/authstore.go#webhookSecretLocation)
 - `database/userstore`: `Key.Seal` for a TOTP secret (`sealMFA`), and `Reveal` when it is read (`revealMFA`). (src: backend/internal/database/userstore/totp_seal.go#sealMFA) (src: backend/internal/database/userstore/totp_seal.go#revealMFA)
 
@@ -95,4 +95,4 @@ The exact list of which stored values are sealed, and under which location each 
 
 ## Open questions
 
-> [!question] The package comment and `ErrSecretTooShort` say "characters", but the check counts bytes with `len()`. A SESSION_SECRET of 32 multi-byte characters passes the floor. The message and the check disagree in the non-ASCII case. Which is intended?
+> [!question] DESIGN ("Secrets at rest (1.3.0)", Key) and the check (`len()`) both say 32 bytes, but `ErrSecretTooShort`'s message and the comment in `main.go#run` say "32 characters". A SESSION_SECRET of fewer than 32 multi-byte characters can pass the floor. Should the message say bytes? (spec: DESIGN.md, section "Secrets at rest (1.3.0)") (src: backend/internal/atrest/atrest.go#ErrSecretTooShort) (src: backend/cmd/server/main.go#run)

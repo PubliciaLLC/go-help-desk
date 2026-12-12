@@ -80,7 +80,7 @@ table except a `down` file. `schema_migrations` belongs to golang-migrate and
 5. A fresh install migrates with no users: `000052` stores nothing and `000067` stores `sla_alerts_enabled = true`; an upgraded install (any non-service user exists) gets the three staff-email overrides and `staff_email_sla_override` as `"off"` and `sla_alerts_enabled = false`. (test: backend/internal/database/migration_000052_staff_email_off_test.go#TestMigration052_FreshInstallSetsNothing) (src: backend/internal/database/migrations/000067_sla_alerts.up.sql:33)
 6. `000072` run up, down and up again deletes nothing the second time and writes no second audit entry. (test: backend/internal/database/migration_000072_api_keys_owner_cleanup_test.go#TestMigration072_RunnerUpDownUp)
 7. Rolling back `000076` deletes every session whose `account_epoch` differs from its user's `session_epoch` before dropping the columns, so a session a recovery ended cannot come back. The delete runs only when both columns are found through the whole `search_path` (`to_regclass`), not `current_schema()`, so a role's schema ahead of `public` does not make the rollback skip it. (src: backend/internal/database/migrations/000076_mcp_connections.down.sql:15) (test: backend/internal/database/migration_000076_mcp_connections_test.go#TestMigration076_DownFindsSessionsThroughSearchPath)
-8. Applying `000081` scans `tickets` once under a lock, so a large `tickets` table takes seconds at start-up. Afterwards a group that a ticket holds cannot be deleted. (src: backend/internal/database/migrations/000081_group_archive.up.sql:8)
+8. Applying `000081` re-creates the `tickets.assignee_group_id` foreign key, which scans `tickets` once under a lock at start-up. Afterwards a group that a ticket holds cannot be deleted (`RESTRICT`). (src: backend/internal/database/migrations/000081_group_archive.up.sql:8) (test: backend/internal/database/migration_000081_group_archive_test.go#TestMigration081_GroupsActiveAndRestrict)
 
 ## The migrations in order
 
@@ -270,6 +270,9 @@ keys nor the old token scheme's safety. See [[credential-lifecycle]].
 - `backend/internal/database/migrate_report_test.go#TestMigrateReport_SaysWhatRan`: the start-up log line.
 - `backend/internal/testutil/migrationcheck_test.go#TestMigrateAndVerify`: the checksum guard.
 - `backend/internal/database/migration_000062_reply_search_test.go#TestMigrate_ConcurrentIndexCannotRunInAMultiStatementFile`: one transaction per file.
+- `backend/internal/database/migration_000078_secrets_at_rest_test.go#TestMigration078_SecretKeyCheckRow`: the check row's shape and its single-row rule.
+- `backend/internal/database/migration_000080_retired_keys_test.go#TestMigration080_DeletesRetiredBetaKeysOnly`: the four retired keys go and a live key stays.
+- `backend/internal/database/migration_000081_group_archive_test.go#TestMigration081_GroupsActiveAndRestrict`: a group that a ticket holds cannot be deleted.
 - One `migration_0000NN_*_test.go` per data-changing migration in `backend/internal/database/`.
 
 ## Rebuild checklist

@@ -45,7 +45,7 @@ How to read the table:
 | H3 | What a requester sees of a ticket | What a requester sees of a ticket | 823 | [[requester-view-and-visibility]] |  |
 | H3 | Ticket Followers | Ticket Followers | 845 | [[followers-and-activity]] |  |
 | H3 | Ticket CC recipients | Ticket CC recipients | 859 | [[copy-recipients]] | [[data-tickets]] |
-| H3 | Ticket Activity Feed | Ticket Activity Feed | 859 | [[followers-and-activity]] | [[audit]] |
+| H3 | Ticket Activity Feed | Ticket Activity Feed | 1447 | [[followers-and-activity]] | [[audit]] |
 | H3 | Admin-Wide Audit View | Admin-Wide Audit View | 871 | [[audit]] |  |
 | H3 | Tags | Tags | 898 | [[tags]] |  |
 | H3 | Ticket Search | Ticket Search | 910 | [[ticket-search]] |  |
@@ -93,8 +93,8 @@ How to read the table:
 | H2 | Submission, Attachments and Small Screens | Submission, Attachments and Small Screens | 3921 | [[moc-features]] |  |
 | H3 | Guest Submission (Optional, Off by Default) | Guest Submission (Optional, Off by Default) | 3923 | [[guest-access]] |  |
 | H3 | Small screens | Small screens | 4097 | [[small-screens]] |  |
-| H3 | Ticket text formatting | Ticket text formatting | 4225 | [[text-formatting]] |  |
 | H3 | Restricted sessions and own factor changes | Restricted sessions and own factor changes | 4216 | [[sessions-and-jwt]] | [[mfa-totp]] |
+| H3 | Ticket text formatting | Ticket text formatting | 5224 | [[text-formatting]] |  |
 | H3 | Ticket Submission by Role | Ticket Submission by Role | 4392 | [[ticket-submission-by-role]] |  |
 | H3 | Per-file size limit (#673) | Per-file size limit (#673) | 4607 | [[attachment-upload-and-storage]] |  |
 | H3 | Attachment scanning | Attachment scanning | 5058 | [[attachment-scanning]] |  |

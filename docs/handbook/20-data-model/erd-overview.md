@@ -156,7 +156,7 @@ erDiagram
     tickets ||--o{ ticket_cc_optouts : "ticket_id CASCADE"
     ticket_ccs |o--o{ ticket_replies : "cc_id SET NULL"
     ticket_ccs |o--o{ attachments : "cc_id SET NULL"
-    ticket_ccs ||--o{ guest_access_tokens : "cc_id and ticket_id CASCADE"
+    ticket_ccs |o--o{ guest_access_tokens : "cc_id and ticket_id CASCADE"
     tickets ||--o{ ticket_custom_field_values : "ticket_id CASCADE"
     custom_field_defs ||--o{ ticket_custom_field_values : "field_def_id RESTRICT"
     custom_field_defs ||--o{ custom_field_assignments : "field_def_id CASCADE"
@@ -289,7 +289,7 @@ Tables with no foreign key of their own (some are referenced): `attachment_reput
 ## Edge cases
 
 1. A user who changed a ticket's status cannot be hard-deleted (`ticket_status_history.changed_by_user_id` is `NO ACTION`); users are only soft-deleted, so the application never meets this, but the `down` of `000041` clears that column for service users before deleting them. (src: backend/internal/database/migrations/000041_oauth_client_service_users.down.sql:6)
-2. Before 000081, deleting a group left its tickets unassigned from the group (`SET NULL`), which is why `000053` needed no group repair; from 000081 a group a ticket holds cannot be deleted (`RESTRICT`). (src: backend/internal/database/migrations/000053_unassign_deleted_assignees.up.sql:25)
+2. Before 000081, deleting a group left its tickets unassigned from the group (`SET NULL`), which is why `000053` needed no group repair; from 000081 a group a ticket holds cannot be deleted (`RESTRICT`). (src: backend/internal/database/migrations/000053_unassign_deleted_assignees.up.sql:25) (src: backend/internal/database/migrations/000081_group_archive.up.sql:9) (test: backend/internal/database/migration_000081_group_archive_test.go#TestMigration081_GroupsActiveAndRestrict)
 
 ## References the schema does not enforce
 
@@ -341,7 +341,7 @@ Not applicable.
 ## Security notes
 
 `CASCADE` from `users` removes a person's sessions, passkeys, reset tokens, API keys,
-connections, group memberships, ticket follower rows and pending authorization requests if a
+connections, group memberships, ticket follower rows, copy rows (`ticket_ccs.user_id`) and pending authorization requests if a
 row is ever hard-deleted; the application soft-deletes and ends those credentials explicitly
 instead. A hard delete of a user is refused (by a CHECK, a `NO ACTION` key or a `RESTRICT` key, and no cascade) while the
 user is the reporter of a ticket with no guest email (`ticket_reporter_or_guest`), has changed

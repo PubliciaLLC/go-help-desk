@@ -52,7 +52,7 @@ rest, added in 1.3.0), and the two site-icon tables `site_icon` and `site_icon_f
 durable counter for every rate limit, `rate_limit_counters`. Two belong to a feature: `plugins`
 is the v2 plugin registry that 1.x never fills, and `canned_responses` holds reply templates. The
 last, `guest_access_tokens`, holds the hashed links that let a guest read and answer one ticket,
-and a copy recipient read one ticket by its own link.
+and a copy recipient read, and where its row allows answer, one ticket by its own link.
 Each table is an H2 below, in that order. The features are in [[settings]], [[rate-limits]],
 [[branding-and-site-icon]], [[plugins-stub]], [[canned-responses]], and [[guest-access]].
 
@@ -62,7 +62,7 @@ erDiagram
     categories |o--o{ canned_responses : "category_id CASCADE"
     types |o--o{ canned_responses : "type_id CASCADE + composite NO ACTION"
     tickets ||--o{ guest_access_tokens : "ticket_id CASCADE"
-    ticket_ccs ||--o{ guest_access_tokens : "cc_id CASCADE, with ticket_id"
+    ticket_ccs |o--o{ guest_access_tokens : "cc_id CASCADE, with ticket_id"
     settings {
         text key PK
         jsonb value
@@ -112,6 +112,7 @@ the rules for writing them are in [[settings]]. (src: backend/internal/database/
 - **Triggers**: None.
 - **Seeded rows**: `000001` seeds seven keys: `saml_enabled` `false`, `guest_submission_enabled` `false`, `sla_enabled` `false`, `mfa_enabled` `false`, `mfa_enforced_roles` `[]`, `reopen_window_days` `7`, `reopen_target_status_name` `"New"`. `000002` seeds `saml_metadata_url`, `saml_cert_pem` and `saml_key_pem` as `""` (`ON CONFLICT DO NOTHING`). `000003` seeds `site_name` `"Go Help Desk"` and `site_logo_url` `""`. `000016` seeds `oidc_enabled` `false` and four `oidc_*` strings `""`; this seed has no `ON CONFLICT` clause. `000044` seeds `password_rehash_started_at` with the UTC time of the migration. `000066` seeds `passkey_required_roles` `[]`. `000067` seeds `sla_alerts_enabled` and `staff_email_sla_override`. `000052` seeds the three `staff_email_*_override` keys as `"off"`, only when a person already exists. (src: backend/internal/database/migrations/000001_init.up.sql:297) (src: backend/internal/database/migrations/000016_oidc_settings.up.sql:1) (src: backend/internal/database/migrations/000044_password_rehash_started.up.sql:6) (src: backend/internal/database/migrations/000052_staff_email_off_on_upgrade.up.sql:17) (src: backend/internal/database/migrations/000066_passkey_required_roles.up.sql:7) (src: backend/internal/database/migrations/000067_sla_alerts.up.sql:33)
 - **Data-repair migrations**: `000080` deletes the rows of four settings keys that were retired inside the 1.3.0 beta and never shipped: `attachment_vt_lookup`, `attachment_vt_api_key`, `attachment_reputation_provider` and `attachment_reputation_api_key`, whether sealed or plaintext. Nothing reads those rows. (src: backend/internal/database/migrations/000080_retired_beta_keys.up.sql:6) `000052` and `000067` are seeds that depend on whether a person exists; they change nothing for a fresh install except `sla_alerts_enabled`, which `000067` sets to `true`.
+- **Stored format of the five secret keys**: `saml_key_pem`, `oidc_client_secret`, `attachment_reputation_virustotal_key`, `attachment_reputation_metadefender_key` and `attachment_reputation_polyswarm_key` are write-only and sealed. The stored `value` is a JSON string that holds an `enc:v1:` envelope sealed under the location `settings/<key>`, so the envelope does not open under another key's name. An unset secret is `""` and is never sealed. A stored value without the envelope is read as it is (legacy plaintext). A sealed value that does not open reads as `admin.ErrSecretUnreadable`, which carries no value. Every other key is stored as plain JSON. The envelope and its key are in [[secrets-and-crypto]] and [[pkg-atrest]]. (src: backend/internal/database/adminstore/adminstore.go#Store.seal) (src: backend/internal/database/adminstore/adminstore.go#Store.reveal) (src: backend/internal/database/adminstore/adminstore.go#settingLocation) (test: backend/internal/database/adminstore_atrest_test.go#TestAdminStore_EverySecretKeyIsStoredSealed) (test: backend/internal/database/adminstore_atrest_test.go#TestAdminStore_NonSecretKeysStayPlain)
 - **Queries**: `backend/queries/settings.sql` (`GetSetting`, `SetSetting`, `SetSettingIfEmpty`, `ListSettings`, `GetSettingsByKeys`). The store is `backend/internal/database/adminstore` (`Store.Get`, `Store.GetMany`, `Store.Set`, `Store.List`, `Store.SetSAMLSPPair`). The domain service is `backend/internal/domain/admin/service.go#Service.SetRaw`.
 - **Used by**: [[settings]], [[settings-keys]], and every feature that reads a switch or a limit, such as [[rate-limits]] and [[audit]].
 
@@ -294,8 +295,10 @@ credential. The table stores only the SHA-256 hash of the raw token; the raw tok
 email and nowhere else. Rows are created when a link is sent, deleted when an open ticket's guest
 link is rotated, and deleted by an hourly sweep after they expire. A copy recipient's own link is a
 row too, with `cc_id` set (`000079`): rotating the guest's link leaves those rows alone, rotating one
-copy's link deletes that copy's rows, and a copy whose address converts to an account has its rows
-revoked (`revoked_at`) and kept. (src: backend/internal/database/migrations/000022_guest_access_tokens.up.sql:12) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:39)
+copy's link deletes that copy's rows. When a copy's address converts to an account, its rows are
+revoked (`revoked_at`) and kept, unless the account is the requester (then the copy row and its links
+are deleted) or the account already has a copy on the ticket (then the links move to that copy, revoked,
+and the row is deleted). (src: backend/internal/database/migrations/000022_guest_access_tokens.up.sql:12) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:39)
 
 | Column | Type | Null | Default | Constraints | Since migration |
 |---|---|---|---|---|---|
@@ -306,7 +309,7 @@ revoked (`revoked_at`) and kept. (src: backend/internal/database/migrations/0000
 | `created_at` | `timestamptz` | no | `now()` | none | 000022 |
 | `last_used_at` | `timestamptz` | yes | none | set once, on the first use of the link (a read or a write); a failure to set it is ignored | 000022 |
 | `cc_id` | `uuid` | yes | none | null for the guest's link; names the copy row for a copy's link. FK `(cc_id, ticket_id)` to `ticket_ccs(id, ticket_id)`, CASCADE | 000079 |
-| `revoked_at` | `timestamptz` | yes | none | set when the copy's row converts to an account; a revoked link reads nothing. CHECK: it may be set only when `cc_id` is set | 000079 |
+| `revoked_at` | `timestamptz` | yes | none | set when the copy's row converts to an account or is merged into the account's existing copy on the ticket; a revoked link reads nothing. CHECK: it may be set only when `cc_id` is set | 000079 |
 
 - **Indexes**: `guest_access_tokens_pkey` on `id`; `guest_access_tokens_token_hash_key` (unique) on `token_hash`; `idx_guest_access_tokens_ticket_id` on `ticket_id`; `idx_guest_access_tokens_expires_at` on `expires_at`, for the sweep; `idx_guest_access_tokens_cc` on `cc_id`, partial (`WHERE cc_id IS NOT NULL`), from `000079`. (src: backend/internal/database/migrations/000022_guest_access_tokens.up.sql:41) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:45)
 - **Foreign keys**: `guest_access_tokens_ticket_id_fkey`, `ticket_id` references `tickets(id)`, `ON DELETE CASCADE`. (src: backend/internal/database/migrations/000022_guest_access_tokens.up.sql:17) From `000079`, `guest_access_tokens_cc_fk`: `(cc_id, ticket_id)` references `ticket_ccs(id, ticket_id)`, `ON DELETE CASCADE`, so a copy's row takes its links with it. (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:42)
@@ -352,12 +355,12 @@ enforced only by the application.
 24. A guest token is issued only for a ticket with a guest address, and its raw value is 32 random bytes encoded as 64 hex characters. Only its SHA-256 hash is stored. (src: backend/internal/domain/ticket/guesttoken.go#Service.issueGuestToken) (src: backend/internal/domain/auth/apikey.go#GenerateToken)
 25. On an open ticket, issuing a guest token first deletes every guest token the ticket holds (the rows with `cc_id` NULL), with no grace period. Copy links are kept. On a closed ticket nothing is deleted, and the new token is added beside the others. (src: backend/internal/domain/ticket/guesttoken.go#Service.issueGuestToken) (src: backend/queries/guest_tokens.sql:56)
 26. A token is valid for reading while `expires_at` is later than the database clock and `revoked_at` is null. The query decides, so an expired or revoked token looks the same as a missing one. (src: backend/queries/guest_tokens.sql:35) (src: backend/queries/guest_tokens.sql:37)
-27. A token on a closed ticket reads the ticket and cannot write to it. A copy's own link is refused for writes too. The service refuses writes with the same not-found error as a bad token. (src: backend/internal/domain/ticket/guesttoken.go#Service.TicketForGuestWrite) (src: backend/internal/domain/ticket/guesttoken.go#Service.GuestLinkForWrite)
+27. A token on a closed ticket reads the ticket and cannot write to it: the write path (`GuestLinkForWrite`, used by every guest write route) refuses it with the same not-found error as a bad token. On an open ticket a copy's own link may write as far as its row allows (a reply needs `can_reply`). `TicketForGuestWrite`, which refuses a copy's link, has no caller outside the tests. (src: backend/internal/domain/ticket/guesttoken.go#Service.GuestLinkForWrite) (src: backend/internal/server/routes.go#Server.resolveGuestTokenForWrite) (src: backend/internal/domain/ticket/guesttoken.go#Service.TicketForGuestWrite) (test: backend/internal/domain/ticket/cc_link_reply_test.go#TestAddCopyReplyByLink_TheCopyReplies)
 28. The hourly sweep deletes expired tokens in batches of 5,000. The sweep is housekeeping: an expired token already fails the lookup. (src: backend/internal/database/ticketstore/ticketstore.go#Store.DeleteExpiredGuestTokens) (src: backend/cmd/server/main.go#run)
 
 ### Secret key check (1.3.0)
 
-29. The database holds at most one `secret_key_check` row, because its key is `true` only, and the key id is 16 lower-case hex characters while the canary is a `v1` envelope. (src: backend/internal/database/migrations/000078_secrets_at_rest.up.sql:7) (src: backend/internal/database/migrations/000078_secrets_at_rest.up.sql:8)
+29. The database holds at most one `secret_key_check` row, because its key is `true` only, and the key id is 16 lower-case hex characters while the canary is a `v1` envelope. (src: backend/internal/database/migrations/000078_secrets_at_rest.up.sql:7) (src: backend/internal/database/migrations/000078_secrets_at_rest.up.sql:8) (src: backend/internal/database/migrations/000078_secrets_at_rest.up.sql:9) (test: backend/internal/database/migration_000078_secrets_at_rest_test.go#TestMigration078_SecretKeyCheckRow)
 30. The start refuses, and writes nothing, when the check row names this key and the canary does not open under it. (src: backend/internal/database/atreststore/open.go#checkCanary) (test: backend/internal/database/atreststore/open_test.go#TestOpen_TamperedCanaryRefuses)
 31. The start refuses, and writes nothing, when the check row is missing or names another key and a stored secret is sealed under a key other than this one. (src: backend/internal/database/atreststore/open.go#foreignKeyID) (test: backend/internal/database/atreststore/open_test.go#TestOpen_WrongKeyRefusesAndWritesNothing)
 
@@ -397,6 +400,9 @@ enforced only by the application.
 28. A ticket with no guest address gets no token. (test: backend/internal/domain/ticket/guesttoken_test.go#TestGuestToken_IsNeverMintedWithoutARecipient)
 29. The sweep deletes expired tokens and reports how many. (test: backend/internal/domain/ticket/followup_limits_test.go#TestSweepExpiredGuestTokens)
 30. A sweep of a large backlog never deletes more than one batch per statement. (test: backend/internal/database/guest_token_batch_test.go#TestDeleteExpiredGuestAccessTokens_NeverDeletesMoreThanItsBatch)
+31. A guest token cannot be revoked unless it is a copy's link: the database refuses a `revoked_at` on a row with no `cc_id`. (test: backend/internal/database/migration_000079_ticket_ccs_test.go#TestMigration000079_RevokedOnlyOnCCTokens)
+32. Removing a copy row deletes its link, so the link does not survive as a guest link. (test: backend/internal/database/migration_000079_ticket_ccs_test.go#TestMigration000079_DeletingACCRowDeletesItsToken)
+33. Every write-only secret setting is stored sealed, and a non-secret setting stays plain JSON. (test: backend/internal/database/adminstore_atrest_test.go#TestAdminStore_EverySecretKeyIsStoredSealed) (test: backend/internal/database/adminstore_atrest_test.go#TestAdminStore_NonSecretKeysStayPlain)
 
 ## Flows
 
@@ -479,6 +485,11 @@ Not applicable.
 - `backend/internal/database/migration_000070_site_icon_test.go#TestMigration_SiteIcon`: the icon tables' checks.
 - `backend/internal/database/cannedresponsestore/cannedresponsestore_test.go#TestDelete_UnknownIDIsNotFound`: deleting a missing response.
 - `backend/internal/database/ratelimitstore/store_test.go#TestSweepDeletesExpiredRowsAndOnlyThose`: the sweep.
+- `backend/internal/database/migration_000078_secrets_at_rest_test.go#TestMigration078_SecretKeyCheckRow`: the check row's key, canary and single-row checks.
+- `backend/internal/database/migration_000079_ticket_ccs_test.go#TestMigration000079_RevokedOnlyOnCCTokens`: `revoked_at` only on a copy's link.
+- `backend/internal/database/migration_000079_ticket_ccs_test.go#TestMigration000079_DeletingACCRowDeletesItsToken`: a removed copy's link goes with its row.
+- `backend/internal/database/migration_000080_retired_keys_test.go#TestMigration080_DeletesRetiredBetaKeysOnly`: the four retired keys go and a live key stays.
+- `backend/internal/database/adminstore_atrest_test.go#TestAdminStore_EverySecretKeyIsStoredSealed`: every write-only setting is sealed.
 
 ## Rebuild checklist
 
