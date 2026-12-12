@@ -96,6 +96,7 @@ Status codes that the provider answers with, and how each is classed:
 - VirusTotal: 404 with its not-found code is `unseen`; any other 404 is `unavailable`. A 429 with `TooManyRequestsError` is `unavailable` wrapping `ErrRateLimited`, with `QuotaExceededError` it is `unavailable` wrapping `ErrQuotaExceeded`, and any other 429 code is `unavailable`.
 - MetaDefender: 404 with 404003 is `unseen`, with 404011 is `unscanned`, and any other 404 is `unavailable`. A 429 with code 429001 is `unavailable` wrapping `ErrRateLimited`, and with 429000 it wraps `ErrQuotaExceeded`.
 - PolySwarm: 204 is "no instance" (`unseen`). Every 429 is `unavailable` wrapping `ErrRateLimited`, on purpose: both meanings of 429 are treated as a rate limit.
+- All three commercial providers: 401 or 403 is `unavailable` with "rejected the API key", and the key itself is never put in the error, because the error reaches the server log; any status not listed above is `unavailable` ("unexpected status"). A MetaDefender 429 with any other code is `unavailable`. (src: backend/internal/reputation/virustotal.go#VirusTotal.Lookup) (src: backend/internal/reputation/metadefender.go#MetaDefender.Lookup) (src: backend/internal/reputation/polyswarm.go#PolySwarm.Lookup)
 
 ### CIRCL: what is read and what is not
 
@@ -116,7 +117,7 @@ Status codes that the provider answers with, and how each is classed:
 ### Expiry and refresh
 
 - `Service.stale` returns false when `RefreshAfter` is zero or less (automatic re-checking off), when the verdict is final (`detected` or `known`), or when it has no fetch time. Otherwise a verdict is stale once `now - FetchedAt >= RefreshAfter` (src: backend/internal/reputation/service.go#Service.stale).
-- A stored verdict that is stale is re-fetched; if the fresh answer is `unavailable`, the stored one is returned instead (src: backend/internal/reputation/service.go#Service.GetOrLookup).
+- A stored verdict that is stale is re-fetched; if the fresh answer is `unavailable`, the stored one is returned instead. A store read error other than `ErrNotCached` is returned as `unavailable` ("reading cached verdict") without asking any provider (src: backend/internal/reputation/service.go#Service.GetOrLookup).
 - `Service.lookup` collapses concurrent callers for the same provider and hash through `singleflight.Group`, and runs the call on a context detached from the first caller's cancellation (src: backend/internal/reputation/service.go#Service.lookup).
 - `Service.Deadline` bounds only the outbound call. A deadline that has already passed means nobody is asked and nothing is spent (src: backend/internal/reputation/service.go#Service.doLookup).
 
