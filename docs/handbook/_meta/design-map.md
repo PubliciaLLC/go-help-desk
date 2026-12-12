@@ -44,6 +44,7 @@ How to read the table:
 | H4 | Closed is terminal and read-only | Closed is terminal and read-only | 524 | [[ticket-lifecycle]] |  |
 | H3 | What a requester sees of a ticket | What a requester sees of a ticket | 823 | [[requester-view-and-visibility]] |  |
 | H3 | Ticket Followers | Ticket Followers | 845 | [[followers-and-activity]] |  |
+| H3 | Ticket CC recipients | Ticket CC recipients | 859 | [[copy-recipients]] | [[data-tickets]] |
 | H3 | Ticket Activity Feed | Ticket Activity Feed | 859 | [[followers-and-activity]] | [[audit]] |
 | H3 | Admin-Wide Audit View | Admin-Wide Audit View | 871 | [[audit]] |  |
 | H3 | Tags | Tags | 898 | [[tags]] |  |
