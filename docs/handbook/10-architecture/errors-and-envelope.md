@@ -192,7 +192,7 @@ remembered in memory for the admin warning; see [[request-policy]].)
 
 > [!question] DESIGN.md "MCP Interface" records the `404`-instead-of-`403` change for an
 > invisible ticket as a deliberate breaking change (#174). `.claude/CLAUDE.md` "No breaking
-> changes" states no exception (triage finding F7). This note records the code; the rule
+> changes" states no exception. This note records the code; the rule
 > text is for the owner.
 
 > [!question] Rule 12 lists the `409` codes that `handleError` writes. Handlers also write codes

@@ -20,8 +20,8 @@ of content are listed by [[home]]); **wp** (work package that writes it; `A1; B4
 created the stub and B4 completes it); **model** (who writes it); **type** (frontmatter
 `type` it will carry); **status** (its frontmatter status; `planned` if not yet written).
 
-Decision records beyond ADR-0004 (work packages K1-K3) get rows when A5's triage names them.
-Review records in `_meta/reviews/` are not listed here.
+Decision records beyond ADR-0004 get a row each when they are written. The triage that named ADR-0005 to ADR-0028 was removed from the repository (see the commit history of `_meta/`).
+Review records are not kept in the repository; the pull request body holds them (conventions, Review protocol).
 
 | note | folder | moc | wp | model | type | status |
 |---|---|---|---|---|---|---|
@@ -34,8 +34,6 @@ Review records in `_meta/reviews/` are not listed here.
 | template-adr | _meta | moc-meta | A1 | Opus | template | draft |
 | source-map | _meta | moc-meta | A2 | Haiku | meta | draft |
 | design-map | _meta | moc-meta | A3 | Haiku | meta | draft |
-| adr-candidates | _meta | moc-meta | A5 | Haiku | meta | draft |
-| adr-triage | _meta | moc-meta | A5 | Opus | meta | draft |
 | status-board | _meta | moc-meta | L3 | Haiku | meta | draft |
 | moc-meta | _meta | home | A1 | Opus | moc | draft |
 | moc-overview | 00-overview | home | A1 | Opus | moc | draft |
@@ -86,12 +84,12 @@ Review records in `_meta/reviews/` are not listed here.
 | follow-ups-and-linked-tickets | 30-features/tickets | moc-features | D5 | Haiku | chapter | reviewed |
 | requester-view-and-visibility | 30-features/tickets | moc-features | D6 | Haiku | chapter | draft |
 | ticket-submission-by-role | 30-features/tickets | moc-features | D7 | Haiku | chapter | draft |
+| copy-recipients | 30-features/tickets | moc-features | WP3 | Haiku | chapter | draft |
 | text-formatting | 30-features/tickets | moc-features | D7 | Haiku | chapter | reviewed |
 | followers-and-activity | 30-features/tickets | moc-features | D8 | Haiku | chapter | reviewed |
 | tags | 30-features/tickets | moc-features | D8 | Haiku | chapter | draft |
 | ticket-list-views-and-filters | 30-features/tickets | moc-features | D9 | Haiku | chapter | draft |
 | ticket-search | 30-features/tickets | moc-features | D9 | Haiku | chapter | reviewed |
-| copy-recipients | 30-features/tickets | moc-features | WP3 | Haiku | chapter | planned |
 | custom-fields | 30-features/fields | moc-features | D10 | Haiku | chapter | draft |
 | sla-tracking | 30-features/sla | moc-features | D11 | Haiku | chapter | draft |
 | notifications-and-email | 30-features/messaging | moc-features | D12 | Haiku | chapter | draft |
@@ -174,6 +172,7 @@ Review records in `_meta/reviews/` are not listed here.
 | end-to-end-and-csp-tests | 80-testing | moc-testing | I2 | Haiku | note | draft |
 | pkg-admin | 90-code-map/backend | moc-code-map | J1 | Haiku | package | draft |
 | pkg-attachment | 90-code-map/backend | moc-code-map | J1 | Haiku | package | draft |
+| pkg-atrest | 90-code-map/backend | moc-code-map | WP1 | Haiku | package | draft |
 | pkg-audit | 90-code-map/backend | moc-code-map | J1 | Haiku | package | draft |
 | pkg-auth | 90-code-map/backend | moc-code-map | J1 | Haiku | package | draft |
 | pkg-cannedresponse | 90-code-map/backend | moc-code-map | J1 | Haiku | package | draft |

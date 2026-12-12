@@ -3,7 +3,7 @@ title: Data model
 type: moc
 area: data-model
 status: draft
-verified_at: e732b69b64130313d8a4959069e1ff855a217956
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 aliases: []
 ---
@@ -11,7 +11,7 @@ aliases: []
 
 Every table, column, index and constraint of the Go Help Desk schema, grouped by the feature
 that owns them, with the migration history and the settings key catalogue. The schema at
-migration `000076` has **46 tables**. Every table appears as an H2 in exactly one `data-*`
+migration `000081` has **49 tables**. Every table appears as an H2 in exactly one `data-*`
 note; the assignment below is binding for the authors of those notes.
 
 Every note below is listed in [[note-inventory]], which gives each note's status.
@@ -21,27 +21,27 @@ Every note below is listed in [[note-inventory]], which gives each note's status
 Start with the three spine notes, then the group notes in any order.
 
 - [[schema-conventions]]: Naming, uuid keys, timestamps, enumerations as CHECKs, archive and soft delete, JSONB and arrays, hashes, sqlc and how stores map to tables.
-- [[erd-overview]]: Six relation diagrams by area, all 55 foreign keys with ON DELETE, and the references the schema does not enforce.
-- [[migration-history]]: Migrations 000001-000076 in order with their effect and down behaviour, the gap at 000048, the destructive ones, the runner and the test checksum guard.
+- [[erd-overview]]: Six relation diagrams by area, all 62 foreign keys with ON DELETE, and the references the schema does not enforce.
+- [[migration-history]]: Migrations 000001-000081 in order with their effect and down behaviour, the gap at 000048, the destructive ones, the runner and the test checksum guard.
 - [[data-identity-and-sessions]]: People and how they sign in: `users`, `sessions`, `webauthn_credentials`, `pending_registrations`, `password_reset_tokens`, `spent_saml_handovers`.
 - [[data-credentials]]: Machine credentials an administrator or user issues: `api_keys`, `oauth_clients`.
 - [[data-mcp-connections]]: MCP connections (OAuth authorization code with PKCE): `oauth_public_clients`, `oauth_authorization_requests`, `oauth_grants`, `oauth_tokens`.
 - [[data-catalogue-and-groups]]: The category/type/item tree and the groups that own parts of it: `categories`, `types`, `items`, `groups`, `group_members`, `group_scopes`.
-- [[data-tickets]]: Tickets and everything kept per ticket: `tickets`, `ticket_replies`, `ticket_status_history`, `statuses`, `ticket_links`, `ticket_followers`, `tags`, `ticket_tags`.
+- [[data-tickets]]: Tickets and everything kept per ticket: `tickets`, `ticket_replies`, `ticket_status_history`, `statuses`, `ticket_links`, `ticket_followers`, `tags`, `ticket_tags`, `ticket_ccs`, `ticket_cc_optouts`.
 - [[data-custom-fields]]: Custom field definitions, where they apply, and their values: `custom_field_defs`, `custom_field_assignments`, `ticket_custom_field_values`.
 - [[data-attachments]]: Uploaded files and the reputation cache: `attachments`, `attachment_reputation`.
 - [[data-sla]]: SLA policies and per-ticket timers: `sla_policies`, `sla_records`.
 - [[data-notifications]]: Outbound mail and webhooks: `notification_outbox`, `webhook_configs`, `webhook_deliveries`, `email_template_overrides`.
 - [[data-audit]]: The audit trail: `audit_log`.
-- [[data-instance-and-misc]]: Instance-wide tables and small per-feature tables: `settings`, `instance_secrets`, `site_icon`, `site_icon_files`, `rate_limit_counters`, `plugins`, `canned_responses`, `guest_access_tokens`.
+- [[data-instance-and-misc]]: Instance-wide tables and small per-feature tables: `settings`, `instance_secrets`, `site_icon`, `site_icon_files`, `rate_limit_counters`, `plugins`, `canned_responses`, `guest_access_tokens`, `secret_key_check`.
 - [[settings-keys]]: Every key in the `settings` table: type, default, who may set it, which page, which chapter.
 - [[search-and-indexes]]: Full-text search columns, the reply search index, filter indexes, and the map from sqlc query file to tables.
 
 ## Table-to-group assignment
 
-46 tables, each in exactly one group note. Counts: identity and sessions 6, credentials 2,
-MCP connections 4, catalogue and groups 6, tickets 8, custom fields 3, attachments 2, SLA 2,
-notifications 4, audit 1, instance and misc 8. The H2 in the group note is the table name
+49 tables, each in exactly one group note. Counts: identity and sessions 6, credentials 2,
+MCP connections 4, catalogue and groups 6, tickets 10, custom fields 3, attachments 2, SLA 2,
+notifications 4, audit 1, instance and misc 9. The H2 in the group note is the table name
 exactly as written here.
 
 | Table | Group note | What one row is | Created by |
@@ -71,6 +71,7 @@ exactly as written here.
 | `pending_registrations` | data-identity-and-sessions | A self-service signup awaiting email verification | 000011 |
 | `plugins` | data-instance-and-misc | A registered plugin (v2 stub; nothing runs in 1.x) | 000001 |
 | `rate_limit_counters` | data-instance-and-misc | One rate-limit key's count in its current window | 000063 |
+| `secret_key_check` | data-instance-and-misc | The one row that names the key the stored secrets are sealed under, with its canary | 000078 |
 | `sessions` | data-identity-and-sessions | A server-side browser session | 000020 |
 | `settings` | data-instance-and-misc | One setting: key and JSON value | 000001 |
 | `site_icon` | data-instance-and-misc | The uploaded site icon's metadata (at most one row) | 000070 |
@@ -80,6 +81,8 @@ exactly as written here.
 | `spent_saml_handovers` | data-identity-and-sessions | The hash of a SAML hand-over cookie already used (replay guard) | 000035 |
 | `statuses` | data-tickets | A ticket status, system or custom | 000001 |
 | `tags` | data-tickets | A tag name (soft-deleted, never removed) | 000004 |
+| `ticket_cc_optouts` | data-tickets | An address that removed its own copy from a ticket | 000079 |
+| `ticket_ccs` | data-tickets | An address copied on a ticket | 000079 |
 | `ticket_custom_field_values` | data-custom-fields | One ticket's value for one custom field | 000009 |
 | `ticket_followers` | data-tickets | A user following a ticket | 000046 |
 | `ticket_links` | data-tickets | A typed link between two tickets, flagged when it is a follow-up | 000001 |
@@ -96,7 +99,7 @@ exactly as written here.
 Not tables of the application: `schema_migrations` (golang-migrate's version row) and, in test
 databases only, `testutil_migration_checksums`. The sequence `ticket_seq` is described in
 [[schema-conventions]] and owned by [[data-tickets]], which also has an H2 named `ticket_seq`. That H2 is a
-sequence, not a table, and is not one of the 46.
+sequence, not a table, and is not one of the 49.
 
 Where a column of another group's table matters to a group, the group note links to the
 owning note rather than repeating the H2; for example `data-mcp-connections` links
