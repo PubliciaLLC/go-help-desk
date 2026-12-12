@@ -20,8 +20,8 @@ of content are listed by [[home]]); **wp** (work package that writes it; `A1; B4
 created the stub and B4 completes it); **model** (who writes it); **type** (frontmatter
 `type` it will carry); **status** (its frontmatter status; `planned` if not yet written).
 
-Decision records beyond ADR-0004 (work packages K1-K3) get rows when A5's triage names them.
-Review records in `_meta/reviews/` are not listed here.
+Decision records beyond ADR-0004 get a row each when they are written. The triage that named ADR-0005 to ADR-0028 was removed in WP0 (OD8).
+Review records are not kept in the repository; the pull request body holds them (conventions, Review protocol).
 
 | note | folder | moc | wp | model | type | status |
 |---|---|---|---|---|---|---|
@@ -34,8 +34,6 @@ Review records in `_meta/reviews/` are not listed here.
 | template-adr | _meta | moc-meta | A1 | Opus | template | draft |
 | source-map | _meta | moc-meta | A2 | Haiku | meta | draft |
 | design-map | _meta | moc-meta | A3 | Haiku | meta | draft |
-| adr-candidates | _meta | moc-meta | A5 | Haiku | meta | draft |
-| adr-triage | _meta | moc-meta | A5 | Opus | meta | draft |
 | status-board | _meta | moc-meta | L3 | Haiku | meta | draft |
 | moc-meta | _meta | home | A1 | Opus | moc | draft |
 | moc-overview | 00-overview | home | A1 | Opus | moc | draft |
