@@ -27,7 +27,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[transactions-and-atomic]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
 | [[data-attachments]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
 | [[data-audit]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
-| [[data-catalogue-and-groups]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
+| [[data-catalogue-and-groups]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[data-credentials]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
 | [[data-custom-fields]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[data-identity-and-sessions]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
@@ -38,7 +38,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[data-tickets]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[erd-overview]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[migration-history]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[moc-data-model]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
+| [[moc-data-model]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[schema-conventions]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
 | [[search-and-indexes]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
 | [[settings-keys]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
@@ -230,7 +230,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[adr-candidates]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[adr-triage]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[conventions]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
-| [[design-map]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
+| [[design-map]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[moc-meta]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[note-inventory]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[source-map]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
