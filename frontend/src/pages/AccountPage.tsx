@@ -695,7 +695,7 @@ function PasskeySection() {
             ? afterVerify.preparing
               ? 'Verified. Getting the passkey ready…'
               : usable
-                ? 'Your second factor is verified. Add the passkey to carry on.'
+                ? 'You are verified. Click the button to add the passkey.'
                 : 'That took too long, or something changed on this page. Prepare the passkey again, then add it.'
             : ''}
         </p>

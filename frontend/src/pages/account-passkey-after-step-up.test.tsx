@@ -139,6 +139,12 @@ async function stepUpThroughAdd(user: ReturnType<typeof userEvent.setup>) {
   return screen.findByRole('button', { name: 'Verified, add the passkey' })
 }
 
+/** The status line under the add form: always mounted, so it is found by its place after the form. */
+function statusLine(): HTMLElement | null {
+  const form = screen.getByRole('button', { name: 'Add a passkey' }).closest('form')
+  return form?.nextElementSibling?.querySelector<HTMLElement>('[role="status"]') ?? null
+}
+
 /** Moves the clock past the held options' lifetime, which re-renders the label. */
 function expireHeldOptions() {
   act(() => {
@@ -178,7 +184,26 @@ describe('adding a passkey after a step-up (#632)', () => {
     const user = userEvent.setup()
     const button = await stepUpThroughAdd(user)
     await waitFor(() => expect(document.activeElement).toBe(button))
-    expect(screen.getByText('Your second factor is verified. Add the passkey to carry on.').getAttribute('role')).toBe('status')
+    expect(screen.getByText('You are verified. Click the button to add the passkey.').getAttribute('role')).toBe('status')
+  })
+
+  it('the status line is in the page before any panel opens, and the panel text fills that same node', async () => {
+    const user = userEvent.setup()
+    startAnswers = [MFA_REQUIRED]
+    renderWithQuery(<AccountPage />)
+    await screen.findByText(keys.length ? 'iPhone' : 'No passkeys yet.')
+    const before = statusLine()
+    expect(before).not.toBeNull()
+    expect(before?.textContent).toBe('')
+
+    await user.type(screen.getByLabelText('Name this key'), 'Work laptop')
+    await user.click(screen.getByRole('button', { name: 'Add a passkey' }))
+    const panel = await screen.findByRole('group', { name: 'Verify your second factor' })
+    await user.type(within(panel).getByLabelText('Code from your authenticator app'), '123456')
+    await user.click(within(panel).getByRole('button', { name: 'Verify' }))
+    await screen.findByRole('button', { name: 'Verified, add the passkey' })
+    expect(statusLine()).toBe(before)
+    expect(before?.textContent).toBe('You are verified. Click the button to add the passkey.')
   })
 
   it('options older than the challenge allows are not used: the button prepares again, and the next click adds', async () => {
@@ -326,7 +351,7 @@ describe('adding a passkey when a proof is needed first (#632)', () => {
     expect(startCount()).toBe(3)
     expect(create).not.toHaveBeenCalled()
     await waitFor(() => expect(document.activeElement).toBe(button))
-    expect(screen.getByText('Your second factor is verified. Add the passkey to carry on.').getAttribute('role')).toBe('status')
+    expect(screen.getByText('You are verified. Click the button to add the passkey.').getAttribute('role')).toBe('status')
 
     fireEvent.click(button)
     expect(create).toHaveBeenCalledTimes(1)
@@ -340,6 +365,10 @@ describe('adding a passkey when a proof is needed first (#632)', () => {
     const user = userEvent.setup()
     await addThroughDialog(user, true)
     const button = await screen.findByRole('button', { name: 'Verified, add the passkey' })
+    await waitFor(() => expect(document.activeElement).toBe(button))
+    // A real browser takes focus off a button once it is disabled; jsdom does not,
+    // so blur here or the focus check below would pass without the refocus.
+    button.blur()
     create.mockRejectedValueOnce(new DOMException('', 'NotAllowedError'))
 
     fireEvent.click(button)
