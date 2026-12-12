@@ -201,16 +201,27 @@ running cannot insert tickets or replies once they have run: stop every old inst
 - **No `000048`.** It was planned for the API-key issuer change (#450), but `000049` merged
   first; the number was retired so no pre-release database could skip a migration. The
   issuer change landed as `000050`.
-- **Renumbered on merge.** Three files were renamed when merged: `000068` (dashboard index,
-  written as `000066`), `000070` (site icon, written as `000071`) and `000071` (user theme,
-  written as `000072`). The headers of `000068` and `000071` say so; the header of `000070`
-  does not. `000067` (SLA alerts) and `000069` (category, type and item descriptions) were
+- **Renumbered on merge.** Four files were renamed when merged: `000068` (dashboard index,
+  written as `000066`), `000070` (site icon, written as `000071`), `000071` (user theme,
+  written as `000072`) and `000077` (TOTP last step, first committed as `000078` in `1ef44a1a`
+  and renamed to `000077` in `3547b513`; `d3b0b652`, between them on the beta line, also
+  carries `000078`). The headers of `000068` and `000071` say so; the headers of `000070` and
+  `000077` do not. `000067` (SLA alerts) and `000069` (category, type and item descriptions) were
   written under their final numbers; their headers explain the order (`000067` must land
   between `000066` and `000068`) and the rule (`000069`). A beta database that applied a renamed
   file under its old number is not repaired by the runner, which never applies a version below
   the one a database is at: the upgrade notes say to rebuild or restore that database
   (doc: docs/upgrade-notes-1.3.0.md, section "Migrations"). The rule (CONTRIBUTING, "Schema changes" and the integration-test section): when two open
   branches add the same number, the second one to merge renumbers.
+- **A beta database that ran the TOTP file as 78 skips the real `000078` for good.** The runner
+  reads version 78 and next applies 79 to 81, so `000078_secrets_at_rest` never runs: no
+  `secret_key_check` table, no `users.mfa_fp` column and no `users_mfa_fp_matches_secret`
+  check. The code at the frozen commit reads both (`atreststore/open.go`,
+  `dbgen/secret_key_check.sql.go`, `dbgen/users.sql.go`). The repair the upgrade notes give is
+  to rebuild or restore that database. Applying the `000078_secrets_at_rest` up file by hand in
+  one transaction would give the same schema, but no document or test in the repo describes or
+  covers that route, so this handbook does not offer it as a repair.
+  (src: backend/internal/database/migrations/000078_secrets_at_rest.up.sql:1)
 - **Edited in place.** A migration that has never shipped may be edited; one that has
   shipped must not be. At the pinned commit these up files were edited after first commit:
   `000001` and `000003` (product rename, before 1.0.0), `000024`, `000027`, `000028`,
