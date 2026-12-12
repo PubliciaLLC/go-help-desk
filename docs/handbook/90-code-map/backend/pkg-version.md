@@ -35,7 +35,7 @@ This package holds one value, `Version`, the application version string. The ser
 
 ## Who calls it
 
-- `internal/server/server.go` puts `version.Version` in the site configuration response ((src: backend/internal/server/server.go#Server.handleGetSiteConfig), the `"version"` key).
+- `internal/server/server.go` puts `version.Version` under the `"version"` key of the site configuration response (src: backend/internal/server/server.go#Server.handleGetSiteConfig).
 - `internal/server/handler_admin_settings.go` passes it to the update check's `Notice` inside the security-warnings handler (src: backend/internal/server/handler_admin_settings.go#Server.handleGetSecurityWarnings).
 - `internal/mcp/server.go` uses it as the MCP server's version when it is created (src: backend/internal/mcp/server.go#New).
 
