@@ -23,11 +23,13 @@ Every note below is listed in [[note-inventory]], which gives each note's status
 - [[follow-ups-and-linked-tickets]]: Linked tickets and follow-ups from Closed tickets.
 - [[requester-view-and-visibility]]: What a requester sees of a ticket; ticket access.
 - [[ticket-submission-by-role]]: Create rules by persona; filing for a requester.
+- [[copy-recipients]]: Copy recipients (CCs) on a ticket: who may add and remove them, what a copy sees, mail and notice, copy links, conversion on proof.
 - [[text-formatting]]: Markdown against plain text; size limits.
 - [[followers-and-activity]]: Followers and the ticket activity feed.
 - [[tags]]: Tags.
 - [[ticket-list-views-and-filters]]: List views, filters, sort, counts.
 - [[ticket-search]]: Full-text search including replies.
+- [[copy-recipients]]: Copied recipients (CC) on a ticket: adding, removing, the copy link and conversion to an account.
 
 ### Catalogue
 
