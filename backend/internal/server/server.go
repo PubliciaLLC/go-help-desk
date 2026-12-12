@@ -1551,7 +1551,9 @@ var (
 	_ = uuid.Nil
 )
 
-// scanner returns a Scanner for wherever the scanner currently lives.
+// scanner returns a Scanner for wherever the scanner currently lives. A saved
+// address that cannot be read is an error, never "no address": with no address
+// the default policy is off, and the upload would be stored unscanned.
 //
 // The saved setting wins over the environment, matching SAML and the rest: the
 // environment is what the instance starts with, and an administrator can move
@@ -1560,8 +1562,18 @@ var (
 // Never nil. An unconfigured one answers Unavailable to every scan, which the
 // policy then decides about — rather than a nil check a caller can forget,
 // turning "no scanner" into a dereference instead of a decision.
-func (s *Server) scanner(ctx context.Context) *antivirus.Scanner {
-	if addr := s.adminSvc.AttachmentScanAddress(ctx); addr != "" {
+func (s *Server) scanner(ctx context.Context) (*antivirus.Scanner, error) {
+	addr, err := s.adminSvc.ReadAttachmentScanAddress(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.scannerAt(addr), nil
+}
+
+// scannerAt is the Scanner for a saved address, or for CLAMAV_ADDR when it is
+// empty. Never nil.
+func (s *Server) scannerAt(addr string) *antivirus.Scanner {
+	if addr != "" {
 		return antivirus.New(addr)
 	}
 	return antivirus.New(s.cfg.ClamAVAddr)

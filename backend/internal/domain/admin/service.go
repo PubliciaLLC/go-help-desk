@@ -1220,8 +1220,27 @@ func (s *Service) AttachmentScanPolicyExplicit(ctx context.Context) bool {
 // Follows the same shape as SAML and the rest: the environment sets what the
 // instance starts with, and a saved setting takes precedence.
 func (s *Service) AttachmentScanAddress(ctx context.Context) string {
-	v, _ := s.GetString(ctx, KeyAttachmentScanAddress)
-	return strings.TrimSpace(v)
+	v, _ := s.ReadAttachmentScanAddress(ctx)
+	return v
+}
+
+// ReadAttachmentScanAddress is AttachmentScanAddress for the decision made when
+// an upload is scanned. No row, and a value that is not a string, read as no
+// address (the environment's stands). A read that FAILS is an error: with no
+// address the default policy is off, so a fault must not store a file unscanned.
+func (s *Service) ReadAttachmentScanAddress(ctx context.Context) (string, error) {
+	raw, err := s.store.Get(ctx, KeyAttachmentScanAddress)
+	if errors.Is(err, ErrSettingNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("reading %s: %w", KeyAttachmentScanAddress, err)
+	}
+	var v string
+	if json.Unmarshal(raw, &v) != nil {
+		return "", nil
+	}
+	return strings.TrimSpace(v), nil
 }
 
 // DefaultAllowedTypes is what an instance accepts as an attachment when the

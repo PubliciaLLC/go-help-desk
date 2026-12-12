@@ -6086,6 +6086,8 @@ application is already serving, so uploads wait for the scanner rather than
 bypassing it. The help desk works throughout; only the one operation that
 depends on the scanner is delayed.
 
+A saved `attachment_scan_address` that cannot be read is a fault, not "no address": the upload is refused `500 internal_error` and logged, because with no address the default policy is `off` and the file would be stored unscanned. The security-warnings status reads it as it reads the other display settings.
+
 An unrecognised policy value falls back the same way an empty one does, so a
 typo cannot silently disable scanning — and the settings endpoint refuses an
 invalid value outright, so the operator finds out at save time.
