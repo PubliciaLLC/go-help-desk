@@ -170,6 +170,5 @@ The package has 66 test functions across `sla_test.go`, `crossing_test.go`, `sta
 
 ## Open questions
 
-> [!question] Rule 6: the SQL copy in `ListSLABreachCandidates` is a prefilter that must stay a superset of the Go decision. The test that holds `ListTicketsFiltered` equal to `StatusFor` is named, but no test in this package or the database tests named here pins the superset property of `ListSLABreachCandidates` directly. A reviewer should check the candidate query by reading it.
-
-> [!question] `Store.UpdateRecord` is deprecated and nothing calls it. The "No breaking changes" rule says to deprecate before removal, so it stays; record when it goes. (src: backend/internal/domain/sla/store.go#Store) (doc: .claude/CLAUDE.md, section "No breaking changes")
+Rule 6: the SQL copy in `ListSLABreachCandidates` is a prefilter that must stay a superset of the Go decision. The test that holds `ListTicketsFiltered` equal to `StatusFor` is named, but no test in this package or the database tests named here pins the superset property of `ListSLABreachCandidates` directly.
+`Store.UpdateRecord` is deprecated and nothing calls it. The "No breaking changes" rule says to deprecate before removal, so it stays. (src: backend/internal/domain/sla/store.go#Store) (doc: .claude/CLAUDE.md, section "No breaking changes")
