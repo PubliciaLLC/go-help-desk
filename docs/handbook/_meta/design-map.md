@@ -3,7 +3,7 @@ title: DESIGN.md heading map
 type: meta
 area: meta
 status: draft
-verified_at: e732b69b64130313d8a4959069e1ff855a217956
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 aliases: [design-map, heading map]
 ---
@@ -206,9 +206,9 @@ Judgement calls a reviewer may want to change (each still maps to a planned note
 
 ## Counts
 
-- Headings in DESIGN.md (real markdown headings outside fenced code): **158**.
-- Rows in the table above: **158**. Rows equal headings.
-- Mapped to a planned note: **158**. UNMAPPED: **0**.
+- Headings in DESIGN.md (real markdown headings outside fenced code): **161**.
+- Rows in the table above: **161**. Rows equal headings.
+- Mapped to a planned note: **161**. UNMAPPED: **0**.
 - Every wikilink target above is a note name in [[note-inventory]].
 
 Per-target count (Primary = rows whose target is this note; Also = rows where it is the second note):
@@ -229,6 +229,7 @@ Per-target count (Primary = rows whose target is this note; Also = rows where it
 | [[branding-and-site-icon]] | 2 | 0 |
 | [[canned-responses]] | 6 | 0 |
 | [[capability-table]] | 1 | 1 |
+| [[copy-recipients]] | 1 | 0 |
 | [[credential-lifecycle]] | 1 | 1 |
 | [[cti-classification]] | 1 | 0 |
 | [[cti-linked-groups]] | 1 | 0 |
@@ -237,7 +238,7 @@ Per-target count (Primary = rows whose target is this note; Also = rows where it
 | [[data-custom-fields]] | 0 | 1 |
 | [[data-mcp-connections]] | 1 | 0 |
 | [[data-sla]] | 0 | 1 |
-| [[data-tickets]] | 0 | 1 |
+| [[data-tickets]] | 0 | 2 |
 | [[email-templates]] | 0 | 1 |
 | [[events-and-outbox]] | 15 | 1 |
 | [[follow-ups-and-linked-tickets]] | 1 | 0 |
@@ -253,6 +254,7 @@ Per-target count (Primary = rows whose target is this note; Also = rows where it
 | [[markdown-pipeline]] | 0 | 1 |
 | [[mcp-connections]] | 15 | 2 |
 | [[mcp-server]] | 2 | 0 |
+| [[mfa-totp]] | 0 | 1 |
 | [[moc-api]] | 1 | 0 |
 | [[moc-data-model]] | 1 | 0 |
 | [[moc-features]] | 1 | 0 |
@@ -264,6 +266,7 @@ Per-target count (Primary = rows whose target is this note; Also = rows where it
 | [[passkey-required-roles]] | 1 | 0 |
 | [[passkeys]] | 1 | 0 |
 | [[personas-and-roles]] | 1 | 0 |
+| [[pkg-atrest]] | 0 | 1 |
 | [[plugins-stub]] | 5 | 0 |
 | [[post-upgrade-wizard]] | 1 | 0 |
 | [[product-and-scope]] | 2 | 0 |
@@ -272,7 +275,9 @@ Per-target count (Primary = rows whose target is this note; Also = rows where it
 | [[requester-view-and-visibility]] | 1 | 0 |
 | [[route-map]] | 1 | 0 |
 | [[saml]] | 1 | 0 |
+| [[secrets-and-crypto]] | 1 | 0 |
 | [[self-service-signup]] | 1 | 1 |
+| [[sessions-and-jwt]] | 1 | 0 |
 | [[settings]] | 7 | 1 |
 | [[settings-keys]] | 1 | 0 |
 | [[settings-shell-and-drafts]] | 3 | 1 |
