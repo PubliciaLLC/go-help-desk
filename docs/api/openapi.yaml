@@ -9385,7 +9385,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '500':
-          description: The upload could not be read, stored on disk, or recorded (read_error, storage_error, db_error), or the scanner address setting (attachment_scan_address) could not be read (internal_error); nothing is stored.
+          description: The upload could not be read, stored on disk, or recorded (read_error, storage_error, db_error), or the scanner address or policy setting (attachment_scan_address, attachment_scan_policy) could not be read (internal_error); nothing is stored.
           content:
             application/json:
               schema:
@@ -9578,7 +9578,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '500':
-          description: The upload could not be read, stored on disk, or recorded (read_error, storage_error, db_error), or the scanner address setting (attachment_scan_address) could not be read (internal_error); nothing is stored.
+          description: The upload could not be read, stored on disk, or recorded (read_error, storage_error, db_error), or the scanner address or policy setting (attachment_scan_address, attachment_scan_policy) could not be read (internal_error); nothing is stored.
           content:
             application/json:
               schema:
