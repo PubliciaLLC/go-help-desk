@@ -124,7 +124,7 @@ The `Key…` constants (one per row of the settings table) are not repeated here
 5. The zero `Snapshot` answers off for every key. (test: backend/internal/domain/admin/snapshot_test.go#TestSnapshot_ZeroValueAnswersOff)
 6. A logo URL that is not `/api/v1/logo` with an optional query reads as no logo, whatever an earlier release stored. (test: backend/internal/domain/admin/site_logo_test.go#TestSite_LogoURLOnlyIfSameSitePath)
 7. An empty allowed-types array means this instance takes no attachments, and is not the same as unset. (src: backend/internal/domain/admin/service.go#Service.AllowedTypes)
-   (No test pins this.)
+   > [!question] No test pins this.
 
 ## Who calls it
 
