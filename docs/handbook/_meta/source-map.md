@@ -205,6 +205,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/domain/tag/tag.go` | [[tags]] |
 | `backend/internal/domain/ticket/**` | [[data-tickets]], [[pkg-ticket]] |
 | `backend/internal/domain/ticket/actor.go` | [[ticket-lifecycle]], [[viewer-layer]] |
+| `backend/internal/domain/ticket/cc.go` | [[requester-view-and-visibility]] |
 | `backend/internal/domain/ticket/cc_service.go` | [[follow-ups-and-linked-tickets]] |
 | `backend/internal/domain/ticket/create_rules.go` | [[adr-0013-viewer-layer]], [[cti-classification]], [[ticket-model-and-statuses]], [[ticket-submission-by-role]], [[viewer-layer]] |
 | `backend/internal/domain/ticket/events.go` | [[ticket-lifecycle]] |
@@ -295,6 +296,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/server/handler_dashboard.go` | [[dashboard]] |
 | `backend/internal/server/handler_followers.go` | [[followers-and-activity]] |
 | `backend/internal/server/handler_guest.go` | [[attachment-upload-and-storage]], [[cti-classification]], [[cti-linked-groups]], [[follow-ups-and-linked-tickets]], [[guest-access]], [[requester-view-and-visibility]], [[text-formatting]], [[ticket-lifecycle]], [[ticket-submission-by-role]] |
+| `backend/internal/server/handler_guest_position.go` | [[requester-view-and-visibility]] |
 | `backend/internal/server/handler_logo.go` | [[branding-and-site-icon]], [[headers-and-csp]] |
 | `backend/internal/server/handler_me.go` | [[appearance-dark-mode]], [[local-auth-and-passwords]], [[mfa-totp]], [[passkey-required-roles]], [[users-and-user-management]] |
 | `backend/internal/server/handler_me_apikeys.go` | [[api-keys]], [[data-credentials]] |
@@ -485,6 +487,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/components/ticket/AuditFeed.tsx` | [[followers-and-activity]] |
 | `frontend/src/components/ticket/ClassificationPanel.tsx` | [[cti-classification]] |
 | `frontend/src/components/ticket/FollowersPanel.tsx` | [[followers-and-activity]] |
+| `frontend/src/components/ticket/RelationPicker.tsx` | [[ticket-list-views-and-filters]] |
 | `frontend/src/components/ticket/ReplyComposer.tsx` | [[canned-responses]] |
 | `frontend/src/components/ticket/ReplyMatch.tsx` | [[text-formatting]] |
 | `frontend/src/components/ui/**` | [[accessibility]], [[ui-components]] |
