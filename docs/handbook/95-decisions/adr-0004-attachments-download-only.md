@@ -4,7 +4,7 @@ type: adr
 area: decisions
 owner_area: security
 status: draft
-verified_at: e732b69b64130313d8a4959069e1ff855a217956
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/server/handler_attachments.go
@@ -34,10 +34,12 @@ Attachments are download-only. There is no inline rendering of any attachment, i
 The download response is held to this by three controls, each with a test:
 
 1. **Blob content type.** Every attachment is served as `application/octet-stream`, whatever its filename says. The stored `mime_type` is kept as a record for display, and is not used to decide how a browser treats the file. (src: backend/internal/server/handler_attachments.go#Server.handleDownloadAttachment)
-2. **Attachment disposition.** The response carries `Content-Disposition: attachment; filename=...`, built by `contentDisposition`, which strips path separators and control characters and truncates the name. (src: backend/internal/server/handler_attachments.go#contentDisposition)
+2. **Attachment disposition.** The response carries `Content-Disposition: attachment; filename=...`, built by `contentDisposition`, which strips path separators and control characters, truncates a name over 200 bytes on a rune boundary (keeping an extension of up to 32 bytes) and sends both a plain ASCII `filename=` and a UTF-8 `filename*=`. (src: backend/internal/server/handler_attachments.go#contentDisposition)
 3. **Refusal of render requests.** The handler returns `403 not_downloadable` when `Sec-Fetch-Dest` names any destination other than `document` or `empty` (an absent header is allowed). It sends `Vary: Sec-Fetch-Dest` so that the browser cache does not answer an `<img>` from a download the server allowed. The refusal is written before the `Vary` header is set, so the 403 itself does not carry `Vary`. (src: backend/internal/server/handler_attachments.go#Server.handleDownloadAttachment)
 
-The download route also requires the `TicketAttachmentsRead` capability and resolves the file with `Service.AttachmentOn(ticketID, attID)`, so an attachment on another ticket answers as one that does not exist. (src: backend/internal/domain/ticket/service.go#Service.AttachmentOn)
+The download route also requires the `TicketAttachmentsRead` capability and resolves the file with `Service.AttachmentOn(ticketID, attID)`, so an attachment on another ticket answers as one that does not exist. The capability's cells admit a requester and a copy recipient for their own ticket, staff in scope and an administrator, and refuse an anonymous caller and a guest. (src: backend/internal/domain/ticket/service.go#Service.AttachmentOn) (src: backend/internal/domain/capability/caps.go#TicketAttachmentsRead)
+
+A row whose file is gone from disk answers 404 `not_found` ("file not found on disk") and logs an error with the attachment id, because that is lost data and the log is the operator's only sign of it. Any other failure to open the file goes through `handleError`, so it is a 500 and not a 404. (src: backend/internal/server/handler_attachments.go#Server.handleDownloadAttachment)
 
 The download response also carries `Cache-Control: private, no-cache`, which overrides the `no-store` default on `/api/` responses, so a browser may keep the file but must ask before using it. That is why a removed person's access is not served from cache. `X-Content-Type-Options: nosniff` is set on every response by the security headers middleware (src: backend/internal/server/security_headers.go#securityHeaders), and the download test asserts it. No test asserts the `not_downloadable` error code itself; the tests check the 403 status only.
 
@@ -55,7 +57,7 @@ The download response also carries `Cache-Control: private, no-cache`, which ove
 - `Server.handleDownloadAttachment`: sets the blob type, the disposition and `Vary`, and refuses render destinations. (src: backend/internal/server/handler_attachments.go#Server.handleDownloadAttachment)
 - `contentDisposition`: builds the `attachment` header and its ASCII and RFC 5987 forms. (src: backend/internal/server/handler_attachments.go#contentDisposition)
 - The frontend test file asserts that no source file in the frontend creates a Blob or object URL from a response (test: frontend/src/pages/attachments-download-only.test.tsx#"never turns a response into a blob or object URL"), and that attachment URLs are built in one place (test: frontend/src/pages/attachments-download-only.test.tsx#"has exactly one way to build an attachment URL").
-- The logo is the one place this origin renders an uploaded file inline, and SVG is refused for it for the same reason (#165). (spec: DESIGN.md, section "Branding")
+- The logo and the site icon (#708) are the two places this origin renders an uploaded file inline. Neither is an attachment: the logo accepts PNG, JPEG and GIF, which are re-encoded as PNG and served as PNG only, and SVG is refused for it for the same reason (#165). The site icon's served files are encoded by the server from a decoded image. Both routes are public, carry no `Sec-Fetch-Dest` check (rendering is their purpose) and send the sandboxing policy `logoCSP`. (src: backend/internal/server/handler_logo.go#detectLogoType) (src: backend/internal/server/handler_logo.go#Server.handleServeLogo) (src: backend/internal/server/handler_site_icon.go#Server.handleServeSiteIcon) (src: backend/internal/server/security_headers.go#logoCSP) (spec: DESIGN.md, section "Branding")
 
 ## Tests that pin it
 

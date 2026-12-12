@@ -4,7 +4,7 @@ type: adr
 area: decisions
 owner_area: security
 status: draft
-verified_at: 35d81b6a9055b94482a280c846fa433113b0535e
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/queries/sessions.sql
@@ -47,20 +47,20 @@ The statements that bump the epoch, with the query that makes each change:
 
 - A role change, only when the role really changes: `SetUserRoleUnlessLastAdmin`.
 - A disable: `DisableUserUnlessLastAdmin`. A soft delete: `SoftDeleteUserUnlessLastAdmin`.
-- An administrator's MFA reset, and the server console's `reset-factors` and `unlock` commands: `ClearFactors`, which clears the authenticator and every passkey. `ClearMFA` also adds one to the epoch, but no production code calls it: `userstore.Store.ClearMFA` is called only from tests, and `user.Store` does not declare it. (src: backend/internal/database/userstore/userstore.go#Store.ClearMFA)
+- An administrator's MFA reset, and the server console's `reset-factors` and `unlock` commands: `ClearFactors`, which clears the authenticator and every passkey (`reset-factors` and `unlock` call it on the user store with no actor). The older `ClearMFA` query also adds one to the epoch, but nothing in the Go code calls it any more: #738 removed `userstore.Store.ClearMFA`, which was its only caller, and the query is left in `queries/users.sql`. (src: backend/queries/users.sql:742) (src: backend/queries/users.sql:717) (src: backend/cmd/server/resetfactors.go#resetFactors)
 - An administrator's password set: `AdminSetPassword`. A password reset by link: `RedeemPasswordResetToken`.
-- An unlock: `UnlockUser`.
+- An unlock: `UnlockUser`, run after `ClearFactors` in the same command (src: backend/cmd/server/unlock.go#unlock).
 - The person's own password change: `SetUserPasswordHash`, which writes only while the hash and the epoch are the ones the caller proved.
 - An administrator removing a passkey: `RemoveUserPasskey`, called with `end_sessions` true. The statement bumps the epoch only when `end_sessions` is true and a credential went. The owner removing their own passkey does not call that statement. `userstore.RemoveOwnPasskey` deletes the credential, and bumps the epoch (through `signOutOthers`, which runs `BumpSessionEpoch`) only when the owner's "sign out my other sessions" box is set. Without the box it deletes the sessions that do not prove a factor the account still holds, with no bump. (src: backend/internal/database/userstore/factor_change.go#Store.RemoveOwnPasskey) (src: backend/queries/webauthn.sql:57)
-- Sign out everywhere (`Store.EndForUser`, which runs `EndSessionsOfUser`), and a refused sign-in with a suspected cloned key (`Server.refuseSuspectedClone`, which ends sessions through `endSessionsAndConnections`). The first second factor does not bump the epoch; see the question below.
+- Sign out everywhere: without the box `Store.EndForUser` runs `EndSessionsOfUser`; with the "Also disconnect connected apps" box the same statement runs inside the connection service's transaction (`Server.endSessionsAndConnections`). A refused sign-in with a suspected cloned key (`Server.refuseSuspectedClone`) ends the sessions and connections the same way. Both pass no `from_epoch`. (src: backend/internal/database/sessionstore/sessionstore.go#Store.EndForUser) (src: backend/internal/server/handler_me_sessions.go#Server.endSessionsAndConnections) (src: backend/internal/server/handler_passkeys.go#Server.refuseSuspectedClone) The first second factor does not bump the epoch; see the question below.
 
-(src: backend/queries/users.sql:449) (src: backend/queries/users.sql:729) (src: backend/queries/password_reset.sql:15) (src: backend/queries/oauth_connections.sql:225)
+Where each statement is: `SetUserRoleUnlessLastAdmin` (src: backend/queries/users.sql:449), `DisableUserUnlessLastAdmin` (src: backend/queries/users.sql:308), `SoftDeleteUserUnlessLastAdmin` (src: backend/queries/users.sql:412), `ClearFactors` (src: backend/queries/users.sql:742), `AdminSetPassword` (src: backend/queries/users.sql:787), `UnlockUser` (src: backend/queries/users.sql:145), `SetUserPasswordHash` (src: backend/queries/users.sql:89), `RedeemPasswordResetToken` (src: backend/queries/password_reset.sql:20), `EndSessionsOfUser` (src: backend/queries/oauth_connections.sql:225), `BumpSessionEpoch` (src: backend/queries/users.sql:806) and `RemoveUserPasskey` (src: backend/queries/webauthn.sql:57).
 
-The writes that add a way into the account check the epoch under the account's lock. A factor write takes the account's row with `FOR UPDATE` and reads the current epoch in `LockUserForFactorWrite`. An API key insert reads the creator's row `FOR SHARE` and compares the creator's epoch with the one the session was minted under. An OAuth client create, and a client secret rotation, take the acting account's row `FOR SHARE` through `LockUserForCredentialWrite` and refuse with `user.ErrSessionStale` when the epoch has moved (`Store.CreateOAuthClientFromSession`, `Store.RotateOAuthClientSecretFromSession`). (src: backend/queries/users.sql:660) (src: backend/queries/auth.sql:1) (src: backend/internal/database/authstore/authstore.go#Store.createAPIKey)
+The writes that add a way into the account check the epoch under the account's lock. A factor write takes the account's row with `FOR UPDATE` and reads the current epoch in `LockUserForFactorWrite`. An API key insert reads the creator's row `FOR SHARE` and compares the creator's epoch with the one the session was minted under. An OAuth client create, and a client secret rotation, take the acting account's row `FOR SHARE` through `LockUserForCredentialWrite` and refuse with `user.ErrSessionStale` when the epoch has moved (`Store.CreateOAuthClientFromSession`, `Store.RotateOAuthClientSecretFromSession`). `LockUserForFactorWrite` is at (src: backend/queries/users.sql:673), `LockUserForCredentialWrite` at (src: backend/queries/users.sql:700) and the key insert at (src: backend/queries/auth.sql:1); the Go side is (src: backend/internal/database/tx.go#LockForFactorWrite) (src: backend/internal/database/tx.go#LockForCredentialWrite) (src: backend/internal/database/authstore/authstore.go#Store.createAPIKey).
 
 An owner's own factor change moves the epoch only when the "sign out my other sessions" box is set and the change ends the other sessions by that box. Removing a passkey does that whenever the box is set (`userstore.RemoveOwnPasskey`). Adding a factor does it only when it replaces an existing authenticator (`userstore.SetSessionMFA`). Both go through `signOutOthers`, which runs `BumpSessionEpoch`. The session the change was made from is kept, and the handler re-mints it under the epoch the change returns. Without the box, the change deletes only the sessions that do not prove a factor the account holds, and does not bump. (spec: DESIGN.md, section "Connections die with the owner's authority, and with recovery") (src: backend/internal/database/userstore/factor_change.go#signOutOthers)
 
-A sign-in reads the epoch in the same row read as the credential it checks, and every rewrite of a session copies it from the session it replaces (`writeSession` and `startSession` in `handler_auth.go`). The column is `BIGINT NOT NULL DEFAULT 0` on both tables (migration 000076). (src: backend/internal/server/handler_auth.go#Server.startSession)
+A sign-in reads the epoch in the same row read as the credential it checks (`startSession`), and a re-mint of a session copies it from the session it replaces (`writeSession` through `rotateSession`), so a request authenticated before a recovery mints a session that is dead on arrival. A change that has already ended every session of the account, the caller's own included (the own password change), mints the caller's new session under the epoch that change produced (`startFreshSession`). The columns are `users.session_epoch` and `sessions.account_epoch`, `BIGINT NOT NULL DEFAULT 0`, both added by migration 000076, `000076_mcp_connections`. (src: backend/internal/server/handler_auth.go#Server.startSession) (src: backend/internal/server/handler_auth.go#Server.writeSession) (src: backend/internal/server/handler_auth.go#Server.startFreshSession) (src: backend/internal/database/migrations/000076_mcp_connections.up.sql:115) (src: backend/internal/database/migrations/000076_mcp_connections.up.sql:116)
 
 The epoch is internal. No response, cookie or entry shows it. (spec: DESIGN.md, section "Connections die with the owner's authority, and with recovery")
 
@@ -71,7 +71,7 @@ The epoch is internal. No response, cookie or entry shows it. (spec: DESIGN.md, 
 - A stale request learns that a recovery happened, from the difference between `400 invalid_current_password` and `401 session_ended`. DESIGN accepts this, because the session is dead either way. (spec: DESIGN.md, section "Connections die with the owner's authority, and with recovery")
 - The epoch costs one column compared in the join that the session read already makes.
 
-> [!question] DESIGN says the first second factor "ends the sessions and connections only from the account's current epoch". There are two first-factor paths: a first passkey (`userstore.EndOthersOnFirstFactor`, called from `webauthnstore.CreateFromSession`) and a first TOTP (`userstore.SetSessionMFA`, which applies the same ending rule). Neither calls `EndSessionsOfUser` or bumps the epoch. Each deletes the sessions that do not prove a factor the account holds, under the account's row lock that `LockUserForFactorWrite` takes after the epoch check, so a stale session writes nothing (test: backend/internal/database/userstore/session_epoch_test.go#TestEpoch_TheFirstSecondFactorFromAStaleSessionChangesNothing). Whether that meets DESIGN's wording is for the owner to decide. The `EndSessionsOfUser` comment describes the epoch case, not this path.
+> [!question] DESIGN says the first second factor "ends the sessions and connections only from the account's current epoch". There are two first-factor paths: a first passkey (`userstore.EndOthersOnFirstFactor`, called from `webauthnstore.CreateFromSession`) and a first TOTP (`userstore.SetSessionMFA`, which applies the same ending rule). Neither calls `EndSessionsOfUser` or bumps the epoch. Each deletes the sessions that do not prove a factor the account holds, under the account's row lock that `LockUserForFactorWrite` takes after the epoch check, so a stale session writes nothing (test: backend/internal/database/userstore/session_epoch_test.go#TestEpoch_TheFirstSecondFactorFromAStaleSessionChangesNothing). Whether that meets DESIGN's wording is for the owner to decide. The comment on the `EndSessionsOfUser` query still lists "the first second factor" among its callers and describes a `from_epoch` for it, but at 8e0829e9 the only caller of `connection.Service.EndSessionsAndConnections` is `Server.endSessionsAndConnections`, and both of its callers pass no `from_epoch`; neither first-factor path calls it. (src: backend/queries/oauth_connections.sql:225) (src: backend/internal/server/handler_me_sessions.go#Server.endSessionsAndConnections)
 
 ## Since then
 
@@ -90,9 +90,10 @@ DESIGN names no alternative. It states that deleting session rows alone leaves t
 - `epochFrom`: reads the epoch from the session payload when a session is saved. (src: backend/internal/database/sessionstore/sessionstore.go#epochFrom)
 - `Store.createAPIKey`: refuses a key whose creator has moved on. (src: backend/internal/database/authstore/authstore.go#Store.createAPIKey)
 - `EndSessionsOfUser`: takes an optional `from_epoch`, and returns no row when that epoch is stale. (src: backend/queries/oauth_connections.sql:225)
-- `BumpSessionEpoch`: moves the epoch on for an owner's factor change that signs out the other sessions, without touching anything else. (src: backend/queries/users.sql:793)
-- `LockUserForCredentialWrite`: the epoch check for an OAuth client create or secret rotation. (src: backend/queries/users.sql:687)
-- The statements listed in the Decision, each of which bumps the epoch in the same statement as its change. (src: backend/queries/users.sql:704) (src: backend/queries/users.sql:774) (src: backend/queries/users.sql:145)
+- `BumpSessionEpoch`: moves the epoch on for an owner's factor change that signs out the other sessions, without touching anything else. (src: backend/queries/users.sql:806)
+- `LockUserForCredentialWrite`: the epoch check for an OAuth client create or secret rotation. (src: backend/queries/users.sql:700)
+- `LockUserForFactorWrite`: the epoch check for a factor write. (src: backend/queries/users.sql:673)
+- The statements listed in the Decision, each of which bumps the epoch in the same statement as its change. (src: backend/queries/users.sql:742) (src: backend/queries/users.sql:787) (src: backend/queries/users.sql:145)
 
 ## Tests that pin it
 
@@ -118,7 +119,7 @@ A decision that a recovery may leave in-flight requests alive, with the window t
 
 - (spec: DESIGN.md, section "Connections die with the owner's authority, and with recovery")
 - (src: backend/queries/sessions.sql:1)
-- (src: backend/queries/users.sql:729)
+- (src: backend/queries/users.sql:742)
 - (src: backend/queries/oauth_connections.sql:225)
 - (src: backend/internal/database/authstore/authstore.go#Store.createAPIKey)
 - (test: backend/internal/database/userstore/session_epoch_test.go#TestEpoch_ASessionWrittenWhileTheChangeWaitsIsDead)
