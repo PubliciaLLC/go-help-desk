@@ -202,7 +202,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[adr-0009-credentials-follow-owner]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[adr-0010-fresh-proof-for-credentials]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[adr-0011-rate-limits-in-database]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[adr-0012-jwt-key-stored-unencrypted]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
+| [[adr-0012-jwt-key-stored-unencrypted]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[adr-0013-viewer-layer]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[adr-0014-fail-closed-defaults]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[adr-0015-capability-table]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
