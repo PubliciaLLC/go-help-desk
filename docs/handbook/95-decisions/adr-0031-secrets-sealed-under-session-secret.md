@@ -25,7 +25,7 @@ aliases: [ADR-0031, secrets sealed under session secret]
 # ADR-0031: Stored secrets are sealed under SESSION_SECRET, and the server refuses to start with a key that cannot open them
 
 - **Decision status:** Proposed
-- **Date:** not recorded (the decision first appears in source in commit 8fddedfc, WP1 of the secrets-at-rest work; no dated owner ruling is in the repository)
+- **Date:** 2026-12-06 (the decision first appears in source in commit 8fddedfc, "feat(atrest): stdlib AES-256-GCM sealing for secrets at rest (WP1)"; the date the decision was taken is not recorded, and no dated owner ruling is in the repository)
 - **Decided by:** not recorded in the repository. DESIGN, section "Secrets at rest (1.3.0)", specifies the mechanism; see the questions under Context and Consequences.
 
 ## Context
