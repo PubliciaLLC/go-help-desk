@@ -1,5 +1,5 @@
 ---
-title: "ADR-0008: Issued bearer secrets are random and stored as a hash, with two exceptions"
+title: "ADR-0008: Issued bearer secrets are random and stored as a hash, with three exceptions"
 type: adr
 area: decisions
 owner_area: security
@@ -24,7 +24,7 @@ migrations: ["000001", "000022", "000049", "000073", "000079"]
 openapi_tags: []
 aliases: [ADR-0008, secrets stored as hashes]
 ---
-# ADR-0008: Issued bearer secrets are random and stored as a hash, with two exceptions
+# ADR-0008: Issued bearer secrets are random and stored as a hash, with three exceptions
 
 - **Decision status:** Proposed
 - **Date:** 2026-04-10 for API keys, which are hashed from the initial commit (bd4dc33b, "Initial commit: open-help-desk project scaffold"). The rule as a whole is set by the later changes: the hashed reset link (74098736, 2026-10-16), the hashed signup link (b1c5194c, 2026-11-28) and the MCP connection secrets (5938fb05, 2026-11-27). The date the decision was taken is not recorded.
@@ -40,7 +40,7 @@ Before the signup change, the signup link was a UUID stored as sent, so anyone w
 
 Each secret listed below is a random value of 256 bits, and the database keeps only its SHA-256. The raw value is shown once, or mailed once. A lookup hashes what the caller presents and reads one indexed row. No bcrypt runs on a lookup.
 
-Two bearer credentials the server issues are outside this rule. The browser session id is random and is the primary key of its `sessions` row, not a hash, so a copy of that table holds usable session ids (ADR-0006). The OAuth client-credentials access token is a signed JWT and is not stored at all (ADR-0012).
+Three bearer credentials the server issues are outside this rule. The browser session id is random and is the primary key of its `sessions` row, not a hash, so a copy of that table holds usable session ids (ADR-0006). The OAuth client-credentials access token is a signed JWT and is not stored at all (ADR-0012). The SAML hand-over cookie is a short-lived signed JWT that is not stored; only the hash of a spent one is kept, so it can be used once (src: backend/internal/database/sessionstore/sessionstore.go#Store.SpendSAMLHandover).
 
 The two helpers differ in what is hashed:
 
