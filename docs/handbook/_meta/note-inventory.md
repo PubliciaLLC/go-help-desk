@@ -86,6 +86,7 @@ Review records in `_meta/reviews/` are not listed here.
 | follow-ups-and-linked-tickets | 30-features/tickets | moc-features | D5 | Haiku | chapter | draft |
 | requester-view-and-visibility | 30-features/tickets | moc-features | D6 | Haiku | chapter | draft |
 | ticket-submission-by-role | 30-features/tickets | moc-features | D7 | Haiku | chapter | draft |
+| copy-recipients | 30-features/tickets | moc-features | WP3 | Haiku | chapter | draft |
 | text-formatting | 30-features/tickets | moc-features | D7 | Haiku | chapter | draft |
 | followers-and-activity | 30-features/tickets | moc-features | D8 | Haiku | chapter | draft |
 | tags | 30-features/tickets | moc-features | D8 | Haiku | chapter | draft |
