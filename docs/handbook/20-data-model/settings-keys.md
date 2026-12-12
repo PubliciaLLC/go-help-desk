@@ -103,7 +103,7 @@ Counted from the code with the CC build (not yet on beta): `KnownKeys()` returns
 
 ### Copy-recipient keys (1.3.0, #696)
 
-Seven keys, all **session** writers and **shown** in the dump (`settingPolicy`, `backend/internal/domain/admin/settings.go`). Each is a row of `settingPolicy` and nothing is seeded for them: an absent key reads as its default, and migration 000079 (`ticket_ccs`) writes no row. The two switches are JSON booleans, checked on write, so a string or a null is refused and never stored (`handler_admin_settings.go`, the loop over `KeyGuestCCEnabled` and `KeyTicketCCEnabled`). The three limits and the guest day are integers, refused with `400 bad_request` outside their range (the loop in `handler_admin_settings.go` over the six integer keys).
+The rules these keys govern are in [[copy-recipients]]. Seven keys, all **session** writers and **shown** in the dump (`settingPolicy`, `backend/internal/domain/admin/settings.go`). Each is a row of `settingPolicy` and nothing is seeded for them: an absent key reads as its default, and migration 000079 (`ticket_ccs`) writes no row. The two switches are JSON booleans, checked on write, so a string or a null is refused and never stored (`handler_admin_settings.go`, the loop over `KeyGuestCCEnabled` and `KeyTicketCCEnabled`). The three limits and the guest day are integers, refused with `400 bad_request` outside their range (the loop in `handler_admin_settings.go` over the six integer keys).
 
 | Key | Type and range | Absent or damaged reads as | Reader |
 |---|---|---|---|
