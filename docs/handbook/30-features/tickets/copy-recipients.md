@@ -569,6 +569,10 @@ Under a rule:
 - Rule 69: the links of a converted row when the account already copies the ticket.
 - Rule 74: whether a copy's reply counts for `awaiting_reply`.
 
+Under an edge case:
+
+- Edge case 13: no test pins the refusal of a guest's create that names copies. This is a test gap, not a difference from DESIGN.
+
 Under Open questions, numbered in the order they appear there:
 
 1. Whether a signed-in linked copy keeps access and mail in Off (rule 39).
