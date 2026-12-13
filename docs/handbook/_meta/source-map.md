@@ -37,7 +37,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/atrest/**` | [[pkg-atrest]] |
 | `backend/internal/atrest/atrest.go` | [[adr-0031-secrets-sealed-under-session-secret]], [[rebuild-guide]], [[secrets-and-crypto]] |
 | `backend/internal/config/**` | [[env-vars]], [[pkg-config]] |
-| `backend/internal/config/config.go` | [[adr-0011-rate-limits-in-database]], [[attachment-scanning]], [[attachment-upload-and-storage]], [[configuration-loading]], [[mcp-server]], [[notifications-and-email]], [[rate-limits]], [[secrets-and-crypto]], [[setup-and-first-run]] |
+| `backend/internal/config/config.go` | [[adr-0011-rate-limits-in-database]], [[attachment-scanning]], [[attachment-upload-and-storage]], [[configuration-loading]], [[local-auth-and-passwords]], [[mcp-server]], [[notifications-and-email]], [[rate-limits]], [[secrets-and-crypto]], [[setup-and-first-run]] |
 | `backend/internal/config/insecure.go` | [[adr-0012-jwt-key-stored-unencrypted]], [[configuration-loading]], [[secrets-and-crypto]] |
 | `backend/internal/database/**` | [[layering-and-dependencies]] |
 | `backend/internal/database/*store/**` | [[pkg-database-stores]] |
@@ -55,7 +55,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/database/categorystore/**` | [[cti-classification]], [[data-catalogue-and-groups]], [[pkg-category]] |
 | `backend/internal/database/connectionstore/**` | [[data-mcp-connections]], [[mcp-connections]], [[pkg-connection]] |
 | `backend/internal/database/connectionstore/runner.go` | [[transactions-and-atomic]] |
-| `backend/internal/database/convert.go` | [[pkg-database]], [[schema-conventions]] |
+| `backend/internal/database/convert.go` | [[oidc]], [[pkg-database]], [[schema-conventions]] |
 | `backend/internal/database/customfieldstore/**` | [[custom-fields]], [[data-custom-fields]], [[pkg-customfield]] |
 | `backend/internal/database/database_test.go` | [[backend-integration-tests]], [[testing-strategy]] |
 | `backend/internal/database/db.go` | [[pkg-database]], [[runtime-and-processes]], [[schema-conventions]] |
@@ -147,7 +147,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/dbgen/**` | [[pkg-dbgen]], [[schema-changes]], [[schema-conventions]] |
 | `backend/internal/domain/**` | [[layering-and-dependencies]] |
 | `backend/internal/domain/admin/**` | [[data-instance-and-misc]], [[pkg-admin]], [[settings-keys]] |
-| `backend/internal/domain/admin/service.go` | [[adr-0014-fail-closed-defaults]], [[adr-0026-audit-access-retention-provenance]], [[attachment-reputation]], [[attachment-scanning]], [[attachment-upload-and-storage]], [[copy-recipients]], [[groups-and-scope]], [[mcp-server]], [[mfa-totp]], [[passkey-required-roles]], [[saml]], [[secrets-and-crypto]], [[settings]], [[ticket-model-and-statuses]], [[users-and-user-management]] |
+| `backend/internal/domain/admin/service.go` | [[adr-0014-fail-closed-defaults]], [[adr-0026-audit-access-retention-provenance]], [[attachment-reputation]], [[attachment-scanning]], [[attachment-upload-and-storage]], [[copy-recipients]], [[groups-and-scope]], [[local-auth-and-passwords]], [[mcp-server]], [[mfa-totp]], [[passkey-required-roles]], [[saml]], [[secrets-and-crypto]], [[self-service-signup]], [[settings]], [[ticket-model-and-statuses]], [[users-and-user-management]] |
 | `backend/internal/domain/admin/settings.go` | [[adr-0019-settings-one-table]], [[adr-0026-audit-access-retention-provenance]], [[adr-0027-outbound-address-checks]], [[api-keys]], [[attachment-reputation]], [[attachment-scanning]], [[attachment-upload-and-storage]], [[copy-recipients]], [[oidc]], [[passkey-required-roles]], [[saml]], [[secrets-and-crypto]], [[settings]] |
 | `backend/internal/domain/attachment/**` | [[attachment-upload-and-storage]], [[data-attachments]], [[pkg-attachment]] |
 | `backend/internal/domain/attachment/quarantine.go` | [[attachment-scanning]] |
@@ -211,7 +211,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/domain/tag/store.go` | [[tags]] |
 | `backend/internal/domain/tag/tag.go` | [[tags]] |
 | `backend/internal/domain/ticket/**` | [[data-tickets]], [[pkg-ticket]] |
-| `backend/internal/domain/ticket/actor.go` | [[copy-recipients]], [[ticket-lifecycle]], [[viewer-layer]] |
+| `backend/internal/domain/ticket/actor.go` | [[copy-recipients]], [[local-auth-and-passwords]], [[self-service-signup]], [[ticket-lifecycle]], [[viewer-layer]] |
 | `backend/internal/domain/ticket/cc.go` | [[copy-recipients]], [[requester-view-and-visibility]] |
 | `backend/internal/domain/ticket/cc_convert.go` | [[copy-recipients]] |
 | `backend/internal/domain/ticket/cc_link.go` | [[copy-recipients]] |
@@ -317,10 +317,10 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/server/handler_me_sessions.go` | [[mcp-connections]], [[sessions-and-jwt]], [[transactions-and-atomic]] |
 | `backend/internal/server/handler_oauth_token.go` | [[auth-methods-and-scopes]], [[data-credentials]], [[oauth-and-well-known]], [[oauth-clients-and-service-users]], [[request-policy]], [[secrets-and-crypto]], [[sessions-and-jwt]] |
 | `backend/internal/server/handler_oidc.go` | [[oidc]] |
-| `backend/internal/server/handler_passkeys.go` | [[mfa-totp]], [[passkey-required-roles]], [[passkeys]], [[request-policy]] |
+| `backend/internal/server/handler_passkeys.go` | [[local-auth-and-passwords]], [[mfa-totp]], [[passkey-required-roles]], [[passkeys]], [[request-policy]] |
 | `backend/internal/server/handler_password_reset.go` | [[local-auth-and-passwords]] |
 | `backend/internal/server/handler_post_upgrade.go` | [[post-upgrade-wizard]] |
-| `backend/internal/server/handler_proof_convert.go` | [[copy-recipients]] |
+| `backend/internal/server/handler_proof_convert.go` | [[copy-recipients]], [[local-auth-and-passwords]], [[oidc]], [[saml]] |
 | `backend/internal/server/handler_reauth.go` | [[fresh-proof-reauth]] |
 | `backend/internal/server/handler_reports.go` | [[kpi-reports]] |
 | `backend/internal/server/handler_setup.go` | [[local-auth-and-passwords]], [[secrets-and-crypto]], [[setup-and-first-run]] |
@@ -471,6 +471,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/api/client.ts` | [[fresh-proof-reauth]] |
 | `frontend/src/api/dashboard.ts` | [[dashboard]] |
 | `frontend/src/api/guest.ts` | [[guest-access]], [[text-formatting]] |
+| `frontend/src/api/passkeys.ts` | [[passkeys]] |
 | `frontend/src/api/preferences.ts` | [[appearance-dark-mode]] |
 | `frontend/src/api/reports.ts` | [[kpi-reports]] |
 | `frontend/src/api/settingsPolicy.ts` | [[settings-shell-and-drafts]] |
@@ -563,6 +564,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/lint-bans.test.ts` | [[accessibility]], [[frontend-architecture]], [[frontend-unit-tests]] |
 | `frontend/src/main.tsx` | [[frontend-architecture]] |
 | `frontend/src/pages/*.tsx` | [[fe-pages]] |
+| `frontend/src/pages/AccountPage.tsx` | [[passkeys]] |
 | `frontend/src/pages/AfterUpgradePage.tsx` | [[copy-recipients]], [[post-upgrade-wizard]] |
 | `frontend/src/pages/ConnectPage.tsx` | [[mcp-connections]] |
 | `frontend/src/pages/DashboardPage.tsx` | [[dashboard]] |
