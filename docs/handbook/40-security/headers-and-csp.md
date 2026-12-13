@@ -154,7 +154,8 @@ proof that CI runs. (src: .github/workflows/ci.yml:79) (src: frontend/package.js
 17. The SPA handler answers `404 Not Found` for a path that starts with `/api/`, `/mcp/`,
     `/oauth/` or `/.well-known/`, so those prefixes never fall back to the app shell. The
     root mux sends those prefixes to their own handlers first. (The bare `/mcp` is not in
-    this list: the root mux registers it on the MCP handler.)
+    this list: the root mux registers it on the MCP handler.) The SPA's `/api/` and `/mcp/`
+    answers are pinned by `TestShell_WhichResponsesAreRendered` (test: backend/internal/server/spa_shell_test.go#TestShell_WhichResponsesAreRendered); no test pins the SPA's answer for `/oauth/` or `/.well-known/`.
     (src: backend/internal/server/spa.go#SPAHandler.ServeHTTP) (src: backend/internal/server/rootmux.go#NewRootMux)
 
 18. The SPA handler answers `404 Not Found` for any request path that has an element
@@ -163,7 +164,7 @@ proof that CI runs. (src: .github/workflows/ci.yml:79) (src: frontend/package.js
     fallback to `index.html`, so a restricted file that exists is not served and does not
     get the shell either. `RestrictedFile` refuses the extensions `.env`, `.pem`, `.key`,
     `.crt`, `.p12`, `.pfx`, `.sql`, `.db`, `.sqlite`, `.sqlite3`, `.bak`, `.log`, `.map`, `.zip`
-    and `.gz`; the names `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, `dockerfile`,
+    and `.gz`, compared in lower case; the names `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, `dockerfile`,
     `.htpasswd`, `compose.yml` and `compose.yaml` (compared in lower case); and any
     `docker-compose*.yml` or `docker-compose*.yaml` file. (src: backend/internal/server/spa.go#restrictedRequest) (src: backend/internal/ui/restricted.go#RestrictedFile) (test: backend/internal/server/spa_restricted_test.go#TestSPAHandler_RefusesRestrictedPaths) (test: backend/internal/ui/restricted_test.go#TestBadEmbedPathCatchesRestrictedNames)
 

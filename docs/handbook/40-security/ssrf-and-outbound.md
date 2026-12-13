@@ -111,7 +111,7 @@ connections ([[secrets-and-crypto]]).
     timeout and a 4 MiB body cap, and the save handler tells the administrator only
     that the metadata could not be loaded, not the fetch error. (src: backend/internal/domain/auth/saml.go#fetchIdPMetadata) The same rule is pinned for SAML by `TestSaveSAMLConfig_MetadataFailureIsNotEchoed` in `handler_admin_saml_spcert_test.go`. (src: backend/internal/domain/auth/saml.go#maxMetadataBytes) (src: backend/internal/server/handler_admin_sso.go#Server.handleSaveSAMLConfig) (spec: DESIGN.md, section "Other protections") (spec: DESIGN.md, section "Small items")
 11. A load that an administrator chose fetches the URL as given. A save refuses a URL that
-    is not `https` (`metadataURLRefusal`, answered `400 invalid_url`; see [[saml]]), before anything is fetched. On every load (a
+    is not `https` (`metadataURLRefusal`, answered `400 invalid_url`; see [[saml]]), before anything is fetched; the settings PATCH refuses the same URL with `400 bad_request` (src: backend/internal/server/handler_admin_settings.go#Server.ssoSettingsWarning). On every load (a
     save, the `PATCH /admin/settings` reload, the hourly refresh and start-up), an `https` URL
     refuses a redirect away from `https` or past 10 redirects, so an `https` URL that redirects to
     `http` is not loaded and SAML stays off until the redirect stops or an administrator fixes the URL (the upgrade note

@@ -166,24 +166,14 @@ guard as a feature ([[users-and-user-management]]).
     role the scopes were checked against; when the key is made from a session, the
     creator's row must still have that session's epoch; and the owner must hold fewer
     than 25 keys, expired ones included. (src: backend/queries/auth.sql:1) (src: backend/internal/database/authstore/authstore.go#Store.createAPIKey) (test: backend/internal/database/authstore/create_key_test.go#TestCreateAPIKey_RefusesAnOwnerWhoCannotHoldOne) (test: backend/internal/database/authstore/create_key_test.go#TestCreateAPIKey_RefusesAKeyCheckedAgainstAnotherRole) (test: backend/internal/database/authstore/create_key_test.go#TestCreateAPIKey_CapAt25)
-14. A refused insert is answered: `409 too_many_keys` "Revoke a key before creating
-    another; an account holds at most 25.", `400 requester_cannot_own_key` "a requester
-    cannot own an API key", `400 user_disabled` "that account is disabled; enable it
-    before issuing it a key", `409 conflict` for a changed role "the account changed (its
-    role, most likely) while the key was being created; try again", `404` for a deleted
-    owner, `400 service_account_cannot_own_key` when the handler sees a service account (and
-    `409 service_account` when the insert finds one), and `401 session_ended` when the creator's session epoch
-    moved. The reason is judged in this order: creator's session, deleted, disabled,
-    service account, requester, a role other than the one the scopes were checked
-    against, then the count. A refusal whose cause has gone by the re-read is `409
-    conflict`, not `too_many_keys`, unless the count itself is at the cap. (src: backend/internal/server/handler_admin_credentials.go#keyCreateError) (src: backend/internal/database/authstore/authstore.go#refusal) (src: backend/internal/server/respond.go#handleError)
+14. Before the insert, the handler refuses a key for another account: `400 service_account_cannot_own_key` for a service account, `400 requester_cannot_own_key` for a requester, `400 cannot_issue_for_administrator` for another administrator, `400 user_disabled` for a disabled account and `404` for a deleted one (src: backend/internal/server/handler_admin_credentials.go#Server.handleCreateAPIKey). The insert's own refusals are answered: `409 too_many_keys` "Revoke a key before creating another; an account holds at most 25.", `400 requester_cannot_own_key` "a requester cannot own an API key", `400 user_disabled` "that account is disabled; enable it before issuing it a key", `409 conflict` for a changed role "the account changed (its role, most likely) while the key was being created; try again", `404` for a deleted owner, `409 service_account` when the insert finds a service account, and `401 session_ended` when the creator's session epoch moved. The reason is judged in this order: creator's session, deleted, disabled, service account, requester, a role other than the one the scopes were checked against, then the count. A refusal whose cause has gone by the re-read is `409 conflict`, not `too_many_keys`, unless the count itself is at the cap. (src: backend/internal/server/handler_admin_credentials.go#keyCreateError) (src: backend/internal/database/authstore/authstore.go#refusal) (src: backend/internal/server/respond.go#handleError)
 15. Because the insert holds the owner's row `FOR SHARE`, a disable, delete or role
     change that starts after the insert waits for it and then deletes the new key in
     its own statement or sweep; a create that starts after the change is refused.
     (test: backend/internal/database/authstore/create_key_test.go#TestCreateAPIKey_WaitsForConcurrentLifecycleChange) (test: backend/internal/database/authstore/create_key_test.go#TestLifecycleChangeStartingDuringACreate_DeletesTheNewKey)
 
 Two creates at the same instant can both pass the 25-key count. DESIGN.md accepts this:
-it calls the cap "a tidiness limit, not a boundary." (spec: DESIGN.md, section "A credential's life follows its owner's (C-03, F5)") (test: backend/internal/database/authstore/create_key_test.go#TestCreateAPIKey_CapAt25)
+it calls the cap "a tidiness limit, not a boundary." (spec: DESIGN.md, section "A credential's life follows its owner's (C-03, F5)")
 
 ### Checks at request time
 
@@ -204,9 +194,7 @@ it calls the cap "a tidiness limit, not a boundary." (spec: DESIGN.md, section "
 19. Migration 000072 deletes every key whose owner is deleted, disabled or a requester,
     and writes one `api_keys_revoked` entry per affected account with
     `key_revocation_reason` `upgrade` and no actor, in one statement; it does not touch
-    staff keys holding a scope staff are no longer offered. (src: backend/internal/database/migrations/000072_api_keys_owner_cleanup.up.sql:19) (spec: DESIGN.md, section "A credential's life follows its owner's (C-03, F5)")
-
-> [!question] No test pins this.
+    staff keys holding a scope staff are no longer offered. (src: backend/internal/database/migrations/000072_api_keys_owner_cleanup.up.sql:19) (spec: DESIGN.md, section "A credential's life follows its owner's (C-03, F5)") (test: backend/internal/database/migration_000072_api_keys_owner_cleanup_test.go#TestMigration072_KeyCleanup)
 
 ### The owner's own factor changes
 
@@ -307,10 +295,8 @@ The Disable confirmation on the user page names how many keys go; see
 ## Events and audit
 
 - `api_keys_revoked` on the account, `after` holding `keys_revoked` and
-  `key_revocation_reason` (`role_change`, `disabled`, `deleted`, `password_reset`, or
-  `upgrade` from the migration).
-
-`password_reset` is also written, by an administrator's password set with "also revoke API keys" (rule 11). (src: backend/internal/database/userstore/userstore.go#Store.AdminSetPassword)
+  `key_revocation_reason` (`role_change`, `disabled`, `deleted`, `password_reset` from an administrator's password set with "also revoke API keys", rule 11, or
+  `upgrade` from the migration). (src: backend/internal/database/userstore/userstore.go#Store.AdminSetPassword)
 - A connection revocation entry built by `connection.UserRevokedEntry`: action
   `connections_revoked` on entity type `user`, with `connections_revoked` (the count) and
   `connection_reason` in `after`; the reasons are those of rule 11, and
@@ -322,15 +308,15 @@ The Disable confirmation on the user page names how many keys go; see
 
 ## Security notes
 
-- A key whose scopes all fit the ceiling of the new role survives a role change. It
-  belongs to a person who still holds that role (rule 3). (spec: DESIGN.md, section "A credential's life follows its owner's (C-03, F5)")
+- On a change to a role with a non-empty ceiling, a key whose scopes all fit that
+  ceiling survives; it belongs to a person who still holds that role. A change to the
+  requester role deletes every key (rules 3 and 4). (spec: DESIGN.md, section "A credential's life follows its owner's (C-03, F5)")
 - Revoking rather than leaving keys inert means a re-enabled account does not get back a
   key it held when it was disabled or deleted; a key made after it is enabled again is
   not affected by these statements. (spec: DESIGN.md, section "A credential's life follows its owner's (C-03, F5)")
 - Decision record: [[adr-0009-credentials-follow-owner]]; the epoch is
   [[adr-0007-security-epoch]].
 
-> [!question] [[adr-0009-credentials-follow-owner]] says that a change to the `user` role "deletes every key that holds a scope outside the `user` ceiling; a key with no scopes stays", and that the role-change deletion applies "only when the role really changes". The statement deletes every key when the ceiling is empty (rule 3), so a key with no scopes goes on a change to the requester role, and the statement also runs when the account already holds the role it is set to. The same ADR's later bullet says "a change to the requester role (whose ceiling is empty) deletes every key". (src: backend/queries/users.sql:449) (test: backend/internal/database/userstore/key_lifecycle_test.go#TestSetRole_DemotionRevokesKeysOutsideTheRole)
 
 ## Tests that pin it
 

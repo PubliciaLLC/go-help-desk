@@ -150,10 +150,15 @@ its memory of refusals in process memory only (rules 10 and 11).
     `Secure` when `BASE_URL` starts with `https://`. `SameSite=Lax` stops other sites
     but not other origins of the same site, which the origin guard covers; state
     changes are not made on `GET` (the MFA enrolment start is a `POST` for this
-    reason). The state-changing routes this note read are `POST`, `PUT`, `PATCH` or
-    `DELETE` routes. One `GET` route with a side effect was found while reading: `GET /auth/oidc/login` adds an OIDC
-    state value to the visitor's session. It adds to the session and does not replace it,
-    so it cannot sign anyone out. (src: backend/cmd/server/main.go#run) (src: backend/internal/domain/auth/sessionkeys.go#SecureCookies) (src: backend/internal/server/routes.go#Server.meRouter) (src: backend/internal/server/handler_oidc.go#Server.handleOIDCLogin) (spec: DESIGN.md, section "One request policy")
+    reason), except four `GET` routes that the sign-in flows need. `GET /api/v1/auth/oidc/login`
+    adds an OIDC state value to the visitor's session; it adds to the session and does not
+    replace it, so it cannot sign anyone out (`Server.handleOIDCLogin`). `GET /api/v1/auth/saml/login`
+    starts the SAML flow (`Server.handleSAMLLogin`). `GET /api/v1/auth/oidc/callback`
+    (`Server.handleOIDCCallback`) and `GET /api/v1/auth/saml/complete` (`Server.handleSAMLComplete`)
+    sign in and write a session. Each of the four is defended by its own state, nonce or
+    hand-over check, not by the origin guard. The state-changing routes this note read are
+    `POST`, `PUT`, `PATCH` or `DELETE` routes, and no other `GET` route changes state.
+    (src: backend/cmd/server/main.go#run) (src: backend/internal/domain/auth/sessionkeys.go#SecureCookies) (src: backend/internal/server/routes.go#Server.meRouter) (src: backend/internal/server/handler_oidc.go#Server.handleOIDCLogin) (src: backend/internal/server/handler_auth.go#Server.handleSAMLLogin) (src: backend/internal/server/handler_oidc.go#Server.handleOIDCCallback) (src: backend/internal/server/handler_auth.go#Server.handleSAMLComplete) (spec: DESIGN.md, section "One request policy")
 
 > [!question] No test pins this.
 
@@ -211,15 +216,15 @@ its memory of refusals in process memory only (rules 10 and 11).
 22. The passkey registration-finish and sign-in-finish handlers read the body through
     `capPasskeyBody`: a 64 KiB cap with `413 too_large` "request body is too large"
     (not `request_too_large`), `400 bad_request` for a read error, and no media-type
-    check; the WebAuthn library then parses it. (src: backend/internal/server/handler_passkeys.go#capPasskeyBody) (src: backend/internal/server/handler_passkeys.go#maxPasskeyBody)
+    check; the WebAuthn library then parses it. The cap and the 413 are pinned by
+    `TestPasskeyFinish_BodyCapIs64KiB` (test: backend/internal/server/passkey_finish_faults_test.go#TestPasskeyFinish_BodyCapIs64KiB), which checks only that the body contains `too_large`, so it does not tell `too_large` from `request_too_large`. (src: backend/internal/server/handler_passkeys.go#capPasskeyBody) (src: backend/internal/server/handler_passkeys.go#maxPasskeyBody)
 
 > [!question] DESIGN.md's "One request policy" section says "One function in `respond.go`
 > reads every JSON request body". The passkey finish bodies are JSON and are read by
 > `capPasskeyBody`, with a different size, a different 413 code and no `Content-Type`
 > check; the test allow-list records this as deliberate. DESIGN.md's "REST API" section
 > does record the passkey cap (`413 too_large`), so the spec's own sections disagree. The
-> RFC 7591 registration body is JSON too and is read by `readRegistration` (rule 21). No
-> test pins the `too_large` code. (spec: DESIGN.md, section "One request policy") (src: backend/internal/server/handler_passkeys.go#capPasskeyBody)
+> RFC 7591 registration body is JSON too and is read by `readRegistration` (rule 21). (spec: DESIGN.md, section "One request policy") (src: backend/internal/server/handler_passkeys.go#capPasskeyBody)
 
 ### One error shape
 
@@ -266,9 +271,7 @@ its memory of refusals in process memory only (rules 10 and 11).
 8. A JSON body nested 200,000 levels deep: `400 bad_request` "invalid JSON", not a
    stack overflow or a 500. (test: backend/internal/server/respond_decode_test.go#TestDecodeJSON_Refusals)
 9. `Authorization: apikey x` (lower case) with a session cookie: the scheme does not
-   match `ApiKey `, so the session is read and the key is not. (src: backend/internal/middleware/auth.go#hasExplicitCredential)
-
-> [!question] No test pins this.
+   match `ApiKey `, so the session is read and the key is not. (src: backend/internal/middleware/auth.go#hasExplicitCredential) (test: backend/internal/middleware/auth_test.go#TestSessionAuth_KeyHeaderWins)
 
 ## Flows
 
