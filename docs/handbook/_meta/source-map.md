@@ -320,7 +320,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/server/handler_passkeys.go` | [[local-auth-and-passwords]], [[mfa-totp]], [[passkey-required-roles]], [[passkeys]], [[request-policy]] |
 | `backend/internal/server/handler_password_reset.go` | [[local-auth-and-passwords]] |
 | `backend/internal/server/handler_post_upgrade.go` | [[post-upgrade-wizard]] |
-| `backend/internal/server/handler_proof_convert.go` | [[copy-recipients]], [[local-auth-and-passwords]], [[oidc]], [[saml]] |
+| `backend/internal/server/handler_proof_convert.go` | [[copy-recipients]], [[local-auth-and-passwords]], [[oidc]], [[saml]], [[self-service-signup]] |
 | `backend/internal/server/handler_reauth.go` | [[fresh-proof-reauth]] |
 | `backend/internal/server/handler_reports.go` | [[kpi-reports]] |
 | `backend/internal/server/handler_setup.go` | [[local-auth-and-passwords]], [[secrets-and-crypto]], [[setup-and-first-run]] |
