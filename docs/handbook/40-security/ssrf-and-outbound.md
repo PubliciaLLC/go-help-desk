@@ -4,7 +4,7 @@ type: note
 area: security
 owner_area: security
 status: draft
-verified_at: f214aec8e7221b64a4d263775b059bbeebf9ad4b
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/safehttp/**
@@ -111,7 +111,7 @@ connections ([[secrets-and-crypto]]).
     timeout and a 4 MiB body cap, and the save handler tells the administrator only
     that the metadata could not be loaded, not the fetch error. (src: backend/internal/domain/auth/saml.go#fetchIdPMetadata) The same rule is pinned for SAML by `TestSaveSAMLConfig_MetadataFailureIsNotEchoed` in `handler_admin_saml_spcert_test.go`. (src: backend/internal/domain/auth/saml.go#maxMetadataBytes) (src: backend/internal/server/handler_admin_sso.go#Server.handleSaveSAMLConfig) (spec: DESIGN.md, section "Other protections") (spec: DESIGN.md, section "Small items")
 11. A load that an administrator chose fetches the URL as given. A save refuses a URL that
-    is not `https` (rule 30 of the SAML handbook page), before anything is fetched. On every load (a
+    is not `https` (`metadataURLRefusal`, answered `400 invalid_url`; see [[saml]]), before anything is fetched. On every load (a
     save, the `PATCH /admin/settings` reload, the hourly refresh and start-up), an `https` URL
     refuses a redirect away from `https` or past 10 redirects, so an `https` URL that redirects to
     `http` is not loaded and SAML stays off until the redirect stops or an administrator fixes the URL (the upgrade note
@@ -153,10 +153,10 @@ connections ([[secrets-and-crypto]]).
     (`smtpTimeout`), and TLS is at least 1.2. (src: backend/internal/server/notify/email.go#smtpTimeout) (src: backend/internal/server/notify/email.go#sendMail) (src: backend/internal/server/notify/email.go#isPrivateIP)
 
 > [!question] The package comment at the top of `safehttp.go` says "Webhook targets, SAML
-> metadata URLs and the OIDC issuer are all fetched ... Without a guard that is a request
-> forgery primitive", which reads as if all three use it. The code and DESIGN.md agree that
-> only webhooks do (rules 7, 10 and 12); the package comment is out of date.
-> (src: backend/internal/safehttp/safehttp.go#Client)
+> metadata URLs and the OIDC issuer are all fetched by the server from a URL someone typed
+> into an admin form. Without a guard that is a request forgery primitive". The only caller
+> of `safehttp.Client` is the webhook dispatcher (rule 7); the SAML and OIDC fetches are not
+> address-guarded (rules 10 and 12). (src: backend/internal/safehttp/safehttp.go#Client) (src: backend/internal/server/notify/webhook.go#NewWebhookDispatcher)
 
 ## Edge cases
 
@@ -265,7 +265,3 @@ Not applicable here: webhook delivery results are recorded by the webhook featur
 - [ ] C10 open questions flagged
 - [ ] C11 the refused ranges, the client settings and every outbound client's bounds are stated here
 - [ ] A rebuild answers: a hook at `http://127.0.0.1` is refused on save and at delivery; a redirect is not followed; a hook whose name resolves to `10.0.0.5` never connects; SAML metadata on a private address still loads
-
-## Open questions
-
-> [!question] See the callout under rule 16.
