@@ -43,7 +43,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/database/*store/**` | [[pkg-database-stores]] |
 | `backend/internal/database/adminstore/**` | [[data-instance-and-misc]], [[pkg-admin]], [[settings-keys]], [[settings]] |
 | `backend/internal/database/adminstore/adminstore.go` | [[saml]], [[secrets-and-crypto]] |
-| `backend/internal/database/atreststore/**` | [[data-instance-and-misc]] |
+| `backend/internal/database/atreststore/**` | [[data-instance-and-misc]], [[settings-keys]] |
 | `backend/internal/database/atreststore/open.go` | [[adr-0031-secrets-sealed-under-session-secret]], [[rebuild-guide]], [[secrets-and-crypto]] |
 | `backend/internal/database/atreststore/ops.go` | [[secrets-and-crypto]] |
 | `backend/internal/database/auditstore/**` | [[audit]], [[data-audit]], [[pkg-audit]] |
@@ -110,7 +110,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/database/migrations/000076_mcp_connections.up.sql` | [[data-mcp-connections]] |
 | `backend/internal/database/migrations/000077_totp_last_step.up.sql` | [[secrets-and-crypto]] |
 | `backend/internal/database/migrations/000078_secrets_at_rest.up.sql` | [[adr-0031-secrets-sealed-under-session-secret]], [[secrets-and-crypto]] |
-| `backend/internal/database/migrations/000079_ticket_ccs.up.sql` | [[copy-recipients]] |
+| `backend/internal/database/migrations/000079_ticket_ccs.up.sql` | [[copy-recipients]], [[data-attachments]] |
 | `backend/internal/database/outboxstore/**` | [[data-notifications]], [[notifications-and-email]] |
 | `backend/internal/database/outboxstore/outboxstore.go` | [[adr-0024-one-event-transactional-outbox]], [[adr-0025-consumer-is-a-channel-row]], [[events-and-outbox]] |
 | `backend/internal/database/passwordresetstore/**` | [[pkg-passwordreset]] |
