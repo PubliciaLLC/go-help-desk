@@ -340,3 +340,7 @@ The Disable confirmation on the user page names how many keys go; see
 - [ ] C10 open questions flagged
 - [ ] C11 the statements' effects, the ceiling, the insert's conditions and the refusal codes are stated here
 - [ ] A rebuild answers: disable deletes every key and connection and enable restores none; demotion keeps only keys within the new ceiling; a key create racing a disable never survives it
+
+## Open questions
+
+None open.
