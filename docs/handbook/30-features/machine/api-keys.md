@@ -86,7 +86,6 @@ Out: the OAuth client credentials and service users ([[oauth-clients-and-service
 19. While a lifetime applies, `expires_at` is required. It must be an RFC 3339 timestamp (`invalid_expires_at` otherwise), later than now (`invalid_expires_at` otherwise, so an instant equal to now is refused), and no later than the lifetime in calendar years from now. The answers are `expires_at_required`, `invalid_expires_at` and `expires_at_too_far`. When the limit is -1, `expires_at` may be omitted, and then the key never expires. A blank string counts as omitted. (src: backend/internal/server/handler_admin_credentials.go#Server.checkKeyExpiry) (test: backend/internal/server/handler_apikey_lifetime_test.go#TestAPIKeyLifetime_TheStringMinusOneIsNotAnExpiry)
 20. The lifetime is checked when a key is created and never when it is used. Lowering the limit leaves existing keys working, and the lists mark them `beyond_limit`. (src: backend/internal/server/handler_admin_credentials.go#Server.checkKeyExpiry) (src: backend/internal/server/handler_admin_credentials.go#beyondLimit) (test: backend/internal/server/handler_apikey_lifetime_test.go#TestAPIKeyLifetime_ExistingKeysKeepWorkingAndAreMarked)
 21. An account holds at most 25 keys. The count includes expired keys. The insert refuses the 26th, and the handler answers `409 too_many_keys`. The count is in the SQL, not in a table constraint, so two creates at the same instant can both pass it. (src: backend/queries/auth.sql:55) (src: backend/internal/domain/auth/apikey.go#MaxKeysPerAccount) (src: backend/internal/server/handler_admin_credentials.go#keyCreateError) (test: backend/internal/database/authstore/create_key_test.go#TestCreateAPIKey_CapAt25)
-   > [!question] No test pins this.
 22. The insert reads the owner's row `FOR SHARE`. It writes the key only while the owner is not disabled, not deleted, not a service account, not a requester, and still holds the role the scopes were checked against. The check and the insert are one statement. Because the owner's row is read `FOR SHARE`, a create that meets a disable, delete or role change already holding that row waits for it and is then refused. The query's comment records the lock order as the creator's row, then the owner's (the planner runs the creator's check as a one-time filter first). When Postgres kills the statement to break a lock cycle, the store runs it again (`dbretry`); a killed statement wrote nothing. Inside a caller's transaction the kill has already aborted that transaction, so the retry fails with it. (src: backend/queries/auth.sql:1) (src: backend/internal/database/authstore/authstore.go#Store.createAPIKey) (test: backend/internal/database/authstore/create_key_deadlock_test.go#TestCreateAPIKeyFromSession_SurvivesADeadlock) (test: backend/internal/database/authstore/create_key_test.go#TestCreateAPIKey_WaitsForConcurrentLifecycleChange)
 23. A session-made key also needs the creator's security epoch to be the one the asking session carries, read `FOR SHARE`. Any change that moves the creator's epoch while the request is in flight (a password reset, a second-factor reset, a disable, a delete or a role change of the creator, among others) refuses the key, and so does a creator row that no longer exists. The handler reads the epoch from the request's session (`askingEpoch`); if the session cannot be read the epoch is 0, which refuses an account whose epoch has ever moved and admits one whose epoch is still 0. (src: backend/queries/auth.sql:1) (src: backend/internal/database/authstore/authstore.go#Store.CreateAPIKeyFromSession) (src: backend/internal/server/handler_admin_credentials.go#Server.issueAPIKey) (src: backend/internal/server/handler_admin_credentials.go#Server.askingEpoch)
 24. A key cannot make a key. Both create routes refuse a machine credential, and the self-service routes refuse it on the whole group. (src: backend/internal/server/routes.go#Server.adminRouter) (src: backend/internal/server/routes.go#Server.meRouter) (test: backend/internal/server/handler_me_apikeys_test.go#TestMeAPIKeys_KeysCannotMintKeys) (test: backend/internal/server/handler_me_machine_test.go#TestMachineCredential_CannotMintABroaderCredential)
@@ -168,12 +167,13 @@ flowchart TD
     B -->|yes| C[cookie ignored]
     C --> D[APIKeyAuth: SHA-256 of the value after ApiKey, look up hashed_token, then the owner]
     D -->|lookup fails| X[500 internal_error, logged; not anonymous]
+    D -->|no key or no owner| N[no actor: the request goes on as anonymous]
     D -->|found| E{now at or after expires_at?}
-    E -->|yes| X
+    E -->|yes| N
     E -->|no| F{owner active?}
-    F -->|no| X
+    F -->|no| N
     F -->|yes| G{owner role ceiling not empty?}
-    G -->|no, requester| X
+    G -->|no, requester| N
     G -->|yes| H[write last_used_at if missing or at least 5 minutes old]
     H --> I[actor: owner id, owner role, MFAPassed, key scopes, Machine, APIKeyID]
     I --> J[ActorLimit for writes, then the route's own checks in its order, then handler]
@@ -311,5 +311,3 @@ The webhook events of a paused hook are in [[webhooks]]. The key's id is what th
 > [!question] DESIGN.md, section "Credential Scopes", says "Listing and revoking stay open to a key on the admin routes". The code needs `credentials:read` to list and `credentials:write` to revoke, so a key without `credentials:write` cannot revoke itself, and a staff key cannot revoke itself at all (its `/me` routes refuse machine credentials). The note follows the code. Which is meant?
 
 `api_keys` has no index on `user_id`, although the cap and every per-account list filter on it (see [[data-credentials]]).
-
-> [!question] DESIGN.md, section "Credential Scopes", says "An administrator's API key gets `403 session_required` on both" create routes. On the administrator route the code answers `403 insufficient_scope` to such a key that lacks `credentials:write` (rule 8). Which is meant?
