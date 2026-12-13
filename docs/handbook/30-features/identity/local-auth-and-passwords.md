@@ -182,12 +182,12 @@ factors ([[mfa-totp]]); the limiter store ([[rate-limits]]).
     20. A refused send leaves the earlier link valid. (src: backend/internal/server/handler_password_reset.go#Server.SendPasswordReset) (src: backend/internal/ratelimit/ratelimit.go#Limiter.AllowOnce) (test: backend/internal/server/handler_password_reset_test.go#TestForgotPassword_AnAccountIsMailedAtMostOncePerBudget) (test: backend/internal/domain/passwordreset/service_test.go#TestSend_AMailFailureIsReturnedForRetry)
 22. The link token is 32 random bytes written as 64 hex characters. Only its SHA-256 is stored, in
     `password_reset_tokens.token_hash`. Issuing a new link for an account replaces the row for that
-    account, so one account holds at most one live link. (src: backend/internal/domain/auth/apikey.go#GenerateToken) (src: backend/internal/domain/auth/apikey.go#HashToken) (src: backend/queries/password_reset.sql:1) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_TheLinkIsStoredHashed) (test: backend/internal/domain/passwordreset/service_test.go#TestSend_MailsALinkWhoseTokenIsStoredHashed)
+    account, so one account holds at most one live link. (src: backend/internal/domain/auth/apikey.go#GenerateToken) (src: backend/internal/domain/auth/apikey.go#HashToken) (src: backend/queries/password_reset.sql:14) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_TheLinkIsStoredHashed) (test: backend/internal/domain/passwordreset/service_test.go#TestSend_MailsALinkWhoseTokenIsStoredHashed)
 23. The token is made when the mail is sent, not when the request is queued, so the queued row holds no
     token. The mail link is `BASE_URL` followed by `/reset-password?token=`. The link is built from the
     configured base URL, not from the request. (src: backend/internal/domain/passwordreset/service.go#Service.Send) (src: backend/internal/server/notify/email.go#EmailDispatcher.SendPasswordResetEmail) (spec: DESIGN.md, section "Forgot password (#451)")
 24. A link is valid for `passwordreset.TokenTTL`, 30 minutes, judged by the database clock
-    (`expires_at > clock_timestamp()`). It is single use. (src: backend/internal/domain/passwordreset/passwordreset.go#TokenTTL) (src: backend/queries/password_reset.sql:15) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_ALinkWorksOnce) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_ALinkIsGoodForThirtyMinutes)
+    (`expires_at > clock_timestamp()`). It is single use. (src: backend/internal/domain/passwordreset/passwordreset.go#TokenTTL) (src: backend/queries/password_reset.sql:47) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_ALinkWorksOnce) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_ALinkIsGoodForThirtyMinutes)
 25. The reset is `POST /api/v1/auth/reset-password` with `token` and `password`. The order is:
     (1) when password reset is not wired, answer `503 email_not_configured`; (2) count the request
     against the budget `auth:reset-password:<client prefix>` (the sign-in limiter; the prefix is as in
@@ -202,7 +202,7 @@ factors ([[mfa-totp]]); the limiter store ([[rate-limits]]).
     not disabled, not a service account and has a non-empty hash. The link is deleted either way. Then
     `Store.Redeem` sweeps the connections the statement could not see. Then it writes the
     `connections_revoked` entry (rule 27) when the statement and the sweep together removed any. A link
-    that does not work (no row back) answers `422 token_invalid`. (src: backend/internal/server/handler_password_reset.go#Server.handleResetPassword) (src: backend/internal/domain/passwordreset/service.go#Service.Reset) (src: backend/internal/database/passwordresetstore/passwordresetstore.go#Store.Redeem) (src: backend/queries/password_reset.sql:15) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_ARefusedPasswordLeavesTheLinkWorking) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_AWrongTokenForARealAccountChangesNothing) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_EndsEverySessionTheAccountHolds)
+    that does not work (no row back) answers `422 token_invalid`. (src: backend/internal/server/handler_password_reset.go#Server.handleResetPassword) (src: backend/internal/domain/passwordreset/service.go#Service.Reset) (src: backend/internal/database/passwordresetstore/passwordresetstore.go#Store.Redeem) (src: backend/queries/password_reset.sql:47) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_ARefusedPasswordLeavesTheLinkWorking) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_AWrongTokenForARealAccountChangesNothing) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_EndsEverySessionTheAccountHolds)
 26. A reset answers `204` with no cookie. The person signs in again, with the new password and any
     second factor. After a successful reset the handler converts the copy-recipient rows that the
     proven address holds into accounts (`convertCopies`, see [[copy-recipients]]). The proven address is
@@ -213,7 +213,7 @@ factors ([[mfa-totp]]); the limiter store ([[rate-limits]]).
     `sessions_revoked: true` and no actor, after the transaction. A failure to write that entry is logged
     and not reported to the caller. (src: backend/internal/database/passwordresetstore/passwordresetstore.go#Store.Redeem) (src: backend/internal/domain/passwordreset/service.go#Service.writeAudit) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_IsRecordedInTheAuditTrail) (test: backend/internal/domain/passwordreset/service_test.go#TestReset_ALostAuditEntryDoesNotUndoTheReset)
 28. Reset does not work for an account with an empty hash, because the statement requires `password_hash <> ''`.
-    The link is spent and nothing changes. (src: backend/queries/password_reset.sql:15) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_ALinkForALocalAccountWithNoPasswordDoesNothing) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_ALinkForAnAccountThatLostItsPasswordDoesNothing)
+    The link is spent and nothing changes. (src: backend/queries/password_reset.sql:57) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_ALinkForALocalAccountWithNoPasswordDoesNothing) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_ALinkForAnAccountThatLostItsPasswordDoesNothing)
 29. Change password is `PATCH /api/v1/me/password` with `current_password` and `new_password`. The
     route is behind `DenyMachineCredentials` and `RequireMFAOrPasswordChange`, so an API key cannot
     use it and a session that has not passed MFA is refused `403 mfa_required`, except a session whose sign-in
@@ -263,7 +263,7 @@ factors ([[mfa-totp]]); the limiter store ([[rate-limits]]).
 36. `unlock` does not touch the sign-in failure counter. The counter ends within a minute on its own. (src: backend/cmd/server/unlock.go#unlock) (src: backend/queries/users.sql:145)
 37. `GET /api/v1/setup/status` answers `{needed, token_required}`. `POST /api/v1/setup` answers `409
     already_configured` once any user row exists, and a disabled or deleted row counts. The check counts all
-    rows (`CountAllUsers`). (src: backend/internal/server/handler_setup.go#Server.handleSetupStatus) (src: backend/internal/server/handler_setup.go#Server.handleSetup) (src: backend/queries/users.sql:557) (test: backend/internal/server/setup_closed_test.go#TestSetup_StaysClosedWhenEveryAccountIsGone)
+    rows (`CountAllUsers`). (src: backend/internal/server/handler_setup.go#Server.handleSetupStatus) (src: backend/internal/server/handler_setup.go#Server.handleSetup) (src: backend/queries/users.sql:570) (test: backend/internal/server/setup_closed_test.go#TestSetup_StaysClosedWhenEveryAccountIsGone)
 38. When `SETUP_TOKEN` is set, a request without the matching token answers `403 setup_token_invalid`.
     The token is compared as SHA-256 digests in constant time, after the `409` check. (src: backend/internal/server/handler_setup.go#setupTokenMatches) (test: backend/internal/server/setup_atomic_test.go#TestSetup_TokenIsCheckedAfterThe409) (test: backend/internal/server/setup_atomic_test.go#TestSetup_TokenRequiredWhenConfigured)
 39. Setup checks, in this order: the account exists (`409 already_configured`, rule 37); the token
@@ -293,9 +293,9 @@ factors ([[mfa-totp]]); the limiter store ([[rate-limits]]).
 4. A correct password after the budget is spent still signs in, and clears the counter. (test: backend/internal/server/handler_auth_ratelimit_test.go#TestLoginThrottle_CannotLockAUserOutOfTheirOwnAccount)
 5. A case or padding variant of the address shares one budget, because the key is normalised. (test: backend/internal/server/handler_auth_ratelimit_test.go#TestLoginThrottle_CannotLockAUserOutOfTheirOwnAccount)
 6. A link requested for a disabled account is not mailed. A link already mailed still spends when the
-   account is disabled later, and changes nothing (src: backend/queries/password_reset.sql:15). (test: backend/internal/domain/passwordreset/service_test.go#TestSend_DecidesAtSendTime)
+   account is disabled later, and changes nothing (src: backend/queries/password_reset.sql:47). (test: backend/internal/domain/passwordreset/service_test.go#TestSend_DecidesAtSendTime)
 7. A reset link used after a second link was issued: the second link replaced the row, so the first is
-   refused as `token_invalid`. (src: backend/queries/password_reset.sql:1)
+   refused as `token_invalid`. (src: backend/queries/password_reset.sql:14)
    > [!question] No test pins the replaced-link outcome directly. The behaviour follows from the `ON CONFLICT (user_id)` upsert; confirm by test.
 8. A correct password for a hash below the cost, after the grace period, for a staff member: `403
    password_reset_required`, and a link is queued if email is on. (test: backend/internal/domain/user/password_expiry_test.go#TestVerifyPasswordForSignIn_StaffAndRequestersAreStillRefused)
@@ -353,7 +353,7 @@ stateDiagram-v2
     Replaced --> [*]: 422 token_invalid for the old link
 ```
 
-Life of a reset link. The request does no lookup; the worker decides at send time. (src: backend/internal/domain/passwordreset/service.go#Service.Send) (src: backend/queries/password_reset.sql:15)
+Life of a reset link. The request does no lookup; the worker decides at send time. (src: backend/internal/domain/passwordreset/service.go#Service.Send) (src: backend/queries/password_reset.sql:47)
 
 ## Interfaces
 
