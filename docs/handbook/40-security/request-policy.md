@@ -147,18 +147,27 @@ its memory of refusals in process memory only (rules 10 and 11).
 ### Why there is no CSRF token
 
 13. The session cookie is `HttpOnly`, `SameSite=Lax`, path `/`, lives 7 days, and is
-    `Secure` when `BASE_URL` starts with `https://`. `SameSite=Lax` stops other sites
-    but not other origins of the same site, which the origin guard covers; state
-    changes are not made on `GET` (the MFA enrolment start is a `POST` for this
-    reason), except four `GET` routes that the sign-in flows need. `GET /api/v1/auth/oidc/login`
+    `Secure` when `BASE_URL` starts with `https://` (test: backend/internal/domain/auth/sessionkeys_test.go#TestSecureCookies) (test: backend/internal/database/sessionstore/cookie_attributes_test.go#TestCookie_CarriesTheConfiguredAttributes). `SameSite=Lax` stops other sites
+    but not other origins of the same site, which the origin guard covers. The
+    state-changing routes this note read are `POST`, `PUT`, `PATCH` or `DELETE` routes,
+    except the four `GET` routes that the sign-in flows need, and `GET /oauth/authorize`
+    (below). `GET /api/v1/auth/oidc/login`
     adds an OIDC state value to the visitor's session; it adds to the session and does not
     replace it, so it cannot sign anyone out (`Server.handleOIDCLogin`). `GET /api/v1/auth/saml/login`
     starts the SAML flow (`Server.handleSAMLLogin`). `GET /api/v1/auth/oidc/callback`
     (`Server.handleOIDCCallback`) and `GET /api/v1/auth/saml/complete` (`Server.handleSAMLComplete`)
     sign in and write a session. Each of the four is defended by its own state, nonce or
-    hand-over check, not by the origin guard. The state-changing routes this note read are
-    `POST`, `PUT`, `PATCH` or `DELETE` routes, and no other `GET` route changes state.
+    hand-over check, not by the origin guard. `GET /oauth/authorize` stores a pending
+    connect request (capped per client and address) and sets the binding cookie that the
+    consent `POST` checks (src: backend/internal/server/oauth_authorize.go#Server.handleConnectionAuthorize)
+    (src: backend/internal/domain/connection/service.go#Service.storeRequest)
+    (test: backend/internal/server/oauth_authorize_test.go#TestAuthorize_PendingRequestStoredAndCookieSet).
+    The verify-email lookup `GET /api/v1/auth/verify-email` also spends the `verify-email:`
+    budget (test: backend/internal/server/addr_bucket_test.go#TestAddressBudgets_CountAnIPv6ClientByIts64).
     (src: backend/cmd/server/main.go#run) (src: backend/internal/domain/auth/sessionkeys.go#SecureCookies) (src: backend/internal/server/routes.go#Server.meRouter) (src: backend/internal/server/handler_oidc.go#Server.handleOIDCLogin) (src: backend/internal/server/handler_auth.go#Server.handleSAMLLogin) (src: backend/internal/server/handler_oidc.go#Server.handleOIDCCallback) (src: backend/internal/server/handler_auth.go#Server.handleSAMLComplete) (spec: DESIGN.md, section "One request policy")
+
+13a. The MFA enrolment start is a `POST` (`Post("/mfa/enroll")`), not a `GET`, so that
+    starting a factor change is not reachable by a `GET`. (src: backend/internal/server/routes.go#Server.meRouter)
 
 > [!question] No test pins this.
 
@@ -367,3 +376,7 @@ entry is written.
 - [ ] C10 open questions flagged
 - [ ] C11 the rule, the canonical form, the message text and every decoder answer are stated here
 - [ ] A rebuild answers: foreign `Origin` 403 before any credential check; `text/plain` JSON 415; 1 MiB 413; unknown field 400 `unknown_field`; neither header passes
+
+## Open questions
+
+Open: the callouts under rules 13a, 20 and 22 and under edge case 7.
