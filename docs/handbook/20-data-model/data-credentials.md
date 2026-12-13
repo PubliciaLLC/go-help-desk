@@ -181,12 +181,11 @@ one whose issuer was later deleted (src: backend/internal/database/migrations/00
      nothing, so the answer is `404 not_found`, the same as for an unknown id
      (src: backend/internal/server/handler_me_apikeys.go#Server.handleDeleteMyAPIKey). A machine
      credential is refused on this route (`DenyMachineCredentials`).
-  2. A session or a key with `credentials:write` revokes any key by id: `DELETE /api/v1/admin/api-keys/{id}`
+  2. A session revokes any key by id; a machine credential with `credentials:write` revokes only the key it authenticated with: `DELETE /api/v1/admin/api-keys/{id}`
      calls `DeleteAPIKey` (src: backend/internal/server/handler_admin_credentials.go#Server.handleDeleteAPIKey).
      The group is behind `RequireResource(credentials)`, which asks for write on a DELETE
      (src: backend/internal/middleware/auth.go#RequireResource). A machine credential may revoke only
      the key it authenticated with. Any other id answers `404 not_found`. Audit `api_key_revoked`.
-     > [!question] The route comment and the guard disagree. The comment above the `/api-keys` routes says "Listing and revoking stay open to a key." The guard asks for `credentials:write` on the DELETE, so a key that holds only `credentials:read` gets `403 insufficient_scope` (src: backend/internal/server/routes.go#Server.adminRouter) (src: backend/internal/middleware/auth.go#RequireResource).
   3. The owner is disabled or soft-deleted: `DisableUserUnlessLastAdmin` and `SoftDeleteUserUnlessLastAdmin`
      delete every key of the account in their own statement (src: backend/queries/users.sql:394) (src: backend/queries/users.sql:431).
      `userstore` then runs `DeleteAllAPIKeysForUser` in a second statement of the same transaction, so a key
@@ -440,8 +439,7 @@ Facts stated above, with no decision taken: `api_keys` has no index on `user_id`
 per-account count and list filter on it (src: backend/queries/auth.sql:59). `authstore.Store.DeleteAllForUser`
 has no caller (src: backend/internal/database/authstore/authstore.go#Store.DeleteAllForUser).
 
-> [!question] DESIGN.md, the "OAuth Clients and Service Users" table, says "Each issuance records `last_used_at`." The code writes it at most once a minute. The comment on `TouchOAuthClient` says: "Throttled to once a minute, so a client that polls for tokens is not a row lock a second; a minute is far finer than anyone reading 'last used' needs. The first use always writes." (src: backend/queries/auth.sql:112) (src: backend/queries/auth.sql:121)
+> [!question] DESIGN.md, the "OAuth Clients and Service Users" table, says "Each issuance records `last_used_at`." The code writes it at most once a minute. The comment on `TouchOAuthClient` reads: "Stamps a client's use: a token was issued to it. Best effort at the caller; the column is only there so an administrator can find an integration nobody uses. clock_timestamp(), not now(): now() is the start of the transaction, and one clock decides (see IssuePasswordResetToken). Throttled to once a minute, so a client that polls for tokens is not a row lock a second; a minute is far finer than anyone reading "last used" needs. The first use always writes." (src: backend/queries/auth.sql:112) (src: backend/queries/auth.sql:121)
 
 > [!question] DESIGN.md, the "OAuth Clients and Service Users" table, gives the service user's address as `oauth-<client id>@service-account.invalid`. The code makes it from `oauth_clients.id`, the row's UUID (src: backend/queries/auth.sql:105), and not from the 16-character public `client_id`.
 
-The disagreement between the route comment and the DELETE guard is under Deletion paths, item 2.
