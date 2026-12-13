@@ -4,7 +4,7 @@ type: chapter
 area: features
 owner_area: security
 status: draft
-verified_at: 886631b18f9ba3a9c5a949dc7a1539b284799d34
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/reputation/**
@@ -86,7 +86,7 @@ application never writes `unavailable` (Rule 12).
 5. The key is trimmed and never returned, logged or wrapped into an error. The settings write-policy marks each key `secret`, so the settings read returns only whether one is stored. (src: backend/internal/domain/admin/service.go#Service.ReputationKey) (test: backend/internal/server/handler_admin_reputation_config_test.go#TestSettings_EveryProviderKeyIsWriteOnly) (test: backend/internal/server/reputation_test.go#TestAddReputation_NeverLogsTheAPIKey)
 6. All of the reputation settings need a session. No machine credential can write them. (src: backend/internal/domain/admin/settings.go#settingPolicy) (test: backend/internal/server/handler_admin_reputation_config_test.go#TestSettings_TheReputationSettingsNeedASession)
 7. `attachment_reputation_refresh` holds `weekly`, `biweekly`, `monthly`, `quarterly` or `never`. The default is `biweekly`, and an unrecognised value reads as `biweekly`. The settings write refuses any other value with 400 `invalid_reputation_refresh`. The intervals are 7, 14, 30 and 90 days, and `never` is 0, which means no automatic re-check. (src: backend/internal/domain/admin/service.go#Service.ReputationRefreshInterval) (src: backend/internal/domain/admin/service.go#Service.ReputationRefresh) (test: backend/internal/server/handler_admin_reputation_refresh_test.go#TestSettings_RefusesAReputationRefreshNobodyRecognises)
-8. The settings `attachment_vt_lookup`, `attachment_vt_api_key`, `attachment_reputation_provider` and `attachment_reputation_api_key` are deprecated. Nothing reads them. (src: backend/internal/domain/admin/settings.go#KeyAttachmentVTAPIKey)
+8. Four beta-only settings keys, `attachment_vt_lookup`, `attachment_vt_api_key`, `attachment_reputation_provider` and `attachment_reputation_api_key`, were added and retired inside 1.3.0, so they never shipped. No Go constant names them and nothing reads them. A settings write that names one answers 400 `unknown_setting`, because the write handler checks each key against the known set. Migration 000080 deletes any stored row for them. (src: backend/internal/database/migrations/000080_retired_beta_keys.up.sql) (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings)
 
 ### Verdicts
 
@@ -254,7 +254,7 @@ None. No MCP tool reads or re-checks a reputation (src: backend/internal/domain/
 | [[settings-keys#attachment_reputation_circl_enabled]] | off | Asks CIRCL. There is no CIRCL key setting. |
 | [[settings-keys#attachment_reputation_refresh]] | `biweekly` | The automatic re-check interval (Rule 7). |
 
-The deprecated keys listed in Rule 8 are not read.
+The four keys retired in 1.3.0 (Rule 8) are not settings. Migration 000080 removes their rows.
 
 Constants in code, not settings: the five-second request deadline, the 15-second and
 three-second client timeouts, the budgets in Rule 39, and the seven-day floor.
@@ -326,7 +326,7 @@ Go, `backend/internal/server/`:
 - [x] C6 Events and audit listed (none; log lines only).
 - [x] C7 UI components named by path.
 - [x] C8 Pinning tests named.
-- [x] C9 Related ADRs: none records a reputation decision. [[adr-0011-rate-limits-in-database]] describes the budget as a courtesy cap on outbound lookups. The KnownMalicious rule has no ADR yet; see the first question.
+- [x] C9 Related ADRs: none records a reputation decision. [[adr-0011-rate-limits-in-database]] describes the budget as a courtesy cap on outbound lookups. The KnownMalicious rule (Rule 21) is in the project's recorded decisions and has no ADR of its own.
 - [x] C10 Open questions flagged.
 - [x] C11 Facts stated in this note.
 - [ ] Feature-specific: the four response mappings in Rules 14 to 20, each with its
@@ -340,7 +340,7 @@ Go, `backend/internal/server/`:
 2. A provider enabled with no key: not asked. (test: backend/internal/server/reputation_multi_test.go#TestAddReputation_AnEnabledProviderWithNoKeyIsNotAsked)
 3. A provider answers 500: `unavailable` for that provider, and the summary shows the other provider. (test: backend/internal/server/reputation_multi_test.go#TestAddReputation_AFailedLookupDoesNotDisplaceARealAnswer)
 4. Every provider fails: summary `unavailable`. (test: backend/internal/server/reputation_multi_test.go#TestAddReputation_EveryProviderFailingReadsAsUnavailable)
-5. A verdict fetched 3 days ago, under the default biweekly interval: served from the cache, no lookup. (src: backend/internal/reputation/service.go#Service.stale) No test pins this exact interval; the rule is pinned by `TestService_AVerdictInsideTheIntervalIsStillTheAnswer`.
+5. A verdict fetched 3 days ago, under the default biweekly interval: served from the cache, no lookup. (src: backend/internal/reputation/service.go#Service.stale) (test: backend/internal/reputation/expiry_test.go#TestService_AVerdictInsideTheIntervalIsStillTheAnswer) The cited test pins the rule for a verdict inside the interval. It does not pin the three-day case with the biweekly setting.
 6. A `detected` verdict is never re-checked, by the render path or by hand. (test: backend/internal/server/reputation_refresh_test.go#TestAddReputation_ADetectionIsNotReChecked)
 7. A manual re-check 3 days after a lookup: 429 `checked_recently` with `Retry-After`. (test: backend/internal/server/handler_attachments_recheck_test.go#TestRecheckReputation_ARefusalSaysWhenItCanBeAskedAgain)
 8. A customer re-check: 403, no budget spent. (test: backend/internal/server/handler_attachments_recheck_test.go#TestRecheckReputation_ACustomerCannotSpendTheAllowance)
@@ -351,10 +351,6 @@ Go, `backend/internal/server/`:
 
 ## Open questions
 
-> [!question] **KnownMalicious is recorded in CLAUDE.md on the v1.3.0-beta line, not on main.** The project's `.claude/CLAUDE.md` at `e732b69b` and at `886631b1` has a bullet, "CIRCL hashlookup's `KnownMalicious` field is read by nothing, on purpose." The `.claude/CLAUDE.md` on the current `main` branch lists four recorded decisions, and this bullet is not among them. The handbook's planned ADR for it is [[adr-0030-circl-known-malicious-unread]]. Should the rule be restored to the instruction file, or is the ADR the record?
-
-> [!question] **Re-check response shape.** The re-check's 200 body is `ticket.Attachment` as stored, without the `quarantined` key, and not the view the list and upload use (src: backend/internal/server/handler_attachments.go#Server.handleRecheckAttachmentReputation). The response is staff-only, so no requester sees it. Is the difference intended?
-
-> [!question] **Failed calls cost budget.** `Spend` runs before the provider call, and a call that fails (a timeout, a 500) keeps its unit. No test pins this. The VirusTotal per-minute bucket is therefore spent by a timed-out request. Is a refund on transport failure wanted?
-
-> [!question] **Budget is per process.** The counts are in memory, so two instances of the server each have a full allowance. The budget's own comment says a restart costs a few lookups. Is that the operator's expected behaviour for multiple replicas?
+- The re-check's 200 body is `ticket.Attachment` as stored. It has no `quarantined` key, and it is not the requester or staff view that the list and upload responses carry (src: backend/internal/server/handler_attachments.go#Server.handleRecheckAttachmentReputation). Only staff and administrators call this route (Rule 52).
+- A call that fails after `Spend` keeps its budget unit, so a timed-out request uses a unit of the VirusTotal per-minute bucket. No test pins this (Rule 42).
+- The budget is in memory and per process. Each server process has its own allowance, and a restart resets it (Rule 39).
