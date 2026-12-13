@@ -4,7 +4,7 @@ type: note
 area: security
 owner_area: security
 status: draft
-verified_at: f214aec8e7221b64a4d263775b059bbeebf9ad4b
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/server/origin_guard.go
@@ -14,6 +14,12 @@ code_sources:
   - backend/internal/server/handler_oauth_token.go
   - backend/internal/server/handler_passkeys.go
   - backend/internal/middleware/auth.go
+  - backend/internal/server/spa.go
+  - backend/internal/server/handler_logo.go
+  - backend/internal/server/handler_site_icon.go
+  - backend/internal/server/oauth_register.go
+  - backend/internal/server/oauth_token.go
+  - backend/internal/server/handler_me_sessions.go
 design_sections:
   - "API hardening (1.3.0): request policy and credential lifecycle"
   - One request policy
@@ -90,7 +96,8 @@ its memory of refusals in process memory only (rules 10 and 11).
 
 4. `POST /api/v1/auth/saml/acs` is the one exemption: an exact comparison of method
    `POST` and path `/api/v1/auth/saml/acs` (`samlACSPath`). A `GET` to that path, a
-   path below it and the sibling `/api/v1/auth/saml/login` are all covered. (src: backend/internal/server/origin_guard.go#samlACSPath) (src: backend/internal/server/origin_guard.go#originGuard.refuses) (test: backend/internal/server/origin_guard_test.go#TestOriginGuard_Allows) (test: backend/internal/server/request_policy_test.go#TestOriginGuard_SAMLACSIsExempt)
+   path below it and the sibling `/api/v1/auth/saml/login` are not exempt: the guard
+   checks them like any other request. (src: backend/internal/server/origin_guard.go#samlACSPath) (src: backend/internal/server/origin_guard.go#originGuard.refuses) (test: backend/internal/server/origin_guard_test.go#TestOriginGuard_Allows) (test: backend/internal/server/request_policy_test.go#TestOriginGuard_SAMLACSIsExempt)
 5. When an `Origin` header is present, on any method, the request passes only if
    there is exactly one `Origin` line and it equals `BASE_URL`'s origin after both are
    put in canonical form; otherwise it is refused. (src: backend/internal/server/mcp_origin.go#originPolicy.allows) (spec: DESIGN.md, section "One request policy") (test: backend/internal/server/origin_guard_test.go#TestOriginGuard_RepeatedOriginIsRefused)
@@ -143,13 +150,12 @@ its memory of refusals in process memory only (rules 10 and 11).
     `Secure` when `BASE_URL` starts with `https://`. `SameSite=Lax` stops other sites
     but not other origins of the same site, which the origin guard covers; state
     changes are not made on `GET` (the MFA enrolment start is a `POST` for this
-    reason). (src: backend/cmd/server/main.go#run) (src: backend/internal/domain/auth/sessionkeys.go#SecureCookies) (src: backend/internal/server/routes.go#Server.meRouter) (spec: DESIGN.md, section "One request policy")
+    reason). The state-changing routes this note read are `POST`, `PUT`, `PATCH` or
+    `DELETE` routes. One `GET` route with a side effect was found while reading: `GET /auth/oidc/login` adds an OIDC
+    state value to the visitor's session. It adds to the session and does not replace it,
+    so it cannot sign anyone out. (src: backend/cmd/server/main.go#run) (src: backend/internal/domain/auth/sessionkeys.go#SecureCookies) (src: backend/internal/server/routes.go#Server.meRouter) (src: backend/internal/server/handler_oidc.go#Server.handleOIDCLogin) (spec: DESIGN.md, section "One request policy")
 
-> [!question] No test was found that walks every `GET` route and proves none of them
-> changes state; rule 13's last clause rests on code comments and per-route choices.
-> One known unauthenticated `GET` with a side effect is `GET /auth/oidc/login`, which
-> adds a state value to the visitor's session (it does not replace it, so it cannot
-> sign anyone out). (src: backend/internal/server/handler_oidc.go#Server.handleOIDCLogin)
+> [!question] No test pins this.
 
 ### The JSON body
 
@@ -183,14 +189,7 @@ its memory of refusals in process memory only (rules 10 and 11).
     non-test files of `internal/server`).
     (src: backend/internal/server/respond.go#decodeOptionalJSON) (src: backend/internal/server/handler_me_sessions.go#Server.handleRevokeMySessions) (src: backend/internal/server/handler_me_sessions.go#Server.handleEndUnverifiedSessions) (test: backend/internal/server/handler_json_hygiene_test.go#TestJSONHygiene_EmptyBodyRoutes) (test: backend/internal/server/handler_me_end_unverified_test.go#TestEndUnverified_BodyIsValidatedAndRefusalsEndNothing)
 
-> [!question] DESIGN.md says "exactly three routes" read an empty body as `{}`
-> (the first three above). The code has two more, `POST /me/sessions/revoke` and
-> `POST /me/sessions/end-unverified`. The doc comment on `decodeOptionalJSON` names the
-> first four and says "only those four", so it is stale. `TestJSONHygiene_EmptyBodyRoutes`
-> probes only the three; `TestEndUnverified_BodyIsValidatedAndRefusalsEndNothing` probes
-> the empty body of `end-unverified`. DESIGN.md's section "Connections die with the owner's
-> authority, and with recovery" also gives `POST /me/sessions/revoke` an optional body,
-> so the two DESIGN.md sections disagree; the code matches the later one. (spec: DESIGN.md, section "One request policy") (src: backend/internal/server/respond.go#decodeOptionalJSON)
+> [!question] DESIGN.md's section "One request policy" says a body is refused "except on exactly three routes, which read it as `{}`". The code reads an empty body as `{}` on five routes (rule 20). The doc comment on `decodeOptionalJSON` lists four routes. DESIGN.md's section "Connections die with the owner's authority, and with recovery" gives `POST /me/sessions/revoke` an optional body. `TestJSONHygiene_EmptyBodyRoutes` probes three routes; `TestEndUnverified_BodyIsValidatedAndRefusalsEndNothing` probes the empty body of `POST /me/sessions/end-unverified`. (spec: DESIGN.md, section "One request policy") (spec: DESIGN.md, section "Connections die with the owner's authority, and with recovery") (src: backend/internal/server/respond.go#decodeOptionalJSON)
 
 21. A source scan fails the build when a function in `internal/server` reads a request
     body (`Body`, `ParseForm`, `ParseMultipartForm`, `FormValue`, `PostFormValue`,
@@ -262,14 +261,14 @@ its memory of refusals in process memory only (rules 10 and 11).
    checked before the decoder reads past the cap (a body of over 1 MiB of leading
    white space would be `413`). (src: backend/internal/server/respond.go#readJSON)
 
-> [!question] No test pins edge case 7's order of checks.
+> [!question] No test pins this.
 
 8. A JSON body nested 200,000 levels deep: `400 bad_request` "invalid JSON", not a
    stack overflow or a 500. (test: backend/internal/server/respond_decode_test.go#TestDecodeJSON_Refusals)
 9. `Authorization: apikey x` (lower case) with a session cookie: the scheme does not
    match `ApiKey `, so the session is read and the key is not. (src: backend/internal/middleware/auth.go#hasExplicitCredential)
 
-> [!question] No test pins edge case 9.
+> [!question] No test pins this.
 
 ## Flows
 
@@ -330,7 +329,7 @@ entry is written.
   (spec: DESIGN.md, section "One request policy")
 - Duplicate JSON keys are not detected (the last wins), and keys match declared fields
   without regard to case, with Unicode folding. Only declared fields can match. DESIGN
-  records this as known and not fixed. (spec: DESIGN.md, section "One request policy")
+  records this as known and not fixed. (src: backend/internal/server/respond.go#readJSON) (spec: DESIGN.md, section "One request policy")
 - A wrong `BASE_URL` locks browsers out of sign-in and setup; nothing inside the
   application can fix it. That is why the refusal, the log, the start-up line and the
   security warning all name both origins.
@@ -365,9 +364,3 @@ entry is written.
 - [ ] C10 open questions flagged
 - [ ] C11 the rule, the canonical form, the message text and every decoder answer are stated here
 - [ ] A rebuild answers: foreign `Origin` 403 before any credential check; `text/plain` JSON 415; 1 MiB 413; unknown field 400 `unknown_field`; neither header passes
-
-## Open questions
-
-> [!question] The DESIGN.md "exactly three" empty-body routes and the passkey body
-> reader are recorded under rules 20 and 22. Which is meant in each case is the
-> owner's call.
