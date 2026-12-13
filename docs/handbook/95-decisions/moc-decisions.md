@@ -3,7 +3,7 @@ title: Decisions
 type: moc
 area: decisions
 status: draft
-verified_at: e732b69b64130313d8a4959069e1ff855a217956
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 aliases: []
 ---
@@ -24,7 +24,7 @@ Every note below is listed in [[note-inventory]].
 | ADR-0005 | Account-recovery audit entries are written after the change, best effort and detached | Proposed | 2026-09-28 (decider not recorded) | backend, users, audit |
 | ADR-0006 | Browser sessions are rows in Postgres, not self-contained tokens | Proposed | 2026-09-13 (decider not recorded) | security, sessions |
 | ADR-0007 | Each account has a security epoch, and a session minted under an older epoch is dead | Proposed | 2026-11-30 (decider not recorded) | security, sessions |
-| ADR-0008 | Issued bearer secrets are random and stored as a hash, with two exceptions | Proposed | 2026-04-10 for API keys (decider not recorded) | security, credentials |
+| ADR-0008 | Issued bearer secrets are random and stored as a hash, with three exceptions | Proposed | 2026-04-10 for API keys (decider not recorded) | security, credentials |
 | ADR-0009 | A credential lives only as long as its owner's authority, ended in the same statement | Proposed | owner approval 2026-11-26 (owner, per DESIGN); first in source 2026-11-28 | security, keys, connections |
 | ADR-0010 | Making a credential needs a proof of identity from the last 15 minutes; disabling an account never does | Proposed | 2026-11-28 (decider not recorded) | security, step-up |
 | ADR-0011 | Every rate limit on a client counts in Postgres, per key window, and fails closed | Proposed | 2026-11-11 (decider not recorded) | backend, rate limits |
@@ -47,7 +47,7 @@ Every note below is listed in [[note-inventory]].
 | ADR-0028 | Existing behaviour does not change; a security fix that must break it is recorded as a breaking change | Proposed | not recorded; decider not recorded | backend, compatibility |
 | ADR-0029 | The last-administrator guard counts administrators, not the ways they sign in | Proposed | 2026-09-26 (CLAUDE.md bullet, commit 2da52897; decider not recorded) | security, users, sign-in |
 | ADR-0030 | CIRCL's KnownMalicious field and hashlookup:trust are not read, and CIRCL never returns a detection | Proposed | 2026-09-24 (CLAUDE.md bullet, commit 6e05b818; decider not recorded) | security, reputation |
-| ADR-0031 | Stored secrets are sealed under SESSION_SECRET, and the server refuses to start with a key that cannot open them | Proposed | not recorded (first in source 8fddedfc; owner ruling quoted in DESIGN) | security, secrets |
+| ADR-0031 | Stored secrets are sealed under SESSION_SECRET, and the server refuses to start with a key that cannot open them | Proposed | 2026-12-06 (first in source 8fddedfc; no owner ruling in the repository) | security, secrets |
 
 The date column says where each date comes from. A plain date is the day the decision first appears in source, not the day it was taken; the ADR body names the commit. A date marked DESIGN is a day that `docs/DESIGN.md` states for that decision: ADR-0022 (issue #468), ADR-0024 (the owner's goal and ruling) and ADR-0026 (the owner's access rule). ADR-0009's approval date is DESIGN's too. "Not recorded" means the ADR body gives no day: DESIGN states none, and the ADR does not name a first commit. For ADR-0023, DESIGN says only "Decided in #349". For two of these a first commit exists in git and the ADR body does not yet carry it: the per-channel outbox rows of ADR-0025 first appear in commit cbe98585 (2026-10-16, #510), and the "No breaking changes" rule of ADR-0028 first appears in `.claude/CLAUDE.md` in commit 1760c785 (2026-04-11). The table has no decided-by column. The decider is in each row's date cell: the cell names the owner where the ADR body cites an owner ruling, and says "decider not recorded" where it does not. The owner rulings are ADR-0009, ADR-0013 (the principle), ADR-0020, ADR-0021, ADR-0024 and ADR-0026 (the access rule). Each ADR body says who decided.
 
@@ -60,7 +60,7 @@ The date column says where each date comes from. A plain date is the day the dec
 - [[adr-0005-account-audit-best-effort]]: Account-recovery audit entries are written after the change, best effort and detached.
 - [[adr-0006-sessions-are-server-rows]]: Browser sessions are rows in Postgres, not self-contained tokens.
 - [[adr-0007-security-epoch]]: Each account has a security epoch, and a session minted under an older epoch is dead.
-- [[adr-0008-secrets-stored-as-hashes]]: Issued bearer secrets are random and stored as a hash, with two exceptions.
+- [[adr-0008-secrets-stored-as-hashes]]: Issued bearer secrets are random and stored as a hash, with three exceptions.
 - [[adr-0009-credentials-follow-owner]]: A credential lives only as long as its owner's authority, ended in the same statement.
 - [[adr-0010-fresh-proof-for-credentials]]: Making a credential needs a proof of identity from the last 15 minutes; disabling an account never does.
 - [[adr-0011-rate-limits-in-database]]: Every rate limit on a client counts in Postgres, per key window, and fails closed.
@@ -89,11 +89,11 @@ The date column says where each date comes from. A plain date is the day the dec
 
 - File name: `adr-NNNN-slug.md`, with four digits and a short kebab-case slug. Title: `ADR-NNNN: <decision in a few words>`.
 - Numbers run in order of creation and are never reused. A superseded ADR keeps its number.
-- `.claude/CLAUDE.md` at the pinned sha has seven bullets under "Recorded architecture decisions". (The checkout on `main` has only four.) ADR-0001 to ADR-0004 come from bullets 1, 2, 3 and 5 (the fifth is attachments, ADR-0004). Bullet 4 is the `writeAuditEntry` exception, ADR-0005. The last two bullets are ADR-0029 (bullet 6, the last-administrator guard) and ADR-0030 (bullet 7, CIRCL `KnownMalicious`). The next free number is ADR-0031.
+- `.claude/CLAUDE.md` at the pinned sha has seven bullets under "Recorded architecture decisions". (The checkout on `main` has only four.) ADR-0001 to ADR-0004 come from bullets 1, 2, 3 and 5 (the fifth is attachments, ADR-0004). Bullet 4 is the `writeAuditEntry` exception, ADR-0005. The last two bullets are ADR-0029 (bullet 6, the last-administrator guard) and ADR-0030 (bullet 7, CIRCL `KnownMalicious`). ADR-0031 (secrets at rest) does not come from a bullet. The next free number is ADR-0032.
 
 ## Proposed to Accepted
 
-- Every ADR starts Proposed, including the five that come from CLAUDE.md (ADR-0001 to ADR-0005).
+- Every ADR starts Proposed, including the seven that come from CLAUDE.md (ADR-0001 to ADR-0005, ADR-0029 and ADR-0030).
 - Only the owner marks an ADR Accepted. Authors and reviewers never set it.
 - A decision that is later replaced is marked `Superseded by ADR-NNNN` in the old ADR's body, and the new ADR says what it supersedes. A rejected proposal is marked `Rejected`.
 - The note's own status (`draft`, `reviewed`, `verified`) is separate from the decision status in the body.
