@@ -4,7 +4,7 @@ type: adr
 area: decisions
 owner_area: security
 status: draft
-verified_at: 35d81b6a9055b94482a280c846fa433113b0535e
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/queries/users.sql
@@ -31,9 +31,9 @@ aliases: [ADR-0029, last administrator guard, last admin credential guard]
 
 ## Context
 
-Three administrative removals can strand an instance: disabling an administrator, deleting one, or demoting one. Setup does not reopen once any user row exists, so an instance with no active administrator cannot be administered again. DESIGN states this rule and the reason for it. (spec: DESIGN.md, section "User Management (Admin)") The setup gate counts every row, not every live account. (src: backend/queries/users.sql:557) (src: backend/internal/domain/user/service.go#Service.HasUsers)
+Three administrative removals can strand an instance: disabling an administrator, deleting one, or demoting one. Setup does not reopen once any user row exists, so an instance with no active administrator cannot be administered again. DESIGN states this rule and the reason for it. (spec: DESIGN.md, section "User Management (Admin)") The setup gate counts every row, not every live account. (src: backend/queries/users.sql:570) (src: backend/internal/domain/user/service.go#Service.HasUsers)
 
-The guard is three SQL statements. Each one checks the count of other active administrators and writes the change in the same statement. (src: backend/queries/users.sql:308) (src: backend/queries/users.sql:412) (src: backend/queries/users.sql:449) The Go store runs each one in a transaction, with a second key sweep, and writes an audit entry in that transaction when keys were deleted. (src: backend/internal/database/userstore/userstore.go#Store.lifecycleWrite) The read-then-write version was replaced after a measured race that left zero administrators. (src: backend/queries/users.sql:308)
+The guard is three SQL statements. Each one checks the count of other active administrators and writes the change in the same statement. (src: backend/queries/users.sql:308) (src: backend/queries/users.sql:412) (src: backend/queries/users.sql:449) The Go store runs each one in a transaction, with a second sweep of the keys and of the MCP connections the statement could not see, and writes an audit entry in that transaction when keys or connections were deleted. A role change that applies also writes a `user.role_changed` entry there (#737), with the role before and after and counts of the account's copy rows that moved tier; it is written from what the statement itself read, so the lock order is unchanged. (src: backend/internal/database/userstore/userstore.go#Store.lifecycleWrite) The read-then-write version was replaced after a measured race that left zero administrators. (src: backend/queries/users.sql:308)
 
 `.claude/CLAUDE.md` records the guard as a decision, and it names the limit of the guard. The guard "does not cover credentials, and that is correct only while a password is always a way in." (doc: .claude/CLAUDE.md, section "Recorded architecture decisions") DESIGN says the same. (spec: DESIGN.md, section "Passkeys (WebAuthn)")
 
@@ -44,7 +44,7 @@ The guard is three SQL statements. Each one checks the count of other active adm
 
 ### What the guard does not cover
 
-- **Credentials.** The statements do not look at a password, a second factor or a passkey. Removing an administrator's MFA, passkeys or sign-in method is not refused by the guard. The admin MFA and passkey removal routes do not call a guarded statement. (src: backend/queries/users.sql:729) (src: backend/internal/server/handler_admin_passkeys.go#Server.handleAdminDeletePasskey) (src: backend/internal/domain/user/service.go#Service.ResetMFA)
+- **Credentials.** The statements do not look at a password, a second factor or a passkey. Removing an administrator's MFA, passkeys or sign-in method is not refused by the guard. The admin MFA and passkey removal routes do not call a guarded statement. (src: backend/queries/users.sql:742) (src: backend/internal/server/handler_admin_passkeys.go#Server.handleAdminDeletePasskey) (src: backend/internal/domain/user/service.go#Service.ResetMFA)
 - **Federated reachability.** Turning off SAML or OIDC can leave an administrator with no way to sign in. A separate check refuses that settings change. It is not part of the guarded statements. (src: backend/internal/domain/user/sso_guard.go#StrandedAdmins) (src: backend/internal/domain/user/sso_guard.go#ErrWouldOrphanInstance) (src: backend/internal/server/handler_admin_sso_guard.go#Server.refuseIfOrphaning) (spec: DESIGN.md, section "Identity provider lockout guard (#300)")
 - **Console recovery.** The `reset-factors` and `unlock` commands clear factors. `unlock` also sets a generated password on the account and prints it once. Neither calls a guarded statement. (src: backend/cmd/server/resetfactors.go#resetFactors) (src: backend/cmd/server/unlock.go#unlock)
 - **Password removal.** No production path found in the code clears an existing password hash. Every password write takes a hash of a validated password of at least `MinPasswordLength` characters. A row created with no password never had a hash (see the next section). (src: backend/internal/domain/user/service.go#Service.AdminSetPassword) (src: backend/internal/domain/user/service.go#ValidatePassword) (src: backend/internal/domain/user/service.go#MinPasswordLength)

@@ -4,7 +4,7 @@ type: adr
 area: decisions
 owner_area: security
 status: draft
-verified_at: e732b69b64130313d8a4959069e1ff855a217956
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/auth/jwtsecret.go
@@ -48,6 +48,10 @@ The key signs only the OAuth client-credentials JWTs. Browser sessions do not us
 - Deleting the `instance_secrets` row regenerates the key on the next start, and every OAuth client token stops verifying. This ADR does not add a warning for that case. DESIGN does not state one.
 
 > [!question] DESIGN says the key "sits in the same database as session tokens" and calls them more sensitive. The code does not encrypt the key, and it does not restrict the table's read access beyond the database's own roles. Nothing in this note verified a role or grant that limits reads of `instance_secrets`.
+
+## Since then (#729)
+
+#729 seals the other stored secrets under `SESSION_SECRET` (see [[adr-0031-secrets-sealed-under-session-secret]]). DESIGN keeps this key out of that rule and says so in terms: do not seal it the same way. The reasons DESIGN gives are that the server regenerates the key silently when it cannot read it, and that its tokens last one hour. The decision here is unchanged at 8e0829e9. (spec: DESIGN.md, section "Authentication Methods") (src: backend/internal/middleware/auth.go#BearerAuth)
 
 ## Alternatives rejected
 
