@@ -58,8 +58,8 @@ the rate-limit budgets ([[rate-limits]]); the error codes as a list ([[error-cod
 - **Effective**: MCP connections are on. Four things must hold: the connection service is wired,
   `BASE_URL` is usable as an issuer, the administrator's `mcp_connections_enabled` setting is on
   (absent means off), and `mcp_enabled` is on (absent means on). Any one off is "off": every route
-  below answers as if it did not exist, except revoke, which works while connections are off
-  (rule 20). A setting that cannot be read is a fault, not "off": the answer is `500 server_error`
+  below answers as if it did not exist, except authorize, which redirects to `/connect?error=unavailable`
+  (rule 13), and revoke, which works while connections are off (rule 20). A setting that cannot be read is a fault, not "off": the answer is `500 server_error`
   (rule 3). (src: backend/internal/server/mcp_challenge.go#Server.connectionsState) (src: backend/internal/server/connections.go#Server.connectionsEffective) (src: backend/internal/domain/admin/service.go#Service.ReadMCPConnectionsEnabled) (src: backend/internal/domain/admin/service.go#Service.MCPEnabled) (test: backend/internal/server/oauth_faults_test.go#TestOAuth_AnUnreadableConnectionsSwitchIs500)
 - **Issuer**: the origin of `BASE_URL`, lower case, default port dropped, no trailing slash. (src: backend/internal/server/oauth_metadata.go#Issuer)
 - **Public client**: an MCP client registered with no secret; every client of `/oauth/*` is one.
