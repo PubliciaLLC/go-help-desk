@@ -4,7 +4,7 @@ type: chapter
 area: features
 owner_area: backend
 status: draft
-verified_at: f214aec8e7221b64a4d263775b059bbeebf9ad4b
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/mcp/server.go
@@ -94,6 +94,8 @@ Not applicable: the MCP server owns no table. The connection tables are in [[dat
 33. A creation that names another person with `reporter_email` is also limited to 40 an hour per staff member, separately from the account budget. (src: backend/internal/server/handler_tickets.go#onBehalfMailPerHour) (src: backend/internal/server/handler_tickets.go#Server.ResolveOnBehalf) (test: backend/internal/server/handler_create_on_behalf_limit_test.go#TestCreateTicket_OnBehalf_BudgetIsPerStaffMember)
 34. Nothing in MCP accepts a file. `list_attachments` returns metadata only, and no tool reads a file body or starts a reputation lookup. (spec: DESIGN.md, section "MCP Interface") (src: backend/internal/mcp/server.go#Server.handleListAttachments)
 35. `add_reply` with `internal` true asks the capability table (`TicketReplyInternal`) before the ticket is looked up. A caller without it (a requester) gets the tool error "only staff can post internal notes" for any `ticket_id`, one that exists or not, and the ticket is not read. The order is `internal` (parsed), the capability check, then the text format, the body and the ticket lookup. So a malformed `format` or `body` with `internal` true from a requester gets the capability refusal, not the argument error. The reply door asks the capability again. (src: backend/internal/mcp/server.go#Server.handleAddReply) (src: backend/internal/domain/capability/twins.go#Twins) (test: backend/internal/mcp/authz_test.go#TestAddReply_InternalNoteAsksTheCapabilityBeforeTheTicket)
+
+36. MCP has no copy-recipient argument. `create_ticket` takes no copies, so a ticket it files has no copy recipients, and `list_tickets` takes no `relation` argument. The REST refusals of `relation=all` and `relation=cc` (`403 session_required`) therefore do not arise over MCP; they are in [[copy-recipients]]. A copy reaches `get_ticket`, `list_attachments` and `add_reply` through the same access check as REST: `Server.resolveTicket` asks `Service.Access` and takes the viewer the ticket is reached by, which for a copy is its copy view. (src: backend/internal/mcp/server.go#Server.handleCreateTicket) (src: backend/internal/mcp/server.go#Server.handleListTickets) (src: backend/internal/mcp/server.go#Server.resolveTicket) (test: backend/internal/server/ticket_cc_access_test.go#TestMCP_StaffCopyGetsTheCopyView)
 
 ## Edge cases
 
@@ -259,9 +261,9 @@ Each tool call that writes is audited through the door it calls, with the proven
 
 ## Open questions
 
-> [!question] Edge case 12 and edge case 13 have no pinning test: a panic in a tool and a failure from below a tool. The code answers "internal error" and "<op> failed", and marks the call as an error. Should a test pin both answers?
+Edge cases 12 and 13 have no pinning test. A panic in a tool answers "internal error", and a failure from below a tool answers "<op> failed", both marked as an error in the call's log line.
 
-> [!question] The per-account budget counts every MCP POST, so `tools/list` and `initialize` draw on it too. The DESIGN.md rate-limit text says "authenticated writes and MCP calls", which agrees. The ActorLimit comment says "every write". Is counting the list calls intended?
+> [!question] The per-account budget counts every MCP POST, so `tools/list` and `initialize` draw on it too. The ActorLimit comment says "every write" (src: backend/internal/middleware/actorlimit.go#ActorLimit), and the DESIGN.md rate-limit text says "authenticated writes and MCP calls". The note follows the code.
 
 > [!question] DESIGN.md's tool table says `list_categories` is open to "any signed-in user", and the capability table says a guest reads it only while guest submission is on. Over MCP a guest has no session, so the code lists the tool to nobody who is not a requester, staff or administrator. The note follows the code.
 </content>
