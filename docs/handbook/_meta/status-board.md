@@ -28,11 +28,11 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[data-attachments]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[data-audit]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[data-catalogue-and-groups]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
-| [[data-credentials]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
+| [[data-credentials]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[data-custom-fields]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[data-identity-and-sessions]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[data-instance-and-misc]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[data-mcp-connections]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
+| [[data-mcp-connections]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[data-notifications]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[data-sla]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[data-tickets]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
