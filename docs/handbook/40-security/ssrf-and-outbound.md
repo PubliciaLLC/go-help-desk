@@ -265,3 +265,7 @@ Not applicable here: webhook delivery results are recorded by the webhook featur
 - [ ] C10 open questions flagged
 - [ ] C11 the refused ranges, the client settings and every outbound client's bounds are stated here
 - [ ] A rebuild answers: a hook at `http://127.0.0.1` is refused on save and at delivery; a redirect is not followed; a hook whose name resolves to `10.0.0.5` never connects; SAML metadata on a private address still loads
+
+## Open questions
+
+None beyond the callout under the package comment.
