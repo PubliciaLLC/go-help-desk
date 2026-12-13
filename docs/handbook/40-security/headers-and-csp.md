@@ -147,7 +147,7 @@ The CI pipeline does not run this suite. The frontend job in the CI workflow run
 `npm run test:e2e` (the main `e2e/` suite). No workflow file in `.github/workflows/`
 names `e2e:csp`, `e2e-csp` or `playwright.csp`, so the CSP suite runs only when someone
 starts `npm run test:e2e:csp` by hand. The Go test in rule 15 is the only part of the CSP
-proof that CI runs. (src: .github/workflows/ci.yml:79) (src: frontend/package.json)
+proof that CI runs. (src: .github/workflows/ci.yml:79) (src: frontend/package.json:14)
 
 ### What the SPA handler never serves
 
