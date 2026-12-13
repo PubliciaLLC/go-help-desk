@@ -107,7 +107,7 @@ The rules these keys govern are in [[copy-recipients]]. Seven keys, all **sessio
 
 | Key | Type and range | Absent or damaged reads as | Reader |
 |---|---|---|---|
-| `ticket_cc_enabled` | boolean | off (an upgraded install starts with copies off) | `Service.TicketCCEnabled` (`domain/admin/service.go`) |
+| `ticket_cc_enabled` | boolean | off (an upgraded install starts with copies off); refused without email | `Service.TicketCCEnabled` (`domain/admin/service.go`) |
 | `guest_cc_enabled` | boolean, the guest position "Copy recipients only" | off; refused without email | `Service.GuestCCEnabled`, `Service.GuestPosition` |
 | `ticket_cc_attachments_enabled` | boolean, "Allow file uploads from copy recipients" (S8) | off, on every install (absent reads off; setup does not write it) | `Service.TicketCCAttachmentsEnabled` |
 | `ticket_cc_max_per_ticket` | integer 1 to 25 | 10 | `Service.TicketCCMaxPerTicket` |
@@ -137,13 +137,13 @@ The routes that read and write settings are administrator-only. `GET /api/v1/adm
 11. A choice key (a key with a fixed list of values) reports in the dump the value that its reader would use, not the stored bytes. A stored value the list refuses shows as the reader's fallback, or as unset when the setting has no fallback. (src: backend/internal/server/handler_admin_settings.go#choiceSetting.inForce) (src: backend/internal/server/handler_admin_settings.go#choiceSettings) (test: backend/internal/server/handler_admin_settings_choice_test.go#TestSettings_DumpReportsEveryChoiceSettingInForce)
 12. A damaged choice setting does not block a save of other keys. (test: backend/internal/server/handler_admin_settings_choice_test.go#TestSettings_DamagedChoiceSettingDoesNotBlockOtherSaves)
 13. A value the PATCH refuses is refused by name and code, and never silently rewritten to a default. A null, a wrong JSON type and a value outside the list are refused as follows: the ten choice settings (the keys in `choiceSettings`) use the setting's own code; a reputation toggle or key uses `invalid_reputation_config`; `site_short_name` uses `invalid_site_short_name`; the two auto-assign keys use `invalid_auto_assign`; every other checked key uses `bad_request`. Some keys are not type-checked by the PATCH at all, and a wrong type is stored as sent; they are listed under Flows. (src: backend/internal/server/handler_admin_settings.go#refuseChoice) (src: backend/internal/server/handler_admin_settings.go#refuseNullSetting) (src: backend/internal/server/handler_admin_settings.go#unmarshalSetting) (test: backend/internal/server/handler_admin_settings_null_test.go#TestSettings_NullIsRefusedForToggleAddressAndTypes)
-14. Turning on self sign-up or guest submission is refused with `400 email_required` while email is not configured, because the person needs an email to finish. The check compares with the stored value, so a save that leaves an already-on switch alone is not refused. (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (src: backend/internal/domain/admin/service.go#Service.SelfSignupEnabled)
+14. Turning on self sign-up, guest submission, or either copy-recipient switch (`guest_cc_enabled`, `ticket_cc_enabled`) is refused with `400 email_required` while email is not configured, because the person needs an email to finish. The check compares with the stored value, so a save that leaves an already-on switch alone is not refused. (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (src: backend/internal/domain/admin/service.go#Service.SelfSignupEnabled)
 15. Turning on a commercial reputation provider is refused with `400 invalid_reputation_config` unless a key for it is saved in the same write or already stored. CIRCL needs no key and is never refused for that reason. (src: backend/internal/server/handler_admin_settings.go#validateReputationConfig) (src: backend/internal/domain/admin/settings.go#ReputationSettingKeys) (test: backend/internal/server/handler_admin_settings_damaged_test.go#TestSettings_ReputationRefusalsAreUnchanged)
 16. A missing or unreadable `ticket_scope_enforced` reads as off, and a stored value that is not a boolean reads as on. (src: backend/internal/domain/admin/service.go#Service.TicketScopeEnforced) (src: backend/internal/domain/admin/service.go#scopeEnforcedFrom)
 17. Four keys were added and retired inside the 1.3.0 beta and never shipped: `attachment_vt_lookup`, `attachment_vt_api_key`, `attachment_reputation_provider` and `attachment_reputation_api_key`. They are not known keys: PATCH refuses them as `unknown_setting` (rule 3), and the dump does not list them. Migration 000080 deletes any row a beta database holds for them. (src: backend/internal/database/migrations/000080_retired_beta_keys.up.sql:5) (src: backend/internal/domain/admin/settings.go#IsKnownKey)
 18. Only the `audit_mask_requester_names` change is audited by the PATCH handler itself, as `audit_mask_changed` with entity type `setting` and an entity id derived from the key name. The entry is written only when the stored value changed and an audit store is wired. (src: backend/internal/server/handler_admin_audit.go#Server.saveAuditMask) (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings)
 19. The audit-retention value is clamped to 36525 days when read, as well as refused above that when written, so a value that reaches the table by another route cannot wrap the sweep's cutoff. (src: backend/internal/domain/admin/service.go#Service.AuditRetentionDays) (src: backend/internal/domain/admin/settings.go#AuditRetentionMaxDays)
-20. Most readers answer the key's default when a read or a parse fails. The exceptions are listed here so that none is missed: `sla_enabled` and `sla_alerts_enabled` return an error and have no default (the SLA sweep skips its tick); `mcp_enabled` answers true with no row, and returns an error for a stored non-boolean or a read fault; `mcp_connections_enabled` answers false with no row, and returns an error for a stored non-boolean or a read fault; `mcp_connection_redirect_hosts` returns an error on a read fault, so its caller fails closed; `ticket_scope_enforced` reads a stored non-boolean as on, not as its default of off; `attachment_scan_policy` has no fixed default (it is `required` where a scanner address exists, else `off`). (src: backend/internal/domain/admin/service.go#Service.SLAAlertsEnabled) (src: backend/internal/domain/admin/service.go#Service.MCPEnabled)
+20. Most readers answer the key's default when a read or a parse fails. The exceptions are listed here so that none is missed. The sign-in, sign-up and guest readers answer their default for no row or a value that does not parse, and an error for a read fault, so that the caller fails closed: `saml_enabled` (`ReadSAMLEnabled`), `mfa_enabled`, `mfa_enforced_roles` and `passkey_required_roles` (through `MFARequiredFor` and `PasskeyRequiredFor`), `guest_submission_enabled` (`ReadGuestSubmission`), the five switches `guest_submission_enabled`, `guest_cc_enabled`, `ticket_cc_enabled`, `ticket_cc_attachments_enabled` and `guest_attachments_enabled` (`ReadGuestSwitches`), and `allowed_email_domains` (`ReadAllowedEmailDomains`). Then: `sla_enabled` and `sla_alerts_enabled` return an error and have no default (the SLA sweep skips its tick); `mcp_enabled` answers true with no row, and returns an error for a stored non-boolean or a read fault; `mcp_connections_enabled` answers false with no row, and returns an error for a stored non-boolean or a read fault; `mcp_connection_redirect_hosts` returns an error on a read fault, so its caller fails closed; `ticket_scope_enforced` reads a stored non-boolean as on, not as its default of off; `attachment_scan_policy` has no fixed default (it is `required` where a scanner address exists, else `off`). (src: backend/internal/domain/admin/service.go#Service.SLAAlertsEnabled) (src: backend/internal/domain/admin/service.go#Service.MCPEnabled) (src: backend/internal/domain/admin/service.go#Service.ReadSAMLEnabled) (src: backend/internal/domain/admin/service.go#Service.readFlag) (src: backend/internal/domain/admin/service.go#Service.ReadGuestSwitches)
 
 ## Edge cases
 
@@ -270,7 +270,7 @@ Policy and PATCH checks for the attachment keys: (src: backend/internal/server/h
 | `staff_email_activity_override` | `user`, `on` or `off` | `user`. 000052 seeds `off` on an upgraded install | session, shown | `Service.StaffEmailOverrides` | [[notifications-and-email]] |
 | `staff_email_group_override` | `user`, `on` or `off` | `user`. 000052 seeds `off` on an upgraded install | session, shown | `Service.StaffEmailOverrides` | [[notifications-and-email]] |
 | `staff_email_sla_override` | `user`, `on` or `off` | `user`. 000067 seeds `off` on an upgraded install | session, shown | `Service.StaffEmailSLAOverride` | [[notifications-and-email]] |
-| `auto_assign_group_id` | a group UUID, or empty or null to turn it off. An id that is not a UUID, a group that does not exist, and a non-string are refused `invalid_auto_assign` | none: tickets stay unassigned | session, shown | `Service.AutoAssignGroupID` | [[ticket-submission-by-role]] |
+| `auto_assign_group_id` | a group UUID, or empty or null to turn it off. An id that is not a UUID, a group that does not exist, an archived group, and a non-string are refused `invalid_auto_assign` | none: tickets stay unassigned | session, shown | `Service.AutoAssignGroupID` | [[ticket-submission-by-role]] |
 | `auto_assign_user_ids` | JSON array of user UUIDs, each checked by `Server.validateAutoAssign`: an id that is not a UUID, an id with no user, a service account, and a user who is not staff or administrator are refused `invalid_auto_assign`. A disabled account is accepted. Null or `[]` clears it; a string, even `""`, is refused | none | session, shown | `Service.AutoAssignUserIDs`, which drops entries that do not parse | [[ticket-submission-by-role]] |
 | `audit_mask_requester_names` | `admin_log`, `ticket_log` or `everywhere`; anything else is refused | `everywhere` | session, shown | `Service.AuditMaskRequesterNames`; the audit views in `handler_admin_audit.go` | [[audit]] |
 | `audit_retention_days` | integer; 0 or less keeps every entry; above 36525 is refused | `0` (`AuditRetentionForever`), keep forever | step-up, shown | `Service.AuditRetentionDays`, called by the retention sweep in `run` | [[audit]] |
@@ -632,42 +632,44 @@ Caption: the order of checks in `PATCH /admin/settings`, and where each refusal 
 1. `site_name`: the email-size check (edge case 4, `site_name_too_long_for_email`).
 2. `site_short_name`: `invalid_site_short_name` for a non-string or an invalid value.
 3. `guest_submission_enabled`: a null or a non-boolean is `bad_request`.
-4. `self_signup_enabled`, then `guest_submission_enabled`: `email_required` when the value is true, email is off and the stored value is not already true.
-5. `ticket_prefix`: a value that is not a JSON string is `bad_request`; a null, an empty string or a value that fails the rule is `invalid_ticket_prefix`.
-6. `audit_retention_days`: a null or a non-integer is `bad_request`; above 36525 is `bad_request`.
-7. `password_rehash_grace_days`: outside 1 to 365 is `bad_request`.
-8. `closed_reopen_policy`: `invalid_closed_reopen_policy`.
-9. `audit_mask_requester_names`: `invalid_audit_mask_requester_names`.
-10. `staff_can_view_ticket_change_history`, `staff_can_view_follow_audit`, `staff_can_create_api_keys`: a non-boolean or null is `bad_request`.
-11. `update_check_enabled`, `post_upgrade_130_seen`, `sla_alerts_enabled`, `users_show_items`, `guests_show_types`, `guests_show_items`, `mcp_enabled`: a non-boolean or null is `bad_request`.
-12. `mcp_connections_enabled`: a non-boolean or null is `bad_request`; turning it on when `BASE_URL` cannot be the OAuth address is `https_required`. `mcp_connection_redirect_hosts`: a non-array or null is `bad_request`; more than 50 entries, or an entry the allow-list parser refuses, is `bad_request` naming the entry.
-13. `mfa_enabled`, `ticket_scope_enforced`, `sla_enabled`, `self_signup_enabled`, `open_registration_enabled`, `saml_enabled`: a non-boolean or null is `bad_request`.
-14. `reopen_window_days`: a non-integer or null is `bad_request`; negative is `bad_request`.
-15. `mfa_enforced_roles`: a non-array or null is `bad_request`. Names are not checked.
-16. `passkey_required_roles`: a non-array or null is `bad_request`; an entry that is not `admin`, `staff` or `user` is `bad_request`; the self-lockout rule (see its row) is `bad_request`.
-17. `available_queue_roles`: a non-array or null is `bad_request`; an entry other than `admin` or `staff` is `bad_request`.
-18. `reopen_target_status_name`: a non-string or null is `bad_request`.
-19. `api_key_max_lifetime_years`: a non-integer or null is `bad_request`; any value other than 1 to 5 or -1 is `bad_request`.
-20. `attachment_max_mb`: a non-integer or null is `bad_request`; outside 1 to 100 is `bad_request`. If the body omits it, the stored value is the ceiling for the next check.
-21. `guest_attachment_max_mb`: a non-integer or null is `bad_request`; outside 1 to the per-file ceiling of this write is `bad_request`.
-22. `guest_attachment_max_per_ticket` (1 to 50) and `guest_attachment_uploads_per_hour` (1 to 30): a non-integer or null, or an out-of-range value, is `bad_request`.
-23. `guest_attachments_enabled`: a non-boolean or null is `bad_request`.
-24. `attachment_scan_policy`: `invalid_scan_policy` for a null, a non-string or an unknown value.
-25. `attachment_scan_address`: a null is `bad_request`; a non-string is `bad_request`; a string in the wrong form is `invalid_scanner_address`.
-26. `attachment_infected_handling`: `invalid_infected_handling`.
-27. `attachment_mismatch_handling`: `invalid_mismatch_handling`.
-28. The reputation toggles and keys (`attachment_reputation_virustotal_enabled` and its key, then metadefender, polyswarm and circl, in that order): `invalid_reputation_config` for a wrong type, a null, or a provider that is on with no key, checked only for the providers the body names.
-29. `attachment_reputation_refresh`: `invalid_reputation_refresh`.
-30. The four staff email overrides (`staff_email_assigned_override`, `staff_email_activity_override`, `staff_email_group_override`, `staff_email_sla_override`): `invalid_staff_email_override`.
-31. `attachment_allowed_types`: a null or a non-array is `bad_request`; an entry that is a string but fails the pattern is `invalid_allowed_types`; a non-string entry is `bad_request`.
-32. `allowed_email_domains`: when the value is an array of strings, a non-ASCII entry is `invalid_allowed_email_domains`. Any other JSON is not checked.
-33. `auto_assign_group_id` and `auto_assign_user_ids`: `invalid_auto_assign` (see their rows).
-34. The SSO guard (after the per-key checks; see The SSO guard above): `bad_request`.
-35. The scope-enforcement warning: no refusal; the save carries a warning.
+4. `guest_cc_enabled`, `ticket_cc_enabled`, `ticket_cc_attachments_enabled`: a null or a non-boolean is `bad_request`.
+5. `self_signup_enabled`, `guest_submission_enabled`, `guest_cc_enabled`, then `ticket_cc_enabled`: `email_required` when the value is true, email is off and the stored value is not already true.
+6. `ticket_prefix`: a value that is not a JSON string is `bad_request`; a null, an empty string or a value that fails the rule is `invalid_ticket_prefix`.
+7. `audit_retention_days`: a null or a non-integer is `bad_request`; above 36525 is `bad_request`.
+8. `password_rehash_grace_days`: outside 1 to 365 is `bad_request`.
+9. `closed_reopen_policy`: `invalid_closed_reopen_policy`.
+10. `audit_mask_requester_names`: `invalid_audit_mask_requester_names`.
+11. `staff_can_view_ticket_change_history`, `staff_can_view_follow_audit`, `staff_can_create_api_keys`: a non-boolean or null is `bad_request`.
+12. `update_check_enabled`, `post_upgrade_130_seen`, `sla_alerts_enabled`, `users_show_items`, `guests_show_types`, `guests_show_items`, `mcp_enabled`: a non-boolean or null is `bad_request`.
+13. `mcp_connections_enabled`: a non-boolean or null is `bad_request`; turning it on when `BASE_URL` cannot be the OAuth address is `https_required`. `mcp_connection_redirect_hosts`: a non-array or null is `bad_request`; more than 50 entries, or an entry the allow-list parser refuses, is `bad_request` naming the entry.
+14. `mfa_enabled`, `ticket_scope_enforced`, `sla_enabled`, `self_signup_enabled`, `open_registration_enabled`, `saml_enabled`: a non-boolean or null is `bad_request`.
+15. `reopen_window_days`: a non-integer or null is `bad_request`; negative is `bad_request`.
+16. `mfa_enforced_roles`: a non-array or null is `bad_request`. Names are not checked.
+17. `passkey_required_roles`: a non-array or null is `bad_request`; an entry that is not `admin`, `staff` or `user` is `bad_request`; the self-lockout rule (see its row) is `bad_request`.
+18. `available_queue_roles`: a non-array or null is `bad_request`; an entry other than `admin` or `staff` is `bad_request`.
+19. `reopen_target_status_name`: a non-string or null is `bad_request`.
+20. `api_key_max_lifetime_years`: a non-integer or null is `bad_request`; any value other than 1 to 5 or -1 is `bad_request`.
+21. `attachment_max_mb`: a non-integer or null is `bad_request`; outside 1 to 100 is `bad_request`. If the body omits it, the stored value is the ceiling for the next check.
+22. `guest_attachment_max_mb`: a non-integer or null is `bad_request`; outside 1 to the per-file ceiling of this write is `bad_request`.
+23. `guest_attachment_max_per_ticket` (1 to 50) and `guest_attachment_uploads_per_hour` (1 to 30): a non-integer or null, or an out-of-range value, is `bad_request`. The four copy limits are in the same loop and the same refusal: `ticket_cc_max_per_ticket` (1 to 25), `ticket_cc_adds_per_hour` (1 to 50), `ticket_cc_new_per_address_per_day` (1 to 20) and `ticket_cc_guest_adds_per_day` (4 to 1000).
+24. `guest_attachments_enabled`: a non-boolean or null is `bad_request`.
+25. `attachment_scan_policy`: `invalid_scan_policy` for a null, a non-string or an unknown value.
+26. `attachment_scan_address`: a null is `bad_request`; a non-string is `bad_request`; a string in the wrong form is `invalid_scanner_address`.
+27. `attachment_infected_handling`: `invalid_infected_handling`.
+28. `attachment_mismatch_handling`: `invalid_mismatch_handling`.
+29. The reputation toggles and keys (`attachment_reputation_virustotal_enabled` and its key, then metadefender, polyswarm and circl, in that order): `invalid_reputation_config` for a wrong type, a null, or a provider that is on with no key, checked only for the providers the body names.
+30. `attachment_reputation_refresh`: `invalid_reputation_refresh`.
+31. The four staff email overrides (`staff_email_assigned_override`, `staff_email_activity_override`, `staff_email_group_override`, `staff_email_sla_override`): `invalid_staff_email_override`.
+32. `attachment_allowed_types`: a null or a non-array is `bad_request`; an entry that is a string but fails the pattern is `invalid_allowed_types`; a non-string entry is `bad_request`.
+33. `allowed_email_domains`: when the value is an array of strings, a non-ASCII entry is `invalid_allowed_email_domains`. Any other JSON is not checked.
+34. `auto_assign_group_id` and `auto_assign_user_ids`: `invalid_auto_assign` (see their rows).
+35. Any key whose value holds a NUL, invalid UTF-8 or a lone surrogate is `bad_request`, checked over the keys in sorted order (`refuseUnstorableSettings`).
+36. The SSO guard (after the per-key checks; see The SSO guard above): `bad_request`.
+37. The scope-enforcement warning: no refusal; the save carries a warning.
 
 Every refusal in this list happens before the first write, so a refused body writes nothing. The writes are not one transaction. Each key is written by its own `SetRaw` call in map order, so a store fault part way through leaves the keys already written in place.
 
-**Keys the PATCH does not type-check.** `site_name` (a number is stored), `oidc_redirect_url`, `allowed_email_domains` when the value is not an array, `attachment_vt_lookup`, `attachment_vt_api_key`, `attachment_reputation_provider`, `attachment_reputation_api_key`, and the three live reputation keys when their provider is off (the key is stored as sent). `mfa_enforced_roles` is type-checked as an array, but its names are not checked.
+**Keys the PATCH does not type-check.** `site_name` (a number is stored), `oidc_redirect_url`, `allowed_email_domains` when the value is not an array, and the three live reputation keys when their provider is off (the key is stored as sent). `mfa_enforced_roles` is type-checked as an array, but its names are not checked.
 
 **Success response.** `204` with no body, or `200` with `{"warning": "..."}`. A warning comes from the SSO guard (a partial strand of administrators), from a failed SAML or OIDC reload after the write, from a turned-on ticket scope with OAuth clients in no group, or from `saml_enabled` being on while SAML is not loaded.
 (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings)
