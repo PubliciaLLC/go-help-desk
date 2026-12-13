@@ -4,7 +4,7 @@ type: note
 area: security
 owner_area: security
 status: draft
-verified_at: f214aec8e7221b64a4d263775b059bbeebf9ad4b
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/middleware/reauth.go
@@ -292,13 +292,8 @@ their own entries; see [[audit]].
 > administrator deletes of connections (`DELETE /admin/connections`, `DELETE
 > /admin/users/{id}/connections`, `DELETE /admin/users/{id}/connections/{grantId}`).
 > The two passkey deletes (`DELETE /admin/users/{id}/passkeys/{credId}` and `DELETE
-> /me/passkeys/{id}`) remove a way to sign in, which DESIGN.md's rule names, so they are
-> inside the rule as written. Disabling an account does not ask. The code follows the
-> list, not the sentence. (spec: DESIGN.md, section "Fresh proof for actions that make credentials (C-02)") (src: backend/internal/server/routes.go#Server.adminRouter)
-
-> [!question] DESIGN.md names `409 no_password` but not `403 password_not_allowed`,
-> which `POST /me/reauth` answers where sign-in refuses a password. The code's answer
-> is stated in rule 15.
+> /me/passkeys/{id}`) remove a way to sign in, which DESIGN.md's rule also names; both
+> routes ask. Disabling an account does not ask. (spec: DESIGN.md, section "Fresh proof for actions that make credentials (C-02)") (src: backend/internal/server/routes.go#Server.adminRouter)
 
 ## Tests that pin it
 
@@ -323,7 +318,3 @@ their own entries; see [[audit]].
 - [ ] C10 open questions flagged
 - [ ] C11 windows, setters, routes and refusal codes stated here
 - [ ] A rebuild answers: a 16-minute-old proof gets `403 reauth_required`; a key gets `403 session_required`; enrolment does not refresh the proof; `?reauth=1` with a stale provider time is refused and the session kept
-
-## Open questions
-
-> [!question] See the two callouts under Security notes.
