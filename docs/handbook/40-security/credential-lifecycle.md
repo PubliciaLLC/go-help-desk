@@ -4,7 +4,7 @@ type: note
 area: security
 owner_area: security
 status: draft
-verified_at: f214aec8e7221b64a4d263775b059bbeebf9ad4b
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/queries/users.sql
@@ -17,6 +17,11 @@ code_sources:
   - backend/internal/domain/auth/scope.go
   - backend/internal/middleware/auth.go
   - backend/internal/database/migrations/000072_api_keys_owner_cleanup.up.sql
+  - backend/internal/server/handler_admin_credentials.go
+  - backend/internal/server/handler_me_sessions.go
+  - backend/internal/domain/auth/apikey.go
+  - backend/internal/domain/connection/grants.go
+  - backend/queries/auth.sql
 design_sections:
   - "A credential's life follows its owner's (C-03, F5)"
 migrations: ["000072"]
@@ -166,7 +171,8 @@ guard as a feature ([[users-and-user-management]]).
     cannot own an API key", `400 user_disabled` "that account is disabled; enable it
     before issuing it a key", `409 conflict` for a changed role "the account changed (its
     role, most likely) while the key was being created; try again", `404` for a deleted
-    owner, `409 service_account`, and `401 session_ended` when the creator's session epoch
+    owner, `400 service_account_cannot_own_key` when the handler sees a service account (and
+    `409 service_account` when the insert finds one), and `401 session_ended` when the creator's session epoch
     moved. The reason is judged in this order: creator's session, deleted, disabled,
     service account, requester, a role other than the one the scopes were checked
     against, then the count. A refusal whose cause has gone by the re-read is `409
@@ -176,8 +182,8 @@ guard as a feature ([[users-and-user-management]]).
     its own statement or sweep; a create that starts after the change is refused.
     (test: backend/internal/database/authstore/create_key_test.go#TestCreateAPIKey_WaitsForConcurrentLifecycleChange) (test: backend/internal/database/authstore/create_key_test.go#TestLifecycleChangeStartingDuringACreate_DeletesTheNewKey)
 
-> [!question] Two creates at the same instant can both pass the 25-key count. DESIGN.md
-> accepts this as a tidiness cap. (spec: DESIGN.md, section "A credential's life follows its owner's (C-03, F5)")
+Two creates at the same instant can both pass the 25-key count. DESIGN.md accepts this:
+it calls the cap "a tidiness limit, not a boundary." (spec: DESIGN.md, section "A credential's life follows its owner's (C-03, F5)") (test: backend/internal/database/authstore/create_key_test.go#TestCreateAPIKey_CapAt25)
 
 ### Checks at request time
 
@@ -200,7 +206,7 @@ guard as a feature ([[users-and-user-management]]).
     `key_revocation_reason` `upgrade` and no actor, in one statement; it does not touch
     staff keys holding a scope staff are no longer offered. (src: backend/internal/database/migrations/000072_api_keys_owner_cleanup.up.sql:19) (spec: DESIGN.md, section "A credential's life follows its owner's (C-03, F5)")
 
-> [!question] No test was found that runs migration 000072 against seeded data.
+> [!question] No test pins this.
 
 ### The owner's own factor changes
 
@@ -304,10 +310,7 @@ The Disable confirmation on the user page names how many keys go; see
   `key_revocation_reason` (`role_change`, `disabled`, `deleted`, `password_reset`, or
   `upgrade` from the migration).
 
-> [!question] DESIGN.md's section "A credential's life follows its owner's (C-03, F5)"
-> lists four values for `key_revocation_reason`: `role_change`, `disabled`, `deleted` and
-> `upgrade`. The code also writes `password_reset` (`#Store.AdminSetPassword`), which
-> DESIGN.md's "Credential Scopes" section records. The note states what the code writes.
+`password_reset` is also written, by an administrator's password set with "also revoke API keys" (rule 11). (src: backend/internal/database/userstore/userstore.go#Store.AdminSetPassword)
 - A connection revocation entry built by `connection.UserRevokedEntry`: action
   `connections_revoked` on entity type `user`, with `connections_revoked` (the count) and
   `connection_reason` in `after`; the reasons are those of rule 11, and
@@ -319,21 +322,15 @@ The Disable confirmation on the user page names how many keys go; see
 
 ## Security notes
 
-- The one key that survives by design: a key created in the narrow window of a change
-  to a role that still covers its scopes; it belongs to a person who still holds that
-  role. (spec: DESIGN.md, section "A credential's life follows its owner's (C-03, F5)")
+- A key whose scopes all fit the ceiling of the new role survives a role change. It
+  belongs to a person who still holds that role (rule 3). (spec: DESIGN.md, section "A credential's life follows its owner's (C-03, F5)")
 - Revoking rather than leaving keys inert means a re-enabled account does not get back a
   key it held when it was disabled or deleted; a key made after it is enabled again is
   not affected by these statements. (spec: DESIGN.md, section "A credential's life follows its owner's (C-03, F5)")
 - Decision record: [[adr-0009-credentials-follow-owner]]; the epoch is
   [[adr-0007-security-epoch]].
 
-> [!question] [[adr-0009-credentials-follow-owner]] says in its first bullet that on a
-> change to the requester role "a key with no scopes stays", and that keys go "only when
-> the role really changes", which rule 3 contradicts for a key outside the ceiling on a
-> re-request of the same role. The statement deletes every key when the ceiling is empty,
-> and the "staff to requester" subtest of `TestSetRole_DemotionRevokesKeysOutsideTheRole`
-> deletes a key with no scopes. The ADR's own later bullet agrees with the code. (src: backend/queries/users.sql:449)
+> [!question] [[adr-0009-credentials-follow-owner]] says that a change to the `user` role "deletes every key that holds a scope outside the `user` ceiling; a key with no scopes stays", and that the role-change deletion applies "only when the role really changes". The statement deletes every key when the ceiling is empty (rule 3), so a key with no scopes goes on a change to the requester role, and the statement also runs when the account already holds the role it is set to. The same ADR's later bullet says "a change to the requester role (whose ceiling is empty) deletes every key". (src: backend/queries/users.sql:449) (test: backend/internal/database/userstore/key_lifecycle_test.go#TestSetRole_DemotionRevokesKeysOutsideTheRole)
 
 ## Tests that pin it
 
@@ -357,7 +354,3 @@ The Disable confirmation on the user page names how many keys go; see
 - [ ] C10 open questions flagged
 - [ ] C11 the statements' effects, the ceiling, the insert's conditions and the refusal codes are stated here
 - [ ] A rebuild answers: disable deletes every key and connection and enable restores none; demotion keeps only keys within the new ceiling; a key create racing a disable never survives it
-
-## Open questions
-
-> [!question] See the callouts under rules 15 and 19 and under Security notes.
