@@ -128,9 +128,10 @@ The `event` column holds the encoded event. The encoding is a separate record, n
 The encoded record is JSON with these keys (`codec.go#outboxRecord`): `type`, `ticket_id`, `actor_id`, `payload`,
 `occurred_at`, `tracking_number`, `recipient`, `subject`, `status_name`, `guest_link`, `follow_up`, `sla`, `kinds`,
 `changes`, `ticket`, `webhook_id`, `webhook_url_sha256`, `staff_user_id`, `from_requester`, `suppress_staff_mail`,
-`routed_assignment` and `staff_reason`. Three legacy keys are read but never written: `attrs`, `assignee_user_id`
+`routed_assignment`, `staff_reason`, and the copy keys `cc_mail`, `cc_added`, `cc_notify_requester`, `cc_requester_guest`,
+`cc_writer`, `cc_staff` and `cc_from_copy`. Three legacy keys are read but never written: `attrs`, `assignee_user_id`
 and `assignee_group_id`, which rows queued before the one-change-one-event change (#506) may hold. Each key is omitted when it is empty
-(`omitempty`), except `type`, `ticket_id` and `occurred_at`.
+(`omitempty`, or `omitzero` for `cc_writer` and the other UUID keys), except `type`, `ticket_id` and `occurred_at`. (src: backend/internal/domain/notification/codec.go#outboxRecord)
 
 It never holds a raw guest token. `EncodeEvent` refuses such an event. (src: backend/internal/domain/notification/codec.go#EncodeEvent)
 
@@ -144,7 +145,7 @@ stateDiagram-v2
     Claimed --> Queued: send fails, available_at moves later by the backoff
     Claimed --> Queued: lease runs out, row is claimable again
     Claimed --> Failed: permanent error, or the eighth attempt fails
-    Claimed --> Failed: unknown channel or undecodable event
+    Claimed --> Failed: unknown channel, undecodable event, or a panic in the send
     Failed --> [*]: cleanup deletes it after 30 days
 ```
 
@@ -165,8 +166,8 @@ Invariants enforced only by the application:
 - The event never holds a raw guest token. (src: backend/internal/domain/notification/codec.go#EncodeEvent) (test: backend/internal/domain/notification/codec_test.go#TestEncodeEvent_RefusesARawGuestToken)
 - A staff member's address is never stored. (src: backend/internal/domain/notification/codec.go#outboxRecord)
 - `last_error` has every address-shaped string replaced. It is redacted once. (src: backend/internal/server/notify/outbox.go#redactAddresses) (test: backend/internal/server/notify/outbox_test.go#TestWorker_RedactsTheRawErrorExactlyOnce)
-- `attempts` is capped at eight by the worker. The cap is checked after a failed send only. The claim statement has no `attempts` condition, and the worker does not check `attempts` before it sends. (src: backend/queries/outbox.sql:8) (src: backend/internal/server/notify/outbox.go#Worker.deliver)
-  > [!question] The claim comment says a row that crashes its worker on every send "still runs out of attempts". The code has no such check: a send that kills the process is never settled, so the row is claimed again after its lease with no cap. Does the cap need a check before the send?
+- `attempts` is counted at each claim. The worker compares it with `MaxAttempts` (8) only after a failed send, and fails the row then. The claim statement has no `attempts` condition, and the worker does not check `attempts` before it sends. A send that panics is recovered and the row is failed at once, with no retry. (src: backend/queries/outbox.sql:8) (src: backend/internal/server/notify/outbox.go#Worker.deliver)
+  > [!question] The comment on the claim query reads: "attempts counts the claim, so a row that crashes its worker every time still runs out of attempts." The worker checks `attempts` only after a send returns an error, so a send that ends the process is not settled, and the row is claimed again when its lease ends. Nothing else caps the attempts of such a row (src: backend/queries/outbox.sql:8) (src: backend/internal/server/notify/outbox.go#Worker.deliver)
 
 ## webhook_configs
 
@@ -195,7 +196,7 @@ The API key that created it is recorded in `api_key_id`, which has no foreign ke
 - **Triggers**: None.
 - **Data-repair migrations**: None.
 - **Migrations**: `000001` creates the table. `000026` adds the payload format. `000034` adds the last-delivery columns. `000038` adds the ticket filter. `000050` adds `api_key_id` with no foreign key, and its comment says the key must not clear the link on delete. (src: backend/internal/database/migrations/000050_api_keys_created_by.up.sql:25)
-- **Writers**: `authstore.Store.CreateWebhook` and `CreateWebhookAudited` (`CreateWebhookConfig`); `UpdateWebhook` and `UpdateWebhookAudited` (`UpdateWebhookConfig`); `DeleteWebhook` (`DeleteWebhookConfig`); `ReapproveWebhook` (`ReapproveWebhookConfig`, which sets `api_key_id` to NULL); `RecordWebhookDelivery` (`RecordWebhookDelivery`, which sets the last-delivery columns). (src: backend/internal/database/authstore/authstore.go#Store.CreateWebhookAudited) (src: backend/internal/database/authstore/authstore.go#Store.UpdateWebhook) (src: backend/internal/database/authstore/authstore.go#Store.RecordWebhookDelivery)
+- **Writers**: `authstore.Store.CreateWebhook` and `CreateWebhookAudited` (`CreateWebhookConfig`); `UpdateWebhook` and `UpdateWebhookAudited` (`UpdateWebhookConfig`); `DeleteWebhook` and `DeleteWebhookAudited` (`DeleteWebhookConfig`); `ReapproveWebhook` and `ReapproveWebhookAudited` (`ReapproveWebhookConfig`, which sets `api_key_id` to NULL); `RecordWebhookDelivery` (`RecordWebhookDelivery`, which sets the last-delivery columns). (src: backend/internal/database/authstore/authstore.go#Store.CreateWebhookAudited) (src: backend/internal/database/authstore/authstore.go#Store.UpdateWebhookAudited) (src: backend/internal/database/authstore/authstore.go#Store.DeleteWebhookAudited) (src: backend/internal/database/authstore/authstore.go#Store.ReapproveWebhookAudited) (src: backend/internal/database/authstore/authstore.go#Store.RecordWebhookDelivery)
 - **Readers**: `GetWebhook`, `ListWebhooks` (the admin list, every hook), `ListEnabledWebhooks` (the dispatcher, enabled hooks only), and the paused-set lookup (`ListPausedWebhookIDs`). (src: backend/queries/auth.sql:224) (src: backend/internal/database/authstore/authstore.go#Store.pausedSet)
 - **Used by**: [[webhooks]], [[webhook-payloads]], [[data-credentials]] (the key `api_key_id` refers to).
 
@@ -219,7 +220,7 @@ Invariants enforced only by the application:
 - A non-blank `secret` is at least 16 characters, counted in characters (runes), not bytes. A blank secret is not checked: it clears the secret on update or means unsigned on create. (src: backend/internal/server/handler_admin_credentials.go#checkWebhookSecret)
 - A hook made in a session has no `api_key_id`. (src: backend/internal/server/handler_admin_credentials.go#Server.handleCreateWebhook)
 - `api_key_id` is not NULL only when a key made the hook. At this commit no code path writes a non-NULL value. Every create passes NULL, and every re-point clears it.
-  > [!question] At the pinned commit I found no writer of a non-NULL `webhook_configs.api_key_id` outside tests. The migration `000050` comment says every hook that existed when the column was added is NULL. DESIGN.md, section "Webhooks (C-08, DE-7, C-15)", says "Hooks a key made before 1.3.0 keep their link to it and the pause rule." No migration or route can create that link now. Where is a non-NULL value meant to come from?
+  > [!question] DESIGN.md, section "Webhooks (C-08, DE-7, C-15)", says: "Hooks a key made before 1.3.0 keep their link to it and the pause rule." At this commit no code path writes a non-NULL `api_key_id` outside tests. The `000050` migration comment says the column is NULL for "every hook that exists today", and that "Only a signed-in administrator re-approving the hook clears it"; `webhookPatch.applyTo` also clears it when a URL changes (src: backend/internal/database/migrations/000050_api_keys_created_by.up.sql:25) (src: backend/internal/server/handler_admin_credentials.go#webhookPatch.applyTo).
 - The signing secret is never returned by the API, and the URL is masked unless the caller may read it. (src: backend/internal/database/authstore/authstore.go#WebhookConfig) (src: backend/internal/server/handler_admin_credentials.go#newWebhookView)
 
 ## webhook_deliveries
@@ -261,8 +262,7 @@ Lifecycle:
 
 Invariants enforced only by the application:
 
-- `event` holds ids only, and no address, subject, tracking number or text. The worker reduces the event to ids before it writes the row. (src: backend/internal/server/notify/webhook_body.go#historyEvent) (test: backend/internal/database/webhook_deliveries_test.go#TestWebhookHistory_RefusesFreeText)
-  > [!question] The migration comment says the column "holds no address, subject, tracking number or text". The `jsonb` column has no CHECK that enforces it. Only the writer does.
+- `event` holds ids only, and no address, subject, tracking number or text. The worker reduces the event to ids before it writes the row. The `jsonb` column has no CHECK that enforces this, so the writer is the only guard. (src: backend/internal/server/notify/webhook_body.go#historyEvent) (test: backend/internal/database/webhook_deliveries_test.go#TestWebhookHistory_RefusesFreeText)
 - The history is at most 25 rows per hook. (src: backend/internal/database/authstore/authstore.go#WebhookHistoryLimit) (test: backend/internal/database/webhook_deliveries_test.go#TestWebhookHistory_KeepsTheNewest25PerHook)
 - A repeated attempt for the same delivery id updates one row, and an attempt for another hook's row changes nothing. (src: backend/queries/webhook_deliveries.sql:1) (test: backend/internal/database/webhook_deliveries_test.go#TestWebhookHistory_RetriesUpdateOneRow)
 
@@ -288,7 +288,7 @@ Reverting deletes the row. There is no version table; the audit log is the histo
 - **Data-repair migrations**: None.
 - **Migrations**: `000057` creates the table. `000058` adds `html`, a nullable column with no default, so no rows are rewritten. A row saved under `000057` reads NULL, so upgrading changes no mail. (src: backend/internal/database/migrations/000058_email_template_html.up.sql:12)
 - **Writers**: `emailtemplatestore.Store.Save` and `Store.Update` and `Store.Apply` all go through `update`. That takes two advisory locks, in this order: first on the fixed name `*all saves*` (every template save is serialised), then on the template's own name. It then reads the row under `FOR UPDATE`, decides, upserts or deletes, and writes the audit entry in the same transaction. (src: backend/internal/database/emailtemplatestore/emailtemplatestore.go#Store.update) (src: backend/queries/email_templates.sql:20) (src: backend/queries/email_templates.sql:26)
-- **Readers**: `Store.Overrides` (`GetEmailTemplateOverrides`), called once per mail sent, and `Store.List` (`ListEmailTemplateOverrides`). (src: backend/internal/database/emailtemplatestore/emailtemplatestore.go#Store.Overrides)
+- **Readers**: `Store.Overrides` (`GetEmailTemplateOverrides`), which the email dispatcher calls through `EmailDispatcher.storedOverrides` when it sends a mail (src: backend/internal/server/notify/email.go#EmailDispatcher.storedOverrides), and `Store.List` (`ListEmailTemplateOverrides`). (src: backend/internal/database/emailtemplatestore/emailtemplatestore.go#Store.Overrides)
 - **Handlers**: the save and revert routes `saveEmailTemplate` and `revertEmailTemplate`. (src: backend/internal/server/handler_admin_email_templates.go#Server.handlePutEmailTemplate) (src: docs/api/openapi.yaml#saveEmailTemplate)
 - **Used by**: [[email-templates]], [[notifications-and-email]].
 
@@ -363,7 +363,7 @@ kept 30 days. (src: backend/internal/server/notify/outbox.go#NewWorker) Email is
 ## Events and audit
 
 - The outbox writes no audit entry. (src: backend/internal/database/outboxstore/outboxstore.go#Store.Enqueue)
-- Webhook create, update, delete and re-approve each write one audit entry in the same transaction, through the `...Audited` store methods. The entry never carries the URL or the secret. (src: backend/internal/database/authstore/authstore.go#Store.CreateWebhookAudited)
+- Webhook create, update, delete and re-approve each write one audit entry in the same transaction, through the `...Audited` store methods. The entries are `webhook_created`, `webhook_updated`, `webhook_deleted` and `webhook_reapproved`. The state they hold has the URL's host (no port, path, query or userinfo) and a `signed` flag, never the URL or the secret. (src: backend/internal/server/credentials_audit.go#webhookState) (src: backend/internal/database/authstore/authstore.go#Store.CreateWebhookAudited)
 - An email template save or revert writes its audit entry in the same transaction as the row. (src: backend/internal/database/emailtemplatestore/emailtemplatestore.go#Store.update)
 - Copy recipients are mailed from rows made out of the internal event `ticket.cc_added`: the "you were copied" mail and the requester's notice. The event is in neither `KindOrder` nor `WebhookEvents`, so no webhook hears of it. (src: backend/internal/domain/notification/notification.go#EventTicketCCAdded) (src: backend/internal/domain/notification/channels.go#Carries)
 - The event names are in [[events-and-outbox]], and copy recipients are described in [[copy-recipients]].
@@ -400,8 +400,4 @@ kept 30 days. (src: backend/internal/server/notify/outbox.go#NewWorker) Email is
 
 ## Open questions
 
-> [!question] The claim comment says a row that crashes its worker on every send "still runs out of attempts". The code has no check that does that: a send that kills the process is never settled, so the row is claimed again after its lease (see the notification_outbox section).
-
-> [!question] API key link. No code path at this commit writes a non-NULL `webhook_configs.api_key_id`, while DESIGN.md (section "Webhooks (C-08, DE-7, C-15)") says hooks a key made before 1.3.0 keep their link. Which is right?
-
-> [!question] The migration `000050` comment says only a signed-in administrator's re-approval clears `api_key_id`. The code also clears it when a session edit changes the URL (`webhookPatch.applyTo`). The code is what runs; the comment is out of date.
+Two disagreements are recorded as callouts in the sections above: the attempt cap of a row that crashes its worker (`notification_outbox`, Rules), and the API key link of a hook (`webhook_configs`, Invariants). Both quote the code and the other side. No other question is open.
