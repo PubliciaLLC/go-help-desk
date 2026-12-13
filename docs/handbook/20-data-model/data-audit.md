@@ -4,7 +4,7 @@ type: table-group
 area: data-model
 owner_area: data
 status: draft
-verified_at: 886631b18f9ba3a9c5a949dc7a1539b284799d34
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/database/migrations/**
@@ -197,6 +197,17 @@ See [[settings-keys]] for the key's catalogue entry.
 This table is the audit trail, so it does not audit itself. The sweep writes one log line when it deletes rows: `purged expired audit entries`, with the count and the retention days. A failed purge logs a warning with the count so far. (src: backend/cmd/server/auditretention.go#runAuditRetention)
 
 Entries written by migrations (`unassigned` by `000053`, `api_keys_revoked` by `000072`) are described under the table above.
+
+Entries the 1.3.0 copy, group and category work writes. Each is written in the same transaction as its change, through the audit store the change was handed. Their `entity_id` and `after` hold ids and fixed values, never a copy recipient's address (spec: DESIGN.md, section "Ticket CC recipients").
+
+- **Copy recipients**, on entity type `ticket`, with the actor as the actor:
+  - `cc_added` when a copy row is added (`ticket/cc_service.go#AuditActionCCAdded`).
+  - `cc_removed` when a copy row is removed (`ticket/cc_service.go#AuditActionCCRemoved`). Its `after` carries `cc_removed_by`.
+  - `cc_access_changed` when a copy's access changes (`ticket/cc_service.go#AuditActionCCAccessChanged`). A no-op re-add writes none.
+  - `cc_linked`, once for each copy row a conversion links to an account (`ticket/cc_convert.go#AuditActionCCLinked`). A refused conversion writes none.
+  (src: backend/internal/domain/ticket/cc_service.go#Service.auditCC) (src: backend/internal/domain/ticket/cc_convert.go#AuditActionCCLinked) (test: backend/internal/domain/ticket/cc_service_test.go#TestAudit_CCFieldsHoldNoAddress)
+- **Groups**, on entity type `group` (`group_archived` and `group_restored` on an archive change, `group_deleted` on a delete). An archive change writes one entry with the group's name in `after` (`group_name`). (src: backend/internal/domain/group/audit.go#ActiveChangeEntry) (src: backend/internal/domain/group/audit.go#DeletedEntry) (src: backend/internal/database/groupstore/groupstore.go#Store.Update) (test: backend/internal/database/group_archive_test.go#TestGroupArchive_WritesOneEntryOnATransition) (test: backend/internal/domain/group/audit_test.go#TestGroupActiveChangeEntry)
+- **Categories, types and items**, on the entity type of the node (`category`, `type` or `item`): `<entity>_archived` and `<entity>_restored` on an archive change, such as `category_archived`. A rename or an archive of a node that is already archived writes no active-change entry. (src: backend/internal/domain/category/audit.go#ActiveChangeEntry) (src: backend/internal/database/categorystore/audit.go#activeChange) (test: backend/internal/domain/category/audit_test.go#TestActiveChangeEntry)
 
 ## Security notes
 
