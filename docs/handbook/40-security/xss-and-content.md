@@ -297,3 +297,7 @@ Not applicable.
 - [ ] C10 open questions flagged
 - [ ] C11 the allow-list, link rules, limits and structural keys stated here
 - [ ] A rebuild answers: `<script>` in Markdown is text; `javascript:` is text; an image is a link; a plain post has no links until the reader asks for the formatted view; an attachment is never rendered; every MCP string a person wrote is wrapped
+
+## Open questions
+
+None open.
