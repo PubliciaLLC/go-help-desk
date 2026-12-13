@@ -48,7 +48,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[attachment-upload-and-storage]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
 | [[capability-table]] | stale | f214aec8e7221b64a4d263775b059bbeebf9ad4b |
 | [[parity-matrix]] | draft | f214aec8e7221b64a4d263775b059bbeebf9ad4b |
-| [[viewer-layer]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
+| [[viewer-layer]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[cti-linked-groups]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
 | [[groups-and-scope]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[custom-fields]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
@@ -107,13 +107,13 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[ssrf-and-outbound]] | draft | f214aec8e7221b64a4d263775b059bbeebf9ad4b |
 | [[threat-model]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
 | [[xss-and-content]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
-| [[api-conventions]] | draft | f214aec8e7221b64a4d263775b059bbeebf9ad4b |
+| [[api-conventions]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[auth-methods-and-scopes]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[error-codes]] | draft | f214aec8e7221b64a4d263775b059bbeebf9ad4b |
+| [[error-codes]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[mcp-tools]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[moc-api]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
-| [[oauth-and-well-known]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
-| [[route-map]] | draft | f214aec8e7221b64a4d263775b059bbeebf9ad4b |
+| [[oauth-and-well-known]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[route-map]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[webhook-payloads]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[accessibility]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
 | [[api-client-and-data]] | draft | 77ea943e4f5d8972c9df203dafea4d00cc39ee6a |
