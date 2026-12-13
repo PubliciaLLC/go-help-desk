@@ -335,7 +335,7 @@ Not applicable here: the pages that show a raw secret once (API keys, OAuth clie
 - [[env-vars#SETUP_TOKEN]]: optional; 16 bytes or more when set.
 - [[env-vars#SMTP_PASSWORD]]: optional; sent only over TLS.
 - [[env-vars#CLAMAV_ADDR]]: the scanner address when the setting is unset.
-- [[settings-keys#saml_key_pem]], [[settings-keys#oidc_client_secret]], [[settings-keys#attachment_vt_api_key]], [[settings-keys#attachment_reputation_api_key]], [[settings-keys#attachment_reputation_virustotal_key]], [[settings-keys#attachment_reputation_metadefender_key]], [[settings-keys#attachment_reputation_polyswarm_key]]: the write-only secrets.
+- [[settings-keys#saml_key_pem]], [[settings-keys#oidc_client_secret]], [[settings-keys#attachment_reputation_virustotal_key]], [[settings-keys#attachment_reputation_metadefender_key]], [[settings-keys#attachment_reputation_polyswarm_key]]: the five write-only secrets.
 - [[settings-keys#password_rehash_grace_days]], [[settings-keys#password_rehash_started_at]]: the rehash deadline.
 - [[settings-keys#attachment_scan_address]]: step-up, not secret.
 

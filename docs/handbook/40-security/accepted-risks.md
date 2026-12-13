@@ -4,7 +4,7 @@ type: note
 area: security
 owner_area: security
 status: draft
-verified_at: 886631b18f9ba3a9c5a949dc7a1539b284799d34
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/server/handler_attachments.go
@@ -199,8 +199,6 @@ absence of a control.
 - [x] C11 each risk and its reason stated in the row
 - [ ] Security: every accepted risk has an ADR (E3 and K1 to K3)
 
-## Open questions
+The rows come from DESIGN.md's inline "is accepted" and "recorded rather than claimed closed" statements, the existing ADRs and code comments. DESIGN.md at `verified_at` has no headings with the titles "Accepted risk", "Known gaps" or "Decisions you may want to overrule".
 
-> [!question] The B3 brief asked for rows from DESIGN.md passages titled "Accepted risk", "Known gaps" and "Decisions you may want to overrule". DESIGN.md at `verified_at` has no headings or passages with those titles; the phrases occur only in pull-request bodies outside the repository. The rows above come from DESIGN.md's inline "is accepted" and "recorded rather than claimed closed" statements, the existing ADRs and code comments.
-
-> [!question] Rows AR-07 to AR-10, AR-12 to AR-17 and AR-19 to AR-37 have no ADR that records the risk: their ADR column says "none yet", and for AR-08, AR-10 and AR-19 the nearest ADR does not record it. Either an ADR is added for each, or the owner rules that a DESIGN.md sentence is enough for a minor risk. The security checklist currently requires an ADR for every row.
+Rows whose ADR column says "none yet" have no ADR that records the risk, and checklist item C9 stays open until each has one.
