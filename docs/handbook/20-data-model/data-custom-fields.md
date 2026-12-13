@@ -4,7 +4,7 @@ type: table-group
 area: data-model
 owner_area: data
 status: draft
-verified_at: e732b69b64130313d8a4959069e1ff855a217956
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/database/migrations/000009_custom_fields.up.sql
@@ -31,7 +31,7 @@ attached in the category, type and item tree (the CTI tree), and the value a per
 for a field on one ticket. They are owned by the [[custom-fields]] feature. The definition
 table is global: one row per field, used everywhere it is attached. The assignment table
 places a field at one node of the tree. The value table holds text for one (ticket, field)
-pair. Every column was read from the migrations in order, and a database built from all 75
+pair. Every column was read from the migrations in order, and a database built from all 80
 up files at the pinned sha has these tables exactly as described here.
 
 ```mermaid
@@ -138,7 +138,7 @@ Rules 1 to 8 are enforced by the database. Rules 9 to 17 are enforced by the app
 6. A ticket holds at most one value per field, and deleting the ticket deletes its values. (src: backend/internal/database/migrations/000009_custom_fields.up.sql:30) (src: backend/internal/database/migrations/000009_custom_fields.up.sql:26)
 7. A new assignment's `visible_on_new` is false unless the caller sets it, since 000040. (src: backend/internal/database/migrations/000040_assignment_visible_on_new_default.up.sql:6)
 8. `visible_to_guests` is false on every row that existed before 000065, and on every new row the caller does not set. (src: backend/internal/database/migrations/000065_custom_field_guest_visible.up.sql:13)
-9. Deleting a category, type or item deletes every assignment whose `scope_id` names it, in the same statement. The database does not do this, because `scope_id` has no foreign key. (src: backend/queries/categories.sql:10) (src: backend/internal/database/migrations/000009_custom_fields.up.sql:17)
+9. Deleting a category, type or item deletes every assignment whose `scope_id` names it, in the same statement. The database does not do this, because `scope_id` has no foreign key. (src: backend/queries/categories.sql:31) (src: backend/queries/categories.sql:80) (src: backend/queries/categories.sql:126) (src: backend/internal/database/migrations/000009_custom_fields.up.sql:17)
 10. A field attached at a node is not attached at any other level on the same path of the tree: its category, one of that category's types, or one of that type's items. The store checks this under the definition's `FOR UPDATE` lock; the database does not. (src: backend/internal/database/customfieldstore/customfieldstore.go#refuseOverlap) (test: backend/internal/database/custom_field_overlap_test.go#TestCreateAssignment_RefusesAFieldAlreadyAboveOrBelow) (test: backend/internal/database/custom_field_overlap_race_test.go#TestCreateAssignment_ConcurrentAttachesAtTwoLevelsCannotBothLand)
 11. No query or store method deletes a `custom_field_defs` row. (src: backend/queries/custom_fields.sql:61) (spec: DESIGN.md, section "Field Definitions")
 12. `custom_field_defs.field_type` cannot change while any `ticket_custom_field_values` row holds a value for the field: the domain refuses the change with a conflict. The database has no constraint for this. (src: backend/internal/domain/customfield/service.go#checkChange) (test: backend/internal/database/custom_field_locks_test.go#TestTypeLock_ConcurrentValueWriteIsSerialised)
@@ -160,7 +160,7 @@ Rules 1 to 8 are enforced by the database. Rules 9 to 17 are enforced by the app
 8. Migration `000039` deletes only the assignments whose node is missing, and no other assignment. (test: backend/internal/database/migration_000039_orphaned_assignments_test.go#TestMigration039_DeletesOnlyOrphanedFieldAssignments)
 9. A value written as empty is not stored, and the row for that field is removed if it existed. (src: backend/internal/database/customfieldstore/customfieldstore.go#Store.setValues)
 
-> [!question] No test pins this. Confirm before relying on it.
+> [!question] No test pins this.
 
 ## Events and audit
 
@@ -192,6 +192,7 @@ Rules 1 to 8 are enforced by the database. Rules 9 to 17 are enforced by the app
 
 ## Open questions
 
-> [!question] Field names are unique case-sensitively in the database, and the domain only trims them. Is `Asset` and `asset` as two fields the intended behaviour, or should the name be unique without regard to case?
+Two points are open for the owner. Neither is a DESIGN-versus-code disagreement (DESIGN says `Name (unique)` and does not mention case), so neither is a callout here. The facts:
 
-> [!question] `scope_id` has no foreign key, and the application removes assignments when a node is deleted. Any delete that bypasses the query files (a hand-run `DELETE`) leaves orphans. Migration `000039` was written for that case. Is a database-level trigger wanted, or is the application the intended owner of this rule?
+- Field names are unique case-sensitively in the database (Rule 1), and the domain trims them. `Asset` and `asset` can be two fields.
+- `scope_id` has no foreign key (Rule 9). A hand-run `DELETE` that bypasses the query files leaves an assignment whose node is gone. Migration `000039` removed such rows once. No trigger enforces the rule.
