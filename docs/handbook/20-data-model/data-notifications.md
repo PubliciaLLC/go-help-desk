@@ -167,7 +167,7 @@ Invariants enforced only by the application:
 - A staff member's address is never stored. (src: backend/internal/domain/notification/codec.go#outboxRecord)
 - `last_error` has every address-shaped string replaced. It is redacted once. (src: backend/internal/server/notify/outbox.go#redactAddresses) (test: backend/internal/server/notify/outbox_test.go#TestWorker_RedactsTheRawErrorExactlyOnce)
 - `attempts` is counted at each claim. The worker compares it with `MaxAttempts` (8) only after a failed send, and fails the row then. The claim statement has no `attempts` condition, and the worker does not check `attempts` before it sends. A send that panics is recovered and the row is failed at once, with no retry. (src: backend/queries/outbox.sql:8) (src: backend/internal/server/notify/outbox.go#Worker.deliver)
-  > [!question] The comment on the claim query reads: "attempts counts the claim, so a row that crashes its worker every time still runs out of attempts." The worker checks `attempts` only after a send returns an error, so a send that ends the process is not settled, and the row is claimed again when its lease ends. Nothing else caps the attempts of such a row (src: backend/queries/outbox.sql:8) (src: backend/internal/server/notify/outbox.go#Worker.deliver)
+  > [!question] The comment on the claim query reads: "Takes up to page_limit due rows for this worker. SKIP LOCKED lets several replicas claim at once without two taking the same row; the lease (claimed_until) returns a row to the pool if its worker dies mid-send. attempts counts the claim, so a row that crashes its worker every time still runs out of attempts. The page is a MATERIALIZED CTE, not `id IN (SELECT ... LIMIT n)`: with the subquery inline a nested-loop semi join re-runs it per row of the table, and each re-run skips the rows already updated and takes the next n, so one claim can lease every due row and count an attempt against each. The bad plan is chosen when the table is estimated at about one row, which is the outbox's usual state (measured at default planner settings)." The worker checks `attempts` only after a send returns an error, so a send that ends the process is not settled, and the row is claimed again when its lease ends. Nothing else caps the attempts of such a row (src: backend/queries/outbox.sql:8) (src: backend/internal/server/notify/outbox.go#Worker.deliver)
 
 ## webhook_configs
 
@@ -329,7 +329,8 @@ Invariants the database enforces, numbered and cited.
 9. A deleted hook's history is deleted with it, and an edit of the URL clears the history. (test: backend/internal/database/webhook_deliveries_test.go#TestWebhookHistory_ClearedWhenTheURLChanges)
 10. An older attempt does not overwrite a newer result for the same hook. (test: backend/internal/database/database_test.go#TestAuthStore_WebhookDelivery_OlderAttemptDoesNotOverwriteNewer)
 11. A template with no override is sent as shipped, and an override is used at send time. (test: backend/internal/server/notify/email_override_test.go#TestOverride_IsUsedAtSend) (test: backend/internal/server/notify/email_override_test.go#TestOverride_LeavesOtherTemplatesAlone)
-12. A failed email row keeps its event, with the recipient and the subject, until the 30-day cleanup. Only a webhook row is scrubbed on its last failed attempt. (src: backend/internal/server/notify/webhook.go#WebhookDispatcher.scrubFailedRow)
+12. Only a webhook row is scrubbed on its last failed attempt. (test: backend/internal/server/notify/webhook_rebuild_test.go#TestQueue_FinalFailureScrubsTheStoredRow) (src: backend/internal/server/notify/webhook.go#WebhookDispatcher.scrubFailedRow)
+13. A failed email row keeps its event, with the recipient and the subject, until the 30-day cleanup (`KeepFailed`). (src: backend/internal/server/notify/outbox.go#NewWorker)
   > [!question] No test pins this.
 
 ## Flows
@@ -400,4 +401,4 @@ kept 30 days. (src: backend/internal/server/notify/outbox.go#NewWorker) Email is
 
 ## Open questions
 
-Two disagreements are recorded as callouts in the sections above: the attempt cap of a row that crashes its worker (`notification_outbox`, Rules), and the API key link of a hook (`webhook_configs`, Invariants). Both quote the code and the other side. No other question is open.
+Two disagreements are recorded as callouts in the sections above: the attempt cap of a row that crashes its worker (`notification_outbox`, Invariants enforced only by the application), and the API key link of a hook (`webhook_configs`, Invariants). Both quote the code and the other side. No other question is open.
