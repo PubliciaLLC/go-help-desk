@@ -113,7 +113,7 @@ Migrations: `000010` adds `users.disabled`. `000053` returns the open tickets of
 6. A `per_page` above 200 is clamped to 200. (test: backend/internal/server/handler_admin_users_paging_test.go#TestAdminUsers_PerPageIsClamped)
 7. A machine credential cannot delete or lock out an administrator. (test: backend/internal/server/handler_me_machine_test.go#TestMachineCredential_CannotDeleteOrLockOutAnAdministrator)
 8. A `PATCH` with `disabled: false` on an account that is already enabled writes nothing and asks for no proof. (test: backend/internal/server/handler_admin_users_stepup_test.go#TestAdminUserPatch_DisabledFalseOnAnEnabledAccountWritesNothing)
-9. An administrator's MFA reset does not reset the failed-attempt counter or the lock time; `UnlockUser` does (see [[mfa-totp]]).
+9. An administrator's MFA reset does not reset the failed-attempt counter or the lock time; `UnlockUser` does (see [[mfa-totp]]). (src: backend/internal/domain/user/service.go#Service.ResetMFA)
 > [!question] No test pins this.
 
 ## Flows
