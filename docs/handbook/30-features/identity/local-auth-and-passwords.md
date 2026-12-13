@@ -108,7 +108,7 @@ factors ([[mfa-totp]]); the limiter store ([[rate-limits]]).
    truncated still matches its owner's full password, because only the first 72 bytes are compared.
    (src: backend/internal/domain/user/service.go#Service.verifyPassword) (src: backend/internal/domain/user/service.go#ValidatePassword) (test: backend/internal/domain/user/service_test.go#TestValidatePassword) (spec: DESIGN.md, section "Local Auth (Default)")
 5. The sign-in request is `POST /api/v1/auth/local/login` with `email` and `password`. The handler
-   first runs the tarpit for the sign-in key, then reads `saml_enabled` (a read that fails answers
+   first decodes the body (a malformed one is `400`, and nothing is counted or tarpitted), then computes the sign-in key and runs the tarpit for it, then reads `saml_enabled` (a read that fails answers
    `500`, see rule 9), then calls `Service.VerifyPasswordForSignIn` with that value, then runs the
    checks listed in rules 6 to 10. (src: backend/internal/server/handler_auth.go#Server.handleLocalLogin) (src: backend/internal/domain/admin/service.go#Service.ReadSAMLEnabled)
 6. A wrong password, an unknown address, a disabled account, a deleted account and a service
@@ -140,8 +140,7 @@ factors ([[mfa-totp]]); the limiter store ([[rate-limits]]).
     lower-cased, whether or not an account has that address. Only failed attempts are counted. The
     budget is `AUTH_RATE_LIMIT_PER_MINUTE`, default 10 a minute. The limiter's store prefix is `auth`.
     A value of `0` turns the limit off, and the sign-in count, the tarpit and every per-address form
-    budget with it. A negative value stops startup (`AUTH_RATE_LIMIT_PER_MINUTE must be 0 (no limit)
-    or a positive number a minute`). The key is a hash, so a long address does not grow the table.
+    budget with it. A negative value stops startup with `AUTH_RATE_LIMIT_PER_MINUTE must be 0 (no limit) or a positive number a minute, got %d; 0 turns off the sign-in count and tarpit and every per-address form budget`. The key is a hash, so a long address does not grow the table.
     (src: backend/internal/server/handler_auth.go#loginRateKey) (src: backend/internal/server/server.go#Server.loginLimiter) (src: backend/internal/config/config.go#Load) (src: backend/internal/config/config.go#Config.AuthRateLimitPerMinute) (test: backend/internal/server/handler_auth_ratelimit_test.go#TestLoginThrottle_IsKeyedOnTheAccount) (test: backend/internal/server/handler_auth_ratelimit_test.go#TestLoginThrottle_RefusesSustainedWrongGuesses)
 14. Once the key's spent count is at least the budget (`Limiter.Exceeded`), every further attempt for
     that key first waits in the tarpit, before the password is checked. The first such attempt is
@@ -205,7 +204,7 @@ factors ([[mfa-totp]]); the limiter store ([[rate-limits]]).
     that does not work (no row back) answers `422 token_invalid`. (src: backend/internal/server/handler_password_reset.go#Server.handleResetPassword) (src: backend/internal/domain/passwordreset/service.go#Service.Reset) (src: backend/internal/database/passwordresetstore/passwordresetstore.go#Store.Redeem) (src: backend/queries/password_reset.sql:47) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_ARefusedPasswordLeavesTheLinkWorking) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_AWrongTokenForARealAccountChangesNothing) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_EndsEverySessionTheAccountHolds)
 26. A reset answers `204` with no cookie. The person signs in again, with the new password and any
     second factor. After a successful reset the handler converts the copy-recipient rows that the
-    proven address holds into accounts (`convertCopies`, see [[copy-recipients]]). The proven address is
+    proven address holds into accounts (`convertCopies`, see [[copy-recipients]]) (test: backend/internal/server/handler_proof_conversion_test.go#TestResetPassword_ConvertsCopyAtCompletion). The proven address is
     the one the link was mailed to (`sent_to`), and only when it matches the account's address
     (`provedAddress`). The conversion then checks the address against `allowed_email_domains` again, when the list is set; an unreadable list fails the conversion, so the copy rows stay as they were and the failure is logged (src: backend/internal/domain/ticket/cc_convert.go#ccConvertible) (test: backend/internal/server/allowed_domains_fault_test.go#TestResetPassword_AnUnreadableDomainListKeepsTheCopy). (src: backend/internal/domain/passwordreset/service.go#provedAddress) (src: backend/internal/server/handler_password_reset.go#Server.handleResetPassword) (src: backend/internal/server/handler_proof_convert.go#Server.convertCopies) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_SetsThePasswordAndGivesNoSession) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_StillOwesTheSecondFactor)
 27. A reset that removes connections writes a `connections_revoked` entry in the same transaction, with
@@ -236,7 +235,7 @@ factors ([[mfa-totp]]); the limiter store ([[rate-limits]]).
     `401 session_ended`, writing nothing, when the session the change is made from (`PasswordProof.CallerSession`)
     is no longer a live row of the account, does not decode, is restricted, or proved a factor the
     account no longer holds. The epoch alone cannot see that: an owner's first factor ends sessions by id
-    and moves no epoch. (src: backend/internal/server/handler_me.go#Server.verifyOwnPassword) (src: backend/internal/domain/user/service.go#Service.SetPassword) (src: backend/internal/database/userstore/userstore.go#passwordChangeMayWrite) (src: backend/queries/users.sql:89) (test: backend/internal/server/password_change_test.go#TestChangePassword_FromSessionEndedInFlightWritesNothing) (test: backend/internal/database/userstore/factor_change_test.go#TestSetPassword_CallerEndedOrRestrictedInFlightWritesNothing) A service account is refused: `Service.SetPassword` returns `user.ErrServiceAccount`. (src: backend/internal/domain/user/service.go#Service.SetPassword) (test: backend/internal/server/password_change_test.go#TestChangePassword_RequiresTheCurrentPassword)
+    and moves no epoch. (src: backend/internal/server/handler_me.go#Server.verifyOwnPassword) (src: backend/internal/domain/user/service.go#Service.SetPassword) (src: backend/internal/database/userstore/userstore.go#passwordChangeMayWrite) (src: backend/queries/users.sql:89) (test: backend/internal/server/password_change_test.go#TestChangePassword_FromSessionEndedInFlightWritesNothing) (test: backend/internal/database/userstore/factor_change_test.go#TestSetPassword_CallerEndedOrRestrictedInFlightWritesNothing) A service account is refused: `Service.SetPassword` returns `user.ErrServiceAccount`. (src: backend/internal/domain/user/service.go#Service.SetPassword) (test: backend/internal/domain/user/service_account_test.go#TestServiceAccount_RefusedEveryWayIn)
 31. A successful change ends every session of the account in the same statement, adds one to
     `session_epoch`, clears `must_change_password`, and gives the caller a new session with the new
     epoch. That session is minted fresh (`startFreshSession`), because the change has already deleted
@@ -295,8 +294,7 @@ factors ([[mfa-totp]]); the limiter store ([[rate-limits]]).
 6. A link requested for a disabled account is not mailed. A link already mailed still spends when the
    account is disabled later, and changes nothing (src: backend/queries/password_reset.sql:47). (test: backend/internal/domain/passwordreset/service_test.go#TestSend_DecidesAtSendTime)
 7. A reset link used after a second link was issued: the second link replaced the row, so the first is
-   refused as `token_invalid`. (src: backend/queries/password_reset.sql:14)
-   > [!question] No test pins this.
+   refused as `token_invalid`. (src: backend/queries/password_reset.sql:14) (test: backend/internal/database/passwordresetstore_test.go#TestPasswordResetStore_ANewLinkReplacesTheOldOne)
 8. A correct password for a hash below the cost, after the grace period, for a staff member: `403
    password_reset_required`, and a link is queued if email is on. (test: backend/internal/domain/user/password_expiry_test.go#TestVerifyPasswordForSignIn_StaffAndRequestersAreStillRefused)
 9. A change to the new password in which the current password is wrong and the new password is too
@@ -397,7 +395,7 @@ link when `password_reset` is true), `frontend/src/pages/ResetPasswordPage.tsx` 
 | `AUTH_THROTTLE_DELAY` | `1s` | the tarpit wait for an over-budget key; `0` or less is refused at startup unless `GHD_ALLOW_ZERO_AUTH_THROTTLE=1` (test-only) |
 | `BASE_URL` | none (required) | the origin in the reset link |
 | `SMTP_HOST`, `SMTP_FROM` | unset | when both are set, email is on: forgot password works and the sign-in refusal can send a link |
-| `SETUP_TOKEN` | unset | the token `POST /api/v1/setup` must carry |
+| `SETUP_TOKEN` | unset | the token `POST /api/v1/setup` must carry. A value shorter than 16 characters stops startup with the message "SETUP_TOKEN must be at least 16 characters, not N; use a long random value (for example openssl rand -hex 24)" |
 | `TRUSTED_PROXIES` | unset | which forwarded address counts as the client address for the address budgets |
 | [[settings-keys#password_rehash_grace_days]] | 30 | days after the start before a below-cost hash is refused |
 | [[settings-keys#password_rehash_started_at]] | written by migration `000044` | the start of the grace period; read-only through the API |
