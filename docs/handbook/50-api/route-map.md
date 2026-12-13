@@ -684,5 +684,7 @@ Not applicable: routing raises no event and writes no audit entry.
 > [!question] DESIGN.md "Credential Scopes", the `users` row, says the scope covers "Reading
 > users, and the requester lookup (`GET /users/lookup`, #444)". The code serves
 > `GET /api/v1/users/lookup` with class `session` and no API key scope or OAuth client scope
-> (`routePolicy`), and the `ScopesForRole` comment says the lookup "is session-only since #290".
+> (`routePolicy`), and the comment in `ScopesForRole` reads: "No users:read. GET /users/lookup, the
+> one staff-reachable route that needed it (#514), is session-only since #290: keys have no user
+> lookup. A key files for someone with reporter_email."
 > (src: backend/internal/domain/auth/scope.go#ScopesForRole) (src: backend/internal/server/route_policy_test.go#routePolicy)
