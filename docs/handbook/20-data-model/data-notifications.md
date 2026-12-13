@@ -178,7 +178,7 @@ The API key that created it is recorded in `api_key_id`, which has no foreign ke
 | `id` | `uuid` | no | `gen_random_uuid()` | primary key | 000001 |
 | `url` | `text` | no | none | none in the database; the handler checks it with the safe-address validator | 000001 |
 | `events` | `text[]` | no | `'{}'` | none in the database; each entry is `*` or a listed event name, and the list is not empty, both checked by the handler | 000001 |
-| `secret` | `text` | no | `''` | none; the HMAC signing key, stored as text. Never serialised to JSON | 000001 |
+| `secret` | `text` | no | `''` | none in the database; the HMAC signing key, stored as text and sealed at rest by the start-up seal (see Security notes). Never serialised to JSON | 000001 |
 | `enabled` | `boolean` | no | `true` | none | 000001 |
 | `created_at` | `timestamptz` | no | `now()` | none | 000001 |
 | `payload_format` | `text` | no | `'raw'` | CHECK one of `raw`, `slack`, `teams`, `discord`, `jira` | 000026 |
@@ -329,8 +329,8 @@ Invariants the database enforces, numbered and cited.
 9. A deleted hook's history is deleted with it, and an edit of the URL clears the history. (test: backend/internal/database/webhook_deliveries_test.go#TestWebhookHistory_ClearedWhenTheURLChanges)
 10. An older attempt does not overwrite a newer result for the same hook. (test: backend/internal/database/database_test.go#TestAuthStore_WebhookDelivery_OlderAttemptDoesNotOverwriteNewer)
 11. A template with no override is sent as shipped, and an override is used at send time. (test: backend/internal/server/notify/email_override_test.go#TestOverride_IsUsedAtSend) (test: backend/internal/server/notify/email_override_test.go#TestOverride_LeavesOtherTemplatesAlone)
-12. A failed row's event is not scrubbed when it is an email row. (src: backend/internal/server/notify/webhook.go#WebhookDispatcher.scrubFailedRow)
-  > [!question] No test pins this. Only a webhook row is scrubbed on its last failed attempt. An email row keeps its recipient and subject until the 30-day cleanup. Is that intended?
+12. A failed email row keeps its event, with the recipient and the subject, until the 30-day cleanup. Only a webhook row is scrubbed on its last failed attempt. (src: backend/internal/server/notify/webhook.go#WebhookDispatcher.scrubFailedRow)
+  > [!question] No test pins this.
 
 ## Flows
 
@@ -372,8 +372,7 @@ kept 30 days. (src: backend/internal/server/notify/outbox.go#NewWorker) Email is
 
 - A webhook's URL can carry a token. The API masks it unless the caller may read the address. The worker
   stores only a SHA-256 fingerprint of the URL on a queued row. (src: backend/internal/server/handler_admin_credentials.go#maskWebhookURL) (src: backend/internal/server/notify/webhook_body.go#urlHash)
-- The signing secret is stored as plain text in `webhook_configs.secret`. The API never returns it. (src: backend/internal/database/authstore/authstore.go#WebhookConfig)
-  > [!question] The secret is not encrypted at rest. Whether that is acceptable is a question for [[secrets-and-crypto]].
+- The signing secret is stored as text in `webhook_configs.secret`. The start-up at-rest seal seals it (see [[secrets-and-crypto]]), and the API never returns it. (src: backend/internal/database/atreststore/open.go#webhookLocations) (src: backend/internal/database/authstore/authstore.go#WebhookConfig)
 - Delivery history stores a class of error, never a message, so a response body cannot be stored. (src: backend/internal/database/migrations/000037_webhook_deliveries.up.sql:9)
 - An outbox row holds a requester's or guest's address and the ticket subject, for email rows. A row that
   delivers is deleted at once. A failed row keeps both for up to 30 days. (src: backend/internal/domain/ticket/events.go#raiseOn)
@@ -401,9 +400,7 @@ kept 30 days. (src: backend/internal/server/notify/outbox.go#NewWorker) Email is
 
 ## Open questions
 
-> [!question] Claim cap. A row that kills its worker on every send is never capped (see `notification_outbox`).
-
-> [!question] Stored address and subject. An email row keeps the recipient and the subject for up to 30 days, and only webhook rows are scrubbed. Is that intended?
+> [!question] The claim comment says a row that crashes its worker on every send "still runs out of attempts". The code has no check that does that: a send that kills the process is never settled, so the row is claimed again after its lease (see the notification_outbox section).
 
 > [!question] API key link. No code path at this commit writes a non-NULL `webhook_configs.api_key_id`, while DESIGN.md (section "Webhooks (C-08, DE-7, C-15)") says hooks a key made before 1.3.0 keep their link. Which is right?
 
