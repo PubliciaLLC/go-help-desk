@@ -4,7 +4,7 @@ type: note
 area: security
 owner_area: security
 status: draft
-verified_at: 886631b18f9ba3a9c5a949dc7a1539b284799d34
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/middleware/auth.go
@@ -18,6 +18,8 @@ code_sources:
   - backend/internal/domain/auth/**
   - backend/internal/database/sessionstore/sessionstore.go
   - backend/queries/sessions.sql
+  - backend/internal/domain/admin/service.go
+  - backend/internal/domain/user/service.go
 design_sections:
   - Authentication
   - Local Auth (Default)
@@ -129,7 +131,7 @@ revocation when an owner changes ([[credential-lifecycle]]); scopes on the API
 12. An OIDC sign-in uses only a provider-verified email, and adopts an existing local account by that address only when it is active, not a service account, not an administrator, not federated through SAML and not bound to another OIDC subject. (src: backend/internal/domain/user/service.go#canAdoptByEmail) (test: backend/internal/server/handler_oidc_adopt_refusals_test.go#TestOIDCCallback_DoesNotAdoptAnAccountAlreadyFederatedElsewhere) (spec: DESIGN.md, section "Credential Scopes")
 13. SAML sign-in starts only at the service provider, accepts no return address, and spends each hand-over once; a replayed assertion is refused and a ledger fault fails closed. (src: backend/internal/server/handler_auth.go#Server.handleSAMLACS) (test: backend/internal/server/handler_saml_e2e_test.go#TestSAMLACS_RefusesAReplayedAssertion) (test: backend/internal/server/handler_saml_e2e_test.go#TestSAMLACS_FailsClosedWhenTheLedgerFails) (test: backend/internal/server/handler_saml_login_test.go#TestSAMLLogin_IgnoresReturnToParameters)
 14. With `saml_enabled` on, only administrators may sign in with a password or through OIDC; that is the administrator's failsafe when SAML is down. (src: backend/internal/domain/user/user.go#MaySignInWithoutSAML) (spec: DESIGN.md, section "OIDC (Optional, Off by Default)")
-15. An API key is 32 random bytes written as 64 hex characters; the server stores only its SHA-256 and looks a presented key up by that hash. (src: backend/internal/domain/auth/apikey.go#GenerateToken) (src: backend/internal/domain/auth/apikey.go#HashToken) (src: backend/internal/middleware/auth.go#APIKeyAuth)
+15. An API key is the prefix `GHD_` and 32 random bytes written as 64 hex characters; the server stores only its SHA-256 and looks a presented key up by that hash. (src: backend/internal/domain/auth/apikey.go#GenerateToken) (src: backend/internal/domain/auth/apikey.go#HashToken) (src: backend/internal/middleware/auth.go#APIKeyAuth)
 16. An API key authenticates nobody when it is expired, when its owner is disabled or deleted, or when its owner's role may hold no scope (a requester). (src: backend/internal/middleware/auth.go#APIKeyAuth) (test: backend/internal/server/handler_disabled_credentials_test.go#TestDisabledUser_APIKeyStopsWorking) (test: backend/internal/middleware/auth_test.go#TestAPIKeyAuth_ExpiredKey_PassesThrough)
 17. An OAuth client's secret is compared as a SHA-256 digest in constant time; the token it gets is an HS256 JWT valid one hour that names the client and its secret version. (src: backend/internal/server/handler_oauth_token.go#Server.grantClientCredentials) (src: backend/internal/domain/auth/oauth.go#Claims) (spec: DESIGN.md, section "Authentication Methods")
 18. A client JWT is accepted only while its client still exists, its service user is active and is a service account, and the token's secret version matches the client's current secret (a token with no version is accepted until it expires). (src: backend/internal/middleware/auth.go#BearerAuth) (test: backend/internal/server/handler_revocation_test.go#TestDeletedOAuthClient_TokenStopsWorking)
@@ -239,16 +241,20 @@ Settings: `mfa_enabled` (labelled "Require a second step": it only requires a fa
 `staff_can_create_api_keys`, `api_key_max_lifetime_years` (default 2 years), the MCP
 connection switches, `guest_submission_enabled`. See [[settings-keys]].
 
-A sign-in policy that cannot be read refuses the sign-in; it never grants more. The settings that
-decide a sign-in (`saml_enabled`, `mfa_enabled`, `mfa_enforced_roles`, `passkey_required_roles` and
+The settings that decide a sign-in (`saml_enabled`, `mfa_enabled`, `mfa_enforced_roles`, `passkey_required_roles` and
 `allowed_email_domains`) are read at the point of decision: a password sign-in, an SSO sign-in, signup
 verification, the TOTP cleanup step, removing your own passkey and `POST /me/reauth`. A read that fails
-answers `500 internal_error` (the OIDC callback redirects to `/login?error=internal_error`), is logged at
-ERROR with the setting's name, and happens before any session is written. Copy conversion on proof is the
-exception: a list that cannot be read converts no copy, the copy stays email-only, the proof itself still
-succeeds, and the failure is logged. A missing row still reads as its default, and a stored value that does
-not parse keeps its old reading (off, or no roles). The readers that only display a setting (providers, signup status, the
-security warnings) are unchanged.
+(a store error) refuses the decision: the local sign-in and the SSO callbacks answer `500 internal_error`
+(the OIDC callback redirects to `/login?error=internal_error`), and the read happens before any session is
+written. Copy conversion on proof is the exception: a list that cannot be read converts no copy, the copy
+stays email-only, the proof itself still succeeds, and the failure is logged. A missing row reads as the
+setting's default. A stored boolean that does not parse is a read error (`GetBool`). A stored list that does
+not parse as a JSON array reads as an empty list (`readList`), which for `allowed_email_domains` means no
+domain restriction. (src: backend/internal/domain/admin/service.go#Service.GetBool) (src: backend/internal/domain/admin/service.go#Service.readList) (src: backend/internal/server/handler_auth.go#Server.handleSAMLACS) (src: backend/internal/server/handler_oidc.go#Server.handleOIDCCallback)
+
+> [!question] DESIGN.md's section "SAML (Optional, Off by Default)" says "a list that cannot be read refuses the provisioning with `500`", and its section "OIDC (Optional, Off by Default)" says "An unreadable list refuses the sign-in (`500`, the OIDC callback `internal_error`)". The code's `readList` returns an empty list, with no error, when the stored value does not parse as a JSON array. An empty `allowed_email_domains` list lets any domain through (`IsEmailDomainAllowed`). Which answer is meant for a stored value that does not parse? (spec: DESIGN.md, section "SAML (Optional, Off by Default)") (spec: DESIGN.md, section "OIDC (Optional, Off by Default)") (src: backend/internal/domain/user/service.go#IsEmailDomainAllowed)
+
+The readers that only display a setting (providers, signup status, the security warnings) are unchanged.
 
 Environment: `BASE_URL` (origin, cookie `Secure`, every link), `SESSION_SECRET`, `JWT_SECRET`
 (if unset or shorter than 32 bytes, a generated key in `instance_secrets` is used),
@@ -257,7 +263,7 @@ Environment: `BASE_URL` (origin, cookie `Secure`, every link), `SESSION_SECRET`,
 
 ## Events and audit
 
-A failed sign-in writes no audit entry (`handler_auth.go#Server.handleLocalLogin` has no audit call). Whether it is logged is not traced in this note; see the open questions. Credential creation and revocation, factor resets,
+A failed local sign-in logs one `INFO` line, "local sign-in failed", with the client address, the account's id when the address has an account, and the reason: `invalid_credentials`, or `locked` when the sign-in budget refuses. When the attempt reaches the budget for a known account, the server also writes a `login_throttled` audit entry on that account, in the background, after the response (`Server.countFailedSignIn`). A failed attempt on an address with no account writes no audit entry. (src: backend/internal/server/handler_auth.go#Server.countFailedSignIn) Credential creation and revocation, factor resets,
 password resets, unlocks and connection revocations write audit entries with the door and the
 credential recorded by the store. See [[audit]] and [[credential-lifecycle]].
 
@@ -304,8 +310,4 @@ credential recorded by the store. See [[audit]] and [[credential-lifecycle]].
 
 ## Open questions
 
-> [!question] DESIGN.md "Passkeys (WebAuthn)" calls a passkey a second factor and says passwordless sign-in is not built; this note follows the code, where a passkey is asserted after the password. An earlier DESIGN wording ("later an alternative to the password itself") is gone. Owner: confirm this question can be closed.
-
-> [!question] DESIGN.md says "Actions that only remove someone else's access never ask", but the administrator's deletes of a person's connections and of a person's passkey ask for a fresh proof (`routes.go#Server.adminRouter`). The code asks; the spec says it should not. Which is intended is not settled here.
-
-> [!question] The "Authentication Methods" table in DESIGN.md calls the client-credentials token "short-lived JWT". The code fixes it at one hour (`accessTokenTTL`). No setting changes it. Confirm one hour is the intended contract for integrators.
+> [!question] DESIGN.md says "Actions that only remove someone else's access never ask", but the administrator's deletes of a person's connections and of a person's passkey ask for a fresh proof (`routes.go#Server.adminRouter`). The code asks; the spec says it should not. (spec: DESIGN.md, section "Fresh proof for actions that make credentials (C-02)")
