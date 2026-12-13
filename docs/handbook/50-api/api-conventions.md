@@ -74,6 +74,8 @@ Not applicable: conventions read and write no table of their own.
 4. Every JSON request body is read by one decoder, `readJSON`. In order: a body that is only white space (or empty) is the empty case (rule 5); a body with a byte in it must declare `Content-Type: application/json` (parameters such as `charset` allowed), or it is `415 unsupported_media_type`; the body is read through a cap of 1 MiB (`maxJSONBody`), and a body over the cap is `413 request_too_large`; an undeclared field at any depth is `400 unknown_field` naming the field (a name longer than 100 bytes is cut to 100 and `...`); a value of the wrong type is `400 bad_request` naming the field; any other unreadable JSON is `400 bad_request` "invalid JSON"; and nothing may follow the first JSON value, which is `400 bad_request` "unexpected data after the JSON body". The full list of refusals is in [[errors-and-envelope]] rule 14. (src: backend/internal/server/respond.go#readJSON) (src: backend/internal/server/respond.go#refuseJSON) (src: backend/internal/server/respond.go#maxJSONBody) (test: backend/internal/server/respond_decode_test.go#TestDecodeJSON_Refusals)
 5. An empty body (or white space only, whatever its `Content-Type`) is `400 bad_request` "a JSON body is required", except on five routes where it means `{}`: `PATCH /api/v1/tickets/{id}`, `POST /api/v1/tickets/{id}/resolve`, `POST /api/v1/guest/resend`, `POST /api/v1/me/sessions/revoke` and `POST /api/v1/me/sessions/end-unverified`. Those five read through `decodeOptionalJSON`, and a body sent to them is held to every rule in rule 4. (src: backend/internal/server/respond.go#decodeOptionalJSON) (src: backend/internal/server/respond.go#emptyJSON) (test: backend/internal/server/openapi_spec_test.go#TestOpenAPISpec_RequestBodyIsRequiredExceptOnBodyOptionalRoutes)
 6. JSON keys are matched to fields without regard to case, and a key sent twice is not refused (the last value wins); both are the behaviour of Go's `encoding/json`, which the decoder uses. (src: backend/internal/server/respond.go#readJSON) (src: docs/api/openapi.yaml:29)
+
+> [!question] No test pins this.
 7. A field a client may send that the server ignores is declared on the request type, so sending it is not an `unknown_field` error. (src: backend/internal/server/respond.go#decodeJSON)
 8. Uploads (attachments, the logo, the site icon) are `multipart/form-data` read by their own handlers, not by the JSON decoder. The passkey routes that read their own body (`capPasskeyBody`) cap it at 64 KiB (`maxPasskeyBody`) and answer `413 too_large` above it. (src: backend/internal/server/handler_passkeys.go#capPasskeyBody) (src: backend/internal/server/handler_passkeys.go#maxPasskeyBody) (src: docs/api/openapi.yaml:35)
 
@@ -94,7 +96,7 @@ Not applicable: conventions read and write no table of their own.
 
 16. A ticket in a path (`/api/v1/tickets/{id}/...`) may be named by its UUID or its tracking number, in any case and with surrounding spaces trimmed. `CanonicalIdentifier` turns a UUID into its canonical lower-case form and a tracking number into its trimmed upper-case form, and `Service.ByIdentifier` looks the ticket up by that. Both forms pass the same access check, and a ticket the caller may not see answers as a missing one. (src: backend/internal/domain/ticket/service.go#CanonicalIdentifier) (src: backend/internal/domain/ticket/service.go#Service.ByIdentifier) (src: backend/internal/server/ticket_access.go#Server.requireTicketAccess) (test: backend/internal/domain/ticket/service_views_test.go#TestByIdentifier_CaseAndSpaces)
 17. Other identifiers in paths and bodies are UUIDs; a handler refuses one that does not parse, with `400 invalid_id` (for example "invalid attachment id") or `400 bad_request`, depending on the route (see [[error-codes]]). (src: backend/internal/server/handler_attachments.go#Server.handleRecheckAttachmentReputation)
-18. A time in a query (ticket list `created_after` and the like, the audit range) is parsed as RFC 3339 (`time.RFC3339`); one that does not parse is a `400` naming the parameter (`invalid <name>`). Times in answers are Go's `time.Time` JSON form, RFC 3339 with fractional seconds when there are any. (src: backend/internal/domain/ticket/filter.go#parseInstant) (src: backend/internal/server/handler_admin_audit.go#parseAdminAuditQuery)
+18. A time in a query (ticket list `created_after` and the like, the audit range) is parsed as RFC 3339 (`time.RFC3339`); one that does not parse is a `400` naming the parameter: on the ticket list `invalid <name>` (for example `invalid created_after`), on the audit list `400 bad_request` "from must be an RFC3339 timestamp" or "to must be an RFC3339 timestamp". Times in answers are Go's `time.Time` JSON form, RFC 3339 with fractional seconds when there are any. (src: backend/internal/domain/ticket/filter.go#parseInstant) (src: backend/internal/server/handler_admin_audit.go#parseAdminAuditQuery)
 
 ### Refusals every operation can give
 
@@ -173,16 +175,9 @@ Not applicable.
 
 ## Open questions
 
-> [!question] The OpenAPI `info` description says an empty body is read as `{}` on "exactly
-> three" operations (`PATCH /tickets/{id}`, `POST /tickets/{id}/resolve`, `POST /guest/resend`).
-> The code and the OpenAPI test name five: `POST /me/sessions/revoke` and
-> `POST /me/sessions/end-unverified` too (rule 5). The frame text in the OpenAPI file is
-> stale, and so is the doc comment on `decodeOptionalJSON`, which says "only those four".
-
-> [!question] Paging differs by route: `limit`/`offset` on three lists, `page`/`per_page` on the
-> admin user list; totals in `X-Total-Count` on two lists, in the body on the audit list, and
-> not at all on the ticket list. This is what the code does; DESIGN.md does not state one paging
-> convention.
-
-> [!question] Rule 6 (case-insensitive keys, last duplicate wins) is the standard library's
-> behaviour and the OpenAPI frame states it. No test pins it.
+> [!question] The doc comment on `decodeOptionalJSON` (`backend/internal/server/respond.go`) reads:
+> "decodeOptionalJSON is decodeJSON for the routes where no body means {}: PATCH /tickets/{id},
+> POST /tickets/{id}/resolve, POST /guest/resend and POST /me/sessions/revoke (its "Also
+> disconnect connected apps" box), and only those four. An empty body (or white space alone,
+> whatever its Content-Type) returns true and leaves dst untouched; a body is held to every rule
+> above." Rule 5 names five routes, the fifth being `POST /api/v1/me/sessions/end-unverified`.
