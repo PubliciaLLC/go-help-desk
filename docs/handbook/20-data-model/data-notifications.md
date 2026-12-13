@@ -4,7 +4,7 @@ type: table-group
 area: data-model
 owner_area: data
 status: draft
-verified_at: 886631b18f9ba3a9c5a949dc7a1539b284799d34
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/database/migrations/000031_notification_outbox.up.sql
@@ -98,6 +98,8 @@ that is given up on stays for 30 days, then the worker deletes it.
 | `attempts` | `integer` | no | `0` | none; counts claims | 000031 |
 | `last_error` | `text` | yes | none | none; the error text with addresses redacted | 000031 |
 | `failed_at` | `timestamptz` | yes | none | set when the worker gives up on the row | 000031 |
+
+The `event` JSON carries the copy fields of a ticket change that mails copy recipients: `cc_mail` and `cc_added` (the copies mailed about the change, and the copies the change added), and `cc_notify_requester`, `cc_requester_guest`, `cc_writer`, `cc_staff` and `cc_from_copy` (each left out of the JSON when empty, so a change without copies carries none of them). A row for the email channel is carried when the event has `cc_mail`, `cc_added` or `cc_notify_requester`, even when no other recipient is set. (src: backend/internal/domain/notification/codec.go#outboxRecord) (src: backend/internal/domain/notification/channels.go#Carries)
 
 - **Primary key**: `notification_outbox_pkey` on `id`. A repeated id is refused by the key. The enqueue
   statement turns the repeat into a no-op. (src: backend/queries/outbox.sql:1)
@@ -363,7 +365,8 @@ kept 30 days. (src: backend/internal/server/notify/outbox.go#NewWorker) Email is
 - The outbox writes no audit entry. (src: backend/internal/database/outboxstore/outboxstore.go#Store.Enqueue)
 - Webhook create, update, delete and re-approve each write one audit entry in the same transaction, through the `...Audited` store methods. The entry never carries the URL or the secret. (src: backend/internal/database/authstore/authstore.go#Store.CreateWebhookAudited)
 - An email template save or revert writes its audit entry in the same transaction as the row. (src: backend/internal/database/emailtemplatestore/emailtemplatestore.go#Store.update)
-- The event names are in [[events-and-outbox]].
+- Copy recipients are mailed from rows made out of the internal event `ticket.cc_added`: the "you were copied" mail and the requester's notice. The event is in neither `KindOrder` nor `WebhookEvents`, so no webhook hears of it. (src: backend/internal/domain/notification/notification.go#EventTicketCCAdded) (src: backend/internal/domain/notification/channels.go#Carries)
+- The event names are in [[events-and-outbox]], and copy recipients are described in [[copy-recipients]].
 
 ## Security notes
 
