@@ -7,7 +7,29 @@ status: draft
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
-  - backend/internal/database/migrations/**
+  - backend/internal/database/migrations/000001_init.up.sql
+  - backend/internal/database/migrations/000010_user_disabled.up.sql
+  - backend/internal/database/migrations/000011_pending_registrations.up.sql
+  - backend/internal/database/migrations/000015_oidc_subject.up.sql
+  - backend/internal/database/migrations/000017_oidc_subject_unique.up.sql
+  - backend/internal/database/migrations/000018_mfa_failed_attempts.up.sql
+  - backend/internal/database/migrations/000020_sessions.up.sql
+  - backend/internal/database/migrations/000021_search_indexes.up.sql
+  - backend/internal/database/migrations/000029_webauthn_credentials.up.sql
+  - backend/internal/database/migrations/000032_pending_registrations_no_password.up.sql
+  - backend/internal/database/migrations/000033_pending_registrations_no_display_name.up.sql
+  - backend/internal/database/migrations/000035_spent_saml_handovers.up.sql
+  - backend/internal/database/migrations/000041_oauth_client_service_users.up.sql
+  - backend/internal/database/migrations/000042_staff_email_preferences.up.sql
+  - backend/internal/database/migrations/000045_must_change_password.up.sql
+  - backend/internal/database/migrations/000049_password_reset_tokens.up.sql
+  - backend/internal/database/migrations/000067_sla_alerts.up.sql
+  - backend/internal/database/migrations/000071_user_theme.up.sql
+  - backend/internal/database/migrations/000073_pending_registration_token_hash.up.sql
+  - backend/internal/database/migrations/000076_mcp_connections.up.sql
+  - backend/internal/database/migrations/000077_totp_last_step.up.sql
+  - backend/internal/database/migrations/000078_secrets_at_rest.up.sql
+  - backend/internal/database/migrations/000079_ticket_ccs.up.sql
   - backend/queries/users.sql
   - backend/queries/sessions.sql
   - backend/queries/webauthn.sql
@@ -80,7 +102,7 @@ One row is one account: a person in the `admin`, `staff` or `user` role, or a se
 | `display_name` | `text` | no | none | none | The name shown on tickets and in the UI. | "000001" |
 | `role` | `text` | no | none | CHECK `users_role_check`: `admin`, `staff` or `user` | The account's role. | "000001" |
 | `password_hash` | `text` | no | `''` | none | A bcrypt hash. The empty string means the account has no password: it signs in through an identity provider, or it is a service user. | "000001" |
-| `mfa_secret` | `text` | no | `''` | none | The TOTP secret, stored as written. | "000001" |
+| `mfa_secret` | `text` | no | `''` | none | The TOTP secret, sealed at rest by the start-up seal (see Security notes). | "000001" |
 | `mfa_enabled` | `boolean` | no | `false` | none | Whether a TOTP factor is confirmed. | "000001" |
 | `saml_subject` | `text` | no | `''` | partial index `users_saml_subject_idx`, not unique | The SAML NameID that the account signs in with. | "000001" |
 | `created_at` | `timestamptz` | no | `now()` | none | When the row was made. | "000001" |
@@ -124,7 +146,7 @@ One row is one account: a person in the `admin`, `staff` or `user` role, or a se
   - `users_theme_valid`: `theme` is one of `light`, `dark`, `device`. (src: backend/internal/database/migrations/000071_user_theme.up.sql:15)
 - **Triggers**: none.
 - **Data-repair and data migrations that touched this table**:
-  - `000041` inserted one service user per existing OAuth client, named after the client, with the address `oauth-<client id>@service-account.invalid`. (src: backend/internal/database/migrations/000041_oauth_client_service_users.up.sql:26)
+  - `000041` inserted one service user per existing OAuth client, named after the client, with the address `oauth-<oauth_clients.id>@service-account.invalid` (the row UUID, not the public `client_id`). (src: backend/internal/database/migrations/000041_oauth_client_service_users.up.sql:26)
   - `000078` backfills `mfa_fp` on every row with a TOTP secret, from the plaintext secret, with the same expression the session query uses. (src: backend/internal/database/migrations/000078_secrets_at_rest.up.sql:19)
   - `000052`, `000053`, `000067` and `000072` read `users` to decide what to do; they do not change user rows. `000072` deletes API keys of deleted, disabled and requester-role (`role = 'user'`) owners. (src: backend/internal/database/migrations/000072_api_keys_owner_cleanup.up.sql:19)
 - **Queries**: `backend/queries/users.sql` (62 named queries, for example `CreateUser`, `SetUserPasswordHash`, `DisableUserUnlessLastAdmin`, `SetUserRoleUnlessLastAdmin`, `ClaimMFAAttempt`, `AdoptUserByOIDCSubject`, `ReleaseDeletedUserEmail`, `AcceptTOTPStep`). Added in 1.3.0 (S1, and #721 for `LockUserForCredentialWrite`) are `BumpSessionEpoch` (the owner's sign-out-others box), `LockUserForCredentialWrite` (the lock for credential writes) and `CountFactorHoldersByRole` (the settings count). Also `backend/queries/setup.sql#AnyUserExists`, `backend/queries/auth.sql#CreateOAuthClient` (inserts a service user) and `#DeleteOAuthClient` (soft-deletes it), `backend/queries/password_reset.sql#RedeemPasswordResetToken` and `backend/queries/webauthn.sql#RemoveUserPasskey` (both change `users` in the same statement), and `backend/queries/oauth_connections.sql#EndSessionsOfUser`.
@@ -353,7 +375,7 @@ The schema enforces these (numbered and cited). Rules that only the application 
 12. A session that has a `user_id` loads only when its account exists, is not deleted, is not disabled, is not a service user, and its `account_epoch` equals the account's `session_epoch`. A session with no `user_id` loads on the same expiry check (Edge case 4). The check is in one statement: `sessionstore` reads the row with `GetSession`, and `GetSession` joins `users`. A session that loads may be restricted (`CleanupOnly`, see the payload section); it still loads. (src: backend/queries/sessions.sql:1) (test: backend/internal/database/sessionstore/sessionstore_test.go#TestStore_DisabledUsersSessionDoesNotLoad)
 13. A session row whose `expires_at` has passed does not load, even before the hourly sweep removes it. (src: backend/queries/sessions.sql:1) (test: backend/internal/database/sessionstore/sessionstore_test.go#TestStore_ExpiredRowDoesNotLoad)
 14. The sessions `expires_at` is computed by the database from `clock_timestamp()`, and the application's clock is not used. (src: backend/queries/sessions.sql:60) (test: backend/internal/database/sessionstore/sessionstore_test.go#TestStore_LifetimeIsUnaffectedByTransactionAge)
-15. Every recovery statement that ends an account's sessions also adds one to `users.session_epoch` in the same statement, so a session minted by a request that was already in flight carries an old epoch and never loads. The statements that move it are the password reset redeem, the password set, the unlock, the disable, the delete, the role change, the MFA clear, the factor clear, the administrator's password set, the administrator's passkey removal (`RemoveUserPasskey` with `end_sessions`), `EndSessionsOfUser`, and the owner's sign-out-others box on a factor change (`BumpSessionEpoch`). Three session-ending paths do not move it. `sessionstore.DeleteForUser` (the `DeleteSessionsForUser` query) deletes every session of the account and changes nothing else. The owner's factor writes (`userstore.RemoveOwnPasskey`, `EndOthersOnFirstFactor`, `SetSessionMFA`) and the restricted-session cleanup (`EndRestrictedSessions`) delete the sessions they end by id under the account's row lock, and the epoch is left alone unless the sign-out-others box is ticked. A session deleted by id cannot be re-minted: `Store.Rotate` deletes the old row by id and writes nothing when that deletes no row. Its `FOR KEY SHARE` on the account waits for a factor write's `FOR UPDATE`; `EndRestrictedSessions` takes `FOR NO KEY UPDATE`, which does not block it, and there the session rows' own `FOR UPDATE` (`ListSessionsOfUserForUpdate`) orders the two. (spec: DESIGN.md, section "Restricted sessions and own factor changes") (src: backend/queries/users.sql:428) (src: backend/queries/users.sql:707) (src: backend/queries/password_reset.sql:20) (src: backend/queries/webauthn.sql:57) (src: backend/queries/oauth_connections.sql:225) (src: backend/internal/database/userstore/factor_change.go#EndOthersOnFirstFactor) (src: backend/internal/database/userstore/factor_change.go#Store.EndRestrictedSessions) (test: backend/internal/database/userstore/session_epoch_test.go#TestEpoch_ASessionFromBeforeADisableOrDeleteStaysDeadAfterwards)
+15. Every recovery statement that ends an account's sessions also adds one to `users.session_epoch` in the same statement, so a session minted by a request that was already in flight carries an old epoch and never loads. The statements that move it are the password reset redeem, the password set, the unlock, the disable, the delete, the role change, the MFA clear, the at-rest adoption of an unreadable TOTP secret (`ClearUnreadableMFA`, `users.sql:207`), the factor clear, the administrator's password set, the administrator's passkey removal (`RemoveUserPasskey` with `end_sessions`), `EndSessionsOfUser`, and the owner's sign-out-others box on a factor change (`BumpSessionEpoch`). Three session-ending paths do not move it. `sessionstore.DeleteForUser` (the `DeleteSessionsForUser` query) deletes every session of the account and changes nothing else. The owner's factor writes (`userstore.RemoveOwnPasskey`, `EndOthersOnFirstFactor`, `SetSessionMFA`) and the restricted-session cleanup (`EndRestrictedSessions`) delete the sessions they end by id under the account's row lock, and the epoch is left alone unless the sign-out-others box is ticked. A session deleted by id cannot be re-minted: `Store.Rotate` deletes the old row by id and writes nothing when that deletes no row. Its `FOR KEY SHARE` on the account waits for a factor write's `FOR UPDATE`; `EndRestrictedSessions` takes `FOR NO KEY UPDATE`, which does not block it, and there the session rows' own `FOR UPDATE` (`ListSessionsOfUserForUpdate`) orders the two. (spec: DESIGN.md, section "Restricted sessions and own factor changes") (src: backend/queries/users.sql:428) (src: backend/queries/users.sql:707) (src: backend/queries/password_reset.sql:20) (src: backend/queries/webauthn.sql:57) (src: backend/queries/oauth_connections.sql:225) (src: backend/internal/database/userstore/factor_change.go#EndOthersOnFirstFactor) (src: backend/internal/database/userstore/factor_change.go#Store.EndRestrictedSessions) (test: backend/internal/database/userstore/session_epoch_test.go#TestEpoch_ASessionFromBeforeADisableOrDeleteStaysDeadAfterwards)
 16. A disable, a delete and a role change refuse to leave the instance without an active administrator, and they check this and write in one statement. (src: backend/queries/users.sql:287) (src: backend/queries/users.sql:391) (src: backend/queries/users.sql:428)
 17. Soft delete sets `deleted_at` and nothing removes the row. (src: backend/queries/users.sql:74) (src: backend/queries/users.sql:412)
 18. A TOTP attempt is counted before the code is checked, in one update of the account's row, so concurrent attempts take numbers in order and the lock is decided by the count. (src: backend/queries/users.sql:859) (test: backend/internal/database/userstore/mfa_claim_test.go#TestClaimMFAAttempt_HoldsTheBudgetUnderConcurrentAttempts)
@@ -387,7 +409,8 @@ The schema enforces these (numbered and cited). Rules that only the application 
 14. A SAML sign-in for an address held by a live local account (not created by SAML) does not relink that account. (test: backend/internal/database/userstore/saml_signin_test.go#TestSAMLSignIn_LocalAccountHoldingTheAddressIsNotRelinked)
 15. A deleted SAML-created account is replaced by a new account on the next sign-in, and the old row is tombstoned. (test: backend/internal/database/userstore/saml_signin_test.go#TestSAMLSignIn_DeletedSAMLAccountIsTombstonedAndRecreated)
 16. A mixed-case legacy address is matched ignoring case by the SAML lookup. (test: backend/internal/database/userstore/saml_signin_test.go#TestSAMLSignIn_LegacyMixedCaseRows)
-17. A repeat signup for an address that already has a pending row keeps the row's original `id`, sets a new deadline, and clears the earlier link, so the older link stops working at once. (src: backend/queries/pending_registrations.sql:1)
+17. A repeat signup for an address that already has a pending row clears the earlier link, so the older link stops working at once. (test: backend/internal/server/handler_signup_token_test.go#TestSignup_RepeatInvalidatesOlderLink) (src: backend/queries/pending_registrations.sql:1)
+18. A repeat signup for an address that already has a pending row keeps the row's original `id` and sets a new deadline. (src: backend/queries/pending_registrations.sql:1)
 
 > [!question] No test pins this.
 
@@ -496,8 +519,6 @@ No migration test exists for `000011`, `000020`, `000029`, `000035` or `000049`.
 
 > [!question] The doc comment on `ErrNotFound` reads: "ErrNotFound is a pending registration that no longer exists: verified, replaced by a later signup for the same address, or swept after expiry." No code removes a `pending_registrations` row after its deadline (see the lifecycle above). (src: backend/internal/domain/registration/service.go#ErrNotFound)
 
-> [!question] DESIGN.md, section "Self-Service Signup (Optional, Off by Default)", says the two columns "are dropped in a later migration". The columns `display_name` and `password_hash` stay in the table, unwritten and NULL, and no migration after `000076` drops them (src: backend/internal/database/migrations/000033_pending_registrations_no_display_name.up.sql:10) (src: backend/internal/database/migrations/000032_pending_registrations_no_password.up.sql:9).
-
-> [!question] The comment above the `GetSession` query reads: "Every such change adds one to users.session_epoch in its own statement, and a session carries the epoch it was minted under, so those rows do not load: a stale session is exactly a missing one." The owner's factor writes end sessions by id under the account's row lock and move `users.session_epoch` only when the sign-out-others box is ticked (Rule 15). (src: backend/queries/sessions.sql:41) (spec: DESIGN.md, section "Restricted sessions and own factor changes")
+> [!question] DESIGN.md, section "Self-Service Signup (Optional, Off by Default)", says the two columns "are dropped in a later migration". The columns `display_name` and `password_hash` stay in the table, unwritten and NULL, and no migration up to `000081` drops them (src: backend/internal/database/migrations/000033_pending_registrations_no_display_name.up.sql:10) (src: backend/internal/database/migrations/000032_pending_registrations_no_password.up.sql:9).
 
 `users.saml_subject` has a non-unique index (`users_saml_subject_idx`), so the database does not stop two accounts holding one SAML subject. The code relies on the lookup order in the SAML paths. `userstore.Store.Restore` and `users.sql#RestoreUser` have no caller outside tests. `webauthnstore.Store.Delete` has no caller outside tests; the owner's passkey removal calls the `DeleteWebAuthnCredential` query through `userstore.RemoveOwnPasskey`.
