@@ -4,7 +4,7 @@ type: note
 area: security
 owner_area: security
 status: draft
-verified_at: 886631b18f9ba3a9c5a949dc7a1539b284799d34
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - frontend/src/lib/markdownAllowList.ts
@@ -18,6 +18,9 @@ code_sources:
   - backend/internal/mcp/untrusted.go
   - backend/internal/server/handler_site_icon.go
   - backend/internal/server/handler_attachments.go
+  - backend/internal/server/notify/format_slack.go
+  - backend/internal/server/notify/format_discord.go
+  - frontend/eslint.config.js
 design_sections:
   - Ticket text formatting
   - MCP hardening (1.3.0)
@@ -294,7 +297,3 @@ Not applicable.
 - [ ] C10 open questions flagged
 - [ ] C11 the allow-list, link rules, limits and structural keys stated here
 - [ ] A rebuild answers: `<script>` in Markdown is text; `javascript:` is text; an image is a link; a plain post has no links until the reader asks for the formatted view; an attachment is never rendered; every MCP string a person wrote is wrapped
-
-## Open questions
-
-> [!question] None beyond those recorded inline. The probes in `lint-bans.test.ts` run as one `it.each` titled `%s is refused`, so this note cites the named test beside it.
