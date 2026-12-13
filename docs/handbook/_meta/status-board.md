@@ -108,13 +108,13 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[threat-model]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
 | [[xss-and-content]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
 | [[api-conventions]] | draft | f214aec8e7221b64a4d263775b059bbeebf9ad4b |
-| [[auth-methods-and-scopes]] | draft | f214aec8e7221b64a4d263775b059bbeebf9ad4b |
+| [[auth-methods-and-scopes]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[error-codes]] | draft | f214aec8e7221b64a4d263775b059bbeebf9ad4b |
-| [[mcp-tools]] | draft | f214aec8e7221b64a4d263775b059bbeebf9ad4b |
+| [[mcp-tools]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[moc-api]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[oauth-and-well-known]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
 | [[route-map]] | draft | f214aec8e7221b64a4d263775b059bbeebf9ad4b |
-| [[webhook-payloads]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
+| [[webhook-payloads]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[accessibility]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
 | [[api-client-and-data]] | draft | 77ea943e4f5d8972c9df203dafea4d00cc39ee6a |
 | [[frontend-architecture]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
