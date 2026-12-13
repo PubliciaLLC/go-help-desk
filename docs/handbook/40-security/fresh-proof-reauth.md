@@ -150,7 +150,8 @@ general ([[oidc]], [[saml]]); the settings that are step-up keys ([[settings-key
 15. `POST /me/reauth` takes `{"password"}` through `decodeJSON`; it is session only and
     behind `RequireMFA`. It answers `409 no_password` for an account with no password,
     `403 password_not_allowed` where sign-in would not accept a password,
-    `400 invalid_current_password` for a wrong password (never 401), and `204` after
+    `400 invalid_current_password` for a wrong password (never 401), `500` through `handleError` when the
+    `saml_enabled` read fails (`ReadSAMLEnabled`, before the sign-in check), and `204` after
     rewriting the session with `ProvedAt` now and every other field as it was. (src: backend/internal/server/handler_reauth.go#Server.handleReauth) (src: backend/internal/server/routes.go#Server.meRouter) (test: backend/internal/server/stepup_reauth_test.go#TestReauth_Password_ProvesAndCarriesEverythingElse) (test: backend/internal/server/stepup_reauth_test.go#TestReauth_Password_NoPasswordIs409) (test: backend/internal/server/stepup_reauth_test.go#TestReauth_Password_RefusedWhereSignInRefusesAPassword)
 16. A wrong password at `POST /me/reauth` spends the same per-account budget as a wrong
     current password at `PATCH /me/password`: the limiter key
@@ -185,6 +186,8 @@ general ([[oidc]], [[saml]]); the settings that are step-up keys ([[settings-key
     each refused request once, unchanged; on cancel the original refusal goes back to
     the page. A refusal for a request sent before a proof that has since landed is
     re-sent once without asking. (src: frontend/src/api/client.ts#api) (src: frontend/src/lib/reauth.ts#reauth) (src: frontend/src/components/ReauthDialog.tsx#ReauthDialog) (test: frontend/src/lib/reauth.test.ts#"is one pending promise however many ask") (test: frontend/e2e/reauth-dialog.spec.ts#"proving it sends the request again and the confirmation finishes") (test: frontend/e2e/reauth-dialog.spec.ts#"Escape closes it and the page shows the refusal like any other error")
+
+22. Adding a passkey after a proof fetches the registration options before the person has clicked: `prepareRegistration` posts `/me/passkeys/register/start` and decodes the options without touching the browser ceremony, so the ceremony waits for a click. Prepared options are used only while `registrationUsable` holds: younger than `REGISTRATION_MAX_AGE_MS` (3 minutes) and with the session-rotation count unchanged since they were fetched (`rotationCount`). (src: frontend/src/api/passkeys.ts#prepareRegistration) (src: frontend/src/api/passkeys.ts#registrationUsable) (src: frontend/src/api/client.ts#rotationCount) (test: frontend/src/api/passkeys.test.ts#"registrationUsable: fresh, too old, and after a session-rotating call in this tab") (test: frontend/src/pages/account-passkey-after-step-up.test.tsx)
 
 ## Edge cases
 
@@ -318,3 +321,7 @@ their own entries; see [[audit]].
 - [ ] C10 open questions flagged
 - [ ] C11 windows, setters, routes and refusal codes stated here
 - [ ] A rebuild answers: a 16-minute-old proof gets `403 reauth_required`; a key gets `403 session_required`; enrolment does not refresh the proof; `?reauth=1` with a stale provider time is refused and the session kept
+
+## Open questions
+
+Open: the DESIGN and code disagreement on the administrator's deletes, recorded in Security notes.
