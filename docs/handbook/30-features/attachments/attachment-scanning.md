@@ -57,7 +57,7 @@ The reputation providers, which look up a hash and do not scan
   `quarantine` (`admin.InfectedHandling*`).
 - **Quarantine**: the operator's choice to keep an infected upload as a ZIP, with the
   password `infected`, under the name plus `.zip` (see [[attachment-upload-and-storage]] Rule 18).
-- **Stale off**: scanning is off only by default, no policy was ever saved, no address is
+- **Stale off**: scanning is off only by default, no valid policy is stored (an unset or unrecognised value), no address is
   set, and the instance already holds attachments (`StaleOff`).
 
 ## Data
@@ -80,9 +80,9 @@ NULL `virus_name` covers a clean scan, a scan under policy `off`, and an accepta
 5. A scan writes `zINSTREAM\0`, then the bytes in chunks of at most 4096 bytes, each preceded by its length as a four-byte big-endian integer, then a zero-length chunk. (src: backend/internal/antivirus/antivirus.go#Scanner.Scan)
 6. The reply is read up to its NUL terminator, not in one read, so a reply split across packets is read whole. (src: backend/internal/antivirus/antivirus.go#Scanner.Scan) (test: backend/internal/antivirus/antivirus_test.go#TestScan_ASplitReplyIsNotMistakenForClean)
 7. A reply ending in `FOUND` is `infected`. The name is the second-last whitespace-separated field, and `unknown` when there are fewer than two fields. A reply ending in `OK` is `clean`. Any other reply, including `ERROR` and clamd's `size limit exceeded`, is `unavailable`. (src: backend/internal/antivirus/antivirus.go#Scanner.Scan) (test: backend/internal/antivirus/antivirus_test.go#TestScan_ReadsARealVerdict)
-8. `clean` is returned only when the reply text ends in `OK`, and only after the reply has been read to its NUL terminator. Any error on the way returns `unavailable`: a dial, a deadline, a failed stream write, and a failed read of the verdict. The read error counts whether or not some reply text arrived first, so a reply cut off before its NUL terminator is `unavailable` and never `clean`, even when its text ends in `OK`. (src: backend/internal/antivirus/antivirus.go#Scanner.Scan) (test: backend/internal/antivirus/antivirus_test.go#TestScan_NeverReportsCleanWithoutScanning)
+8. `clean` is returned only when the reply text ends in `OK`, and only after the reply has been read to its NUL terminator. Any error on the way returns `unavailable`: a dial, a deadline, a failed stream write, and a failed read of the verdict. The read error counts whether or not some reply text arrived first, so a reply cut off before its NUL terminator is `unavailable` and never `clean`, even when its text ends in `OK`. (src: backend/internal/antivirus/antivirus.go#Scanner.Scan) (test: backend/internal/antivirus/antivirus_test.go#TestScan_NeverReportsCleanWithoutScanning) (test: backend/internal/antivirus/antivirus_test.go#TestScan_AnUnterminatedReplyIsNotAVerdict) (test: backend/internal/antivirus/antivirus_test.go#TestScan_ACancelAfterAPartialReplyIsUnavailable)
 9. `Scanner.Ping` sends `zPING\0` and accepts only the exact reply `PONG`. It is used only by the live status below, never on an upload. (src: backend/internal/antivirus/antivirus.go#Scanner.Ping) (test: backend/internal/antivirus/antivirus_test.go#TestPing_RequiresAnActualPong)
-10. The policy is `attachment_scan_policy` when that holds `off`, `required` or `permissive`. Otherwise it is `required` when a scanner address is configured, and `off` when none is. An unrecognised stored value takes the same default; it never becomes `off`. (src: backend/internal/domain/admin/service.go#Service.AttachmentScanPolicy) (test: backend/internal/server/handler_attachments_scan_test.go#TestScanPolicy_DefaultsOnWhetherAScannerIsConfigured) (test: backend/internal/server/handler_attachments_scan_test.go#TestScanPolicy_AnUnrecognisedValueDoesNotDisableScanning)
+10. The policy is `attachment_scan_policy` when that holds `off`, `required` or `permissive`. Otherwise it is `required` when a scanner address is configured, and `off` when none is. An unrecognised stored value takes the same default as an unset one: `required` when a scanner address is configured, and `off` when none is. (src: backend/internal/domain/admin/service.go#Service.AttachmentScanPolicy) (test: backend/internal/server/handler_attachments_scan_test.go#TestScanPolicy_DefaultsOnWhetherAScannerIsConfigured) (test: backend/internal/server/handler_attachments_scan_test.go#TestScanPolicy_AnUnrecognisedValueDoesNotDisableScanning)
 11. The settings write refuses a value other than `off`, `required` or `permissive` with 400 `invalid_scan_policy`. (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (test: backend/internal/server/handler_attachments_scan_test.go#TestSettings_RefuseAnInvalidScanPolicyAndAddress)
 12. The policy `off` does not scan. The upload is stored with `virus_name` NULL, and the admin page says so. (src: backend/internal/server/handler_attachments.go#Server.scanUpload) (test: backend/internal/server/handler_attachments_scan_test.go#TestUpload_OffSkipsScanningEntirely)
 13. The scan runs for every upload that reaches it, after the type check, the read, the detection and the mismatch check, and before any rewrite of the bytes. (src: backend/internal/server/handler_attachments.go#Server.storeUploadedAttachment)
@@ -228,6 +228,9 @@ Go, `backend/internal/antivirus/`:
 - `antivirus_test.go#TestScan_ASplitReplyIsNotMistakenForClean`: a split reply.
 - `antivirus_test.go#TestScan_CancellingReleasesTheScan`: cancellation closes the connection.
 - `antivirus_test.go#TestPing_RequiresAnActualPong`: exact `PONG`.
+- `antivirus_test.go#TestScan_AnUnterminatedReplyIsNotAVerdict`: a reply cut off before its NUL terminator, even one whose text ends in `OK`, is not a verdict.
+- `antivirus_test.go#TestScan_ACancelAfterAPartialReplyIsUnavailable`: a cancel after a partial reply is `unavailable`.
+- `antivirus_test.go#TestPing_AnUnterminatedPongIsNotAlive`: a `PONG` with no NUL terminator does not count as alive.
 - `antivirus_test.go#TestPing`, `#TestValidPolicy`: the ping and the policy set.
 - `scan_timeout_test.go#TestScanTimeoutFor`: the timeout per size.
 
