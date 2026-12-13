@@ -4,7 +4,7 @@ type: table-group
 area: data-model
 owner_area: data
 status: draft
-verified_at: 886631b18f9ba3a9c5a949dc7a1539b284799d34
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/database/migrations/**
@@ -29,7 +29,7 @@ design_sections:
   - Passkeys (WebAuthn)
   - Self-Service Signup (Optional, Off by Default)
   - Authentication Methods
-migrations: ["000001", "000010", "000011", "000015", "000017", "000018", "000020", "000021", "000029", "000032", "000033", "000035", "000041", "000042", "000045", "000049", "000067", "000071", "000073", "000076"]
+migrations: ["000001", "000010", "000011", "000015", "000017", "000018", "000020", "000021", "000029", "000032", "000033", "000035", "000041", "000042", "000045", "000049", "000067", "000071", "000073", "000076", "000077", "000078", "000079"]
 openapi_tags: []
 aliases: [identity tables, session tables, users table]
 ---
@@ -40,8 +40,10 @@ This group holds the six tables that describe people and how they sign in: `user
 `spent_saml_handovers`. The feature chapters that read and write them are
 [[local-auth-and-passwords]], [[sessions-and-jwt]], [[mfa-totp]], [[passkeys]],
 [[self-service-signup]], [[saml]] and [[users-and-user-management]]. Every column, default and
-constraint below was read from migrations `000001` to `000076` applied in order, and checked
-against the catalogue of a database built from those files at the pinned commit.
+constraint below was read from migrations `000001` to `000079` applied in order (the columns
+that the later migrations add are `users.totp_last_step`, `users.mfa_fp` and
+`password_reset_tokens.sent_to`), and checked against the catalogue of a database built from
+the migration files at the pinned commit.
 
 The `users` table also holds the account's security epoch (`users.session_epoch`), and
 `sessions` holds the epoch a session was minted under (`sessions.account_epoch`). Both are
@@ -96,6 +98,8 @@ One row is one account: a person in the `admin`, `staff` or `user` role, or a se
 | `email_notify_sla` | `boolean` | no | `true` | none | Staff email about SLA breaches and at-risk tickets. | "000067" |
 | `theme` | `text` | no | `'device'` | CHECK `users_theme_valid`: `light`, `dark` or `device` | The person's appearance choice. | "000071" |
 | `session_epoch` | `bigint` | no | `0` | none | The account's security epoch. A recovery adds one. Internal, never sent to a client. | "000076" |
+| `totp_last_step` | `bigint` | yes | none | none | The TOTP time step of the last code the account accepted, so a code is accepted once. NULL means no code has been accepted for the current secret. Written in the statement that accepts a code. (src: backend/queries/users.sql:849) | "000077" |
+| `mfa_fp` | `text` | no | `''` | CHECK `users_mfa_fp_matches_secret`: `(mfa_secret = '') = (mfa_fp = '')` | The first 16 hex characters of the SHA-256 of the TOTP secret, kept beside the secret so a session can compare factors. Empty when there is no secret. (src: backend/internal/database/migrations/000078_secrets_at_rest.up.sql:18) | "000078" |
 
 - **Primary key**: `id` (`users_pkey`).
 - **Indexes**: `users_email_key` (unique on `email`); `users_oidc_subject_idx` (unique, partial, `oidc_subject <> ''`, so two accounts cannot hold one OIDC subject); `users_saml_subject_idx` (not unique, partial, `saml_subject <> ''`, a lookup index). The `000001` index `users_email_idx` was dropped by `000021` because the unique constraint already indexes `email`. (src: backend/internal/database/migrations/000001_init.up.sql:10) (src: backend/internal/database/migrations/000017_oidc_subject_unique.up.sql:4) (src: backend/internal/database/migrations/000021_search_indexes.up.sql:40)
@@ -108,19 +112,22 @@ One row is one account: a person in the `admin`, `staff` or `user` role, or a se
   - `api_keys.user_id`, CASCADE; `api_keys.created_by`, SET NULL (see [[data-credentials]]). (src: backend/internal/database/migrations/000001_init.up.sql:266) (src: backend/internal/database/migrations/000050_api_keys_created_by.up.sql:15)
   - `oauth_clients.user_id`, RESTRICT (see [[data-credentials]]). (src: backend/internal/database/migrations/000041_oauth_client_service_users.up.sql:43)
   - `ticket_followers.user_id`, CASCADE (see [[data-tickets]]).
+  - `ticket_ccs.user_id`, CASCADE, and `ticket_ccs.added_by_user_id`, SET NULL (see [[copy-recipients]]). (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:9) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:17)
   - `ticket_status_history.changed_by_user_id`, NO ACTION (see [[data-tickets]]). (src: backend/internal/database/migrations/000008_ticket_status_history.up.sql:6)
   - `email_template_overrides.updated_by`, SET NULL (see [[data-notifications]]).
   - `oauth_grants.user_id` and `oauth_authorization_requests.user_id`, CASCADE (see [[data-mcp-connections]]).
   - `sessions.user_id`, `webauthn_credentials.user_id` and `password_reset_tokens.user_id`, CASCADE (see below).
 - **CHECK constraints**:
   - `users_role_check`: `role` is one of `admin`, `staff`, `user`. (src: backend/internal/database/migrations/000001_init.up.sql:14)
+  - `users_mfa_fp_matches_secret`: a TOTP secret and its fingerprint are both set or both empty, so a clear that forgets the fingerprint fails. (src: backend/internal/database/migrations/000078_secrets_at_rest.up.sql:23)
   - `users_service_account_inert`: `NOT service_account OR (role <> 'admin' AND password_hash = '' AND mfa_secret = '' AND mfa_enabled = false AND saml_subject = '' AND oidc_subject = '')`. A service user is never an administrator and holds nothing that would let anybody sign in as it. (src: backend/internal/database/migrations/000041_oauth_client_service_users.up.sql:10) (test: backend/internal/database/service_account_migration_test.go#TestUsersServiceAccountInert_RefusesAWayInOrAdmin)
   - `users_theme_valid`: `theme` is one of `light`, `dark`, `device`. (src: backend/internal/database/migrations/000071_user_theme.up.sql:15)
 - **Triggers**: none.
 - **Data-repair and data migrations that touched this table**:
   - `000041` inserted one service user per existing OAuth client, named after the client, with the address `oauth-<client id>@service-account.invalid`. (src: backend/internal/database/migrations/000041_oauth_client_service_users.up.sql:26)
+  - `000078` backfills `mfa_fp` on every row with a TOTP secret, from the plaintext secret, with the same expression the session query uses. (src: backend/internal/database/migrations/000078_secrets_at_rest.up.sql:19)
   - `000052`, `000053`, `000067` and `000072` read `users` to decide what to do; they do not change user rows. `000072` deletes API keys of deleted, disabled and requester-role (`role = 'user'`) owners. (src: backend/internal/database/migrations/000072_api_keys_owner_cleanup.up.sql:19)
-- **Queries**: `backend/queries/users.sql` (58 named queries, for example `CreateUser`, `SetUserPasswordHash`, `DisableUserUnlessLastAdmin`, `SetUserRoleUnlessLastAdmin`, `ClaimMFAAttempt`, `AdoptUserByOIDCSubject`, `ReleaseDeletedUserEmail`). Added since the pinned commit (S1, and #721 for `LockUserForCredentialWrite`) are `BumpSessionEpoch` (the owner's sign-out-others box), `LockUserForCredentialWrite` (the lock for credential writes) and `CountFactorHoldersByRole` (the settings count). Also `backend/queries/setup.sql#AnyUserExists`, `backend/queries/auth.sql#CreateOAuthClient` (inserts a service user) and `#DeleteOAuthClient` (soft-deletes it), `backend/queries/password_reset.sql#RedeemPasswordResetToken` and `backend/queries/webauthn.sql#RemoveUserPasskey` (both change `users` in the same statement), and `backend/queries/oauth_connections.sql#EndSessionsOfUser`.
+- **Queries**: `backend/queries/users.sql` (62 named queries, for example `CreateUser`, `SetUserPasswordHash`, `DisableUserUnlessLastAdmin`, `SetUserRoleUnlessLastAdmin`, `ClaimMFAAttempt`, `AdoptUserByOIDCSubject`, `ReleaseDeletedUserEmail`, `AcceptTOTPStep`). Added in 1.3.0 (S1, and #721 for `LockUserForCredentialWrite`) are `BumpSessionEpoch` (the owner's sign-out-others box), `LockUserForCredentialWrite` (the lock for credential writes) and `CountFactorHoldersByRole` (the settings count). Also `backend/queries/setup.sql#AnyUserExists`, `backend/queries/auth.sql#CreateOAuthClient` (inserts a service user) and `#DeleteOAuthClient` (soft-deletes it), `backend/queries/password_reset.sql#RedeemPasswordResetToken` and `backend/queries/webauthn.sql#RemoveUserPasskey` (both change `users` in the same statement), and `backend/queries/oauth_connections.sql#EndSessionsOfUser`.
 - **Store packages**: `backend/internal/database/userstore` (`Store`) for almost every write; `setupstore` writes the first administrator; `authstore` creates and retires service users; `passwordresetstore` and `webauthnstore` write through their own statements that also touch `users`.
 - **Used by**: [[users-and-user-management]], [[local-auth-and-passwords]], [[mfa-totp]], [[passkeys]], [[passkey-required-roles]], [[saml]], [[oidc]], [[self-service-signup]], [[idp-lockout-guard]], [[data-tickets]], [[data-catalogue-and-groups]], [[data-credentials]], [[data-mcp-connections]], [[data-audit]], [[data-notifications]].
 
@@ -135,7 +142,7 @@ One row is one account: a person in the `admin`, `staff` or `user` role, or a se
 
 ### users: what the database enforces and what the application enforces
 
-The database enforces: unique `email` (case-sensitive); unique `oidc_subject` among non-empty values; the role list; the theme list; the service-user rule; not-null on every column.
+The database enforces: unique `email` (case-sensitive); unique `oidc_subject` among non-empty values; the role list; the theme list; the service-user rule; the TOTP secret and fingerprint pairing; not-null on every column.
 
 The application enforces, and the database does not: lower-case ASCII addresses (`user.ValidateEmail`); one account per SAML subject (`saml_subject` has no unique index); the last-administrator guard (inside `DisableUserUnlessLastAdmin`, `SoftDeleteUserUnlessLastAdmin` and `SetRoleUnlessLastAdmin`, not as a constraint); the password length rules; the bcrypt cost; the TOTP lockout; and the rule that a session loads only while the account's epoch equals its own.
 
@@ -285,6 +292,7 @@ One row is the one live forgot-password link of an account. Requesting a new lin
 | `token_hash` | `text` | no | none | unique `password_reset_tokens_token_hash_key` | The SHA-256 (hex) of the link's token. The raw token exists only in the mail. | "000049" |
 | `expires_at` | `timestamptz` | no | none | none | The deadline: 30 minutes after the link was issued. | "000049" |
 | `created_at` | `timestamptz` | no | `now()` | none | When the link was last issued. | "000049" |
+| `sent_to` | `text` | yes | none | none | The address the link was mailed to. An empty address is stored as NULL, and a NULL proves nothing when the link is spent. NULL also for every link sent before 000079. (src: backend/queries/password_reset.sql:9) | "000079" |
 
 - **Primary key**: `user_id`.
 - **Indexes**: the primary key and `password_reset_tokens_token_hash_key` (unique on `token_hash`, which the lookup uses). No other index.
@@ -488,16 +496,10 @@ No migration test exists for `000011`, `000020`, `000029`, `000035` or `000049`.
 
 ## Open questions
 
-> [!question] `pending_registrations` rows past their 24-hour deadline are never removed by any sweep. `registration/service.go#ErrNotFound` says a pending registration is "swept after expiry". Which is intended, and should the comment or the code change?
+> [!question] `registration/service.go#ErrNotFound` says a pending registration is "swept after expiry". No code removes a `pending_registrations` row after its deadline (see the lifecycle above).
 
 > [!question] `pending_registrations.display_name` and `password_hash` are still in the table, unwritten and NULL. `DESIGN.md` (section "Self-Service Signup (Optional, Off by Default)") says they "are dropped in a later migration", and no migration after `000076` drops them. Is that drop planned, and in which release?
 
-> [!question] `pending_registrations.token` still holds the raw token of links mailed before 1.3.0, and `GetPendingRegistrationByToken` reads it until 2027-01-31 (its query comment). Until then, the statement that the schema never stores a secret token raw does not hold for these rows. Is that the accepted window?
-
 > [!question] The owner's factor writes delete other sessions by id under the account's row lock and leave `users.session_epoch` alone unless the sign-out-others box is ticked. DESIGN.md (section "Restricted sessions and own factor changes") describes the same rule, but the comment on the `GetSession` query (`backend/queries/sessions.sql`) says every change that ends the account's sessions adds one to the epoch. Should that comment be corrected?
 
-> [!question] `users.saml_subject` has a non-unique index, so the database does not stop two accounts holding one SAML subject. The code relies on the lookup order in `GetUserBySAMLSubject` and the SAML paths. Is a unique partial index wanted, as `users_oidc_subject_idx` is for OIDC?
-
-> [!question] `userstore.Store.Restore` and `users.sql#RestoreUser` have no caller outside tests. The migration history does not mention a restore path. Is it kept for a future feature?
-
-> [!question] `webauthnstore.Store.Delete` has no caller outside tests. The owner's passkey removal runs `userstore.RemoveOwnPasskey`, which calls the `DeleteWebAuthnCredential` query directly. Is the store method reserved for a path that is not built, or can it be removed?
+`users.saml_subject` has a non-unique index (`users_saml_subject_idx`), so the database does not stop two accounts holding one SAML subject. The code relies on the lookup order in the SAML paths. `userstore.Store.Restore` and `users.sql#RestoreUser` have no caller outside tests. `webauthnstore.Store.Delete` has no caller outside tests; the owner's passkey removal calls the `DeleteWebAuthnCredential` query through `userstore.RemoveOwnPasskey`.
