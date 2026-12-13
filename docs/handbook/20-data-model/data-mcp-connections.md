@@ -447,13 +447,10 @@ Invariants the schema enforces (not the application), numbered and cited.
 17. Revoking with an unknown token says nothing and changes nothing. (test: backend/internal/domain/connection/tokens_test.go#TestRevoke_NoOps)
 18. Spending a refresh token and deleting its connection concurrently do not deadlock. (test: backend/internal/database/connectionstore/token_concurrency_test.go#TestToken_SpendAndConnectionDeleteDoNotDeadlock)
 19. Each cleanup statement runs whatever the others do. (test: backend/internal/domain/connection/service_test.go#TestCleanup_OneFailureDoesNotStopTheRest)
-20. A refresh token whose connection has passed its 90 days gets no pair. (src: backend/queries/oauth_connections.sql:174)
-    > [!question] No test pins this.
+20. A refresh token whose connection has passed its 90 days gets no pair. (src: backend/queries/oauth_connections.sql:174) (test: backend/internal/database/connectionstore/store_test.go#TestRefresh_SpendThenSpent)
 21. A rotated refresh token presented after the grace deletes the connection, whichever app presents it, because `SpentRefreshToken` does not compare the app (src: backend/queries/oauth_connections.sql:180) (src: backend/internal/domain/connection/tokens.go#Service.Refresh) (test: backend/internal/domain/connection/tokens_test.go#TestRefresh_ReuseAfterGraceRevokes). Only an unspent token is compared with the app's `client_id` (src: backend/queries/oauth_connections.sql:175) (test: backend/internal/domain/connection/tokens_test.go#TestRefresh_OtherClientRefused).
-22. A code whose connection was deleted has `grant_id` NULL, so the exchange finds no connection to revoke and refuses the code with no audit entry (src: backend/internal/database/connectionstore/store.go#Store.ReplayedCodeGrant) (src: backend/internal/domain/connection/tokens.go#Service.Exchange).
+22. A code whose connection was deleted has `grant_id` NULL, so the exchange finds no connection to revoke and refuses the code with no audit entry (src: backend/internal/database/connectionstore/store.go#Store.ReplayedCodeGrant) (src: backend/internal/domain/connection/tokens.go#Service.Exchange) (test: backend/internal/database/connectionstore/store_test.go#TestCode_SpendOnceThenReplayed).
 23. An org-wide disconnect that cannot take the account locks deletes nothing and returns the fault. (test: backend/internal/domain/connection/tokens_test.go#TestOrgWideRevokeLocksTheAccountsFirst)
-22. A code whose connection was deleted has `grant_id` NULL, so the exchange finds no connection to revoke and refuses the code with no audit entry. (src: backend/internal/database/connectionstore/store.go#Store.ReplayedCodeGrant) (src: backend/internal/domain/connection/tokens.go#Service.Exchange)
-    > [!question] No test pins this.
 
 ## Tests that pin it
 
@@ -511,6 +508,6 @@ These are constants in code, not settings. Whether connections exist at all is t
 
 ## Open questions
 
-> [!question] DESIGN.md and the code disagree on the grant's `last_used_at` after a refresh. DESIGN.md's connection audit section says "token refreshes, which happen hourly: `last_used_at` answers 'in use'". The code writes `last_used_at` on a code exchange and on an authenticated `/mcp` request, and not on a refresh (see `oauth_grants: lifecycle`, Use).
+> [!question] DESIGN.md and the code disagree on the grant's `last_used_at` after a refresh. DESIGN.md's "Not audited" list reads: "token refreshes, which happen hourly: `last_used_at` answers "in use", and reuse is audited;". The code writes `last_used_at` on a code exchange and on an authenticated `/mcp` request, and not on a refresh (see `oauth_grants: lifecycle`, Use).
 
-> [!question] The comment on `DeleteGrantsForUser` says "Every connection of one person and their approvals whose code is unspent." The statement deletes every request that names the person (`DELETE FROM oauth_authorization_requests r WHERE r.user_id = $1`), spent or unspent (src: backend/queries/oauth_connections.sql:220). The note states what the statement does.
+> [!question] The comment on `DeleteGrantsForUser` reads: "Every connection of one person and their approvals whose code is unspent. Only after LockUserForConnectionEnd in the same transaction (the store runs both): an approval holding the account's row has an insert this statement cannot see, so it waits for the row first, and its snapshot then has it." The statement deletes every request that names the person (`DELETE FROM oauth_authorization_requests r WHERE r.user_id = $1`), spent or unspent (src: backend/queries/oauth_connections.sql:220).
