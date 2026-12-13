@@ -4,7 +4,7 @@ type: note
 area: data-model
 owner_area: data
 status: draft
-verified_at: e732b69b64130313d8a4959069e1ff855a217956
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/admin/**
@@ -12,9 +12,10 @@ code_sources:
   - backend/internal/database/adminstore/**
   - backend/internal/database/setupstore/**
   - backend/internal/updatecheck/**
+  - backend/internal/database/atreststore/**
 design_sections:
   - "Settings: one table (C-04, DE-9, C-20)"
-migrations: ["000001", "000002", "000003", "000016", "000044", "000052", "000066", "000067"]
+migrations: ["000001", "000002", "000003", "000016", "000044", "000052", "000066", "000067", "000080"]
 openapi_tags: ['Admin: Settings']
 aliases: [settings catalogue, setting keys, settings table keys]
 ---
@@ -27,7 +28,7 @@ The table itself is in [[data-instance-and-misc#settings]]. This note is the cat
 feature notes state the behaviour that uses each key.
 
 **Spec:** `DESIGN.md`, section "Settings: one table (C-04, DE-9, C-20)". That section and the code
-agree on the counts below (80 keys: 27 step-up, 3 server, 50 session; the seven copy-recipient keys of 1.3.0 are session keys). DESIGN.md wins on conflict.
+agree on the counts below (76 keys: 27 step-up, 3 server, 46 session; the seven copy-recipient keys of 1.3.0 are session keys). DESIGN.md wins on conflict.
 
 ## Scope
 
@@ -79,27 +80,26 @@ until an administrator saves it or the setup wizard writes it (see [[setup-and-f
 
 ## Counts
 
-The 80 keys split three ways by writer. The split is the same in the code and in DESIGN.md.
+The 76 keys split three ways by writer. The split is the same in the code and in DESIGN.md.
 
 | Writer | Keys | What the class means |
 |---|---|---|
 | step-up | 27 | A session must have proved identity within `auth.RecentAuthWindow`, 15 minutes. These keys decide who may sign in, what the instance accepts or keeps, or where data or a credential may go. |
 | server | 3 | Only the server writes them. PATCH refuses them with `readonly_setting`, and the dump hides them. |
-| session | 50 | Any administrator session may write them, with no fresh proof. |
+| session | 46 | Any administrator session may write them, with no fresh proof. |
 
-The dump class is a second, separate split. Seven keys are write-only secrets (dump `flag`), three
-server keys are `hidden`, and the other 70 are `shown`.
+The dump class is a second, separate split. Five keys are write-only secrets (dump `flag`), three
+server keys are `hidden`, and the other 68 are `shown`.
 
 | Writer and dump | Keys | Note |
 |---|---|---|
 | step-up, shown | 25 | |
 | step-up, flag | 2 | `saml_key_pem`, `oidc_client_secret` |
 | server, hidden | 3 | `password_rehash_started_at`, `update_check_result`, `site_logo_url` |
-| session, shown | 45 | the seven copy-recipient keys added in 1.3.0 (below) |
-| session, flag | 5 | the deprecated `attachment_vt_api_key` and `attachment_reputation_api_key`, and the three live reputation keys |
+| session, shown | 43 | includes the seven copy-recipient keys added in 1.3.0 (below) |
+| session, flag | 3 | `attachment_reputation_virustotal_key`, `attachment_reputation_metadefender_key`, `attachment_reputation_polyswarm_key` |
 
-Counted from the code with the CC build (not yet on beta): `KnownKeys()` returns 80. At `verified_at` (beta) the same count was 73, and the seven copy keys are the difference, `StepUpKeys()` 27, `ServerKeptKeys()` 3,
-`SecretKeys()` 7. (src: backend/internal/domain/admin/settings.go#KnownKeys) (src: backend/internal/domain/admin/settings.go#StepUpKeys) (src: backend/internal/domain/admin/settings.go#ServerKeptKeys) (src: backend/internal/domain/admin/settings.go#SecretKeys) (test: backend/internal/domain/admin/settings_policy_test.go#TestSettingPolicy_EveryKeyConstantIsARow)
+Counted in the code at the pinned commit: `KnownKeys()` returns 76, `StepUpKeys()` 27, `ServerKeptKeys()` 3 and `SecretKeys()` 5. (src: backend/internal/domain/admin/settings.go#KnownKeys) (src: backend/internal/domain/admin/settings.go#StepUpKeys) (src: backend/internal/domain/admin/settings.go#ServerKeptKeys) (src: backend/internal/domain/admin/settings.go#SecretKeys) (test: backend/internal/domain/admin/settings_policy_test.go#TestSettingPolicy_EveryKeyConstantIsARow)
 
 ### Copy-recipient keys (1.3.0, #696)
 
@@ -140,7 +140,7 @@ The routes that read and write settings are administrator-only. `GET /api/v1/adm
 14. Turning on self sign-up or guest submission is refused with `400 email_required` while email is not configured, because the person needs an email to finish. The check compares with the stored value, so a save that leaves an already-on switch alone is not refused. (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (src: backend/internal/domain/admin/service.go#Service.SelfSignupEnabled)
 15. Turning on a commercial reputation provider is refused with `400 invalid_reputation_config` unless a key for it is saved in the same write or already stored. CIRCL needs no key and is never refused for that reason. (src: backend/internal/server/handler_admin_settings.go#validateReputationConfig) (src: backend/internal/domain/admin/settings.go#ReputationSettingKeys) (test: backend/internal/server/handler_admin_settings_damaged_test.go#TestSettings_ReputationRefusalsAreUnchanged)
 16. A missing or unreadable `ticket_scope_enforced` reads as off, and a stored value that is not a boolean reads as on. (src: backend/internal/domain/admin/service.go#Service.TicketScopeEnforced) (src: backend/internal/domain/admin/service.go#scopeEnforcedFrom)
-17. Four keys are deprecated: the VirusTotal pair `attachment_vt_lookup` and `attachment_vt_api_key`, and the single-provider pair `attachment_reputation_provider` and `attachment_reputation_api_key`. They are still writable and dumped (the two `_api_key` keys as `_set` flags), and no non-test code reads them. An operator who had one set must enter the key again. (src: backend/internal/domain/admin/settings.go#KeyAttachmentVTLookup) (src: backend/internal/domain/admin/settings.go#KeyAttachmentReputationProvider)
+17. Four keys were added and retired inside the 1.3.0 beta and never shipped: `attachment_vt_lookup`, `attachment_vt_api_key`, `attachment_reputation_provider` and `attachment_reputation_api_key`. They are not known keys: PATCH refuses them as `unknown_setting` (rule 3), and the dump does not list them. Migration 000080 deletes any row a beta database holds for them. (src: backend/internal/database/migrations/000080_retired_beta_keys.up.sql:5) (src: backend/internal/domain/admin/settings.go#IsKnownKey)
 18. Only the `audit_mask_requester_names` change is audited by the PATCH handler itself, as `audit_mask_changed` with entity type `setting` and an entity id derived from the key name. The entry is written only when the stored value changed and an audit store is wired. (src: backend/internal/server/handler_admin_audit.go#Server.saveAuditMask) (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings)
 19. The audit-retention value is clamped to 36525 days when read, as well as refused above that when written, so a value that reaches the table by another route cannot wrap the sweep's cutoff. (src: backend/internal/domain/admin/service.go#Service.AuditRetentionDays) (src: backend/internal/domain/admin/settings.go#AuditRetentionMaxDays)
 20. Most readers answer the key's default when a read or a parse fails. The exceptions are listed here so that none is missed: `sla_enabled` and `sla_alerts_enabled` return an error and have no default (the SLA sweep skips its tick); `mcp_enabled` answers true with no row, and returns an error for a stored non-boolean or a read fault; `mcp_connections_enabled` answers false with no row, and returns an error for a stored non-boolean or a read fault; `mcp_connection_redirect_hosts` returns an error on a read fault, so its caller fails closed; `ticket_scope_enforced` reads a stored non-boolean as on, not as its default of off; `attachment_scan_policy` has no fixed default (it is `required` where a scanner address exists, else `off`). (src: backend/internal/domain/admin/service.go#Service.SLAAlertsEnabled) (src: backend/internal/domain/admin/service.go#Service.MCPEnabled)
@@ -235,7 +235,7 @@ Policy and checks: (src: backend/internal/server/handler_admin_settings_connecti
 | `staff_can_view_follow_audit` | boolean | `false` | session, shown | `Service.StaffCanViewFollowAudit` | [[followers-and-activity]] |
 | `available_queue_roles` | JSON array; each entry is `admin` or `staff`, anything else is refused | none: only administrators may open the Available view | session, shown | `Service.AvailableQueueRoles`, `Service.AvailableQueueAllowed` | [[ticket-list-views-and-filters]] |
 
-### Attachments (18 keys)
+### Attachments (14 keys)
 
 | Key | Value and PATCH check | Absent reads as | Writer, dump | Read by | Owner |
 |---|---|---|---|---|---|
@@ -253,10 +253,6 @@ Policy and checks: (src: backend/internal/server/handler_admin_settings_connecti
 | `attachment_reputation_metadefender_key` | string, write-only secret; trimmed on read | not set | session, flag | `Service.ReputationKey` | [[attachment-reputation]] |
 | `attachment_reputation_polyswarm_key` | string, write-only secret; trimmed on read | not set | session, flag | `Service.ReputationKey` | [[attachment-reputation]] |
 | `attachment_reputation_refresh` | `weekly`, `biweekly`, `monthly`, `quarterly` or `never`; any other value is refused `invalid_reputation_refresh` | `biweekly`, which is 14 days. Weekly is 7, monthly 30, quarterly 90 and never 0 (no automatic re-check) | session, shown | `Service.ReputationRefresh`, `Service.ReputationRefreshInterval` | [[attachment-reputation]] |
-| `attachment_vt_lookup` | not checked; deprecated, read by nothing | not set | session, shown | none | [[attachment-reputation]] |
-| `attachment_vt_api_key` | write-only secret; deprecated, read by nothing | not set | session, flag | none | [[attachment-reputation]] |
-| `attachment_reputation_provider` | not checked; deprecated, read by nothing | not set | session, shown | none | [[attachment-reputation]] |
-| `attachment_reputation_api_key` | write-only secret; deprecated, read by nothing | not set | session, flag | none | [[attachment-reputation]] |
 
 Policy and PATCH checks for the attachment keys: (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (src: backend/internal/server/handler_admin_settings.go#validateReputationConfig) (src: backend/internal/server/handler_admin_settings.go#validScannerAddr). Defaults: (src: backend/internal/domain/admin/service.go#DefaultAllowedTypes) (src: backend/internal/domain/admin/settings.go#AttachmentMaxMBDefault).
 
@@ -318,10 +314,6 @@ Writer session, dump shown. Owner [[attachment-upload-and-storage]]. Catalogue: 
 
 Writer step-up, dump shown. Owner [[attachment-upload-and-storage]]. Catalogue: see the table in its group above.
 
-### attachment_reputation_api_key
-
-Writer session, dump flag. Owner [[attachment-reputation]]. Catalogue: see the table in its group above.
-
 ### attachment_reputation_circl_enabled
 
 Writer session, dump shown. Owner [[attachment-reputation]]. Catalogue: see the table in its group above.
@@ -342,10 +334,6 @@ Writer session, dump shown. Owner [[attachment-reputation]]. Catalogue: see the 
 
 Writer session, dump flag. Owner [[attachment-reputation]]. Catalogue: see the table in its group above.
 
-### attachment_reputation_provider
-
-Writer session, dump shown. Owner [[attachment-reputation]]. Catalogue: see the table in its group above.
-
 ### attachment_reputation_refresh
 
 Writer session, dump shown. Owner [[attachment-reputation]]. Catalogue: see the table in its group above.
@@ -365,14 +353,6 @@ Writer step-up, dump shown. Owner [[attachment-scanning]]. Catalogue: see the ta
 ### attachment_scan_policy
 
 Writer step-up, dump shown. Owner [[attachment-scanning]]. Catalogue: see the table in its group above.
-
-### attachment_vt_api_key
-
-Writer session, dump flag. Owner [[attachment-reputation]]. Catalogue: see the table in its group above.
-
-### attachment_vt_lookup
-
-Writer session, dump shown. Owner [[attachment-reputation]]. Catalogue: see the table in its group above.
 
 ### audit_mask_requester_names
 
@@ -413,6 +393,10 @@ Writer session, dump shown. Owner [[attachment-upload-and-storage]]. Catalogue: 
 ### guest_attachments_enabled
 
 Writer session, dump shown. Owner [[attachment-upload-and-storage]]. Catalogue: see the table in its group above.
+
+### guest_cc_enabled
+
+Copy-recipient key. Its type, range, default and reader are in the Copy-recipient keys table above. Session writer, shown in the dump.
 
 ### guest_submission_enabled
 
@@ -566,6 +550,30 @@ Writer session, dump shown. Owner [[notifications-and-email]]. Catalogue: see th
 
 Writer session, dump shown. Owner [[notifications-and-email]]. Catalogue: see the table in its group above.
 
+### ticket_cc_adds_per_hour
+
+Copy-recipient key. Its type, range, default and reader are in the Copy-recipient keys table above. Session writer, shown in the dump.
+
+### ticket_cc_attachments_enabled
+
+Copy-recipient key. Its type, range, default and reader are in the Copy-recipient keys table above. Session writer, shown in the dump.
+
+### ticket_cc_enabled
+
+Copy-recipient key. Its type, range, default and reader are in the Copy-recipient keys table above. Session writer, shown in the dump.
+
+### ticket_cc_guest_adds_per_day
+
+Copy-recipient key. Its type, range, default and reader are in the Copy-recipient keys table above. Session writer, shown in the dump.
+
+### ticket_cc_max_per_ticket
+
+Copy-recipient key. Its type, range, default and reader are in the Copy-recipient keys table above. Session writer, shown in the dump.
+
+### ticket_cc_new_per_address_per_day
+
+Copy-recipient key. Its type, range, default and reader are in the Copy-recipient keys table above. Session writer, shown in the dump.
+
 ### ticket_prefix
 
 Writer session, dump shown. Owner [[ticket-model-and-statuses]]. Catalogue: see the table in its group above.
@@ -696,11 +704,11 @@ Environment variables that feed a setting: `SLA_ENABLED` pre-enables `sla_enable
 
 ## Security notes
 
-- **Secrets are stored as plain JSON text.** The settings value of a secret key is a JSON string in the `settings` table. The admin store has no encryption step (src: backend/internal/database/adminstore/adminstore.go#Store.Set). The keys are write-only over the API, and redacted in audit diffs, but a database reader sees them. See [[secrets-and-crypto]] and [[accepted-risks]]. (question: is plain storage intended for these seven keys? The code does not say.)
+- **Secrets are sealed at rest at start-up.** The five secret keys (`SecretKeys()`) are stored in the `settings` table as sealed values once the start-up seal has run: the seal reads each stored secret and writes it back as an envelope under the at-rest key. The keys are write-only over the API and redacted in audit diffs. (src: backend/internal/database/atreststore/open.go#settingsLocations) (src: backend/internal/database/atreststore/open.go#Open) (src: backend/internal/database/adminstore/adminstore.go#Store.Set) See [[secrets-and-crypto]].
 - **Step-up on sign-in and data-moving keys.** The 27 step-up keys include every key that decides who may sign in, the scanner address, the attachment acceptance rules, the MCP connection switch and its redirect allow-list, and audit retention (spec: DESIGN.md, section "Settings: one table (C-04, DE-9, C-20)"). The reasons are stated in the DESIGN section and the policy comments.
 - **Machine credentials cannot write any key.** The handler refuses them before reading the body, and the route refuses them too, with its own codes for the callers it turns away first (see Interfaces). A test sends a machine every key (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (test: backend/internal/server/handler_admin_settings_policy_test.go#TestSettingsPatch_MachineRefusedEveryKey).
 - **Fail closed on damaged values.** A damaged `ticket_scope_enforced` reads as on; a damaged `attachment_infected_handling` reads as refuse; a damaged `attachment_reputation_refresh` reads as biweekly and never as `never`; a damaged `audit_mask_requester_names` reads as `everywhere`.
-- **Deprecated keys.** The four deprecated keys (rule 17) are still writable. Their secret values stay in the table until a migration removes them, which the comments say comes in the release after this one.
+- **Retired keys.** The four keys retired inside the 1.3.0 beta (rule 17) are gone: migration 000080 deletes their rows, and PATCH refuses them.
 
 ## Tests that pin it
 
@@ -728,13 +736,11 @@ Environment variables that feed a setting: `SLA_ENABLED` pre-enables `sla_enable
 - [x] C9 Related ADR: [[adr-0019-settings-one-table]]
 - [x] C10 Open questions flagged below
 - [x] C11 Every fact a rebuilder needs is stated in the tables and rules, not only cited
-- [x] Feature-specific: each of the 80 keys has a row in the catalogue; the counts above match the code
+- [x] Feature-specific: each of the 76 keys has a row in the catalogue or the copy-recipient table; the counts above match the code
 
 ## Open questions
 
 
 > [!question] `mfa_enforced_roles` takes any array of strings. The PATCH does not check the role names, so a misspelt role is stored and silently matches nobody. Whether this should refuse unknown role names was not decided in DESIGN.md or the code comments.
-
-> [!question] Secrets are stored as plain JSON text in `settings.value`. No encryption step was found in the admin store. Whether that is intended for the seven secret keys is not stated in DESIGN.md. Related: [[adr-0012-jwt-key-stored-unencrypted]] for the JWT key.
 
 > [!question] `allowed_email_domains` is checked for ASCII only when the value is an array of strings. A null, a string or a number is stored as sent, and the reader then has nothing to read. Whether such a value should be refused was not decided in DESIGN.md or in the code comments.
