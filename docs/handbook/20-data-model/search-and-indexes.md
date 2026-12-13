@@ -109,7 +109,9 @@ existing rows and does not build an index, on purpose (src: backend/internal/dat
 10. The reply match can use both reply indexes: with the alternatives switched off, the planner picks the content index for a rare word and the recency index for a common one. (test: backend/internal/database/ticketstore_reply_search_test.go#TestReplySearch_MatchQueryCanUseItsIndexes)
 11. A search whose only words are stop words, such as `the`, matches nothing through the vector arm: `to_tsquery` under the `english` configuration drops the words and returns an empty query, and a match against an empty query is false. The tracking-number arm still applies. A stop word next to a real word is dropped and the real word still has to match. (src: backend/internal/database/ticketstore/ticketstore.go#buildSearchTSQuery)
 
-> [!question] No test pins this. It was checked by hand on a database built from the up migrations, with `to_tsvector('english', 'the printer is broken') @@ to_tsquery('english', 'the:*')` (false, with a notice that the query contains only stop words) and `... @@ to_tsquery('english', 'the:* & print:*')` (true).
+It was checked by hand on a database built from the up migrations, with `to_tsvector('english', 'the printer is broken') @@ to_tsquery('english', 'the:*')` (false, with a notice that the query contains only stop words) and `... @@ to_tsquery('english', 'the:* & print:*')` (true).
+
+> [!question] No test pins this.
 
 
 
@@ -315,7 +317,7 @@ One unique index on the primary key of each of these 47 tables: `api_keys`, `att
 ## Query file map
 
 The sqlc configuration reads the migration files as the schema and writes every query into the one
-package `internal/dbgen` (src: backend/sqlc.yaml:3). The 31 files in `backend/queries/` hold 375
+package `internal/dbgen` (src: backend/sqlc.yaml:3). The 33 files in `backend/queries/` hold 410
 named queries. Each file maps to the tables its SQL names and to the store package that wraps its
 queries. The store is the package whose `Store` calls the generated method most often. Callers are
 counted by method name, so a count can include a domain method that shares the name. A file with no
@@ -324,38 +326,40 @@ Go caller is generated code that nothing runs.
 | Query file | Queries | Tables read or written (by name in the SQL) | Store package (most callers) | Other callers |
 |---|---|---|---|---|
 | `attachment_reputation.sql` | 2 | `attachment_reputation` | `internal/database/reputationstore` | none |
-| `audit_feed.sql` | 1 | `audit_log` | `internal/database/auditstore` | none |
 | `audit.sql` | 6 | `audit_log`, `users` | `internal/database/auditstore` | none |
-| `auth.sql` | 29 | `api_keys`, `group_members`, `groups`, `oauth_clients`, `users`, `webhook_configs` | `internal/database/authstore` | `internal/server` (4), `internal/server/notify` (1), `internal/database/userstore` (1) |
+| `audit_feed.sql` | 1 | `audit_log` | `internal/database/auditstore` | none |
+| `auth.sql` | 32 | `api_keys`, `group_members`, `groups`, `oauth_clients`, `users`, `webhook_configs` | `internal/database/authstore` | `internal/server` (5), `internal/database/userstore` (3), `internal/database/atreststore` (3), `internal/server/notify` (1) |
 | `canned_responses.sql` | 5 | `canned_responses` | `internal/database/cannedresponsestore` | none |
-| `categories.sql` | 21 | `audit_log`, `categories`, `custom_field_assignments`, `custom_field_defs`, `items`, `tickets`, `types` | `internal/database/categorystore` | `internal/domain/category` (15), `internal/server` (12), `internal/domain/catalogue` (5), `internal/database/setupstore` (1) |
-| `custom_fields.sql` | 25 | `categories`, `custom_field_assignments`, `custom_field_defs`, `items`, `ticket_custom_field_values`, `tickets`, `types` | `internal/database/customfieldstore` | none |
+| `categories.sql` | 24 | `audit_log`, `categories`, `custom_field_assignments`, `custom_field_defs`, `items`, `tickets`, `types` | `internal/database/categorystore` | `internal/server` (29), `internal/domain/category` (17), `internal/domain/catalogue` (7), `internal/database/setupstore` (1) |
+| `custom_fields.sql` | 25 | `categories`, `custom_field_assignments`, `custom_field_defs`, `items`, `ticket_custom_field_values`, `tickets`, `types` | `internal/database/customfieldstore` | `internal/database/categorystore` (1) |
 | `email_templates.sql` | 6 | `email_template_overrides` | `internal/database/emailtemplatestore` | none |
-| `groups.sql` | 16 | `group_members`, `group_scopes`, `groups`, `users` | `internal/database/groupstore` | `internal/domain/group` (4), `internal/server` (3), `internal/database/ticketstore` (2), `internal/domain/ticket` (1) |
-| `guest_tokens.sql` | 6 | `guest_access_tokens`, `tickets` | `internal/database/ticketstore` | none |
+| `groups.sql` | 18 | `group_members`, `group_scopes`, `groups`, `tickets`, `users` | `internal/database/groupstore` | `internal/domain/group` (5), `internal/server` (3), `internal/database/ticketstore` (1) |
+| `guest_tokens.sql` | 8 | `guest_access_tokens`, `tickets` | `internal/database/ticketstore` | none |
 | `instance_secrets.sql` | 2 | `instance_secrets` | `internal/database` | none |
-| `oauth_connections.sql` | 39 | `oauth_authorization_requests`, `oauth_grants`, `oauth_public_clients`, `oauth_tokens`, `sessions`, `users` | `internal/database/connectionstore` | `internal/domain/connection` (17), `internal/database/sessionstore` (1) |
+| `oauth_connections.sql` | 40 | `oauth_authorization_requests`, `oauth_grants`, `oauth_public_clients`, `oauth_tokens`, `sessions`, `users` | `internal/database/connectionstore` | `internal/domain/connection` (23), `internal/database/sessionstore` (1) |
 | `outbox.sql` | 9 | `notification_outbox` | `internal/database/outboxstore` | `internal/database/txrunner` (1) |
 | `password_reset.sql` | 3 | `oauth_authorization_requests`, `oauth_grants`, `password_reset_tokens`, `sessions`, `users` | `internal/database/passwordresetstore` | none |
 | `pending_registrations.sql` | 6 | `pending_registrations` | `internal/database/registrationstore` | none |
 | `plugins.sql` | 5 | `plugins` | `none (no Go caller)` | none |
 | `rate_limit.sql` | 5 | `rate_limit_counters` | `internal/database/ratelimitstore` | none |
-| `sessions.sql` | 10 | `sessions`, `spent_saml_handovers`, `users`, `webauthn_credentials` | `internal/database/sessionstore` | `internal/server` (2), `internal/database/userstore` (2) |
-| `settings.sql` | 5 | `settings` | `internal/database/adminstore` | `internal/database/setupstore` (1) |
+| `secret_key_check.sql` | 5 | `secret_key_check` | `internal/database/atreststore` | none |
+| `sessions.sql` | 10 | `sessions`, `spent_saml_handovers`, `users`, `webauthn_credentials` | `internal/database/sessionstore` | `internal/server` (3), `internal/database/userstore` (2) |
+| `settings.sql` | 6 | `settings` | `internal/database/adminstore` | `internal/database/atreststore` (5), `internal/database/setupstore` (1) |
 | `setup.sql` | 3 | `categories`, `users` | `internal/database/setupstore` | none |
 | `site_icon.sql` | 7 | `site_icon`, `site_icon_files` | `internal/database/siteiconstore` | none |
-| `sla.sql` | 23 | `sla_policies`, `sla_records`, `tickets` | `internal/database/slastore` | `internal/database/ticketstore` (6), `internal/domain/ticket` (1), `internal/domain/sla` (1), `internal/database/categorystore` (1) |
-| `status_history.sql` | 2 | `statuses`, `ticket_status_history`, `users` | `internal/database/ticketstore` | `internal/domain/ticket` (1) |
-| `statuses.sql` | 11 | `group_members`, `statuses`, `ticket_status_history`, `tickets` | `internal/database/ticketstore` | `internal/domain/ticket` (6), `internal/server` (1), `internal/mcp` (1) |
+| `sla.sql` | 23 | `sla_policies`, `sla_records`, `tickets` | `internal/database/slastore` | `internal/database/ticketstore` (6), `internal/domain/sla` (1), `internal/database/categorystore` (1), `internal/domain/ticket` (1) |
+| `status_history.sql` | 2 | `statuses`, `ticket_status_history`, `users` | `internal/database/ticketstore` | `internal/domain/ticket` (6) |
+| `statuses.sql` | 11 | `group_members`, `statuses`, `ticket_status_history`, `tickets` | `internal/database/ticketstore` | `internal/domain/ticket` (10), `internal/server` (7), `internal/mcp` (1) |
 | `tags.sql` | 10 | `tags`, `ticket_tags` | `internal/database/tagstore` | none |
+| `ticket_ccs.sql` | 16 | `guest_access_tokens`, `ticket_cc_optouts`, `ticket_ccs`, `tickets`, `users` | `internal/database/ticketstore` | `internal/domain/ticket` (1) |
 | `ticket_followers.sql` | 4 | `ticket_followers`, `users` | `internal/database/ticketstore` | none |
 | `ticket_reply_search.sql` | 2 | `ticket_replies` | `internal/database/ticketstore` | `internal/database/replyindex` (1) |
-| `tickets.sql` | 41 | `attachments`, `categories`, `group_members`, `group_scopes`, `groups`, `items`, `sla_policies`, `sla_records`, `statuses`, `ticket_links`, `ticket_replies`, `tickets`, `types`, `users` | `internal/database/ticketstore` | `internal/domain/ticket` (14), `internal/server` (6), `internal/mcp` (2) |
-| `users.sql` | 58 | `api_keys`, `oauth_authorization_requests`, `oauth_clients`, `oauth_grants`, `sessions`, `tickets`, `users`, `webauthn_credentials` | `internal/database/userstore` | `internal/domain/user` (14), `internal/server` (7), `internal/domain/registration` (1), `internal/database/webauthnstore` (1), `internal/database/setupstore` (1), `internal/database/passwordresetstore` (1), `internal/database/connectionstore` (1), `internal/database/authstore` (1), `internal/database` (2), `cmd/server` (1) |
+| `tickets.sql` | 39 | `attachments`, `categories`, `group_members`, `group_scopes`, `groups`, `items`, `sla_policies`, `sla_records`, `statuses`, `ticket_ccs`, `ticket_links`, `ticket_replies`, `tickets`, `types`, `users` | `internal/database/ticketstore` | `internal/domain/ticket` (26), `internal/server` (9), `internal/mcp` (2) |
+| `users.sql` | 62 | `api_keys`, `oauth_authorization_requests`, `oauth_clients`, `oauth_grants`, `sessions`, `ticket_ccs`, `tickets`, `users`, `webauthn_credentials` | `internal/database/userstore` | `internal/domain/user` (12), `internal/server` (10), `internal/domain/registration` (3), `internal/database/atreststore` (3) |
 | `webauthn.sql` | 7 | `oauth_authorization_requests`, `oauth_grants`, `sessions`, `users`, `webauthn_credentials` | `internal/database/webauthnstore` | `internal/database/userstore` (3) |
 | `webhook_deliveries.sql` | 6 | `webhook_deliveries` | `internal/database/authstore` | `internal/server/notify` (2), `internal/server` (1) |
 
-Total named queries: 375.
+Total named queries: 410.
 
 ## Plans that matter
 
@@ -399,10 +403,10 @@ them is a test in the repository, and each would need re-measuring after a chang
 
 ## Open questions
 
-> [!question] The `requester` filter reads `users.display_name` and `users.email` with `ILIKE`, through a subquery, and no index on `users` supports it (rule 6). Its cost at scale was not measured.
+Facts the owner should know. The `requester` filter reads `users.display_name` and `users.email` with `ILIKE`, through a subquery, and no index on `users` supports it (rule 6). Its cost at scale was not measured.
 
-> [!question] The GET /staff figure was measured on synthetic data on one laptop. The record leaves the figure for 1 million accounts unmeasured. A rebuilder should measure it on their own data before relying on the number.
+The GET /staff figure was measured on synthetic data on one laptop, and the record leaves the figure for 1 million accounts unmeasured. A rebuilder should measure it on their own data before relying on the number.
 
-> [!question] The reply-search build time was not measured on a real database. The estimate in the migration comment is the only figure in the repository.
+The reply-search build time was not measured on a real database. The estimate in the migration comment is the only figure in the repository.
 
 > [!question] DESIGN.md says the reply search matches "every word of the search, each as a prefix", in one reply. The code builds the query from the same words, and `to_tsquery` drops a stop word, so a stop word in the search does not have to appear in a reply. This is checked by hand (Edge case 11) and no test pins it.
