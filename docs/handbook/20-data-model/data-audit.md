@@ -7,11 +7,19 @@ status: draft
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
-  - backend/internal/database/migrations/**
+  - backend/internal/database/migrations/000001_init.up.sql
+  - backend/internal/database/migrations/000030_audit_log_search_indexes.up.sql
+  - backend/internal/database/migrations/000053_unassign_deleted_assignees.up.sql
+  - backend/internal/database/migrations/000072_api_keys_owner_cleanup.up.sql
+  - backend/internal/database/migrations/000075_audit_provenance.up.sql
   - backend/queries/audit.sql
   - backend/queries/audit_feed.sql
   - backend/internal/database/auditstore/**
   - backend/internal/domain/audit/**
+  - backend/internal/domain/ticket/cc_service.go
+  - backend/internal/domain/ticket/cc_convert.go
+  - backend/internal/domain/group/audit.go
+  - backend/internal/domain/category/audit.go
   - backend/cmd/server/auditretention.go
 design_sections:
   - "Admin-Wide Audit View"
@@ -123,7 +131,7 @@ enforced only by the application; the database accepts any row that satisfies it
 14. The sweep deletes in batches of 5,000 rows, oldest first, skipping rows another transaction has locked. It stops at the first short batch and between batches when its context is cancelled. (src: backend/queries/audit.sql:174) (src: backend/internal/database/auditstore/auditstore.go#Store.DeleteOlderThan)
 15. A setting's entries use `entity_type` `setting` and an `entity_id` derived from the key, so every setting has a stable id without a row. (src: backend/internal/server/handler_admin_audit.go#settingEntityID)
 16. The store ignores the error from encoding `before` and `after`: a map that cannot be encoded is stored as NULL, and the entry is still written. (src: backend/internal/database/auditstore/auditstore.go#Store.Create) (src: backend/internal/database/auditstore/auditstore.go#marshalMap)
-17. Every scheduled job runs on a context stamped with the door `system`, so the entries a job writes carry `via` `system` and no credential. The jobs are the outbox worker, the update check, the reply index, the expired-session and guest-token sweeps, the SLA sweep, the auto-close sweep, the connection cleanup and the audit retention sweep. (src: backend/cmd/server/main.go#schedulerContext) (test: backend/cmd/server/scheduler_wiring_test.go#TestAuditProvenance_SchedulerJobsRunOnTheSchedulerRoot)
+17. Every scheduled job runs on a context stamped with the door `system`, so the entries a job writes carry `via` `system` and no credential. The jobs are the outbox worker, the update check, the reply index, the expired-session and guest-token sweeps, the SLA sweep, the auto-close sweep, the SAML metadata refresh, the rate-limit counter sweep, the connection cleanup and the audit retention sweep. (src: backend/cmd/server/main.go#schedulerContext) (test: backend/cmd/server/scheduler_wiring_test.go#TestAuditProvenance_SchedulerJobsRunOnTheSchedulerRoot)
 
 ## Edge cases
 
@@ -141,9 +149,8 @@ enforced only by the application; the database accepts any row that satisfies it
 9. With retention off, the sweep never calls the purge. (test: backend/cmd/server/auditretention_test.go#TestRunAuditRetention_NeverPurgesWhenRetentionIsForever)
 10. A purge of a large backlog runs in batches and reports the total. (test: backend/internal/database/auditstore/purge_test.go#TestDeleteOlderThan_DeletesInBatchesAndReportsTheTotal)
 11. A cancelled purge stops between batches; the batches already committed stay deleted. (test: backend/internal/database/auditstore/purge_test.go#TestDeleteOlderThan_StopsBetweenBatchesWhenCancelled)
-12. A user's hard delete clears `actor_id` and keeps the row. (src: backend/internal/database/migrations/000001_init.up.sql:217)
+12. A user's hard delete clears `actor_id` and keeps the row. (src: backend/internal/database/migrations/000001_init.up.sql:217) (test: backend/internal/database/service_account_migration_down_test.go#TestMigration000041_DownOnRealTables_CascadesMembershipsAndKeepsHistory)
 
-> [!question] No test pins this.
 
 ## Flows
 
@@ -192,7 +199,7 @@ Not applicable.
 
 ## Configuration
 
-- `audit_retention_days` (setting, integer, default unset meaning forever). Zero or less keeps every entry; the upper bound is 36,525 days. The sweep reads it on every pass, so a change takes effect without a restart. It is a step-up setting: a session must have proved itself in the last 15 minutes (`auth.RecentAuthWindow`), and an API key is refused with `403 session_required` (the machine case of `RecentAuthOrRefuse`). (src: backend/internal/domain/admin/settings.go#settingPolicy) (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (src: backend/internal/middleware/reauth.go#RecentAuthOrRefuse) (src: backend/internal/domain/auth/session.go#RecentAuthWindow) (spec: DESIGN.md, section "Admin-Wide Audit View")
+- `audit_retention_days` (setting, integer, default unset meaning forever). Zero or less keeps every entry; the upper bound is 36,525 days. The sweep reads it on every pass, so a change takes effect without a restart. It is a step-up setting: a session must have proved itself in the last 15 minutes (`auth.RecentAuthWindow`), and a machine credential is refused: `403 insufficient_scope` without `settings:write`, otherwise `403 session_required` from `DenyMachineCredentials` and the handler, before the step-up check. (src: backend/internal/domain/admin/settings.go#settingPolicy) (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (src: backend/internal/middleware/reauth.go#RecentAuthOrRefuse) (src: backend/internal/domain/auth/session.go#RecentAuthWindow) (spec: DESIGN.md, section "Admin-Wide Audit View")
 - The sweep's timing is fixed in code: first pass after two minutes, then every 24 hours, and 5,000 rows per statement. (src: backend/cmd/server/auditretention.go#auditRetentionEvery) (src: backend/internal/database/auditstore/auditstore.go#purgeBatchSize)
 
 See [[settings-keys]] for the key's catalogue entry.
