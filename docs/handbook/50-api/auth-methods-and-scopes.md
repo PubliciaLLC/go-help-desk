@@ -4,7 +4,7 @@ type: note
 area: api
 owner_area: backend
 status: draft
-verified_at: f214aec8e7221b64a4d263775b059bbeebf9ad4b
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/middleware/auth.go
@@ -137,7 +137,7 @@ by no route. (src: backend/internal/server/route_policy_test.go#routePolicy)
 
 | Scope | Routes |
 |---|---|
-| `tickets:read` | 21, plus redelivery |
+| `tickets:read` | 22, plus redelivery |
 | `categories:write` | 20 |
 | `tickets:write` | 13 |
 | `categories:read` | 10 |
@@ -211,16 +211,6 @@ deletion are audited; see [[api-keys]] and [[audit]].
 
 ## Open questions
 
-> [!question] `auth.Subset` (a machine credential may only mint a credential within its own
-> scopes) has no caller outside its package at `verified_at`. Every route that creates a
-> credential is session-only, so no machine credential can reach one, and the function is unused.
-> Keep it as a guard for a future route, or remove it?
+> [!question] DESIGN.md "Credential Scopes" says the `users` scope covers "Reading users, and the requester lookup (`GET /users/lookup`, #444)". The code (`routePolicy`) has `GET /api/v1/users/lookup` as session-only, and `users:read` opens two other routes, `GET /api/v1/admin/users` and `GET /api/v1/admin/users/{id}`. (spec: DESIGN.md, section "Credential Scopes") (src: backend/internal/server/route_policy_test.go#routePolicy)
 
-> [!question] DESIGN.md "Credential Scopes" says `users` covers "the requester lookup
-> (`GET /users/lookup`, #444)". The code serves that route to sessions only, and `users:read`
-> opens two routes (`GET /api/v1/admin/users` and `GET /api/v1/admin/users/{id}`). The note
-> follows the code.
-
-> [!question] DESIGN.md "Credential Scopes" calls the MCP reference tools "the two reference
-> tools" after listing three (`list_categories`, `list_statuses`, `list_ticket_fields`); the code
-> comment on `ToolScopes` says three. A wording fix in DESIGN.
+> [!question] DESIGN.md "Credential Scopes" says "The two reference tools sit under `tickets`", and the sentence before it lists `list_categories`, `list_statuses` and `list_ticket_fields` among the read tools. The comment on `ToolScopes` in the code says "the reference-data tools (list_categories, list_statuses, list_ticket_fields)", which is three. (spec: DESIGN.md, section "Credential Scopes") (src: backend/internal/domain/capability/tools.go#ToolScopes)
