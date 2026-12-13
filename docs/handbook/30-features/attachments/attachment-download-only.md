@@ -4,7 +4,7 @@ type: chapter
 area: features
 owner_area: security
 status: draft
-verified_at: 886631b18f9ba3a9c5a949dc7a1539b284799d34
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/server/handler_attachments.go
@@ -74,7 +74,7 @@ scanning" and [[xss-and-content]]).
 10. The file name in that header is cleaned before it is encoded. Bytes below 0x20, the byte 0x7f, `/` and `\` are removed. An empty result becomes `attachment`. (src: backend/internal/server/handler_attachments.go#contentDisposition)
 11. A name longer than 200 bytes is cut to 200 bytes. The cut keeps the extension when it is 32 bytes or shorter, and then drops trailing bytes until the rest is valid UTF-8. For 5,000 `é` followed by `.pdf` the result is 98 `é` followed by `.pdf`. (src: backend/internal/server/handler_attachments.go#contentDisposition) (test: backend/internal/server/handler_attachments_disposition_test.go#TestContentDisposition)
 12. The plain `filename=` form replaces each character above U+007E (every non-ASCII character) with one `_`, and escapes `\` and `"`. For `café — rapport №5.txt` it gives `filename="caf_ _ rapport _5.txt"`, not one underscore per byte. The `filename*=` form percent-encodes the cleaned name byte by byte, so every byte of a multi-byte character is encoded, and leaves unencoded only ASCII letters, digits and the twelve symbols in the `attrChar` constant of `rfc5987` (``!#$&+-.^_`|~``); `%`, `*` and `'` are encoded. (src: backend/internal/server/handler_attachments.go#rfc5987) (test: backend/internal/server/handler_attachments_download_test.go#TestAttachmentDownload_KeepsANonASCIIFilename)
-13. The response sets `Vary: Sec-Fetch-Dest` after the refusal in Rule 5, and before `ServeContent`. A refused request therefore carries no `Vary` header, and neither does the 404 for a missing file. The header is set on every response that reaches `ServeContent` (200, 206, 304, 412 and 416). (src: backend/internal/server/handler_attachments.go#Server.handleDownloadAttachment) (test: backend/internal/server/handler_attachments_fetchdest_test.go#TestAttachmentDownload_RefusesToBeRendered)
+13. The response sets `Vary: Sec-Fetch-Dest` after the refusal in Rule 5, and before `ServeContent`. A refused request therefore carries no `Vary` header, and neither does the 404 for a missing file. The header is set on every response that reaches `ServeContent` (200, 206, 304, 412 and 416). The cited test pins `Vary` on the 200 only. No test pins the missing `Vary` on the 403 or on the 404. (src: backend/internal/server/handler_attachments.go#Server.handleDownloadAttachment) (test: backend/internal/server/handler_attachments_fetchdest_test.go#TestAttachmentDownload_RefusesToBeRendered)
 14. The response sets `Cache-Control: private, no-cache`. The security headers middleware sets `no-store` on every `/api/`, `/oauth/` and `/mcp` response first, and the download's value replaces it. A browser may keep the bytes but must ask the server before using them. A `416` carries no `Cache-Control` at all: `ServeContent` removes it before it writes a range error. `TestDownload_ProtectionsUnchanged` pins the value on a requester's download (test: backend/internal/server/ticket_views_test.go#TestDownload_ProtectionsUnchanged). (src: backend/internal/server/handler_attachments.go#Server.handleDownloadAttachment) (src: backend/internal/server/security_headers.go#securityHeaders) (src: backend/internal/server/security_headers.go#noStorePath)
 15. The download passes through the security headers middleware, which is installed on the whole router, so the response carries `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and a `Content-Security-Policy`. The middleware sets them before the handler runs, and sets the default policy only when no policy is already on the response when the middleware runs. The download sets none, so the default applies. (src: backend/internal/server/security_headers.go#securityHeaders) (test: backend/internal/server/handler_attachments_download_test.go#TestAttachmentDownload_IsAlwaysADownloadNeverARender)
 16. The write deadline is set to `transferTimeout(size_bytes)` of the stored file, so a file stored under a larger limit still has time to leave. (src: backend/internal/server/handler_attachments.go#transferTimeout)
@@ -123,8 +123,10 @@ sequenceDiagram
         H-->>B: 403 not_downloadable
     end
     H->>F: open storage_path
-    alt cannot open
-        H-->>B: 404 not_found
+    alt file row has no file on disk
+        H-->>B: 404 not_found "file not found on disk"
+    else any other open failure
+        H-->>B: 500 internal_error
     end
     H->>H: set octet-stream, Content-Disposition, Vary, Cache-Control
     H-->>B: ServeContent (200, 206, 304, 412 or 416)
@@ -142,9 +144,16 @@ carries none of them. (src: backend/internal/server/handler_attachments.go#Serve
 |---|---|---|---|
 | GET | `/api/v1/tickets/{id}/attachments/{attachId}` | `downloadAttachment` | `ticket.attachments.read`: Requester (own), CC (own), Staff (in scope), Admin. Not Anonymous or Guest. |
 
+The callers are a signed-in session, an API key with `tickets:read`, and an OAuth
+client with `tickets:read` (src: docs/api/openapi.yaml#downloadAttachment). The
+`ticket.attachments.read` row decides what each viewer may do. A machine credential
+reaches no more than its owner's role allows, because its scopes only narrow that role
+([[api-keys#Rules]] rule 16; the connection rules are in [[mcp-connections]]).
+
 The response codes the handler returns are 400 `invalid_id`, 403 (capability), 404
-`not_found`, 403 `not_downloadable`, 200 and the `ServeContent` codes. The OpenAPI file
-lists 206, 304, 412 and 416 for this operation (src: docs/api/openapi.yaml#downloadAttachment).
+`not_found`, 403 `not_downloadable`, 500 `internal_error`, 200 and the `ServeContent`
+codes. The OpenAPI file also documents 304, 401, 412 and 416 for this operation (src:
+docs/api/openapi.yaml#downloadAttachment).
 
 ### MCP tools
 
@@ -188,15 +197,19 @@ See [[audit]].
 - **Cache.** `Vary: Sec-Fetch-Dest` stops a cached 200 from answering an `<img>` request
   for the same URL. `private, no-cache` stops a removed person's access being served
   from cache (src: backend/internal/server/handler_attachments.go#Server.handleDownloadAttachment).
-- **Previewer.** A thumbnail, lightbox, inline PDF view or `<img>` for an attachment is
-  a decision that reverses ADR-0004. It is not a backlog item (see "Do not change" below).
+- **Previewer.** The spec says there is no previewer and there will not be one: no
+  lightbox, no thumbnail, no `<img>` pointing at the download route, no PDF viewer (spec:
+  DESIGN.md, section "Attachment scanning"). A thumbnail, lightbox, inline PDF view or
+  `<img>` for an attachment would reverse [[adr-0004-attachments-download-only]]. See
+  "Do not change" below.
 
 ## Do not change
 
 - Do not add a thumbnail, lightbox, inline PDF view or `<img>` that points at this route.
 - Do not send `mime_type` (or any type from the name) as the `Content-Type`. A browser
   renders the type it is given.
-- Do not remove `Vary: Sec-Fetch-Dest`, or the render refusal, because a frontend test passes without them.
+- Do not remove `Vary: Sec-Fetch-Dest`, or the render refusal. The Go test
+  `handler_attachments_fetchdest_test.go#TestAttachmentDownload_RefusesToBeRendered` fails without either one (src: backend/internal/server/handler_attachments.go#Server.handleDownloadAttachment).
 - Do not refuse an absent `Sec-Fetch-Dest`. It breaks command-line clients and old browsers.
 - Do not add an allow list of "safe" types. The `Content-Type` is fixed, so a type list is the wrong control.
 
@@ -251,8 +264,10 @@ is not proof:
 7. A file that is missing from disk answers 404 `not_found`. No test pins this exact case. (src: backend/internal/server/handler_attachments.go#Server.handleDownloadAttachment)
 8. A download with `Sec-Fetch-Dest: image` and an unknown attachment id answers 404 and not 403, because the attachment is loaded first. No test pins this order. (src: backend/internal/server/handler_attachments.go#Server.handleDownloadAttachment)
 
-> [!question] No test pins the `not_downloadable` error code; the tests check the 403 status only. The OpenAPI file documents the code (src: docs/api/openapi.yaml#downloadAttachment).
+The code `not_downloadable` is not pinned by a test: the tests check the 403 status only (see "Tests that pin it"). The OpenAPI file documents the code (src: docs/api/openapi.yaml#downloadAttachment).
 
 ## Open questions
 
-> [!question] **Script that fetches the bytes.** The spec says a script fetching the bytes with `Sec-Fetch-Dest: empty` and rendering them is not caught by the server (AR-02). The frontend test only catches the obvious shapes. A preview written in script is caught by review alone. Is a review checklist item wanted beyond the test?
+- Script that fetches the bytes with `Sec-Fetch-Dest: empty` and renders them is not caught
+  by the server. This is AR-02 in Security notes, recorded in [[accepted-risks]]. The
+  frontend test catches only the obvious shapes.
