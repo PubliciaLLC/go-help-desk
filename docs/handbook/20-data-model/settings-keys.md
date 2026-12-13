@@ -741,6 +741,6 @@ Environment variables that feed a setting: `SLA_ENABLED` pre-enables `sla_enable
 ## Open questions
 
 
-> [!question] `mfa_enforced_roles` takes any array of strings. The PATCH does not check the role names, so a misspelt role is stored and silently matches nobody. Whether this should refuse unknown role names was not decided in DESIGN.md or the code comments.
+`mfa_enforced_roles` takes any array of strings. The PATCH does not check the role names, so a misspelt role is stored and silently matches nobody. Whether this should refuse unknown role names was not decided in DESIGN.md or the code comments.
 
-> [!question] `allowed_email_domains` is checked for ASCII only when the value is an array of strings. A null, a string or a number is stored as sent, and the reader then has nothing to read. Whether such a value should be refused was not decided in DESIGN.md or in the code comments.
+`allowed_email_domains` is checked for ASCII only when the value is an array of strings. A null, a string or a number is stored as sent, and the reader then has nothing to read. Whether such a value should be refused was not decided in DESIGN.md or in the code comments.

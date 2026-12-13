@@ -242,6 +242,6 @@ Entries the 1.3.0 copy, group and category work writes. Each is written in the s
 
 For an OAuth connection, `credential_id` names the connection, as DESIGN says: the code writes `oauth_grants.id` for kind `oauth_token`, and `oauth_tokens` is never written as a credential id. The migration comment (`000075`) says "the id of an MCP connection", which matches. (src: backend/internal/domain/connection/entries.go#clientRevokedEntry)
 
-> [!question] The store discards the error from marshalling `before` and `after` (`marshalMap` in `auditstore.go` is called with `_`). A value that cannot be encoded is stored as NULL and the entry is kept. Is that intended, or should the write fail?
+The store discards the error from marshalling `before` and `after` (`marshalMap` in `auditstore.go` is called with `_`). A value that cannot be encoded is stored as NULL and the entry is kept. Is that intended, or should the write fail?
 
-> [!question] The DESIGN text ("Which door, which credential") says a session's entries carry no credential, and the code agrees. It does not say what an entry written by the server's own scheduler carries. The code writes NULL unless the scheduler sets a provenance on its context. Is `system` meant to be set on every scheduled write?
+The DESIGN text ("Which door, which credential") says a session's entries carry no credential, and the code agrees. It does not say what an entry written by the server's own scheduler carries. The code writes NULL unless the scheduler sets a provenance on its context. Is `system` meant to be set on every scheduled write?
