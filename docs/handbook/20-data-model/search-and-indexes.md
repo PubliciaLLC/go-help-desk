@@ -49,7 +49,8 @@ log's own search, which is in [[audit]]; the staff directory's permission rules,
 - **Partial index**: an index with a `WHERE`, covering only the rows that need it, for example
   `WHERE assignee_user_id IS NOT NULL`.
 - **Concurrent build**: `CREATE INDEX CONCURRENTLY`, which blocks no write. It cannot run inside a
-  transaction, so golang-migrate cannot run it. (see [[migration-history]])
+  transaction, so the migration runner cannot run it: the migration file that adds the reply column says so,
+  and the server builds the reply indexes outside the migrations (rule 14). (src: backend/internal/database/migrations/000062_reply_search.up.sql:14) (see [[migration-history]])
 
 ## Data
 
@@ -409,4 +410,4 @@ The GET /staff figure was measured on synthetic data on one laptop, and the reco
 
 The reply-search build time was not measured on a real database. The estimate in the migration comment is the only figure in the repository.
 
-> [!question] DESIGN.md says the reply search matches "every word of the search, each as a prefix", in one reply. The code builds the query from the same words, and `to_tsquery` drops a stop word, so a stop word in the search does not have to appear in a reply. This is checked by hand (Edge case 11) and no test pins it.
+> [!question] DESIGN.md, section "Ticket Search", says: "A ticket also matches when **one** reply holds every word of the search, each as a prefix as above." The code builds the query with `buildSearchTSQuery`, and `to_tsquery` under `english` drops stop words, so a stop word of the search is not required to appear in the reply (Edge case 11). (spec: DESIGN.md, section "Ticket Search") (src: backend/internal/database/ticketstore/ticketstore.go#buildSearchTSQuery)
