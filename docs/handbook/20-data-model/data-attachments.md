@@ -4,7 +4,7 @@ type: table-group
 area: data-model
 owner_area: data
 status: draft
-verified_at: 886631b18f9ba3a9c5a949dc7a1539b284799d34
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/database/migrations/000001_init.up.sql
@@ -20,12 +20,13 @@ code_sources:
   - backend/internal/server/handler_attachments.go
   - backend/internal/reputation/**
   - backend/internal/antivirus/**
+  - backend/internal/database/migrations/000079_ticket_ccs.up.sql
 design_sections:
   - Attachment scanning
   - What an upload actually is
   - The three tiers an upload is stored in
   - Reputation lookup
-migrations: ["000001", "000023", "000024", "000054"]
+migrations: ["000001", "000023", "000024", "000054", "000079"]
 openapi_tags: ["Attachments", "Guest"]
 aliases: [attachment tables, attachments table, reputation cache]
 ---
@@ -38,16 +39,17 @@ reputation provider said about one hash. The blobs themselves are not in the dat
 are files under the attachment directory (see Blob storage). The feature is described in
 [[attachment-upload-and-storage]], [[attachment-download-only]], [[attachment-scanning]] and
 [[attachment-reputation]]. Every column was read from the migrations in order, and a database
-built from all 75 up files at the pinned sha has these tables exactly as described here.
+built from all 80 up files at the pinned sha has these tables exactly as described here.
 
 ```mermaid
 erDiagram
     tickets ||--o{ attachments : "ticket_id CASCADE"
+    ticket_ccs |o--o{ attachments : "cc_id, ON DELETE SET NULL"
     attachments }o..o{ attachment_reputation : "sha256 equals sha256, no foreign key"
 ```
 
-Caption: the one foreign key of `attachments`, and the logical link from an attachment's hash
-to the reputation cache, which the schema does not enforce. (src: backend/internal/database/migrations/000001_init.up.sql:179) (src: backend/internal/database/migrations/000024_attachment_reputation.up.sql:18)
+Caption: the two foreign keys of `attachments` (the ticket, and the copy row an upload came through), and the logical link from an attachment's hash
+to the reputation cache, which the schema does not enforce. (src: backend/internal/database/migrations/000001_init.up.sql:179) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:52) (src: backend/internal/database/migrations/000024_attachment_reputation.up.sql:18)
 
 ## attachments
 
@@ -67,18 +69,20 @@ Rows are never deleted by the application (see Rule 19).
 | `sha256` | `text` | yes | none | none (no hex CHECK) | 000023 | Hex SHA-256 of the uploaded bytes, taken before recompression or wrapping. NULL for a file uploaded before 000023, and such a file gets no reputation lookup. |
 | `virus_name` | `text` | yes | none | none | 000023 | The scanner's name for the detection. Set only on a quarantined file. NULL does not mean scanned, and does not mean clean (Rules 14). |
 | `content_mismatch` | `boolean` | yes | none | none | 000023 | Whether the content contradicted the name. Set only for an extension in the server's allowed-type map (`shippedExt`). NULL means not judged or not recorded. |
-| `uploaded_by_guest` | `boolean` | no | `false` | none | 000054 | True for a file a guest attached through their link. The guest per-ticket cap counts these and nothing else. |
+| `uploaded_by_guest` | `boolean` | no | `false` | none | 000054 | True for a file a guest attached through their link, and for a file a copy recipient attached through a copy's link (the actor there has no account, so no `UserID`). The guest per-ticket cap counts these and nothing else. (src: backend/internal/domain/ticket/service.go#Service.CopyUploadActor) |
+| `cc_id` | `uuid` | yes | none | foreign key to `ticket_ccs(id)`, ON DELETE SET NULL | 000079 | The copy row the file came through, set only for an upload by a copy recipient. NULL for every other upload. (src: backend/queries/tickets.sql#CreateAttachment) |
+| `cc_email` | `text` | yes | none | none | 000079 | The copy row's address at the time of the upload, read from `ticket_ccs.email` in the same INSERT. Staff see it; it is NULL when `cc_id` is NULL. (src: backend/queries/tickets.sql#CreateAttachment) |
 
 - **Primary key**: `attachments_pkey` on `id`.
-- **Indexes**: `attachments_ticket_idx`, btree on `ticket_id` (000001). It serves the list of a ticket's files and the quarantine marker query. No index on `sha256`, `virus_name` or `uploaded_by_guest`. (src: backend/internal/database/migrations/000001_init.up.sql:187)
-- **Foreign keys**: `ticket_id` to `tickets(id)`, ON DELETE CASCADE. Nothing refers to `attachments`. The reputation cache is linked by value, not by key. (src: backend/internal/database/migrations/000001_init.up.sql:179)
-- **CHECK constraints**: None on this table. The database does not check the length of `filename`, the sign of `size_bytes`, the form of `sha256` or the form of `storage_path`. The application does (Rules 9 to 11).
+- **Indexes**: `attachments_ticket_idx`, btree on `ticket_id` (000001). It serves the list of a ticket's files and the quarantine marker query. `attachments_cc_id`, a btree on `cc_id` with `WHERE cc_id IS NOT NULL` (000079), a partial index. `attachments_pkey` (the primary key) is the only other index. No index on `sha256`, `virus_name` or `uploaded_by_guest`. (src: backend/internal/database/migrations/000001_init.up.sql:187) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:57)
+- **Foreign keys**: two. `attachments_ticket_id_fkey`: `ticket_id` to `tickets(id)`, ON DELETE CASCADE (000001). `attachments_cc_id_fkey`: `cc_id` to `ticket_ccs(id)`, ON DELETE SET NULL (000079). Nothing refers to `attachments`. The reputation cache is linked by value, not by key. (src: backend/internal/database/migrations/000001_init.up.sql:179) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:52)
+- **CHECK constraints**: None on this table (the schema has no `attachments_*_check` constraint). The database does not check the length of `filename`, the sign of `size_bytes`, the form of `sha256` or the form of `storage_path`. The application does (Rules 9 to 11).
 - **Triggers**: None.
 - **Data-repair migrations**: None. `000023` adds four nullable columns with no default, so it rewrites no row, and every earlier upload keeps NULL, which means "never inspected" for those columns. Its down file drops the four columns, which loses everything the inspection recorded. `000054` adds `uploaded_by_guest` with `DEFAULT false`, so existing rows count as staff or reporter uploads for the guest cap. Its down file drops the column. (src: backend/internal/database/migrations/000023_attachment_detection_and_quarantine.up.sql:7) (src: backend/internal/database/migrations/000054_attachment_uploaded_by_guest.up.sql:11)
-- **Migrations that created or changed it**: `000001` creates it. `000023` adds `detected_mime`, `sha256`, `virus_name` and `content_mismatch`. `000054` adds `uploaded_by_guest`.
-- **Queries**: `backend/queries/tickets.sql`: `CreateAttachment` (line 211), `CountGuestAttachments` (line 216), `GetAttachmentByID` (line 221), `ListAttachments` (line 224), `AnyAttachmentExists` (line 227), `ListQuarantinedTicketIDs` (line 230), `DeleteAttachment` (line 237). Store: `ticketstore.Store.CreateAttachment`, `Store.GetAttachmentByID`, `Store.ListAttachments`, `Store.CountGuestAttachments`, `Store.QuarantinedTicketIDs` and `Store.DeleteAttachment` in `backend/internal/database/ticketstore/ticketstore.go`.
-- **Used by**: [[attachment-upload-and-storage]], [[attachment-download-only]], [[attachment-scanning]], [[attachment-reputation]], [[guest-access]], [[data-tickets]] (the ticket it belongs to), [[data-audit]] (the upload's audit trail), [[pkg-attachment]], [[pkg-database-stores]].
-- **Lifecycle**: The upload handler checks the ticket, reads and scans the file, writes the blob to disk, then inserts the row in a transaction (Flows in [[attachment-upload-and-storage]]). A requester's insert locks the ticket row and refuses it when the ticket is Closed. A guest's insert counts the guest uploads under the same lock and refuses an upload once the ticket already holds the cap. If the write of the file fails, the handler removes the partial file; if the insert fails, it removes the blob (Rule 19), except when the COMMIT outcome is unknown: the row may have been saved and point at the blob, so the blob is kept and the answer is `500 outcome_unknown`. Nothing else in the application deletes a row. `ticket.Service.DeleteAttachment` exists, and no production code calls it. (src: backend/internal/server/handler_attachments.go#Server.storeUploadedAttachment) (src: backend/internal/domain/ticket/service.go#Service.CreateGuestAttachment) (src: backend/internal/domain/ticket/service.go#Service.DeleteAttachment)
+- **Migrations that created or changed it**: `000001` creates it. `000023` adds `detected_mime`, `sha256`, `virus_name` and `content_mismatch`. `000054` adds `uploaded_by_guest`. `000079` adds `cc_id` and `cc_email` and the partial index on `cc_id`.
+- **Queries**: `backend/queries/tickets.sql`: `CreateAttachment` (line 206, which writes `cc_id` and `cc_email` in the same statement), `CountGuestAttachments` (line 216), `GetAttachmentByID` (line 221), `ListAttachments` (line 224), `AnyAttachmentExists` (line 227), `ListQuarantinedTicketIDs` (line 230), `DeleteAttachment` (line 237). Store: `ticketstore.Store.CreateAttachment`, `Store.GetAttachmentByID`, `Store.ListAttachments`, `Store.CountGuestAttachments`, `Store.QuarantinedTicketIDs` and `Store.DeleteAttachment` in `backend/internal/database/ticketstore/ticketstore.go`.
+- **Used by**: [[attachment-upload-and-storage]], [[attachment-download-only]], [[attachment-scanning]], [[attachment-reputation]], [[guest-access]], [[copy-recipients]] (the copy row `cc_id` names), [[data-tickets]] (the ticket it belongs to), [[data-audit]] (the upload's audit trail), [[pkg-attachment]], [[pkg-database-stores]].
+- **Lifecycle**: The upload handler checks the ticket, reads and scans the file, writes the blob to disk, then inserts the row in a transaction (Flows in [[attachment-upload-and-storage]]). A requester's insert locks the ticket row and refuses it when the ticket is Closed. A guest's insert counts the guest uploads under the same lock and refuses an upload once the ticket already holds the cap. If the write of the file fails, the handler removes the partial file and answers `500 storage_error`. If the insert fails, it removes the blob (Rule 19) and answers `409 guest_attachment_limit` for a full guest cap, the closed or past-window error for a requester, or `500 db_error` for any other failure. The exception is an unknown COMMIT outcome: the row may have been saved and point at the blob, so the blob is kept and the answer is `500 outcome_unknown`. Nothing else in the application deletes a row. (src: backend/internal/server/handler_attachments.go#Server.storeUploadedAttachment) (src: backend/internal/database/txrunner/txrunner.go#Runner.runOnce) `ticket.Service.DeleteAttachment` exists, and no production code calls it. (src: backend/internal/server/handler_attachments.go#Server.storeUploadedAttachment) (src: backend/internal/domain/ticket/service.go#Service.CreateGuestAttachment) (src: backend/internal/domain/ticket/service.go#Service.DeleteAttachment)
 
 ## attachment_reputation
 
@@ -130,8 +134,8 @@ Rules 1 to 8 are enforced by the database. Rules 9 to 20 are enforced by the app
 16. A `detected` or `known` verdict never expires. Any other verdict expires after the refresh interval, when automatic re-checking is on (`RefreshAfter` above zero). A person may force a re-check of one hash at most once every seven days (`ManualRefreshFloor`), measured from `fetched_at`. (src: backend/internal/reputation/service.go#Service.stale) (src: backend/internal/reputation/service.go#final) (src: backend/internal/reputation/service.go#ManualRefreshFloor)
 17. A requester's upload is refused when the ticket is Closed, and the check holds a row lock on the ticket for the insert. (src: backend/internal/domain/ticket/service.go#Service.refuseRequesterOnClosed) (src: backend/internal/domain/ticket/service.go#Service.CreateAttachment)
 18. A guest's upload is refused once the ticket holds the guest cap of uploads, and the count and the insert run in one transaction under the ticket's row lock, so parallel uploads cannot pass the cap together. (src: backend/internal/domain/ticket/service.go#Service.CreateGuestAttachment) (test: backend/internal/database/guest_attachment_cap_race_test.go#TestCreateGuestAttachment_ParallelUploadsCannotOvershootTheCap)
-19. No production code deletes an `attachments` row. The upload handler is the only code that removes a blob. It does so in two cases: when the write of the file fails (it removes the partial file, before any row is inserted), and when the insert of that blob's row fails. In both cases no row points at the removed file. Cross-reference Rules 9 to 11 for what the handler stores. (src: backend/internal/domain/ticket/service.go#Service.DeleteAttachment) (src: backend/internal/server/handler_attachments.go#Server.storeUploadedAttachment)
-20. An upload raises the `ticket.attachment_added` event as part of the transaction that writes its row, with the attachment's id as the payload. (src: backend/internal/domain/ticket/service.go#Service.addAttachment) (src: backend/internal/domain/notification/notification.go#EventTicketAttachmentAdded)
+19. No production code deletes an `attachments` row. The upload handler is the only code that removes a blob. (The storage probe, `CheckAttachmentDir`, removes its own temporary file, which is not a blob.) It does so in two cases: when the write of the file fails (it removes the partial file, before any row is inserted), and when the insert of that blob's row fails. In both cases no row points at the removed file. Cross-reference Rules 9 to 11 for what the handler stores. (src: backend/internal/domain/ticket/service.go#Service.DeleteAttachment) (src: backend/internal/server/handler_attachments.go#Server.storeUploadedAttachment) (src: backend/internal/server/attachment_storage.go#CheckAttachmentDir)
+20. An upload raises the `ticket.attachment_added` event as part of the transaction that writes its row, with the attachment's id as the payload. A copy recipient's upload writes `cc_id` in the same row. (src: backend/internal/domain/ticket/service.go#Service.addAttachment) (src: backend/internal/domain/notification/notification.go#EventTicketAttachmentAdded)
 
 ## Edge cases
 
@@ -140,11 +144,11 @@ Rules 1 to 8 are enforced by the database. Rules 9 to 20 are enforced by the app
 3. The scanner is unavailable and the policy is strict: the upload is refused with 503 `scanner_unavailable`. (test: backend/internal/server/handler_attachments_scan_test.go#TestUpload_IsRefusedWhenItCannotBeScanned)
 4. The scanner is unavailable and the policy is permissive: the file is stored with `virus_name` NULL, which is the same value a scanned clean file has. (test: backend/internal/server/handler_attachments_scan_test.go#TestUpload_PermissiveAcceptsWhatItCannotScan) (src: backend/internal/server/handler_attachments.go#Server.scanUpload)
 
-> [!question] The test pins that the upload is accepted. It does not check the NULL `virus_name`.
+> [!question] No test pins this.
 5. A file whose content contradicts its name is refused with 415 `invalid_file` under the default `refuse`, or wrapped as `suspicious-<crc32>.zip` with no password under `wrap`. (test: backend/internal/server/handler_attachments_mismatch_handling_test.go#TestUpload_AContentMismatchIsRefusedUnlessTheOperatorChoseWrap)
 6. A download that a browser asks to render (`Sec-Fetch-Dest` of `image`, for example) is refused with 403 `not_downloadable`. A request with no `Sec-Fetch-Dest` header, or with `document` or `empty`, is served. (test: backend/internal/server/handler_attachments_fetchdest_test.go#TestAttachmentDownload_RefusesToBeRendered)
 7. A download is answered as `application/octet-stream` with `Content-Disposition: attachment`, whatever `mime_type` says. (test: backend/internal/server/handler_attachments_download_test.go#TestAttachmentDownload_IsAlwaysADownloadNeverARender)
-8. A guest's upload past the per-ticket cap is refused with 409 `guest_attachment_limit`. Staff uploads do not count toward it. (test: backend/internal/server/handler_guest_attachment_limits_test.go#TestGuestUploadLimits_PerTicketCapRefusesTheNextOne) (test: backend/internal/server/handler_guest_attachment_limits_test.go#TestGuestUploadLimits_StaffAttachmentsDoNotCountTowardTheCap)
+8. A guest's upload past the per-ticket cap is refused with 409 `guest_attachment_limit`. Staff uploads do not count toward it. (test: backend/internal/server/handler_guest_attachment_limits_test.go#TestGuestUploadLimits_PerTicketCapRefusesTheNextOne) (test: backend/internal/server/handler_guest_attachment_limits_test.go#TestGuestUploadLimits_StaffAttachmentsDoNotCountTowardTheCap) (test: backend/internal/server/handler_guest_cc_upload_test.go#TestGuestUpload_CopyLinkSharesTheCap)
 9. A requester uploads to a ticket that is Closed. The pre-check refuses it, and the locked check at insert refuses it again if the ticket closed while the file was being read. The blob is then removed. (test: backend/internal/domain/ticket/attachment_auth_test.go#TestCanUploadAttachment_ObeysTheLifecycle) (src: backend/internal/domain/ticket/service.go#Service.refuseRequesterOnClosed) (src: backend/internal/server/handler_attachments.go#Server.storeUploadedAttachment)
 10. A download or a re-check names an attachment that is on another ticket. The answer is the same 404 as for an attachment that does not exist. (test: backend/internal/server/ticket_views_test.go#TestDownload_AttachmentOfAnotherTicketIsNotFoundVerbatim) (src: backend/internal/domain/ticket/service.go#Service.AttachmentOn)
 11. A row from before 000023 has no `sha256`, so it gets no reputation link and cannot be re-checked by hand. (src: backend/internal/server/handler_attachments.go#Server.addReputationURL) (src: backend/internal/server/handler_attachments.go#Server.handleRecheckAttachmentReputation)
@@ -188,6 +192,8 @@ production path deletes a ticket, and no production path deletes an attachment r
 - `backend/internal/database/reputationstore_fetchedat_test.go#TestReputationStore_AnUnchangedVerdictStillMovesTheFetchTime`: a re-check that returns the same answer still moves `fetched_at`.
 - `backend/internal/database/guest_attachment_cap_race_test.go#TestCreateGuestAttachment_ParallelUploadsCannotOvershootTheCap`: the guest cap under concurrency.
 - `backend/internal/server/handler_attachments_download_test.go#TestAttachmentDownload_IsAlwaysADownloadNeverARender`: the download headers.
+- `backend/internal/server/handler_attachments_cc_test.go#TestUploadAttachment_CopyUploadsAsTheCopy`: a copy's account upload names the copy row (`cc_id`), its address (`cc_email`), and is not a guest's upload.
+- `backend/internal/server/handler_guest_cc_upload_test.go#TestGuestUpload_CopyLinkSharesTheCap`: a copy's link upload takes the ticket's guest slot.
 - `backend/internal/server/handler_attachments_fetchdest_test.go#TestAttachmentDownload_RefusesToBeRendered`: the `Sec-Fetch-Dest` refusal.
 - `backend/internal/server/handler_attachments_detection_test.go#TestUpload_HashAndTypeAreOfTheBytesAsUploaded`: the hash is of the bytes as uploaded.
 - `backend/internal/domain/attachment/quarantine_test.go#TestQuarantine_WrapsTheSampleSoItCanBeRecoveredExactly`: the quarantine wrapper.
@@ -208,8 +214,8 @@ production path deletes a ticket, and no production path deletes an attachment r
 
 ## Open questions
 
-> [!question] No column records whether a scan ran. A file scanned and passed, and a file that was not scanned (policy off or permissive), both have `virus_name` NULL. The 000023 comment says NULL means "not identified as malicious". Is a scan-status column intended, so that staff can tell the two apart?
+Three points are open for the owner. None is a DESIGN-versus-code disagreement, so none is raised as a callout here. The facts:
 
-> [!question] `attachments.sha256` and `attachment_reputation.sha256` have no hex CHECK, although the schema conventions note says hex SHA-256 columns added in 1.3.0 carry one. Which is intended?
-
-> [!question] `ticket.Service.DeleteAttachment` has no production caller at this commit. Is attachment removal (and blob removal) intended to be absent, or is a path planned that has not been written?
+- No column records whether a scan ran. A file that was scanned and passed, and a file that was not scanned (policy off or permissive), both have `virus_name` NULL (Rule 12, Edge case 4).
+- `attachments.sha256` and `attachment_reputation.sha256` have no hex CHECK. The schema has none on either column (see [[schema-conventions]]).
+- `ticket.Service.DeleteAttachment` has no production caller (Rule 19).
