@@ -4,7 +4,7 @@ type: note
 area: api
 owner_area: backend
 status: draft
-verified_at: f214aec8e7221b64a4d263775b059bbeebf9ad4b
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/mcp/server.go
@@ -57,13 +57,15 @@ Not applicable: the tools own no table; each calls the doors of the feature it m
 3. The six read tools need `tickets:read` from a machine credential and the five write tools `tickets:write`; a session is not asked for a scope. (src: backend/internal/domain/capability/tools.go#ToolScopes) (spec: DESIGN.md, section "Credential Scopes")
 4. `tools/list` lists nothing to a caller who is not a requester, staff member or administrator; to those it lists each tool whose capability the caller's persona reaches and, for a machine credential, whose scope it holds. A tool left out of the list is still refused when called. (src: backend/internal/mcp/envelope.go#Server.toolFilter) (test: backend/internal/server/mcp_envelope_test.go#TestToolsList_PerCaller) (test: backend/internal/server/mcp_envelope_test.go#TestToolsList_ACallToAFilteredOutToolIsRefused)
 5. With the cells below, a requester is listed nine tools (all but `assign_ticket` and `update_ticket_status`), staff and administrators eleven, and a key holding only `tickets:read` the six read tools. (src: backend/internal/domain/capability/table.go#buildTable) (test: backend/internal/server/mcp_envelope_test.go#TestToolsList_PerCaller)
-6. The annotations are: the six read tools `readOnlyHint` and `idempotentHint`; `create_ticket`, `add_reply` and `create_follow_up` `openWorldHint` (they send mail); `update_ticket_status` `destructiveHint`. `assign_ticket` and `update_ticket_status` are not `idempotentHint`: a repeat writes a second history row or audit entry. (src: backend/internal/mcp/envelope.go#toolHints) (test: backend/internal/mcp/envelope_test.go#TestToolAnnotations)
+6. The annotations are: the six read tools `readOnlyHint` and `idempotentHint`; `create_ticket`, `add_reply` and `create_follow_up` `openWorldHint` (they send mail); `update_ticket_status` `destructiveHint`. `assign_ticket` and `update_ticket_status` are not `idempotentHint`: a repeat writes a second history row or audit entry. `create_ticket`, `add_reply` and `create_follow_up` carry no `idempotentHint` either, and a repeat files or sends again. (src: backend/internal/mcp/envelope.go#toolHints) (src: backend/internal/mcp/server.go#newTool) (test: backend/internal/mcp/envelope_test.go#TestToolAnnotations)
 7. Each tool's description contains a sentence that starts "Who may call it:". (test: backend/internal/mcp/envelope_test.go#TestToolDescriptions_NameWhoMayCall)
 8. Every tool has a `Twin` naming its REST routes, and every twin declares the `untrusted_text` difference; other differences are declared per tool with the reason. (src: backend/internal/domain/capability/twins.go#Twins) (src: backend/internal/domain/capability/twins.go#UntrustedText) (spec: DESIGN.md, section "MCP Interface")
-9. A ticket argument (`id` or `ticket_id`) takes a UUID or a tracking number, resolved by the same function REST uses; one longer than 64 characters is refused before any lookup and not echoed. (src: backend/internal/mcp/server.go#Server.resolveTicket) (src: backend/internal/mcp/server.go#maxIdentifier) (test: backend/internal/mcp/arg_types_test.go#TestResolveTicket_RefusesALongIdentifierWithoutEchoingIt)
-10. A declared argument of the wrong JSON type is refused, and nothing is written: with "invalid <name>" for most arguments, with "reporter_email must be a string" and "custom_fields must be an object of field id to string value" for those two. A JSON `null` counts as not given, except for `format`, `reporter_email` and `custom_fields`, where it is refused. (src: backend/internal/mcp/server.go#mcpTextFormat) (src: backend/internal/mcp/server.go#customFieldArgs) (src: backend/internal/mcp/server.go#optionalBool) (src: backend/internal/mcp/server.go#optionalString) (test: backend/internal/mcp/arg_types_test.go#TestArguments_WrongTypeIsRefusedNotIgnored) (test: backend/internal/mcp/arg_types_test.go#TestArguments_NullAndRightTypeStillWork)
+9. A ticket argument (`id` or `ticket_id`) takes a UUID or a tracking number, looked up by `ticket.Service.ByIdentifier` after `ticket.CanonicalIdentifier`, as REST does. An argument longer than 64 bytes (Go `len`, so fewer than 64 characters when the text has multi-byte characters) is refused as `invalid ticket_id` (or `invalid id`) before any lookup, and the text is not echoed. (src: backend/internal/mcp/server.go#Server.resolveTicket) (src: backend/internal/mcp/server.go#maxIdentifier) (src: backend/internal/domain/ticket/service.go#Service.ByIdentifier) (src: backend/internal/server/ticket_access.go#Server.requireTicketAccess) (test: backend/internal/mcp/arg_types_test.go#TestResolveTicket_RefusesALongIdentifierWithoutEchoingIt)
+10. A declared argument of the wrong JSON type is refused, and nothing is written: with "invalid <name>" for most arguments, with "reporter_email must be a string" and "custom_fields must be an object of field id to string value" for those two. A value inside `custom_fields` that is not a string is refused with "custom_fields values must be strings". A JSON `null` counts as not given, except for `format`, `reporter_email` and `custom_fields`, where it is refused. (src: backend/internal/mcp/server.go#mcpTextFormat) (src: backend/internal/mcp/server.go#customFieldArgs) (src: backend/internal/mcp/server.go#optionalBool) (src: backend/internal/mcp/server.go#optionalString) (test: backend/internal/mcp/arg_types_test.go#TestArguments_WrongTypeIsRefusedNotIgnored) (test: backend/internal/mcp/arg_types_test.go#TestArguments_NullAndRightTypeStillWork)
 11. `assign_ticket` asks the capability table before it resolves the ticket, so a requester is refused whatever id they send. (src: backend/internal/mcp/server.go#Server.handleAssignTicket) (test: backend/internal/mcp/authz_test.go#TestAssignAndStatus_RefuseARequester)
 12. `add_reply` with `internal` true asks the capability table (`ticket.reply.internal`) before it looks the ticket up, so a requester is refused the same sentence for any id, and the reply door asks again. With `internal` false the ticket is resolved first, as REST does, and the door decides the reply. (src: backend/internal/mcp/server.go#Server.handleAddReply) (test: backend/internal/mcp/authz_test.go#TestAddReply_InternalNoteAsksTheCapabilityBeforeTheTicket) (test: backend/internal/server/parity_twins_test.go#TestParityTwins_ToolAndRESTTwinAgree)
+
+13. No copy recipient is reachable through a copy argument on MCP. `create_ticket` has no copies argument and its request carries no copy fields, so a ticket filed over MCP gets no copies. `list_tickets` has no `relation` argument, so a requester's list holds the tickets the caller reports and never the tickets the caller is copied on. A signed-in copy reaches a ticket through `get_ticket`, `list_attachments` and `add_reply`, which admit it by the same access as REST. (src: backend/internal/mcp/server.go#Server.handleCreateTicket) (src: backend/internal/mcp/server.go#Server.handleListTickets) (src: backend/internal/domain/ticket/filter.go#Relation) (src: backend/internal/domain/capability/table.go#buildTable) (spec: DESIGN.md, section "Ticket CC recipients") (spec: DESIGN.md, section "MCP Interface"). The copy feature is in [[copy-recipients]].
 
 ## Edge cases
 
@@ -71,7 +73,8 @@ Not applicable: the tools own no table; each calls the doors of the feature it m
 2. A requester calls `assign_ticket` or `update_ticket_status`: refused. (test: backend/internal/mcp/authz_test.go#TestAssignAndStatus_RefuseARequester)
 3. `list_tickets` with `limit` 200 or 100000: 100 rows, clamped, no error. (test: backend/internal/server/mcp_envelope_test.go#TestListPaging_SurfaceMaxima)
 4. `"internal": "true"` (a string) on `add_reply`: refused as "invalid internal", not read as a public reply. (test: backend/internal/mcp/arg_types_test.go#TestArguments_WrongTypeIsRefusedNotIgnored)
-5. An argument the tool does not declare: refused, the first one in sorted order named. (test: backend/internal/mcp/envelope_test.go#TestEveryToolRefusesUnknownArguments)
+5. An argument the tool does not declare: refused with `unknown argument: "<name>"`, naming the first undeclared argument in sorted order. (src: backend/internal/mcp/server.go#unknownArgument) (test: backend/internal/mcp/envelope_test.go#TestEveryToolRefusesUnknownArguments)
+6. The 41st typed `reporter_email` that one staff member files in an hour: over MCP the tool error is "too many tickets filed with reporter_email; please wait and try again"; over REST the answer is `429` `rate_limited` with "too many attempts; please wait and try again" and a `Retry-After` header. The 40 units are charged before the address is resolved. (src: backend/internal/server/handler_tickets.go#Server.ResolveOnBehalf) (src: backend/internal/server/respond.go#tooManyAttempts) (test: backend/internal/server/parity_mcp_test.go#TestMCPRefusalClass)
 
 ## Flows
 
@@ -99,8 +102,8 @@ session, so the Anonymous and Guest columns never apply over MCP: the chain in f
 | `list_attachments` | `ticket.attachments.read` | `tickets:read` | refused | refused | own | own | in_scope | allowed |
 | `list_categories` | `catalogue.categories` | `tickets:read` | gated [guest_submission_enabled] | gated [guest_submission_enabled] | allowed | allowed | allowed | allowed |
 | `list_statuses` | `statuses.counts` | `tickets:read` | refused | refused | own | own | allowed | allowed |
-| `list_ticket_fields` | `fields.form` | `tickets:read` | refused | gated [guest_submission_enabled] | allowed | refused | allowed | allowed |
-| `create_ticket` | `ticket.create` | `tickets:write` | no_such_door | gated [guest_submission_enabled] | allowed | no_such_door | allowed | allowed |
+| `list_ticket_fields` | `fields.form` | `tickets:read` | refused | gated [guest_submission_enabled] | allowed | allowed | allowed | allowed |
+| `create_ticket` | `ticket.create` | `tickets:write` | no_such_door | gated [guest_submission_enabled] | allowed | allowed | allowed | allowed |
 | `add_reply` | `ticket.reply.public` | `tickets:write` | refused | gated [guest_submission_enabled] | own | allowed | in_scope | allowed |
 | `create_follow_up` | `ticket.follow_up` | `tickets:write` | refused | gated [guest_submission_enabled] | own | refused | in_scope | allowed |
 | `assign_ticket` | `ticket.assign` | `tickets:write` | refused | refused | refused | refused | in_scope | allowed |
@@ -158,7 +161,7 @@ in [[mcp-server]].
 ## Configuration
 
 - [[settings-keys#mcp_enabled]]: while off, every MCP route answers `404` and no tool is reachable.
-- [[settings-keys#guest_submission_enabled]]: the gate in the cells above; it never opens a tool over MCP (rule 4).
+- [[settings-keys#guest_submission_enabled]]: the gate in the cells above. A guest holds no MCP session, so the gate opens no tool over MCP (rule 4 and the Who may call it section).
 
 ## Events and audit
 
@@ -198,6 +201,4 @@ provenance `mcp`; see [[mcp-server]] and [[audit]].
 
 ## Open questions
 
-> [!question] The argument count (57) and the per-tool counts were counted by hand from
-> `Server.registerTools` and checked against a script that extracts the `mcpgo.With...` calls.
-> No test pins the counts.
+No open question at this pin. The 57 arguments are the sum of the per-tool counts in the Arguments table, and each per-tool count was recounted from `Server.registerTools` (src: backend/internal/mcp/server.go#Server.registerTools). No test pins these counts.
