@@ -134,7 +134,7 @@ Not applicable.
 
 ## Configuration
 
-The workflow reads no repository variable and one secret, the automatic `GITHUB_TOKEN`. It reads the context values `github.ref`, `github.actor`, `GITHUB_REPOSITORY`, `GITHUB_REF_TYPE` and `GITHUB_REF_NAME`.
+The workflow reads no repository variable and one secret, the automatic `GITHUB_TOKEN`. It reads the context values `github.ref` and `github.actor`, and the runner's environment variables `GITHUB_REPOSITORY`, `GITHUB_REF_TYPE` and `GITHUB_REF_NAME`. (src: .github/workflows/release.yml:60) (src: .github/workflows/release.yml:149)
 
 The smoke run sets `DATABASE_URL`, `BASE_URL` (`http://localhost:8088`), `SESSION_SECRET` (`release-smoke-test-session-secret`, 33 bytes) and `JWT_SECRET` (`release-smoke-test-jwt-secret-32ch`, 34 bytes). These are the three variables the server requires (`DATABASE_URL`, `BASE_URL`, `SESSION_SECRET`) plus the JWT key. `SESSION_SECRET` must be at least 32 bytes or the server stops before migrating with `SESSION_SECRET must be at least 32 characters`; the smoke value is one byte over. The JWT value is 32 bytes or more, so `ResolveJWTSecret` returns it as it is (source `environment`) instead of generating a random key and storing it in the database. `HTTP_PORT` and `ATTACHMENT_DIR` are left at their defaults (`8080`, `/data/attachments`, which the image creates owned by `ghd`). The values exist only in the workflow file. (src: .github/workflows/release.yml:117) (src: backend/internal/config/config.go#Config.SessionSecret) (src: backend/internal/config/config.go#Config.JWTSecret) (src: backend/internal/domain/auth/jwtsecret.go#ResolveJWTSecret) (src: backend/internal/atrest/atrest.go#ErrSecretTooShort) (src: backend/Dockerfile:139)
 
