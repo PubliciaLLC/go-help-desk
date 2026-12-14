@@ -269,7 +269,7 @@ Other webhook changes:
 - **A signup link is a 256-bit token, stored only as a hash** (migration 000073). It is made when the mail is sent, and asking for a new link (or a worker retry) stops the older one at once. A script that read `pending_registrations.token` reads `NULL` for every signup made after the upgrade; the token exists only in the mail. **Links mailed before the upgrade keep working for their 24 hours**, through a fallback that is removed after 2027-01-31.
 - **`GET` and `POST /auth/verify-email` are limited per address** (above).
 - **Password reset.** A made-up reset link is refused before the password is hashed. No change for a real link.
-- **SAML.** Identity-provider metadata fetched from a URL is refused over **4 MiB**, with an error naming the limit.
+- **SAML.** Identity-provider metadata fetched from a URL is refused over **4 MiB**, with an error naming the limit. A POST to the ACS over **256 KiB** is refused (403). A refused response is logged as one WARN line with its reason, no longer as the whole response at INFO; a log alert that matched `received invalid saml response` must match `SAML sign-in refused`.
 - **OIDC.** A discovery document or key set over **1 MiB** is refused; the provider is not loaded (or a sign-in fails) and the server log names the limit.
 
 #### Headers (From 1.2)
