@@ -147,9 +147,10 @@ Out: the table's columns, indexes and CHECKs ([[data-audit]]); the per-ticket fe
 
 > [!question] No test pins this.
 
-18. The `account_unlock` entry: `password_replaced` and `must_change_password` contain "password", so they show as `[redacted]`; `actor`, `was_disabled` and `mfa_lockout_cleared` are not allow-listed and are left out; `source`, `os_user`, `host`, `passkeys_removed`, `totp_cleared` and `sessions_revoked` are shown. The stored entry holds all eleven keys (`actor` is `server console`). (src: backend/cmd/server/unlock.go#unlock) (src: backend/internal/domain/audit/audit.go#isSensitive)
+18. The `account_unlock` entry stores all eleven keys (`actor` is `server console`). (src: backend/cmd/server/unlock.go#unlock) (test: backend/cmd/server/unlock_test.go#TestUnlock_AppliesEveryEffectInOneGo) The test pins `actor`, `source`, `host` and `os_user` and that the new password is absent from the entry; it does not check the other keys.
+    - In the feed, `password_replaced` and `must_change_password` contain "password", so they show as `[redacted]`; `actor`, `was_disabled` and `mfa_lockout_cleared` are not allow-listed and are left out; `source`, `os_user`, `host`, `passkeys_removed`, `totp_cleared` and `sessions_revoked` are shown. (src: backend/internal/domain/audit/audit.go#isSensitive)
 
-> [!question] No test pins this.
+    > [!question] No test pins this.
 
 ## Flows
 
