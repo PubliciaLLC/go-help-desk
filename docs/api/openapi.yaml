@@ -12945,6 +12945,7 @@ paths:
                     500 characters is refused with 400.
                 sort_order:
                   type: integer
+                  format: int32
                   description: Display order among categories. Defaults to 0.
       responses:
         '201':
@@ -13042,6 +13043,7 @@ paths:
                     More than 500 characters is refused with 400.
                 sort_order:
                   type: integer
+                  format: int32
                   description: New display order. Absent leaves it unchanged.
                 active:
                   type: boolean
@@ -13193,6 +13195,7 @@ paths:
                   $ref: '#/components/schemas/Uuid'
                 sort_order:
                   type: integer
+                  format: int32
                   description: Display order within this category. Defaults to 0.
                 visible_on_new:
                   type: boolean
@@ -13267,6 +13270,7 @@ paths:
               properties:
                 sort_order:
                   type: integer
+                  format: int32
                   description: New display order. Absent leaves it unchanged.
                 visible_on_new:
                   type: boolean
@@ -13395,6 +13399,7 @@ paths:
                     500 characters is refused with 400.
                 sort_order:
                   type: integer
+                  format: int32
                   description: Display order among this category's types. Defaults to 0.
       responses:
         '201':
@@ -13474,6 +13479,7 @@ paths:
                     More than 500 characters is refused with 400.
                 sort_order:
                   type: integer
+                  format: int32
                   description: New display order. Absent leaves it unchanged.
                 active:
                   type: boolean
@@ -13622,6 +13628,7 @@ paths:
                   $ref: '#/components/schemas/Uuid'
                 sort_order:
                   type: integer
+                  format: int32
                   description: Display order within this type. Defaults to 0.
                 visible_on_new:
                   type: boolean
@@ -13699,6 +13706,7 @@ paths:
               properties:
                 sort_order:
                   type: integer
+                  format: int32
                   description: New display order. Absent leaves it unchanged.
                 visible_on_new:
                   type: boolean
@@ -13833,6 +13841,7 @@ paths:
                     500 characters is refused with 400.
                 sort_order:
                   type: integer
+                  format: int32
                   description: Display order among this type's items. Defaults to 0.
       responses:
         '201':
@@ -13918,6 +13927,7 @@ paths:
                     More than 500 characters is refused with 400.
                 sort_order:
                   type: integer
+                  format: int32
                   description: New display order. Absent leaves it unchanged.
                 active:
                   type: boolean
@@ -14072,6 +14082,7 @@ paths:
                   $ref: '#/components/schemas/Uuid'
                 sort_order:
                   type: integer
+                  format: int32
                   description: Display order within this item. Defaults to 0.
                 visible_on_new:
                   type: boolean
@@ -14155,6 +14166,7 @@ paths:
               properties:
                 sort_order:
                   type: integer
+                  format: int32
                   description: New display order. Absent leaves it unchanged.
                 visible_on_new:
                   type: boolean
@@ -14280,6 +14292,7 @@ paths:
                     trimming) or a value listed twice is 400 bad_request, and so is an option over 255 characters.
                 sort_order:
                   type: integer
+                  format: int32
                   description: Display order. Defaults to 0.
                 max_length:
                   type: [integer, 'null']
@@ -14394,6 +14407,7 @@ paths:
                   description: Replacement list of retired options. Absent leaves the list unchanged; an empty list clears it, which deletes the retired options no ticket holds. Like options, it is stored as sent for any field type and only select fields use it; the rules about retiring apply to select fields only.
                 sort_order:
                   type: integer
+                  format: int32
                   description: New display order. Absent leaves it unchanged.
                 active:
                   type: boolean
@@ -14844,6 +14858,7 @@ paths:
                   description: Status name, trimmed. Must be non-empty and unique.
                 sort_order:
                   type: integer
+                  format: int32
                   description: Display order. Defaults to 0.
                 color:
                   type: string
@@ -14922,6 +14937,7 @@ paths:
                   description: New name, trimmed. Absent leaves it unchanged. Refused for a system status unless it is the current name.
                 sort_order:
                   type: integer
+                  format: int32
                   description: New display order. Absent leaves it unchanged.
                 color:
                   type: string
