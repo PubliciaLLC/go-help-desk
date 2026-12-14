@@ -60,7 +60,7 @@ besides `plpgsql` (`pg_trgm`, created by `000021`), 1 trigger function of the sc
 keys, 79 CHECK constraints, 21 unique constraints and 132 indexes (these include the 47
 primary-key indexes and the 21 unique-constraint indexes). Column types: `text` 122, `uuid` 92,
 `timestamptz` 79, `boolean` 34, `integer` 20, `text[]` 10, `bigint` 10, `jsonb` 8, `bytea` 7,
-`tsvector` 2. Counted in `pg_catalog` of a database built from the 80 up files in order at the
+`tsvector` 2. The counts leave out `schema_migrations`, the one table golang-migrate keeps for itself in `public` (2 columns, 1 primary key; see [[migration-history]]). Counted in `pg_catalog` of a database built from the 80 up files in order at the
 pinned sha. PostgreSQL 17 does not store NOT NULL as a constraint, so none is counted.
 
 | Table | Role here | Data note |

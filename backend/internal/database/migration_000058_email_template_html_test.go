@@ -15,14 +15,18 @@ const (
 )
 
 // Migration 000058 adds the optional HTML part to the edited email templates
-// (#158). Run verbatim in a rolled-back transaction, like 000057's test.
+// (#158). Run verbatim in a rolled-back transaction, like 000057's test, and on
+// a database of its own for the same reason: the down's ALTER TABLE takes an
+// ACCESS EXCLUSIVE lock on email_template_overrides, which waits for any other
+// package's open transaction that has read the table, and holds the suite up
+// until the test times out (#682).
 //
 //   - down removes the column, up brings it back;
 //   - a row that was there before reads NULL, which means "no HTML part", so
 //     upgrading changes no mail;
 //   - the column holds text.
 func TestMigration058_EmailTemplateHTML(t *testing.T) {
-	db, closeDB := testutil.NewDB(t)
+	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
 	ctx := context.Background()
 	tx, err := db.SQL.BeginTx(ctx, nil)
