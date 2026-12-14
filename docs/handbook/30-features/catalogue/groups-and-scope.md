@@ -262,7 +262,6 @@ Environment variables: none.
 
 - A group delete raises no event. It unassigns nothing, so there is no `ticket.assigned` for it. (src: backend/internal/server/handler_admin_groups.go#Server.handleDeleteGroup)
 - Deleting an unused group writes one `group_deleted` audit entry on entity `group`, with `group_name` and `active` before and nothing after, in the same transaction as the delete. Archiving and restoring a group write `group_archived` and `group_restored` the same way, with `group_name` and `active` on both sides, and only when `active` changes. Creating or renaming a group, and adding or removing a member or a scope row, write no audit entry (no test asserts the absence). The entry carries the door and the credential the request came through (a key shows as `api` and `api_key`). The audit feed itself is in [[audit]]. (src: backend/internal/domain/group/audit.go#ActiveChangeEntry) (src: backend/internal/domain/group/audit.go#DeletedEntry) (test: backend/internal/server/handler_admin_groups_delete_test.go#TestDeleteGroup_ByAdminKeyWithGroupsWrite) (test: backend/internal/server/handler_admin_groups_archive_test.go#TestUpdateGroup_ArchiveByAdminKeyWithGroupsWrite)
-  > [!question] No test pins this.
 - Turning `ticket_scope_enforced` on or off writes no audit entry, like the other plain settings. The save is `handleUpdateSettings`, which writes the body's keys through `SetRaw` (and `saveAuditMask` for the mask key only). (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings)
   > [!question] No test pins this.
 
