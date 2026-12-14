@@ -138,7 +138,7 @@
 <ul>
   <li><strong>Me</strong> (the default): the ticket is yours.</li>
   <li><strong>Another user</strong>: type at least two characters of a name or address and pick from the matches (at most ten). Disabled accounts, deleted accounts and the service accounts of OAuth clients are not offered.</li>
-  <li><strong>Email address</strong>: for someone with no account. A <strong>name is required</strong> with every address, whether or not it has an account, and a phone number is optional. The ticket is filed like a guest ticket, and the person is emailed the link to read and reply. This is refused unless the guest position is <em>Guest submission</em> (it is refused in <em>Off</em> and in <em>Copy recipients only</em>), because the link would not open. If the address belongs to an account, the ticket is filed for that account instead (the name is ignored).</li>
+  <li><strong>Email address</strong>: for someone with no account. A <strong>name is required</strong> with every address, whether or not it has an account, and a phone number is optional. The ticket is filed like a guest ticket, and the person is emailed the link to read and reply. This is refused unless the guest position is <em>Guest submission</em> (it is refused in <em>Off</em> and in <em>Copy recipients only</em>), because the link would not open. If the address belongs to an account, the ticket is filed for that account instead (the name is ignored). The address of a disabled account is treated as an address with no account: the ticket is filed like a guest ticket and the address is emailed a guest link.</li>
 </ul>
 
 <img src="../screenshots/34-staff-new-ticket-on-behalf.png" width="2880" height="2088" alt="The New ticket page as a staff member sees it when filing for someone else: Requester set to Another user (Casey Nguyen), a How did this reach you? choice with Phone call selected, then subject, a description editor, category, type, priority and attachments" loading="lazy" style="width:100%;height:auto;border:1px solid var(--border);border-radius:8px;" />
@@ -160,7 +160,7 @@
 <ul>
   <li>A follow-up records how the follow-up itself was made, not how the original arrived. A follow-up made in the web app of a phone ticket is <em>via web</em>.</li>
   <li>Requesters and guests never see it, because <em>via phone</em> would tell them that staff filed the ticket.</li>
-  <li>Tickets that existed when the help desk was upgraded to 1.3.0 all read <em>via web</em>, even if they came by API or MCP. There is no ticket-list filter for it yet.</li>
+  <li>Tickets that existed when the help desk was upgraded to 1.3.0 all read <em>via web</em>, even if they came by API or MCP. Staff can filter the ticket list on it with <em>Came in by</em> (see <a href="#tickets-filters">Filters</a>).</li>
 </ul>
 
 <h3>Required fields</h3>
@@ -573,15 +573,15 @@
 
 <h3>On the new-ticket form</h3>
 <ul>
-  <li>When you select a Category, Type, or Item, the fields attached to those with <em>Show on new-ticket form</em> turned on appear on the form. Requesters and guests do not pick an item, and a guest's form has no custom fields at all.</li>
-  <li>A required field is marked with an asterisk, and the form will not submit until it is filled. Only the form holds to this: the server does not check it, so a script that creates a ticket through the API is not held to a required field.</li>
+  <li>When you select a Category, Type, or Item, the fields attached to those with <em>Show on new-ticket form</em> turned on appear on the form. A requester gets an item's fields only while <em>Show Items to registered users</em> is on, because only then do they pick an item. The guest form (<code>/submit</code>) offers a field only when an administrator has ticked <em>Offer to guests</em> on its attachment to the category (<em>Admin → Tickets → Categories</em>, or the field's <em>Where it appears</em> list on <em>Admin → Tickets → Custom Fields</em>; new in 1.3.0, off for every field by default), the attachment is shown on the new-ticket form, and the field is active. A guest picks a category and nothing below it for this purpose, so a field attached to a type or an item is never offered to guests.</li>
+  <li>A required field is marked with an asterisk, and the form will not submit until it is filled. New in 1.3.0 the server holds every caller to it too: a ticket created through the API, MCP or the guest form without a usable value for a required field is refused with <code>400</code>, which names the field, and nothing is created. A field the form does not offer the caller is not required of them. Follow-ups are exempt.</li>
   <li>Fields appear grouped by level (the category's, then the type's, then the item's), and within a level by the order the admin set on the Custom Fields page. A field attached at more than one level appears once.</li>
   <li>A deactivated field is not offered. A select field offers only the options in use, not retired ones.</li>
   <li>A number field accepts only a number.</li>
 </ul>
 
 <h3>Through the API</h3>
-<p>Custom field values sent with <code>POST /api/v1/tickets</code> are written after the ticket exists, and never fail the request. A value that was not written is listed in a <code>warnings</code> array in the <code>201</code> response, one entry per dropped key, each with a <code>reason</code>: <code>invalid_field_id</code>, <code>duplicate_field_id</code>, <code>not_on_ticket</code>, <code>inactive</code>, <code>retired_option</code>, <code>not_an_option</code>, <code>not_a_number</code> or <code>not_saved</code>. An empty value means "no value" and is not a warning. The key is absent when nothing was dropped. Requesters receive it for the keys they sent. See the <a href="api-reference.html">API reference</a>.</p>
+<p>Custom field values sent with <code>POST /api/v1/tickets</code> are checked before the ticket is created. A missing required field, a value over its length limit (255 characters for a text, number or select field, 10,000 for a textarea, or a lower <em>Maximum length</em> an administrator set), and a retired or unknown option for a required select field are refused with <code>400</code>, and nothing is created. Any other value that cannot be written is dropped and listed in a <code>warnings</code> array in the <code>201</code> response, one entry per dropped key, each with a <code>reason</code>, such as <code>invalid_field_id</code>, <code>duplicate_field_id</code>, <code>not_on_ticket</code>, <code>not_offered</code> (a field the form does not offer you), <code>inactive</code>, <code>retired_option</code>, <code>not_an_option</code>, <code>not_a_number</code> or <code>not_saved</code>. An empty value means "no value" and is not a warning. The key is absent when nothing was dropped. Requesters receive it for the keys they sent. See the <a href="api-reference.html">API reference</a>.</p>
 
 <h3>On the ticket</h3>
 <p>After a ticket is created, custom field values appear in the <strong>Custom Fields</strong> sidebar card on the ticket detail page, in the same order as on the form:</p>
@@ -590,7 +590,7 @@
   <li>A field that has been <strong>deactivated</strong> but holds a value is still shown, read-only. Staff and admins see it marked <em>Inactive</em>; requesters do not. Nobody can change or clear it. An inactive field with no value is not shown.</li>
   <li>A <strong>select</strong> value that has since been retired is still shown. It can be kept or replaced, but not chosen again.</li>
   <li>A field that holds a value but is no longer attached to the ticket's category, type or item is shown read-only after the others.</li>
-  <li><strong>Regular users</strong> see only the fields that hold a value, and the ticket page shows them read-only: only staff and admins get <em>Edit</em>. Through the API, a requester can still change the custom fields on their own ticket until it is Closed, after which the server answers <code>409 ticket_closed</code>. If no values have been set, the card is not shown. Guests see no custom fields.</li>
+  <li><strong>Regular users</strong> see only the fields that hold a value, and the ticket page shows them read-only: only staff and admins get <em>Edit</em>. A requester cannot change them after the ticket is created, through the API either: <code>PUT /api/v1/tickets/{id}/custom-fields</code> answers <code>403</code> ("only staff can edit custom fields"). If no values have been set, the card is not shown. Guests see no custom fields.</li>
 </ul>
 
 <p>Custom fields are configured by admins under <em>Admin → Tickets → Custom Fields</em>, where each field is attached to the categories, types and items it belongs on (the same attachments can be made in <em>Admin → Tickets → Categories</em>). See the <a href="admin-guide.html#admin-custom-fields">Admin Guide</a> for details.</p>
