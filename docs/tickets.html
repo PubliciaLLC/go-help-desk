@@ -83,6 +83,7 @@
       <li><a href="#tickets-lifecycle">Ticket Lifecycle</a></li>
       <li><a href="#tickets-follow-up">Follow-up Tickets</a></li>
       <li><a href="#tickets-replies">Replies &amp; Notes</a></li>
+      <li><a href="#tickets-cc">Copy Recipients (CC)</a></li>
       <li><a href="#tickets-links">Linked Tickets</a></li>
       <li><a href="#tickets-tags">Tags</a></li>
       <li><a href="#tickets-assignment">Assignment</a></li>
@@ -130,14 +131,14 @@
 
 <h2 id="tickets-create">Creating a ticket</h2>
 
-<p>Click <em>New ticket</em> from the dashboard or ticket list. A ticket is filed as the signed-in user. Staff and administrators can also file it for someone else (see <a href="#tickets-on-behalf">Filing for someone else</a>).</p>
+<p>Click <em>New Ticket</em> from the dashboard or ticket list. A ticket is filed as the signed-in user. Staff and administrators can also file it for someone else (see <a href="#tickets-on-behalf">Filing for someone else</a>). Where an administrator has allowed copy recipients, the form also has a <em>Copy recipients</em> field (see <a href="#tickets-cc">Copy recipients</a>).</p>
 
 <h3 id="tickets-on-behalf">Filing for someone else</h3>
-<p>Staff and administrators see a <em>Requester</em> choice on the New ticket page, with three options:</p>
+<p>Staff and administrators see a <em>Requester</em> choice on the New Ticket page, with three options:</p>
 <ul>
   <li><strong>Me</strong> (the default): the ticket is yours.</li>
   <li><strong>Another user</strong>: type at least two characters of a name or address and pick from the matches (at most ten). Disabled accounts, deleted accounts and the service accounts of OAuth clients are not offered.</li>
-  <li><strong>Email address</strong>: for someone with no account. A <strong>name is required</strong> with every address, whether or not it has an account, and a phone number is optional. The ticket is filed like a guest ticket, and the person is emailed the link to read and reply. This is refused while guest submission is off, because the link would not open. If the address belongs to an account, the ticket is filed for that account instead (the name is ignored).</li>
+  <li><strong>Email address</strong>: for someone with no account. A <strong>name is required</strong> with every address, whether or not it has an account, and a phone number is optional. The ticket is filed like a guest ticket, and the person is emailed the link to read and reply. This is refused unless the guest position is <em>Guest submission</em> (it is refused in <em>Off</em> and in <em>Copy recipients only</em>), because the link would not open. If the address belongs to an account, the ticket is filed for that account instead (the name is ignored). The address of a disabled account is treated as an address with no account: the ticket is filed like a guest ticket and the address is emailed a guest link.</li>
 </ul>
 
 <img src="../screenshots/34-staff-new-ticket-on-behalf.png" width="2880" height="2088" alt="The New ticket page as a staff member sees it when filing for someone else: Requester set to Another user (Casey Nguyen), a How did this reach you? choice with Phone call selected, then subject, a description editor, category, type, priority and attachments" loading="lazy" style="width:100%;height:auto;border:1px solid var(--border);border-radius:8px;" />
@@ -159,7 +160,7 @@
 <ul>
   <li>A follow-up records how the follow-up itself was made, not how the original arrived. A follow-up made in the web app of a phone ticket is <em>via web</em>.</li>
   <li>Requesters and guests never see it, because <em>via phone</em> would tell them that staff filed the ticket.</li>
-  <li>Tickets that existed when the help desk was upgraded to 1.3.0 all read <em>via web</em>, even if they came by API or MCP. There is no ticket-list filter for it yet.</li>
+  <li>Tickets that existed when the help desk was upgraded to 1.3.0 all read <em>via web</em>, even if they came by API or MCP. Staff can filter the ticket list on it with <em>Came in by</em> (see <a href="#tickets-filters">Filters</a>).</li>
 </ul>
 
 <h3>Required fields</h3>
@@ -172,7 +173,8 @@
 <ul>
   <li><strong>Description</strong>: the full detail of the request, up to 50,000 bytes, written with the formatting editor or as plain text (see <a href="#tickets-formatting">Formatting text</a>). Staff read this first, so include error messages, steps to reproduce and what you have already tried.</li>
   <li><strong>Type</strong> — shown only if the selected Category has Types defined. Filters Items.</li>
-  <li><strong>Item</strong> — shown only if the selected Type has Items defined.</li>
+  <li><strong>Item</strong> — shown only if the selected Type has Items defined. A requester gets an Item selector only while <em>Show Items to registered users</em> is on (<em>Admin → System → General → Tickets</em>; off by default). Staff and administrators always have it.</li>
+  <li><strong>Copy recipients</strong> — shown only where copies are allowed. Type an address and press <kbd>Enter</kbd> or comma; each address becomes a chip with a <em>×</em>. See <a href="#tickets-cc">Copy recipients</a>.</li>
   <li><strong>Priority</strong>: defaults to Medium. Only staff and admins can choose it when they create a ticket. Staff and admins can change it afterwards; see <a href="#tickets-priority">Changing priority</a>.</li>
   <li><strong>Attachments</strong> — files can be attached at creation. See <a href="#tickets-attachments">Attachments</a>.</li>
 </ul>
@@ -185,7 +187,7 @@
   <li>Changing the Category clears the Type and Item selections.</li>
   <li>Changing the Type clears the Item selection.</li>
 </ul>
-<p><span class="badge-new">New in 1.3.0</span> If an administrator wrote a description for the choice you made, it appears beneath the selectors. The item's description shows if it has one, otherwise the type's, otherwise the category's, and it updates as you change a selector. A requester has no Item selector, so they see at most the type's. Nothing shows when none of them has one. The same text also appears on the <a href="#tickets-guest">guest form</a> (category only) and in the Classification card's Edit mode when you change a ticket's category, type or item.</p>
+<p><span class="badge-new">New in 1.3.0</span> If an administrator wrote a description for the choice you made, it appears beneath the selectors. The item's description shows if it has one, otherwise the type's, otherwise the category's, and it updates as you change a selector. A requester has no Item selector unless <em>Show Items to registered users</em> is on, so by default they see at most the type's. Nothing shows when none of them has one. The same text also appears on the <a href="#tickets-guest">guest form</a> (the category's, unless an administrator has turned on <em>Show Types to guests</em> or <em>Show Items to guests</em>) and in the Classification card's Edit mode when you change a ticket's category, type or item.</p>
 
 <img src="../screenshots/54-new-ticket-cti-description.png" width="1308" height="288" alt="New ticket form with Category Hardware, Type Laptop and Item Screen chosen, and beneath them the type's description: A company laptop that is damaged, slow or will not start. Include the asset tag from the sticker underneath." loading="lazy" style="width:100%;height:auto;border:1px solid var(--border);border-radius:8px;" />
 <p style="margin:0.4rem 0 1.25rem;font-size:0.85rem;color:var(--muted);">The most specific description of your choice shows beneath the chooser.</p>
@@ -196,16 +198,19 @@
   <tbody>
     <tr><td>Name, email, phone</td><td>Name + email required; phone optional</td><td>— (uses account)</td><td>—</td></tr>
     <tr><td>Category</td><td>Active only</td><td>Active only</td><td>All</td></tr>
-    <tr><td>Type</td><td>Not shown</td><td>Active only</td><td>All</td></tr>
-    <tr><td>Item</td><td>Not shown</td><td>Not shown</td><td>All</td></tr>
+    <tr><td>Type</td><td>Not shown, unless <em>Show Types to guests</em> is on</td><td>Active only</td><td>All</td></tr>
+    <tr><td>Item</td><td>Not shown, unless <em>Show Types to guests</em> and <em>Show Items to guests</em> are on</td><td>Not shown, unless <em>Show Items to registered users</em> is on</td><td>All</td></tr>
     <tr><td>Priority</td><td>Defaults to Medium</td><td>Defaults to Medium</td><td>Selectable</td></tr>
-    <tr><td>Attachments</td><td>Not available</td><td>Yes</td><td>Yes</td></tr>
+    <tr><td>Attachments</td><td>Not on the form. On the guest page, only if <em>Guests may attach files</em> is on</td><td>Yes</td><td>Yes</td></tr>
+    <tr><td>Copy recipients</td><td>No copy field on the public form</td><td>Where copies are allowed</td><td>Yes, whenever copies are on</td></tr>
   </tbody>
 </table>
 
 <h3 id="tickets-guest">Guest ticket submission <span class="badge-new">New in 1.3.0</span></h3>
 
-<p>Guest submission is off by default. When it is enabled (<em>Admin → System → Guest Access</em>), the public form at <code>/submit</code> is reachable without logging in. Required: <strong>name</strong>, <strong>email</strong>, <strong>subject</strong> and <strong>category</strong>, which must be an active one. If an administrator wrote a description for the category, it shows beneath the category choice. Phone is optional. Type, Item and priority are not shown and are not accepted: priority is always Medium on a guest ticket.</p>
+<p>Guest submission is off by default. An administrator chooses one of three positions under <em>Admin → System → Guest Access → Submissions</em>, in the group <em>Guests (people without an account)</em>: <strong>Off</strong>, <strong>Copy recipients only</strong> and <strong>Guest submission</strong>. Only <em>Guest submission</em> makes the public form at <code>/submit</code> reachable without logging in. <em>Copy recipients only</em> lets people without an account be copied on tickets and use the link they are emailed, but keeps the form closed; it needs email. See <a href="authentication.html">Authentication</a> and <a href="#tickets-cc">Copy recipients</a>.</p>
+
+<p>On the form, required: <strong>name</strong>, <strong>email</strong>, <strong>subject</strong> and <strong>category</strong>, which must be an active one. If an administrator wrote a description for the category, it shows beneath the category choice. Phone is optional. By default Type and Item are not shown and are ignored if sent. An administrator can add a Type selector with <em>Show Types to guests</em> and an Item selector with <em>Show Items to guests</em> (both under <em>Guest Access → Submissions</em>, both off by default; Item needs Type). Turning them on makes the names and descriptions of every active type, or item, public to anyone who can open the form. Priority is not shown and is ignored if sent: it is always Medium on a guest ticket.</p>
 
 <img src="../screenshots/28-guest-submit.png" alt="The guest submission form at /submit: name, email, optional phone, subject, a description editor with a formatting toolbar, and category. There are no type, item or priority fields" width="2880" height="1800" loading="lazy" style="width:100%;height:auto;border:1px solid var(--border);border-radius:8px;" />
 
@@ -213,14 +218,14 @@
 
 <h4>The guest link</h4>
 <ul>
-  <li><strong>It opens one ticket and nothing else.</strong> A guest sees the subject, description, status, and the public replies — internal notes are never included, and staff names are not shown. They can post a reply, subject to the same lifecycle rules as anyone else, including the reopen window.</li>
-  <li><strong>Attaching files is off unless an administrator allows it.</strong> The setting <em>Guests may attach files</em> (<em>Admin → System → Guest Access → Submissions</em>) is off by default, including after an upgrade, and works only while guest submission is on. While it is off, <code>POST /api/v1/guest/attachments</code> answers the same generic <code>404</code> a bad link gets. When it is on, the guest page has an <em>Add files</em> button while the ticket is open, and says how many more files can be added (the count covers only files attached in the current visit to the page; the server holds the real limit). The submission form (<code>/submit</code>) has none: the link to attach from is emailed once the ticket exists. Uploads follow the same type, scanning and reputation rules as everyone else's and are download-only. The guest page does not list attachments, and a guest cannot download one.</li>
-  <li><strong>Guest upload limits.</strong> Each file is held to the lower of <em>Largest file a guest may attach</em> (a slider that runs from 1 MB up to the per-file limit, 5 MB by default) and the per-file limit itself, 25 MB unless an administrator has changed it (see <a href="#tickets-attachments">Attachments</a>). The slider cannot be set above that limit. A file over the limit is refused with <code>413</code>, and the message names the limit. At most 5 files per ticket from guests (an administrator can set 1 to 50; <code>409 guest_attachment_limit</code> over it), and at most 3 uploads an hour per guest link (1 to 30; <code>429</code> with <code>Retry-After</code> over it). A refusal decided before the scan (too large, wrong type, a bad name) does not use up the hour; one decided after it, or a server fault, does. Refused attempts also share a budget of 20 an hour per ticket, charged before the hourly upload budget and given back when the upload succeeds or is turned away by the hourly limit, so reaching it never uses up an hourly upload. The hourly counts are kept in the database, so a restart does not clear them and every server instance shares them. All of these settings are session-only.</li>
+  <li><strong>It opens one ticket and nothing else.</strong> A guest sees the subject, description, status, and the public replies — internal notes are never included, and staff names are not shown. They can post a reply, subject to the same lifecycle rules as anyone else, including the reopen window. A guest link can make 20 replies an hour on its ticket; past that the server answers <code>429 rate_limited</code> with a <code>Retry-After</code> header and the reply is not stored.</li>
+  <li><strong>Attaching files is off unless an administrator allows it.</strong> The setting <em>Guests may attach files</em> (<em>Admin → System → Guest Access → Submissions</em>) is off by default, including after an upgrade, and works only in the <em>Guest submission</em> position. A person copied on a ticket has a separate switch (see <a href="#tickets-cc">Copy recipients</a>). While it is off, <code>POST /api/v1/guest/attachments</code> answers the same generic <code>404</code> a bad link gets. When it is on, the guest page has an <em>Add files</em> button while the ticket is open, and says how many more files can be added (the count covers only files attached in the current visit to the page; the server holds the real limit). The submission form (<code>/submit</code>) has none: the link to attach from is emailed once the ticket exists. Uploads follow the same type, scanning and reputation rules as everyone else's and are download-only. The guest page does not list attachments, and a guest cannot download one.</li>
+  <li><strong>Guest upload limits.</strong> Each file is held to the lower of <em>Largest file a guest may attach</em> (a slider that runs from 1 MB up to the per-file limit, 5 MB by default) and the per-file limit itself, 25 MB unless an administrator has changed it (see <a href="#tickets-attachments">Attachments</a>). The slider cannot be set above that limit. A file over the limit is refused with <code>413</code>, and the message names the limit. At most 5 files per ticket from guests (an administrator can set 1 to 50; <code>409 guest_attachment_limit</code> over it), and at most 3 uploads an hour per ticket (1 to 30; <code>429</code> with <code>Retry-After</code> over it). A refusal decided before the scan (too large, wrong type, a bad name) does not use up the hour; one decided after it, or a server fault, does. Refused attempts also share a budget of 20 an hour per ticket, charged before the hourly upload budget and given back when the upload succeeds or is turned away by the hourly limit, so reaching it never uses up an hourly upload. The hourly counts are kept in the database, so a restart does not clear them and every server instance shares them. All of these settings are session-only.</li>
   <li><strong>It is replaced every time the help desk writes to them.</strong> A staff reply, a status change, a resolve or a reopen by staff each send a fresh link and invalidate the previous one immediately. There is no grace period, so the newest email is the one that works.</li>
   <li><strong>Closing the ticket stops the link being replaced, but does not revoke it.</strong> The last link sent still opens the ticket, read-only, until it expires. No mail is sent for the close. A guest can still open a follow-up from a closed ticket with the link.</li>
   <li><strong>It expires 30 days after it was issued.</strong></li>
-  <li><strong>Switching guest submission off suspends every link.</strong> While the setting is off, a guest link answers <code>404</code>, the same as a link that never existed, so a guest in the middle of a conversation cannot read or reply. Links are suspended, not revoked: switch the setting back on and the ones that have not expired work again.</li>
-  <li><strong>Lost it?</strong> <code>/track</code> takes a tracking number and the email address and mails a new link, replacing the old one. It always answers the same way whether or not those details matched anything, so it cannot be used to find out which tickets exist. A ticket whose stored address is not ASCII cannot get a new link this way; follow-ups on it still work. One request per ticket every five minutes.</li>
+  <li><strong>Leaving the <em>Guest submission</em> position suspends a guest's links.</strong> While the position is <em>Off</em> or <em>Copy recipients only</em>, the link a guest was sent for their own ticket answers <code>404</code>, the same as a link that never existed, so a guest in the middle of a conversation cannot read or reply. In <em>Off</em>, every link is suspended, copy recipients' too. In <em>Copy recipients only</em>, the links of people copied on a ticket that an account holder filed keep working. Links are suspended, not revoked: switch back and the ones that have not expired work again.</li>
+  <li><strong>Lost it?</strong> <code>/track</code> takes a tracking number and the email address and mails a new link. On an open ticket the new link replaces the old one; on a Closed ticket it is added beside the existing links, read-only, and does not replace them. It always answers the same way whether or not those details matched anything, so it cannot be used to find out which tickets exist. A ticket whose stored address is not ASCII cannot get a new link this way; follow-ups on it still work. One request per ticket every five minutes. In <em>Copy recipients only</em> it answers <code>202</code> and sends a copy recipient their own link; in <em>Off</em> it answers <code>404</code>.</li>
 </ul>
 
 <img src="../screenshots/40-guest-ticket-attach.png" alt="A guest's ticket page: the subject, status and description, a reply editor with Send reply, and below it an Add files button with the allowed types, max 5 MB and up to 2 files now (5 per ticket), and the green line Attached: visitor-wifi-prompt.txt" width="2880" height="1800" loading="lazy" style="width:100%;height:auto;border:1px solid var(--border);border-radius:8px;" />
@@ -274,12 +279,13 @@
 <p>A Closed ticket is not reopened to continue its work. The way on is a <em>follow-up</em>: a new ticket that continues the work, linked to the closed ticket as its child. The closed ticket is the parent. The follow-up and its link are created together, so one never exists without the other, and opening a follow-up does not change the closed ticket.</p>
 <p>Who can open one:</p>
 <ul>
-  <li><strong>Staff and admins</strong> can open a follow-up from any Closed ticket they can see. It copies the subject, description, category, type, item, priority and requester.</li>
-  <li><strong>The requester</strong> can open one from their own Closed ticket: an account holder through their account, or a guest through their link. It copies the subject, description and category, and the type for an account holder, never for a guest. It starts at Medium priority, with no item, unassigned, and with a fresh SLA clock.</li>
+  <li><strong>Staff and admins</strong> can open a follow-up from any Closed ticket they can see. It copies the subject, description, category, type, item, priority and requester, and the custom field values that still apply.</li>
+  <li><strong>The requester</strong> can open one from their own Closed ticket: an account holder through their account, or a guest through their link. It copies the subject, description and category, and the type and item only where that requester is allowed to see them: an account holder always sees the type and sees the item only while <em>Show Items to registered users</em> is on, and a guest keeps the type only while <em>Show Types to guests</em> is on and the item only while <em>Show Items to guests</em> is on too. A level that has since been archived is dropped. It starts at Medium priority, unassigned, and with a fresh SLA clock.</li>
+  <li><strong>A copy recipient cannot open one.</strong> A person copied on a ticket is refused (the generic <code>404</code>, signed in or through a copy link).</li>
 </ul>
 <img src="../screenshots/27-closed-ticket-requester.png" width="2880" height="1800" alt="A closed ticket as its requester sees it: a notice that the ticket is closed and read-only with a pointer to Create follow-up, the Create follow-up button at the top right, the description, a public reply in the Timeline, and Tags, Classification and Details panels" loading="lazy" style="width:100%;height:auto;border:1px solid var(--border);border-radius:8px;" />
 
-<p>A requester can open one follow-up per closed ticket. A second request from a requester is refused with <code>409 follow_up_exists</code>, and a follow-up opened by staff counts towards that one. Staff and administrators are not limited. Staff, admins and the requester open one with <em>Create follow-up</em> on the ticket. The API routes are <code>POST /api/v1/tickets/{id}/follow-up</code> for a signed-in user and <code>POST /api/v1/guest/follow-up</code> for a guest link. A follow-up is the only write a guest can make on a closed ticket.</p>
+<p>A requester can open one follow-up per closed ticket. A second request from a signed-in requester is refused with <code>409 follow_up_exists</code> (a guest link gets the generic <code>404</code>), and a follow-up opened by staff counts towards that one. Staff and administrators are not limited. Staff, admins and the requester open one with <em>Create follow-up</em> on the ticket. The API routes are <code>POST /api/v1/tickets/{id}/follow-up</code> for a signed-in user and <code>POST /api/v1/guest/follow-up</code> for a guest link. A follow-up is the only write a guest can make on a closed ticket.</p>
 
 
 <h2 id="tickets-replies">Replies &amp; internal notes</h2>
@@ -290,7 +296,9 @@
   <li>The ticket submitter</li>
   <li>All staff and admins who have access to the ticket</li>
   <li>Guest users with a valid access link (for guest-submitted tickets)</li>
+  <li>People copied on the ticket (see <a href="#tickets-cc">Copy recipients</a>), signed in or through their own link</li>
 </ul>
+<p>A requester with an account is emailed a "There is a new reply on…" notice when they post a reply themselves. They get no email for a status change, a resolution or a staff reopening: those three emails go to guests only, because an account holder sees them when signed in.</p>
 <p>When staff post a public reply with <em>Send ticket update email to customer</em> ticked, which is the default, the requester is emailed a notice with a link to the ticket. The email carries no reply text. Staff are not emailed about a staff reply or an internal note. They are emailed when the <em>requester</em> replies; see <a href="#tickets-staff-email">Email to staff</a>.</p>
 
 <h3>Internal notes</h3>
@@ -323,6 +331,55 @@
 
 <h3 id="tickets-reply-activity">Replies in the Activity feed</h3>
 <p>Staff and administrators see each reply and internal note in the ticket's <em>Activity</em> panel as "<em>name</em> replied publicly" or "<em>name</em> added an internal note", with the time and no text; the text stays in the conversation under its usual visibility rules. A guest shows as "A guest" and a deleted account as "Someone". Replies and notes written before the upgrade to 1.3.0 do not appear. The same entries are in the admin Audit Log (administrators only), which has a <em>Hide replies and notes</em> option.</p>
+
+<h2 id="tickets-cc">Copy recipients (CC) <span class="badge-new">New in 1.3.0</span></h2>
+
+<p>A <strong>copy recipient</strong> is another email address on a ticket. It hears what the requester hears, sees what the requester sees, and may usually reply in the public conversation. The address can belong to an account or to nobody. The ticket shows copy recipients in a card of their own, <em>Copied on</em>, apart from the requester and from the <em>Followers</em> card.</p>
+
+<h3 id="tickets-cc-on">When copies are available</h3>
+<ul>
+  <li><strong>An administrator turns them on.</strong> The switch is <em>Allow copy recipients on tickets</em> under <em>Admin → System → General → Tickets</em>. It needs email to be set up. It is on for a fresh install that has email configured, and off after an upgrade from 1.2.</li>
+  <li><strong>Who can add one depends on the guest position</strong> (<em>Admin → System → Guest Access → Submissions</em>). In <em>Copy recipients only</em> and <em>Guest submission</em>, a requester can copy people, and so can staff. In <em>Off</em>, only staff can copy, and only an address that has an account; a requester who tries is refused with <code>403</code>. The public guest form has no copy field in any position.</li>
+  <li><strong>Limits.</strong> These are under the switch. <em>Most copy recipients on one ticket</em>: 1 to 25, default 10 (the error is <code>409 cc_limit</code>). <em>Copies added per hour</em>: 1 to 50, default 10, per person on the requester's side; staff and administrators have a fixed 60 an hour. <em>New copy recipients per address per day</em>: 1 to 20, default 3, counted across the whole help desk for copies added from the requester's side; staff are exempt. <em>Copies guests may add per day</em>: 4 to 1000, default 100, shared by every guest. A request over a rate limit is refused with <code>429 rate_limited</code> and a <code>Retry-After</code> header.</li>
+  <li><strong>Uploads from copies are off by default.</strong> <em>Allow file uploads from copy recipients</em> (same page, shown while copies are on) lets a copied person attach files, through their own link or signed in. It is separate from <em>Guests may attach files</em>. With it off, a copy can still read and reply. The size and per-ticket and per-hour limits under <em>Guest Access → Submissions</em> apply to a copy's uploads through its link.</li>
+</ul>
+
+<h3 id="tickets-cc-add">Adding and removing</h3>
+<ul>
+  <li><strong>Who can add.</strong> Staff and administrators, on any ticket they can see; the requester, on their own ticket (signed in, or through the guest's own link). A copy recipient cannot add more copies. Adding needs a signed-in person: an API key, an OAuth client or an MCP connection is refused with <code>403 session_required</code>, including the <code>cc</code> list on <code>POST /api/v1/tickets</code>.</li>
+  <li><strong>On the new-ticket form</strong>, type an address in <em>Copy recipients</em> and press <kbd>Enter</kbd> or comma. <strong>On an existing ticket</strong>, use the <em>Copied on</em> card: <em>Add an email address</em>, then <em>Add</em>. A ticket that is Closed refuses an add (<code>409 ticket_closed</code>).</li>
+  <li><strong>The <em>Can reply</em> box</strong> is on the staff form only, and is unticked by default. An address with no account can read the conversation; tick the box to let it reply, and to attach files while <em>Allow file uploads from copy recipients</em> is on. The box is ignored for an address that has an account, which can reply. A copy added by the requester can reply.</li>
+  <li><strong>Who can remove.</strong> Staff and administrators can remove any copy. The requester can remove only the copies they added, not one that staff added. A copy can remove only itself, with <em>Remove me</em>, which stops email about that one ticket. Removing a copy deletes its links; what it wrote stays in the conversation. Staff can add back an address that removed itself.</li>
+  <li><strong>The requester is told</strong> when someone other than their own signed-in session adds a copy: an email titled "A copy recipient was added to [tracking number]" that says a copy recipient has been added to their ticket, with no address in it.</li>
+  <li><strong>Refused addresses.</strong> The requester's own address is refused with <code>409 cc_is_requester</code>. An address that is malformed, is in the reserved <code>.invalid</code> domain (every service account's address is) or is the help desk's own sending address is refused with <code>400</code> for everyone. On the requester's side every other refusal, including an address that removed itself from this ticket or has been newly copied too often today, gets one answer, <code>422 cc_address_unavailable</code> ("that address cannot be copied"), so it does not say which cause applied. In the <em>Off</em> position staff are told when an address has no account (<code>422 cc_needs_account</code>). Adding an address that is already copied changes nothing.</li>
+  <li><strong>An address with an account is linked to it</strong> at once. A copy without an account is an email-only copy and gets a link of its own. The copy is linked to an account later only when that account proves the address: a verified sign-in or sign-up, or a completed password reset to it.</li>
+</ul>
+
+<h3 id="tickets-cc-sees">What a copy sees and can do</h3>
+<ul>
+  <li><strong>Reads</strong> the ticket and its public replies, as the requester does. Never the Activity feed, tags, followers, links or the SLA, and never internal notes, with one exception: a staff member or administrator whom staff copied (see below). Never the requester's address or phone. A copy sees no other copy's address.</li>
+  <li><strong>Replies and attaches files</strong> under the requester's rules. A closed ticket is read-only. A reply inside the reopen window reopens a Resolved ticket, exactly as the requester's does. For staff, a copy's reply counts as the requester replying, so staff are emailed about it and it shows as <em>Awaiting my reply</em>. Replies are limited to 20 an hour for each copy.</li>
+  <li><strong>Cannot</strong> add other copies, open a follow-up, change the status, edit custom fields (it can read them) or remove anyone but itself.</li>
+  <li><strong>A copy with an account</strong> finds the ticket in its ticket list. While copies are on, a picker above a requester's list has <em>All</em>, <em>My requests</em> (the default) and <em>Copied to me</em>. A copy without an account opens the link in its email. The page says <em>You were copied on this ticket</em> and has <em>Remove me</em>, which asks <em>Yes, remove me</em> or <em>Keep me copied</em> first.</li>
+  <li><strong>A staff member or administrator copied on a ticket outside their scope</strong> sees that one ticket as a copy does: the requester's view, and no staff actions (they get <code>403</code>). Whether they read its internal notes depends on who copied them. If staff or an administrator added them (or added them again), they read the notes, read-only, and the <em>Copied on</em> card shows <em>Can reply, reads internal notes</em>. If only the requester added them, they do not. To keep a ticket's notes from a colleague outside its scope, do not copy that colleague on it. Copied inside their scope, they keep their staff access and their replies are staff replies.</li>
+  <li><strong>Attachments are visible to every copy.</strong> Files have no internal flag, so a copy sees every file on the ticket, including one staff attached for staff. If a file must stay away from copies, do not attach it to a ticket that has copies.</li>
+</ul>
+
+<h3 id="tickets-cc-mail">What a copy is emailed</h3>
+<ul>
+  <li><strong>What the requester is emailed, and nothing else.</strong> A staff public reply with <em>Send ticket update email to customer</em> ticked goes to the requester and every copy. A copy's reply goes to the requester and the other copies, never to the writer. The requester's own reply goes to no copy, and a guest's reply goes to nobody. Internal notes, and replies sent with the box unticked, go to no copy.</li>
+  <li><strong>Never</strong> staff mail, SLA alerts, account mail, or anything about assignment, priority, tags, links or followers. A copy is not copied to a follow-up ticket.</li>
+  <li>A copy with an account gets a link to the ticket behind sign-in. An email-only copy gets a link of its own, valid for at most 30 days and replaced each time that copy is mailed while the ticket is open. Like a guest link, it carries no ticket text. A copy who lost it asks for a new one on <code>/track</code> with the tracking number and their own address.</li>
+  <li>Every email to a copy ends with a fixed notice that says why they received it and how to stop ("Remove me").</li>
+</ul>
+
+<h3 id="tickets-cc-where">Where copies show</h3>
+<ul>
+  <li><strong>The <em>Copied on</em> card.</strong> Staff see every copy with its state (a disabled or deleted account is marked), what it may do (<em>Can reply</em>, <em>Read only</em>, or <em>Can reply, reads internal notes</em>) and who added it. The requester sees every address and which they can remove. A copy sees only <em>Copied on this ticket</em>, its own row and <em>Remove me</em>.</li>
+  <li><strong>In the conversation.</strong> Staff see <em>Copy recipient (address)</em> on a copy's reply. A requester sees <em>Copy recipient</em>. A copy sees <em>You</em> on its own replies and <em>Another copy recipient</em> on the others. A copy's account name, when it has one, comes first.</li>
+  <li><strong>In the Activity feed</strong> (staff and administrators), as <em>Copy added</em>, <em>Copy removed</em> and <em>Copy access changed</em>. The entries never hold an address.</li>
+  <li><strong>Over the API:</strong> <code>GET</code> and <code>POST /api/v1/tickets/{id}/ccs</code>, <code>DELETE /api/v1/tickets/{id}/ccs/{ccId}</code>, and the <code>relation</code> list filter. See the <a href="api-reference.html">API reference</a>. Adding or removing a copy raises no webhook; a copy's reply raises <code>ticket.replied</code>.</li>
+</ul>
 
 <h2 id="tickets-links">Linked tickets</h2>
 
@@ -407,10 +464,11 @@
 </ul>
 
 <h3>Who can assign</h3>
-<p>Staff and admins can assign tickets to any staff member or group, regardless of scope. This is intentional — cross-team escalation should not be blocked by routing rules. A ticket can be assigned to staff outside their normal scope, and it will appear in the assignee's <em>Assigned to Me</em> view.</p>
+<p>Staff and admins can assign tickets to any staff member or active group, regardless of scope. This is intentional — cross-team escalation should not be blocked by routing rules. A ticket can be assigned to staff outside their normal scope, and it will appear in the assignee's <em>Assigned to Me</em> view.</p>
+<p><strong>Archived groups.</strong> Groups are archived, not deleted, once tickets use them. An archived group keeps its tickets, its members and its scope, and still shows in lists, reports and filters, but nobody can newly pick it: assigning a ticket to it is refused with <code>400</code>, and routing skips it. If you pick a person alone on a ticket that already holds an archived group, the ticket keeps that group; only an explicit change to another group replaces it. Deleting a group that a ticket holds is refused with <code>409 group_in_use</code>.</p>
 
 <h3>Assign to me</h3>
-<p>Staff and admins see an <em>Assign to me</em> button in the Assignee panel of the ticket page. It is offered only while the ticket has no assignee, and not on a Resolved or Closed ticket; once anyone holds the ticket, you included, it is gone. It assigns the ticket to you and <strong>keeps the group</strong> the ticket is already assigned to. Picking a person from the list instead replaces the group, as before. Requesters never see the button.</p>
+<p>Staff and admins see an <em>Assign to me</em> button in the Assignee panel of the ticket page. It is offered only while the ticket has no assignee, and not on a Resolved or Closed ticket; once anyone holds the ticket, you included, it is gone. It assigns the ticket to you and <strong>keeps the group</strong> the ticket is already assigned to. Picking a person from the list instead replaces the group, as before, unless that group is archived (see above). Requesters never see the button.</p>
 
 <h3>Reassignment</h3>
 <p>Reassigning a ticket emails the new assignee, and the assigned group's members when it is assigned to a group, as described under <a href="#tickets-staff-email">Email to staff</a>. The person who made the change is never emailed about it. Assigning a ticket to the person and group it already has, or clearing a ticket that is already unassigned, changes nothing and sends no email or webhook. The old assignee is not told. The change is recorded in the ticket's Activity feed, and a <code>ticket.assigned</code> event goes to subscribed webhooks. A reassignment also ends the old assignee's <a href="#tickets-follow">follow</a> of the ticket, if they had one.</p>
@@ -457,14 +515,14 @@
   <thead><tr><th>Switch</th><th>You are emailed when</th></tr></thead>
   <tbody>
     <tr><td><em>Tickets assigned to me</em></td><td>A ticket is assigned to you.</td></tr>
-    <tr><td><em>Activity on tickets I'm assigned to or follow</em></td><td>A requester replies on a ticket assigned to you, or it is reopened. Also, for a ticket you follow: it is assigned, gets a requester's reply, or is reopened.</td></tr>
+    <tr><td><em>Activity on tickets I'm assigned to or follow</em></td><td>A requester (or a copy recipient) replies on a ticket assigned to you, or it is reopened. Also, for a ticket you follow: it is assigned, gets a requester's reply, or is reopened.</td></tr>
     <tr><td><em>My groups' tickets</em></td><td>A ticket is assigned to a group you belong to. Also, on a group ticket that nobody personally holds: a requester replies, or it is reopened.</td></tr>
     <tr><td><em>SLA alerts</em></td><td>An SLA target is breached or at risk on a ticket assigned to you, on a group ticket nobody personally holds, or on a ticket you follow. Sent only while an administrator has SLA alerts switched on.</td></tr>
   </tbody>
 </table>
 <ul>
   <li>You are never emailed about something you did yourself.</li>
-  <li>A colleague's reply, and an internal note, never send mail. A staff member who filed a ticket and replies on it counts as the requester.</li>
+  <li>A colleague's reply, and an internal note, never send mail. A staff member who filed a ticket and replies on it counts as the requester. A reply from a <a href="#tickets-cc">copy recipient</a> counts as the requester's.</li>
   <li>A requester's reply on a ticket that has both an assignee and a group goes to the assignee only, not to the whole group.</li>
   <li>An administrator can force any of the four switches on or off for everyone; see <a href="admin-guide.html#admin-staff-email">the Admin Guide</a>. When a switch is forced, your own setting is overridden.</li>
 </ul>
@@ -482,7 +540,7 @@
 </ul>
 
 <h3>What requesters can and cannot see</h3>
-<p>A requester sees the ticket's current state and its public replies. They do not see the Activity feed (which now also lists replies and notes) or the status timeline of their own ticket (the API refuses those requests with <code>403</code>), and the conversation no longer shows status-change events. They receive only these ticket fields: id, tracking number, subject, description, status, priority, category, type, item, created and resolved dates, the assignee's id, and resolution notes. Everything else is withheld, including the assigned group, the reporter, guest contact details, the closed and last-updated dates, its Pending timing, and the reopen count. A guest's view is the same, and it no longer includes the last-updated date.</p>
+<p>A requester sees the ticket's current state and its public replies. They do not see the Activity feed (which now also lists replies and notes) or the status timeline of their own ticket (the API refuses those requests with <code>403</code>), and the conversation no longer shows status-change events. They receive only these ticket fields: id, tracking number, subject, description, status, priority, category, type, created and resolved dates, and resolution notes, plus the item while <em>Show Items to registered users</em> is on (it is off by default). Everything else is withheld, including the assignee, the assigned group, the reporter, guest contact details, the closed and last-updated dates, its Pending timing, the reopen count and how the ticket arrived. A guest is sent less: the tracking number, subject, description, created date, status, the public replies, and whether a follow-up has been opened.</p>
 <p><span class="badge-new">New in 1.3.0</span> If an administrator archives a ticket's category or type after the ticket was filed, the requester no longer sees the ticket's type and item names. Staff and administrators still see them.</p>
 
 
@@ -516,15 +574,15 @@
 
 <h3>On the new-ticket form</h3>
 <ul>
-  <li>When you select a Category, Type, or Item, the fields attached to those with <em>Show on new-ticket form</em> turned on appear on the form. Requesters and guests do not pick an item, and a guest's form has no custom fields at all.</li>
-  <li>A required field is marked with an asterisk, and the form will not submit until it is filled. Only the form holds to this: the server does not check it, so a script that creates a ticket through the API is not held to a required field.</li>
+  <li>When you select a Category, Type, or Item, the fields attached to those with <em>Show on new-ticket form</em> turned on appear on the form. A requester gets an item's fields only while <em>Show Items to registered users</em> is on, because only then do they pick an item. The guest form (<code>/submit</code>) offers a field only when an administrator has ticked <em>Offer to guests</em> on its attachment to the category (<em>Admin → Tickets → Categories</em>, or the field's <em>Where it appears</em> list on <em>Admin → Tickets → Custom Fields</em>; new in 1.3.0, off for every field by default), the attachment is shown on the new-ticket form, and the field is active. Only the category's own fields are offered to guests, even when <em>Show Types to guests</em> or <em>Show Items to guests</em> is on, so a field attached to a type or an item is never offered to guests.</li>
+  <li>A required field is marked with an asterisk, and the form will not submit until it is filled. New in 1.3.0 the server holds every caller to it too: a ticket created through the API, MCP or the guest form without a usable value for a required field is refused with <code>400</code>, which names the field, and nothing is created. A field the form does not offer the caller is not required of them. Follow-ups are exempt.</li>
   <li>Fields appear grouped by level (the category's, then the type's, then the item's), and within a level by the order the admin set on the Custom Fields page. A field attached at more than one level appears once.</li>
   <li>A deactivated field is not offered. A select field offers only the options in use, not retired ones.</li>
   <li>A number field accepts only a number.</li>
 </ul>
 
 <h3>Through the API</h3>
-<p>Custom field values sent with <code>POST /api/v1/tickets</code> are written after the ticket exists, and never fail the request. A value that was not written is listed in a <code>warnings</code> array in the <code>201</code> response, one entry per dropped key, each with a <code>reason</code>: <code>invalid_field_id</code>, <code>duplicate_field_id</code>, <code>not_on_ticket</code>, <code>inactive</code>, <code>retired_option</code>, <code>not_an_option</code>, <code>not_a_number</code> or <code>not_saved</code>. An empty value means "no value" and is not a warning. The key is absent when nothing was dropped. Requesters receive it for the keys they sent. See the <a href="api-reference.html">API reference</a>.</p>
+<p>Custom field values sent with <code>POST /api/v1/tickets</code> are checked before the ticket is created. A required field with no usable value (missing, blank, or a value it cannot take, such as a retired or unknown option, or a value that is not a number in a number field), a value over its length limit (255 characters for a text, number or select field, 10,000 for a textarea, or a lower <em>Maximum length</em> an administrator set), and a value holding a NUL character are refused with <code>400</code>, and nothing is created. This holds for a field the form offers: a value, NUL or not, for a field the ticket does not have is dropped with a <code>not_on_ticket</code> warning, as below. Any other value that cannot be written is dropped and listed in a <code>warnings</code> array in the <code>201</code> response, one entry per dropped key, each with a <code>reason</code>, such as <code>invalid_field_id</code>, <code>duplicate_field_id</code>, <code>not_on_ticket</code>, <code>not_offered</code> (a field the form does not offer you), <code>inactive</code>, <code>retired_option</code>, <code>not_an_option</code>, <code>not_a_number</code> or <code>not_saved</code>. An empty value means "no value" and is not a warning. The key is absent when nothing was dropped. Requesters receive it for the keys they sent. See the <a href="api-reference.html">API reference</a>.</p>
 
 <h3>On the ticket</h3>
 <p>After a ticket is created, custom field values appear in the <strong>Custom Fields</strong> sidebar card on the ticket detail page, in the same order as on the form:</p>
@@ -533,7 +591,7 @@
   <li>A field that has been <strong>deactivated</strong> but holds a value is still shown, read-only. Staff and admins see it marked <em>Inactive</em>; requesters do not. Nobody can change or clear it. An inactive field with no value is not shown.</li>
   <li>A <strong>select</strong> value that has since been retired is still shown. It can be kept or replaced, but not chosen again.</li>
   <li>A field that holds a value but is no longer attached to the ticket's category, type or item is shown read-only after the others.</li>
-  <li><strong>Regular users</strong> see only the fields that hold a value, and the ticket page shows them read-only: only staff and admins get <em>Edit</em>. Through the API, a requester can still change the custom fields on their own ticket until it is Closed, after which the server answers <code>409 ticket_closed</code>. If no values have been set, the card is not shown. Guests see no custom fields.</li>
+  <li><strong>Regular users</strong> see only the fields that hold a value, and the ticket page shows them read-only: only staff and admins get <em>Edit</em>. A requester cannot change them after the ticket is created, through the API either: <code>PUT /api/v1/tickets/{id}/custom-fields</code> answers <code>403</code> ("only staff can edit custom fields"). If no values have been set, the card is not shown. Guests see no custom fields.</li>
 </ul>
 
 <p>Custom fields are configured by admins under <em>Admin → Tickets → Custom Fields</em>, where each field is attached to the categories, types and items it belongs on (the same attachments can be made in <em>Admin → Tickets → Categories</em>). See the <a href="admin-guide.html#admin-custom-fields">Admin Guide</a> for details.</p>
@@ -541,7 +599,7 @@
 
 <h2 id="tickets-attachments">Attachments</h2>
 
-<p>Any logged-in user (including regular users) can attach files when creating a ticket. Attachments are listed on the ticket detail page and served through the API. Authentication is required to download. Reporters can also attach files to a reply, up to five per reply. A guest cannot attach a file on the submission form, and can attach one from the guest page only when an administrator allows it (see <a href="#tickets-create">Guest ticket submission</a>); a guest cannot download any attachment.</p>
+<p>Any logged-in user (including regular users) can attach files when creating a ticket. Attachments are listed on the ticket detail page and served through the API. Authentication is required to download. Reporters can also attach files to a reply, up to five per reply. A guest cannot attach a file on the submission form, and can attach one from the guest page only when an administrator allows it (see <a href="#tickets-guest">Guest ticket submission</a>); a guest cannot download any attachment. A person copied on a ticket can upload only while <em>Allow file uploads from copy recipients</em> is on (see <a href="#tickets-cc">Copy recipients</a>), and every copy can see every file on the ticket.</p>
 
 <div class="callout callout-note">
   <p><strong>What the server does with an uploaded file changed substantially in 1.3.0.</strong> This section is the summary; the full account, content detection, the three storage tiers, the quarantine archive, and the optional reputation lookup, is on the <a href="attachment-security.html">Attachment Security</a> page.</p>
@@ -554,7 +612,7 @@
     <tr><td>Maximum file size</td><td>25 MB per file by default. An administrator can set it from 1 to 100 MB under <em>Admin → System → File Attachments → File size</em>. A file over the limit is refused with <code>413 too_large</code>, and the message names the limit. It applies to staff, requesters and guests. A guest is held to the lower of this and their own limit.</td></tr>
     <tr><td>Maximum filename length</td><td>255 bytes, valid UTF-8, no NUL, control or text-direction characters</td></tr>
     <tr><td>Maximum image size</td><td>25 megapixels, and 100 MB once decoded — both worked out from the header before any decode</td></tr>
-    <tr><td>Total per ticket</td><td>Unlimited</td></tr>
+    <tr><td>Total per ticket</td><td>No limit for staff and requesters. Uploads through a guest or copy-recipient link are held to the per-ticket and per-hour limits under <em>Admin → System → Guest Access → Submissions</em> (5 files per ticket and 3 uploads an hour per ticket by default).</td></tr>
   </tbody>
 </table>
 
@@ -602,20 +660,23 @@
   <p><strong>An unscannable upload is now refused by default wherever a scanner address is configured</strong> <span class="badge-new">Changed in 1.3.0</span>. Up to and including 1.2.0, a ClamAV that was unreachable or unconfigured meant a logged warning and an upload accepted unchecked, so an instance whose scanner had been dead for a month accepted everything and showed the administrator nothing. That behaviour is now reachable only by choosing it.</p>
 </div>
 
-<p>Uploads are passed to the configured ClamAV daemon before they are stored. What happens to a file the scanner could not look at is the <code>attachment_scan_policy</code> setting:</p>
+<p>Uploads are passed to the configured ClamAV daemon before they are stored. What happens to a file the scanner could not look at is the <code>attachment_scan_policy</code> setting, shown under <em>Admin → System → File Attachments → Malware scanning</em> as <em>Scan attachments for malware</em>:</p>
 
 <table>
   <thead><tr><th>Policy</th><th>An unscannable upload</th></tr></thead>
   <tbody>
-    <tr><td><code>off</code></td><td>Accepted. Nothing is scanned at all.</td></tr>
-    <tr><td><code>required</code></td><td>Refused with <code>503</code> and a <code>Retry-After</code>. <strong>The default wherever a scanner address is configured.</strong></td></tr>
-    <tr><td><code>permissive</code></td><td>Accepted, with a warning logged. The behaviour up to and including 1.2.0.</td></tr>
+    <tr><td><code>off</code> (<em>Do not scan</em>)</td><td>Accepted. Nothing is scanned at all.</td></tr>
+    <tr><td><code>required</code> (<em>Scan, and refuse uploads while the scanner is down</em>)</td><td>Refused with <code>503</code> and a <code>Retry-After</code>. <strong>The default wherever a scanner address is configured.</strong></td></tr>
+    <tr><td><code>permissive</code> (<em>Scan, but accept uploads while the scanner is down</em>)</td><td>Accepted, with a warning logged. The behaviour up to and including 1.2.0.</td></tr>
   </tbody>
 </table>
 
 <p>A file the scanner identifies is refused with <code>422 infected</code> and the user is shown the scanner's name for it — unless the operator has set <code>attachment_infected_handling</code> to <code>quarantine</code>, in which case it is stored inside a password-protected archive and the ticket carries a warning banner. See the <a href="admin-guide.html#admin-attachments">Admin Guide</a> for both settings.</p>
 
 <p>Docker Compose does not scan by default. To scan with the bundled ClamAV, set <code>CLAMAV_ADDR=tcp://clamav:3310</code> and <code>COMPOSE_PROFILES=antivirus</code> in <code>docker/.env</code>; see <a href="getting-started.html#config-scanning">Getting Started: Virus scanning</a>. For other installs, point <code>CLAMAV_ADDR</code> at your own daemon (<code>tcp://host:port</code> or <code>unix:///path/to/clamd.sock</code>), or set the address under <em>Admin → System → File Attachments → Malware scanning</em>, which takes effect without a restart. If you raise the per-file limit above 25 MB, the scanner and any reverse proxy in front of the help desk must accept files that large too; see the <a href="admin-guide.html#admin-attachments">Admin Guide</a>.</p>
+
+<h3>Reputation lookup</h3>
+<p>An administrator can have the SHA-256 of a quarantined file looked up at up to four outside reputation services. <strong>All four are off by default</strong>, and with all four off the instance relies on its own scanner alone. See <a href="attachment-security.html#attach-reputation">Attachment Security: Reputation lookup</a> for what each service is sent.</p>
 
 <h3>Downloads</h3>
 
@@ -650,7 +711,7 @@
   <li><strong>My Group's Tickets splits three ways.</strong> <em>Group queue</em> is the group's tickets that no person holds, <em>Assigned to me</em> are the ones you hold, and <em>Assigned to others</em> are the ones a teammate holds. <em>All</em> is the three together. If you are in no group, this view is empty, even for an administrator.</li>
   <li><strong>Search typed in a view stays in that view.</strong> Text and filters narrow the view you are on. The <em>Search</em> view is the wide search: it covers every ticket you can see, and its results area says <em>Searching all tickets you can see</em>. With <em>Limit staff to their group scope</em> on, that means the tickets in your scope, which is more than your queue views show (see <a href="#tickets-assignment">Assignment and scope</a>). A tracking number or UUID typed in the box still jumps to the ticket from any view.</li>
   <li><strong>Some filters are left out where they make no sense.</strong> Assigned to Me has no Assignee filter, because the assignee is always you. Available has no Assignee, Group or Requester filter: no ticket there has an assignee or a group, and a Requester filter would list tickets that are not available. My Group's Tickets offers every filter, and Search offers every filter except Awaiting my reply (next point).</li>
-  <li><strong>Awaiting my reply.</strong> On Assigned to Me and My Group's Tickets, a filter lists the tickets that are not Resolved or Closed and whose newest public message came from the requester's side, so they are waiting for you. That means no reply yet, a guest's message, or a message from the requester. Internal notes do not count, and neither does a reply from staff.</li>
+  <li><strong>Awaiting my reply.</strong> On Assigned to Me and My Group's Tickets, a filter lists the tickets that are not Resolved or Closed and whose newest public message came from the requester's side, so they are waiting for you. That means no reply yet, a guest's message, a message from the requester, or a message from a copy recipient. Internal notes do not count, and neither does a reply from staff.</li>
   <li><strong>Old links still work.</strong> A link from before 1.3.0 is translated when it is opened. <code>scope=mine</code>, or no scope, opens Assigned to Me. <code>scope=unassigned</code> opens Available, and <code>scope=all</code> opens Search. A link that carries search text or filters, and no view, opens Search with them. A link to a view you may not use, such as Available for staff while Staff is not ticked, opens Assigned to Me without an error.</li>
   <li><strong>On a phone</strong>, the views are in the navigation drawer, in the same order as on a desktop. The My Group's Tickets choice wraps onto more than one row instead of scrolling.</li>
   <li><strong>Over the API</strong>, the same lists are the <code>scope</code> values <code>assigned_to_me</code>, <code>my_groups</code>, <code>unassigned</code> and <code>visible</code>, and the <code>held_by</code> filter. Every request that worked before returns the same tickets. See <a href="api.html#api-ticket-search">REST API: Searching tickets</a>.</li>
@@ -804,7 +865,7 @@
   <li>A newer release is available. The link opens the release notes in a new tab.</li>
   <li>SLA tracking is on, but its breach and at-risk alerts are off. The link goes to <em>Admin → System → Email → Notifications → SLA alerts</em>.</li>
   <li>The passkey requirement is suspended because passkeys are unavailable. The link goes to <em>Admin → System → Authentication → Multi-factor authentication</em>.</li>
-  <li><span class="badge-new">New in 1.3.0</span> <em>SAML is required for staff and users but is not working, so they cannot sign in. Administrators can still sign in with a password.</em> This shows only while <em>Require SAML for staff and users</em> is on and SAML is not loaded. The link goes to <em>Admin → System → Authentication → SAML</em>. It clears by itself once SAML loads or the requirement is turned off.</li>
+  <li><span class="badge-new">New in 1.3.0</span> <em>SAML is required for staff and users but is not working, so they cannot sign in. Administrators can still sign in with a password.</em> This shows only while <em>Require SAML for staff and users</em> is on and SAML is not loaded. The link goes to <em>Admin → System → Authentication → SAML</em>. It clears by itself once SAML loads or the requirement is turned off. While <em>Require SAML for staff and users</em> is on, password and OIDC sign-in are off for staff and users; administrators keep both.</li>
   <li>The attachment scanner is unreachable while scanning is on. The link goes to <em>Admin → System → File Attachments → Malware scanning</em>.</li>
 </ul>
 <img src="../screenshots/58-dashboard-health-saml.png" width="2016" height="312" alt="The Health card on the dashboard with two items: an amber item that SLA tracking is on but its alerts are off, and a red item that SAML is required for staff and users but is not working" loading="lazy" style="width:100%;height:auto;border:1px solid var(--border);border-radius:8px;" />
@@ -876,7 +937,7 @@
 
 <ul>
   <li><strong>Long text wraps and is never cut.</strong> A word or link with no break in it, such as a 300-character URL in a reply, wraps at the edge of its box, down to a 320-pixel-wide screen. This holds for everything a person wrote on a ticket: the subject, description, replies and internal notes, author names, attachment filenames, the requester line, the activity feed and its diffs, the status history, followers, the assignee, status names, category, type and item names, custom-field labels and values, tags, and the requester picker. The text is never shortened, rewritten or turned into a link, so it stays whole and can be copied.</li>
-  <li><strong>Fifteen compact places still end in "…"</strong> because they are one-line rows or chips where wrapping would break the row. None is text a person wrote on a ticket, and each, except the SAML private key, shows its full text when you hover over it: in the Linked tickets panel, the linked ticket line; in the desktop ticket table, the subject; in the reply box, a pending upload's filename and the preview in the canned-response picker; in the page frame, the signed-in email at the foot of the sidebar and the brand name in the mobile top bar; on the Dashboard, each client's name and email in the By Client cards; on the Reports page, each bar chart row's label (Backlog, Workload, and the Volume bars by category and priority); on the Account page, a passkey's label; in the authenticator-app setup, the secret under the QR code; on a ticket, each attachment's SHA-256, cut to its first 12 characters; on the Canned responses admin page, the body preview, cut to 80 characters; and on the Authentication page under System, once you choose a file under <em>Replace…</em> for the SAML pair, the certificate (its first line, with the whole text on hover) and the private key (its first line followed by "…", with no hover text on purpose, because the key is a secret). A touch screen shows no hover text, so the two ticket rows also open the ticket, where the text wraps in full.</li>
+  <li><strong>A few one-line places still end in "…"</strong> because wrapping would break the row: the subject in the desktop ticket table, the linked ticket line in the Linked tickets panel, the name of a file waiting to be uploaded in the reply box, the signed-in email at the foot of the sidebar, each client's name and email in the By Client cards on the dashboard, and each attachment's SHA-256, cut to its first 12 characters. Each shows its full text when you hover over it. A touch screen shows no hover text, so the subject in the ticket table is a link: it opens the ticket, where the text wraps in full.</li>
   <li><strong>The header buttons get their own row.</strong> On a narrow screen (below tablet width) the ticket page's action buttons sit on a row under the title and tracking number, which keep the full width.</li>
 </ul>
 

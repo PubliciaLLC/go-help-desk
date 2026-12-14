@@ -4,17 +4,17 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Authentication — Go Help Desk Docs</title>
-  <meta name="description" content="Local accounts, a second factor by authenticator app or passkey, SAML 2.0 and OIDC sign-in, self-service signup, guest links, API keys and OAuth2 client credentials in Go Help Desk." />
+  <meta name="description" content="Local accounts, a second step by authenticator app or passkey, SAML 2.0 and OIDC sign-in, self-service signup, guest and copy-recipient links, API keys, OAuth clients, connected apps and how secrets are kept in Go Help Desk." />
   <link rel="canonical" href="https://gohelpdesk.org/docs/authentication.html" />
   <meta property="og:site_name" content="Go Help Desk" />
   <meta property="og:type" content="article" />
   <meta property="og:url" content="https://gohelpdesk.org/docs/authentication.html" />
   <meta property="og:title" content="Authentication — Go Help Desk Docs" />
-  <meta property="og:description" content="Local accounts, a second factor by authenticator app or passkey, SAML 2.0 and OIDC sign-in, self-service signup, guest links, API keys and OAuth2 client credentials in Go Help Desk." />
+  <meta property="og:description" content="Local accounts, a second step by authenticator app or passkey, SAML 2.0 and OIDC sign-in, self-service signup, guest and copy-recipient links, API keys, OAuth clients, connected apps and how secrets are kept in Go Help Desk." />
   <meta name="twitter:card" content="summary" />
   <meta name="twitter:site" content="@go_help_desk" />
   <meta name="twitter:title" content="Authentication — Go Help Desk Docs" />
-  <meta name="twitter:description" content="Local accounts, a second factor by authenticator app or passkey, SAML 2.0 and OIDC sign-in, self-service signup, guest links, API keys and OAuth2 client credentials in Go Help Desk." />
+  <meta name="twitter:description" content="Local accounts, a second step by authenticator app or passkey, SAML 2.0 and OIDC sign-in, self-service signup, guest and copy-recipient links, API keys, OAuth clients, connected apps and how secrets are kept in Go Help Desk." />
   <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
   <link rel="stylesheet" href="../style.css" />
   <script type="application/ld+json">
@@ -22,7 +22,7 @@
     "@context": "https://schema.org",
     "@type": "TechArticle",
     "headline": "Authentication",
-    "description": "Local accounts, a second factor by authenticator app or passkey, SAML 2.0 and OIDC sign-in, self-service signup, guest links, API keys and OAuth2 client credentials in Go Help Desk.",
+    "description": "Local accounts, a second step by authenticator app or passkey, SAML 2.0 and OIDC sign-in, self-service signup, guest and copy-recipient links, API keys, OAuth clients, connected apps and how secrets are kept in Go Help Desk.",
     "url": "https://gohelpdesk.org/docs/authentication.html",
     "author": { "@type": "Organization", "name": "PubliciaLLC", "url": "https://github.com/PubliciaLLC" },
     "publisher": { "@type": "Organization", "name": "Go Help Desk", "url": "https://gohelpdesk.org" },
@@ -78,12 +78,14 @@
     <ul>
       <li><a href="authentication.html" class="active">Overview</a></li>
       <li><a href="#auth-local">Local Accounts</a></li>
-      <li><a href="#auth-mfa">Second Factor &amp; Passkeys</a></li>
+      <li><a href="#auth-mfa">Second Step &amp; Passkeys</a></li>
+      <li><a href="#auth-reauth">Confirm it's you</a></li>
       <li><a href="#auth-saml">SAML 2.0</a></li>
       <li><a href="#auth-oidc">OIDC</a></li>
       <li><a href="#auth-guest">Guest Access</a></li>
       <li><a href="#auth-api-keys">API Keys &amp; OAuth</a></li>
       <li><a href="#auth-connected-apps">Connected Apps</a></li>
+      <li><a href="#auth-secrets">Secrets at Rest</a></li>
     </ul>
   </div>
   <div class="sidebar-group">
@@ -123,21 +125,21 @@
 <main class="docs-content">
 
 <h1 class="docs-page-title" id="auth-overview">Authentication</h1>
-<p class="docs-page-sub">Local accounts, a second factor by authenticator app or passkey, SAML 2.0 and OIDC sign-in, guest links, and API credentials.</p>
+<p class="docs-page-sub">Local accounts, a second step by authenticator app or passkey, SAML 2.0 and OIDC sign-in, guest and copy-recipient links, API credentials, connected apps, and how secrets are kept.</p>
 
-<p>Go Help Desk signs people in with a local password, or through an identity provider over SAML 2.0 or OpenID Connect. A password sign-in can require a second factor: an authenticator app (TOTP) or a passkey. Scripts and integrations use API keys or OAuth2 client credentials, a person can let their own AI assistant in as a <a href="#auth-connected-apps">connected app</a>, and a guest reaches their one ticket through a private link.</p>
+<p>Go Help Desk signs people in with a local password, or through an identity provider over SAML 2.0 or OpenID Connect. A password sign-in is followed by a second step, an authenticator app (TOTP) or a passkey, for anyone who has set one up, and an administrator can require it of whole roles. Scripts and integrations use API keys or OAuth2 client credentials, a person can let their own AI assistant in as a <a href="#auth-connected-apps">connected app</a>, and a guest or a copied person reaches their one ticket through a private link.</p>
 
-<p>Every switch in the table below is an administrator setting under <em>Admin → System → Authentication</em> (or <em>Guest Access</em>, for guest submission), stored in the database and applied without a restart. None of them is an environment variable, and none can be changed by an API key or OAuth client: they need a signed-in administrator.</p>
+<p>Every switch in the table below is an administrator setting under <em>Admin → System → Authentication</em> (or <em>Guest Access</em>, for the guest position), stored in the database and applied without a restart. None of them is an environment variable, and none can be changed by an API key or OAuth client: they need a signed-in administrator, and most ask the administrator to <a href="#auth-reauth">confirm it's them</a> first.</p>
 
 <table>
   <thead><tr><th>Method</th><th>Who it's for</th><th>Default</th></tr></thead>
   <tbody>
-    <tr><td>Local accounts</td><td>All roles</td><td>On</td></tr>
-    <tr><td>Second factor (TOTP or passkey)</td><td>Password sign-ins, all roles</td><td>Off: <em>Multi-factor authentication → Enable MFA</em></td></tr>
-    <tr><td>SAML 2.0</td><td>All roles</td><td>Off until <em>SAML → Save SAML config</em> loads it. <em>Require SAML for staff and users</em> then turns off password sign-in for staff and users</td></tr>
+    <tr><td>Local accounts</td><td>All roles</td><td>On. <em>Require SAML for staff and users</em> turns password sign-in off for staff and users</td></tr>
+    <tr><td>Second step (TOTP or passkey)</td><td>Password sign-ins, all roles</td><td>Always asked of anyone who has set one up. Required of nobody until you tick roles under <em>Multi-factor authentication</em>, after turning on <em>Require a second step</em> (off by default)</td></tr>
+    <tr><td>SAML 2.0</td><td>All roles</td><td>Off until <em>SAML → Save SAML config</em> loads it. <em>Require SAML for staff and users</em> then turns off password sign-in and OIDC sign-in for staff and users</td></tr>
     <tr><td>OIDC</td><td>All roles</td><td>Off: <em>OIDC / OpenID Connect → Enable OIDC login</em></td></tr>
     <tr><td>Self-service signup</td><td>New reporting users</td><td>Off: <em>Registration → Allow self-service signup</em></td></tr>
-    <tr><td>Guest links</td><td>People without an account</td><td>Off: <em>Guest Access → Submissions → Guest submission</em></td></tr>
+    <tr><td>Guest and copy-recipient links</td><td>People without an account</td><td><em>Copy recipients only</em> on a new install with email set up; <em>Off</em> after an upgrade or without email. <em>Guest Access → Submissions → Guests (people without an account)</em> chooses <em>Off</em>, <em>Copy recipients only</em> or <em>Guest submission</em></td></tr>
     <tr><td>Connected apps (AI assistants)</td><td>All roles, for their own account</td><td>Off after an upgrade, on for a new install whose <code>BASE_URL</code> allows it: <em>AI assistant connections → Let people connect AI assistants with their own account</em></td></tr>
     <tr><td>API keys and OAuth clients</td><td>Scripts and integrations</td><td>Keys: administrators, and staff for their own keys when allowed. OAuth clients: administrators</td></tr>
   </tbody>
@@ -154,7 +156,7 @@
   <li><strong>Administrators are exempt</strong>, so the instance cannot lock itself out. They are upgraded at their next sign-in like everyone else.</li>
   <li>Staff and users past the deadline are mailed a reset link by the refused sign-in itself when the server can send email (the message says to check email, and <em>Forgot password?</em> on the sign-in page sends another; see <a href="#auth-forgot-password">Forgot password</a>). If no link could be sent (for example because the account's stored address cannot be mailed, see <a href="upgrading-1.3.0.html#ascii-email">Addresses must be ASCII</a>) the message says "We could not send a reset link just now. Try again in a minute, or ask an administrator." An administrator can always set a new password under <em>Admin → People → Users → [user] → Reset password</em>, and with email off that is the only route.</li>
   <li>People who sign in rarely, such as seasonal staff, are the ones affected. New installs are not.</li>
-  <li>When SAML restricts password sign-in to administrators, other accounts get the SAML refusal instead.</li>
+  <li>When <em>Require SAML for staff and users</em> is on, staff and users get <code>401 invalid_credentials</code> for a right password, as for a wrong one, and no reset instruction.</li>
 </ul>
 
 <h3 id="auth-forgot-password">Forgot password</h3>
@@ -172,11 +174,11 @@
 <p>Accounts are created in one of four ways:</p>
 <ul>
   <li><strong>Admin-created</strong>: an administrator clicks <em>Add User</em> under <em>Admin → People → Users</em> and assigns any role.</li>
-  <li><strong>Self-service signup</strong>: only when <em>Allow self-service signup</em> is on, which it is not by default. Signup is limited to the <em>Allowed email domains</em> (judged by the domain of the address as it will be stored, so <code>&lt;a@x.com&gt;</code> and <code>A@X.COM</code> both count as <code>x.com</code>) unless <em>Allow open registration</em> is on. A signup page at <code>/signup</code> asks only for an email address and sends a verification link, valid for 24 hours. The display name and password are chosen when the link is opened. A self-registered account gets the <em>User</em> role. Email must be configured, or no link is sent.</li>
-  <li><strong>Signup addresses must be ASCII</strong>, and so must each allowed domain (use the <code>xn--</code> form for an internationalised domain); see <a href="upgrading-1.3.0.html#ascii-email">Addresses must be ASCII</a>.</li>
+  <li><strong>Self-service signup</strong>: only when <em>Allow self-service signup</em> is on, which it is not by default, and only while email is set up (turning it on is refused with <code>400 email_required</code> while <code>SMTP_HOST</code> or <code>SMTP_FROM</code> is unset). Signup is limited to the <em>Allowed email domains</em> (judged by the domain of the address as it will be stored, so <code>&lt;a@x.com&gt;</code> and <code>A@X.COM</code> both count as <code>x.com</code>). With that list empty, signup is refused unless <em>Allow open registration</em> is on; a non-empty list overrides open registration. A signup page at <code>/signup</code> asks only for an email address and sends a verification link, valid for 24 hours. The display name and password are chosen when the link is opened. A self-registered account gets the <em>User</em> role.</li>
   <li><strong>SAML or OIDC</strong>: an account is created at the first sign-in through the identity provider. See <a href="#auth-saml">SAML 2.0</a> and <a href="#auth-oidc">OIDC</a>.</li>
   <li><strong>First-run setup</strong>: the first administrator, created at <code>/setup</code> on an empty database.</li>
 </ul>
+<p>Addresses must be ASCII: signup, <em>Add User</em> and the first sign-in through SAML or OIDC refuse any other address, and so must each allowed domain (use the <code>xn--</code> form for an internationalised domain). See <a href="upgrading-1.3.0.html#ascii-email">Addresses must be ASCII</a>.</p>
 
 <img src="../screenshots/20-signup.png" alt="The self-registration page, which asks only for an email address, with a Create account button and a Sign in link" width="2880" height="1800" loading="lazy" style="width:100%;height:auto;border:1px solid var(--border);border-radius:8px;" />
 <img src="../screenshots/21-verify-email.png" alt="The Finish creating your account page: the email address is shown, with Display name, Password and Confirm password fields for the new account" width="2880" height="1800" loading="lazy" style="width:100%;height:auto;border:1px solid var(--border);border-radius:8px;" />
@@ -186,43 +188,70 @@
 
 <p>Repeated wrong passwords for one address are throttled: after <code>AUTH_RATE_LIMIT_PER_MINUTE</code> failures in a minute (10 by default), further attempts get <code>429</code>. Wrong current-password guesses on the change-password route are throttled the same way, per account, against a separate counter; the correct password always works.</p>
 
+<h3 id="auth-sign-out-everywhere">Sign out everywhere</h3>
+<p>For a session a person did not end, or a device they no longer have, <em>Your account</em> has a <em>Sign out everywhere</em> section. The button ends every session of the account, this one included, and leaves API keys alone. While the person holds <a href="#auth-connected-apps">connected apps</a>, the confirmation offers <em>Also disconnect connected apps</em>, ticked by default. An account that holds a second step also gets a control that ends only the sessions that did not use one the account holds now. Through the API this is <code>POST /api/v1/me/sessions/revoke</code> (a signed-in browser session only); it is audited as <code>sessions_revoked_by_owner</code>.</p>
+
 <h3 id="auth-saml-required">When SAML is required <span class="badge-new">New in 1.3.0</span></h3>
-<p>The switch <em>Require SAML for staff and users</em> removes password sign-in for Staff and User accounts. It does not switch SAML on: <em>Save SAML config</em> does that (see <a href="#auth-saml">SAML 2.0 SSO</a>). The switch is saved by the page's own <em>Save changes</em>. Administrators keep password sign-in as a failsafe: if the identity provider is unavailable, an administrator can still sign in with their password on the normal login page. Turning on OIDC does not remove password sign-in for anyone.</p>
+<p>The switch <em>Require SAML for staff and users</em> removes password sign-in <strong>and OIDC sign-in</strong> for Staff and User accounts. It does not switch SAML on: <em>Save SAML config</em> does that (see <a href="#auth-saml">SAML 2.0 SSO</a>). The switch is saved by the page's own <em>Save changes</em>, which asks you to confirm it's you. Administrators keep password sign-in and OIDC sign-in as a failsafe: if the identity provider is unavailable, an administrator can still sign in with their password on the normal login page. The login page keeps its SAML button. Turning on OIDC alone does not remove password sign-in for anyone.</p>
+<ul>
+  <li>A staff member or requester who types the right password gets the same answer as for a wrong one (<code>401 invalid_credentials</code>), counted against the sign-in limit, so the answer does not say whether the password was right. An OIDC sign-in by them is sent back to <code>/login?error=saml_required</code>, and no account is created or adopted.</li>
+  <li>It is checked at sign-in only: sessions that are already open when you turn it on are not ended.</li>
+  <li><strong>It does not move local accounts.</strong> SAML never takes over an account it did not create (see <a href="#auth-saml-matching">account matching</a>). A staff member or requester who already has a local account is refused at their SAML sign-in (<code>email_taken</code>), whether or not the switch is on, and no administrator action links the two. Once the switch is on they cannot use their password either. Turn it on only when the people who must sign in have accounts that SAML created.</li>
+</ul>
 <p>A save that leaves the switch on while SAML is not loaded succeeds, with a warning. Staff and users then cannot sign in with a password, and the login page has no SAML button. While that holds, administrators see a red server problem, <em>Staff and users cannot sign in: SAML is required but is not working</em>, with a link to <em>Admin → System → Authentication → SAML</em>. It goes away by itself once SAML loads or you turn the switch off. Its cause is one of two: the identity provider's metadata, the certificate or the key is missing, or all of them are saved and SAML could not be loaded (the metadata could not be fetched or was refused, or the certificate and key do not work together). In that second case the server tries again every hour, and saving the SAML configuration tries again at once. It is also an item on the <a href="admin-guide.html#admin-server-warnings">dashboard health card</a>.</p>
 <img src="../screenshots/57-server-notice-saml.png" width="2880" height="464" alt="The server problem notice on the Tickets page for an administrator: Staff and users cannot sign in: SAML is required but is not working, with its explanation and a link, Open System, Authentication, SAML" loading="lazy" style="width:100%;height:auto;border:1px solid var(--border);border-radius:8px;" />
 <p style="margin:0.4rem 0 1.25rem;font-size:0.85rem;color:var(--muted);">The red notice administrators see while SAML is required but is not working.</p>
 
 
-<h2 id="auth-mfa">Second factor: authenticator app and passkeys</h2>
+<h2 id="auth-mfa">Second step: authenticator app and passkeys</h2>
 
-<p>A password sign-in can be followed by a second factor: a six-digit code from an authenticator app (TOTP, RFC 6238: Google Authenticator, Authy, 1Password, Bitwarden and others), or a passkey or hardware security key. A passkey is used after the password, not instead of it.</p>
+<p>A password sign-in can be followed by a second step: a six-digit code from an authenticator app (TOTP, RFC 6238: Google Authenticator, Authy, 1Password, Bitwarden and others), or a passkey or hardware security key. A passkey is used after the password, not instead of it. Go Help Desk does not check what kind of authenticator made a passkey: any authenticator is accepted, so you cannot require hardware keys.</p>
 
-<p>Second factors are checked only while <em>Admin → System → Authentication → Multi-factor authentication → Enable MFA</em> is on. It is off by default. A sign-in through SAML or OIDC is not asked for a local second factor; that is the identity provider's job.</p>
+<p><strong>A second step that a person has set up is always asked for.</strong> Anyone who holds an authenticator app or a passkey is asked for it at every password sign-in, whatever any setting says. The setting is <em>Admin → System → Authentication → Multi-factor authentication → Require a second step</em> (off by default). It decides something else: whether the roles you tick below must set a second step up. Turning it off later does not stop anyone who already has one from being asked. While people hold one, the page counts them by role (administrators, staff, requesters).</p>
+
+<p>A sign-in through SAML or OIDC is not asked for a local second step: that is the identity provider's job. The one exception is a role listed under <em>Require passkeys for roles</em> (see below).</p>
 
 <img src="../screenshots/22-account-passkeys.png" width="2880" height="4176" alt="The account page of a staff member, top to bottom: an Appearance section with Light, Dark and Match my device buttons, an Email about tickets section with four switches (the last is SLA alerts), a Password form with a ticked box, Also disconnect connected apps, a Passkeys section listing a passkey named Work laptop marked This device only, an Authenticator app section with a Set up an authenticator app button, a Sign out everywhere section with a Sign out everywhere button, and a Connected apps section reading No apps are connected, with the address to add in an AI assistant, a Copy address button and a reminder never to paste a token, a password or a cookie into a chat or a tool" loading="lazy" style="width:100%;height:auto;border:1px solid var(--border);border-radius:8px;" />
 
 <h3>Enrolling</h3>
-<p>Each user enrols on their own <em>Your account</em> page:</p>
+<p>Each person sets up a second step on their own <em>Your account</em> page. Both kinds start with <em>Confirm it's you</em>: when the person has not proved who they are in the last 15 minutes, a dialog asks them to (see <a href="#auth-reauth">Confirm it's you</a>).</p>
 <ul>
-  <li><strong>Authenticator app</strong>: <em>Set up an authenticator app</em> shows a QR code and a text secret. Scan it, then enter the current six-digit code to confirm.</li>
-  <li><strong>Passkey</strong>: name the key and click <em>Add a passkey</em>. The browser or the security key does the rest. A user can hold several passkeys and remove any of them.</li>
+  <li><strong>Authenticator app</strong>: <em>Set up an authenticator app</em> shows a QR code and a text secret. Scan it, enter the current six-digit code and click <em>Finish setup</em>. When an app is already set up the button reads <em>Replace authenticator app</em>.</li>
+  <li><strong>Passkey</strong>: type a name in <em>Name this key</em> (for example "Work laptop") and click <em>Add a passkey</em>. After the proof of identity the page says "You are verified. Click the button to add the passkey." and shows a <em>Verified, add the passkey</em> button. That second click is what starts the browser or the security key. If it takes too long the button turns into <em>Prepare again</em>.</li>
 </ul>
-<p>Turning on a person's <strong>first</strong> second factor ends their <a href="#auth-connected-apps">connected apps</a>, and the web app says so. A later factor keeps them.</p>
+<p>A person can hold several passkeys and remove any of them; removing one asks "Remove this passkey?". A passkey sign-in whose signature counter did not advance (which can mean the key was copied) is refused with <code>401 passkey_suspect</code>. Every session of that account ends, and its <a href="#auth-connected-apps">connected apps</a> are disconnected.</p>
+<p>What turning on a second step ends:</p>
+<ul>
+  <li>The account's <strong>first</strong> authenticator app or passkey ends every other session of the account that did not use a second step. Single sign-on sessions stay, and so does the session the factor is added from. A later one ends no session.</li>
+  <li><a href="#auth-connected-apps">Connected apps</a> are ended only when the person ticks <em>Also disconnect connected apps</em> on the form. The box is unticked there and appears only while the person holds a connection.</li>
+</ul>
 
-<h3>Requiring a second factor</h3>
-<p><em>Require MFA for roles</em>, shown once MFA is enabled, makes a second factor mandatory for Admin, Staff or User accounts. A user in a required role with no factor is taken through authenticator setup at their next sign-in and cannot continue until it is done. With no role ticked, a second factor is optional.</p>
+<h3>Requiring a second step</h3>
+<p>Two rows under <em>Multi-factor authentication</em> choose roles. Both are shown only while <em>Require a second step</em> is on.</p>
+<ul>
+  <li><strong>Require MFA for roles</strong> makes a second step mandatory for Admin, Staff or User accounts. A person in a ticked role who has none is taken through authenticator setup at sign-in (right after verifying a self-service signup, too) and cannot continue until it is done. With no role ticked, a second step is optional.</li>
+  <li><strong>Require passkeys for roles</strong> (<code>passkey_required_roles</code>) makes the ticked roles finish every sign-in with a passkey. An authenticator code still proves a factor, but is not enough on its own. A person who has a passkey is asked for it (even when they also have an authenticator app). A person with only an authenticator app enters the code and then registers a passkey. A person with neither registers a passkey and is not sent to set up an authenticator app. A role ticked here is also MFA-required: its <em>Require MFA for roles</em> box shows checked and disabled, and your stored list under it is not changed.</li>
+</ul>
+<p>Details of the passkey requirement:</p>
+<ul>
+  <li>It applies at each person's next sign-in. Sessions already open are not ended.</li>
+  <li><strong>You cannot newly tick your own role until you have registered a passkey.</strong> The save is refused (<code>400 bad_request</code>, "register a passkey on your Account page first, then save again"), so you cannot require of yourself what you have not shown you can hold. Other edits are not refused.</li>
+  <li>A person whose role requires a passkey cannot remove their last passkey while an authenticator app remains (<code>409 last_passkey_required</code>).</li>
+  <li><strong>Single sign-on.</strong> A SAML or OIDC user in a ticked role is let in only when the identity provider reports that the sign-in used a passkey. Only the values Microsoft Entra ID documents are recognised: OIDC <code>amr</code> containing <code>fido</code> or <code>hwk</code>, or SAML <code>authnmethodsreferences</code> containing <code>fido</code> or <code>hwk</code> together with <code>http://schemas.microsoft.com/claims/multipleauthn</code>. Other providers' own values are not recognised: their users land on <code>/login?sso_step=…</code> and use or register a passkey on this help desk. That screen has a <em>Start over</em> button.</li>
+  <li><strong>Paused while passkeys are unavailable</strong> (see <a href="#auth-passkeys-unavailable">Passkeys need a domain name</a>): authenticator codes are accepted again for those roles, and administrators see <em>Passkey requirement suspended</em>.</li>
+</ul>
 
 <h3>Signing in</h3>
 <ol>
   <li>The user enters their email and password.</li>
-  <li>If they have an authenticator, they are asked for its code. If they have only passkeys, they are asked to confirm with one.</li>
+  <li>If they have an authenticator app, they are asked for its code, even when they also have a passkey. If they have only passkeys, they are asked to confirm with one (<em>Continue with a passkey</em>). In a role that requires a passkey, a person who has one is asked for the passkey.</li>
   <li>Until the second step succeeds, the session can do nothing but finish signing in.</li>
 </ol>
 <p>That half-signed-in session expires: the user has <strong>5 minutes</strong> after the password to enter a code or confirm with a passkey, and <strong>15 minutes</strong> when they still have to set up their first factor, which takes longer. The clock starts at the password step (for a new self-registered account, when its email address is verified) and nothing restarts it, not even saving a new authenticator secret. Past the deadline the session is deleted and the next request is refused with <code>401</code>; the user signs in again with their password. A code sent after the deadline is not checked, so it does not use up one of the five attempts.</p>
-<p>Five wrong codes in a row lock the account's code entry for 15 minutes.</p>
+<p>Five wrong codes in a row lock the account's code entry for 15 minutes. A code works once: the same code used again is refused ("That code has already been used. Wait for your authenticator app to show a new code, then enter it."), and that counts as an attempt.</p>
 
 <h3>Losing every factor</h3>
-<p>There are no recovery codes. A user who has lost their authenticator and every passkey is reset by an administrator: <em>Admin → People → Users → [user] → Reset MFA</em> clears the authenticator and every passkey, and ends the user's sessions and <a href="#auth-connected-apps">connected apps</a>. They then sign in with their password and enrol again; if MFA is required for their role, they are asked to at that sign-in.</p>
+<p>There are no recovery codes. A user who has lost their authenticator and every passkey is reset by an administrator: <em>Admin → People → Users → [user] → Reset MFA</em> clears the authenticator and every passkey, and ends the user's sessions and <a href="#auth-connected-apps">connected apps</a>. The user page also lists a person's passkeys, each with a remove button, for the case where only one key is lost. The person then signs in with their password and enrols again; if a second step is required for their role, they are asked to at that sign-in. An administrator cannot reset their own factors from the user page (<code>409 own_account</code>): they manage their own on <em>Your account</em>.</p>
 <p>An administrator with no other administrator to reset them recovers on the server. <code>docker compose exec app /app/server reset-factors &lt;email&gt;</code> clears their authenticator and passkeys. <code>docker compose exec app /app/server unlock &lt;email&gt;</code> does that and more, for an account that is also disabled, locked out of code entry, or without a usable password. See <a href="getting-started.html#locked-out">Locked out?</a> and <a href="admin-guide.html#admin-users">Admin Guide: Users</a>.</p>
 
 <h3 id="auth-must-change">After an unlock: choosing a new password</h3>
@@ -239,9 +268,34 @@
 <p>For a programmatic sign-in, submit the code to <code>POST /api/v1/auth/local/mfa/verify</code> after a successful password sign-in, or complete a passkey with <code>POST /api/v1/auth/local/passkey/start</code> and <code>/finish</code>. API keys and OAuth clients are refused on these routes. See the <a href="api-reference.html">API Reference</a>.</p>
 
 
+<h2 id="auth-reauth">Confirm it's you</h2>
+
+<p>A session lasts seven days, so a borrowed one could mint an API key that outlives it by years. Actions that make credentials or change who can sign in therefore ask for a proof of identity from the <strong>last 15 minutes</strong>: a password, an authenticator code, a passkey, or a fresh sign-in through the identity provider. Without one the API answers <code>403 reauth_required</code> ("Confirm it's you to continue."). The web app shows a <em>Confirm it's you</em> dialog and sends the action again by itself. After a single sign-on confirmation the person returns to the page and presses the button again.</p>
+
+<p>The actions that ask include:</p>
+<ul>
+  <li>creating an API key or an OAuth client, and rotating a client's secret;</li>
+  <li>adding a user, setting a user's password, and changing a user's role or email, resetting their MFA or re-enabling them (renaming and disabling never ask);</li>
+  <li>saving the SAML or OIDC configuration, and saving an email template;</li>
+  <li>creating a webhook, re-approving one, changing its address or switching it back on;</li>
+  <li>setting up an authenticator app, and adding or removing a passkey;</li>
+  <li>allowing an AI assistant to act as you, and an administrator disconnecting connected apps;</li>
+  <li>changing any of the 27 settings that decide who may sign in, what the instance accepts and keeps, and who may hand their account to an AI assistant. They are the SAML, OIDC, MFA and passkey settings, <em>Allowed email domains</em> and the two signup switches, the two API key settings, <em>Reset window for old passwords</em>, the audit retention period, the five attachment safety settings (scanner address and policy, infected and mismatched file handling, allowed types) and the two connection settings. The settings page marks each with a lock.</li>
+</ul>
+<p>Actions that only take access away from someone, such as revoking a key or disabling an account, never ask. Enrolling a second step never refreshes the proof, so a factor added from a borrowed session is no way to make one.</p>
+
+<h3>Scripts and single sign-on</h3>
+<ul>
+  <li><strong>Scripts that sign in with a cookie jar and run longer than 15 minutes</strong> call <code>POST /api/v1/me/reauth</code> with <code>{"password": "…"}</code> first. It answers <code>204</code> and refreshes the proof. A wrong password is <code>400 invalid_current_password</code> and counts against the same budget as a wrong password on the change-password route. A script that uses an API key is never asked: a key cannot reach these routes at all.</li>
+  <li><strong>Single sign-on accounts.</strong> Confirming through the identity provider needs the provider to report when it last authenticated the person (<code>auth_time</code> for OIDC, <code>AuthnInstant</code> for SAML) and to honour a request to ask again (<code>prompt=login</code>, <code>ForceAuthn</code>). An OIDC sign-in whose ID token has no <code>auth_time</code> carries no proof at all: add the claim at your provider, or have administrators add an authenticator app or a passkey. Keycloak honoured the SAML request to ask again in testing. Whether Microsoft Entra ID and Google send <code>auth_time</code> and honour <code>prompt=login</code> has not been verified: check your provider before relying on single sign-on for these actions. An account that signs in only through a provider has no non-interactive way to confirm, so use a local administrator account for scripted administration.</li>
+  <li><strong>If nobody can confirm,</strong> another administrator can act, or the person who runs the server runs <code>docker compose exec app /app/server unlock &lt;email&gt;</code>, which gives the account a one-time password that signs in and proves it.</li>
+</ul>
+<p>Sessions that were open before the upgrade to 1.3.0 carry no proof, so they are asked once, the first time they reach one of these actions.</p>
+
+
 <h2 id="auth-saml">SAML 2.0 SSO</h2>
 
-<p>Go Help Desk acts as a SAML 2.0 Service Provider (SP) and supports Okta, Microsoft Entra ID and Google Workspace, and other SAML 2.0 identity providers should work by importing their metadata. It is configured entirely under <em>Admin → System → Authentication → SAML</em>. <em>Save SAML config</em> loads the IdP metadata, either by fetching it from a URL or from XML you paste or upload, and applies the change at once, with no restart. That save is what switches SAML on: there is no separate on/off switch for it.</p>
+<p>Go Help Desk acts as a SAML 2.0 Service Provider (SP) and supports Okta, Microsoft Entra ID and Google Workspace, and other SAML 2.0 identity providers should work by importing their metadata. It is configured entirely under <em>Admin → System → Authentication → SAML</em>. <em>Save SAML config</em> loads the IdP metadata, either by fetching it from a URL or from XML you paste or upload, and applies the change at once, with no restart. That save is what switches SAML on: there is no separate on/off switch for it. The save asks you to <a href="#auth-reauth">confirm it's you</a>.</p>
 <p>The form is always shown, before SAML is set up too. At the top, <em>Give these to your identity provider</em> lists the two values to register, each with a <em>Copy</em> button:</p>
 <ul>
   <li><strong>Entity ID</strong>: <code>&lt;BASE_URL&gt;/api/v1/auth/saml/metadata</code>, which is also where your SP metadata is served.</li>
@@ -269,6 +323,7 @@
     <img src="../screenshots/56-system-authentication-saml.png" width="1408" height="1882" alt="The SAML section of Admin, System, Authentication: Entity ID and ACS URL with copy buttons, the identity provider metadata as XML, the SP certificate marked Generated automatically with its expiry and Download certificate, Replace and Regenerate buttons, Save SAML config, and the Require SAML for staff and users switch The addresses shown use an example host." loading="lazy" style="width:100%;height:auto;border:1px solid var(--border);border-radius:8px;" />
     <p style="margin:0.4rem 0 1.25rem;font-size:0.85rem;color:var(--muted);">Paste or link the IdP metadata and save: the certificate and key are created for you.</p>
     <p>The two metadata choices are alternatives: a save that would leave both set is refused (<code>saml_metadata_conflict</code>). Pasted XML is checked before anything is saved. It is refused (<code>invalid_saml_metadata</code>) if it is not SAML metadata, has no identity provider section (often this server's own metadata pasted by mistake), or has no signing certificate; and a document over 256 KiB is refused (<code>saml_metadata_too_large</code>). The XML is shown again after saving, and it is never refreshed: when your identity provider changes its signing certificate, paste its new metadata. A URL is fetched again at each save and each restart, and every hour; the hourly refresh reads only <code>https</code> URLs and never trusts a new signing certificate by itself, so after your identity provider rolls its certificate an administrator has to save the SAML settings again. A save that would leave no administrator able to sign in is refused.</p>
+    <p>A metadata URL must be <code>https</code>: another scheme, or none, is refused (<code>400 invalid_url</code>) before anything is fetched, and there is no exception for <code>localhost</code>, because the metadata decides who can sign in. An <code>https</code> URL is never followed to <code>http</code>. A URL stored by an older release as <code>http</code> keeps loading, and administrators see a warning asking for <code>https</code>. The help desk has no setting for its own certificate authority: for an identity provider whose <code>https</code> certificate comes from a private authority, paste the metadata XML instead. A save whose URL cannot be loaded (for example, its certificate does not match the host) still stores the URL and answers "SAML config saved, but the identity provider metadata could not be loaded. Check the metadata URL and the server log." SAML that was already running keeps running, and the server tries the stored URL again every hour.</p>
     <p>To turn the requirement on, tick <em>Require SAML for staff and users</em> and click <em>Save changes</em> at the foot of the page. <em>Save SAML config</em> does not save that switch. See <a href="#auth-saml-required">When SAML is required</a>.</p>
   </div>
 </div>
@@ -357,6 +412,34 @@
   </div>
 </details>
 
+<details>
+  <summary>Keycloak</summary>
+  <div class="details-body">
+    <p>Sign-in was tested against Keycloak 26.8.2. Importing this help desk's SP metadata into Keycloak (<em>Import client</em>) does not give a working client on its own: three things have to be changed in Keycloak, and the person needs attribute mappers. Keycloak's labels can differ between versions.</p>
+    <ol>
+      <li>Register the client from <code>&lt;BASE_URL&gt;/api/v1/auth/saml/metadata</code> with <em>Import client</em>, or by hand with the Entity ID and ACS URL shown on the page.</li>
+      <li>Turn off <em>Client signature required</em>. The import turns it on although the SP metadata says requests are not signed, and every sign-in then stops at Keycloak's "Invalid requester" page.</li>
+      <li>Turn off <em>Encrypt assertions</em>, or change the client's encryption to the block cipher AES-256-CBC (<code>AES_256_CBC</code>), the key algorithm RSA-OAEP-MGF1P and the digest SHA-1. Keycloak 26 encrypts with AES-GCM by default, which the help desk cannot decrypt: sign-in then ends in a plain "Forbidden" page. See <a href="#auth-saml-limits">What works, and what does not</a>.</li>
+      <li>Add three mappers of the type <em>User Property</em>: the user property <code>email</code> to the SAML attribute <code>email</code>, <code>firstName</code> to <code>givenName</code> and <code>lastName</code> to <code>sn</code>. Keycloak sends none of them by default. Without them the first sign-in is refused (<code>invalid_email</code>), because the persistent NameID Keycloak sends is not an address. The <code>Role</code> list mapper that is on by default is harmless.</li>
+      <li>Clear the <em>Logout Service POST Binding URL</em> that the import fills in: the help desk has no logout endpoint (see <a href="#auth-saml-limits">What works, and what does not</a>).</li>
+      <li>Keycloak serves its metadata at <code>https://&lt;keycloak&gt;/realms/&lt;realm&gt;/protocol/saml/descriptor</code>. Paste that URL into <em>IdP metadata URL</em>, or paste the XML.</li>
+    </ol>
+  </div>
+</details>
+
+<h3 id="auth-saml-limits">What works, and what does not</h3>
+<p>SAML sign-in was tested end to end against Keycloak 26.8.2, with the help desk on a plain <code>http</code> address and on an <code>https</code> address behind a proxy. First sign-in, an account created from the assertion, a second sign-in after the name changed at the provider, encrypted assertions (with the algorithms below) and re-authentication all worked. The help desk refused a replayed assertion, a changed response, a missing signature, a wrong audience and a wrong destination. Sign-in against a real Microsoft Entra ID tenant has not been tested. What does not work, or needs care:</p>
+<ul>
+  <li><strong>Sign-in starts at the help desk.</strong> A response the help desk did not ask for, such as an application tile at the provider or Keycloak's IdP-initiated sign-in address, is refused. People click <em>Sign in with SAML</em> on the login page.</li>
+  <li><strong>A refused response shows a plain "Forbidden" page.</strong> An encryption algorithm the help desk cannot read, a missing signature, a wrong audience or destination, a response presented twice, a response that does not answer a request this help desk made and a clock difference all end on a bare <code>403 Forbidden</code> page with no explanation. The reason is in the server log.</li>
+  <li><strong>Signatures.</strong> The provider must sign the response or the assertion; one valid signature is enough. A response with neither signed is refused. Sign-in requests from the help desk are not signed, so a provider that requires signed requests refuses them.</li>
+  <li><strong>Encrypted assertions have limits.</strong> The SP metadata advertises an encryption key, so some providers turn assertion encryption on when they import it. The help desk decrypts AES-CBC with RSA-OAEP (MGF1P, SHA-1 digest). It cannot decrypt AES-GCM, or RSA-OAEP with the SHA-256 digest. Set the provider to AES-CBC with SHA-1, or turn assertion encryption off.</li>
+  <li><strong>There is no single logout.</strong> The SP metadata lists a logout address, <code>&lt;BASE_URL&gt;/api/v1/auth/saml/slo</code>, that the help desk does not serve. Signing out of the help desk ends only the help desk session, and the next <em>Sign in with SAML</em> can finish without a password while the provider session lives. Logging out at the provider does not end the help desk session. A provider that sends the browser to the listed logout address, as Keycloak does after an import, lands on an error page (<code>403 origin_not_allowed</code>) and both sessions survive. Clear the logout address at the provider.</li>
+  <li><strong>Only the HTTP-POST binding works.</strong> The SP metadata also lists an HTTP-Artifact assertion consumer address. The help desk does not support that binding: leave the provider on HTTP-POST.</li>
+  <li><strong>A second step done at the provider is recognised for Microsoft Entra ID only.</strong> A SAML sign-in counts as having passed the second step, but the help desk recognises only Entra ID's <code>http://schemas.microsoft.com/claims/authnmethodsreferences</code> attribute carrying <code>http://schemas.microsoft.com/claims/multipleauthn</code> as proof that a factor was used. Keycloak sends the authentication context <code>urn:oasis:names:tc:SAML:2.0:ac:classes:unspecified</code> even after a one-time password, so nothing is recognised. Signing in still works. What changes: the session is not treated as having proved a factor, so on an account that already holds a local second step, changing it from that session is refused (<code>403 mfa_required</code>), and a role under <em>Require passkeys for roles</em> is sent on to use or register a passkey here. The attribute is trusted whatever produced it: do not add a mapper at the provider that sends it unconditionally, because every password-only sign-in would then count as multi-factor.</li>
+  <li><strong>Require SAML does not move local accounts.</strong> See <a href="#auth-saml-required">When SAML is required</a>.</li>
+</ul>
+
 <h3 id="auth-saml-matching">Just-in-time provisioning and account matching <span class="badge-new">New in 1.3.0</span></h3>
 <p>When someone signs in through SAML for the first time, an account is created from the assertion with the <em>User</em> role, provided their email domain is on the <em>Allowed email domains</em> list (an empty list allows any domain; entries and addresses must be ASCII, see <a href="upgrading-1.3.0.html#ascii-email">Addresses must be ASCII</a>). Promote accounts to Staff or Admin from <em>Admin → People → Users</em>.</p>
 
@@ -381,7 +464,10 @@
   <li><code>saml_nameid_format</code>: the identity provider cannot issue the persistent NameID this help desk asks for. Allow persistent identifiers for the application at the provider.</li>
   <li><code>email_taken</code>: an account with that address exists and was not created by single sign-on, or a removed account holds it. An administrator has to sort it out.</li>
   <li><code>invalid_email</code>: the assertion carried no usable email address. See step 1 above.</li>
+  <li><code>saml_required</code>: a staff member or requester tried OIDC while <em>Require SAML for staff and users</em> is on. The message tells them to sign in with SAML or ask an administrator.</li>
+  <li><code>account_disabled</code>: the account is disabled. <code>domain_not_allowed</code>: the address's domain is not on the <em>Allowed email domains</em> list.</li>
 </ul>
+<p>A response that the SAML library itself refuses does not come back as one of these codes: see the plain "Forbidden" page under <a href="#auth-saml-limits">What works, and what does not</a>.</p>
 
 <h3 id="auth-saml-cert">The SP certificate <span class="badge-new">New in 1.3.0</span></h3>
 <p>SAML needs a certificate and private key for this instance, and the server creates them. You never run <code>openssl</code>. On the first <em>Save SAML config</em> that has IdP metadata and no stored certificate and key, it generates a self-signed RSA 2048 certificate with SHA-256, valid for 10 years, with the host of <code>BASE_URL</code> as its common name and <em>Go Help Desk</em> as its organisation. The certificate is published in the SP metadata as both the signing and the encryption key. The private key decrypts encrypted assertions (an identity provider such as Microsoft Entra ID can encrypt them to this certificate) and signs the SAML library's own cookies. Sign-in requests are not signed. A certificate and key you already had are kept: an upgrade does not replace them.</p>
@@ -401,19 +487,29 @@
 
 <h2 id="auth-oidc">OpenID Connect (OIDC)</h2>
 
-<p>OIDC is configured under <em>Admin → System → Authentication → OIDC / OpenID Connect</em>: <em>Enable OIDC login</em>, the provider's <em>Issuer URL</em>, a <em>Client ID</em> and a <em>Client secret</em>. The secret is write-only; leaving it blank on a later save keeps the stored one. Register this redirect URL with the provider, which the settings page shows with a copy button:</p>
+<p>OIDC is configured under <em>Admin → System → Authentication → OIDC / OpenID Connect</em>: <em>Enable OIDC login</em>, the provider's <em>Issuer URL</em>, a <em>Client ID</em> and a <em>Client secret</em>, saved with the section's own <em>Save changes</em> (which asks you to confirm it's you). The provider is found by OIDC discovery from the issuer URL. The secret is write-only and is stored sealed (see <a href="#auth-secrets">Secrets at rest</a>); leaving it blank on a later save keeps the stored one. Register this redirect URL with the provider, which the settings page shows with a copy button:</p>
 <pre><code>&lt;BASE_URL&gt;/api/v1/auth/oidc/callback</code></pre>
-<p>Saving applies the change without a restart. The login page then offers <em>Sign in with OIDC</em>.</p>
+<p>Saving applies the change without a restart. The login page then offers <em>Sign in with OIDC</em>. If the provider cannot be reached, the save still succeeds with the warning "OIDC config saved, but the identity provider could not be reached. Check the issuer URL and the server log." and the button is not offered.</p>
 <ul>
-  <li>Go Help Desk asks for the <code>openid</code>, <code>profile</code> and <code>email</code> scopes, and uses the email address only when the provider marks it verified.</li>
-  <li>The first sign-in creates an account with the <em>User</em> role, subject to <em>Allowed email domains</em>. A sign-in can also attach to an existing account with the same verified address, unless that account is an administrator's or already uses SAML.</li>
-  <li>A save that would leave no administrator able to sign in is refused, here as for SAML.</li>
+  <li>Go Help Desk asks for the <code>openid</code>, <code>profile</code> and <code>email</code> scopes, and uses the email address only when the provider marks it verified. A first sign-in with no verified address is refused (<code>email_not_verified</code>).</li>
+  <li>The first sign-in creates an account with the <em>User</em> role. <em>Allowed email domains</em> applies to <strong>every</strong> OIDC sign-in, not only the first (<code>domain_not_allowed</code>); an empty list allows any domain.</li>
+  <li>A sign-in can attach to an existing local account with the same verified address, but only when that account is active, is not an administrator's, does not already use SAML and is not already bound to a different OIDC identity. Otherwise it is refused (<code>account_link_refused</code>).</li>
+  <li><strong>Require SAML covers OIDC.</strong> While <em>Require SAML for staff and users</em> is on, only administrators may sign in through OIDC. Anyone else is sent back to <code>/login?error=saml_required</code>, and no account is created or adopted. See <a href="#auth-saml-required">When SAML is required</a>.</li>
+  <li>An OIDC sign-in counts as having passed the second step. For a role under <em>Require passkeys for roles</em> it must report <code>amr</code> containing <code>fido</code> or <code>hwk</code> (the values Microsoft Entra ID documents); otherwise the person is sent on to use or register a passkey here (see <a href="#auth-mfa">Second step</a>).</li>
+  <li>A save that would leave no administrator able to sign in is refused, here as for SAML. A save that strands some administrators but leaves at least one who can still sign in is allowed, with a warning that names who is affected.</li>
+  <li>If the stored client secret cannot be opened (see <a href="#auth-secrets">Secrets at rest</a>), OIDC reads as not configured and the sign-in button disappears. An administrator who signs in only through OIDC recovers with <code>unlock</code> on the server. Generate a new client secret at the provider and save it.</li>
 </ul>
 
 
 <h2 id="auth-guest">Guest access</h2>
 
-<p>Guest submission is off by default. Turn it on under <em>Admin → System → Guest Access → Submissions → Guest submission</em>. Up to and including 1.2.0 the pieces existed and did not connect: turning the toggle on produced no error and no guest tickets. It shipped as <a href="https://github.com/PubliciaLLC/go-help-desk/issues/154">issue #154</a>.</p>
+<p>Guest submission is off by default. A new install with email set up starts at <em>Copy recipients only</em>; an upgraded install, or one without email, starts at <em>Off</em>. An administrator chooses one of three positions under <em>Admin → System → Guest Access → Submissions</em>, in the group <em>Guests (people without an account)</em>:</p>
+<ul>
+  <li><strong>Off</strong>: only people with an account can file tickets. No guest link works.</li>
+  <li><strong>Copy recipients only</strong>: people without an account can be copied on tickets and use the link they are emailed to read and reply. The public form at <code>/submit</code> stays closed.</li>
+  <li><strong>Guest submission</strong>: anyone can file a ticket with the public form and follow it by email link. It includes copy recipients.</li>
+</ul>
+<p>Links are emailed, so the help desk needs email: turning on guest submission is refused with <code>400 email_required</code> while <code>SMTP_HOST</code> or <code>SMTP_FROM</code> is unset.</p>
 
 <p>A guest is not an account. There is no guest password, no guest session and no guest role — <strong>possession of a private link is the whole credential</strong>, and possession of the mailbox it was sent to is what earns it.</p>
 
@@ -421,7 +517,7 @@
 <ol>
   <li>They submit a ticket at <code>/submit</code>. The page shows a tracking number and the server emails the address a link to that one ticket.</li>
   <li>The link is <code>/g#&lt;token&gt;</code>. The token sits after the <code>#</code> deliberately: a fragment is never sent to the server, so it cannot land in a request log. The page reads it once and removes it from the address bar, so it survives neither browser history nor a screenshot of the URL.</li>
-  <li>From then on the browser sends it as an <code>Authorization: Guest &lt;token&gt;</code> header to the guest API: read the ticket, reply to it, and open a follow-up once it is closed. A guest can also add files to the ticket from the guest page, but only when an administrator has turned on <em>Guests may attach files</em> (off by default).</li>
+  <li>From then on the browser sends it as an <code>Authorization: Guest &lt;token&gt;</code> header to the guest API: read the ticket, reply to it, and open a follow-up once it is closed. A guest can also add files to the ticket from the guest page, but only when an administrator has turned on <em>Guests may attach files</em> (off by default, and it works only in the Guest submission position).</li>
 </ol>
 
 <h3>What the token is, and how long it lives</h3>
@@ -434,20 +530,31 @@
     <tr><td>Lifetime</td><td>30 days from issue, as an outer bound. On an active ticket it is replaced sooner, every time the help desk writes to the guest (next row).</td></tr>
     <tr><td>Rotated</td><td>On ticket creation, on a staff reply that notifies the customer, on a status change, on resolve, on a reopen by staff, and on a re-request. <strong>The old link stops working immediately</strong>: there is no grace period, so the newest email is always the one that works.</td></tr>
     <tr><td>On close</td><td>Not revoked. Closing stops the rotation and sends no mail. The last link still opens the ticket, read-only, until it expires, and can open a follow-up.</td></tr>
-    <tr><td>Guest submission off</td><td>Suspended, not revoked. While <em>Guest submission</em> is off, every link answers <code>404</code>. Switch it back on and the links that have not expired work again.</td></tr>
+    <tr><td>Position changed</td><td>Suspended, not revoked. In <em>Off</em> and in <em>Copy recipients only</em>, a guest's own link answers <code>404</code>. In <em>Off</em>, so does every copy recipient's link. In <em>Copy recipients only</em>, the links of people copied on a ticket that an account holder filed keep working. Switch back to <em>Guest submission</em> and the links that have not expired work again.</td></tr>
   </tbody>
 </table>
 
-<p>Every failure on a guest link, a wrong or expired token, a write to a closed ticket or guest submission being switched off, answers an identical <code>404</code>, so none of them can be told apart from outside.</p>
+<p>Every failure on a guest link, a wrong or expired token, a write to a closed ticket or a position that suspends the link, answers an identical <code>404</code>, so none of them can be told apart from outside.</p>
 
 <h3>Re-requesting a lost link</h3>
 <p><code>/track</code> takes the tracking number and the email address and mails a fresh link. On an open ticket it replaces the previous one; on a closed ticket it is added beside it, read-only. It <strong>always</strong> answers the same way, whether or not those details matched a ticket, so it cannot be used to discover which tickets exist. It works for open and closed tickets. One request per ticket every five minutes.</p>
 
+<h3 id="auth-cc-links">Copy-recipient links <span class="badge-new">New in 1.3.0</span></h3>
+<p>A person copied on a ticket who has no account gets a link of their own. It is the same kind of credential as a guest link: stored as a hash, and its email carries no ticket text. What differs:</p>
+<ul>
+  <li><strong>It is per person.</strong> A mail to the guest never replaces a copy's link, and the other way round. A copy's link lasts at most 30 days and is replaced each time that copy is mailed while the ticket is open.</li>
+  <li><strong>It can read the ticket and reply</strong> (20 replies an hour for each copy). It can attach files only while <em>Allow file uploads from copy recipients</em> (<em>Admin → System → General → Tickets</em>) is on; that is a separate switch from <em>Guests may attach files</em>, and it is off by default.</li>
+  <li><strong>It can do less than a guest's link.</strong> It cannot add copies, remove anyone but its own holder (<em>Remove me</em>) or open a follow-up.</li>
+  <li><strong>It stops working</strong> when the copy is removed, when the copy's address becomes an account, and while <em>Allow copy recipients on tickets</em> is off. A copy is linked to an account only when that account proves the address: a verified signup, a completed password reset, or a SAML or OIDC sign-in.</li>
+  <li>A copy who lost the link asks for a new one on <code>/track</code> with the tracking number and their own address.</li>
+</ul>
+<p>Who can add copies, the limits and what copies see are on <a href="tickets.html#tickets-cc">Working with Tickets: Copy recipients</a>.</p>
+
 <h3>Rate limiting</h3>
-<p>Guest submission and link re-requests share the sign-in rate limiter: <code>AUTH_RATE_LIMIT_PER_MINUTE</code> a minute (10 by default), keyed on the client address. The shipped <code>docker-compose.yml</code> passes that variable to the app, so under Compose you set it in <code>.env</code>.</p>
+<p>Guest submission, the guest form's field lookup, link re-requests and the other public forms (signup, forgot and reset password, verify email) each have a per-address limit of <code>AUTH_RATE_LIMIT_PER_MINUTE</code> a minute, counted separately for each form and keyed on the client address (10 by default). An IPv6 address counts as its <code>/64</code>. The shipped <code>docker-compose.yml</code> passes the variable to the app, so under Compose you set it in <code>.env</code>. Setting it to <code>0</code> turns off these limits and the sign-in failure count. Separately, a guest's own link can reply 20 times an hour on its ticket: the 21st is refused with <code>429 rate_limited</code> and a <code>Retry-After</code> header.</p>
 
 <div class="callout callout-warn">
-  <p><strong>Behind a reverse proxy, that key is the proxy.</strong> The limiter reads the connection's remote address and deliberately does not trust a forwarded-for header, so every visitor arriving through one proxy shares one bucket. Rate-limit guest endpoints at your proxy if you need a per-visitor limit.</p>
+  <p><strong>Behind a reverse proxy, set <code>TRUSTED_PROXIES</code>.</strong> By default the client address is the connecting address, which behind a proxy is the proxy itself, so every visitor shares one bucket and one client can use up the budget for everyone. Set <code>TRUSTED_PROXIES</code> in <code>.env</code> to a comma-separated list of the addresses and CIDR ranges of <strong>your own</strong> proxies. When the connection comes from one of them, the server reads <code>X-Forwarded-For</code> (every line of the header, from the right, skipping your proxies) to find the real client. Only <code>X-Forwarded-For</code> is read. A range broad enough to include real clients lets them name any address they like, and an invalid entry stops the server at start. Administrators see a warning when requests to the AI assistant sign-in addresses arrive from a private address while <code>TRUSTED_PROXIES</code> is not set.</p>
 </div>
 
 <h3>What a guest can and cannot do</h3>
@@ -459,10 +566,10 @@
   <li><strong>Cannot</strong> reach any other ticket. The token names one.</li>
 </ul>
 
-<p>Guest notification email carries no ticket content, only the tracking number and the link. That has been true since v1.2.0.</p>
+<p>Guest notification email carries no ticket content, only the tracking number and the link.</p>
 
 <div class="callout callout-note">
-  <p><strong>Turning guest submission on needs a signed-in administrator.</strong> Like the MFA, SSO and registration settings, <code>guest_submission_enabled</code> cannot be changed by an API key or OAuth client: they get <code>403 session_required</code>. A value that is not a boolean is refused.</p>
+  <p><strong>Choosing a guest position needs a signed-in administrator.</strong> Like the MFA, SSO and registration settings, <code>guest_submission_enabled</code> cannot be changed by an API key or OAuth client: they get <code>403</code> (<code>insufficient_scope</code>, because <code>settings:write</code> is no longer offered; a credential that still holds that scope gets <code>session_required</code>). A value that is not a boolean is refused.</p>
 </div>
 
 
@@ -480,12 +587,12 @@
 <h3>Creating a key</h3>
 <ol>
   <li>An administrator goes to <em>Admin → Integrations → API Keys</em> and uses <em>Create new key</em>, choosing the owner (themselves or a staff member). Staff go to <em>Account → API keys</em>.</li>
-  <li>Give the key a descriptive name (e.g. <code>monitoring-script</code>), choose its scopes and an expiry date. A key must have at least one scope. Staff keys can carry <code>tickets:read</code>, <code>tickets:write</code>, <code>groups:read</code> and <code>requester_search:read</code> (the last one lets the key search tickets by requester name or email, and is never included by another scope; <code>audit:read</code> is for administrators' keys, and <code>users:read</code> is no longer offered: its one staff route, the requester lookup, is session-only).</li>
+  <li>Give the key a descriptive name (e.g. <code>monitoring-script</code>), choose its scopes and an expiry date. A name is 1 to 100 characters after trimming, with no control or invisible formatting characters (otherwise <code>400 invalid_name</code>). Creating a key asks you to <a href="#auth-reauth">confirm it's you</a>. A key must have at least one scope. Staff keys can carry <code>tickets:read</code>, <code>tickets:write</code>, <code>groups:read</code> and <code>requester_search:read</code> (the last one lets the key search tickets by requester name or email, and is never included by another scope; <code>audit:read</code> is for administrators' keys, and <code>users:read</code> is no longer offered: its one staff route, the requester lookup, is session-only).</li>
   <li><strong>Every new key must expire</strong>, no later than the maximum lifetime: <em>Longest an API key may live</em>, a slider with stops of 1 to 5 years and Never (default 2 years; the settings page shows a red warning above 2). The form offers the longest allowed date by default. Only at Never may the date be left out. Keys made before the upgrade keep working; one with no expiry or one past the current limit is shown as "No expiry (longer than the current limit)" so it can be rotated.</li>
   <li>The key is shown <strong>exactly once</strong> after creation. Copy it into a secret manager or CI secret store. It cannot be retrieved later. The Copy button says "Copied!" only after the copy has worked; if the browser refuses, it says so, so copy the key by hand before you close the page. A key issued for you by an administrator is marked "Issued for you by an administrator" on your Account page.</li>
 </ol>
 
-<p>Keys are stored as SHA-256 hashes, so a copy of the database does not reveal them. Every key issued or revoked is written to the audit log (<code>api_key_issued</code>, <code>api_key_revoked</code>).</p>
+<p>An account holds at most 25 keys, expired ones included: the 26th is refused with <code>409 too_many_keys</code>, so revoke keys you no longer use. Keys are stored as SHA-256 hashes, so a copy of the database does not reveal them. Every key issued or revoked is written to the audit log (<code>api_key_issued</code>, <code>api_key_revoked</code>).</p>
 
 <h3>Using a key</h3>
 <p>Send the key in the <code>Authorization</code> header with the <code>ApiKey</code> scheme:</p>
@@ -495,7 +602,7 @@
 <p>The REST API and the <a href="mcp.html">MCP server</a> accept API keys, except on the routes that change how an account signs in (password, second factors, passkeys), the routes that create keys or OAuth clients, the routes that write users or group membership, and the settings that need a signed-in administrator. Those refuse every API key and OAuth client.</p>
 
 <h3>Permissions</h3>
-<p>A key acts as its owner, within the owner's role, and only within the scopes it was given. A key's scopes can never exceed its owner's role. Keys can read users and groups but cannot write them, cannot create keys or OAuth clients, and cannot change a few settings that decide who can sign in or who sees tickets (see <a href="api.html#api-keys">REST API: API keys</a>). The old <code>users:write</code> scope is no longer offered.</p>
+<p>A key acts as its owner, within the owner's role, and only within the scopes it was given. A key's scopes can never exceed its owner's role. Keys can read users and groups. They cannot write users or group membership (a key with <code>groups:write</code> can create and edit the groups themselves), cannot create keys or OAuth clients, and cannot change a few settings that decide who can sign in or who sees tickets (see <a href="api.html#api-keys">REST API: API keys</a>). The old <code>users:write</code> scope is no longer offered.</p>
 <p>Before 1.3.0 a key acted as the administrator who created it, but only within the scopes it was given. There is no wildcard scope. <code>GET /api/v1/admin/scopes</code> lists them. See <a href="api.html#api-scopes">REST API: Scopes</a>.</p>
 
 <h3>OAuth clients</h3>
@@ -553,8 +660,25 @@
 <p>While it is off, an app sent to <code>/oauth/authorize</code> is redirected to the consent page, which says that connecting apps is turned off; the metadata, register and token endpoints answer <code>404</code>; revoking keeps working; and every connection token is refused on <code>/mcp</code>. <strong>The connections are kept</strong>, so switching it back on restores them until they expire. The page offers <em>Also disconnect all N connections?</em> at that moment. Yes ends them all.</p>
 
 <h3>What ends a connection</h3>
-<p>Each of these deletes every connection of the account and every approval not yet used, in the same step as the change: a role change (only when the role really changes), disable, delete, an administrator's password reset, MFA reset or passkey removal, <code>unlock</code> and <code>reset-factors</code> on the server, and the emailed <em>Forgot password</em> reset. A person's own <em>Change password</em> and <em>Sign out everywhere</em> can end them with their box, <em>Also disconnect connected apps</em>, ticked by default in the web app (the box is shown while connecting is on or the person holds a connection; for Sign out everywhere it is in the confirmation). The account's first second factor ends them too. <strong>Tightening the second-factor policy does not.</strong> To end them, an administrator switches connecting off and answers yes to <em>Also disconnect all N connections?</em>, or ends them per person (<em>Disconnect all apps</em>) or per app (<em>Disconnect everyone from this app</em>). The full list is on <a href="connect-ai-assistant.html#ai-ends">What ends a connection</a>.</p>
+<p>Each of these deletes every connection of the account and every approval not yet used, in the same step as the change: a role change (only when the role really changes), disable, delete, an administrator's password reset, MFA reset or passkey removal, <code>unlock</code> and <code>reset-factors</code> on the server, and the emailed <em>Forgot password</em> reset. A person's own <em>Change password</em> and <em>Sign out everywhere</em> (on <em>Your account</em>; it ends every session, this one included, and leaves API keys alone) can end them with their box, <em>Also disconnect connected apps</em>, ticked by default in the web app (the box is shown while connecting is on or the person holds a connection; for Sign out everywhere it is in the confirmation). Turning on the account's first authenticator app or passkey ends them only when the box on the add form is ticked (it is unticked there). <strong>Tightening the second-step policy does not end them.</strong> To end them, an administrator switches connecting off and answers yes to <em>Also disconnect all N connections?</em>, or ends them per person (<em>Disconnect all apps</em>) or per app (<em>Disconnect everyone from this app</em>). The full list is on <a href="connect-ai-assistant.html#ai-ends">What ends a connection</a>.</p>
 <p>Managing connections, the two new security warnings and the rate limits are in the <a href="admin-guide.html#admin-connected-apps">Admin Guide</a>.</p>
+
+<h2 id="auth-secrets">Secrets at rest, and signing in when something is wrong</h2>
+
+<h3>Stored secrets are sealed under <code>SESSION_SECRET</code> <span class="badge-new">New in 1.3.0</span></h3>
+<p>1.3.0 stores the secrets the server must hold, sealed under a key derived from <code>SESSION_SECRET</code>: webhook signing secrets, the SAML private key, the OIDC client secret, the attachment reputation keys and authenticator-app (TOTP) secrets. The first start of 1.3.0 seals the values already stored. A copy of the database therefore holds only ciphertext for them. (The SAML certificate is public and is not sealed.)</p>
+<ul>
+  <li><strong>Back up <code>SESSION_SECRET</code> apart from the database.</strong> A restored database needs the same <code>SESSION_SECRET</code>.</li>
+  <li><strong>Changing <code>SESSION_SECRET</code> needs a command once a secret is stored.</strong> A server started with a different value refuses to start, names the two key ids and writes nothing. To change it on purpose, stop every replica and run <code>server rotate-secrets --confirm</code> with <code>SESSION_SECRET</code> set to the new value and <code>SESSION_SECRET_PREVIOUS</code> set to the old one. Set <code>SESSION_SECRET_PREVIOUS</code> in the environment of that one command, not in <code>.env</code>. Then start the replicas with the new value and remove <code>SESSION_SECRET_PREVIOUS</code>. The command refuses while a server is connected to the database, and without <code>--confirm</code> it only reports what it would change.</li>
+  <li><strong>If the old value is lost, run <code>server adopt-secrets-key</code>.</strong> On its own it only lists what it would discard; run it again with <code>--confirm</code> to discard what cannot be read. A webhook whose secret is lost is disabled and needs a new secret. The SAML key is cleared, so SAML stops loading: save the SAML configuration with <em>Regenerate</em> and give your identity provider the new certificate. The OIDC client secret is cleared and OIDC reads as not configured: create a new client secret at the provider and save it. The reputation keys are cleared or switched off, and authenticator-app enrolments are cleared, so those people enrol again. The audit log keeps the counts and the ids, never a value.</li>
+  <li><strong>To sign everyone out during an incident, do not change <code>SESSION_SECRET</code>.</strong> Use the per-account controls, or <code>server rotate-secrets</code>, which keeps the stored secrets readable.</li>
+  <li>An install with no secrets stored is not affected by a changed <code>SESSION_SECRET</code>: the server re-keys its check and writes a warning to the log.</li>
+  <li>When the server starts and some secrets cannot be opened, administrators see <em>Stored secrets cannot be read</em>, naming each one. A setting that cannot be read reads as not set, so the feature it configures is off. Set each listed value again, or reset the listed accounts' sign-in factors.</li>
+  <li>Keep old replicas stopped while you upgrade: an old binary that reads a sealed value would use the sealed text as the secret. Before rolling back to 1.2, run <code>server unseal-secrets --confirm</code> with the 1.3.0 image and every replica stopped; see <a href="upgrading-1.3.0.html#rollback">Upgrading to 1.3.0: rolling back</a>.</li>
+</ul>
+
+<h3 id="auth-fail-closed">A sign-in setting that cannot be read</h3>
+<p>Sign-in reads <code>saml_enabled</code>, <code>mfa_enabled</code>, <code>mfa_enforced_roles</code>, <code>passkey_required_roles</code> and <code>allowed_email_domains</code> when a password, SAML or OIDC sign-in, a signup, the second-step cleanup, the removal of your own passkey or <code>POST /me/reauth</code> decides. If the database cannot answer, the request is refused with <code>500 internal_error</code> (the OIDC callback redirects to <code>/login?error=internal_error</code>), the server logs the setting's name at error level, and nothing is written: no session, and a verification link is not spent. A setting that cannot be read is never treated as off. The same holds for a rate-limit counter that cannot be read or written: the route answers <code>500</code> and nothing is filed or mailed.</p>
 
 <div style="display:flex; justify-content:space-between; margin-top:3rem; padding-top:2rem; border-top:1px solid var(--border);">
   <a href="getting-started.html" class="btn btn-outline">← Getting Started</a>
