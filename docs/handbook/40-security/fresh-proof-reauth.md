@@ -4,7 +4,7 @@ type: note
 area: security
 owner_area: security
 status: draft
-verified_at: f214aec8e7221b64a4d263775b059bbeebf9ad4b
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/middleware/reauth.go
@@ -37,7 +37,8 @@ DESIGN.md wins on conflict.
 
 In: `SessionData.ProvedAt`, the windows, `RecentAuth`, `RequireRecentAuth` and
 `RecentAuthOrRefuse`, the always-ask and conditional routes, `POST /me/reauth`,
-SSO re-authentication, `GET /me`'s `reauth_methods`, the SPA dialog and retry.
+SSO re-authentication, `GET /me`'s `reauth_methods`, the SPA dialog and retry, and
+how the Account page adds a passkey when a proof interrupted the click (#632).
 
 Out: how a session is created and stored ([[sessions-and-jwt]]); each factor's own
 rules ([[mfa-totp]], [[passkeys]], [[local-auth-and-passwords]]); SSO sign-in in
@@ -48,8 +49,8 @@ general ([[oidc]], [[saml]]); the settings that are step-up keys ([[settings-key
 
 - [[glossary#Fresh proof]]: `ProvedAt` no older than 15 minutes.
 - [[glossary#Step-up]]: a route or body that asks for a fresh proof.
-- [[glossary#Machine credential]]: always refused by the rule, with
-  `403 session_required`.
+- [[glossary#Machine credential]]: always refused by the rule when it reaches
+  it, with `403 session_required`; rule 11 says which earlier checks answer first.
 - [[glossary#SSO]]: a sign-in through OIDC or SAML; it can also answer a
   re-authentication.
 
@@ -59,6 +60,7 @@ general ([[oidc]], [[saml]]); the settings that are step-up keys ([[settings-key
 |---|---|---|
 | `sessions` | `ProvedAt` is a field of the session payload (`auth.SessionData`), so it needs no column | [[data-identity-and-sessions#sessions]] |
 | `rate_limit_counters` | `POST /me/reauth` spends the `auth:change-password:<user id>` budget on a wrong password | [[data-instance-and-misc]] |
+| `settings` | `PATCH /admin/settings` asks for a proof when the body names one of the 27 step-up keys; `POST /me/reauth` reads `saml_enabled` | [[settings-keys]] |
 
 ## Rules
 
@@ -89,20 +91,26 @@ general ([[oidc]], [[saml]]); the settings that are step-up keys ([[settings-key
    `/auth/local/passkey/finish` route, which the dialog uses on a signed-in session);
    signup verification; and `POST /me/reauth`. (src: backend/internal/server/handler_auth.go#Server.handleLocalLogin) (src: backend/internal/server/handler_auth.go#afterTOTPProof) (src: backend/internal/server/handler_passkeys.go#passkeyLoginSession) (src: backend/internal/server/handler_signup.go#Server.handleVerifyEmail) (src: backend/internal/server/handler_reauth.go#Server.handleReauth) (test: backend/internal/server/stepup_signin_test.go#TestProvedAt_SetBySignIn) (test: backend/internal/server/stepup_signin_test.go#TestReauth_MFAVerifyMidSessionRefreshesProvedAt) (test: backend/internal/server/stepup_passkey_handler_test.go#TestProvedAt_PasskeySignInHandlerIsAProof)
 6. `PATCH /me/password` sets `ProvedAt` to now only where sign-in would accept a
-   password for the account (`user.IsLocalAuthAllowed`); otherwise it keeps the
-   earlier value. (src: backend/internal/server/handler_me.go#provedByPassword) (test: backend/internal/server/stepup_reauth_test.go#TestChangePassword_ProvesOnlyWhereSignInAcceptsAPassword)
+   password for the account (`user.IsLocalAuthAllowed`); otherwise the change still
+   goes through and the session keeps the earlier value. The handler reads
+   `saml_enabled` for this with `admin.Service.SAMLEnabled`, which takes a failed read
+   as off (edge case 9). (src: backend/internal/server/handler_me.go#provedByPassword) (src: backend/internal/server/handler_me.go#Server.handleChangePassword) (spec: DESIGN.md, section "Fresh proof for actions that make credentials (C-02)") (test: backend/internal/server/stepup_reauth_test.go#TestChangePassword_ProvesOnlyWhereSignInAcceptsAPassword)
 7. An SSO sign-in sets `ProvedAt` to the provider's own time (OIDC `auth_time`, SAML
    `AuthnInstant`), never later than now, and to zero when the provider gave no time;
    except that a sign-in that leaves the session pending for a second factor is
-   stamped now. (src: backend/internal/domain/auth/session.go#SSOProvedAt) (src: backend/internal/server/handler_auth.go#Server.signInSSO) (test: backend/internal/server/stepup_sso_test.go#TestProvedAt_OIDCSignIn) (test: backend/internal/server/stepup_sso_test.go#TestProvedAt_SSOPendingEnrolment) (spec: DESIGN.md, section "Fresh proof for actions that make credentials (C-02)")
+   stamped now. In the code that pending case arises only for a role that requires a
+   passkey, when `auth.SecondStep` says the sign-in has not passed. (src: backend/internal/domain/auth/session.go#SSOProvedAt) (src: backend/internal/server/handler_auth.go#Server.signInSSO) (test: backend/internal/server/stepup_sso_test.go#TestProvedAt_OIDCSignIn) (test: backend/internal/server/stepup_sso_test.go#TestProvedAt_SSOPendingEnrolment) (spec: DESIGN.md, section "Fresh proof for actions that make credentials (C-02)")
 8. Enrolling a factor does not set the proof: TOTP enrolment confirm and passkey
    registration carry the earlier value, and every other rewrite of a session carries
-   it unchanged. A session that an owner's own change leaves owing an enrolment (the
-   removal of the account's last factor under a role that requires one, or a correct
-   code from a restricted session in a passkey-required role whose account holds no
-   passkey) keeps its `ProvedAt` and gets an enrolment deadline of 15 minutes from now,
-   cut back to `ProvedAt` plus 15 minutes when that is sooner, so the enrolment routes'
-   `RequireRecentAuth` holds for the whole window. (src: backend/internal/domain/auth/session.go#SessionData.OwingEnrolment) (src: backend/internal/domain/auth/session.go#SessionData.OwingPasskeyAfterCode) (test: backend/internal/domain/auth/owingenrolment_test.go#TestOwingEnrolment) (test: backend/internal/domain/auth/owingpasskeyaftercode_test.go#TestOwingPasskeyAfterCode) (src: backend/internal/domain/auth/session.go#SessionData.ProvedAt) (test: backend/internal/server/stepup_signin_test.go#TestProvedAt_EnrolmentNeverRefreshesIt) (test: backend/internal/server/stepup_passkey_handler_test.go#TestProvedAt_PasskeyRegisterHandlerNeverRefreshesIt) (test: backend/internal/server/stepup_signin_test.go#TestProvedAt_CarriedByEveryRewrite)
+   it unchanged. Two paths leave a session owing an enrolment, and both keep its
+   `ProvedAt` and set the enrolment deadline (`PendingUntil`) to `MFAEnrolWindow`
+   (15 minutes) from now, cut back to `ProvedAt` plus `RecentAuthWindow` when that is
+   sooner, so the enrolment routes' `RequireRecentAuth` holds for the whole window:
+   `OwingEnrolment`, when the owner's own `DELETE /me/passkeys/{id}` removes the
+   account's last factor under a role that requires one; and `OwingPasskeyAfterCode`,
+   when a correct code at `POST /auth/local/mfa/verify` comes from a restricted session
+   in a passkey-required role whose account holds no passkey (that code has just set
+   `ProvedAt` to now). (src: backend/internal/domain/auth/session.go#SessionData.OwingEnrolment) (src: backend/internal/domain/auth/session.go#SessionData.OwingPasskeyAfterCode) (src: backend/internal/server/handler_passkeys.go#Server.handleDeletePasskey) (src: backend/internal/server/handler_auth.go#Server.handleMFAVerify) (test: backend/internal/domain/auth/owingenrolment_test.go#TestOwingEnrolment) (test: backend/internal/domain/auth/owingpasskeyaftercode_test.go#TestOwingPasskeyAfterCode) (src: backend/internal/domain/auth/session.go#SessionData.ProvedAt) (test: backend/internal/server/stepup_signin_test.go#TestProvedAt_EnrolmentNeverRefreshesIt) (test: backend/internal/server/stepup_passkey_handler_test.go#TestProvedAt_PasskeyRegisterHandlerNeverRefreshesIt) (test: backend/internal/server/stepup_signin_test.go#TestProvedAt_CarriedByEveryRewrite)
 
 ### Routes that always ask
 
@@ -122,58 +130,99 @@ general ([[oidc]], [[saml]]); the settings that are step-up keys ([[settings-key
    and the three administrator deletes of connections (`DELETE /admin/connections`,
    `DELETE /admin/users/{id}/connections`, `DELETE /admin/users/{id}/connections/{grantId}`),
    which `TestAdminConnections_DisconnectEveryoneFromApp`, `TestAdminConnections_DisconnectAll`
-   and `TestAdminConnections_DisconnectAPersonAndOne` probe with a `reauth_required` answer. (src: backend/internal/server/routes.go#Server.adminRouter) (src: backend/internal/server/routes.go#Server.meRouter) (src: backend/internal/server/routes.go#Server.connectRouter) (spec: DESIGN.md, section "Fresh proof for actions that make credentials (C-02)") (test: backend/internal/server/route_rules_test.go#TestRoutes_AlwaysAskForAFreshProof) (test: backend/internal/server/handler_connect_test.go#TestConsent_StaleProofAsks)
-10. The route-policy table holds 21 `always` rows and 3 `conditional` rows, pinned by a
-    count test, and the router walk refuses an `always` row that does not refuse a
-    session whose proof is 30 minutes old. (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_StepUpCounts) (test: backend/internal/server/stepup_probe_test.go#TestProbeRoute_MeasuresStepUp)
-11. An always-ask route answers a machine credential `403 session_required`. Every one of
-    them also carries `DenyMachineCredentials` (on the route line or on its group),
-    and `RequireRecentAuth` refuses a machine credential by itself, so a route
-    wrongly opened to keys still fails closed. (src: backend/internal/middleware/reauth.go#RequireRecentAuth) (test: backend/internal/server/route_rules_test.go#TestRoutes_AlwaysAskRoutesTellAKeyItNeedsASession)
+   and `TestAdminConnections_DisconnectAPersonAndOne` probe with a `reauth_required` answer. (src: backend/internal/server/routes.go#Server.adminRouter) (src: backend/internal/server/routes.go#Server.meRouter) (src: backend/internal/server/routes.go#Server.connectRouter) (spec: DESIGN.md, section "Fresh proof for actions that make credentials (C-02)") (test: backend/internal/server/route_rules_test.go#TestRoutes_AlwaysAskForAFreshProof) (test: backend/internal/server/handler_connect_test.go#TestConsent_StaleProofAsks) (test: backend/internal/server/handler_admin_connections_test.go#TestAdminConnections_DisconnectEveryoneFromApp) (test: backend/internal/server/handler_admin_connections_test.go#TestAdminConnections_DisconnectAll) (test: backend/internal/server/handler_admin_connections_test.go#TestAdminConnections_DisconnectAPersonAndOne)
+10. The route-policy table (`routePolicy` in `route_policy_test.go`) holds 21 `always` rows and 3
+    `conditional` rows, pinned by a count test. The router walk probes every route with
+    a session whose proof is 30 minutes old (twice `RecentAuthWindow`); it fails an
+    `always` row whose route does not refuse that session with `403 reauth_required`,
+    and any other row whose route does. (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_StepUpCounts) (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_EveryMachineRouteIsListed) (test: backend/internal/server/stepup_probe_test.go#TestProbeRoute_MeasuresStepUp)
+11. An always-ask route answers an API key that reaches it `403 session_required`, never
+    `reauth_required`. Every one of them also carries `DenyMachineCredentials` (on the
+    route line or on its group), and `RequireRecentAuth` refuses a machine credential by
+    itself, so a route wrongly opened to keys still fails closed. Checks that run earlier
+    answer first. On the fourteen `/admin/...` always-ask routes the admin router's
+    `RequireRole(user.RoleAdmin)` is the router's first middleware, so an API key whose owner is
+    not an administrator, and every OAuth client (it acts as a `staff` or `user` service
+    user), get `403 forbidden` ("insufficient permissions"); where the route sits in a
+    `RequireResource` group, an administrator's key without that resource's scope gets
+    `403 insufficient_scope`. On the other seven (`POST /connect/approve`, the five `/me` factor
+    routes and `POST /me/api-keys`) an API key and an OAuth client token both get
+    `403 session_required`. A connection token reaches no `/api` route and gets the
+    answer a request with no credential gets (`401`). The cited key test uses an
+    administrator's key with every scope. (src: backend/internal/middleware/reauth.go#RequireRecentAuth) (src: backend/internal/server/routes.go#Server.adminRouter) (src: backend/internal/middleware/auth.go#RequireRole) (test: backend/internal/server/route_rules_test.go#TestRoutes_AlwaysAskRoutesTellAKeyItNeedsASession) (test: backend/internal/server/handler_apikey_keys_cannot_make_keys_test.go#TestAdminCreateAPIKey_NoMachineCredentialCanCreateAnyKey) (test: backend/internal/server/mcp_connection_test.go#TestConnectionToken_RefusedOnEveryAPIRoute)
 
 ### Routes that ask for some bodies
 
 12. `PATCH /admin/users/{id}` asks when the body changes the role, changes the email,
     sets `reset_mfa` to true, or sets `disabled` to false on a disabled account; a
-    rename and disabling do not ask. The check runs after the other refusals and
-    before the first write. (src: backend/internal/server/handler_admin_users.go#Server.handleUpdateUser) (test: backend/internal/server/handler_admin_users_stepup_test.go#TestAdminUserPatch_StepUp)
+    rename and disabling do not ask. The role the account already has is no change,
+    and neither is its own address (compared trimmed and case-insensitively). The
+    check runs after the other refusals (validation, the not-found and service-account
+    refusals, the last-administrator and taken-address checks, and `409 own_account`)
+    and before the first write, so a body that mixes a rename with a role change does
+    neither. (src: backend/internal/server/handler_admin_users.go#Server.handleUpdateUser) (test: backend/internal/server/handler_admin_users_stepup_test.go#TestAdminUserPatch_StepUp)
 13. `PATCH /admin/webhooks/{id}` asks when the body sends a `url` different from the
-    stored one, or `enabled: true` for a hook that is switched off. The handler asks
-    early, then decides again on the locked row inside the write, and refuses with
-    `reauth_required` if the hook moved in between. `POST /admin/webhooks` also calls
-    the rule in the handler, besides the route. (src: backend/internal/server/handler_admin_credentials.go#Server.handleUpdateWebhook) (src: backend/internal/server/handler_admin_credentials.go#Server.handleCreateWebhook) (spec: DESIGN.md, section "Webhooks (C-08, DE-7, C-15)")
+    stored one, or `enabled: true` for a hook that is switched off. Switching a hook
+    off, sending the address it already has, or `enabled: true` for a hook that is on
+    asks nothing. The handler asks early, after the `404` read and the body decode and
+    before the address is judged, then decides again on the locked row inside the
+    write (`webhookPatch.applyTo` returns `errNeedsProof`), and refuses with
+    `reauth_required`, writing nothing, if the hook moved in between. `POST
+    /admin/webhooks` also calls the rule in the handler, besides the route. (src: backend/internal/server/handler_admin_credentials.go#Server.handleUpdateWebhook) (src: backend/internal/server/handler_admin_credentials.go#webhookPatch.applyTo) (src: backend/internal/server/handler_admin_credentials.go#Server.handleCreateWebhook) (spec: DESIGN.md, section "Webhooks (C-08, DE-7, C-15)") (test: backend/internal/server/handler_webhook_session_only_test.go#TestWebhook_URLChangeAsksForFreshProof) (test: backend/internal/server/handler_webhook_session_only_test.go#TestWebhook_EnablingADisabledHookAsksForFreshProof) (test: backend/internal/server/handler_webhook_session_only_test.go#TestWebhook_CreateAsksForFreshProof) (test: backend/internal/server/handler_webhook_race_test.go#TestWebhookUpdate_IsBuiltOnTheLockedRow)
 14. `PATCH /admin/settings` asks when the body names any key whose writer is step-up
-    (`admin.StepUpKeys`). (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (src: backend/internal/domain/admin/settings.go#StepUpKeys)
+    (`admin.StepUpKeys`: 27 of the 76 keys, two of them the write-only secrets
+    `saml_key_pem` and `oidc_client_secret`). It asks after the `unknown_setting` and
+    `readonly_setting` refusals and before any value is read, so nothing in the body,
+    session-only keys included, is validated or written for a stale session. (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (src: backend/internal/domain/admin/settings.go#StepUpKeys) (test: backend/internal/server/handler_admin_settings_policy_test.go#TestSettingsPatch_StepUpKeysAsk)
 
 ### Proving it again
 
-15. `POST /me/reauth` takes `{"password"}` through `decodeJSON`; it is session only and
-    behind `RequireMFA`. It answers `409 no_password` for an account with no password,
-    `403 password_not_allowed` where sign-in would not accept a password,
-    `400 invalid_current_password` for a wrong password (never 401), and `204` after
-    rewriting the session with `ProvedAt` now and every other field as it was. (src: backend/internal/server/handler_reauth.go#Server.handleReauth) (src: backend/internal/server/routes.go#Server.meRouter) (test: backend/internal/server/stepup_reauth_test.go#TestReauth_Password_ProvesAndCarriesEverythingElse) (test: backend/internal/server/stepup_reauth_test.go#TestReauth_Password_NoPasswordIs409) (test: backend/internal/server/stepup_reauth_test.go#TestReauth_Password_RefusedWhereSignInRefusesAPassword)
+15. `POST /me/reauth` takes `{"password"}` through `decodeJSON` (an unknown field is
+    `400 unknown_field`); it is session only (`DenyMachineCredentials` on its group)
+    and behind `RequireMFA`. In order, it reads the account, then answers
+    `409 no_password` "this account has no password; confirm it another way" for an
+    account with no password; reads `saml_enabled` with
+    `admin.Service.ReadSAMLEnabled`, and a failed read is `500 internal_error` "an
+    internal error occurred" through `handleError`, with no session written;
+    answers `403 password_not_allowed` "a password cannot be used here; confirm with
+    your identity provider" where sign-in would not accept a password
+    (`user.IsLocalAuthAllowed`); answers `400 invalid_current_password` "current
+    password is incorrect" for a wrong password (never 401); answers
+    `401 unauthorized` "authentication required" if the session payload no longer
+    decodes; and otherwise answers `204` after rewriting the session with `ProvedAt`
+    now and every other field as it was. (src: backend/internal/server/handler_reauth.go#Server.handleReauth) (src: backend/internal/domain/admin/service.go#Service.ReadSAMLEnabled) (src: backend/internal/server/routes.go#Server.meRouter) (spec: DESIGN.md, section "Fresh proof for actions that make credentials (C-02)") (test: backend/internal/server/stepup_reauth_test.go#TestReauth_Password_ProvesAndCarriesEverythingElse) (test: backend/internal/server/stepup_reauth_test.go#TestReauth_Password_ReadsOnlyThePassword) (test: backend/internal/server/stepup_reauth_test.go#TestReauth_Password_NoPasswordIs409) (test: backend/internal/server/stepup_reauth_test.go#TestReauth_Password_RefusedWhereSignInRefusesAPassword) (test: backend/internal/server/signin_policy_fault_test.go#TestReauth_AnUnreadableSAMLSwitchIs500)
 16. A wrong password at `POST /me/reauth` spends the same per-account budget as a wrong
     current password at `PATCH /me/password`: the limiter key
-    `auth:change-password:<user id>`, failures only, behind the same tarpit. (src: backend/internal/server/handler_me.go#Server.verifyOwnPassword) (src: backend/internal/ratelimit/ratelimit.go#Limiter.storeKey) (test: backend/internal/server/stepup_reauth_test.go#TestReauth_Password_WrongIsA400SpentAgainstTheChangePasswordBudget)
+    `auth:change-password:<user id>` on the sign-in limiter (`AUTH_RATE_LIMIT_PER_MINUTE`
+    per minute), failures only, behind the same tarpit. A wrong password over the budget
+    is `429 rate_limited` with `Retry-After`; the right password still answers `204`
+    after the tarpit delay. (src: backend/internal/server/handler_me.go#Server.verifyOwnPassword) (src: backend/internal/ratelimit/ratelimit.go#Limiter.storeKey) (src: backend/internal/server/respond.go#tooManyAttempts) (src: backend/internal/server/respond.go#Server.tarpitIfExceeded) (test: backend/internal/server/stepup_reauth_test.go#TestReauth_Password_WrongIsA400SpentAgainstTheChangePasswordBudget)
 17. `GET /auth/oidc/login?reauth=1` sends `prompt=login` and `max_age=0` and marks the
     pre-login session; the callback then refuses with `/login?error=reauth_not_proved`
     unless `auth_time` is present, at most 5 minutes old and at most 1 minute ahead,
     and with `/login?error=reauth_wrong_account` when the provider names another
     account or an unknown subject, before anything is provisioned. The same-account
     check runs only when the session that asked holds a user (`sd.UserID` is set); the
-    freshness check runs under `sd.ReauthRequested` alone. (src: backend/internal/domain/auth/oidc.go#OIDCProvider.AuthorizationURLForReauth) (src: backend/internal/server/handler_oidc.go#Server.handleOIDCCallback) (src: backend/internal/domain/auth/session.go#SSOFresh) (test: backend/internal/server/stepup_sso_test.go#TestOIDCReauth_StaleAuthTimeRefused) (test: backend/internal/server/stepup_sso_test.go#TestOIDCReauth_AnotherAccountIsRefused) (test: backend/internal/server/stepup_sso_test.go#TestOIDCReauth_RefusedBeforeAnythingIsProvisioned)
+    freshness check runs under `sd.ReauthRequested` alone. A refusal clears the spent
+    OIDC state and the flag and keeps the rest of the session; a failed subject lookup
+    goes to the callback's internal-failure path. (src: backend/internal/domain/auth/oidc.go#OIDCProvider.AuthorizationURLForReauth) (src: backend/internal/server/handler_oidc.go#Server.handleOIDCCallback) (src: backend/internal/domain/auth/session.go#SSOFresh) (test: backend/internal/server/stepup_sso_test.go#TestOIDCReauth_StaleAuthTimeRefused) (test: backend/internal/server/stepup_sso_test.go#TestOIDCReauth_AnotherAccountIsRefused) (test: backend/internal/server/stepup_sso_test.go#TestOIDCReauth_RefusedBeforeAnythingIsProvisioned)
 18. `GET /auth/saml/login?reauth=1` starts the flow on a per-request copy of the
     service provider with `ForceAuthn` true and a return path of
     `/api/v1/auth/saml/complete?reauth=1`; the session hand-over applies the same
-    freshness and same-account checks to `AuthnInstant`. (src: backend/internal/server/handler_auth.go#Server.handleSAMLLogin) (src: backend/internal/server/handler_auth.go#samlReauthQuery) (src: backend/internal/server/handler_auth.go#Server.handleSAMLSession) (test: backend/internal/server/stepup_sso_test.go#TestSAMLReauth_ForceAuthnSent) (test: backend/internal/server/stepup_sso_test.go#TestSAMLReauth_StaleAuthnInstantRefused) (test: backend/internal/server/stepup_sso_test.go#TestSAMLReauth_AnotherAccountIsRefused)
+    freshness and same-account checks to `AuthnInstant` (redirects
+    `/login?error=reauth_not_proved` and `/login?error=reauth_wrong_account`) before
+    the allowed-domains read and the user upsert. With SAML not configured the login
+    route answers `503 saml_not_configured`. (src: backend/internal/server/handler_auth.go#Server.handleSAMLLogin) (src: backend/internal/server/handler_auth.go#samlReauthQuery) (src: backend/internal/server/handler_auth.go#Server.handleSAMLSession) (test: backend/internal/server/stepup_sso_test.go#TestSAMLReauth_ForceAuthnSent) (test: backend/internal/server/stepup_sso_test.go#TestSAMLReauth_StaleAuthnInstantRefused) (test: backend/internal/server/stepup_sso_test.go#TestSAMLReauth_AnotherAccountIsRefused)
 19. `GET /me` reports `reauth_methods`, in the order `password`, `totp`, `passkey`,
     `sso`, possibly empty: `password` when the account has one and sign-in accepts it,
     `totp` when MFA is enabled, `passkey` when it holds a passkey and passkeys work
     here, `sso` when a bound provider is reachable now (SAML preferred when both are,
     OIDC only for a role that may sign in without SAML). `reauth_sso` names the
     provider when `sso` is listed. The list is never null for a session (it starts as an
-    empty list), and a failed passkey count leaves `passkey` out. A machine credential gets
-    neither field. (src: backend/internal/server/handler_reauth.go#Server.reauthMethods) (src: backend/internal/server/handler_me.go#Server.handleGetMe) (test: backend/internal/server/stepup_reauth_test.go#TestGetMe_ReauthMethods) (test: backend/internal/server/stepup_reauth_test.go#TestGetMe_ReauthSSO)
+    empty list). A machine credential gets neither field. The handler reads
+    `saml_enabled` with `admin.Service.SAMLEnabled`, which takes a failed read as off
+    (edge case 10). A failed passkey count is logged as a warning and leaves `passkey`
+    out, and the answer is still `200`. (src: backend/internal/server/handler_reauth.go#Server.reauthMethods) (src: backend/internal/server/handler_me.go#Server.handleGetMe) (test: backend/internal/server/stepup_reauth_test.go#TestGetMe_ReauthMethods) (test: backend/internal/server/stepup_reauth_test.go#TestGetMe_ReauthSSO) (test: backend/internal/server/stepup_reauth_test.go#TestGetMe_NeedsBackupFactor_IsFalseWhenThePasskeysCannotBeCounted)
 20. `GET /me` sets `needs_backup_factor` for an administrator with no password, no
     TOTP and no passkey; it is false when the passkeys could not be counted. (src: backend/internal/server/handler_me.go#Server.meView) (test: backend/internal/server/stepup_reauth_test.go#TestGetMe_NeedsBackupFactor) (test: backend/internal/server/stepup_reauth_test.go#TestGetMe_NeedsBackupFactor_IsFalseWhenThePasskeysCannotBeCounted)
 
@@ -182,15 +231,32 @@ general ([[oidc]], [[saml]]); the settings that are step-up keys ([[settings-key
 21. The API client catches `403 reauth_required` (except on the proof calls
     `/me/reauth`, `/auth/local/mfa/verify` and `/auth/local/passkey/finish`), opens
     one shared dialog however many requests were refused, and on success re-sends
-    each refused request once, unchanged; on cancel the original refusal goes back to
-    the page. A refusal for a request sent before a proof that has since landed is
-    re-sent once without asking. (src: frontend/src/api/client.ts#api) (src: frontend/src/lib/reauth.ts#reauth) (src: frontend/src/components/ReauthDialog.tsx#ReauthDialog) (test: frontend/src/lib/reauth.test.ts#"is one pending promise however many ask") (test: frontend/e2e/reauth-dialog.spec.ts#"proving it sends the request again and the confirmation finishes") (test: frontend/e2e/reauth-dialog.spec.ts#"Escape closes it and the page shows the refusal like any other error")
+    each refused request once, unchanged; a refusal of that resend is the answer, and
+    on cancel the original refusal goes back to the page. Each request records, when it
+    is sent, how many session-rotating calls (the proofs, the enrolment routes,
+    `PATCH /me/password`, `POST /auth/local/passkey/start` and a passkey delete) have
+    settled in the tab; a `reauth_required` for a request sent before a rotation that
+    has settled since is re-sent once without asking, and asks as usual if that resend
+    is refused too. (src: frontend/src/api/client.ts#api) (src: frontend/src/lib/reauth.ts#reauth) (src: frontend/src/components/ReauthDialog.tsx#ReauthDialog) (test: frontend/src/lib/reauth.test.ts#"is one pending promise however many ask") (test: frontend/src/api/client.reauth.test.ts#"shares one dialog between requests refused at once, and sends both again") (test: frontend/src/api/client.reauth.test.ts#"gives the page the original refusal when the person cancels") (test: frontend/src/api/client.reauth.test.ts#"asks only once for one request: a second refusal after the retry is the answer") (test: frontend/src/api/client.reauth.test.ts#"does not open the dialog for the calls that prove it, which would wait on themselves") (test: frontend/src/api/client.reauth.test.ts#"is sent again without a second dialog") (test: frontend/src/api/client.reauth.test.ts#"still asks, once, when the resend is refused as well") (test: frontend/e2e/reauth-dialog.spec.ts#"proving it sends the request again and the confirmation finishes") (test: frontend/e2e/reauth-dialog.spec.ts#"Escape closes it and the page shows the refusal like any other error")
+22. Adding a passkey on the Account page never asks the browser for a passkey in a click
+    that a proof interrupted, because Safari refuses `navigator.credentials.create`
+    outside a click (#632). `prepareRegistration` posts `/me/passkeys/register/start`
+    and decodes the options without touching the browser, and sets `proved` when a
+    "Confirm it's you" dialog was answered while it fetched (`proofsAnswered` moved). A
+    plain add fetches inside the click and calls the browser at once, unless `proved` is
+    set: then it holds the options and shows a panel whose button the person clicks
+    again. After the second-factor panel (a `403 mfa_required` answered mid-session) the
+    page fetches the options once and waits for that button; nothing is fetched on page
+    load or on a timer. Held options are used only while `registrationUsable` holds:
+    younger than `REGISTRATION_MAX_AGE_MS` (3 minutes; the server forgets a staged
+    challenge after 5) and with `rotationCount` unchanged since they were fetched;
+    otherwise the button reads "Prepare again" and fetches afresh. (src: frontend/src/api/passkeys.ts#prepareRegistration) (src: frontend/src/api/passkeys.ts#registrationUsable) (src: frontend/src/api/passkeys.ts#REGISTRATION_MAX_AGE_MS) (src: frontend/src/api/client.ts#rotationCount) (src: frontend/src/api/client.ts#proofsAnswered) (src: frontend/src/pages/AccountPage.tsx#PasskeySection) (test: frontend/src/api/passkeys.test.ts#"prepareRegistration asks the server for options and does not touch the browser") (test: frontend/src/api/passkeys.test.ts#"registrationUsable: fresh, too old, and after a session-rotating call in this tab") (test: frontend/src/pages/account-passkey-after-step-up.test.tsx#"after a step-up it fetches the options once, and the click creates the key before anything is awaited") (test: frontend/src/pages/account-passkey-after-step-up.test.tsx#"options older than the challenge allows are not used: the button prepares again, and the next click adds") (test: frontend/src/pages/account-passkey-after-step-up.test.tsx#"still starts inside the click, and a finished add ends in the list")
 
 ## Edge cases
 
 1. A machine credential that reaches `POST /me/reauth`: `403 session_required`. (test: backend/internal/server/stepup_reauth_test.go#TestReauth_Password_MachineCredentialIsSessionRequired)
-2. A half-signed-in session at `POST /me/reauth`: refused by `RequireMFA`, told to
-   finish signing in. (test: backend/internal/server/stepup_reauth_test.go#TestReauth_Password_HalfSignedInIsMFARequired)
+2. A half-signed-in session at `POST /me/reauth`: refused by `RequireMFA` with
+   `403 mfa_required`, told to finish signing in. (test: backend/internal/server/stepup_reauth_test.go#TestReauth_Password_HalfSignedInIsMFARequired)
 3. An OIDC `?reauth=1` callback whose ID token has no `auth_time`: refused
    `reauth_not_proved`, the existing session kept. (test: backend/internal/server/stepup_sso_test.go#TestOIDCReauth_MissingAuthTimeRefused)
 4. An ordinary (not `reauth=1`) OIDC sign-in with an old `auth_time`: it signs in,
@@ -200,6 +266,27 @@ general ([[oidc]], [[saml]]); the settings that are step-up keys ([[settings-key
 6. A proof 3 hours in the future (a bad clock): not a proof. (test: backend/internal/middleware/reauth_test.go#TestRecentAuth_Window)
 7. `PATCH /admin/users/{id}` with `disabled: false` on an account that is already
    enabled: asks nothing and writes nothing. (test: backend/internal/server/handler_admin_users_stepup_test.go#TestAdminUserPatch_DisabledFalseOnAnEnabledAccountWritesNothing)
+8. No session at `POST /me/reauth`: `401 unauthorized`. (test: backend/internal/server/stepup_reauth_test.go#TestReauth_RequiresASession)
+9. `PATCH /me/password` with the right current password while the `saml_enabled` read
+   fails: `SAMLEnabled` reads the failure as off, so a staff or requester account is
+   treated as one that may use a password even when "Require SAML for staff and users"
+   is on, and the change sets `ProvedAt` to now. `POST /me/reauth` answers the same
+   fault `500` (rule 15). (src: backend/internal/server/handler_me.go#Server.handleChangePassword) (src: backend/internal/domain/admin/service.go#Service.SAMLEnabled)
+
+   > [!question] No test pins this.
+
+10. `GET /me` while the `saml_enabled` read fails: the failure is read as off, so
+    `reauth_methods` can list `password` for a staff or requester account under
+    "Require SAML for staff and users", and a `POST /me/reauth` from the dialog then
+    meets the same fault as `500`. (src: backend/internal/server/handler_reauth.go#Server.reauthMethods) (src: backend/internal/domain/admin/service.go#Service.SAMLEnabled)
+
+    > [!question] No test pins this.
+
+11. A stale session's `PATCH /admin/webhooks/{id}` that changes only the events, switches
+    the hook off, or sends the stored address: `200`, no proof asked. (test: backend/internal/server/handler_webhook_session_only_test.go#TestWebhook_URLChangeAsksForFreshProof)
+12. A stale session's `PATCH /admin/settings` that names a step-up key beside an unknown
+    or read-only key: `400 unknown_setting` or `400 readonly_setting`, before the proof
+    is asked for. (test: backend/internal/server/handler_admin_settings_policy_test.go#TestSettingsPatch_StepUpKeysAsk)
 
 ## Flows
 
@@ -237,13 +324,14 @@ presses the button again on return. (src: frontend/src/api/client.ts#api) (src: 
 | GET | `/api/v1/auth/saml/login?reauth=1` | `samlLogin` (src: docs/api/openapi.yaml#samlLogin) | public; see [[saml]] |
 
 The always-ask and conditional routes are listed in rules 9 and 12 to 14, with their
-capability cells in [[route-map]] and [[capability-table]]. In OpenAPI they carry
-`x-ghd-step-up: always` or `conditional`, which `TestOpenAPISpec_AuthMatchesRouter`
-holds to the table, according to DESIGN.md. (spec: DESIGN.md, section "Routes: one table of who may call what")
+capability cells in [[route-map]] and [[capability-table]]. (spec: DESIGN.md, section "Routes: one table of who may call what")
 
 The OpenAPI document carries 21 operation-level `x-ghd-step-up: always` marks and 3
-`conditional` marks. `TestOpenAPISpec_AuthMatchesRouter` compares each operation's mark
-with the route policy and with the measured probe. (test: backend/internal/server/openapi_spec_test.go#TestOpenAPISpec_AuthMatchesRouter) The
+`conditional` marks (counted at the operation's indent; the string also appears in
+descriptions). `TestOpenAPISpec_AuthMatchesRouter` requires `always` where the router
+refuses a stale session, `conditional` where the route-policy row says so, no mark
+anywhere else, and the word `reauth_required` in the `403` description of every marked
+operation. (test: backend/internal/server/openapi_spec_test.go#TestOpenAPISpec_AuthMatchesRouter) The
 step-up routes' operationIds are left for [[route-map]].
 
 ### MCP tools
@@ -286,19 +374,12 @@ their own entries; see [[audit]].
   is another administrator or `server unlock <email>`. (spec: DESIGN.md, section "Fresh proof for actions that make credentials (C-02)")
 - The decision record is [[adr-0010-fresh-proof-for-credentials]].
 
-> [!question] DESIGN.md says "Actions that only remove someone else's access never
-> ask: incident response must not wait for a prompt", yet its own list of always-ask
-> routes, and the code, include three routes that only remove access: the three
-> administrator deletes of connections (`DELETE /admin/connections`, `DELETE
-> /admin/users/{id}/connections`, `DELETE /admin/users/{id}/connections/{grantId}`).
-> The two passkey deletes (`DELETE /admin/users/{id}/passkeys/{credId}` and `DELETE
-> /me/passkeys/{id}`) remove a way to sign in, which DESIGN.md's rule names, so they are
-> inside the rule as written. Disabling an account does not ask. The code follows the
-> list, not the sentence. (spec: DESIGN.md, section "Fresh proof for actions that make credentials (C-02)") (src: backend/internal/server/routes.go#Server.adminRouter)
-
-> [!question] DESIGN.md names `409 no_password` but not `403 password_not_allowed`,
-> which `POST /me/reauth` answers where sign-in refuses a password. The code's answer
-> is stated in rule 15.
+> [!question] DESIGN.md says: "Actions that only remove someone else's access never
+> ask: incident response must not wait for a prompt." The same section's list of
+> routes that always ask names "the three administrator deletes of connections
+> (`DELETE /admin/connections`, `DELETE /admin/users/{id}/connections` and
+> `DELETE /admin/users/{id}/connections/{grantId}`)", and the code wraps each of the
+> three in `RequireRecentAuth` in `routes.go`. (spec: DESIGN.md, section "Fresh proof for actions that make credentials (C-02)") (src: backend/internal/server/routes.go#Server.adminRouter)
 
 ## Tests that pin it
 
@@ -308,6 +389,10 @@ their own entries; see [[audit]].
 - `backend/internal/server/route_rules_test.go#TestRoutes_AlwaysAskForAFreshProof`: seventeen of the twenty-one always-ask routes refuse a stale session; the other four have their own tests (rule 9).
 - `backend/internal/server/stepup_signin_test.go#TestProvedAt_EnrolmentNeverRefreshesIt`: enrolment is not a proof.
 - `backend/internal/server/stepup_sso_test.go#TestOIDCReauth_FreshAuthTimeProves`: a fresh provider time proves.
+- `backend/internal/server/signin_policy_fault_test.go#TestReauth_AnUnreadableSAMLSwitchIs500`: an unreadable `saml_enabled` at `POST /me/reauth` is `500 internal_error` and writes no session.
+- `backend/internal/server/handler_webhook_race_test.go#TestWebhookUpdate_IsBuiltOnTheLockedRow`: the webhook step-up is decided again on the locked row.
+- `backend/internal/server/handler_admin_settings_policy_test.go#TestSettingsPatch_StepUpKeysAsk`: every step-up settings key asks, and nothing beside it is written.
+- `frontend/src/api/client.reauth.test.ts` and `frontend/src/pages/account-passkey-after-step-up.test.tsx`: the client's retry and the passkey add after a proof (rules 21 and 22), including the case `after "Confirm it's you" the options are held: create waits for the click, then runs once with the resent options`.
 
 ## Rebuild checklist
 
@@ -322,8 +407,12 @@ their own entries; see [[audit]].
 - [ ] C9 [[adr-0010-fresh-proof-for-credentials]] linked
 - [ ] C10 open questions flagged
 - [ ] C11 windows, setters, routes and refusal codes stated here
-- [ ] A rebuild answers: a 16-minute-old proof gets `403 reauth_required`; a key gets `403 session_required`; enrolment does not refresh the proof; `?reauth=1` with a stale provider time is refused and the session kept
+- [ ] A rebuild answers: a 16-minute-old proof gets `403 reauth_required`; an administrator's key gets `403 session_required`; enrolment does not refresh the proof; `?reauth=1` with a stale provider time is refused and the session kept
 
 ## Open questions
 
-> [!question] See the two callouts under Security notes.
+- Open: the DESIGN.md disagreement on the administrator's deletes of connections,
+  recorded in Security notes.
+- Open: edge cases 9 and 10 (a failed `saml_enabled` read taken as off by
+  `PATCH /me/password` and `GET /me`, where `POST /me/reauth` answers `500`) are
+  pinned by no test.

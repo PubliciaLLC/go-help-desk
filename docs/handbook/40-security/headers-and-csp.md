@@ -4,11 +4,13 @@ type: note
 area: security
 owner_area: security
 status: draft
-verified_at: 886631b18f9ba3a9c5a949dc7a1539b284799d34
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/server/security_headers.go
   - backend/internal/server/spa.go
+  - backend/internal/server/rootmux.go
+  - backend/internal/ui/restricted.go
   - backend/internal/server/oauth_server.go
   - backend/internal/server/handler_logo.go
   - backend/internal/server/handler_site_icon.go
@@ -105,7 +107,8 @@ Not applicable: headers read and write no table.
    build assets get no `Cache-Control` from the SPA handler (plain file serving). (src: backend/internal/server/handler_site_icon.go#Server.handleServeManifest) (src: backend/internal/server/spa.go#SPAHandler.ServeHTTP) (src: backend/internal/server/connections.go#oauthError) (src: backend/internal/server/oauth_authorize.go#Server.handleConnectionAuthorize) (src: backend/internal/server/oauth_revoke.go#Server.handleConnectionRevoke) (src: backend/internal/server/handler_logo.go#Server.handleServeLogo) (src: backend/internal/server/handler_site_icon.go#Server.handleServeSiteIcon) (src: backend/internal/server/handler_attachments.go#Server.handleDownloadAttachment) (src: backend/internal/server/handler_oauth_token.go#Server.handleOAuthToken) (src: backend/internal/server/oauth_metadata.go#oauthJSON) (src: backend/internal/server/spa.go#SPAHandler.serveShell) (test: backend/internal/server/request_policy_test.go#TestSecurityHeaders_LogoKeepsItsCache) (test: backend/internal/server/request_policy_test.go#TestSecurityHeaders_AttachmentIsPrivateNoCache)
 9. The OAuth router sends `Access-Control-Allow-Origin: *` (never with credentials)
    and `Access-Control-Expose-Headers: Retry-After, WWW-Authenticate` on every path
-   except the authorize endpoint, and answers a preflight `OPTIONS` with `204`,
+   except the authorize endpoint (`/oauth/authorize`, with or without a trailing slash),
+   and answers a preflight `OPTIONS` with `204`,
    `GET, POST`, `Content-Type, Authorization, MCP-Protocol-Version` and a 600-second
    max age. No other stack sends CORS headers. (src: backend/internal/server/oauth_server.go#oauthCORS) (test: backend/internal/server/oauth_review_test.go#TestOAuthCORS_NotOnTheRealMCPChain)
 
@@ -140,14 +143,30 @@ Not applicable: headers read and write no table.
     a sibling of `dist/` is not served; a bad percent escape is `400`). Counted by
     listing `frontend/e2e-csp/`. (test: frontend/e2e-csp/csp-server-traversal.spec.ts#"a malformed percent escape is answered 400 and the server keeps serving")
 
-> [!question] No workflow in `.github/workflows/` runs `test:e2e:csp` or
-> `playwright.csp.config.ts`; the CI frontend job runs `npm test` and `npm run
-> test:e2e` (the main `e2e/` suite). The CSP suite is run by hand. DESIGN.md calls it a
-> pin (`frontend/e2e-csp`); the Go test in rule 15 is the only part that runs in CI.
-> This holds at the pinned sha and at 886631b1 (after the sharded CI change #722 and S1):
-> grep of `.github/` at both for `e2e:csp`, `e2e-csp` and `playwright.csp`
-> finds nothing. Checked by grep over the repository for `e2e:csp`, `e2e-csp` and
-> `playwright.csp`. (src: .github/workflows/ci.yml:79)
+The CI pipeline does not run this suite. The frontend job in the CI workflow runs
+`npm run test:e2e` (the main `e2e/` suite). No workflow file in `.github/workflows/`
+names `e2e:csp`, `e2e-csp` or `playwright.csp`, so the CSP suite runs only when someone
+starts `npm run test:e2e:csp` by hand. The Go test in rule 15 is the only part of the CSP
+proof that CI runs. (src: .github/workflows/ci.yml:80) (src: frontend/package.json:14)
+
+### What the SPA handler never serves
+
+17. The SPA handler answers `404 Not Found` for a path that starts with `/api/`, `/mcp/`,
+    `/oauth/` or `/.well-known/`, so those prefixes never fall back to the app shell. The
+    root mux sends those prefixes to their own handlers first. (The bare `/mcp` is not in
+    this list: the root mux registers it on the MCP handler.) The SPA's `/api/` and `/mcp/`
+    answers are pinned by `TestShell_WhichResponsesAreRendered` (test: backend/internal/server/spa_shell_test.go#TestShell_WhichResponsesAreRendered); no test pins the SPA's answer for `/oauth/` or `/.well-known/`.
+    (src: backend/internal/server/spa.go#SPAHandler.ServeHTTP) (src: backend/internal/server/rootmux.go#NewRootMux)
+
+18. The SPA handler answers `404 Not Found` for any request path that has an element
+    starting with `.` (a dotfile or a dot directory, such as `/.env` or `/.git/config`)
+    or whose last element `ui.RestrictedFile` refuses. That check runs before the
+    fallback to `index.html`, so a restricted file that exists is not served and does not
+    get the shell either. `RestrictedFile` refuses the extensions `.env`, `.pem`, `.key`,
+    `.crt`, `.p12`, `.pfx`, `.sql`, `.db`, `.sqlite`, `.sqlite3`, `.bak`, `.log`, `.map`, `.zip`
+    and `.gz`, compared in lower case; the names `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, `dockerfile`,
+    `.htpasswd`, `compose.yml` and `compose.yaml` (compared in lower case); and any
+    `docker-compose*.yml` or `docker-compose*.yaml` file. (src: backend/internal/server/spa.go#restrictedRequest) (src: backend/internal/ui/restricted.go#RestrictedFile) (test: backend/internal/server/spa_restricted_test.go#TestSPAHandler_RefusesRestrictedPaths) (test: backend/internal/ui/restricted_test.go#TestBadEmbedPathCatchesRestrictedNames)
 
 ## Edge cases
 
@@ -221,6 +240,8 @@ Not applicable: headers raise no events.
 - `backend/internal/server/security_headers_worker_test.go#TestFrontendCSPServerCopiesTheRealPolicy`: the e2e server's copy (DB-free).
 - `backend/internal/server/security_headers_everywhere_test.go#TestSPAHandler_CarriesTheSecurityHeaders`: the SPA shell (DB-free).
 - `backend/internal/server/request_policy_test.go#TestSecurityHeaders_HSTSOnlyForHTTPS`: HSTS on every stack.
+- `backend/internal/server/spa_restricted_test.go#TestSPAHandler_RefusesRestrictedPaths`: dotfiles, dot directories, encoded traversal, restricted extensions and the source map get `404` with the headers and none of the file bytes (DB-free).
+- `backend/internal/ui/restricted_test.go#TestEmbeddedFilesAreServable`, `#TestBadEmbedPathCatchesRestrictedNames` and `#TestBadPathsFindsEachBadName`: no embedded file is a restricted name (DB-free).
 
 ## Rebuild checklist
 
@@ -239,9 +260,4 @@ Not applicable: headers raise no events.
 
 ## Open questions
 
-> [!question] DESIGN.md's "Other protections" section says `no-store` is set on every
-> `/api/` and `/mcp` response whose handler did not choose otherwise. The code also sets it
-> on `/oauth/` (`noStorePath`), as DESIGN.md's "One request policy" section does. The code
-> follows the later section. (spec: DESIGN.md, section "Other protections") (src: backend/internal/server/security_headers.go#noStorePath)
-
-> [!question] See the callout under rule 16 (the CSP suite is not in CI).
+> [!question] DESIGN.md's section "Other protections" says: "Since the 1.3.0 hardening, also `Cache-Control: no-store` on every `/api/` and `/mcp` response whose handler did not choose its own (the logo keeps five minutes; attachment downloads send `private, no-cache`)". DESIGN.md's section "One request policy" says: "`Cache-Control: no-store` on every `/api/`, `/mcp` and `/oauth/` response unless the handler sets its own". The code sets it when the path starts with `/api/` or `/oauth/`, or is `/mcp` or starts with `/mcp/` (`noStorePath`). Which list is meant? (spec: DESIGN.md, section "Other protections") (spec: DESIGN.md, section "One request policy") (src: backend/internal/server/security_headers.go#noStorePath)
