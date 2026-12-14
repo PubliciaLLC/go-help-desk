@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -24,7 +25,8 @@ type cannedResponseBody struct {
 func (s *Server) handleAdminListCannedResponses(w http.ResponseWriter, r *http.Request) {
 	crs, err := s.cannedResponses.List(r.Context())
 	if err != nil {
-		Error(w, http.StatusInternalServerError, "list_failed", err.Error())
+		slog.ErrorContext(r.Context(), "listing canned responses failed", "error", err)
+		Error(w, http.StatusInternalServerError, "list_failed", "an internal error occurred")
 		return
 	}
 	JSON(w, http.StatusOK, crs)
@@ -91,7 +93,8 @@ func (s *Server) handleAdminDeleteCannedResponse(w http.ResponseWriter, r *http.
 			handleError(w, err)
 			return
 		}
-		Error(w, http.StatusInternalServerError, "delete_failed", err.Error())
+		slog.ErrorContext(r.Context(), "deleting canned response failed", "error", err)
+		Error(w, http.StatusInternalServerError, "delete_failed", "an internal error occurred")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -110,7 +113,8 @@ func (s *Server) handleListTicketCannedResponses(w http.ResponseWriter, r *http.
 	}
 	crs, err := s.cannedResponses.Available(r.Context(), t.CategoryID, t.TypeID)
 	if err != nil {
-		Error(w, http.StatusInternalServerError, "list_failed", err.Error())
+		slog.ErrorContext(r.Context(), "listing ticket canned responses failed", "error", err)
+		Error(w, http.StatusInternalServerError, "list_failed", "an internal error occurred")
 		return
 	}
 	JSON(w, http.StatusOK, crs)
