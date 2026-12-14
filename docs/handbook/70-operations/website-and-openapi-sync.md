@@ -72,7 +72,7 @@ Not applicable: the workflow writes files to the site branch, not to any databas
 ## Edge cases
 
 1. A push to a branch other than the source, for example `main` while the source is `v1.3.0-beta`: the workflow starts (if the paths match) and the gate skips it with a notice. (src: .github/workflows/site-openapi.yml:96)
-2. A source branch whose name does not match `main` or `v[0-9]*-beta` never starts the workflow on a push, because the `on.push.branches` filter is checked before the gate. Only a manual run can then publish. (src: .github/workflows/site-openapi.yml:45)
+2. A source branch whose name does not match `main` or `v[0-9]*-beta` never starts the workflow on a push, because the `on.push.branches` filter is checked before the gate. A manual run on that branch can then publish. So can a release tag `v<line>.<n>` cut on it, when the branch name starts `v<major>.<minor>.` (rule 4): the tag trigger has no branch filter. (src: .github/workflows/site-openapi.yml:45)
 3. A pre-release tag `v1.3.0-rc.1` never starts the workflow, because the tag filter excludes `v*-*`; if it did start (a manual run on the tag), the gate skips it. (src: .github/workflows/site-openapi.yml:48) (src: .github/workflows/site-openapi.yml:100)
 4. A tag `v1.2.1` on a 1.3 source: skipped, because it does not start with `v1.3.`. A tag `v1.30.1` is skipped for the same reason (the prefix ends in a dot). (src: .github/workflows/site-openapi.yml:108) (src: .github/workflows/site-openapi.yml:109)
 5. A release tag whose commit is not on the source branch: skipped with `cut release tags on the release branch`. (src: .github/workflows/site-openapi.yml:118)
