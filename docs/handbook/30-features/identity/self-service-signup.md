@@ -80,7 +80,7 @@ Migrations: `000011` creates the table with a `password_hash`, a `display_name` 
 23. The pending row of an expired link is not removed. Nothing sweeps the table: the only delete is the one in Verify. (src: backend/internal/domain/registration/service.go#Service.Verify) (src: backend/queries/pending_registrations.sql:34)
 24. The verify step does not check the domain list again. The list is checked when the request is made, so a link mailed before the list was narrowed still creates an account when it is used. (`Service.Verify` never reads `allowed_email_domains`.) (src: backend/internal/domain/registration/service.go#Service.Verify) (src: backend/internal/domain/registration/service.go#Service.Register)
 25. A signup request ignores any `password` and `display_name` the client sends. Both are declared in the body and not used. (src: backend/internal/server/handler_signup.go#Server.handleSignup) (test: backend/internal/server/handler_signup_verify_test.go#TestSignup_PasswordIsChosenAtVerificationNotAtSignup)
-26. A successful verify converts the copy-recipient rows of the verified address into the new account, through `convertCopies` with `ticket.ConvertedBySignup`. The conversion runs after the session is written; OIDC (rule 36 of [[oidc]]) and SAML (rule 45 of [[saml]]) run it before the session. `convertCopies` never fails the proof: a failure is logged. See [[copy-recipients]]. (src: backend/internal/server/handler_signup.go#Server.handleVerifyEmail) (src: backend/internal/server/handler_proof_convert.go#Server.convertCopies) (test: backend/internal/server/handler_proof_conversion_test.go#TestVerifyEmail_Converts)
+26. A successful verify converts the copy-recipient rows of the verified address into the new account, through `convertCopies` with `ticket.ConvertedBySignup`. The conversion runs after the session is written; OIDC (rule 38 of [[oidc]]) and SAML (rule 45 of [[saml]]) run it before the session. `convertCopies` never fails the proof: a failure is logged. See [[copy-recipients]]. (src: backend/internal/server/handler_signup.go#Server.handleVerifyEmail) (src: backend/internal/server/handler_proof_convert.go#Server.convertCopies) (test: backend/internal/server/handler_proof_conversion_test.go#TestVerifyEmail_Converts)
 
 ## Edge cases
 
@@ -92,8 +92,6 @@ Migrations: `000011` creates the table with a `password_hash`, a `display_name` 
 6. A pending row that expires and is never used stays in the table. (src: backend/queries/pending_registrations.sql:34) (see rule 23)
 
 > [!question] No test pins this.
-
-Turning `self_signup_enabled` on while email is off is refused by the settings path, not by this chapter. See [[settings-keys#self_signup_enabled]].
 
 ## Flows
 
@@ -196,7 +194,7 @@ Environment variables: `BASE_URL` for the link, and `AUTH_RATE_LIMIT_PER_MINUTE`
 
 ## Open questions
 
-> [!question] The comment on `ErrNotFound` in `registration/service.go` says a pending registration is "swept after expiry". The code has no sweep: the only delete is the one in Verify, and an expired row stays until the address signs up again or verifies. See [[data-identity-and-sessions#pending_registrations]].
+> [!question] The comment on `ErrNotFound` in `registration/service.go` reads in full: "ErrNotFound is a pending registration that no longer exists: verified, replaced by a later signup for the same address, or swept after expiry." The code has no sweep: the only delete is the one in Verify, and an expired row stays until the address signs up again or verifies. See [[data-identity-and-sessions#pending_registrations]].
 
-> [!question] The verify step checks the password's length in bytes (`len`), and DESIGN.md says "under 8 characters" and "over 72 bytes". The code counts bytes for both limits, so a seven-character password with an accented letter may pass the length check. Which unit is intended?
+> [!question] DESIGN.md, section "Self-Service Signup (Optional, Off by Default)", the "The display name and password are chosen at verification" bullet, says: "`400 password_too_short` for a password under 8 characters and `400 password_too_long` for one over 72 bytes". The code's `user.ValidatePassword`, which the verify step calls, reads `if len(plain) < MinPasswordLength { return ErrPasswordTooShort }` and `if len(plain) > MaxPasswordLength { return ErrPasswordTooLong }`: `len` counts bytes for both limits, and `ErrPasswordTooShort` reads "password must be at least %d characters". A seven-character password with one accented letter is eight bytes and passes the minimum. Which unit is intended for the minimum?
 
