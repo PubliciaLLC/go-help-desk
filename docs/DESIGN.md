@@ -1374,8 +1374,10 @@ they attempt answers `403` (owner default, R0 Q1).
   no settings row for it (no data step), and a stored value is always kept. The post-upgrade wizard (1.3.0) gains a step for it. **The guest position (owner, O6, D3).** Guests have three positions:
 "Guest submission" (`guest_submission_enabled`), "Copy recipients only" and
 "Off". "Copy recipients only" writes `guest_submission_enabled` false and
-`guest_cc_enabled` true. Submission implies CC links; a CC's link on a guest's
-ticket needs submission, and a CC's link on an account's ticket needs neither.
+`guest_cc_enabled` true. Submission implies CC links. A CC, by its link or signed
+in, reaches a guest's ticket only in Guest submission, and an account's ticket in
+Copy recipients only or Guest submission; in Off it reaches no ticket
+(`viewer.CopyReach`, one rule for links, sessions, lists and mail).
 `guest_cc_enabled` is validated like `guest_submission_enabled`, is in the
 viewer snapshot (`server/viewer.go`), and is in `/site`. `ticket_cc_attachments_enabled`
 (S8) is validated the same way and is in the viewer snapshot and `/site` too; the
@@ -1391,7 +1393,7 @@ submission and do not move to the position. Off:
   guest copies, only staff copy). Staff can still add a copy that holds an
   account in this position, and an address with no account is `422
   cc_needs_account` for them. No CC mail
-  is queued and queued CC mail is dropped at send, CC access and CC links are
+  is queued (to a linked or an email-only CC) and queued CC mail is dropped at send, CC access, signed in or by link, and CC links are
   **suspended** (a CC is a stranger to the ticket again), and the rows are
   **kept**; staff can still list and remove them, and the requester's and CC's
   card is hidden. `GET /site` carries `ticket_cc_enabled` and
@@ -1536,7 +1538,7 @@ A `q` or `requester` that is not valid UTF-8 or holds a NUL is `400 bad_request`
 | `sla` | `breached` or `at_risk`, the same buckets the list's indicator shows. `400` while SLA tracking is off, so an empty list is never mistaken for "nothing is breached" | staff and admin |
 | `held_by` | who personally holds the ticket, relative to the caller: `nobody` (no assignee user), `me` (the caller is the assignee user) or `others` (an assignee user who is not the caller). One value. Applies on every queue; it is how the three filters of **My Group's Tickets** are sent (see **Ticket list views**) | staff and admin |
 | `awaiting_reply` | `true` or `false` (absent and `false` are the same): the ticket is not Resolved or Closed and the newest public message is the requester's side, so it is waiting for the help desk. It reads the current role of the newest public reply's author, which a requester is never sent, so a requester sending it is `403` (see **Awaiting reply: the new list filter** under **Dashboard**, #675) | staff and admin |
-| `relation` | `all`, `mine` or `cc` (absent means `mine`): the tickets the caller is the requester of, a linked CC of, or both (#696, see Ticket CC recipients → Where a signed-in CC finds the ticket). Any other value is `400`. `cc` and `all` add CC tickets only while `ticket_cc_enabled` is on | requesters in a signed-in session; `400` from staff and administrators for any value, `403 session_required` for `all` or `cc` from an API key or OAuth client |
+| `relation` | `all`, `mine` or `cc` (absent means `mine`): the tickets the caller is the requester of, a linked CC of, or both (#696, see Ticket CC recipients → Where a signed-in CC finds the ticket). Any other value is `400`. `cc` and `all` add only the CC tickets the caller's copy reaches (`ticket_cc_enabled` on, not in Off, and a guest's ticket only in Guest submission) | requesters in a signed-in session; `400` from staff and administrators for any value, `403 session_required` for `all` or `cc` from an API key or OAuth client |
 
 **A requester may filter or sort only on what they are sent.** A requester's tickets go through the allowed list (see **What a requester sees of a ticket**). Filtering or sorting on a field they are never sent would read it: narrowing `updated_after` step by step would show the minute staff last touched a ticket. So a filter outside the list above's "everyone" rows is `403 forbidden` ("<param> is not available to requesters"), and a test holds each rule to the allowed list.
 
