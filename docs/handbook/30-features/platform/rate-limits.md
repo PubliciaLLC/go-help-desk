@@ -306,10 +306,6 @@ call sites on `s.loginLimiter` (`grep -rn loginLimiter backend/internal/server |
 `authmw.ClientAddr(r)` call expressions outside tests (`grep -rn "authmw\.ClientAddr(" backend/internal backend/cmd | grep -v _test.go | wc -l`).
 No database-backed test was run for this note; the middleware and config tests, which need none, passed.
 
-> [!question] DESIGN.md's table writes the sign-in key as `auth:login:<email>`. The code stores `auth:login:` plus the SHA-256 hex of the trimmed, lower-cased address (`loginRateKey`), so no address is stored.
-
-> [!question] [[adr-0011-rate-limits-in-database]] says the OAuth endpoints answer `429 temporarily_unavailable` when a limit is spent. `GET /oauth/authorize` redirects to `/connect?error=rate_limited` instead.
-
 > [!question] DESIGN.md (C-05) says the address is decided by one middleware "first in `buildRouter` and in `ProtectMCP`", with "twelve callers today" of `authmw.ClientAddr`. The code installs it in a third place, `OAuthHandler`, and has twelve call expressions outside tests, one in each of twelve functions: `handleGuestCreateTicket`, `handleGuestFields`, `handleGuestFollowUp`, `handleGuestResend`, `handleGuestAddCC`, `forgotPasswordKey`, `handleResetPassword`, `oauthLimitKey`, `countFailedSignIn`, `handleSignup`, `handleLookupVerification`, `handleVerifyEmail`.
 
 > [!question] DESIGN.md's table lists the guest form and the guest form field lookup (`GET /guest/fields`) as separate budgets, and does not say that `POST /guest/follow-up` shares the guest form's key. The code charges `POST /guest/tickets` and `POST /guest/follow-up` to one key (`guest-submit`), and `GET /guest/fields` to its own (`guest-fields`). Worth saying in DESIGN.
