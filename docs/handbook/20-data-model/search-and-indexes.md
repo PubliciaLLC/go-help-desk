@@ -314,6 +314,7 @@ One unique index on the primary key of each of these 47 tables: `api_keys`, `att
 | `webauthn_credentials_user_id_idx` | `webauthn_credentials` | `btree (user_id)` | 000029 |
 | `webhook_deliveries_hook_idx` | `webhook_deliveries` | `btree (webhook_id, created_at DESC, id DESC)` | 000037 |
 
+The `ticket_ccs` indexes and `ticket_replies_cc_id` belong to a ticket's copy recipients; the feature is described in [[copy-recipients]].
 
 ## Query file map
 
