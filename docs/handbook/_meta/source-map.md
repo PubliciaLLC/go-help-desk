@@ -169,7 +169,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/domain/**` | [[layering-and-dependencies]] |
 | `backend/internal/domain/admin/**` | [[data-instance-and-misc]], [[pkg-admin]] |
 | `backend/internal/domain/admin/service.go` | [[adr-0014-fail-closed-defaults]], [[adr-0026-audit-access-retention-provenance]], [[attachment-reputation]], [[attachment-scanning]], [[attachment-upload-and-storage]], [[copy-recipients]], [[groups-and-scope]], [[mcp-server]], [[passkey-required-roles]], [[saml]], [[secrets-and-crypto]], [[self-service-signup]], [[settings-keys]], [[settings]], [[ticket-model-and-statuses]], [[viewer-layer]] |
-| `backend/internal/domain/admin/settings.go` | [[adr-0019-settings-one-table]], [[adr-0026-audit-access-retention-provenance]], [[adr-0027-outbound-address-checks]], [[api-keys]], [[attachment-reputation]], [[attachment-scanning]], [[attachment-upload-and-storage]], [[copy-recipients]], [[oidc]], [[passkey-required-roles]], [[secrets-and-crypto]], [[settings-keys]], [[settings]] |
+| `backend/internal/domain/admin/settings.go` | [[adr-0019-settings-one-table]], [[adr-0026-audit-access-retention-provenance]], [[adr-0027-outbound-address-checks]], [[api-keys]], [[attachment-reputation]], [[attachment-scanning]], [[attachment-upload-and-storage]], [[copy-recipients]], [[oidc]], [[passkey-required-roles]], [[secrets-and-crypto]], [[settings-keys]], [[settings-shell-and-drafts]], [[settings]] |
 | `backend/internal/domain/attachment/**` | [[attachment-upload-and-storage]], [[pkg-attachment]] |
 | `backend/internal/domain/attachment/detect.go` | [[data-attachments]] |
 | `backend/internal/domain/attachment/hash.go` | [[data-attachments]] |
@@ -321,7 +321,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/server/handler_admin_groups.go` | [[cti-linked-groups]], [[groups-and-scope]] |
 | `backend/internal/server/handler_admin_passkeys.go` | [[passkeys]], [[users-and-user-management]] |
 | `backend/internal/server/handler_admin_plugins.go` | [[plugins-stub]], [[product-and-scope]] |
-| `backend/internal/server/handler_admin_settings.go` | [[adr-0010-fresh-proof-for-credentials]], [[adr-0019-settings-one-table]], [[attachment-reputation]], [[attachment-scanning]], [[copy-recipients]], [[cti-linked-groups]], [[groups-and-scope]], [[idp-lockout-guard]], [[passkey-required-roles]], [[settings-keys]], [[settings]], [[ticket-model-and-statuses]], [[update-check]] |
+| `backend/internal/server/handler_admin_settings.go` | [[adr-0010-fresh-proof-for-credentials]], [[adr-0019-settings-one-table]], [[attachment-reputation]], [[attachment-scanning]], [[copy-recipients]], [[cti-linked-groups]], [[groups-and-scope]], [[idp-lockout-guard]], [[passkey-required-roles]], [[settings-keys]], [[settings-shell-and-drafts]], [[settings]], [[ticket-model-and-statuses]], [[update-check]] |
 | `backend/internal/server/handler_admin_settings_connections.go` | [[mcp-connections]], [[settings-keys]] |
 | `backend/internal/server/handler_admin_sso.go` | [[idp-lockout-guard]], [[oidc]], [[saml]] |
 | `backend/internal/server/handler_admin_sso_guard.go` | [[accepted-risks]], [[adr-0027-outbound-address-checks]], [[adr-0029-last-admin-credential-guard]], [[idp-lockout-guard]], [[saml]] |
@@ -356,7 +356,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/server/handler_reports.go` | [[kpi-reports]] |
 | `backend/internal/server/handler_setup.go` | [[local-auth-and-passwords]], [[secrets-and-crypto]], [[setup-and-first-run]] |
 | `backend/internal/server/handler_signup.go` | [[self-service-signup]] |
-| `backend/internal/server/handler_site_icon.go` | [[branding-and-site-icon]], [[headers-and-csp]], [[xss-and-content]] |
+| `backend/internal/server/handler_site_icon.go` | [[branding-and-site-icon]], [[frontend-architecture]], [[headers-and-csp]], [[xss-and-content]] |
 | `backend/internal/server/handler_sla.go` | [[sla-tracking]] |
 | `backend/internal/server/handler_tags.go` | [[tags]] |
 | `backend/internal/server/handler_tickets.go` | [[adr-0002-close-skips-transition-check]], [[adr-0022-replies-append-only]], [[api-conventions]], [[copy-recipients]], [[cti-classification]], [[cti-linked-groups]], [[follow-ups-and-linked-tickets]], [[followers-and-activity]], [[mcp-server]], [[requester-view-and-visibility]], [[ticket-lifecycle]], [[ticket-list-views-and-filters]], [[ticket-model-and-statuses]], [[ticket-search]], [[ticket-submission-by-role]] |
@@ -399,7 +399,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/server/recover.go` | [[api-conventions]], [[errors-and-envelope]], [[request-lifecycle]] |
 | `backend/internal/server/reputation.go` | [[adr-0030-circl-known-malicious-unread]], [[attachment-reputation]], [[data-attachments]], [[pkg-reputation]] |
 | `backend/internal/server/respond.go` | [[adr-0011-rate-limits-in-database]], [[adr-0018-one-request-policy]], [[api-conventions]], [[capability-table]], [[error-codes]], [[errors-and-envelope]], [[follow-ups-and-linked-tickets]], [[local-auth-and-passwords]], [[oauth-clients-and-service-users]], [[rate-limits]], [[request-lifecycle]], [[request-policy]], [[ticket-lifecycle]], [[ticket-model-and-statuses]] |
-| `backend/internal/server/rootmux.go` | [[api-conventions]], [[headers-and-csp]], [[mcp-connections]], [[mcp-server]], [[product-and-scope]], [[rebuild-guide]], [[request-lifecycle]], [[route-map]], [[system-context]], [[threat-model]] |
+| `backend/internal/server/rootmux.go` | [[api-conventions]], [[frontend-architecture]], [[headers-and-csp]], [[mcp-connections]], [[mcp-server]], [[product-and-scope]], [[rebuild-guide]], [[request-lifecycle]], [[route-map]], [[system-context]], [[threat-model]] |
 | `backend/internal/server/route_policy_test.go` | [[adr-0017-route-policy-table]], [[auth-methods-and-scopes]], [[parity-harness]], [[route-map]] |
 | `backend/internal/server/routes.go` | [[adr-0010-fresh-proof-for-credentials]], [[adr-0017-route-policy-table]], [[adr-0021-mcp-connections-oauth-pkce]], [[adr-0022-replies-append-only]], [[adr-0026-audit-access-retention-provenance]], [[adr-0029-last-admin-credential-guard]], [[api-keys]], [[attachment-download-only]], [[attachment-upload-and-storage]], [[authn-overview]], [[fresh-proof-reauth]], [[mfa-totp]], [[oauth-clients-and-service-users]], [[passkeys]], [[request-lifecycle]], [[requester-view-and-visibility]], [[route-map]], [[self-service-signup]], [[settings]], [[ticket-submission-by-role]], [[users-and-user-management]], [[viewer-layer]] |
 | `backend/internal/server/saml_assertion_spender.go` | [[saml]] |
@@ -473,31 +473,37 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `docker/docker-compose.yml` | [[docker-and-compose]], [[env-vars]], [[system-context]] |
 | `docs/api/openapi.yaml` | [[route-map]], [[website-and-openapi-sync]] |
 | `docs/upgrade-notes-1.3.0.md` | [[upgrade-and-rollback]] |
-| `frontend/components.json` | [[frontend-architecture]], [[ui-components]] |
-| `frontend/devProxy.ts` | [[frontend-architecture]] |
+| `frontend/components.json` | [[fe-components]], [[frontend-architecture]], [[ui-components]] |
+| `frontend/devProxy.ts` | [[frontend-architecture]], [[frontend-unit-tests]] |
 | `frontend/e2e-csp/**` | [[end-to-end-and-csp-tests]], [[headers-and-csp]], [[testing-strategy]] |
 | `frontend/e2e-csp/worker-under-csp.spec.ts` | [[markdown-pipeline]] |
 | `frontend/e2e/**` | [[end-to-end-and-csp-tests]], [[testing-strategy]] |
+| `frontend/e2e/admin-nav-sections.spec.ts` | [[small-screens]] |
 | `frontend/e2e/after-upgrade.spec.ts` | [[small-screens]] |
-| `frontend/e2e/axe-theme.spec.ts` | [[accessibility]] |
+| `frontend/e2e/axe-theme.spec.ts` | [[accessibility]], [[ui-components]] |
 | `frontend/e2e/connect.spec.ts` | [[accessibility]] |
 | `frontend/e2e/connected-apps.spec.ts` | [[accessibility]] |
+| `frontend/e2e/copy-recipients.spec.ts` | [[accessibility]] |
 | `frontend/e2e/markdown*.spec.ts` | [[markdown-pipeline]] |
 | `frontend/e2e/mobile-layout.spec.ts` | [[small-screens]] |
 | `frontend/e2e/reauth-dialog.spec.ts` | [[accessibility]] |
+| `frontend/e2e/select.spec.ts` | [[ui-components]] |
 | `frontend/e2e/theme-pages.spec.ts` | [[accessibility]] |
+| `frontend/e2e/ticket-filters.spec.ts` | [[small-screens]] |
+| `frontend/e2e/ticket-views.spec.ts` | [[small-screens]] |
 | `frontend/eslint.config.js` | [[accessibility]], [[frontend-architecture]], [[frontend-unit-tests]], [[xss-and-content]] |
-| `frontend/headMarkers.ts` | [[frontend-architecture]] |
-| `frontend/index.html` | [[accessibility]], [[frontend-architecture]], [[theme-and-no-flash]] |
-| `frontend/package.json` | [[frontend-architecture]], [[frontend-unit-tests]], [[testing-strategy]], [[ui-components]] |
-| `frontend/playwright.config.ts` | [[end-to-end-and-csp-tests]], [[testing-strategy]] |
+| `frontend/headMarkers.ts` | [[frontend-architecture]], [[frontend-unit-tests]] |
+| `frontend/index.html` | [[accessibility]], [[frontend-architecture]], [[small-screens]], [[theme-and-no-flash]] |
+| `frontend/package.json` | [[end-to-end-and-csp-tests]], [[frontend-architecture]], [[frontend-unit-tests]], [[testing-strategy]], [[ui-components]] |
+| `frontend/playwright.config.ts` | [[end-to-end-and-csp-tests]], [[small-screens]], [[testing-strategy]] |
 | `frontend/playwright.csp.config.ts` | [[end-to-end-and-csp-tests]], [[headers-and-csp]], [[testing-strategy]] |
 | `frontend/public/**` | [[frontend-architecture]] |
 | `frontend/public/theme-init.js` | [[appearance-dark-mode]], [[theme-and-no-flash]] |
 | `frontend/scripts/csp-server.mjs` | [[end-to-end-and-csp-tests]], [[headers-and-csp]] |
+| `frontend/scripts/screenshots/lightPin.mjs` | [[frontend-unit-tests]] |
 | `frontend/src/**/*.test.ts` | [[frontend-unit-tests]] |
 | `frontend/src/**/*.test.tsx` | [[frontend-unit-tests]] |
-| `frontend/src/App.tsx` | [[api-client-and-data]], [[frontend-architecture]] |
+| `frontend/src/App.tsx` | [[api-client-and-data]], [[frontend-architecture]], [[settings-shell-and-drafts]] |
 | `frontend/src/api/**` | [[api-client-and-data]], [[fe-api]] |
 | `frontend/src/api/admin.ts` | [[settings-shell-and-drafts]] |
 | `frontend/src/api/client.ts` | [[fresh-proof-reauth]] |
@@ -512,54 +518,66 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/components/**` | [[fe-components]] |
 | `frontend/src/components/AppearanceSection.tsx` | [[appearance-dark-mode]], [[theme-and-no-flash]] |
 | `frontend/src/components/AuditProvenance.tsx` | [[audit]] |
+| `frontend/src/components/BrandLogo.tsx` | [[small-screens]] |
 | `frontend/src/components/ConnectedAppsSection.tsx` | [[mcp-connections]] |
 | `frontend/src/components/InsecureConfigBanner.tsx` | [[attachment-scanning]], [[state-stores]], [[update-check]] |
-| `frontend/src/components/Layout.tsx` | [[small-screens]], [[state-stores]] |
-| `frontend/src/components/ReauthDialog.tsx` | [[api-client-and-data]], [[fresh-proof-reauth]] |
+| `frontend/src/components/Layout.tsx` | [[accessibility]], [[small-screens]], [[state-stores]] |
+| `frontend/src/components/ReauthDialog.tsx` | [[accessibility]], [[api-client-and-data]], [[fresh-proof-reauth]] |
+| `frontend/src/components/ServerNoticeBar.tsx` | [[small-screens]] |
 | `frontend/src/components/TagInput.tsx` | [[tags]] |
-| `frontend/src/components/TextLimit.tsx` | [[ui-components]] |
+| `frontend/src/components/TextLimit.tsx` | [[accessibility]], [[ui-components]] |
 | `frontend/src/components/TicketText.tsx` | [[accessibility]], [[markdown-pipeline]], [[text-formatting]], [[xss-and-content]] |
 | `frontend/src/components/admin/AvailableQueueSection.tsx` | [[groups-and-scope]] |
+| `frontend/src/components/admin/BoundedNumberInput.tsx` | [[settings-shell-and-drafts]] |
 | `frontend/src/components/admin/UserConnectionsCard.tsx` | [[mcp-connections]] |
-| `frontend/src/components/admin/touchTargets.ts` | [[small-screens]] |
-| `frontend/src/components/charts/**` | [[accessibility]], [[kpi-reports]], [[ui-components]] |
-| `frontend/src/components/charts/AreaChart.tsx` | [[dashboard]] |
+| `frontend/src/components/admin/touchTargets.ts` | [[accessibility]], [[small-screens]] |
+| `frontend/src/components/charts/**` | [[kpi-reports]], [[ui-components]] |
+| `frontend/src/components/charts/AreaChart.tsx` | [[accessibility]], [[dashboard]] |
+| `frontend/src/components/charts/BarChart.tsx` | [[accessibility]] |
 | `frontend/src/components/charts/VolumeTrend.tsx` | [[dashboard]] |
 | `frontend/src/components/charts/geometry.ts` | [[dashboard]] |
 | `frontend/src/components/dashboard/**` | [[dashboard]] |
 | `frontend/src/components/editor/**` | [[markdown-pipeline]] |
 | `frontend/src/components/reports/**` | [[kpi-reports]] |
-| `frontend/src/components/reports/exportElement.ts` | [[ui-components]] |
+| `frontend/src/components/reports/exportElement.ts` | [[theme-and-no-flash]], [[ui-components]] |
 | `frontend/src/components/theme/**` | [[appearance-dark-mode]], [[theme-and-no-flash]] |
-| `frontend/src/components/theme/RootShell.tsx` | [[routing-and-guards]] |
+| `frontend/src/components/theme/RootShell.tsx` | [[frontend-architecture]], [[routing-and-guards]] |
 | `frontend/src/components/theme/ThemeController.tsx` | [[state-stores]] |
 | `frontend/src/components/theme/ThemeSwitch.test.tsx` | [[theme-and-no-flash]] |
-| `frontend/src/components/theme/ThemeSwitch.tsx` | [[accessibility]] |
-| `frontend/src/components/ticket/**` | [[accessibility]] |
+| `frontend/src/components/theme/ThemeSwitch.tsx` | [[accessibility]], [[small-screens]] |
 | `frontend/src/components/ticket/AttachmentList.tsx` | [[attachment-reputation]] |
 | `frontend/src/components/ticket/AuditFeed.tsx` | [[copy-recipients]], [[followers-and-activity]] |
-| `frontend/src/components/ticket/CCChips.tsx` | [[copy-recipients]] |
-| `frontend/src/components/ticket/CanReplyBox.tsx` | [[copy-recipients]] |
+| `frontend/src/components/ticket/CCChips.tsx` | [[accessibility]], [[copy-recipients]] |
+| `frontend/src/components/ticket/CanReplyBox.tsx` | [[accessibility]], [[copy-recipients]] |
 | `frontend/src/components/ticket/ClassificationPanel.tsx` | [[cti-classification]] |
-| `frontend/src/components/ticket/CopiedOnCard.tsx` | [[copy-recipients]] |
+| `frontend/src/components/ticket/CopiedOnCard.tsx` | [[accessibility]], [[copy-recipients]] |
+| `frontend/src/components/ticket/FilterDialog.tsx` | [[accessibility]], [[small-screens]] |
 | `frontend/src/components/ticket/FollowersPanel.tsx` | [[followers-and-activity]] |
-| `frontend/src/components/ticket/RelationPicker.tsx` | [[copy-recipients]], [[ticket-list-views-and-filters]] |
+| `frontend/src/components/ticket/RelationPicker.tsx` | [[accessibility]], [[copy-recipients]], [[small-screens]], [[ticket-list-views-and-filters]] |
 | `frontend/src/components/ticket/ReplyComposer.tsx` | [[canned-responses]] |
 | `frontend/src/components/ticket/ReplyMatch.tsx` | [[text-formatting]] |
-| `frontend/src/components/ui/**` | [[accessibility]], [[ui-components]] |
+| `frontend/src/components/ticket/StatusDot.tsx` | [[accessibility]] |
+| `frontend/src/components/ui/**` | [[ui-components]] |
+| `frontend/src/components/ui/button.tsx` | [[accessibility]] |
+| `frontend/src/components/ui/confirm-dialog.tsx` | [[accessibility]] |
+| `frontend/src/components/ui/input.tsx` | [[accessibility]] |
+| `frontend/src/components/ui/select.tsx` | [[accessibility]] |
+| `frontend/src/components/ui/spinner.tsx` | [[accessibility]] |
+| `frontend/src/dev-proxy.test.ts` | [[frontend-architecture]] |
 | `frontend/src/hooks/useSiteBranding.ts` | [[accessibility]], [[api-client-and-data]], [[branding-and-site-icon]] |
 | `frontend/src/index-html.test.ts` | [[frontend-architecture]], [[frontend-unit-tests]] |
-| `frontend/src/index.css` | [[accessibility]], [[appearance-dark-mode]], [[small-screens]], [[ui-components]] |
+| `frontend/src/index.css` | [[accessibility]], [[appearance-dark-mode]], [[theme-and-no-flash]], [[ui-components]] |
 | `frontend/src/lib/**` | [[fe-lib]] |
 | `frontend/src/lib/adminHealth.ts` | [[dashboard]], [[update-check]] |
 | `frontend/src/lib/afterUpgrade.ts` | [[post-upgrade-wizard]], [[routing-and-guards]] |
 | `frontend/src/lib/attachmentLimit.ts` | [[settings-shell-and-drafts]] |
 | `frontend/src/lib/auditDoors.ts` | [[audit]] |
 | `frontend/src/lib/auditSearch.ts` | [[audit]] |
-| `frontend/src/lib/branding.ts` | [[branding-and-site-icon]] |
-| `frontend/src/lib/ccLink.ts` | [[copy-recipients]] |
+| `frontend/src/lib/branding.ts` | [[accessibility]], [[branding-and-site-icon]] |
+| `frontend/src/lib/ccLink.ts` | [[copy-recipients]], [[end-to-end-and-csp-tests]], [[routing-and-guards]] |
 | `frontend/src/lib/ctiDescription.ts` | [[cti-classification]] |
 | `frontend/src/lib/dashboard.ts` | [[dashboard]] |
+| `frontend/src/lib/enrolNow.ts` | [[routing-and-guards]] |
 | `frontend/src/lib/format.ts` | [[dashboard]], [[kpi-reports]] |
 | `frontend/src/lib/guestReplyLabel.ts` | [[copy-recipients]] |
 | `frontend/src/lib/kpi.ts` | [[kpi-reports]] |
@@ -567,15 +585,16 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/lib/markdown*.tsx` | [[markdown-pipeline]] |
 | `frontend/src/lib/markdown.worker.ts` | [[markdown-pipeline]], [[text-formatting]], [[xss-and-content]] |
 | `frontend/src/lib/markdownAllowList.ts` | [[text-formatting]], [[xss-and-content]] |
-| `frontend/src/lib/markdownBackend.ts` | [[text-formatting]], [[xss-and-content]] |
-| `frontend/src/lib/markdownComponents.tsx` | [[text-formatting]], [[xss-and-content]] |
+| `frontend/src/lib/markdownBackend.ts` | [[end-to-end-and-csp-tests]], [[text-formatting]], [[xss-and-content]] |
+| `frontend/src/lib/markdownComponents.tsx` | [[accessibility]], [[text-formatting]], [[xss-and-content]] |
 | `frontend/src/lib/markdownCore.ts` | [[text-formatting]], [[xss-and-content]] |
-| `frontend/src/lib/markdownLimits.ts` | [[text-formatting]], [[xss-and-content]] |
+| `frontend/src/lib/markdownLimits.ts` | [[end-to-end-and-csp-tests]], [[text-formatting]], [[xss-and-content]] |
 | `frontend/src/lib/markdownRunner.ts` | [[text-formatting]], [[xss-and-content]] |
+| `frontend/src/lib/mfaCleanup.ts` | [[routing-and-guards]] |
 | `frontend/src/lib/noticeDismissal.ts` | [[api-client-and-data]], [[state-stores]] |
 | `frontend/src/lib/pageBudget.ts` | [[markdown-pipeline]], [[xss-and-content]] |
 | `frontend/src/lib/plainRows.ts` | [[markdown-pipeline]] |
-| `frontend/src/lib/publicPaths.ts` | [[appearance-dark-mode]], [[routing-and-guards]] |
+| `frontend/src/lib/publicPaths.ts` | [[appearance-dark-mode]], [[routing-and-guards]], [[theme-and-no-flash]] |
 | `frontend/src/lib/reauth.ts` | [[api-client-and-data]], [[fresh-proof-reauth]], [[state-stores]] |
 | `frontend/src/lib/redirectAllowList.test.ts` | [[routing-and-guards]] |
 | `frontend/src/lib/redirectAllowList.ts` | [[routing-and-guards]] |
@@ -583,11 +602,11 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/lib/returnTo.test.ts` | [[routing-and-guards]] |
 | `frontend/src/lib/returnTo.ts` | [[api-client-and-data]], [[routing-and-guards]], [[state-stores]] |
 | `frontend/src/lib/saveFile.ts` | [[kpi-reports]] |
-| `frontend/src/lib/statusColor.ts` | [[appearance-dark-mode]], [[theme-and-no-flash]] |
+| `frontend/src/lib/statusColor.ts` | [[accessibility]], [[appearance-dark-mode]], [[theme-and-no-flash]] |
 | `frontend/src/lib/textLimit.ts` | [[ui-components]] |
 | `frontend/src/lib/theme-init.test.ts` | [[theme-and-no-flash]] |
 | `frontend/src/lib/theme.test.ts` | [[theme-and-no-flash]] |
-| `frontend/src/lib/theme.ts` | [[appearance-dark-mode]], [[state-stores]], [[theme-and-no-flash]] |
+| `frontend/src/lib/theme.ts` | [[accessibility]], [[appearance-dark-mode]], [[state-stores]], [[theme-and-no-flash]] |
 | `frontend/src/lib/ticketSearch.ts` | [[ticket-list-views-and-filters]], [[ticket-search]] |
 | `frontend/src/lib/updateCheck.ts` | [[update-check]] |
 | `frontend/src/lib/useFilterLookups.ts` | [[api-client-and-data]] |
@@ -597,11 +616,11 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/main.tsx` | [[frontend-architecture]] |
 | `frontend/src/pages/*.tsx` | [[fe-pages]] |
 | `frontend/src/pages/AccountPage.tsx` | [[passkeys]] |
-| `frontend/src/pages/AfterUpgradePage.tsx` | [[copy-recipients]], [[post-upgrade-wizard]] |
+| `frontend/src/pages/AfterUpgradePage.tsx` | [[copy-recipients]], [[post-upgrade-wizard]], [[small-screens]] |
 | `frontend/src/pages/ConnectPage.tsx` | [[mcp-connections]] |
 | `frontend/src/pages/DashboardPage.tsx` | [[dashboard]] |
 | `frontend/src/pages/GuestTicketPage.tsx` | [[guest-access]], [[ticket-submission-by-role]] |
-| `frontend/src/pages/GuestTicketViewPage.tsx` | [[copy-recipients]], [[guest-access]] |
+| `frontend/src/pages/GuestTicketViewPage.tsx` | [[accessibility]], [[copy-recipients]], [[guest-access]], [[small-screens]] |
 | `frontend/src/pages/GuestTrackPage.tsx` | [[guest-access]] |
 | `frontend/src/pages/NewTicketPage.tsx` | [[ticket-submission-by-role]] |
 | `frontend/src/pages/ReportsPage.tsx` | [[kpi-reports]] |
@@ -616,30 +635,52 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/pages/admin/RoutingPage.tsx` | [[cti-linked-groups]] |
 | `frontend/src/pages/admin/TagsPage.tsx` | [[tags]] |
 | `frontend/src/pages/admin/WebhooksPage.tsx` | [[webhooks]] |
-| `frontend/src/pages/admin/settings/**` | [[settings-shell-and-drafts]], [[settings]] |
-| `frontend/src/pages/admin/settings/BrandingSettingsPage.tsx` | [[branding-and-site-icon]] |
-| `frontend/src/pages/admin/settings/ConnectionsSwitchOff.tsx` | [[mcp-connections]] |
-| `frontend/src/pages/admin/settings/GuestPositionGroup.tsx` | [[copy-recipients]] |
+| `frontend/src/pages/admin/settings/**` | [[settings]] |
+| `frontend/src/pages/admin/settings/AttachmentSettingsPage.tsx` | [[settings-shell-and-drafts]] |
+| `frontend/src/pages/admin/settings/AuthenticationSettingsPage.tsx` | [[settings-shell-and-drafts]] |
+| `frontend/src/pages/admin/settings/BrandingSettingsPage.tsx` | [[branding-and-site-icon]], [[settings-shell-and-drafts]] |
+| `frontend/src/pages/admin/settings/ConnectionsSwitchOff.tsx` | [[mcp-connections]], [[settings-shell-and-drafts]] |
+| `frontend/src/pages/admin/settings/EmailSettingsPage.tsx` | [[settings-shell-and-drafts]] |
+| `frontend/src/pages/admin/settings/EmailTemplatesSettingsPage.tsx` | [[settings-shell-and-drafts]] |
+| `frontend/src/pages/admin/settings/FeaturesSettingsPage.tsx` | [[settings-shell-and-drafts]] |
+| `frontend/src/pages/admin/settings/GeneralSettingsPage.tsx` | [[settings-shell-and-drafts]] |
+| `frontend/src/pages/admin/settings/GuestAccessSettingsPage.tsx` | [[settings-shell-and-drafts]] |
+| `frontend/src/pages/admin/settings/GuestPositionGroup.tsx` | [[copy-recipients]], [[settings-shell-and-drafts]] |
+| `frontend/src/pages/admin/settings/PrivacySettingsPage.tsx` | [[settings-shell-and-drafts]] |
+| `frontend/src/pages/admin/settings/SettingsPageShell.tsx` | [[settings-shell-and-drafts]] |
+| `frontend/src/pages/admin/settings/SettingsTabs.tsx` | [[settings-shell-and-drafts]] |
+| `frontend/src/pages/admin/settings/buildSettingsPatch.ts` | [[settings-shell-and-drafts]] |
+| `frontend/src/pages/admin/settings/emailTabs.ts` | [[settings-shell-and-drafts]] |
+| `frontend/src/pages/admin/settings/guestPosition.ts` | [[settings-shell-and-drafts]] |
+| `frontend/src/pages/admin/settings/primitives.tsx` | [[settings-shell-and-drafts]] |
 | `frontend/src/pages/admin/settings/sections/ConnectedAppsOrgSection.tsx` | [[mcp-connections]] |
-| `frontend/src/pages/admin/settings/sections/IconSection.tsx` | [[branding-and-site-icon]] |
+| `frontend/src/pages/admin/settings/sections/IconSection.tsx` | [[accessibility]], [[branding-and-site-icon]] |
 | `frontend/src/pages/admin/settings/sections/IdentitySection.tsx` | [[branding-and-site-icon]] |
 | `frontend/src/pages/admin/settings/sections/MCPConnectionsSection.tsx` | [[mcp-connections]] |
 | `frontend/src/pages/admin/settings/sections/MalwareScanningSection.tsx` | [[attachment-scanning]] |
 | `frontend/src/pages/admin/settings/sections/ReputationSection.tsx` | [[attachment-reputation]] |
+| `frontend/src/pages/admin/settings/sections/SubmissionsSection.tsx` | [[settings-shell-and-drafts]] |
 | `frontend/src/pages/admin/settings/sections/TicketLifecycleSection.tsx` | [[ticket-lifecycle]] |
 | `frontend/src/pages/admin/settings/sections/TicketVisibilitySection.tsx` | [[groups-and-scope]] |
-| `frontend/src/pages/admin/settings/sections/TicketsSection.tsx` | [[copy-recipients]] |
+| `frontend/src/pages/admin/settings/sections/TicketsSection.tsx` | [[copy-recipients]], [[settings-shell-and-drafts]] |
 | `frontend/src/pages/admin/settings/sections/UpdatesSection.tsx` | [[update-check]] |
-| `frontend/src/pages/admin/settings/useSettingsDraft.ts` | [[api-client-and-data]] |
+| `frontend/src/pages/admin/settings/sections/attachmentLimits.ts` | [[settings-shell-and-drafts]] |
+| `frontend/src/pages/admin/settings/useLeaveGuard.tsx` | [[settings-shell-and-drafts]] |
+| `frontend/src/pages/admin/settings/useSettingsDraft.ts` | [[api-client-and-data]], [[settings-shell-and-drafts]] |
 | `frontend/src/pages/attachments-download-only.test.tsx` | [[adr-0004-attachments-download-only]], [[attachment-download-only]] |
 | `frontend/src/router.*.test.tsx` | [[routing-and-guards]] |
 | `frontend/src/router.tsx` | [[fe-pages]], [[frontend-architecture]], [[post-upgrade-wizard]], [[routing-and-guards]], [[settings-shell-and-drafts]], [[settings]], [[setup-and-first-run]] |
 | `frontend/src/store/**` | [[fe-store]], [[state-stores]] |
 | `frontend/src/store/theme.test.tsx` | [[state-stores]], [[theme-and-no-flash]] |
 | `frontend/src/store/theme.ts` | [[appearance-dark-mode]], [[theme-and-no-flash]] |
-| `frontend/src/styles/markdown.css` | [[appearance-dark-mode]], [[markdown-pipeline]], [[ui-components]] |
+| `frontend/src/styles/markdown.css` | [[accessibility]], [[appearance-dark-mode]], [[markdown-pipeline]], [[ui-components]] |
 | `frontend/src/test/**` | [[frontend-unit-tests]], [[testing-strategy]] |
+| `frontend/src/test/setup.ts` | [[frontend-architecture]], [[small-screens]] |
+| `frontend/src/test/theme-colours.test.ts` | [[accessibility]], [[ui-components]] |
 | `frontend/src/test/theme-contrast.test.ts` | [[accessibility]], [[ui-components]] |
+| `frontend/tsconfig.app.json` | [[frontend-architecture]], [[frontend-unit-tests]] |
+| `frontend/tsconfig.json` | [[frontend-architecture]] |
+| `frontend/tsconfig.node.json` | [[frontend-architecture]] |
 | `frontend/vite.config.ts` | [[frontend-architecture]], [[frontend-unit-tests]], [[testing-strategy]] |
 | `scripts/check-compose-attachments.sh` | [[ci-pipelines]], [[docker-and-compose]] |
 | `scripts/check-test-coverage-test.sh` | [[ci-pipelines]], [[test-guards]] |
