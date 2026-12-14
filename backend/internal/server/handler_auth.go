@@ -353,7 +353,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 // POST /api/v1/auth/local/mfa/verify
 func (s *Server) handleMFAVerify(w http.ResponseWriter, r *http.Request) {
 	a := authmw.GetActor(r)
-	if a == nil {
+	if a == nil || a.UserID == uuid.Nil {
 		Error(w, http.StatusUnauthorized, "unauthorized", "not logged in")
 		return
 	}
