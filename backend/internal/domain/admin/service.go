@@ -14,7 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/publiciallc/go-help-desk/backend/internal/antivirus"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/attachment"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
@@ -1174,15 +1174,15 @@ func (s *Service) AutoAssignUserIDs(ctx context.Context) []uuid.UUID {
 //
 // An unrecognised stored value falls back the same way rather than being
 // treated as "off", so a typo cannot silently disable scanning.
-func (s *Service) AttachmentScanPolicy(ctx context.Context, addrConfigured bool) antivirus.Policy {
+func (s *Service) AttachmentScanPolicy(ctx context.Context, addrConfigured bool) attachment.ScanPolicy {
 	v, _ := s.GetString(ctx, KeyAttachmentScanPolicy)
-	if antivirus.ValidPolicy(v) {
-		return antivirus.Policy(v)
+	if attachment.ValidScanPolicy(v) {
+		return attachment.ScanPolicy(v)
 	}
 	if addrConfigured {
-		return antivirus.PolicyRequired
+		return attachment.ScanPolicyRequired
 	}
-	return antivirus.PolicyOff
+	return attachment.ScanPolicyOff
 }
 
 // AttachmentScanPolicyExplicit reports whether an administrator has saved a
@@ -1190,7 +1190,7 @@ func (s *Service) AttachmentScanPolicy(ctx context.Context, addrConfigured bool)
 // and AttachmentScanPolicy derives a default for each.
 func (s *Service) AttachmentScanPolicyExplicit(ctx context.Context) bool {
 	v, _ := s.GetString(ctx, KeyAttachmentScanPolicy)
-	return antivirus.ValidPolicy(v)
+	return attachment.ValidScanPolicy(v)
 }
 
 // AttachmentScanAddress is the operator's override for where the scanner
