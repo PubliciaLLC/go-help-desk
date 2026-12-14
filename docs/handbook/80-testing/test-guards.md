@@ -114,7 +114,7 @@ Not applicable: the guards read git history, the working tree, the process envir
 ### Release-time checks
 
 30. The release workflow runs `scripts/image-tags-test.sh` as its first step after checkout, before the registry login and before any push. The script feeds `scripts/image-tags.sh` six well-formed inputs and asserts the tags each publishes: `v1.3.0` gives `1.3.0`, `1.3` and `latest`; `v1.2.4` gives `1.2.4`, `1.2` and `latest`; `v1.3.0-beta` gives `1.3.0-beta` only; `v2.0.0-rc.1` gives `2.0.0-rc.1` only; a push to branch `v1.3.0-beta` and one to `v1.4.0-beta` give `edge` only. It asserts that eight branch names publish nothing (`main`, `master`, `develop`, `v1.3.0`, `beta`, `v-beta`, `feature/v1.3.0-beta`, `v1/x-beta`), that seven malformed tags are refused (`v1.4.0rc1`, `vHotfix`, `vFoo`, `v1.3.0+build.5`, `v1.3`, `v1.3.0.1`, `v1.3.0-`), and that no prerelease or unrecognised tag ever prints a `:latest` tag. It prints `image tag logic correct`, or `image tag logic is wrong` with exit 1. (src: .github/workflows/release.yml:41) (src: .github/workflows/release.yml:42) (src: .github/workflows/release.yml:145) (src: .github/workflows/release.yml:157) (src: scripts/image-tags-test.sh#"image tag logic correct") (src: scripts/image-tags-test.sh#"a prerelease must not move :latest")
-31. On a tag push the release workflow fails with `GHSA-TODO is still in the docs; replace it with the real advisory id before tagging` when `git grep` finds `GHSA-TODO` in `docs` or `SECURITY.md`. The step has the condition `startsWith(github.ref, 'refs/tags/v')`, so a branch push does not run it. The comment says the upgrade notes carry a placeholder advisory link until the advisory exists. (src: .github/workflows/release.yml:46) (src: .github/workflows/release.yml:47) (src: .github/workflows/release.yml:49)
+31. On a tag push the release workflow fails with an `::error::` line naming the placeholder when `git grep` finds the placeholder advisory identifier (the string `GHSA-` immediately followed by `TODO`) in `docs` or `SECURITY.md`; a note that wrote the placeholder out in full would fail the tag run itself (see [[release-process]] rule 4). The step has the condition `startsWith(github.ref, 'refs/tags/v')`, so a branch push does not run it. The comment says the upgrade notes carry a placeholder advisory link until the advisory exists. (src: .github/workflows/release.yml:46) (src: .github/workflows/release.yml:47) (src: .github/workflows/release.yml:49)
 
 ## Edge cases
 
@@ -144,9 +144,7 @@ Not applicable: the guards read git history, the working tree, the process envir
 
 > [!question] No test pins this.
 
-8. A new Go package, with no test file, is added with a new `.go` file. The package has no test files at all, so the guard blocks; adding a sibling test, or any `_test.go` in the directory, clears it. (src: scripts/check-test-coverage.sh#"has no test files at all")
-
-> [!question] No test pins this.
+8. A new Go package, with no test file, is added with a new `.go` file. The package has no test files at all, so the guard blocks; adding a sibling test, or any `_test.go` in the directory, clears it. The self-test pins the report of a package with no test files and the absence of that report for a package with tests; its changed file is an existing file with a line appended, not a new file. (src: scripts/check-test-coverage.sh#"has no test files at all") (src: scripts/check-test-coverage-test.sh#"a package without tests is still reported") (src: scripts/check-test-coverage-test.sh#"a package with tests is never reported as having none")
 
 9. A new file is added to a store package (`backend/internal/database/<name>store`) and the only changed test is in `backend/internal/database`. That test counts, so the guard does not block. If no test changed in either directory and the sibling test does not exist, it blocks. (src: scripts/check-test-coverage.sh#"pkg_test_dirs")
 
@@ -245,7 +243,7 @@ Not applicable: the guards raise no event.
 - `scripts/image-tags-test.sh`: pins the release tag scheme (Rule 30). (src: scripts/image-tags-test.sh#"image tag logic correct")
 - Go: `TestDecide` pins the skip-or-fail decision of the database guard (seven cases); `TestOnlyDbenvReadsTheDatabaseURL` pins that no other file reads the variable; `TestVersion_MatchesTheLatestTag` and `TestLatestRelease` pin the version check that the tag fetch exists for. (test: backend/internal/testutil/dbenv/dbenv_test.go#TestDecide) (test: backend/internal/testutil/dbenv/dbenv_test.go#TestOnlyDbenvReadsTheDatabaseURL) (test: backend/internal/version/version_test.go#TestVersion_MatchesTheLatestTag) (test: backend/internal/version/version_test.go#TestLatestRelease)
 - No test of any kind covers the PR test guard's decisions (Rules 5 to 14): no test reads the exemption list, the whitespace rule, the reorganisation rule, the deletion rule or the new-file rule. No Go test mentions `check-test-coverage`. At verification the guard was run by hand against a scratch repository, case by case, with bash 5; that run is not in the repository.
-- The gofmt job, the `go mod tidy` step, the `GHSA-TODO` step and the tag-fetch step have no test of their own.
+- The gofmt job, the `go mod tidy` step, the advisory-placeholder step and the tag-fetch step have no test of their own.
 
 ## Rebuild checklist
 
