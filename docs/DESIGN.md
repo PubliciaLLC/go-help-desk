@@ -7088,7 +7088,7 @@ A scope is `resource:action`, where action is `read` or `write`. `audit` and
 | `tickets` | Tickets and everything under `/tickets/{id}` — replies, links, tags, attachments, custom fields, status transitions — plus the staff picker (`/staff`) and the signed-in catalogue (`GET /categories` and its children, 1.3.0: before, a credential with no scope read it) |
 | `audit` | The admin-wide audit view (`/admin/audit`), administrators only: staff get `403` whatever scope their credential holds, and a key owned by staff cannot be given `audit:read`. A signed-in administrator needs no scope; an administrator's API key needs `audit:read`, which an administrator grants on purpose and which `tickets:read` does not imply. There is no `audit:write`: only the running server writes audit entries, so granting it to an API key or OAuth client is refused like an unknown scope, and one stored before the refusal ([#371](https://github.com/PubliciaLLC/go-help-desk/issues/371)) grants nothing, not even `audit:read` |
 | `requester_search` | The free-text `requester` filter on `GET /tickets` and the same argument of the MCP `list_tickets` tool: tickets whose reporter's name or email, or whose guest name or email, contains the text. **It gates a parameter, not a route**, so the handler checks it and the router cannot. It is **never implied** by another scope (`tickets:read`, `users:read` and `tickets:write` do not grant it, and a key that exists before the scope does not gain it), and nothing is implied by it. A key owned by **staff or an administrator** may hold it, and so may an OAuth client, whose service user is staff; a requester never owns a key. A browser session needs no scope: staff and administrators may send free text on the web (Erik, 2026-11-10: "free text on web, api keys need explicit freetext search permission"). It does **not** open `GET /users/lookup`, which stays session-only ([#290](https://github.com/PubliciaLLC/go-help-desk/issues/290)), and the id-based `reporter_id` filter needs only `tickets:read`. There is no `requester_search:write`: it is refused like an unknown scope, and one stored by hand grants nothing |
-| `users` | Reading users, and the requester lookup (`GET /users/lookup`, #444). **Read only for keys:** keys can't write users, so `users:write` is no longer offered by the catalogue or the pickers (it still parses, so a stored key or a script that names it keeps working, and it opens nothing) |
+| `users` | Reading users. It does **not** open the requester lookup (`GET /users/lookup`, #444): that is session-only since [#290](https://github.com/PubliciaLLC/go-help-desk/issues/290), and a key or OAuth client gets `403 session_required` whatever scopes it holds. **Read only for keys:** keys can't write users, so `users:write` is no longer offered by the catalogue or the pickers (it still parses, so a stored key or a script that names it keeps working, and it opens nothing) |
 | `groups` | Groups, their members, and their category/type scopes. `groups:write` covers creating, renaming, archiving and restoring groups (and, from the delete rule, deleting one no ticket uses); **membership and scope writes are session-only** (keys can't write users), so it opens neither |
 | `categories` | Categories, types, items, and custom-field assignments |
 | `tags` | Tag administration |
@@ -10522,9 +10522,9 @@ and is not counted.
 ### The capability table and the parity matrix (1.3.0)
 
 **One table.** `internal/domain/capability` holds persona × capability as Go
-data: 109 capabilities (`ticket.links.read`, `ticket.custom_fields.write`,
+data: 109 capabilities (`ticket.links.read`, `fields.values.write`,
 `ticket.create.item`, `catalogue.items`, `people.staff_list`,
-`list.available_queue`, `auth.sign_up`, …) and six personas (anonymous, guest,
+`list.available`, `auth.sign_up`, …) and six personas (anonymous, guest,
 requester, CC (#696), staff,
 administrator). Each cell is one of: **allowed**; **refused** (also the value an
 unfilled cell has, so a forgotten cell refuses); **own** (the caller's own
@@ -10534,9 +10534,13 @@ one: `403 session_required`); **gated** (yes while a named setting says so); or
 **no such door** (this persona has no way to ask). A cell may also carry the
 setting that opens it (an *own* or *in scope* cell that is on offer only while a
 setting is on), the MCP tool that mirrors it (or "no tool", with the reason), the
-words of its refusal, and a `Why` that is required for every refusal or
-session-only cell of staff or administrators, every gated cell and every
-reachable cell with no tool. The words of a refusal that the web has always used
+words of its refusal, and a `Why`. A `Why` is required (the table's own test
+enforces it) on every refused or session-only cell of staff or administrators;
+on every gated cell and every cell that names a setting, an own or in-scope cell
+with a setting included; and on every cell a requester, CC, staff member or
+administrator can reach (allowed, own, in scope, session only or gated) that has
+no MCP tool. Anonymous and guest cells need no `Why` for having no tool: they
+cannot hold an MCP session. The words of a refusal that the web has always used
 live in the cell: "only staff can post internal notes", "only staff can file a
 ticket for someone else", "only staff can reclassify tickets", and the generic
 "you do not have permission to perform this action" on `ticket.assign` and
@@ -10549,7 +10553,10 @@ the table where a handler or a tool used to compare roles
 (`capability.Require(v, c)`: a refused cell answers `ErrForbidden` with its
 words, a session-only cell answers `session_required` to a machine credential,
 and own, in-scope and gated cells pass to the object check or the setting reader
-that already decides them; `RequireWith` asks the gate too). The domain rules
+that already decides them; `RequireWith(v, c, open)` would also read the cell's
+gate through `open`, but no handler or tool calls it today: every caller uses
+`Require`, and the gated cells where the door answers differently (force-reopen
+under `closed_reopen_policy`) are declared Exceptions in `exceptions.go`). The domain rules
 that already take the role (`CanTransitionStatus`, `ReplyRecipient`, …) stay, named in the table as what
 enforces the cell. The package imports `viewer` and `auth` (for a tool's scope).
 It is not the v3 custom-roles feature: there is no storage, no editor, and the
