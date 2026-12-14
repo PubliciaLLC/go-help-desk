@@ -284,19 +284,19 @@ The test counts do not include tests that a loop writes once and runs many times
 - [ ] C1 Not applicable: no table.
 - [ ] C2 Not applicable: the tests define no route.
 - [ ] C3 Not applicable: no tool.
-- [ ] C4 Browser variables are listed in Configuration.
-- [ ] C5 Rules and edge cases are numbered and cited.
+- [x] C4 Browser variables are listed in Configuration.
+- [x] C5 Rules and edge cases are numbered and cited.
 - [ ] C6 Not applicable: no event.
-- [ ] C7 Spec files are listed in the UI section, with the copy-recipients spec in full.
-- [ ] C8 Pinning tests are named above.
+- [x] C7 Spec files are listed in the UI section, with the copy-recipients spec in full.
+- [x] C8 Pinning tests are named above.
 - [ ] C9 Related ADR: none.
-- [ ] C10 Open questions below.
-- [ ] C11 Facts stated above.
-- [ ] `frontend/playwright.config.ts` with the three projects, the production-build web server on `PW_PORT`, `retries: 0` and `forbidOnly` on `CI` (Rules 1 to 11).
-- [ ] `frontend/e2e/mock.ts` with `mockApi`, `mockAdminApi`, `mockCti`, `mockSiteIcon`, `mockConnect` and the fixture users (Rules 13 to 18).
-- [ ] `frontend/playwright.csp.config.ts`, `frontend/scripts/csp-server.mjs` carrying the exact policy string of the backend, and the four `e2e-csp` specs (Rules 27 to 32).
-- [ ] The Go test `TestFrontendCSPServerCopiesTheRealPolicy`, which keeps the copy honest.
-- [ ] Proof: `cd frontend && npx playwright install chromium webkit && npm run test:e2e` runs the default suite and `npm run test:e2e:csp` runs the CSP suite after a build; the default suite is the only one CI runs.
+- [x] C10 Open questions below.
+- [x] C11 Facts stated above.
+- [x] `frontend/playwright.config.ts` with the three projects, the production-build web server on `PW_PORT`, `retries: 0` and `forbidOnly` on `CI` (Rules 1 to 11).
+- [x] `frontend/e2e/mock.ts` with `mockApi`, `mockAdminApi`, `mockCti`, `mockSiteIcon`, `mockConnect` and the fixture users (Rules 13 to 18).
+- [x] `frontend/playwright.csp.config.ts`, `frontend/scripts/csp-server.mjs` carrying the exact policy string of the backend, and the four `e2e-csp` specs (Rules 27 to 32).
+- [x] The Go test `TestFrontendCSPServerCopiesTheRealPolicy`, which keeps the copy honest.
+- [x] Proof: `cd frontend && npx playwright install chromium webkit && npm run test:e2e` runs the default suite and `npm run test:e2e:csp` runs the CSP suite after a build; the default suite is the only one CI runs.
 
 ## Open questions
 
