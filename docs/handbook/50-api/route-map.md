@@ -4,7 +4,7 @@ type: note
 area: api
 owner_area: backend
 status: draft
-verified_at: f214aec8e7221b64a4d263775b059bbeebf9ad4b
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/server/rootmux.go
@@ -12,6 +12,9 @@ code_sources:
   - backend/internal/server/server.go
   - backend/internal/server/oauth_server.go
   - backend/internal/server/route_policy_test.go
+  - backend/internal/server/openapi_spec_test.go
+  - backend/internal/server/error_shape_test.go
+  - backend/internal/mcp/server.go
   - backend/internal/domain/capability/routes.go
   - docs/api/openapi.yaml
 design_sections:
@@ -73,12 +76,12 @@ Not applicable: routing reads and writes no table.
 4. A `machine` route must name at least one API key scope, except `GET /api/v1/me`, which admits any credential with no scope. (src: backend/internal/server/route_policy_test.go#TestRoutePolicy_EveryMachineRouteIsListed) (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_EveryMachineRouteIsListed)
 5. Every scope named in `routePolicy` is a scope `auth.All` offers. (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_NamesRealScopes)
 6. 21 routes ask for a fresh proof always and 3 ask for some bodies (`PATCH /api/v1/admin/settings`, `PATCH /api/v1/admin/users/{id}`, `PATCH /api/v1/admin/webhooks/{id}`); the test pins both numbers because the router cannot measure a conditional step-up. (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_StepUpCounts)
-7. The 218 routes split by class into 28 `public`, 7 `guest`, 77 `session` and 106 `machine`. Of the `machine` routes, 37 also admit an OAuth client (their OpenAPI roles include staff); the other 69 are administrator-only, which an OAuth client's service user never is, so the router refuses an OAuth client there. (src: backend/internal/server/route_policy_test.go#routePolicy) (src: backend/internal/middleware/auth.go#RequireRole)
+7. The 218 routes split by class into 28 `public`, 7 `guest`, 77 `session` and 106 `machine`. Of the `machine` routes, 37 also admit an OAuth client (their OpenAPI roles include staff); the other 69 list only the `admin` role, and their OAuth client scopes are refused in `routePolicy`. (src: backend/internal/server/route_policy_test.go#routePolicy) (src: backend/internal/middleware/auth.go#RequireRole)
 8. Every `capability.RouteCaps` key names a served route (with or without a variant), and each key's door may not let in a caller the route's class refuses: a `session` route's door lets no machine credential through, a `public` route's door admits a caller with no credential, a `guest` route's door admits a guest. (src: backend/internal/domain/capability/routes.go#RouteCaps) (test: backend/internal/server/capability_routes_test.go#TestCapability_RouteCapsAgreeWithRoutePolicy)
 9. `RouteCaps` has 271 keys: one per served route (218) and 53 variants. Every route and every MCP tool has a capability. The capability package's test holds the keys to the table and the tools to their maps; the server's test holds the keys to the router, so every served route has a key. (src: backend/internal/domain/capability/routes.go#RouteCaps) (test: backend/internal/domain/capability/routes_test.go#TestCapability_EveryRouteAndToolHasACap) (test: backend/internal/server/capability_routes_test.go#TestCapability_EveryRouteHasACap)
 10. The OpenAPI file documents 226 operations: the 218 routes of the `/api` router, each with an `x-ghd-handler` equal to the handler the router serves it with, and 8 root OAuth operations listed as served elsewhere (`specOnlyRoutes`). The file's `x-ghd-roles`, `x-ghd-mfa` and security requirements are checked against the router's middleware. (src: backend/internal/server/openapi_spec_test.go#specOnlyRoutes) (test: backend/internal/server/openapi_spec_test.go#TestOpenAPISpec_CoversEveryRoute) (test: backend/internal/server/openapi_spec_test.go#TestOpenAPISpec_AuthMatchesRouter)
 11. The OAuth router registers nine paths: the four protected-resource documents (`/.well-known/oauth-protected-resource`, its `/mcp`, `/mcp/` and `/mcp/sse` forms), `/.well-known/oauth-authorization-server`, `POST /oauth/register`, `GET /oauth/authorize`, `POST /oauth/token` and `POST /oauth/revoke`. OpenAPI documents eight of them; the `/mcp/` form is the same document as `/mcp`'s and is not a separate operation. (src: backend/internal/server/oauth_server.go#Server.OAuthHandler) (src: backend/internal/server/openapi_spec_test.go#specOnlyRoutes) (test: backend/internal/server/openapi_spec_test.go#TestOpenAPISpec_RootEndpointsAreWhatOAuthHandlerServes)
-12. The MCP handler answers `/mcp` and `/mcp/` (Streamable HTTP, `POST`), `GET /mcp/sse` (opens an SSE stream) and `POST /mcp/message` (sends to one); OpenAPI does not describe them. See [[mcp-server]]. (src: backend/internal/mcp/server.go#Server.Handler) (src: backend/internal/server/rootmux.go#NewRootMux)
+12. The MCP handler answers `/mcp` and `/mcp/` (Streamable HTTP), `/mcp/sse` (opens an SSE stream) and `POST /mcp/message` (sends to one); OpenAPI does not describe them. See [[mcp-server]]. (src: backend/internal/mcp/server.go#Server.Handler) (src: backend/internal/server/rootmux.go#NewRootMux)
 13. The OpenAPI path of a route mounted at a sub-router root has no trailing slash; the router answers both spellings, so the walk folds `/x/` into `/x` and fails if both are registered. (src: backend/internal/server/openapi_spec_test.go#canonicalPath) (src: backend/internal/server/openapi_spec_test.go#walkRouter)
 14. Within `/api/v1`, routes are grouped into seven sub-routers: `/auth`, `/tickets`, `/guest`, `/connect`, `/groups`, `/admin` and `/me`. `/tickets`, `/groups`, `/admin` and `/me` carry a gate of their own for every route in them; `/auth`, `/connect` and `/guest` gate route by route. Routes outside them (`/site`, `/logo`, `/branding/*`, `/setup*`, `/tags`, `/categories*`, `/statuses`, `/dashboard`, `/reports/kpi`, `/staff`, `/users/lookup`) each carry their own chain. The gate order inside each group is in [[request-lifecycle]] rule 16. (src: backend/internal/server/server.go#Server.buildRouter) (src: backend/internal/server/routes.go#Server.adminRouter)
 
@@ -146,9 +149,9 @@ Chapters: [[branding-and-site-icon]], [[settings]]. Routes: 4.
 
 | Route | operationId | Class | Roles | API key scopes | OAuth client scopes | Step-up | Door |
 |---|---|---|---|---|---|---|---|
+| `GET /api/v1/logo` | `serveLogo` | public |  |  |  |  | `public.site` |
 | `GET /api/v1/branding/icons/{file}` | `serveSiteIcon` | public |  |  |  |  | `public.site` |
 | `GET /api/v1/branding/manifest.webmanifest` | `getWebManifest` | public |  |  |  |  | `public.site` |
-| `GET /api/v1/logo` | `serveLogo` | public |  |  |  |  | `public.site` |
 | `GET /api/v1/site` | `getSiteConfig` | public |  |  |  |  | `public.site` |
 
 #### Setup
@@ -167,6 +170,7 @@ Chapters: [[local-auth-and-passwords]], [[mfa-totp]], [[passkeys]], [[sessions-a
 | Route | operationId | Class | Roles | API key scopes | OAuth client scopes | Step-up | Door |
 |---|---|---|---|---|---|---|---|
 | `POST /api/v1/auth/forgot-password` | `forgotPassword` | public |  |  |  |  | `auth.sign_in` |
+| `POST /api/v1/auth/reset-password` | `resetPassword` | public |  |  |  |  | `auth.sign_in` |
 | `POST /api/v1/auth/local/login` | `localLogin` | public |  |  |  |  | `auth.sign_in` |
 | `POST /api/v1/auth/local/logout` | `logout` | public |  |  |  |  | `auth.sign_out` |
 | `POST /api/v1/auth/local/mfa/verify` | `mfaVerify` | session | admin, staff, user |  |  |  | `auth.second_factor` |
@@ -174,7 +178,6 @@ Chapters: [[local-auth-and-passwords]], [[mfa-totp]], [[passkeys]], [[sessions-a
 | `POST /api/v1/auth/local/passkey/start` | `passkeyLoginStart` | session | admin, staff, user |  |  |  | `auth.second_factor` |
 | `POST /api/v1/auth/oauth/token` | `oauthToken` | public |  |  |  |  | `auth.oauth_token` |
 | `GET /api/v1/auth/providers` | `authProviders` | public |  |  |  |  | `auth.sign_in` |
-| `POST /api/v1/auth/reset-password` | `resetPassword` | public |  |  |  |  | `auth.sign_in` |
 
 #### Single sign-on
 
@@ -202,7 +205,7 @@ Chapters: [[self-service-signup]]. Routes: 4.
 
 #### Account
 
-Chapters: [[sessions-and-jwt]], [[api-keys]], [[mfa-totp]], [[passkeys]], [[appearance-dark-mode]], [[notifications-and-email]], [[fresh-proof-reauth]], [[credential-lifecycle]]. Routes: 17.
+Chapters: [[sessions-and-jwt]], [[api-keys]], [[mfa-totp]], [[passkeys]], [[appearance-dark-mode]], [[notifications-and-email]], [[fresh-proof-reauth]], [[credential-lifecycle]], [[copy-recipients]]. Routes: 18.
 
 | Route | operationId | Class | Roles | API key scopes | OAuth client scopes | Step-up | Door |
 |---|---|---|---|---|---|---|---|
@@ -211,8 +214,8 @@ Chapters: [[sessions-and-jwt]], [[api-keys]], [[mfa-totp]], [[passkeys]], [[appe
 | `POST /api/v1/me/api-keys` | `createMyAPIKey` | session | admin, staff |  |  | always | `account.api_keys.create` |
 | `GET /api/v1/me/api-keys/scopes` | `listMyAPIKeyScopes` | session | admin, staff |  |  |  | `account.api_keys.scopes` |
 | `DELETE /api/v1/me/api-keys/{id}` | `deleteMyAPIKey` | session | admin, staff, user |  |  |  | `account.api_keys.list_revoke` |
-| `PATCH /api/v1/me/appearance` | `updateAppearance` | session | admin, staff, user |  |  |  | `account.appearance` |
 | `PATCH /api/v1/me/email-preferences` | `updateEmailPreferences` | session | admin, staff |  |  |  | `account.email_preferences` |
+| `PATCH /api/v1/me/appearance` | `updateAppearance` | session | admin, staff, user |  |  |  | `account.appearance` |
 | `POST /api/v1/me/mfa/enroll` | `mfaEnrollStart` | session | admin, staff, user |  |  | always | `account.security` |
 | `POST /api/v1/me/mfa/enroll/confirm` | `mfaEnrollConfirm` | session | admin, staff, user |  |  | always | `account.security` |
 | `GET /api/v1/me/passkeys` | `listPasskeys` | session | admin, staff, user |  |  |  | `account.security` |
@@ -221,8 +224,9 @@ Chapters: [[sessions-and-jwt]], [[api-keys]], [[mfa-totp]], [[passkeys]], [[appe
 | `DELETE /api/v1/me/passkeys/{id}` | `deletePasskey` | session | admin, staff, user |  |  | always | `account.security` |
 | `PATCH /api/v1/me/password` | `changePassword` | session | admin, staff, user |  |  |  | `account.security` |
 | `POST /api/v1/me/reauth` | `reauthenticate` | session | admin, staff, user |  |  |  | `account.reauth` |
-| `POST /api/v1/me/sessions/end-unverified` | `endUnverifiedSessions` | session | admin, staff, user |  |  |  | `account.security` |
 | `POST /api/v1/me/sessions/revoke` | `revokeMySessions` | session | admin, staff, user |  |  |  | `account.sessions.revoke` |
+| `POST /api/v1/me/cc-link` | `meCCLink` | session | admin, staff, user |  |  |  | `account.cc_link` |
+| `POST /api/v1/me/sessions/end-unverified` | `endUnverifiedSessions` | session | admin, staff, user |  |  |  | `account.security` |
 
 #### Catalogue
 
@@ -248,7 +252,7 @@ Chapters: [[groups-and-scope]], [[users-and-user-management]], [[ticket-model-an
 
 #### Tickets
 
-Chapters: [[ticket-lifecycle]], [[ticket-list-views-and-filters]], [[followers-and-activity]], [[follow-ups-and-linked-tickets]], [[tags]], [[custom-fields]], [[canned-responses]], [[dashboard]], [[kpi-reports]]. Routes: 29.
+Chapters: [[ticket-lifecycle]], [[ticket-list-views-and-filters]], [[followers-and-activity]], [[follow-ups-and-linked-tickets]], [[tags]], [[custom-fields]], [[canned-responses]], [[dashboard]], [[kpi-reports]], [[copy-recipients]]. Routes: 32.
 
 | Route | operationId | Class | Roles | API key scopes | OAuth client scopes | Step-up | Door |
 |---|---|---|---|---|---|---|---|
@@ -260,16 +264,19 @@ Chapters: [[ticket-lifecycle]], [[ticket-list-views-and-filters]], [[followers-a
 | `GET /api/v1/tickets/{id}` | `getTicket` | machine | admin, staff, user | tickets:read | tickets:read |  | `ticket.read` |
 | `PATCH /api/v1/tickets/{id}` | `updateTicket` | machine | admin, staff, user | tickets:write | tickets:write |  | `ticket.read` |
 | `GET /api/v1/tickets/{id}/audit` | `listTicketAudit` | machine | admin, staff | tickets:read | tickets:read |  | `ticket.audit` |
+| `PUT /api/v1/tickets/{id}/follow` | `followTicket` | session | admin, staff |  |  |  | `ticket.follow` |
+| `DELETE /api/v1/tickets/{id}/follow` | `unfollowTicket` | session | admin, staff |  |  |  | `ticket.follow` |
+| `GET /api/v1/tickets/{id}/ccs` | `listTicketCCs` | machine | admin, staff, user | tickets:read | tickets:read |  | `ticket.ccs.read` |
+| `POST /api/v1/tickets/{id}/ccs` | `addTicketCCs` | session | admin, staff, user |  |  |  | `ticket.ccs.add` |
+| `DELETE /api/v1/tickets/{id}/ccs/{ccId}` | `removeTicketCC` | session | admin, staff, user |  |  |  | `ticket.ccs.remove` |
+| `GET /api/v1/tickets/{id}/followers` | `listTicketFollowers` | machine | admin, staff | tickets:read | tickets:read |  | `ticket.followers.read` |
+| `PUT /api/v1/tickets/{id}/followers/{userId}` | `addTicketFollower` | session | admin, staff |  |  |  | `ticket.followers.write` |
+| `DELETE /api/v1/tickets/{id}/followers/{userId}` | `removeTicketFollower` | session | admin, staff |  |  |  | `ticket.followers.write` |
 | `GET /api/v1/tickets/{id}/canned-responses` | `listTicketCannedResponses` | machine | admin, staff | tickets:read | tickets:read |  | `ticket.canned_responses` |
 | `POST /api/v1/tickets/{id}/close` | `closeTicket` | machine | admin, staff, user | tickets:write | tickets:write |  | `ticket.close` |
 | `GET /api/v1/tickets/{id}/custom-fields` | `listTicketCustomFields` | machine | admin, staff, user | tickets:read | tickets:read |  | `fields.values.read` |
 | `PUT /api/v1/tickets/{id}/custom-fields` | `putTicketCustomFields` | machine | admin, staff, user | tickets:write | tickets:write |  | `fields.values.write` |
-| `DELETE /api/v1/tickets/{id}/follow` | `unfollowTicket` | session | admin, staff |  |  |  | `ticket.follow` |
-| `PUT /api/v1/tickets/{id}/follow` | `followTicket` | session | admin, staff |  |  |  | `ticket.follow` |
 | `POST /api/v1/tickets/{id}/follow-up` | `createFollowUp` | machine | admin, staff, user | tickets:write | tickets:write |  | `ticket.follow_up` |
-| `GET /api/v1/tickets/{id}/followers` | `listTicketFollowers` | machine | admin, staff | tickets:read | tickets:read |  | `ticket.followers.read` |
-| `DELETE /api/v1/tickets/{id}/followers/{userId}` | `removeTicketFollower` | session | admin, staff |  |  |  | `ticket.followers.write` |
-| `PUT /api/v1/tickets/{id}/followers/{userId}` | `addTicketFollower` | session | admin, staff |  |  |  | `ticket.followers.write` |
 | `GET /api/v1/tickets/{id}/history` | `listStatusHistory` | machine | admin, staff | tickets:read | tickets:read |  | `ticket.history` |
 | `GET /api/v1/tickets/{id}/links` | `listLinks` | machine | admin, staff | tickets:read | tickets:read |  | `ticket.links.read` |
 | `POST /api/v1/tickets/{id}/links` | `addLink` | machine | admin, staff | tickets:write | tickets:write |  | `ticket.links.write` |
@@ -295,17 +302,20 @@ Chapters: [[attachment-upload-and-storage]], [[attachment-download-only]], [[att
 
 #### Guest
 
-Chapters: [[guest-access]]. Routes: 7.
+Chapters: [[guest-access]], [[copy-recipients]]. Routes: 10.
 
 | Route | operationId | Class | Roles | API key scopes | OAuth client scopes | Step-up | Door |
 |---|---|---|---|---|---|---|---|
-| `POST /api/v1/guest/attachments` | `guestUploadAttachment` | guest |  |  |  |  | `ticket.attach` |
-| `GET /api/v1/guest/fields` | `guestListFields` | public |  |  |  |  | `fields.form` |
 | `POST /api/v1/guest/follow-up` | `guestFollowUp` | guest |  |  |  |  | `ticket.follow_up` |
 | `POST /api/v1/guest/replies` | `guestAddReply` | guest |  |  |  |  | `ticket.reply.public` |
 | `POST /api/v1/guest/resend` | `guestResend` | public |  |  |  |  | `guest.resend` |
 | `GET /api/v1/guest/ticket` | `guestGetTicket` | guest |  |  |  |  | `ticket.read` |
+| `GET /api/v1/guest/ccs` | `guestListCCs` | guest |  |  |  |  | `ticket.ccs.read` |
+| `POST /api/v1/guest/ccs` | `guestAddCCs` | guest |  |  |  |  | `ticket.ccs.add` |
+| `DELETE /api/v1/guest/ccs/{ccId}` | `guestRemoveCC` | guest |  |  |  |  | `ticket.ccs.remove` |
+| `GET /api/v1/guest/fields` | `guestListFields` | public |  |  |  |  | `fields.form` |
 | `POST /api/v1/guest/tickets` | `guestCreateTicket` | public |  |  |  |  | `ticket.create` |
+| `POST /api/v1/guest/attachments` | `guestUploadAttachment` | guest |  |  |  |  | `ticket.attach` |
 
 #### Audit
 
@@ -323,9 +333,9 @@ Chapters: [[users-and-user-management]], [[passkeys]]. Routes: 8.
 |---|---|---|---|---|---|---|---|
 | `GET /api/v1/admin/users` | `listUsers` | machine | admin | users:read | refused |  | `admin.users` |
 | `POST /api/v1/admin/users` | `createUser` | session | admin |  |  | always | `admin.users.write` |
-| `DELETE /api/v1/admin/users/{id}` | `deleteUser` | session | admin |  |  |  | `admin.users.write` |
 | `GET /api/v1/admin/users/{id}` | `getUser` | machine | admin | users:read | refused |  | `admin.users` |
 | `PATCH /api/v1/admin/users/{id}` | `updateUser` | session | admin |  |  | conditional | `admin.users.write` |
+| `DELETE /api/v1/admin/users/{id}` | `deleteUser` | session | admin |  |  |  | `admin.users.write` |
 | `GET /api/v1/admin/users/{id}/passkeys` | `adminListPasskeys` | session | admin |  |  |  | `admin.other.session` |
 | `DELETE /api/v1/admin/users/{id}/passkeys/{credId}` | `adminDeletePasskey` | session | admin |  |  | always | `admin.users.write` |
 | `POST /api/v1/admin/users/{id}/password` | `adminResetPassword` | session | admin |  |  | always | `admin.users.write` |
@@ -340,15 +350,15 @@ Chapters: [[groups-and-scope]], [[cti-linked-groups]]. Routes: 13.
 | `GET /api/v1/admin/categories/{id}/types/{typeId}/groups` | `listGroupsForType` | machine | admin | categories:read | refused |  | `admin.other` |
 | `GET /api/v1/admin/groups` | `listGroups` | machine | admin | groups:read | refused |  | `admin.other` |
 | `POST /api/v1/admin/groups` | `createGroup` | machine | admin | groups:write | refused |  | `admin.other` |
-| `DELETE /api/v1/admin/groups/{id}` | `deleteGroup` | machine | admin | groups:write | refused |  | `admin.other` |
 | `GET /api/v1/admin/groups/{id}` | `getGroup` | machine | admin | groups:read | refused |  | `admin.other` |
 | `PATCH /api/v1/admin/groups/{id}` | `updateGroup` | machine | admin | groups:write | refused |  | `admin.other` |
+| `DELETE /api/v1/admin/groups/{id}` | `deleteGroup` | machine | admin | groups:write | refused |  | `admin.other` |
 | `GET /api/v1/admin/groups/{id}/members` | `listGroupMembers` | machine | admin | groups:read | refused |  | `admin.other` |
 | `POST /api/v1/admin/groups/{id}/members` | `addGroupMember` | session | admin |  |  |  | `admin.other.session` |
 | `DELETE /api/v1/admin/groups/{id}/members/{userId}` | `removeGroupMember` | session | admin |  |  |  | `admin.other.session` |
-| `DELETE /api/v1/admin/groups/{id}/scopes` | `removeGroupScope` | session | admin |  |  |  | `admin.other.session` |
 | `GET /api/v1/admin/groups/{id}/scopes` | `listGroupScopes` | machine | admin | groups:read | refused |  | `admin.other` |
 | `POST /api/v1/admin/groups/{id}/scopes` | `addGroupScope` | session | admin |  |  |  | `admin.other.session` |
+| `DELETE /api/v1/admin/groups/{id}/scopes` | `removeGroupScope` | session | admin |  |  |  | `admin.other.session` |
 
 #### Admin: Catalogue
 
@@ -358,33 +368,33 @@ Chapters: [[cti-classification]], [[custom-fields]]. Routes: 31.
 |---|---|---|---|---|---|---|---|
 | `GET /api/v1/admin/categories` | `listCategories` | machine | admin | categories:read | refused |  | `admin.other` |
 | `POST /api/v1/admin/categories` | `createCategory` | machine | admin | categories:write | refused |  | `admin.other` |
-| `DELETE /api/v1/admin/categories/{id}` | `deleteCategory` | machine | admin | categories:write | refused |  | `admin.other` |
 | `GET /api/v1/admin/categories/{id}` | `getCategory` | machine | admin | categories:read | refused |  | `admin.other` |
 | `PATCH /api/v1/admin/categories/{id}` | `updateCategory` | machine | admin | categories:write | refused |  | `admin.other` |
+| `DELETE /api/v1/admin/categories/{id}` | `deleteCategory` | machine | admin | categories:write | refused |  | `admin.other` |
 | `GET /api/v1/admin/categories/{id}/fields` | `listCategoryFieldAssignments` | machine | admin | categories:read | refused |  | `admin.other` |
 | `POST /api/v1/admin/categories/{id}/fields` | `createCategoryFieldAssignment` | machine | admin | categories:write | refused |  | `admin.other` |
-| `DELETE /api/v1/admin/categories/{id}/fields/{assignmentId}` | `deleteCategoryFieldAssignment` | machine | admin | categories:write | refused |  | `admin.other` |
 | `PATCH /api/v1/admin/categories/{id}/fields/{assignmentId}` | `updateCategoryFieldAssignment` | machine | admin | categories:write | refused |  | `admin.other` |
+| `DELETE /api/v1/admin/categories/{id}/fields/{assignmentId}` | `deleteCategoryFieldAssignment` | machine | admin | categories:write | refused |  | `admin.other` |
 | `GET /api/v1/admin/categories/{id}/types` | `listTypes` | machine | admin | categories:read | refused |  | `admin.other` |
 | `POST /api/v1/admin/categories/{id}/types` | `createType` | machine | admin | categories:write | refused |  | `admin.other` |
-| `DELETE /api/v1/admin/categories/{id}/types/{typeId}` | `deleteType` | machine | admin | categories:write | refused |  | `admin.other` |
 | `PATCH /api/v1/admin/categories/{id}/types/{typeId}` | `updateType` | machine | admin | categories:write | refused |  | `admin.other` |
+| `DELETE /api/v1/admin/categories/{id}/types/{typeId}` | `deleteType` | machine | admin | categories:write | refused |  | `admin.other` |
 | `GET /api/v1/admin/categories/{id}/types/{typeId}/fields` | `listTypeFieldAssignments` | machine | admin | categories:read | refused |  | `admin.other` |
 | `POST /api/v1/admin/categories/{id}/types/{typeId}/fields` | `createTypeFieldAssignment` | machine | admin | categories:write | refused |  | `admin.other` |
-| `DELETE /api/v1/admin/categories/{id}/types/{typeId}/fields/{assignmentId}` | `deleteTypeFieldAssignment` | machine | admin | categories:write | refused |  | `admin.other` |
 | `PATCH /api/v1/admin/categories/{id}/types/{typeId}/fields/{assignmentId}` | `updateTypeFieldAssignment` | machine | admin | categories:write | refused |  | `admin.other` |
+| `DELETE /api/v1/admin/categories/{id}/types/{typeId}/fields/{assignmentId}` | `deleteTypeFieldAssignment` | machine | admin | categories:write | refused |  | `admin.other` |
 | `GET /api/v1/admin/categories/{id}/types/{typeId}/items` | `listItems` | machine | admin | categories:read | refused |  | `admin.other` |
 | `POST /api/v1/admin/categories/{id}/types/{typeId}/items` | `createItem` | machine | admin | categories:write | refused |  | `admin.other` |
-| `DELETE /api/v1/admin/categories/{id}/types/{typeId}/items/{itemId}` | `deleteItem` | machine | admin | categories:write | refused |  | `admin.other` |
 | `PATCH /api/v1/admin/categories/{id}/types/{typeId}/items/{itemId}` | `updateItem` | machine | admin | categories:write | refused |  | `admin.other` |
+| `DELETE /api/v1/admin/categories/{id}/types/{typeId}/items/{itemId}` | `deleteItem` | machine | admin | categories:write | refused |  | `admin.other` |
 | `GET /api/v1/admin/categories/{id}/types/{typeId}/items/{itemId}/fields` | `listItemFieldAssignments` | machine | admin | categories:read | refused |  | `admin.other` |
 | `POST /api/v1/admin/categories/{id}/types/{typeId}/items/{itemId}/fields` | `createItemFieldAssignment` | machine | admin | categories:write | refused |  | `admin.other` |
-| `DELETE /api/v1/admin/categories/{id}/types/{typeId}/items/{itemId}/fields/{assignmentId}` | `deleteItemFieldAssignment` | machine | admin | categories:write | refused |  | `admin.other` |
 | `PATCH /api/v1/admin/categories/{id}/types/{typeId}/items/{itemId}/fields/{assignmentId}` | `updateItemFieldAssignment` | machine | admin | categories:write | refused |  | `admin.other` |
+| `DELETE /api/v1/admin/categories/{id}/types/{typeId}/items/{itemId}/fields/{assignmentId}` | `deleteItemFieldAssignment` | machine | admin | categories:write | refused |  | `admin.other` |
 | `GET /api/v1/admin/custom-fields` | `listFieldDefs` | machine | admin | categories:read | refused |  | `admin.other` |
 | `POST /api/v1/admin/custom-fields` | `createFieldDef` | machine | admin | categories:write | refused |  | `admin.other` |
-| `PUT /api/v1/admin/custom-fields/order` | `reorderFieldDefs` | session | admin |  |  |  | `admin.other.session` |
 | `PATCH /api/v1/admin/custom-fields/{id}` | `updateFieldDef` | machine | admin | categories:write | refused |  | `admin.other` |
+| `PUT /api/v1/admin/custom-fields/order` | `reorderFieldDefs` | session | admin |  |  |  | `admin.other.session` |
 | `GET /api/v1/admin/custom-fields/{id}/assignments` | `listFieldDefPlacements` | session | admin |  |  |  | `admin.other.session` |
 | `GET /api/v1/admin/custom-fields/{id}/usage` | `getFieldDefUsage` | session | admin |  |  |  | `admin.other.session` |
 
@@ -396,8 +406,8 @@ Chapters: [[sla-tracking]]. Routes: 4.
 |---|---|---|---|---|---|---|---|
 | `GET /api/v1/admin/sla/policies` | `listSLAPolicies` | machine | admin | sla:read | refused |  | `admin.other` |
 | `POST /api/v1/admin/sla/policies` | `createSLAPolicy` | machine | admin | sla:write | refused |  | `admin.other` |
-| `DELETE /api/v1/admin/sla/policies/{id}` | `deleteSLAPolicy` | machine | admin | sla:write | refused |  | `admin.other` |
 | `PATCH /api/v1/admin/sla/policies/{id}` | `updateSLAPolicy` | machine | admin | sla:write | refused |  | `admin.other` |
+| `DELETE /api/v1/admin/sla/policies/{id}` | `deleteSLAPolicy` | machine | admin | sla:write | refused |  | `admin.other` |
 
 #### Admin: Statuses
 
@@ -407,8 +417,8 @@ Chapters: [[ticket-model-and-statuses]]. Routes: 4.
 |---|---|---|---|---|---|---|---|
 | `GET /api/v1/admin/statuses` | `adminListStatuses` | machine | admin | settings:read | refused |  | `admin.settings.read` |
 | `POST /api/v1/admin/statuses` | `createStatus` | session | admin |  |  |  | `admin.settings.write` |
-| `DELETE /api/v1/admin/statuses/{id}` | `deleteStatus` | session | admin |  |  |  | `admin.settings.write` |
 | `PATCH /api/v1/admin/statuses/{id}` | `updateStatus` | session | admin |  |  |  | `admin.settings.write` |
+| `DELETE /api/v1/admin/statuses/{id}` | `deleteStatus` | session | admin |  |  |  | `admin.settings.write` |
 
 #### Admin: Settings
 
@@ -416,17 +426,17 @@ Chapters: [[settings]], [[branding-and-site-icon]], [[post-upgrade-wizard]]. Rou
 
 | Route | operationId | Class | Roles | API key scopes | OAuth client scopes | Step-up | Door |
 |---|---|---|---|---|---|---|---|
-| `GET /api/v1/admin/post-upgrade` | `getPostUpgrade` | machine | admin | settings:read | refused |  | `admin.settings.read` |
 | `GET /api/v1/admin/security-warnings` | `getSecurityWarnings` | machine | admin | settings:read | refused |  | `admin.settings.read` |
+| `GET /api/v1/admin/post-upgrade` | `getPostUpgrade` | machine | admin | settings:read | refused |  | `admin.settings.read` |
 | `GET /api/v1/admin/settings` | `getSettings` | machine | admin | settings:read | refused |  | `admin.settings.read` |
 | `PATCH /api/v1/admin/settings` | `updateSettings` | session | admin |  |  | conditional | `admin.settings.write` |
-| `DELETE /api/v1/admin/settings/icon` | `deleteSiteIcon` | session | admin |  |  |  | `admin.settings.write` |
-| `GET /api/v1/admin/settings/icon` | `getSiteIcon` | machine | admin | settings:read | refused |  | `admin.settings.read` |
-| `PATCH /api/v1/admin/settings/icon` | `updateSiteIcon` | session | admin |  |  |  | `admin.settings.write` |
-| `POST /api/v1/admin/settings/icon` | `uploadSiteIcon` | session | admin |  |  |  | `admin.settings.write` |
-| `DELETE /api/v1/admin/settings/logo` | `deleteLogo` | session | admin |  |  |  | `admin.settings.write` |
-| `POST /api/v1/admin/settings/logo` | `uploadLogo` | session | admin |  |  |  | `admin.settings.write` |
 | `GET /api/v1/admin/settings/policy` | `getSettingsPolicy` | machine | admin | settings:read | refused |  | `admin.settings.read` |
+| `GET /api/v1/admin/settings/icon` | `getSiteIcon` | machine | admin | settings:read | refused |  | `admin.settings.read` |
+| `POST /api/v1/admin/settings/icon` | `uploadSiteIcon` | session | admin |  |  |  | `admin.settings.write` |
+| `PATCH /api/v1/admin/settings/icon` | `updateSiteIcon` | session | admin |  |  |  | `admin.settings.write` |
+| `DELETE /api/v1/admin/settings/icon` | `deleteSiteIcon` | session | admin |  |  |  | `admin.settings.write` |
+| `POST /api/v1/admin/settings/logo` | `uploadLogo` | session | admin |  |  |  | `admin.settings.write` |
+| `DELETE /api/v1/admin/settings/logo` | `deleteLogo` | session | admin |  |  |  | `admin.settings.write` |
 
 #### Admin: Single sign-on
 
@@ -439,13 +449,6 @@ Chapters: [[saml]], [[oidc]], [[idp-lockout-guard]]. Routes: 4.
 | `GET /api/v1/admin/saml` | `getSAMLConfig` | session | admin |  |  |  | `admin.sso.read` |
 | `PUT /api/v1/admin/saml` | `saveSAMLConfig` | session | admin |  |  | always | `admin.sso.write` |
 
-Both SSO configuration reads are session only, as their writes are. A machine credential is
-refused them: a key that holds `settings:read` gets `403 session_required`, and a key without it
-gets `403 insufficient_scope` from the resource gate that runs first. The generic
-`GET /api/v1/admin/settings` (machine, `settings:read`) still answers a key, but leaves out the
-SSO settings (the `saml_*` and `oidc_*` keys, which the admin policy marks session-read) and
-their `_set` flags for it. (src: backend/internal/server/routes.go#Server.adminRouter) (src: backend/internal/server/handler_admin_settings.go#Server.handleGetSettings) (src: backend/internal/domain/admin/settings.go#SettingPolicy) (src: backend/internal/domain/capability/routes.go#RouteCaps) (test: backend/internal/server/handler_me_machine_test.go#TestMachineCredential_CannotSetLoginProvidersByAnyRoute)
-
 #### Admin: Plugins
 
 Chapters: [[plugins-stub]]. Routes: 4.
@@ -454,8 +457,8 @@ Chapters: [[plugins-stub]]. Routes: 4.
 |---|---|---|---|---|---|---|---|
 | `GET /api/v1/admin/plugins` | `listPlugins` | machine | admin | plugins:read | refused |  | `admin.other` |
 | `POST /api/v1/admin/plugins` | `installPlugin` | session | admin |  |  |  | `admin.other.session` |
-| `DELETE /api/v1/admin/plugins/{id}` | `uninstallPlugin` | machine | admin | plugins:write | refused |  | `admin.other` |
 | `PATCH /api/v1/admin/plugins/{id}` | `updatePlugin` | machine | admin | plugins:write | refused |  | `admin.other` |
+| `DELETE /api/v1/admin/plugins/{id}` | `uninstallPlugin` | machine | admin | plugins:write | refused |  | `admin.other` |
 
 #### Admin: Credentials
 
@@ -468,8 +471,8 @@ Chapters: [[api-keys]], [[oauth-clients-and-service-users]]. Routes: 8.
 | `DELETE /api/v1/admin/api-keys/{id}` | `deleteAPIKey` | machine | admin | credentials:write | refused |  | `admin.credentials` |
 | `GET /api/v1/admin/oauth-clients` | `listOAuthClients` | machine | admin | credentials:read | refused |  | `admin.credentials` |
 | `POST /api/v1/admin/oauth-clients` | `createOAuthClient` | session | admin |  |  | always | `admin.credentials.session` |
-| `DELETE /api/v1/admin/oauth-clients/{id}` | `deleteOAuthClient` | session | admin |  |  |  | `admin.credentials.session` |
 | `POST /api/v1/admin/oauth-clients/{id}/rotate-secret` | `rotateOAuthClientSecret` | session | admin |  |  | always | `admin.credentials.session` |
+| `DELETE /api/v1/admin/oauth-clients/{id}` | `deleteOAuthClient` | session | admin |  |  |  | `admin.credentials.session` |
 | `GET /api/v1/admin/scopes` | `listScopes` | machine | admin | credentials:read | refused |  | `admin.credentials` |
 
 #### Admin: Email templates
@@ -479,9 +482,9 @@ Chapters: [[email-templates]]. Routes: 6.
 | Route | operationId | Class | Roles | API key scopes | OAuth client scopes | Step-up | Door |
 |---|---|---|---|---|---|---|---|
 | `GET /api/v1/admin/email-templates` | `listEmailTemplates` | session | admin |  |  |  | `admin.other.session` |
-| `DELETE /api/v1/admin/email-templates/{name}` | `revertEmailTemplate` | session | admin |  |  |  | `admin.other.session` |
 | `GET /api/v1/admin/email-templates/{name}` | `getEmailTemplate` | session | admin |  |  |  | `admin.other.session` |
 | `PUT /api/v1/admin/email-templates/{name}` | `saveEmailTemplate` | session | admin |  |  | always | `admin.other.session` |
+| `DELETE /api/v1/admin/email-templates/{name}` | `revertEmailTemplate` | session | admin |  |  |  | `admin.other.session` |
 | `POST /api/v1/admin/email-templates/{name}/preview` | `previewEmailTemplate` | session | admin |  |  |  | `admin.other.session` |
 | `POST /api/v1/admin/email-templates/{name}/test` | `testEmailTemplate` | session | admin |  |  |  | `admin.other.session` |
 
@@ -493,11 +496,11 @@ Chapters: [[webhooks]]. Routes: 7.
 |---|---|---|---|---|---|---|---|
 | `GET /api/v1/admin/webhooks` | `listWebhooks` | machine | admin | webhooks:read | refused |  | `admin.webhooks.read` |
 | `POST /api/v1/admin/webhooks` | `createWebhook` | session | admin |  |  | always | `admin.webhooks.create` |
-| `DELETE /api/v1/admin/webhooks/{id}` | `deleteWebhook` | machine | admin | webhooks:write | refused |  | `admin.webhooks.delete` |
 | `PATCH /api/v1/admin/webhooks/{id}` | `updateWebhook` | session | admin |  |  | conditional | `admin.webhooks.update` |
+| `DELETE /api/v1/admin/webhooks/{id}` | `deleteWebhook` | machine | admin | webhooks:write | refused |  | `admin.webhooks.delete` |
+| `POST /api/v1/admin/webhooks/{id}/reapprove` | `reapproveWebhook` | session | admin |  |  | always | `admin.webhooks.reapprove` |
 | `GET /api/v1/admin/webhooks/{id}/deliveries` | `listWebhookDeliveries` | machine | admin | webhooks:read | refused |  | `admin.webhooks.read` |
 | `POST /api/v1/admin/webhooks/{id}/deliveries/{delivery}/redeliver` | `redeliverWebhook` | machine | admin | tickets:read, webhooks:write | refused |  | `admin.webhooks.redeliver` |
-| `POST /api/v1/admin/webhooks/{id}/reapprove` | `reapproveWebhook` | session | admin |  |  | always | `admin.webhooks.reapprove` |
 
 #### Admin: Tags
 
@@ -518,8 +521,8 @@ Chapters: [[canned-responses]]. Routes: 4.
 |---|---|---|---|---|---|---|---|
 | `GET /api/v1/admin/canned-responses` | `adminListCannedResponses` | machine | admin | canned_responses:read | refused |  | `admin.other` |
 | `POST /api/v1/admin/canned-responses` | `adminCreateCannedResponse` | machine | admin | canned_responses:write | refused |  | `admin.other` |
-| `DELETE /api/v1/admin/canned-responses/{id}` | `adminDeleteCannedResponse` | machine | admin | canned_responses:write | refused |  | `admin.other` |
 | `PATCH /api/v1/admin/canned-responses/{id}` | `adminUpdateCannedResponse` | machine | admin | canned_responses:write | refused |  | `admin.other` |
+| `DELETE /api/v1/admin/canned-responses/{id}` | `adminDeleteCannedResponse` | machine | admin | canned_responses:write | refused |  | `admin.other` |
 
 #### MCP connections
 
@@ -527,11 +530,11 @@ Chapters: [[mcp-connections]]. Routes: 6.
 
 | Route | operationId | Class | Roles | API key scopes | OAuth client scopes | Step-up | Door |
 |---|---|---|---|---|---|---|---|
+| `POST /api/v1/connect/request` | `connectRequest` | public |  |  |  |  | `mcp.connect.request` |
 | `POST /api/v1/connect/approve` | `connectApprove` | session | admin, staff, user |  |  | always | `mcp.connect` |
 | `POST /api/v1/connect/deny` | `connectDeny` | public |  |  |  |  | `mcp.connect.request` |
-| `POST /api/v1/connect/request` | `connectRequest` | public |  |  |  |  | `mcp.connect.request` |
-| `DELETE /api/v1/me/connections` | `deleteMyConnections` | session | admin, staff, user |  |  |  | `account.connections` |
 | `GET /api/v1/me/connections` | `listMyConnections` | session | admin, staff, user |  |  |  | `account.connections` |
+| `DELETE /api/v1/me/connections` | `deleteMyConnections` | session | admin, staff, user |  |  |  | `account.connections` |
 | `DELETE /api/v1/me/connections/{id}` | `deleteMyConnection` | session | admin, staff, user |  |  |  | `account.connections` |
 
 #### Admin: MCP connections
@@ -540,19 +543,22 @@ Chapters: [[mcp-connections]]. Routes: 5.
 
 | Route | operationId | Class | Roles | API key scopes | OAuth client scopes | Step-up | Door |
 |---|---|---|---|---|---|---|---|
-| `DELETE /api/v1/admin/connections` | `adminDeleteConnections` | session | admin |  |  | always | `admin.connections` |
 | `GET /api/v1/admin/connections` | `adminListConnections` | session | admin |  |  |  | `admin.connections` |
-| `DELETE /api/v1/admin/users/{id}/connections` | `adminDeleteUserConnections` | session | admin |  |  | always | `admin.connections` |
+| `DELETE /api/v1/admin/connections` | `adminDeleteConnections` | session | admin |  |  | always | `admin.connections` |
 | `GET /api/v1/admin/users/{id}/connections` | `adminListUserConnections` | session | admin |  |  |  | `admin.connections` |
+| `DELETE /api/v1/admin/users/{id}/connections` | `adminDeleteUserConnections` | session | admin |  |  | always | `admin.connections` |
 | `DELETE /api/v1/admin/users/{id}/connections/{grantId}` | `adminDeleteUserConnection` | session | admin |  |  | always | `admin.connections` |
+
 #### Variant keys
 
-The 48 `RouteCaps` keys that name a route called a particular way, and the capabilities each
+The 53 `RouteCaps` keys that name a route called a particular way, and the capabilities each
 exercises (the first is its door). Listed from `capability.RouteCaps`. (src: backend/internal/domain/capability/routes.go#RouteCaps) This table gives what each variant exercises, not the request that makes it (the suffixes such as `#second` and `#target_out` are suggestive only); the request each variant sends is built by `parityBuild` (src: backend/internal/server/parity_bodies_test.go#parityBuild); how the plan uses the keys is in [[parity-matrix]].
 
 | Variant key | Capabilities |
 |---|---|
 | `DELETE /api/v1/admin/api-keys/{id}#other_key` | `admin.credentials.session` |
+| `DELETE /api/v1/guest/ccs/{ccId}#other` | `ticket.ccs.remove` |
+| `DELETE /api/v1/tickets/{id}/ccs/{ccId}#other` | `ticket.ccs.remove` |
 | `GET /api/v1/admin/audit#?credential_id=x` | `admin.audit` |
 | `GET /api/v1/admin/audit#?via=bogus` | `admin.audit` |
 | `GET /api/v1/tickets#?assignee_group_id=other` | `list.group_not_member` |
@@ -580,6 +586,8 @@ exercises (the first is its door). Listed from `capability.RouteCaps`. (src: bac
 | `POST /api/v1/guest/tickets#item` | `ticket.create.item` |
 | `POST /api/v1/guest/tickets#priority` | `ticket.create.priority` |
 | `POST /api/v1/guest/tickets#type` | `ticket.create.type` |
+| `POST /api/v1/tickets#cc` | `ticket.create.cc` |
+| `POST /api/v1/tickets#cc_can_reply` | `ticket.ccs.grant_reply` |
 | `POST /api/v1/tickets#hidden_field` | `fields.values.at_create` |
 | `POST /api/v1/tickets#item` | `ticket.create.item`, `ticket.create.type` |
 | `POST /api/v1/tickets#on_behalf_email` | `ticket.create.on_behalf` |
@@ -589,6 +597,7 @@ exercises (the first is its door). Listed from `capability.RouteCaps`. (src: bac
 | `POST /api/v1/tickets#priority` | `ticket.create.priority` |
 | `POST /api/v1/tickets/{id}/attachments#closed` | `ticket.attach` |
 | `POST /api/v1/tickets/{id}/attachments#expired` | `ticket.attach` |
+| `POST /api/v1/tickets/{id}/ccs#can_reply` | `ticket.ccs.grant_reply` |
 | `POST /api/v1/tickets/{id}/follow-up#second` | `ticket.follow_up` |
 | `POST /api/v1/tickets/{id}/links#resolve_as_duplicate` | `ticket.links.write`, `ticket.resolve` |
 | `POST /api/v1/tickets/{id}/links#target_out` | `ticket.links.write` |
@@ -662,18 +671,23 @@ Not applicable: routing raises no event and writes no audit entry.
 - [x] C9 related ADRs: [[adr-0017-route-policy-table]], [[adr-0015-capability-table]], [[adr-0016-parity-matrix-contract]]
 - [x] C10 open questions flagged
 - [x] C11 the route list, classes, scopes and doors are stated here
-- [ ] API: every OpenAPI tag maps to a chapter (the "Chapters" line under each tag)
+- [x] API: every OpenAPI tag maps to a chapter (the "Chapters" line under each tag)
 
 ## Open questions
 
-> [!question] The counts in this note (218 routes; 28, 7, 77 and 106 by class; 37 and 69
-> machine routes by OAuth client admission; 271 `RouteCaps` keys, 53 of them variants; 226
-> OpenAPI operations) were counted on the CC build (09f2dafe) by walking the router and reading the maps
-> in a throw-away test on a copy of the code. Only the step-up counts (21 and 3) are pinned by a
-> test; the others are held by equality tests, so they change without a test failing when a
-> route is added by decision.
+- No test pins the route total (218), the class totals (28, 7, 77, 106), the OAuth-admitted
+  count (37), the `RouteCaps` total (271) or its variant count (53), or the OpenAPI operation
+  count (226) as numbers. The equality tests hold each table to the router, so adding a route
+  by decision changes these counts without a count test failing. The step-up counts are pinned
+  (rule 6). (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_StepUpCounts)
 
-> [!question] DESIGN.md "Credential Scopes" says `users` covers "the requester lookup
-> (`GET /users/lookup`, #444)". The router serves `GET /api/v1/users/lookup` as a `session`
-> route that no API key or OAuth client reaches, and the comment on `ScopesForRole` says it is
-> session-only since #290. The note follows the code; the DESIGN row is for the owner.
+> [!question] DESIGN.md "Credential Scopes", the `users` row, says the scope covers "Reading
+> users, and the requester lookup (`GET /users/lookup`, #444). **Read only for keys:** keys
+> can't write users, so `users:write` is no longer offered by the catalogue or the pickers (it
+> still parses, so a stored key or a script that names it keeps working, and it opens nothing)".
+> The code serves
+> `GET /api/v1/users/lookup` with class `session` and no API key scope or OAuth client scope
+> (`routePolicy`), and the comment in `ScopesForRole` reads: "No users:read. GET /users/lookup, the
+> one staff-reachable route that needed it (#514), is session-only since #290: keys have no user
+> lookup. A key files for someone with reporter_email."
+> (src: backend/internal/domain/auth/scope.go#ScopesForRole) (src: backend/internal/server/route_policy_test.go#routePolicy)

@@ -4,7 +4,7 @@ type: chapter
 area: features
 owner_area: backend
 status: draft
-verified_at: f214aec8e7221b64a4d263775b059bbeebf9ad4b
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/auth/oauth.go
@@ -79,7 +79,7 @@ Out: API keys ([[api-keys]]); the authorization-code connections ([[mcp-connecti
 13. The token is an HS256 JWT signed with the server's JWT secret. It is valid for one hour (`accessTokenTTL`). Its claims are `cid` (the public client id), `scopes`, `sv` (the secret version, omitted when the stored hash is shorter than 16 characters), `sub` (the client row id), `iat` and `exp`. It has no `iss`, `aud` or `jti`. (src: backend/internal/domain/auth/oauth.go#IssueAccessToken) (src: backend/internal/domain/auth/oauth.go#Claims) (src: backend/internal/domain/auth/oauth.go#SecretVersion) (src: backend/internal/domain/auth/oauth.go#accessTokenTTL) (spec: DESIGN.md, section "OAuth token endpoint (C-09)")
 14. The success answer is `200` with `access_token`, `token_type` "Bearer", `expires_in` 3600, and `scope` (the granted scopes, space-joined). The answer carries `Cache-Control: no-store` and `Pragma: no-cache`. (src: backend/internal/server/handler_oauth_token.go#Server.grantClientCredentials) (src: backend/internal/server/handler_oauth_token.go#Server.handleOAuthToken) (test: backend/internal/server/handler_oauth_token_test.go#TestOAuthToken_NoStore)
 15. Each token issue stamps `last_used_at` on the client, at most once a minute. The first issue always writes. A failed stamp is logged, and the token is still issued. (src: backend/queries/auth.sql:121) (src: backend/internal/server/handler_oauth_token.go#Server.grantClientCredentials) (test: backend/internal/server/handler_oauth_token_test.go#TestOAuthToken_RecordsLastUsed)
-16. On each request a client token is verified (signature and expiry), then the client is looked up by `cid` again. A client that no longer exists yields no actor, so deleting a client stops its tokens inside the hour. (src: backend/internal/middleware/auth.go#BearerAuth) (test: backend/internal/server/handler_revocation_test.go#TestDeletedOAuthClient_TokenStopsWorking)
+16. On each request a client token is verified (signature and expiry), then the client is looked up by `cid` again. A client that no longer exists yields no actor, so deleting a client stops its tokens inside the hour. A lookup that fails with an error answers 500 `internal_error` ("an internal error occurred") and is logged; the request is refused, not served as anonymous. (src: backend/internal/middleware/auth.go#BearerAuth) (test: backend/internal/server/handler_revocation_test.go#TestDeletedOAuthClient_TokenStopsWorking)
 17. A token whose `sv` names a different secret version than the client's current one is refused. A token with no `sv` is accepted until it expires. (src: backend/internal/middleware/auth.go#BearerAuth) (test: backend/internal/middleware/auth_test.go#TestBearerAuth_SecretVersion)
 18. A token is accepted only while the service user is active and is a service account. A client row whose `user_id` names a person is refused. (src: backend/internal/middleware/auth.go#BearerAuth) (test: backend/internal/middleware/auth_test.go#TestBearerAuth_ClientPointingAtAPerson_PassesThrough) (test: backend/internal/middleware/auth_test.go#TestBearerAuth_DisabledOrDeletedServiceUser_PassesThrough)
 19. The actor is the service user: its id, its stored role, `Machine` true, `MFAPassed` true, the token's scopes, and the client row id. Its groups decide what the client can see when ticket scope enforcement is on. (src: backend/internal/middleware/auth.go#BearerAuth) (src: backend/internal/server/handler_admin_credentials.go#Server.handleListOAuthClients) (test: backend/internal/middleware/auth_test.go#TestBearerAuth_ActorRoleIsTheUsersStoredRole)
@@ -257,8 +257,6 @@ A token issue writes no audit entry. The stamp on the client is the only trace o
 
 ## Open questions
 
-> [!question] DESIGN.md, section "OAuth Clients and Service Users", says each issuance records `last_used_at`. The code writes it at most once a minute per client, so a second issue inside a minute leaves the stamp alone (`TouchOAuthClient`). The note follows the code. Is the throttle intended? The data note asks the same question.
+The stamp is written at most once a minute per client, and a second issue inside that minute leaves it alone (`TouchOAuthClient`, rule 15). This is what DESIGN.md says for the stamp (spec: DESIGN.md, section "OAuth token endpoint (C-09)"). The client-credentials endpoint has no failure limit, which is the design's choice (see Security notes).
 
-> [!question] The client-credentials endpoint has no rate limit. DESIGN.md, section "OAuth token endpoint (C-09)", says "No failure limit" was chosen on purpose. Confirm that the design still stands for a public endpoint.
-
-> [!question] The address of a service user is written as `oauth-<client row id>@service-account.invalid`, using `oauth_clients.id`, a UUID. DESIGN.md, section "OAuth Clients and Service Users", and the data note name it the "client id". The migration and the create statement use the row id. The note follows the code.
+> [!question] The address of a service user is written as `oauth-<client row id>@service-account.invalid`, using `oauth_clients.id`, a UUID (src: backend/internal/database/migrations/000041_oauth_client_service_users.up.sql:27). DESIGN.md writes the address as `oauth-<client id>@service-account.invalid` in its Mail row for the OAuth client, and as `oauth-<id>@service-account.invalid` elsewhere. The note follows the code.

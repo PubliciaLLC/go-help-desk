@@ -261,7 +261,7 @@ Each row is a caller that deletes `oauth_grants` rows (tokens go by `ON DELETE C
 | E18 | Admin password reset (`POST /admin/users/{id}/password`) | `AdminSetPassword` + sweep | all, plus sessions | `connections_revoked`, `password_reset` | administrator |
 | E19 | Admin MFA reset (`PATCH /admin/users/{id}` `reset_mfa`) | `ClearFactors` + sweep | all, plus sessions and passkeys | `connections_revoked`, `mfa_reset` | administrator |
 | E20 | Console `reset-factors` | `ClearFactors` + sweep | all, plus sessions and passkeys | `connections_revoked`, `mfa_reset` | none |
-| E21 | Console `unlock` | `ClearFactors` (reason `unlocked`) then `UnlockUser`, each + sweep, in the command's transaction | all, plus sessions and passkeys | `connections_revoked`, `unlocked` | none |
+| E21 | Console `unlock` | `ClearFactors` (reason `unlocked`) then `Store.Unlock`, each + sweep, in the command's transaction | all, plus sessions and passkeys | `connections_revoked`, `unlocked` | none |
 | E22 | Password reset by emailed link | `RedeemPasswordResetToken` CTE + sweep | all, plus sessions | `connections_revoked`, `password_reset` | none |
 | E23 | Admin removes a person's passkey (`DELETE /admin/users/{id}/passkeys/{credId}`) | `LockUserForConnectionEnd`, `RemoveUserPasskey` with `end_connections`, + sweep | all, plus sessions | `connections_revoked`, `passkey_removed_by_admin` | administrator |
 | E24 | Cleanup | `CleanupGrants` | expired or idle | none | none |
