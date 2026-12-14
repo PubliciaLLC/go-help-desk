@@ -836,7 +836,7 @@ What to check: an API key that files tickets does not need `users:read` to use `
 
 ### Tickets Record How They Arrived (#130)
 
-Staff and administrators see a small "via web", "via API", "via MCP", "via guest form" or "via phone" next to the opened date on the ticket page, and `source_channel` on the ticket object in REST and MCP `get_ticket`. Requesters and guests never receive it. When a member of staff files for someone else on the New ticket page they get **How did this reach you?**: Web (the default) or Phone call. There is no list filter for it yet. Existing tickets read `web`: see *Existing Tickets Are Marked `web`* under Breaking changes.
+Staff and administrators see a small "via web", "via API", "via MCP", "via guest form" or "via phone" next to the opened date on the ticket page, and `source_channel` on the ticket object in REST and MCP `get_ticket`. Requesters and guests never receive it. When a member of staff files for someone else on the New ticket page they get **How did this reach you?**: Web (the default) or Phone call. Staff and administrators can filter the ticket list by channel, on the ticket list page, with `source_channel` on `GET /api/v1/tickets` and on MCP `list_tickets`; a filter is meaningful only from the upgrade date. Existing tickets read `web`: see *Existing Tickets Are Marked `web`* under Breaking changes.
 
 ### Markdown in Ticket Text (#443)
 
@@ -1363,7 +1363,7 @@ The settings page is now eight pages in the sidebar under **System**, and Email 
 - **Staff now see empty fields** on the ticket page: every active field the ticket has, and every deactivated field that holds a value. Requesters see fields that hold a value. Guests see none.
 - **`PUT /tickets/{id}/custom-fields` writes all entries or none.** One refused entry now writes nothing from that request. A request in which two keys spell the same field id (upper and lower case, say) answers `400 bad_request` ("field_def_id is listed twice") instead of keeping one of them. The ticket page sends only the fields that changed.
 - **`GET /tickets/fields` returns one entry per field,** at its most specific level, in the order above. `field_def.sort_order` now carries the field's real number; it used to be 0 in this response.
-- **"Required on new-ticket form" is enforced by the form only.** The server does not refuse a ticket created through the API without a value for a required field; this is unchanged.
+- **"Required on new-ticket form" is now enforced by the server for every caller** (see *Custom Fields: The API Now Enforces Required Fields and Three More Rules (#626)* under Breaking changes).
 - **Migration 000059** adds the nullable column `custom_field_defs.retired_options`. No row is rewritten. See *Retiring and Deleting Custom-Field Options (#603)*.
 
 ### Follow-ups of Closed Tickets: Eight Limits Fixed (#625)
