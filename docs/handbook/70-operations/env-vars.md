@@ -151,7 +151,7 @@ Not applicable as a diagram: the full start order is in [[configuration-loading]
 
 ### REST
 
-Not applicable: no endpoint reads an environment variable at request time. Three endpoints report the effect of one: `GET /api/v1/setup/status` reports `token_required` from `SETUP_TOKEN` ([[setup-and-first-run]]), `GET /api/v1/admin/security-warnings` reports the keys listed under "Security warnings fed by variables" below, and `GET /api/v1/admin/settings/policy` reports `connections_base_url` (`usable` and `reason`) from `BASE_URL`. (src: backend/internal/server/handler_setup.go#handleSetupStatus) (src: backend/internal/server/routes.go:362) (src: backend/internal/server/handler_admin_settings.go#handleGetSettingsPolicy)
+Not applicable: no endpoint reads an environment variable at request time. Three endpoints report the effect of one: `GET /api/v1/setup/status` reports `token_required` from `SETUP_TOKEN` ([[setup-and-first-run]]), `GET /api/v1/admin/security-warnings` reports the keys listed under "Security warnings fed by variables" below, and `GET /api/v1/admin/settings/policy` reports `connections_base_url` (`usable` and `reason`) from `BASE_URL`. (src: backend/internal/server/handler_setup.go#Server.handleSetupStatus) (src: backend/internal/server/handler_admin_settings.go#Server.handleGetSecurityWarnings) (src: backend/internal/server/handler_admin_settings.go#Server.handleGetSettingsPolicy)
 
 ### MCP tools
 
