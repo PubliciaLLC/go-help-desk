@@ -3500,7 +3500,9 @@ paths:
         ASCII address without a display name (400 otherwise). guest_name is required. guest_phone is optional. Priority is always
         medium and cannot be set by a guest. type_id is read only while guests are shown types, and item_id only
         while they are shown items as well (guests_show_types and guests_show_items, #711); a level that is not
-        shown is ignored, as it always was. The fields a guest is offered stay the category's own.
+        shown is ignored, as it always was. An upgraded install has both switches on, so a type_id or item_id
+        that 1.2 ignored is now read: a malformed id, an item_id without its type_id, a type of another
+        category and an archived type or item are 400 bad_request. The fields a guest is offered stay the category's own.
         custom_fields takes only the fields GET /guest/fields lists for the category. Anything else (a field
         offered only to staff, one on a type, a deactivated one, an id that names nothing, a key that is not an
         id, an empty value for one of those) is 400 bad_request, as is a value the field does not accept and a
