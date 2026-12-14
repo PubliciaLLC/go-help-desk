@@ -187,11 +187,12 @@ func writeListError(w http.ResponseWriter, err error) {
 	writeFilterError(w, err)
 }
 
-// writeReplySearchHeaders tells the caller what a reply search could not do.
+// writeReplySearchHeaders tells the caller what a reply search did.
 // The body is a bare array and stays one, so these are headers, and they are
 // sent only when the request asked for reply search and the store had
 // something to say:
 //
+//	X-Replies-Searched: true    the reply search ran to the end
 //	X-Replies-Searched: false   replies were not fully searched (the time cap,
 //	                            or the index is not ready); the result is the
 //	                            ticket text only
