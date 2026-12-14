@@ -134,7 +134,7 @@ React Query
 
 > [!question] No test pins this.
 
-16. `removeGuestCC` is given a `ccId` of `..`, `.` or the empty string: `seg` throws and no request is sent. (src: frontend/src/api/guest.ts#removeGuestCC) (src: frontend/src/api/seg.ts#seg) (test: frontend/src/api/pathSegments.test.ts#"refuses %j") (test: frontend/src/api/pathSegments.test.ts#"every API helper routes path values through seg") The first test pins that `seg` throws for `''`, `.` and `..`. The second reads every non-test module in `src/api`, `guest.ts` included, and fails when a path template holds a `${...}` that is not `seg(name)`; `removeGuestCC` builds its path as `` `/ccs/${seg(ccId)}` ``, so `seg` runs before any request exists. No test calls `removeGuestCC` itself (`guest.test.ts` has no `delete` on its stub).
+16. `removeGuestCC` is given a `ccId` of `..`, `.` or the empty string: `seg` throws and no request is sent. (src: frontend/src/api/guest.ts#removeGuestCC) (src: frontend/src/api/seg.ts#seg) (test: frontend/src/api/pathSegments.test.ts#"refuses %j") (test: frontend/src/api/pathSegments.test.ts#"every API helper routes path values through seg") The first test pins that `seg` throws for `''`, `.` and `..`. The second reads every non-test module in `src/api`, `guest.ts` included, and fails when a path template holds a `${...}` that is not `seg(name)`; `removeGuestCC` builds its path as `` `/ccs/${seg(ccId)}` ``, so `seg` runs before any request exists. No test calls `removeGuestCC` with `..`, `.` or the empty string: `guest.test.ts` has no `delete` on its stub, and the one spec that reaches it, `copy-recipients.spec.ts` "a copy's own link: the notice, a reply by the link, and Remove me asks first", sends the id `cc-1`.
 
 ## Flows
 
