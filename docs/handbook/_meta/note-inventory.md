@@ -26,6 +26,8 @@ Review records are not kept in the repository; the pull request body holds them 
 | note | folder | moc | wp | model | type | status |
 |---|---|---|---|---|---|---|
 | home |  | (root) | A1 | Opus | home | draft |
+| toc |  | home | L4 | Haiku | meta | draft |
+| index |  | home | L4 | Haiku | meta | draft |
 | conventions | _meta | moc-meta | A1 | Opus | meta | draft |
 | note-inventory | _meta | moc-meta | A1 | Opus | meta | draft |
 | template-chapter | _meta | moc-meta | A1 | Opus | template | draft |
