@@ -211,6 +211,7 @@ A field's default, where it has one, is in the `envconfig` tag of `Config`. Wher
 - Type string. Required (`required:"true"`). No default. (src: backend/internal/config/config.go#Config)
 - Read by `run` for the migrator, after `MigrateURL` rewrites a `postgres://` or `postgresql://` prefix to `pgx5://` and leaves any other value alone, and then for the pool, named `go-help-desk`. The console commands name their pool `go-help-desk-cli`. (src: backend/cmd/server/main.go#run) (src: backend/internal/database/migrate.go#MigrateURL) (src: backend/cmd/server/secrets.go#secretsCommand)
 - Compose sets it to the `db` service and does not read `.env` for it. (src: docker/docker-compose.yml:138)
+- A value that does not parse as a URL stops the start with the whole value in the error, password included. The two parse errors differ: the migration step's quotes the URL, the pool's masks the password. See Security notes. (src: backend/internal/database/migrate.go#migrateReport) (src: backend/cmd/server/main.go#run)
 
 ### HTTP_PORT
 
@@ -417,7 +418,10 @@ Reading the environment writes no audit entry and raises no event. The `APP_ENV`
 - `SMTP_PASSWORD` is sent only over TLS: implicit TLS on port 465, STARTTLS on any other port. With no user and no password, plain SMTP is allowed only to a private address. (src: backend/internal/server/notify/email.go#sendMail)
 - `TRUSTED_PROXIES` decides whose `X-Forwarded-For` counts. A range wide enough to include clients lets them name any address, and with it empty behind a proxy every visitor shares the proxy's address and so one budget per route. (src: backend/internal/middleware/ratelimit.go#ClientAddress) (spec: DESIGN.md, section "Rate limits and client addresses (C-05)")
 - `SETUP_TOKEN` is the only guard on first-run setup when it is set, and setup has no rate limit. Unset, setup is open to whoever reaches the port first. (src: backend/internal/server/handler_setup.go#Server.handleSetup) (src: backend/internal/config/config.go#minSetupTokenLen)
-- The server never logs a secret's value: the insecure-secret line, the `SETUP_TOKEN` refusal and the mismatch message name variables and key ids only. (src: backend/internal/config/insecure.go#Config.InsecureSecrets) (src: backend/internal/database/atreststore/open.go#mismatchError)
+- The insecure-secret line, the `SETUP_TOKEN` refusal and the mismatch message name variables and key ids only, never a value. (src: backend/internal/config/insecure.go#Config.InsecureSecrets) (src: backend/internal/database/atreststore/open.go#mismatchError)
+- One start failure does print a secret. When `DATABASE_URL` is not a URL Go can parse (for example a port that is not a number), the migration step's error quotes the whole URL with its password: `running migrations: creating migrator: failed to open database: parse "pgx5://<user>:<password>@<host>:<port>/<database>...": invalid port ...`, and `main` logs it at ERROR as `fatal`. The pool's own parse error masks the password (`xxxxxx`), but the migration runs first, so the pool's error is never reached. (src: backend/cmd/server/main.go#run) (src: backend/internal/database/migrate.go#migrateReport)
+
+> [!question] No test pins this.
 
 ## Tests that pin it
 
