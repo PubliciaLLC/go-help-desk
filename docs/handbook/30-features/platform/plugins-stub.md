@@ -110,7 +110,7 @@ key for `plugins:read` on `GET` and `HEAD` and `plugins:write` on every other me
    is `400 bad_request` "a JSON body is required"; a type other than `application/json` is `415
    unsupported_media_type`; a body over 1 MiB is `413 request_too_large`; a field other than
    `enabled` is `400 unknown_field`; a non-boolean `enabled` is `400 bad_request` `"enabled"
-   must be true or false`; anything after the value is `400 bad_request`. A body that decodes
+   must be true or false` (a JSON `null` is not refused: it decodes to `false` and calls `Disable`); anything after the value is `400 bad_request`. A body that decodes
    calls `Enable` when `enabled` is `true`, and `Disable` for anything else, including `{}`
    (an absent field is `false`). An error goes through `handleError`: `ErrNotFound` is `404
    not_found` with the message `plugin "<id>": not found`. Success is `204` with no body.
