@@ -26,7 +26,7 @@ func TestHTMLSize_ExecutesOnlyWhatTheWalkAccepts(t *testing.T) {
 		{name: "printf bomb", src: printfBomb, wantErr: "printf is not allowed"},
 		{name: "with", src: `{{with .SiteName}}x{{end}}`, wantErr: "with"},
 		{name: "variable", src: `{{$x := .SiteName}}{{$x}}`, wantErr: "variable"},
-		{name: "pipe", src: `{{.SiteName | len}}`, wantErr: "len"},
+		{name: "pipe", src: `{{.SiteName | len}}`, wantErr: "pipes (|) are not allowed"},
 		{name: "define recursion", src: `{{define "a"}}{{template "a"}}{{end}}{{template "a"}}`, wantErr: "{{define}}"},
 		{name: "plain field", src: `<b>{{.SiteName}}</b>`, want: len("<b>Go Help Desk</b>")},
 		{name: "if", src: `{{if .SiteName}}<b>x</b>{{end}}`, want: 8},
