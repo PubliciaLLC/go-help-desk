@@ -123,9 +123,9 @@ key for `plugins:read` on `GET` and `HEAD` and `plugins:write` on every other me
     plugin upload not yet implemented" and `DELETE /admin/plugins/{id}` says "plugin uninstall
     not yet implemented"; the delete does not read the id. Only an administrator's signed-in
     session reaches the install `501` (rule 9 and the role check). The delete route does not
-    refuse machine credentials, so a key with `plugins:write` also reaches its `501`. (src: backend/internal/server/handler_admin_plugins.go#Server.handleInstallPlugin) (src: backend/internal/server/handler_admin_plugins.go#Server.handleUninstallPlugin)
+    refuse machine credentials, so a key with `plugins:write` also reaches its `501`. (src: backend/internal/server/handler_admin_plugins.go#Server.handleInstallPlugin) (src: backend/internal/server/handler_admin_plugins.go#Server.handleUninstallPlugin) (test: backend/internal/server/parity_harness_selftest_test.go#TestParityHarness_ReadingChecks) (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_EveryMachineRouteIsListed)
 
-> [!question] No test pins this.
+The self-test pins only that both routes answer a status of 500 or above for an administrator session (see edge case 4). No test pins the status `501`, the code `not_implemented`, the two messages, or that the delete does not read the id. That the delete route is open to a key with `plugins:write` is pinned as a route-policy row by `TestRoutePolicy_EveryMachineRouteIsListed`.
 
 11. Who is refused what, on the two routes the parity harness sends (`GET` and `PATCH`): no
     credential, `401 unauthorized`; a staff or requester session, `403 forbidden`; an OAuth
