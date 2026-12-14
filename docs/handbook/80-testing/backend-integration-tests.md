@@ -225,10 +225,11 @@ The HTTP harness in `internal/server`:
     passkeys off passes no passkey service and `server.WithPasskeysUnavailable`. The SAML metadata fetch gets a client
     that trusts the certificate of an `httptest` TLS server (`SetSAMLMetadataClientForTest(testTLSClient())`), so a test
     can serve metadata over https. (src: backend/internal/server/server_test.go#testPasskeys) (src: backend/internal/server/server_test.go#newHarnessMode) (src: backend/internal/server/export_test.go#Server.SetSAMLMetadataClientForTest)
-27. Test hooks on `*server.Server` live in two places. `export_test.go` (package `server`, compiled only into tests)
-    holds 28 methods whose names end in `ForTest`; `server.go` holds four more, `SetLoginThrottleDelayForTest` and the
-    three `SetGuest...ClockForTest` methods, which are part of the production build.
-    (src: backend/internal/server/export_test.go#Server.SetSAMLMetadataClientForTest) (src: backend/internal/server/server.go#Server.SetLoginThrottleDelayForTest)
+27. Test hooks on `*server.Server` live in five files. Four are test files of package `server`, compiled only into
+    tests, and hold 40 methods whose names end in `ForTest`: `export_test.go` 28, `export_connections_test.go` 6,
+    `viewer_export_test.go` 5 and `export_audit_names_test.go` 1. `server.go` holds four more,
+    `SetLoginThrottleDelayForTest` and the three `SetGuest...ClockForTest` methods, which are part of the production build.
+    (src: backend/internal/server/export_test.go#Server.SetSAMLMetadataClientForTest) (src: backend/internal/server/export_connections_test.go#Server.SetConnectionsForTest) (src: backend/internal/server/server.go#Server.SetLoginThrottleDelayForTest)
 28. `freshTOTPCode` returns a code for the current 30-second step, or for the next step when the account's
     `users.totp_last_step` already holds the current step or a later one (the replay protection of TOTP codes). It fails the
     test when the step it would return is more than one step ahead of the clock, which happens when the account has
