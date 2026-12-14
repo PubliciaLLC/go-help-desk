@@ -126,7 +126,7 @@ A test that writes through `testutil.TxQueries` or `testutil.TxQueriesTx` writes
 
 1. A developer runs `go test ./...` with no `TEST_DATABASE_URL` and `CI` unset. Database tests skip and the package reports `ok`; without `-v` the run does not say how many tests were skipped. (src: backend/internal/testutil/dbenv/dbenv.go#URL) (test: backend/internal/testutil/dbenv/dbenv_test.go#TestDecide)
 2. A CI step runs database tests with no `TEST_DATABASE_URL`, `CI=true` and no `TEST_DATABASE_OPTIONAL`. Each database test fails with `TEST_DATABASE_URL is not set and CI=true: this job was meant to have a database.` and a second line naming the remedy. A job that lost its database cannot pass. `TEST_DATABASE_OPTIONAL=0` still fails. (src: backend/internal/testutil/dbenv/dbenv.go#URL) (test: backend/internal/testutil/dbenv/dbenv_test.go#TestDecide)
-3. A developer points `TEST_DATABASE_URL` at the development database. The suite creates `testutil_migration_checksums` there and applies any pending migrations to it; `NewIsolatedDB` creates and drops databases named `ghd_iso_<11 hex>` on that server. Nothing in `testutil` inspects the name or the host of the database it is given. The test pins the checksum behaviour on a database of its own. (src: backend/internal/testutil/migrationcheck.go#migrateAndVerify) (src: backend/internal/testutil/isolateddb.go#NewIsolatedDB) (test: backend/internal/testutil/migrationcheck_test.go#TestMigrateAndVerify)
+3. A developer points `TEST_DATABASE_URL` at the development database. The suite creates `testutil_migration_checksums` there and applies any pending migrations to it; `NewIsolatedDB` creates and drops databases named `ghd_iso_<11 hex>` on that server. Nothing in `testutil` inspects the name or the host of the database it is given. (src: backend/internal/testutil/migrationcheck.go#migrateAndVerify) (src: backend/internal/testutil/isolateddb.go#NewIsolatedDB)
 
 > [!question] No test pins this.
 4. Two worktrees run `scripts/test-db.sh once` with no `GHD_TEST_INSTANCE`. They share one database; the first to finish runs `down -v` under the other. The script's header comment says so and tells worktrees and parallel agents to name an instance. (src: scripts/test-db.sh#"Worktrees and parallel")
@@ -223,7 +223,7 @@ Counted at verified_at (8e0829e97b23) by script, with the method in each line. T
 - Go test files that import `github.com/stretchr/testify`: 1,059 of 1,168, from `grep -rl 'github.com/stretchr/testify' --include='*_test.go' backend`.
 - Vitest files under `frontend/src`: 349 (277 `.tsx`, 72 `.ts`), from `find frontend/src -name '*.test.ts*' | wc -l`.
 - Playwright spec files: 30 under `frontend/e2e`, and 4 under `frontend/e2e-csp`.
-- Playwright and Vitest call sites: 221 `test(` call sites at the start of a line (226 anywhere on a line) and 86 `test.describe(` call sites across the 34 Playwright files that call `test(`, and 3,207 `it(`/`test(` call sites across the Vitest files (line pattern `^\s*(it|test)(\.\w+)?\(`), all counted by a line regex. A call inside a loop or an `.each` counts once here, so these are not test runs.
+- Playwright and Vitest call sites: 221 `test(` call sites that open a line after indentation (`^\s*test\(`) (226 anywhere on a line) and 86 `test.describe(` call sites across the 34 Playwright files that call `test(`, and 3,207 `it(`/`test(` call sites across the Vitest files (line pattern `^\s*(it|test)(\.\w+)?\(`), all counted by a line regex. A call inside a loop or an `.each` counts once here, so these are not test runs.
 
 ## Rebuild checklist
 
