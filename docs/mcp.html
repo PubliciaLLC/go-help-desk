@@ -4,17 +4,17 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MCP Server — Go Help Desk Docs</title>
-  <meta name="description" content="Connect AI assistants to Go Help Desk through the built-in MCP server: eleven ticket tools over the SSE transport, with the same authentication, scopes and visibility as the REST API." />
+  <meta name="description" content="Connect AI assistants to Go Help Desk through the built-in MCP server: eleven ticket tools over Streamable HTTP or SSE, with the same authentication, scopes and visibility as the REST API." />
   <link rel="canonical" href="https://gohelpdesk.org/docs/mcp.html" />
   <meta property="og:site_name" content="Go Help Desk" />
   <meta property="og:type" content="article" />
   <meta property="og:url" content="https://gohelpdesk.org/docs/mcp.html" />
   <meta property="og:title" content="MCP Server — Go Help Desk Docs" />
-  <meta property="og:description" content="Connect AI assistants to Go Help Desk through the built-in MCP server: eleven ticket tools over the SSE transport, with the same authentication, scopes and visibility as the REST API." />
+  <meta property="og:description" content="Connect AI assistants to Go Help Desk through the built-in MCP server: eleven ticket tools over Streamable HTTP or SSE, with the same authentication, scopes and visibility as the REST API." />
   <meta name="twitter:card" content="summary" />
   <meta name="twitter:site" content="@go_help_desk" />
   <meta name="twitter:title" content="MCP Server — Go Help Desk Docs" />
-  <meta name="twitter:description" content="Connect AI assistants to Go Help Desk through the built-in MCP server: eleven ticket tools over the SSE transport, with the same authentication, scopes and visibility as the REST API." />
+  <meta name="twitter:description" content="Connect AI assistants to Go Help Desk through the built-in MCP server: eleven ticket tools over Streamable HTTP or SSE, with the same authentication, scopes and visibility as the REST API." />
   <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
   <link rel="stylesheet" href="../style.css" />
   <script type="application/ld+json">
@@ -22,7 +22,7 @@
     "@context": "https://schema.org",
     "@type": "TechArticle",
     "headline": "MCP Server",
-    "description": "Connect AI assistants to Go Help Desk through the built-in MCP server: eleven ticket tools over the SSE transport, with the same authentication, scopes and visibility as the REST API.",
+    "description": "Connect AI assistants to Go Help Desk through the built-in MCP server: eleven ticket tools over Streamable HTTP or SSE, with the same authentication, scopes and visibility as the REST API.",
     "url": "https://gohelpdesk.org/docs/mcp.html",
     "author": { "@type": "Organization", "name": "PubliciaLLC", "url": "https://github.com/PubliciaLLC" },
     "publisher": { "@type": "Organization", "name": "Go Help Desk", "url": "https://gohelpdesk.org" },
@@ -142,10 +142,17 @@
 
 <p>The tools call the same ticket service as the REST API and use the same visibility rule, so an assistant using an account's credentials sees and changes only what that account could through the API.</p>
 
+<h3 id="mcp-switch">The administrator's switch</h3>
+<p>MCP is on by default. An administrator can turn it off under <em>Admin &rarr; System &rarr; Authentication &rarr; AI assistants (MCP)</em> by clearing <em>AI assistants may use this help desk</em>. While it is off, every MCP route (<code>/mcp</code>, <code>/mcp/</code>, <code>/mcp/sse</code> and <code>/mcp/message</code>) answers <code>404</code> with the message "MCP is turned off on this help desk", whatever credential comes with the request. A request from another origin is still refused with <code>403</code> first. Turning MCP off revokes nothing: sessions, API keys and OAuth clients keep working over the REST API, and a stream that was already open is not closed, but every message on it is refused.</p>
+
+<h3>What MCP does not do</h3>
+<p>These have no tool: tags, followers, priority changes, reclassifying a ticket, ticket links, editing custom field values after a ticket exists, resolution notes, copy recipients, uploading or downloading attachments, history and the audit log, looking up people, the dashboard, reports and administration. A reply sent over MCP always notifies the requester when it is public; there is no way to send one silently. The server does not offer MCP resources or prompts.</p>
+
 
 <h2 id="mcp-tools">Available tools</h2>
 
-<p>Eleven tools. Six read and five write. Identifiers are UUIDs, except that <code>get_ticket</code> and <code>list_attachments</code> also take a tracking number. A tool that fails answers with an MCP tool error, a plain sentence the assistant can show its user.</p>
+<p>Eleven tools. Six read and five write. Identifiers are UUIDs, except that every tool that names a ticket (<code>id</code> on <code>get_ticket</code>, <code>ticket_id</code> on the others) also takes a tracking number such as <code>GHD-2026-000001</code>. A tool that fails answers with an MCP tool error, a plain sentence the assistant can show its user. If a change may have been saved but the server cannot tell, the error says "the change may have been saved; check before trying again": look at the ticket before repeating the call.</p>
+<p>A tool refuses an argument it does not declare, naming it ("unknown argument"), and an argument of the wrong type is refused as "invalid" followed by its name. Neither is read as absent, so a mistyped argument never quietly changes what a call does.</p>
 
 <table>
   <thead><tr><th>Tool</th><th>Kind</th><th>Who can call it</th><th>Scope for a machine credential</th></tr></thead>
@@ -164,6 +171,15 @@
   </tbody>
 </table>
 
+<h3 id="mcp-untrusted">What the tools return</h3>
+<ul>
+  <li><strong>Text people wrote is marked as data.</strong> Every string in a successful answer is wrapped where it stands, for example <code>"subject": {"untrusted_text": "Printer broken"}</code>. The exceptions are values the server wrote or can check: identifiers, <code>*_at</code> times, tracking numbers, priorities and the other fixed values. Subjects, descriptions, replies, internal notes, names, email addresses, file names and custom field values are always wrapped. Read a field that is normally a string as "a string or a wrapper".</li>
+  <li><strong>The wrapper is a marker, not a safeguard.</strong> A model can still follow text it was told is data. What actually limits an assistant is its credential: give an assistant that only reads and summarises a credential with <code>tickets:read</code> only. The server's instructions, sent when the client connects, say this and ask the assistant to confirm with its user before it changes a ticket because of something ticket text says.</li>
+  <li><strong>An error message is not wrapped.</strong> It is a sentence the server wrote, though it may quote an identifier, a field or status name, or a value you sent. Treat quoted text as data.</li>
+  <li><strong>The tool list depends on the caller.</strong> A requester sees nine tools (all but <code>assign_ticket</code> and <code>update_ticket_status</code>), a credential with <code>tickets:read</code> only sees the six read tools, and staff and administrators with <code>tickets:write</code> see all eleven. A credential with neither scope sees none. The list is only a listing: a call to a tool left out of it is refused all the same.</li>
+  <li><strong>Tools carry hints for the client.</strong> The read tools are marked read-only. <code>create_ticket</code>, <code>add_reply</code> and <code>create_follow_up</code> are marked as reaching beyond the help desk because they send mail, and <code>update_ticket_status</code> as destructive because an administrator can move a ticket to Closed, which is final. A client can use these to ask before a write.</li>
+</ul>
+
 <h3><code>get_ticket</code></h3>
 <p>Get one ticket by UUID or tracking number, with its replies and linked tickets.</p>
 <table>
@@ -173,7 +189,7 @@
     <tr><td><code>include_replies</code></td><td>boolean (optional)</td><td>Include the reply thread and the ticket's links. Default <code>true</code>.</td></tr>
   </tbody>
 </table>
-<p>A reporting user never receives internal notes. A ticket the caller may not see is answered with the same "not found" message as one that does not exist. For staff and administrators the ticket carries <code>source_channel</code>, how it arrived (<code>web</code>, <code>api</code>, <code>mcp</code>, <code>guest</code> or <code>phone</code>); a reporting user never receives it.</p>
+<p>A reporting user never receives internal notes. A ticket the caller may not see is answered with the same "not found" message as one that does not exist. While <em>Allow copy recipients on tickets</em> is on, a signed-in person who is a copy recipient (CC) on a ticket can open it here by its UUID or tracking number, as a requester would, with no links. For staff and administrators the ticket carries <code>source_channel</code>, how it arrived (<code>web</code>, <code>api</code>, <code>mcp</code>, <code>guest</code> or <code>phone</code>); a reporting user never receives it.</p>
 
 <h3><code>list_tickets</code></h3>
 <p>List the tickets the caller can see, with optional filters.</p>
@@ -200,11 +216,12 @@
     <tr><td><code>source_channel</code></td><td>array of strings (optional)</td><td>Any of <code>web</code>, <code>api</code>, <code>mcp</code>, <code>guest</code> or <code>phone</code>. Staff and administrators only. <span class="badge-new">New in 1.3.0</span></td></tr>
     <tr><td><code>sla</code></td><td>string (optional)</td><td><code>breached</code> or <code>at_risk</code>. Refused while SLA tracking is off. Staff and administrators only. <span class="badge-new">New in 1.3.0</span></td></tr>
     <tr><td><code>sort</code>, <code>order</code></td><td>string (optional)</td><td><code>sort</code> is <code>number</code>, <code>subject</code>, <code>status</code>, <code>priority</code>, <code>sla</code>, <code>created</code> or <code>updated</code>; <code>order</code> is <code>asc</code> or <code>desc</code>. <code>sla</code> is refused while SLA tracking is off, and a reporting user may not sort by <code>updated</code> or <code>sla</code>. The other rules are those of REST, see <a href="api.html#api-ticket-search">Searching tickets over the REST API</a>. <span class="badge-new">New in 1.3.0</span></td></tr>
+    <tr><td><code>include_description</code></td><td>boolean (optional)</td><td>Each ticket in the list is a summary without its description, which can be long. <code>true</code> includes it. Default <code>false</code>. <code>get_ticket</code> always has the description. <span class="badge-new">New in 1.3.0</span></td></tr>
     <tr><td><code>limit</code></td><td>number (optional)</td><td>1 to 100, default 20. A larger value is clamped to 100.</td></tr>
     <tr><td><code>offset</code></td><td>number (optional)</td><td>Pagination offset.</td></tr>
   </tbody>
 </table>
-<p>The filters narrow what the caller can already see. They never widen it: a reporting user lists only their own tickets whatever the arguments say.</p>
+<p>The filters narrow what the caller can already see. They never widen it: a reporting user lists only their own tickets whatever the arguments say. That means the tickets they reported: <code>list_tickets</code> does not list the tickets a person is only copied on, and it has no <code>relation</code> argument. A requester is refused the filters and sorts they are never sent, in the same words as over REST ("&lt;parameter&gt; is not available to requesters").</p>
 
 <h4 id="mcp-queues">Queues over MCP <span class="badge-new">New in 1.3.0</span></h4>
 <ul>
@@ -234,19 +251,19 @@
     <tr><td><code>ticket_id</code></td><td>string (required)</td><td>Ticket UUID, or a tracking number such as <code>GHD-2026-000001</code>.</td></tr>
   </tbody>
 </table>
-<p>Each file has <code>id</code>, <code>filename</code>, <code>mime_type</code>, <code>size_bytes</code>, <code>created_at</code>, <code>detected_mime</code>, <code>sha256</code>, <code>virus_name</code>, <code>mismatch</code> and <code>quarantined</code>. <code>quarantined</code> is <code>true</code> when the scanner identified the file as malicious, and <code>virus_name</code> says what it found. <code>mismatch</code> is <code>true</code> when the content contradicts the file's name, and <code>null</code> when the file was never inspected. Attachments are download-only in the web interface, and there is no tool that returns their content. A ticket the caller may not see is answered with the same "not found" message as one that does not exist.</p>
+<p>Each file has <code>id</code>, <code>filename</code>, <code>mime_type</code>, <code>size_bytes</code>, <code>created_at</code>, <code>detected_mime</code>, <code>sha256</code>, <code>virus_name</code>, <code>mismatch</code>, <code>reputation_url</code> and <code>quarantined</code>; staff and administrators also get <code>ticket_id</code> and <code>reputation</code>, and <code>reputation</code> is always <code>null</code> here. <code>quarantined</code> is <code>true</code> when the scanner identified the file as malicious, and <code>virus_name</code> says what it found. <code>mismatch</code> is <code>true</code> when the content contradicts the file's name, and <code>null</code> when the file was never inspected. Attachments are download-only in the web interface, and there is no tool that returns their content. A ticket the caller may not see is answered with the same "not found" message as one that does not exist.</p>
 
 <h3><code>list_categories</code></h3>
-<p>The Category, Type and Item catalogue, as a tree, for composing <code>create_ticket</code>. Every entry carries a <code>description</code>: plain text, <code>""</code> when an administrator wrote none. <span class="badge-new">New in 1.3.0</span></p>
+<p>The Category, Type and Item catalogue, as a tree, for composing <code>create_ticket</code>. Every entry carries a <code>description</code>: plain text, <code>""</code> when an administrator wrote none. <span class="badge-new">New in 1.3.0</span> A requester gets only the levels their form shows: categories and types, and items only while registered users are shown them.</p>
 <table>
   <thead><tr><th>Parameter</th><th>Type</th><th>Description</th></tr></thead>
   <tbody>
-    <tr><td><code>include_inactive</code></td><td>boolean (optional)</td><td>Include retired entries. Default <code>false</code>.</td></tr>
+    <tr><td><code>include_inactive</code></td><td>boolean (optional)</td><td>Include retired entries. Default <code>false</code>. Staff and administrators only: for anyone else the flag is ignored.</td></tr>
   </tbody>
 </table>
 
 <h3><code>list_statuses</code></h3>
-<p>The ticket statuses this instance defines, with their IDs, for <code>list_tickets</code> and <code>update_ticket_status</code>. No parameters.</p>
+<p>The ticket statuses this instance defines, with their IDs, for <code>list_tickets</code> and <code>update_ticket_status</code>. Each carries a <code>ticket_count</code>: the number of tickets in it that the caller may see. No parameters.</p>
 
 <h3 id="mcp-list-ticket-fields"><code>list_ticket_fields</code> <span class="badge-new">New in 1.3.0</span></h3>
 <p>List the custom fields the new-ticket form shows for a category, and for a type and item under it: the fields <code>create_ticket</code> takes in <code>custom_fields</code>.</p>
@@ -272,14 +289,16 @@
     <tr><td><code>description</code></td><td>string (optional)</td><td>Full description, written as Markdown unless <code>format</code> is <code>plain</code>. Escape characters you mean literally (<code>*</code>, <code>#</code>, <code>_</code>).</td></tr>
     <tr><td><code>format</code></td><td>string (optional)</td><td><code>markdown</code> (the default) or <code>plain</code>. Anything else is a tool error and nothing is written.</td></tr>
     <tr><td><code>priority</code></td><td>string (optional)</td><td><code>critical</code>, <code>high</code>, <code>medium</code> or <code>low</code>. Default <code>medium</code>.</td></tr>
-    <tr><td><code>reporter_user_id</code></td><td>string (optional)</td><td>Who the ticket is <em>for</em>, as an account id. Defaults to the authenticated caller. Not with <code>reporter_email</code>.</td></tr>
-    <tr><td><code>reporter_email</code></td><td>string (optional)</td><td>Who the ticket is for, as an address. The ticket is filed for the account with that address if there is one, otherwise it is a guest ticket and the guest link is emailed. Not with <code>reporter_user_id</code>.</td></tr>
+    <tr><td><code>reporter_user_id</code></td><td>string (optional)</td><td>Staff and administrators only. Who the ticket is <em>for</em>, as an account id. Defaults to the authenticated caller. Not with <code>reporter_email</code>.</td></tr>
+    <tr><td><code>reporter_email</code></td><td>string (optional)</td><td>Staff and administrators only. Who the ticket is for, as an address. The ticket is filed for the account with that address if there is one, otherwise it is a guest ticket and the guest link is emailed. Not with <code>reporter_user_id</code>.</td></tr>
     <tr><td><code>guest_name</code></td><td>string</td><td>Required whenever <code>reporter_email</code> is given, whether or not the address has an account.</td></tr>
     <tr><td><code>guest_phone</code></td><td>string (optional)</td><td>Kept with a guest ticket.</td></tr>
     <tr><td><code>custom_fields</code></td><td>object (optional)</td><td>Custom field values: an object of field id to a string value, with the ids and options from <code>list_ticket_fields</code>. A value that is not a string, or an argument that is not an object, is a tool error. <span class="badge-new">New in 1.3.0</span> See <a href="#mcp-custom-fields">Custom fields over MCP</a>.</td></tr>
   </tbody>
 </table>
-<p>A ticket made here is recorded as arriving by MCP, including one filed for someone else. A <code>source_channel</code> argument is a tool error and nothing is written. A malformed <code>type_id</code>, <code>item_id</code> or <code>reporter_user_id</code> is refused rather than ignored. <code>reporter_user_id</code> files the ticket for that user: you, the caller, are recorded as the one who filed it (earlier, the reporter was recorded as the actor), and the user is emailed the usual "We have received your ticket" message, as through the REST API. The same holds for <code>reporter_email</code>, by the same rules as the REST API: an account if the address has one, otherwise a guest ticket (refused while guest submission is off), and every use of <code>reporter_email</code> costs one of 40 an hour per staff member, shared with REST, which is never given back. Creating your own ticket is unchanged. Two things differ from creating a ticket through the REST API: a ticket opened here is not auto-assigned, and custom field values cannot be set.</p>
+<p>A ticket made here is recorded as arriving by MCP, including one filed for someone else. A <code>source_channel</code> argument is a tool error and nothing is written. A malformed <code>type_id</code>, <code>item_id</code> or <code>reporter_user_id</code> is refused rather than ignored. <code>reporter_user_id</code> files the ticket for that user: you, the caller, are recorded as the one who filed it (earlier, the reporter was recorded as the actor), and the user is emailed the usual "We have received your ticket" message, as through the REST API. The same holds for <code>reporter_email</code>, by the same rules as the REST API: an account if the address has one, otherwise a guest ticket (refused while guest submission is off), and every use of <code>reporter_email</code> costs one of 40 an hour per staff member, shared with REST, which is never given back. Creating your own ticket is unchanged.</p>
+<p>A ticket opened here goes through the same door as <code>POST /api/v1/tickets</code>. It is routed by the same Routing rules, so it can be assigned automatically, and it takes custom field values (see below). There is no argument for copy recipients: a ticket opened over MCP has none. A classification that includes an archived category, type or item is refused. Nobody is mailed when you file your own ticket; the person you file it for is mailed a receipt, and a guest is mailed a link to the ticket.</p>
+<p>A requester files for themselves only, under the rules of their own new-ticket form. <code>reporter_user_id</code> and <code>reporter_email</code> are refused ("only staff can file a ticket for someone else"). Anything their form does not offer is left out, not refused: a priority other than <code>medium</code>, a type while Types is hidden from them and an item while Items is hidden. Each is listed under <code>warnings</code> as <code>not_offered</code>, with <code>field</code> naming what was dropped.</p>
 
 <h4 id="mcp-custom-fields">Custom fields over MCP <span class="badge-new">New in 1.3.0</span></h4>
 <ul>
@@ -293,33 +312,33 @@
 <table>
   <thead><tr><th>Parameter</th><th>Type</th><th>Description</th></tr></thead>
   <tbody>
-    <tr><td><code>ticket_id</code></td><td>string (required)</td><td>Ticket UUID.</td></tr>
+    <tr><td><code>ticket_id</code></td><td>string (required)</td><td>Ticket UUID or tracking number.</td></tr>
     <tr><td><code>body</code></td><td>string (required)</td><td>Reply body, written as Markdown unless <code>format</code> is <code>plain</code>. Escape characters you mean literally. At most 50,000 bytes; longer is a tool error.</td></tr>
     <tr><td><code>format</code></td><td>string (optional)</td><td><code>markdown</code> (the default) or <code>plain</code>.</td></tr>
-    <tr><td><code>internal</code></td><td>boolean (optional)</td><td>An internal note, never shown to the requester. Default <code>false</code>.</td></tr>
+    <tr><td><code>internal</code></td><td>boolean (optional)</td><td>An internal note, never shown to the requester. Staff and administrators only: a requester who sends <code>true</code> is refused. Default <code>false</code>.</td></tr>
   </tbody>
 </table>
-<p>A public reply emails the requester, the same as a reply through the REST API: the guest's address (with a link to the ticket) or the reporting account's address. An internal note sends nothing. There is no <code>notify_customer</code> switch over MCP, so use an internal note for anything that should not reach the requester. A staff member or administrator replying publicly on a ticket they filed themselves is not sent a copy of their own reply. Either kind of reply raises the <code>ticket.replied</code> event, so webhooks receive it. Anything connected over MCP with <code>tickets:write</code> can therefore send mail to your customers.</p>
+<p>A public reply emails the requester, the same as a reply through the REST API: the guest's address (with a link to the ticket) or the reporting account's address. With copy recipients on, a public reply from staff or an administrator also mails every copy recipient, and a reply from a copy recipient mails the requester and the other copies, never the writer. A requester's own reply mails no copy; it sends the requester a receipt. An internal note sends nothing, to anyone. A blank <code>body</code> is refused. A requester's public reply on a Resolved ticket reopens it while the reopen window is open, and is refused after it ("the reopen window for this ticket has closed"). There is no <code>notify_customer</code> switch over MCP, so use an internal note for anything that should not reach the requester. A staff member or administrator replying publicly on a ticket they filed themselves is not sent a copy of their own reply. Either kind of reply raises the <code>ticket.replied</code> event, so webhooks receive it. Anything connected over MCP with <code>tickets:write</code> can therefore send mail to your customers.</p>
 
 <h3><code>assign_ticket</code></h3>
 <p>Assign a ticket to a user or a group, or take it off whoever has it, as the authenticated caller.</p>
 <table>
   <thead><tr><th>Parameter</th><th>Type</th><th>Description</th></tr></thead>
   <tbody>
-    <tr><td><code>ticket_id</code></td><td>string (required)</td><td>Ticket UUID.</td></tr>
+    <tr><td><code>ticket_id</code></td><td>string (required)</td><td>Ticket UUID or tracking number.</td></tr>
     <tr><td><code>assignee_user_id</code></td><td>string (optional)</td><td>User UUID to assign to.</td></tr>
-    <tr><td><code>assignee_group_id</code></td><td>string (optional)</td><td>Group UUID to assign to.</td></tr>
+    <tr><td><code>assignee_group_id</code></td><td>string (optional)</td><td>Group UUID to assign to. An archived group cannot be given a ticket.</td></tr>
     <tr><td><code>clear_assignee</code></td><td>boolean (optional)</td><td>Take the ticket off whoever has it.</td></tr>
   </tbody>
 </table>
-<p>Give an assignee ID, or <code>clear_assignee: true</code>. Omitting both is refused, and so is combining <code>clear_assignee</code> with an ID. An ID that is empty, null, not a string or not a valid UUID is refused rather than read as "nobody", so a mistake never quietly takes a ticket off the person working it.</p>
+<p>Give an assignee ID, or <code>clear_assignee: true</code>. Omitting both is refused, and so is combining <code>clear_assignee</code> with an ID. An ID that is empty, null, not a string or not a valid UUID is refused rather than read as "nobody", so a mistake never quietly takes a ticket off the person working it. Assigning to a user alone keeps the ticket's group when that group is archived, and clears it when the group is active. Who is mailed about an assignment follows the help desk's notification rules, as for the same change in the web interface.</p>
 
 <h3><code>update_ticket_status</code></h3>
 <p>Move a ticket to another status.</p>
 <table>
   <thead><tr><th>Parameter</th><th>Type</th><th>Description</th></tr></thead>
   <tbody>
-    <tr><td><code>ticket_id</code></td><td>string (required)</td><td>Ticket UUID.</td></tr>
+    <tr><td><code>ticket_id</code></td><td>string (required)</td><td>Ticket UUID or tracking number.</td></tr>
     <tr><td><code>status_id</code></td><td>string (required)</td><td>Target status UUID (see <code>list_statuses</code>).</td></tr>
   </tbody>
 </table>
@@ -330,7 +349,7 @@
 <table>
   <thead><tr><th>Parameter</th><th>Type</th><th>Description</th></tr></thead>
   <tbody>
-    <tr><td><code>ticket_id</code></td><td>string (required)</td><td>UUID of the closed ticket to continue.</td></tr>
+    <tr><td><code>ticket_id</code></td><td>string (required)</td><td>UUID or tracking number of the closed ticket to continue.</td></tr>
   </tbody>
 </table>
 <p>It copies the subject, description, category, type, item, priority, requester and the custom field values whose fields still apply (a value a field no longer accepts is left out), not the replies, attachments or history. The values are copied after the follow-up is filed: if that fails, the follow-up stands without them. It works only on a Closed ticket. Staff and administrators can open as many follow-ups from one closed ticket as they need; only a requester is limited to one. See <a href="tickets.html#tickets-follow-up">Follow-up tickets</a>.</p>
@@ -343,7 +362,7 @@
 <p>The older <strong>HTTP with Server-Sent Events (SSE)</strong> transport is kept so existing configurations keep working. A client opens the event stream at:</p>
 <pre><code>&lt;BASE_URL&gt;/mcp/sse</code></pre>
 <p>and the server tells it where to post messages (<code>/mcp/message</code>). The examples below use the SSE URL. Whichever you choose, send an <code>Authorization</code> header with every request (see <a href="#mcp-auth">Authentication</a>).</p>
-<p><strong>Requests from another origin are refused.</strong> Every MCP route answers <code>403</code> with the code <code>origin_not_allowed</code> when the request carries an <code>Origin</code> header that is not the origin of your <code>BASE_URL</code>. This is checked before authentication. A request with no <code>Origin</code> header, which is what SDKs, editors and <code>curl</code> send, is not affected. A browser-based client has to be served from the <code>BASE_URL</code> origin, and a reverse proxy must not add an <code>Origin</code> header.</p>
+<p><strong>Requests from another origin are refused.</strong> Every MCP route answers <code>403</code> with the code <code>origin_not_allowed</code> when the request carries an <code>Origin</code> header that is not the origin of your <code>BASE_URL</code>. This is checked before authentication. A request with no <code>Origin</code> header, and a method other than <code>GET</code>, <code>HEAD</code> or <code>OPTIONS</code>, is also refused when its <code>Sec-Fetch-Site</code> header says anything but <code>same-origin</code> or <code>none</code>; a browser sends <code>cross-site</code> or <code>same-site</code> for a request made on another site's behalf. A request with neither header, which is what SDKs, editors and <code>curl</code> send, is not affected. A browser-based client has to be served from the <code>BASE_URL</code> origin, and a reverse proxy must not add an <code>Origin</code> header.</p>
 
 <h3>Claude Code</h3>
 <pre><code>claude mcp add --transport sse helpdesk \
@@ -412,7 +431,11 @@ mcpServers:
 
 <h2 id="mcp-connections">Connecting with your own token <span class="badge-new">New in 1.3.0</span></h2>
 
-<p>Any person, a requester included, can sign an assistant in themselves, without a shared cookie or an API key. The person approves the assistant in the browser, and the assistant gets its own token. The token acts as that person with exactly their access, can be revoked at any time, and works on <code>/mcp</code> only. The person's side of this is on <a href="connect-ai-assistant.html">Connect an AI assistant</a>. The administrator's is in the <a href="admin-guide.html#admin-connected-apps">Admin Guide</a>.</p>
+<p>Where an administrator allows it, any person, a requester included, can sign an assistant in themselves, without a shared cookie or an API key. The person approves the assistant in the browser, and the assistant gets its own token. The token acts as that person with exactly their access, can be revoked at any time, and works on <code>/mcp</code> only. The person's side of this is on <a href="connect-ai-assistant.html">Connect an AI assistant</a>. The administrator's is in the <a href="admin-guide.html#admin-connected-apps">Admin Guide</a>.</p>
+
+<div class="callout callout-note">
+  <p><strong>An administrator has to allow this.</strong> The switch is <em>Let people connect AI assistants with their own account</em> under <em>Admin &rarr; System &rarr; Authentication &rarr; AI assistant connections</em>. It is off after an upgrade and on for a new install. It needs a <code>BASE_URL</code> that is <code>https</code> (or <code>http</code> on a loopback host, for development) with no path, and <em>AI assistants may use this help desk</em> must be on too. With it off, the OAuth endpoints below answer <code>404</code> and every connection token is refused on <code>/mcp</code> with a plain <code>401</code>; the connections themselves are kept, and come back when it is turned on again. <em>Only allow apps that return to</em> limits which apps may connect. Both are covered in the <a href="admin-guide.html#admin-connected-apps">Admin Guide</a>.</p>
+</div>
 
 <p>The help desk is its own authorization server: OAuth 2.1 authorization code with PKCE, with Dynamic Client Registration. Every address below is built from <code>BASE_URL</code>, never from the <code>Host</code> header. A client that follows the standard discovery steps starts from <code>&lt;BASE_URL&gt;/mcp</code> and finds the rest.</p>
 
@@ -476,20 +499,20 @@ mcpServers:
   <li><strong>A connection is its owner's role now</strong>, read on every request, and cut to the scopes they ticked. It is never more than the owner could do in a browser.</li>
   <li>A requester's connection has nine tools: <code>get_ticket</code>, <code>list_tickets</code>, <code>list_attachments</code>, <code>list_categories</code>, <code>list_statuses</code> and <code>list_ticket_fields</code> with <code>tickets:read</code>, and with <code>tickets:write</code> also <code>create_ticket</code>, <code>add_reply</code> and <code>create_follow_up</code>, on their own tickets. Staff and administrators have eleven, six of them with <code>tickets:read</code> alone. A tool outside the token's scopes is left out of the tool list and refused if called.</li>
   <li>The connection ends when its owner's role changes, or the account is disabled or deleted, or one of the other changes on <a href="connect-ai-assistant.html#ai-ends">What ends a connection</a> happens. The token is then refused <code>401</code>. A stream the connection had already opened stays open but does nothing, because every message posted to it is checked again.</li>
-  <li><strong>Limits.</strong> A connection spends its owner's machine request budget, shared with their API keys, so twenty connections are not twenty budgets. At most five <code>/mcp/sse</code> streams are open per connection. A person holds at most 20 connections.</li>
+  <li><strong>Limits.</strong> A connection spends its owner's machine request budget (<code>ACTOR_RATE_LIMIT_PER_MINUTE</code>, see <a href="#mcp-limits">Request size and sessions</a>), shared with their API keys, so twenty connections are not twenty budgets. At most five <code>/mcp/sse</code> streams are open per connection. A person holds at most 20 connections.</li>
   <li><strong>Audit.</strong> Entries written through a connection have <code>via</code> <code>mcp</code>, <code>credential_kind</code> <code>oauth_token</code> and <code>credential_id</code> set to the connection's id, which stays the same across refreshes. The Audit Log filters on it.</li>
 </ul>
 
 <h2 id="mcp-auth">Authentication</h2>
 
 <div class="callout callout-warn">
-  <p><strong>Every published MCP advisory is fixed in v1.2.0, and only the 1.3 line receives security fixes.</strong> Up to and including v1.1.0 the MCP server required no authentication at all (<a href="https://github.com/PubliciaLLC/go-help-desk/security/advisories/GHSA-5g72-m483-3v63">GHSA-5g72-m483-3v63</a>, <a href="https://github.com/PubliciaLLC/go-help-desk/security/advisories/GHSA-26xr-728v-639v">GHSA-26xr-728v-639v</a>). Up to and including v1.1.1 it still exposed every ticket (<a href="https://github.com/PubliciaLLC/go-help-desk/security/advisories/GHSA-2x4f-j4jv-m2cm">GHSA-2x4f-j4jv-m2cm</a>) and did not check scopes (<a href="https://github.com/PubliciaLLC/go-help-desk/security/advisories/GHSA-p2wx-wvfr-7h3p">GHSA-p2wx-wvfr-7h3p</a>). See <a href="security.html">Security</a>.</p>
+  <p><strong>Only the 1.3 line receives security fixes.</strong> Up to and including v1.1.0 the MCP server required no authentication at all (<a href="https://github.com/PubliciaLLC/go-help-desk/security/advisories/GHSA-5g72-m483-3v63">GHSA-5g72-m483-3v63</a>, <a href="https://github.com/PubliciaLLC/go-help-desk/security/advisories/GHSA-26xr-728v-639v">GHSA-26xr-728v-639v</a>). Up to and including v1.1.1 it still exposed every ticket (<a href="https://github.com/PubliciaLLC/go-help-desk/security/advisories/GHSA-2x4f-j4jv-m2cm">GHSA-2x4f-j4jv-m2cm</a>) and did not check scopes (<a href="https://github.com/PubliciaLLC/go-help-desk/security/advisories/GHSA-p2wx-wvfr-7h3p">GHSA-p2wx-wvfr-7h3p</a>). Versions 1.1.1 to 1.2.x accepted cross-site requests that carried a session cookie on the MCP routes (<a href="https://github.com/PubliciaLLC/go-help-desk/security/advisories/GHSA-3jmq-7vm4-cc7p">GHSA-3jmq-7vm4-cc7p</a>); that is fixed in 1.3.0. See <a href="security.html">Security</a>.</p>
 </div>
 
 <p>The MCP server sits behind the same authentication as the REST API and accepts any of:</p>
 
 <ul>
-  <li><strong>API key</strong>: <code>Authorization: ApiKey &lt;token&gt;</code>. The token is <code>GHD_</code> followed by 64 hex characters, shown once when the key is created (by an administrator, or by a staff member for their own key when that is allowed), under <em>Admin → Integrations → API Keys</em> or <em>Account → API keys</em>.</li>
+  <li><strong>API key</strong>: <code>Authorization: ApiKey &lt;token&gt;</code>. The token is <code>GHD_</code> followed by 64 hex characters, shown once when the key is created (by an administrator, or by a staff member for their own key when that is allowed), under <em>Admin → Integrations → API Keys</em> or <em>Account → API keys</em>. Creating a key asks you to <em>Confirm it's you</em> first (see <a href="api.html#api-stepup">Confirm it's you</a>).</li>
   <li><strong>OAuth2 access token</strong>: get one from <code>POST /api/v1/auth/oauth/token</code> with client credentials, and send it as <code>Authorization: Bearer &lt;token&gt;</code>.</li>
   <li><strong>Connection token</strong>: <code>Authorization: Bearer ghd_at_…</code>. A person approves an assistant in the browser and the assistant gets its own token. It works on MCP only. See <a href="#mcp-connections">Connecting with your own token</a>.</li>
   <li><strong>Session cookie</strong>: works, but is only useful from a browser. Never copy a session cookie into a tool: it is your whole web session, with no name and no scope, and you can end it only by signing out (<em>Sign out everywhere</em> ends all of your sessions). A connection has its own token and is separate from your session: an app never needs your session. Use a connection token instead.</li>
@@ -507,6 +530,9 @@ mcpServers:
 <ul>
   <li><strong>A request body is capped at 1 MiB</strong> on <code>/mcp</code>, <code>/mcp/</code> and <code>/mcp/message</code>. A larger one is refused with <code>413</code> and the code <code>request_too_large</code>, on both transports. A declared <code>Content-Length</code> over the limit is refused before any of the body is read. Nothing in normal use comes near it: ticket descriptions are already capped at 50,000 bytes.</li>
   <li><strong>An SSE session belongs to whoever opened the stream.</strong> A message posted to <code>/mcp/message</code> for it by anyone else, by a different API key of the same user, or by a browser session when the stream was opened with a key (or the reverse), is refused with <code>403</code> and not processed. A missing, unknown or closed <code>sessionId</code> gets the same <code>403</code>, and the answer is the same in every case, so it does not reveal which sessions exist. A client that opens the stream and posts with the same credential, which is every ordinary MCP client, is unaffected. Streamable HTTP at <code>/mcp</code> keeps no session.</li>
+  <li><strong>At most five <code>/mcp/sse</code> streams are open at once</strong> per person and credential, counted per server process. A person's browser sessions count together, each API key counts apart, and every token of one OAuth client shares one count. The sixth is refused with <code>429</code> and the code <code>too_many_streams</code>; closing a stream frees its slot at once. A <code>POST</code> to <code>/mcp</code> is not a stream and is not counted.</li>
+  <li><strong>MCP calls spend the machine write budget.</strong> Every <code>POST</code> to the MCP routes counts against the account's per-minute budget set by <code>ACTOR_RATE_LIMIT_PER_MINUTE</code> (default 300; <code>0</code> turns it off), reads included. API keys, OAuth clients and connections all draw on the same budget for their account, so twenty credentials are not twenty budgets. Over it, the answer is <code>429</code> with the code <code>rate_limited</code> and a <code>Retry-After</code> header. A browser session has a budget of its own.</li>
+  <li><strong>Every tool call is logged</strong> at INFO as <code>mcp tool</code>, with the tool, the caller, the kind and id of the credential, the ticket, the outcome (<code>ok</code>, <code>refused</code> or <code>error</code>) and the time taken. No other argument and no result text is logged.</li>
 </ul>
 
 <h2 id="mcp-permissions">Permissions</h2>
@@ -515,6 +541,7 @@ mcpServers:
 <ul>
   <li><strong>Reads</strong> are filtered by the same visibility rule as the REST API. A reporting user sees only their own tickets and never internal notes. Staff see what their ticket visibility allows, which is every ticket unless <em>Limit staff to their group scope</em> is on. Administrators see everything.</li>
   <li><strong>Writes</strong> follow the same rules as the REST API. <code>create_ticket</code>, <code>add_reply</code> and <code>create_follow_up</code> are open to every signed-in role, and a requester is held to the requester rules: only their own tickets, no internal notes, and no filing a ticket for someone else. <code>assign_ticket</code> and <code>update_ticket_status</code> need a Staff or Admin account, and a requester's tool list does not show them: a call to one is refused.</li>
+  <li><strong>Copy recipients.</strong> While <em>Allow copy recipients on tickets</em> is on, a signed-in person copied on a ticket is treated as a requester on it: they can open it with <code>get_ticket</code> and <code>list_attachments</code> and, where their copy may reply, post a public reply with <code>add_reply</code>. A copy that is read-only is refused. A copy's replies are limited to 20 an hour, the same limit that covers a reply from the web. There is no tool that adds or removes a copy recipient.</li>
   <li><strong>Machine credentials</strong> also need the scope in the table above. An API key or OAuth client without it gets a tool error naming the missing scope.</li>
   <li><strong>A connection acts as the person who approved it,</strong> at their role now and within the scopes they ticked. See <a href="#mcp-connections">Connecting with your own token</a>.</li>
   <li><strong>An OAuth client acts as its service user.</strong> A client holding <code>tickets:write</code> can use the write tools as that user, and what it does is recorded under the client's name. The service user is staff unless an administrator set it to the user role. A user-role service user is a requester's integration: it can use the three write tools that are open to every role, on its own tickets only, and never <code>assign_ticket</code> or <code>update_ticket_status</code>. An API key acts as the staff member or administrator who owns it, at that person's role, and never as more. A requester cannot own a key.</li>
