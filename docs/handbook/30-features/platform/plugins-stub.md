@@ -64,10 +64,10 @@ webhooks, documented in [[webhooks]]. The code map of the package is [[pkg-plugi
 
 ### The registry
 
-1. `main` builds one empty registry with `plugin.NewRegistry()` and hands it to the server
+1. `run`, which `main` calls, builds one empty registry with `plugin.NewRegistry()` and hands it to the server
    constructor, which keeps it in the `plugins` field. Nothing else in non-test Go holds a
    `plugin.Registry`, and no non-test Go calls `Register` on one, so no plugin is registered in
-   1.x. (src: backend/cmd/server/main.go#main) (src: backend/internal/domain/plugin/registry.go#NewRegistry) (src: backend/internal/server/server.go#Server)
+   1.x. (src: backend/cmd/server/main.go#run) (src: backend/internal/domain/plugin/registry.go#NewRegistry) (src: backend/internal/server/server.go#Server)
 2. The registry is a map from manifest id to a record of the manifest, its handler function and
    an `enabled` flag, guarded by a read-write mutex. `Register` refuses an id that is already
    present with the plain error `plugin "<id>" already registered` (not `ErrNotFound`), and
@@ -114,9 +114,7 @@ key for `plugins:read` on `GET` and `HEAD` and `plugins:write` on every other me
    calls `Enable` when `enabled` is `true`, and `Disable` for anything else, including `{}`
    (an absent field is `false`). An error goes through `handleError`: `ErrNotFound` is `404
    not_found` with the message `plugin "<id>": not found`. Success is `204` with no body.
-   Because the body is read first, an unknown id with a bad body answers `400`, not `404`. (src: backend/internal/server/handler_admin_plugins.go#Server.handleUpdatePlugin) (src: backend/internal/server/respond.go#decodeJSON) (src: backend/internal/server/respond.go#handleError) (test: backend/internal/server/respond_decode_test.go#TestDecodeJSON_Refusals)
-
-> [!question] No test pins this.
+   Because the body is read first, an unknown id with a bad body answers `400`, not `404`. (src: backend/internal/server/handler_admin_plugins.go#Server.handleUpdatePlugin) (src: backend/internal/server/respond.go#decodeJSON) (src: backend/internal/server/respond.go#handleError) (test: backend/internal/server/respond_decode_test.go#TestDecodeJSON_Refusals) The decoder's refusals are pinned in general (`TestDecodeJSON_Refusals`); the order of the body read and the lookup on this route is not.
 
 9. `POST /admin/plugins` refuses a key with `403 session_required`, whatever its scopes: the
    group's scope check lets a key with `plugins:write` through, and `DenyMachineCredentials`
@@ -154,13 +152,7 @@ key for `plugins:read` on `GET` and `HEAD` and `plugins:write` on every other me
 1. Enable or Disable of an id that was never registered returns an error wrapping `ErrNotFound` (the text is `plugin "<id>": not found`), which the HTTP layer answers `404`. (test: backend/internal/domain/plugin/registry_test.go#TestRegistry_UnknownPluginIsErrNotFound) (test: backend/internal/server/respond_test.go#TestHandleError_MapsSentinelsToStatus)
 2. A PATCH of an unknown plugin answers `404 not_found`, for both `enabled: true` and `enabled: false`. The test pins the status and the code, not the message. (test: backend/internal/server/handler_admin_clienterrors_misc_test.go#TestAdminPluginsAndWebhooks_ClientErrors)
 3. A PATCH with an invalid body answers `400` (or `413`, `415`) whatever the id, because the body is read before the lookup (rule 8). The decoder's refusals are pinned in general; the order on this route is not. (src: backend/internal/server/handler_admin_plugins.go#Server.handleUpdatePlugin) (test: backend/internal/server/respond_decode_test.go#TestDecodeJSON_Refusals)
-
-> [!question] No test pins this.
-
 4. Install and uninstall answer `501`. The parity harness skips both routes and holds each skip to a real answer of 500 or above for an administrator session, so a test pins that they answer a 5xx, and the OpenAPI test pins that a stub operation documents `501` and no success. No test pins the status `501`, the code `not_implemented` or the two messages. (test: backend/internal/server/parity_harness_selftest_test.go#TestParityHarness_ReadingChecks) (test: backend/internal/server/openapi_spec_test.go#TestOpenAPISpec_IsWellFormed)
-
-> [!question] No test pins this.
-
 5. A PATCH that succeeds (`204`) and a `List` with entries are reachable only after something calls `Register`, and nothing does. No test reaches them through the server. (src: backend/internal/domain/plugin/registry.go#registry.Register)
 
 > [!question] No test pins this.
@@ -267,6 +259,8 @@ No test pins the status, code or message of the install and uninstall answers.
 - [ ] C10 open questions flagged below.
 - [ ] C11 every fact a rebuilder needs is stated here.
 - [ ] Feature-specific: a rebuilder must not build a plugin API from this note. The deferred list above is the whole of what DESIGN specifies.
+
+The boxes above are unticked on purpose: no check against them has been recorded for this note, so a rebuilder should not read them as done.
 
 ## Open questions
 
