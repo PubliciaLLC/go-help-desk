@@ -723,6 +723,20 @@ the same way. An `https` URL never follows a redirect to `http`: not on a save, 
 
   Check before you upgrade (step 2 above): run `curl -sSL -o /dev/null -D - "<metadata URL>"`
   and look for any `http://` Location header, in any letter case.
+
+### SAML: the first sign-in links an existing local account (From 1.2)
+
+Until now a SAML sign-in whose address belonged to a local account was refused
+(`/login?error=email_taken`). With "Require SAML for staff and users" on, such a person could
+not sign in at all. Now the first SAML sign-in **links** a live, enabled, non-administrator
+local account that has no OIDC identity and whose domain passes the allowed-domains list. Role,
+tickets, password and factors stay, sessions are not ended, and an audit entry `saml_linked` is
+written. **Administrators are never linked**: they keep password (and OIDC) sign-in, also under
+Require SAML. A disabled local account now answers `account_disabled` instead of `email_taken`.
+A domain off the list now answers `domain_not_allowed` instead of `email_taken`.
+
+**Check before upgrading:** the identity provider's email attribute decides which account a
+person gets. Make sure users cannot edit it at the provider.
 - A stored `http` URL keeps loading at start-up, and the security warnings already say "SAML
   metadata is not refreshed automatically" for it. **But the next time anyone saves the SAML
   settings in the web interface, the save is refused until a stored `http` URL is https**,
