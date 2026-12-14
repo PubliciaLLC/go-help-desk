@@ -155,7 +155,7 @@
   <li><strong>Old addresses redirect.</strong> <code>/admin/settings</code> opens General. <code>/admin/email-templates</code>, with or without <code>?t=</code>, opens the Templates tab with the same template, so bookmarks keep working.</li>
   <li><strong>Audit Log</strong> is still its own page, at <code>/admin/audit</code>. The settings that control the audit log are on Privacy.</li>
   <li>Only administrators can open these pages. No setting, default, stored value or API changed when they moved.</li>
-  <li><strong>Settings need a person.</strong> Every setting is written from a signed-in browser session. An API key or OAuth client that sends one is refused with <code>403 session_required</code>. Some settings also ask you to <a href="#admin-confirm">confirm it is you</a> first.</li>
+  <li><strong>Settings need a person.</strong> Every setting is written from a signed-in browser session. An API key or OAuth client that sends one is refused with <code>403 session_required</code>. A key that does not hold the old <code>settings:write</code> scope, which is every key made in 1.3.0, is answered <code>403 insufficient_scope</code> instead. Both are refusals. Some settings also ask you to <a href="#admin-confirm">confirm it is you</a> first.</li>
 </ul>
 
 <div class="callout callout-note">
@@ -248,8 +248,8 @@ Facilities
 <p>Navigate to <em>Admin → Tickets → Categories</em>. The page shows a tree of all Categories with their Types and Items.</p>
 <ul>
   <li><strong>Add Category</strong> — click <em>New Category</em>. Give it a name. It appears immediately in the ticket form.</li>
-  <li><strong>Add Type</strong> — click <em>Add Type</em> next to a Category. Types cannot exist without a parent Category.</li>
-  <li><strong>Add Item</strong> — click <em>Add Item</em> next to a Type.</li>
+  <li><strong>Add type</strong> — click <em>Add type</em> next to a Category. Types cannot exist without a parent Category.</li>
+  <li><strong>Add item</strong> — click <em>Add item</em> next to a Type.</li>
   <li><strong>Description</strong> <span class="badge-new">New in 1.3.0</span>: every Category, Type and Item can have an optional description. The create forms have a <em>Description</em> box, and each expanded row has one with its own Save description button. See <a href="#admin-cti-description">Descriptions</a> below.</li>
   <li><strong>Reorder</strong> — drag-and-drop entries to change the order they appear in the ticket form dropdowns.</li>
   <li><strong>Delete</strong>: Categories, Types and Items with existing tickets cannot be deleted; the API refuses with <code>409</code>, and the screen suggests archiving instead. A Category is also kept while an SLA record of one of its SLA policies still exists. Deleting a Category, Type or Item also deletes the custom-field assignments made to it (a Category's include those of its Types and Items).</li>
@@ -341,7 +341,7 @@ Facilities
   <li><strong>Passkeys</strong> — a list of the person's passkeys, each with a remove button (<em>Remove this passkey?</em>). Removing one ends every session the person has, because the key may be lost or stolen. Their other keys and authenticator app are not touched. It is shown for other people's accounts, not your own, and it asks you to <a href="#admin-confirm">confirm it is you</a>.</li>
   <li><strong>Reset MFA</strong>, clears the user's authenticator and every passkey, and ends all of their sessions and connected apps. If their role must use a second step, they set up a new one at their next sign-in; otherwise they sign in with their password. Only shown when the user has a second factor, an authenticator or a passkey, and never for your own account (another administrator resets yours).</li>
   <li><strong>Enable / Disable account</strong> — disabled accounts cannot log in. All tickets and history are preserved. Re-enable at any time. Disabling an account deletes every API key it owns, and re-enabling does not bring them back (the confirmation says how many). Webhooks those keys made stop until an administrator re-approves them.</li>
-  <li><strong>Reset password</strong> — set a new password directly from the admin panel. Only shown for accounts that have a local password (not SSO-only accounts). The form has a checkbox, <em>Also revoke this person's API keys</em>, unticked by default; ticked, it deletes every key the account owns after the password is set and the sessions are ended, and the audit log records <code>api_keys_revoked</code> with the number of keys. It is a separate step from the reset: if the keys cannot be revoked after the password was reset, the page shows "The password was reset, but the API keys were NOT revoked" (<code>keys_not_revoked</code>), and if the sessions cannot be ended the answer is <code>sessions_not_ended</code>. A person changing or resetting their own password never touches their keys.</li>
+  <li><strong>Reset password</strong> — set a new password directly from the admin panel. Only shown for accounts that have a local password (not SSO-only accounts). The form has a checkbox, <em>Also revoke this person's API keys</em>, unticked by default; ticked, it deletes every key the account owns in the same step as the reset, and the audit log records <code>api_keys_revoked</code> with the number of keys. It is all or nothing: if the keys cannot be revoked, the password is not changed either and the answer is <code>500 internal_error</code>. A person changing or resetting their own password never touches their keys.</li>
   <li><strong>Connected apps</strong>: the AI assistants this person has approved, with each app's name, where it returns, <em>Read only</em> or <em>Read and write</em>, last use and expiry, and the app's <code>software_id</code> and version when it gave them. <em>Disconnect</em> ends one and <em>Disconnect all apps</em> ends every one. <em>Show what this connection did</em> opens the <a href="#admin-audit">Audit Log</a> filtered to that connection. Deletes ask you to confirm it is you, and are audited. See <a href="#admin-connected-apps">Connected apps</a>.</li>
   <li><strong>Manage group membership</strong> — add the user to or remove them from any group.</li>
   <li><strong>Delete account</strong>, a soft delete. The account is kept but can no longer sign in, and its tickets and replies are preserved. It also deletes the account's API keys. The confirmation says they will show as a removed user. Requires a second confirmation click. Prefer disabling instead when there is any chance the account may need to be re-activated. A deleted account's address stays held until a new account takes it over (see <a href="#admin-users-create">Creating a user</a>). If the owner of a deleted SAML-created account signs in through SAML again, they get a new User account; the old row keeps its tickets and history.</li>
@@ -500,7 +500,7 @@ Facilities
 <ul>
   <li><strong>The boxes.</strong> <em>Administrators</em> is ticked and cannot be unticked. <em>Staff</em> is the only choice. The default is administrators only, on a new install and on an upgraded one, and nothing is changed for you on upgrade. The section has its own <em>Save</em> button; the page's <em>Save changes</em> does not save it, and the <em>Leave without saving?</em> dialog does not cover it.</li>
   <li><strong>Why you may want it on.</strong> While <em>Limit staff to their group scope</em> is on, staff see only the available tickets in their groups' categories. Tick <em>Staff</em> if your staff pick up new tickets themselves: otherwise they find them only through Search. The page shows this note only while Limit staff to their group scope is on.</li>
-  <li><strong>Session only.</strong> The setting (<code>available_queue_roles</code>) needs a signed-in administrator. An API key or OAuth client that sends it is refused with <code>403 session_required</code>, because widening who sees which tickets is a permission change. It accepts <code>admin</code> and <code>staff</code> only (an empty list is accepted and means administrators only); anything else, <code>user</code> included, is refused with <code>400</code>.</li>
+  <li><strong>Session only.</strong> The setting (<code>available_queue_roles</code>) needs a signed-in administrator. An API key or OAuth client that sends it is refused (<code>403 session_required</code>, or <code>403 insufficient_scope</code> for a key made in 1.3.0), because widening who sees which tickets is a permission change. It accepts <code>admin</code> and <code>staff</code> only (an empty list is accepted and means administrators only); anything else, <code>user</code> included, is refused with <code>400</code>.</li>
   <li><strong>OAuth clients follow staff.</strong> An OAuth client acts as a staff-level service user, so ticking Staff lets it ask for the available tickets too.</li>
 </ul>
 
@@ -673,7 +673,7 @@ UPDATE password_reset_tokens SET sent_to = NULL WHERE sent_to = :addr;</code></p
   <li><strong>Staff and admins</strong> see every active field the ticket has, empty or not, and click <em>Edit</em> to fill or change any of them at any time after the ticket is created. <em>Save</em> sends only the fields they changed, and the server writes all of them or none: if one is refused, nothing is saved.</li>
   <li>An inactive field that holds a value is shown read-only. Staff and admins see it marked <em>Inactive</em>; requesters do not. An inactive field with no value is not shown.</li>
   <li>A field that holds a value but is no longer attached to the ticket's category, type or item is shown read-only after the item level.</li>
-  <li><strong>Regular users</strong> see only the fields that hold a value, and the ticket page shows them read-only: only staff and admins get <em>Edit</em>. Through the API, a requester can still change the custom fields on their own ticket until it is Closed, after which the server answers <code>409 ticket_closed</code>. Guests see no custom fields.</li>
+  <li><strong>Regular users</strong> see only the fields that hold a value, and the ticket page shows them read-only: only staff and admins get <em>Edit</em>. The API agrees: <code>PUT /api/v1/tickets/{id}/custom-fields</code> from a requester answers <code>403 forbidden</code> ("only staff can edit custom fields"), on an open ticket and a closed one. Guests see no custom fields.</li>
 </ul>
 
 <h3>Audit</h3>
@@ -796,7 +796,7 @@ UPDATE password_reset_tokens SET sent_to = NULL WHERE sent_to = :addr;</code></p
   </tbody>
 </table>
 <p>Requesters, whether account holders or guests, can never reopen a Closed ticket, whatever this is set to. Staff and admins who need more work on a closed ticket open a <a href="tickets.html#tickets-follow-up">follow-up ticket</a> instead. A follow-up is available on every closed ticket; a requester may open one per ticket, and staff and admins are not limited.</p>
-<p>The setting is read on every request, so a change applies at once. It is session-only: an API key or OAuth client that tries to change it is refused with <code>403 session_required</code>. A value the server does not recognise is refused with <code>400 invalid_closed_reopen_policy</code>.</p>
+<p>The setting is read on every request, so a change applies at once. It is session-only: an API key or OAuth client that tries to change it is refused (<code>403 session_required</code>, or <code>403 insufficient_scope</code> for a key made in 1.3.0). A value the server does not recognise is refused with <code>400 invalid_closed_reopen_policy</code>.</p>
 
 
 <h2 id="admin-sla">SLA policies</h2>
@@ -850,7 +850,7 @@ UPDATE password_reset_tokens SET sent_to = NULL WHERE sent_to = :addr;</code></p
 <ul>
   <li><strong>With <code>SMTP_PASSWORD</code> set, TLS is required.</strong> Port 465 uses TLS from the first byte; every other port must offer STARTTLS. The password is never sent unencrypted, even to a private address.</li>
   <li><strong>With no password</strong>, plain SMTP is allowed only when the server's address is loopback or private (10.x.x.x, 172.16-31.x.x, 192.168.x.x, or IPv6 fc00::/7). A public address still needs TLS.</li>
-  <li>If <code>SMTP_USER</code> is set, the server must offer authentication. Otherwise the send fails rather than going out anonymously.</li>
+  <li>If <code>SMTP_USER</code> is set, the server must offer authentication. Otherwise the send fails rather than going out anonymously. With <code>SMTP_USER</code> set, no password and no STARTTLS, the send is refused even to a private address.</li>
   <li>A mail server that offers STARTTLS (or uses port 465), and AUTH when you set <code>SMTP_USER</code>, needs no change. A relay on this machine that took a password without TLS, or a public server without STARTTLS, now fails; turn on STARTTLS on it, or drop the password if the relay does not need one on your network.</li>
 </ul>
 
@@ -1429,7 +1429,7 @@ function verifyV2(secret, body, headers, maxAge = 300) {
 
 <h3>Retention</h3>
 <p>Set <em>Retention</em>, in days, under <em>Admin → System → Privacy → Audit log</em>. The default is 0, which keeps every entry forever. The maximum is 36,525 days. When a value is set, a sweep deletes entries older than that. The first sweep runs two minutes after the server starts, and then once a day.</p>
-<p>Retention is session-only. An API key or OAuth client cannot change it (<code>403 session_required</code>): shortening the retention would let a leaked key erase the record of what it had done.</p>
+<p>Retention is session-only. An API key or OAuth client cannot change it (<code>403 session_required</code>, or <code>403 insufficient_scope</code> for a key made in 1.3.0): shortening the retention would let a leaked key erase the record of what it had done.</p>
 
 <h3>API</h3>
 <ul>
@@ -1446,7 +1446,7 @@ function verifyV2(secret, body, headers, maxAge = 300) {
 
 
 <div class="callout callout-note">
-  <p><strong>All of these require a signed-in administrator.</strong> An API key or OAuth client that tries to change one is refused with <code>403 session_required</code>, because these settings decide what this instance will hold and where customers' file hashes go. That includes the allowed-types list: a leaked API key must not be able to widen what the instance accepts and then upload what it has just allowed.</p>
+  <p><strong>All of these require a signed-in administrator.</strong> An API key or OAuth client that tries to change one is refused (<code>403 session_required</code>, or <code>403 insufficient_scope</code> for a key made in 1.3.0), because these settings decide what this instance will hold and where customers' file hashes go. That includes the allowed-types list: a leaked API key must not be able to widen what the instance accepts and then upload what it has just allowed.</p>
 </div>
 
 <h3 id="admin-attachments-download">Download only</h3>
@@ -1510,7 +1510,7 @@ function verifyV2(secret, body, headers, maxAge = 300) {
   <li><strong>Who it covers.</strong> Every upload: staff, requesters and guests. A guest is held to the lower of this limit and the guest's own limit, which you set on the slider under <em>Admin → System → Guest Access</em>. The File size section shows the result as <em>Guests: up to G MB.</em> and does not offer a second control for the guest figure.</li>
   <li><strong>The guest slider stops at it.</strong> Saving a guest limit above the per-file limit is refused with <code>400</code>. Lowering the per-file limit below a guest limit you already saved is accepted, and the guest limit is kept: guests are held to the lower figure until one of the two changes, and raising the per-file limit again restores the guest figure you chose.</li>
   <li><strong>Over the limit</strong> an upload is refused with <code>413 too_large</code>, and the message names the limit that applied. A signed-in client can read the limit as <code>attachment_max_bytes</code> from <code>GET /api/v1/me</code>, so it can refuse an oversize file before it sends it.</li>
-  <li><strong>Session only.</strong> Like the other settings on this page, an API key or OAuth client that sends it is refused with <code>403 session_required</code>.</li>
+  <li><strong>Session only.</strong> Like the other settings on this page, an API key or OAuth client that sends it is refused (<code>403 session_required</code>, or <code>403 insufficient_scope</code> for a key made in 1.3.0).</li>
   <li><strong>A grey reminder about the scanner.</strong> While scanning is on and the number is above 25, the page says: <em>Your virus scanner must accept files this large. clamd 0.105 and later accept up to 100 MB unless StreamMaxLength or MaxFileSize was lowered; an older clamd stops at 25 MB. A file the scanner cannot take is refused while scanning is required, and stored unscanned while it is permissive.</em> It is not shown at 25 or below, or with scanning off.</li>
 </ul>
 
