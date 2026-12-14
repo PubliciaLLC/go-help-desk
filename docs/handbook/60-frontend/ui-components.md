@@ -198,9 +198,7 @@ Not applicable: no tables.
     > [!question] No test pins this.
 41. A rejection from any step of `paintPng`, such as an image that cannot be decoded, makes no PNG. (src: frontend/src/components/charts/exportImage.ts#paintPng) (test: frontend/src/components/charts/exportImage.test.ts#"rejects when an image cannot be decoded, and makes no PNG")
 42. An image is always light, whatever theme the person uses (#709). `exportElement` reads the layout and the colours with the `dark` class taken off `<html>` and put back in the same synchronous call (`withLightTheme`), with `data-theme-switching` set so that a transition does not report the dark colour it is fading from, so no frame is painted in between. The class and the attribute are restored when reading throws. The background is the element's own computed background colour or its nearest ancestor's that has one, and `#ffffff` if none has. Painting is asynchronous and uses values already read; the file is then saved from the data URL. (src: frontend/src/components/reports/exportElement.ts#exportElement) (src: frontend/src/components/reports/exportElement.ts#backgroundOf) (src: frontend/src/lib/theme.ts#withLightTheme) (test: frontend/src/components/reports/exportElement.test.ts#"reads the page without the dark class and puts it back") (test: frontend/src/components/reports/exportElement.test.ts#"switches transitions off while it reads, and back on after") (test: frontend/src/components/reports/exportElement.test.ts#"puts the dark class back when reading throws") (spec: DESIGN.md, section "Charts and exports")
-43. `useImageExport` holds one button's state: idle, busy (the button is disabled) or failed. A failure shows `IMAGE_FAILED`, "The image could not be created in this browser. Download the CSV for the same numbers.", beside the button until the next try, and nothing is saved. (src: frontend/src/components/reports/exportElement.ts#useImageExport) (src: frontend/src/components/reports/exportElement.ts#IMAGE_FAILED)
-
-    > [!question] No test pins this.
+43. `useImageExport` holds one button's state: idle, busy (the button is disabled) or failed. A failure shows `IMAGE_FAILED`, "The image could not be created in this browser. Download the CSV for the same numbers.", beside the button until the next try, and nothing is saved. (src: frontend/src/components/reports/exportElement.ts#useImageExport) (src: frontend/src/components/reports/exportElement.ts#IMAGE_FAILED) (test: frontend/src/pages/ReportsPage.test.tsx#"is disabled and busy while the image is made, then works again") (test: frontend/src/pages/ReportsPage.test.tsx#"says so beside the button, and saves nothing, when the image cannot be made") (test: frontend/src/pages/ReportsPage.test.tsx#"the board button reports its own failure")
 
 ## Edge cases
 
@@ -286,7 +284,7 @@ Counts are from a vitest run of these files at 8e0829e9 (441 tests in 11 files).
 | File | Tests | Pins |
 |---|---|---|
 | `frontend/src/test/theme-contrast.test.ts` | 243 (96 light pairs, 100 dark pairs, 3 token-set checks, 44 highlight colours) | rules 17 to 19 |
-| `frontend/src/test/theme-colours.test.ts` | 85 (70 probes, 12 stylesheet probes, 3 whole-source checks) | rules 20 to 22 |
+| `frontend/src/test/theme-colours.test.ts` | 85 (41 flagged and 28 clean line probes, 5 flagged and 6 clean stylesheet probes, the `theme-ok` reason test, the token-block test and 3 whole-source checks) | rules 20 to 22 |
 | `frontend/src/components/ui/confirm-dialog.test.tsx` | 3 | rules 7 and 8 |
 | `frontend/src/components/TextLimit.test.tsx` | 18 | rules 24 and 25 |
 | `frontend/src/lib/textLimit.test.ts` | 4 | rules 24 and 26 |
