@@ -84,75 +84,22 @@
 <main class="docs-content">
   <h1>Security</h1>
   <p style="font-size:1.02rem;color:var(--ink-2);">
-    Every security issue we have found or been told about is published as a GitHub advisory, with
-    the versions it affects and the release that fixes it. This page lists them, says how to report
+    Published security issues are GitHub advisories, with the versions each affects and the release
+    that fixes it. This page lists them, says how to report
     one, summarises what 1.3.0 hardens and what to set on an install, and points at the deeper writeups.
   </p>
 
   <div style="border:1px solid var(--border);border-left:3px solid var(--blue);border-radius:6px;padding:0.9rem 1.1rem;margin:1.5rem 0;background:var(--bg-2);">
     <strong>Run 1.3.0.</strong>
-    Every advisory below is fixed in <strong>v1.3.0</strong> (the older ones were already fixed by
-    <strong>v1.2.0</strong>), but only the 1.3 line receives security fixes. From 1.2, read <a href="upgrading-1.3.0.html">Upgrading to 1.3.0</a>. From 1.1.1
+    Every advisory below was fixed by <strong>v1.2.0</strong> or earlier. Fixes for further reported
+    issues ship in <strong>v1.3.0</strong> and will be published as advisories after the final 1.3.0
+    release. Only the 1.3 line receives security fixes. From 1.2, read <a href="upgrading-1.3.0.html">Upgrading to 1.3.0</a>. From 1.1.1
     or earlier, read <a href="upgrading-1.2.0.html">Upgrading to 1.2.0</a> first: credentials
     created in the 1.1.1 admin UI stop working, and everyone is signed out once.
   </div>
 
   <h2 id="advisories">Advisories</h2>
   <p>Newest first. Severity is ours, assigned with GitHub's CVSS calculator.</p>
-
-  <div class="adv">
-    <div class="adv-head">
-      <span class="sev sev-medium">Medium</span>
-      <h3>OIDC sign-in could take over an existing account through a non-ASCII email address</h3>
-    </div>
-    <div class="adv-meta">GHSA-x6p9-293j-5c9h · affects 1.1.1 to 1.2.x · published with the 1.3.0 release</div>
-    <p>
-      A first-time OIDC sign-in linked to an existing local account that had the same email
-      address, after the server lower-cased the address. That lower-casing maps a few non-ASCII
-      letters to ASCII ones (U+0130 becomes <code>i</code>, the Kelvin sign U+212A becomes
-      <code>k</code>), so an identity provider that verified <code>jİm@corp.example</code> for an
-      attacker linked the attacker's OIDC identity to the account <code>jim@corp.example</code>.
-      It needed an OIDC provider configured on the help desk that would verify such an address
-      for the attacker. From 1.3.0 an email address must be ASCII: a sign-in that would create or
-      link an account with a non-ASCII address is refused, and existing accounts keep signing in.
-    </p>
-    <div class="fixed-in">Fixed in <strong>v1.3.0</strong> ·
-      <a href="https://github.com/PubliciaLLC/go-help-desk/security/advisories/GHSA-x6p9-293j-5c9h">Read the advisory →</a>
-    </div>
-  </div>
-
-  <div class="adv">
-    <div class="adv-head">
-      <span class="sev sev-low">Low</span>
-      <h3>An API key could revoke another administrator's key</h3>
-    </div>
-    <div class="adv-meta">GHSA-c9h9-j35r-w33m · affects 1.0.0 to 1.2.x · published with the 1.3.0 release</div>
-    <p>
-      An API key could delete another administrator's key if it knew the key's id. It could only
-      revoke, it needed an administrator's key and the other key's id, and it has been possible
-      since 1.0.0. From 1.3.0 an API key lists and revokes only itself, and a key answers
-      <code>404</code> for any other id.
-    </p>
-    <div class="fixed-in">Fixed in <strong>v1.3.0</strong> ·
-      <a href="https://github.com/PubliciaLLC/go-help-desk/security/advisories/GHSA-c9h9-j35r-w33m">Read the advisory →</a>
-    </div>
-  </div>
-
-  <div class="adv">
-    <div class="adv-head">
-      <span class="sev sev-medium">Medium</span>
-      <h3>Cross-site request forgery on the MCP routes</h3>
-    </div>
-    <div class="adv-meta">GHSA-3jmq-7vm4-cc7p · affects 1.1.1 to 1.2.x · published with the 1.3.0 release</div>
-    <p>
-      The MCP message route accepted cross-origin requests that carried a session cookie, so a web
-      page on a sibling site could act through a signed-in user's session. From 1.3.0 every MCP route
-      refuses a request whose <code>Origin</code> header is not the origin of <code>BASE_URL</code>.
-    </p>
-    <div class="fixed-in">Fixed in <strong>v1.3.0</strong> ·
-      <a href="https://github.com/PubliciaLLC/go-help-desk/security/advisories/GHSA-3jmq-7vm4-cc7p">Read the advisory →</a>
-    </div>
-  </div>
 
   <div class="adv">
     <div class="adv-head">
@@ -241,12 +188,9 @@
   <h2 id="supported">Supported versions</h2>
   <p>Security fixes are issued for the <strong>1.3 release line only</strong>: 1.3.0 and its
      patch releases. Earlier versions, 1.2 included, are not backported.</p>
-  <p>Three advisories reach back into 1.2, all fixed in 1.3.0 and all published with it:
-     OIDC account takeover through a non-ASCII email address, GHSA-x6p9-293j-5c9h (1.1.1 to 1.2.x);
-     cross-site request forgery on the MCP routes, GHSA-3jmq-7vm4-cc7p (1.1.1 to 1.2.x); and an API key
-     able to revoke another administrator's key, GHSA-c9h9-j35r-w33m (1.0.0 to 1.2.x).
-     Apart from those three, no published advisory affects 1.2.0, and 1.2 receives no further fixes
-     once 1.3.0 ships. Below 1.2 is not merely unsupported: every published advisory affects at least
+  <p>No published advisory affects 1.2.0. 1.3.0 also carries fixes for further reported issues,
+     which will be published as advisories after the final 1.3.0 release, and 1.2 receives no
+     further fixes once 1.3.0 ships. Below 1.2 is not merely unsupported: every published advisory affects at least
      one of those versions, four of them rated critical.
      1.3.0 also carries hardening that 1.2 lacks; see <a href="#hardening">What 1.3.0 hardens</a>
      and the <a href="upgrading-1.3.0.html">upgrade page</a>. Upgrade to 1.3.</p>
@@ -273,7 +217,7 @@
     <li><strong>Require SAML does not leak a right password.</strong> With <em>Require SAML for staff and users</em> on, a staff member or requester who types the right password gets the same <code>401 invalid_credentials</code> as for a wrong one, counted against the sign-in budget. See <a href="authentication.html#auth-saml-required">When SAML is required</a>.</li>
     <li><strong>Failed sign-ins leave a trail.</strong> Every failed password sign-in writes a <code>local sign-in failed</code> line to the server log. When a failure spends an account's sign-in budget, one <code>login_throttled</code> entry is written to the audit log, once per window.</li>
     <li><strong>Webhook signatures V2.</strong> Each delivery of a hook that has a secret carries <code>X-GHD-Timestamp</code> and <code>X-GHD-Signature-V2</code>, which cover the timestamp, the delivery id and the body. Once your receiver verifies V2 it must require it. A secret must be at least 16 characters, and an address that points inside your network is refused. See <a href="upgrading-1.3.0.html#webhooks">Webhooks</a>.</li>
-    <li><strong>Email addresses must be ASCII</strong>, so that they compare reliably. This closed the OIDC advisory above. See <a href="upgrading-1.3.0.html#ascii-email">Email addresses must be ASCII</a>.</li>
+    <li><strong>Email addresses must be ASCII</strong>, so that they compare reliably. See <a href="upgrading-1.3.0.html#ascii-email">Email addresses must be ASCII</a>.</li>
     <li><strong>Attachments are download-only.</strong> Every download is sent as a file and is never rendered on the help desk's own address, and uploads can be scanned for malware. See <a href="attachment-security.html">Attachment security</a>.</li>
     <li><strong>Setup can be locked.</strong> With <code>SETUP_TOKEN</code> set, the first administrator can only be created by someone who knows it.</li>
   </ul>
