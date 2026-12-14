@@ -188,4 +188,4 @@ The events delivered are the ones ticket changes and the SLA sweep raise; see
 
 ## Open questions
 
-> [!question] DESIGN.md's list of "Also" words has eleven entries: created, reopened, resolved, closed, status changed, assigned, priority changed, reclassified, replied, note added, linked. The code's `kindPhrases` has fifteen: the same eleven plus unlinked, attachment added, followed and unfollowed. Which list is meant? (spec: DESIGN.md, section "5. How each consumer matches") (src: backend/internal/server/notify/format.go#kindPhrases)
+> [!question] DESIGN.md says: "The words are: created, reopened, resolved, closed, status changed, assigned, priority changed, reclassified, replied, note added, linked." The code's `kindPhrases` has fifteen: the same eleven plus unlinked, attachment added, followed and unfollowed. Which list is meant? (spec: DESIGN.md, section "5. How each consumer matches") (src: backend/internal/server/notify/format.go#kindPhrases)
