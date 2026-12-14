@@ -634,7 +634,7 @@ func (k parityKnownRow) explains(c parityCaller, route, profile, class string) b
 // (TestParityMatrix_RESTKnownRowsStillHappen).
 var parityKnownRESTRows = []parityKnownRow{
 	{Route: "POST /api/v1/auth/saml/acs", Profile: "sso_on", Callers: "every", Class: "403:?",
-		Why: "a refused assertion is answered by the SAML library's own handler: 403 with the body 'Forbidden' as text/plain, not the API's error envelope (handleSAMLACS hands the request to the library's middleware). Every other refusal in the API is the envelope; this one cannot be classified by code, which is the finding. The fix is the library's OnError, which is production code and not this step's: open an issue (the right answer is probably a redirect to the sign-in page with an error, a design decision with a UI half, not a hardening fix); the row fails the day the answer changes"},
+		Why: "a refused assertion is answered by onACSError's plain 403 (the library's shape, kept): 403 with the body 'Forbidden' as text/plain, not the API's error envelope (handleSAMLACS hands the request to the library's middleware). Every other refusal in the API is the envelope; this one cannot be classified by code, which is the finding. The fix is the library's OnError, which is production code and not this step's: open an issue (the right answer is probably a redirect to the sign-in page with an error, a design decision with a UI half, not a hardening fix); the row fails the day the answer changes"},
 }
 
 // parityKnownRESTRow is the entry that explains a row, nil for none.
