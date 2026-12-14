@@ -3,9 +3,9 @@ title: Ticket text formatting
 type: chapter
 area: features
 owner_area: frontend
-status: draft
-verified_at: 886631b18f9ba3a9c5a949dc7a1539b284799d34
-reviewed_by: ""
+status: reviewed
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+reviewed_by: opus
 code_sources:
   - backend/internal/domain/ticket/ticket.go
   - backend/internal/domain/ticket/service.go
@@ -96,7 +96,7 @@ Migration `000055` adds `description_format` and `body_format`, each `text` with
 30. A search excerpt is plain text. It is split around the matched words and shown with those words highlighted, so Markdown markers in it show as typed. It never names its author. (src: frontend/src/components/ticket/ReplyMatch.tsx#ReplyMatchLine)
 31. The subject of a ticket is shown as plain text in every list and on the ticket page. It is not formatted. (src: frontend/src/pages/TicketDetailPage.tsx#TicketDetailPage)
 32. The server stores the text as sent, after the free-text checks: valid UTF-8 and no NUL character. The subject is trimmed, the description is not. The server does not render Markdown. (src: backend/internal/domain/ticket/service.go#CheckFreeText) (src: backend/internal/domain/ticket/service.go#Service.create)
-33. The email for a ticket or reply carries no ticket text. It names the tracking number and links to the ticket. (src: backend/internal/server/notify/email.go#EmailDispatcher.eventToEmail)
+33. The email for a ticket or reply carries no ticket text. It names the tracking number and links to the ticket. (src: backend/internal/server/notify/email.go#EmailDispatcher.eventToEmail) (src: backend/internal/server/notify/email.go#EmailDispatcher.sendMessageWith) Every mail to a copy recipient carries `Auto-Submitted: auto-generated` and ends with a notice line saying why the address receives it and how to stop. The requester's own notice that a copy was added (`ticket_cc_added_notice`) is not a copy's mail and carries neither. None of them carries ticket text (see [[copy-recipients]]). For a copy at the read tier, the copy notice's contact sentence reads "visit" the site instead of "reply on the ticket through that link, or visit", and the mail also carries the fixed line "You can read the conversation through the link above." (`ccReadOnlyNotice`) just before that notice, which still ends the mail. Neither is ticket text. (src: backend/internal/server/notify/email.go#EmailDispatcher.Dispatch) (src: backend/internal/server/notify/cc_mail.go#isCopyMail) (src: backend/internal/server/notify/cc_mail.go#ccNotice)
 34. A chat message from the Discord and Teams renderers escapes the Markdown control characters in the subject, the headline and the reply excerpt. The reply excerpt is public replies only and is cut to 1,000 characters. The Slack renderer uses its own escaping. (src: backend/internal/server/notify/format.go#summarize) (src: backend/internal/server/notify/format.go#escapeChatMarkdown) (src: backend/internal/server/notify/format_discord.go#renderDiscord) (src: backend/internal/server/notify/format_teams.go#renderTeams)
 35. One page holds at most 300,000 elements and text nodes of formatted posts in total. A post reserves its node count when it is formatted and gives it back when it leaves the page or its text changes. A post whose count does not fit stays as written, with the `budget` reason. (src: frontend/src/lib/pageBudget.ts#pageBudget) (src: frontend/src/components/TicketText.tsx#FullText) (test: frontend/src/components/TicketText.page.test.tsx#"shows posts over the budget as plain text with a note, and gives the share back when they go")
 36. A post is formatted only once it is near the screen: within 1,500 px above or below the nearest scrolling ancestor, which is the observer's root. Once a post has been near, it stays near. Where there is no IntersectionObserver, every post counts as near. A plain post is never observed until its reader asks for **Show formatted**. (src: frontend/src/components/TicketText.tsx#useNearScreen) (test: frontend/src/components/TicketText.page.test.tsx#"a plain post is never observed or formatted")

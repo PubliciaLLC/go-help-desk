@@ -4,7 +4,7 @@ type: chapter
 area: features
 owner_area: security
 status: draft
-verified_at: 886631b18f9ba3a9c5a949dc7a1539b284799d34
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/antivirus/**
@@ -29,7 +29,7 @@ Every upload is sent to a ClamAV daemon before it is stored. A file the daemon
 identifies is refused, or kept wrapped as a quarantine sample, at the operator's
 choice. A file the daemon cannot look at is refused or accepted, by a policy the
 operator chooses. The scanner reports a file clean only when the daemon's reply ends in
-`OK` (Rule 8). This chapter covers the scanner, the three policies, the verdicts, and
+`OK` and is read to its NUL terminator (Rule 8). This chapter covers the scanner, the three policies, the verdicts, and
 the warnings an administrator sees when scanning is not doing what the settings say.
 
 **Spec:** `DESIGN.md`, section "Attachment scanning". This note maps the spec to the
@@ -57,7 +57,7 @@ The reputation providers, which look up a hash and do not scan
   `quarantine` (`admin.InfectedHandling*`).
 - **Quarantine**: the operator's choice to keep an infected upload as a ZIP, with the
   password `infected`, under the name plus `.zip` (see [[attachment-upload-and-storage]] Rule 18).
-- **Stale off**: scanning is off only by default, no policy was ever saved, no address is
+- **Stale off**: scanning is off only by default, no valid policy is stored (an unset or unrecognised value), no address is
   set, and the instance already holds attachments (`StaleOff`).
 
 ## Data
@@ -67,22 +67,23 @@ The reputation providers, which look up a hash and do not scan
 | `attachments` | `virus_name` is set only on a quarantined row. NULL means the file was not identified as malicious. NULL does not mean scanned and clean. | [[data-attachments#attachments]] |
 | `settings` | The scanner address, the policy, the infected handling, and the policy-explicit flag are read from here. | [[settings-keys]] |
 
-The migration that added `virus_name` is `000023`. The schema records no scan status.
-See the first question below.
+The migration that added `virus_name` is `000023`. The schema records no scan status: a
+NULL `virus_name` covers a clean scan, a scan under policy `off`, and an acceptance under
+`permissive` with the scanner down (see Security notes).
 
 ## Rules
 
-1. The scanner address comes from the saved setting `attachment_scan_address` when it is non-empty after trimming. Otherwise it comes from the environment variable `CLAMAV_ADDR`, read into `Config.ClamAVAddr` with no default. The saved value is read on every call, so a change applies without a restart. A read of that setting that fails refuses the upload with `500 internal_error`, logged, and nothing is stored (it is never taken as no address). (src: backend/internal/server/server.go#Server.scanner) (src: backend/internal/domain/admin/service.go#Service.AttachmentScanAddress) (src: backend/internal/config/config.go#Config.ClamAVAddr) (test: backend/internal/server/handler_attachments_scan_test.go#TestUpload_TheSavedAddressWinsOverTheEnvironment)
-2. An address is accepted as `tcp://host:port` or `unix:///path/to/socket`. The settings write refuses any other non-empty value with 400 `invalid_scanner_address`. The environment value is not checked. The dialler treats a `unix://` prefix as a Unix socket and any other value as TCP, after removing a leading `tcp://`, so a bare `host:port` from the environment is dialled as TCP. (src: backend/internal/server/handler_admin_settings.go#validScannerAddr) (src: backend/internal/antivirus/antivirus.go#Scanner.dial) (test: backend/internal/server/handler_attachments_scan_test.go#TestSettings_RefuseAnInvalidScanPolicyAndAddress)
+1. The scanner address comes from the saved setting `attachment_scan_address` when it is non-empty after trimming. Otherwise it comes from the environment variable `CLAMAV_ADDR`, read into `Config.ClamAVAddr` with no default. The saved value is read on every call, so a change applies without a restart. (src: backend/internal/server/server.go#Server.scanner) (src: backend/internal/domain/admin/service.go#Service.AttachmentScanAddress) (src: backend/internal/config/config.go#Config.ClamAVAddr) (test: backend/internal/server/handler_attachments_scan_test.go#TestUpload_TheSavedAddressWinsOverTheEnvironment)
+2. An address is accepted as `tcp://host:port` or `unix:///path/to/socket`. The settings write refuses any other non-empty string with 400 `invalid_scanner_address`, and a value that is not a string with 400 `bad_request`. The environment value is not checked. The dialler treats a `unix://` prefix as a Unix socket and any other value as TCP, after removing a leading `tcp://`, so a bare `host:port` from the environment is dialled as TCP. (src: backend/internal/server/handler_admin_settings.go#validScannerAddr) (src: backend/internal/antivirus/antivirus.go#Scanner.dial) (test: backend/internal/server/handler_attachments_scan_test.go#TestSettings_RefuseAnInvalidScanPolicyAndAddress)
 3. The dial timeout is five seconds (`antivirus.New`). A scan over a healthy connection is bounded by `scanTimeoutFor(len(data))`: one minute for every 25 MiB of file, and never less than one minute (so 60 seconds up to 25 MiB, two minutes at 50 MiB, four at 100 MiB). The deadline covers the whole conversation. (src: backend/internal/antivirus/antivirus.go#scanTimeoutFor) (src: backend/internal/antivirus/antivirus.go#New) (test: backend/internal/antivirus/scan_timeout_test.go#TestScanTimeoutFor)
 4. The upload context is also watched. If the request ends, the connection is closed, so an abandoned upload does not hold a daemon worker for the whole timeout. (src: backend/internal/antivirus/antivirus.go#Scanner.Scan) (test: backend/internal/antivirus/antivirus_test.go#TestScan_CancellingReleasesTheScan)
 5. A scan writes `zINSTREAM\0`, then the bytes in chunks of at most 4096 bytes, each preceded by its length as a four-byte big-endian integer, then a zero-length chunk. (src: backend/internal/antivirus/antivirus.go#Scanner.Scan)
 6. The reply is read up to its NUL terminator, not in one read, so a reply split across packets is read whole. (src: backend/internal/antivirus/antivirus.go#Scanner.Scan) (test: backend/internal/antivirus/antivirus_test.go#TestScan_ASplitReplyIsNotMistakenForClean)
 7. A reply ending in `FOUND` is `infected`. The name is the second-last whitespace-separated field, and `unknown` when there are fewer than two fields. A reply ending in `OK` is `clean`. Any other reply, including `ERROR` and clamd's `size limit exceeded`, is `unavailable`. (src: backend/internal/antivirus/antivirus.go#Scanner.Scan) (test: backend/internal/antivirus/antivirus_test.go#TestScan_ReadsARealVerdict)
-8. `clean` is returned only when the reply text ends in `OK`. An error before any reply text (a dial, deadline, stream write or first read error) returns `unavailable`. A read error after some reply text has arrived is not treated as an error: the text read so far is judged by Rule 7. So a reply cut off before its NUL terminator is judged by its text, and text ending in `OK` without the NUL is `clean`. (src: backend/internal/antivirus/antivirus.go#Scanner.Scan) (test: backend/internal/antivirus/antivirus_test.go#TestScan_NeverReportsCleanWithoutScanning)
-9. `Scanner.Ping` sends `zPING\0` and accepts only the exact reply `PONG`. It is used only by the live status below, never on an upload. (src: backend/internal/antivirus/antivirus.go#Scanner.Ping) (test: backend/internal/antivirus/antivirus_test.go#TestPing_RequiresAnActualPong)
-10. The policy is `attachment_scan_policy` when that holds `off`, `required` or `permissive`. Otherwise it is `required` when a scanner address is configured, and `off` when none is. An unrecognised stored value takes the same default; it never becomes `off`. A read of `attachment_scan_policy` that fails refuses the upload the same way (`500 internal_error`, logged, nothing stored); only the scan status display falls back to the derived default. (src: backend/internal/domain/admin/service.go#Service.AttachmentScanPolicy) (test: backend/internal/server/handler_attachments_scan_test.go#TestScanPolicy_DefaultsOnWhetherAScannerIsConfigured) (test: backend/internal/server/handler_attachments_scan_test.go#TestScanPolicy_AnUnrecognisedValueDoesNotDisableScanning)
-11. The settings write refuses a value other than `off`, `required` or `permissive` with 400 `invalid_scan_policy`. (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (test: backend/internal/server/handler_attachments_scan_test.go#TestSettings_RefuseAnInvalidScanPolicyAndAddress)
+8. `clean` is returned only when the reply text ends in `OK`, and only after the reply has been read to its NUL terminator. Any error on the way returns `unavailable`: a dial, a deadline, a failed stream write, and a failed read of the verdict. The read error counts whether or not some reply text arrived first, so a reply cut off before its NUL terminator is `unavailable` and never `clean`, even when its text ends in `OK`. (src: backend/internal/antivirus/antivirus.go#Scanner.Scan) (test: backend/internal/antivirus/antivirus_test.go#TestScan_NeverReportsCleanWithoutScanning) (test: backend/internal/antivirus/antivirus_test.go#TestScan_AnUnterminatedReplyIsNotAVerdict) (test: backend/internal/antivirus/antivirus_test.go#TestScan_ACancelAfterAPartialReplyIsUnavailable)
+9. `Scanner.Ping` sends `zPING\0` and accepts only the exact reply `PONG`. The whole exchange, write and read, has a five-second deadline (the dial timeout). It is used only by the live status below, never on an upload. (src: backend/internal/antivirus/antivirus.go#Scanner.Ping) (test: backend/internal/antivirus/antivirus_test.go#TestPing_RequiresAnActualPong)
+10. The policy is `attachment_scan_policy` when that holds `off`, `required` or `permissive`. Otherwise it is `required` when a scanner address is configured, and `off` when none is. An unrecognised stored value takes the same default as an unset one: `required` when a scanner address is configured, and `off` when none is. (src: backend/internal/domain/admin/service.go#Service.AttachmentScanPolicy) (test: backend/internal/server/handler_attachments_scan_test.go#TestScanPolicy_DefaultsOnWhetherAScannerIsConfigured) (test: backend/internal/server/handler_attachments_scan_test.go#TestScanPolicy_AnUnrecognisedValueDoesNotDisableScanning)
+11. The settings write refuses a value other than `off`, `required` or `permissive` with 400 `invalid_scan_policy`. A value that is not a string and not `null` (a number, a boolean, an object or a list) is refused with the same code and the message "scan policy must be a string"; `null` and any other string get "scan policy must be one of: off, required, permissive". (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (test: backend/internal/server/handler_attachments_scan_test.go#TestSettings_RefuseAnInvalidScanPolicyAndAddress) (test: backend/internal/server/handler_admin_settings_choice_test.go#TestSettings_ChoiceSettingsRefusalsAreUnchanged)
 12. The policy `off` does not scan. The upload is stored with `virus_name` NULL, and the admin page says so. (src: backend/internal/server/handler_attachments.go#Server.scanUpload) (test: backend/internal/server/handler_attachments_scan_test.go#TestUpload_OffSkipsScanningEntirely)
 13. The scan runs for every upload that reaches it, after the type check, the read, the detection and the mismatch check, and before any rewrite of the bytes. (src: backend/internal/server/handler_attachments.go#Server.storeUploadedAttachment)
 14. An `infected` verdict with infected handling `quarantine` accepts the upload. The scanner's name goes to `virus_name`, and the bytes are wrapped (attachment upload Rule 18). A log line at WARN records the quarantine. (src: backend/internal/server/handler_attachments.go#Server.scanUpload) (test: backend/internal/server/handler_attachments_quarantine_test.go#TestUpload_QuarantineStoresTheSampleWrappedAndSaysWhatItIs)
@@ -203,7 +204,7 @@ compose file is not read for this note.
 ## Security notes
 
 - **Clean is not the absence of a finding.** A NULL `virus_name` is the same value for a
-  clean scan, a file scanned under policy `off`, and a file accepted under `permissive`
+  clean scan, a file stored under policy `off` (never scanned), and a file accepted under `permissive`
   with the scanner down. Anyone reading the table must read the policy too (Rule 12, Rule 17, Rule 19).
 - **`refuse` reveals the signature.** The 422 message carries the scanner's name for the
   detection, as Rule 15 states.
@@ -227,6 +228,9 @@ Go, `backend/internal/antivirus/`:
 - `antivirus_test.go#TestScan_ASplitReplyIsNotMistakenForClean`: a split reply.
 - `antivirus_test.go#TestScan_CancellingReleasesTheScan`: cancellation closes the connection.
 - `antivirus_test.go#TestPing_RequiresAnActualPong`: exact `PONG`.
+- `antivirus_test.go#TestScan_AnUnterminatedReplyIsNotAVerdict`: a reply cut off before its NUL terminator, even one whose text ends in `OK`, is not a verdict.
+- `antivirus_test.go#TestScan_ACancelAfterAPartialReplyIsUnavailable`: a cancel after a partial reply is `unavailable`.
+- `antivirus_test.go#TestPing_AnUnterminatedPongIsNotAlive`: a `PONG` with no NUL terminator does not count as alive.
 - `antivirus_test.go#TestPing`, `#TestValidPolicy`: the ping and the policy set.
 - `scan_timeout_test.go#TestScanTimeoutFor`: the timeout per size.
 
@@ -272,16 +276,15 @@ Go, `backend/internal/server/`:
 4. An unrecognised stored policy under a configured address: the default `required` applies, so scanning is not disabled. (test: backend/internal/server/handler_attachments_scan_test.go#TestScanPolicy_AnUnrecognisedValueDoesNotDisableScanning)
 5. An address saved in the settings while the environment holds another: the saved address is used. (test: backend/internal/server/handler_attachments_scan_test.go#TestUpload_TheSavedAddressWinsOverTheEnvironment)
 6. A reply that clamd sends as `size limit exceeded`: unavailable, so the policy decides. (src: backend/internal/antivirus/antivirus.go#Scanner.Scan) (test: backend/internal/antivirus/antivirus_test.go#TestScan_NeverReportsCleanWithoutScanning)
-7. The scanner accepts the connection and never answers: the scan times out at `scanTimeoutFor` and is unavailable. No test pins a hung daemon at the upload level. (src: backend/internal/antivirus/antivirus.go#Scanner.Scan)
-
-> [!question] Edge case 6 is the case the spec describes for an older clamd (#167 in the spec). The unit test pins the verdict for this reply. No upload-level test does.
+7. The scanner accepts the connection and never answers: the scan times out at `scanTimeoutFor` and is unavailable. (src: backend/internal/antivirus/antivirus.go#Scanner.Scan) (src: backend/internal/antivirus/antivirus.go#scanTimeoutFor)
+   > [!question] No test pins this.
 
 ## Open questions
 
-> [!question] **Unterminated reply.** A reply that ends without its NUL terminator, after some text has arrived, is judged by its text (Rule 8). So `stream: OK` cut off before the NUL is `clean`. Should a reply with no NUL terminator be `unavailable` instead?
+None open in this chapter. The code and the spec agree on the policies, the default `required` and the unterminated reply (spec: DESIGN.md, section "Attachment scanning").
 
-> [!question] **No scan-status column.** A file scanned and passed, and a file that was not scanned (policy `off` or `permissive` with the scanner down), both have `virus_name` NULL (src: backend/internal/server/handler_attachments.go#Server.storeUploadedAttachment). The schema does not record which. The spec's own question (the migration comment says NULL means "not identified as malicious") is open. Is a scan-status column intended?
+## Notes on the code
 
-> [!question] **The 422 names the signature.** The refusal message is `file rejected: <name>` (src: backend/internal/server/handler_attachments.go#Server.scanUpload). The spec says nothing about the name going to the caller. Is that intended?
-
-> [!question] **Accepted unscanned uploads are not visible on the ticket.** Under `permissive` with the scanner down, the row looks like a clean scan (`virus_name` NULL), and the ticket shows nothing. The banner reports the state to an administrator only.
+- A NULL `virus_name` does not say whether a file was scanned. The schema has no scan-status column (src: backend/internal/server/handler_attachments.go#Server.storeUploadedAttachment).
+- A 422 `infected` answer names the signature to the caller, as `file rejected: <name>` (src: backend/internal/server/handler_attachments.go#Server.scanUpload).
+- Under `permissive` with the scanner down, the row looks like a clean scan (`virus_name` NULL) and the ticket shows nothing. The banner reports the state to an administrator only (src: backend/internal/server/handler_admin_settings.go#Server.handleGetSecurityWarnings).

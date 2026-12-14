@@ -4,7 +4,7 @@ type: note
 area: security
 owner_area: security
 status: draft
-verified_at: f214aec8e7221b64a4d263775b059bbeebf9ad4b
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/safehttp/**
@@ -28,14 +28,14 @@ The server makes outbound connections for webhooks, attachment reputation lookup
 SAML metadata, OIDC discovery and token exchange, the update check, the virus
 scanner and mail. Where an operator-typed address could point the server at its own
 network (server-side request forgery, SSRF), the connection is vetted at the moment
-it is dialled. This note lists every outbound client found in the backend, states
-which are address-guarded and which are not and why, and gives the guard's exact
-rules.
+it is dialled. This note lists every outbound HTTP, SMTP and scanner connection found
+in the backend (the database connection aside), states which are address-guarded and
+which are not and why, and gives the guard's exact rules.
 
 **Spec:** `DESIGN.md`, sections "Other protections" (webhook targets are
-address-checked; IdP URLs are not) and "Small items" (the SAML metadata cap). This
-note maps the spec to the code and states what a rebuilder needs. DESIGN.md wins on
-conflict.
+address-checked; IdP URLs are not) and "Small items" (the SAML metadata and OIDC
+response caps). This note maps the spec to the code and states what a rebuilder needs.
+DESIGN.md wins on conflict.
 
 ## Scope
 
@@ -60,103 +60,162 @@ connections ([[secrets-and-crypto]]).
 |---|---|---|
 | `webhook_configs` | the target URL, checked on save | [[data-notifications#webhook_configs]] |
 | `webhook_deliveries` | the stored error class of a failed delivery | [[data-notifications#webhook_deliveries]] |
-| `settings` | `saml_metadata_url`, `oidc_issuer_url`, `attachment_scan_address` | [[settings-keys]] |
+| `settings` | `saml_metadata_url`, `saml_metadata_xml`, `oidc_issuer_url`, `attachment_scan_address` | [[settings-keys]] |
 
 ## Rules
 
 ### The guard
 
-1. `safehttp.Client(timeout)` returns an `http.Client` whose dialer resolves the host,
-   checks every address it resolved to, refuses the connection if any one is
-   internal, errors when the name resolved to no address, and otherwise dials the first
-   resolved address by IP, so the name is not resolved a second time. (src: backend/internal/safehttp/safehttp.go#guard.guardedDial) (test: backend/internal/safehttp/safehttp_ranges_test.go#TestGuardedDial_EveryResolvedAddressIsChecked) (test: backend/internal/safehttp/safehttp_ranges_test.go#TestGuardedDial_DialsTheVettedAddressNotTheName) (test: backend/internal/safehttp/safehttp_ranges_test.go#TestGuardedDial_AnEmptyAnswerIsAnError)
+1. `safehttp.Client(timeout)` returns an `http.Client` whose dialer resolves the host
+   once, checks every address it resolved to, refuses the connection if any one is
+   internal, errors when the lookup fails or the name resolved to no address, and
+   otherwise dials the first resolved address by IP, so the name is not resolved a
+   second time. (src: backend/internal/safehttp/safehttp.go#guard.guardedDial) (test: backend/internal/safehttp/safehttp_ranges_test.go#TestGuardedDial_EveryResolvedAddressIsChecked) (test: backend/internal/safehttp/safehttp_ranges_test.go#TestGuardedDial_DialsTheVettedAddressNotTheName) (test: backend/internal/safehttp/safehttp_ranges_test.go#TestGuardedDial_AnEmptyAnswerIsAnError) (test: backend/internal/safehttp/safehttp_ranges_test.go#TestGuardedDial_RefusesANameThatResolvesToLoopback)
 2. The client follows no redirect (a `3xx` is returned as the response), uses no proxy
    (so `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` are ignored), dials with a 10-second
    timeout, and applies its timeout to the whole request, the TLS handshake and the
    wait for response headers. (src: backend/internal/safehttp/safehttp.go#newClient) (src: backend/internal/safehttp/safehttp.go#newGuard) (test: backend/internal/safehttp/safehttp_ranges_test.go#TestClient_DoesNotFollowRedirects) (test: backend/internal/safehttp/safehttp_ranges_test.go#TestClient_IgnoresProxyEnvironment)
 3. An address is internal, in this order of checks, when it is loopback, private
-   (RFC 1918 or IPv6 unique-local), link-local unicast or multicast (which covers
-   `169.254.169.254`), unspecified, inside one of 17 extra ranges (`100.64.0.0/10`,
-   `192.0.0.0/24`, `198.18.0.0/15`, `240.0.0.0/4`, `64:ff9b::/96`, `0.0.0.0/8`,
-   `2002::/16`, `2001::/32`, `64:ff9b:1::/48`, `::/96`, `fec0::/10`, `100::/64`,
-   `2001:db8::/32`, `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`,
-   `192.88.99.0/24`), or multicast or interface-local multicast; an IPv4-mapped IPv6
-   address is unwrapped and checked as IPv4. The 17 are counted from
+   (RFC 1918 or IPv6 unique-local `fc00::/7`), link-local unicast or link-local multicast
+   (which covers `169.254.169.254` and `224.0.0.1`), unspecified, inside one of 17 extra
+   ranges (`100.64.0.0/10`, `192.0.0.0/24`, `198.18.0.0/15`, `240.0.0.0/4`, `64:ff9b::/96`,
+   `0.0.0.0/8`, `2002::/16`, `2001::/32`, `64:ff9b:1::/48`, `::/96`, `fec0::/10`,
+   `100::/64`, `2001:db8::/32`, `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`,
+   `192.88.99.0/24`), or multicast or interface-local multicast. An IPv4-mapped IPv6
+   address is judged as its IPv4 address: the standard checks (`IsLoopback`,
+   `IsPrivate` and the rest) and the range test (`IPNet.Contains`) convert it
+   themselves with `To4`. The function's own re-check of a mapped address
+   (`ip.To4() != nil && !ip.Equal(v4)`) never runs, because `net.IP.Equal` treats the
+   two forms as equal (the callout below this rule). The 17 are counted from
    `extraInternalRanges`. (src: backend/internal/safehttp/safehttp.go#checkIP) (src: backend/internal/safehttp/safehttp.go#extraInternalRanges) (spec: DESIGN.md, section "Other protections") (test: backend/internal/safehttp/safehttp_test.go#TestCheckIP_RefusesInternalAddresses) (test: backend/internal/safehttp/safehttp_ranges_test.go#TestCheckIP_RefusesTheC15Ranges)
-4. Every refusal wraps `ErrBlockedAddress` ("refusing to connect"), so a caller can
-   tell it from a network failure. (src: backend/internal/safehttp/safehttp.go#ErrBlockedAddress) (test: backend/internal/safehttp/safehttp_test.go#TestCheckIP_RefusalsWrapErrBlockedAddress)
+
+> [!question] The comment above the re-check in `checkIP` says: "IPv6 unique-local
+> (fc00::/7) is the v6 equivalent of a private range and IsPrivate covers it, but
+> IPv4-mapped v6 addresses arrive as 16 bytes and have to be unwrapped first or every
+> check above silently misses." The code runs every check above on the 16-byte form
+> and they match it (`::ffff:127.0.0.1` is loopback, `::ffff:10.0.0.1` is private,
+> `::ffff:100.64.0.1` is inside `100.64.0.0/10`), and the unwrap below the comment,
+> `if v4 := ip.To4(); v4 != nil && !ip.Equal(v4)`, is never true, because
+> `net.IP.Equal` reports a mapped address equal to its IPv4 form. (src: backend/internal/safehttp/safehttp.go#checkIP)
+
+4. Every address refusal wraps `ErrBlockedAddress` ("refusing to connect"), so a caller
+   can tell it from a network failure. The message is `refusing to connect to <kind>
+   address <ip>`, where the kind is `loopback`, `private`, `link-local`, `unspecified`,
+   `internal` (the 17 ranges) or `multicast`; an IPv4-mapped address is printed in its
+   IPv4 form (`::ffff:127.0.0.1` gives `refusing to connect to loopback address
+   127.0.0.1`). (src: backend/internal/safehttp/safehttp.go#ErrBlockedAddress) (src: backend/internal/safehttp/safehttp.go#checkIP) (test: backend/internal/safehttp/safehttp_test.go#TestCheckIP_RefusalsWrapErrBlockedAddress)
 5. `ValidateURL` is a save-time convenience, not the boundary: it refuses a URL that
-   does not parse, a scheme other than `http` or `https`, no host, a name that does not
-   resolve within 10 seconds, or any resolved address that is internal. Unlike the dialer,
-   it accepts a name that resolves to no address. (src: backend/internal/safehttp/safehttp.go#ValidateURL) (src: backend/internal/safehttp/safehttp.go#ValidateURLContext) (test: backend/internal/safehttp/safehttp_test.go#TestValidateURL) (test: backend/internal/safehttp/safehttp_ranges_test.go#TestValidateURL_RefusesLiteralSpellings)
+   does not parse, a scheme other than `http` or `https`, no host, a name whose lookup
+   fails or does not finish within 10 seconds, or any resolved address that is internal
+   (by rule 3). It dials nothing. Unlike the dialer, it accepts a name that resolves to
+   no address. `ValidateURLContext` is the same check with the lookup tied to the
+   caller's context; no non-test code calls it. (src: backend/internal/safehttp/safehttp.go#ValidateURL) (src: backend/internal/safehttp/safehttp.go#ValidateURLContext) (src: backend/internal/safehttp/safehttp.go#validateLookupTimeout) (test: backend/internal/safehttp/safehttp_test.go#TestValidateURL) (test: backend/internal/safehttp/safehttp_ranges_test.go#TestValidateURL_RefusesLiteralSpellings) (test: backend/internal/safehttp/safehttp_test.go#TestValidateURLContext_ALookupFollowsTheContext)
 6. Outbound ports are not restricted by the guard or by `ValidateURL`. (src: backend/internal/safehttp/safehttp.go#ValidateURLContext) (spec: DESIGN.md, section "Other protections")
 
 ### Webhooks: the guarded caller
 
 7. The webhook dispatcher sends every delivery through `safehttp.Client` with a
    10-second timeout. It is the only caller of `safehttp.Client` in non-test code.
-   (src: backend/internal/server/notify/webhook.go#NewWebhookDispatcher) (test: backend/internal/safehttp/safehttp_ranges_test.go#TestClient_RefusesALoopbackServer)
-8. `POST /admin/webhooks`, and `PATCH /admin/webhooks/{id}` when the body sends `url`,
-   call `ValidateURL` and answer `400 invalid_url` with its error text. (src: backend/internal/server/handler_admin_credentials.go#Server.handleCreateWebhook) (src: backend/internal/server/handler_admin_credentials.go#Server.handleUpdateWebhook)
-9. A failed delivery stores one error class: `http_status` when a non-2xx answer came
-   back (a redirect included); otherwise, from the error, in this order,
-   `blocked_address` (the guard refused), `timeout`, `dns`, `tls`, `connection`, or
-   `other`. A blocked address is never retried.
-   (src: backend/internal/server/notify/webhook.go#classifyDeliveryError) (src: backend/internal/server/notify/webhook.go#shouldRetry) (test: backend/internal/server/notify/webhook_test.go#TestClassifyDeliveryError) (test: backend/internal/server/notify/webhook_queue_test.go#TestQueue_BlockedAddressIsNeverRetried) (test: backend/internal/server/notify/webhook_queue_test.go#TestQueue_RedirectIsRecordedWithItsRealCodeAndNotFollowed)
+   (src: backend/internal/server/notify/webhook.go#NewWebhookDispatcher) (src: backend/internal/server/notify/webhook.go#WebhookDispatcher.post)
+
+   > [!question] No test pins this.
+
+8. `POST /api/v1/admin/webhooks`, and `PATCH /api/v1/admin/webhooks/{id}` when the body
+   sends `url`, call `ValidateURL` and answer `400 invalid_url` with its error text as
+   the message. A refused edit changes nothing, and a `PATCH` without `url` is not
+   checked against the stored address. (src: backend/internal/server/handler_admin_credentials.go#Server.handleCreateWebhook) (src: backend/internal/server/handler_admin_credentials.go#Server.handleUpdateWebhook) (test: backend/internal/server/handler_webhook_url_test.go#TestWebhookUpdate_ChecksTheTargetAddressAsCreateDoes) (test: backend/internal/server/handler_webhook_url_test.go#TestWebhookUpdate_OtherFieldsAreNotGatedOnTheAddress) (test: backend/internal/server/hardening_probes_test.go#TestHardeningProbes)
+9. A failed delivery stores one error class: `other` when the request could not be
+   built; `http_status` when a non-2xx answer came back (a redirect included);
+   otherwise, from the error, in this order, `blocked_address` (the guard refused),
+   `timeout`, `dns`, `tls`, `connection`, or `other`. A blocked address is never retried.
+   (src: backend/internal/server/notify/webhook.go#WebhookDispatcher.post) (src: backend/internal/server/notify/webhook.go#classifyDeliveryError) (src: backend/internal/server/notify/webhook.go#shouldRetry) (test: backend/internal/server/notify/webhook_test.go#TestClassifyDeliveryError) (test: backend/internal/server/notify/webhook_queue_test.go#TestQueue_BlockedAddressIsNeverRetried) (test: backend/internal/server/notify/webhook_queue_test.go#TestQueue_RedirectIsRecordedWithItsRealCodeAndNotFollowed)
 
 ### Outbound clients that are not address-guarded
 
 10. The SAML metadata fetch is not address-guarded, by decision: a self-hosted
-    identity provider on a private network is normal. It is bounded by a 15-second
-    timeout and a 4 MiB body cap, and the save handler tells the administrator only
-    that the metadata could not be loaded, not the fetch error. (src: backend/internal/domain/auth/saml.go#fetchIdPMetadata) The same rule is pinned for SAML by `TestSaveSAMLConfig_MetadataFailureIsNotEchoed` in `handler_admin_saml_spcert_test.go`. (src: backend/internal/domain/auth/saml.go#maxMetadataBytes) (src: backend/internal/server/handler_admin_sso.go#Server.handleSaveSAMLConfig) (spec: DESIGN.md, section "Other protections") (spec: DESIGN.md, section "Small items")
-11. A load that an administrator chose fetches the URL as given. A save refuses a URL that
-    is not `https` (rule 30 of the SAML handbook page), before anything is fetched. On every load (a
-    save, the `PATCH /admin/settings` reload, the hourly refresh and start-up), an `https` URL
-    refuses a redirect away from `https` or past 10 redirects, so an `https` URL that redirects to
-    `http` is not loaded and SAML stays off until the redirect stops or an administrator fixes the URL (the upgrade note
-    says so). An `http` URL saved by an earlier version is still fetched at start-up and at the
-    reloads, following redirects with Go's default policy, and the `http_url` warning asks for `https`. The loads are the save (`PUT /admin/saml`,
-    `handleSaveSAMLConfig`), the `PATCH /admin/settings` door (`reloadSSOAfterSettings`),
-    start-up (`InitSAML`), and the hourly `RefreshSAML` when nothing is loaded yet or the
-    stored settings differ from the ones the running middleware was built from. The unattended
-    re-read of unchanged settings (the other branch of `RefreshSAML`) also refuses an
-    `http` URL without fetching it. (src: backend/internal/domain/auth/saml.go#SAMLConfig.HTTPSOnly) (src: backend/internal/server/server.go#Server.RefreshSAML) (src: backend/internal/server/server.go#Server.reloadSAMLLocked)
+    identity provider on a private network is normal. When metadata XML is stored
+    (`saml_metadata_xml`), the URL is ignored and nothing is fetched. A fetch is bounded
+    by a 15-second timeout and a 4 MiB body cap (4,194,304 bytes; one byte more fails the
+    load), treats an answer of `400` or above as a failure, and the save routes tell
+    the administrator only "SAML config saved, but the identity provider metadata could
+    not be loaded. Check the metadata URL and the server log.", never the fetch error.
+    (src: backend/internal/domain/auth/saml.go#NewSAMLMiddleware) (src: backend/internal/domain/auth/saml.go#fetchIdPMetadata) (src: backend/internal/domain/auth/saml.go#metadataFetchTimeout) (src: backend/internal/domain/auth/saml.go#maxMetadataBytes) (src: backend/internal/server/handler_admin_sso.go#Server.handleSaveSAMLConfig) (src: backend/internal/server/handler_admin_sso.go#Server.reloadSSOAfterSettings) (spec: DESIGN.md, section "Other protections") (spec: DESIGN.md, section "Small items") (test: backend/internal/server/handler_admin_saml_spcert_test.go#TestSaveSAMLConfig_MetadataFailureIsNotEchoed)
+11. A metadata URL that a request sets must be `https`: `PUT /api/v1/admin/saml` refuses
+    any other `metadata_url` with `400 invalid_url`, and `PATCH /api/v1/admin/settings`
+    refuses any other `saml_metadata_url` with `400 bad_request`, both before anything is
+    fetched (`metadataURLRefusal`; an empty value is a clear and is not refused). A URL
+    already stored is not judged again, so an `http` URL saved by an earlier version is
+    still loaded by start-up (`InitSAML`), by a save or a settings `PATCH` that does not
+    set the URL, and by the hourly `RefreshSAML` when nothing is loaded yet or the stored
+    settings differ from the ones the running middleware was built from; those loads
+    follow its redirects with Go's default policy, and the `http_url` security warning
+    asks for `https`. On every load, an `https` URL refuses a redirect away from `https`
+    or past 10 redirects, so an `https` URL that redirects to `http` is not loaded. A
+    load that fails commits nothing: at start-up, and whenever no SAML middleware is
+    running, SAML stays off until an administrator changes the URL; a server that
+    already runs a SAML middleware keeps the one it has, built from the earlier
+    settings (`buildSAMLMiddleware` returns `commit` false, and the save, the settings
+    `PATCH` and `RefreshSAML` leave the running middleware alone). The unattended re-read of
+    unchanged settings (the other branch of `RefreshSAML`) refuses an `http` URL without
+    fetching it. (src: backend/internal/server/handler_admin_sso_guard.go#metadataURLRefusal) (src: backend/internal/server/handler_admin_settings.go#Server.ssoSettingsWarning) (src: backend/internal/domain/auth/saml.go#SAMLConfig.HTTPSOnly) (src: backend/internal/domain/auth/saml.go#fetchIdPMetadata) (src: backend/internal/server/server.go#Server.InitSAML) (src: backend/internal/server/server.go#Server.RefreshSAML) (src: backend/internal/server/server.go#Server.reloadSAMLLocked) (src: backend/internal/server/server.go#Server.buildSAMLMiddleware) (spec: DESIGN.md, section "Other protections") (doc: docs/upgrade-notes-1.3.0.md, section "SAML: the identity provider's metadata URL must be https (From 1.2)") (test: backend/internal/server/handler_admin_saml_https_test.go#TestSaveSAMLConfig_RefusesAMetadataURLThatIsNotHTTPS) (test: backend/internal/server/handler_admin_saml_https_test.go#TestPatchSettings_RefusesASAMLMetadataURLThatIsNotHTTPS) (test: backend/internal/server/handler_admin_saml_https_test.go#TestSAMLSave_AStoredHTTPURLIsNotJudgedAgain) (test: backend/internal/server/handler_admin_saml_redirect_test.go#TestInitSAML_AStoredHTTPSURLThatRedirectsToHTTPIsRefused) (test: backend/internal/server/handler_admin_saml_redirect_test.go#TestSaveSAMLConfig_AnHTTPSURLThatRedirectsToHTTPIsNotFollowed) (test: backend/internal/server/handler_admin_saml_redirect_test.go#TestRefreshSAML_ARetryWithNothingLoadedRefusesARedirectToHTTP) (test: backend/internal/server/handler_saml_refresh_rules_test.go#TestRefreshSAML_DoesNothingForAnHTTPURLAndSaysWhy)
 12. OIDC discovery, the key set fetch and the token exchange are not address-guarded,
-    for the same reason, and each is bounded by 15 seconds. Discovery and the key set read at most 1 MiB; the token exchange's response is read by `golang.org/x/oauth2`, which stops at 1 MiB. The save routes tell the administrator only that the provider could not be reached, not the error. (src: backend/internal/domain/auth/oidc.go#NewOIDCProvider) (src: backend/internal/domain/auth/oidc.go#oidcFetchTimeout)
+    for the same reason, and each is bounded by 15 seconds. Discovery and the key set
+    read at most 1 MiB (1,048,576 bytes; one byte more is the error "OIDC response is
+    larger than 1 MiB"); the token exchange's response is read by `golang.org/x/oauth2`,
+    which stops at 1 MiB. The save routes tell the administrator only "OIDC config
+    saved, but the identity provider could not be reached. Check the issuer URL and the
+    server log.", never the error. (src: backend/internal/domain/auth/oidc.go#NewOIDCProvider) (src: backend/internal/domain/auth/oidc.go#OIDCProvider.Exchange) (src: backend/internal/domain/auth/oidc.go#oidcFetchTimeout) (src: backend/internal/domain/auth/oidc.go#oidcMaxResponseBytes) (src: backend/internal/server/handler_admin_sso.go#Server.handleSaveOIDCConfig) (spec: DESIGN.md, section "Small items") (test: backend/internal/domain/auth/oidc_test.go#TestNewOIDCProvider_RefusesAnOversizeDiscoveryDocument) (test: backend/internal/domain/auth/oidc_test.go#TestVerifyIDToken_RefusesAnOversizeKeySet) (test: backend/internal/domain/auth/oidc_exchange_timeout_test.go#TestExchange_DefaultsToTheDocumentedTimeout) (test: backend/internal/server/handler_admin_sso_guard_test.go#TestSaveOIDCConfig_DiscoveryFailureIsNotEchoed)
 13. Reputation lookups go only to each provider's fixed `https` base URL (VirusTotal,
     MetaDefender, PolySwarm, CIRCL hashlookup); the override `WithBaseURL` is for tests
-    and no production caller passes it. The client has a 15-second timeout, follows no
-    redirect (so a provider's key header cannot be carried to another host), sends the
-    key in a header, never the URL (CIRCL has no key and sends no credential header), and
-    reads at most 1 MiB. (src: backend/internal/reputation/client.go#newClient) (src: backend/internal/reputation/client.go#WithBaseURL) (src: backend/internal/reputation/client.go#maxBody)
+    and no production caller passes it. The client has a 15-second timeout (3 seconds
+    for CIRCL), follows no redirect (so a provider's key header cannot be carried to
+    another host), sends the key in a header, never the URL (CIRCL has no key and sends
+    no credential header), and reads at most 1 MiB. (src: backend/internal/reputation/client.go#newClient) (src: backend/internal/reputation/client.go#WithBaseURL) (src: backend/internal/reputation/client.go#maxBody) (src: backend/internal/reputation/circl.go#clTimeout) (test: backend/internal/reputation/redirect_test.go#TestProviders_DoNotFollowARedirect)
 14. The update check, when an administrator turns it on, calls one fixed GitHub URL
     with a 10-second timeout and reads at most 1 MiB. It follows redirects with Go's
-    default policy. (The OIDC and SAML clients also follow redirects; only the webhook and
-    reputation clients refuse them.) (src: backend/internal/updatecheck/updatecheck.go#ReleasesURL) (src: backend/internal/updatecheck/updatecheck.go#DefaultTimeout)
+    default policy. (The OIDC clients and the SAML client for an `http` URL also follow
+    redirects with that policy; the webhook and reputation clients refuse them.)
+    (src: backend/internal/updatecheck/updatecheck.go#ReleasesURL) (src: backend/internal/updatecheck/updatecheck.go#DefaultTimeout) (src: backend/internal/updatecheck/updatecheck.go#New)
 15. The virus scanner is dialled at `unix://<path>` or `tcp://<host>:<port>` from the
     `attachment_scan_address` setting, or `CLAMAV_ADDR` when the setting is empty; the
     save checks only the address's shape (`400 invalid_scanner_address`), not where it
     points. The setting is a step-up key. The dialer treats any address that does not start
     `unix://` as TCP, which matters for a `CLAMAV_ADDR` that the save-time shape check
-    never saw. (src: backend/internal/server/server.go#Server.scanner) (src: backend/internal/server/handler_admin_settings.go#validScannerAddr) (src: backend/internal/antivirus/antivirus.go#Scanner.dial)
+    never saw. The dial has a 5-second timeout, a ping a 5-second deadline, and a scan a
+    deadline of one minute per 25 MiB, never less than one minute. (src: backend/internal/server/server.go#Server.scanner) (src: backend/internal/server/handler_admin_settings.go#validScannerAddr) (src: backend/internal/antivirus/antivirus.go#Scanner.dial) (src: backend/internal/antivirus/antivirus.go#New) (src: backend/internal/antivirus/antivirus.go#scanTimeoutFor) (test: backend/internal/server/handler_attachments_scan_test.go#TestSettings_RefuseAnInvalidScanPolicyAndAddress) (test: backend/internal/server/handler_attachments_scan_test.go#TestUpload_TheSavedAddressWinsOverTheEnvironment)
     The reply is read up to clamd's NUL terminator. A reply cut off before the terminator,
     or a read that fails after some of it arrived, is `Unavailable` and never `Clean`, and
     a ping is alive only on a terminated `PONG`; the attachment policy decides what
     `Unavailable` means for the upload. (src: backend/internal/antivirus/antivirus.go#Scanner.Scan) (src: backend/internal/antivirus/antivirus.go#Scanner.Ping) (test: backend/internal/antivirus/antivirus_test.go#TestScan_AnUnterminatedReplyIsNotAVerdict) (test: backend/internal/antivirus/antivirus_test.go#TestScan_ACancelAfterAPartialReplyIsUnavailable) (test: backend/internal/antivirus/antivirus_test.go#TestPing_AnUnterminatedPongIsNotAlive)
 16. Mail goes to `SMTP_HOST:SMTP_PORT` from the environment. A password is never sent
     without TLS (implicit TLS on port 465, STARTTLS elsewhere, failing when STARTTLS is
-    not offered); with no password and no user name, plain SMTP is allowed only when the
-    connection reached a loopback, RFC 1918 or IPv6 unique-local address (the address the
-    connection actually reached, not the configured name). A user name with no password is
-    refused without TLS like a password. The whole delivery is bounded by 20 seconds
-    (`smtpTimeout`), and TLS is at least 1.2. (src: backend/internal/server/notify/email.go#smtpTimeout) (src: backend/internal/server/notify/email.go#sendMail) (src: backend/internal/server/notify/email.go#isPrivateIP)
+    not offered); a user name with no password is refused without TLS like a password;
+    with no password and no user name, plain SMTP is allowed only when the connection
+    reached a loopback, RFC 1918 or IPv6 unique-local address (the address the
+    connection actually reached, not the configured name). STARTTLS is used whenever it
+    is offered. The whole delivery is bounded by 20 seconds (`smtpTimeout`), and TLS is
+    at least 1.2. (src: backend/internal/server/notify/email.go#smtpTimeout) (src: backend/internal/server/notify/email.go#sendMail) (src: backend/internal/server/notify/email.go#isPrivateIP) (test: backend/internal/server/notify/smtp_tls_test.go#TestSendMail_TLSRule) (test: backend/internal/server/notify/smtp_tls_test.go#TestIsPrivateIP) (test: backend/internal/server/notify/smtp_timeout_test.go#TestSendMailWithTimeout_GivesUpOnASilentServer)
+17. The OAuth server for MCP connections fetches no URL that a registrant sends; client
+    ID metadata documents are not supported. (src: backend/internal/domain/connection/service.go#Service.Register) (spec: DESIGN.md, section "Threats and what answers each") (spec: DESIGN.md, section "What is supported, and what is not")
 
-> [!question] The package comment at the top of `safehttp.go` says "Webhook targets, SAML
-> metadata URLs and the OIDC issuer are all fetched ... Without a guard that is a request
-> forgery primitive", which reads as if all three use it. The code and DESIGN.md agree that
-> only webhooks do (rules 7, 10 and 12); the package comment is out of date.
-> (src: backend/internal/safehttp/safehttp.go#Client)
+> [!question] The package comment at the top of `safehttp.go` says: "Package safehttp
+> makes outbound requests to addresses an operator supplies without handing the caller
+> a way to reach the network the server sits on. Webhook targets, SAML metadata URLs and
+> the OIDC issuer are all fetched by the server from a URL someone typed into an admin
+> form. Without a guard that is a request forgery primitive: the app container can reach
+> the database, the antivirus daemon, the Docker host and cloud metadata endpoints, none
+> of which are reachable from outside. The check lives in the dialer rather than in
+> URL parsing on purpose. Checking the string catches "http://127.0.0.1" and nothing
+> else: a DNS name that resolves to a private address defeats it, so does a redirect to
+> one, and so does a name that resolves differently on the second lookup than the first
+> (DNS rebinding). Vetting the IP at the moment of connection catches all three,
+> because every one of them has to dial eventually." The comment in `fetchIdPMetadata` says: "NOT
+> address-guarded, deliberately: a self-hosted deployment commonly runs its IdP on the
+> same private network, so refusing private addresses here would break a normal
+> topology on upgrade. The exposure is bounded instead by the timeout and by not echoing
+> the fetch error back to the caller — see handleSaveSAMLConfig. Webhook targets ARE
+> guarded, because those are external by definition." The code calls `safehttp.Client`
+> only from the webhook dispatcher (rule 7). (src: backend/internal/safehttp/safehttp.go#Client) (src: backend/internal/domain/auth/saml.go#fetchIdPMetadata) (src: backend/internal/server/notify/webhook.go#NewWebhookDispatcher)
 
 ## Edge cases
 
@@ -174,6 +233,11 @@ connections ([[secrets-and-crypto]]).
    recorded as `http_status` with code 302. (test: backend/internal/server/notify/webhook_queue_test.go#TestQueue_RedirectIsRecordedWithItsRealCodeAndNotFollowed)
 6. `HTTP_PROXY` set in the environment: ignored; the target's own address is dialled.
    (test: backend/internal/safehttp/safehttp_ranges_test.go#TestClient_IgnoresProxyEnvironment)
+7. A SAML save with `metadata_url` `HTTP://host/m` (upper-case scheme), `ftp://...`, a
+   scheme-relative or a scheme-less URL: `400 invalid_url`, nothing fetched, the stored
+   configuration unchanged. (test: backend/internal/server/handler_admin_saml_https_test.go#TestSaveSAMLConfig_RefusesAMetadataURLThatIsNotHTTPS)
+8. A webhook `url` of `http://localhost:9200/hook` on `PATCH`: `400 invalid_url`, the
+   stored URL unchanged. (test: backend/internal/server/handler_webhook_url_test.go#TestWebhookUpdate_ChecksTheTargetAddressAsCreateDoes)
 
 ## Flows
 
@@ -189,7 +253,7 @@ sequenceDiagram
     C->>C: checkIP each address
     alt any internal
         C-->>D: ErrBlockedAddress (class blocked_address, no retry)
-    else none resolved
+    else lookup failed or none resolved
         C-->>D: error
     else all public
         C->>T: dial first address by IP (10 s), send
@@ -204,13 +268,16 @@ One guarded delivery, as `guardedDial` and the client's settings make it. (src: 
 
 ### REST
 
-`POST /api/v1/admin/webhooks` and `PATCH /api/v1/admin/webhooks/{id}` (rule 8); the
-SAML and OIDC configuration routes; `PATCH /api/v1/admin/settings` for the scanner
-address. Capability cells are in [[route-map]].
+`POST /api/v1/admin/webhooks` and `PATCH /api/v1/admin/webhooks/{id}` (rule 8);
+`PUT /api/v1/admin/saml`, `PUT /api/v1/admin/oidc` and `PATCH /api/v1/admin/settings`
+for the SAML, OIDC and scanner addresses (rules 10, 11, 12 and 15). Capability cells are
+in [[route-map]].
 
 ### MCP tools
 
-Not applicable: no MCP tool makes an outbound request.
+Not applicable: no MCP tool sets an outbound address or makes an outbound request
+itself (`list_attachments` makes no reputation lookup). A tool that changes a ticket
+raises events that the webhook dispatcher delivers, as every other door does.
 
 ### UI
 
@@ -218,10 +285,10 @@ The Webhooks page shows `invalid_url` from the save; see [[webhooks]].
 
 ## Configuration
 
-- Settings: `saml_metadata_url`, `oidc_issuer_url`, `attachment_scan_address` (step-up),
-  the reputation provider keys and switches, the update check switch. See
-  [[settings-keys#saml_metadata_url]], [[settings-keys#oidc_issuer_url]],
-  [[settings-keys#attachment_scan_address]].
+- Settings: `saml_metadata_url`, `saml_metadata_xml`, `oidc_issuer_url`,
+  `attachment_scan_address` (all step-up), the reputation provider keys and switches,
+  the update check switch. See [[settings-keys#saml_metadata_url]],
+  [[settings-keys#oidc_issuer_url]], [[settings-keys#attachment_scan_address]].
 - Environment: `CLAMAV_ADDR`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`.
   See [[env-vars]]. No variable turns the guard off.
 
@@ -234,27 +301,32 @@ Not applicable here: webhook delivery results are recorded by the webhook featur
 
 - The guard lives in the dialer, not in URL parsing, so a name that resolves to an
   internal address and DNS rebinding are caught at connection time. A redirect is never
-  followed by the guarded client, so a redirect to an internal address is not reached; it
-  would be vetted like any dial if redirects were ever turned on. (src: backend/internal/safehttp/safehttp.go#guard.guardedDial)
+  followed by the guarded client, so a redirect to an internal address is not reached.
+  (src: backend/internal/safehttp/safehttp.go#guard.guardedDial)
 - The list cannot be complete: an operator's own NAT64 prefix or an ISATAP address
   looks public. Accepted by DESIGN.md. (spec: DESIGN.md, section "Other protections")
 - The stored error class tells the administrator who configured a hook whether a host
   and port answered; accepted, because only an administrator can configure a hook.
-- The unguarded clients are reachable only through administrator settings (most of
-  them step-up keys) or the environment; see [[settings-keys]].
+- The unguarded clients take their address from step-up settings (`saml_metadata_url`,
+  `oidc_issuer_url`, `attachment_scan_address`), from the environment (`CLAMAV_ADDR`,
+  `SMTP_HOST`), or from constants in the code (the reputation providers, the update
+  check); see [[settings-keys]].
 - Decision record: [[adr-0027-outbound-address-checks]].
 
 ## Tests that pin it
 
 - `backend/internal/safehttp/safehttp_test.go#TestCheckIP_RefusesInternalAddresses`: the internal addresses (DB-free).
 - `backend/internal/safehttp/safehttp_ranges_test.go#TestCheckIP_RefusesTheC15Ranges`: the 1.3.0 ranges (DB-free).
-- `backend/internal/safehttp/safehttp_ranges_test.go#TestClient_RefusesALoopbackServer`: end to end, no connection (DB-free).
+- `backend/internal/safehttp/safehttp_ranges_test.go#TestClient_RefusesALoopbackServer`: the real client against a live loopback server, no connection (DB-free).
 - `backend/internal/server/notify/webhook_queue_test.go#TestQueue_BlockedAddressIsNeverRetried`: one attempt, no retry.
+- `backend/internal/server/hardening_probes_test.go#TestHardeningProbes` (subtest `C-15`): literal spellings refused on webhook create and edit.
+- `backend/internal/server/handler_admin_saml_https_test.go#TestSaveSAMLConfig_RefusesAMetadataURLThatIsNotHTTPS`: SAML metadata URL must be https.
+- `backend/internal/server/notify/smtp_tls_test.go#TestSendMail_TLSRule`: every row of the SMTP TLS rule.
 
 ## Rebuild checklist
 
 - [ ] C1 tables listed
-- [ ] C2 the webhook routes named; cells in [[route-map]]
+- [ ] C2 the webhook and SSO routes named; cells in [[route-map]]
 - [ ] C3 n/a: no MCP outbound request
 - [ ] C4 settings and environment variables linked
 - [ ] C5 rules and edge cases numbered and cited
@@ -264,8 +336,10 @@ Not applicable here: webhook delivery results are recorded by the webhook featur
 - [ ] C9 [[adr-0027-outbound-address-checks]] linked
 - [ ] C10 open questions flagged
 - [ ] C11 the refused ranges, the client settings and every outbound client's bounds are stated here
-- [ ] A rebuild answers: a hook at `http://127.0.0.1` is refused on save and at delivery; a redirect is not followed; a hook whose name resolves to `10.0.0.5` never connects; SAML metadata on a private address still loads
+- [ ] A rebuild answers: a hook at `http://127.0.0.1` is refused on save and at delivery; a redirect is not followed; a hook whose name resolves to `10.0.0.5` never connects; SAML metadata on a private address still loads; a new SAML metadata URL that is not `https` is refused
 
 ## Open questions
 
-> [!question] See the callout under rule 16.
+- The comment in `checkIP` says the checks miss an IPv4-mapped address unless it is unwrapped; the checks match it and the unwrap never runs (the callout after rule 3).
+- The `safehttp` package comment and the SAML fetch comment disagree on whether SAML and OIDC are fetched through the guard (the callout after rule 17).
+- Rule 7: no test builds the production webhook dispatcher and sees a delivery refused by the guard; the tests inject the client.
