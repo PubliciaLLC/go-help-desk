@@ -63,7 +63,7 @@ start-up order and container layout ([[system-context]], [[runtime-and-processes
 - **Guest**: an anonymous person who filed a ticket by email address, when the instance allows it. See [[glossary#Guest]].
 - **Copy recipient**: a person copied on a ticket by email address, new in 1.3.0. The roadmap row does not name it; the feature ships. See [[copy-recipients]].
 - **MCP**: the Model Context Protocol interface that lets an AI assistant act for a person. See [[glossary#MCP]].
-- **Door**: the entry point a request came through (web, API, MCP, guest, system). See [[glossary#Door]].
+- **Door**: the entry point a request came through (web, API, MCP, guest, system, cli). See [[glossary#Door]].
 
 ## Data
 
