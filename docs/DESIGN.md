@@ -61,6 +61,13 @@ order leaves two failure modes, both retryable (nothing happened, or a category
 exists and no user does), and the existence check makes a retry reuse the
 category instead of stacking duplicates. See #323.
 
+**Sort order range (#581).** `sort_order` on a category, type or item is a 32-bit
+column. A value outside -2147483648 to 2147483647 is refused with
+`category.ErrValidation`, which the handlers answer as `400 bad_request`, on every
+create and update; the bounds themselves are accepted. Before the check the value
+was stored wrapped round to a different number. The same rule holds for a custom
+field, a field attachment and a ticket status (see *Custom Fields* and *Statuses*).
+
 **Descriptions (1.3.0).** Each category, type and item has an optional
 `description`: a short line of guidance that tells a person what belongs under
 it ("Laptops, desktops, docks and monitors. For phones see Mobile."). Nothing
@@ -809,6 +816,8 @@ expired rows (a closed ticket collects one per mail sent on it).
   name, so a system status's name is fixed: the admin API refuses to rename
   one (403), just as it refuses to deactivate one. Color and sort order
   remain editable.
+  A sort order outside the 32-bit range (-2147483648 to 2147483647) is `400
+  bad_request` on add and on save (#581).
 - Custom statuses can be **deactivated** (hidden from new-ticket flows) and
   **reactivated**. Inactive means retired, for every role: the ticket status
   picker does not list it, and the server refuses a move into it with
@@ -12310,7 +12319,9 @@ Defined globally under **Admin → Custom Fields**. Each definition has:
 - **Retired options** (select only): see *Options: retiring and deleting*. On
   any other type `retired_options` is stored as sent, like `options`, and
   nothing reads it.
-- **Field number** (`sort_order`): orders fields within each level. Set by
+- **Field number** (`sort_order`): a 32-bit number, so a value outside -2147483648
+  to 2147483647 is `400 bad_request` on a field and on a field attachment (#581).
+  It orders fields within each level. Set by
   dragging on the Custom Fields page, with a pointer or the keyboard (Space to
   pick up, arrow keys to move, Space to drop). See
   *Display order*.
