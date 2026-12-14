@@ -156,8 +156,8 @@ The copy-recipient controls are the newest components in the app. See [[copy-rec
 3. A checked switch option in the icon form is still visible without its colour. (test: frontend/src/components/theme/ThemeSwitch.test.tsx#"marks the checked option by more than a fill: the selected colours and a ring-coloured border")
 4. The sidebar and the drawer each have a switch, in two radio groups, so the page holds two groups named "Appearance". (test: frontend/e2e/theme-pages.spec.ts#"has its own working switch, independent of the hidden sidebar one")
 5. A text of exactly 50,000 UTF-16 units is not collapsed. (test: frontend/src/components/TicketText.collapse.test.tsx#"a post at the limit is not collapsed")
-6. A chip typed twice is added once. (test: frontend/src/components/ticket/CCChips.test.tsx#"adds on Enter, refuses a duplicate, and removes by name")
-6a. The comparison ignores letter case, and the draft is cleared whether the address was added or refused as a duplicate. The test types the same case both times and does not read the draft. (src: frontend/src/components/ticket/CCChips.tsx#CCChips)
+6. A chip typed twice is added once, and the refused address is cleared from the input, so the next address is typed into an empty field. (test: frontend/src/components/ticket/CCChips.test.tsx#"adds on Enter, refuses a duplicate, and removes by name")
+6a. The comparison ignores letter case, and the draft is also cleared after an address is added. The test types the same case both times. (src: frontend/src/components/ticket/CCChips.tsx#CCChips)
 
    > [!question] No test pins this.
 7. A comma or leaving the chips input adds the address. A full list disables the input; if a commit runs with a draft while the list is full, the draft is cleared and the note "No more than <max> addresses on one ticket." shows. (src: frontend/src/components/ticket/CCChips.tsx#CCChips)
