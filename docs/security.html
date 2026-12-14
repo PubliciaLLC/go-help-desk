@@ -4,17 +4,17 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Security — Go Help Desk</title>
-  <meta name="description" content="Go Help Desk security: the published advisories and which releases they affect, how to report a vulnerability, and what the server does with an uploaded file." />
+  <meta name="description" content="Go Help Desk security: the published advisories and which releases they affect, how to report a vulnerability, what 1.3.0 hardens, how ticket text is displayed and what the server does with an uploaded file." />
   <link rel="canonical" href="https://gohelpdesk.org/docs/security.html" />
   <meta property="og:site_name" content="Go Help Desk" />
   <meta property="og:type" content="article" />
   <meta property="og:url" content="https://gohelpdesk.org/docs/security.html" />
   <meta property="og:title" content="Security — Go Help Desk" />
-  <meta property="og:description" content="Go Help Desk security: the published advisories and which releases they affect, how to report a vulnerability, and what the server does with an uploaded file." />
+  <meta property="og:description" content="Go Help Desk security: the published advisories and which releases they affect, how to report a vulnerability, what 1.3.0 hardens, how ticket text is displayed and what the server does with an uploaded file." />
   <meta name="twitter:card" content="summary" />
   <meta name="twitter:site" content="@go_help_desk" />
   <meta name="twitter:title" content="Security — Go Help Desk" />
-  <meta name="twitter:description" content="Go Help Desk security: the published advisories and which releases they affect, how to report a vulnerability, and what the server does with an uploaded file." />
+  <meta name="twitter:description" content="Go Help Desk security: the published advisories and which releases they affect, how to report a vulnerability, what 1.3.0 hardens, how ticket text is displayed and what the server does with an uploaded file." />
   <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
   <link rel="stylesheet" href="../style.css" />
   <style>
@@ -60,7 +60,11 @@
       <li><a href="#advisories">Advisories</a></li>
       <li><a href="#reporting">Reporting a vulnerability</a></li>
       <li><a href="#supported">Supported versions</a></li>
+      <li><a href="#hardening">What 1.3.0 hardens</a></li>
+      <li><a href="#secure-install">Setting up a secure install</a></li>
+      <li><a href="#text">How ticket text is displayed</a></li>
       <li><a href="#sso">Single sign-on</a></li>
+      <li><a href="#uploads">Uploaded files</a></li>
       <li><a href="attachment-security.html">Attachment security</a></li>
     </ul>
   </div>
@@ -82,19 +86,40 @@
   <p style="font-size:1.02rem;color:var(--ink-2);">
     Every security issue we have found or been told about is published as a GitHub advisory, with
     the versions it affects and the release that fixes it. This page lists them, says how to report
-    one, and points at the deeper writeups.
+    one, summarises what 1.3.0 hardens and what to set on an install, and points at the deeper writeups.
   </p>
 
   <div style="border:1px solid var(--border);border-left:3px solid var(--blue);border-radius:6px;padding:0.9rem 1.1rem;margin:1.5rem 0;background:var(--bg-2);">
     <strong>Run 1.3.0.</strong>
-    Every advisory below is fixed in <strong>v1.2.0</strong> or <strong>v1.3.0</strong>, but only the 1.3 line receives
-    security fixes. From 1.2, read <a href="upgrading-1.3.0.html">Upgrading to 1.3.0</a>. From 1.1.1
+    Every advisory below is fixed in <strong>v1.3.0</strong> (the older ones were already fixed by
+    <strong>v1.2.0</strong>), but only the 1.3 line receives security fixes. From 1.2, read <a href="upgrading-1.3.0.html">Upgrading to 1.3.0</a>. From 1.1.1
     or earlier, read <a href="upgrading-1.2.0.html">Upgrading to 1.2.0</a> first: credentials
     created in the 1.1.1 admin UI stop working, and everyone is signed out once.
   </div>
 
   <h2 id="advisories">Advisories</h2>
   <p>Newest first. Severity is ours, assigned with GitHub's CVSS calculator.</p>
+
+  <div class="adv">
+    <div class="adv-head">
+      <span class="sev sev-medium">Medium</span>
+      <h3>OIDC sign-in could take over an existing account through a non-ASCII email address</h3>
+    </div>
+    <div class="adv-meta">GHSA-x6p9-293j-5c9h · affects 1.1.1 to 1.2.x · published with the 1.3.0 release</div>
+    <p>
+      A first-time OIDC sign-in linked to an existing local account that had the same email
+      address, after the server lower-cased the address. That lower-casing maps a few non-ASCII
+      letters to ASCII ones (U+0130 becomes <code>i</code>, the Kelvin sign U+212A becomes
+      <code>k</code>), so an identity provider that verified <code>jİm@corp.example</code> for an
+      attacker linked the attacker's OIDC identity to the account <code>jim@corp.example</code>.
+      It needed an OIDC provider configured on the help desk that would verify such an address
+      for the attacker. From 1.3.0 an email address must be ASCII: a sign-in that would create or
+      link an account with a non-ASCII address is refused, and existing accounts keep signing in.
+    </p>
+    <div class="fixed-in">Fixed in <strong>v1.3.0</strong> ·
+      <a href="https://github.com/PubliciaLLC/go-help-desk/security/advisories/GHSA-x6p9-293j-5c9h">Read the advisory →</a>
+    </div>
+  </div>
 
   <div class="adv">
     <div class="adv-head">
@@ -158,7 +183,7 @@
       any signed-in user could read any ticket's replies — including internal staff-only notes —
       and post replies to other people's tickets.
     </p>
-    <div class="fixed-in">Fixed in <strong>v1.1.1</strong> ·
+    <div class="fixed-in">Fixed in <strong>v1.2.0</strong> (v1.1.1 still lacked the check) ·
       <a href="https://github.com/PubliciaLLC/go-help-desk/security/advisories/GHSA-q9g5-2fp5-hmmx">Read the advisory →</a>
     </div>
   </div>
@@ -168,11 +193,11 @@
       <span class="sev sev-critical">Critical</span>
       <h3>Unauthenticated MCP ticket access via <code>/mcp/</code></h3>
     </div>
-    <div class="adv-meta">GHSA-5g72-m483-3v63 · affects 1.0.1 · published 15 Sep 2026</div>
+    <div class="adv-meta">GHSA-5g72-m483-3v63 · affects 1.0.1 and 1.1.0 · published 15 Sep 2026</div>
     <p>
       The MCP endpoint served ticket reads and modifications with no authentication at all.
     </p>
-    <div class="fixed-in">Fixed in <strong>v1.1.0</strong> ·
+    <div class="fixed-in">Fixed in <strong>v1.1.1</strong> ·
       <a href="https://github.com/PubliciaLLC/go-help-desk/security/advisories/GHSA-5g72-m483-3v63">Read the advisory →</a>
     </div>
   </div>
@@ -215,12 +240,16 @@
 
   <h2 id="supported">Supported versions</h2>
   <p>Security fixes are issued for the <strong>1.3 release line only</strong>: 1.3.0 and its
-     patch releases. Earlier versions, 1.2 included, are not backported. Two advisories reach back into 1.2, both fixed in 1.3.0:
-     cross-site request forgery on the MCP routes, GHSA-3jmq-7vm4-cc7p (1.1.1 to 1.2.x), and an API key
-     able to revoke another administrator's key, GHSA-c9h9-j35r-w33m (1.0.0 to 1.2.x), both published with 1.3.0. Apart from those
-     two, no published advisory affects 1.2.0, and 1.2 receives no further fixes once 1.3.0 ships. Below 1.2 is not merely unsupported: every
-     published advisory affects at least one of those versions, four of them rated critical.
-     1.3.0 also carries hardening that 1.2 lacks; see the <a href="upgrading-1.3.0.html">upgrade page</a>. Upgrade to 1.3.</p>
+     patch releases. Earlier versions, 1.2 included, are not backported.</p>
+  <p>Three advisories reach back into 1.2, all fixed in 1.3.0 and all published with it:
+     OIDC account takeover through a non-ASCII email address, GHSA-x6p9-293j-5c9h (1.1.1 to 1.2.x);
+     cross-site request forgery on the MCP routes, GHSA-3jmq-7vm4-cc7p (1.1.1 to 1.2.x); and an API key
+     able to revoke another administrator's key, GHSA-c9h9-j35r-w33m (1.0.0 to 1.2.x).
+     Apart from those three, no published advisory affects 1.2.0, and 1.2 receives no further fixes
+     once 1.3.0 ships. Below 1.2 is not merely unsupported: every published advisory affects at least
+     one of those versions, four of them rated critical.
+     1.3.0 also carries hardening that 1.2 lacks; see <a href="#hardening">What 1.3.0 hardens</a>
+     and the <a href="upgrading-1.3.0.html">upgrade page</a>. Upgrade to 1.3.</p>
   <table class="param-table">
     <thead><tr><th>Version</th><th>Supported</th></tr></thead>
     <tbody>
@@ -229,20 +258,55 @@
     </tbody>
   </table>
 
+  <h2 id="hardening">What 1.3.0 hardens</h2>
+  <p>The rule behind most of this work: <strong>a key, a client, a script or an MCP call never sees or
+     does more than the person it acts for could in their own browser session.</strong> Each item
+     below links to the page that describes it in full.</p>
+  <ul>
+    <li><strong>Browser requests must come from the address in <code>BASE_URL</code>.</strong> A browser write whose origin is not the origin of <code>BASE_URL</code> is refused with <code>403 origin_not_allowed</code>, sign-in and first-run setup included. This covers the whole API as well as the MCP routes. A request with no <code>Origin</code> header, which is what <code>curl</code> and most SDKs send, is not affected. With an <code>https</code> <code>BASE_URL</code> the server also sends HSTS on every response. See <a href="upgrading-1.3.0.html#mcp-origin">MCP refuses requests from another origin</a> and <a href="upgrading-1.3.0.html#steps">the upgrade steps</a>.</li>
+    <li><strong>Confirm it's you.</strong> Actions that make credentials or change who can sign in need a proof of identity from the last 15 minutes: creating an API key, adding a passkey or an authenticator app, saving the SAML or OIDC settings and the like. A stolen session cannot quietly mint a key that outlives it. See <a href="authentication.html#auth-reauth">Confirm it's you</a>.</li>
+    <li><strong>Keys follow their owner.</strong> Disabling or deleting an account deletes its API keys, and a role change deletes the keys the new role could not have been issued. An API key lists and revokes only itself. A key can no longer write settings, edit webhooks or upload the logo. See <a href="authentication.html#auth-api-keys">API keys and OAuth clients</a>.</li>
+    <li><strong>Stored secrets are sealed.</strong> Webhook signing secrets, the SAML key, the OIDC client secret, the attachment reputation keys and authenticator-app secrets are stored encrypted under a key derived from <code>SESSION_SECRET</code>, so a copy of the database does not hold them in clear. See <a href="authentication.html#auth-secrets">Secrets at rest</a> and <a href="#secure-install">below</a>.</li>
+    <li><strong>Sign-in fails closed.</strong> If the server cannot read a sign-in setting or a rate-limit counter, it refuses the request with <code>500</code> and writes nothing. It never treats an unreadable setting as off. See <a href="authentication.html#auth-fail-closed">A sign-in setting that cannot be read</a>.</li>
+    <li><strong>One use each.</strong> A SAML assertion can be used once (a second use is refused with <code>403</code>), and an authenticator code is accepted once per account. A session that has a password but still owes a second step expires after 5 minutes (15 minutes while the person sets the factor up). See <a href="upgrading-1.3.0.html#pending-session">the upgrade page</a>.</li>
+    <li><strong>Passkeys as a second step.</strong> A passkey can be the second step, and <em>Require passkeys for roles</em> makes it mandatory for the roles you choose. See <a href="authentication.html#auth-mfa">Second step</a>.</li>
+    <li><strong>Require SAML does not leak a right password.</strong> With <em>Require SAML for staff and users</em> on, a staff member or requester who types the right password gets the same <code>401 invalid_credentials</code> as for a wrong one, counted against the sign-in budget. See <a href="authentication.html#auth-saml-required">When SAML is required</a>.</li>
+    <li><strong>Failed sign-ins leave a trail.</strong> Every failed password sign-in writes a <code>local sign-in failed</code> line to the server log. When a failure spends an account's sign-in budget, one <code>login_throttled</code> entry is written to the audit log, once per window.</li>
+    <li><strong>Webhook signatures V2.</strong> Each delivery of a hook that has a secret carries <code>X-GHD-Timestamp</code> and <code>X-GHD-Signature-V2</code>, which cover the timestamp, the delivery id and the body. Once your receiver verifies V2 it must require it. A secret must be at least 16 characters, and an address that points inside your network is refused. See <a href="upgrading-1.3.0.html#webhooks">Webhooks</a>.</li>
+    <li><strong>Email addresses must be ASCII</strong>, so that they compare reliably. This closed the OIDC advisory above. See <a href="upgrading-1.3.0.html#ascii-email">Email addresses must be ASCII</a>.</li>
+    <li><strong>Attachments are download-only.</strong> Every download is sent as a file and is never rendered on the help desk's own address, and uploads can be scanned for malware. See <a href="attachment-security.html">Attachment security</a>.</li>
+    <li><strong>Setup can be locked.</strong> With <code>SETUP_TOKEN</code> set, the first administrator can only be created by someone who knows it.</li>
+  </ul>
+
+  <h2 id="secure-install">Setting up a secure install</h2>
+  <ul>
+    <li><strong>Set <code>BASE_URL</code> to exactly what people type in the browser</strong>: scheme, host and port, character for character. Behind a TLS proxy it is the <code>https</code> address. A <code>BASE_URL</code> that does not match locks every browser write out, sign-in included. If that happens, set it in <code>docker/.env</code> and run <code>docker compose up -d</code> again.</li>
+    <li><strong>Back up <code>SESSION_SECRET</code> apart from the database.</strong> A restored database needs the same value. Once any secret is stored, a server started with a different <code>SESSION_SECRET</code> refuses to start, and changing it on purpose needs <code>server rotate-secrets --confirm</code>. If the old value is lost, <code>server adopt-secrets-key</code> discards what cannot be read. See <a href="authentication.html#auth-secrets">Secrets at rest</a>.</li>
+    <li><strong>Behind a reverse proxy, set <code>TRUSTED_PROXIES</code></strong> to your own proxies, and only those. Without it every visitor shares one set of per-address limits. The proxy must not add or rewrite <code>Origin</code>.</li>
+    <li><strong>Set <code>SETUP_TOKEN</code> if the install is not yet set up and can be reached.</strong> It must be at least 16 characters or the server refuses to start. Without it, whoever reaches the setup page first becomes the administrator.</li>
+    <li><strong>Turn on a second step, and consider passkeys.</strong> Under <em>Admin → System → Authentication → Multi-factor authentication</em>, <em>Require a second step</em> and <em>Require passkeys for roles</em> are the settings. Have every administrator who signs in only through single sign-on add an authenticator app or a passkey before upgrading from 1.2.</li>
+    <li><strong>Turn the antivirus scanner on.</strong> In Docker Compose it is opt-in from 1.3.0: add <code>COMPOSE_PROFILES=antivirus</code> and <code>CLAMAV_ADDR=tcp://clamav:3310</code> to <code>docker/.env</code> and run <code>docker compose up -d</code>. With no scanner address set, uploads are accepted without being checked. See <a href="upgrading-1.3.0.html#clamav">ClamAV is opt-in</a> and <a href="attachment-security.html">Attachment security</a>.</li>
+    <li><strong>Watch the server warnings.</strong> Administrators see a bar of server problems and a health card on the dashboard; see <a href="admin-guide.html#admin-server-warnings">Server warnings</a>.</li>
+  </ul>
+
   <h2 id="text">How ticket text is displayed</h2>
   <p>Anyone who can file a ticket chooses the text staff read, so formatted ticket text (Markdown) is displayed under strict rules. The guarantee is how the page is built, not filtering: every element is created by the application from its own fixed list, all user text is shown as text, and the only attributes that carry user data are a link address, checked against an allowed list, and the start number of a numbered list. A second, independent check runs last, and the content security policy is a third line of defence.</p>
   <ul>
     <li><strong>No raw HTML and no images.</strong> HTML is shown as text. An image is shown as a link, "[image: alt]", and is never loaded, so a ticket cannot be used as a tracking pixel.</li>
     <li><strong>Links</strong> are only <code>http</code>, <code>https</code> and <code>mailto</code>; relative links, <code>javascript:</code>, <code>data:</code>, <code>vbscript:</code> and <code>tel:</code> are plain text. They open in a new tab with <code>noopener noreferrer nofollow ugc</code>, and the real host is shown after the link unless the link text is exactly the address. A look-alike international domain shows in its <code>xn--</code> form, and invisible and direction-changing characters are removed from link text and host.</li>
     <li><strong>Two kinds of link are not links.</strong> A <code>mailto</code> link with a query (<code>bcc</code>, <code>cc</code>, <code>subject</code> and <code>body</code> can add recipients or write the message) and a link to this help desk's own attachment routes, which would skip the content and reputation warnings of the attachments list.</li>
-    <li><strong>Bounded work.</strong> A hostile post cannot slow a page down, because formatting has limits. Text over 50,000 characters is never formatted. A post's tables are limited to 5,000 cells in total. The formatted result is capped at 40,000 pieces (paragraphs, links, table cells and so on). Text with an extreme number of emphasis marks such as <code>*</code> and <code>_</code> (over 4,000), of open square brackets (over 3,000), or with nesting deeper than 20 levels is refused as too complex. Everything else is formatted in the background with a one-second time limit. Past any of these the post is shown as plain text with a note. Replies are limited to 50,000 bytes when written, and an older, longer post is shown collapsed to its first 5,000 characters until the reader asks for the whole text. A page has an overall budget of formatted text.</li>
+    <li><strong>Bounded work.</strong> A hostile post cannot slow a page down, because formatting has limits. Text over 50,000 characters is never formatted. A post's tables are limited to 5,000 cells in total. The formatted result is capped at 40,000 pieces (paragraphs, links, table cells and so on). Text with an extreme number of emphasis marks such as <code>*</code> and <code>_</code> (over 4,000), of open square brackets (over 3,000), or with nesting deeper than 20 levels is refused as too complex. Everything else is formatted in the background with a three-second time limit. Past any of these the post is shown as plain text with a note. Replies are limited to 50,000 bytes when written, and an older, longer post is shown collapsed to its first 5,000 characters until the reader asks for the whole text. A page has an overall budget of formatted text.</li>
     <li><strong>Every formatted post has a Plain text button</strong> that shows the stored characters, so a suspicious link can be checked.</li>
   </ul>
   <p><a href="tickets.html#tickets-formatting">Formatting text →</a></p>
 
   <h2 id="sso">Single sign-on</h2>
   <p>A SAML sign-in reconnects a person to their account by email address when the NameID is new to the help desk. That makes the identity provider's address attribute the identity of every SAML-created account, a promoted administrator's included. Anyone who can make the provider assert an address can sign in as the SAML-created account that holds it. A local account, or a service account, is never taken over this way. Check which attribute your provider maps to the address, and that users cannot edit it there.</p>
-  <p><a href="authentication.html#auth-saml-trust">Trust and account matching in SAML →</a></p>
+  <p>OIDC has its own matching rules. A first-time OIDC sign-in uses the email address only when the provider marks it verified, and it can attach to an existing local account with that address only when the account is active, is not an administrator's, does not already use SAML and is not bound to a different OIDC identity. Otherwise the sign-in is refused. Use a provider that verifies addresses before it asserts them. While <em>Require SAML for staff and users</em> is on, only administrators may sign in through OIDC.</p>
+  <p>A SAML or OIDC sign-in counts as having passed the second step, so the identity provider's own sign-in rules are the control. The exception is a role listed under <em>Require passkeys for roles</em>. To confirm it's you for sensitive actions, single sign-on needs a provider that reports when it last authenticated the person. Add an authenticator app or a passkey to every administrator who signs in only through single sign-on, before you rely on it.</p>
+  <p><a href="authentication.html#auth-saml-trust">Trust and account matching in SAML →</a> ·
+     <a href="authentication.html#auth-saml-limits">What works with a real identity provider →</a> ·
+     <a href="authentication.html#auth-oidc">OIDC →</a></p>
 
   <h2 id="uploads">What happens to an uploaded file</h2>
   <p>Attachments get their own writeup — what the server detects, the storage tiers, the quarantine
