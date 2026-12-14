@@ -115,10 +115,10 @@ func idp(id uuid.UUID) *uuid.UUID { return &id }
 
 var showKeys = []string{usersItemKey, guestsTypesKey, guestsItemsKey}
 
-// Off by default, on an upgraded install as on a fresh one: none of the rows
-// exists after the migrations have run, an absent row reads false, and nobody
-// but staff sees anything below the category. There is no migration to
-// renumber and nothing for an upgrade to get wrong.
+// Off on a fresh install: none of the rows exists after the migrations have
+// run on an empty database (000082 writes them only where a person existed at
+// migration), an absent row reads false, and nobody but staff sees anything
+// below the category.
 func TestCTIChoice_AbsentMeansOff(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
