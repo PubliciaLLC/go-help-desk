@@ -80,6 +80,7 @@
       <li><a href="#admin-users">Users &amp; Roles</a></li>
       <li><a href="#admin-groups">Groups &amp; Scope</a></li>
       <li><a href="#admin-auto-assign">Auto-assignment</a></li>
+      <li><a href="#admin-copy-recipients">Copy Recipients</a></li>
       <li><a href="#admin-custom-fields">Custom Fields</a></li>
       <li><a href="#admin-tags">Tags</a></li>
       <li><a href="#admin-canned-responses">Canned Responses</a></li>
@@ -91,7 +92,9 @@
       <li><a href="#admin-webhooks">Webhooks</a></li>
       <li><a href="#admin-oauth-clients">OAuth Clients</a></li>
       <li><a href="#admin-api-keys">API Keys</a></li>
+      <li><a href="#admin-confirm">Confirm It's You</a></li>
       <li><a href="#admin-connected-apps">Connected Apps</a></li>
+      <li><a href="#admin-secrets">Secrets at Rest</a></li>
       <li><a href="#admin-updates">Updates &amp; Upgrade Wizard</a></li>
       <li><a href="#admin-server-warnings">Server Warnings</a></li>
       <li><a href="#admin-audit">Audit Log</a></li>
@@ -139,6 +142,8 @@
 
 <p>Administrators and staff also have <strong>Tickets</strong> views (Assigned to Me, My Group's Tickets, Search, and Available where allowed) and <strong>Reports</strong> in the sidebar, outside the Admin menu. Who may open the <em>Available</em> view is set under <a href="#admin-available-queue">Available queue</a>.</p>
 
+<p>The <strong>Dashboard</strong> shows staff and administrators <em>Your queue</em> (Assigned to me, My groups, Awaiting my reply and, while SLA tracking is on, Breached and At risk), <em>Needs attention</em> (up to five open tickets that are breached, at risk, unassigned or recently reopened) and a 30-day trend of tickets created and resolved. Every number and row follows ticket scope. Administrators also get the <a href="#admin-server-warnings">health card</a> at the top. A requester sees one number, <em>Your tickets</em>.</p>
+
 <p id="admin-settings-pages"><strong>Settings are pages under System</strong> <span class="badge-new">New in 1.3.0</span><br />Each group of settings is its own page under <em>Admin → System</em>, and each page holds only its own sections. <strong>Email Templates</strong> is no longer under Integrations: it is the <em>Templates</em> tab of the Email page, next to <em>Notifications</em>.</p>
 
 <img src="../screenshots/08-admin-settings.png" width="2880" height="1800" alt="The General settings page, with the System section of the sidebar open: General, Features, Branding, Email, File Attachments, Guest Access, Authentication, Privacy and Audit Log" loading="lazy" style="width:100%;height:auto;border:1px solid var(--border);border-radius:8px;" />
@@ -150,13 +155,14 @@
   <li><strong>Old addresses redirect.</strong> <code>/admin/settings</code> opens General. <code>/admin/email-templates</code>, with or without <code>?t=</code>, opens the Templates tab with the same template, so bookmarks keep working.</li>
   <li><strong>Audit Log</strong> is still its own page, at <code>/admin/audit</code>. The settings that control the audit log are on Privacy.</li>
   <li>Only administrators can open these pages. No setting, default, stored value or API changed when they moved.</li>
+  <li><strong>Settings need a person.</strong> Every setting is written from a signed-in browser session. An API key or OAuth client that sends one is refused with <code>403 session_required</code>. Some settings also ask you to <a href="#admin-confirm">confirm it is you</a> first.</li>
 </ul>
 
 <div class="callout callout-note">
   <p><strong>What's new for administrators in 1.3.0</strong></p>
   <ul>
     <li><a href="#admin-audit">Audit log</a>: a per-ticket Activity feed and an admin-wide Audit Log. Entries are kept forever unless you set a retention period.</li>
-    <li><a href="#admin-webhooks">Webhooks</a>: an admin screen, payload formats for Slack, Microsoft Teams, Discord and Jira Automation, and each hook's last delivery result.</li>
+    <li><a href="#admin-webhooks">Webhooks</a>: an admin screen, payload formats for Slack, Microsoft Teams, Discord and Jira Automation, each hook's last delivery result, and a stronger signature (<code>X-GHD-Signature-V2</code>) that receivers should verify. A secret must be at least 16 characters, and only a signed-in administrator can create or edit a hook.</li>
     <li><a href="#admin-statuses">Closed is terminal</a> by default. <a href="#admin-closed-reopen">Reopening closed tickets</a> is an opt-in setting, and a reopen window of 0 closes a Resolved ticket on the next sweep.</li>
     <li><a href="#admin-sla">SLA tracking</a> works end to end: timers pause while a ticket is Pending.</li>
     <li><a href="#admin-users">Account recovery</a>: an identity-provider lockout guard, and a <code>reset-factors</code> command for an account that has lost every second factor. MFA reset also clears passkeys.</li>
@@ -166,7 +172,14 @@
     <li><a href="#admin-settings-pages">Settings pages</a>: the Settings screen is now pages under <em>Admin → System</em>, and Email Templates is the Templates tab of Email.</li>
     <li><a href="#admin-available-queue">Available queue</a>: you choose whether staff may open the Available view of tickets nobody holds. Administrators always can.</li>
     <li><a href="#admin-staff-email">Staff email</a>: assignments, requester replies and reopens are emailed to staff, with four switches each person controls (the fourth is for SLA alerts) and an administrator override for each. On an upgraded install the overrides start as Off for everyone, so turn staff email on under Admin → System → Email → Notifications when you are ready. Staff can also <a href="tickets.html#tickets-follow">follow tickets</a>.</li>
-    <li><a href="#admin-email-tpl">Email templates</a>: edit the wording of all 24 emails, with an optional HTML part, and a shared header and footer, under <em>Admin → System → Email → Templates</em>.</li>
+    <li><a href="#admin-email-tpl">Email templates</a>: edit the wording of all 27 emails, with an optional HTML part, and a shared header and footer, under <em>Admin → System → Email → Templates</em>.</li>
+    <li><a href="#admin-copy-recipients">Copy recipients (CC)</a>: people can copy others on a ticket. Off after an upgrade. Under <em>Admin → System → General → Tickets</em> and <em>Guest Access</em>.</li>
+    <li><a href="#admin-groups-archive">Group archive</a>: a group that tickets hold is archived, not deleted. Deleting one answers <code>409 group_in_use</code>.</li>
+    <li><a href="#admin-second-step">Second step and passkeys</a>: the setting is now <em>Require a second step</em>, and a second step a person has set up is always asked for. <em>Require passkeys for roles</em> makes chosen roles finish every sign-in with a passkey. Administrators can remove one passkey of another person.</li>
+    <li><a href="#admin-confirm">Confirm it's you</a>: actions that make credentials, and 27 settings, ask a person for a fresh proof of identity. API keys and OAuth clients can no longer change any setting.</li>
+    <li><a href="#admin-secrets">Secrets at rest</a>: webhook secrets, the SAML key, the OIDC client secret, the reputation keys and authenticator secrets are sealed under <code>SESSION_SECRET</code>. Back that value up.</li>
+    <li><a href="#admin-branding">Branding</a>: a site icon, a home screen name and a home screen colour beside the logo. <a href="#admin-dark-mode">Dark mode</a> is each person's own choice.</li>
+    <li><a href="#admin-cti-levels">Which levels of the tree people see</a>: three switches decide whether registered users and guests see Types and Items. All are off after an upgrade.</li>
     <li><a href="#admin-email-setup">Email setup rules</a>: SMTP must use TLS when a password is set, and a missing or failing mail setup shows as a banner instead of failing silently.</li>
     <li><a href="#admin-oauth-clients">OAuth clients</a> act as service users, so they can write tickets, and are managed from Users and OAuth Clients.</li>
     <li><a href="#admin-auto-assign">Routing</a> and a paged <a href="#admin-users-list">Users</a> list, <a href="#admin-cti-archive">archive and restore</a> for categories, types and items, and <a href="#admin-webhook-history">webhook History and Redeliver</a>, with <a href="#admin-webhook-filter">ticket filters</a> and retries.</li>
@@ -249,8 +262,8 @@ Facilities
 <p style="margin:0.4rem 0 1.25rem;font-size:0.85rem;color:var(--muted);">Descriptions are plain text, up to 500 characters, and public.</p>
 <ul>
   <li><strong>Plain text, 500 characters.</strong> The limit counts characters, not bytes, and the box shows a counter such as <em>108 / 500</em>. Line breaks are kept. It is never shown as HTML or Markdown: <code>&lt;b&gt;x&lt;/b&gt;</code> appears as those characters. White space at the start and end is not stored. Saving an empty box clears the description. The API refuses a longer text with <code>400</code>.</li>
-  <li><strong>Where people see it.</strong> Beneath the Category / Type / Item chooser on the new-ticket form (including when staff file for someone else), on the public guest form (category only) and in the Classification card's edit mode on a ticket. It shows the most specific description of the choice made: the item's if it has one, otherwise the type's, otherwise the category's.</li>
-  <li><strong>The text is public.</strong> While guest submission is on, anyone can read the description of every active category, type and item without signing in, because the catalogue routes the forms use are open. Any signed-in user can read them at any time. Archived entries are served to staff and administrators only. Do not write anything you would not put on a public web page.</li>
+  <li><strong>Where people see it.</strong> Beneath the Category / Type / Item chooser on the new-ticket form (including when staff file for someone else), on the public guest form (the category, plus the type and item when you have turned those guest switches on) and in the Classification card's edit mode on a ticket. It shows the most specific description of the choice made: the item's if it has one, otherwise the type's, otherwise the category's.</li>
+  <li><strong>The text is public.</strong> While guest submission is on, anyone can read the description of every active category without signing in, because the catalogue route the guest form uses is open. A guest reads the types and items, and so their descriptions, only while <em>Show Types to guests</em> and <em>Show Items to guests</em> are on, and a registered requester reads item descriptions only while <em>Show Items to registered users</em> is on (see <a href="#admin-cti-levels">Which levels of the tree people see</a>). Any signed-in user can read the categories and types at any time. Archived entries are served to staff and administrators only. Do not write anything you would not put on a public web page.</li>
   <li><strong>Not audited.</strong> Creating or editing a category, type or item, and so a description edit, is not written to the audit log.</li>
 </ul>
 
@@ -269,6 +282,23 @@ Facilities
   <li><strong>Staff and administrators still see archived entries</strong> in the new-ticket and reclassify pickers, greyed out and marked as archived, but they cannot select them. A ticket's own archived entry stays selected so it can keep it.</li>
 </ul>
 
+<h3 id="admin-cti-levels">Which levels of the tree people see <span class="badge-new">New in 1.3.0</span></h3>
+<p>Staff and administrators see every level. Three switches decide what everyone else sees of the Category → Type → Item tree, on the forms, in the API, over MCP and on the tickets a requester reads back. <strong>All three are off, including after an upgrade.</strong></p>
+<table>
+  <thead><tr><th>Setting</th><th>Where</th><th>What it does when on</th></tr></thead>
+  <tbody>
+    <tr><td><em>Show Items to registered users</em></td><td><em>Admin → System → General → Tickets</em></td><td>Signed-in requesters get an Item selector under Type on the new-ticket page, see the Item on their tickets, and get the descriptions and custom fields that only an Item supplies. Off: they choose a Category and a Type, and staff set the Item afterwards.</td></tr>
+    <tr><td><em>Show Types to guests</em></td><td><em>Admin → System → Guest Access → Submissions</em></td><td>The public guest form shows a Type selector under Category. Needs guest submission on.</td></tr>
+    <tr><td><em>Show Items to guests</em></td><td><em>Admin → System → Guest Access → Submissions</em></td><td>The guest form shows an Item selector under Type. Needs guest submission on and <em>Show Types to guests</em>.</td></tr>
+  </tbody>
+</table>
+<ul>
+  <li><strong>What changes on upgrade.</strong> Registered users no longer receive the Item: <code>item_id</code> is left out of their tickets, a filter on <code>item_id</code> is refused with <code>403</code>, and the list of items answers empty. Someone who is not signed in reads no types or items, so a custom public form that built its Type list that way loses it until you turn the guest switches on. The category list is unchanged. Registered users always see the Type.</li>
+  <li><strong>Guests and registered users are separate settings.</strong> With <em>Show Items to guests</em> on and <em>Show Items to registered users</em> off, a registered user can sign out and read the item list.</li>
+  <li><strong>The names and descriptions become public.</strong> Turning a guest switch on makes the names and descriptions of every active type, or item, readable by anyone who can open the form.</li>
+  <li>All three are session-only settings (<code>users_show_items</code>, <code>guests_show_types</code>, <code>guests_show_items</code>).</li>
+</ul>
+
 <h3>Groups in the CTI editor</h3>
 <p>Each expanded Category or Type row shows a <strong>Groups</strong> subsection — the groups currently handling tickets at that node. You can add or remove groups directly from here without navigating to the Groups page. See <a href="#admin-groups">Groups &amp; scope</a> for how scope is calculated. Items do not have a group management section.</p>
 
@@ -281,7 +311,7 @@ Facilities
 <p>Manage accounts from <em>Admin → People → Users</em>. The page lists accounts with their role, login type, and join date. Click any row to open the user detail page.</p>
 
 <h3 id="admin-users-list">Finding accounts in a long list</h3>
-<p>The list is shown 50 accounts at a time, with <em>Previous</em> and <em>Next</em> buttons and a line such as <em>Showing 1-50 of 640</em>, so an instance with more than 200 accounts can reach every one of them. Narrow the list with the <em>Search name or email</em> box, the <em>All roles</em> drop-down, or the <em>Show</em> drop-down (<em>All accounts</em>, <em>People</em> or <em>Service accounts</em>). Without paging, the API still returns only the newest 200 accounts; ask for a page to go further.</p>
+<p>The list is shown 50 accounts at a time, with <em>Previous</em> and <em>Next</em> buttons and a line such as <em>Showing 1-50 of 640</em>, so an instance with more than 200 accounts can reach every one of them. Narrow the list with the <em>Search name or email</em> box, the <em>All roles</em> drop-down, or the <em>Show</em> drop-down (<em>All accounts</em>, <em>People</em> or <em>Service accounts</em>). Without paging, <code>GET /api/v1/admin/users</code> returns the first 50 accounts and an <code>X-Total-Count</code> header with the total; ask for <code>page</code> and <code>per_page</code> (up to 200) to read more.</p>
 
 <h3>Roles</h3>
 <table>
@@ -306,13 +336,14 @@ Facilities
 <p>Click any user in the list to open their detail page. From there you can:</p>
 <ul>
   <li><strong>Edit profile</strong> — change display name, email address, and role. A new email address must be ASCII; an account that already has a non-ASCII address can still be renamed or have its role changed, because an edit that leaves the address alone does not check it again. Disabled accounts must be re-enabled before editing profile fields.</li>
-  <li><strong>View account info</strong> — member since date, login type (Local / SSO / Local + SSO), and MFA enrollment status.</li>
-  <li><strong>Reset MFA</strong>, clears the user's authenticator and every passkey, and ends all of their sessions and connected apps. The user signs in with their password and enrols again. Only shown when the user has a second factor, an authenticator or a passkey.</li>
-  <li><strong>Enable / Disable account</strong> — disabled accounts cannot log in. All tickets and history are preserved. Re-enable at any time.</li>
+  <li><strong>View account info</strong> — member since date, login type (Local, SSO or Local + SSO), and MFA status (<em>Enrolled</em> or <em>Not enrolled</em>).</li>
+  <li><strong>Passkeys</strong> — a list of the person's passkeys, each with a remove button (<em>Remove this passkey?</em>). Removing one ends every session the person has, because the key may be lost or stolen. Their other keys and authenticator app are not touched. It is shown for other people's accounts, not your own, and it asks you to <a href="#admin-confirm">confirm it is you</a>.</li>
+  <li><strong>Reset MFA</strong>, clears the user's authenticator and every passkey, and ends all of their sessions and connected apps. If their role must use a second step, they set up a new one at their next sign-in; otherwise they sign in with their password. Only shown when the user has a second factor, an authenticator or a passkey, and never for your own account (another administrator resets yours).</li>
+  <li><strong>Enable / Disable account</strong> — disabled accounts cannot log in. All tickets and history are preserved. Re-enable at any time. Disabling an account deletes every API key it owns, and re-enabling does not bring them back (the confirmation says how many). Webhooks those keys made stop until an administrator re-approves them.</li>
   <li><strong>Reset password</strong> — set a new password directly from the admin panel. Only shown for accounts that have a local password (not SSO-only accounts). The form has a checkbox, <em>Also revoke this person's API keys</em>, unticked by default; ticked, it deletes every key the account owns after the password is set and the sessions are ended, and the audit log records <code>api_keys_revoked</code> with the number of keys. It is a separate step from the reset: if the keys cannot be revoked after the password was reset, the page shows "The password was reset, but the API keys were NOT revoked" (<code>keys_not_revoked</code>), and if the sessions cannot be ended the answer is <code>sessions_not_ended</code>. A person changing or resetting their own password never touches their keys.</li>
   <li><strong>Connected apps</strong>: the AI assistants this person has approved, with each app's name, where it returns, <em>Read only</em> or <em>Read and write</em>, last use and expiry, and the app's <code>software_id</code> and version when it gave them. <em>Disconnect</em> ends one and <em>Disconnect all apps</em> ends every one. <em>Show what this connection did</em> opens the <a href="#admin-audit">Audit Log</a> filtered to that connection. Deletes ask you to confirm it is you, and are audited. See <a href="#admin-connected-apps">Connected apps</a>.</li>
   <li><strong>Manage group membership</strong> — add the user to or remove them from any group.</li>
-  <li><strong>Delete account</strong>, a soft delete. The account is kept but can no longer sign in, and its tickets and replies are preserved. The confirmation says they will show as a removed user. Requires a second confirmation click. Prefer disabling instead when there is any chance the account may need to be re-activated. A deleted account's address stays held until a new account takes it over (see <a href="#admin-users-create">Creating a user</a>). If the owner of a deleted SAML-created account signs in through SAML again, they get a new User account; the old row keeps its tickets and history.</li>
+  <li><strong>Delete account</strong>, a soft delete. The account is kept but can no longer sign in, and its tickets and replies are preserved. It also deletes the account's API keys. The confirmation says they will show as a removed user. Requires a second confirmation click. Prefer disabling instead when there is any chance the account may need to be re-activated. A deleted account's address stays held until a new account takes it over (see <a href="#admin-users-create">Creating a user</a>). If the owner of a deleted SAML-created account signs in through SAML again, they get a new User account; the old row keeps its tickets and history.</li>
   <li>The last active administrator cannot be disabled, demoted or deleted. The request is refused with <code>400 bad_request</code>.</li>
 </ul>
 
@@ -324,12 +355,27 @@ Facilities
 <p>The <em>Login</em> column in the users list shows how the account authenticates:</p>
 <ul>
   <li><strong>Local</strong> — the account uses a password set in Go Help Desk.</li>
-  <li><strong>SSO</strong> — the account was provisioned through SAML and has no local password.</li>
+  <li><strong>SSO</strong> — the account was provisioned through SAML or OIDC and has no local password. The user's detail page names the protocol, for example <em>SSO (SAML)</em>.</li>
   <li><strong>Local + SSO</strong> — the account can authenticate with either method (common when an admin account was created before SAML was enabled).</li>
+  <li><strong>Never signs in</strong> — an OAuth client's <a href="#admin-service-users">service user</a>.</li>
 </ul>
+<p>Changing a person's role also deletes the API keys the new role could not have been issued, and all of them when the new role is User. Each deletion is written to the audit log as <code>api_keys_revoked</code>.</p>
 
 <h3 id="admin-service-users">Service users</h3>
 <p>Each <a href="#admin-oauth-clients">OAuth client</a> acts as its own account, a <em>service user</em>, which appears in the list with a <em>Service</em> badge. It never signs in: it has no password, no second factor, no passkey and no single sign-on, and cannot be an administrator. On its detail page you can rename it (which renames the client too), set its role to staff or user, give it groups, and disable it. Its email address, the administrator role and a second-factor reset are refused (<code>409 service_account</code>). <strong>Disabling the service user stops the client</strong>; enabling it again restores it. You cannot delete it from here: the delete is refused and points you to the OAuth Clients page, because deleting the client is what removes the account. Service users are left out of assignee lists and round-robin, do not count as administrators, and are never emailed.</p>
+
+<h3 id="admin-second-step">Second step and passkeys <span class="badge-new">Changed in 1.3.0</span></h3>
+<p>Under <em>Admin → System → Authentication → Multi-factor authentication</em>:</p>
+<ul>
+  <li><strong>Require a second step</strong> (<code>mfa_enabled</code>). A person who has set up an authenticator app or a passkey is <strong>always</strong> asked for it when they sign in with a password, whatever this switch says. Turn it on to make the roles you tick set one up before they can sign in. Single sign-on is not affected. The page counts how many people already hold a second step, by role. Turning the switch off does not remove anyone's second step.</li>
+  <li><strong>Require MFA for roles</strong> (<code>mfa_enforced_roles</code>): Admin, Staff, User. A person in a ticked role who has no second step is sent through set-up at their next sign-in. This row, and the next one, appear only while <em>Require a second step</em> is on.</li>
+  <li><strong>Require passkeys for roles</strong> (<code>passkey_required_roles</code>): Admin, Staff, User. People in a ticked role must finish <strong>every</strong> sign-in with a passkey. An authenticator code still proves a factor but is not enough on its own. A person with no passkey registers one right after signing in. A ticked role also counts as MFA-required. It applies at each person's next sign-in, and sessions already open are not ended.</li>
+  <li><strong>Single sign-on and the passkey requirement.</strong> A SAML or OIDC user in a ticked role is let in only when the identity provider reports a passkey sign-in. Microsoft Entra ID reports it. Other providers are not recognised, so their users are asked to use or register a passkey on this help desk after single sign-on.</li>
+  <li><strong>You cannot newly tick your own role until you hold a passkey.</strong> The save is refused with &ldquo;register a passkey first&rdquo;. Any other edit is accepted.</li>
+  <li><strong>Passkeys unavailable.</strong> While <code>BASE_URL</code> is not a domain name (see <a href="#admin-passkeys-banner">Passkeys unavailable</a>) the passkey requirement is paused and authenticator codes are accepted. The dashboard health card and the server warnings say so.</li>
+  <li>The help desk does not check which kind of authenticator made a passkey: any authenticator is accepted, so you cannot require hardware keys.</li>
+</ul>
+<p><strong>Adding a passkey.</strong> A person opens <em>Your account</em> and presses <em>Add a passkey</em>. If their last proof of identity is more than 15 minutes old, a <em>Confirm it's you</em> dialog comes first. After it, they press a second button, <em>Verified, add the passkey</em>, to finish. Adding an authenticator app also asks for a fresh proof. <strong>If someone loses a passkey</strong>, remove it from their user page (above) or use <em>Reset MFA</em>.</p>
 
 <h3>Locked out of every second factor</h3>
 <p>An administrator who loses every second factor, with no other administrator to reset it, can be recovered from the server. Run this where the server runs, while the <code>app</code> container is up:</p>
@@ -364,7 +410,22 @@ Facilities
 
 <h3>SAML metadata as a URL or pasted XML</h3>
 <p>Under <em>Admin → System → Authentication → SAML</em> the identity provider's metadata can be given as a URL the server fetches, or as XML you paste or upload. The two are alternatives, and a pasted copy is never refreshed. The steps and the refusals are in <a href="authentication.html#auth-saml">SAML 2.0 SSO</a>.</p>
-<p><span class="badge-new">New in 1.3.0</span> The SAML form is always shown, with the <strong>Entity ID</strong> and <strong>ACS URL</strong> to give your identity provider, each with a copy button. <em>Save SAML config</em> turns SAML on, and on a save with metadata while no certificate and key are stored, the server generates the service-provider certificate and key for you, so you do not create one. The switch <em>Require SAML for staff and users</em> only turns off password sign-in for staff and users; administrators keep it. All of this is described in <a href="authentication.html#auth-saml">SAML 2.0 SSO</a>.</p>
+<p><span class="badge-new">New in 1.3.0</span> The SAML form is always shown, with the <strong>Entity ID</strong> and <strong>ACS URL</strong> to give your identity provider, each with a copy button. <em>Save SAML config</em> turns SAML on, and on a save with metadata while no certificate and key are stored, the server generates the service-provider certificate and key for you, so you do not create one. The switch <em>Require SAML for staff and users</em> turns off password sign-in, and OIDC sign-in, for staff and users; administrators keep both. A right password from a staff member or user is then answered <code>401 invalid_credentials</code>, the same as a wrong one. All of this is described in <a href="authentication.html#auth-saml">SAML 2.0 SSO</a>.</p>
+<h3 id="admin-saml-limits">SAML with a real identity provider: what to know</h3>
+<p>These are the rules and limits of the SAML sign-in in 1.3.0, as they apply to a provider such as Keycloak or Microsoft Entra ID.</p>
+<ul>
+  <li><strong>The metadata URL must be <code>https</code>.</strong> An <code>http</code> address is refused (<code>400 invalid_url</code>), loopback included, and an <code>https</code> address that redirects to <code>http</code> is not loaded. For a provider with a private certificate authority, paste the metadata XML instead. A pasted copy is never refreshed.</li>
+  <li><strong>A new signing certificate needs one re-save.</strong> The metadata URL is read every hour. A certificate the provider removes stops being trusted by itself, but a new one is never applied by the refresh: administrators see a red notice, and saving the SAML settings again trusts it.</li>
+  <li><strong>Attributes.</strong> The help desk takes the email address from an attribute named <code>email</code> or <code>mail</code> (or the usual Microsoft and LDAP equivalents), and falls back to the NameID. The name comes from <code>displayName</code>, or from <code>givenName</code> and <code>sn</code>. A provider that sends none of these, as Keycloak does until you add attribute mappers for <code>email</code>, <code>givenName</code> and <code>sn</code>, produces a failed sign-in: <em>Your identity provider sent an email address this help desk cannot use. Ask an administrator.</em></li>
+  <li><strong>Persistent NameID.</strong> The sign-in request asks for a persistent NameID. A provider that refuses it gives the sign-in page a message that says so.</li>
+  <li><strong>Encrypted assertions.</strong> The SAML library the help desk uses cannot decrypt every algorithm. With Keycloak's defaults (AES-GCM encryption) the sign-in fails with a bare <code>403 Forbidden</code> at the assertion consumer URL. It works with the block cipher <code>AES-256-CBC</code>, the key algorithm <code>RSA-OAEP-MGF1P</code> with the SHA-1 digest, or with assertion encryption turned off. TLS already protects the response in transit.</li>
+  <li><strong>Request signing.</strong> The help desk does not sign its sign-in requests. A provider that requires signed requests, such as Keycloak with <em>Client signature required</em> on, refuses them (&ldquo;Invalid requester&rdquo;). Turn that setting off for the help desk's client.</li>
+  <li><strong>Logging out at the provider does not end the help desk session.</strong> The help desk does not implement SAML single logout, so do not configure a logout address for it at the provider. People sign out of the help desk itself. The HTTP-POST binding is the one in use; the HTTP-Artifact binding is not supported.</li>
+  <li><strong>Provider-initiated sign-in is refused.</strong> People start from <em>Sign in with SAML</em> on the help desk's sign-in page. A response the help desk did not ask for is refused.</li>
+  <li><strong>A multi-factor sign-in at the provider is not recognised, except Microsoft Entra ID's.</strong> The person is signed in, but the help desk does not count it as a second factor. A provider such as Keycloak sends an unspecified authentication context even after a one-time code. Do not add a mapper that sends Microsoft's multi-factor claim unconditionally: the help desk would believe it.</li>
+  <li><strong>Require SAML and local accounts.</strong> A SAML sign-in never takes over an account that SAML did not create. A staff member or user who already has a local account cannot use their password once <em>Require SAML for staff and users</em> is on, and their SAML sign-in is refused (<em>An account with the email address your identity provider sent already exists here and was not created by single sign-on</em>). Administrators keep password sign-in. There is no administrator action that moves a local account to SAML: before you switch the requirement on, plan for the people who have local accounts.</li>
+  <li><strong>Each assertion works once.</strong> A replayed response is refused.</li>
+</ul>
 
 <h3>Identity-provider lockout guard</h3>
 <p>Saving SAML or OIDC settings is refused with <code>400 bad_request</code> when the change would leave no active administrator able to sign in, for example by turning off the only identity provider that an administrator without a password uses. Local password sign-in is not affected by these settings. A change that leaves only some administrators unable to sign in is saved, and the response carries a warning.</p>
@@ -387,11 +448,11 @@ Facilities
 
 <h3>Creating and configuring a group</h3>
 <ol>
-  <li>Go to <em>Admin → People → Groups → New group</em>.</li>
-  <li>Give the group a name (e.g. "Tier 1 Support", "Networking").</li>
-  <li>Under <em>Scope</em>, add one or more Category/Type pairs. Click <em>Add scope entry</em>, pick a Category, and optionally narrow to a Type.</li>
-  <li>Under <em>Members</em>, add staff accounts.</li>
+  <li>Go to <em>Admin → People → Groups</em>. In the <em>New group</em> card, give the group a name (e.g. "Tier 1 Support", "Networking") and, if you like, a description, then click <em>Create group</em>.</li>
+  <li>On the group's row, click <em>Members</em>. Choose a person under <em>Add a staff member…</em> and click <em>Add</em>. Repeat for each member. The <em>Remove member</em> button takes one out.</li>
+  <li>Give the group its scope from the other side. Go to <em>Admin → Tickets → Categories</em> and expand a Category or a Type. In its <em>Groups</em> subsection, choose the group under <em>Select group…</em> and click <em>Add group</em>. The group's scope then covers that Category, or that Category and Type pair. The <em>Remove group</em> button takes it out. Both pages change the same scope.</li>
 </ol>
+<p>An archived group is not offered for a new scope entry (see <a href="#admin-groups-archive">Archiving a group</a>).</p>
 
 <h3>Common configurations</h3>
 
@@ -421,6 +482,17 @@ Facilities
 <p>Scope determines which tickets a staff member can see. Assignment is separate — any staff member can be assigned any ticket, even if it's outside their scope. Once assigned, the ticket appears in the assignee's <em>Assigned to Me</em> view regardless of CTI.</p>
 
 <p>This is intentional: you should never be unable to escalate a ticket to a specialist because of routing rules.</p>
+
+<h3 id="admin-groups-archive">Archiving a group <span class="badge-new">New in 1.3.0</span></h3>
+<p>A group that tickets hold is <strong>archived, not deleted</strong>. Archiving retires the group and loses nothing.</p>
+<ul>
+  <li><strong>Archive and restore.</strong> On the group's row on <em>Admin → People → Groups</em>, use the <em>Archive group</em> icon and confirm. An archived row is greyed and marked <em>Archived</em>, and its icon becomes <em>Restore group</em>, which undoes it at once.</li>
+  <li><strong>What changes.</strong> An archived group can no longer be given a ticket, and new tickets are no longer routed to it. It keeps its tickets, members and scope, and still appears in group lists, reports and filters. Members still see and work the tickets it holds, including open ones. Assigning a ticket to an archived group is refused with <code>400</code>: <em>that group cannot be given a ticket: it does not exist or is archived</em>. A ticket that already belongs to the group keeps it, and naming only a person on such a ticket does not move it out of the group. The Categories page does not offer an archived group for a new scope entry, and the Routing page's catch-all list leaves it out unless it is already chosen.</li>
+  <li><strong>Deleting.</strong> <em>Delete group</em> works only for a group that no ticket holds now, of any status, and that is not the catch-all group chosen under <em>Admin → Tickets → Routing</em>. Otherwise it is refused with <code>409 group_in_use</code> (<em>This group is used by tickets, so it cannot be deleted. Archive it instead.</em>) or <code>409 group_is_auto_assign</code>, and nothing changes. The delete dialog then offers <em>Archive instead</em>. A catch-all group cannot be archived either: choose another group on the Routing page first, or clear it.</li>
+  <li><strong>A group with closed tickets stays archived for good,</strong> because a closed ticket cannot be reassigned. To delete a group that holds open tickets, reassign them first.</li>
+  <li><strong>Audit.</strong> <code>group_archived</code>, <code>group_restored</code> and <code>group_deleted</code> are written to the <a href="#admin-audit">Audit Log</a> (entity type <code>group</code>, with the group's name). Creating, renaming, membership and scope edits are not recorded. Deleting a group moves no ticket, so it sends no <code>ticket.assigned</code> webhook event.</li>
+  <li><strong>For scripts.</strong> <code>PATCH /api/v1/admin/groups/{id}</code> with <code>{"active": false}</code> archives and <code>{"active": true}</code> restores. Every group response carries <code>active</code>. A script that deleted groups as a clean-up now gets <code>409</code>: archive instead.</li>
+</ul>
 
 <h3 id="admin-available-queue">Available queue <span class="badge-new">New in 1.3.0</span></h3>
 <p>Administrators, and the staff you allow, have an <em>Available</em> view in the sidebar. It lists tickets that have no group and no person assigned. <strong>Administrators always see it. Staff see it only when you tick <em>Staff</em></strong> under <em>Admin → System → Privacy → Available queue</em>, directly after Ticket visibility. Anyone who can see such a ticket still finds it through the <em>Search</em> view.</p>
@@ -462,6 +534,56 @@ Facilities
     <tr><td><code>auto_assign_user_ids</code></td><td>Ordered list of staff user UUIDs. Tickets cycle through this list in round-robin order when no group is configured.</td></tr>
   </tbody>
 </table>
+
+
+<h2 id="admin-copy-recipients">Copy recipients (CC) <span class="badge-new">New in 1.3.0</span></h2>
+
+<p>A ticket can have <strong>copy recipients</strong>: other email addresses that hear what the requester hears, see what the requester sees, and may reply in the conversation. A copy can belong to an account, or be an address only. A copied person without an account reads and replies from a link in their email. For how people add and remove copies, see <a href="tickets.html">Working with Tickets</a>.</p>
+
+<h3>The settings</h3>
+<p>Under <em>Admin → System → General → Tickets</em>:</p>
+<table>
+  <thead><tr><th>Setting</th><th>Default</th><th>What it does</th></tr></thead>
+  <tbody>
+    <tr><td><em>Allow copy recipients on tickets</em> (<code>ticket_cc_enabled</code>)</td><td>off after an upgrade; on for a new install that has email set up</td><td>The master switch. Turning it on needs email to be set up.</td></tr>
+    <tr><td><em>Allow file uploads from copy recipients</em> (<code>ticket_cc_attachments_enabled</code>)</td><td>off, on every install</td><td>Shown while copies are on. Lets a copied person upload files to the ticket, through their own link or signed in. It is separate from <em>Guests may attach files</em>, which covers only the guest's own link. With it off, a copy's link still reads and replies.</td></tr>
+    <tr><td><em>Most copy recipients on one ticket</em></td><td>10</td><td>1 to 25.</td></tr>
+    <tr><td><em>Copies added per hour</em></td><td>10</td><td>1 to 50. Per person.</td></tr>
+    <tr><td><em>New copy recipients per address per day</em></td><td>3</td><td>1 to 20. Per address across the whole help desk.</td></tr>
+    <tr><td><em>Copies guests may add per day</em></td><td>100</td><td>4 to 1000. The whole guest side shares it.</td></tr>
+  </tbody>
+</table>
+<p>The guest position is under <em>Admin → System → Guest Access</em>, as three choices:</p>
+<ul>
+  <li><strong>Off.</strong> Only people with an account can file tickets. Staff can copy people, but only addresses that have an account. A requester cannot copy anyone.</li>
+  <li><strong>Copy recipients only.</strong> People without an account can be copied and use the link they are emailed to read and reply. The public guest form stays off. This position needs email, and the switch is refused without it.</li>
+  <li><strong>Guest submission.</strong> Anyone can file a ticket with the public form. Includes copy recipients.</li>
+</ul>
+<p>An upgraded install that has guest submission off reads as <strong>Off</strong>, so its requesters cannot add copies until you change the position. A new install with email set up starts at <em>Copy recipients only</em>. The <a href="#admin-updates">After upgrading wizard</a> has a <em>Copy recipients</em> step, with the copy switch and the guest position. It does not set the upload switch. The upload size and the per-ticket and per-hour upload limits under Guest Access also cover files a copy uploads through its link.</p>
+
+<h3>Who can add a copy, and what a copy receives</h3>
+<ul>
+  <li><strong>Who adds.</strong> Staff and administrators on any ticket they can see, and the requester on their own ticket. A copy cannot add copies. Adding is session-only: an API key, an OAuth client or an MCP connection is refused with <code>403 session_required</code>.</li>
+  <li><strong>Mail.</strong> A copy is mailed what the requester is mailed for the same change, and nothing else. A staff public reply with <em>Send ticket update email to customer</em> ticked mails the requester and every copy. A copy's reply mails the requester and the other copies, never its writer. The requester's own reply mails no copy, and a guest's reply mails nobody. Internal notes never reach a copy. A copy never receives staff, SLA or account mail. A new copy is told it was copied (<code>ticket_cc_added</code>), and the requester is told when staff or a copy adds one for them (<code>ticket_cc_added_notice</code>, or <code>ticket_cc_added_notice_guest</code> for a guest, which names the request page and carries no link).</li>
+  <li><strong>Every copy sees every file on the ticket,</strong> as the requester does, including a file staff uploaded. If a file must stay away from copies, do not attach it to a ticket that has copies.</li>
+  <li><strong>Closed tickets.</strong> A copy's reply or upload on a Closed ticket is refused as a requester's is. A copy's reply on a Resolved ticket inside the reopen window reopens it.</li>
+  <li><strong>A staff member copied outside their scope</strong> sees that one ticket as a copy does: the requester's view, no internal notes, and no staff actions. The share is audited.</li>
+  <li><strong>Role changes.</strong> A copy's access is worked out from the person's current role every time it is read. Every role change writes a <code>user.role_changed</code> entry that holds counts of copies whose access changed, never an address.</li>
+</ul>
+
+<h3>Things to decide before you turn copies on</h3>
+<ul>
+  <li><strong>Deleted accounts.</strong> An address that only a deleted account holds can be copied again, as an email-only copy with its own link. The mail is fixed text and shows nothing of the old account. A copied person can stop mail from one ticket with <em>Remove me</em>. There is no help-desk-wide &ldquo;never mail me again&rdquo; in 1.3.0.</li>
+  <li><strong>Single sign-on.</strong> A copy becomes linked to an account only when that account proves the address (a verified sign-in or sign-up, or a completed password reset). If your identity provider is multi-tenant, or lets people change their own address while still reporting it as verified, set <em>Allowed email domains</em> under <em>Admin → System → Authentication → Registration</em>. Otherwise someone at that provider could claim copies addressed to another person's mailbox.</li>
+  <li><strong>Limits on mail.</strong> A copy's mail and replies have fixed hourly limits per copy that are not settings: a reply over its limit is refused with <code>429 rate_limited</code>, and a mail over its limit is not sent while the change itself is kept.</li>
+  <li><strong>Erasing an address.</strong> Copy addresses are kept in <code>ticket_ccs.email</code>, <code>ticket_cc_optouts.email</code>, <code>ticket_replies.cc_email</code>, <code>attachments.cc_email</code> and <code>password_reset_tokens.sent_to</code>. No audit entry, webhook or log line holds an address. To remove one address, take a backup first, then run these with the address in lower case as <code>:addr</code>:
+<pre><code>DELETE FROM ticket_ccs WHERE email = :addr;
+DELETE FROM ticket_cc_optouts WHERE email = :addr;
+UPDATE ticket_replies SET cc_email = NULL WHERE cc_email = :addr;
+UPDATE attachments SET cc_email = NULL WHERE cc_email = :addr;
+UPDATE password_reset_tokens SET sent_to = NULL WHERE sent_to = :addr;</code></pre>
+  The conversation keeps its text, and the reply shows no copy address.</li>
+</ul>
 
 
 <h2 id="admin-custom-fields">Custom fields</h2>
@@ -675,15 +797,15 @@ Facilities
 
 <p>SLA (Service Level Agreement) tracking is an optional feature. Enable it from <em>Admin → System → Features → SLA → SLA tracking</em>. It can also be pre-enabled at server startup by setting the <code>SLA_ENABLED=true</code> environment variable.</p>
 
-<p>Once the SLA tracking toggle is on, a <strong>SLA Policies</strong> section appears directly below it, on the same SLA tab. Policies define the maximum time from ticket creation until a first response and until the ticket is resolved.</p>
+<p>Once the SLA tracking toggle is on, a <strong>SLA Policies</strong> section appears directly below it, inside the same <em>SLA</em> section of the Features page. Policies define the maximum time from ticket creation until a first response and until the ticket is resolved.</p>
 
 <h3>Policy fields</h3>
 <table>
   <thead><tr><th>Field</th><th>Description</th></tr></thead>
   <tbody>
     <tr><td><strong>Name</strong></td><td>Display name for the policy, e.g. "Critical — 1h response"</td></tr>
-    <tr><td><strong>Priority</strong></td><td>Apply this policy to tickets of this priority: <em>critical</em>, <em>high</em>, <em>medium</em>, or <em>low</em>.</td></tr>
-    <tr><td><strong>Category</strong></td><td>Optional. Restrict this policy to a specific category. Leave at "All categories" for a catch-all.</td></tr>
+    <tr><td><strong>Priority</strong></td><td>Apply this policy to tickets of this priority: <em>critical</em>, <em>high</em>, <em>medium</em>, or <em>low</em>. <em>Any priority</em> matches every priority.</td></tr>
+    <tr><td><strong>Category</strong></td><td>Optional. Restrict this policy to a specific category. Leave at "All categories" to match every category.</td></tr>
     <tr><td><strong>Response target</strong></td><td>Minutes from ticket creation until a staff reply must be added.</td></tr>
     <tr><td><strong>Resolution target</strong></td><td>Minutes from ticket creation until the ticket must be marked Resolved.</td></tr>
   </tbody>
@@ -768,7 +890,7 @@ Facilities
 
 <p>Under <em>Admin → System → Email → Templates</em> (the Templates tab beside Notifications) an administrator can edit the subject and body of every email the help desk sends, and a <strong>header</strong> and <strong>footer</strong> that go around all of them. Each can also have an optional HTML part (see <a href="#admin-email-html">The HTML part</a>); with none, the email is plain text. Until you edit something, every email is exactly what it was before the editor existed.</p>
 
-<p>There are twenty-four. Seven go to requesters and guests, fifteen to staff, and two to people setting up or recovering an account:</p>
+<p>There are twenty-seven. Ten go to requesters, guests and copy recipients, fifteen to staff, and two to people setting up or recovering an account:</p>
 
 <table>
   <thead><tr><th>Template</th><th>When sent</th><th>Recipient</th></tr></thead>
@@ -779,7 +901,10 @@ Facilities
     <tr><td><code>ticket_status_changed</code></td><td>A guest's ticket changes status, other than to Closed</td><td>The guest</td></tr>
     <tr><td><code>ticket_resolved</code></td><td>A guest's ticket is resolved</td><td>The guest</td></tr>
     <tr><td><code>ticket_reopened</code></td><td>A guest's Closed ticket is reopened with the Reopen action. A reopen by the guest's own reply sends no mail</td><td>The guest</td></tr>
-    <tr><td><code>guest_link</code></td><td>A guest asks for a new link at <code>/track</code></td><td>The guest</td></tr>
+    <tr><td><code>guest_link</code></td><td>A guest asks for a new link at <code>/track</code>, or a copy recipient asks for a fresh link</td><td>The guest or copy recipient</td></tr>
+    <tr><td><code>ticket_cc_added</code></td><td>Someone is added as a <a href="#admin-copy-recipients">copy recipient</a> on a ticket</td><td>The copy recipient</td></tr>
+    <tr><td><code>ticket_cc_added_notice</code></td><td>Staff or a copy recipient adds a copy to an account holder's ticket</td><td>The requester</td></tr>
+    <tr><td><code>ticket_cc_added_notice_guest</code></td><td>The same, on a guest's ticket. It names the request page and carries no link</td><td>The guest requester</td></tr>
     <tr><td><code>email_verification</code></td><td>Someone signs up</td><td>The address they gave</td></tr>
     <tr><td><code>password_reset</code></td><td>Someone asks for a password reset, or a refused sign-in on an old password sends one</td><td>That account's address</td></tr>
     <tr><td><code>staff_assigned</code>, <code>staff_assigned_group</code>, <code>staff_assigned_follow</code></td><td>A ticket is assigned to the person, to a group they belong to, or a ticket they follow is assigned</td><td>That staff member or administrator</td></tr>
@@ -790,7 +915,7 @@ Facilities
   </tbody>
 </table>
 
-<p>Closing and internal notes send no email to anyone. An account holder is emailed only about public replies from staff; the status mails exist for guests, because each one carries the guest's replacement link. Staff mail is described under <a href="#admin-staff-email">Staff email about tickets</a>. Assigning a ticket emails the new assignee, not the requester.</p>
+<p>Copy recipients are mailed with the requester's templates: a copy gets what the requester gets for the same change. Closing and internal notes send no email to anyone. An account holder is emailed only about public replies from staff; the status mails exist for guests, because each one carries the guest's replacement link. Staff mail is described under <a href="#admin-staff-email">Staff email about tickets</a>. Assigning a ticket emails the new assignee, not the requester.</p>
 
 <h3>Editing</h3>
 <ul>
@@ -844,7 +969,8 @@ Facilities
 <table>
   <thead><tr><th>Template</th><th>Values</th></tr></thead>
   <tbody>
-    <tr><td>The ticket emails, requester and staff</td><td><code>.TrackingNumber</code> (for example GHD-2026-000001) and <code>.TicketURL</code> (the ticket's address, a private link for a guest)</td></tr>
+    <tr><td>The ticket emails, requester and staff</td><td><code>.TrackingNumber</code> (for example GHD-2026-000001) and <code>.TicketURL</code> (the ticket's address, a private link for a guest or copy recipient)</td></tr>
+    <tr><td>The six SLA emails to staff</td><td><code>.TrackingNumber</code>, <code>.TicketURL</code> and <code>.SLAStatus</code> (which targets, such as &ldquo;Response breached; resolution at risk&rdquo;)</td></tr>
     <tr><td><code>email_verification</code></td><td><code>.VerifyURL</code></td></tr>
     <tr><td><code>password_reset</code></td><td><code>.ResetURL</code></td></tr>
     <tr><td>Header and footer</td><td><code>.SiteName</code>, the name set under System → Branding</td></tr>
@@ -877,7 +1003,7 @@ Read it here:
   <tbody>
     <tr><td><code>URL</code></td><td>required</td><td>The <code>http</code> or <code>https</code> endpoint that receives the requests. It must be a public address. A private or internal address is refused when the hook is saved (<code>400 invalid_url</code>), and again when the hook is called.</td></tr>
     <tr><td><code>Payload format</code></td><td>Raw JSON</td><td>The body shape. See <a href="#admin-webhook-formats">Payload formats</a>.</td></tr>
-    <tr><td><code>Secret</code></td><td>optional</td><td>Signs each delivery with HMAC-SHA256. It is write-only: it is never shown again after it is saved, and an empty secret field on edit keeps the stored one.</td></tr>
+    <tr><td><code>Secret</code></td><td>optional</td><td>Signs each delivery with HMAC-SHA256. At least 16 characters (a shorter one is refused with <code>400 secret_too_short</code>). It is write-only: it is never shown again after it is saved, and an empty secret field on edit keeps the stored one. It is stored <a href="#admin-secrets">sealed</a>. A hook saved before 1.3.0 with a shorter secret keeps working, and the server warnings name it so you can replace it.</td></tr>
     <tr><td><code>Events</code></td><td>required</td><td>One or more event names from the table below, or <em>All events</em>, which is stored as <code>*</code>.</td></tr>
     <tr><td><code>Tickets</code></td><td>optional</td><td>Limits the hook to tickets in chosen categories, priorities or assigned groups, or sends for every ticket that does not match. See <a href="#admin-webhook-filter">Limiting a hook to some tickets</a>. A hook with no filter, which is every hook created before this existed, receives every ticket.</td></tr>
     <tr><td><code>Enabled</code></td><td></td><td>A disabled hook receives nothing. A hook can be created switched off, so it can be saved before its receiver is ready.</td></tr>
@@ -952,6 +1078,8 @@ Group: IT Support · Assignee: Jordan Blake
 <h3>Raw JSON body</h3>
 <pre><code>POST https://your-endpoint.example.com/webhook
 Content-Type: application/json
+X-GHD-Timestamp: &lt;unix-seconds&gt;
+X-GHD-Signature-V2: sha256=&lt;hmac-hex&gt;
 X-GHD-Signature: sha256=&lt;hmac-hex&gt;
 X-OHD-Signature: sha256=&lt;hmac-hex&gt;
 X-GHD-Delivery: &lt;uuid&gt;
@@ -965,28 +1093,57 @@ X-GHD-Event: ticket.status_changed
   "OccurredAt": "2026-04-05T14:32:00Z"
 }</code></pre>
 
-<p>The keys are the field names of the event, as they are written in the body. <code>ActorID</code> is <code>null</code> for an event the system made, including the <code>ticket.assigned</code> delivery for a new ticket that auto-assignment routed (a <code>ticket.created</code> delivery for it still names the creator). <strong>The raw body carries ids only.</strong> It has the event name (<code>Type</code>), <code>TicketID</code>, <code>ActorID</code> and <code>OccurredAt</code>, and, where the event has them, a <code>Payload</code> holding <code>new_status_id</code> (a status change) or <code>target_id</code> (a link). It does not carry the tracking number, subject, priority, any email address or name, or the text of a reply or note. A receiver that needs those fetches the ticket through the REST API with <code>TicketID</code>. Whether something is a reply or a note is the event name, <code>ticket.replied</code> or <code>ticket.note_added</code>. The Slack, Teams, Discord and Jira Automation formats still carry the subject, tracking number, status and public reply text, and never an address or a note's text. A guest's access token is never part of any body.</p>
+<p>The three signature headers and <code>X-GHD-Timestamp</code> are sent only when the hook has a secret. The keys are the field names of the event, as they are written in the body. <code>ActorID</code> is <code>null</code> for an event the system made, including the <code>ticket.assigned</code> delivery for a new ticket that auto-assignment routed (a <code>ticket.created</code> delivery for it still names the creator). <strong>The raw body carries ids only.</strong> It has the event name (<code>Type</code>), <code>TicketID</code>, <code>ActorID</code> and <code>OccurredAt</code>, and, where the event has them, a <code>Payload</code> holding <code>new_status_id</code> (a status change) or <code>target_id</code> (a link). It does not carry the tracking number, subject, priority, any email address or name, or the text of a reply or note. A receiver that needs those fetches the ticket through the REST API with <code>TicketID</code>. Whether something is a reply or a note is the event name, <code>ticket.replied</code> or <code>ticket.note_added</code>. The Slack, Teams, Discord and Jira Automation formats still carry the subject, tracking number, status and public reply text, and never an address or a note's text. A guest's access token is never part of any body.</p>
 
-<h3>Verifying the signature</h3>
-<p>The <code>X-GHD-Signature</code> header is <code>sha256=&lt;hex&gt;</code> where the hex is an HMAC-SHA256 of the raw request body, keyed with your webhook secret. Each delivery also carries <code>X-OHD-Signature</code> with the same value, kept for integrations written before the rename. Verify <code>X-GHD-Signature</code>.</p>
+<h3 id="admin-webhook-signature">Verifying the signature</h3>
+<p>A hook that has a secret signs every delivery. <strong>Verify <code>X-GHD-Signature-V2</code>.</strong> It is <code>sha256=&lt;hex&gt;</code>, where the hex is an HMAC-SHA256 keyed with your webhook secret, over the text <code>&lt;timestamp&gt;.&lt;delivery id&gt;.&lt;raw body&gt;</code>. The timestamp is the <code>X-GHD-Timestamp</code> header (unix seconds) and the delivery id is the <code>X-GHD-Delivery</code> header. Because it covers the time and the delivery id, a captured request cannot be replayed under another id or after it has gone stale.</p>
+<ol>
+  <li>Read the raw body bytes before you parse the JSON.</li>
+  <li>Require <code>X-GHD-Timestamp</code> to be digits only and <code>X-GHD-Delivery</code> to be UUID-shaped.</li>
+  <li>Refuse a timestamp more than five minutes from your clock.</li>
+  <li>Compute the HMAC and compare it in constant time.</li>
+  <li>Drop a repeat by <code>X-GHD-Delivery</code>. A retry keeps the delivery id and gets a <strong>new</strong> timestamp and signature, so a repeat is &ldquo;already processed&rdquo;, not an attack: answer <code>2xx</code>. A <em>Redeliver</em> is a new delivery with a new id.</li>
+  <li>To change a secret without a gap, accept a signature made with either the old or the new secret for a while. A delivery retried after the change is signed with the new secret.</li>
+</ol>
+<p><strong>Once your receiver verifies V2, require it.</strong> A receiver that falls back to the body-only header when V2 is missing can be replayed or downgraded by someone who strips the V2 headers.</p>
 <pre><code># Python
-import hmac, hashlib
+import hmac, hashlib, time, uuid
 
-def verify_signature(secret: str, body: bytes, header: str) -> bool:
-    expected = "sha256=" + hmac.new(
-        secret.encode(), body, hashlib.sha256
+MAX_AGE = 300  # seconds
+
+def verify_v2(secret: bytes, body: bytes, headers) -> bool:
+    ts = headers.get("X-GHD-Timestamp", "")
+    delivery = headers.get("X-GHD-Delivery", "")
+    got = headers.get("X-GHD-Signature-V2", "")
+    if not (ts.isascii() and ts.isdigit() and got):
+        return False
+    try:
+        uuid.UUID(delivery)
+    except ValueError:
+        return False
+    if abs(time.time() - int(ts)) &gt; MAX_AGE:
+        return False
+    want = "sha256=" + hmac.new(
+        secret, f"{ts}.{delivery}.".encode() + body, hashlib.sha256
     ).hexdigest()
-    return hmac.compare_digest(expected, header)
+    return hmac.compare_digest(want, got)
 
 # Node.js
 const crypto = require('crypto');
-function verifySignature(secret, body, header) {
-  const sig = 'sha256=' + crypto
-    .createHmac('sha256', secret)
-    .update(body)
-    .digest('hex');
-  return crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(header));
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function verifyV2(secret, body, headers, maxAge = 300) {
+  const ts = headers['x-ghd-timestamp'] || '';
+  const delivery = headers['x-ghd-delivery'] || '';
+  const got = headers['x-ghd-signature-v2'] || '';
+  if (!/^\d+$/.test(ts) || !UUID.test(delivery) || !got) return false;
+  if (Math.abs(Date.now() / 1000 - Number(ts)) &gt; maxAge) return false;
+  const want = 'sha256=' + crypto.createHmac('sha256', secret)
+    .update(`${ts}.${delivery}.`).update(body).digest('hex');
+  const a = Buffer.from(want), b = Buffer.from(got);
+  return a.length === b.length &amp;&amp; crypto.timingSafeEqual(a, b);
 }</code></pre>
+<p><code>body</code> is the raw request body as bytes. Do not parse and re-serialise it first.</p>
+<p><strong>The older headers are deprecated.</strong> <code>X-GHD-Signature</code> is <code>sha256=&lt;hex&gt;</code>, an HMAC-SHA256 of the raw body alone, and <code>X-OHD-Signature</code> carries the same value under its pre-rename name. They are still sent so receivers written before 1.3.0 keep working, but a body-only signature verifies for ever, so a captured delivery can be replayed. They will not be removed before 2.0, with notice in the release notes before then.</p>
 
 
 <h3>Delivery and retries</h3>
@@ -1011,7 +1168,8 @@ function verifySignature(secret, body, header) {
 <p>The list keeps only the latest result per hook, as a class, never as the error text or the response body, because a webhook URL can carry a secret. A hook that has never been delivered to shows <em>No deliveries yet</em>.</p>
 
 <h3 id="admin-webhook-paused">Webhooks made by an API key</h3>
-<p>A webhook that an API key created, or last changed the URL of, is tied to that key. When the key is revoked or expires, or its owner is disabled or deleted, the hook is <strong>paused</strong>: the list shows a <em>Paused</em> badge with the reason ("Its API key, or that key's owner, is no longer active"), and it receives nothing, including deliveries already queued. A key cannot lift the pause by editing the hook (<code>403 webhook_paused</code>). A signed-in administrator clicks <em>Re-approve</em>, or changes the hook's URL (a URL edited in a session counts as approving the new address). Hooks made or last re-pointed in the web UI are not tied to a key, and neither are the hooks that existed before the upgrade.</p>
+<p><strong>Only a signed-in administrator can create a webhook or change one.</strong> <code>POST</code> and <code>PATCH /api/v1/admin/webhooks</code> are session only for every API key and OAuth client: a key that tries gets <code>403 session_required</code>. A key can still list hooks, read delivery history, redeliver and delete. A key reads a hook's address masked (<code>url_masked</code>); the full address goes to a signed-in session only. To set one up for a script, an administrator creates the hook once on the Webhooks page.</p>
+<p>A webhook that an API key created before the upgrade stays tied to that key. When the key is revoked or expires, or its owner is disabled or deleted, or their role changes so that the key goes, the hook is <strong>paused</strong>: the list shows a <em>Paused</em> badge with the reason (&ldquo;Its API key, or that key's owner, is no longer active&rdquo;), and it receives nothing, including deliveries already queued. A key cannot lift the pause: a key that edits the hook gets <code>403 session_required</code>, and <em>Redeliver</em> on a paused hook answers <code>409 webhook_paused</code>. A signed-in administrator clicks <em>Re-approve</em> (which asks you to <a href="#admin-confirm">confirm it is you</a>), or changes the hook's URL (a URL edited in a session counts as approving the new address). Hooks made in the web UI are not tied to a key.</p>
 
 <h3 id="admin-webhook-history">History and Redeliver</h3>
 <p>Each hook has a <em>History</em> button that opens its last 25 deliveries. Each row shows the event, the result (<em>Delivered</em>, <em>Retrying</em>, <em>Failed</em> or <em>Dropped</em>, with the status, failure class or reason), the number of attempts and the time of the last attempt. No payloads and no error text are kept.</p>
@@ -1070,9 +1228,40 @@ function verifySignature(secret, body, header) {
   <li>Administrators always can own keys. Staff can while the first setting is on. Requesters and service accounts never own one.</li>
   <li>You can issue a key on a staff member's behalf (or for yourself) when you create it. Not for another administrator. The key list shows "Issued on their behalf", and the owner sees "Issued for you by an administrator".</li>
   <li>A key acts within its owner's current role, and its scopes never exceed it. A staff key can carry <code>tickets:read</code>, <code>tickets:write</code>, <code>groups:read</code> and <code>requester_search:read</code> (<code>audit:read</code> is for administrators' keys, and <code>users:read</code> is no longer offered: its one staff route, the requester lookup, is session-only). Promoting a staff member who holds an administrator-issued key leaves an administrator holding it; revoke it if you do not want that.</li>
-  <li><strong>A key cannot create keys or OAuth clients</strong>, and <strong>cannot write users</strong>: it can read users and groups, but cannot create, change, disable or delete an account, set a password, clear a second factor, change an email, or change group membership or scope. It also cannot change <code>ticket_scope_enforced</code> or the auto-assignment settings. These need you, signed in. The scope <code>users:write</code> is no longer offered.</li>
+  <li><strong>A key cannot create keys or OAuth clients</strong>, and <strong>cannot write users</strong>: it can read users and groups, but cannot create, change, disable or delete an account, set a password, clear a second factor, change an email, or change group membership or scope. It also <strong>cannot change any setting</strong> (<code>PATCH /admin/settings</code> is session only, <code>ticket_scope_enforced</code> and the auto-assignment settings included), cannot write ticket statuses, upload or delete the logo or the site icon, delete OAuth clients, install plugins, or create or edit webhooks. These need you, signed in. The scopes <code>users:write</code> and <code>settings:write</code> are no longer offered; a key that already holds one keeps working and opens nothing new.</li>
+  <li><strong>Keys follow their owner.</strong> Disabling or deleting an account deletes its keys, and re-enabling does not bring them back. A role change deletes the keys the new role could not have been issued. An account holds at most 25 keys, expired ones included (the 26th create is refused with <code>409 too_many_keys</code>). A key's name is 1 to 100 characters.</li>
+  <li><strong>Making a key asks you to confirm it is you.</strong> See <a href="#admin-confirm">Confirm it's you</a>. A script that uses an API key is never asked, because a key cannot reach those routes.</li>
   <li>Every key issued or revoked is written to the audit log (<code>api_key_issued</code>, <code>api_key_revoked</code>).</li>
 </ul>
+
+<h2 id="admin-confirm">Confirm it's you <span class="badge-new">New in 1.3.0</span></h2>
+
+<p>A session lasts seven days, so a borrowed one could otherwise make an API key that outlives it by years. Actions that make or change credentials, and some settings, therefore ask a person for <strong>a proof of identity from the last 15 minutes</strong>: a password, an authenticator code, a passkey, or a fresh sign-in through the identity provider. Without it the action is refused with <code>403 reauth_required</code>.</p>
+<p>In the web app a <em>Confirm it's you</em> dialog opens, and the action is sent again by itself once you have proved who you are. After a single sign-on round trip you return to the page and press the button again. Actions that only take access away from someone, such as revoking a key or disabling an account, never ask.</p>
+
+<h3>What asks</h3>
+<ul>
+  <li><strong>Always:</strong> creating an API key (your own or one for someone else), creating an OAuth client or rotating its secret, creating a user, setting a user's password, removing a person's passkey, saving the SAML or OIDC settings, saving an email template, creating a webhook or re-approving one, setting up an authenticator app, adding or removing your own passkey, allowing an AI assistant to act as you, and the administrator deletes of connected apps.</li>
+  <li><strong>For some changes:</strong> editing a user when it changes their role or email, resets their MFA or re-enables the account (renaming and disabling never ask); editing a webhook when it changes the address or switches a disabled hook on.</li>
+  <li><strong>27 settings.</strong> Saving a page that changes one of these asks. The Settings pages mark each with a lock.
+    <ul>
+      <li>Sign-in: <code>saml_enabled</code>, <code>saml_metadata_url</code>, <code>saml_metadata_xml</code>, <code>saml_cert_pem</code>, <code>saml_key_pem</code>; <code>oidc_enabled</code>, <code>oidc_issuer_url</code>, <code>oidc_client_id</code>, <code>oidc_client_secret</code>, <code>oidc_redirect_url</code>; <code>mfa_enabled</code>, <code>mfa_enforced_roles</code>, <code>passkey_required_roles</code>; <code>allowed_email_domains</code>, <code>self_signup_enabled</code>, <code>open_registration_enabled</code>; <code>password_rehash_grace_days</code>.</li>
+      <li>Keys and audit: <code>staff_can_create_api_keys</code>, <code>api_key_max_lifetime_years</code>, <code>audit_retention_days</code>.</li>
+      <li>What the instance accepts and keeps: <code>attachment_scan_address</code>, <code>attachment_scan_policy</code>, <code>attachment_infected_handling</code>, <code>attachment_mismatch_handling</code>, <code>attachment_allowed_types</code>.</li>
+      <li>AI assistants: <code>mcp_connections_enabled</code>, <code>mcp_connection_redirect_hosts</code>.</li>
+    </ul>
+  </li>
+</ul>
+
+<h3>Good to know</h3>
+<ul>
+  <li><strong>Sessions open before the upgrade carry no proof,</strong> so they are asked once, the first time they reach one of these actions. Nobody is signed out. The first screen an upgraded administrator sees, the <a href="#admin-updates">After upgrading wizard</a>, saves a setting that asks, so it may ask.</li>
+  <li><strong>Adding a second factor never refreshes the proof,</strong> so a factor added from a borrowed session is no way to make a credential.</li>
+  <li><strong>Scripts that sign in with a cookie jar</strong> and run longer than 15 minutes must call <code>POST /api/v1/me/reauth</code> with <code>{"password": "…"}</code> first. It answers <code>204</code> and refreshes the proof. A script that uses an API key is never asked.</li>
+  <li><strong>Single sign-on accounts.</strong> Confirming through the identity provider needs the provider to report when the person last authenticated (<code>auth_time</code> for OIDC, <code>AuthnInstant</code> for SAML) and to honour a request to sign in again. An OIDC sign-in whose ID token has no <code>auth_time</code> carries no proof at all. Check your own provider before you rely on single sign-on for these actions; whether Microsoft Entra ID and Google honour the request has not been verified. An account that signs in only through single sign-on has no way to confirm without the browser.</li>
+  <li><strong>If nobody can confirm,</strong> another administrator can act, or the operator runs <code>docker compose exec app /app/server unlock &lt;email&gt;</code> on the server, which gives the account a one-time password that signs in and proves it. See <a href="#admin-unlock">Unlocking an account from the server</a>.</li>
+</ul>
+
 
 <h2 id="admin-connected-apps">Connected apps <span class="badge-new">New in 1.3.0</span></h2>
 
@@ -1125,6 +1314,20 @@ function verifySignature(secret, body, header) {
 <h3>Audit</h3>
 <p>Four entries record this: <code>connection_approved</code> and <code>connection_revoked</code> (with the app's name, where it returns and the scopes), <code>connections_revoked</code> (every connection of a person, with the reason, such as a password reset or a role change) and <code>all_connections_revoked</code> (every connection of every person, one entry for the lot). They are written in the same transaction as the change, and an entry that cannot be written undoes the change. What an assistant does shows <code>via</code> <code>mcp</code>, <code>credential_kind</code> <code>oauth_token</code> and the connection's id. No entry holds a token or a code. Registration and token refreshes are not recorded.</p>
 
+<h2 id="admin-secrets">Secrets at rest and <code>SESSION_SECRET</code> <span class="badge-new">New in 1.3.0</span></h2>
+
+<p>1.3.0 seals the secrets the server must hold under a key derived from <code>SESSION_SECRET</code>. They are: webhook signing secrets, the SAML key, the OIDC client secret, the reputation keys and authenticators' (TOTP) secrets. The first start of 1.3.0 seals the values already stored.</p>
+<ul>
+  <li><strong>Back up <code>SESSION_SECRET</code> apart from the database.</strong> A database backup now holds only ciphertext for these values, and a restore needs the same <code>SESSION_SECRET</code>.</li>
+  <li><strong>Changing <code>SESSION_SECRET</code> now needs a command once a secret is stored.</strong> A server started with a different value refuses to start, names the two key ids, and writes nothing. To change it on purpose: stop every replica, run <code>server rotate-secrets --confirm</code> with <code>SESSION_SECRET</code> set to the new value and <code>SESSION_SECRET_PREVIOUS</code> set to the old one, then start the replicas with the new value and remove <code>SESSION_SECRET_PREVIOUS</code>. The command refuses while a server is connected to the database. Without <code>--confirm</code> it only reports what it would change. Only <code>rotate-secrets</code> reads <code>SESSION_SECRET_PREVIOUS</code>.</li>
+  <li><strong>If the old value is lost,</strong> run <code>server adopt-secrets-key</code>. It lists what it would discard, and with <code>--confirm</code> discards only what cannot be read. A webhook whose secret is lost is disabled and needs a new secret. SAML, OIDC and the reputation keys are cleared or switched off, and you enter them again. Authenticator enrolments are cleared, and those people enrol again.</li>
+  <li><strong>To sign everyone out during an incident,</strong> use the per-account controls, or <code>server rotate-secrets</code>, which keeps the stored secrets readable. Changing <code>SESSION_SECRET</code> on its own no longer works once a secret is stored.</li>
+  <li><strong>A fresh install, or one that has stored no secret,</strong> is not affected by a changed <code>SESSION_SECRET</code>.</li>
+  <li><strong>Keep old replicas stopped during the upgrade.</strong> An old binary that reads a sealed value would use the sealed text as the secret.</li>
+  <li><strong>Going back to 1.2.0</strong> needs <code>server unseal-secrets --confirm</code> first. See <a href="upgrading-1.3.0.html">Upgrading to 1.3.0</a>.</li>
+</ul>
+
+
 <h2 id="admin-updates">Updates and the After upgrading wizard</h2>
 
 <h3>Weekly check for new releases (off unless you choose it)</h3>
@@ -1137,14 +1340,15 @@ function verifySignature(secret, body, header) {
 </ul>
 
 <h3>The After upgrading wizard</h3>
-<p>On an install upgraded from an earlier release, the first administrator who signs in is taken once to a short <strong>After upgrading to 1.3.0</strong> wizard. Each step shows today's setting, says what changed in 1.3.0 and lets you change it, with <em>Back</em>, <em>Next</em> and <em>Skip</em>. Skip applies to the step you are on: it leaves that setting unchanged and moves on. There are <strong>five steps, six while guest submission is on</strong>:</p>
+<p>On an install upgraded from an earlier release, the first administrator who signs in is taken once to a short <strong>After upgrading to 1.3.0</strong> wizard. Each step shows today's setting, says what changed in 1.3.0 and lets you change it, with <em>Back</em>, <em>Next</em> and <em>Skip</em>. Skip applies to the step you are on: it leaves that setting unchanged and moves on. There are <strong>six steps, seven while guests may use links</strong> (guest submission, or <em>Copy recipients only</em>):</p>
 <ol>
   <li><strong>Weekly check for new releases</strong>, unticked.</li>
   <li><strong>Staff email notifications</strong>: the upgrade turned the four overrides off.</li>
   <li><strong>Staff API keys</strong>: whether staff may create their own, and the longest an API key may live.</li>
   <li><strong>AI assistant connections</strong> (<code>mcp_connections_enabled</code>), unticked: "Off by default after an upgrade; people cannot connect assistants until you turn this on." Skip leaves it off. Saving asks you to confirm it is you. See <a href="#admin-connected-apps">Connected apps</a>.</li>
   <li><strong>Reset window for old passwords</strong>, with the number of accounts still on an old password hash and whether email is set up.</li>
-  <li><strong>Guest file uploads</strong>, shown only while guest submission is on: 1.3.0 switched guest uploads off, and this step offers the setting, the size slider and the limits.</li>
+  <li><strong>Copy recipients</strong>: the <em>Allow copy recipients on tickets</em> switch (off after an upgrade) and the guest position. Uploads from copies are a separate switch that this step does not set. See <a href="#admin-copy-recipients">Copy recipients</a>.</li>
+  <li><strong>Guest file uploads</strong>, shown only while guest submission or <em>Copy recipients only</em> is chosen: 1.3.0 switched guest uploads off, and this step offers the setting, the size slider and the limits. Choosing <em>Copy recipients only</em> on the previous step brings it in.</li>
 </ol>
 <p>The wizard counts as seen only when you choose <em>Finish</em> on the last step, or <em>Skip</em> on the last step; there is no way to skip the whole wizard at once. Closing the tab part-way shows it again next time, with the steps already saved showing their new values. A new install never sees it, because first-run setup asks the update question itself. Staff and requesters are never sent to it. Every change goes through the same settings checks as the System settings pages.</p>
 
@@ -1168,12 +1372,19 @@ function verifySignature(secret, body, header) {
 
 <p>The administrator's dashboard also has a <strong>health card</strong> at the top. It lists up to five things that need attention, each with a link to where it is fixed: a newer release is available; SLA tracking is on but its alerts are off (<em>Admin → System → Email → Notifications → SLA alerts</em>); the passkey requirement is suspended because passkeys are unavailable (<em>Admin → System → Authentication → Multi-factor authentication</em>); SAML is required for staff and users but is not working (<em>Admin → System → Authentication → SAML</em>); and the attachment scanner is unreachable while scanning is on (<em>Admin → System → File Attachments → Malware scanning</em>). With nothing to report it is one line, <em>No problems to report.</em> If it cannot load, it says so, with a <em>Retry</em> button, and does not say all is well. It has no Hide.</p>
 
+<h3 id="admin-reverse-proxy">Behind a reverse proxy: <code>BASE_URL</code> and <code>TRUSTED_PROXIES</code></h3>
+<p>Two settings in <code>docker/.env</code> matter whenever a proxy or a different address stands in front of the help desk. Restart the server after changing them.</p>
+<ul>
+  <li><strong><code>BASE_URL</code> must be exactly the address people type</strong>: scheme, host and port, as the browser's address bar shows them. Every browser write from another origin is refused with <code>403 origin_not_allowed</code>, sign-in and first-run setup included, and the message names both origins. Behind a TLS proxy it is <code>https://…</code>. A proxy must pass the <code>Origin</code> header through untouched. An <code>https</code> <code>BASE_URL</code> turns on HSTS for a year, so be sure of <code>https</code> before you set it. The server warnings list up to five refused origins from the last 24 hours.</li>
+  <li><strong><code>TRUSTED_PROXIES</code></strong> is a comma-separated list of the addresses or CIDR ranges of <strong>your own</strong> proxies (for example <code>10.0.0.1,192.0.2.0/28</code>). It is empty by default. When the connecting address is in the list, the client's address is read from <code>X-Forwarded-For</code>. Every limit that is counted per address (sign-up, guest forms, forgot password, verify-email, and the OAuth limits) then counts real clients. With it empty, every visitor behind a proxy shares one set of limits, and one client could stop sign-up or password reset for everybody. List only your own proxies: a range that includes clients lets them name any address they like. An invalid entry stops the server at start. An IPv6 client is counted by its /64.</li>
+</ul>
+
 <h2 id="admin-audit">Audit log</h2>
 
 <p>The audit log records who changed what, and when. It can be read in two places, and it is kept forever unless you set a retention period.</p>
 
 <h3>What is recorded</h3>
-<p>For tickets, the actions are <code>created</code>, <code>status_changed</code>, <code>assigned</code>, <code>unassigned</code>, <code>resolved</code>, <code>closed</code> and <code>reopened</code>, plus <code>priority_changed</code>, <code>sla_restarted</code> (a reopen starting the SLA over), <code>followed</code> and <code>unfollowed</code>, and <code>reply_added</code> (a public reply) and <code>note_added</code> (an internal note). The last two hold only the reply's id and whether it was internal, never the text, and they are written from the upgrade on: replies and notes written before it are not backfilled. In the Audit Log, a <strong>Hide replies and notes</strong> checkbox leaves them out when they crowd the log. A status change out of Resolved or Closed is recorded as <code>reopened</code> beside <code>status_changed</code>. Deleting a group records <code>unassigned</code> for every ticket it held. Changes to a ticket's category, type, item and custom field values are not recorded. Changes an administrator makes to a custom field itself, its options and its places are (see <a href="#admin-custom-fields">Custom fields</a>). Account actions are recorded too. An MFA reset, for example, records the authenticator and the passkeys it cleared, and whether it came from the command line.</p>
+<p>For tickets, the actions are <code>created</code>, <code>status_changed</code>, <code>assigned</code>, <code>unassigned</code>, <code>resolved</code>, <code>closed</code> and <code>reopened</code>, plus <code>priority_changed</code>, <code>sla_restarted</code> (a reopen starting the SLA over), <code>followed</code> and <code>unfollowed</code>, and <code>reply_added</code> (a public reply) and <code>note_added</code> (an internal note). The last two hold only the reply's id and whether it was internal, never the text, and they are written from the upgrade on: replies and notes written before it are not backfilled. In the Audit Log, a <strong>Hide replies and notes</strong> checkbox leaves them out when they crowd the log. A status change out of Resolved or Closed is recorded as <code>reopened</code> beside <code>status_changed</code>. Changing a ticket's category, type or item records <code>classified</code>, with the old and new ids and what happened to the SLA (changes made before 1.3.0 are not backfilled). Changing a custom field's value records <code>custom_field_changed</code>, one entry per field, with whether the field held a value on each side and never the value itself. Changes an administrator makes to a custom field itself, its options and its places are recorded too (see <a href="#admin-custom-fields">Custom fields</a>). Archiving, restoring and deleting a group record <code>group_archived</code>, <code>group_restored</code> and <code>group_deleted</code> (see <a href="#admin-groups-archive">Archiving a group</a>). Deleting a group moves no ticket, so it records no <code>unassigned</code>. Account actions are recorded too. An MFA reset, for example, records the authenticator and the passkeys it cleared, and whether it came from the command line.</p>
 
 <p>Replies and notes show as "<em>name</em> replied publicly" or "<em>name</em> added an internal note", with the time and no text. A guest shows as "A guest" and a deleted account as "Someone". The same people who see Activity today see them (staff and administrators; a requester still gets <code>403</code>), the requester-name masking setting applies, and staff see them in a ticket's Activity feed, which they can open only for tickets in their scope. In a ticket's Activity feed the newest 500 replies and notes are shown, so a long conversation cannot push the ticket's other history off it. Webhooks, MCP and email are unchanged.</p>
 
@@ -1224,6 +1435,19 @@ function verifySignature(secret, body, header) {
 <div class="callout callout-note">
   <p><strong>All of these require a signed-in administrator.</strong> An API key or OAuth client that tries to change one is refused with <code>403 session_required</code>, because these settings decide what this instance will hold and where customers' file hashes go. That includes the allowed-types list: a leaked API key must not be able to widen what the instance accepts and then upload what it has just allowed.</p>
 </div>
+
+<h3 id="admin-attachments-download">Download only</h3>
+
+<p>Attachments are <strong>download-only</strong>: there is no previewer, because showing an uploaded file on the help desk's own address would let a malicious file attack the staff sessions that live there. Every download is sent as a blob with <code>Content-Disposition: attachment</code>, and the download route refuses with <code>403</code> a request whose <code>Sec-Fetch-Dest</code> says the browser is going to render the file (for example from an <code>&lt;img&gt;</code> tag). The logo and the site icon are not attachments. See <a href="attachment-security.html">Attachment Security</a>.</p>
+
+<h3>Who can upload</h3>
+
+<ul>
+  <li>Staff and requesters can upload to a ticket they can reach.</li>
+  <li>Guests can upload through their own link only while <em>Guests may attach files</em> is on (<em>Admin → System → Guest Access → Submissions</em>). It is off by default, including after an upgrade.</li>
+  <li>Copy recipients can upload only while <em>Allow file uploads from copy recipients</em> is on (<em>Admin → System → General → Tickets</em>). It is off by default and separate from the guest switch. With it off, a copy's upload is refused as <code>404 not_found</code>. See <a href="#admin-copy-recipients">Copy recipients</a>.</li>
+  <li>Every upload meets the same rules below: allowed types, the file size limit, and scanning.</li>
+</ul>
 
 <h3>Uploads</h3>
 
@@ -1401,27 +1625,31 @@ function verifySignature(secret, body, header) {
 
 
 <div class="callout callout-note">
-  <p><strong>Upgrading from an earlier reputation setting?</strong> Nothing is migrated. The old <code>attachment_vt_lookup</code> / <code>attachment_vt_api_key</code> pair and the <code>attachment_reputation_provider</code> / <code>attachment_reputation_api_key</code> pair that replaced them are read by nothing, and are due to be deleted by a migration in the release after 1.3.0. Re-enter your key against the service you want — copying somebody’s secret from one setting to another on their behalf is not something to do quietly.</p>
+  <p><strong>Upgrading from an earlier reputation setting?</strong> Nothing is migrated. The old <code>attachment_vt_lookup</code> / <code>attachment_vt_api_key</code> pair and the <code>attachment_reputation_provider</code> / <code>attachment_reputation_api_key</code> pair that replaced them are no longer settings: migration 000080 deletes any value stored under them when you upgrade, and a request that names one is refused with <code>400 unknown_setting</code>. Re-enter your key against the service you want — copying somebody’s secret from one setting to another on their behalf is not something to do quietly.</p>
 </div>
 
 
 <h2 id="admin-plugins">Plugins</h2>
 
 <div class="callout callout-warn">
-  <p><strong>Plugins cannot be installed in 1.3.0.</strong> Installing and uninstalling a plugin return <code>501 not_implemented</code>. A working plugin system is planned for v2.</p>
+  <p><strong>The plugin system does not run anything in 1.3.0.</strong> No plugin is loaded. Installing a plugin answers <code>501 not_implemented</code>, and so does uninstalling one.</p>
 </div>
 
-<p>The admin panel has no Plugins screen in 1.3.0. <code>GET /api/v1/admin/plugins</code> answers an empty list, because nothing can be installed. The <a href="plugins.html">Plugin Development</a> page describes the planned design, which cannot be used in this release.</p>
+<p>The admin panel has no Plugins screen. <code>GET /api/v1/admin/plugins</code> always answers an empty list, because nothing can be installed. The <a href="plugins.html">Plugin Development</a> page describes a design that cannot be used in this release.</p>
 
 
 <h2 id="admin-branding">Branding</h2>
 
-<p>Customize the application's visual identity from <em>Admin → System → Branding</em>. Changes apply immediately with no restart required.</p>
+<p>Customize the application's visual identity from <em>Admin → System → Branding</em>, which has an <em>Identity</em> section (site name, home screen name, logo) and an <em>Icon</em> section. Changes apply immediately with no restart required. Like every setting, they need you signed in: an API key or OAuth client cannot upload or delete the logo or the icon.</p>
 
 <table>
   <thead><tr><th>Setting</th><th>Description</th></tr></thead>
   <tbody>
-    <tr><td><strong>Site name</strong></td><td>Shown in the sidebar header and browser title when no logo is set, and printed by the email header and footer. Default: "Go Help Desk". A name that would push an email's HTML part over its size limit is refused (<code>400 site_name_too_long_for_email</code>); see <a href="#admin-email-html">The HTML part</a>.</td></tr>
+    <tr><td><strong>Site name</strong></td><td>Shown in the sidebar header and browser title when no logo is set, and printed by the email header and footer. It is also the name used when someone installs the site or adds it to a home screen, unless you set a home screen name. Default: "Go Help Desk". A name that would push an email's HTML part over its size limit is refused (<code>400 site_name_too_long_for_email</code>); see <a href="#admin-email-html">The HTML part</a>.</td></tr>
+    <tr>
+      <td><strong>Home screen name</strong></td>
+      <td>Under <em>Identity</em>, tick <em>Use a different name on the home screen</em> to set one. Shown under the icon when someone adds the site to a phone's home screen. Up to 30 characters, with a counter; most home screens show about 12 and cut longer names short. Leave it unticked, or empty, and the home screen uses the site name.</td>
+    </tr>
     <tr>
       <td><strong>Logo</strong></td>
       <td>
@@ -1436,8 +1664,23 @@ function verifySignature(secret, body, header) {
   </tbody>
 </table>
 
+<h3 id="admin-branding-icon">Site icon and home screen <span class="badge-new">New in 1.3.0</span></h3>
+<p>The <em>Icon</em> section sets the icon in the browser tab and on a phone or computer's home screen. <strong>Nothing visible changes until you upload one.</strong> Without an icon the browser tab keeps the built-in icon.</p>
+<ul>
+  <li><strong>The image.</strong> Upload one square PNG, JPG or GIF, at least 512 × 512 px and at most 5 MB (<em>Upload icon</em>; <em>Replace icon</em> and <em>Remove icon</em> once one is set). SVG is not accepted, for the same reason as the logo. The server makes the browser tab icons, the iPhone icon and the Android and desktop icons, including a masked version, from that one image, and the page previews them.</li>
+  <li><strong>Home screen background.</strong> A colour (it starts as <code>#ffffff</code>) that fills the transparent parts of the home screen icons, which iPhones would otherwise fill with black. The browser tab icon stays transparent. <strong>The same colour is the browser's theme colour:</strong> mobile browser toolbars and an installed app's title bar take it. There is no separate theme colour, so a dark icon on a white background gives a white title bar.</li>
+  <li><strong>Icons already on a home screen do not update on iPhone.</strong> They keep the old picture for good, and on Android they update later on the phone's own schedule. A change shows in the browser tab and on every home screen added afterwards.</li>
+  <li><strong>Browsers may offer to install the help desk as an app,</strong> on every instance, with or without an icon, because the page links a web app manifest (<code>/api/v1/branding/manifest.webmanifest</code>). The installed app's name is the site name, or the home screen name if you set one.</li>
+  <li><strong>The title and icon links are written by the server</strong> on every load, so the browser tab shows the site name before any script runs.</li>
+  <li><strong>Where it is stored.</strong> The icon, its generated files and its colour are kept in the database, so a database backup carries them. The logo is a file on the attachments volume.</li>
+  <li><strong>Audit.</strong> <code>site_icon_uploaded</code>, <code>site_icon_background_changed</code> and <code>site_icon_removed</code> are written to the <a href="#admin-audit">Audit Log</a>.</li>
+</ul>
+
+<h3 id="admin-dark-mode">Dark mode <span class="badge-new">New in 1.3.0</span></h3>
+<p>The help desk has a dark theme, and <strong>there is no administrator setting for it</strong>: it is each person's own choice. Each person chooses <em>Light</em>, <em>Dark</em> or <em>Match my device</em> with the three icons at the bottom of the sidebar (and of the phone menu), or under <em>Your account → Appearance</em>. On the sign-in, sign-up, guest and password pages the same switch is in the top right corner. Every existing account starts on <em>Match my device</em>, so someone whose computer is set to dark sees the dark theme after the upgrade. The choice is saved to the account and follows the person to every device. Emails, attachments and CSV exports are not themed, and the image (PNG) export of a Report is always the light version.</p>
+
 <div class="callout callout-note">
-  <p>Branding covers site name and logo only. Layout changes, custom page sections and additional UI components are not available.</p>
+  <p>Branding covers the site name, logo, icon, home screen name and home screen colour. Layout changes, custom page sections and additional UI components are not available.</p>
 </div>
 
 
