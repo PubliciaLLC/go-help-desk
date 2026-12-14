@@ -127,6 +127,10 @@
 <h1 class="docs-page-title" id="introduction">Upgrading to 1.2.0</h1>
 <p class="docs-page-sub">A security release, and the one release so far that changes behaviour you may be relying on. Read this before you upgrade, not after.</p>
 
+<div class="callout callout-note">
+  <p><strong>This page is the record of the 1.1.1 to 1.2.0 upgrade.</strong> It is kept for anyone still on 1.1.1 or earlier, and for anyone who wants to know why 1.2.0 behaves as it does. If you run 1.2.x and are moving to 1.3.0, read <a href="upgrading-1.3.0.html">Upgrading to 1.3.0</a> instead. The commands under <a href="#steps">Doing the upgrade</a> are the ones for 1.2.0. Where 1.3.0 changes something described below, the section says so.</p>
+</div>
+
 <div class="callout callout-warn">
   <p><strong>Upgrade regardless.</strong> 1.2.0 closes eight authentication and authorization defects present in every version up to and including 1.1.1, several of them critical. See <a href="https://github.com/PubliciaLLC/go-help-desk/security/advisories/GHSA-p2wx-wvfr-7h3p">GHSA-p2wx-wvfr-7h3p</a>. Nothing on this page is a reason to stay on 1.1.1 — it is a list of things to have ready when you go.</p>
 </div>
@@ -157,8 +161,8 @@
 <p>So the credentials most likely to break are the ones made through the UI — which is to say, most of them.</p>
 
 <ul>
-  <li><strong>Find them.</strong> The API key and OAuth client pages show <code>None</code> against every credential with no scopes. Those are the dead ones.</li>
-  <li><strong>See what you can grant.</strong> <code>GET /api/v1/admin/scopes</code> lists every scope, eleven resources across read and write.</li>
+  <li><strong>Find them.</strong> The API key and OAuth client pages show <code>None</code> in the scopes column against every credential with no scopes, with the words &ldquo;this key is refused everywhere&rdquo; (&ldquo;this client&rdquo; on the OAuth page). Those are the dead ones.</li>
+  <li><strong>See what you can grant.</strong> <code>GET /api/v1/admin/scopes</code> lists every scope. In 1.2.0 that was eleven resources, each with a read and a write scope. 1.3.0 adds <code>audit</code> and <code>requester_search</code>, which are read only, and no longer offers <code>users:write</code> or <code>settings:write</code>. The call needs a session or a credential with <code>credentials:read</code>.</li>
   <li><strong>Re-issue with the scopes each one needs.</strong> Grant the narrowest set that does the job — that is the point of the change.</li>
 </ul>
 
@@ -203,6 +207,8 @@ https://help.example.com/tickets/…</code></pre>
 
 <p>The recipient's own address is also written bare, with no display name, for the same reason.</p>
 
+<p>1.3.0 keeps this rule. An administrator can now edit the wording of all 27 emails under <strong>Admin → System → Email → Templates</strong>, but a template can print only the tracking number, links, the site name (in the header and footer), and in the SLA alert emails one of a fixed set of status phrases. It cannot print a ticket subject or a reply. With nothing edited, the emails are the same as in 1.2.0.</p>
+
 <div class="callout callout-warn">
   <p><strong>Guest tickets.</strong> In 1.2.0 a guest recipient has nowhere to read the reply, since the link leads to the sign-in page. Nothing is affected, because guest submission does not work in 1.2.0 at all. Both halves landed together in 1.3.0: a guest now receives a private link to their own ticket. See <a href="authentication.html#auth-guest">Guest access</a>.</p>
 </div>
@@ -243,14 +249,18 @@ frame-ancestors 'none'; base-uri 'none'; form-action 'self'</code></pre>
 
 <p>So an asset loaded from another host stops loading. A logo set to an external URL is the likely one. The app can no longer be embedded in a frame, and a form can post only back to the instance. Self-hosted assets are unaffected. An uploaded logo is served under a stricter policy of its own.</p>
 
+<p>The policy is the same in 1.3.0. An external logo address saved by an earlier release never displayed, because this policy blocked it, and 1.3.0 reads it as no logo. Upload the logo instead, under <strong>Admin → System → Branding</strong>. The logo accepts PNG, JPG and GIF files, and SVG is refused (see <a href="upgrading-1.3.0.html#svg-logo">SVG logos are refused</a>).</p>
+
 <h2 id="webhooks">Webhook targets on private addresses are refused</h2>
 
-<p>A webhook target on an internal address is refused. That covers loopback, private ranges (RFC 1918 and IPv6 unique-local), link-local, multicast and the unspecified address. It also covers carrier-grade NAT (<code>100.64.0.0/10</code>), IETF protocol assignments (<code>192.0.0.0/24</code>), benchmarking (<code>198.18.0.0/15</code>), reserved space (<code>240.0.0.0/4</code>) and NAT64 (<code>64:ff9b::/96</code>). IPv4-mapped IPv6 addresses are unwrapped first, so they cannot be used to get past the check.</p>
+<p>A webhook target on an internal address is refused. That covers loopback, private ranges (RFC 1918 and IPv6 unique-local), link-local, multicast and the unspecified address. It also covers carrier-grade NAT (<code>100.64.0.0/10</code>), IETF protocol assignments (<code>192.0.0.0/24</code>), benchmarking (<code>198.18.0.0/15</code>), reserved space (<code>240.0.0.0/4</code>) and NAT64 (<code>64:ff9b::/96</code>). IPv4-mapped IPv6 addresses are unwrapped first, so they cannot be used to get past the check. 1.3.0 also refuses <code>0.0.0.0/8</code>, 6to4 (<code>2002::/16</code>) and Teredo (<code>2001::/32</code>), because they can carry a loopback or private IPv4 address.</p>
 
-<p>Saving a new webhook on one of those addresses is refused with a visible error. Delivery checks again at the moment it connects, so a hostname that resolves to a private address, a redirect to one, and DNS rebinding are all caught as well.</p>
+<p>Saving a new webhook on one of those addresses is refused with <code>400 invalid_url</code>. (1.2.0 checked only when a webhook was created. From 1.3.0 a change to an existing webhook's address is checked as well.) Delivery checks again at the moment it connects, so a hostname that resolves to a private address, a redirect to one, and DNS rebinding are all caught as well.</p>
 
 <div class="callout callout-warn">
-  <p><strong>The quiet part is your existing hooks.</strong> A hook that points at something on your own network, such as an internal n8n or a Mattermost on the same LAN, stops being delivered on upgrade. Nothing in the admin interface shows the failure, and no delivery record is kept. Check your webhook targets before upgrading. Move them to an address the server reaches over the public network, or put a proxy in front of them.</p>
+  <p><strong>The quiet part is your existing hooks.</strong> A hook that points at something on your own network, such as an internal n8n or a Mattermost on the same LAN, stops being delivered on upgrade. In 1.2.0 nothing in the admin interface shows the failure, and no delivery record is kept. Check your webhook targets before upgrading. Move them to an address the server reaches over the public network, or put a proxy in front of them.</p>
+
+  <p>From 1.3.0 the failure is visible: the <strong>Webhooks</strong> page shows <code>Failing · blocked address</code> in the <strong>Last delivery</strong> column, and <strong>History</strong> lists the last 25 deliveries. A delivery to a blocked address is not retried.</p>
 </div>
 
 <p>SAML metadata and OIDC discovery are deliberately not subject to this rule, since a self-hosted identity provider on a private network is normal.</p>
@@ -276,11 +286,11 @@ cd docker
 docker compose up -d --build</code></pre>
     Migrations run automatically on startup, before the server accepts traffic.
   </li>
-  <li><strong>Sign in as an administrator</strong> — your old session is gone — and re-issue the credentials showing <code>None</code>.</li>
+  <li><strong>Sign in as an administrator</strong> — your old session is gone — and re-issue the credentials showing <code>None</code> in the scopes column.</li>
   <li><strong>Tell your users</strong> that notification emails now link to the ticket instead of quoting it.</li>
 </ol>
 
-<p>For the general upgrade mechanics, including zero-downtime upgrades, see <a href="getting-started.html#upgrading">Getting Started → Upgrading</a>.</p>
+<p>These commands are for 1.2.0. To move to 1.3.0, follow <a href="getting-started.html#upgrading">Getting Started → Upgrading</a> and <a href="upgrading-1.3.0.html">Upgrading to 1.3.0</a>: 1.3.0 has its own build command, and a 1.2 server and a 1.3.0 server must not run side by side.</p>
 
 <div style="display:flex; justify-content:space-between; margin-top:3rem; padding-top:2rem; border-top:1px solid var(--border);">
   <a href="getting-started.html" class="btn btn-outline">← Getting Started</a>

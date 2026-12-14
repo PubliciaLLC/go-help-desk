@@ -4,17 +4,17 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Getting Started — Go Help Desk Docs</title>
-  <meta name="description" content="Deploy Go Help Desk in minutes by pulling the published image with Docker Compose. Covers configuration, first-run setup, upgrading and building from source." />
+  <meta name="description" content="Install Go Help Desk with Docker Compose. Covers building from source, configuration, the secrets to back up, first-run setup, getting back in when locked out, and upgrading." />
   <link rel="canonical" href="https://gohelpdesk.org/docs/getting-started.html" />
   <meta property="og:site_name" content="Go Help Desk" />
   <meta property="og:type" content="article" />
   <meta property="og:url" content="https://gohelpdesk.org/docs/getting-started.html" />
   <meta property="og:title" content="Getting Started — Go Help Desk Docs" />
-  <meta property="og:description" content="Deploy Go Help Desk in minutes by pulling the published image with Docker Compose. Covers configuration, first-run setup, upgrading and building from source." />
+  <meta property="og:description" content="Install Go Help Desk with Docker Compose. Covers building from source, configuration, the secrets to back up, first-run setup, getting back in when locked out, and upgrading." />
   <meta name="twitter:card" content="summary" />
   <meta name="twitter:site" content="@go_help_desk" />
   <meta name="twitter:title" content="Getting Started — Go Help Desk Docs" />
-  <meta name="twitter:description" content="Deploy Go Help Desk in minutes by pulling the published image with Docker Compose. Covers configuration, first-run setup, upgrading and building from source." />
+  <meta name="twitter:description" content="Install Go Help Desk with Docker Compose. Covers building from source, configuration, the secrets to back up, first-run setup, getting back in when locked out, and upgrading." />
   <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
   <link rel="stylesheet" href="../style.css" />
   <script type="application/ld+json">
@@ -22,7 +22,7 @@
     "@context": "https://schema.org",
     "@type": "TechArticle",
     "headline": "Getting Started",
-    "description": "Deploy Go Help Desk in minutes by pulling the published image with Docker Compose. Covers configuration, first-run setup, upgrading and building from source.",
+    "description": "Install Go Help Desk with Docker Compose. Covers building from source, configuration, the secrets to back up, first-run setup, getting back in when locked out, and upgrading.",
     "url": "https://gohelpdesk.org/docs/getting-started.html",
     "author": { "@type": "Organization", "name": "PubliciaLLC", "url": "https://github.com/PubliciaLLC" },
     "publisher": { "@type": "Organization", "name": "Go Help Desk", "url": "https://gohelpdesk.org" },
@@ -75,6 +75,7 @@
       <li><a href="#build-from-source">Build from Source</a></li>
       <li><a href="#pin-version">Pinning a Version</a></li>
       <li><a href="#configuration">Configuration</a></li>
+      <li><a href="#secrets-at-rest">Secrets at Rest</a></li>
       <li><a href="#first-run">First-Run Setup</a></li>
       <li><a href="#locked-out">Locked Out?</a></li>
       <li><a href="#upgrading">Upgrading</a></li>
@@ -121,14 +122,16 @@
 <main class="docs-content">
 
 <h1 class="docs-page-title" id="introduction">Getting Started</h1>
-<p class="docs-page-sub">Deploy Go Help Desk with Docker Compose in under five minutes.</p>
+<p class="docs-page-sub">Install Go Help Desk with Docker Compose, configure it, and finish first-run setup.</p>
 
 <p>Go Help Desk is distributed as a single Go binary with the React frontend embedded — there is nothing to install or serve beyond the binary and a PostgreSQL database. The Docker Compose stack in <code>docker/</code> sets both up with a single command.</p>
 
 <div class="callout callout-note">
   <p><strong>New in 1.3.0.</strong></p>
   <ul>
-    <li>Published images for amd64 and arm64. <code>docker compose up -d</code> pulls them. Building from source is still supported.</li>
+    <li>Release images are built for amd64 and arm64, and the Compose file pulls <code>ghcr.io/publiciallc/go-help-desk:1.3.0</code>. <strong>That image is not published yet</strong>, so until it is, build from source. See <a href="#quick-start">Quick start</a>.</li>
+    <li><code>BASE_URL</code> must be exactly the address people type in the browser, or every browser write, sign-in included, is refused. See <a href="#config-required">Required</a>.</li>
+    <li>Stored secrets (webhook signing secrets, the SAML key, the OIDC client secret, reputation keys and authenticator-app secrets) are sealed under <code>SESSION_SECRET</code>. Back it up apart from the database, and do not change it without the rotate command. See <a href="#secrets-at-rest">Secrets at rest</a>.</li>
     <li>Virus scanning is opt-in in Docker Compose. See <a href="#virus-scanning">Virus scanning</a>.</li>
     <li>Setup also asks for the first category, so a new instance can file a ticket.</li>
     <li>Example secrets are reported as insecure at startup and in an administrator's warning banner. <code>JWT_SECRET</code> is optional.</li>
@@ -141,24 +144,29 @@
 
 <h3>Architecture overview</h3>
 <ul>
-  <li><strong>Binary</strong>: a single Go executable that serves the REST API at <code>/api/</code>, the MCP server at <code>/mcp</code>, and the React SPA at <code>/</code>.</li>
+  <li><strong>Binary</strong>: a single Go executable that serves the REST API at <code>/api/</code>, the MCP server at <code>/mcp</code>, the sign-in endpoints that connected AI assistants use at <code>/oauth/</code> and <code>/.well-known/</code>, and the React SPA at <code>/</code>.</li>
   <li><strong>Frontend</strong>: compiled at build time and embedded in the binary via <code>go:embed</code>. No Node.js in production.</li>
   <li><strong>Database</strong>: PostgreSQL. Schema migrations run automatically on every startup before accepting traffic.</li>
-  <li><strong>Plugins</strong>: a plugin system is planned for v2. Plugins cannot be installed in 1.3.0.</li>
-  <li><strong>Image</strong>: published to <code>ghcr.io/publiciallc/go-help-desk</code> for amd64 and arm64.</li>
+  <li><strong>Plugins</strong>: the plugin system does not run anything in 1.3.0. No plugin is loaded, installing one answers <code>501</code>, and the admin plugin list is always empty. It is planned for v2.</li>
+  <li><strong>Image</strong>: the release workflow builds <code>ghcr.io/publiciallc/go-help-desk</code> for amd64 and arm64. The <code>1.3.0</code> tag is not published yet, so build from source for now.</li>
 </ul>
 
 
 <h2 id="quick-start">Quick start</h2>
 
-<p><strong>What CI tested:</strong> CI builds the image and runs it with <code>docker run</code> on GitHub's <code>ubuntu-latest</code> runners (Ubuntu 24.04) with Docker Engine 28.0.4, and starts its test database with <code>docker compose</code> (Docker Compose v2.38.2). Those are the versions in the CI run of 13 October 2026. CI does not start <code>docker/docker-compose.yml</code> itself, and no other Docker or Compose version was tested. The commands below use <code>docker compose</code>, not the old <code>docker-compose</code> binary.</p>
+<div class="callout callout-warn">
+  <p><strong>The 1.3.0 image is not published yet.</strong> <code>docker/docker-compose.yml</code> names <code>ghcr.io/publiciallc/go-help-desk:1.3.0</code>, so <code>docker compose up -d</code> has nothing to pull until that image exists. Until then, build the image from source with the command in step 3. The pull command is the one to use once the image is published.</p>
+</div>
+
+<p><strong>What was tested:</strong> CI builds the image on amd64 and arm64 runners and runs it with <code>docker run</code> against a PostgreSQL container, and starts its test database with <code>docker compose</code> (<code>docker/docker-compose.test.yml</code>). CI does not start <code>docker/docker-compose.yml</code> itself. The build-from-source command in step 3 was run on arm64 while this release was prepared. The commands on this page use <code>docker compose</code>, not the old <code>docker-compose</code> binary.</p>
 
 <div class="step">
   <div class="step-num">1</div>
   <div class="step-body">
     <h4>Get the Compose file</h4>
-    <pre><code>git clone https://github.com/PubliciaLLC/go-help-desk
+    <pre><code>git clone --branch v1.3.0-beta https://github.com/PubliciaLLC/go-help-desk
 cd go-help-desk/docker</code></pre>
+    <p>The repository's default branch (<code>main</code>) can be behind the release and has no <code>docker-compose.build.yml</code>, so do not build from a plain clone. <code>v1.3.0-beta</code> is the branch that holds 1.3.0 today. Once the <code>v1.3.0</code> tag exists, use <code>--branch v1.3.0</code> instead.</p>
   </div>
 </div>
 
@@ -167,10 +175,10 @@ cd go-help-desk/docker</code></pre>
   <div class="step-body">
     <h4>Create your environment file</h4>
     <pre><code>cp .env.example .env</code></pre>
-    <p>Open <code>.env</code> and set <code>SESSION_SECRET</code>. Set <code>BASE_URL</code> as well if you will not reach the instance at <code>http://localhost:8080</code>; behind a reverse proxy it must be the public <code>https</code> address (see <a href="#reverse-proxy">Behind a reverse proxy</a>). Generate a secure secret with <code>openssl rand -base64 32</code>.</p>
+    <p>Open <code>.env</code> and set <code>SESSION_SECRET</code>. Set <code>BASE_URL</code> as well if you will not reach the instance at <code>http://localhost:8080</code>. <code>BASE_URL</code> must be exactly what the browser's address bar shows (scheme, host and port), or sign-in and setup are refused with <code>403 origin_not_allowed</code>. Behind a reverse proxy it is the public <code>https</code> address (see <a href="#reverse-proxy">Behind a reverse proxy</a>). Generate a secure secret with <code>openssl rand -base64 32</code>.</p>
     <pre><code>BASE_URL=http://localhost:8080
 SESSION_SECRET=&lt;at-least-32-random-chars&gt;</code></pre>
-    <p>Compose refuses to start until <code>SESSION_SECRET</code> is set. <code>JWT_SECRET</code> is optional: when it is unset, or under 32 bytes, the server generates a key once, stores it in the database and uses it. See <a href="#config-jwt">JWT signing key</a>. The example <code>SESSION_SECRET</code> in <code>.env.example</code> lets the server start, but it is reported as insecure at startup and in an administrator's warning banner until you replace it.</p>
+    <p><strong>Keep a copy of <code>SESSION_SECRET</code> somewhere other than the database backup.</strong> Stored secrets are sealed under it, so a restore needs the same value (see <a href="#secrets-at-rest">Secrets at rest</a>). Compose refuses to start until <code>SESSION_SECRET</code> is set. <code>JWT_SECRET</code> is optional: when it is unset, or under 32 bytes, the server generates a key once, stores it in the database and uses it. See <a href="#config-jwt">JWT signing key</a>. The example <code>SESSION_SECRET</code> in <code>.env.example</code> lets the server start, but it is reported as insecure at startup and in an administrator's warning banner until you replace it.</p>
   </div>
 </div>
 
@@ -178,8 +186,11 @@ SESSION_SECRET=&lt;at-least-32-random-chars&gt;</code></pre>
   <div class="step-num">3</div>
   <div class="step-body">
     <h4>Start the stack</h4>
+    <p>From the <code>docker</code> directory, build the image from the source you cloned and start the stack. This is the command that works today, from the checkout in step 1:</p>
+    <pre><code>docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build</code></pre>
+    <p>It needs Docker Buildx; see <a href="#build-from-source">Building from source</a>. Once the <code>1.3.0</code> image is published, this pulls it instead and compiles nothing on your machine:</p>
     <pre><code>docker compose up -d</code></pre>
-    <p>This pulls a published image. Nothing is compiled on your machine, and one image name covers both Intel and ARM, including Apple Silicon, because the Docker client picks the right architecture for you. Docker also starts PostgreSQL. Migrations run automatically before the app begins serving traffic. <span class="badge-new">New in 1.3.0</span> A short <code>attachments-init</code> container runs first. It creates <code>docker/data/attachments</code> if it is missing and gives it to uid 100 and gid 101, the user the app runs as, but only when it is not already theirs. It then exits. <code>docker compose ps -a</code> shows it as <em>Exited (0)</em>, which is normal. Wait until the health check answers:</p>
+    <p>One image name covers both Intel and ARM, including Apple Silicon, because the Docker client picks the right architecture for you. Either way Docker also starts PostgreSQL, and migrations run automatically before the app begins serving traffic. <span class="badge-new">New in 1.3.0</span> A short <code>attachments-init</code> container runs first. It creates <code>docker/data/attachments</code> if it is missing and gives it to uid 100 and gid 101, the user the app runs as, but only when it is not already theirs. It then exits. <code>docker compose ps -a</code> shows it as <em>Exited (0)</em>, which is normal. Wait until the health check answers:</p>
     <pre><code>curl http://localhost:8080/health
 # → {"status":"ok"}</code></pre>
   </div>
@@ -189,16 +200,16 @@ SESSION_SECRET=&lt;at-least-32-random-chars&gt;</code></pre>
   <div class="step-num">4</div>
   <div class="step-body">
     <h4>Open the app and complete setup</h4>
-    <p>Navigate to <code>http://localhost:8080</code>. On a fresh database the app redirects to <code>/setup</code>, where you enter a name, email address, and password to create the first admin account, and the name of the first category. The setup page is permanently disabled once any user exists, and it cannot be reached again.</p>
+    <p>Navigate to the address you set as <code>BASE_URL</code> (<code>http://localhost:8080</code> by default). On a fresh database the app redirects to <code>/setup</code>, where you enter a full name, email address and password (twice) to create the first admin account, and the name of the first category. If you set <code>SETUP_TOKEN</code>, the form also asks for a <em>Setup token</em>. The setup page is permanently disabled once any user exists, and it cannot be reached again.</p>
   </div>
 </div>
 
 <div class="callout callout-note">
-  <p><strong>Data persistence.</strong> Postgres data is stored in <code>docker/data/postgres/</code> and file attachments in <code>docker/data/attachments/</code> (owned by uid 100 and gid 101, which Compose sets for you). When virus scanning is enabled, the ClamAV signature database is stored in <code>docker/data/clamav/</code>. These directories are gitignored and survive container restarts and rebuilds.</p>
+  <p><strong>Data persistence.</strong> Postgres data is stored in <code>docker/data/postgres/</code> and file attachments in <code>docker/data/attachments/</code> (owned by uid 100 and gid 101, which Compose sets for you). When virus scanning is enabled, the ClamAV signature database is stored in <code>docker/data/clamav/</code>. These directories are gitignored and survive container restarts and rebuilds. A backup of <code>docker/data/postgres/</code> or a <code>pg_dump</code> holds stored secrets only as ciphertext; keep <code>SESSION_SECRET</code> separately (see <a href="#secrets-at-rest">Secrets at rest</a>).</p>
 </div>
 
 <div class="callout callout-note">
-  <p><strong>Uploads refused on a fresh Linux install?</strong> <span class="badge-new">New in 1.3.0</span> On a fresh Linux host Docker creates <code>docker/data/attachments</code> owned by <code>root</code>, which the app cannot write to, so every upload was refused with <code>503 attachments_unavailable</code> and administrators saw an <em>Attachment uploads are disabled</em> banner. The <code>attachments-init</code> container now corrects that before the app starts. A 1.2 install keeps the owner it already had, so there is nothing to do there. If an existing install has the problem, running the 1.3.0 Compose file (<code>docker compose up -d</code>) fixes the owner the same way, because <code>attachments-init</code> changes any owner that is not 100:101. To fix it without restarting, run this from the repository root (the directory that holds <code>docker</code>) and upload again:</p>
+  <p><strong>Uploads refused on a fresh Linux install?</strong> <span class="badge-new">New in 1.3.0</span> On a fresh Linux host Docker creates <code>docker/data/attachments</code> owned by <code>root</code>, which the app cannot write to, so every upload was refused with <code>503 attachments_unavailable</code> and administrators saw an <em>Attachment uploads are disabled</em> banner. The <code>attachments-init</code> container now corrects that before the app starts. A 1.2 install keeps the owner it already had, so there is nothing to do there. If an existing install has the problem, starting the stack again with the 1.3.0 Compose file (the command in step 3) fixes the owner the same way, because <code>attachments-init</code> changes any owner that is not 100:101. To fix it without restarting, run this from the repository root (the directory that holds <code>docker</code>) and upload again:</p>
   <pre><code>sudo chown -R 100:101 docker/data/attachments</code></pre>
 </div>
 
@@ -211,15 +222,17 @@ SESSION_SECRET=&lt;at-least-32-random-chars&gt;</code></pre>
 <pre><code>CLAMAV_ADDR=tcp://clamav:3310
 COMPOSE_PROFILES=antivirus</code></pre>
 <p>The second line starts a ClamAV container, which downloads its signature database (about 300 MB) on first start. Until that finishes the scanner is unreachable, and once an address is set, uploads are refused with <code>503</code> while it is unreachable. The <code>clamav/clamav</code> image is published for amd64 only, so on Apple Silicon it runs under emulation. See <a href="#config-scanning">Virus scanning (ClamAV)</a> for the settings.</p>
-<p>If you skip this, administrators of an instance that already holds attachments see an amber <em>Attachments are not being scanned</em> banner until they choose a scan policy or set a scanner address. Choosing <em>Do not scan</em> under <em>Admin → System → File Attachments → Malware scanning</em> clears it.</p>
+<p>If you skip this, administrators of an instance that already holds attachments see an amber <em>Attachments are not being scanned</em> banner until they choose a scan policy or set a scanner address. Choosing <em>Do not scan</em> in the <em>Scan attachments for malware</em> list under <em>Admin → System → File Attachments → Malware scanning</em> clears it.</p>
 <p>No clamd change is needed with the shipped image. An older or tuned clamd must allow the per-file upload limit (<code>attachment_max_mb</code>, 25 MB by default; see <a href="attachment-security.html#attach-settings">Attachment Security</a>).</p>
 
 
 <h2 id="build-from-source">Building from source</h2>
 
-<p>Building the image yourself is fully supported and is not a fallback. Some people self-host precisely so that they can run what they built rather than an image somebody else produced. From the <code>docker</code> directory:</p>
+<p>Building the image yourself is fully supported and is not a fallback. Some people self-host precisely so that they can run what they built rather than an image somebody else produced. The image is built from the source you have checked out, so check out the version you want to run before you build. From the <code>docker</code> directory:</p>
 
 <pre><code>docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build</code></pre>
+
+<p>The built image is tagged <code>ghcr.io/publiciallc/go-help-desk:${GHD_VERSION:-1.3.0}</code>, the same name the Compose file uses, so the build replaces the pull. This is the path to use while the <code>1.3.0</code> image is unpublished. To rebuild after an update, run the same command again.</p>
 
 <p><strong>This path requires Docker Buildx.</strong> It cross-compiles for your host's real architecture rather than emulating it, and that needs the <code>docker buildx</code> CLI plugin. Without it, Compose falls back to the classic builder, which does not set <code>$BUILDPLATFORM</code>, and the Dockerfile then has no correct platform to build for (see <a href="https://github.com/PubliciaLLC/go-help-desk/issues/297">#297</a> and <a href="https://github.com/PubliciaLLC/go-help-desk/pull/301">#301</a>). Docker Desktop ships Buildx. Colima and some Linux installations do not. If <code>docker buildx version</code> fails, install it. On macOS with Homebrew, including Colima:</p>
 
@@ -232,9 +245,10 @@ ln -sfn "$(brew --prefix)/opt/docker-buildx/bin/docker-buildx" ~/.docker/cli-plu
 
 <h2 id="pin-version">Pinning a version</h2>
 
-<p><code>docker compose up -d</code> runs the version pinned in <code>docker-compose.yml</code>. To run a different one, set <code>GHD_VERSION</code> in <code>docker/.env</code>:</p>
+<p><code>docker compose up -d</code> runs the version pinned in <code>docker-compose.yml</code>, which is <code>1.3.0</code>. To run a different one, set <code>GHD_VERSION</code> in <code>docker/.env</code>. When you build from source, <code>GHD_VERSION</code> is only the name the built image gets.</p>
 
 <pre><code>GHD_VERSION=1.3.0</code></pre>
+<p>Set it to a version that has been published. The <code>1.3.0</code> tag is not published yet.</p>
 
 <p>Released versions are published as <code>1.3.0</code> and <code>1.3</code>, and the newest stable release is also <code>latest</code>. A prerelease is published under its exact name only, such as <code>1.4.0-beta</code>, and never moves <code>latest</code>, so following <code>latest</code> will not put you on a beta. Images live at <a href="https://github.com/PubliciaLLC/go-help-desk/pkgs/container/go-help-desk">ghcr.io/publiciallc/go-help-desk</a>.</p>
 
@@ -246,8 +260,8 @@ ln -sfn "$(brew --prefix)/opt/docker-buildx/bin/docker-buildx" ~/.docker/cli-plu
 <p>Configuration is read from environment variables at startup. Variables marked <strong>required</strong> cause the server to exit with an error if unset or empty.</p>
 
 <ul>
-  <li>Environment variables control infrastructure. Feature switches (SAML, OIDC, MFA, SLA, guest submission, signup) and branding are managed on the pages under <em>Admin → System</em> (Authentication, Features, Guest Access and Branding) and stored in the database.</li>
-  <li>Changing an auth-related setting requires a signed-in administrator. An API key cannot, whatever scopes it holds.</li>
+  <li>Environment variables control infrastructure. Sign-in methods (SAML, OIDC), the second-step setting, signup, guest submission, SLA tracking and branding are managed on the pages under <em>Admin → System</em> (Authentication, Features, Guest Access and Branding) and stored in the database.</li>
+  <li>Changing a setting requires a signed-in administrator. An API key cannot, whatever scopes it holds.</li>
   <li>Variables are read once, at startup. After you change <code>.env</code>, run <code>docker compose up -d</code> again.</li>
 </ul>
 
@@ -256,10 +270,26 @@ ln -sfn "$(brew --prefix)/opt/docker-buildx/bin/docker-buildx" ~/.docker/cli-plu
   <thead><tr><th>Variable</th><th>Default</th><th>Description</th></tr></thead>
   <tbody>
     <tr><td><code>DATABASE_URL</code></td><td>required</td><td>PostgreSQL connection string, for example <code>postgres://user:pass@host:5432/db?sslmode=disable</code>. Migrations run against this database at every start, before the server accepts traffic.</td></tr>
-    <tr><td><code>BASE_URL</code></td><td>required</td><td>Public URL of the instance, for example <code>https://helpdesk.example.com</code>. Write it without a trailing slash; some uses (the OIDC redirect, SAML and passkeys) take it as written. Used in email and guest links, in the SAML and passkey settings, and as the default OIDC redirect (<code>{BASE_URL}/api/v1/auth/oidc/callback</code>). Passkeys work only when the host is a domain name such as <code>helpdesk.example.com</code>, or <code>localhost</code>. With an IP address or a single-word host such as <code>http://helpdesk:8080</code>, the server still starts but passkeys are turned off, and administrators see a banner saying so. The MCP endpoints refuse a request whose <code>Origin</code> header is not this URL's origin.</td></tr>
-    <tr><td><code>SESSION_SECRET</code></td><td>required</td><td>At least 32 characters, or the server refuses to start. Signs and encrypts session cookies. Changing it signs everyone out. Generate one with <code>openssl rand -base64 32</code>.</td></tr>
+    <tr><td><code>BASE_URL</code></td><td>required</td><td>Public URL of the instance, for example <code>https://helpdesk.example.com</code>. <strong>It must be exactly the address people type in the browser: scheme, host and port, character for character.</strong> Every browser write whose origin is not <code>BASE_URL</code>'s origin is refused, sign-in and first-run setup included, with <code>403 origin_not_allowed</code>, and the message names both addresses. Behind a TLS proxy it is the <code>https</code> address, whatever the proxy speaks to the app. A proxy must pass the browser's <code>Origin</code> header through unchanged. An <code>https</code> value also sends <code>Strict-Transport-Security</code> for a year, so a browser that has seen it cannot go back to plain <code>http</code> on that host. Write it without a trailing slash; some uses (the OIDC redirect, SAML and passkeys) take it as written. Used in email and guest links, in the SAML and passkey settings, and as the default OIDC redirect (<code>{BASE_URL}/api/v1/auth/oidc/callback</code>). Passkeys work only when the host is a domain name such as <code>helpdesk.example.com</code>, or <code>localhost</code>. With an IP address or a single-word host such as <code>http://helpdesk:8080</code>, the server still starts but passkeys are turned off, and administrators see a banner saying so.</td></tr>
+    <tr><td><code>SESSION_SECRET</code></td><td>required</td><td>At least 32 characters, or the server refuses to start. Signs and encrypts session cookies, and is the key the stored secrets are sealed under. <strong>Back it up apart from the database.</strong> Once any secret is stored, a server started with a different value refuses to start; change it only with <code>rotate-secrets</code> (see <a href="#secrets-at-rest">Secrets at rest</a>). Generate one with <code>openssl rand -base64 32</code>.</td></tr>
   </tbody>
 </table>
+
+<h3 id="secrets-at-rest">Secrets at rest: back up <code>SESSION_SECRET</code></h3>
+<p><span class="badge-new">New in 1.3.0</span> The server seals the secrets it must hold in clear under a key derived from <code>SESSION_SECRET</code>: webhook signing secrets, the SAML key, the OIDC client secret, the reputation keys and authenticator-app (TOTP) secrets. The first 1.3.0 start seals the values already stored. A database backup then holds only ciphertext, and a restore needs the same <code>SESSION_SECRET</code>.</p>
+<ul>
+  <li><strong>Back up <code>SESSION_SECRET</code> apart from the database.</strong> Keep it where you keep your other secrets, not in the same backup as the database.</li>
+  <li><strong>A different <code>SESSION_SECRET</code> stops the server from starting</strong> once any secret is stored. The error names the two key ids, and nothing is written. A fresh install, or one with no secret stored, is not affected: the server re-keys its check and logs a warning.</li>
+  <li><strong>To change it on purpose,</strong> stop every replica, then run <code>server rotate-secrets --confirm</code> with <code>SESSION_SECRET</code> set to the new value and <code>SESSION_SECRET_PREVIOUS</code> to the old one. Start the replicas with the new value and remove <code>SESSION_SECRET_PREVIOUS</code>. The command refuses while a server is connected to the database. Without <code>--confirm</code> it only reports what it would change.</li>
+  <li><strong>If the old value is lost,</strong> run <code>server adopt-secrets-key</code> (also with <code>--confirm</code> to make the change). It lists what it would discard, then discards only what cannot be read. A webhook whose secret is lost is disabled and needs a new secret, SAML, OIDC and the reputation keys are cleared or switched off and must be entered again, and people with an authenticator app must enrol again.</li>
+  <li><strong>To change it to sign everyone out</strong> (after an incident, say), use the per-account controls or <code>rotate-secrets</code>, which keeps the stored secrets readable. Changing the value alone no longer works for that once a secret is stored: the server refuses to start.</li>
+  <li><code>server unseal-secrets --confirm</code> writes every secret back as plaintext. It exists for rolling back to 1.2.0; see <a href="upgrading-1.3.0.html#rollback">Rolling back to 1.2.0</a>.</li>
+</ul>
+<p>Run these commands in a one-off container, with the app stopped, from the <code>docker</code> directory. For example:</p>
+<pre><code>docker compose stop app
+docker compose run --rm -e SESSION_SECRET=&lt;new&gt; -e SESSION_SECRET_PREVIOUS=&lt;old&gt; app rotate-secrets --confirm
+docker compose up -d</code></pre>
+<p>Put the new value in <code>docker/.env</code> before the last command. The commands change nothing without <code>--confirm</code>, so run each one first without it to read the report. The JWT signing key (next section) is not one of the sealed secrets.</p>
 
 <h3 id="config-jwt">JWT signing key (optional)</h3>
 <table class="param-table">
@@ -281,11 +311,11 @@ ln -sfn "$(brew --prefix)/opt/docker-buildx/bin/docker-buildx" ~/.docker/cli-plu
     <tr><td><code>HTTP_PORT</code></td><td><code>8080</code></td><td>TCP port the HTTP server listens on. The shipped Compose file fixes it at 8080. Change it when running a bare-metal install behind a reverse proxy that handles TLS.</td></tr>
     <tr><td><code>ATTACHMENT_DIR</code></td><td><code>/data/attachments</code></td><td>Filesystem path where uploaded files and the uploaded logo are stored. Must be writable by the application user, which is <code>ghd</code> (uid 100, gid 101) in the image. The Compose file fixes the owner of <code>docker/data/attachments</code> for you (<code>attachments-init</code>, see Step 3); without Compose, run <code>chown -R 100:101 /path/to/attachments</code>. At startup the server creates the directory and its <code>tickets</code> subfolder, where uploads are written, if they are missing, then writes a byte to a small test file in each and removes it. If that fails, it logs a warning, administrators see an <em>Attachment uploads are disabled</em> banner, and every upload (staff, requester and guest) is refused with <code>503 attachments_unavailable</code> until the directory is fixed. Everything else keeps running, and stored attachments can still be downloaded while the directory is readable. The check repeats on each upload, so no restart is needed after a fix. The shipped Compose file does not pass this variable, so the app uses the default <code>/data/attachments</code>, which is where Compose mounts <code>docker/data/attachments</code>. A value in <code>.env</code> has no effect.</td></tr>
     <tr><td><code>LOG_LEVEL</code></td><td><code>info</code></td><td><code>debug</code>, <code>info</code>, <code>warn</code> or <code>error</code>. An unrecognised value is logged as a warning and <code>info</code> is used. Logs are JSON, written to stdout.</td></tr>
-    <tr><td><code>AUTH_RATE_LIMIT_PER_MINUTE</code></td><td><code>10</code></td><td>Failed password attempts allowed per account (keyed on the email address) per minute before the server answers <code>429</code>. Wrong current passwords on the change-password route are counted the same way, separately. Signup attempts from one source address are limited by the same number. <code>0</code> disables the limit everywhere it is used: sign-in, change-password and signup, and also guest submission, guest link resends, forgotten-password requests and reset-password submits, which share it. Counters are kept in the database, so a restart does not clear them and replicas share one budget. TOTP verification has its own budget, which is not configurable. The shipped Compose file passes this variable through (default <code>10</code>).</td></tr>
-    <tr><td><code>TRUSTED_PROXIES</code></td><td>empty</td><td>A comma-separated list of addresses and CIDR ranges of <strong>your own</strong> reverse proxies, such as <code>10.0.0.1,192.0.2.0/28</code>. When the connecting address is in the list, the client's address is read from <code>X-Forwarded-For</code>, and every address-keyed limit counts real clients, including the <a href="authentication.html#auth-connected-apps">connected apps</a> limits. List only your own proxies. An invalid entry stops the server at start. Empty, every visitor behind a proxy shares one set of limits.</td></tr>
+    <tr><td><code>AUTH_RATE_LIMIT_PER_MINUTE</code></td><td><code>10</code></td><td>Failed password attempts allowed per account (keyed on the email address) per minute before the server answers <code>429</code>. Wrong current passwords on the change-password route are counted the same way, separately. Signup attempts from one source address are limited by the same number. <code>0</code> disables the limit everywhere it is used: sign-in, change-password and signup, and also guest submission, guest link resends, forgotten-password requests and reset-password submits, which share it. Counters are kept in the database, so a restart does not clear them and replicas share one budget. TOTP verification has its own budget, which is not configurable. A negative value stops the server at start. The shipped Compose file passes this variable through (default <code>10</code>).</td></tr>
+    <tr><td><code>TRUSTED_PROXIES</code></td><td>empty</td><td>A comma-separated list of addresses and CIDR ranges of <strong>your own</strong> reverse proxies, such as <code>10.0.0.1,192.0.2.0/28</code>. When the connecting address is in the list, the client's address is read from <code>X-Forwarded-For</code>, and every address-keyed limit counts real clients, including the <a href="authentication.html#auth-connected-apps">connected apps</a> limits. List only your own proxies. An invalid entry stops the server at start. Empty, every visitor behind a proxy shares one set of limits, and administrators see a notice saying so when requests to the AI assistant sign-in addresses arrive from a private address. The shipped Compose file passes this variable through.</td></tr>
     <tr><td><code>OAUTH_RATE_LIMIT_PER_MINUTE</code></td><td><code>600</code></td><td>The most requests a minute <code>POST /oauth/token</code> accepts from one client address (one /64 for IPv6), for <a href="authentication.html#auth-connected-apps">connected apps</a>. <code>0</code> turns it off. A negative value stops the server at start. It needs <code>TRUSTED_PROXIES</code> behind a proxy.</td></tr>
     <tr><td><code>APP_ENV</code></td><td>—</td><td>Accepted and ignored: it has no effect in 1.3.0. If it is set, the server logs one line saying so. Use <code>LOG_LEVEL</code> for verbose logs.</td></tr>
-    <tr><td><code>ACTOR_RATE_LIMIT_PER_MINUTE</code></td><td><code>300</code></td><td>The most writes (every method except <code>GET</code>, <code>HEAD</code> and <code>OPTIONS</code>) and MCP calls one account may make in a minute, however they arrive: a browser session, API keys, OAuth clients or connected apps all spend the same budget, so twenty keys are not twenty budgets. <strong>A bulk script that writes more than 300 times a minute through one account needs it raised, or set to <code>0</code>, which turns the limit off.</strong> A negative value stops the server at start.</td></tr>
+    <tr><td><code>ACTOR_RATE_LIMIT_PER_MINUTE</code></td><td><code>300</code></td><td>The most writes (every method except <code>GET</code>, <code>HEAD</code> and <code>OPTIONS</code>) and MCP calls one account may make in a minute, in one of two budgets of this size: one for the person's browser session, and one shared by all their API keys, OAuth clients and connected apps, so twenty keys are not twenty budgets. The split means a leaked key cannot stop its owner from signing out or revoking it. <strong>A bulk script that writes more than 300 times a minute through one account needs it raised, or set to <code>0</code>, which turns the limit off.</strong> A negative value stops the server at start. The shipped Compose file passes this variable through.</td></tr>
     <tr><td><code>SETUP_TOKEN</code></td><td>empty</td><td>Optional. When set, <code>POST /api/v1/setup</code> needs the same value in <code>setup_token</code> and the setup page asks for it, so a stranger who reaches the port first cannot become the administrator. <strong>It must be at least 16 characters</strong> (for example the output of <code>openssl rand -hex 24</code>), or the server refuses to start. A script that creates the first administrator must send it. Empty, whoever reaches the port first becomes the administrator, so finish setup before you expose an unconfigured instance.</td></tr>
     <tr><td><code>AUTH_THROTTLE_DELAY</code></td><td><code>1s</code></td><td>Once an account has used its <code>AUTH_RATE_LIMIT_PER_MINUTE</code> budget, each further login for it waits this long before the password is checked, one at a time. That slows a script guessing one password after another. It does not stop an attacker using many parallel connections, which a second factor does. A correct password still works. A duration such as <code>500ms</code>, <code>1s</code> or <code>1m</code>. <code>0</code> is refused at startup: the server will not start with the delay switched off. <code>AUTH_RATE_LIMIT_PER_MINUTE=0</code> turns off the limit that starts the delay. The shipped Compose file passes this variable through (default <code>1s</code>).</td></tr>
   </tbody>
@@ -294,7 +324,7 @@ ln -sfn "$(brew --prefix)/opt/docker-buildx/bin/docker-buildx" ~/.docker/cli-plu
 <h3 id="config-email">Email (SMTP)</h3>
 <p>Email is sent only when <strong>both</strong> <code>SMTP_HOST</code> and <code>SMTP_FROM</code> are set. Without email, self-service signup cannot complete, and guests receive no link, so an administrator cannot turn on <em>Allow self-service signup</em> or <em>Guest submission</em> while email is off. If either was already on, it stays on and the admin panel warns. Setting only one of the two variables leaves email off, and the server log says so at startup. These variables are read at startup, so restart the server after changing them.</p>
 <p>Mail is queued in a database outbox and sent by a background worker. A failed send is tried eight times over a little more than an hour: the waits are 30 seconds, then 1, 2, 4, 8, 16 and 32 minutes. Webhooks use the same schedule.</p>
-<p>Encryption depends on the port and on whether <code>SMTP_PASSWORD</code> is set. Port 465 uses TLS from the first byte, and any other port must offer STARTTLS. With a password set, TLS is required and the send fails if the server does not offer it. Without a password, plain SMTP is allowed only to a loopback or private address (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, or IPv6 fc00::/7), and a public address needs TLS. If sends are failing, administrators see an <em>Email is not being delivered</em> banner with the latest error, and an <em>Email is not set up</em> banner while <code>SMTP_HOST</code> or <code>SMTP_FROM</code> is missing and signup or guest submission is switched on.</p>
+<p>Encryption depends on the port and on whether <code>SMTP_PASSWORD</code> is set. Port 465 uses TLS from the first byte, and any other port must offer STARTTLS. With a password set, TLS is required and the send fails if the server does not offer it. Without a password, plain SMTP is allowed only to a loopback or private address (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, or IPv6 fc00::/7), and a public address needs TLS. If <code>SMTP_USER</code> is set, plain SMTP is refused even to a private address. If sends are failing, administrators see an <em>Email is not being delivered</em> banner with the latest error, and an <em>Email is not set up</em> banner while <code>SMTP_HOST</code> or <code>SMTP_FROM</code> is missing and signup or guest submission is switched on.</p>
 <table class="param-table">
   <thead><tr><th>Variable</th><th>Default</th><th>Description</th></tr></thead>
   <tbody>
@@ -322,11 +352,11 @@ ln -sfn "$(brew --prefix)/opt/docker-buildx/bin/docker-buildx" ~/.docker/cli-plu
     <tr><td><code>SLA_ENABLED</code></td><td><code>false</code></td><td>Turns SLA tracking on at every start. It never turns it off. The switch is under <em>Admin → System → Features → SLA</em>, so this variable only lets an instance start with SLA tracking on.</td></tr>
   </tbody>
 </table>
-<p>Feature switches are set on the pages under <em>Admin → System</em> and stored in the database. Multi-factor authentication and signup are switched under <em>Authentication</em>, and guest submission (see <a href="tickets.html#tickets-create">Guest ticket submission</a>) under <em>Guest Access</em>. No environment variable controls SAML or OIDC. Configure them under <em>Admin → System → Authentication</em>, in the SAML and OIDC sections. See <a href="authentication.html#auth-saml">Authentication: SAML 2.0</a>.</p>
+<p>Feature switches are set on the pages under <em>Admin → System</em> and stored in the database. The second-step setting (<em>Require a second step</em>) and signup (<em>Allow self-service signup</em>) are under <em>Authentication</em>, and guest submission (see <a href="tickets.html#tickets-create">Guest ticket submission</a>) under <em>Guest Access</em>. No environment variable controls SAML or OIDC. Configure them under <em>Admin → System → Authentication</em>, in the SAML and OIDC sections. See <a href="authentication.html#auth-saml">Authentication: SAML 2.0</a>.</p>
 <p>The variables <code>MFA_ENABLED</code> and <code>GUEST_SUBMISSION_ENABLED</code> were removed in 1.3.0 because nothing read them. Setting them has no effect.</p>
 
 <h3 id="config-compose">With Docker Compose</h3>
-<p><code>.env</code> values reach the app only through the <code>environment</code> block of the <code>app</code> service in <code>docker-compose.yml</code>. The shipped file passes through <code>BASE_URL</code> (default <code>http://localhost:8080</code>), <code>SESSION_SECRET</code>, <code>JWT_SECRET</code>, <code>AUTH_RATE_LIMIT_PER_MINUTE</code> (default <code>10</code>), <code>AUTH_THROTTLE_DELAY</code> (default <code>1s</code>), <code>CLAMAV_ADDR</code>, <code>SMTP_HOST</code>, <code>SMTP_PORT</code>, <code>SMTP_USER</code>, <code>SMTP_PASSWORD</code>, <code>SMTP_FROM</code>, <code>SLA_ENABLED</code> and <code>LOG_LEVEL</code>, which is every variable on this page except four. <code>DATABASE_URL</code> and <code>HTTP_PORT</code> are fixed in the file, because they have to match the <code>db</code> service and the published port. <code>ATTACHMENT_DIR</code> is not passed at all, so the app uses its default, <code>/data/attachments</code>, which is where the file mounts <code>docker/data/attachments</code>. <code>APP_ENV</code> is not passed either; the server ignores it in any case, and only logs one line if it is set.</p>
+<p><code>.env</code> values reach the app only through the <code>environment</code> block of the <code>app</code> service in <code>docker-compose.yml</code>. The shipped file passes through <code>BASE_URL</code> (default <code>http://localhost:8080</code>), <code>SESSION_SECRET</code>, <code>JWT_SECRET</code>, <code>AUTH_RATE_LIMIT_PER_MINUTE</code> (default <code>10</code>), <code>AUTH_THROTTLE_DELAY</code> (default <code>1s</code>), <code>CLAMAV_ADDR</code>, <code>SMTP_HOST</code>, <code>SMTP_PORT</code>, <code>SMTP_USER</code>, <code>SMTP_PASSWORD</code>, <code>SMTP_FROM</code>, <code>SLA_ENABLED</code>, <code>LOG_LEVEL</code>, <code>TRUSTED_PROXIES</code>, <code>ACTOR_RATE_LIMIT_PER_MINUTE</code>, <code>SETUP_TOKEN</code> and <code>OAUTH_RATE_LIMIT_PER_MINUTE</code>, which is every variable on this page except four. <code>DATABASE_URL</code> and <code>HTTP_PORT</code> are fixed in the file, because they have to match the <code>db</code> service and the published port. <code>ATTACHMENT_DIR</code> is not passed at all, so the app uses its default, <code>/data/attachments</code>, which is where the file mounts <code>docker/data/attachments</code>. <code>APP_ENV</code> is not passed either; the server ignores it in any case, and only logs one line if it is set. <code>SESSION_SECRET_PREVIOUS</code> is not a server setting and is not passed: only <code>rotate-secrets</code> reads it (see <a href="#secrets-at-rest">Secrets at rest</a>).</p>
 <p>Any other variable set in <code>.env</code> has no effect. To change one of those four, edit <code>docker-compose.yml</code>, or put the change in <code>docker/docker-compose.override.yml</code>, which Compose reads automatically and <code>git pull</code> does not touch.</p>
 <p>When you build from source, add <code>-f docker-compose.override.yml</code> to the build command, because Compose skips the override file when <code>-f</code> is given.</p>
 <p><code>GHD_VERSION</code> is read by Compose, not by the app; see <a href="#pin-version">Pinning a version</a>. <code>COMPOSE_PROFILES=antivirus</code> starts ClamAV.</p>
@@ -335,7 +365,10 @@ ln -sfn "$(brew --prefix)/opt/docker-buildx/bin/docker-buildx" ~/.docker/cli-plu
 <h3 id="reverse-proxy">Behind a reverse proxy</h3>
 <p>The Compose file publishes the app directly on port 8080. If you put nginx, Caddy or another proxy in front of it:</p>
 <ul>
-  <li><strong>Set <code>BASE_URL</code> to the public <code>https</code> address</strong> people use, for example <code>https://helpdesk.example.com</code>, with no trailing slash. It is what email links, guest and password-reset links, passkeys (which need a domain name) and the SAML Entity ID and ACS URL are built from, and the common name of the SAML certificate is the host of <code>BASE_URL</code> at the time the certificate is generated. The server does not take the client address from forwarding headers such as <code>X-Forwarded-For</code>.</li>
+  <li><strong>Set <code>BASE_URL</code> to the public <code>https</code> address</strong> people use, for example <code>https://helpdesk.example.com</code>, with no trailing slash. It is what email links, guest and password-reset links, passkeys (which need a domain name) and the SAML Entity ID and ACS URL are built from, and the common name of the SAML certificate is the host of <code>BASE_URL</code> at the time the certificate is generated. It is also the only origin browsers may sign in and write from (see <a href="#config-required">Required</a>), so a second hostname that is not <code>BASE_URL</code> cannot sign in.</li>
+  <li><strong>Pass the <code>Origin</code> header through unchanged,</strong> and do not add an <code>Authorization: Bearer</code> header to the requests you forward: a request that carries a <code>Bearer</code> or <code>ApiKey</code> credential is judged by that credential alone, so a proxy that adds one signs every browser user out.</li>
+  <li><strong>Set <code>TRUSTED_PROXIES</code> to your own proxies.</strong> The server reads the client address from <code>X-Forwarded-For</code> only when the connecting address is in that list, and from no other request. Without it every visitor behind the proxy shares one address, and so one set of address-keyed limits (see <a href="#config-server">Server</a>).</li>
+  <li><strong>Serve <code>/oauth/</code> and <code>/.well-known/</code> from the help desk.</strong> They belong to the help desk's AI assistant connections, so a <code>security.txt</code> that is served from the same host must come from your proxy.</li>
   <li><strong>Apply the change with <code>docker compose up -d</code></strong>, run from the <code>docker</code> directory, as the upgrade steps do.</li>
   <li><strong>Allow uploads through.</strong> The proxy must accept a request body of the per-file upload limit plus 1 MB (<code>client_max_body_size</code> in nginx, which is 1 MB unless you raise it), and a read timeout at least as long as the upload's transfer deadline. See <a href="admin-guide.html#admin-file-size">File size</a> in the Admin Guide.</li>
 </ul>
@@ -359,19 +392,22 @@ ln -sfn "$(brew --prefix)/opt/docker-buildx/bin/docker-buildx" ~/.docker/cli-plu
     <strong>Create groups and assign scope.</strong> Define which staff teams handle which categories. See <a href="admin-guide.html#admin-groups">Admin Guide: Groups &amp; scope</a>.
   </li>
   <li>
-    <strong>Create or invite staff accounts.</strong> Create staff accounts from <em>Admin → People → Users</em>, or have staff register themselves and then promote their role. See <a href="admin-guide.html#admin-users">Admin Guide: Users &amp; roles</a>.
+    <strong>Create or invite staff accounts.</strong> Create staff accounts from <em>Admin → People → Users</em>, or turn on <em>Allow self-service signup</em> (off by default, and it needs email) and promote the people who register. See <a href="admin-guide.html#admin-users">Admin Guide: Users &amp; roles</a>.
   </li>
   <li>
-    <strong>Configure email</strong> (optional). Set <code>SMTP_HOST</code> and <code>SMTP_FROM</code> (both are needed) and any other SMTP variables, then restart. See <a href="#config-email">Email (SMTP)</a>.
+    <strong>Decide who needs a second step.</strong> People who have set up an authenticator app or a passkey are always asked for it when they sign in with a password. <em>Require a second step</em> under <em>Admin → System → Authentication</em> decides whether the roles you tick must set one up, and <em>Require passkeys for roles</em> asks for a passkey. See <a href="authentication.html#auth-mfa">Authentication: second factor</a>.
+  </li>
+  <li>
+    <strong>Configure email</strong> (optional). Set <code>SMTP_HOST</code> and <code>SMTP_FROM</code> (both are needed) and any other SMTP variables, then restart. Administrators can then edit the wording of all 27 emails under <em>Admin → System → Email → Templates</em>. See <a href="#config-email">Email (SMTP)</a>.
   </li>
   <li>
     <strong>Configure SLA policies</strong> (optional). Turn on SLA tracking under <em>Admin → System → Features → SLA</em>, then set response and resolution targets in the policies that appear below the switch (they show only while SLA tracking is on). See <a href="admin-guide.html#admin-sla">Admin Guide: SLA policies</a>.
   </li>
   <li>
-    <strong>Set up SSO</strong> (optional). Configure SAML or OIDC under <em>Admin → System → Authentication</em>, in the SAML and OIDC sections. OIDC is reloaded without a restart. See <a href="authentication.html#auth-saml">Authentication: SAML 2.0</a>.
+    <strong>Set up SSO</strong> (optional). Configure SAML or OIDC under <em>Admin → System → Authentication</em>, in the SAML and OIDC sections. Both load when you save, without a restart. A SAML metadata URL must be <code>https</code> and must not redirect to <code>http</code>. <em>Require SAML for staff and users</em> also turns off OIDC sign-in for them, and administrators keep their passwords. SAML never takes over a local account it did not create: someone who already has a local account is refused with <code>email_taken</code>. Read <a href="authentication.html#auth-saml">Authentication: SAML 2.0</a> before you turn it on.
   </li>
   <li>
-    <strong>Check the server warnings.</strong> Administrators see one slim bar above the page that opens (<em>Details</em>) to the notices (<a href="admin-guide.html#admin-server-warnings">Server warnings</a>). It shows a red notice while an example secret is in use, and another while attachment uploads are disabled because the attachment directory cannot be written. Replace the secret and restart before inviting users. Other notices say when email is not set up or not being delivered, when passkeys are unavailable because of <code>BASE_URL</code>, and when an OAuth client sees no tickets.
+    <strong>Check the server warnings.</strong> Administrators see one slim bar above the page that opens (<em>Details</em>) to the notices (<a href="admin-guide.html#admin-server-warnings">Server warnings</a>). It shows a red notice while an example secret is in use, and another while attachment uploads are disabled because the attachment directory cannot be written. Replace the secret and restart before inviting users. Other notices say when email is not set up or not being delivered, when passkeys are unavailable because of <code>BASE_URL</code>, when requests from an address that is not <code>BASE_URL</code> were refused (<em>Requests from other addresses were refused</em>), when a stored secret cannot be read with the current <code>SESSION_SECRET</code> (<em>Stored secrets cannot be read</em>), and when an OAuth client sees no tickets.
   </li>
   <li>
     <strong>Decide audit retention.</strong> Choose whether the audit log is kept forever (the default) or pruned, and whether staff can see ticket change history. Both are under <em>Admin → System → Privacy → Audit log</em>. See <a href="admin-guide.html#admin-audit">Admin Guide: Audit log</a>.
@@ -391,42 +427,56 @@ ln -sfn "$(brew --prefix)/opt/docker-buildx/bin/docker-buildx" ~/.docker/cli-plu
 </ul>
 <p>The person signs in with that password and is asked to choose their own before anything else. Until they do, the account can do nothing else. The unlock is recorded in the audit log as <code>account_unlock</code>, with the operating system user and host that ran it, and never the password. If the command cannot write that entry, nothing is changed. An address that matches no account, or an OAuth client's service account, is refused with a message.</p>
 <p>If the person only forgot their password and email is set up, they do not need this: <em>Forgot password?</em> on the sign-in page mails them a link (see <a href="authentication.html#auth-forgot-password">Forgot password</a>). The link does not help with a lost second factor, a disabled account or an account with no password, which is what this command is for.</p>
-<p>If SAML sign-in is required on the instance, the command says so: only administrators can use a password then, so the new password will not get anyone else in.</p>
+<p>If SAML sign-in is required on the instance and the unlocked account is not an administrator, the command says so: only administrators can use a password then, so the new password will not get that person in.</p>
 <p><code>docker compose exec app /app/server reset-factors you@example.com</code> does only the first part: it clears the second factors and ends the sessions, and changes nothing else. Use it when the person still knows their password. See <a href="authentication.html#auth-mfa">Authentication: second factor</a>.</p>
 
 <h2 id="upgrading">Upgrading</h2>
 
+<p>Before you upgrade, in this order:</p>
+<ol>
+  <li><strong>Check <code>BASE_URL</code>.</strong> It must be exactly the address people type in the browser, or every browser write, sign-in included, is refused the moment the upgrade starts (see <a href="#config-required">Required</a>).</li>
+  <li><strong>Take a database backup, and keep <code>SESSION_SECRET</code> safe apart from it</strong> (see <a href="#secrets-at-rest">Secrets at rest</a>).</li>
+  <li><strong>Stop every old (1.2) container before the first 1.3.0 one starts.</strong> There is no rolling upgrade across 1.3.0 (see <a href="#replicas">Running more than one server</a>).</li>
+  <li>Read <a href="upgrading-1.3.0.html">Upgrading to 1.3.0</a> against your scripts and integrations.</li>
+</ol>
+
+<p>If you build from source, which is the only option until the <code>1.3.0</code> image is published, update your checkout and run the build command from <a href="#build-from-source">Building from source</a> from the <code>docker</code> directory:</p>
+
 <pre><code>cd go-help-desk
+git fetch --tags
+git checkout v1.3.0-beta
 git pull
+cd docker
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build</code></pre>
+<p><code>git pull</code> is only needed while you follow the <code>v1.3.0-beta</code> branch. Once the <code>v1.3.0</code> tag exists, run <code>git checkout v1.3.0</code> instead and leave out <code>git pull</code>. Do not run <code>git checkout main</code> for this: <code>main</code> can be behind the release.</p>
+
+<p>If you pull the published image, once it exists:</p>
+
+<pre><code>cd go-help-desk
+git fetch --tags
+git checkout v1.3.0
 cd docker
 docker compose pull
 docker compose up -d</code></pre>
 
-<p>If you build from source, do not run the two <code>docker compose</code> commands above. Run the build command from <a href="#build-from-source">Building from source</a> instead.</p>
+<p>Do not run the two <code>docker compose</code> commands of the second block on a source build: <code>docker compose pull</code> has nothing to fetch while the image is unpublished.</p>
 
 <div class="callout callout-warn">
   <p><strong>Upgrading from 1.2.x?</strong> Read <a href="upgrading-1.3.0.html">Upgrading to 1.3.0</a> first. Compose installs that scan attachments with the bundled ClamAV must add two lines to <code>.env</code>. See <a href="upgrading-1.3.0.html#clamav">ClamAV is opt-in</a>.</p>
 </div>
 
-<p>The application runs database migrations automatically on startup, before it begins accepting traffic. There is no manual migration step. If a migration fails (e.g. due to a conflict with manual schema changes), the server exits with an error message — check the container logs.</p>
+<p>The application runs database migrations automatically on startup, before it begins accepting traffic. There is no manual migration step. Each start logs what it did to the schema: <code>database migrated from 21 to 81</code> when you upgrade from 1.2.0, and <code>database schema at 81, no migrations needed</code> on an ordinary restart (the last number is the newest migration). If a migration fails, the server exits with <code>running migrations: ...</code> and the reason. Check the container logs.</p>
 
 <div class="callout callout-warn">
-  <p><strong>Back up your database before upgrading</strong> in production. Migrations are forward-only; there is no automatic rollback if you need to downgrade.</p>
+  <p><strong>Back up your database before upgrading</strong> in production. Migrations run forward on their own. Going back to 1.2.0 is a manual procedure with the migrations' <code>down</code> files, and it loses data. See <a href="upgrading-1.3.0.html#rollback">Rolling back to 1.2.0</a>.</p>
 </div>
 
-<h3>Zero-downtime upgrades</h3>
-<p>For production deployments where downtime is unacceptable, the recommended approach is:</p>
-<ol>
-  <li>Take a database backup.</li>
-  <li>Pull the new image.</li>
-  <li>Start a second container with the new image pointing to the same database. Migrations run and complete.</li>
-  <li>Shift traffic to the new container.</li>
-  <li>Stop the old container.</li>
-</ol>
-<p>This works because migrations are idempotent — running them on an already-migrated database is a no-op.</p>
+<h3 id="replicas">Running more than one server</h3>
+<p>Several servers can share one database. They share the rate-limit counters, the generated JWT key and the stored secrets, so every one needs the same <code>SESSION_SECRET</code>. Keep their clocks in step (use NTP): a rate-limit window ends by the clock of the server that opened it.</p>
+<p><strong>Do not run a 1.2 server and a 1.3.0 server at the same time.</strong> Migrations 000055, 000056 and 000073 change the database in ways a 1.2 server cannot work with: tickets and replies can no longer be created, and pending signup links stop working. An old server that reads a sealed secret would use the stored envelope text as the secret. Stop every 1.2 container first, run the upgrade, and keep the old ones stopped. For any other upgrade, read its upgrade notes before you run two versions side by side.</p>
 
 <h2 id="kubernetes">Kubernetes</h2>
-<p>A Kubernetes deployment guide and sample manifests are planned for v4. For now, Docker Compose is the supported deployment method.</p>
+<p>There is no Kubernetes guide or sample manifests in 1.3.0. Docker Compose is the supported deployment method.</p>
 
 
 <div style="display:flex; justify-content:flex-end; margin-top:3rem; padding-top:2rem; border-top:1px solid var(--border);">
