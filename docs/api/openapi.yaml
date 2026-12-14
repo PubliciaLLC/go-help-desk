@@ -918,8 +918,9 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           description: >-
-            Either no session (unauthorized, from the auth middleware)
-            or a code that does not match, or one whose time step an accepted code
+            Either no session, or a session that names no account (one an
+            unfinished single sign-in started; unauthorized, from the auth
+            middleware or the handler), or a code that does not match, or one whose time step an accepted code
             for this account already used (invalid_mfa_code in both cases; the message
             differs). Either spends an attempt (application/json, from the handler).
           content:
