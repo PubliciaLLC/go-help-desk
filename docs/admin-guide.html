@@ -155,7 +155,7 @@
   <li><strong>Old addresses redirect.</strong> <code>/admin/settings</code> opens General. <code>/admin/email-templates</code>, with or without <code>?t=</code>, opens the Templates tab with the same template, so bookmarks keep working.</li>
   <li><strong>Audit Log</strong> is still its own page, at <code>/admin/audit</code>. The settings that control the audit log are on Privacy.</li>
   <li>Only administrators can open these pages. No setting, default, stored value or API changed when they moved.</li>
-  <li><strong>Settings need a person.</strong> Every setting is written from a signed-in browser session. An API key or OAuth client that sends one is refused with <code>403 session_required</code>. A key that does not hold the old <code>settings:write</code> scope, which is every key made in 1.3.0, is answered <code>403 insufficient_scope</code> instead. Both are refusals. Some settings also ask you to <a href="#admin-confirm">confirm it is you</a> first.</li>
+  <li><strong>Settings need a person.</strong> Every setting is written from a signed-in browser session. An API key that sends one is refused with <code>403 session_required</code>. A key that does not hold the old <code>settings:write</code> scope, which is every key made in 1.3.0, is answered <code>403 insufficient_scope</code> instead. Both are refusals. An OAuth client is answered <code>403 forbidden</code>, because it never acts as an administrator. Some settings also ask you to <a href="#admin-confirm">confirm it is you</a> first.</li>
 </ul>
 
 <div class="callout callout-note">
@@ -500,7 +500,7 @@ Facilities
 <ul>
   <li><strong>The boxes.</strong> <em>Administrators</em> is ticked and cannot be unticked. <em>Staff</em> is the only choice. The default is administrators only, on a new install and on an upgraded one, and nothing is changed for you on upgrade. The section has its own <em>Save</em> button; the page's <em>Save changes</em> does not save it, and the <em>Leave without saving?</em> dialog does not cover it.</li>
   <li><strong>Why you may want it on.</strong> While <em>Limit staff to their group scope</em> is on, staff see only the available tickets in their groups' categories. Tick <em>Staff</em> if your staff pick up new tickets themselves: otherwise they find them only through Search. The page shows this note only while Limit staff to their group scope is on.</li>
-  <li><strong>Session only.</strong> The setting (<code>available_queue_roles</code>) needs a signed-in administrator. An API key or OAuth client that sends it is refused (<code>403 session_required</code>, or <code>403 insufficient_scope</code> for a key made in 1.3.0), because widening who sees which tickets is a permission change. It accepts <code>admin</code> and <code>staff</code> only (an empty list is accepted and means administrators only); anything else, <code>user</code> included, is refused with <code>400</code>.</li>
+  <li><strong>Session only.</strong> The setting (<code>available_queue_roles</code>) needs a signed-in administrator. An API key that sends it is refused (<code>403 session_required</code>, or <code>403 insufficient_scope</code> for a key made in 1.3.0), and an OAuth client gets <code>403 forbidden</code>, because widening who sees which tickets is a permission change. It accepts <code>admin</code> and <code>staff</code> only (an empty list is accepted and means administrators only); anything else, <code>user</code> included, is refused with <code>400</code>.</li>
   <li><strong>OAuth clients follow staff.</strong> An OAuth client acts as a staff-level service user, so ticking Staff lets it ask for the available tickets too.</li>
 </ul>
 
@@ -796,7 +796,7 @@ UPDATE password_reset_tokens SET sent_to = NULL WHERE sent_to = :addr;</code></p
   </tbody>
 </table>
 <p>Requesters, whether account holders or guests, can never reopen a Closed ticket, whatever this is set to. Staff and admins who need more work on a closed ticket open a <a href="tickets.html#tickets-follow-up">follow-up ticket</a> instead. A follow-up is available on every closed ticket; a requester may open one per ticket, and staff and admins are not limited.</p>
-<p>The setting is read on every request, so a change applies at once. It is session-only: an API key or OAuth client that tries to change it is refused (<code>403 session_required</code>, or <code>403 insufficient_scope</code> for a key made in 1.3.0). A value the server does not recognise is refused with <code>400 invalid_closed_reopen_policy</code>.</p>
+<p>The setting is read on every request, so a change applies at once. It is session-only: an API key that tries to change it is refused (<code>403 session_required</code>, or <code>403 insufficient_scope</code> for a key made in 1.3.0), and an OAuth client gets <code>403 forbidden</code>. A value the server does not recognise is refused with <code>400 invalid_closed_reopen_policy</code>.</p>
 
 
 <h2 id="admin-sla">SLA policies</h2>
@@ -1181,7 +1181,7 @@ function verifyV2(secret, body, headers, maxAge = 300) {
 <p>The list keeps only the latest result per hook, as a class, never as the error text or the response body, because a webhook URL can carry a secret. A hook that has never been delivered to shows <em>No deliveries yet</em>.</p>
 
 <h3 id="admin-webhook-paused">Webhooks made by an API key</h3>
-<p><strong>Only a signed-in administrator can create a webhook or change one.</strong> <code>POST</code> and <code>PATCH /api/v1/admin/webhooks</code> are session only for every API key and OAuth client: a key that tries gets <code>403 session_required</code>. A key can still list hooks, read delivery history, redeliver and delete. A key reads a hook's address masked (<code>url_masked</code>); the full address goes to a signed-in session only. To set one up for a script, an administrator creates the hook once on the Webhooks page.</p>
+<p><strong>Only a signed-in administrator can create a webhook or change one.</strong> <code>POST</code> and <code>PATCH /api/v1/admin/webhooks</code> are session only for every API key and OAuth client: a key that tries gets <code>403 session_required</code>, and an OAuth client gets <code>403 forbidden</code>. A key can still list hooks, read delivery history, redeliver and delete. A key reads a hook's address masked (<code>url_masked</code>); the full address goes to a signed-in session only. To set one up for a script, an administrator creates the hook once on the Webhooks page.</p>
 <p>A webhook that an API key created before the upgrade stays tied to that key. When the key is revoked or expires, or its owner is disabled or deleted, or their role changes so that the key goes, the hook is <strong>paused</strong>: the list shows a <em>Paused</em> badge with the reason (&ldquo;Its API key, or that key's owner, is no longer active&rdquo;), and it receives nothing, including deliveries already queued. A key cannot lift the pause: a key that edits the hook gets <code>403 session_required</code>, and <em>Redeliver</em> on a paused hook answers <code>409 webhook_paused</code>. A signed-in administrator clicks <em>Re-approve</em> (which asks you to <a href="#admin-confirm">confirm it is you</a>), or changes the hook's URL (a URL edited in a session counts as approving the new address). Hooks made in the web UI are not tied to a key.</p>
 
 <h3 id="admin-webhook-history">History and Redeliver</h3>
@@ -1429,7 +1429,7 @@ function verifyV2(secret, body, headers, maxAge = 300) {
 
 <h3>Retention</h3>
 <p>Set <em>Retention</em>, in days, under <em>Admin → System → Privacy → Audit log</em>. The default is 0, which keeps every entry forever. The maximum is 36,525 days. When a value is set, a sweep deletes entries older than that. The first sweep runs two minutes after the server starts, and then once a day.</p>
-<p>Retention is session-only. An API key or OAuth client cannot change it (<code>403 session_required</code>, or <code>403 insufficient_scope</code> for a key made in 1.3.0): shortening the retention would let a leaked key erase the record of what it had done.</p>
+<p>Retention is session-only. An API key cannot change it (<code>403 session_required</code>, or <code>403 insufficient_scope</code> for a key made in 1.3.0), and an OAuth client gets <code>403 forbidden</code>: shortening the retention would let a leaked key erase the record of what it had done.</p>
 
 <h3>API</h3>
 <ul>
@@ -1446,7 +1446,7 @@ function verifyV2(secret, body, headers, maxAge = 300) {
 
 
 <div class="callout callout-note">
-  <p><strong>All of these require a signed-in administrator.</strong> An API key or OAuth client that tries to change one is refused (<code>403 session_required</code>, or <code>403 insufficient_scope</code> for a key made in 1.3.0), because these settings decide what this instance will hold and where customers' file hashes go. That includes the allowed-types list: a leaked API key must not be able to widen what the instance accepts and then upload what it has just allowed.</p>
+  <p><strong>All of these require a signed-in administrator.</strong> An API key that tries to change one is refused (<code>403 session_required</code>, or <code>403 insufficient_scope</code> for a key made in 1.3.0), and an OAuth client gets <code>403 forbidden</code>, because these settings decide what this instance will hold and where customers' file hashes go. That includes the allowed-types list: a leaked API key must not be able to widen what the instance accepts and then upload what it has just allowed.</p>
 </div>
 
 <h3 id="admin-attachments-download">Download only</h3>
@@ -1510,7 +1510,7 @@ function verifyV2(secret, body, headers, maxAge = 300) {
   <li><strong>Who it covers.</strong> Every upload: staff, requesters and guests. A guest is held to the lower of this limit and the guest's own limit, which you set on the slider under <em>Admin → System → Guest Access</em>. The File size section shows the result as <em>Guests: up to G MB.</em> and does not offer a second control for the guest figure.</li>
   <li><strong>The guest slider stops at it.</strong> Saving a guest limit above the per-file limit is refused with <code>400</code>. Lowering the per-file limit below a guest limit you already saved is accepted, and the guest limit is kept: guests are held to the lower figure until one of the two changes, and raising the per-file limit again restores the guest figure you chose.</li>
   <li><strong>Over the limit</strong> an upload is refused with <code>413 too_large</code>, and the message names the limit that applied. A signed-in client can read the limit as <code>attachment_max_bytes</code> from <code>GET /api/v1/me</code>, so it can refuse an oversize file before it sends it.</li>
-  <li><strong>Session only.</strong> Like the other settings on this page, an API key or OAuth client that sends it is refused (<code>403 session_required</code>, or <code>403 insufficient_scope</code> for a key made in 1.3.0).</li>
+  <li><strong>Session only.</strong> Like the other settings on this page, an API key that sends it is refused (<code>403 session_required</code>, or <code>403 insufficient_scope</code> for a key made in 1.3.0), and an OAuth client gets <code>403 forbidden</code>.</li>
   <li><strong>A grey reminder about the scanner.</strong> While scanning is on and the number is above 25, the page says: <em>Your virus scanner must accept files this large. clamd 0.105 and later accept up to 100 MB unless StreamMaxLength or MaxFileSize was lowered; an older clamd stops at 25 MB. A file the scanner cannot take is refused while scanning is required, and stored unscanned while it is permissive.</em> It is not shown at 25 or below, or with scanning off.</li>
 </ul>
 
