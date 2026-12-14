@@ -47,7 +47,7 @@ Out: the connection flow and the connection token ([[mcp-connections]]); the cap
 ## Concepts
 
 - **Tool**: one named operation in the MCP surface. Eleven exist. See [[mcp-tools]] for the catalogue as a reader sees it.
-- **Persona**: the column of the capability table a caller reads: Requester, CC (a requester who is copied on one ticket), Staff, Admin, Guest, Anonymous. Only Requester, Staff and Admin can hold an MCP session. See [[glossary#Persona]].
+- **Persona**: the column of the capability table a caller reads: Requester, CC (a signed-in requester or staff member who is copied on a ticket they cannot otherwise reach; see [[copy-recipients]]), Staff, Admin, Guest, Anonymous. Only Requester, Staff and Admin can hold an MCP session. See [[glossary#Persona]].
 - **Tool scope**: the scope a machine credential must hold to call a tool. Every tool takes `tickets:read` or `tickets:write`. A session carries no tool scope. A connection token is a machine credential too: its scopes are the token's own (`oauth_tokens.scopes`: the connection's scopes, or fewer when a refresh asked for fewer), and it is held to the same tool scopes as a key. (src: backend/internal/middleware/connection.go#ConnectionAuth) (src: backend/queries/oauth_connections.sql:189)
 - **Untrusted text**: a string a person wrote, as it appears in a tool's answer. It is wrapped as `{"untrusted_text": "..."}` so that a model can see it is data. (src: backend/internal/mcp/untrusted.go#untrustedKey) See [[adr-0020-mcp-mirrors-the-person]].
 - **Streamable HTTP**: the transport at `/mcp`. Each POST is one complete JSON-RPC exchange. No session id is issued.
