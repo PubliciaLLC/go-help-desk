@@ -222,7 +222,7 @@ Events raised: none. Audit entries written: none (rule 24). A template change le
 - Only administrators define templates, so a template is trusted content. A non-admin role cannot change a template, and the route check refuses it. A key owned by an administrator and carrying `canned_responses:write` can manage templates; the credential scope narrows what a key does and never grants more than its owner's role. (spec: DESIGN.md, section "Canned Responses") (src: backend/internal/middleware/auth.go#RequireScope)
 - A template body enters the reply as typed text, and no control specific to templates applies to it. The reply's own rules apply, including the reply length limit, which answers `400 body_too_long`.
 - The picker route is closed to requesters, to copy recipients and to guests, so none of them can list the templates the staff use. A requester, copy recipient or staff member without access to the ticket cannot tell from the picker whether the ticket exists: it answers `404` as for any ticket they cannot see. (src: backend/internal/server/routes.go#Server.ticketRouter) (src: backend/internal/server/ticket_access.go#Server.requireTicketAccess)
-- Two read failures put the error's own text in the response message (`list_failed`, `delete_failed`). (src: backend/internal/server/handler_cannedresponses.go#Server.handleAdminListCannedResponses)
+- Two codes, `list_failed` (a failed list read, for the admin list and for the picker) and `delete_failed` (a failed delete), put the error's own text in the response message. (src: backend/internal/server/handler_cannedresponses.go#Server.handleAdminListCannedResponses) (src: backend/internal/server/handler_cannedresponses.go#Server.handleAdminDeleteCannedResponse)
 
 ## Tests that pin it
 
