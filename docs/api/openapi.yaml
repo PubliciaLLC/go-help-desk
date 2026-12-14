@@ -16259,8 +16259,12 @@ components:
     AuditNames:
       description: |
         What the ids in an entry's before and after name now, keyed by the id
-        exactly as it appears there. Only the fields status_id (a status) and
-        assignee_user_id (a user) are resolved. Resolved when the entry is
+        exactly as it appears there. The fields status_id (a status),
+        assignee_user_id and follower_user_id (users), category_id, type_id and
+        item_id (the catalogue) and assignee_group_id (a group) are resolved.
+        assignee_group_id is resolved only for a session or a credential
+        holding groups:read; a group that no longer exists is not in this
+        object. Resolved when the entry is
         viewed; the stored entry keeps the ids and is not changed.
         An id that is missing from this object no longer resolves (a deleted
         status or account): show the id. Present only when the caller is shown
