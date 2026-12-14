@@ -108,6 +108,10 @@
       <li><a href="#webhooks">Webhooks</a></li>
       <li><a href="#webhooks-v2">Webhook signature V2</a></li>
       <li><a href="#one-event">One change, one event</a></li>
+      <li><a href="#silent-writes">Writes that announced nothing</a></li>
+      <li><a href="#reclassify">Reclassifying a ticket</a></li>
+      <li><a href="#routing-all-doors">Guest and MCP routing</a></li>
+      <li><a href="#sla-exact">SLA target reached exactly</a></li>
       <li><a href="#admin-api">Admin API</a></li>
       <li><a href="#api-changes">Other API changes</a></li>
       <li><a href="#admin-screens">Routing and paged Users</a></li>
@@ -454,7 +458,7 @@
 
 <p><strong>Who notices:</strong> administrators and staff who do the actions below, and scripts that sign in with a cookie jar.</p>
 
-<p>A session lasts seven days, so a borrowed session could mint an API key that outlives it by years. These actions now need a proof of identity from the <strong>last 15 minutes</strong>: a password, an authenticator code, a passkey, or a fresh sign-in through the identity provider. Without it the API answers <code>403 reauth_required</code> ("Confirm it's you to continue."). The web app shows a <strong>Confirm it's you</strong> dialog and sends the action again by itself; after single sign-on, the person returns to the page and presses the button again. Actions that only take access away from someone else, such as revoking a key or disabling an account, never ask.</p>
+<p>A session lasts seven days, so a borrowed session could mint an API key that outlives it by years. These actions now need a proof of identity from the <strong>last 15 minutes</strong>: a password, an authenticator code, a passkey, or a fresh sign-in through the identity provider. Without it the API answers <code>403 reauth_required</code> ("Confirm it's you to continue."). The web app shows a <strong>Confirm it's you</strong> dialog and sends the action again by itself; after single sign-on, the person returns to the page and presses the button again. Revoking a key and disabling an account never ask. Removing a person's passkey and an administrator's deletes of connected apps do ask (see the list in the Admin Guide).</p>
 
 <ul>
   <li><strong>These always ask:</strong> creating an API key (your own or one issued for someone), creating an OAuth client or rotating its secret, creating a user, setting a user's password, removing a user's passkey, saving the SAML or OIDC settings or an email template, creating or re-approving a webhook, starting or confirming an authenticator app, registering or deleting a passkey, allowing an AI assistant to act as you, and the administrator deletes of connections.</li>
@@ -854,7 +858,7 @@ CLAMAV_ADDR=tcp://clamav:3310</code></pre></li>
 
 <p>Every MCP route (<code>/mcp</code>, <code>/mcp/sse</code>, <code>/mcp/message</code> and anything else under <code>/mcp/</code>) answers <code>403 origin_not_allowed</code> when the request carries an <code>Origin</code> header that is not the origin of your <code>BASE_URL</code>. This is checked before sign-in. Requests with no <code>Origin</code> header, which is what SDKs, editors and <code>curl</code> send, are unaffected. Serve a browser client from the <code>BASE_URL</code> origin, or stop the proxy adding the header.</p>
 
-<p>1.2.x accepted these requests on the SSE routes. The change closes a way for a web page on a sibling site to act through a signed-in user's session cookie. Upgrade if you expose MCP over SSE. See <a href="mcp.html">MCP Server</a>.</p>
+<p>1.2.x accepted these requests on the SSE routes. The change closes a way for a web page on a sibling site to act through a signed-in user's session cookie. Upgrade if you expose MCP over SSE. The project's security advisory for it is <code>GHSA-3jmq-7vm4-cc7p</code>. See <a href="mcp.html">MCP Server</a>.</p>
 
 <h2 id="mcp-reply">A public reply through MCP now emails the requester</h2>
 
@@ -1024,7 +1028,7 @@ CLAMAV_ADDR=tcp://clamav:3310</code></pre></li>
 <p><strong>Requesters see less.</strong> A requester sees the ticket as it is now and its public replies, and nothing about how it got there:</p>
 <ul>
   <li><code>GET /api/v1/tickets/{id}/audit</code> and <code>GET /api/v1/tickets/{id}/history</code> now answer <code>403</code> to a requester. Before, a requester could read both for their own ticket. The ticket page no longer shows them status changes in the conversation either. Staff and administrators are unchanged, and guests never had either route.</li>
-  <li>A requester now receives only these ticket fields, in every ticket response including MCP: <code>id</code>, <code>tracking_number</code>, <code>subject</code>, <code>description</code>, <code>status_id</code>, <code>priority</code>, <code>category_id</code>, <code>type_id</code>, <code>item_id</code>, <code>created_at</code>, <code>resolved_at</code>, <code>assignee_user_id</code> and <code>resolution_notes</code>. They no longer receive <code>assignee_group_id</code>, <code>reporter_user_id</code>, <code>guest_email</code>, <code>guest_name</code>, <code>guest_phone</code>, <code>closed_at</code>, <code>updated_at</code>, <code>pending_since</code>, <code>sla_paused_seconds</code> or <code>reopen_count</code>. Guests no longer receive <code>updated_at</code>; the rest of their view is unchanged. A field added to tickets in a later release stays hidden from requesters until it is added to this list.</li>
+  <li>A requester now receives only these ticket fields, in every ticket response including MCP: <code>id</code>, <code>tracking_number</code>, <code>subject</code>, <code>description</code>, <code>description_format</code>, <code>status_id</code>, <code>priority</code>, <code>category_id</code>, <code>type_id</code>, <code>item_id</code> (only while <em>Show Items to registered users</em> is on, which it is not by default), <code>created_at</code>, <code>resolved_at</code> and <code>resolution_notes</code>. They no longer receive <code>assignee_user_id</code>, <code>assignee_group_id</code>, <code>reporter_user_id</code>, <code>guest_email</code>, <code>guest_name</code>, <code>guest_phone</code>, <code>closed_at</code>, <code>updated_at</code>, <code>pending_since</code>, <code>sla_paused_seconds</code>, <code>reopen_count</code> or <code>source_channel</code>. Guests no longer receive <code>updated_at</code>; the rest of their view is unchanged. A field added to tickets in a later release stays hidden from requesters until it is added to this list.</li>
 </ul>
 
 <p>A script that signs in as a requester and reads those routes or keys will see the change.</p>
@@ -1044,7 +1048,7 @@ CLAMAV_ADDR=tcp://clamav:3310</code></pre></li>
 <p><strong>Who notices:</strong> anyone who receives webhooks. Two of these changes can break a receiver.</p>
 
 <h3 id="webhooks-raw">Breaking: the raw payload carries ids only</h3>
-<p>A hook with the <strong>Raw JSON</strong> format is now sent only the event name (<code>Type</code>), <code>TicketID</code>, <code>ActorID</code>, <code>OccurredAt</code> and, where the event has them, a <code>Payload</code> with <code>new_status_id</code> or <code>target_id</code>. These are gone: <code>TrackingNumber</code>, <code>Subject</code>, <code>Priority</code>, <code>guest_email</code>, <code>reporter_email</code>, <code>ReplyBody</code>, and the <code>internal</code> and <code>link_type</code> fields. A receiver that reads any of them must fetch the ticket through the REST API with <code>TicketID</code>. Slack, Teams, Discord and Jira Automation hooks are not affected: their messages still carry the subject, tracking number, status and public reply text, and never an address or a note's text.</p>
+<p>A hook with the <strong>Raw JSON</strong> format is now sent only the event name (<code>Type</code>), <code>TicketID</code>, <code>ActorID</code>, <code>OccurredAt</code> and, where the event has them, a <code>Payload</code> of ids for its kind (<code>new_status_id</code>, <code>target_id</code>, <code>reply_id</code> and the others listed in the <a href="admin-guide.html#admin-webhook-formats">Admin Guide</a>). These are gone: <code>TrackingNumber</code>, <code>Subject</code>, <code>Priority</code>, <code>guest_email</code>, <code>reporter_email</code>, <code>ReplyBody</code>, the <code>internal</code> field, and <code>link_type</code> on <code>ticket.linked</code> (it is sent only on <code>ticket.unlinked</code>). A receiver that reads any of them must fetch the ticket through the REST API with <code>TicketID</code>. Slack, Teams, Discord and Jira Automation hooks are not affected: their messages still carry the subject, tracking number, status and public reply text, and never an address or a note's text.</p>
 
 <h3 id="webhooks-notes">Breaking: internal notes are their own event</h3>
 <p><code>ticket.replied</code> is now sent for customer-visible replies only. Internal notes are sent as the new <code>ticket.note_added</code>. A hook subscribed to <code>ticket.replied</code> stops receiving notes. Add <code>ticket.note_added</code>, or choose all events, to keep them.</p>
@@ -1082,7 +1086,7 @@ CLAMAV_ADDR=tcp://clamav:3310</code></pre></li>
 
 <h3 id="one-event-webhooks">Webhook receivers</h3>
 <ul>
-  <li><strong>One delivery per change, per hook.</strong> A hook subscribed to <em>All events</em> (<code>*</code>), or to several names, used to get two or three deliveries for one click: a save that changed status, assignee and priority; a reopen; a reply that reopens. It now gets one. <code>X-GHD-Event</code> and <code>Type</code> carry the first name, in this order, that the hook subscribes to: <code>ticket.created</code>, <code>ticket.reopened</code>, <code>ticket.resolved</code>, <code>ticket.closed</code>, <code>ticket.status_changed</code>, <code>ticket.assigned</code>, <code>ticket.priority_changed</code>, <code>ticket.classified</code>, <code>ticket.replied</code>, <code>ticket.note_added</code>, <code>ticket.linked</code>. A hook subscribed to one name is told that name, with the body it always had.</li>
+  <li><strong>One delivery per change, per hook.</strong> A hook subscribed to <em>All events</em> (<code>*</code>), or to several names, used to get two or three deliveries for one click: a save that changed status, assignee and priority; a reopen; a reply that reopens. It now gets one. <code>X-GHD-Event</code> and <code>Type</code> carry the first name, in this order, that the hook subscribes to: <code>ticket.created</code>, <code>ticket.reopened</code>, <code>ticket.resolved</code>, <code>ticket.closed</code>, <code>ticket.status_changed</code>, <code>ticket.assigned</code>, <code>ticket.priority_changed</code>, <code>ticket.classified</code>, <code>ticket.replied</code>, <code>ticket.note_added</code>, <code>ticket.linked</code>, <code>ticket.unlinked</code>, <code>ticket.attachment_added</code>, <code>ticket.followed</code>, <code>ticket.unfollowed</code>, <code>sla.breached</code>, <code>sla.at_risk</code>. A hook subscribed to one name is told that name, with the body it always had.</li>
   <li><strong>A receiver that switches on <code>Type</code> can miss a kind.</strong> The body does not list the other kinds. A requester's reply that reopens a ticket arrives as <code>ticket.reopened</code> only, so a receiver that handles just <code>ticket.replied</code> will not see that reply. If you need more than the label, read the ticket through the REST API with <code>TicketID</code>.</li>
   <li><strong>The same status move has the same names from every route.</strong> A move into Resolved is <code>ticket.status_changed</code> and <code>ticket.resolved</code>; into Closed, <code>ticket.status_changed</code> and <code>ticket.closed</code>; out of Resolved or Closed into an open status, <code>ticket.status_changed</code> and <code>ticket.reopened</code>. So <code>ticket.status_changed</code> now also fires for the Resolve button, the Close button, the automatic close and a requester's reopening reply, and <code>ticket.resolved</code> and <code>ticket.closed</code> now also fire when a status is changed directly.</li>
   <li><strong>Two new names:</strong> <code>ticket.priority_changed</code> and <code>ticket.classified</code> (category, type or item). A hook subscribed to <em>All events</em> starts receiving them. They can be chosen in <strong>Admin → Integrations → Webhooks</strong>. Their bodies have no <code>Payload</code>; read the ticket by <code>TicketID</code>.</li>
@@ -1098,7 +1102,7 @@ CLAMAV_ADDR=tcp://clamav:3310</code></pre></li>
 <h3 id="one-event-tickets">Ticket behaviour</h3>
 <ul>
   <li><strong>A <code>PATCH /api/v1/tickets/{id}</code> is all or nothing.</strong> Status, assignee, classification and priority are applied in one step. A refusal partway through now leaves the whole request unapplied; before, the steps ahead of it were already saved.</li>
-  <li><strong>Reclassifying announces <code>ticket.classified</code></strong> and a priority change announces <code>ticket.priority_changed</code>. Reclassifying still writes no audit entry.</li>
+  <li><strong>Reclassifying announces <code>ticket.classified</code></strong> and a priority change announces <code>ticket.priority_changed</code>. Reclassifying is also audited (<code>classified</code>, with the old and new ids and what happened to the SLA), re-matches the SLA policy without restarting its clock, and is refused on a Resolved or Closed ticket with <code>409 ticket_closed</code>. See <a href="#reclassify">Reclassifying a ticket</a>.</li>
 </ul>
 
 <h3 id="one-event-email">Staff email</h3>
@@ -1107,6 +1111,55 @@ CLAMAV_ADDR=tcp://clamav:3310</code></pre></li>
   <li><strong>A failed lookup holds the change back.</strong> If the server cannot look up a ticket's followers or a group's members, the whole change is retried, and no mail goes out until every recipient is known, so nobody is mailed twice. A lookup that keeps failing holds back every mail for that change, the requester's included: the change is tried 8 times in all over about an hour, then marked failed. The server log says "staff email: could not work out who to notify".</li>
   <li>A guest may get a different message: the first of created, reopened, resolved, replied, status changed that the change carries. A change of status to Resolved now says "We have resolved", and one that reopens says "We have reopened". Mail queued before the upgrade is sent as it was.</li>
 </ul>
+
+<h2 id="silent-writes">Writes that used to announce nothing</h2>
+
+<p><strong>Who notices:</strong> anyone who receives webhooks, especially a receiver that treats a name it does not know as an error. Nothing to change in settings, and no migration.</p>
+
+<p>Five writes changed a ticket and told nobody: removing a link, uploading an attachment, following, unfollowing, and the unassignments that happen when a user is deleted. Each now raises its event in the same database transaction as the change, as every other ticket event does.</p>
+
+<p><strong>A hook on <em>All events</em> (<code>*</code>), or one with an empty event list, now receives two new events:</strong></p>
+<ul>
+  <li><code>ticket.unlinked</code>: a link was removed. It is sent for the ticket the link was on. <code>Payload</code> has <code>target_id</code> and <code>link_type</code>. No email.</li>
+  <li><code>ticket.attachment_added</code>: a file was uploaded to a ticket, by staff, the requester or a guest. <code>Payload</code> has <code>attachment_id</code>. No email is sent for an upload, because a file usually comes with a reply, which already mails. An upload and a reply sent with it are two deliveries.</li>
+  <li><strong>Deleting a user now sends <code>ticket.assigned</code></strong>, one delivery per open ticket that moved, with the deleting administrator as the actor and no staff email. 1.2.x sent nothing. See <a href="#deleted-user-tickets">Tickets left assigned to a deleted user</a>.</li>
+</ul>
+
+<p><strong>Opt-in only: <code>ticket.followed</code> and <code>ticket.unfollowed</code>.</strong> A hook receives these only if it lists them by name. <em>All events</em> does not include them, and neither does an empty list, because who follows a ticket is personal. In <strong>Admin → Integrations → Webhooks</strong> they have their own group under the event list. <code>Payload</code> has <code>user_id</code>, never a name. No email is sent.</p>
+
+<p><strong>Replies and notes carry <code>Payload.reply_id</code>.</strong> The raw body of <code>ticket.replied</code> and <code>ticket.note_added</code> now says which reply it means. It is an id; the text is still not sent. A receiver that reads only the keys it knows is not affected.</p>
+
+<p>Chat and Jira messages for the new events are headed &ldquo;Unlinked from ...&rdquo;, &ldquo;Attachment added&rdquo;, &ldquo;Ticket followed&rdquo; and &ldquo;Ticket unfollowed&rdquo;, and name no file and no person. Removing a link that does not exist still answers <code>204</code> and announces nothing.</p>
+
+<p><strong>What to check:</strong> a receiver that switches on the event name. To keep a hook as it was, list the events it wants by name under <strong>Admin → Integrations → Webhooks</strong> instead of <em>All events</em>. See <a href="admin-guide.html#admin-webhooks">Admin Guide: Webhooks</a>.</p>
+
+<h2 id="reclassify">Reclassifying a ticket re-matches its SLA policy and is audited</h2>
+
+<p><strong>Who notices:</strong> staff, administrators, and scripts that change a ticket's category, type or item. <strong>One part is breaking.</strong> No migration, no setting.</p>
+
+<ul>
+  <li><strong>The SLA policy is matched again.</strong> A policy is matched on priority and category, so a new category can mean a different policy. The new category's policy takes over in the same change. The clock is not restarted: the time already elapsed still counts, and a target already met stays met, as when staff change a priority. Only a reopen restarts a clock. If no policy matches the new category, the ticket shows no SLA from then on. If the old record had none and the new category has one, the ticket gets one whose clock runs from its creation, so it can already be breached. A change of type or item alone never changes the SLA, and nothing is re-matched while SLA tracking is off.</li>
+  <li><strong>It is audited.</strong> A <code>classified</code> entry appears on the ticket's Activity feed and in the admin audit view, with who changed it, the old and new category, type and item (as ids) and what happened to the SLA. Changes made before the upgrade are not backfilled.</li>
+  <li><strong>Breaking: a Resolved or Closed ticket can no longer be reclassified.</strong> Changing its category, type or item answers <code>409 ticket_closed</code> for every role, and nothing is written. In 1.2.x staff could reclassify a Closed ticket. A script that does that must reopen the ticket first, or open a follow-up. A <code>PATCH</code> that sends no category, type or item is unaffected, and a request that moves a Resolved ticket to an open status and reclassifies it in one go still works. The ticket page shows the classification read-only on these tickets.</li>
+</ul>
+
+<p><strong>What to check:</strong> any script that calls <code>PATCH /api/v1/tickets/{id}</code> with <code>category_id</code>, <code>type_id</code> or <code>item_id</code> on a ticket that may be finished.</p>
+
+<h2 id="routing-all-doors">Guest and MCP tickets are now routed like any other</h2>
+
+<p><strong>Who notices:</strong> administrators who use auto-assignment, and staff, who may be mailed about tickets they were not mailed about before.</p>
+
+<p>Auto-assignment (<strong>Admin → Routing</strong>, and a group's own category and type scope) now runs for every way a ticket can be created. Before, it ran for <code>POST /tickets</code> and for the REST follow-ups only. A ticket from the public guest form (<code>POST /guest/tickets</code>) and a ticket made with the MCP tools <code>create_ticket</code> or <code>create_follow_up</code> was left unassigned however the rules were set.</p>
+<ul>
+  <li>If you route tickets, new guest and MCP tickets now arrive assigned to the group or staff member the rules pick, with the same <code>assigned</code> entry (no actor) and the same <code>ticket.created</code> and <code>ticket.assigned</code> events as a REST ticket.</li>
+  <li>With no routing set, these tickets stay unassigned as before. Existing tickets are not touched.</li>
+  <li>A follow-up is routed on its original's category and type. A guest's own follow-up is routed on the category alone, as before.</li>
+</ul>
+
+<h2 id="sla-exact">An SLA target reached exactly now counts as breached</h2>
+
+<p><strong>Who notices:</strong> anyone who reports on SLA breaches.</p>
+<p>A response or resolution that lands at exactly its target (elapsed time equal to the policy's minutes, to the second) is now recorded as breached, and the background sweep stamps a ticket whose clock reaches the target without waiting for it to pass. Before, the indicator turned red at exactly the target but nothing was recorded until one second later. The record now agrees with the indicator. Breaches already recorded are unchanged, and nothing is recomputed for tickets already responded to or resolved.</p>
 
 <h2 id="admin-api">Admin API: no more half-applied edits, and new rules</h2>
 
@@ -1417,7 +1470,7 @@ SELECT pg_reload_conf();</code></pre>
   <li><strong>The server decides the channel; a caller cannot set it.</strong> <code>POST /api/v1/tickets</code> with an API key or OAuth client is <code>api</code>; the same call in a browser session is <code>web</code>; MCP is <code>mcp</code>; the guest form is <code>guest</code>. A follow-up records how the follow-up itself was made, not how the original arrived: a follow-up made in the web app of a phone ticket is <code>web</code>, and one made with an API key is <code>api</code>.</li>
   <li><strong>The one choice a person makes is <code>phone</code>.</strong> When staff or an administrator file for someone else on the New ticket page, <strong>How did this reach you?</strong> offers <em>Web</em> (the default) or <em>Phone call</em>. It does not appear when you file for yourself.</li>
   <li><strong>Anything else that sends <code>source_channel</code> is refused with <code>400</code>, and nothing is created:</strong> any value from an API key or OAuth client, any value but <code>phone</code> from a browser session, and <code>phone</code> without <code>reporter_user_id</code> or <code>reporter_email</code>. MCP <code>create_ticket</code> with a <code>source_channel</code> argument is a tool error. An integration that sent the field before, and was ignored, now fails.</li>
-  <li><strong>Who sees it:</strong> staff and administrators see "via web", "via API", "via MCP", "via guest form" or "via phone" next to the opened date on the ticket page, and <code>source_channel</code> on the ticket in REST and in MCP <code>get_ticket</code>. Requesters and guests never receive it, because <code>phone</code> would tell them that staff filed the ticket. There is no ticket-list filter for it.</li>
+  <li><strong>Who sees it:</strong> staff and administrators see "via web", "via API", "via MCP", "via guest form" or "via phone" next to the opened date on the ticket page, and <code>source_channel</code> on the ticket in REST and in MCP <code>get_ticket</code>. Requesters and guests never receive it, because <code>phone</code> would tell them that staff filed the ticket. Staff and administrators can filter the ticket list by it (<em>Came in by</em> in the filters, and <code>source_channel</code> on <code>GET /api/v1/tickets</code>).</li>
   <li><strong>Migration 000056</strong> adds <code>tickets.source_channel</code>. It does not rewrite the table, but <strong>stop every old (1.2 or earlier) instance before it runs</strong>: the migration removes the column default, so an instance still on the old version cannot create tickets afterwards.</li>
 </ul>
 <p><strong>What to check:</strong> any script that sends <code>source_channel</code>, and any report that counts tickets by channel across the upgrade date.</p>
@@ -1509,6 +1562,7 @@ WHERE u.deleted_at IS NOT NULL OR u.disabled OR u.role = 'user' GROUP BY 1;</cod
 
 <h3>Breaking: scripts that stop working</h3>
 <ul>
+  <li><strong>An API key can delete another administrator's key, and no longer can.</strong> An API key could delete another administrator's key if it knew the id, in every release from 1.0.0 to 1.2.0. It is revoke-only and low severity; the notes name it <code>GHSA-c9h9-j35r-w33m</code>. An API key now lists and revokes only itself, and any other id answers <code>404</code>. An administrator signed in through the browser lists and revokes every key, and each entry carries <code>owner_name</code> and <code>owner_email</code>.</li>
   <li><strong>A script that uses an API key to create API keys.</strong> <code>POST /api/v1/admin/api-keys</code> with a key now answers <code>403 session_required</code> (an OAuth client gets <code>403 forbidden</code>). That includes a script that rotated its own key by calling this route with the old one. Instead, create the next key in the web UI as a signed-in person. Listing and revoking with a key is unchanged (a key lists and revokes only itself).</li>
   <li><strong>A script that uses a key to create OAuth clients.</strong> <code>POST /api/v1/admin/oauth-clients</code> with a key answers <code>403 session_required</code>. Create clients in the web UI. A key can still list and delete clients.</li>
   <li><strong>A script that uses a key or OAuth client to write users or group membership.</strong> Keys may only read users. These now answer <code>403 session_required</code> for an API key (<code>403 forbidden</code> for an OAuth client): <code>POST /api/v1/admin/users</code>, <code>PATCH /api/v1/admin/users/{id}</code>, <code>DELETE /api/v1/admin/users/{id}</code>, <code>POST /api/v1/admin/users/{id}/password</code>, <code>POST</code> and <code>DELETE /api/v1/admin/groups/{id}/members…</code>, and <code>POST</code> and <code>DELETE /api/v1/admin/groups/{id}/scopes</code>. That covers provisioning scripts (create), offboarding scripts (disable, delete, remove from groups), directory sync (rename, email, role, group membership), password and second-factor resets, and anything that gives a group access to categories. Instead: a signed-in administrator makes the change, or use single sign-on just-in-time provisioning (SAML or OIDC creates the account at first sign-in; it creates only requester accounts, so staff still need a signed-in administrator to promote them). Listing users and groups with a key is unchanged. The reason: a key that can write a user can make itself a person, set a password, sign in, and create keys that outlive the key that started it.</li>
@@ -1853,6 +1907,7 @@ echo "ok: Postgres is bound to 127.0.0.1 only"</code></pre>
 
 <h3>Audit and migration</h3>
 <ul>
+  <li><strong>A change to a custom field's value on a ticket is audited</strong> as <code>custom_field_changed</code>, one entry per field, with whether the field held a value on each side and never the value itself.</li>
   <li><strong>Every admin change to a custom field is audited</strong>, in the same step as the change: the field, its options and its places. Deleting a category, type or item also records each field attachment it removed. The <a href="admin-guide.html#admin-audit">Audit Log</a> shows the field name, the option's text and the place's path.</li>
   <li><strong>Migration 000059</strong> adds the nullable column <code>custom_field_defs.retired_options</code>. No row is rewritten.</li>
 </ul>
@@ -1979,16 +2034,19 @@ echo "ok: Postgres is bound to 127.0.0.1 only"</code></pre>
   <li><strong>If you have a very large number of replies (millions),</strong> read <a href="#reply-search-memory">raising <code>maintenance_work_mem</code></a> and <a href="#reply-search-prepare">preparing reply search before you upgrade</a>. Both are optional. Without them, reply search comes on by itself a while after the first start, and the server log says "reply search is ready" when it has.</li>
   <li><strong>Update and restart.</strong> The Compose file pulls <code>ghcr.io/publiciallc/go-help-desk:1.3.0</code>, which is not published yet. Until it is, build from source, from the <code>docker</code> directory (this needs Docker Buildx; see <a href="#buildx">Building from source needs Docker Buildx</a>):
     <pre><code>cd go-help-desk
+git fetch --tags
+git checkout v1.3.0-beta
 git pull
 cd docker
 docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build</code></pre>
-    Once the image is published, pull it instead:
+    <code>v1.3.0-beta</code> is the branch that holds 1.3.0 today; once the <code>v1.3.0</code> tag exists, run <code>git checkout v1.3.0</code> instead and leave out <code>git pull</code>. Do not use <code>main</code>: it can be behind the release and has no <code>docker-compose.build.yml</code>. Once the image is published, pull it instead:
     <pre><code>cd go-help-desk
-git pull
+git fetch --tags
+git checkout v1.3.0
 cd docker
 docker compose pull
 docker compose up -d</code></pre>
-    Do not run <code>docker compose pull</code> on a source build while the image is unpublished: it has nothing to fetch. If you checked out a tag earlier (for example <code>v1.2.0</code>), run <code>git checkout main</code> before <code>git pull</code>. Migrations run automatically on startup, before the server accepts traffic.
+    Do not run <code>docker compose pull</code> on a source build while the image is unpublished: it has nothing to fetch. Migrations run automatically on startup, before the server accepts traffic.
   </li>
   <li><strong>Sign in as an administrator</strong> (from the address in <code>BASE_URL</code>) and work through the <a href="#after-upgrade-wizard">After upgrading wizard</a> (or skip it to leave every setting as it is). The wizard saves a setting that asks for fresh proof, so you may be asked to <a href="#step-up">confirm it's you</a> first.</li>
   <li><strong>Check the server warnings.</strong> Look for the red insecure-configuration banner, the red <em>Attachment uploads are disabled</em> banner, the amber scanning banner, and any refused origin (<code>origin_refused</code>; see <a href="#origin-check">the address check</a>), and check the scanning status under <strong>Admin → System → File Attachments → Malware scanning</strong>. Decide <code>audit_retention_days</code> and whether staff should see the field-level change history (<code>staff_can_view_ticket_change_history</code>).</li>
