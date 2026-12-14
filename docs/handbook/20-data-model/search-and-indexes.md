@@ -411,4 +411,26 @@ The GET /staff figure was measured on synthetic data on one laptop, and the reco
 
 The reply-search build time was not measured on a real database. The estimate in the migration comment is the only figure in the repository.
 
-> [!question] DESIGN.md, section "Ticket Search", says: "A ticket also matches when **one** reply holds every word of the search, each as a prefix as above." The code builds the query with `buildSearchTSQuery`, and `to_tsquery` under `english` drops stop words, so a stop word of the search is not required to appear in the reply (Edge case 11). (spec: DESIGN.md, section "Ticket Search") (src: backend/internal/database/ticketstore/ticketstore.go#buildSearchTSQuery)
+DESIGN.md, section "Ticket Search", says: "A ticket also matches when **one** reply holds every word of the search, each as a prefix as above." The same section says: "Uses Postgres's `english` text search configuration, which drops common English stop words (e.g. searching just "IT" matches nothing) — an accepted tradeoff of FTS, not a bug." The code is `buildSearchTSQuery`, in full:
+
+```go
+func buildSearchTSQuery(q string) string {
+	tokens := searchTokenPattern.FindAllString(q, -1)
+	if len(tokens) == 0 {
+		return ""
+	}
+	if len(tokens) > maxSearchTokens {
+		tokens = tokens[:maxSearchTokens]
+	}
+	for i, t := range tokens {
+		t = strings.ToLower(t)
+		if runes := []rune(t); len(runes) > maxSearchTokenRunes {
+			t = string(runes[:maxSearchTokenRunes])
+		}
+		tokens[i] = t + ":*"
+	}
+	return strings.Join(tokens, " & ")
+}
+```
+
+The reply arm passes that string to `to_tsquery('english', ...)`: `AND r.body_tsv @@ to_tsquery('english', sqlc.arg(search_query)::text)` (backend/queries/ticket_reply_search.sql:31). (spec: DESIGN.md, section "Ticket Search") (src: backend/internal/database/ticketstore/ticketstore.go#buildSearchTSQuery) (src: backend/queries/ticket_reply_search.sql:31)
