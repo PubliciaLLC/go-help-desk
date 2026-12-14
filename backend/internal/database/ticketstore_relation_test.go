@@ -146,8 +146,12 @@ func TestList_RelationCCFollowsReach(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC().Add(-time.Hour)
 
+	// A caller of their own, so the fixture's tickets are in no list.
+	caller := user.User{ID: uuid.New(), Email: "rl-reach@example.com", DisplayName: "rl-reach", Role: user.RoleUser,
+		CreatedAt: now, UpdatedAt: now}
+	require.NoError(t, userstore.New(q).Create(ctx, caller))
 	account := f.newTicket(t, "Copied account ticket", f.other.ID, now)
-	mine := f.newTicket(t, "Mine", f.requester.ID, now)
+	mine := f.newTicket(t, "Mine", caller.ID, now)
 	guestEmail := "guest-rl@example.com"
 	seq, err := f.ts.NextSeq(ctx)
 	require.NoError(t, err)
@@ -158,8 +162,8 @@ func TestList_RelationCCFollowsReach(t *testing.T) {
 		GuestEmail: &guestEmail, GuestName: "Guest", CreatedAt: now, UpdatedAt: now,
 	}
 	require.NoError(t, f.ts.Create(ctx, guest))
-	linkCC(t, f, account, f.requester)
-	linkCC(t, f, guest, f.requester)
+	linkCC(t, f, account, caller)
+	linkCC(t, f, guest, caller)
 
 	cases := []struct {
 		name  string
@@ -172,24 +176,12 @@ func TestList_RelationCCFollowsReach(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run("cc, "+tc.name, func(t *testing.T) {
-			require.ElementsMatch(t, tc.want, withoutFixtureTickets(f, listRelation(t, f, f.requester.ID, ticket.RelationCC, tc.reach)))
+			require.ElementsMatch(t, tc.want, listRelation(t, f, caller.ID, ticket.RelationCC, tc.reach))
 		})
 	}
 	t.Run("all, account tickets keeps the caller's own and drops the guest's", func(t *testing.T) {
-		ids := listRelation(t, f, f.requester.ID, ticket.RelationAll, viewer.CopyReachAccountTickets)
+		ids := listRelation(t, f, caller.ID, ticket.RelationAll, viewer.CopyReachAccountTickets)
 		require.True(t, has(ids, account) && has(ids, mine))
 		require.False(t, has(ids, guest))
 	})
-}
-
-// withoutFixtureTickets drops the fixture's own seeded ticket, which belongs to
-// the requester and so is in every list for them.
-func withoutFixtureTickets(f *replySearchFixture, ids []uuid.UUID) []uuid.UUID {
-	out := make([]uuid.UUID, 0, len(ids))
-	for _, id := range ids {
-		if id != f.printer.ID {
-			out = append(out, id)
-		}
-	}
-	return out
 }

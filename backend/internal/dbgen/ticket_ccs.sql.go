@@ -245,15 +245,26 @@ func (q *Queries) LinkTicketCC(ctx context.Context, arg LinkTicketCCParams) (int
 }
 
 const listCopiedTicketIDs = `-- name: ListCopiedTicketIDs :many
-SELECT ticket_id FROM ticket_ccs WHERE user_id = $1::uuid ORDER BY ticket_id
+SELECT c.ticket_id FROM ticket_ccs c
+JOIN tickets t ON t.id = c.ticket_id
+WHERE c.user_id = $1::uuid
+  AND ($2::bool OR t.guest_email IS NULL)
+ORDER BY c.ticket_id
 `
+
+type ListCopiedTicketIDsParams struct {
+	UserID       uuid.UUID `json:"user_id"`
+	GuestTickets bool      `json:"guest_tickets"`
+}
 
 // The tickets a signed-in account is linked to as a copy recipient: the picker's
 // copied arm (relation=cc, design 2.8). Linked rows only: an email-only row is
 // not the account's, and a deleted or disabled account signs in no more. The
-// visibility rule of the list still applies to each ticket.
-func (q *Queries) ListCopiedTicketIDs(ctx context.Context, dollar_1 uuid.UUID) ([]uuid.UUID, error) {
-	rows, err := q.db.QueryContext(ctx, listCopiedTicketIDs, dollar_1)
+// visibility rule of the list still applies to each ticket. guest_tickets false
+// leaves out a guest's tickets: in Copy recipients only a copy does not reach
+// them (DESIGN, Ticket CC recipients).
+func (q *Queries) ListCopiedTicketIDs(ctx context.Context, arg ListCopiedTicketIDsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.QueryContext(ctx, listCopiedTicketIDs, arg.UserID, arg.GuestTickets)
 	if err != nil {
 		return nil, err
 	}

@@ -103,10 +103,10 @@ func (s *Server) PrepareCCMail(ctx context.Context, ev notification.Event) (noti
 		}
 		taken = append(taken, a.Email)
 	}
-	// An email-only copy follows the position as its link does; a linked copy
-	// is not paused by it.
-	emailOnlyOK := ccLinkMayReach(true, sw.Position(), guestTicket(t))
-	m, mail := ticket.DecideCopyMail(rec, acct, emailOnlyOK, taken...)
+	// Every copy, linked or email-only, follows the position (DESIGN: in Off no
+	// copy mail is queued and queued mail is dropped at send).
+	reaches := ccLinkMayReach(true, sw.Position(), guestTicket(t))
+	m, mail := ticket.DecideCopyMail(rec, acct, reaches, taken...)
 	if !mail {
 		return ev, false, nil
 	}

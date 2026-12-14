@@ -124,8 +124,8 @@ func parityTicketRoute(route string) bool {
 // PersonaFor is the column of the capability table a caller is read as on a key, in
 // the run named (DESIGN §5). A signed-in copy is a CC on the ticket it is copied on
 // and a requester everywhere else. staff@cc is a CC on the out-of-scope ticket only
-// where scope is enforced and copy recipients are on (cc_scope_on), and staff
-// everywhere else. A link is a guest whatever it is a copy of. Every other caller
+// where scope is enforced, copy recipients are on and the guest position is not
+// Off (cc_scope_on), and staff everywhere else. A link is a guest whatever it is a copy of. Every other caller
 // is its own column.
 func (c parityCaller) PersonaFor(key, profile string) capability.Persona {
 	route, _ := capability.SplitKey(key)
@@ -137,7 +137,9 @@ func (c parityCaller) PersonaFor(key, profile string) capability.Persona {
 		return capability.Requester
 	case "staff@cc":
 		if parityTicketRoute(route) && capability.GateOpen(profile, "ticket_scope_enforced", capability.Staff) &&
-			capability.GateOpen(profile, "ticket_cc_enabled", capability.Staff) {
+			capability.GateOpen(profile, "ticket_cc_enabled", capability.Staff) &&
+			(capability.GateOpen(profile, "guest_cc_enabled", capability.Guest) ||
+				capability.GateOpen(profile, "guest_submission_enabled", capability.Guest)) {
 			return capability.CC
 		}
 		return capability.Staff

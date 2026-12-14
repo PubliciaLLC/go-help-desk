@@ -17,7 +17,9 @@ import (
 // mismatch is the one generic 404, whatever the reason: the link is unknown,
 // live, another account's, or its ticket is out of reach. A staff or admin
 // caller is 404 too, since a copy is an account of the requester side only.
-// With copy recipients off, a signed-in caller is told so in words (403).
+// With copy recipients off, a signed-in caller is told so in words (403). In
+// Off, or on a guest's ticket short of guest submission, the ticket is out of
+// reach for the copy and the answer is the generic 404.
 func (s *Server) handleMeCCLink(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	a := authmw.GetActor(r)
@@ -49,6 +51,12 @@ func (s *Server) handleMeCCLink(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		handleError(w, err)
+		return
+	}
+	// The account answers the ticket only while it can still see it as a copy
+	// (DESIGN, Ticket CC recipients): the rule every other door of a copy asks.
+	if !ccLinkMayReach(true, sw.Position(), guestTicket(t)) {
+		refuseCCLink(w)
 		return
 	}
 	JSON(w, http.StatusOK, map[string]any{"ticket_id": t.ID})
