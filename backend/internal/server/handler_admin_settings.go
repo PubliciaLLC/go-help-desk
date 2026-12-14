@@ -1109,7 +1109,9 @@ func isJSONNull(raw json.RawMessage) bool {
 // than by actually building the middleware/provider: this endpoint reloads
 // only after the settings are written (reloadSSOAfterSettings), so there is no
 // real construction attempt to observe here the way the two dedicated
-// endpoints have. The field-only read is
+// endpoints have. The one fetch it does make is the SAML metadata URL, when
+// the body sets it: a URL that does not load refuses the whole body
+// (metadataURLLoadRefusal). The field-only read is
 // still a genuine improvement over the no-check-at-all this PATCH had before
 // — it is what stopped this route being a complete, unconditional bypass of
 // the dedicated endpoints' own refusal.
@@ -1214,7 +1216,20 @@ func (s *Server) ssoSettingsWarning(ctx context.Context, body map[string]json.Ra
 		return "", errIncompleteOIDCConfig
 	}
 
-	return s.refuseIfOrphaning(ctx, samlFieldsLookConfigured(c), oidcFieldsLookConfigured(cfg))
+	warning, err := s.refuseIfOrphaning(ctx, samlFieldsLookConfigured(c), oidcFieldsLookConfigured(cfg))
+	if err != nil {
+		return "", err
+	}
+	// A metadata URL the body sets must load, as on PUT /admin/saml. Checked
+	// whether or not the merged pair is complete: this route never generates
+	// one, so the rule is the same on both doors. Before the write loop, so a
+	// refusal takes the whole body down with it.
+	if _, ok := body[admin.KeySAMLMetadataURL]; ok {
+		if msg := s.metadataURLLoadRefusal(ctx, "saml_metadata_url", c.MetadataURL); msg != "" {
+			return "", fmt.Errorf("%w: %s", user.ErrValidation, msg)
+		}
+	}
+	return warning, nil
 }
 
 // refusePasskeySelfLockout is the #300 guard's shape for passkey_required_roles
