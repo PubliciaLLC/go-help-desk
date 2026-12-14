@@ -371,8 +371,9 @@ shown once, and kept only as a SHA-256 hash.
 - The secret is 256 bits of randomness, so a plain SHA-256 is adequate. It is not a password, and
   no work factor applies.
 - Each access token is a JWT signed with the server's JWT secret (HS256). Its claims are `cid`
-  (the public client id), `scopes`, `sv` and `sub` (the client row id)
-  (src: backend/internal/domain/auth/oauth.go#Claims). `sv` is the first 16 hex characters of
+  (the public client id), `scopes`, `sv`, `sub` (the client row id), `iat` (the issue time)
+  and `exp` (the issue time plus one hour, `accessTokenTTL`)
+  (src: backend/internal/domain/auth/oauth.go#Claims) (src: backend/internal/domain/auth/oauth.go#IssueAccessToken) (src: backend/internal/domain/auth/oauth.go#accessTokenTTL). `sv` is the first 16 hex characters of
   `hashed_secret` (src: backend/internal/domain/auth/oauth.go#SecretVersion). It is how a rotation
   revokes the tokens issued before it. A JWT is signed, not encrypted, so the token holder can read
   those 16 characters, which are 64 bits of a hash of a 256-bit secret.
@@ -439,7 +440,7 @@ Facts stated above, with no decision taken: `api_keys` has no index on `user_id`
 per-account count and list filter on it (src: backend/queries/auth.sql:59). `authstore.Store.DeleteAllForUser`
 has no caller (src: backend/internal/database/authstore/authstore.go#Store.DeleteAllForUser).
 
-> [!question] DESIGN.md, the "OAuth Clients and Service Users" table, says "Each issuance records `last_used_at`." The code writes it at most once a minute. The comment on `TouchOAuthClient` reads: "Stamps a client's use: a token was issued to it. Best effort at the caller; the column is only there so an administrator can find an integration nobody uses. clock_timestamp(), not now(): now() is the start of the transaction, and one clock decides (see IssuePasswordResetToken). Throttled to once a minute, so a client that polls for tokens is not a row lock a second; a minute is far finer than anyone reading "last used" needs. The first use always writes." (src: backend/queries/auth.sql:112) (src: backend/queries/auth.sql:121)
+> [!question] DESIGN.md, the "OAuth Clients and Service Users" table, says "Each issuance records `last_used_at`." DESIGN.md, the section "OAuth token endpoint (C-09)", says "`last_used_at` is written at most once a minute per client." The code writes it at most once a minute. The comment on `TouchOAuthClient` reads: "Stamps a client's use: a token was issued to it. Best effort at the caller; the column is only there so an administrator can find an integration nobody uses. clock_timestamp(), not now(): now() is the start of the transaction, and one clock decides (see IssuePasswordResetToken). Throttled to once a minute, so a client that polls for tokens is not a row lock a second; a minute is far finer than anyone reading "last used" needs. The first use always writes." (src: backend/queries/auth.sql:112) (src: backend/queries/auth.sql:121)
 
-> [!question] DESIGN.md, the "OAuth Clients and Service Users" table, gives the service user's address as `oauth-<client id>@service-account.invalid`. The code makes it from `oauth_clients.id`, the row's UUID (src: backend/queries/auth.sql:105), and not from the 16-character public `client_id`.
+DESIGN.md writes the service user's address as `oauth-<client id>@service-account.invalid` (the "OAuth Clients and Service Users" table) and as `oauth-<id>@service-account.invalid` (the section "Ticket CC recipients"; see [[copy-recipients]]). The code makes it from `oauth_clients.id`, the row's UUID, and not from the 16-character public `client_id` (src: backend/queries/auth.sql:105) (src: backend/internal/database/migrations/000041_oauth_client_service_users.up.sql:27). A test pins the form of the address for the `000041` backfill (test: backend/internal/database/service_account_migration_test.go#TestMigration000041_BackfillsAServiceUserPerClient); no test asserts the address that `CreateOAuthClient` writes.
 
