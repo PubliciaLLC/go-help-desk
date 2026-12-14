@@ -50,7 +50,7 @@ Out: the numbered start-up steps and every goroutine ([[runtime-and-processes]],
 - [[glossary#Reputation]]: the optional outbound hash lookup on quarantined files. The scanner is the other optional check on uploads ([[attachment-scanning]]).
 - [[glossary#SAML]] and [[glossary#OIDC]]: the two identity-provider protocols the server fetches metadata or discovery documents for and accepts sign-ins from.
 - [[glossary#Webhook]]: an outbound HTTP POST to an administrator-configured URL.
-- **Layering in one sentence.** `main` builds stores, then services, then the `Server`; the layers and their one recorded departure (the ticket domain package imports the rate-limit package) are in [[layering-and-dependencies]].
+- **Layering in one sentence.** `main` builds stores, then services, then the `Server`; the layers and the recorded departures from them (among them two domain packages that import an infrastructure package: `domain/admin` imports `internal/antivirus` and `domain/ticket` imports `internal/ratelimit`) are in [[layering-and-dependencies]].
 
 ## Data
 
@@ -226,7 +226,7 @@ The SPA is built from `frontend/` and embedded in the binary; see [[frontend-arc
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | the mail server; email is on only with both `SMTP_HOST` and `SMTP_FROM` | [[env-vars#SMTP_HOST]] |
 | `TRUSTED_PROXIES` | which connecting addresses are proxies whose `X-Forwarded-For` is believed | [[env-vars#TRUSTED_PROXIES]] |
 
-The other 12 of the 21 variables (the rate limits, `SETUP_TOKEN`, `JWT_SECRET`, `SLA_ENABLED`, `APP_ENV`, `LOG_LEVEL` and the rest) do not shape the boundary; see [[env-vars]].
+The other 9 of the 21 variables (the rate limits, `SETUP_TOKEN`, `JWT_SECRET`, `SLA_ENABLED`, `APP_ENV`, `LOG_LEVEL` and the rest) do not shape the boundary; see [[env-vars]].
 
 Settings that switch an integration on or off at run time: [[settings-keys#mcp_enabled]], [[settings-keys#mcp_connections_enabled]], [[settings-keys#update_check_enabled]], [[settings-keys#attachment_scan_address]], [[settings-keys#attachment_scan_policy]] and the reputation provider switches and keys ([[attachment-reputation]]).
 
