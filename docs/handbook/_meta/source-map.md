@@ -392,7 +392,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/server/notify/webhook_body.go` | [[data-notifications]], [[webhook-payloads]], [[webhooks]] |
 | `backend/internal/server/oauth_*.go` | [[error-codes]] |
 | `backend/internal/server/oauth_authorize.go` | [[mcp-connections]], [[oauth-and-well-known]] |
-| `backend/internal/server/oauth_metadata.go` | [[mcp-connections]], [[oauth-and-well-known]] |
+| `backend/internal/server/oauth_metadata.go` | [[mcp-connections]], [[oauth-and-well-known]], [[route-map]] |
 | `backend/internal/server/oauth_register.go` | [[mcp-connections]], [[oauth-and-well-known]] |
 | `backend/internal/server/oauth_revoke.go` | [[mcp-connections]], [[oauth-and-well-known]] |
 | `backend/internal/server/oauth_server.go` | [[errors-and-envelope]], [[headers-and-csp]], [[mcp-connections]], [[oauth-and-well-known]], [[request-lifecycle]], [[route-map]], [[system-context]] |

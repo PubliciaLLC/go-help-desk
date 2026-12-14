@@ -305,7 +305,7 @@ Reverting deletes the row. There is no version table; the audit log is the histo
 
 - **Primary key**: `email_template_overrides_pkey` on `name`. (src: backend/internal/database/migrations/000057_email_template_overrides.up.sql:16)
 - **Indexes**: the primary key only.
-- **Foreign keys**: `updated_by` -> `users(id)`, ON DELETE SET NULL. The text outlives the account that wrote it. (src: backend/internal/database/migrations/000057_email_template_overrides.up.sql:20)
+- **Foreign keys**: `updated_by` -> `users(id)`, ON DELETE SET NULL (`email_template_overrides_updated_by_fkey`). The text outlives the account that wrote it. (src: backend/internal/database/migrations/000057_email_template_overrides.up.sql:20)
 - **CHECK constraints**: `email_template_overrides_name_check`, `name <> ''`. (src: backend/internal/database/migrations/000057_email_template_overrides.up.sql:16)
 - **Triggers**: None.
 - **Data-repair migrations**: None.
