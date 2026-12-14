@@ -738,6 +738,24 @@ the same way. An `https` URL never follows a redirect to `http`: not on a save, 
   Fetched over plain http, anyone on the path can swap it. The hourly refresh already refused
   http for that reason; a save now does the same.
 
+### SAML: a metadata URL that cannot be loaded is not saved (From 1.2)
+
+- 1.2 saved a SAML metadata URL that could not be loaded and answered 200 with a warning. The
+  running configuration was kept until the next restart, and then SAML did not load at all,
+  because the stored URL was bad.
+- **Now such a save is refused and nothing is saved.** `PUT /admin/saml` answers
+  `400 invalid_saml_metadata`, and the settings `PATCH` answers `400 bad_request`, with a fixed
+  message. The error itself is in the server log. The running configuration is kept.
+- **The web form always sends the URL**, so a form save while the identity provider is
+  unreachable from the server is refused, a certificate upload included. Retry when it is
+  reachable, or paste the metadata XML. Regenerating the help desk's own certificate sends no URL
+  and is not refused.
+- **Not changed:** an identity provider that is down at start-up or during the hourly refresh
+  still leaves SAML as it was, running or off, as before. A save that does not send the URL is
+  not refused when the stored URL does not load: it answers 200 with the warning.
+- **Private CA:** the help desk can only load a URL whose certificate its own trust store accepts.
+  Paste the metadata XML, or mount your CA certificate and set `SSL_CERT_FILE`.
+
 ### Also breaking, described elsewhere
 
 - A ticket-changing webhook delivers one event per change, and a receiver that switches on `Type` can miss a kind: see *One Change, One Event* under Changed behaviour.
