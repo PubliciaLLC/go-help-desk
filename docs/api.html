@@ -4,17 +4,17 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>REST API — Go Help Desk Docs</title>
-  <meta name="description" content="How the Go Help Desk REST API works: authentication, scopes, identifiers, visibility, errors and pagination. The endpoint reference is generated from OpenAPI 3.1." />
+  <meta name="description" content="How the Go Help Desk REST API works: authentication, scopes, confirming it's you, request rules, visibility, guests and copy recipients, webhooks, errors, pagination and rate limits. The endpoint reference is generated from OpenAPI 3.1." />
   <link rel="canonical" href="https://gohelpdesk.org/docs/api.html" />
   <meta property="og:site_name" content="Go Help Desk" />
   <meta property="og:type" content="article" />
   <meta property="og:url" content="https://gohelpdesk.org/docs/api.html" />
   <meta property="og:title" content="REST API — Go Help Desk Docs" />
-  <meta property="og:description" content="How the Go Help Desk REST API works: authentication, scopes, identifiers, visibility, errors and pagination. The endpoint reference is generated from OpenAPI 3.1." />
+  <meta property="og:description" content="How the Go Help Desk REST API works: authentication, scopes, confirming it's you, request rules, visibility, guests and copy recipients, webhooks, errors, pagination and rate limits. The endpoint reference is generated from OpenAPI 3.1." />
   <meta name="twitter:card" content="summary" />
   <meta name="twitter:site" content="@go_help_desk" />
   <meta name="twitter:title" content="REST API — Go Help Desk Docs" />
-  <meta name="twitter:description" content="How the Go Help Desk REST API works: authentication, scopes, identifiers, visibility, errors and pagination. The endpoint reference is generated from OpenAPI 3.1." />
+  <meta name="twitter:description" content="How the Go Help Desk REST API works: authentication, scopes, confirming it's you, request rules, visibility, guests and copy recipients, webhooks, errors, pagination and rate limits. The endpoint reference is generated from OpenAPI 3.1." />
   <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
   <link rel="stylesheet" href="../style.css" />
   <script type="application/ld+json">
@@ -22,7 +22,7 @@
     "@context": "https://schema.org",
     "@type": "TechArticle",
     "headline": "REST API",
-    "description": "How the Go Help Desk REST API works: authentication, scopes, identifiers, visibility, errors and pagination. The endpoint reference is generated from OpenAPI 3.1.",
+    "description": "How the Go Help Desk REST API works: authentication, scopes, confirming it's you, request rules, visibility, guests and copy recipients, webhooks, errors, pagination and rate limits. The endpoint reference is generated from OpenAPI 3.1.",
     "url": "https://gohelpdesk.org/docs/api.html",
     "author": { "@type": "Organization", "name": "PubliciaLLC", "url": "https://github.com/PubliciaLLC" },
     "publisher": { "@type": "Organization", "name": "Go Help Desk", "url": "https://gohelpdesk.org" },
@@ -88,23 +88,29 @@
     <ul>
       <li><a href="api.html" class="active">REST API</a></li>
       <li><a href="#api-overview">Overview</a></li>
+      <li><a href="#api-request-shape">Requests &amp; responses</a></li>
       <li><a href="#api-auth">Authentication</a></li>
       <li><a href="#api-scopes">Scopes</a></li>
+      <li><a href="#api-stepup">Confirm it's you</a></li>
       <li><a href="#api-session-only">Session-only settings</a></li>
       <li><a href="#api-keys">API keys</a></li>
       <li><a href="#api-visibility">Visibility &amp; tracking numbers</a></li>
       <li><a href="#api-closed">Closed tickets</a></li>
       <li><a href="#api-attachments">Attachment downloads</a></li>
       <li><a href="#api-guest">Guest access</a></li>
+      <li><a href="#api-copies">Copy recipients</a></li>
       <li><a href="#api-requesters">What a requester sees</a></li>
       <li><a href="#api-service-users">OAuth clients &amp; service users</a></li>
       <li><a href="#api-priority">Priority and following</a></li>
+      <li><a href="#api-groups">Groups</a></li>
+      <li><a href="#api-custom-fields">Custom fields</a></li>
       <li><a href="#api-on-behalf">Filing for someone else</a></li>
       <li><a href="#api-format">Text format</a></li>
-      <li><a href="#api-webhook-events">Webhook events</a></li>
+      <li><a href="#api-webhook-events">Webhooks</a></li>
       <li><a href="#api-ticket-search">Searching tickets</a></li>
       <li><a href="#api-dashboard-reports">Dashboard and reports</a></li>
       <li><a href="#api-errors">Errors &amp; pagination</a></li>
+      <li><a href="#api-rate-limits">Rate limiting</a></li>
       <li><a href="api-reference.html">API Reference</a></li>
       <li><a href="mcp.html">MCP Server</a></li>
     </ul>
@@ -140,6 +146,25 @@
   -H "Authorization: ApiKey GHD_…"</code></pre>
 <p>The key needs the <code>tickets:read</code> scope. Without it the same request returns <code>403</code>.</p>
 
+<p>A request with a JSON body also needs its content type:</p>
+<pre><code>curl -X POST https://helpdesk.example.com/api/v1/tickets \
+  -H "Authorization: ApiKey GHD_…" \
+  -H "Content-Type: application/json" \
+  -d '{"subject": "Printer is down", "category_id": "&lt;category id&gt;"}'</code></pre>
+<p>This needs the <code>tickets:write</code> scope.</p>
+
+<h2 id="api-request-shape">Requests and responses</h2>
+
+<ul>
+  <li><strong>A JSON body needs <code>Content-Type: application/json</code>.</strong> Without it the answer is <code>415 unsupported_media_type</code>. <code>curl -d</code> sends form encoding by default, so add <code>-H 'Content-Type: application/json'</code>. A parameter such as <code>charset</code> is fine.</li>
+  <li><strong>An unknown or misspelt field is <code>400 unknown_field</code></strong> and the message names it, nested objects included. A value of the wrong type is <code>400</code> and names the field, and anything after the first JSON value is <code>400</code>. An empty body is <code>400 bad_request</code> ("a JSON body is required"), except on four routes that read it as <code>{}</code>: <code>PATCH /tickets/{id}</code>, <code>POST /tickets/{id}/resolve</code>, <code>POST /guest/resend</code> and <code>POST /me/sessions/revoke</code>.</li>
+  <li>A JSON body over 1 MiB is <code>413 request_too_large</code>. File uploads are multipart and have their own limit (see <a href="#api-attachments">Attachment downloads</a>).</li>
+  <li><strong>Every <code>/api/</code> response carries <code>Cache-Control: no-store</code></strong>, except the few that set their own: an attachment download is <code>private, no-cache</code> and the logo is cached for five minutes. When <code>BASE_URL</code> is <code>https</code>, every response also carries <code>Strict-Transport-Security</code>.</li>
+  <li><strong>The origin check.</strong> A request with an <code>Origin</code> header must carry the origin of <code>BASE_URL</code>. A write (any method but <code>GET</code>, <code>HEAD</code> and <code>OPTIONS</code>) with no <code>Origin</code> but a <code>Sec-Fetch-Site</code> must say <code>same-origin</code> or <code>none</code>. Otherwise the answer is <code>403 origin_not_allowed</code>, and the message names both origins. A request with neither header, such as <code>curl</code>, an SDK or a CI job, is not affected. A script that sends its own <code>Origin</code> must send <code>BASE_URL</code>'s, so <code>BASE_URL</code> has to be exactly the address people type, behind a TLS proxy included (<code>https://…</code>).</li>
+  <li>An unknown path is <code>404 no_such_route</code>, and a wrong method is <code>405 method_not_allowed</code> with an <code>Allow</code> header. See <a href="#api-errors">Errors &amp; pagination</a>.</li>
+</ul>
+
+
 
 <h2 id="api-auth">Authentication</h2>
 
@@ -148,7 +173,7 @@
   <tbody>
     <tr>
       <td><strong>Session cookie</strong></td>
-      <td>POST to <code>/api/v1/auth/local/login</code>. The server sets an <code>HttpOnly</code> <code>ghd_session</code> cookie, and browsers send it on later requests. SAML and OIDC sign-in create the same kind of session. A session that has passed the password but not its second factor (a TOTP code or a passkey) is refused with <code>403 mfa_required</code> on routes that need one. That session lasts 5 minutes from the password step, or 15 minutes when the user still has to set up a second factor (for a new self-registered account, counted from email verification). After that it is gone and requests are refused with <code>401</code>.</td>
+      <td>POST to <code>/api/v1/auth/local/login</code>. The server sets an <code>HttpOnly</code> <code>ghd_session</code> cookie, and browsers send it on later requests. SAML and OIDC sign-in create the same kind of session. A session that has passed the password but not its second factor (a TOTP code or a passkey) is refused with <code>403 mfa_required</code> on routes that need one. That session lasts 5 minutes from the password step, or 15 minutes when the user still has to set up a second factor (for a new self-registered account, counted from email verification). After that it is gone and requests are refused with <code>401</code>. A session's proof of identity goes stale after 15 minutes for the actions listed under <a href="#api-stepup">Confirm it's you</a>.</td>
       <td>The built-in React SPA</td>
     </tr>
     <tr>
@@ -158,81 +183,117 @@
     </tr>
     <tr>
       <td><strong>OAuth2 JWT</strong></td>
-      <td>POST to <code>/api/v1/auth/oauth/token</code> with <code>"grant_type": "client_credentials"</code>, <code>client_id</code> and <code>client_secret</code> in a JSON body (form encoding is refused). The token lasts one hour (<code>expires_in: 3600</code>). Send it as <code>Authorization: Bearer &lt;token&gt;</code>. A client acts through its own service user, an account created with the client and named after it, at that user's role (staff or user, never administrator), so it cannot reach admin-only routes. Disabling that user or deleting the client stops its tokens on the next request. See <a href="#api-service-users">OAuth clients and their service user</a>.</td>
+      <td>POST to <code>/api/v1/auth/oauth/token</code> with <code>grant_type=client_credentials</code>. The body is either a standard form (<code>application/x-www-form-urlencoded</code>) or JSON (<code>application/json</code>); any other content type is <code>415</code>. On a form request the client sends its credentials in HTTP Basic (<code>client_id:client_secret</code>) or as <code>client_id</code> and <code>client_secret</code> fields, but not both. On a JSON request they go in the body, and an <code>Authorization</code> header is ignored. An optional <code>scope</code> (space-separated) asks for a token with only some of the client's scopes; without it the token carries all of them. The token lasts one hour (<code>expires_in: 3600</code>). Send it as <code>Authorization: Bearer &lt;token&gt;</code>. A client acts through its own service user, an account created with the client and named after it, at that user's role (staff or user, never administrator), so it cannot reach admin-only routes. Disabling that user or deleting the client stops its tokens on the next request. See <a href="#api-service-users">OAuth clients and their service user</a>.</td>
       <td>Server-to-server integrations (JIRA, chatbots)</td>
     </tr>
     <tr>
+      <td><strong>MCP connection token</strong> <span class="badge-new">New in 1.3.0</span></td>
+      <td><code>Authorization: Bearer &lt;token&gt;</code>, issued when a person approves an AI assistant in the browser (an OAuth authorization-code flow with PKCE). The token acts as that person, with their role as it is now, cut to the scopes they ticked (<code>tickets:read</code>, <code>tickets:write</code>). It works on <code>/mcp</code> only: every <code>/api/v1</code> route answers it <code>401</code>. An administrator controls it with <em>Let people connect AI assistants with their own account</em>, which is off after an upgrade from 1.2 and on for a fresh install whose <code>BASE_URL</code> allows it. See <a href="connect-ai-assistant.html">Connect an AI Assistant</a> and <a href="mcp.html#mcp-connections">MCP connections</a>.</td>
+      <td>AI assistants (Claude, ChatGPT, Cursor, VS Code)</td>
+    </tr>
+    <tr>
       <td><strong>Guest token</strong></td>
-      <td><code>Authorization: Guest &lt;token&gt;</code>, from a link in an email. It names one ticket and grants nothing else. See <a href="#api-guest">Guest access</a>.</td>
-      <td>Reporters without an account</td>
+      <td><code>Authorization: Guest &lt;token&gt;</code>, from a link in an email. There are two kinds: a guest's own link, and a copy recipient's own link (see <a href="#api-copies">Copy recipients</a>). Each names one ticket and grants nothing else. See <a href="#api-guest">Guest access</a>.</td>
+      <td>Reporters and copy recipients without an account</td>
     </tr>
   </tbody>
 </table>
 
 <div class="callout callout-note">
-  <p>The MCP server at <code>/mcp</code> accepts the same session, API key and OAuth2 JWT authentication as the REST API. See <a href="mcp.html">MCP Server</a> for connection details.</p>
+  <p>The MCP server at <code>/mcp</code> accepts the same session, API key and OAuth2 JWT authentication as the REST API, and also MCP connection tokens. See <a href="mcp.html">MCP Server</a> for connection details.</p>
 </div>
+
+<p><strong>A named credential is the only credential.</strong> A request that sends <code>Authorization: ApiKey …</code> or <code>Authorization: Bearer …</code> is judged by that credential alone, even when the browser also holds a session. A reverse proxy that adds a <code>Bearer</code> header to the requests it forwards signs every browser user out: stop it doing that for this application. An <code>Authorization: Basic</code> header added by a proxy does not change anything.</p>
 
 
 <h2 id="api-scopes">Scopes</h2>
 
-<p>API keys and OAuth clients carry scopes. A session does not need them. A credential acts at its owner's role (for an API key) or at the staff role (for an OAuth client), and its scopes narrow that further. A scope never widens what the role allows.</p>
+<p>API keys and OAuth clients carry scopes. A session does not need them. A credential acts at its owner's role (for an API key) or at its service user's role (for an OAuth client: staff or user, never administrator), and its scopes narrow that further. A scope never widens what the role allows.</p>
 
 <p>A scope is <code>resource:read</code> or <code>resource:write</code>, and write implies read on the same resource. The resources are:</p>
 <ul>
-  <li><code>tickets</code>, <code>users</code>, <code>groups</code>, <code>categories</code>, <code>tags</code>, <code>canned_responses</code>, <code>sla</code>, <code>settings</code>, <code>plugins</code>, <code>webhooks</code> and <code>credentials</code>: read and write.</li>
+  <li><code>tickets</code>, <code>groups</code>, <code>categories</code>, <code>tags</code>, <code>canned_responses</code>, <code>sla</code>, <code>plugins</code>, <code>webhooks</code> and <code>credentials</code>: read and write. <code>categories</code> also covers types, items and custom fields.</li>
+  <li><code>users</code> and <code>settings</code>: <strong>read only</strong>. <code>users:write</code> and <code>settings:write</code> are no longer offered, because no key can write a user or a setting (see <a href="#api-session-only">Settings that need a signed-in administrator</a> and <a href="#api-keys">API keys</a>). A new key that asks for either gets <code>400 invalid_scope</code>; a key that already holds one keeps working and it opens nothing.</li>
   <li><code>audit</code>: read only. No credential can write the audit log. The admin audit view (administrators only) needs <code>audit:read</code>; <code>tickets:read</code> does not reach it.</li>
   <li><code>requester_search</code>: read only, and <strong>never implied</strong> by another scope. It lets an API key or OAuth client use the free-text <code>requester</code> filter on <code>GET /api/v1/tickets</code>. <span class="badge-new">New in 1.3.0</span> See <a href="#api-ticket-search-requester">Searching tickets</a>.</li>
 </ul>
 
 <ul>
   <li>There is no wildcard. <code>*</code> and <code>tickets:*</code> grant nothing.</li>
-  <li>An empty list denies everything. Creating a key or an OAuth client without scopes answers <code>400 scopes_required</code>. An unknown scope answers <code>400 invalid_scope</code>.</li>
-  <li>A credential cannot grant a scope it does not hold itself, which answers <code>403 insufficient_scope</code>. A request outside the credential's scopes gets the same answer.</li>
+  <li>An empty list denies everything. Creating a key or an OAuth client without scopes answers <code>400 scopes_required</code>. An unknown scope, or one the owner's role may not hold, answers <code>400 invalid_scope</code>.</li>
+  <li>A request outside the credential's scopes answers <code>403 insufficient_scope</code>.</li>
 </ul>
 
-<p>The catalogue is served by <code>GET /api/v1/admin/scopes</code>, which needs <code>credentials:read</code>. Credentials issued before scopes were enforced (1.2.0) carry none and stop working until they are reissued. See <a href="upgrading-1.2.0.html">Upgrading to 1.2.0</a>.</p>
-
+<p>The catalogue is served by <code>GET /api/v1/admin/scopes</code>, which needs <code>credentials:read</code>; <code>?role=staff</code> lists what a staff key may carry. Credentials issued before scopes were enforced (1.2.0) carry none and stop working until they are reissued. See <a href="upgrading-1.2.0.html">Upgrading to 1.2.0</a>.</p>
 
 <p>An administrator signed in through the browser lists and deletes every API key, whoever owns it. An API key can list and delete only itself: another key's id, its owner's other keys included, answers <code>404 not_found</code>. Before 1.3.0 a signed-in administrator saw only their own keys, and a key could delete another administrator's key if it knew the id.</p>
+
+
+<h2 id="api-stepup">Confirm it's you: step-up for sensitive actions <span class="badge-new">New in 1.3.0</span></h2>
+
+<p>A session can mint credentials that outlive it, so some actions need a proof of identity from the last 15 minutes: a password, an authenticator code, a passkey, or a fresh sign-in through the identity provider. Without one the answer is <code>403 reauth_required</code> ("Confirm it's you to continue."). The web app shows a <em>Confirm it's you</em> dialog and sends the action again by itself.</p>
+
+<p>These routes always ask:</p>
+<ul>
+  <li>Creating a key (<code>POST /me/api-keys</code>, <code>POST /admin/api-keys</code>), creating an OAuth client and rotating its secret.</li>
+  <li>Creating a user (<code>POST /admin/users</code>), setting a user's password, and removing one of a user's passkeys.</li>
+  <li>Saving the SAML or OIDC configuration (<code>PUT /admin/saml</code>, <code>PUT /admin/oidc</code>) and editing an email template.</li>
+  <li>Creating a webhook and re-approving one.</li>
+  <li>Setting up an authenticator app or a passkey, and removing a passkey, on your own account.</li>
+  <li>Approving an AI assistant's connection, and the administrator deletes of connections.</li>
+</ul>
+<p>These ask only for some bodies: <code>PATCH /admin/users/{id}</code> when it changes <code>role</code> or <code>email</code>, sets <code>reset_mfa: true</code> or re-enables an account; <code>PATCH /admin/webhooks/{id}</code> when it changes <code>url</code> or turns a switched-off hook on; and <code>PATCH /admin/settings</code> when the body names one of the settings listed under <a href="#api-session-only">Settings that need a signed-in administrator</a>. Actions that only take access away (revoking a key, disabling an account) never ask.</p>
+
+<ul>
+  <li><strong>A script that signs in with a cookie jar and runs longer than 15 minutes</strong> calls <code>POST /api/v1/me/reauth</code> with <code>{"password": "…"}</code> first. It answers <code>204</code> and refreshes the proof. A wrong password is <code>400 invalid_current_password</code> and counts against the same budget as a wrong password on <code>PATCH /me/password</code>. An account with no password gets <code>409 no_password</code>; one that may not use a password gets <code>403 password_not_allowed</code>.</li>
+  <li>A script that uses an API key is never asked: a key cannot reach these routes at all (<code>403 session_required</code>).</li>
+  <li>An account that signs in through SAML or OIDC can confirm only through the identity provider, which has to report when it last authenticated the person and honour a request to ask again. If it does not, add an authenticator app or a passkey to the account.</li>
+</ul>
 
 <h2 id="api-session-only">Settings that need a signed-in administrator</h2>
 
 <div class="callout callout-warn">
-  <p><strong>An API key or OAuth client cannot change these settings, whatever scopes it holds.</strong> The settings endpoint answers <code>403 session_required</code>. Writes to the SAML and OIDC configuration, a user's own password and MFA enrolment, and the MFA and passkey sign-in routes refuse machine credentials the same way. Repointing an identity provider, switching off MFA or opening registration would each give whoever holds the key a session they should not have.</p>
+  <p><strong>No API key or OAuth client can change any setting, whatever scopes it holds.</strong> <code>PATCH /api/v1/admin/settings</code> answers <code>403 session_required</code> to a machine credential before it reads the body, and so do the routes that write the ticket statuses, the logo and the site icon. Writes to the SAML and OIDC configuration (and reading them), a user's own password and MFA enrolment, and the MFA and passkey sign-in routes refuse machine credentials the same way. Repointing an identity provider, switching off MFA or opening registration would each give whoever holds the key a session they should not have.</p>
 </div>
 
-<p>The settings a machine credential cannot change are:</p>
+<p>A key with <code>settings:read</code> can read the settings: <code>GET /api/v1/admin/settings</code> lists every known setting. Secrets are never returned; a secret setting appears only as a <code>&lt;name&gt;_set</code> flag that says whether one is stored. The SAML and OIDC settings are left out for a key altogether. <code>GET /api/v1/admin/settings/policy</code> lists the settings that ask for <a href="#api-stepup">Confirm it's you</a> (<code>step_up</code>) and the ones only the server writes (<code>server_kept</code>).</p>
+
 <ul>
-  <li><strong>Sign-in:</strong> <code>saml_enabled</code> (<em>Require SAML for staff and users</em>), <code>saml_metadata_url</code>, <code>saml_metadata_xml</code>, <code>saml_cert_pem</code>, <code>saml_key_pem</code>, <code>oidc_enabled</code>, <code>oidc_issuer_url</code>, <code>oidc_client_id</code>, <code>oidc_client_secret</code>, <code>oidc_redirect_url</code>.</li>
-  <li><strong>Second factor:</strong> <code>mfa_enabled</code>, <code>mfa_enforced_roles</code>, <code>passkey_required_roles</code>.</li>
-  <li><strong>Accounts:</strong> <code>self_signup_enabled</code>, <code>open_registration_enabled</code>, <code>allowed_email_domains</code>.</li>
-  <li><strong>Guests:</strong> <code>guest_submission_enabled</code>, <code>guest_attachments_enabled</code>, <code>guest_attachment_max_mb</code>, <code>guest_attachment_max_per_ticket</code>, <code>guest_attachment_uploads_per_hour</code>.</li>
-  <li><strong>API keys:</strong> <code>staff_can_create_api_keys</code> and <code>api_key_max_lifetime_years</code>.</li>
-  <li><strong>Who sees and who is handed tickets:</strong> <code>ticket_scope_enforced</code>, <code>available_queue_roles</code> (which roles may open the Available view, see <a href="#api-ticket-search-scope">Queues</a>), <code>auto_assign_group_id</code> and <code>auto_assign_user_ids</code>. A key that could switch scope enforcement off, or point auto-assignment at an account it controls, would widen what that account sees or is given.</li>
-  <li><strong>Closed tickets and audit:</strong> <code>closed_reopen_policy</code>, <code>audit_mask_requester_names</code>, <code>audit_retention_days</code>, <code>staff_can_view_ticket_change_history</code>, <code>staff_can_view_follow_audit</code>.</li>
-  <li><strong>Attachment limits and scanning:</strong> <code>attachment_max_mb</code> <span class="badge-new">New in 1.3.0</span> (the largest file anyone may attach, 1 to 100 MB, default 25), <code>attachment_scan_address</code>, <code>attachment_scan_policy</code>, <code>attachment_allowed_types</code>, <code>attachment_infected_handling</code>, <code>attachment_mismatch_handling</code>.</li>
-  <li><strong>Reputation lookups:</strong> <code>attachment_reputation_refresh</code>, <code>attachment_reputation_virustotal_enabled</code>, <code>attachment_reputation_virustotal_key</code>, <code>attachment_reputation_metadefender_enabled</code>, <code>attachment_reputation_metadefender_key</code>, <code>attachment_reputation_polyswarm_enabled</code>, <code>attachment_reputation_polyswarm_key</code>, <code>attachment_reputation_circl_enabled</code>.</li>
-  <li><strong>Passwords:</strong> <code>password_rehash_grace_days</code>.</li>
-  <li><strong>Update check:</strong> <code>update_check_enabled</code>.</li>
-  <li><strong>Deprecated, still writable:</strong> <code>attachment_vt_lookup</code>, <code>attachment_vt_api_key</code>, <code>attachment_reputation_provider</code>, <code>attachment_reputation_api_key</code>.</li>
+  <li>A name that is not a setting answers <code>400 unknown_setting</code> and nothing in the body is saved. Names ending in <code>_set</code>, and the settings the server keeps itself (the logo address, <code>password_rehash_started_at</code> and <code>update_check_result</code>), answer <code>400 readonly_setting</code>.</li>
+  <li>The logo is written only by the upload route. <code>GET /api/v1/site</code> reports a logo only when it is the uploaded one (<code>/api/v1/logo</code>); an external logo address saved by an earlier release reads as no logo.</li>
+  <li><strong>Secrets are sealed at rest.</strong> The OIDC client secret, the SAML private key, the reputation-provider keys, webhook signing secrets and authenticator secrets are stored encrypted under a key derived from <code>SESSION_SECRET</code>. Back up <code>SESSION_SECRET</code> apart from the database: a restore needs the same value. Once any secret is stored, a server started with a different <code>SESSION_SECRET</code> refuses to start. To change it on purpose, stop every replica and run <code>server rotate-secrets --confirm</code> with <code>SESSION_SECRET</code> set to the new value and <code>SESSION_SECRET_PREVIOUS</code> set to the old one, then start the replicas with the new value.</li>
 </ul>
 
-<p><strong>SAML certificate:</strong> <span class="badge-new">New in 1.3.0</span> <code>PUT /api/v1/admin/saml</code> takes <code>regenerate_cert: true</code> to replace the service-provider certificate and key with a new pair; <code>PATCH /api/v1/admin/settings</code> does not. A save with IdP metadata and no stored pair generates one. <code>cert_pem</code> and <code>key_pem</code> go together or not at all (<code>400 invalid_cert_key</code>), and <code>regenerate_cert</code> sent with <code>cert_pem</code> or <code>key_pem</code> is refused the same way. <code>GET /api/v1/admin/saml</code> returns <code>sp_acs_url</code>, <code>cert_not_after</code> and <code>cert_generated</code>, and <code>GET /api/v1/admin/security-warnings</code> returns <code>saml_required_not_loaded</code> while SAML is required but not loaded. Writes to the SAML configuration are session only, like the settings above.</p>
+<p>These settings ask for a signed-in session that has proved who it is in the last 15 minutes (<code>403 reauth_required</code> otherwise). There are 27 of them:</p>
+<ul>
+  <li><strong>Sign-in:</strong> <code>saml_enabled</code> (<em>Require SAML for staff and users</em>), <code>saml_metadata_url</code>, <code>saml_metadata_xml</code>, <code>saml_cert_pem</code>, <code>saml_key_pem</code>, <code>oidc_enabled</code>, <code>oidc_issuer_url</code>, <code>oidc_client_id</code>, <code>oidc_client_secret</code>, <code>oidc_redirect_url</code>.</li>
+  <li><strong>Second factor:</strong> <code>mfa_enabled</code> (<em>Require a second step</em>), <code>mfa_enforced_roles</code>, <code>passkey_required_roles</code> (<em>Require passkeys for roles</em>).</li>
+  <li><strong>Accounts:</strong> <code>self_signup_enabled</code>, <code>open_registration_enabled</code>, <code>allowed_email_domains</code>, <code>password_rehash_grace_days</code>.</li>
+  <li><strong>API keys:</strong> <code>staff_can_create_api_keys</code> and <code>api_key_max_lifetime_years</code>.</li>
+  <li><strong>What the instance accepts and keeps:</strong> <code>attachment_scan_address</code>, <code>attachment_scan_policy</code>, <code>attachment_infected_handling</code>, <code>attachment_mismatch_handling</code>, <code>attachment_allowed_types</code> and <code>audit_retention_days</code>.</li>
+  <li><strong>AI assistants:</strong> <code>mcp_connections_enabled</code> and <code>mcp_connection_redirect_hosts</code>.</li>
+</ul>
+
+<p>Every other setting (for example <code>site_name</code>, <code>ticket_prefix</code>, <code>ticket_scope_enforced</code>, <code>guest_submission_enabled</code>, <code>attachment_max_mb</code>, the reputation switches and keys, and the copy-recipient switches and limits) needs only a signed-in administrator session. The deprecated reputation settings of the betas (<code>attachment_vt_lookup</code>, <code>attachment_vt_api_key</code>, <code>attachment_reputation_provider</code> and <code>attachment_reputation_api_key</code>) are gone and answer <code>400 unknown_setting</code>.</p>
+
+<p><strong>SAML certificate:</strong> <span class="badge-new">New in 1.3.0</span> <code>PUT /api/v1/admin/saml</code> takes <code>regenerate_cert: true</code> to replace the service-provider certificate and key with a new pair; <code>PATCH /api/v1/admin/settings</code> does not. A save with IdP metadata and no stored pair generates one. <code>cert_pem</code> and <code>key_pem</code> go together or not at all (<code>400 invalid_cert_key</code>), and <code>regenerate_cert</code> sent with <code>cert_pem</code> or <code>key_pem</code> is refused the same way. <code>GET /api/v1/admin/saml</code> returns <code>sp_acs_url</code>, <code>cert_not_after</code> and <code>cert_generated</code>, and <code>GET /api/v1/admin/security-warnings</code> returns <code>saml_required_not_loaded</code> while SAML is required but not loaded. A metadata URL must be <code>https</code> (<code>400 invalid_url</code> on <code>PUT /api/v1/admin/saml</code>, <code>400 bad_request</code> on <code>PATCH /api/v1/admin/settings</code>).</p>
 
 
 <h2 id="api-keys">API keys</h2>
 
 <p>An API key belongs to a person and acts at that person's current role. A key is created by a signed-in person: an administrator, or a staff member for their own key when <em>Staff may create their own API keys</em> is on. Requesters never own keys, and neither do service accounts.</p>
 <ul>
-  <li><strong>Where:</strong> <code>GET</code> and <code>POST /api/v1/me/api-keys</code>, <code>GET /api/v1/me/api-keys/scopes</code> and <code>DELETE /api/v1/me/api-keys/{id}</code> for your own keys (session only; a requester gets <code>403</code>), and <code>GET</code> and <code>POST /api/v1/admin/api-keys</code> for an administrator. <code>POST /api/v1/admin/api-keys</code> takes an optional <code>user_id</code> to issue a key for a staff member or for yourself, from a signed-in administrator only. It refuses another administrator (<code>400 cannot_issue_for_administrator</code>), a requester (<code>400 requester_cannot_own_key</code>) and a service account (<code>400 service_account_cannot_own_key</code>). Responses carry <code>user_id</code> and <code>created_by</code>.</li>
-  <li><strong>A key cannot make keys or OAuth clients.</strong> <code>POST /api/v1/admin/api-keys</code>, <code>POST /api/v1/admin/oauth-clients</code> and the <code>/me/api-keys</code> routes answer <code>403 session_required</code> to an API key and <code>403 forbidden</code> to an OAuth client. A key can still list and delete clients, and list and revoke itself.</li>
+  <li><strong>Where:</strong> <code>POST /api/v1/me/api-keys</code> and <code>GET /api/v1/me/api-keys/scopes</code> for staff and administrators, and <code>GET /api/v1/me/api-keys</code> and <code>DELETE /api/v1/me/api-keys/{id}</code> for your own keys. All of them are session only. A requester cannot create a key or read the scope list, but can list and revoke a key left on their account. <code>GET</code> and <code>POST /api/v1/admin/api-keys</code> are for an administrator. <code>POST /api/v1/admin/api-keys</code> takes an optional <code>user_id</code> to issue a key for a staff member or for yourself, from a signed-in administrator only. It refuses another administrator (<code>400 cannot_issue_for_administrator</code>), a requester (<code>400 requester_cannot_own_key</code>), a service account (<code>400 service_account_cannot_own_key</code>) and a disabled account (<code>400 user_disabled</code>). Responses carry <code>user_id</code> and <code>created_by</code>. Creating a key asks for <a href="#api-stepup">Confirm it's you</a>.</li>
+  <li><strong>A key cannot make credentials.</strong> <code>POST /api/v1/admin/api-keys</code>, <code>POST /api/v1/admin/oauth-clients</code> and <code>POST /api/v1/admin/oauth-clients/{id}/rotate-secret</code> answer <code>403 session_required</code> to an API key and <code>403 forbidden</code> to an OAuth client, and the <code>/me/api-keys</code> routes answer <code>403 session_required</code> to both. A key can list OAuth clients, and list and revoke itself. It cannot delete an OAuth client (<code>DELETE /api/v1/admin/oauth-clients/{id}</code> is session only).</li>
   <li><strong>A key cannot write users.</strong> It can read users and groups. These answer <code>403 session_required</code> to an API key (<code>403 forbidden</code> to an OAuth client): <code>POST /admin/users</code>, <code>PATCH /admin/users/{id}</code>, <code>DELETE /admin/users/{id}</code>, <code>POST /admin/users/{id}/password</code>, <code>POST</code> and <code>DELETE</code> on <code>/admin/groups/{id}/members…</code>, and <code>POST</code> and <code>DELETE /admin/groups/{id}/scopes</code>. That covers creating, renaming, re-addressing, promoting, disabling and deleting accounts, password and second-factor resets, and group membership and scope. A key that could write a user could make itself a person: set a password, sign in, and create keys that outlive it.</li>
-  <li><strong>Scopes never exceed the owner's role.</strong> A staff key can carry <code>tickets:read</code>, <code>tickets:write</code>, <code>groups:read</code> and <code>requester_search:read</code> (<code>audit:read</code> is for administrators' keys, and <code>users:read</code> is no longer offered: its one staff route, the requester lookup, is session-only); an administrator's key can carry any scope. Anything else is <code>400 invalid_scope</code>. <code>GET /api/v1/admin/scopes?role=staff</code> lists what a staff key may carry. <code>users:write</code> is no longer offered and a new key cannot hold it; keys that already hold it keep it, and it opens nothing.</li>
+  <li><strong>What else a key or client cannot do.</strong> Change a setting, write a ticket status, upload or delete the logo or the site icon (<code>403 session_required</code>); install a plugin (enabling and removing one still accept a key); create or edit a webhook; list a person's passkeys; re-check an attachment's reputation; search the user directory (<code>GET /users/lookup</code>); follow or unfollow a ticket, add or remove a follower, add or remove a copy recipient. Reading with the right scope is unchanged. The category catalogue (<code>GET /categories</code> and its types and items) needs <code>tickets:read</code> from a key, although an anonymous caller is served it while guest submission is on.</li>
+  <li><strong>Scopes never exceed the owner's role.</strong> A staff key can carry <code>tickets:read</code>, <code>tickets:write</code>, <code>groups:read</code> and <code>requester_search:read</code> (<code>audit:read</code> is for administrators' keys, and <code>users:read</code> is no longer offered to staff: its one staff route, the requester lookup, is session-only); an administrator's key can carry any scope that is offered (see <a href="#api-scopes">Scopes</a>). Anything else is <code>400 invalid_scope</code>. <code>GET /api/v1/admin/scopes?role=staff</code> lists what a staff key may carry.</li>
   <li><strong>Every new key must expire.</strong> While the maximum lifetime is a number of years (<code>api_key_max_lifetime_years</code>, 1 to 5, default 2), <code>expires_at</code> is required (<code>400 expires_at_required</code>) and may be no later than that many years from now (<code>400 expires_at_too_far</code>). Only when the setting is Never (<code>-1</code>) may it be omitted. The limit is checked when the key is created, not when it is used. Both key lists carry <code>beyond_limit</code> for a key with no expiry or one past the current limit.</li>
-  <li><code>GET /api/v1/me</code> gains <code>can_create_api_keys</code> and <code>api_key_max_lifetime_years</code>.</li>
-  <li><strong>Webhooks a key makes stop with the key.</strong> A webhook an API key created, or last changed the URL of, is paused once that key is no longer active: revoked, expired (a key counts as expired from the instant of its expiry), or its owner disabled or deleted. A key cannot edit a paused hook (<code>403 webhook_paused</code>). A signed-in administrator re-approves it with <code>POST /api/v1/admin/webhooks/{id}/reapprove</code> (session only).</li>
-  <li><code>POST /api/v1/admin/users/{id}/password</code> takes <code>revoke_api_keys</code> (default false) to delete every key the account owns. If the keys cannot be revoked after the password was reset, the answer is <code>500 keys_not_revoked</code>; if the sessions cannot be ended, <code>500 sessions_not_ended</code>.</li>
+  <li><strong>Limits on keys.</strong> An account holds at most 25 keys, expired ones included; the 26th is <code>409 too_many_keys</code>. A key's or client's name is 1 to 100 characters after trimming, with no control, invisible or direction-changing characters (<code>400 invalid_name</code>).</li>
+  <li><strong>Keys follow their owner.</strong> <span class="badge-new">New in 1.3.0</span> Disabling or deleting an account deletes all its keys, and re-enabling it does not bring them back. A role change deletes the keys the new role could not have been issued (all of them for a requester). Each of these writes an <code>api_keys_revoked</code> audit entry in the same transaction. A script that uses such a key gets <code>401</code> afterwards. The upgrade from 1.2 also deletes the keys whose owner was already disabled, deleted or a requester.</li>
+  <li><code>GET /api/v1/me</code> gains <code>can_create_api_keys</code> and <code>api_key_max_lifetime_years</code> for staff and administrators; a requester's answer does not carry them.</li>
+  <li><strong>Webhooks a key made stop with the key.</strong> A key cannot create or edit a webhook (<code>403 session_required</code>). A webhook that a key made before the upgrade stays tied to that key: it is paused once the key is no longer active (revoked, expired, its owner disabled, deleted or changed to a role that cannot hold it), and receives nothing until a signed-in administrator re-approves it with <code>POST /api/v1/admin/webhooks/{id}/reapprove</code> (which asks for <a href="#api-stepup">Confirm it's you</a>) or changes its address. Re-enabling the owner does not resume it. A key that tries to edit a paused hook gets <code>403 session_required</code>; it used to get <code>403 webhook_paused</code>.</li>
+  <li><code>POST /api/v1/admin/users/{id}/password</code> takes <code>revoke_api_keys</code> (default false) to delete every key the account owns. The reset is all or nothing: if the keys or the sessions cannot be ended, nothing changes and the answer is <code>500 internal_error</code>.</li>
 </ul>
 
 <h2 id="api-visibility">Visibility and tracking numbers</h2>
@@ -247,7 +308,7 @@
 <p>Closed is read-only and terminal by default. Nothing moves a closed ticket back to an open state unless the <code>closed_reopen_policy</code> setting allows the caller's role. The values are <code>off</code> (the default, nobody may reopen), <code>admin</code> (administrators only) and <code>staff_admin</code> (staff and administrators). A requester can never reopen a closed ticket.</p>
 
 <ul>
-  <li>A requester's reply, upload, custom-field edit or link on a closed ticket answers <code>409 ticket_closed</code>. Staff and administrators can still post replies to a closed ticket.</li>
+  <li>A requester's reply or upload on a closed ticket answers <code>409 ticket_closed</code>. Staff and administrators can still post replies to a closed ticket. A requester's custom-field edit or link is <code>403 forbidden</code> on any ticket, closed or not.</li>
   <li>A reopen the policy does not allow answers <code>409 ticket_closed</code>, with a message that says why.</li>
   <li><code>POST /api/v1/tickets/{id}/follow-up</code> opens a new ticket linked to a closed one, and answers <code>201</code> with the new ticket. Staff and administrators can open one for any closed ticket they can see; a requester can open one for their own, once. A ticket that is not closed answers <code>409 ticket_not_closed</code>. A requester's second follow-up of the same ticket answers <code>409 follow_up_exists</code>; staff and administrators are not limited.</li>
   <li>A requester's reply to a Resolved ticket after the reopen window answers <code>409 reopen_window_closed</code>.</li>
@@ -262,38 +323,60 @@
 <pre><code>Content-Type: application/octet-stream
 Content-Disposition: attachment; filename="…"
 Vary: Sec-Fetch-Dest
-Cache-Control: private, max-age=3600</code></pre>
+Cache-Control: private, no-cache</code></pre>
 
 <p>The content type is always <code>application/octet-stream</code>, whatever the file claims to be. No browser renders that type, so a file opened from the link is saved, not shown. The header check below covers browsers that request a file to display it. It cannot stop a script that fetches the bytes and renders them itself.</p>
 
 <p>The route checks <code>Sec-Fetch-Dest</code>. Only <code>document</code>, <code>empty</code> and an absent header are accepted. A request whose header says the browser will render the response, such as an image or a frame, is refused with <code>403 not_downloadable</code>. Command-line clients send no such header and are not affected. An <code>&lt;a download&gt;</code> click and a <code>fetch()</code> send <code>empty</code> and are accepted.</p>
+
+<p>Uploads are scanned under the administrator's scanning policy (see <a href="attachment-security.html">Attachment Security</a>). Every attachment row carries <code>quarantined</code>, true when the scanner named the file. A requester's or a guest's attachment row has no <code>ticket_id</code> and no <code>reputation</code>, and an attachment id that belongs to another ticket answers the same <code>404 not_found</code> as one that does not exist. Re-checking a file's reputation (<code>POST /api/v1/tickets/{id}/attachments/{attachId}/reputation</code>) is for staff and administrators in a signed-in session only, because it spends the operator's reputation-provider allowance.</p>
 
 <p>Uploads, the attachment object and the reputation fields are described in the <a href="api-reference.html">API Reference</a>. The largest file is <code>attachment_max_mb</code>, 25 MB unless an administrator changes it; a client can read it as <code>attachment_max_bytes</code> from <code>GET /api/v1/me</code> (see <a href="#api-me-fields">What /me tells a client</a>) and refuse an oversize file before sending it. A file over the limit is <code>413 too_large</code>. For why the help desk never renders an attachment, see <a href="attachment-security.html#attach-download">Attachment Security</a>.</p>
 
 
 <h2 id="api-guest">Guest access</h2>
 
-<p>Guests reach six routes under <code>/api/v1/guest</code>. None takes a session, an API key or an OAuth token.</p>
+<p>Guests reach ten routes under <code>/api/v1/guest</code>. None takes a session, an API key or an OAuth token.</p>
 
 <ul>
-  <li><code>POST /guest/tickets</code> submits a ticket. The body has <code>subject</code>, <code>description</code>, <code>category_id</code>, <code>guest_email</code> and <code>guest_name</code> (the last two are required), and optionally <code>guest_phone</code>. It answers <code>201</code> with the tracking number and nothing else. The access link goes by email.</li>
+  <li><code>POST /guest/tickets</code> submits a ticket. The body has <code>subject</code>, <code>description</code>, <code>category_id</code>, <code>guest_email</code> and <code>guest_name</code> (the last two are required), and optionally <code>guest_phone</code>, <code>format</code>, <code>type_id</code>, <code>item_id</code> and <code>custom_fields</code> (see the notes below). It answers <code>201</code> with the tracking number and nothing else. The access link goes by email.</li>
+  <li><code>GET /guest/fields?category_id=</code> lists the custom fields the guest form offers for a category: <code>id</code>, <code>name</code>, <code>field_type</code>, <code>options</code> and <code>required</code>. It needs no sign-in. It answers <code>400</code> for a category that is not open to guests and <code>429</code> when asked too often.</li>
   <li><code>POST /guest/resend</code> asks for a new access link, given a tracking number and an address. It answers <code>202</code> whether or not anything matched.</li>
-  <li><code>GET /guest/ticket</code>, <code>POST /guest/replies</code>, <code>POST /guest/attachments</code> and <code>POST /guest/follow-up</code> take the guest token and act on the one ticket it names. <code>POST /guest/attachments</code> answers the generic <code>404</code> unless an administrator has turned on <em>Guests may attach files</em> (off by default); when it is on, <code>GET /api/v1/site</code> reports <code>guest_attachments_enabled</code> and the limits (<code>guest_attachment_max_bytes</code>, <code>guest_attachment_max_per_ticket</code>, <code>guest_attachment_uploads_per_hour</code>). Over a limit the answers are <code>413 too_large</code>, <code>409 guest_attachment_limit</code> and <code>429 rate_limited</code>.</li>
+  <li><code>GET /guest/ticket</code>, <code>POST /guest/replies</code>, <code>POST /guest/attachments</code> and <code>POST /guest/follow-up</code> take the guest token and act on the one ticket it names. <code>POST /guest/attachments</code> answers the generic <code>404</code> unless an administrator has turned on <em>Guests may attach files</em> (off by default; for a copy recipient's link the switch is <em>Allow file uploads from copy recipients</em>, also off by default). When either is on, <code>GET /api/v1/site</code> reports <code>guest_attachments_enabled</code> and the limits (<code>guest_attachment_max_bytes</code>, <code>guest_attachment_max_per_ticket</code>, <code>guest_attachment_uploads_per_hour</code>). Over a limit the answers are <code>413 too_large</code>, <code>409 guest_attachment_limit</code> and <code>429 rate_limited</code>.</li>
+  <li><code>GET /guest/ccs</code>, <code>POST /guest/ccs</code> and <code>DELETE /guest/ccs/{ccId}</code> are the copy-recipient routes. See <a href="#api-copies">Copy recipients</a>.</li>
 </ul>
 
-<p>Turning <code>guest_submission_enabled</code> off makes every guest route answer <code>404</code>: submit and resend, and also the routes that take a token (read, reply, upload and follow-up). The body is the same as for a wrong token, so a client cannot tell the two apart. Links already sent are suspended, not revoked: they work again, if they have not expired, once the setting is switched back on. This is a change in 1.3.0: before it, the read, reply and upload routes checked the token only. See <a href="upgrading-1.3.0.html#guest-links-off">Upgrading to 1.3.0</a>.</p>
+<p><strong>Which guest routes are open depends on the guest position.</strong> The administrator's guest setting has three positions: <em>Guest submission</em> (<code>guest_submission_enabled</code>), <em>Copy recipients only</em> (<code>guest_cc_enabled</code>) and <em>Off</em>. With guest submission off, <code>POST /guest/tickets</code> and <code>GET /guest/fields</code> answer <code>404</code>, and so do the routes that take a guest's own token (read, reply, upload and follow-up). The body is the same as for a wrong token, so a client cannot tell the two apart. Links already sent are suspended, not revoked: they work again, if they have not expired, once guest submission is switched back on. In <em>Copy recipients only</em>, while copy recipients are on, a copy recipient's own link on a ticket opened by an account holder keeps working, and <code>POST /guest/resend</code> answers <code>202</code> (it sends a copy its own link). In <em>Off</em>, every guest route answers <code>404</code>. Before 1.3.0 the read, reply and upload routes checked the token only. See <a href="upgrading-1.3.0.html#guest-links-off">Upgrading to 1.3.0</a>.</p>
 
 <h3>Notes that matter to a client</h3>
 <ul>
   <li><strong>There is no ticket ID in any guest URL.</strong> The token names exactly one ticket, so there is nothing to enumerate.</li>
   <li><strong>The scheme is <code>Guest</code>, not <code>Bearer</code>.</strong> A guest token is not an API credential and is not accepted where one is required.</li>
   <li><strong>Every refusal about the link is the same <code>404 not_found</code>.</strong> A wrong token, an unknown link, a closed ticket on a write route and a switched-off instance cannot be told apart from outside. A good link still gets other answers: <code>400</code> for an invalid body, <code>429</code> past the rate limit, and <code>409 reopen_window_closed</code> for a reply or upload to a Resolved ticket after its reopen window.</li>
-  <li><code>category_id</code> must be an <strong>active</strong> category, checked before anything is written. <code>type_id</code>, <code>item_id</code> and custom fields are not read, and the priority is always Medium.</li>
+  <li><code>category_id</code> must be an <strong>active</strong> category, checked before anything is written. The priority is always Medium; a <code>priority</code> in the body is ignored. <code>type_id</code> and <code>item_id</code> are read only while <em>Show Types to guests</em> and <em>Show Items to guests</em> are on (<code>guests_show_types</code>, <code>guests_show_items</code>, both off by default); otherwise they are ignored.</li>
+  <li><code>custom_fields</code> is an object of field id to string, and takes only the fields an administrator offered to guests on the category (<code>GET /guest/fields</code>). Any other key, a value the field does not accept, or a missing value for an offered required field is <code>400 bad_request</code>, and nothing is created.</li>
   <li><code>guest_email</code> must be a single bare address with no display name. It is stored lower-case.</li>
   <li><code>guest_email</code> must also be ASCII; any other address is refused with <code>400</code>.</li>
-  <li>The read returns a narrow view: tracking number, subject, description, status name, timestamps and the replies the guest may see. Replies carry <code>from_you</code> and no author. Assignee, group, reporter and internal-note data are never included, and the read has no attachment list.</li>
+  <li>The read returns a narrow view: tracking number, subject, description (with its format), <code>created_at</code>, the status name, the replies the guest may see and whether a follow-up has been opened (<code>has_follow_up</code>). Replies carry <code>from_you</code> and <code>side</code> (<code>you</code>, <code>requester</code>, <code>copy</code> or <code>support</code>, from the viewer's seat) and no author. Assignee, group, reporter and internal-note data are never included, and the read has no attachment list.</li>
   <li>Closing a ticket does not revoke its guest links. They keep reading the closed ticket until they expire. A resend after the ticket closed gives a read-only link, beside the older ones.</li>
-  <li>Submit, resend and follow-up are limited per client address, at the same budget as password sign-in (see <a href="#api-errors">Errors &amp; pagination</a>). A guest link is re-sent to a ticket at most once every five minutes; a request inside that window still answers <code>202</code>.</li>
+  <li>Submit, resend and follow-up are limited per client address, at the same budget as password sign-in (see <a href="#api-rate-limits">Rate limiting</a>). A guest link is re-sent to a ticket at most once every five minutes; a request inside that window still answers <code>202</code>. A guest's own link replies at most 20 times an hour per ticket; the 21st is <code>429 rate_limited</code>.</li>
+</ul>
+
+
+<h2 id="api-copies">Copy recipients (CC) <span class="badge-new">New in 1.3.0</span></h2>
+
+<p>A ticket can have copy recipients: other email addresses that hear what the requester hears, see what the requester sees, and may reply in the conversation. A copy can belong to an account or be an address only. Staff, administrators and the requester can add copies; a copy cannot add more.</p>
+
+<ul>
+  <li><strong>The switch.</strong> <code>ticket_cc_enabled</code> (Admin → System → General → Tickets → <em>Copy recipients (CC)</em>). On a fresh install copies are on when email is configured and off after an upgrade from 1.2. While they are off, a requester or a copy is answered <code>403 forbidden</code> ("copy recipients are turned off on this help desk") and staff are not refused. In the guest position <em>Off</em> a requester cannot copy at all, whatever the address; staff copy in every position.</li>
+  <li><strong>Limits.</strong> <code>ticket_cc_max_per_ticket</code> (default 10, 1 to 25), <code>ticket_cc_adds_per_hour</code> (default 10, 1 to 50), <code>ticket_cc_new_per_address_per_day</code> (default 3, 1 to 20) and <code>ticket_cc_guest_adds_per_day</code> (default 100, 4 to 1000, for the whole guest side).</li>
+  <li><code>GET /api/v1/tickets/{id}/ccs</code> lists the copies as <code>{"ccs": […], "total": n}</code>, in the caller's shape. Staff and administrators (a session, or a key with <code>tickets:read</code>) see each row's <code>email</code>, <code>access</code>, <code>can_reply</code> and <code>staff_grant</code>; a requester sees each row's address, who added it and whether they may remove it (<code>removable</code>); a copy sees only its own row, with <code>self: true</code>.</li>
+  <li><code>POST /api/v1/tickets/{id}/ccs</code> takes <code>{"emails": […]}</code> and answers <code>200</code> with the list. Staff may also send <code>can_reply</code> (default false) for an address with no account; anyone else who sends it gets <code>400 bad_request</code>. <code>DELETE /api/v1/tickets/{id}/ccs/{ccId}</code> answers <code>204</code>: a requester removes the rows they added, a copy removes itself, and staff remove any row. <strong>Both writes are session only</strong>: an API key, an OAuth client or an MCP connection gets <code>403 session_required</code>. So does <code>cc</code> on <code>POST /api/v1/tickets</code>, which takes a list of addresses (and, for staff, <code>cc_can_reply</code>).</li>
+  <li><strong>Refusals.</strong> <code>400 bad_request</code> for a malformed address (the answer names the field, such as <code>emails[1]</code>), <code>409 cc_is_requester</code> for the requester's own address, <code>409 cc_limit</code> when the ticket has the most copies it can have, <code>422 cc_address_unavailable</code> for an address the requester side may not copy (the answer does not say why), <code>422 cc_needs_account</code> for staff in the guest position <em>Off</em> adding an address with no account, <code>403 forbidden</code> ("copy recipients cannot add others") for a copy, <code>409 ticket_closed</code>, and <code>429 rate_limited</code> with <code>Retry-After</code> when a budget ran out. Nothing is written when any address in a request is refused.</li>
+  <li><strong>Copy links.</strong> A copy gets its own link by email, a second kind of guest token (<code>Authorization: Guest</code>). <code>GET /guest/ccs</code> reads the copy list through a link (a guest's own link sees the requester's shape; a copy's link sees only its own row). <code>POST /guest/ccs</code> takes <code>{"emails": […]}</code> and works only on the guest's own link, not on a copy's. <code>DELETE /guest/ccs/{ccId}</code> lets the guest remove rows it added, and a copy remove itself (<em>Remove me</em>, which also works on a Closed ticket and is recorded as an opt-out). Any other row answers the generic <code>404</code>.</li>
+  <li><code>POST /api/v1/me/cc-link</code> takes <code>{"token": "…"}</code>: a signed-in requester who held a copy link before they had an account trades it for the ticket it opened, and gets <code>{"ticket_id": "…"}</code>. Anything that does not match is the generic <code>404 not_found</code>. Session only.</li>
+  <li><strong>Uploads from copies</strong> are off by default on every install. A copy can upload, through its link or signed in, only while <em>Allow file uploads from copy recipients</em> (<code>ticket_cc_attachments_enabled</code>) is on; otherwise the upload is the generic <code>404</code>. A copy sees every file on the ticket, as the requester does.</li>
+  <li><strong>Closed tickets.</strong> A copy's reply or upload on a Closed ticket is refused as a requester's is, and a copy's reply on a Resolved ticket inside the reopen window reopens it.</li>
 </ul>
 
 
@@ -302,9 +385,10 @@ Cache-Control: private, max-age=3600</code></pre>
 <p>A requester is a caller with the <code>user</code> role. On a ticket they reported, they see its current state and its conversation, and not its history.</p>
 
 <ul>
-  <li>A ticket sent to a requester carries only these fields: <code>id</code>, <code>tracking_number</code>, <code>subject</code>, <code>description</code>, <code>status_id</code>, <code>priority</code>, <code>category_id</code>, <code>type_id</code>, <code>item_id</code>, <code>created_at</code>, <code>resolved_at</code>, <code>assignee_user_id</code> and <code>resolution_notes</code>. The group, the reporter, guest details, <code>closed_at</code>, <code>updated_at</code>, the Pending times and <code>reopen_count</code> are for staff and administrators. The same list applies wherever a ticket is returned, including over MCP.</li>
+  <li>A ticket sent to a requester carries only these fields: <code>id</code>, <code>tracking_number</code>, <code>subject</code>, <code>description</code>, <code>description_format</code>, <code>status_id</code>, <code>priority</code>, <code>category_id</code>, <code>type_id</code>, <code>created_at</code>, <code>resolved_at</code> and <code>resolution_notes</code>, plus <code>item_id</code> while <em>Show Items to registered users</em> is on (it is off by default). The assignee, the group, the reporter, guest details, <code>closed_at</code>, <code>updated_at</code>, the Pending times, <code>reopen_count</code> and <code>source_channel</code> are for staff and administrators. The same list applies wherever a ticket is returned, including over MCP.</li>
   <li><code>GET /api/v1/tickets/{id}/audit</code>, <code>/history</code> and <code>/followers</code> answer <code>403 forbidden</code> to a requester on a ticket they can see (and <code>404</code> on one they cannot).</li>
   <li>A requester's ticket has <code>sla: null</code> and <code>can_reopen: false</code>. A requester cannot change a ticket's status, assignment, classification or priority (<code>403 forbidden</code>).</li>
+  <li>Links are staff data: <code>GET</code>, <code>POST</code> and <code>DELETE /api/v1/tickets/{id}/links</code> answer a requester <code>403 forbidden</code>. A requester's replies carry <code>id</code>, <code>body</code>, <code>body_format</code>, <code>created_at</code> and <code>author_name</code>, and no internal notes.</li>
 </ul>
 
 <h2 id="api-service-users">OAuth clients and their service user <span class="badge-new">New in 1.3.0</span></h2>
@@ -316,7 +400,8 @@ Cache-Control: private, max-age=3600</code></pre>
   <li>The user is listed on <code>GET /api/v1/admin/users</code> with <code>service_account: true</code>. An administrator can rename it (which renames the client), change its role between staff and user, give it groups, and disable it. Disabling the user stops the client.</li>
   <li>A service user never signs in. An administrator can rename it, disable it, give it groups and set its role to staff or user. A change of its email, the administrator role or <code>reset_mfa: true</code> on <code>PATCH /api/v1/admin/users/{id}</code> answers <code>409 service_account</code> and applies none of the request. <code>DELETE /api/v1/admin/users/{id}</code> on one also answers <code>409</code>: delete the client instead, which removes its user. Tickets it wrote keep its name.</li>
   <li>A service user is never emailed, and an API key or OAuth client cannot follow a ticket (<code>403 session_required</code>).</li>
-  <li><code>GET /api/v1/admin/users</code> returns the newest 200 accounts unless you send <code>page</code>. With <code>page</code> (1-based) it takes <code>per_page</code> (default 50, at most 200), <code>q</code>, <code>role</code> and <code>service_account</code>, and the total comes back in the <code>X-Total-Count</code> header.</li>
+  <li><code>GET /api/v1/admin/users</code> is always paged; see <a href="#api-errors">Pagination</a>. <code>service_account</code> (<code>true</code> or <code>false</code>) filters it, with <code>page</code>.</li>
+  <li><strong>Creating and rotating.</strong> <code>POST /api/v1/admin/oauth-clients</code> and <code>POST /api/v1/admin/oauth-clients/{id}/rotate-secret</code> are session only and ask for <a href="#api-stepup">Confirm it's you</a>. A client's scopes must be ones a staff account may hold: an administrator-only scope answers <code>400 invalid_scope</code>. Rotating replaces the secret at once; the old secret and every token issued under it stop working, and the new secret is shown once. Deleting a client (<code>DELETE /api/v1/admin/oauth-clients/{id}</code>, session only) stops every token at once and removes its service user.</li>
 </ul>
 
 <h2 id="api-priority">Priority and following</h2>
@@ -329,6 +414,31 @@ Cache-Control: private, max-age=3600</code></pre>
   <li><strong>Archived classification.</strong> Nobody, staff and administrators included, may file a new ticket into an archived category, type or item, or reclassify one into it: <code>400 bad_request</code>. A ticket already in an archived category, type or item can keep it.</li>
   <li><strong>Descriptions on categories, types and items.</strong> <span class="badge-new">New in 1.3.0</span> Every category, type and item the API returns, in the admin routes and in the catalogue routes the forms read (<code>/categories</code>, <code>/categories/{id}/types</code>, <code>.../items</code>), has a <code>description</code> string: plain text, <code>""</code> when none, at most 500 characters. Show it as text, never as HTML or Markdown. <code>POST</code> and <code>PATCH</code> on the admin routes take an optional <code>description</code>; more than 500 characters answers <code>400</code>, and on <code>PATCH</code> an absent key keeps the stored value. The catalogue routes answer without a sign-in while guest submission is on, so every active description is public. An archived category's types and an archived type's items are returned as an empty list to anyone who is not staff or an administrator. The MCP <code>list_categories</code> tree carries <code>description</code> too.</li>
 </ul>
+
+<h2 id="api-groups">Groups: archive, don't delete <span class="badge-new">Changed in 1.3.0</span></h2>
+
+<p>A group that tickets use is archived, not deleted.</p>
+<ul>
+  <li><code>PATCH /api/v1/admin/groups/{id}</code> with <code>{"active": false}</code> archives a group and <code>{"active": true}</code> restores it. Every group response carries <code>active</code>. An archived group keeps its tickets, members and scope, and still appears in group lists, reports and filters (with <code>"active": false</code>). It can no longer be given a ticket (unless it is already the ticket's group) or have tickets routed to it: assigning one answers <code>400</code>, "validation failed: that group cannot be given a ticket: it does not exist or is archived".</li>
+  <li><code>DELETE /api/v1/admin/groups/{id}</code> deletes only a group that no ticket holds now, of any status. Otherwise it answers <code>409 group_in_use</code> and changes nothing. A delete no longer moves tickets to another group (and sends no <code>ticket.assigned</code>). To delete a group that holds tickets, reassign them first; a closed ticket cannot be reassigned, so a group with closed tickets stays archived for good.</li>
+  <li>The catch-all routing group (the <code>auto_assign_group_id</code> setting) can be neither deleted nor archived: <code>409 group_is_auto_assign</code>.</li>
+  <li>A group name that is already taken is <code>409 group_name_taken</code>. An unknown group id is <code>404 not_found</code>.</li>
+  <li>Archiving, restoring and deleting a group are audited (<code>group_archived</code>, <code>group_restored</code>, <code>group_deleted</code>).</li>
+</ul>
+
+
+<h2 id="api-custom-fields">Custom fields</h2>
+
+<ul>
+  <li><strong>Definitions.</strong> <code>GET</code> and <code>POST /api/v1/admin/custom-fields</code> and <code>PATCH /api/v1/admin/custom-fields/{id}</code> need the <code>categories</code> scope. Reordering, the list of where a field appears and its usage count are session only. A field is attached to a category, type or item through <code>/api/v1/admin/categories/{id}/fields</code> and the matching routes under types and items.</li>
+  <li><strong>Values on a ticket.</strong> <code>GET /api/v1/tickets/{id}/custom-fields</code> returns the values the ticket holds. A requester gets four keys for each value (<code>field_def_id</code>, <code>field_name</code>, <code>field_type</code>, <code>value</code>), and empty values are left out. <code>PUT /api/v1/tickets/{id}/custom-fields</code> takes an object of field id to string and answers <code>204</code>; it is all or none. It is for staff and administrators: a requester gets <code>403 forbidden</code> ("only staff can edit custom fields"), whatever the body.</li>
+  <li><strong>What the new-ticket form asks.</strong> <code>GET /api/v1/tickets/fields?category_id=</code> (with optional <code>type_id</code> and <code>item_id</code>) lists the fields the new-ticket form shows the caller. A requester gets only the rows the form shows them.</li>
+  <li><strong>Required fields are enforced.</strong> <code>POST /api/v1/tickets</code> is <code>400 bad_request</code> when a field the classification requires has no usable value. A field is required when its most specific attachment (item over type over category) is shown on the new-ticket form and marked required, and the field is active. To see what a category asks for, call <code>GET /tickets/fields</code> and send every field with <code>visible_on_new</code> and <code>required_on_new</code> both true in <code>custom_fields</code>. Follow-ups are exempt. A value the ticket could not take (for example a retired select option) is reported under <code>warnings</code> on the <code>201</code>.</li>
+  <li><strong>Length limits.</strong> A <code>text</code>, <code>number</code> or <code>select</code> value is at most 255 characters, and a <code>textarea</code> value at most 10,000, counted in characters, not bytes. An administrator can set a lower <code>max_length</code> on a text or textarea field; the limit in force is <code>effective_max_length</code>. An over-long value is <code>400 bad_request</code> before anything is created. A <code>number</code> value that is not a number is <code>400</code> on <code>PUT</code>.</li>
+  <li><strong>Edits that conflict with stored values.</strong> <code>PATCH /admin/custom-fields/{id}</code> is <code>409 conflict</code> when it changes <code>field_type</code> while any ticket holds a value, or removes an option a ticket holds (retire it by moving it to <code>retired_options</code> in the same request). A name already in use, and a field attached twice on one path, are <code>409 conflict</code>. A blank option, or an option that appears twice across <code>options</code> and <code>retired_options</code>, is <code>400</code>.</li>
+  <li><strong>Guests</strong> are offered only the fields an administrator switched on for guests (see <a href="#api-guest">Guest access</a>).</li>
+</ul>
+
 
 <h2 id="api-on-behalf">Filing a ticket for someone else</h2>
 
@@ -352,9 +462,38 @@ Cache-Control: private, max-age=3600</code></pre>
   <li>The server stores and returns the text as written; formatting is applied when the page displays it (see <a href="tickets.html#tickets-formatting">Formatting text</a> and <a href="security.html#text">How ticket text is displayed</a>).</li>
 </ul>
 
-<h2 id="api-webhook-events">Webhook events</h2>
+<h2 id="api-webhook-events">Webhooks</h2>
 
-<p>A webhook subscribes to event names, set with <code>events</code> on <code>/api/v1/admin/webhooks</code>. The names are <code>*</code> (all), <code>ticket.created</code>, <code>ticket.assigned</code>, <code>ticket.status_changed</code>, <code>ticket.replied</code>, <code>ticket.note_added</code>, <code>ticket.resolved</code>, <code>ticket.closed</code>, <code>ticket.reopened</code>, <code>ticket.linked</code>, <code>ticket.priority_changed</code> and <code>ticket.classified</code>. A change to a ticket is one event, and a hook gets <strong>one delivery per change</strong>, labelled with the first name it subscribes to that the change carries. The raw body holds ids only. When a change is announced under several names, a receiver that reads only <code>Type</code> can miss one; read the ticket by <code>TicketID</code> to know more. For a new ticket that auto-assignment routes, the <code>ticket.assigned</code> delivery has a null <code>ActorID</code>. Assigning a ticket to who and what it already has announces nothing. A webhook's delivery history (<code>/api/v1/admin/webhooks/{id}/deliveries</code>) shows a retry that was dropped as <code>result: "dropped"</code> with a <code>drop_reason</code>; see the API reference. See <a href="admin-guide.html#admin-webhook-one">Webhooks in the admin guide</a> for the order of names and the chat messages, and the <a href="api-reference.html">API reference</a> for the request fields.</p>
+<p>A webhook sends an HTTP <code>POST</code> to an address you choose when something happens to a ticket. Webhooks are managed under <code>/api/v1/admin/webhooks</code> (see <a href="admin-guide.html#admin-webhook-one">Webhooks in the admin guide</a> for the screen).</p>
+
+<h3>Events</h3>
+<p>A webhook subscribes to event names, set with <code>events</code> (required, not empty). The names are <code>ticket.created</code>, <code>ticket.assigned</code>, <code>ticket.status_changed</code>, <code>ticket.replied</code>, <code>ticket.note_added</code>, <code>ticket.resolved</code>, <code>ticket.closed</code>, <code>ticket.reopened</code>, <code>ticket.linked</code>, <code>ticket.unlinked</code>, <code>ticket.priority_changed</code>, <code>ticket.classified</code>, <code>ticket.attachment_added</code>, <code>ticket.followed</code>, <code>ticket.unfollowed</code>, <code>sla.breached</code> and <code>sla.at_risk</code>, and <code>*</code> for all events. <code>ticket.followed</code> and <code>ticket.unfollowed</code> are <strong>opt-in</strong>: <code>*</code> does not include them, so a hook receives them only when it lists them by name. <code>ticket.replied</code> is sent for public replies only; an internal note is <code>ticket.note_added</code>. The two <code>sla.*</code> events are sent only while <code>sla_alerts_enabled</code> is on, which it is not after an upgrade from 1.2 until an administrator turns it on.</p>
+
+<p>A change to a ticket is one event, and a hook gets <strong>one delivery per change</strong>, labelled (in <code>X-GHD-Event</code> and <code>Type</code>) with the first name, in this order, that it subscribes to: <code>ticket.created</code>, <code>ticket.reopened</code>, <code>ticket.resolved</code>, <code>ticket.closed</code>, <code>ticket.status_changed</code>, <code>ticket.assigned</code>, <code>ticket.priority_changed</code>, <code>ticket.classified</code>, <code>ticket.replied</code>, <code>ticket.note_added</code>, <code>ticket.linked</code>. When a change is announced under several names, a receiver that reads only <code>Type</code> can miss one (a requester's reply that reopens a ticket arrives as <code>ticket.reopened</code> only); read the ticket by <code>TicketID</code> to know more. For a new ticket that auto-assignment routes, the <code>ticket.assigned</code> delivery has a null <code>ActorID</code>. Assigning a ticket to who and what it already has announces nothing. A receiver that switches on <code>Type</code> should ignore names it does not know.</p>
+
+<h3>Payload formats</h3>
+<p><code>payload_format</code> is <code>raw</code> (the default), <code>slack</code>, <code>teams</code>, <code>discord</code> or <code>jira</code>; anything else is <code>400 invalid_payload_format</code>. A <code>raw</code> body holds ids only: the event name (<code>Type</code>), <code>TicketID</code>, <code>ActorID</code>, <code>OccurredAt</code> and, where the event has them, a <code>Payload</code> with ids such as <code>new_status_id</code>, <code>target_id</code>, <code>reply_id</code>, <code>attachment_id</code> or <code>user_id</code>. It never holds the tracking number, subject, an address or a reply's text; a receiver that needs them reads the ticket through the REST API by <code>TicketID</code>. The Slack, Teams, Discord and Jira formats are chat or ticketing messages that carry the subject, tracking number and status, and never an address or an internal note's text.</p>
+
+<h3>Signatures</h3>
+<p>A hook that has a secret signs every delivery. The secret is at least 16 characters (<code>400 secret_too_short</code>) and is never returned by the API. Each delivery carries:</p>
+<ul>
+  <li><code>X-GHD-Delivery</code>: a UUID that stays the same across the retries of one delivery. Use it to drop a repeat.</li>
+  <li><code>X-GHD-Event</code>: the event name.</li>
+  <li><code>X-GHD-Timestamp</code> and <code>X-GHD-Signature-V2</code> <span class="badge-new">New in 1.3.0</span>: <code>sha256=</code> followed by the hex HMAC-SHA256, keyed with the hook's secret, of <code>&lt;timestamp&gt;.&lt;delivery id&gt;.&lt;raw body&gt;</code>.</li>
+  <li><code>X-GHD-Signature</code> (and <code>X-OHD-Signature</code>): a signature over the body alone. Deprecated: a captured delivery verifies for ever. It is unchanged so no receiver breaks, and will be removed no earlier than 2.0.</li>
+</ul>
+<p>A receiver verifies V2 like this: read the raw body before parsing JSON; require the timestamp to be digits and the delivery id to be a UUID; refuse a timestamp more than five minutes from your clock; recompute the HMAC and compare in constant time; and deduplicate on <code>X-GHD-Delivery</code> (a retry keeps the delivery id and gets a new timestamp and signature, so answer <code>2xx</code> for a repeat). <strong>Once your receiver verifies V2, it must require it</strong>: one that falls back to the body-only header can still be replayed or downgraded. To rotate a secret, accept signatures made with either secret while you change it.</p>
+
+<h3>Delivery</h3>
+<ul>
+  <li>A delivery that fails with a connection error, a DNS or TLS failure, a timeout, a <code>5xx</code> or a <code>429</code> is tried again, 30 seconds doubling to an hour, 8 attempts in all. A <code>Retry-After</code> from the receiver is honoured up to an hour. Any other status, such as <code>400</code> or <code>404</code>, is not retried.</li>
+  <li>The address must not point inside your network (<code>400 invalid_url</code>): private, loopback and link-local ranges are refused, every address a name resolves to is checked again when the delivery connects, and redirects are not followed.</li>
+  <li>A hook can carry a <code>filter</code> that limits it to chosen categories, priorities, assigned groups, types and items, or inverts that. A filter that could never match is <code>400 contradictory_filter</code>.</li>
+  <li>A webhook's delivery history (<code>/api/v1/admin/webhooks/{id}/deliveries</code>) shows a retry that was dropped as <code>result: "dropped"</code> with a <code>drop_reason</code>. <code>POST /api/v1/admin/webhooks/{id}/deliveries/{delivery}/redeliver</code> sends a delivery again; it needs <code>webhooks:write</code> and <code>tickets:read</code>, and answers <code>409</code> for a hook that is switched off, not subscribed to the event, or whose filter does not admit the ticket.</li>
+  <li><strong>Who can change a hook.</strong> Creating and editing a hook is session only, and asks for <a href="#api-stepup">Confirm it's you</a> (when creating, re-approving, changing the address or turning a switched-off hook on). A key with <code>webhooks:read</code> lists hooks and sees the address masked as <code>url_masked</code> (only a signed-in session gets <code>url</code>); with <code>webhooks:write</code> it can also delete a hook and redeliver.</li>
+</ul>
+<p>See the <a href="api-reference.html">API reference</a> for the request fields.</p>
+
 
 <h2 id="api-ticket-search">Searching tickets <span class="badge-new">New in 1.3.0</span></h2>
 
@@ -500,48 +639,63 @@ Cache-Control: private, max-age=3600</code></pre>
 <h2 id="api-errors">Errors &amp; pagination</h2>
 
 <h3>Error format</h3>
-<p>Most error responses share one JSON shape:</p>
+<p>Every error response under <code>/api/</code> shares one JSON shape, sent as <code>application/json</code>:</p>
 <pre><code>{
   "error": {
     "code":    "bad_request",
     "message": "subject is required"
   }
 }</code></pre>
-<p>Match on <code>code</code>, not on <code>message</code>. Refusals made by the authentication and role checks (<code>401 unauthorized</code>, and <code>403</code> with <code>forbidden</code>, <code>mfa_required</code>, <code>password_change_required</code>, <code>insufficient_scope</code> or <code>session_required</code>) carry the same envelope but are sent as <code>text/plain</code>. An unknown path answers <code>404</code> with the plain text <code>404 page not found</code>.</p>
+<p>Match on <code>code</code>, not on <code>message</code>. This holds for the refusals made by the authentication and role checks as well (<code>401 unauthorized</code>, and <code>403</code> with <code>forbidden</code>, <code>mfa_required</code>, <code>password_change_required</code>, <code>insufficient_scope</code>, <code>session_required</code> or <code>reauth_required</code>). An unknown path answers <code>404 no_such_route</code> (<code>not_found</code> is for a thing you named that is not there), and a wrong method answers <code>405 method_not_allowed</code> with an <code>Allow</code> header. The only plain-text answers are a missing logo or icon file and the refusals the SAML library writes itself on the SAML sign-in routes. An error that concerns one field of the request can also carry a <code>field</code> member beside <code>code</code> and <code>message</code>.</p>
 
 <h3>Codes</h3>
 <table>
   <thead><tr><th>Code</th><th>Status</th><th>When</th></tr></thead>
   <tbody>
     <tr><td><code>bad_request</code>, <code>invalid_id</code></td><td>400</td><td>A field is missing or invalid, or a path id is malformed. The message says which.</td></tr>
+    <tr><td><code>unknown_field</code></td><td>400</td><td>The JSON body has a field the route does not declare. The message names it.</td></tr>
+    <tr><td><code>unsupported_media_type</code></td><td>415</td><td>A JSON body sent without <code>Content-Type: application/json</code>.</td></tr>
+    <tr><td><code>request_too_large</code></td><td>413</td><td>A JSON body over 1 MiB.</td></tr>
+    <tr><td><code>invalid_limit</code>, <code>invalid_offset</code></td><td>400</td><td>A <code>limit</code> or <code>offset</code> that is not a whole number, a <code>limit</code> below 1 or an <code>offset</code> below 0.</td></tr>
     <tr><td><code>invalid_reference</code></td><td>400</td><td>An id in the request body names something that does not exist, such as a user or category added to a group.</td></tr>
-    <tr><td><code>scopes_required</code>, <code>invalid_scope</code></td><td>400</td><td>A credential was created with no scopes, or with one that does not exist.</td></tr>
+    <tr><td><code>scopes_required</code>, <code>invalid_scope</code></td><td>400</td><td>A credential was created with no scopes, or with one that does not exist or that its owner's role may not hold.</td></tr>
+    <tr><td><code>expires_at_required</code>, <code>expires_at_too_far</code></td><td>400</td><td>An API key without an expiry while the longest lifetime is a number of years, or with one beyond it.</td></tr>
+    <tr><td><code>invalid_name</code></td><td>400</td><td>A key's or OAuth client's name is empty, over 100 characters or holds control or invisible characters.</td></tr>
     <tr><td><code>unauthorized</code></td><td>401</td><td>No valid session, API key or OAuth token.</td></tr>
     <tr><td><code>forbidden</code></td><td>403</td><td>The caller is known but the role does not allow this.</td></tr>
     <tr><td><code>mfa_required</code></td><td>403</td><td>The session has not passed its second factor.</td></tr>
+    <tr><td><code>reauth_required</code></td><td>403</td><td>The action needs a proof of identity from the last 15 minutes. See <a href="#api-stepup">Confirm it's you</a>.</td></tr>
+    <tr><td><code>origin_not_allowed</code></td><td>403</td><td>A browser request from an origin other than <code>BASE_URL</code>'s. See <a href="#api-request-shape">Requests and responses</a>.</td></tr>
     <tr><td><code>body_too_long</code></td><td>400</td><td>A reply or internal note over 50,000 bytes.</td></tr>
     <tr><td><code>site_name_too_long_for_email</code></td><td>400</td><td>Saving <code>site_name</code> would push an email's HTML part over 100 KiB with the saved header and footer.</td></tr>
     <tr><td><code>invalid_template</code></td><td>400</td><td>An edited email template (<code>PUT /api/v1/admin/email-templates/{name}</code>), text or HTML, does not pass the checks; the field is <code>subject</code>, <code>body</code> or <code>html</code>. The answer names the field, line and column. These routes are for administrators in a browser session only; an API key or OAuth client gets <code>403</code>.</td></tr>
     <tr><td><code>invalid_format</code></td><td>400</td><td><code>format</code> is present on a ticket or reply and is not <code>plain</code> or <code>markdown</code>.</td></tr>
-    <tr><td><code>invalid_current_password</code></td><td>400</td><td><code>PATCH /api/v1/me/password</code> without <code>current_password</code>, or with the wrong one. The session is fine, so this is not a <code>401</code>. A new password that is itself invalid is checked first and answers <code>400 bad_request</code>.</td></tr>
+    <tr><td><code>invalid_current_password</code></td><td>400</td><td><code>PATCH /api/v1/me/password</code> without <code>current_password</code>, or with the wrong one, and <code>POST /api/v1/me/reauth</code> with a wrong password. The session is fine, so this is not a <code>401</code>. A new password that is itself invalid is checked first and answers <code>400 bad_request</code>.</td></tr>
     <tr><td><code>password_change_required</code></td><td>403</td><td>The account was unlocked from the server console and still holds the password it was given. The session may only change its password (<code>PATCH /api/v1/me/password</code>).</td></tr>
-    <tr><td><code>password_reset_required</code></td><td>403</td><td>The password is right but is still stored in the older, weaker form, and the grace period has passed. It must be reset by an administrator. Administrators are exempt.</td></tr>
+    <tr><td><code>password_reset_required</code></td><td>403</td><td>The password is right but is still stored in the older, weaker form, and the grace period (30 days by default) has passed. It must be reset before the person can sign in; when the server can send email it mails the reset link, otherwise an administrator resets it. Administrators are exempt.</td></tr>
     <tr><td><code>insufficient_scope</code></td><td>403</td><td>The credential does not carry the scope the route needs.</td></tr>
     <tr><td><code>session_required</code></td><td>403</td><td>A setting or account action that only a signed-in session may perform.</td></tr>
     <tr><td><code>not_downloadable</code></td><td>403</td><td>An attachment request whose <code>Sec-Fetch-Dest</code> says it will be rendered.</td></tr>
     <tr><td><code>not_found</code></td><td>404</td><td>The resource does not exist, or you may not see it.</td></tr>
     <tr><td><code>unknown_setting</code></td><td>400</td><td><code>PATCH /api/v1/admin/settings</code> named a setting the server does not know. Nothing in the body is saved. A name ending in <code>_set</code> answers <code>readonly_setting</code>.</td></tr>
     <tr><td><code>email_required</code></td><td>400</td><td>Turning on <code>self_signup_enabled</code> or <code>guest_submission_enabled</code> while email is not configured (<code>SMTP_HOST</code> and <code>SMTP_FROM</code>).</td></tr>
+    <tr><td><code>secret_too_short</code>, <code>invalid_payload_format</code>, <code>invalid_url</code>, <code>contradictory_filter</code></td><td>400</td><td>A webhook with a signing secret under 16 characters, a <code>payload_format</code> that is not one of <code>raw</code>, <code>slack</code>, <code>teams</code>, <code>discord</code> or <code>jira</code>, an address that is not <code>http</code> or <code>https</code> or points inside your network, or a filter that could never match.</td></tr>
     <tr><td><code>group_name_taken</code>, <code>category_in_use</code>, <code>type_in_use</code>, <code>item_in_use</code></td><td>409</td><td>A group name that already exists, or a category, type or item that tickets (or, for a category, SLA records of its policies) still refer to and so cannot be deleted.</td></tr>
+    <tr><td><code>group_in_use</code>, <code>group_is_auto_assign</code></td><td>409</td><td>Deleting a group that a ticket holds, or deleting or archiving the catch-all routing group. Archive a group that tickets use. See <a href="#api-groups">Groups</a>.</td></tr>
+    <tr><td><code>too_many_keys</code></td><td>409</td><td>The account already holds 25 API keys.</td></tr>
+    <tr><td><code>conflict</code></td><td>409</td><td>A name already in use on a custom field, a field attached twice on one path, a change that conflicts with values tickets hold, or an account that changed while a key was being created.</td></tr>
     <tr><td><code>ticket_closed</code></td><td>409</td><td>The ticket is closed and the caller may not change it.</td></tr>
     <tr><td><code>ticket_not_closed</code>, <code>follow_up_exists</code></td><td>409</td><td>A follow-up was asked for a ticket that is open, or a requester asked for a second one.</td></tr>
+    <tr><td><code>cc_is_requester</code>, <code>cc_limit</code></td><td>409</td><td>Adding the requester's own address as a copy, or adding a copy to a ticket that has the most it can have.</td></tr>
+    <tr><td><code>cc_address_unavailable</code>, <code>cc_needs_account</code></td><td>422</td><td>An address that cannot be added as a copy (the answer does not say why), or an address with no account where only accounts may be copied. <span class="badge-new">New in 1.3.0</span></td></tr>
     <tr><td><code>follower_not_eligible</code>, <code>follower_cannot_view_ticket</code></td><td>422</td><td><code>PUT /api/v1/tickets/{id}/followers/{userId}</code>: the person is not an active staff member or administrator, or cannot see the ticket. <span class="badge-new">New in 1.3.0</span></td></tr>
     <tr><td><code>service_account</code></td><td>409</td><td>An attempt to delete a service user, or to give it a way to sign in. Manage it through its OAuth client.</td></tr>
     <tr><td><code>webhook_filter_excludes</code>, <code>webhook_filter_unverifiable</code></td><td>409</td><td>Redelivering a webhook delivery whose ticket the hook's filter does not admit, or whose ticket no longer exists so the filter cannot be checked. Nothing is queued. <code>webhook_disabled</code> and <code>webhook_not_subscribed</code> refuse it the same way.</td></tr>
     <tr><td><code>passkeys_unavailable</code></td><td>503</td><td>The passkey routes, when <code>BASE_URL</code> is an IP address or a single-word host. See <a href="authentication.html">Authentication</a>.</td></tr>
     <tr><td><code>reopen_window_closed</code></td><td>409</td><td>A requester's reply to a Resolved ticket after the reopen window.</td></tr>
-    <tr><td><code>rate_limited</code></td><td>429</td><td>Too many attempts. <code>Retry-After</code> says in seconds when to try again. Sign-in sends at most 60, and a locked second factor sends 900.</td></tr>
+    <tr><td><code>rate_limited</code></td><td>429</td><td>Too many attempts. <code>Retry-After</code> says in seconds when to try again.</td></tr>
     <tr><td><code>internal_error</code></td><td>500</td><td>An unexpected server error. Check the application logs.</td></tr>
+    <tr><td><code>outcome_unknown</code></td><td>500</td><td>A change to a ticket (a ticket, reply, copy, follow-up or attachment) failed at the final commit and may have been saved. Look before repeating the request, or it may be filed twice.</td></tr>
   </tbody>
 </table>
 
@@ -560,26 +714,29 @@ Cache-Control: private, max-age=3600</code></pre>
 <p>A client that treated <code>204</code> on a repeated DELETE as success, or retried on <code>500</code>, needs to handle these codes. See <a href="upgrading-1.3.0.html#client-errors">Upgrading to 1.3.0</a>.</p>
 
 <h3>Pagination</h3>
-<p>Two list endpoints are paged, <code>GET /api/v1/tickets</code> and <code>GET /api/v1/admin/audit</code>. Both take <code>limit</code> (default 100, maximum 200) and <code>offset</code>. A <code>limit</code> above the maximum is clamped rather than rejected, and a non-numeric or non-positive value is ignored, so the default applies.</p>
+<p>Two list endpoints take <code>limit</code> and <code>offset</code>, <code>GET /api/v1/tickets</code> and <code>GET /api/v1/admin/audit</code>. The default <code>limit</code> is 100 and the maximum is 200; a <code>limit</code> above the maximum is clamped rather than rejected. A <code>limit</code> that is not a whole number or is below 1, and an <code>offset</code> that is not a whole number or is below 0, answer <code>400 invalid_limit</code> or <code>400 invalid_offset</code>; they are no longer ignored.</p>
 <ul>
   <li>The ticket list is a bare JSON array with no total. Page until a response is shorter than <code>limit</code>. It also takes search text, filters and a sort: see <a href="#api-ticket-search">Searching tickets</a>.</li>
   <li><code>GET /api/v1/admin/audit</code> takes a repeatable <code>exclude_action</code> to leave out entries with that action, for example <code>exclude_action=reply_added&amp;exclude_action=note_added</code>. It is applied in the query, so <code>entries</code>, <code>has_more</code> and <code>total</code> describe the same sequence. The actions <code>reply_added</code> (a public reply) and <code>note_added</code> (an internal note) hold only the reply's id and an <code>internal</code> flag, never the text; a guest's reply has no actor.</li>
   <li>The audit list returns an object with <code>entries</code>, <code>total</code>, <code>total_capped</code> and <code>has_more</code>. Page while <code>has_more</code> is true. When <code>total_capped</code> is true, <code>total</code> is the cap (10,000) and means "at least this many".</li>
+  <li><code>GET /api/v1/admin/users</code> is always paged. It takes <code>page</code> (1-based, default 1) and <code>per_page</code> (default 50, at most 200), plus <code>q</code>, <code>role</code> and <code>service_account</code>, and returns a bare array with the total in the <code>X-Total-Count</code> header, which is always sent. A request without <code>page</code> is page 1 at the default size and reads no other parameter: <code>q</code>, <code>role</code> and <code>per_page</code> apply only when <code>page</code> is sent. A page past the end is an empty array.</li>
 </ul>
 <pre><code>GET /api/v1/tickets?limit=50&amp;offset=100</code></pre>
-<p><code>GET /api/v1/tickets</code> also takes <code>scope</code>, which names the queue it reads, and the filters <code>held_by</code> and <code>awaiting_reply</code>. See <a href="#api-ticket-search-scope">Queues</a>. A server older than this release ignores an unknown scope and answers as <code>mine</code>.</p>
+<p><code>GET /api/v1/tickets</code> also takes <code>scope</code>, which names the queue it reads, and the filters <code>held_by</code> and <code>awaiting_reply</code>. See <a href="#api-ticket-search-scope">Queues</a>. An unknown <code>scope</code> is <code>400 bad_request</code> ("unknown scope"); the value is case-sensitive.</p>
 <p>Every other list returns its whole result as a bare JSON array.</p>
 
-<h3>Rate limiting</h3>
-<p>The application applies these limits itself. The budget is <code>AUTH_RATE_LIMIT_PER_MINUTE</code> (default 10 a minute). The shipped Docker Compose file passes it to the app, so under Compose you set it in <code>.env</code>. The wait that follows an exhausted budget is <code>AUTH_THROTTLE_DELAY</code> (default 1 second), passed the same way.</p>
+<h3 id="api-rate-limits">Rate limiting</h3>
+<p>The application applies these limits itself. The budget for sign-in and for the forms that share it is <code>AUTH_RATE_LIMIT_PER_MINUTE</code> (default 10 a minute; <code>0</code> turns the password-attempt and per-address limits off). The shipped Docker Compose file passes it to the app, so under Compose you set it in <code>.env</code>. The wait that follows an exhausted budget is <code>AUTH_THROTTLE_DELAY</code> (default 1 second), passed the same way. The counters are kept in the database, so a restart does not clear them and every server instance shares them. A refusal is <code>429 rate_limited</code> with <code>Retry-After</code>, in whole seconds, counted to the end of the window that refused it.</p>
 <ul>
-  <li><strong>Wrong current passwords</strong> on <code>PATCH /api/v1/me/password</code> are counted per account against a budget the size of sign-in's (a separate counter). Over budget, the request waits for <code>AUTH_THROTTLE_DELAY</code> and answers <code>429 rate_limited</code> with <code>Retry-After</code>. The correct password always works.</li>
-  <li><strong>Password sign-in</strong> is limited per submitted email address. Only failed attempts count. Past the budget, further attempts answer <code>429 rate_limited</code> with <code>Retry-After</code>. Each login for an account over its budget is also held for about a second before the password is checked, so a guesser is slowed down while a correct password still works.</li>
-  <li><strong>Signup</strong> is limited per source address.</li>
-  <li><strong>Guest submission, resend and follow-up</strong> are limited per source address.</li>
+  <li><strong>Wrong current passwords</strong> on <code>PATCH /api/v1/me/password</code> and <code>POST /api/v1/me/reauth</code> are counted per account against a budget the size of sign-in's (a separate counter). Over budget, the request waits for <code>AUTH_THROTTLE_DELAY</code> and answers <code>429 rate_limited</code>. The correct password always works.</li>
+  <li><strong>Password sign-in</strong> is limited per submitted email address. Only failed attempts count. Past the budget, further attempts answer <code>429 rate_limited</code>. Each login for an account over its budget is also held for about a second before the password is checked, so a guesser is slowed down while a correct password still works.</li>
+  <li><strong>Signup, email verification, forgot and reset password, guest submission, resend and follow-up</strong> are limited per source address. An IPv6 client is counted by its /64.</li>
   <li><strong>Second-factor codes</strong> lock after five failed codes, for 15 minutes. The count is kept on the user record, so it survives a restart and is not multiplied by the number of replicas.</li>
+  <li><strong>The OAuth token endpoint</strong> (<code>POST /api/v1/auth/oauth/token</code>) has no failure limit, deliberately: client secrets are long random values, and a per-client limit would let one caller stop every integration's token refresh.</li>
+  <li><strong>A per-account write budget.</strong> <span class="badge-new">New in 1.3.0</span> <code>ACTOR_RATE_LIMIT_PER_MINUTE</code> (default 300; <code>0</code> turns it off) is the most authenticated writes (every method but <code>GET</code>, <code>HEAD</code> and <code>OPTIONS</code>) and MCP calls one account may make a minute. Each account has two buckets of this size: one for its browser session, and one shared by all its API keys, OAuth clients and MCP connections. A refused request counts. <strong>A bulk script that writes more than 300 times a minute through one account gets <code>429</code>:</strong> raise the figure or set it to <code>0</code>.</li>
+  <li><strong>Copy recipients and guest links</strong> have their own budgets, listed under <a href="#api-copies">Copy recipients</a> and <a href="#api-guest">Guest access</a>.</li>
 </ul>
-<p>For broader limits, put a reverse proxy in front of the application.</p>
+<p><strong>Behind a reverse proxy, set <code>TRUSTED_PROXIES</code>.</strong> <span class="badge-new">New in 1.3.0</span> It is a comma-separated list of the addresses and CIDR ranges of your own proxies. With it empty, every per-address limit sees the proxy's address, so every visitor shares one bucket per route and one client can stop signup, guest submission and password reset for everyone. With it set, the server reads <code>X-Forwarded-For</code> to find the real client. List only your own proxies: a range broad enough to include clients lets them name any address they like. For broader limits, put a reverse proxy in front of the application.</p>
 
 
 <div style="display:flex; justify-content:space-between; margin-top:3rem; padding-top:2rem; border-top:1px solid var(--border);">
