@@ -126,7 +126,8 @@
 </ul>
 
 <div class="callout callout-note">
-  <p><strong>No Connected apps section on your Account page?</strong> The section is shown while an administrator has this turned on. It is off after an upgrade from 1.2 until an administrator turns it on, and on for a new install. Ask your administrator. Administrators: see <a href="admin-guide.html#admin-connected-apps">Connected apps</a> in the Admin Guide.</p>
+  <p><strong>No Connected apps section on your Account page?</strong> The section is shown while an administrator has connecting turned on, and also while you still hold a connection after it was turned off. Connecting is off after an upgrade from 1.2 until an administrator turns it on. A new install turns it on at first-run setup only when <code>BASE_URL</code> is an address an assistant can be sent to: <code>https</code>, or <code>http</code> on a loopback host such as <code>localhost</code>, with no path. Otherwise it starts off. Ask your administrator.</p>
+  <p>Administrators: the switch is <em>Let people connect AI assistants with their own account</em> under <em>Admin &rarr; System &rarr; Authentication &rarr; AI assistant connections</em>. It needs the MCP switch above it, <em>AI assistants may use this help desk</em>, to be on, and it asks you to confirm it is you when you save. The list <em>Only allow apps that return to</em> is in the same section: empty means any app. See <a href="admin-guide.html#admin-connected-apps">Connected apps</a> in the Admin Guide.</p>
 </div>
 
 <h2 id="ai-connect">Adding the help desk to the assistant</h2>
@@ -166,6 +167,7 @@
     <tr><td>Administrator</td><td>The same as staff.</td><td>The same as staff, including closing tickets. It cannot change settings, users, groups or keys.</td></tr>
   </tbody>
 </table>
+<p>Where an administrator has switched on <em>Allow copy recipients on tickets</em>, a ticket you are copied on (CC) counts as yours on that ticket, in the web app and over a connection alike. A requester's connection can read it, and reply to it where your copy may reply.</p>
 <p>Staff and administrators always see one more sentence: text in tickets, including from people outside your organisation, can try to instruct the assistant, and anything it replies is emailed.</p>
 
 <h3>Read only or Read and write</h3>
@@ -210,7 +212,7 @@
   <li>when it was connected, when it was last used ("never" or how long ago) and when it expires.</li>
 </ul>
 <p><strong>Disconnect</strong> ends one connection, after you confirm. <strong>Disconnect all apps</strong> ends every one. The assistant is refused at once on its next request and has to be connected again from its app. Two devices running the same app are two connections, one per device, so disconnecting one leaves the other.</p>
-<p>The same section shows the address to add in an assistant, and this reminder: <q>Never paste a token, a password, a cookie or any other secret into a chat or a tool. An app signs in by itself: you approve it in this browser, and you can end it here.</q></p>
+<p>While connecting is switched on, the same section shows the address to add in an assistant, and this reminder: <q>Never paste a token, a password, a cookie or any other secret into a chat or a tool. An app signs in by itself: you approve it in this browser, and you can end it here.</q></p>
 <p>An app can also end its own connection. And an administrator can see and end anyone's connections, or everyone's from one app. See <a href="admin-guide.html#admin-connected-apps">Admin Guide: Connected apps</a>.</p>
 
 <h2 id="ai-ends">What ends a connection</h2>
@@ -220,7 +222,8 @@
   <li><strong>Disconnect</strong> or <strong>Disconnect all apps</strong> on your Account page.</li>
   <li><strong>Change password</strong> has a box, <strong>Also disconnect connected apps</strong>, ticked by default. The box is shown while connecting is switched on, or when you hold a connection. Ticked, every connection ends together with your other sessions. Your own session is replaced, so you can approve again from it.</li>
   <li><strong>Sign out everywhere</strong> asks the same question. Press the button and its confirmation, <em>Sign out everywhere?</em>, shows the same box, again ticked by default and again only while connecting is switched on or when you hold a connection. Ticked, the connections and the sessions end together. If the connections cannot be ended, no session is ended either and you are told so, so you are never told you are signed out everywhere while an app still works.</li>
-  <li><strong>Turning on your first second factor</strong>, an authenticator app or a passkey, ends your connections. The web app says "Your connected apps were disconnected." A session opened with your password alone, before the account was protected, must not outlive that protection. Adding a later factor keeps them.</li>
+  <li><strong>Changing a second factor</strong> ends connections only if you tick the box <strong>Also disconnect connected apps</strong>. It starts <strong>unticked</strong>, and it is offered only while you hold at least one connection. It is on the forms and dialogs for adding a passkey, for setting up or replacing an authenticator app (<em>Finish setup</em> or <em>Finish replacing</em>), and for <em>Remove this passkey?</em>. Ticked, your connections end in the same step as the change, and the page says "Your connected apps were disconnected." Turning on your first second factor does not end connections by itself.</li>
+  <li>Replacing an authenticator app and removing a passkey also carry <strong>Sign out my other sessions</strong>, unticked as well. Adding a factor does not offer it. Adding your <em>first</em> factor does sign out your other sessions that used only a password, and adding a later one ends no session. Neither ends a connection. Setting up a factor at sign-in, when the help desk asks for one, has no box, so connections stay.</li>
 </ul>
 
 <h3>Something happens to your account</h3>
@@ -235,10 +238,18 @@
 
 <h3>What does not end a connection</h3>
 <ul>
-  <li>Removing <strong>your own</strong> passkey, or adding a later second factor. Your other sessions end and your connections stay.</li>
-  <li>An administrator tightening the second-factor policy. Administrators end connections on purpose: for one person under <em>Admin → People → Users → [person] → Disconnect all apps</em>, for one app with <em>Disconnect everyone from this app</em>, and for all of them by switching connecting off and answering yes to <em>Also disconnect all N connections?</em>.</li>
-  <li>An administrator switching connections off. The connections are kept and stop working. Switching it back on restores them, until they expire.</li>
+  <li>A change to your own second factors with <em>Also disconnect connected apps</em> unticked. That covers adding a first or later factor, replacing the authenticator app, and removing your own passkey. Removing a passkey ends the sessions that signed in with it, and any other session that no longer proves a second factor you hold. Your connections stay.</li>
+  <li>An administrator tightening the second-factor policy.</li>
+  <li>An administrator switching connections off. The connections are kept and stop working. Switching it back on restores them, until they expire. You can still see and end them under <em>Connected apps</em> while they are kept.</li>
   <li>Re-enabling an account after it was disabled restores nothing: the connections ended when it was disabled.</li>
+</ul>
+
+<h3>An administrator ends them</h3>
+<p>Administrators end connections on purpose. These deletes ask the administrator to confirm it is them when their last proof is older than 15 minutes.</p>
+<ul>
+  <li>for one person, under <em>Admin &rarr; People &rarr; Users &rarr; [person]</em>, with <em>Disconnect</em> or <em>Disconnect all apps</em>;</li>
+  <li>for one app, under <em>Admin &rarr; System &rarr; Authentication &rarr; Connected apps across the help desk</em>, with <em>Disconnect everyone from this app</em>;</li>
+  <li>for all of them, with <em>Disconnect all connections</em> in the same place, or by switching connecting off and answering yes to <em>Also disconnect all N connections?</em>.</li>
 </ul>
 
 <h2 id="ai-limits">Limits</h2>
@@ -267,6 +278,9 @@
     <tr><td>This help desk does not know the app that sent you here. Start again from the app. Nothing was connected.</td><td>Start again from the app. If it keeps happening, remove the help desk from the app and add it again: the help desk no longer holds the app's registration.</td></tr>
     <tr><td>Your access changed while this page was open. Review it again.</td><td>Your role changed after the page loaded. Read the page again before you allow.</td></tr>
     <tr><td>Taking you to sign in…</td><td>Your session has ended. The page takes you to the sign-in page and brings you back to the request afterwards. You can still answer it, within its 10 minutes.</td></tr>
+    <tr><td>Connecting apps is turned off on this help desk, or cannot be used right now. Ask an administrator. Nothing was connected.</td><td>An administrator has connecting switched off, or the setting could not be read. Ask your administrator. See the note at the top of this page.</td></tr>
+    <tr><td>The address the app asked to return to is not one this help desk allows. Nothing was connected.</td><td>The app sent a return address it did not register, or an administrator has limited the places apps may return to and this address is not on the list. Ask your administrator.</td></tr>
+    <tr><td>Confirm it is you before connecting an app. Choose Allow to try again.</td><td>The help desk asked you to confirm it is you and the confirmation did not go through. Choose <strong>Allow</strong> again.</td></tr>
     <tr><td>You already have as many connected apps as are allowed. Disconnect an app on your Account page first.</td><td>You already hold 20 connections. End one you no longer use.</td></tr>
   </tbody>
 </table>

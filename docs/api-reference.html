@@ -77,6 +77,7 @@
   </p>
   <h1 class="docs-page-title">API Reference</h1>
   <p class="docs-page-sub" style="margin-bottom:1rem;">Generated from <code>docs/api/openapi.yaml</code> in the repository. Read the <a href="api.html">REST API guide</a> first for authentication, scopes, visibility, errors and pagination.</p>
+  <p style="color:var(--muted);font-size:0.9rem;margin-bottom:1rem;">The spec lists every endpoint under <code>/api/v1</code> and is checked against the server's real routes in the project's test suite. Each operation shows who may call it in four extensions: <code>x-ghd-roles</code> (the roles allowed), <code>x-ghd-mfa</code> (whether a signed-in session must have passed its second factor), <code>x-ghd-anonymous-when</code> (set to <code>guest_submission_enabled</code> where a caller with no credential is also admitted while the instance accepts guest submissions) and <code>x-ghd-step-up</code> (the operation asks a session to <a href="api.html#api-stepup">Confirm it's you</a>). The MCP connection and OAuth routes are under the tags <strong>MCP connections</strong> and <strong>Admin: MCP connections</strong>.</p>
   <p style="display:flex;flex-wrap:wrap;gap:0.75rem;margin-bottom:0;">
     <a class="btn btn-outline btn-sm" href="openapi/openapi.yaml" download>Download openapi.yaml</a>
     <a class="btn btn-outline btn-sm" id="source-link" href="https://github.com/PubliciaLLC/go-help-desk">View source on GitHub</a>
@@ -191,7 +192,7 @@ document.documentElement.style.scrollBehavior = 'auto';
     jsonSampleExpandLevel: 2,
     expandResponses: '200,201',    // success bodies open; error bodies stay closed
     hideDownloadButtons: true,     // the link above is the download
-    showExtensions: ['x-ghd-roles', 'x-ghd-mfa', 'x-ghd-anonymous-when'],
+    showExtensions: ['x-ghd-roles', 'x-ghd-mfa', 'x-ghd-anonymous-when', 'x-ghd-step-up'],
     theme: {
       colors: {
         primary: { main: '#2563eb' },                       // --blue
