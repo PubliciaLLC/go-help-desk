@@ -114,7 +114,7 @@ key for `plugins:read` on `GET` and `HEAD` and `plugins:write` on every other me
    calls `Enable` when `enabled` is `true`, and `Disable` for anything else, including `{}`
    (an absent field is `false`). An error goes through `handleError`: `ErrNotFound` is `404
    not_found` with the message `plugin "<id>": not found`. Success is `204` with no body.
-   Because the body is read first, an unknown id with a bad body answers `400`, not `404`. (src: backend/internal/server/handler_admin_plugins.go#Server.handleUpdatePlugin) (src: backend/internal/server/respond.go#decodeJSON) (src: backend/internal/server/respond.go#handleError) (test: backend/internal/server/respond_decode_test.go#TestDecodeJSON_Refusals) The decoder's refusals are pinned in general (`TestDecodeJSON_Refusals`); the order of the body read and the lookup on this route is not.
+   Because the body is read first, an unknown id with a bad body answers `400`, not `404`. (src: backend/internal/server/handler_admin_plugins.go#Server.handleUpdatePlugin) (src: backend/internal/server/respond.go#decodeJSON) (src: backend/internal/server/respond.go#handleError) (test: backend/internal/server/respond_decode_test.go#TestDecodeJSON_Refusals) The decoder's refusals are pinned in general (`TestDecodeJSON_Refusals`); the order of the body read and the lookup on this route is not, and no test pins that a `null` `enabled` is accepted.
 
 9. `POST /admin/plugins` refuses a key with `403 session_required`, whatever its scopes: the
    group's scope check lets a key with `plugins:write` through, and `DenyMachineCredentials`
