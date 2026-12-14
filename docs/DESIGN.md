@@ -1556,7 +1556,7 @@ A `q` or `requester` that is not valid UTF-8 or holds a NUL is `400 bad_request`
 - `scope=unassigned` (no assignee user or group; the **Available** view): administrators, and staff while `available_queue_roles` lists `staff` (`403` "only admins can use this scope" otherwise, the same answer as before; see **Ticket list views**). Admin only before #676.
 - `scope=all` is **admin only** (`403` otherwise).
 - `scope=visible`: every ticket the caller can see. This is what the ticket list's Search view sends.
-- Any other value is `mine`.
+- Any other value is `400` "unknown scope" (case-sensitive; before 1.3.0 it was read as `mine`). Absent or empty is `mine`.
 - `reporter_id`, `requester` and `assignee_group_id` name which tickets, so for `mine`, `unassigned`, `all` and `visible` the queue is "any" and `scope` is not consulted (and its refusals do not apply). Before 1.3.0 the first of `reporter_id`, `assignee_group_id` and `scope` present won and the rest were ignored; now they all apply, so `reporter_id` together with `assignee_group_id` is both, where the group used to be dropped. `assigned_to_me` and `my_groups` are always applied and ANDed with those three like any other filter.
 
 The exact rules for the two new values, the Available queue under scope enforcement, and MCP are in **Ticket list views**, next.
