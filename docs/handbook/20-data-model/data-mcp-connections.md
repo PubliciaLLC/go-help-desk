@@ -276,10 +276,10 @@ connection list and the audit entries show.
   until cleanup removes them. At 20, approval is refused with `ErrTooManyConnections` (edge case 10)
   (src: backend/queries/oauth_connections.sql:108).
 - **Expiry.** `expires_at` is approval time plus 90 days (`GrantTTL`). No statement extends it.
-- **Use.** A code exchange writes `last_used_at` (`TouchGrant`, from `Service.Exchange`); a refresh does not (`Service.Refresh` never calls it). An authenticated request writes
+- **Use.** A code exchange writes `last_used_at` (`TouchGrant`, from `Service.Exchange`); a refresh does not (`Service.Refresh` never calls it). Neither `/oauth/authorize` (`Service.Authorize`) nor the approval writes it: the approval inserts the row with `last_used_at` NULL (src: backend/queries/oauth_connections.sql:106). An authenticated request writes
   it at most once every five minutes (`connectionUsedGranularity`)
   (src: backend/internal/middleware/connection.go#ConnectionAuth).
-- **Deletion.** A connection is deleted by these paths. Each one writes an audit entry: a single
+- **Deletion.** A connection is deleted by these paths. Each of items 1 to 12 writes an audit entry (item 10 is a path that no longer runs, and item 13 writes none): a single
   connection writes `connection_revoked` with `connection_reason` in its `before` state, a person's
   connections together write `connections_revoked` with `connections_revoked` and `connection_reason`,
   and an org-wide disconnect writes `all_connections_revoked` with no reason
@@ -508,6 +508,6 @@ These are constants in code, not settings. Whether connections exist at all is t
 
 ## Open questions
 
-> [!question] DESIGN.md and the code disagree on the grant's `last_used_at` after a refresh. DESIGN.md's "Not audited" list reads: "token refreshes, which happen hourly: `last_used_at` answers "in use", and reuse is audited;". The code writes `last_used_at` on a code exchange and on an authenticated `/mcp` request, and not on a refresh (see `oauth_grants: lifecycle`, Use).
+DESIGN.md, the section "A request with a connection token becomes a viewer", says: "The connection's `last_used_at` is written at most every 5 minutes, as for keys, and the code exchange also sets it, so the first write from `/mcp` may come up to five minutes after connecting." The code does the same, and a refresh does not write it (see `oauth_grants: lifecycle`, Use).
 
 > [!question] The comment on `DeleteGrantsForUser` reads: "Every connection of one person and their approvals whose code is unspent. Only after LockUserForConnectionEnd in the same transaction (the store runs both): an approval holding the account's row has an insert this statement cannot see, so it waits for the row first, and its snapshot then has it." The statement deletes every request that names the person (`DELETE FROM oauth_authorization_requests r WHERE r.user_id = $1`), spent or unspent (src: backend/queries/oauth_connections.sql:220).
