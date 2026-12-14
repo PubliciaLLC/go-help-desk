@@ -633,6 +633,7 @@ Later in 1.3.0 the payload gained ids, and new events gained their own (all addi
 - **Category, type and item names are trimmed on `PATCH`**, as they are on create. A name sent with spaces around it is stored without them, and the response is the saved row. Names already stored are not changed.
 
 - **API keys list and revoke only themselves.** See *API key delete is scoped to its owner* under Security.
+- **The reopen target cannot be Resolved or Closed.** `PATCH /admin/settings` with `reopen_target_status_name` set to either now answers `400 invalid_reopen_target` and writes nothing; before, it was stored, and a requester's reply then closed the ticket or left it Resolved. An instance that already stores one of them reopens into New; pick another target under Ticket lifecycle.
 
 ### Guests Can No Longer Upload Until You Turn It On (#445)
 
