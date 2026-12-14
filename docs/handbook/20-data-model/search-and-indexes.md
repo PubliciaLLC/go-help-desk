@@ -433,4 +433,4 @@ func buildSearchTSQuery(q string) string {
 }
 ```
 
-The reply arm passes that string to `to_tsquery('english', ...)`: `AND r.body_tsv @@ to_tsquery('english', sqlc.arg(search_query)::text)` (backend/queries/ticket_reply_search.sql:31). (spec: DESIGN.md, section "Ticket Search") (src: backend/internal/database/ticketstore/ticketstore.go#buildSearchTSQuery) (src: backend/queries/ticket_reply_search.sql:31)
+The reply arm passes that string to `to_tsquery('english', ...)`: `AND r.body_tsv @@ to_tsquery('english', sqlc.arg(search_query)::text)` (backend/queries/tickets.sql:318, the `reply_hits` CTE of `ListTicketsFiltered`; the same line is at backend/queries/tickets.sql:587 in `CountTicketsFiltered`). `ReplyMatchesForTickets` uses the same expression for the excerpt (backend/queries/ticket_reply_search.sql:31). (spec: DESIGN.md, section "Ticket Search") (src: backend/internal/database/ticketstore/ticketstore.go#buildSearchTSQuery) (src: backend/queries/tickets.sql:318) (src: backend/queries/ticket_reply_search.sql:31)
