@@ -120,6 +120,20 @@
 
   <div class="adv">
     <div class="adv-head">
+      <span class="sev sev-critical">Critical</span>
+      <h3>Unauthenticated MCP ticket access via <code>/mcp/</code></h3>
+    </div>
+    <div class="adv-meta">GHSA-5g72-m483-3v63 · affects 1.0.1 and 1.1.0 · published 15 Sep 2026</div>
+    <p>
+      The MCP endpoint served ticket reads and modifications with no authentication at all.
+    </p>
+    <div class="fixed-in">Fixed in <strong>v1.1.1</strong> ·
+      <a href="https://github.com/PubliciaLLC/go-help-desk/security/advisories/GHSA-5g72-m483-3v63">Read the advisory →</a>
+    </div>
+  </div>
+
+  <div class="adv">
+    <div class="adv-head">
       <span class="sev sev-medium">Medium</span>
       <h3>A regular user could read and post any ticket's replies</h3>
     </div>
@@ -132,20 +146,6 @@
     </p>
     <div class="fixed-in">Fixed in <strong>v1.2.0</strong> (v1.1.1 still lacked the check) ·
       <a href="https://github.com/PubliciaLLC/go-help-desk/security/advisories/GHSA-q9g5-2fp5-hmmx">Read the advisory →</a>
-    </div>
-  </div>
-
-  <div class="adv">
-    <div class="adv-head">
-      <span class="sev sev-critical">Critical</span>
-      <h3>Unauthenticated MCP ticket access via <code>/mcp/</code></h3>
-    </div>
-    <div class="adv-meta">GHSA-5g72-m483-3v63 · affects 1.0.1 and 1.1.0 · published 15 Sep 2026</div>
-    <p>
-      The MCP endpoint served ticket reads and modifications with no authentication at all.
-    </p>
-    <div class="fixed-in">Fixed in <strong>v1.1.1</strong> ·
-      <a href="https://github.com/PubliciaLLC/go-help-desk/security/advisories/GHSA-5g72-m483-3v63">Read the advisory →</a>
     </div>
   </div>
 
@@ -207,7 +207,7 @@
      does more than the person it acts for could in their own browser session.</strong> Each item
      below links to the page that describes it in full.</p>
   <ul>
-    <li><strong>Browser requests must come from the address in <code>BASE_URL</code>.</strong> A browser write whose origin is not the origin of <code>BASE_URL</code> is refused with <code>403 origin_not_allowed</code>, sign-in and first-run setup included. This covers the whole API as well as the MCP routes. A request with no <code>Origin</code> header, which is what <code>curl</code> and most SDKs send, is not affected. With an <code>https</code> <code>BASE_URL</code> the server also sends HSTS on every response. See <a href="upgrading-1.3.0.html#mcp-origin">MCP refuses requests from another origin</a> and <a href="upgrading-1.3.0.html#steps">the upgrade steps</a>.</li>
+    <li><strong>Browser requests must come from the address in <code>BASE_URL</code>.</strong> A browser request whose origin is not the origin of <code>BASE_URL</code> is refused with <code>403 origin_not_allowed</code>, sign-in and first-run setup included. This covers the whole API as well as the MCP routes. A request with no <code>Origin</code> header, which is what <code>curl</code> and most SDKs send, is not affected. With an <code>https</code> <code>BASE_URL</code> the server also sends HSTS on every response. See <a href="upgrading-1.3.0.html#mcp-origin">MCP refuses requests from another origin</a> and <a href="upgrading-1.3.0.html#steps">the upgrade steps</a>.</li>
     <li><strong>Confirm it's you.</strong> Actions that make credentials or change who can sign in need a proof of identity from the last 15 minutes: creating an API key, adding a passkey or an authenticator app, saving the SAML or OIDC settings and the like. A stolen session cannot quietly mint a key that outlives it. See <a href="authentication.html#auth-reauth">Confirm it's you</a>.</li>
     <li><strong>Keys follow their owner.</strong> Disabling or deleting an account deletes its API keys, and a role change deletes the keys the new role could not have been issued. An API key lists and revokes only itself. A key can no longer write settings, edit webhooks or upload the logo. See <a href="authentication.html#auth-api-keys">API keys and OAuth clients</a>.</li>
     <li><strong>Stored secrets are sealed.</strong> Webhook signing secrets, the SAML key, the OIDC client secret, the attachment reputation keys and authenticator-app secrets are stored encrypted under a key derived from <code>SESSION_SECRET</code>, so a copy of the database does not hold them in clear. See <a href="authentication.html#auth-secrets">Secrets at rest</a> and <a href="#secure-install">below</a>.</li>
