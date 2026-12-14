@@ -234,7 +234,7 @@ The HTTP harness in `internal/server`:
     test when the step it would return is more than one step ahead of the clock, which happens when the account has
     already used the next step; a test that needs a third code in one window must be restructured. It reads the row by
     `mfa_fp` (where `deleted_at IS NULL`) through the harness transaction, or through the pool in a committed harness. No
-    test asserts the helper itself; eight test files for MFA, passkey and step-up behaviour call it.
+    test asserts the helper itself; seven test files for MFA, passkey and step-up behaviour call it.
     (src: backend/internal/server/server_test.go#freshTOTPCode)
 
 The test database and CI:
@@ -440,6 +440,5 @@ as in Rule 33, without `-count=1`. (doc: CONTRIBUTING.md, section "Full check")
 
 ## Open questions
 
-> [!question] `CLAUDE.md` says: "Integration tests are skipped automatically when `TEST_DATABASE_URL` is unset." The code in `dbenv.go` says: "decide returns what a test that needs a database does. A non-empty URL runs it. With no URL, CI=true means the job was meant to have a database and the test fails, unless the job says it runs without one on purpose (TEST_DATABASE_OPTIONAL=1). Anywhere else the test is skipped." Both are quoted; this note decides nothing.
-
-> [!question] `CLAUDE.md` gives, under "Integration tests (require Postgres)": "# Via Docker Compose (recommended)" and `docker-compose -f docker/docker-compose.yml --profile test run --rm test`. The comment at the top of `docker/docker-compose.test.yml` says: "Deliberately separate from docker-compose.yml, which runs the dev stack. That one keeps its database on `restart: unless-stopped` with a bind-mounted data directory. It used to carry a `test` profile pointed at the same `helpdesk` database dev uses — so the documented way to run the suite migrated the database you were developing against. That profile is gone; this file is what the docs point at now." Both are quoted; this note decides nothing.
+- `CLAUDE.md` says: "Integration tests are skipped automatically when `TEST_DATABASE_URL` is unset." The code in `dbenv.go` says: "decide returns what a test that needs a database does. A non-empty URL runs it. With no URL, CI=true means the job was meant to have a database and the test fails, unless the job says it runs without one on purpose (TEST_DATABASE_OPTIONAL=1). Anywhere else the test is skipped." Both are quoted; this note decides nothing.
+- `CLAUDE.md` gives, under "Integration tests (require Postgres)": "# Via Docker Compose (recommended)" and `docker-compose -f docker/docker-compose.yml --profile test run --rm test`. The first paragraph of the three-paragraph comment at the top of `docker/docker-compose.test.yml` says: "Deliberately separate from docker-compose.yml, which runs the dev stack. That one keeps its database on `restart: unless-stopped` with a bind-mounted data directory. It used to carry a `test` profile pointed at the same `helpdesk` database dev uses — so the documented way to run the suite migrated the database you were developing against. That profile is gone; this file is what the docs point at now." Both are quoted; this note decides nothing.
