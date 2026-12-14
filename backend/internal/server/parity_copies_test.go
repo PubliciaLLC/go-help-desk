@@ -194,24 +194,19 @@ var parityCopyBodies = map[string]func(fx *parityFixture) parityBody{
 }
 
 // parityCopyOutOfReach is whether a copy is sent a ticket it cannot open, in the run
-// named. A signed-in copy is out of its ticket while copy recipients are off. A link
-// is out while copy recipients are off, and while its position admits no link (a
-// guest position of off: neither guest submission nor copy-only). staff@cc is out
-// only where scope is enforced and copies are off: with copies on it is a copy of
-// the ticket, and with scope off it is staff.
+// named. A copy, signed in or by its link, reaches the requester's (account's) ticket
+// only while copy recipients are on and the guest position is not Off (neither guest
+// submission nor copy-only: viewer.CopyReach). staff@cc is out only where scope is
+// enforced and its copy does not reach: where it does it is a copy of the ticket, and
+// with scope off it is staff.
 func parityCopyOutOfReach(c parityCaller, profile string) bool {
+	reaches := capability.GateOpen(profile, "ticket_cc_enabled", capability.Requester) &&
+		(capability.GateOpen(profile, "guest_submission_enabled", capability.Guest) ||
+			capability.GateOpen(profile, "guest_cc_enabled", capability.Guest))
 	if c.ID == "staff@cc" {
-		return capability.GateOpen(profile, "ticket_scope_enforced", capability.Staff) &&
-			!capability.GateOpen(profile, "ticket_cc_enabled", capability.Staff)
+		return capability.GateOpen(profile, "ticket_scope_enforced", capability.Staff) && !reaches
 	}
-	if !capability.GateOpen(profile, "ticket_cc_enabled", capability.Requester) {
-		return true
-	}
-	if c.Persona == capability.Guest {
-		return !capability.GateOpen(profile, "guest_submission_enabled", capability.Guest) &&
-			!capability.GateOpen(profile, "guest_cc_enabled", capability.Guest)
-	}
-	return false
+	return !reaches
 }
 
 // parityCopyOnOutClosed copies staff@cc on the out-of-scope Closed ticket (tier 2, by staff):
