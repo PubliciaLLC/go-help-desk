@@ -93,7 +93,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | custom-fields | 30-features/fields | moc-features | D10 | Haiku | chapter | draft |
 | sla-tracking | 30-features/sla | moc-features | D11 | Haiku | chapter | draft |
 | notifications-and-email | 30-features/messaging | moc-features | D12 | Haiku | chapter | draft |
-| email-templates | 30-features/messaging | moc-features | D12 | Haiku | chapter | stale |
+| email-templates | 30-features/messaging | moc-features | D12 | Haiku | chapter | draft |
 | webhooks | 30-features/messaging | moc-features | D13 | Haiku | chapter | draft |
 | canned-responses | 30-features/messaging | moc-features | D14 | Haiku | chapter | draft |
 | plugins-stub | 30-features/platform | moc-features | D14 | Haiku | chapter | draft |
