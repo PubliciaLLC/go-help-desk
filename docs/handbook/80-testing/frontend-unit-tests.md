@@ -67,7 +67,7 @@ Not applicable: the tests read no database. They use fixtures in code: the inlin
 8. `renderWithQuery(ui)` renders a component inside a fresh `QueryClient` with `retry: false` and `gcTime: 0` for queries and `retry: false` for mutations, so a retrying query does not turn an assertion failure into a timeout and a cache does not leak between tests. It returns the Testing Library result plus the `queryClient`. 216 test files use it. (src: frontend/src/test/render.tsx#renderWithQuery)
 9. `renderNow(ui)` renders inside an async `act` so the Markdown formatter, which runs in this thread under test and settles within microtasks, finishes before it returns. 6 test files use it. (src: frontend/src/test/formatted.tsx#renderNow)
 10. Assertions use Vitest's `expect` with Testing Library queries and `@testing-library/user-event` (169 test files). `@testing-library/jest-dom` is declared in `package.json` but nothing under `frontend/` outside `node_modules` imports it: the setup file does not register its matchers, and no test calls `toBeInTheDocument`. (src: frontend/package.json:61) (src: frontend/src/test/setup.ts#"import { cleanup, configure }")
-11. Component and page tests replace the network, not the component tree. 175 test files spy on the shared axios instance (`vi.spyOn(api, 'get')`, `'post'`, `'patch'`, `'put'`, `'delete'`) and answer by URL; 42 mock a whole `@/api/*` module; 160 mock `@tanstack/react-router` and set the auth store with `useAuthStore.setState`. Tests of the API client itself swap `api.defaults.adapter` to answer each request. The passkey test drives the real Account page through the real client and replaces only the adapter and the browser's credentials API. (test: frontend/src/components/ticket/CopiedOnCard.staff.test.tsx#"shows every address with the account state and the tier each row gives") (test: frontend/src/api/client.reauth.test.ts#"opens the dialog, and sends the request again once the person has proved it") (test: frontend/src/pages/account-passkey-after-step-up.test.tsx#"after a step-up it fetches the options once, and the click creates the key before anything is awaited")
+11. Component and page tests replace the network, not the component tree. 175 test files spy on the shared axios instance (`vi.spyOn(api, 'get')`, `'post'`, `'patch'`, `'put'`, `'delete'`) and answer by URL; 42 mock a whole `@/api/*` module; 160 mock `@tanstack/react-router`, and 137 of those also set the auth store with `useAuthStore.setState`. Tests of the API client itself swap `api.defaults.adapter` to answer each request. The passkey test drives the real Account page through the real client and replaces only the adapter and the browser's credentials API. (test: frontend/src/components/ticket/CopiedOnCard.staff.test.tsx#"shows every address with the account state and the tier each row gives") (test: frontend/src/api/client.reauth.test.ts#"opens the dialog, and sends the request again once the person has proved it") (test: frontend/src/pages/account-passkey-after-step-up.test.tsx#"after a step-up it fetches the options once, and the click creates the key before anything is awaited")
 12. `vitest run` does not type-check. `npm run build` runs `tsc -b`, and `tsconfig.app.json` includes the whole of `src`, so a type error in a test file fails the build job and not the test job. (src: frontend/package.json:8) (src: frontend/tsconfig.app.json:31) (src: frontend/src/pages/attachments-download-only.test.tsx#"stayed green")
 13. CI runs `npm ci`, `npm run lint` and `npm test`, in that order, in the job "Frontend (lint, test, e2e)" on Node 24, and `npm run build` in the job "Frontend (build)". (src: .github/workflows/ci.yml:61) (src: .github/workflows/ci.yml:69) (src: .github/workflows/ci.yml:72) (src: .github/workflows/ci.yml:103)
 14. Several tests read files by a path relative to the working directory (`src`, `index.html`, `public/theme-init.js`, `scripts/screenshots/capture.mjs`, `node_modules/tailwindcss/theme.css`, and `../docs/api/openapi.yaml`), so the suite is run from `frontend/` after `npm ci`. (src: frontend/src/test/theme-colours.test.ts#SRC) (src: frontend/src/test/theme-contrast.test.ts#"node_modules/tailwindcss/theme.css") (src: frontend/src/pages/admin/WebhooksPage.sla-events.test.tsx#"npm test runs from frontend/")
@@ -191,16 +191,16 @@ Counted at verified_at (8e0829e97b23), by script. The browser suite is counted i
 - [ ] C2 Not applicable: no route.
 - [ ] C3 Not applicable: no tool.
 - [ ] C4 Not applicable: no setting or variable.
-- [ ] C5 Rules and edge cases are numbered and cited.
+- [x] C5 Rules and edge cases are numbered and cited.
 - [ ] C6 Not applicable: no event.
-- [ ] C7 Test helpers are named in Rules 8 and 9, and the fixture under Data.
-- [ ] C8 Pinning tests are named above.
+- [x] C7 Test helpers are named in Rules 8 and 9, and the fixture under Data.
+- [x] C8 Pinning tests are named above.
 - [ ] C9 Related ADR: [[adr-0004-attachments-download-only]].
-- [ ] C10 Open questions below.
-- [ ] C11 Facts stated above.
-- [ ] Feature-specific: `cd frontend && npm ci && npm test` runs the suite with no backend and no browser.
-- [ ] Feature-specific: the setup file registers cleanup, the 5000 ms query wait and the `matchMedia` stub; `vite.config.ts` sets jsdom, the in-thread Markdown alias, `restoreMocks` and the 15000 ms timeout.
-- [ ] Feature-specific: the guard-style tests of rules 15 to 32 exist and pass, including the cap of 8 `theme-ok` uses.
+- [x] C10 Open questions below.
+- [x] C11 Facts stated above.
+- [x] Feature-specific: `cd frontend && npm ci && npm test` runs the suite with no backend and no browser.
+- [x] Feature-specific: the setup file registers cleanup, the 5000 ms query wait and the `matchMedia` stub; `vite.config.ts` sets jsdom, the in-thread Markdown alias, `restoreMocks` and the 15000 ms timeout.
+- [x] Feature-specific: the guard-style tests of rules 15 to 32 exist and pass, including the cap of 8 `theme-ok` uses.
 
 ## Open questions
 
