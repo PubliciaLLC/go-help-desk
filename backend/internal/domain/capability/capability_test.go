@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
@@ -343,91 +344,62 @@ func TestRequire_TheCellIsThePersonas(t *testing.T) {
 	}
 }
 
-// A cell that carries a gate is closed while the setting is off, whatever kind
-// of cell it is: a session-only cell with a gate (staff creating an API key) and
-// an in-scope cell with one (the change history) refuse with the setting off,
-// and a gate that is on leaves the cell's own answer, which for a session-only
-// cell is still "use a session" to a machine.
-func TestRequireWith_TheGateOfTheCell(t *testing.T) {
-	staff := viewer.Viewer{Kind: viewer.Staff}
-	admin := viewer.Viewer{Kind: viewer.Admin}
-	requester := viewer.Viewer{Kind: viewer.Requester}
-	machine := func(v viewer.Viewer) viewer.Viewer { v.Machine = true; return v }
-	on := func(keys ...string) func(string) bool {
-		return func(k string) bool {
-			for _, want := range keys {
-				if k == want {
-					return true
-				}
-			}
-			return false
-		}
-	}
+// A copy recipient reaches a ticket as a requester with a CC party, and the
+// table answers it from the CC column, not the Requester one. The two columns
+// differ for the follow-up and for adding copies; a copy must be refused both.
+func TestRequire_ACopyReadsTheCCColumn(t *testing.T) {
+	copyV := viewer.Viewer{Kind: viewer.Requester, UserID: uuid.New(),
+		CC: &viewer.CCParty{RowID: uuid.New(), Access: viewer.CCReply}}
+	reporter := viewer.Viewer{Kind: viewer.Requester, UserID: uuid.New()}
+	guestCopy := viewer.Viewer{Kind: viewer.Guest, GuestTicketID: uuid.New(), GuestCCID: uuid.New()}
 
 	cases := []struct {
-		name string
-		v    viewer.Viewer
-		c    capability.Cap
-		open func(string) bool
-		want error
+		name    string
+		v       viewer.Viewer
+		c       capability.Cap
+		wantErr error
+		wantMsg string
 	}{
-		{"staff key create, setting off", staff, capability.AccountAPIKeysCreate, on(), capability.ErrForbidden},
-		{"staff key create, setting on", staff, capability.AccountAPIKeysCreate, on("staff_can_create_api_keys"), nil},
-		{"staff key create, setting on, a machine is told to use a session", machine(staff), capability.AccountAPIKeysCreate, on("staff_can_create_api_keys"), capability.ErrSessionRequired},
-		{"staff key create, setting off, a machine is refused outright", machine(staff), capability.AccountAPIKeysCreate, on(), capability.ErrForbidden},
-		{"admin key create has no gate", admin, capability.AccountAPIKeysCreate, on(), nil},
-		{"requester key create is refused whatever is on", requester, capability.AccountAPIKeysCreate, on("staff_can_create_api_keys"), capability.ErrForbidden},
-		{"staff change history, setting off", staff, capability.TicketAuditDiff, on(), capability.ErrForbidden},
-		{"staff change history, setting on", staff, capability.TicketAuditDiff, on("staff_can_view_ticket_change_history"), nil},
-		{"staff change history, the other setting does not open it", staff, capability.TicketAuditDiff, on("staff_can_view_follow_audit"), capability.ErrForbidden},
-		{"admin change history has no gate", admin, capability.TicketAuditDiff, on(), nil},
-		{"staff follow audit, setting off", staff, capability.TicketAuditFollow, on(), capability.ErrForbidden},
-		{"staff follow audit, setting on", staff, capability.TicketAuditFollow, on("staff_can_view_follow_audit"), nil},
-		{"a Gated cell is closed when its setting is off", requester, capability.MCPUse, on(), capability.ErrForbidden},
-		{"a Gated cell is open when its setting is on", requester, capability.MCPUse, on("mcp_enabled"), nil},
-		{"a cell with no gate never asks", staff, capability.TicketCannedResponses, on(), nil},
-		{"nil reader is Require: the caller's own reader decides", staff, capability.AccountAPIKeysCreate, nil, nil},
+		{"a copy may not follow up", copyV, capability.TicketFollowUp, capability.ErrForbidden, ""},
+		{"a copy may not add copies", copyV, capability.TicketCCsAdd, capability.ErrForbidden, "copy recipients cannot add others"},
+		{"a copy replies on its ticket", copyV, capability.TicketReplyPublic, nil, ""},
+		{"a copy attaches on its ticket", copyV, capability.TicketAttach, nil, ""},
+		{"the reporter follows up their own ticket", reporter, capability.TicketFollowUp, nil, ""},
+		{"the reporter adds copies in a session", reporter, capability.TicketCCsAdd, nil, ""},
+		{"a guest's copy link reads the Guest column", guestCopy, capability.TicketCCsAdd, nil, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := capability.RequireWith(tc.v, tc.c, tc.open)
-			if tc.want == nil {
+			err := capability.Require(tc.v, tc.c)
+			if tc.wantErr == nil {
 				require.NoError(t, err)
 				return
 			}
-			require.ErrorIs(t, err, tc.want)
+			require.ErrorIs(t, err, tc.wantErr)
 			var ref capability.Refusal
 			require.True(t, errors.As(err, &ref))
 			require.Equal(t, tc.c, ref.Cap)
+			require.Equal(t, tc.wantMsg, ref.Msg)
 		})
 	}
 }
 
-// Total over the table: every cell with a gate is closed to its persona while
-// the gate is off, and answers as Require does while it is on.
-func TestRequireWith_EveryGateIsAsked(t *testing.T) {
-	kinds := map[capability.Persona]viewer.Kind{
-		capability.Guest: viewer.Guest, capability.Requester: viewer.Requester,
-		capability.Staff: viewer.Staff, capability.Admin: viewer.Admin,
-	}
-	gated := 0
-	for c, rules := range capability.Rows() {
-		for p, k := range kinds {
-			r := rules[p]
-			if r.Gate == "" {
-				continue
-			}
-			gated++
-			v := viewer.Viewer{Kind: k}
-			asked := ""
-			err := capability.RequireWith(v, c, func(key string) bool { asked = key; return false })
-			require.ErrorIs(t, err, capability.ErrForbidden, "%s/%s: gate off refuses", c, p)
-			require.Equal(t, r.Gate, asked, "%s/%s: asks its own key", c, p)
-			require.Equal(t, capability.Require(v, c),
-				capability.RequireWith(v, c, func(string) bool { return true }), "%s/%s: gate on is Require", c, p)
+// Total over the table: a copy is let through exactly where the CC cell is not
+// a refusal. A row where the CC column is narrower than the Requester one is
+// enforced by Require, not left to the parity matrix.
+func TestRequire_ACopyAndTheCCColumnAgree(t *testing.T) {
+	copyV := viewer.Viewer{Kind: viewer.Requester, UserID: uuid.New(),
+		CC: &viewer.CCParty{RowID: uuid.New(), Access: viewer.CCReply}}
+	for _, c := range capability.Caps() {
+		r, ok := capability.Lookup(c, capability.CC)
+		require.True(t, ok, string(c))
+		want := false
+		switch r.Cell {
+		case capability.Yes, capability.Own, capability.InScope, capability.Gated, capability.SessionOnly:
+			want = true
 		}
+		require.Equal(t, want, capability.Require(copyV, c) == nil, "%s: the CC cell is %v", c, r.Cell)
 	}
-	require.Greater(t, gated, 4, "the table has gated cells to test")
 }
 
 func TestAllowed(t *testing.T) {

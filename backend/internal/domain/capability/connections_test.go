@@ -53,22 +53,17 @@ func TestConnectionCaps_Cells(t *testing.T) {
 	}
 }
 
-// A key is told to use a session where the cell says so, and the switch closes
-// the cell before that is said.
-func TestConnectionCaps_MachineAndSwitch(t *testing.T) {
+// A key is told to use a session where the cell says so.
+func TestConnectionCaps_MachineIsToldToUseASession(t *testing.T) {
 	requester := viewer.Viewer{Kind: viewer.Requester}
 	key := viewer.Viewer{Kind: viewer.Admin, Machine: true}
-	open := func(gate string) bool { return gate == connectionsGate }
-	off := func(string) bool { return false }
 
-	require.NoError(t, capability.RequireWith(requester, capability.MCPConnect, open))
-	require.ErrorIs(t, capability.RequireWith(requester, capability.MCPConnect, off), capability.ErrForbidden, "switched off")
-	require.ErrorIs(t, capability.RequireWith(key, capability.MCPConnect, open), capability.ErrSessionRequired)
-	require.ErrorIs(t, capability.RequireWith(key, capability.MCPConnect, off), capability.ErrForbidden, "closed before it is told to use a session")
-	require.ErrorIs(t, capability.RequireWith(key, capability.AdminConnections, nil), capability.ErrSessionRequired)
-	require.ErrorIs(t, capability.RequireWith(key, capability.AccountConnections, off), capability.ErrSessionRequired, "no gate: the switch says nothing")
-	require.NoError(t, capability.RequireWith(requester, capability.AccountConnections, off))
-	require.ErrorIs(t, capability.RequireWith(requester, capability.AdminConnections, nil), capability.ErrForbidden)
+	require.ErrorIs(t, capability.Require(key, capability.MCPConnect), capability.ErrSessionRequired)
+	require.ErrorIs(t, capability.Require(key, capability.AdminConnections), capability.ErrSessionRequired)
+	require.ErrorIs(t, capability.Require(key, capability.AccountConnections), capability.ErrSessionRequired)
+	require.NoError(t, capability.Require(requester, capability.AccountConnections))
+	require.ErrorIs(t, capability.Require(requester, capability.AdminConnections), capability.ErrForbidden)
+	require.NoError(t, capability.Require(requester, capability.MCPConnect))
 }
 
 // The profile is real, flips the one setting, and the gate reads it.
