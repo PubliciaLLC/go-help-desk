@@ -1365,7 +1365,7 @@ they attempt answers `403` (owner default, R0 Q1).
   with database access can erase one address with the statements in the 1.3.0
   upgrade notes (Data protection).
 - **Setting.** `ticket_cc_enabled` (**Admin → System → General → Tickets →
-  Copy recipients (CC)**, beside the limits), session-only like the guest
+  Allow copy recipients on tickets**, beside the limits), session-only like the guest
   settings because it widens what holders of a link can do. **An absent value
   reads as off**, so an upgraded install starts with copies off. A copy switch
   that cannot be read is a fault, never "off": a route answers `500`, and a
@@ -12438,8 +12438,9 @@ field, a deactivated one, and one attached at a type or item the ticket does not
 have are not required. `POST /tickets` and MCP `create_ticket` check this **before
 the ticket is created**, so a refusal spends no tracking number, and for every
 caller: browser session, API key, OAuth client, and staff or administrators
-filing for someone else. A reporting user's request is judged without an item,
-because a requester cannot pick one. A missing field, an empty value or spaces is
+filing for someone else. A reporting user's request is judged without an item
+unless Items is visible to requesters (`users_show_items`, #711), because only then
+can a requester pick one. A missing field, an empty value or spaces is
 `400 bad_request` naming each missing field. The value must also be one the field
 accepts (an option in use, a number for a number field): a required value that
 creation would drop is refused instead, because a ticket without it is what the
