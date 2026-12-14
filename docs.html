@@ -4,17 +4,17 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Documentation — Go Help Desk</title>
-  <meta name="description" content="Complete documentation for Go Help Desk — installation, configuration, API reference, plugin development, and more." />
+  <meta name="description" content="Documentation for Go Help Desk 1.3.0: installation, upgrading, sign-in and security, the admin guide, tickets, the REST API, the MCP server, and more." />
   <link rel="canonical" href="https://gohelpdesk.org/docs.html" />
   <meta property="og:site_name" content="Go Help Desk" />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://gohelpdesk.org/docs.html" />
   <meta property="og:title" content="Documentation — Go Help Desk" />
-  <meta property="og:description" content="Complete documentation for Go Help Desk — installation, configuration, API reference, plugin development, and more." />
+  <meta property="og:description" content="Documentation for Go Help Desk 1.3.0: installation, upgrading, sign-in and security, the admin guide, tickets, the REST API, the MCP server, and more." />
   <meta name="twitter:card" content="summary" />
   <meta name="twitter:site" content="@go_help_desk" />
   <meta name="twitter:title" content="Documentation — Go Help Desk" />
-  <meta name="twitter:description" content="Complete documentation for Go Help Desk — installation, configuration, API reference, plugin development, and more." />
+  <meta name="twitter:description" content="Documentation for Go Help Desk 1.3.0: installation, upgrading, sign-in and security, the admin guide, tickets, the REST API, the MCP server, and more." />
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   <link rel="stylesheet" href="style.css" />
   <script type="application/ld+json">
@@ -22,7 +22,7 @@
     "@context": "https://schema.org",
     "@type": "CollectionPage",
     "name": "Documentation — Go Help Desk",
-    "description": "Complete documentation for Go Help Desk — installation, configuration, API reference, plugin development, and more.",
+    "description": "Documentation for Go Help Desk 1.3.0: installation, upgrading, sign-in and security, the admin guide, tickets, the REST API, the MCP server, and more.",
     "url": "https://gohelpdesk.org/docs.html",
     "publisher": { "@type": "Organization", "name": "Go Help Desk", "url": "https://gohelpdesk.org" }
   }
@@ -97,8 +97,8 @@
   <div class="docs-home-header">
     <p class="section-label" style="margin-bottom:0.5rem;">Documentation</p>
     <h1>Go Help Desk Docs</h1>
-    <p>Everything you need to deploy, configure, and extend Go Help Desk. Start with <a href="docs/getting-started.html">Getting Started</a> or jump to the section you need.</p>
-    <p style="font-size:0.9rem;color:var(--muted);margin-top:0.75rem;"><strong>v1.3.0 is the current release.</strong> Upgrading from 1.2? Read <a href="docs/upgrading-1.3.0.html">Upgrading to 1.3.0</a> first.</p>
+    <p>How to run, configure, secure and connect to Go Help Desk. Start with <a href="docs/getting-started.html">Getting Started</a> or jump to the section you need.</p>
+    <p style="font-size:0.9rem;color:var(--muted);margin-top:0.75rem;">These docs describe <strong>Go Help Desk 1.3.0</strong>. Upgrading from 1.2? Read <a href="docs/upgrading-1.3.0.html">Upgrading to 1.3.0</a> first. The <code>1.3.0</code> container image on ghcr.io is not published yet, so for now <a href="docs/getting-started.html#build-from-source">build it from source</a>.</p>
   </div>
 
   <div class="doc-cards">
@@ -108,12 +108,13 @@
         <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>
       </div>
       <h3>Upgrading to 1.3.0</h3>
-      <p>A feature release with a few changes an existing install relies on.</p>
+      <p>A feature release. Several changes touch what an existing install, script or webhook receiver relies on. Read it before you upgrade.</p>
       <ul>
         <li>ClamAV is opt-in in Docker Compose</li>
-        <li>Signup asks for name and password at verification</li>
-        <li>The audit log is readable, and kept by default</li>
-        <li>SAML accounts reconnect by email at the next sign-in</li>
+        <li>BASE_URL must be the address people type</li>
+        <li>A second step you set up is always asked for</li>
+        <li>Secrets are sealed under SESSION_SECRET: back it up</li>
+        <li>The raw webhook payload carries ids only</li>
       </ul>
     </a>
 
@@ -135,12 +136,12 @@
         <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
       </div>
       <h3>Security</h3>
-      <p>Every advisory we have published, which releases it affects, and how to report one privately.</p>
+      <p>The advisories we have published, which releases each one affects, and how to report one privately.</p>
       <ul>
-        <li>Six published advisories, newest first</li>
-        <li>Which release fixes each one</li>
+        <li>Each advisory and the release that fixes it</li>
         <li>Reporting a vulnerability</li>
-        <li>Supported versions</li>
+        <li>Supported versions: the 1.3 line</li>
+        <li>How ticket text, single sign-on and uploads are handled</li>
       </ul>
     </a>
 
@@ -163,11 +164,12 @@
         <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
       </div>
       <h3>Getting Started</h3>
-      <p>Deploy with Docker Compose in minutes. Full configuration reference and first-run checklist.</p>
+      <p>Run Go Help Desk with Docker Compose. The configuration reference, first-run setup and upgrading.</p>
       <ul>
-        <li>Pull the published image</li>
-        <li>Build from source</li>
+        <li>Build from source with Compose</li>
+        <li>The quick start (pulls the 1.3.0 image, which is not published yet)</li>
         <li>All environment variables</li>
+        <li>First-run setup and getting back in</li>
         <li>Upgrading</li>
       </ul>
     </a>
@@ -177,12 +179,13 @@
         <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
       </div>
       <h3>Authentication</h3>
-      <p>Local accounts, a second factor by authenticator app or passkey, SAML 2.0 and OIDC sign-in, guest access, and API keys.</p>
+      <p>Local accounts, a second factor by authenticator app or passkey, SAML 2.0 and OIDC sign-in, guest access, API keys and connected apps.</p>
       <ul>
         <li>Local accounts &amp; passwords</li>
         <li>Authenticator app and passkeys</li>
         <li>SAML 2.0 and OIDC setup</li>
-        <li>API key management</li>
+        <li>API keys and OAuth clients</li>
+        <li>Connected apps for AI assistants</li>
       </ul>
     </a>
 
@@ -191,12 +194,15 @@
         <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M6 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2"/></svg>
       </div>
       <h3>Admin Guide</h3>
-      <p>Configure categories, manage users and groups, define SLA policies, and set up email and webhooks.</p>
+      <p>Configure categories, manage users and groups, define custom fields and SLA policies, and set up email, webhooks, attachments and branding.</p>
       <ul>
         <li>CTI category hierarchy</li>
-        <li>Groups &amp; staff scope</li>
+        <li>Groups, staff scope and archiving a group</li>
+        <li>Custom fields</li>
         <li>SLA policies</li>
-        <li>Webhooks</li>
+        <li>Email templates</li>
+        <li>Webhooks and their signature</li>
+        <li>Branding: logo, site icon and home screen name</li>
         <li>Audit log</li>
       </ul>
     </a>
@@ -206,12 +212,13 @@
         <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
       </div>
       <h3>Working with Tickets</h3>
-      <p>Creating tickets, the full lifecycle, replies, internal notes, linked tickets, assignment, attachments, ticket list views, search, the dashboard and reports.</p>
+      <p>Creating tickets, the full lifecycle, replies, internal notes, linked tickets, followers, copy recipients, custom fields, assignment, attachments, ticket list views, search, the dashboard and reports.</p>
       <ul>
         <li>CTI form &amp; required fields</li>
         <li>Lifecycle &amp; status transitions</li>
         <li>Linked ticket types</li>
         <li>Replies vs. internal notes</li>
+        <li>Following a ticket, and copy recipients (CC)</li>
         <li>Ticket views, search &amp; filters</li>
         <li>Dashboard &amp; reports</li>
       </ul>
@@ -236,10 +243,12 @@
         <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
       </div>
       <h3>REST API</h3>
-      <p>How the API works: authentication, scopes, visibility, errors and pagination.</p>
+      <p>How the API works: authentication, scopes, confirming it's you for sensitive actions, visibility, errors and pagination.</p>
       <ul>
         <li>Auth (session, API key, OAuth2, guest link)</li>
         <li>Scopes</li>
+        <li>Confirm it's you (step-up)</li>
+        <li>Webhooks and their signature</li>
         <li>Errors &amp; pagination</li>
         <li>Attachment downloads</li>
       </ul>
@@ -264,10 +273,11 @@
         <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
       </div>
       <h3>MCP Server</h3>
-      <p>Connect AI assistants to Go Help Desk as native tools, over Streamable HTTP or the older SSE transport.</p>
+      <p>Connect AI assistants to Go Help Desk as tools, over Streamable HTTP or the older SSE transport.</p>
       <ul>
         <li>Available tools</li>
         <li>Connecting clients</li>
+        <li>Connecting with your own token</li>
         <li>Authentication</li>
         <li>Permissions</li>
       </ul>
@@ -277,13 +287,12 @@
       <div class="doc-card-icon">
         <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M20.24 12.24a6 6 0 0 0-8.49-8.49L5 10.5V19h8.5z"/><line x1="16" y1="8" x2="2" y2="22"/><line x1="17.5" y1="15" x2="9" y2="15"/></svg>
       </div>
-      <h3>Plugin Development</h3>
-      <p>Specification for the plugin system planned for v2. Plugins cannot be installed in 1.3.0.</p>
+      <h3>Plugins</h3>
+      <p>The plugin system does not run anything in 1.3.0: no plugin is loaded and the admin plugin list is always empty. This page says what exists and what to use today.</p>
       <ul>
-        <li>Plugin manifest &amp; config schema</li>
-        <li>Event hooks &amp; payloads</li>
-        <li>Full host API reference</li>
-        <li>Slack example (planned API)</li>
+        <li>What 1.3.0 contains</li>
+        <li>What the design lists for v2</li>
+        <li>Slack, Teams, Discord and Jira with webhooks</li>
       </ul>
     </a>
 
@@ -292,12 +301,13 @@
         <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4l3 3"/></svg>
       </div>
       <h3>Contributing</h3>
-      <p>Set up a local dev environment, run integration tests, and follow the schema change workflow.</p>
+      <p>Set up a local dev environment, run the tests, and follow the schema change workflow and the pull request process.</p>
       <ul>
         <li>Dev environment setup</li>
         <li>Running tests</li>
         <li>Schema change workflow</li>
         <li>Code conventions</li>
+        <li>Pull request process</li>
       </ul>
     </a>
 
@@ -310,17 +320,21 @@
         Upgrade to 1.3.0
         <span>Read before upgrading</span>
       </a>
-      <a class="quick-link" href="docs/getting-started.html#quick-start">
-        Deploy with Docker
-        <span>Quick start guide</span>
+      <a class="quick-link" href="docs/getting-started.html#build-from-source">
+        Build and run with Docker
+        <span>Compose, built from source</span>
       </a>
       <a class="quick-link" href="docs/authentication.html#auth-saml">
         Set up SAML SSO
-        <span>Okta, Azure, Google</span>
+        <span>Okta, Entra ID, Google Workspace</span>
       </a>
       <a class="quick-link" href="docs/authentication.html#auth-oidc">
         Set up OIDC sign-in
         <span>OpenID Connect providers</span>
+      </a>
+      <a class="quick-link" href="docs/authentication.html#auth-mfa">
+        Set up a second step
+        <span>Authenticator app and passkeys</span>
       </a>
       <a class="quick-link" href="docs/api.html#api-overview">
         Use the REST API
@@ -350,9 +364,9 @@
         Configure attachments
         <span>Scanning, quarantine, reputation</span>
       </a>
-      <a class="quick-link" href="docs/plugins.html#plugin-example">
-        Write a plugin
-        <span>Planned for v2</span>
+      <a class="quick-link" href="docs/plugins.html#plugin-overview">
+        Plugins
+        <span>Nothing runs in 1.3.0</span>
       </a>
       <a class="quick-link" href="docs/contributing.html#dev-setup">
         Contribute code
