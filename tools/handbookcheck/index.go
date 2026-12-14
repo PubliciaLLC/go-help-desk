@@ -187,7 +187,7 @@ func indexEntries(notes []*Note, sources []indexSource) ([]indexEntry, []indexPr
 		if n.scalar("type") == "review" || n.Rel == indexRel {
 			continue // the index does not list itself: its text would depend on itself
 		}
-		if t := n.scalar("title"); t != "" {
+		if t := noteTitle(n); t != "" {
 			raw = append(raw, rawEntry{term: t, kind: "note", link: "[[" + n.Name + "]]"})
 		}
 		for _, a := range n.FM.Lists["aliases"] {

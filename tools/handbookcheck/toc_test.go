@@ -69,7 +69,8 @@ func TestTOCText(t *testing.T) {
 	groups := []*Note{
 		tocNote("home.md", "Home", "home", "Welcome here. More.\n\n## Contents\n\n- [[extra]]: Extra thing.\n\n## Maps of content\n\n1. [[moc-a]]: first chapter.\n"),
 		tocNote("extra.md", "Extra", "meta", ""),
-		tocNote("moc-a.md", "Chapter A", "moc", "## Notes\n\n- [[n0]]: ungrouped.\n\n### G1\n\n- [[n1]]: one.\n- [[n2]]: two\n  over two lines.\n\n### G2\n\n- [[n3]]: three.\n- [[n4]]\n"),
+		tocNote("moc-a.md", "Chapter A", "moc", "## Notes\n\n- [[n0]]: ungrouped.\n\n### G1\n\n- [[n1]]: one.\n- [[n2]]: two\n  over two lines.\n\n### G2\n\n- [[n3]]: three.\n- [[n4]]\n- [[tpl]]: a template.\n"),
+		tocNote("tpl.md", "{{title}}", "template", ""),
 		tocNote("n0.md", "Zero", "chapter", ""),
 		tocNote("n1.md", "One", "chapter", ""),
 		tocNote("n2.md", "Two", "chapter", ""),
@@ -125,6 +126,7 @@ func TestTOCText(t *testing.T) {
 
 - [[n3|Three]]: three.
 - [[n4|Four]]
+- [[tpl]]: a template.
 `},
 	}
 	for _, tc := range cases {

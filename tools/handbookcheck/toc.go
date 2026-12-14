@@ -75,6 +75,15 @@ func continues(raw string) bool {
 	return !fence
 }
 
+// noteTitle is the title a reader sees. A template's title is a placeholder such
+// as {{title}}, so a template is known by its file name.
+func noteTitle(n *Note) string {
+	if n.scalar("type") == "template" {
+		return n.Name
+	}
+	return n.scalar("title")
+}
+
 // leadSentence is the first paragraph after the H1, cut after its first full stop.
 func leadSentence(n *Note) string {
 	start := -1
@@ -122,7 +131,10 @@ func tocText(notes []*Note, verifiedAt string) string {
 	itemLine := func(name, desc string) string {
 		l := "- [[" + name + "]] (planned)"
 		if t := byName[name]; t != nil {
-			l = "- [[" + name + "|" + t.scalar("title") + "]]"
+			l = "- [[" + name + "|" + noteTitle(t) + "]]"
+			if noteTitle(t) == name {
+				l = "- [[" + name + "]]"
+			}
 		}
 		if desc != "" {
 			l += ": " + desc
@@ -141,7 +153,7 @@ func tocText(notes []*Note, verifiedAt string) string {
 				continue
 			}
 			moc := byName[it.Name]
-			ch := []string{fmt.Sprintf("## %d. %s", len(chapters)+1, moc.scalar("title")), "", itemLine(it.Name, it.Desc)}
+			ch := []string{fmt.Sprintf("## %d. %s", len(chapters)+1, noteTitle(moc)), "", itemLine(it.Name, it.Desc)}
 			prev := ""
 			for _, sub := range mocItems(moc) {
 				if sub.Group != prev && sub.Group != "" {
