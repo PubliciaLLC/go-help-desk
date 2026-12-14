@@ -10,16 +10,10 @@ code_sources:
   - backend/internal/domain/user/service.go
   - backend/internal/domain/user/user.go
   - backend/internal/domain/passwordreset/**
-  - backend/internal/domain/registration/service.go
   - backend/internal/server/handler_auth.go
   - backend/internal/server/handler_password_reset.go
   - backend/internal/server/handler_me.go
   - backend/internal/server/handler_setup.go
-  - backend/internal/server/handler_proof_convert.go
-  - backend/internal/server/handler_passkeys.go
-  - backend/internal/domain/admin/service.go
-  - backend/internal/domain/ticket/actor.go
-  - backend/internal/config/config.go
   - backend/internal/database/passwordresetstore/passwordresetstore.go
   - backend/internal/database/setupstore/**
   - backend/internal/server/respond.go
@@ -35,7 +29,7 @@ design_sections:
   - Rate limits (#621)
   - Fresh proof for actions that make credentials (C-02)
   - First-run setup and signup links (C-16, C-17)
-migrations: ["000001", "000044", "000045", "000049", "000063", "000079"]
+migrations: ["000001", "000044", "000045", "000049", "000063", "000076", "000079"]
 openapi_tags: ["Authentication", "Account", "Setup"]
 aliases: [local login, passwords, forgot password, change password, first admin]
 ---
@@ -97,9 +91,10 @@ factors ([[mfa-totp]]); the limiter store ([[rate-limits]]).
    non-Latin characters three or four. (src: backend/internal/domain/user/service.go#ValidatePassword) (test: backend/internal/domain/user/service_test.go#TestValidatePassword) (spec: DESIGN.md, section "Local Auth (Default)")
 2. The same length rule runs on every path that sets a password: first-run setup, administrator
    create, administrator reset, the account change, signup verification and the reset link. The
-   callers are `Server.handleSetup`, `Service.SetPassword` (called by `Server.handleChangePassword`),
-   `user.CheckNewPassword` (administrator reset), `passwordreset.Service.Reset` and the signup
-   verification in `registration/service.go`. (src: backend/internal/server/handler_setup.go#Server.handleSetup) (src: backend/internal/domain/user/service.go#CheckNewPassword) (src: backend/internal/domain/passwordreset/service.go#Service.Reset) (src: backend/internal/domain/registration/service.go#Service.Verify) (test: backend/internal/server/password_change_test.go#TestPassword_TheMaximumAppliesEverywhere)
+   callers are `Server.handleSetup`, `Service.newUser` (administrator create, through
+   `Service.CreateByAdmin`), `Server.handleChangePassword` and `Service.SetPassword` (the account change;
+   both check), `user.CheckNewPassword` (administrator reset, through `Service.AdminResetPassword`),
+   `passwordreset.Service.Reset` and the signup verification in `registration/service.go`. (src: backend/internal/server/handler_setup.go#Server.handleSetup) (src: backend/internal/domain/user/service.go#Service.newUser) (src: backend/internal/domain/user/service.go#Service.SetPassword) (src: backend/internal/domain/user/service.go#CheckNewPassword) (src: backend/internal/domain/passwordreset/service.go#Service.Reset) (src: backend/internal/domain/registration/service.go#Service.Verify) (test: backend/internal/server/password_change_test.go#TestPassword_TheMaximumAppliesEverywhere)
 3. Hashes are made with bcrypt at the service's cost. The default is `ProductionBcryptCost`, which
    is 12. The unlock command hashes at that constant. The unlock
    test compares the stored cost with the constant, not with the literal 12. (src: backend/internal/domain/user/service.go#Service.HashPassword) (test: backend/internal/domain/user/hash_password_test.go#TestHashPassword_HashesAtTheServicesCost) (test: backend/cmd/server/unlock_test.go#TestUnlock_AppliesEveryEffectInOneGo) (spec: DESIGN.md, section "Local Auth (Default)")
@@ -108,9 +103,9 @@ factors ([[mfa-totp]]); the limiter store ([[rate-limits]]).
    truncated still matches its owner's full password, because only the first 72 bytes are compared.
    (src: backend/internal/domain/user/service.go#Service.verifyPassword) (src: backend/internal/domain/user/service.go#ValidatePassword) (test: backend/internal/domain/user/service_test.go#TestValidatePassword) (spec: DESIGN.md, section "Local Auth (Default)")
 5. The sign-in request is `POST /api/v1/auth/local/login` with `email` and `password`. The handler
-   first decodes the body (a malformed one is `400`, and nothing is counted or tarpitted), then computes the sign-in key and runs the tarpit for it, then reads `saml_enabled` (a read that fails answers
+   first decodes the body with the shared JSON decoder (`decodeJSON`: a body that is not JSON is `400 bad_request`, an empty one `400`, an unknown field `400 unknown_field`, one over 1 MiB `413 request_too_large`, and a `Content-Type` other than `application/json` `415 unsupported_media_type`), and a refused body is not counted or tarpitted; then it computes the sign-in key and runs the tarpit for it, then reads `saml_enabled` (a read that fails answers
    `500`, see rule 9), then calls `Service.VerifyPasswordForSignIn` with that value, then runs the
-   checks listed in rules 6 to 10. (src: backend/internal/server/handler_auth.go#Server.handleLocalLogin) (src: backend/internal/domain/admin/service.go#Service.ReadSAMLEnabled)
+   checks listed in rules 6 to 10. (src: backend/internal/server/handler_auth.go#Server.handleLocalLogin) (src: backend/internal/server/respond.go#readJSON) (src: backend/internal/server/respond.go#refuseJSON) (src: backend/internal/domain/admin/service.go#Service.ReadSAMLEnabled)
 6. A wrong password, an unknown address, a disabled account, a deleted account and a service
    account all give `401 invalid_credentials`. The service spends the same work on each: a dummy
    bcrypt comparison for an unknown, disabled or deleted account, and a comparison against the
@@ -118,7 +113,7 @@ factors ([[mfa-totp]]); the limiter store ([[rate-limits]]).
    (a miss), so those two take the unknown-address path. A disabled account returns
    `user.ErrUserDisabled`, which the handler counts as a failure. An account with no password, or
    with a hash bcrypt cannot read, fails the first comparison without hashing and then pays one
-   full comparison. An address with a NUL byte is a miss with the same work. A fault reading the account (any error other than `user.ErrNotFound`, `user.ErrInvalidCredentials`, `user.ErrUserDisabled` or `user.ErrLocalAuthNotAllowed`) is not a wrong password: it answers `500 internal_error`, is not counted, and is logged at ERROR as "reading the account for a sign-in failed" with its SQLSTATE only, because the error text names the address. (src: backend/internal/server/handler_auth.go#signInFailureIsFault) (src: backend/internal/server/handler_auth.go#sqlStateOf) (src: backend/internal/domain/user/service.go#Service.verifyPassword) (src: backend/internal/domain/user/service.go#Service.compareAgainstDummyHash) (src: backend/internal/domain/user/service.go#Service.burnCostDifference) (src: backend/queries/users.sql:38) (test: backend/internal/domain/user/rehash_test.go#TestVerifyPassword_EveryFailurePathSpendsTheSameWork) (test: backend/internal/server/handler_auth_signin_failure_test.go#TestLocalSignIn_AnAccountReadFaultIs500AndIsNotCounted) (test: backend/internal/server/handler_auth_signin_failure_test.go#TestLocalSignInFailure_StoreFaultIsLoggedByStateOnly)
+   full comparison. An address with a NUL byte is a miss with the same work. A fault reading the account (any error other than `user.ErrNotFound`, `user.ErrInvalidCredentials`, `user.ErrUserDisabled` or `user.ErrLocalAuthNotAllowed`) is not a wrong password: it answers `500 internal_error`, is not counted, and is logged at ERROR as "reading the account for a sign-in failed" with its SQLSTATE only, because the error text names the address. (src: backend/internal/server/handler_auth.go#signInFailureIsFault) (src: backend/internal/server/handler_auth.go#sqlStateOf) (src: backend/internal/domain/user/service.go#Service.verifyPassword) (src: backend/internal/domain/user/service.go#Service.compareAgainstDummyHash) (src: backend/internal/domain/user/service.go#Service.burnCostDifference) (src: backend/queries/users.sql:38) (test: backend/internal/domain/user/rehash_test.go#TestVerifyPassword_EveryFailurePathSpendsTheSameWork) (test: backend/internal/server/handler_auth_signin_failure_test.go#TestLocalSignIn_AnAccountReadFaultIs500AndIsNotCounted) (test: backend/internal/server/handler_auth_signin_failure_test.go#TestLocalSignInFailure_StoreFaultIsLoggedByStateOnly) (test: backend/internal/server/handler_auth_signin_failure_test.go#TestLocalSignIn_ANULInTheAddressIsANoAndIsCounted)
 7. When the account's hash is below the current cost, and the grace deadline has passed, and the
    role is not `admin`, a correct password is refused with `403 password_reset_required`. A wrong
    password on the same account still answers `401 invalid_credentials`. Every administrator is
@@ -127,7 +122,7 @@ factors ([[mfa-totp]]); the limiter store ([[rate-limits]]).
    it does not clear the failure counter. The handler sends a reset link through the same path as
    "Forgot password" only when email is configured and the per-client-prefix budget has room. Its message
    says whether a link was queued. (src: backend/internal/server/handler_auth.go#Server.handleLocalLogin) (src: backend/internal/server/handler_auth.go#passwordResetRequiredMessage) (test: backend/internal/server/handler_password_reset_test.go#TestLogin_OldHashRefusalPointsAtTheResetThatExists)
-9. Under `saml_enabled`, a sign-in by a `staff` or `user` account is answered exactly as a wrong password is: `401 invalid_credentials`, whatever the password. A right password is not told apart from a wrong one (S-19). `VerifyPasswordForSignIn` spends a wrong password's work on the stored hash, `burnCostDifference`, and returns `user.ErrLocalAuthNotAllowed`. The handler then counts the attempt against the address budget and applies the tarpit, exactly as for a wrong password, and writes an operator log line ("password sign-in refused: the account must use SAML"). The route no longer answers `403 saml_required`. This rule runs before rules 7 and 8, so a right password on an old hash is answered as a wrong one too, and no reset link is queued. The `saml_enabled` read that this rule depends on can itself fail. A failed read is never taken as off: the sign-in is refused with `500 internal_error`. `handleError` logs it at ERROR as "internal error", with the error text, which names the setting (`reading saml_enabled: ...`). The read happens after the tarpit and before the password is checked, so no failure is counted. (src: backend/internal/domain/admin/service.go#Service.readFlag) (src: backend/internal/server/respond.go#handleError) Administrators are not affected: `MaySignInWithoutSAML` is true for them. The predicate `IsLocalAuthAllowed` is also what the password reset, the re-authentication by password (`password_not_allowed`) and the `ProvedAt` a password change gives (`provedByPassword`) use. (src: backend/internal/domain/user/service.go#ErrLocalAuthNotAllowed) (src: backend/internal/domain/user/service.go#Service.VerifyPasswordForSignIn) (src: backend/internal/domain/user/user.go#MaySignInWithoutSAML) (src: backend/internal/server/handler_auth.go#Server.handleLocalLogin) (test: backend/internal/server/handler_auth_saml_required_test.go#TestLogin_SAMLRequired_RightPasswordAnswersLikeAWrongOne) (test: backend/internal/server/handler_auth_saml_required_test.go#TestLogin_SAMLRequired_RightPasswordIsCounted) (test: backend/internal/server/handler_auth_saml_required_test.go#TestLogin_SAMLRequired_AdministratorStillSignsIn) (test: backend/internal/domain/user/password_expiry_test.go#TestVerifyPasswordForSignIn_SAMLRefusalSpendsTheSameWorkAsAWrongPassword) (test: backend/internal/domain/user/password_expiry_test.go#TestVerifyPasswordForSignIn_SAMLRefusalComesBeforeTheResetRefusal) (test: backend/internal/server/signin_policy_fault_test.go#TestSignIn_AnUnreadablePolicyRefusesThePasswordSignIn) (spec: DESIGN.md, section "OIDC (Optional, Off by Default)")
+9. Under `saml_enabled`, a sign-in by a `staff` or `user` account is answered exactly as a wrong password is: `401 invalid_credentials`, whatever the password. A right password is not told apart from a wrong one (S-19). `VerifyPasswordForSignIn` spends a wrong password's work on the stored hash, `burnCostDifference`, and returns `user.ErrLocalAuthNotAllowed`. The handler then counts the attempt against the address budget and applies the tarpit, exactly as for a wrong password, and writes an operator log line ("password sign-in refused: the account must use SAML"). The route no longer answers `403 saml_required`. This rule runs before rules 7 and 8, so a right password on an old hash is answered as a wrong one too, and no reset link is queued. The `saml_enabled` read that this rule depends on can itself fail. A failed read is never taken as off: the sign-in is refused with `500 internal_error`. `handleError` logs it at ERROR as "internal error", with the error text, which names the setting (`reading saml_enabled: ...`). The read happens after the tarpit and before the password is checked, so no failure is counted. (src: backend/internal/domain/admin/service.go#Service.readFlag) (src: backend/internal/server/respond.go#handleError) Administrators are not affected: `MaySignInWithoutSAML` is true for them. The predicate `IsLocalAuthAllowed` is also what the password reset's send step (rule 20), the re-authentication by password (`password_not_allowed`) and the `ProvedAt` a password change gives (`provedByPassword`, rule 31) use. The reset's send step and `provedByPassword` read the setting through `admin.Service.SAMLEnabled`, which returns false when the read fails (see the question under rule 20). (src: backend/internal/domain/user/service.go#ErrLocalAuthNotAllowed) (src: backend/internal/domain/user/service.go#Service.VerifyPasswordForSignIn) (src: backend/internal/domain/user/user.go#MaySignInWithoutSAML) (src: backend/internal/server/handler_auth.go#Server.handleLocalLogin) (test: backend/internal/server/handler_auth_saml_required_test.go#TestLogin_SAMLRequired_RightPasswordAnswersLikeAWrongOne) (test: backend/internal/server/handler_auth_saml_required_test.go#TestLogin_SAMLRequired_RightPasswordIsCounted) (test: backend/internal/server/handler_auth_saml_required_test.go#TestLogin_SAMLRequired_AdministratorStillSignsIn) (test: backend/internal/domain/user/password_expiry_test.go#TestVerifyPasswordForSignIn_SAMLRefusalSpendsTheSameWorkAsAWrongPassword) (test: backend/internal/domain/user/password_expiry_test.go#TestVerifyPasswordForSignIn_SAMLRefusalComesBeforeTheResetRefusal) (test: backend/internal/server/signin_policy_fault_test.go#TestSignIn_AnUnreadablePolicyRefusesThePasswordSignIn) (src: backend/internal/domain/admin/service.go#Service.SAMLEnabled) (spec: DESIGN.md, section "SAML (Optional, Off by Default)")
 10. A correct password on a hash below the current cost is replaced with a current-cost hash at that
     sign-in. The write is conditional on the old hash, so a password changed meanwhile is not
     overwritten. A failure to write is logged and the sign-in succeeds. (src: backend/internal/domain/user/service.go#Service.rehashIfBelowTarget) (test: backend/internal/domain/user/rehash_test.go#TestVerifyPassword_RehashesLowCostHashOnSuccess) (test: backend/internal/domain/user/rehash_test.go#TestVerifyPassword_RehashFailureDoesNotFailSignIn) (test: backend/internal/domain/user/rehash_test.go#TestVerifyPassword_RehashDoesNotClobberConcurrentPasswordChange)
@@ -135,7 +130,7 @@ factors ([[mfa-totp]]); the limiter store ([[rate-limits]]).
     It lasts `password_rehash_grace_days` days, default 30, and the setting accepts 1 to 365. An
     unreadable or out-of-range stored value reads as 30. No recorded start, or a start that cannot be read, means no refusal (`PasswordRehashDeadline` fails open, by its own comment). (src: backend/internal/domain/admin/service.go#Service.PasswordRehashDeadline) (src: backend/internal/domain/admin/service.go#Service.PasswordRehashGraceDays) (src: backend/internal/domain/user/service.go#Service.resetRequired) (test: backend/internal/domain/user/password_expiry_test.go#TestVerifyPasswordForSignIn_NoDeadlineNoRefusal) (spec: DESIGN.md, section "Local Auth (Default)")
 12. A sign-in that gets the password right establishes the proof for the session (`ProvedAt`) and
-    clears the failure counter for the address. A `403` from rule 7 does not clear it, and a refusal by rule 9 is counted as a failure. (src: backend/internal/server/handler_auth.go#Server.handleLocalLogin) (src: backend/internal/server/respond.go#Server.resetLoginLimit) (test: backend/internal/server/handler_auth_ratelimit_test.go#TestLoginThrottle_SuccessClearsTheBudget)
+    clears the failure counter for the address. A `403` from rule 7 does not clear it, and a refusal by rule 9 is counted as a failure. (src: backend/internal/server/handler_auth.go#Server.handleLocalLogin) A failure to clear the counter is logged ("attempt count could not be cleared") and the sign-in goes on. (src: backend/internal/server/respond.go#Server.resetLoginLimit) (test: backend/internal/server/handler_auth_ratelimit_test.go#TestLoginThrottle_SuccessClearsTheBudget) (test: backend/internal/server/handler_auth_saml_required_test.go#TestLogin_SAMLRequired_RightPasswordIsCounted)
 13. The failure counter is keyed on `auth:login:` followed by the SHA-256 of the address, trimmed and
     lower-cased, whether or not an account has that address. Only failed attempts are counted. The
     budget is `AUTH_RATE_LIMIT_PER_MINUTE`, default 10 a minute. The limiter's store prefix is `auth`.
@@ -150,11 +145,11 @@ factors ([[mfa-totp]]); the limiter store ([[rate-limits]]).
     delay. A waiter that cannot get the turn within one delay stops waiting and goes ahead, so no
     attempt waits longer than twice the delay. A waiter that gives up has already waited one full
     delay. A cancelled request stops waiting. A count that cannot be read is logged and the delay is
-    skipped. A limit of zero makes the tarpit do nothing. A delay of zero or less is refused at startup (`Load`) unless the test-only variable `GHD_ALLOW_ZERO_AUTH_THROTTLE=1` is set. (src: backend/internal/config/config.go#Load) (src: backend/internal/server/respond.go#Server.tarpitIfExceeded) (src: backend/internal/ratelimit/ratelimit.go#Limiter.Exceeded) (src: backend/internal/ratelimit/tarpit.go#Limiter.Tarpit) (src: backend/internal/config/config.go#Config.AuthThrottleDelay) (test: backend/internal/server/login_tarpit_test.go#TestLoginTarpit_SlowsAnOverBudgetAccount) (test: backend/internal/ratelimit/tarpit_test.go#TestTarpit_SlowsACallerAndNeverQueuesOneForLong)
+    skipped. A limit of zero makes the tarpit do nothing. A delay of zero or less is refused at startup (`Load`) unless the test-only variable `GHD_ALLOW_ZERO_AUTH_THROTTLE=1` is set; the message is "AUTH_THROTTLE_DELAY must be a positive duration such as 1s; 0 removes the sign-in delay for accounts that have used up their failed-attempt budget, which makes online password guessing much faster". (src: backend/internal/config/config.go#Load) (src: backend/internal/server/respond.go#Server.tarpitIfExceeded) (src: backend/internal/ratelimit/ratelimit.go#Limiter.Exceeded) (src: backend/internal/ratelimit/tarpit.go#Limiter.Tarpit) (src: backend/internal/config/config.go#Config.AuthThrottleDelay) (test: backend/internal/server/login_tarpit_test.go#TestLoginTarpit_SlowsAnOverBudgetAccount) (test: backend/internal/ratelimit/tarpit_test.go#TestTarpit_SlowsACallerAndNeverQueuesOneForLong)
 15. The counter refuses a failed attempt once the budget is spent. A correct password is checked before
     the budget is consulted, so a spent budget never refuses the right password. The refusal is
-    `429 rate_limited` with `Retry-After`. A counter that cannot be read or written answers `500`.
-    (src: backend/internal/server/respond.go#allowOrRefuse) (src: backend/internal/server/respond.go#tooManyAttempts) (test: backend/internal/server/handler_auth_ratelimit_test.go#TestLoginThrottle_CannotLockAUserOutOfTheirOwnAccount) (test: backend/internal/server/handler_auth_ratelimit_test.go#TestLoginThrottle_RefusesSustainedWrongGuesses)
+    `429 rate_limited` with `Retry-After` and the message "too many attempts; please wait and try again". A counter that cannot be read or written answers `500 internal_error`. The sign-in counts through `countFailedSignIn`, the forgot, reset and change-password budgets through `allowOrRefuse`; both answer the same way.
+    (src: backend/internal/server/handler_auth.go#Server.countFailedSignIn) (src: backend/internal/server/respond.go#allowOrRefuse) (src: backend/internal/server/respond.go#tooManyAttempts) (test: backend/internal/server/handler_auth_ratelimit_test.go#TestLoginThrottle_CannotLockAUserOutOfTheirOwnAccount) (test: backend/internal/server/handler_auth_ratelimit_test.go#TestLoginThrottle_RefusesSustainedWrongGuesses)
 16. The counter lives in `rate_limit_counters`, so it survives a restart and every replica shares it.
     The tarpit's queue of waiters lives in the process memory. (src: backend/internal/ratelimit/ratelimit.go#Limiter.Take) (src: backend/internal/ratelimit/tarpit.go#Limiter.Tarpit) (spec: DESIGN.md, section "Rate limits (#621)")
 17. A sign-in that gets past the password step and needs a second factor, or is stranded without one,
@@ -167,24 +162,25 @@ factors ([[mfa-totp]]); the limiter store ([[rate-limits]]).
     email_not_configured`. With email on, it counts every request, before the body is read, against
     the budget `auth:forgot-password:<client prefix>` (the sign-in limiter, `AUTH_RATE_LIMIT_PER_MINUTE`)
     and answers `429` when the budget is spent. The client prefix is the IPv4 address, or the IPv6
-    address's /64. A body that is not JSON answers `400`. A well-formed body answers `202` with the
-    same text whether or not the address has an account. (src: backend/internal/server/handler_password_reset.go#Server.handleForgotPassword) (src: backend/internal/server/handler_password_reset.go#forgotPasswordKey) (src: backend/internal/domain/ticket/actor.go#ClientPrefix) (test: backend/internal/server/handler_password_reset_test.go#TestForgotPassword_AnswersTheSameForAKnownAndAnUnknownAddress) (test: backend/internal/server/handler_password_reset_test.go#TestForgotPassword_Is503WhileEmailIsOff) (test: backend/internal/server/handler_password_reset_test.go#TestForgotPassword_IsRateLimited) (test: backend/internal/server/addr_bucket_test.go#TestAddressBudgets_CountAnIPv6ClientByIts64) (spec: DESIGN.md, section "Forgot password (#451)")
-19. The request looks up nothing. It validates the address and queues one outbox event,
-    `EventPasswordResetRequested`, carrying the typed address. A string that is not an address queues
-    nothing, and the answer is the same. The worker reads the address from the event when it sends. (src: backend/internal/domain/passwordreset/service.go#Service.Request) (test: backend/internal/domain/passwordreset/service_test.go#TestRequest_QueuesOneEventAndLooksNothingUp) (test: backend/internal/domain/passwordreset/service_test.go#TestRequest_ANonAddressQueuesNothing)
+    address's /64 (`ticket.ClientPrefix`). A body the decoder refuses answers as rule 5 lists (`400` for one that is not JSON). A well-formed body answers `202` with the
+    message "If that address has an account, we have emailed it a link to choose a new password.", whether or not the address has an account. (src: backend/internal/server/handler_password_reset.go#Server.handleForgotPassword) (src: backend/internal/server/handler_password_reset.go#forgotPasswordKey) (src: backend/internal/domain/ticket/actor.go#ClientPrefix) (test: backend/internal/server/handler_password_reset_test.go#TestForgotPassword_AnswersTheSameForAKnownAndAnUnknownAddress) (test: backend/internal/server/handler_password_reset_test.go#TestForgotPassword_Is503WhileEmailIsOff) (test: backend/internal/server/handler_password_reset_test.go#TestForgotPassword_IsRateLimited) (test: backend/internal/server/handler_password_reset_test.go#TestForgotPassword_AMalformedBodyIs400) (test: backend/internal/server/addr_bucket_test.go#TestAddressBudgets_CountAnIPv6ClientByIts64) (spec: DESIGN.md, section "Forgot password (#451)")
+19. The request looks up nothing. It validates the address (`user.ValidateEmail`) and queues one outbox event,
+    `EventPasswordResetRequested`, carrying the address as the validation returns it. A string that is not an address queues
+    nothing, and the answer is the same. A fault queueing the event is logged ("password reset request could not be queued") and the answer is still `202`. The worker reads the address from the event when it sends. (src: backend/internal/domain/passwordreset/service.go#Service.Request) (src: backend/internal/server/handler_password_reset.go#Server.requestPasswordReset) (test: backend/internal/domain/passwordreset/service_test.go#TestRequest_QueuesOneEventAndLooksNothingUp) (test: backend/internal/domain/passwordreset/service_test.go#TestRequest_ANonAddressQueuesNothing)
 20. The worker decides at send time. `Service.Send` mails nothing, and does not retry, when the
     address matches no account, when the account is disabled or deleted, when the account is a
     service account, when `saml_enabled` limits password sign-in to administrators and the account
-    is not one, or when the account has no password. (src: backend/internal/domain/passwordreset/service.go#Service.Send) (test: backend/internal/domain/passwordreset/service_test.go#TestSend_DecidesAtSendTime) (test: backend/internal/server/handler_password_reset_test.go#TestForgotPassword_NoLinkForAnAccountThatCannotHaveOne)
+    is not one, or when the account has no password. A fault looking up the account is returned, and the worker retries the row. The `saml_enabled` value comes from `admin.Service.SAMLEnabled`, wired in `main.go`, so a read of the setting that fails counts as off here and the link is mailed. The statement that spends a link (rule 25) does not read `saml_enabled`, so a link mailed before the setting was turned on still sets the password. (src: backend/internal/domain/passwordreset/service.go#Service.Send) (src: backend/internal/domain/admin/service.go#Service.SAMLEnabled) (src: backend/queries/password_reset.sql:57) (test: backend/internal/domain/passwordreset/service_test.go#TestSend_DecidesAtSendTime) (test: backend/internal/server/handler_password_reset_test.go#TestForgotPassword_NoLinkForAnAccountThatCannotHaveOne)
+    > [!question] The comment on `admin.Service.SAMLEnabled` says: "SAMLEnabled returns whether SAML authentication is enabled. For display only (providers, signup status, warnings); a sign-in decision reads ReadSAMLEnabled, which answers an error for a read that fails." The code passes that method to the reset service in `cmd/server/main.go` (`passwordreset.NewService(passwordresetstore.NewWithDB(q, sqlDB), userSvc, emailDisp, dispatcher, auStore, adminSvc.SAMLEnabled, cfg.BaseURL, slog.Default())`), and `Service.Send` decides whether to mail a link with `if !u.IsActive() || !user.IsLocalAuthAllowed(u, s.samlEnabled(ctx)) {`. `Server.handleChangePassword` sets `ProvedAt: provedByPassword(u, s.adminSvc.SAMLEnabled(r.Context()), prev.ProvedAt, time.Now()),`. The comment and these two callers disagree on what the method is for.
 21. An account is mailed at most once per five minutes. The budget key is `password-reset:<account id>`,
     charged once per queued row by `AllowOnce`, and it is charged only for an account that passed rule
-    20. A refused send leaves the earlier link valid. (src: backend/internal/server/handler_password_reset.go#Server.SendPasswordReset) (src: backend/internal/ratelimit/ratelimit.go#Limiter.AllowOnce) (test: backend/internal/server/handler_password_reset_test.go#TestForgotPassword_AnAccountIsMailedAtMostOncePerBudget) (test: backend/internal/domain/passwordreset/service_test.go#TestSend_AMailFailureIsReturnedForRetry)
+    20. A refused send issues no token, so the earlier link stays valid. A count that cannot be taken is returned to the worker, which retries the row. A mail that fails to send is returned for retry too, and the retry makes a new token. (src: backend/internal/server/handler_password_reset.go#Server.SendPasswordReset) (src: backend/internal/ratelimit/ratelimit.go#Limiter.AllowOnce) (test: backend/internal/server/handler_password_reset_test.go#TestForgotPassword_AnAccountIsMailedAtMostOncePerBudget) (test: backend/internal/domain/passwordreset/service_test.go#TestSend_DecidesAtSendTime) (test: backend/internal/domain/passwordreset/service_test.go#TestSend_AMailFailureIsReturnedForRetry)
 22. The link token is 32 random bytes written as 64 hex characters. Only its SHA-256 is stored, in
     `password_reset_tokens.token_hash`. Issuing a new link for an account replaces the row for that
     account, so one account holds at most one live link. (src: backend/internal/domain/auth/apikey.go#GenerateToken) (src: backend/internal/domain/auth/apikey.go#HashToken) (src: backend/queries/password_reset.sql:14) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_TheLinkIsStoredHashed) (test: backend/internal/domain/passwordreset/service_test.go#TestSend_MailsALinkWhoseTokenIsStoredHashed)
 23. The token is made when the mail is sent, not when the request is queued, so the queued row holds no
     token. The mail link is `BASE_URL` followed by `/reset-password?token=`. The link is built from the
-    configured base URL, not from the request. (src: backend/internal/domain/passwordreset/service.go#Service.Send) (src: backend/internal/server/notify/email.go#EmailDispatcher.SendPasswordResetEmail) (spec: DESIGN.md, section "Forgot password (#451)")
+    configured base URL, not from the request. The token row is written before the mail is handed to the dispatcher. If email is off when the worker sends (`SMTP_HOST` or `SMTP_FROM` unset), `SendPasswordResetEmail` sends nothing and returns no error, so the row is settled with no mail. (src: backend/internal/domain/passwordreset/service.go#Service.Send) (src: backend/internal/server/notify/email.go#EmailDispatcher.SendPasswordResetEmail) (spec: DESIGN.md, section "Forgot password (#451)")
 24. A link is valid for `passwordreset.TokenTTL`, 30 minutes, judged by the database clock
     (`expires_at > clock_timestamp()`). It is single use. (src: backend/internal/domain/passwordreset/passwordreset.go#TokenTTL) (src: backend/queries/password_reset.sql:47) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_ALinkWorksOnce) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_ALinkIsGoodForThirtyMinutes)
 25. The reset is `POST /api/v1/auth/reset-password` with `token` and `password`. The order is:
@@ -206,7 +202,7 @@ factors ([[mfa-totp]]); the limiter store ([[rate-limits]]).
     second factor. After a successful reset the handler converts the copy-recipient rows that the
     proven address holds into accounts (`convertCopies`, see [[copy-recipients]]) (test: backend/internal/server/handler_proof_conversion_test.go#TestResetPassword_ConvertsCopyAtCompletion). The proven address is
     the one the link was mailed to (`sent_to`), and only when it matches the account's address
-    (`provedAddress`). The conversion then checks the address against `allowed_email_domains` again, when the list is set; an unreadable list fails the conversion, so the copy rows stay as they were and the failure is logged (src: backend/internal/domain/ticket/cc_convert.go#ccConvertible) (test: backend/internal/server/allowed_domains_fault_test.go#TestResetPassword_AnUnreadableDomainListKeepsTheCopy). (src: backend/internal/domain/passwordreset/service.go#provedAddress) (src: backend/internal/server/handler_password_reset.go#Server.handleResetPassword) (src: backend/internal/server/handler_proof_convert.go#Server.convertCopies) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_SetsThePasswordAndGivesNoSession) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_StillOwesTheSecondFactor)
+    (`provedAddress`). The conversion converts only for an account with role `user` that is live, is not a service account and still holds the address, and it checks the address against `allowed_email_domains` again, when the list is set; an unreadable list fails the conversion, so the copy rows stay as they were and the failure is logged (src: backend/internal/domain/ticket/cc_convert.go#ccConvertible) (test: backend/internal/server/allowed_domains_fault_test.go#TestResetPassword_AnUnreadableDomainListKeepsTheCopy). (src: backend/internal/domain/passwordreset/service.go#provedAddress) (src: backend/internal/server/handler_password_reset.go#Server.handleResetPassword) (src: backend/internal/server/handler_proof_convert.go#Server.convertCopies) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_SetsThePasswordAndGivesNoSession) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_StillOwesTheSecondFactor)
 27. A reset that removes connections writes a `connections_revoked` entry in the same transaction, with
     reason `password_reset`, and no actor. The reset also writes a `password_reset_by_email` entry with
     `sessions_revoked: true` and no actor, after the transaction. A failure to write that entry is logged
@@ -239,7 +235,7 @@ factors ([[mfa-totp]]); the limiter store ([[rate-limits]]).
 31. A successful change ends every session of the account in the same statement, adds one to
     `session_epoch`, clears `must_change_password`, and gives the caller a new session with the new
     epoch. That session is minted fresh (`startFreshSession`), because the change has already deleted
-    the caller's own row, and it carries the caller's `ProvedWith`. The connections are deleted in the same statement only when `disconnect_apps` is true. (src: backend/queries/users.sql:89) (src: backend/internal/server/handler_me.go#Server.handleChangePassword) (src: backend/internal/server/handler_auth.go#Server.startFreshSession) (test: backend/internal/server/handler_provedwith_test.go#TestProvedWith_PasswordChangeCarriesTheProof) (test: backend/internal/database/userstore/session_epoch_test.go#TestEpoch_ASessionWrittenWhileTheChangeWaitsIsDead) (spec: DESIGN.md, section "Connections die with the owner's authority, and with recovery")
+    the caller's own row, and it carries the caller's `ProvedWith`, `PasskeyOwed` and `PasskeyHeld`. Its `ProvedAt` is now when sign-in would accept a password for the account (`IsLocalAuthAllowed`), and otherwise the session's earlier value (`provedByPassword`). The connections are deleted only when `disconnect_apps` is true: in the same statement, and then by a sweep in the same transaction for any the statement could not see. The change answers `204`. (src: backend/queries/users.sql:89) (src: backend/internal/server/handler_me.go#Server.handleChangePassword) (src: backend/internal/server/handler_auth.go#Server.startFreshSession) (src: backend/internal/server/handler_me.go#provedByPassword) (src: backend/internal/database/userstore/userstore.go#Store.SetPasswordHash) (test: backend/internal/server/handler_provedwith_test.go#TestProvedWith_PasswordChangeCarriesTheProof) (test: backend/internal/database/userstore/session_epoch_test.go#TestEpoch_ASessionWrittenWhileTheChangeWaitsIsDead) (spec: DESIGN.md, section "Connections die with the owner's authority, and with recovery")
 32. The password step of a change keeps the pending deadline its sign-in gave, when the session still
     owes a factor. A change does not extend the time to finish signing in. (src: backend/internal/server/handler_me.go#Server.handleChangePassword) (test: backend/internal/server/handler_passkey_required_sidedoor_test.go#TestPasskeyRequired_PasswordChangeDoesNotExtendThePendingDeadline)
 33. The must-change flag (`users.must_change_password`) is set by `unlock` (`UnlockUser`, rule 34). Two
@@ -256,17 +252,17 @@ factors ([[mfa-totp]]); the limiter store ([[rate-limits]]).
     the TOTP lock, installs a generated 24-character password, sets `must_change_password`, and adds one
     to the epoch (`UnlockUser`). It writes an `account_unlock` entry with no actor and provenance `cli`,
     in the same transaction. It prints the password once. An unknown or deleted address is refused,
-    and so is a service account. (src: backend/cmd/server/unlock.go#unlock) (src: backend/cmd/server/unlock.go#generatePassword) (test: backend/cmd/server/unlock_test.go#TestUnlock_AppliesEveryEffectInOneGo) (test: backend/cmd/server/unlock_test.go#TestUnlock_PrintsThePasswordOnceAndNeverLogsIt) (test: backend/cmd/server/unlock_test.go#TestUnlock_RefusesAnOAuthClientsServiceAccount) (test: backend/cmd/server/unlock_test.go#TestUnlock_AFailureLeavesTheAccountAsItWasAndPrintsNothing)
+    and so is a service account. (src: backend/cmd/server/unlock.go#unlock) (src: backend/cmd/server/unlock.go#generatePassword) (test: backend/cmd/server/unlock_test.go#TestUnlock_AppliesEveryEffectInOneGo) (test: backend/cmd/server/unlock_test.go#TestUnlock_PrintsThePasswordOnceAndNeverLogsIt) (test: backend/cmd/server/unlock_test.go#TestUnlock_RefusesWhatItCannotUnlock) (test: backend/cmd/server/unlock_test.go#TestUnlock_RefusesAnOAuthClientsServiceAccount) (test: backend/cmd/server/unlock_test.go#TestUnlock_AFailureLeavesTheAccountAsItWasAndPrintsNothing)
 35. The generated password comes from `crypto/rand` over an alphabet of 57 characters, with no `0`, `1`,
-    `l`, `I` or `O`. (src: backend/cmd/server/unlock.go#generatePassword) (test: backend/cmd/server/unlock_test.go#TestUnlock_PrintsThePasswordOnceAndNeverLogsIt)
+    `l`, `I` or `O`, drawn with `rand.Int` so no character is favoured. (src: backend/cmd/server/unlock.go#generatePassword) (src: backend/cmd/server/unlock.go#unlockAlphabet)
 36. `unlock` does not touch the sign-in failure counter. The counter ends within a minute on its own. (src: backend/cmd/server/unlock.go#unlock) (src: backend/queries/users.sql:145)
 37. `GET /api/v1/setup/status` answers `{needed, token_required}`. `POST /api/v1/setup` answers `409
-    already_configured` once any user row exists, and a disabled or deleted row counts. The check counts all
+    already_configured` ("setup has already been completed") once any user row exists, and a disabled or deleted row counts. The check counts all
     rows (`CountAllUsers`). (src: backend/internal/server/handler_setup.go#Server.handleSetupStatus) (src: backend/internal/server/handler_setup.go#Server.handleSetup) (src: backend/queries/users.sql:570) (test: backend/internal/server/setup_closed_test.go#TestSetup_StaysClosedWhenEveryAccountIsGone)
 38. When `SETUP_TOKEN` is set, a request without the matching token answers `403 setup_token_invalid`.
     The token is compared as SHA-256 digests in constant time, after the `409` check. (src: backend/internal/server/handler_setup.go#setupTokenMatches) (test: backend/internal/server/setup_atomic_test.go#TestSetup_TokenIsCheckedAfterThe409) (test: backend/internal/server/setup_atomic_test.go#TestSetup_TokenRequiredWhenConfigured)
-39. Setup checks, in this order: the account exists (`409 already_configured`, rule 37); the token
-    (rule 38); that the email, display name and password are non-empty (`400 bad_request`, "email,
+39. Setup checks, in this order: the account exists (`409 already_configured`, rule 37); the body
+    decodes (rule 5 lists the decoder's answers); the token (rule 38); that the email, display name and password are non-empty (`400 bad_request`, "email,
     display_name, and password are required"); the email and display name through `User.Validate`
     (a NUL, or text that is not valid UTF-8, in the display name is a `400`) (test: backend/internal/server/handler_display_name_nul_test.go#TestSetup_ANULInTheNameIs400) (test: backend/internal/server/handler_setup_category_nul_test.go#TestSetup_ANULInTheCategoryIs400); the `category` text
     through `ticket.CheckFreeText`; and the password with the same length rule (`400`). The password is
@@ -289,19 +285,21 @@ factors ([[mfa-totp]]); the limiter store ([[rate-limits]]).
 2. A forged `X-Forwarded-For` does not get a fresh budget for the address. (test: backend/internal/server/handler_auth_ratelimit_test.go#TestLoginThrottle_IsKeyedOnTheAccount)
 3. An address with no account is counted like an address with one. The budget is spent the same way and
    answers the same `429`. (test: backend/internal/server/handler_auth_ratelimit_test.go#TestLoginThrottle_IsKeyedOnTheAccount)
-4. A correct password after the budget is spent still signs in, and clears the counter. (test: backend/internal/server/handler_auth_ratelimit_test.go#TestLoginThrottle_CannotLockAUserOutOfTheirOwnAccount)
-5. A case or padding variant of the address shares one budget, because the key is normalised. (test: backend/internal/server/handler_auth_ratelimit_test.go#TestLoginThrottle_CannotLockAUserOutOfTheirOwnAccount)
+4. A correct password after the budget is spent still signs in, and a correct password clears the counter. (test: backend/internal/server/handler_auth_ratelimit_test.go#TestLoginThrottle_CannotLockAUserOutOfTheirOwnAccount) (test: backend/internal/server/handler_auth_ratelimit_test.go#TestLoginThrottle_SuccessClearsTheBudget)
+5. A case or padding variant of the address (`"  STAFF@test.local "`) with the right password signs in after the budget of the lower-case address is spent. (test: backend/internal/server/handler_auth_ratelimit_test.go#TestLoginThrottle_CannotLockAUserOutOfTheirOwnAccount)
 6. A link requested for a disabled account is not mailed. A link already mailed still spends when the
-   account is disabled later, and changes nothing (src: backend/queries/password_reset.sql:47). (test: backend/internal/domain/passwordreset/service_test.go#TestSend_DecidesAtSendTime)
+   account is disabled later, and changes nothing (src: backend/queries/password_reset.sql:47). (test: backend/internal/domain/passwordreset/service_test.go#TestSend_DecidesAtSendTime) (test: backend/internal/database/passwordresetstore_test.go#TestPasswordReset_ALinkForAnAccountThatCannotTakeItIsSpent)
 7. A reset link used after a second link was issued: the second link replaced the row, so the first is
    refused as `token_invalid`. (src: backend/queries/password_reset.sql:14) (test: backend/internal/database/passwordresetstore_test.go#TestPasswordResetStore_ANewLinkReplacesTheOldOne)
 8. A correct password for a hash below the cost, after the grace period, for a staff member: `403
-   password_reset_required`, and a link is queued if email is on. (test: backend/internal/domain/user/password_expiry_test.go#TestVerifyPasswordForSignIn_StaffAndRequestersAreStillRefused)
+   password_reset_required`, and a link is queued if email is on. (test: backend/internal/domain/user/password_expiry_test.go#TestVerifyPasswordForSignIn_StaffAndRequestersAreStillRefused) (test: backend/internal/server/handler_password_reset_test.go#TestLogin_OldHashRefusalPointsAtTheResetThatExists)
 9. A change to the new password in which the current password is wrong and the new password is too
    short answers `400 bad_request` for the new password, because the new password is checked first, and the
    current password is never checked. (src: backend/internal/server/handler_me.go#Server.handleChangePassword)
    > [!question] No test pins this.
 10. A password of exactly 72 bytes is accepted, and a password of 73 bytes is refused. (test: backend/internal/domain/user/service_test.go#TestValidatePassword)
+11. A wrong guess typed as a case or padding variant of the address is counted against the same budget as the lower-case address, because the key is trimmed and lower-cased before it is hashed. (src: backend/internal/server/handler_auth.go#loginRateKey)
+    > [!question] No test pins this.
 
 ## Flows
 
@@ -312,10 +310,12 @@ sequenceDiagram
     participant U as user.Service
     participant DB as Postgres
     B->>S: POST /auth/local/login (email, password)
+    S->>S: decode the body (refused: 400, 413 or 415)
     S->>S: tarpit if the key spent its budget
+    S->>DB: read saml_enabled (fails: 500)
     S->>U: VerifyPasswordForSignIn
     U->>DB: GetUserByEmail
-    alt unknown, disabled, deleted, no hash
+    alt wrong password, unknown, disabled, deleted, no hash
         U->>U: dummy or stored-hash comparison
         U-->>S: invalid credentials
         S->>DB: count the failure (auth:login:hash)
@@ -336,7 +336,7 @@ sequenceDiagram
 ```
 
 Password sign-in. The tarpit runs before the password check, and the failure counter is written only
-for a failed check. (src: backend/internal/server/handler_auth.go#Server.handleLocalLogin) (src: backend/internal/domain/user/service.go#Service.verifyPassword)
+for a failed check. The second-step reads and the `403 passkey_unavailable` branch of rule 17 are left out. (src: backend/internal/server/handler_auth.go#Server.handleLocalLogin) (src: backend/internal/domain/user/service.go#Service.verifyPassword)
 
 ```mermaid
 stateDiagram-v2
@@ -362,7 +362,7 @@ Life of a reset link. The request does no lookup; the worker decides at send tim
 | POST | `/api/v1/auth/local/login` | localLogin | anyone (public, throttled) |
 | POST | `/api/v1/auth/forgot-password` | forgotPassword | anyone; `503` while email is off |
 | POST | `/api/v1/auth/reset-password` | resetPassword | anyone; a link is the credential |
-| GET | `/api/v1/auth/providers` | authProviders | anyone; reports `password_reset` and `passkeys` |
+| GET | `/api/v1/auth/providers` | authProviders | anyone; reports `password_reset`, `passkeys` and `local_admin_only` |
 | PATCH | `/api/v1/me/password` | changePassword | a session only (`DenyMachineCredentials`); `RequireMFAOrPasswordChange`; roles admin, staff, user |
 | GET | `/api/v1/setup/status` | setupStatus | anyone |
 | POST | `/api/v1/setup` | setup | anyone until a user row exists |
@@ -395,12 +395,12 @@ link when `password_reset` is true), `frontend/src/pages/ResetPasswordPage.tsx` 
 | `AUTH_THROTTLE_DELAY` | `1s` | the tarpit wait for an over-budget key; `0` or less is refused at startup unless `GHD_ALLOW_ZERO_AUTH_THROTTLE=1` (test-only) |
 | `BASE_URL` | none (required) | the origin in the reset link |
 | `SMTP_HOST`, `SMTP_FROM` | unset | when both are set, email is on: forgot password works and the sign-in refusal can send a link |
-| `SETUP_TOKEN` | unset | the token `POST /api/v1/setup` must carry. A value shorter than 16 characters stops startup with the message "SETUP_TOKEN must be at least 16 characters, not N; use a long random value (for example openssl rand -hex 24)" |
+| `SETUP_TOKEN` | unset | the token `POST /api/v1/setup` must carry. A value shorter than 16 bytes (`minSetupTokenLen`, measured with `len`) stops startup with "SETUP_TOKEN must be at least 16 characters, not N; use a long random value (for example `openssl rand -hex 24`)", where N is the length |
 | `TRUSTED_PROXIES` | unset | which forwarded address counts as the client address for the address budgets |
 | [[settings-keys#password_rehash_grace_days]] | 30 | days after the start before a below-cost hash is refused |
 | [[settings-keys#password_rehash_started_at]] | written by migration `000044` | the start of the grace period; read-only through the API |
 
-See [[env-vars]] and [[settings-keys]]. (src: backend/internal/config/config.go#Config.AuthThrottleDelay)
+See [[env-vars]] and [[settings-keys]]. (src: backend/internal/config/config.go#Config.AuthThrottleDelay) (src: backend/internal/config/config.go#Load) (src: backend/internal/config/config.go#minSetupTokenLen)
 
 ## Events and audit
 
@@ -409,7 +409,7 @@ See [[env-vars]] and [[settings-keys]]. (src: backend/internal/config/config.go#
 | `EventPasswordResetRequested` (outbox) | the address | none | `passwordreset.Service.Request`; see [[events-and-outbox]] |
 | `connections_revoked` (reason `password_reset`) | user | none | `passwordresetstore.Store.Redeem`, same transaction |
 | `connections_revoked` (reason `owner_password`) | user | the owner | `userstore.Store.SetPasswordHash`, same transaction, when `disconnect_apps` is true and connections went |
-| `connections_revoked` (reason `unlocked`) | user | none | `userstore.Store.ClearFactors`, called by `cmd/server/unlock.go#unlock` |
+| `connections_revoked` (reason `unlocked`) | user | none | `userstore.Store.ClearFactors` and `userstore.Store.Unlock`, called by `cmd/server/unlock.go#unlock`, each when it removed connections |
 | `password_reset_by_email` | user | none; `sessions_revoked: true` | `passwordreset.Service.Reset`, after the transaction |
 | `account_unlock` | user | none; `actor: server console`, provenance `cli` | `cmd/server/unlock.go#unlock`, same transaction |
 | `login_throttled` | user | none | `Server.countFailedSignIn`, in the background, when the sign-in counter reaches its limit for a known account |
@@ -430,7 +430,7 @@ address with no account (src: backend/internal/server/handler_auth.go#Server.cou
   id, so the counter does not tell an attacker which addresses have accounts (rule 13). The tarpit
   slows a serial guesser and does little against a parallel one; its doc comment in
   `ratelimit/tarpit.go` gives the reasoning (src: backend/internal/ratelimit/tarpit.go#Limiter.Tarpit).
-- The tarpit is the one fail-open path for a count. A count that cannot be read there is logged and the delay is skipped. The wrong guess that follows is still counted, and that count refuses on a fault (rule 14). See [[adr-0011-rate-limits-in-database]].
+- In the paths this note describes, the tarpit is the one place where a count that cannot be read lets the attempt go on: it is logged and the delay is skipped. The wrong guess that follows is still counted, and that count refuses on a fault (rule 14). See [[adr-0011-rate-limits-in-database]].
 - A reset link is a credential that sits in an inbox. It never gives a session, and it ends every
   session and every MCP connection of the account (rules 25 to 27). It is stored only as a hash
   (rule 22). See [[adr-0008-secrets-stored-as-hashes]].
@@ -474,4 +474,4 @@ address with no account (src: backend/internal/server/handler_auth.go#Server.cou
 
 ## Open questions
 
-The items that no test pins are marked with a callout in Rules and Edge cases. This section has no open question at this pin.
+The items that no test pins are marked with a callout in Rules and Edge cases. One code-versus-comment question is open: what `admin.Service.SAMLEnabled` is for, given its comment and its two callers in this note (the callout under rule 20).
