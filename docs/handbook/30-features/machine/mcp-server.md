@@ -4,7 +4,7 @@ type: chapter
 area: features
 owner_area: backend
 status: draft
-verified_at: f214aec8e7221b64a4d263775b059bbeebf9ad4b
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/mcp/server.go
@@ -95,6 +95,8 @@ Not applicable: the MCP server owns no table. The connection tables are in [[dat
 34. Nothing in MCP accepts a file. `list_attachments` returns metadata only, and no tool reads a file body or starts a reputation lookup. (spec: DESIGN.md, section "MCP Interface") (src: backend/internal/mcp/server.go#Server.handleListAttachments)
 35. `add_reply` with `internal` true asks the capability table (`TicketReplyInternal`) before the ticket is looked up. A caller without it (a requester) gets the tool error "only staff can post internal notes" for any `ticket_id`, one that exists or not, and the ticket is not read. The order is `internal` (parsed), the capability check, then the text format, the body and the ticket lookup. So a malformed `format` or `body` with `internal` true from a requester gets the capability refusal, not the argument error. The reply door asks the capability again. (src: backend/internal/mcp/server.go#Server.handleAddReply) (src: backend/internal/domain/capability/twins.go#Twins) (test: backend/internal/mcp/authz_test.go#TestAddReply_InternalNoteAsksTheCapabilityBeforeTheTicket)
 
+36. MCP has no copy-recipient argument. `create_ticket` takes no copies, so a ticket it files has no copy recipients, and `list_tickets` takes no `relation` argument. The REST refusals of `relation=all` and `relation=cc` (`403 session_required`) therefore do not arise over MCP; they are in [[copy-recipients]]. A copy reaches `get_ticket`, `list_attachments` and `add_reply` through the same access check as REST: `Server.resolveTicket` asks `Service.Access` and takes the viewer the ticket is reached by, which for a copy is its copy view. (src: backend/internal/mcp/server.go#Server.handleCreateTicket) (src: backend/internal/mcp/server.go#Server.handleListTickets) (src: backend/internal/mcp/server.go#Server.resolveTicket) (test: backend/internal/server/ticket_cc_access_test.go#TestMCP_StaffCopyGetsTheCopyView)
+
 ## Edge cases
 
 1. While `mcp_enabled` is off, every credential, including a connection token, gets `404 not_found`. (test: backend/internal/server/protect_mcp_switch_test.go#TestProtectMCP_OffIs404ForEveryCredential)
@@ -108,10 +110,8 @@ Not applicable: the MCP server owns no table. The connection tables are in [[dat
 9. A message to an SSE stream opened by another key is refused with `403` before the body is read. (test: backend/internal/server/protect_mcp_limits_test.go#TestMCPSSE_SessionBoundToActor)
 10. A `POST /mcp` request above 1 MiB is refused with `413`. (test: backend/internal/server/protect_mcp_limits_test.go#TestMCPBodyLimit)
 11. The 301st write by one account in a minute is refused with `429 rate_limited`. (test: backend/internal/middleware/actorlimit_test.go#TestActorLimit_RefusesThe301stWriteInAMinute)
-12. A tool that panics answers the tool error "internal error", and the panic is logged with its stack. (src: backend/internal/mcp/server.go#scoped)
-> [!question] No test pins this.
-13. A failure from below a tool answers "<op> failed" and marks the call as an error in its log line. A COMMIT whose outcome is unknown answers "<op>: the change may have been saved; check before trying again", marked as an error too. (src: backend/internal/mcp/server.go#storeErr)
-> [!question] No test pins this.
+12. A tool that panics answers the tool error "internal error", and the call writes one log line with outcome `error`; the log carries the panic value and the stack (src: backend/internal/mcp/server.go#scoped). (test: backend/internal/mcp/scoped_fault_test.go#TestScoped_APanickingToolLeavesALineAndAnswersInternalError) (test: backend/internal/mcp/scoped_fault_test.go#TestScoped_APanickingToolOverBothTransportsLeavesTheServerServing)
+13. A failure from below a tool answers "<op> failed" and marks the call as an error in its log line. A COMMIT whose outcome is unknown answers "<op>: the change may have been saved; check before trying again", marked as an error too. (src: backend/internal/mcp/server.go#storeErr) (test: backend/internal/mcp/scoped_fault_test.go#TestScoped_OutcomeSeparatesAFaultFromARefusal)
 14. A request whose `Origin` names another site is refused before its credential is read, so a wrong key and a valid one get the same `403`. (test: backend/internal/server/protect_mcp_origin_test.go#TestMCPOrigin_RefusalComesBeforeAuthentication)
 15. `GET /mcp` answers `405`, and an unknown path under `/mcp/` answers `404`. (test: backend/internal/mcp/transport_test.go#TestHandler_RoutesBothTransports)
 
@@ -240,6 +240,7 @@ Each tool call that writes is audited through the door it calls, with the proven
 - backend/internal/server/mcp_list_scope_test.go: `TestMCP_ListTickets_RequesterHasNoQueues`.
 - backend/internal/server/mcp_origin_test.go: `TestOriginPolicy_Allows`.
 - backend/internal/server/handler_create_on_behalf_limit_test.go: `TestCreateTicket_OnBehalf_TypedAddressIsCappedPerHour`, `TestCreateTicket_OnBehalf_BudgetIsPerStaffMember`.
+- backend/internal/mcp/scoped_fault_test.go: `TestScoped_OutcomeSeparatesAFaultFromARefusal` (a failure below a tool and an unknown COMMIT, each marked as an error), `TestScoped_APanickingToolLeavesALineAndAnswersInternalError`, and `TestScoped_APanickingToolOverBothTransportsLeavesTheServerServing`.
 - backend/internal/middleware/actorlimit_test.go: `TestActorLimit_RefusesThe301stWriteInAMinute`, `TestActorLimit_ReadsAreNeverCounted`, `TestActorLimit_TwoBucketsPerAccount`.
 
 ## Rebuild checklist
@@ -259,9 +260,5 @@ Each tool call that writes is audited through the door it calls, with the proven
 
 ## Open questions
 
-> [!question] Edge case 12 and edge case 13 have no pinning test: a panic in a tool and a failure from below a tool. The code answers "internal error" and "<op> failed", and marks the call as an error. Should a test pin both answers?
 
-> [!question] The per-account budget counts every MCP POST, so `tools/list` and `initialize` draw on it too. The DESIGN.md rate-limit text says "authenticated writes and MCP calls", which agrees. The ActorLimit comment says "every write". Is counting the list calls intended?
-
-> [!question] DESIGN.md's tool table says `list_categories` is open to "any signed-in user", and the capability table says a guest reads it only while guest submission is on. Over MCP a guest has no session, so the code lists the tool to nobody who is not a requester, staff or administrator. The note follows the code.
-</content>
+None open.
