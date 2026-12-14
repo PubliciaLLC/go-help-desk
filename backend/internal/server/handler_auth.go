@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -571,7 +572,25 @@ func (s *Server) handleSAMLMetadata(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusServiceUnavailable, "saml_not_configured", "SAML is not configured")
 		return
 	}
-	mw.ServeHTTP(w, r)
+	buf, err := xml.MarshalIndent(auth.SPMetadata(&mw.ServiceProvider), "", "  ")
+	if err != nil {
+		handleError(w, fmt.Errorf("encoding SP metadata: %w", err))
+		return
+	}
+	w.Header().Set("Content-Type", "application/samlmetadata+xml")
+	_, _ = w.Write(buf)
+}
+
+// POST /api/v1/auth/saml/slo — landing for a single-logout request.
+//
+// Single logout is not supported and the SP metadata does not advertise it;
+// metadata before 1.3.0 did, so an identity provider registered from it may
+// still post here. The request is not read and no session is ended: an
+// unauthenticated cross-site POST that signs people out is a logout CSRF, and
+// checking a signed LogoutRequest is the single-logout feature itself. It does
+// not depend on SAML being loaded, and reads no body and no cookie.
+func (s *Server) handleSAMLSLO(w http.ResponseWriter, r *http.Request) {
+	http.Redirect(w, r, "/login?error=saml_logout_unsupported", http.StatusSeeOther)
 }
 
 // GET /api/v1/auth/saml/complete — post-ACS landing page.
