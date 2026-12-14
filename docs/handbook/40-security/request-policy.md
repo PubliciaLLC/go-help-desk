@@ -200,12 +200,19 @@ the `GET` routes of rule 13a write belong to their own features.
     `OPTIONS`. (src: backend/internal/middleware/actorlimit.go#ActorLimit)
 
 13b. The MFA enrolment start is a `POST` (`Post("/mfa/enroll")`), not a `GET`. The
-    comment above it in full: "POST, not GET: it mints and stages a secret. As a GET
-    it was reachable by top-level navigation from any site — the session cookie is
-    SameSite=Lax — so a single link could start enrolment for a logged-in victim."
-    (src: backend/internal/server/routes.go#Server.meRouter)
-
-> [!question] No test pins this.
+    comment above its group in full: "MFA enrollment stays outside RequireMFA —
+    otherwise a user compelled to enroll cannot complete enrollment. POST, not GET: it
+    mints and stages a secret. As a GET it was reachable by top-level navigation from
+    any site — the session cookie is SameSite=Lax — so a single link could start
+    enrolment for a logged-in victim. RequirePasswordCurrent on all of them: a session
+    that owes the password change the console's unlock command imposed (#497) may do
+    that and nothing else, enrolment included. The change itself is reachable without
+    MFA (below), so this cannot strand anyone." The route-policy walk holds the method:
+    its row is `POST /api/v1/me/mfa/enroll`, and it fails both for a served route with
+    no row (a `GET` added beside it) and for a row the router does not serve; the
+    fresh-proof test sends `POST /api/v1/me/mfa/enroll` and requires
+    `403 reauth_required` from a stale session.
+    (src: backend/internal/server/routes.go#Server.meRouter) (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_EveryMachineRouteIsListed) (test: backend/internal/server/route_rules_test.go#TestRoutes_AlwaysAskForAFreshProof)
 
 ### The JSON body
 
@@ -447,4 +454,4 @@ entry is written.
 
 ## Open questions
 
-Open: the callouts under rules 13b, 20 and 22 and under edge case 7.
+Open: the callouts under rules 20 and 22 and under edge case 7.
