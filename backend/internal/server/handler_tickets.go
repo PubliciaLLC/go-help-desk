@@ -1114,6 +1114,9 @@ func (s *Server) roundRobin(uids []uuid.UUID) []ticket.Assignment {
 // administrator had mistyped a setting. The fallback keeps the customer
 // working; the misconfiguration is an admin problem and is logged.
 //
+// Resolved and Closed are never a target: PATCH refuses them, and a value
+// stored before that refusal falls back to New.
+//
 // Shared by the authenticated reply path and the guest reply path: both reopen
 // a Resolved ticket inside the window, and need to land on the same status a
 // misconfigured or absent setting should fall back to, and the force-reopen
@@ -1131,7 +1134,7 @@ func (s *Server) reopenTargetStatusID(ctx context.Context) (uuid.UUID, error) {
 	want := s.adminSvc.ReopenTargetStatusName(ctx)
 	inactive := false
 	for _, st := range statuses {
-		if st.Name != want {
+		if st.Name != want || st.Name == ticket.StatusNameResolved || st.Name == ticket.StatusNameClosed {
 			continue
 		}
 		// A deactivated status is retired for everyone, so nothing is reopened
