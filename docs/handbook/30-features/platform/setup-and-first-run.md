@@ -92,7 +92,7 @@ two copy-recipient switches do ([[copy-recipients]]); password hashing
 
 17. The two routes sit on the `/api/v1` router with no role or credential check; the root middlewares still run. The origin guard refuses a request that carries an `Origin` header it does not allow, and a non-safe request whose `Sec-Fetch-Site` is not `same-origin` or `none`, with `403 origin_not_allowed`: a cross-origin `POST /setup` is refused, and so is a `GET /setup/status` with a foreign `Origin`. (src: backend/internal/server/server.go#Server.buildRouter) (src: backend/internal/server/origin_guard.go#originGuard.wrap) (src: backend/internal/server/origin_guard.go#originGuard.refuses) (spec: DESIGN.md, section "First-run setup and signup links (C-16, C-17)") (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_EveryMachineRouteIsListed) (test: backend/internal/server/origin_guard_test.go#TestOriginGuard_Allows)
 
-The route policy lists both routes as `classPublic`, and the parity matrix gives `GET /setup/status` an anonymous `2xx` (edge case 3). The origin guard's refusals are pinned on a stand-in route, `/api/v1/x`, and no test sends `POST /setup` or `GET /setup/status` through the guard.
+The route policy lists both routes as `classPublic`, and the parity matrix gives `GET /setup/status` an anonymous `2xx` (edge case 3). The origin guard's refusals are pinned on a stand-in route, `/api/v1/x`, and no test sends `POST /setup` or `GET /setup/status` with a foreign `Origin` or a cross-site `Sec-Fetch-Site`, so no test sees the guard refuse either route. The setup tests do pass through the guard, because it is a root middleware of the API router (`r.Use(s.origin.wrap)`), but only with requests it allows.
 
 > [!question] No test pins this.
 
