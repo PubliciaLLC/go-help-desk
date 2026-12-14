@@ -263,6 +263,7 @@ func TestStructuralErrors(t *testing.T) {
 		{"h1 differs from title", []edit{{ticket, "\n# Ticket lifecycle\n", "\n# Ticket Lifecycle\n"}}, "", "frontmatter", "must equal the title"},
 		{"note listed by the wrong moc", []edit{{inv, "| ticket-lifecycle | 30-features | moc-features | B1 |", "| ticket-lifecycle | 30-features | moc-data-model | B1 |"}}, "", "inventory", "want exactly moc-data-model"},
 		{"duplicate inventory row", []edit{{inv, "| ticket-lifecycle | 30-features | moc-features | B1 | Opus | chapter | draft |", "| ticket-lifecycle | 30-features | moc-features | B1 | Opus | chapter | draft |\n| ticket-lifecycle | 30-features | moc-features | B1 | Opus | chapter | draft |"}}, "", "inventory", "listed twice"},
+		{"note listed twice by its moc", []edit{{moc, "- [[ticket-lifecycle]]: ticket states and the rules for them.", "- [[ticket-lifecycle]]: ticket states and the rules for them.\n- [[ticket-lifecycle]]: again."}}, "", "inventory", "listed 2 times by moc-features"},
 		{"root note listed by a moc", []edit{{moc, "- [[ticket-lifecycle]]: ticket states and the rules for them.", "- [[ticket-lifecycle]]: ticket states and the rules for them.\n- [[home]]: root."}}, "", "inventory", "is the root but is listed by"},
 	}
 	for _, tc := range cases {
