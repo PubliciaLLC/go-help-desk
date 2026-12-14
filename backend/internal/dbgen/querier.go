@@ -492,7 +492,7 @@ type Querier interface {
 	DeleteGrant(ctx context.Context, id uuid.UUID) (DeleteGrantRow, error)
 	DeleteGrantForUser(ctx context.Context, arg DeleteGrantForUserParams) (DeleteGrantForUserRow, error)
 	DeleteGrantsForClient(ctx context.Context, clientID uuid.UUID) ([]DeleteGrantsForClientRow, error)
-	// Every connection of one person and their approvals whose code is unspent.
+	// Every connection of one person and every request they approved, spent or not.
 	// Only after LockUserForConnectionEnd in the same transaction (the store runs
 	// both): an approval holding the account's row has an insert this statement
 	// cannot see, so it waits for the row first, and its snapshot then has it.
