@@ -4,7 +4,7 @@ type: note
 area: data-model
 owner_area: data
 status: draft
-verified_at: 886631b18f9ba3a9c5a949dc7a1539b284799d34
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/queries/**
@@ -14,14 +14,14 @@ code_sources:
   - backend/cmd/server/prepare_reply_search.go
 design_sections:
   - "Ticket Search"
-migrations: ["000001", "000014", "000021", "000030", "000060", "000061", "000062", "000065", "000068", "000075"]
+migrations: ["000001", "000014", "000021", "000030", "000060", "000061", "000062", "000065", "000068", "000075", "000079", "000081"]
 openapi_tags: [Tickets, Reference data]
 aliases: [search, indexes, sqlc query map]
 ---
 # Search and indexes
 
 How the ticket search reads the database, which indexes it needs, every index the schema holds
-(121 at migration `000076`), the map from each sqlc query file to its tables and store package, and
+(132 at migration `000081`), the map from each sqlc query file to its tables and store package, and
 the statements whose plan the team checks by hand. The tables that the indexes belong to are in the
 data notes linked from [[moc-data-model]].
 
@@ -49,7 +49,8 @@ log's own search, which is in [[audit]]; the staff directory's permission rules,
 - **Partial index**: an index with a `WHERE`, covering only the rows that need it, for example
   `WHERE assignee_user_id IS NOT NULL`.
 - **Concurrent build**: `CREATE INDEX CONCURRENTLY`, which blocks no write. It cannot run inside a
-  transaction, so golang-migrate cannot run it. (see [[migration-history]])
+  transaction, so the migration runner cannot run it: the migration file that adds the reply column says so,
+  and the server builds the reply indexes outside the migrations (rule 14). (src: backend/internal/database/migrations/000062_reply_search.up.sql:14) (see [[migration-history]])
 
 ## Data
 
@@ -109,7 +110,9 @@ existing rows and does not build an index, on purpose (src: backend/internal/dat
 10. The reply match can use both reply indexes: with the alternatives switched off, the planner picks the content index for a rare word and the recency index for a common one. (test: backend/internal/database/ticketstore_reply_search_test.go#TestReplySearch_MatchQueryCanUseItsIndexes)
 11. A search whose only words are stop words, such as `the`, matches nothing through the vector arm: `to_tsquery` under the `english` configuration drops the words and returns an empty query, and a match against an empty query is false. The tracking-number arm still applies. A stop word next to a real word is dropped and the real word still has to match. (src: backend/internal/database/ticketstore/ticketstore.go#buildSearchTSQuery)
 
-> [!question] No test pins this. It was checked by hand on a database built from the up migrations, with `to_tsvector('english', 'the printer is broken') @@ to_tsquery('english', 'the:*')` (false, with a notice that the query contains only stop words) and `... @@ to_tsquery('english', 'the:* & print:*')` (true).
+It was checked by hand on a database built from the up migrations, with `to_tsvector('english', 'the printer is broken') @@ to_tsquery('english', 'the:*')` (false, with a notice that the query contains only stop words) and `... @@ to_tsquery('english', 'the:* & print:*')` (true).
+
+> [!question] No test pins this.
 
 
 
@@ -205,161 +208,118 @@ None. A search writes nothing. The preparer writes no audit entry and no outbox 
 
 ## Index inventory
 
-The schema at migration 000076 holds **121 indexes**: 44 primary keys and 77 other indexes. The
-database was built for this note by applying the 75 up migrations in filename order, each with
-`psql -1 -v ON_ERROR_STOP=1`, and the index definitions were read from `pg_indexes`. The two reply
+The schema after migration 000081 holds **132 indexes**: 47 primary-key indexes and 85 other
+indexes. The database was built for this note by applying the 80 up migrations in filename order,
+and the index definitions were read from `pg_indexes`. The two reply
 indexes are not in that list, because the server builds them after the migrations, outside any
 migration file (see the Rules above). Each index is listed once. The "Since" column is the
-migration that created it: for an index created with its table, the migration that created the
-table.
+migration that created it: for an index the migrations create by name, the last migration that
+creates it (a rebuild wins); for an index a constraint creates, the migration that creates the table.
 
 Dropped indexes are not listed. Migration 000021 drops `users_email_idx`, `api_keys_hashed_token_idx`
 and `tags_name_idx`. Migration 000065 drops and recreates `idx_cfv_field_def` with a 255-character
 prefix of `value` (src: backend/internal/database/migrations/000065_custom_field_guest_visible.up.sql:28).
 
-### Primary keys (44)
+### Primary keys (47)
 
-One unique index on the primary key for each of these tables: `api_keys`, `attachment_reputation`, `attachments`, `audit_log`, `canned_responses`, `categories`, `custom_field_assignments`, `custom_field_defs`, `email_template_overrides`, `group_members`, `groups`, `guest_access_tokens`, `instance_secrets`, `items`, `notification_outbox`, `oauth_authorization_requests`, `oauth_clients`, `oauth_grants`, `oauth_public_clients`, `oauth_tokens`, `password_reset_tokens`, `pending_registrations`, `plugins`, `rate_limit_counters`, `sessions`, `settings`, `site_icon`, `site_icon_files`, `sla_policies`, `sla_records`, `spent_saml_handovers`, `statuses`, `tags`, `ticket_custom_field_values`, `ticket_followers`, `ticket_replies`, `ticket_status_history`, `ticket_tags`, `tickets`, `types`, `users`, `webauthn_credentials`, `webhook_configs`, `webhook_deliveries`.
-`group_scopes` and `ticket_links` have no primary key; each has a unique index instead (listed in the groups below).
+One unique index on the primary key of each of these 47 tables: `api_keys`, `attachment_reputation`, `attachments`, `audit_log`, `canned_responses`, `categories`, `custom_field_assignments`, `custom_field_defs`, `email_template_overrides`, `group_members`, `groups`, `guest_access_tokens`, `instance_secrets`, `items`, `notification_outbox`, `oauth_authorization_requests`, `oauth_clients`, `oauth_grants`, `oauth_public_clients`, `oauth_tokens`, `password_reset_tokens`, `pending_registrations`, `plugins`, `rate_limit_counters`, `secret_key_check`, `sessions`, `settings`, `site_icon`, `site_icon_files`, `sla_policies`, `sla_records`, `spent_saml_handovers`, `statuses`, `tags`, `ticket_cc_optouts`, `ticket_ccs`, `ticket_custom_field_values`, `ticket_followers`, `ticket_replies`, `ticket_status_history`, `ticket_tags`, `tickets`, `types`, `users`, `webauthn_credentials`, `webhook_configs`, `webhook_deliveries`. `group_scopes` and `ticket_links` have no primary key; each has a unique index instead (listed below).
 
-### Uniqueness of a natural key (17)
-
-| Index | Table | Definition | Since |
-|---|---|---|---|
-| `custom_field_assignments_field_def_id_scope_type_scope_id_key` | `custom_field_assignments` | `btree (field_def_id, scope_type, scope_id)` | 000009 |
-| `custom_field_defs_name_key` | `custom_field_defs` | `btree (name)` | 000009 |
-| `group_scopes_unique` | `group_scopes` | `btree (group_id, category_id, COALESCE(type_id, '00000000-0000-0000-0000-000000000000'::uuid))` | 000001 |
-| `groups_name_key` | `groups` | `btree (name)` | 000001 |
-| `oauth_clients_client_id_key` | `oauth_clients` | `btree (client_id)` | 000001 |
-| `oauth_clients_user_id_key` | `oauth_clients` | `btree (user_id)` | 000041 |
-| `oauth_public_clients_client_id_key` | `oauth_public_clients` | `btree (client_id)` | 000076 |
-| `oauth_public_clients_metadata_hash_key` | `oauth_public_clients` | `btree (metadata_hash)` | 000076 |
-| `pending_registrations_email_idx` | `pending_registrations` | `btree (lower(email))` | 000011 |
-| `pending_registrations_token_idx` | `pending_registrations` | `btree (token)` | 000011 |
-| `statuses_name_key` | `statuses` | `btree (name)` | 000001 |
-| `tags_name_key` | `tags` | `btree (name)` | 000004 |
-| `ticket_links_unique` | `ticket_links` | `btree (source_ticket_id, target_ticket_id, link_type)` | 000001 |
-| `tickets_tracking_number_key` | `tickets` | `btree (tracking_number)` | 000001 |
-| `types_category_id_id_key` | `types` | `btree (category_id, id)` | 000013 |
-| `users_email_key` | `users` | `btree (email)` | 000001 |
-| `webauthn_credentials_credential_id_key` | `webauthn_credentials` | `btree (credential_id)` | 000029 |
-
-### Lookup by hash of a secret or token (6)
+### Other indexes (85)
 
 | Index | Table | Definition | Since |
 |---|---|---|---|
 | `api_keys_hashed_token_key` | `api_keys` | `btree (hashed_token)` | 000001 |
-| `guest_access_tokens_token_hash_key` | `guest_access_tokens` | `btree (token_hash)` | 000022 |
-| `oauth_authorization_requests_code_hash_key` | `oauth_authorization_requests` | `btree (code_hash)` | 000076 |
-| `oauth_authorization_requests_handle_hash_key` | `oauth_authorization_requests` | `btree (handle_hash)` | 000076 |
-| `password_reset_tokens_token_hash_key` | `password_reset_tokens` | `btree (token_hash)` | 000049 |
-| `pending_registrations_token_hash_idx` | `pending_registrations` | `btree (token_hash) WHERE (token_hash IS NOT NULL)` | 000073 |
-
-### Foreign key and per-parent lookups (15)
-
-| Index | Table | Definition | Since |
-|---|---|---|---|
+| `attachments_cc_id` | `attachments` | `btree (cc_id) WHERE (cc_id IS NOT NULL)` | 000079 |
 | `attachments_ticket_idx` | `attachments` | `btree (ticket_id)` | 000001 |
-| `canned_responses_scope_idx` | `canned_responses` | `btree (category_id, type_id)` | 000012 |
-| `group_members_user_id_idx` | `group_members` | `btree (user_id)` | 000021 |
-| `idx_guest_access_tokens_ticket_id` | `guest_access_tokens` | `btree (ticket_id)` | 000022 |
-| `oauth_requests_grant_idx` | `oauth_authorization_requests` | `btree (grant_id) WHERE (grant_id IS NOT NULL)` | 000076 |
-| `oauth_requests_user_idx` | `oauth_authorization_requests` | `btree (user_id) WHERE (user_id IS NOT NULL)` | 000076 |
-| `oauth_grants_client_idx` | `oauth_grants` | `btree (client_id)` | 000076 |
-| `oauth_grants_user_idx` | `oauth_grants` | `btree (user_id, client_id)` | 000076 |
-| `oauth_tokens_grant_idx` | `oauth_tokens` | `btree (grant_id)` | 000076 |
-| `idx_sessions_user_id` | `sessions` | `btree (user_id) WHERE (user_id IS NOT NULL)` | 000020 |
-| `sla_records_ticket_idx` | `sla_records` | `btree (ticket_id)` | 000043 |
-| `ticket_followers_user_idx` | `ticket_followers` | `btree (user_id)` | 000046 |
-| `ticket_replies_ticket_idx` | `ticket_replies` | `btree (ticket_id)` | 000001 |
-| `idx_ticket_status_history_ticket_id` | `ticket_status_history` | `btree (ticket_id, created_at)` | 000008 |
-| `webauthn_credentials_user_id_idx` | `webauthn_credentials` | `btree (user_id)` | 000029 |
-
-### Expiry and sweep (time-based cleanup) (9)
-
-| Index | Table | Definition | Since |
-|---|---|---|---|
-| `idx_guest_access_tokens_expires_at` | `guest_access_tokens` | `btree (expires_at)` | 000022 |
-| `oauth_requests_created_idx` | `oauth_authorization_requests` | `btree (created_at)` | 000076 |
-| `oauth_requests_expires_idx` | `oauth_authorization_requests` | `btree (expires_at)` | 000076 |
-| `oauth_grants_expires_idx` | `oauth_grants` | `btree (expires_at)` | 000076 |
-| `oauth_public_clients_unused_idx` | `oauth_public_clients` | `btree (created_at) WHERE (last_used_at IS NULL)` | 000076 |
-| `oauth_tokens_expires_idx` | `oauth_tokens` | `btree (expires_at)` | 000076 |
-| `rate_limit_counters_window_end_idx` | `rate_limit_counters` | `btree (window_end)` | 000063 |
-| `idx_sessions_expires_at` | `sessions` | `btree (expires_at)` | 000020 |
-| `idx_spent_saml_handovers_spent_at` | `spent_saml_handovers` | `btree (spent_at)` | 000035 |
-
-### Live rows and queues (9)
-
-| Index | Table | Definition | Since |
-|---|---|---|---|
-| `notification_outbox_due_idx` | `notification_outbox` | `btree (available_at) WHERE (failed_at IS NULL)` | 000031 |
-| `notification_outbox_failed_idx` | `notification_outbox` | `btree (failed_at) WHERE (failed_at IS NOT NULL)` | 000031 |
-| `oauth_requests_live_idx` | `oauth_authorization_requests` | `btree (client_id, expires_at)` | 000076 |
-| `oauth_requests_origin_idx` | `oauth_authorization_requests` | `btree (origin_key, client_id, expires_at)` | 000076 |
-| `oauth_tokens_live_refresh_idx` | `oauth_tokens` | `btree (grant_id) WHERE ((kind = 'refresh') AND (used_at IS NULL))` | 000076 |
-| `sla_records_current_idx` | `sla_records` | `btree (ticket_id) WHERE (superseded_at IS NULL)` | 000043 |
-| `tags_active_idx` | `tags` | `btree (name) WHERE (deleted_at IS NULL)` | 000004 |
-| `users_oidc_subject_idx` | `users` | `btree (oidc_subject) WHERE (oidc_subject <> '')` | 000017 |
-| `users_saml_subject_idx` | `users` | `btree (saml_subject) WHERE (saml_subject <> '')` | 000001 |
-
-### Ticket list filters, sorts and queues (10)
-
-| Index | Table | Definition | Since |
-|---|---|---|---|
-| `tickets_assignee_group_idx` | `tickets` | `btree (assignee_group_id) WHERE (assignee_group_id IS NOT NULL)` | 000001 |
-| `tickets_assignee_user_idx` | `tickets` | `btree (assignee_user_id) WHERE (assignee_user_id IS NOT NULL)` | 000001 |
-| `tickets_category_id_idx` | `tickets` | `btree (category_id)` | 000021 |
-| `tickets_created_at_idx` | `tickets` | `btree (created_at DESC)` | 000021 |
-| `tickets_done_at_idx` | `tickets` | `btree (COALESCE(resolved_at, closed_at))` | 000068 |
-| `tickets_reporter_idx` | `tickets` | `btree (reporter_user_id) WHERE (reporter_user_id IS NOT NULL)` | 000001 |
-| `tickets_resolved_at_open_idx` | `tickets` | `btree (resolved_at) WHERE (closed_at IS NULL)` | 000021 |
-| `tickets_status_idx` | `tickets` | `btree (status_id)` | 000001 |
-| `tickets_type_id_idx` | `tickets` | `btree (type_id) WHERE (type_id IS NOT NULL)` | 000061 |
-| `tickets_updated_at_idx` | `tickets` | `btree (updated_at DESC)` | 000060 |
-
-### Search (full-text and trigram) (4)
-
-| Index | Table | Definition | Since |
-|---|---|---|---|
-| `tickets_guest_email_trgm_idx` | `tickets` | `gin (guest_email gin_trgm_ops)` | 000060 |
-| `tickets_guest_name_trgm_idx` | `tickets` | `gin (guest_name gin_trgm_ops)` | 000060 |
-| `tickets_search_vector_idx` | `tickets` | `gin (search_vector)` | 000014 |
-| `tickets_tracking_number_trgm_idx` | `tickets` | `gin (tracking_number gin_trgm_ops)` | 000021 |
-
-### Audit log (5)
-
-| Index | Table | Definition | Since |
-|---|---|---|---|
 | `audit_log_action_idx` | `audit_log` | `btree (action)` | 000030 |
 | `audit_log_actor_id_idx` | `audit_log` | `btree (actor_id) WHERE (actor_id IS NOT NULL)` | 000030 |
 | `audit_log_created_at_idx` | `audit_log` | `btree (created_at)` | 000030 |
 | `audit_log_credential_idx` | `audit_log` | `btree (credential_id, created_at DESC) WHERE (credential_id IS NOT NULL)` | 000075 |
 | `audit_log_entity_idx` | `audit_log` | `btree (entity_type, entity_id)` | 000001 |
-
-### Custom fields (1)
-
-| Index | Table | Definition | Since |
-|---|---|---|---|
-| `idx_cfv_field_def` | `ticket_custom_field_values` | `btree (field_def_id, "left"(value, 255))` | 000009, redefined 000065 |
-
-### Webhook and identity lookups (1)
-
-| Index | Table | Definition | Since |
-|---|---|---|---|
+| `canned_responses_scope_idx` | `canned_responses` | `btree (category_id, type_id)` | 000012 |
+| `custom_field_assignments_field_def_id_scope_type_scope_id_key` | `custom_field_assignments` | `btree (field_def_id, scope_type, scope_id)` | 000009 |
+| `custom_field_defs_name_key` | `custom_field_defs` | `btree (name)` | 000009 |
+| `group_members_user_id_idx` | `group_members` | `btree (user_id)` | 000021 |
+| `group_scopes_unique` | `group_scopes` | `btree (group_id, category_id, COALESCE(type_id, '00000000-0000-0000-0000-000000000000'::uuid))` | 000001 |
+| `groups_name_key` | `groups` | `btree (name)` | 000001 |
+| `guest_access_tokens_token_hash_key` | `guest_access_tokens` | `btree (token_hash)` | 000022 |
+| `idx_guest_access_tokens_cc` | `guest_access_tokens` | `btree (cc_id) WHERE (cc_id IS NOT NULL)` | 000079 |
+| `idx_guest_access_tokens_expires_at` | `guest_access_tokens` | `btree (expires_at)` | 000022 |
+| `idx_guest_access_tokens_ticket_id` | `guest_access_tokens` | `btree (ticket_id)` | 000022 |
+| `notification_outbox_due_idx` | `notification_outbox` | `btree (available_at) WHERE (failed_at IS NULL)` | 000031 |
+| `notification_outbox_failed_idx` | `notification_outbox` | `btree (failed_at) WHERE (failed_at IS NOT NULL)` | 000031 |
+| `oauth_authorization_requests_code_hash_key` | `oauth_authorization_requests` | `btree (code_hash)` | 000076 |
+| `oauth_authorization_requests_handle_hash_key` | `oauth_authorization_requests` | `btree (handle_hash)` | 000076 |
+| `oauth_requests_created_idx` | `oauth_authorization_requests` | `btree (created_at)` | 000076 |
+| `oauth_requests_expires_idx` | `oauth_authorization_requests` | `btree (expires_at)` | 000076 |
+| `oauth_requests_grant_idx` | `oauth_authorization_requests` | `btree (grant_id) WHERE (grant_id IS NOT NULL)` | 000076 |
+| `oauth_requests_live_idx` | `oauth_authorization_requests` | `btree (client_id, expires_at)` | 000076 |
+| `oauth_requests_origin_idx` | `oauth_authorization_requests` | `btree (origin_key, client_id, expires_at)` | 000076 |
+| `oauth_requests_user_idx` | `oauth_authorization_requests` | `btree (user_id) WHERE (user_id IS NOT NULL)` | 000076 |
+| `oauth_clients_client_id_key` | `oauth_clients` | `btree (client_id)` | 000001 |
+| `oauth_clients_user_id_key` | `oauth_clients` | `btree (user_id)` | 000041 |
+| `oauth_grants_client_idx` | `oauth_grants` | `btree (client_id)` | 000076 |
+| `oauth_grants_expires_idx` | `oauth_grants` | `btree (expires_at)` | 000076 |
+| `oauth_grants_user_idx` | `oauth_grants` | `btree (user_id, client_id)` | 000076 |
+| `oauth_public_clients_client_id_key` | `oauth_public_clients` | `btree (client_id)` | 000076 |
+| `oauth_public_clients_metadata_hash_key` | `oauth_public_clients` | `btree (metadata_hash)` | 000076 |
+| `oauth_public_clients_unused_idx` | `oauth_public_clients` | `btree (created_at) WHERE (last_used_at IS NULL)` | 000076 |
+| `oauth_tokens_expires_idx` | `oauth_tokens` | `btree (expires_at)` | 000076 |
+| `oauth_tokens_grant_idx` | `oauth_tokens` | `btree (grant_id)` | 000076 |
+| `oauth_tokens_live_refresh_idx` | `oauth_tokens` | `btree (grant_id) WHERE ((kind = 'refresh'::text) AND (used_at IS NULL))` | 000076 |
+| `password_reset_tokens_token_hash_key` | `password_reset_tokens` | `btree (token_hash)` | 000049 |
+| `pending_registrations_email_idx` | `pending_registrations` | `btree (lower(email))` | 000011 |
+| `pending_registrations_token_hash_idx` | `pending_registrations` | `btree (token_hash) WHERE (token_hash IS NOT NULL)` | 000073 |
+| `pending_registrations_token_idx` | `pending_registrations` | `btree (token)` | 000011 |
+| `rate_limit_counters_window_end_idx` | `rate_limit_counters` | `btree (window_end)` | 000063 |
+| `idx_sessions_expires_at` | `sessions` | `btree (expires_at)` | 000020 |
+| `idx_sessions_user_id` | `sessions` | `btree (user_id) WHERE (user_id IS NOT NULL)` | 000020 |
+| `sla_records_current_idx` | `sla_records` | `btree (ticket_id) WHERE (superseded_at IS NULL)` | 000043 |
+| `sla_records_ticket_idx` | `sla_records` | `btree (ticket_id)` | 000043 |
+| `idx_spent_saml_handovers_spent_at` | `spent_saml_handovers` | `btree (spent_at)` | 000035 |
+| `statuses_name_key` | `statuses` | `btree (name)` | 000001 |
+| `tags_active_idx` | `tags` | `btree (name) WHERE (deleted_at IS NULL)` | 000004 |
+| `tags_name_key` | `tags` | `btree (name)` | 000004 |
+| `ticket_ccs_email_only` | `ticket_ccs` | `btree (email) WHERE (user_id IS NULL)` | 000079 |
+| `ticket_ccs_id_ticket_id_key` | `ticket_ccs` | `btree (id, ticket_id)` | 000079 |
+| `ticket_ccs_ticket_id_email_key` | `ticket_ccs` | `btree (ticket_id, email)` | 000079 |
+| `ticket_ccs_ticket_user` | `ticket_ccs` | `btree (ticket_id, user_id) WHERE (user_id IS NOT NULL)` | 000079 |
+| `ticket_ccs_user` | `ticket_ccs` | `btree (user_id) WHERE (user_id IS NOT NULL)` | 000079 |
+| `idx_cfv_field_def` | `ticket_custom_field_values` | `btree (field_def_id, "left"(value, 255))` | 000065 |
+| `ticket_followers_user_idx` | `ticket_followers` | `btree (user_id)` | 000046 |
+| `ticket_links_unique` | `ticket_links` | `btree (source_ticket_id, target_ticket_id, link_type)` | 000001 |
+| `ticket_replies_cc_id` | `ticket_replies` | `btree (cc_id) WHERE (cc_id IS NOT NULL)` | 000079 |
+| `ticket_replies_ticket_idx` | `ticket_replies` | `btree (ticket_id)` | 000001 |
+| `idx_ticket_status_history_ticket_id` | `ticket_status_history` | `btree (ticket_id, created_at)` | 000008 |
+| `tickets_assignee_group_idx` | `tickets` | `btree (assignee_group_id) WHERE (assignee_group_id IS NOT NULL)` | 000001 |
+| `tickets_assignee_user_idx` | `tickets` | `btree (assignee_user_id) WHERE (assignee_user_id IS NOT NULL)` | 000001 |
+| `tickets_category_id_idx` | `tickets` | `btree (category_id)` | 000021 |
+| `tickets_created_at_idx` | `tickets` | `btree (created_at DESC)` | 000021 |
+| `tickets_done_at_idx` | `tickets` | `btree (COALESCE(resolved_at, closed_at))` | 000068 |
+| `tickets_guest_email_trgm_idx` | `tickets` | `gin (guest_email gin_trgm_ops)` | 000060 |
+| `tickets_guest_name_trgm_idx` | `tickets` | `gin (guest_name gin_trgm_ops)` | 000060 |
+| `tickets_reporter_idx` | `tickets` | `btree (reporter_user_id) WHERE (reporter_user_id IS NOT NULL)` | 000001 |
+| `tickets_resolved_at_open_idx` | `tickets` | `btree (resolved_at) WHERE (closed_at IS NULL)` | 000021 |
+| `tickets_search_vector_idx` | `tickets` | `gin (search_vector)` | 000014 |
+| `tickets_status_idx` | `tickets` | `btree (status_id)` | 000001 |
+| `tickets_tracking_number_key` | `tickets` | `btree (tracking_number)` | 000001 |
+| `tickets_tracking_number_trgm_idx` | `tickets` | `gin (tracking_number gin_trgm_ops)` | 000021 |
+| `tickets_type_id_idx` | `tickets` | `btree (type_id) WHERE (type_id IS NOT NULL)` | 000061 |
+| `tickets_updated_at_idx` | `tickets` | `btree (updated_at DESC)` | 000060 |
+| `types_category_id_id_key` | `types` | `btree (category_id, id)` | 000013 |
+| `users_email_key` | `users` | `btree (email)` | 000001 |
+| `users_oidc_subject_idx` | `users` | `btree (oidc_subject) WHERE (oidc_subject <> ''::text)` | 000017 |
+| `users_saml_subject_idx` | `users` | `btree (saml_subject) WHERE (saml_subject <> ''::text)` | 000001 |
+| `webauthn_credentials_credential_id_key` | `webauthn_credentials` | `btree (credential_id)` | 000029 |
+| `webauthn_credentials_user_id_idx` | `webauthn_credentials` | `btree (user_id)` | 000029 |
 | `webhook_deliveries_hook_idx` | `webhook_deliveries` | `btree (webhook_id, created_at DESC, id DESC)` | 000037 |
 
-### Reply search indexes (built by the server, not migrations)
-
-| Index | Table | Definition | Built by |
-|---|---|---|---|
-| `ticket_replies_created_at_idx` | `ticket_replies` | `btree (created_at DESC)` | `replyindex.indexes` (src: backend/internal/database/replyindex/replyindex.go#indexes) |
-| `ticket_replies_body_tsv_idx` | `ticket_replies` | `gin (body_tsv)` | `replyindex.indexes` |
+The `ticket_ccs` indexes and `ticket_replies_cc_id` belong to a ticket's copy recipients; the feature is described in [[copy-recipients]].
 
 ## Query file map
 
 The sqlc configuration reads the migration files as the schema and writes every query into the one
-package `internal/dbgen` (src: backend/sqlc.yaml:3). The 31 files in `backend/queries/` hold 375
+package `internal/dbgen` (src: backend/sqlc.yaml:3). The 33 files in `backend/queries/` hold 410
 named queries. Each file maps to the tables its SQL names and to the store package that wraps its
 queries. The store is the package whose `Store` calls the generated method most often. Callers are
 counted by method name, so a count can include a domain method that shares the name. A file with no
@@ -368,38 +328,40 @@ Go caller is generated code that nothing runs.
 | Query file | Queries | Tables read or written (by name in the SQL) | Store package (most callers) | Other callers |
 |---|---|---|---|---|
 | `attachment_reputation.sql` | 2 | `attachment_reputation` | `internal/database/reputationstore` | none |
-| `audit_feed.sql` | 1 | `audit_log` | `internal/database/auditstore` | none |
 | `audit.sql` | 6 | `audit_log`, `users` | `internal/database/auditstore` | none |
-| `auth.sql` | 29 | `api_keys`, `group_members`, `groups`, `oauth_clients`, `users`, `webhook_configs` | `internal/database/authstore` | `internal/server` (4), `internal/server/notify` (1), `internal/database/userstore` (1) |
+| `audit_feed.sql` | 1 | `audit_log` | `internal/database/auditstore` | none |
+| `auth.sql` | 32 | `api_keys`, `group_members`, `groups`, `oauth_clients`, `users`, `webhook_configs` | `internal/database/authstore` | `internal/server` (5), `internal/database/userstore` (3), `internal/database/atreststore` (3), `internal/server/notify` (1) |
 | `canned_responses.sql` | 5 | `canned_responses` | `internal/database/cannedresponsestore` | none |
-| `categories.sql` | 21 | `audit_log`, `categories`, `custom_field_assignments`, `custom_field_defs`, `items`, `tickets`, `types` | `internal/database/categorystore` | `internal/domain/category` (15), `internal/server` (12), `internal/domain/catalogue` (5), `internal/database/setupstore` (1) |
-| `custom_fields.sql` | 25 | `categories`, `custom_field_assignments`, `custom_field_defs`, `items`, `ticket_custom_field_values`, `tickets`, `types` | `internal/database/customfieldstore` | none |
+| `categories.sql` | 24 | `audit_log`, `categories`, `custom_field_assignments`, `custom_field_defs`, `items`, `tickets`, `types` | `internal/database/categorystore` | `internal/server` (29), `internal/domain/category` (17), `internal/domain/catalogue` (7), `internal/database/setupstore` (1) |
+| `custom_fields.sql` | 25 | `categories`, `custom_field_assignments`, `custom_field_defs`, `items`, `ticket_custom_field_values`, `tickets`, `types` | `internal/database/customfieldstore` | `internal/database/categorystore` (1) |
 | `email_templates.sql` | 6 | `email_template_overrides` | `internal/database/emailtemplatestore` | none |
-| `groups.sql` | 16 | `group_members`, `group_scopes`, `groups`, `users` | `internal/database/groupstore` | `internal/domain/group` (4), `internal/server` (3), `internal/database/ticketstore` (2), `internal/domain/ticket` (1) |
-| `guest_tokens.sql` | 6 | `guest_access_tokens`, `tickets` | `internal/database/ticketstore` | none |
+| `groups.sql` | 18 | `group_members`, `group_scopes`, `groups`, `tickets`, `users` | `internal/database/groupstore` | `internal/domain/group` (5), `internal/server` (3), `internal/database/ticketstore` (1) |
+| `guest_tokens.sql` | 8 | `guest_access_tokens`, `tickets` | `internal/database/ticketstore` | none |
 | `instance_secrets.sql` | 2 | `instance_secrets` | `internal/database` | none |
-| `oauth_connections.sql` | 39 | `oauth_authorization_requests`, `oauth_grants`, `oauth_public_clients`, `oauth_tokens`, `sessions`, `users` | `internal/database/connectionstore` | `internal/domain/connection` (17), `internal/database/sessionstore` (1) |
+| `oauth_connections.sql` | 40 | `oauth_authorization_requests`, `oauth_grants`, `oauth_public_clients`, `oauth_tokens`, `sessions`, `users` | `internal/database/connectionstore` | `internal/domain/connection` (23), `internal/database/sessionstore` (1) |
 | `outbox.sql` | 9 | `notification_outbox` | `internal/database/outboxstore` | `internal/database/txrunner` (1) |
 | `password_reset.sql` | 3 | `oauth_authorization_requests`, `oauth_grants`, `password_reset_tokens`, `sessions`, `users` | `internal/database/passwordresetstore` | none |
 | `pending_registrations.sql` | 6 | `pending_registrations` | `internal/database/registrationstore` | none |
 | `plugins.sql` | 5 | `plugins` | `none (no Go caller)` | none |
 | `rate_limit.sql` | 5 | `rate_limit_counters` | `internal/database/ratelimitstore` | none |
-| `sessions.sql` | 10 | `sessions`, `spent_saml_handovers`, `users`, `webauthn_credentials` | `internal/database/sessionstore` | `internal/server` (2), `internal/database/userstore` (2) |
-| `settings.sql` | 5 | `settings` | `internal/database/adminstore` | `internal/database/setupstore` (1) |
+| `secret_key_check.sql` | 5 | `secret_key_check` | `internal/database/atreststore` | none |
+| `sessions.sql` | 10 | `sessions`, `spent_saml_handovers`, `users`, `webauthn_credentials` | `internal/database/sessionstore` | `internal/server` (3), `internal/database/userstore` (2) |
+| `settings.sql` | 6 | `settings` | `internal/database/adminstore` | `internal/database/atreststore` (5), `internal/database/setupstore` (1) |
 | `setup.sql` | 3 | `categories`, `users` | `internal/database/setupstore` | none |
 | `site_icon.sql` | 7 | `site_icon`, `site_icon_files` | `internal/database/siteiconstore` | none |
-| `sla.sql` | 23 | `sla_policies`, `sla_records`, `tickets` | `internal/database/slastore` | `internal/database/ticketstore` (6), `internal/domain/ticket` (1), `internal/domain/sla` (1), `internal/database/categorystore` (1) |
-| `status_history.sql` | 2 | `statuses`, `ticket_status_history`, `users` | `internal/database/ticketstore` | `internal/domain/ticket` (1) |
-| `statuses.sql` | 11 | `group_members`, `statuses`, `ticket_status_history`, `tickets` | `internal/database/ticketstore` | `internal/domain/ticket` (6), `internal/server` (1), `internal/mcp` (1) |
+| `sla.sql` | 23 | `sla_policies`, `sla_records`, `tickets` | `internal/database/slastore` | `internal/database/ticketstore` (6), `internal/domain/sla` (1), `internal/database/categorystore` (1), `internal/domain/ticket` (1) |
+| `status_history.sql` | 2 | `statuses`, `ticket_status_history`, `users` | `internal/database/ticketstore` | `internal/domain/ticket` (6) |
+| `statuses.sql` | 11 | `group_members`, `statuses`, `ticket_status_history`, `tickets` | `internal/database/ticketstore` | `internal/domain/ticket` (10), `internal/server` (7), `internal/mcp` (1) |
 | `tags.sql` | 10 | `tags`, `ticket_tags` | `internal/database/tagstore` | none |
+| `ticket_ccs.sql` | 16 | `guest_access_tokens`, `ticket_cc_optouts`, `ticket_ccs`, `tickets`, `users` | `internal/database/ticketstore` | `internal/domain/ticket` (1) |
 | `ticket_followers.sql` | 4 | `ticket_followers`, `users` | `internal/database/ticketstore` | none |
 | `ticket_reply_search.sql` | 2 | `ticket_replies` | `internal/database/ticketstore` | `internal/database/replyindex` (1) |
-| `tickets.sql` | 41 | `attachments`, `categories`, `group_members`, `group_scopes`, `groups`, `items`, `sla_policies`, `sla_records`, `statuses`, `ticket_links`, `ticket_replies`, `tickets`, `types`, `users` | `internal/database/ticketstore` | `internal/domain/ticket` (14), `internal/server` (6), `internal/mcp` (2) |
-| `users.sql` | 58 | `api_keys`, `oauth_authorization_requests`, `oauth_clients`, `oauth_grants`, `sessions`, `tickets`, `users`, `webauthn_credentials` | `internal/database/userstore` | `internal/domain/user` (14), `internal/server` (7), `internal/domain/registration` (1), `internal/database/webauthnstore` (1), `internal/database/setupstore` (1), `internal/database/passwordresetstore` (1), `internal/database/connectionstore` (1), `internal/database/authstore` (1), `internal/database` (2), `cmd/server` (1) |
+| `tickets.sql` | 39 | `attachments`, `categories`, `group_members`, `group_scopes`, `groups`, `items`, `sla_policies`, `sla_records`, `statuses`, `ticket_ccs`, `ticket_links`, `ticket_replies`, `tickets`, `types`, `users` | `internal/database/ticketstore` | `internal/domain/ticket` (26), `internal/server` (9), `internal/mcp` (2) |
+| `users.sql` | 62 | `api_keys`, `oauth_authorization_requests`, `oauth_clients`, `oauth_grants`, `sessions`, `ticket_ccs`, `tickets`, `users`, `webauthn_credentials` | `internal/database/userstore` | `internal/domain/user` (12), `internal/server` (10), `internal/domain/registration` (3), `internal/database/atreststore` (3) |
 | `webauthn.sql` | 7 | `oauth_authorization_requests`, `oauth_grants`, `sessions`, `users`, `webauthn_credentials` | `internal/database/webauthnstore` | `internal/database/userstore` (3) |
 | `webhook_deliveries.sql` | 6 | `webhook_deliveries` | `internal/database/authstore` | `internal/server/notify` (2), `internal/server` (1) |
 
-Total named queries: 375.
+Total named queries: 410.
 
 ## Plans that matter
 
@@ -439,14 +401,36 @@ them is a test in the repository, and each would need re-measuring after a chang
 - [x] C9 Related decision: [[adr-0026-audit-access-retention-provenance]] for the audit search; no ADR covers the ticket search
 - [x] C10 Open questions flagged below
 - [x] C11 Every rule the search needs is stated in the rules, not only cited
-- [x] Feature-specific: each of the 121 indexes is listed once in the inventory; the counts match `pg_indexes` on a database built from the up migrations
+- [x] Feature-specific: each of the 132 indexes is listed once in the inventory; the counts match `pg_indexes` on a database built from the up migrations
 
 ## Open questions
 
-> [!question] The `requester` filter reads `users.display_name` and `users.email` with `ILIKE`, through a subquery, and no index on `users` supports it (rule 6). Its cost at scale was not measured.
+Facts the owner should know. The `requester` filter reads `users.display_name` and `users.email` with `ILIKE`, through a subquery, and no index on `users` supports it (rule 6). Its cost at scale was not measured.
 
-> [!question] The GET /staff figure was measured on synthetic data on one laptop. The record leaves the figure for 1 million accounts unmeasured. A rebuilder should measure it on their own data before relying on the number.
+The GET /staff figure was measured on synthetic data on one laptop, and the record leaves the figure for 1 million accounts unmeasured. A rebuilder should measure it on their own data before relying on the number.
 
-> [!question] The reply-search build time was not measured on a real database. The estimate in the migration comment is the only figure in the repository.
+The reply-search build time was not measured on a real database. The estimate in the migration comment is the only figure in the repository.
 
-> [!question] DESIGN.md says the reply search matches "every word of the search, each as a prefix", in one reply. The code builds the query from the same words, and `to_tsquery` drops a stop word, so a stop word in the search does not have to appear in a reply. This is checked by hand (Edge case 11) and no test pins it.
+DESIGN.md, section "Ticket Search", says: "A ticket also matches when **one** reply holds every word of the search, each as a prefix as above." The same section says: "Uses Postgres's `english` text search configuration, which drops common English stop words (e.g. searching just "IT" matches nothing) — an accepted tradeoff of FTS, not a bug." The code is `buildSearchTSQuery`, in full:
+
+```go
+func buildSearchTSQuery(q string) string {
+	tokens := searchTokenPattern.FindAllString(q, -1)
+	if len(tokens) == 0 {
+		return ""
+	}
+	if len(tokens) > maxSearchTokens {
+		tokens = tokens[:maxSearchTokens]
+	}
+	for i, t := range tokens {
+		t = strings.ToLower(t)
+		if runes := []rune(t); len(runes) > maxSearchTokenRunes {
+			t = string(runes[:maxSearchTokenRunes])
+		}
+		tokens[i] = t + ":*"
+	}
+	return strings.Join(tokens, " & ")
+}
+```
+
+The reply arm passes that string to `to_tsquery('english', ...)`: `AND r.body_tsv @@ to_tsquery('english', sqlc.arg(search_query)::text)` (backend/queries/tickets.sql:318, the `reply_hits` CTE of `ListTicketsFiltered`; the same line is at backend/queries/tickets.sql:587 in `CountTicketsFiltered`). `ReplyMatchesForTickets` uses the same expression for the excerpt (backend/queries/ticket_reply_search.sql:31). (spec: DESIGN.md, section "Ticket Search") (src: backend/internal/database/ticketstore/ticketstore.go#buildSearchTSQuery) (src: backend/queries/tickets.sql:318) (src: backend/queries/ticket_reply_search.sql:31)
