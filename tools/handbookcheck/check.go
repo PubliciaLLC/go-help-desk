@@ -18,6 +18,8 @@ type Options struct {
 	Errors                 map[string]bool
 	ChangedFrom            string
 	WriteSourceMap         bool
+	WriteTOC               bool
+	WriteIndex             bool
 	WriteStatusBoard       bool
 }
 
@@ -68,23 +70,8 @@ func run(opts Options) (*Report, error) {
 		headCache: map[string][]Heading{},
 		shaCache:  map[string]shaState{},
 	}
-	// Each generated file is written from the notes as they are after the one
-	// before it, so a board written in the same run lists the source map.
-	if opts.WriteSourceMap {
-		if err := writeSourceMap(opts.Root, notes); err != nil {
-			return nil, err
-		}
-		if notes, err = loadVault(opts.Root); err != nil {
-			return nil, err
-		}
-	}
-	if opts.WriteStatusBoard {
-		if err := writeStatusBoard(opts.Root, notes); err != nil {
-			return nil, err
-		}
-		if notes, err = loadVault(opts.Root); err != nil {
-			return nil, err
-		}
+	if notes, err = regenerate(opts, notes); err != nil {
+		return nil, err
 	}
 	c.setNotes(notes)
 	c.loadInventory()
@@ -94,6 +81,8 @@ func run(opts Options) (*Report, error) {
 	c.checkInventory()
 	c.checkSourceMap()
 	c.checkStatusBoard()
+	c.checkTOC()
+	c.checkIndex()
 	c.checkCoverage()
 	c.checkScreenshotFolder()
 	c.checkStaleness()
@@ -101,6 +90,53 @@ func run(opts Options) (*Report, error) {
 		c.checkPR(opts.ChangedFrom)
 	}
 	return c.rep, nil
+}
+
+// regenerate writes the generated files the options ask for. Each is written from
+// the notes as they are after the one before it: the index lists the table of
+// contents, and the board, written last, lists them all. They also list each
+// other's titles, so the pass repeats until no file changes, and one run with
+// every flag leaves a vault that a second run would not change.
+func regenerate(opts Options, notes []*Note) ([]*Note, error) {
+	steps := []struct {
+		on    bool
+		rel   string
+		write func(root string, notes []*Note) error
+	}{
+		{opts.WriteSourceMap, sourceMapRel, writeSourceMap},
+		{opts.WriteTOC, tocRel, writeTOC},
+		{opts.WriteIndex, indexRel, writeIndex},
+		{opts.WriteStatusBoard, statusBoardRel, writeStatusBoard},
+	}
+	content := func(notes []*Note, rel string) string {
+		for _, n := range notes {
+			if n.Rel == rel {
+				return n.Content
+			}
+		}
+		return ""
+	}
+	for pass := 0; pass < 4; pass++ {
+		changed := false
+		for _, s := range steps {
+			if !s.on {
+				continue
+			}
+			if err := s.write(opts.Root, notes); err != nil {
+				return nil, err
+			}
+			next, err := loadVault(opts.Root)
+			if err != nil {
+				return nil, err
+			}
+			changed = changed || content(next, s.rel) != content(notes, s.rel)
+			notes = next
+		}
+		if !changed {
+			break
+		}
+	}
+	return notes, nil
 }
 
 func (c *checker) setNotes(notes []*Note) {
@@ -504,7 +540,11 @@ func (c *checker) checkMOCMembership(rows []InvRow, invFile string) {
 	for _, r := range rows {
 		var listed []string
 		for _, l := range linkers {
-			if listsNote(l.Body.Masked, r.Note) {
+			k := countListings(l.Body.Masked, r.Note)
+			if k > 1 {
+				c.rep.add(invFile, r.Line, "inventory", "%s is listed %d times by %s; list it once", r.Note, k, l.Name)
+			}
+			if k > 0 {
 				listed = append(listed, l.Name)
 			}
 		}
@@ -520,15 +560,16 @@ func (c *checker) checkMOCMembership(rows []InvRow, invFile string) {
 	}
 }
 
-// listsNote reports whether a list item starts with a wikilink to name.
-func listsNote(masked []string, name string) bool {
+// countListings counts the list items that start with a wikilink to name.
+func countListings(masked []string, name string) int {
 	re := regexp.MustCompile(`^\s{0,3}(?:\d+[.)]|[-*+])\s+\[\[` + regexp.QuoteMeta(name) + `[#|\]]`)
+	n := 0
 	for _, l := range masked {
 		if re.MatchString(l) {
-			return true
+			n++
 		}
 	}
-	return false
+	return n
 }
 
 // checkSourceMap requires the committed source map to match the notes' code_sources.
