@@ -37,7 +37,7 @@ Custom fields let an administrator attach structured data to a ticket beyond the
 
 In: field definitions (type, options, retired options, order, active flag, own maximum length), attachments to the classification tree, the form rows each caller sees, required checks, value writes at creation and after, the copy of values to a follow-up, guest offers, the field audit entries, and the REST and MCP doors for them.
 
-Out: ticket creation as a whole ([[ticket-submission-by-role]]), the public guest form and the guest link ([[guest-access]]), the classification tree itself ([[cti-classification]]), the audit view ([[audit]]), the table layout ([[data-custom-fields]]) and the follow-up flow ([[follow-ups-and-linked-tickets]]). Copy recipients (the people copied on a ticket, [[copy-recipients]]) are covered only where a rule changes for them (Rule 47).
+Out: ticket creation as a whole ([[ticket-submission-by-role]]), the public guest form and the guest link ([[guest-access]]), the classification tree itself ([[cti-classification]]), the audit view ([[audit]]), the table layout ([[data-custom-fields]]) and the follow-up flow ([[follow-ups-and-linked-tickets]]). Copy recipients (the people copied on a ticket, [[copy-recipients]]) are covered only where a rule changes for them (Rules 46 and 54).
 
 ## Concepts
 
@@ -57,7 +57,7 @@ Out: ticket creation as a whole ([[ticket-submission-by-role]]), the public gues
 | `custom_field_defs` | Definition: name (unique), type, `options` and `retired_options` (JSON arrays), `sort_order` (the field number), `active`, `max_length` | [[data-custom-fields#custom_field_defs]] |
 | `custom_field_assignments` | Placement: `scope_type`, `scope_id` (no foreign key), `visible_on_new` (default false), `required_on_new`, `visible_to_guests`, `sort_order` (stored, never used for ordering) | [[data-custom-fields#custom_field_assignments]] |
 | `ticket_custom_field_values` | One row per ticket and field; `value` is text; an empty value is no row | [[data-custom-fields#ticket_custom_field_values]] |
-| `categories`, `types`, `items` | Deleting a node deletes its assignments in the same statement (Rule 21) | [[data-catalogue-and-groups]] |
+| `categories`, `types`, `items` | Deleting a node deletes its assignments in the same statement (Rule 22) | [[data-catalogue-and-groups]] |
 | `tickets` | A value belongs to a ticket; the ticket's classification decides which fields it has | [[data-tickets]] |
 | `audit_log` | Every definition, attachment and value change writes entries in the same transaction (Rules 56-61) | [[data-audit]] |
 
@@ -184,7 +184,7 @@ sequenceDiagram
     participant S as Store.SetValuesAudited
     C->>H: PUT custom-fields {field_def_id: value}
     H->>V: RequireWrite (capability)
-    alt requester, copy, guest
+    alt requester or copy recipient
         V-->>H: 403 only staff can edit custom fields
     end
     H->>H: decode body, read the ticket again
@@ -350,4 +350,4 @@ The audit actions are in Rules 56-61: sixteen strings in all, fifteen on the `cu
 
 > [!question] DESIGN.md, section "Custom Fields > Audit", says: "It is the signed-in administrator; for an API key, the key's owner; for an OAuth client, the client's service user (the existing custom-field routes still accept both)." In the code every `/admin` route sits behind `RequireRole(user.RoleAdmin)`, the route policy rows for the custom-field routes list key scopes and no OAuth scopes, and a service user's role is `staff` or `user`, never `admin` (see [[oauth-clients-and-service-users]]), so an OAuth connection is refused there; `actorIDOf` records no actor for a credential with no person behind it, and its comment reads: "actorIDOf is who is making the request, as the actor the audit entries record. A credential with no person behind it is the system (nil): actor_id is a foreign key to users, and the nil UUID names nobody." (spec: DESIGN.md, section "Custom Fields > Audit") (src: backend/internal/server/handler_custom_fields.go#actorIDOf) (src: backend/internal/server/routes.go#Server.adminRouter)
 
-> [!question] DESIGN.md, section "Values", says: "The database and the store know only the fixed type caps (255; 10,000 for long text)". The comment in migration 000065 says: "An administrator's own limit on a value (#627), lower than the type's. The limit is the API's and the forms': NULL means the type's applies, and nothing here, in a trigger or in the store reads it to refuse a write. The database knows only the fixed caps (255 characters, 10,000 for long text), so a write that does not go through the API is held to those. Lowering the limit therefore never touches a stored value." The code holds the caps in `checkTypeCap` in the store, and migration 000009 and later migrations put no length constraint on `ticket_custom_field_values.value` (Rule 51). (spec: DESIGN.md, section "Values") (src: backend/internal/database/migrations/000065_custom_field_guest_visible.up.sql:33) (src: backend/internal/database/customfieldstore/customfieldstore.go#checkTypeCap)
+> [!question] DESIGN.md, section "Values", says: "The database and the store know only the fixed type caps (255; 10,000 for long text): `customfieldstore` refuses a value over its type's cap whatever `decide` allowed, and reads a field's own `max_length` for nothing but returning it." The comment in migration 000065 says: "An administrator's own limit on a value (#627), lower than the type's. The limit is the API's and the forms': NULL means the type's applies, and nothing here, in a trigger or in the store reads it to refuse a write. The database knows only the fixed caps (255 characters, 10,000 for long text), so a write that does not go through the API is held to those. Lowering the limit therefore never touches a stored value." The code holds the caps in `checkTypeCap` in the store, and migration 000009 and later migrations put no length constraint on `ticket_custom_field_values.value` (Rule 51). (spec: DESIGN.md, section "Values") (src: backend/internal/database/migrations/000065_custom_field_guest_visible.up.sql:33) (src: backend/internal/database/customfieldstore/customfieldstore.go#checkTypeCap)
