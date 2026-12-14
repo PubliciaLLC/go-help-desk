@@ -44,10 +44,13 @@ const (
 	ResourcePlugins         = "plugins"
 	ResourceWebhooks        = "webhooks"
 
-	// ResourceCredentials covers API keys and OAuth clients. A credential
-	// holding credentials:write can mint another credential, so it is an
-	// escalation path by design — treat it as equivalent to the owner's full
-	// access, and prefer not to grant it to an integration.
+	// ResourceCredentials covers API keys and OAuth clients. It cannot mint:
+	// creating a key or a client and rotating a secret are session-only ("keys
+	// can't make keys", #450), and so is deleting a client. On a machine
+	// credential, credentials:read lists API keys (a key sees only itself),
+	// OAuth clients and the scope catalogue, and credentials:write revokes an
+	// API key (a key revokes only itself). Still an administrator's grant, not
+	// an integration's.
 	ResourceCredentials = "credentials"
 
 	// ResourceAudit covers the admin-wide audit view (#362). A signed-in
