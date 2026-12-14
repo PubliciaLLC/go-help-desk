@@ -101,7 +101,9 @@
       <li><a href="contributing.html" class="active">Overview</a></li>
       <li><a href="#dev-setup">Development Environment</a></li>
       <li><a href="#testing">Running Tests</a></li>
+      <li><a href="#parity">Parity Matrix</a></li>
       <li><a href="#schema-changes">Schema Changes</a></li>
+      <li><a href="#site-openapi">Website API Copy</a></li>
       <li><a href="#conventions">Code Conventions</a></li>
       <li><a href="#pr-process">PR Process</a></li>
     </ul>
@@ -114,7 +116,7 @@
 <p class="docs-page-sub">Set up a local development environment and contribute to Go Help Desk.</p>
 
 <div class="callout callout-note">
-  <p>This page mirrors <a href="https://github.com/PubliciaLLC/go-help-desk/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a> in the repository, which is the canonical copy.</p>
+  <p>This page mirrors <a href="https://github.com/PubliciaLLC/go-help-desk/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a> in the repository, which is the canonical copy. Its "Code conventions" section mirrors <a href="https://github.com/PubliciaLLC/go-help-desk/blob/main/docs/code-conventions.md">docs/code-conventions.md</a>.</p>
 </div>
 
 <p>All contributions are welcome: bug reports, documentation improvements, and code changes.</p>
@@ -148,6 +150,7 @@ SESSION_SECRET="dev-session-secret-change-me-32c" \
 ATTACHMENT_DIR="$HOME/ghd-attachments" \
 go run ./cmd/server</code></pre>
 <p><code>ATTACHMENT_DIR</code> defaults to <code>/data/attachments</code>, which a non-root developer cannot create. The server creates the directory at startup if it is missing, so the parent must be writable by your user; if it cannot be written, the server logs a warning and refuses uploads. Keep it outside the repository: <code>backend/data</code> is not gitignored.</p>
+<p>The example <code>SESSION_SECRET</code> above is a published value. The server starts with it but logs an <code>INSECURE CONFIGURATION</code> error at every start, so use it for local development only. The server seals the secrets it stores (webhook signing secrets, the SAML key, the OIDC client secret, the reputation keys and TOTP secrets) under a key derived from <code>SESSION_SECRET</code>. Once your development database holds one, starting with a different <code>SESSION_SECRET</code> makes the server refuse to start. Keep the same value for a given development database, or start from a fresh one. A database with no stored secrets is not affected.</p>
 <p><code>JWT_SECRET</code> is optional here: left unset, the server generates a key and stores it in the database. The example value <code>dev-jwt-secret-change-me</code> is ignored if you do set it.</p>
 
 <h3>Frontend</h3>
@@ -168,7 +171,7 @@ SMTP_FROM=dev@localhost</code></pre>
 <h3>Building and the version string</h3>
 <p>To override the version string at build time:</p>
 <pre><code>go build -ldflags "-X github.com/publiciallc/go-help-desk/backend/internal/version.Version=1.0.0" ./cmd/server</code></pre>
-<p>The Docker build path is <code>docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build</code>, run from the <code>docker/</code> directory. It needs Docker Buildx. See <a href="https://gohelpdesk.org/docs/getting-started#build-from-source">Building from source</a>.</p>
+<p>The Docker build path is <code>docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build</code>, run from the <code>docker/</code> directory. It needs Docker Buildx. See <a href="getting-started.html#build-from-source">Building from source</a>.</p>
 
 <h2 id="testing">Running tests</h2>
 
@@ -200,8 +203,53 @@ go test ./internal/domain/... ./internal/config/... ./internal/middleware/... ./
 go build ./...
 go vet ./...
 go test ./internal/domain/... ./internal/config/... ./internal/middleware/... ./internal/server/notify/...
-TEST_DATABASE_URL="..." go test ./... -race -count=1</code></pre>
-<p>If <code>TEST_DATABASE_URL</code> is not set, integration tests are skipped (not failed).</p>
+TEST_DATABASE_URL="..." go test ./... -race -count=1 -timeout 20m</code></pre>
+<p>If <code>TEST_DATABASE_URL</code> is not set, integration tests are skipped (not failed), except under <code>CI=true</code>, where they fail unless <code>TEST_DATABASE_OPTIONAL=1</code> is set. CI sets it in the two steps that run without a database on purpose: the unit-test step and the site OpenAPI spec tests. <code>-timeout 20m</code> is what CI uses: <code>internal/server</code> alone can run longer than <code>go test</code>'s default ten minutes under <code>-race</code>.</p>
+
+<h3 id="parity">The parity matrix (routes, tools, and who may call them)</h3>
+<p>Every route and every MCP tool is called as every kind of caller, under every setting that changes who may call it. The class of each answer and the keys of its body are compared with two checked-in files: <code>backend/internal/server/testdata/parity/rest.golden</code> and <code>mcp.golden</code>. The tests are <code>TestParity*</code> in <code>backend/internal/server</code>, and <code>TestCapability*</code> there and in <code>backend/internal/domain/capability</code>. They sit beside the route-policy and OpenAPI tests that a new route also has to satisfy.</p>
+<p>These tests need the test database. Without <code>TEST_DATABASE_URL</code> they skip, and the run still says <code>ok</code> (under <code>CI=true</code> they fail unless <code>TEST_DATABASE_OPTIONAL=1</code> is set). Run the whole of both packages, with no <code>-run</code>:</p>
+<pre><code>./scripts/test-db.sh test ./internal/server/ ./internal/domain/capability/</code></pre>
+<p>This takes about three minutes on a quiet machine, nearly all of it in <code>./internal/server/</code>. Do not narrow it to <code>-run 'TestParity|TestCapability|TestRoutePolicy|TestOpenAPI'</code>. <code>TestLeak*</code> (the canary and leak-rule tests), <code>TestTwin*</code> (the twin comparison's own tests) and <code>TestMCPRefusalClass*</code> (the MCP refusal classifier) are part of the same guards and are not in that pattern, so a narrowed run can be green while one of them is red. If you work in a second worktree or beside another agent, set <code>GHD_TEST_INSTANCE</code> as described above, or the two runs share one database.</p>
+
+<h4>When you add a route</h4>
+<ol>
+  <li>Run the tests above. <code>TestRoutePolicy_EveryMachineRouteIsListed</code> prints the line to paste into <code>routePolicy</code> (<code>internal/server/route_policy_test.go</code>). Paste it, then run <code>gofmt -w</code> on the file (CI checks formatting). A route that asks for a fresh sign-in for some bodies needs <code>stepUp: stepUpConditional</code> added by hand, and any step-up route changes the counts in <code>TestRoutePolicy_StepUpCounts</code>.</li>
+  <li><code>TestCapability_EveryRouteHasACap</code> names the route and prints the line to add. Add <code>"METHOD /api/v1/path": {capability.&lt;Cap&gt;},</code> to <code>RouteCaps</code> (<code>internal/domain/capability/routes.go</code>) and run <code>gofmt -w</code> on it. If no row of the capability table describes what the route lets a caller do, that is a design change: add the row to the table in <code>docs/DESIGN.md</code> first.</li>
+  <li>If the route takes a body, give it one the route accepts in <code>parityBodies</code> (<code>internal/server/parity_bodies_test.go</code>). If its path has a parameter the harness does not know, add it to <code>parityParam</code> in the same file.</li>
+  <li>Add the route to <code>docs/api/openapi.yaml</code> (<code>TestOpenAPISpec_CoversEveryRoute</code> fails until you do). An operation that only some roles may call must start its description by saying so (<code>TestOpenAPISpec_AuthMatchesRouter</code>), so copy a neighbour.</li>
+  <li>Regenerate the goldens:
+<pre><code>./scripts/test-db.sh test ./internal/server/ -run 'TestParityMatrix' -update-parity</code></pre>
+    Then run the tests in the first command again, without the flag. They must pass. <code>-update-parity</code> writes the files even when a guard objects, so a regenerated file is not a passing one.</li>
+  <li>Read <code>git diff backend/internal/server/testdata/parity/</code>. Every changed row is a change in what some caller is answered. A changed row you did not expect is the test doing its job: find out why before committing. The caller table and the rules for how many rows a new route adds are in <code>docs/handbook/80-testing/parity-harness.md</code>.</li>
+</ol>
+
+<h4>When you remove a route</h4>
+<p>Take it out of the same places (<code>routePolicy</code>, <code>RouteCaps</code>, <code>parityBodies</code>, <code>docs/api/openapi.yaml</code>) and regenerate. The tests name what is left over, and <code>-update-parity</code> drops the stale golden rows.</p>
+
+<h4>When you add an MCP tool</h4>
+<p>Every tool has a REST route it mirrors (its twin). If that route is new, do the route steps first. Then:</p>
+<ol>
+  <li>Register the tool in <code>internal/mcp/server.go</code>, with its annotations in <code>toolHints</code> (<code>internal/mcp/envelope.go</code>) and its name in <code>ticketTools</code> or <code>nonTicketTools</code> (<code>internal/mcp/classification.go</code>).</li>
+  <li>Give its capability a constant (<code>capability/caps.go</code>) and a row in <code>capability/table.go</code> whose MCP column names the tool. A row names one tool, so a second tool on an existing capability is not possible, and a new row is a design change: add it to <code>docs/DESIGN.md</code> first. Add the tool to <code>ToolCaps</code> and <code>ToolScopes</code> (<code>capability/tools.go</code>) and to <code>capability.Twins</code> (<code>capability/twins.go</code>; every tool has one, naming its REST route and declaring each way the answers differ).</li>
+  <li>Add a key to <code>mcpKeys</code> with its <code>Twin</code> route (<code>internal/server/parity_mcp_test.go</code>), and a case to the tests that drive every tool (<code>mcp_untrusted_test.go</code> and <code>protect_mcp_scope_test.go</code> in <code>internal/server</code>).</li>
+  <li>Update the tool counts, which are literals in the tests, and the counts in <code>README.md</code>, <code>docs/ITILFITGAP.md</code> and <code>docs/upgrade-notes-1.3.0.md</code>. A test that fails on a count names the literal to change.</li>
+  <li>Run <code>./internal/mcp/</code> as well as the command above (<code>TestToolCaps_*</code>, <code>TestToolAnnotations</code> and the classification test live there), then steps 5 and 6 of the route list.</li>
+</ol>
+
+<h4>When a test says an answer and the table disagree</h4>
+<p>The capability table says a caller may not do something and the server let them (or the reverse). Fix the code or the table. If the answer is right and deliberate, declare it as an <code>Exception</code> with its reason in <code>internal/domain/capability/exceptions.go</code>. Do not regenerate the golden to make a guard pass: the guards do not read it.</p>
+
+<h4>In the pull request</h4>
+<p>Say how many golden rows changed and why. Copy this checklist into the description of a pull request that adds, removes or re-groups a route or a tool:</p>
+<pre><code>- [ ] Routes added, removed or re-grouped: listed, each with its `routePolicy` row and `RouteCaps` capability
+- [ ] `rest.golden`: N rows added, N removed, N changed. `mcp.golden`: N / N / N
+- [ ] Every changed (not added) row is explained: which caller is now answered differently, and that it is intended
+- [ ] No row's class moved from a refusal (401/403/404) to `2xx` or `ok` without a sentence saying why
+- [ ] New Exceptions, `parityKnown*` or `parityUnexercised` entries: listed with their reason (none is the expected answer)
+- [ ] Step-up counts (`TestRoutePolicy_StepUpCounts`) unchanged, or changed by decision
+- [ ] `./scripts/test-db.sh test ./internal/server/ ./internal/domain/capability/` passes in full (no `-run`)
+- [ ] `./scripts/test-db.sh test -race -shuffle=on -run 'TestParity|TestCapability' ./internal/server/ ./internal/domain/capability/` on a fresh test database: time taken</code></pre>
 
 <h3>Test-coverage guard</h3>
 <p>CI fails a pull request that adds or changes Go code without tests. Run the same check locally before you push:</p>
@@ -218,17 +266,26 @@ scripts/check-test-coverage.sh main HEAD  # or name the refs explicitly</code></
 <pre><code>cd frontend
 npm test          # unit tests (vitest)
 npm run test:e2e  # browser tests (Playwright)</code></pre>
-<p><code>npm run test:e2e</code> runs the browser tests in Chromium and WebKit (plus a <code>markdown-dos</code> project that stresses the Markdown renderer). It starts the Vite dev server itself and mocks every backend call inside each test, so it needs neither Postgres nor the Go server. The spec files in <code>frontend/e2e/</code> cover phone-width layout (<code>mobile-layout.spec.ts</code>), Markdown rendering (<code>markdown.spec.ts</code>, <code>markdown-dos.spec.ts</code>), long text (<code>long-text.spec.ts</code>), guest attachments (<code>guest-attach.spec.ts</code>), the after-upgrade wizard (<code>after-upgrade.spec.ts</code>), archive buttons on Admin → Tickets → Categories (<code>categories-archive.spec.ts</code>), the email template editor (<code>email-templates.spec.ts</code>) and the shared select control (<code>select.spec.ts</code>). Install the browsers once with <code>npx playwright install chromium webkit</code> before the first run.</p>
-<p>It starts its own Vite server on port 5183 and fails if something already holds that port, rather than testing the wrong checkout. Running several worktrees at once: give each its own port with <code>PW_PORT=5190 npm run test:e2e</code>. <code>PW_REUSE=1</code> reuses a server already on <code>PW_PORT</code>; use it only if that server is this checkout's.</p>
+<p><code>npm run test:e2e</code> runs the browser tests in Chromium and WebKit (plus a <code>markdown-dos</code> project that stresses the Markdown renderer). It builds the frontend (into <code>frontend/dist-e2e-&lt;port&gt;</code>, ignored by git) and serves that production build with <code>vite preview</code> itself, because the bundle is what ships and the dev server's on-demand module transforms and hot-reload socket flaked the timing tests under load. Set <code>PW_DEV=1</code> to use the dev server instead, for a test being written. Every backend call is mocked inside each test, so it needs neither Postgres nor the Go server. The spec files in <code>frontend/e2e/</code> include phone-width layout (<code>mobile-layout.spec.ts</code>), Markdown rendering (<code>markdown.spec.ts</code>, <code>markdown-dos.spec.ts</code>), long text (<code>long-text.spec.ts</code>, <code>lazy-layout.spec.ts</code>), guest attachments (<code>guest-attach.spec.ts</code>), the after-upgrade wizard (<code>after-upgrade.spec.ts</code>), archive buttons on Admin → Tickets → Categories (<code>categories-archive.spec.ts</code>), the email template editor (<code>email-templates.spec.ts</code>) and the shared select control (<code>select.spec.ts</code>). Install the browsers once with <code>npx playwright install chromium webkit</code> before the first run.</p>
+<p>It starts its own server on port 5183 and fails if something already holds that port, rather than testing the wrong checkout. Running several worktrees at once: give each its own port with <code>PW_PORT=5190 npm run test:e2e</code>. <code>PW_REUSE=1</code> reuses a server already on <code>PW_PORT</code>; use it only if that server is this checkout's.</p>
 
 <h2 id="schema-changes">Schema changes</h2>
 <ol>
-  <li>Add a numbered migration pair to <code>backend/internal/database/migrations/</code> (e.g. <code>000010_foo.up.sql</code> / <code>000010_foo.down.sql</code>). Always write both directions.</li>
+  <li>Add a numbered migration pair to <code>backend/internal/database/migrations/</code> numbered one higher than the highest existing migration (if the highest is <code>000081</code>, write <code>000082_foo.up.sql</code> / <code>000082_foo.down.sql</code>). Always write both directions.</li>
   <li>Add queries to <code>backend/queries/</code>.</li>
   <li>Run <code>sqlc generate</code> from <code>backend/</code>. Review the diff in <code>backend/internal/dbgen/</code>. Never hand-edit that directory.</li>
   <li>Add store methods in <code>backend/internal/database/&lt;feature&gt;store/</code> that call the generated functions.</li>
   <li>Add integration tests before using the new code in domain services or HTTP handlers.</li>
 </ol>
+
+<h2 id="site-openapi">The website's copy of the API description</h2>
+<p><code>docs/api/openapi.yaml</code> in the application repository is the source. The website keeps a byte-identical copy, pinned to an application commit, on its own branch. Nobody copies it by hand: the workflow <code>.github/workflows/site-openapi.yml</code> pushes it to the site branch when the spec changes on the release branch, and again at each release tag. It runs the spec tests first and publishes nothing if they fail.</p>
+<p>Two repository variables (Settings → Secrets and variables → Actions → Variables) say where it writes. If either is unset the workflow does nothing and says so in its run summary:</p>
+<ul>
+  <li><code>SITE_OPENAPI_SOURCE</code>: the branch that feeds the site, for example <code>v1.3.0-beta</code>.</li>
+  <li><code>SITE_OPENAPI_BRANCH</code>: the site branch it commits to, for example <code>v1.3.0-beta-web</code>.</li>
+</ul>
+<p>At the start of each minor version, point both at the new release branch and its site branch. Pushes to any other branch are ignored. A tag counts only if it is <code>v&lt;major&gt;.&lt;minor&gt;.&lt;n&gt;</code> for the line named by <code>SITE_OPENAPI_SOURCE</code> (<code>v1.3.0-beta</code> means <code>v1.3.&lt;n&gt;</code>), with no suffix, and its commit is on that branch, so cut release tags on the release branch. A <code>v1.2.x</code> hotfix tag, a pre-release tag or a tag of the next line is ignored. A tag pins only a commit that descends from the current pin, so a late tag cannot move the site back. The site branch's own <code>scripts/openapi-sync.sh</code> documents the manual fallback (<code>pull</code>, <code>check</code>, <code>stale</code>).</p>
 
 <h2 id="conventions">Code conventions</h2>
 <p>These are the conventions every change is held to. The full text lives in <a href="https://github.com/PubliciaLLC/go-help-desk/blob/main/docs/code-conventions.md">docs/code-conventions.md</a>.</p>
