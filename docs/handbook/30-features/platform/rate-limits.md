@@ -177,6 +177,7 @@ The fixed figures are constants: (src: backend/internal/server/cc_mail.go#ccMail
 16. An address spelled with angle brackets, a quoted local part or padding inside the brackets cannot sign in and spends no account's budget, so no `login_throttled` entry is written for the account it resembles. (test: backend/internal/server/handler_auth_signin_failure_test.go#TestLoginThrottle_VariantsThatCannotSignInAreNeverAudited)
 17. A guest reply refused for its body (blank, over the byte limit, a NUL byte) is `400` and is not counted. (test: backend/internal/server/handler_guest_reply_budget_test.go#TestGuestReply_OwnLinkRefusedBodyIsNotCharged)
 18. `AUTH_RATE_LIMIT_PER_MINUTE=0` turns off the sign-in count and its tarpit, the wrong-current-password count and every `auth:*` per-address budget together, because they share one limiter. (src: backend/internal/config/config.go#Config) (src: backend/internal/ratelimit/ratelimit.go#Limiter.TakeWithLimit)
+    That a limiter whose limit is `0` is off is pinned in general. (test: backend/internal/ratelimit/ratelimit_test.go#TestLimiter) (test: backend/internal/ratelimit/tarpit_test.go#TestTarpit_DoesNothingWhenItShouldNot) That this one setting turns all of the `auth:*` keys off together is not.
     > [!question] No test pins this.
 
 ## Flows
