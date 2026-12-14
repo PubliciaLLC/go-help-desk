@@ -682,7 +682,10 @@ Not applicable: routing raises no event and writes no audit entry.
   (rule 6). (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_StepUpCounts)
 
 > [!question] DESIGN.md "Credential Scopes", the `users` row, says the scope covers "Reading
-> users, and the requester lookup (`GET /users/lookup`, #444)". The code serves
+> users, and the requester lookup (`GET /users/lookup`, #444). **Read only for keys:** keys
+> can't write users, so `users:write` is no longer offered by the catalogue or the pickers (it
+> still parses, so a stored key or a script that names it keeps working, and it opens nothing)".
+> The code serves
 > `GET /api/v1/users/lookup` with class `session` and no API key scope or OAuth client scope
 > (`routePolicy`), and the comment in `ScopesForRole` reads: "No users:read. GET /users/lookup, the
 > one staff-reachable route that needed it (#514), is session-only since #290: keys have no user
