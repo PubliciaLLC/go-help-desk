@@ -29,12 +29,13 @@ async function mockTree(page: Page) {
   await fields('cat-1/types/ty-1/items/it-1/fields', 'item')
 }
 
-// Opens the category, then its type, so all three levels' panels are on screen
-// (an item has fields but no groups, so two Groups panels and three Fields panels).
+// Opens the category, then its type, then its item, so every level's panels are
+// on screen (an item has fields but no groups: two Groups panels, three Fields
+// panels).
 async function expandAll(page: Page) {
-  for (let level = 1; level < 3; level++) {
+  for (let level = 1; level <= 3; level++) {
     await page.getByRole('button', { name: 'Expand' }).first().click()
-    await expect(page.getByTitle('Drag to reorder')).toHaveCount(level + 1)
+    await expect(page.getByTitle('Remove assignment', { exact: true })).toHaveCount(level)
   }
 }
 
