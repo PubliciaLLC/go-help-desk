@@ -4,7 +4,7 @@ type: note
 area: security
 owner_area: security
 status: draft
-verified_at: f214aec8e7221b64a4d263775b059bbeebf9ad4b
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/queries/users.sql
@@ -17,6 +17,10 @@ code_sources:
   - backend/internal/domain/auth/scope.go
   - backend/internal/middleware/auth.go
   - backend/internal/database/migrations/000072_api_keys_owner_cleanup.up.sql
+  - backend/internal/server/handler_admin_credentials.go
+  - backend/internal/server/handler_me_sessions.go
+  - backend/internal/domain/auth/apikey.go
+  - backend/internal/domain/connection/grants.go
 design_sections:
   - "A credential's life follows its owner's (C-03, F5)"
 migrations: ["000072"]
@@ -75,7 +79,8 @@ guard as a feature ([[users-and-user-management]]).
 | `sessions` | deleted by the lifecycle statements | [[data-identity-and-sessions#sessions]] |
 | `oauth_grants`, `oauth_authorization_requests` | deleted by the lifecycle statements | [[data-mcp-connections#oauth_grants]], [[data-mcp-connections#oauth_authorization_requests]] |
 | `oauth_clients` | read on every bearer request | [[data-credentials#oauth_clients]] |
-| `audit_log` | `api_keys_revoked` and a connection revocation entry, in the same transaction | [[data-audit#audit_log]] |
+| `ticket_ccs` | counted (rows naming the account with `staff_grant`) by the role statement for `user.role_changed`; not written | [[data-tickets#ticket_ccs]] |
+| `audit_log` | `api_keys_revoked`, a connection revocation entry and `user.role_changed`, in the same transaction | [[data-audit#audit_log]] |
 
 ## Rules
 
@@ -93,7 +98,10 @@ guard as a feature ([[users-and-user-management]]).
    the account's sessions, connections and pending approvals. In every case where the
    account is found (a real change, or the role it already holds) it deletes each key
    whose scopes are not all within the ceiling, and every key when the ceiling is
-   empty. (src: backend/queries/users.sql:449) (src: backend/internal/domain/user/service.go#Service.SetRole) (test: backend/internal/database/userstore/key_lifecycle_test.go#TestSetRole_DemotionRevokesKeysOutsideTheRole)
+   empty. A role it already holds is no refusal: the service reads the account again
+   and returns success, and no session, connection or approval ends. A real change
+   also writes a `user.role_changed` entry in the same transaction (see Events and
+   audit). (src: backend/queries/users.sql:449) (src: backend/internal/domain/user/service.go#Service.SetRole) (src: backend/internal/database/userstore/userstore.go#Store.SetRoleUnlessLastAdmin) (test: backend/internal/database/userstore/key_lifecycle_test.go#TestSetRole_DemotionRevokesKeysOutsideTheRole) (test: backend/internal/database/userstore/connection_lifecycle_reverse_test.go#TestRoleChange_ToTheSameRoleIsANoOp)
 4. A consequence of rule 3: a demotion from administrator to staff keeps a key that
    holds only staff scopes; a change to the requester role deletes every key, a key
    with no scopes included; a promotion to administrator deletes no key whose scopes
@@ -106,9 +114,13 @@ guard as a feature ([[users-and-user-management]]).
    and panics when it is nil, and the service hands the store a non-nil list (empty
    for a requester), because a NULL array would make the statement delete nothing.
    (src: backend/internal/domain/user/service.go#NewService) (src: backend/internal/domain/auth/scope.go#KeyCeiling) (src: backend/internal/database/userstore/userstore.go#Store.SetRoleUnlessLastAdmin) (test: backend/internal/domain/user/keyrevocation_test.go#TestNewService_RefusesNilCeiling) (test: backend/internal/domain/user/keyrevocation_test.go#TestSetRole_HandsTheStoreTheCeilingOfTheNewRole)
-6. Each statement locks every active administrator row (`FOR UPDATE`, ordered by id)
-   before counting, so two concurrent removals cannot both leave zero
-   administrators; a refusal changes nothing and deletes nothing. (src: backend/queries/users.sql:308) (test: backend/internal/database/userstore/key_lifecycle_test.go#TestSetRole_LastAdminRefusalRevokesNothing) (test: backend/internal/database/userstore/connection_lifecycle_test.go#TestLifecycle_LastAdminRefusalDeletesNothing)
+6. Each statement counts the other active administrators from a CTE that locks every
+   active administrator row (`FOR UPDATE`, ordered by id), so two concurrent removals
+   cannot both leave zero administrators; a refusal changes nothing and deletes
+   nothing. A change to the `admin` role skips the count and is never refused by this
+   guard. The service then names a refusal: `ErrNotFound` for a deleted account,
+   `ErrServiceAccount` for a service account, otherwise `ErrLastAdmin`; the HTTP
+   answers are in [[users-and-user-management]]. (src: backend/internal/domain/user/service.go#Service.refusalFor) (src: backend/queries/users.sql:308) (test: backend/internal/database/userstore/key_lifecycle_test.go#TestSetRole_LastAdminRefusalRevokesNothing) (test: backend/internal/database/userstore/connection_lifecycle_test.go#TestLifecycle_LastAdminRefusalDeletesNothing)
 
 ### The second sweep and the audit entry
 
@@ -120,15 +132,17 @@ guard as a feature ([[users-and-user-management]]).
    other callers pass no key sweep. The connection sweep is skipped when the role
    statement reports no change (`role_changed` false), because then no connection was
    meant to end. The second statement starts after the first holds the account's row, so
-   it sees a key or approval that committed while the first waited. (src: backend/internal/database/userstore/userstore.go#Store.lifecycleWrite) (src: backend/queries/auth.sql:76) (src: backend/queries/users.sql:524) (test: backend/internal/database/authstore/create_key_test.go#TestLifecycleChangeStartingDuringACreate_DeletesTheNewKey)
+   it sees a key or approval that committed while the first waited. (src: backend/internal/database/userstore/userstore.go#Store.lifecycleWrite) (src: backend/queries/auth.sql:76) (src: backend/queries/users.sql:537) (test: backend/internal/database/authstore/create_key_test.go#TestLifecycleChangeStartingDuringACreate_DeletesTheNewKey)
 8. When the two deletes removed at least one key, the same transaction writes an
    `api_keys_revoked` audit entry on the account (`entity_type` `user`) with
    `keys_revoked` (the count) and `key_revocation_reason` (`role_change`, `disabled` or
    `deleted`) and the actor; when connections were removed it writes a connection
    revocation entry with the same reason. A failure to write either entry rolls back
    the whole change. (src: backend/internal/database/userstore/userstore.go#Store.lifecycleWrite) (src: backend/internal/domain/user/connection_reasons.go#ConnReasonRoleChange) (test: backend/internal/database/userstore/key_lifecycle_test.go#TestKeyRevocation_AuditIsInTheSameTransaction) (test: backend/internal/database/userstore/connection_lifecycle_test.go#TestLifecycle_ConnectionRevocationAudited)
-9. The transaction is retried on a deadlock or serialization failure; no row from the
-   first statement means "not applied" and returns no error. (src: backend/internal/database/userstore/userstore.go#Store.lifecycleWrite)
+9. The transaction is retried on a deadlock (`40P01`) or a serialization failure
+   (`40001`), three attempts in all, with a pause of 10 to 50 ms between them; any
+   other error is returned at once. No row from the first statement means "not
+   applied" and returns no error. (src: backend/internal/database/userstore/userstore.go#Store.lifecycleWrite) (src: backend/internal/database/dbretry/dbretry.go#Attempts) (src: backend/internal/database/dbretry/dbretry.go#Pause) (test: backend/internal/database/userstore/deadlock_retry_test.go#TestGuardedWrite_SurvivesADeadlock) (test: backend/internal/database/userstore/deadlock_retry_test.go#TestGuardedWrite_SurvivesTwoDeadlocks)
 10. Enabling an account restores no key, no connection and no session; it is a plain
     update. (src: backend/internal/domain/user/service.go#Service.Enable) (test: backend/internal/database/userstore/key_lifecycle_test.go#TestDisable_RevokesKeys_EnableRestoresNone) (test: backend/internal/database/userstore/connection_lifecycle_test.go#TestLifecycle_ReenableRestoresNothing)
 
@@ -149,10 +163,12 @@ guard as a feature ([[users-and-user-management]]).
 12. `POST /me/sessions/revoke` ends every session of the caller's account, by delete
     and by the security epoch, and leaves API keys and OAuth clients alone; with
     `{"disconnect_apps": true}` it also ends the connections in one transaction or
-    nothing (`500 apps_not_disconnected`). It asks for no fresh proof and writes
-    `sessions_revoked_by_owner`; that audit write is best effort (a failure is logged and
-    the revocation stands), unlike the entries of rule 8, which roll the change back.
-    (src: backend/internal/server/handler_me_sessions.go#Server.handleRevokeMySessions)
+    nothing (`500 apps_not_disconnected`); the connection entry then carries reason
+    `owner_sign_out`. It asks for no fresh proof, answers `204` and expires the
+    caller's cookie, and writes `sessions_revoked_by_owner`; that audit write is best
+    effort (a failure is logged and the revocation stands), unlike the entries of rule
+    8, which roll the change back.
+    (src: backend/internal/server/handler_me_sessions.go#Server.handleRevokeMySessions) (src: backend/internal/domain/connection/grants.go#Service.EndSessionsAndConnections) (test: backend/internal/server/handler_me_sessions_test.go#TestRevokeMySessions_KeysAreUntouched) (test: backend/internal/server/connection_lifecycle_http_test.go#TestSignOutEverywhere_DisconnectAppsBox) (test: backend/internal/server/handler_me_sessions_test.go#TestRevokeMySessions_NeedsNoFreshProof)
 
 ### The key insert
 
@@ -160,37 +176,35 @@ guard as a feature ([[users-and-user-management]]).
     disabled, not deleted, not a service account, not the `user` role and still the
     role the scopes were checked against; when the key is made from a session, the
     creator's row must still have that session's epoch; and the owner must hold fewer
-    than 25 keys, expired ones included. (src: backend/queries/auth.sql:1) (src: backend/internal/database/authstore/authstore.go#Store.createAPIKey) (test: backend/internal/database/authstore/create_key_test.go#TestCreateAPIKey_RefusesAnOwnerWhoCannotHoldOne) (test: backend/internal/database/authstore/create_key_test.go#TestCreateAPIKey_RefusesAKeyCheckedAgainstAnotherRole) (test: backend/internal/database/authstore/create_key_test.go#TestCreateAPIKey_CapAt25)
-14. A refused insert is answered: `409 too_many_keys` "Revoke a key before creating
-    another; an account holds at most 25.", `400 requester_cannot_own_key` "a requester
-    cannot own an API key", `400 user_disabled` "that account is disabled; enable it
-    before issuing it a key", `409 conflict` for a changed role "the account changed (its
-    role, most likely) while the key was being created; try again", `404` for a deleted
-    owner, `409 service_account`, and `401 session_ended` when the creator's session epoch
-    moved. The reason is judged in this order: creator's session, deleted, disabled,
-    service account, requester, a role other than the one the scopes were checked
-    against, then the count. A refusal whose cause has gone by the re-read is `409
-    conflict`, not `too_many_keys`, unless the count itself is at the cap. (src: backend/internal/server/handler_admin_credentials.go#keyCreateError) (src: backend/internal/database/authstore/authstore.go#refusal) (src: backend/internal/server/respond.go#handleError)
+    than 25 keys, expired ones included. The creator's row is read `FOR SHARE` first,
+    then the owner's. The insert is run again when Postgres kills it as a deadlock
+    victim or for a serialization failure (three attempts in all). (src: backend/queries/auth.sql:1) (src: backend/internal/database/authstore/authstore.go#Store.createAPIKey) (test: backend/internal/database/authstore/create_key_deadlock_test.go#TestCreateAPIKeyFromSession_SurvivesADeadlock) (test: backend/internal/database/authstore/create_key_test.go#TestCreateAPIKey_RefusesAnOwnerWhoCannotHoldOne) (test: backend/internal/database/authstore/create_key_test.go#TestCreateAPIKey_RefusesAKeyCheckedAgainstAnotherRole) (test: backend/internal/database/authstore/create_key_test.go#TestCreateAPIKey_CapAt25)
+14. Before the insert, the handler refuses a key for another account, in this order: `404 not_found` for a deleted account, then `400 service_account_cannot_own_key` for a service account, `400 requester_cannot_own_key` for a requester, `400 cannot_issue_for_administrator` for another administrator, and `400 user_disabled` for a disabled account (src: backend/internal/server/handler_admin_credentials.go#Server.handleCreateAPIKey). The insert's own refusals are answered: `409 too_many_keys` "Revoke a key before creating another; an account holds at most 25.", `400 requester_cannot_own_key` "a requester cannot own an API key", `400 user_disabled` "that account is disabled; enable it before issuing it a key", `409 conflict` for a changed role "the account changed (its role, most likely) while the key was being created; try again", `404 not_found` for a deleted or missing owner, `409 service_account` when the insert finds a service account, and `401 session_ended` when the creator's session epoch moved. The reason is judged in this order: creator's session, deleted, disabled, service account, requester, a role other than the one the scopes were checked against, then the count. A refusal whose cause has gone by the re-read is `409 conflict`, not `too_many_keys`, unless the count itself is at the cap. (src: backend/internal/server/handler_admin_credentials.go#keyCreateError) (src: backend/internal/database/authstore/authstore.go#refusal) (src: backend/internal/server/respond.go#handleError) (test: backend/internal/database/authstore/create_key_test.go#TestCreateAPIKey_RefusesAServiceAccount) (test: backend/internal/domain/auth/keyceiling_test.go#TestKeyInsertRefusals_AreToldApartThroughWrapping)
 15. Because the insert holds the owner's row `FOR SHARE`, a disable, delete or role
     change that starts after the insert waits for it and then deletes the new key in
     its own statement or sweep; a create that starts after the change is refused.
     (test: backend/internal/database/authstore/create_key_test.go#TestCreateAPIKey_WaitsForConcurrentLifecycleChange) (test: backend/internal/database/authstore/create_key_test.go#TestLifecycleChangeStartingDuringACreate_DeletesTheNewKey)
 
-> [!question] Two creates at the same instant can both pass the 25-key count. DESIGN.md
-> accepts this as a tidiness cap. (spec: DESIGN.md, section "A credential's life follows its owner's (C-03, F5)")
+Two creates at the same instant can both pass the 25-key count. DESIGN.md accepts this:
+it calls the cap "a tidiness limit, not a boundary." (spec: DESIGN.md, section "A credential's life follows its owner's (C-03, F5)")
 
 ### Checks at request time
 
 16. `APIKeyAuth` attaches no actor for a key that is expired, whose owner is not
     active (disabled or deleted), or whose owner's role has an empty ceiling; the
-    request goes on with no actor. (src: backend/internal/middleware/auth.go#APIKeyAuth) (test: backend/internal/server/stepup_explicit_credential_test.go#TestAPIKeyAuth_RequesterKeyIsRefusedByTheServer)
+    request goes on with no actor. A lookup that fails is not "no key": it is logged
+    and answered `500 internal_error` ("an internal error occurred"), and the handler
+    does not run (see [[authn-overview#Rules]] rule 30). (src: backend/internal/middleware/auth.go#APIKeyAuth) (test: backend/internal/server/stepup_explicit_credential_test.go#TestAPIKeyAuth_RequesterKeyIsRefusedByTheServer) (test: backend/internal/middleware/auth_test.go#TestAPIKeyAuth_ExpiredKey_PassesThrough) (test: backend/internal/middleware/auth_test.go#TestAPIKeyAuth_DisabledUser_AttachesNoActor) (test: backend/internal/middleware/auth_test.go#TestAPIKeyAuth_SoftDeletedUser_AttachesNoActor) (test: backend/internal/middleware/credential_fault_test.go#TestAPIKeyAuth_ALookupFaultIs500)
 17. `BearerAuth` looks the OAuth client up on every request and attaches no actor when
     the client is gone, when the token names a secret version other than the client's
     current one (a token with no version is accepted until it expires), or when the
     client's user is not active or not a service account. It reads the service user's
-    current role, so a role change applies at once. (src: backend/internal/middleware/auth.go#BearerAuth)
+    current role, so a role change applies at once. With no lookup wired it attaches no
+    actor. A lookup that fails is answered `500 internal_error`, as in rule 16. (src: backend/internal/middleware/auth.go#BearerAuth) (test: backend/internal/middleware/auth_test.go#TestBearerAuth_DeletedClient_PassesThrough) (test: backend/internal/middleware/auth_test.go#TestBearerAuth_SecretVersion) (test: backend/internal/middleware/auth_test.go#TestBearerAuth_DisabledOrDeletedServiceUser_PassesThrough) (test: backend/internal/middleware/auth_test.go#TestBearerAuth_ClientPointingAtAPerson_PassesThrough) (test: backend/internal/middleware/auth_test.go#TestBearerAuth_ActorRoleIsTheUsersStoredRole) (test: backend/internal/middleware/auth_test.go#TestBearerAuth_NilLookup_RefusesRatherThanTrusts) (test: backend/internal/middleware/credential_fault_test.go#TestBearerAuth_ALookupFaultIs500)
 18. A webhook made or last re-pointed with an API key pauses when that key is gone, so
-    disabling its owner pauses it, and enabling the owner does not unpause it.
+    disabling its owner pauses it, and enabling the owner does not unpause it. The
+    paused set is judged from the live rows on every call: a hook whose key row is
+    gone, has expired, or whose owner is disabled or deleted. (src: backend/queries/auth.sql:198)
     (test: backend/internal/database/authstore/webhook_owner_disabled_test.go#TestWebhook_PausedWhenOwnerDisabled)
 
 ### Upgrade
@@ -198,9 +212,7 @@ guard as a feature ([[users-and-user-management]]).
 19. Migration 000072 deletes every key whose owner is deleted, disabled or a requester,
     and writes one `api_keys_revoked` entry per affected account with
     `key_revocation_reason` `upgrade` and no actor, in one statement; it does not touch
-    staff keys holding a scope staff are no longer offered. (src: backend/internal/database/migrations/000072_api_keys_owner_cleanup.up.sql:19) (spec: DESIGN.md, section "A credential's life follows its owner's (C-03, F5)")
-
-> [!question] No test was found that runs migration 000072 against seeded data.
+    staff keys holding a scope staff are no longer offered. (src: backend/internal/database/migrations/000072_api_keys_owner_cleanup.up.sql:19) (spec: DESIGN.md, section "A credential's life follows its owner's (C-03, F5)") (test: backend/internal/database/migration_000072_api_keys_owner_cleanup_test.go#TestMigration072_KeyCleanup)
 
 ### The owner's own factor changes
 
@@ -208,20 +220,24 @@ guard as a feature ([[users-and-user-management]]).
     removing one of their own passkeys) take the optional box "Also disconnect connected
     apps" (`disconnect_apps`). A TOTP replacement and an own passkey removal also take the
     optional box "Sign out my other sessions" (`disconnect_other_sessions`). A passkey add
-    refuses that box with `400 bad_request`, and so does a TOTP confirm that is not a
-    replacement: one by a caller that proved no factor, or on an account with no TOTP yet.
-    Both boxes are unticked by default. The passkey routes read them as query parameters
+    answers `400 bad_request` to any request that carries `disconnect_other_sessions`,
+    whatever its value, before the challenge is taken; a TOTP confirm answers `400
+    bad_request` when the box is `true` and the confirm is not a replacement (the
+    caller proved no factor, or the account has no TOTP enabled), before anything is
+    written. Both boxes are unticked by default. The passkey routes read them as query parameters
     (`POST /me/passkeys/register/finish`, `DELETE /me/passkeys/{id}`); the TOTP confirm
     reads them from its JSON body. Which sessions each change ends is in
     [[authn-overview#Rules]] rule 29. The apps box deletes every MCP connection and
-    unspent approval of the account and writes a `connections_revoked` entry with reason
-    `owner_factor_change` and the owner as the actor. On a TOTP confirm and an own passkey
-    removal it runs in the change's own transaction; on a passkey add it runs in a second
-    transaction after the key is stored, and a failure there answers `500` with the key
-    kept. None of these runs `lifecycleWrite` or a key sweep, and no factor change deletes
+    unspent approval of the account and, when any connection went, writes a
+    `connections_revoked` entry with reason `owner_factor_change` and the owner as the
+    actor. On a TOTP confirm and an own passkey removal it runs in the change's own
+    transaction; on a passkey add it runs in a second transaction after the key is
+    stored and the session re-minted, and a failure there answers `500` with the key
+    kept. A passkey add with the apps box on a server built without the connection
+    service is refused `500` before the challenge is taken, and writes nothing. None of these runs `lifecycleWrite` or a key sweep, and no factor change deletes
     an API key. A factor write whose asking session has ended, or has been restricted,
     since its request was authenticated writes nothing and answers `401 session_ended`
-    (the caller check `liveCaller`). (src: backend/internal/database/userstore/factor_change.go#liveCaller) (src: backend/internal/database/userstore/factor_change.go#disconnectApps) (src: backend/internal/domain/connection/grants.go#Service.RevokeAllForFactorChange) (src: backend/internal/server/handler_passkeys.go#Server.handlePasskeyRegisterFinish) (src: backend/internal/domain/user/connection_reasons.go#ConnReasonOwnerFactorChange) (test: backend/internal/database/userstore/factor_change_test.go#TestRemoveOwnPasskey_AppsBoxDisconnectsWithReason) (test: backend/internal/database/userstore/factor_change_test.go#TestSetSessionMFA_FirstFactor_AppsBox) (spec: DESIGN.md, section "Restricted sessions and own factor changes")
+    (the caller check `liveCaller`). (src: backend/internal/database/userstore/factor_change.go#liveCaller) (src: backend/internal/database/userstore/factor_change.go#disconnectApps) (src: backend/internal/domain/connection/grants.go#Service.RevokeAllForFactorChange) (src: backend/internal/server/handler_passkeys.go#Server.handlePasskeyRegisterFinish) (src: backend/internal/server/handler_me.go#Server.handleMFAEnrollConfirm) (src: backend/internal/domain/user/connection_reasons.go#ConnReasonOwnerFactorChange) (test: backend/internal/database/userstore/factor_change_test.go#TestRemoveOwnPasskey_AppsBoxDisconnectsWithReason) (test: backend/internal/database/userstore/factor_change_test.go#TestSetSessionMFA_FirstFactor_AppsBox) (test: backend/internal/server/handler_factor_change_test.go#TestFactorChange_FirstPasskey_AppsBoxEndsTheConnection) (test: backend/internal/server/handler_factor_change_test.go#TestFactorChange_SessionsBoxOnAFirstFactorIs400AndNothingIsWritten) (test: backend/internal/server/handler_factor_change_test.go#TestFactorChange_LaterTOTPAdd_SessionsBoxIs400AndNothingIsWritten) (test: backend/internal/server/handler_factor_change_test.go#TestFactorChange_LaterPasskeyAdd_SessionsBoxIs400AndTheChallengeSurvives) (test: backend/internal/server/handler_passkey_apps_box_test.go#TestPasskeyRegister_AppsBoxWithoutTheConnectionServiceWritesNothing) (test: backend/internal/database/userstore/factor_change_test.go#TestRemoveOwnPasskey_RestrictedCallerRemovesNothing) (test: backend/internal/database/userstore/factor_change_test.go#TestSetSessionMFA_RestrictedCallerReplacesNothing) (spec: DESIGN.md, section "Restricted sessions and own factor changes")
 21. `POST /me/sessions/end-unverified` ends every session of the account that is
     restricted now (it passed MFA but does not prove a factor the account still holds;
     see [[authn-overview#Rules]] rule 27), the caller's own included when it is one, and
@@ -234,7 +250,7 @@ guard as a feature ([[users-and-user-management]]).
     `sessions_revoked_by_owner` (`scope` `restricted`) in the same transaction when a
     session went. A caller whose own session is no longer the account's (it ended after the request was authenticated) gets `401 session_ended` and nothing ends. A failure to end them answers `500 sessions_not_ended` and nothing ends;
     a success answers `200` with `sessions_ended`, `connections_ended` and `signed_out`
-    (whether the caller's own session was one of those ended). (src: backend/internal/database/userstore/factor_change.go#Store.EndRestrictedSessions) (src: backend/internal/server/handler_me_sessions.go#Server.handleEndUnverifiedSessions) (test: backend/internal/database/userstore/end_unverified_test.go#TestEndRestrictedSessions_RestrictedCallerWithAppsBoxEndsNothing) (test: backend/internal/database/userstore/end_unverified_test.go#TestEndRestrictedSessions_NoSecondFactorIsRefusedAndEndsNothing)
+    (whether the caller's own session was one of those ended). (src: backend/internal/database/userstore/factor_change.go#Store.EndRestrictedSessions) (src: backend/internal/server/handler_me_sessions.go#Server.handleEndUnverifiedSessions) (test: backend/internal/database/userstore/end_unverified_test.go#TestEndRestrictedSessions_RestrictedCallerWithAppsBoxEndsNothing) (test: backend/internal/database/userstore/end_unverified_test.go#TestEndRestrictedSessions_NoSecondFactorIsRefusedAndEndsNothing) (test: backend/internal/database/userstore/end_unverified_test.go#TestEndRestrictedSessions_FailureEndsNothing) (test: backend/internal/database/userstore/end_unverified_test.go#TestEndRestrictedSessions_EndedCallerEndsNothing) (test: backend/internal/server/handler_me_end_unverified_test.go#TestEndUnverified_RestrictedCallerWithAppsBoxIs403AndEndsNothing) (test: backend/internal/server/handler_me_end_unverified_test.go#TestEndUnverified_NoSecondFactorIs409AndEndsNothing) (test: backend/internal/server/handler_me_end_unverified_test.go#TestEndUnverified_RestrictedCallerIsEndedAndSignedOut)
 
 ## Edge cases
 
@@ -242,7 +258,8 @@ guard as a feature ([[users-and-user-management]]).
    `settings:write` and `tickets:read,users:read`: the first two stay; two are deleted;
    one entry `keys_revoked: 2`, `role_change`. (test: backend/internal/database/userstore/key_lifecycle_test.go#TestSetRole_DemotionRevokesKeysOutsideTheRole)
 2. Staff set to staff again, holding a `users:read` key from before that scope left
-   staff: no session or connection ends, and the `users:read` key goes. (test: backend/internal/database/userstore/key_lifecycle_test.go#TestSetRole_DemotionRevokesKeysOutsideTheRole)
+   staff: no session or connection ends, no `user.role_changed` entry is written, and
+   the `users:read` key goes. (test: backend/internal/database/userstore/key_lifecycle_test.go#TestSetRole_DemotionRevokesKeysOutsideTheRole) (test: backend/internal/database/userstore/connection_lifecycle_reverse_test.go#TestRoleChange_ToTheSameRoleIsANoOp) (test: backend/internal/database/userstore/role_changed_audit_test.go#TestRoleChange_SameRoleWritesNoEntry)
 3. A role change that deletes no key: no `api_keys_revoked` entry. (test: backend/internal/database/userstore/key_lifecycle_test.go#TestSetRole_DemotionRevokesKeysOutsideTheRole)
 4. Disabling the last active administrator: refused, nothing deleted, no entry.
    (test: backend/internal/database/userstore/connection_lifecycle_test.go#TestLifecycle_LastAdminRefusalDeletesNothing)
@@ -301,39 +318,37 @@ The Disable confirmation on the user page names how many keys go; see
 ## Events and audit
 
 - `api_keys_revoked` on the account, `after` holding `keys_revoked` and
-  `key_revocation_reason` (`role_change`, `disabled`, `deleted`, `password_reset`, or
-  `upgrade` from the migration).
-
-> [!question] DESIGN.md's section "A credential's life follows its owner's (C-03, F5)"
-> lists four values for `key_revocation_reason`: `role_change`, `disabled`, `deleted` and
-> `upgrade`. The code also writes `password_reset` (`#Store.AdminSetPassword`), which
-> DESIGN.md's "Credential Scopes" section records. The note states what the code writes.
+  `key_revocation_reason` (`role_change`, `disabled`, `deleted`, `password_reset` from an administrator's password set with "also revoke API keys", rule 11, or
+  `upgrade` from the migration). (src: backend/internal/database/userstore/userstore.go#Store.AdminSetPassword)
 - A connection revocation entry built by `connection.UserRevokedEntry`: action
   `connections_revoked` on entity type `user`, with `connections_revoked` (the count) and
-  `connection_reason` in `after`; the reasons are those of rule 11, and
+  `connection_reason` in `after`; the reasons here are `role_change`, `disabled` and
+  `deleted` (rules 1 to 3), those of rule 11, `owner_sign_out` from rule 12, and
   `owner_factor_change` from rule 20. See [[mcp-connections]]
-  and [[audit]]. (src: backend/internal/domain/connection/entries.go#UserRevokedEntry)
+  and [[audit]]. (src: backend/internal/domain/connection/entries.go#UserRevokedEntry) (src: backend/internal/domain/user/connection_reasons.go#ConnReasonRoleChange)
+- `user.role_changed` on the account for a role change that applied (rule 3), written
+  in the change's transaction, so a failure to write it rolls the change back: the
+  actor, `before` `{"role": <old>}`, and `after` with `role`, `cc_grants_widened` and
+  `cc_grants_narrowed`, the number of the account's copy rows with a staff grant whose
+  tier moved because the role crossed the staff line (staff and administrator on one
+  side, requester on the other); a move between staff and administrator counts zero.
+  The role it already holds writes no entry. Copy rows are [[copy-recipients]].
+  (src: backend/internal/database/userstore/userstore.go#Store.writeRoleChanged) (test: backend/internal/database/userstore/role_changed_audit_test.go#TestRoleChange_WritesOneEntryWithBeforeAndAfter) (test: backend/internal/database/userstore/role_changed_audit_test.go#TestRoleChange_CountsWidenedAndNarrowed)
 - `sessions_revoked_by_owner` from `POST /me/sessions/revoke`, and (written in the
   change's transaction) from `POST /me/sessions/end-unverified` (`scope` `restricted`)
   and the owner's factor changes (`scope` `first_factor` or `other`); see rules 20 and 21.
 
 ## Security notes
 
-- The one key that survives by design: a key created in the narrow window of a change
-  to a role that still covers its scopes; it belongs to a person who still holds that
-  role. (spec: DESIGN.md, section "A credential's life follows its owner's (C-03, F5)")
+- On a change to a role with a non-empty ceiling, a key whose scopes all fit that
+  ceiling survives; it belongs to a person who still holds that role. A change to the
+  requester role deletes every key (rules 3 and 4). (spec: DESIGN.md, section "A credential's life follows its owner's (C-03, F5)")
 - Revoking rather than leaving keys inert means a re-enabled account does not get back a
   key it held when it was disabled or deleted; a key made after it is enabled again is
   not affected by these statements. (spec: DESIGN.md, section "A credential's life follows its owner's (C-03, F5)")
 - Decision record: [[adr-0009-credentials-follow-owner]]; the epoch is
   [[adr-0007-security-epoch]].
 
-> [!question] [[adr-0009-credentials-follow-owner]] says in its first bullet that on a
-> change to the requester role "a key with no scopes stays", and that keys go "only when
-> the role really changes", which rule 3 contradicts for a key outside the ceiling on a
-> re-request of the same role. The statement deletes every key when the ceiling is empty,
-> and the "staff to requester" subtest of `TestSetRole_DemotionRevokesKeysOutsideTheRole`
-> deletes a key with no scopes. The ADR's own later bullet agrees with the code. (src: backend/queries/users.sql:449)
 
 ## Tests that pin it
 
@@ -360,4 +375,4 @@ The Disable confirmation on the user page names how many keys go; see
 
 ## Open questions
 
-> [!question] See the callouts under rules 15 and 19 and under Security notes.
+None open.
