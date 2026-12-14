@@ -2690,7 +2690,7 @@ func TestListTicketCannedResponses_TypeScopeFiltering(t *testing.T) {
 // origin, and the ceremonies are not exercised here — the handlers that are
 // have their own tests.
 func testPasskeys(q *dbgen.Queries) (*webauthn.Service, webauthn.Store) {
-	svc, err := webauthn.NewService("https://help.test.local", "Go Help Desk", nil)
+	svc, err := webauthn.NewService("https://help.test.local", "Go Help Desk")
 	if err != nil {
 		panic("configuring test passkeys: " + err.Error())
 	}
