@@ -1353,6 +1353,8 @@ func (s *Server) buildSAMLMiddleware(ctx context.Context, c samlSettings, load s
 	if buildErr != nil {
 		return false, nil, false, buildErr
 	}
+	// Every refusal is one short log line, never the response (F10).
+	mw.OnError = logSAMLRefusals(mw.OnError)
 	// Single-use assertions (#618). s.sessions is read at call time, not
 	// captured, so the handler follows whatever store the server holds.
 	mw.AssertionHandler = samlAssertionSpender{spend: func(ctx context.Context, key string) (bool, error) {

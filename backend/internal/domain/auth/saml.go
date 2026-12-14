@@ -242,7 +242,8 @@ const statusInvalidNameIDPolicy = "urn:oasis:names:tc:SAML:2.0:status:InvalidNam
 // issue a persistent NameID answers the request with a status error, which the
 // library reports as a bare 403 page that tells the person nothing. That one
 // case is sent to the login page with a code it has a message for; every
-// other failure keeps the library's handler (a 403 and a log line).
+// other failure is a plain 403; the server package logs the refusal, with a
+// short reason and never the response.
 //
 // What this does and does not prove. The library has checked the response's
 // destination, InResponseTo, issue time and issuer before it looks at the
@@ -262,7 +263,7 @@ func onACSError(w http.ResponseWriter, r *http.Request, err error) {
 		http.Redirect(w, r, "/login?error=saml_nameid_format", http.StatusSeeOther)
 		return
 	}
-	samlsp.DefaultOnError(w, r, err)
+	http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
 }
 
 // refusesNameIDPolicy reports whether a response's status carries the nested

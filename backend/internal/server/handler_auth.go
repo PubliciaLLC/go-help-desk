@@ -554,6 +554,11 @@ func (s *Server) handleSAMLLogin(w http.ResponseWriter, r *http.Request) {
 // was started as a re-authentication.
 const samlReauthQuery = "reauth=1"
 
+// maxSAMLACSBody caps what the ACS reads. A real response, even signed and
+// encrypted with a certificate chain, is tens of KiB; the route is
+// unauthenticated and exempt from the origin guard.
+const maxSAMLACSBody = 256 << 10
+
 // POST /api/v1/auth/saml/acs — assertion consumer service.
 func (s *Server) handleSAMLACS(w http.ResponseWriter, r *http.Request) {
 	mw := s.samlHTTP()
@@ -561,6 +566,7 @@ func (s *Server) handleSAMLACS(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusServiceUnavailable, "saml_not_configured", "SAML is not configured")
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxSAMLACSBody)
 	mw.ServeHTTP(w, r)
 }
 
