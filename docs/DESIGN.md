@@ -195,14 +195,14 @@ signed-in requester saw Category and Type on the form but could read every
 active item through the API; a guest saw the Category on the form but could read
 every active type and item through the API. Three independent switches decide
 what a caller who is not staff may see of the tree, **everywhere**: the forms,
-the API, MCP and the tickets a requester reads back. All three are **off by
-default, an upgraded install included**, so on an upgrade the Item disappears
-from what a requester reads and the guest lists close until an administrator
-turns them on. (The Type is not a switch for registered users: they always see
+the API, MCP and the tickets a requester reads back. All three are **off on
+a fresh install and on after an upgrade from 1.2** (migration 000082), so an
+upgraded install keeps serving what 1.2 served, and only the new selectors are
+new; an administrator turns a switch off to hide a level. (The Type is not a switch for registered users: they always see
 it.)
 
 - **The three settings** (rows of the `settings` table, booleans, read with
-  `admin.Service.GetBool`, so an absent row reads `false`):
+  `admin.Service.GetBool`, so an absent row reads `false` (a fresh install; 000082 stores `true` on an upgrade)):
 
   | Key | Label | Where |
   |---|---|---|
@@ -211,21 +211,22 @@ it.)
   | `guests_show_items` | **Show Items to guests** | the same page, under **Show Types to guests** |
 
   The labels are the toggles' labels and accessible names. Help text, verbatim.
-  Users: "Show signed-in requesters the Item under each Type: an Item selector on the new-ticket page and the Item on their tickets, with the same description and custom fields staff get. Off by default: requesters see Category and Type only, and neither the Item nor the values of fields only an Item supplies are sent to them (not on their tickets, not in lists or filters, not over MCP), and staff assign it afterwards." Guest Types: "Show guests a Type selector under Category on the
-  guest form, with the same descriptions. Off by default: guests choose a
+  Users: "Show signed-in requesters the Item under each Type: an Item selector on the new-ticket page and the Item on their tickets, with the same description and custom fields staff get. Off on a new installation, and on after an upgrade from 1.2, which showed requesters the Item. While off, requesters see Category and Type only, and neither the Item nor the values of fields only an Item supplies are sent to them (not on their tickets, not in lists or filters, not over MCP), and staff assign it afterwards." Guest Types: "Show guests a Type selector under Category on the
+  guest form, with the same descriptions. Off on a new installation, and on after an upgrade from 1.2, whose API served every type to anyone. While off, guests choose a
   Category only. It only takes effect while guest submission is on, and it makes
   the names and descriptions of every active type public to anyone who can open
-  the form." Guest Items: "Show guests an Item selector under Type on the guest form. Needs guest submission on and Show Types to guests, and makes the names and descriptions of every active item public too. This is separate from Show Items to registered users: with this on and that off, a registered user can sign out and read the item list." The two guest switches are **dependent**, like
+  the form." Guest Items: "Show guests an Item selector under Type on the guest form. Off on a new installation, and on after an upgrade from 1.2. Needs guest submission on and Show Types to guests, and makes the names and descriptions of every active item public too. This is separate from Show Items to registered users: with this on and that off, a registered user can sign out and read the item list." The two guest switches are **dependent**, like
   **Guests may attach files** is on guest submission: the toggle for Types is
   unavailable while guest submission is off and the one for Items while Types is
   off (the stored values are kept), and the **server computes the effective
   values** and ignores an inconsistent stored combination (Items on, Types off
   is Items off). They are independent of the registered-user switch.
-- **No migration.** An absent row reads `false`, which is the default wanted on
-  a fresh install and an upgraded one alike; no seed row is written, so there is
-  nothing to renumber and nothing for the upgrade to get wrong. A test pins that
-  a database migrated to head has none of the rows and that all three read
-  `false` there. All three are in `KnownKeys`.
+- **Upgrade keeps 1.2 (000082).** It stores `true` for the three keys when a
+  non-service user exists at migration (the 000052 rule). A fresh install
+  migrates with no users and has no rows, so it reads `false`. ON CONFLICT DO
+  NOTHING keeps a value already saved on a beta. The down does nothing. Tests:
+  `TestMigration082_*`, and `TestCTIChoice_AbsentMeansOff` for the fresh
+  install. All three are in `KnownKeys`.
 - **Settings API.** The keys are accepted by `PATCH /admin/settings` and
   returned by `GET /admin/settings` once saved (absent before; the page reads
   absent as `false`). A value that is not a JSON boolean is a `400`, null
@@ -325,9 +326,10 @@ it.)
   and read the item list as a guest. The three switches are independent; only the
   guest Items one depends on the guest Types one and on guest submission.
 - **No post-upgrade wizard step.** Rejected: a step offering the three switches
-  to an administrator of an upgraded install. The safe default is off and there is
-  nothing to choose until a deployment wants the levels shown; the upgrade notes
-  and the settings pages say where they are, as #676 decided for its setting.
+  to an administrator of an upgraded install. An upgrade keeps 1.2's exposure and
+  nothing needs choosing to keep working; the upgrade notes say how to turn a
+  level off, and the settings pages say where they are, as #676 decided for its
+  setting.
 - **Creating a ticket, level not visible.** `POST /tickets` and MCP `create_ticket`
   from a requester file without `item_id` while Items is not visible, with a
   `not_offered` warning (and check `type_id` as they always did); `POST /guest/tickets` ignores `type_id` and `item_id` as unknown
@@ -5089,7 +5091,7 @@ in 1.2.0.
   - **One migration.** 000054 adds `attachments.uploaded_by_guest BOOLEAN NOT NULL DEFAULT false`, so the cap can count only guest uploads (nothing recorded who uploaded a file). The settings themselves are rows read with defaults and need none; files guests attached before the upgrade are not counted.
   - **Where the control is.** The guest ticket page (`/g`) shows **Add files** on an open ticket when `GET /site` says `guest_attachments_enabled`, with the effective per-file limit in `guest_attachment_max_bytes` (the lower of the two figures, so the page never promises more than the server takes). Files go up one after another as they are chosen, to `POST /guest/attachments` with the `Authorization: Guest` header; there is no draft, because a guest's attachment belongs to the ticket and not to a reply. The server's own reason is shown for a refusal. There is no control on the submission page (`/submit`): the link that identifies the ticket is emailed after the ticket exists, so a guest attaches from that link. The page does not list the guest's uploads (the guest read has no attachment list) and renders none of their content; attachments stay download-only.
 - Unauthenticated users submit a ticket at `/submit` and receive a **tracking number**
-- Guest ticket form collects: **name** (required), **email** (required), **phone** (optional), subject, description, and category (active only). **No type or item, unless an administrator turns on Show Types to guests and Show Items to guests** (`guests_show_types`, `guests_show_items`, off by default, upgrades included; see Ticket Classification → Which levels of the tree a caller sees), in which case the form shows Category, then Type, then Item (an Item only with Types) with the cascade the new-ticket page has. The chosen row's description (the item's, else the type's, else the category's) is shown beneath the selectors (see Ticket Classification → Descriptions); it is public to anyone who can open the form, and the description of every active type is public only while Show Types to guests is on, and of every active item only while Show Items to guests is on too
+- Guest ticket form collects: **name** (required), **email** (required), **phone** (optional), subject, description, and category (active only). **No type or item, unless an administrator turns on Show Types to guests and Show Items to guests** (`guests_show_types`, `guests_show_items`, off on a fresh install, on after an upgrade from 1.2; see Ticket Classification → Which levels of the tree a caller sees), in which case the form shows Category, then Type, then Item (an Item only with Types) with the cascade the new-ticket page has. The chosen row's description (the item's, else the type's, else the category's) is shown beneath the selectors (see Ticket Classification → Descriptions); it is public to anyone who can open the form, and the description of every active type is public only while Show Types to guests is on, and of every active item only while Show Items to guests is on too
 - The tracking number can be referenced when following up with the help desk by phone or email
 - No account creation required
 
