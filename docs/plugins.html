@@ -148,7 +148,7 @@
     <tr>
       <td><code>PATCH /api/v1/admin/plugins/{id}</code></td>
       <td>404</td>
-      <td><code>not_found</code> for every id, because no plugin is registered. The route is meant to enable or disable a plugin.</td>
+      <td><code>not_found</code> for every id (given a JSON body such as <code>{"enabled": true}</code>), because no plugin is registered. The route is meant to enable or disable a plugin.</td>
     </tr>
     <tr>
       <td><code>DELETE /api/v1/admin/plugins/{id}</code></td>
