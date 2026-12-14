@@ -190,3 +190,28 @@ func TestCCLink_SwitchOffIs403WithWords(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, got.status, string(got.raw))
 	require.Equal(t, "forbidden", ccLinkCode(t, got.raw))
 }
+
+// A signed-in copy that cannot see the ticket does not learn it from the link:
+// the answer in Off is the generic 404, byte for byte, and it comes back when
+// the position reaches the ticket again (DESIGN: "that account can still see
+// the ticket as a CC").
+func TestCCLink_OutOfReachIsTheGeneric404(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	tk, acct, raw := convertedCCLink(t, h, "out-of-reach-copy@test.local")
+	s := verifiedSession(t, h, acct.ID, user.RoleUser)
+
+	generic := postCCLink(t, s, uuid.NewString())
+	require.Equal(t, http.StatusNotFound, generic.status, string(generic.raw))
+
+	setGuestPosition(t, h, posOff)
+	got := postCCLink(t, s, raw)
+	require.Equal(t, generic.status, got.status, string(got.raw))
+	require.Equal(t, string(generic.raw), string(got.raw))
+	require.Equal(t, "not_found", ccLinkCode(t, got.raw))
+
+	setGuestPosition(t, h, posCopyOnly)
+	got = postCCLink(t, s, raw)
+	require.Equal(t, http.StatusOK, got.status, string(got.raw))
+	require.JSONEq(t, `{"ticket_id":"`+tk.String()+`"}`, string(got.raw))
+}

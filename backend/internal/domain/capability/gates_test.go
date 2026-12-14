@@ -317,6 +317,7 @@ func TestProfiles_CopyProfilesOpenTheirSwitches(t *testing.T) {
 		{"cc_uploads_off", "ticket_cc_enabled", capability.CC, true},
 		{"cc_scope_on", "ticket_cc_enabled", capability.Staff, true},
 		{"cc_scope_on", "ticket_scope_enforced", capability.Staff, true},
+		{"cc_scope_on", "guest_cc_enabled", capability.Guest, true},
 		{"cc_scope_on", "guest_submission_enabled", capability.Guest, false},
 		{capability.BaseProfile, "ticket_cc_enabled", capability.Staff, false},
 	}

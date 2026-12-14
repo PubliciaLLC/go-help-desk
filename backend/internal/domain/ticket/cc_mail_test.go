@@ -54,20 +54,30 @@ func TestCCMail_DeletedOrDisabledSkipped(t *testing.T) {
 	}
 }
 
-func TestCCMail_PositionOffPausesEmailOnly(t *testing.T) {
-	email := copyRow(false, "requester", true, false)
-	_, ok := ticket.DecideCopyMail(email, nil, false, "")
-	require.False(t, ok, "an email-only copy is paused while the position does not reach it")
-
-	got, ok := ticket.DecideCopyMail(email, nil, true, "")
-	require.True(t, ok)
-	require.True(t, got.Own, "an email-only copy is mailed its own link")
-	require.Equal(t, "copy@example.test", got.Email)
-
-	// A linked copy is not paused by the guest position.
+func TestCCMail_PositionPausesEveryCopy(t *testing.T) {
 	acct := &user.User{ID: uuid.New(), Email: "a@example.test", Role: user.RoleUser}
-	_, ok = ticket.DecideCopyMail(copyRow(true, "requester", true, false), acct, false, "")
-	require.True(t, ok, "a linked copy's mail does not depend on the guest position")
+	cases := []struct {
+		name    string
+		row     ticket.CCRecord
+		account *user.User
+		reaches bool
+		want    bool
+		own     bool
+	}{
+		{"email-only, does not reach", copyRow(false, "requester", true, false), nil, false, false, false},
+		{"email-only, reaches", copyRow(false, "requester", true, false), nil, true, true, true},
+		{"linked account, does not reach", copyRow(true, "requester", true, false), acct, false, false, false},
+		{"linked account, reaches", copyRow(true, "requester", true, false), acct, true, true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := ticket.DecideCopyMail(tc.row, tc.account, tc.reaches, "")
+			require.Equal(t, tc.want, ok)
+			if tc.want {
+				require.Equal(t, tc.own, got.Own, "an email-only copy is mailed its own link; a linked one signs in")
+			}
+		})
+	}
 }
 
 func TestCCMail_Dedupe(t *testing.T) {

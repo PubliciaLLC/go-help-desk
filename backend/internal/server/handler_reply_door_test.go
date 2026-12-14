@@ -551,7 +551,7 @@ func TestDoors_ACopyReachedUnshapedIsStillACopy(t *testing.T) {
 	tk := copiedStaffTicket(t, h)
 	unshaped := h.viewerOfRole(viewer.Staff, viewer.ViaMCP)
 	unshaped.Scope = viewer.Scope{Enforced: true}
-	unshaped.TicketCCEnabled = true
+	unshaped.CopyReach = viewer.CopyReachAll
 
 	t.Run("an internal note is refused and nothing is written", func(t *testing.T) {
 		_, err := h.srv.AddReply(ctx, unshaped, tk, ticket.ReplyRequest{Body: "PROBE-NOTE", Format: ticket.TextFormatPlain, Internal: true})
