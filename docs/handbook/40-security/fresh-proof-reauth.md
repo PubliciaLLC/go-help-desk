@@ -49,8 +49,8 @@ general ([[oidc]], [[saml]]); the settings that are step-up keys ([[settings-key
 
 - [[glossary#Fresh proof]]: `ProvedAt` no older than 15 minutes.
 - [[glossary#Step-up]]: a route or body that asks for a fresh proof.
-- [[glossary#Machine credential]]: always refused by the rule, with
-  `403 session_required`.
+- [[glossary#Machine credential]]: always refused by the rule when it reaches
+  it, with `403 session_required`; rule 11 says which earlier checks answer first.
 - [[glossary#SSO]]: a sign-in through OIDC or SAML; it can also answer a
   re-authentication.
 
@@ -136,10 +136,20 @@ general ([[oidc]], [[saml]]); the settings that are step-up keys ([[settings-key
     a session whose proof is 30 minutes old (twice `RecentAuthWindow`); it fails an
     `always` row whose route does not refuse that session with `403 reauth_required`,
     and any other row whose route does. (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_StepUpCounts) (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_EveryMachineRouteIsListed) (test: backend/internal/server/stepup_probe_test.go#TestProbeRoute_MeasuresStepUp)
-11. An always-ask route answers a machine credential `403 session_required`. Every one of
-    them also carries `DenyMachineCredentials` (on the route line or on its group),
-    and `RequireRecentAuth` refuses a machine credential by itself, so a route
-    wrongly opened to keys still fails closed. (src: backend/internal/middleware/reauth.go#RequireRecentAuth) (test: backend/internal/server/route_rules_test.go#TestRoutes_AlwaysAskRoutesTellAKeyItNeedsASession)
+11. An always-ask route answers an API key that reaches it `403 session_required`, never
+    `reauth_required`. Every one of them also carries `DenyMachineCredentials` (on the
+    route line or on its group), and `RequireRecentAuth` refuses a machine credential by
+    itself, so a route wrongly opened to keys still fails closed. Checks that run earlier
+    answer first. On the fourteen `/admin/...` always-ask routes the admin router's
+    `RequireRole(user.RoleAdmin)` is the router's first middleware, so an API key whose owner is
+    not an administrator, and every OAuth client (it acts as a `staff` or `user` service
+    user), get `403 forbidden` ("insufficient permissions"); where the route sits in a
+    `RequireResource` group, an administrator's key without that resource's scope gets
+    `403 insufficient_scope`. On the other seven (`POST /connect/approve`, the five `/me` factor
+    routes and `POST /me/api-keys`) an API key and an OAuth client token both get
+    `403 session_required`. A connection token reaches no `/api` route and gets the
+    answer a request with no credential gets (`401`). The cited key test uses an
+    administrator's key with every scope. (src: backend/internal/middleware/reauth.go#RequireRecentAuth) (src: backend/internal/server/routes.go#Server.adminRouter) (src: backend/internal/middleware/auth.go#RequireRole) (test: backend/internal/server/route_rules_test.go#TestRoutes_AlwaysAskRoutesTellAKeyItNeedsASession) (test: backend/internal/server/handler_apikey_keys_cannot_make_keys_test.go#TestAdminCreateAPIKey_NoMachineCredentialCanCreateAnyKey) (test: backend/internal/server/mcp_connection_test.go#TestConnectionToken_RefusedOnEveryAPIRoute)
 
 ### Routes that ask for some bodies
 
@@ -397,7 +407,7 @@ their own entries; see [[audit]].
 - [ ] C9 [[adr-0010-fresh-proof-for-credentials]] linked
 - [ ] C10 open questions flagged
 - [ ] C11 windows, setters, routes and refusal codes stated here
-- [ ] A rebuild answers: a 16-minute-old proof gets `403 reauth_required`; a key gets `403 session_required`; enrolment does not refresh the proof; `?reauth=1` with a stale provider time is refused and the session kept
+- [ ] A rebuild answers: a 16-minute-old proof gets `403 reauth_required`; an administrator's key gets `403 session_required`; enrolment does not refresh the proof; `?reauth=1` with a stale provider time is refused and the session kept
 
 ## Open questions
 
