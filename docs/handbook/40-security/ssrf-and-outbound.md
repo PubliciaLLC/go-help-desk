@@ -82,8 +82,22 @@ connections ([[secrets-and-crypto]]).
    `0.0.0.0/8`, `2002::/16`, `2001::/32`, `64:ff9b:1::/48`, `::/96`, `fec0::/10`,
    `100::/64`, `2001:db8::/32`, `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`,
    `192.88.99.0/24`), or multicast or interface-local multicast. An IPv4-mapped IPv6
-   address that passed every check is unwrapped and checked again as IPv4. The 17 are
-   counted from `extraInternalRanges`. (src: backend/internal/safehttp/safehttp.go#checkIP) (src: backend/internal/safehttp/safehttp.go#extraInternalRanges) (spec: DESIGN.md, section "Other protections") (test: backend/internal/safehttp/safehttp_test.go#TestCheckIP_RefusesInternalAddresses) (test: backend/internal/safehttp/safehttp_ranges_test.go#TestCheckIP_RefusesTheC15Ranges)
+   address is judged as its IPv4 address: the standard checks (`IsLoopback`,
+   `IsPrivate` and the rest) and the range test (`IPNet.Contains`) convert it
+   themselves with `To4`. The function's own re-check of a mapped address
+   (`ip.To4() != nil && !ip.Equal(v4)`) never runs, because `net.IP.Equal` treats the
+   two forms as equal (the callout below this rule). The 17 are counted from
+   `extraInternalRanges`. (src: backend/internal/safehttp/safehttp.go#checkIP) (src: backend/internal/safehttp/safehttp.go#extraInternalRanges) (spec: DESIGN.md, section "Other protections") (test: backend/internal/safehttp/safehttp_test.go#TestCheckIP_RefusesInternalAddresses) (test: backend/internal/safehttp/safehttp_ranges_test.go#TestCheckIP_RefusesTheC15Ranges)
+
+> [!question] The comment above the re-check in `checkIP` says: "IPv6 unique-local
+> (fc00::/7) is the v6 equivalent of a private range and IsPrivate covers it, but
+> IPv4-mapped v6 addresses arrive as 16 bytes and have to be unwrapped first or every
+> check above silently misses." The code runs every check above on the 16-byte form
+> and they match it (`::ffff:127.0.0.1` is loopback, `::ffff:10.0.0.1` is private,
+> `::ffff:100.64.0.1` is inside `100.64.0.0/10`), and the unwrap below the comment,
+> `if v4 := ip.To4(); v4 != nil && !ip.Equal(v4)`, is never true, because
+> `net.IP.Equal` reports a mapped address equal to its IPv4 form. (src: backend/internal/safehttp/safehttp.go#checkIP)
+
 4. Every address refusal wraps `ErrBlockedAddress` ("refusing to connect"), so a caller
    can tell it from a network failure. The message is `refusing to connect to <kind>
    address <ip>`, where the kind is `loopback`, `private`, `link-local`, `unspecified`,
@@ -186,7 +200,12 @@ connections ([[secrets-and-crypto]]).
 > the OIDC issuer are all fetched by the server from a URL someone typed into an admin
 > form. Without a guard that is a request forgery primitive: the app container can reach
 > the database, the antivirus daemon, the Docker host and cloud metadata endpoints, none
-> of which are reachable from outside." The comment in `fetchIdPMetadata` says: "NOT
+> of which are reachable from outside. The check lives in the dialer rather than in
+> URL parsing on purpose. Checking the string catches "http://127.0.0.1" and nothing
+> else: a DNS name that resolves to a private address defeats it, so does a redirect to
+> one, and so does a name that resolves differently on the second lookup than the first
+> (DNS rebinding). Vetting the IP at the moment of connection catches all three,
+> because every one of them has to dial eventually." The comment in `fetchIdPMetadata` says: "NOT
 > address-guarded, deliberately: a self-hosted deployment commonly runs its IdP on the
 > same private network, so refusing private addresses here would break a normal
 > topology on upgrade. The exposure is bounded instead by the timeout and by not echoing
@@ -317,5 +336,6 @@ Not applicable here: webhook delivery results are recorded by the webhook featur
 
 ## Open questions
 
+- The comment in `checkIP` says the checks miss an IPv4-mapped address unless it is unwrapped; the checks match it and the unwrap never runs (the callout after rule 3).
 - The `safehttp` package comment and the SAML fetch comment disagree on whether SAML and OIDC are fetched through the guard (the callout after rule 17).
 - Rule 7: no test builds the production webhook dispatcher and sees a delivery refused by the guard; the tests inject the client.
