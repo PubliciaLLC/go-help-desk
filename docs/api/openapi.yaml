@@ -104,7 +104,7 @@ info:
       message names both origins ("This request came from X, but this help desk is
       configured as Y"): when Y is not the address in the browser, the administrator
       must set BASE_URL. A request with neither header (curl, a script, an SDK) is not
-      affected. The identity provider's POST to /auth/saml/acs is outside the check.
+      affected. The identity provider's POSTs to /auth/saml/acs and /auth/saml/slo are outside the check.
     - Every write (any method but GET, HEAD and OPTIONS) by a signed-in caller counts
       against one of two budgets per account: user:<id>:session for a browser session
       and user:<id>:machine for every API key, OAuth client and MCP connection of the account
@@ -1335,12 +1335,13 @@ paths:
         provider posts the signed SAMLResponse and the RelayState it was given. On
         success the server sets a short-lived hand-over cookie and redirects to
         the URL the sign-in began at, normally /api/v1/auth/saml/complete, which
-        turns the hand-over into a session. A response that does not verify, an
-        IdP-initiated response (this server does not accept one) and any other
-        refusal are answered 403 with the plain body Forbidden, with one
-        exception: a status error of InvalidNameIDPolicy (the provider cannot
-        issue the persistent NameID this server asks for) is a 303 redirect to
-        /login?error=saml_nameid_format. Answers 503 when SAML is not configured.
+        turns the hand-over into a session. Every refusal (a response that does
+        not verify, an IdP-initiated response, a missing tracking cookie, a
+        replayed assertion) is a 303 redirect to /login?error=saml_refused; a
+        status error of InvalidNameIDPolicy (the provider cannot issue the
+        persistent NameID this server asks for) is a 303 to
+        /login?error=saml_nameid_format. The reason is in the server log, never
+        in the answer. Answers 503 when SAML is not configured.
       tags: ['Single sign-on']
       x-ghd-handler: handleSAMLACS
       security: []
@@ -1367,16 +1368,10 @@ paths:
               schema:
                 type: string
         '303':
-          description: The identity provider answered with InvalidNameIDPolicy (it cannot issue a persistent NameID). Redirects to /login?error=saml_nameid_format.
+          description: The response was refused. Redirects to /login?error=saml_nameid_format when the identity provider answered with InvalidNameIDPolicy (it cannot issue a persistent NameID), otherwise to /login?error=saml_refused.
           headers:
             Location:
-              description: /login?error=saml_nameid_format.
-              schema:
-                type: string
-        '403':
-          description: The assertion did not verify, or the sign-in was not started by this server. Plain text body Forbidden.
-          content:
-            text/plain:
+              description: /login?error=saml_nameid_format or /login?error=saml_refused.
               schema:
                 type: string
         '503':
@@ -1496,8 +1491,9 @@ paths:
       summary: Fetch this server's SAML service provider metadata.
       description: >-
         The XML an identity provider needs to trust this server. An administrator
-        gives this URL to the identity provider. Answers 503 when SAML is not
-        configured.
+        gives this URL to the identity provider. It advertises one assertion
+        consumer service (HTTP-POST) and no single logout service. Answers 503
+        when SAML is not configured.
       tags: ['Single sign-on']
       x-ghd-handler: handleSAMLMetadata
       security: []
@@ -1513,6 +1509,27 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/auth/saml/slo:
+    post:
+      operationId: samlSlo
+      summary: Landing for a single-logout request.
+      description: >-
+        Single logout is not supported and the SP metadata does not advertise it.
+        An identity provider registered from older metadata may still post a
+        LogoutRequest here; it is not read, no session is ended, and the browser
+        is redirected to /login?error=saml_logout_unsupported. Outside the origin
+        check, like the ACS.
+      tags: ['Single sign-on']
+      x-ghd-handler: handleSAMLSLO
+      security: []
+      responses:
+        '303':
+          description: Redirects to /login?error=saml_logout_unsupported.
+          headers:
+            Location:
+              description: /login?error=saml_logout_unsupported.
+              schema:
+                type: string
   /api/v1/auth/signup:
     post:
       operationId: signup
