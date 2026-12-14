@@ -325,7 +325,8 @@ func TestCopyBudget_TheSignedInAndLinkRepliesShareOneBudget(t *testing.T) {
 	requireOneRow(t, h, "cc-reply:"+cc.String(), 22)
 }
 
-// Staff and the requester are not charged the copy budget.
+// Staff and the requester are not charged the copy budget. The requester has a
+// budget of its own instead, requester-reply (#558): 20 an hour on the ticket.
 func TestCopyBudget_StaffAndTheRequesterAreNotCharged(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
@@ -335,13 +336,16 @@ func TestCopyBudget_StaffAndTheRequesterAreNotCharged(t *testing.T) {
 	path := "/api/v1/tickets/" + tk.ID.String() + "/replies"
 
 	for i := range 21 {
-		res, b := requester.send(t, http.MethodPost, path, map[string]any{"body": fmt.Sprintf("req %d", i)})
-		require.Equal(t, http.StatusCreated, res.StatusCode, "requester reply %d: %s", i, b)
-		res = h.doAsAdmin(t, http.MethodPost, path, map[string]any{"body": fmt.Sprintf("staff %d", i)})
+		res := h.doAsAdmin(t, http.MethodPost, path, map[string]any{"body": fmt.Sprintf("staff %d", i)})
 		res.Body.Close()
 		require.Equal(t, http.StatusCreated, res.StatusCode, "staff reply %d", i)
 	}
+	for i := range 20 {
+		res, b := requester.send(t, http.MethodPost, path, map[string]any{"body": fmt.Sprintf("req %d", i)})
+		require.Equal(t, http.StatusCreated, res.StatusCode, "requester reply %d: %s", i, b)
+	}
 	require.Empty(t, rateRows(t, h, "cc-reply:"), "no copy row is charged for the requester's or staff's replies")
+	requireOneRow(t, h, "requester-reply:"+tk.ID.String(), 20)
 }
 
 // A signed-in copy's reply that the body rules refuse (too long, or a NUL byte)
