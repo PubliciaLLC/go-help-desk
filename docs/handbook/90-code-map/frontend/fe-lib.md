@@ -25,7 +25,7 @@ Four modules are hooks that read the server or the stores: `useFilterLookups`, `
 
 ## Counts
 
-At the code commit `8e0829e97b23b8a88ab0a59bf6120f474145f56d` the folder is flat (no sub-folder) and holds 96 files: 55 that are not tests and 41 `.test.ts` or `.test.tsx` files. Counted with `git ls-tree -r --name-only` on that commit, a file counting as a test when its name matches `.test.ts` or `.test.tsx`. The 41 test files hold 375 `it`, `test`, `it.each` and `test.each` call sites (counted on lines that start with one of them; each `.each` call site, 58 of them, runs several cases). The counts are not used in any rule.
+At the code commit `8e0829e97b23b8a88ab0a59bf6120f474145f56d` the folder is flat (no sub-folder) and holds 96 files: 55 that are not tests and 41 `.test.ts` or `.test.tsx` files. Counted with `git ls-tree -r --name-only` on that commit, a file counting as a test when its name matches `.test.ts` or `.test.tsx`. The 41 test files hold 376 `it`, `test`, `it.each` and `test.each` call sites (counted on lines that start with one of them, followed by `(` or `<`; each `.each` call site, 59 of them, runs several cases; one is written `it.each<...>(`). The counts are not used in any rule.
 
 Since the previous pin (`886631b18f9ba3a9c5a949dc7a1539b284799d34`, with 51 and 39) the folder gained four modules, `ccLink.ts`, `copyPosition.ts`, `guestReplyLabel.ts` and `replyByline.ts`, two test files for them (`copyPosition.test.ts`, `replyByline.test.ts`), and edits to `ticketSearch.ts` and its test (the `relation` filter). All of it came from the copy-recipients change (#737, see [[copy-recipients]]). The passkey-add change of #750 and the group-archive change of #748 touched no file here.
 
