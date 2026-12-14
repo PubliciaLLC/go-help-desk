@@ -313,7 +313,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/server/handler_me_apikeys.go` | [[api-keys]], [[data-credentials]] |
 | `backend/internal/server/handler_me_cc_link.go` | [[copy-recipients]] |
 | `backend/internal/server/handler_me_connections.go` | [[mcp-connections]] |
-| `backend/internal/server/handler_me_sessions.go` | [[sessions-and-jwt]], [[transactions-and-atomic]] |
+| `backend/internal/server/handler_me_sessions.go` | [[mcp-connections]], [[sessions-and-jwt]], [[transactions-and-atomic]] |
 | `backend/internal/server/handler_oauth_token.go` | [[auth-methods-and-scopes]], [[data-credentials]], [[oauth-and-well-known]], [[oauth-clients-and-service-users]], [[request-policy]], [[secrets-and-crypto]], [[sessions-and-jwt]] |
 | `backend/internal/server/handler_oidc.go` | [[oidc]] |
 | `backend/internal/server/handler_passkeys.go` | [[mfa-totp]], [[passkey-required-roles]], [[passkeys]], [[request-policy]] |
