@@ -177,7 +177,7 @@ The reports write nothing. The finished arms use `tickets_done_at_idx` (migratio
 16. `category_id` that names no category: zeros, including `backlog.total`. (test: backend/internal/server/handler_reports_test.go#TestKPI_FiltersAreEchoedAndApplied)
 17. A `Compare` difference that rounds to zero: `change` with `0`, never `-0`. (test: backend/internal/domain/report/compare_test.go#TestCompare)
 18. A CSV label starting with one of the six formula characters (`=`, `+`, `-`, `@`, a tab, a carriage return): prefixed with `'`. (test: frontend/src/lib/kpi.test.ts#"prefixes a label that starts with %s")
-19. A NUL byte (`%00`) or other invalid text in a parameter: `400` with that parameter's own message and nothing reaches Postgres, because each parameter is parsed before any statement runs (`tz` by its character set, `from` and `to` by `ParseDay`, the two ids by `uuid.Parse`, `priority` by `Priority.Valid`). A NUL in `tz` is "invalid tz", in `from` "invalid from", in `category_id` "invalid category_id", in `priority` "invalid priority". (src: backend/internal/server/tz.go#validTZ) (src: backend/internal/domain/report/query.go#ParseQuery)
+19. A NUL byte (`%00`) or other invalid text in a parameter: `400` with that parameter's own message and the parameter never reaches Postgres, because each parameter is parsed before any statement runs (`tz` by its character set, `from` and `to` by `ParseDay`, the two ids by `uuid.Parse`, `priority` by `Priority.Valid`). A NUL in `tz` is "invalid tz", in `from` "invalid from", in `category_id` "invalid category_id", in `priority` "invalid priority". (src: backend/internal/server/tz.go#validTZ) (src: backend/internal/domain/report/query.go#ParseQuery)
 
 > [!question] No test pins this.
 
