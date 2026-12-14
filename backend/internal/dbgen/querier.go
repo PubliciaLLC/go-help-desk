@@ -398,6 +398,9 @@ type Querier interface {
 	CreateSLARecord(ctx context.Context, arg CreateSLARecordParams) error
 	CreateStatus(ctx context.Context, arg CreateStatusParams) error
 	CreateStatusHistoryEntry(ctx context.Context, arg CreateStatusHistoryEntryParams) error
+	// A name another request inserted first is that row, not an error: two
+	// people adding the same new tag at once both get it (S-9). DO UPDATE, not
+	// DO NOTHING, so RETURNING always yields the row, a deleted one included.
 	CreateTag(ctx context.Context, name string) (Tag, error)
 	CreateTicket(ctx context.Context, arg CreateTicketParams) error
 	// follow_up is true only for the link the follow-up action writes (#625); it is
