@@ -195,6 +195,15 @@ the `GET` routes of rule 13a write belong to their own features.
     - Not a route: on any method, `SessionAuth` deletes the row of a half-signed-in
       session whose deadline has passed.
       (src: backend/internal/middleware/auth.go#SessionAuth)
+    - Not a route: on any method, `APIKeyAuth` records the key's use in
+      `api_keys.last_used_at` once the key has authenticated, at most once every five
+      minutes per key. The request carries an explicit `Authorization` header, not the
+      cookie, so no cross-site navigation can cause it.
+      (src: backend/internal/middleware/auth.go#APIKeyAuth) (test: backend/internal/middleware/apikey_last_used_test.go#TestAPIKeyAuth_RecordsLastUsed)
+    - Not a route: on any method on `/mcp`, `ConnectionAuth` records a connection's use
+      in `oauth_grants.last_used_at` once its token has been accepted, at most once
+      every five minutes per connection, by an explicit `Authorization` header as well.
+      (src: backend/internal/middleware/connection.go#ConnectionAuth) (test: backend/internal/middleware/connection_test.go#TestConnectionAuth_MarksUseAtMostEveryFiveMinutes)
 
     The per-account write budget (`ActorLimit`) does not count `GET`, `HEAD` or
     `OPTIONS`. (src: backend/internal/middleware/actorlimit.go#ActorLimit)
