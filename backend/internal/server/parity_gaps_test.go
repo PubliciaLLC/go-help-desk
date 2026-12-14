@@ -219,7 +219,7 @@ func TestParityProfiles_MFAAndPasskeyRolesChangeNothingTheMatrixSees(t *testing.
 	require.Greater(t, len(keys), 30)
 	// One caller of each kind that could react: no credential, a requester, a staff member by
 	// session, an administrator, and a session that owes its second factor. The others are the
-	// same credentials with other scopes (the matrix sends all forty-four; this is the race budget).
+	// same credentials with other scopes (the matrix sends all fifty-three; this is the race budget).
 	callers := []string{"anon", "req", "staff", "admin", "half"}
 	run := func() map[string]string {
 		out := map[string]string{}

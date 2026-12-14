@@ -70,9 +70,9 @@ type parityCaller struct {
 	// from; Machine says it is an API key or an OAuth token (a session is not).
 	Persona capability.Persona
 	Machine bool
-	// Kind says how the credential is made (parityMint): none, guest, session,
+	// Kind says how the credential is made (parityEnv.mint): none, guest, session,
 	// stale_session, half_session, key, oauth, disabled_key, demoted_key, connection,
-	// demoted_connection.
+	// demoted_connection, cc_account, cc_link, staff_copy, demoted_admin_key.
 	Kind string
 	// Role is the account a key or an OAuth client acts as; Scopes what it holds.
 	Role   user.Role
@@ -481,7 +481,7 @@ type parityEnv struct {
 // still fresh, with a margin for the row in flight.
 const parityProofLife = auth.RecentAuthWindow - 30*time.Second
 
-// newParityEnv builds the harness, the fixture and the 49 credentials. It is the
+// newParityEnv builds the harness, the fixture and the 53 credentials. It is the
 // one place the matrix pays for setup.
 func newParityEnv(t *testing.T) (*parityEnv, func()) {
 	t.Helper()
