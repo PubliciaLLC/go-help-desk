@@ -7348,9 +7348,10 @@ one is a permission decision with one switch and no per-user exceptions.
   back nor skips the proof. `POST /admin/webhooks/{id}/reapprove` (session only; it
   answers `204` and has no body) clears the link,
   and the hook fires again; the Webhooks page shows a Paused badge with the
-  reason and a Re-approve button. Nothing is written to the delivery history for
-  a skipped delivery, as for a disabled hook; #518's dropped-delivery record was
-  not merged when this was built, so this does not use it.
+  reason and a Re-approve button. A new event is not queued for a paused hook, so
+  it writes nothing to the delivery history, as for a disabled hook. A queued
+  retry for a paused hook is not sent; its History entry turns from retrying
+  into dropped with `drop_reason` `paused` (see Notifications, #499).
 - **A change of role revokes the keys the new role could not have been given**
   (1.3.0 hardening, replacing "a change of role keeps the person's keys", Erik,
   2026-10-16). That ruling relied on the role check refusing what a demoted
