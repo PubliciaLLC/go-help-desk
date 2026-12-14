@@ -176,7 +176,7 @@
       <span class="sev sev-medium">Medium</span>
       <h3>A regular user could read and post any ticket's replies</h3>
     </div>
-    <div class="adv-meta">GHSA-q9g5-2fp5-hmmx · affects ≤ 1.1.0 · published 15 Sep 2026</div>
+    <div class="adv-meta">GHSA-q9g5-2fp5-hmmx · affects ≤ 1.1.1 (the advisory lists ≤ 1.1.0) · published 15 Sep 2026</div>
     <p>
       Broken function-level authorization: <code>handleListReplies</code> and
       <code>handleAddReply</code> omitted the ownership check their sibling handlers enforced, so
@@ -281,7 +281,7 @@
   <h2 id="secure-install">Setting up a secure install</h2>
   <ul>
     <li><strong>Set <code>BASE_URL</code> to exactly what people type in the browser</strong>: scheme, host and port, character for character. Behind a TLS proxy it is the <code>https</code> address. A <code>BASE_URL</code> that does not match locks every browser write out, sign-in included. If that happens, set it in <code>docker/.env</code> and run <code>docker compose up -d</code> again.</li>
-    <li><strong>Back up <code>SESSION_SECRET</code> apart from the database.</strong> A restored database needs the same value. Once any secret is stored, a server started with a different <code>SESSION_SECRET</code> refuses to start, and changing it on purpose needs <code>server rotate-secrets --confirm</code>. If the old value is lost, <code>server adopt-secrets-key</code> discards what cannot be read. See <a href="authentication.html#auth-secrets">Secrets at rest</a>.</li>
+    <li><strong>Back up <code>SESSION_SECRET</code> apart from the database.</strong> A restored database needs the same value. Once any secret is stored, a server started with a different <code>SESSION_SECRET</code> refuses to start, and changing it on purpose needs <code>server rotate-secrets --confirm</code>. If the old value is lost, <code>server adopt-secrets-key --confirm</code> discards what cannot be read (without <code>--confirm</code> it only lists it). See <a href="authentication.html#auth-secrets">Secrets at rest</a>.</li>
     <li><strong>Behind a reverse proxy, set <code>TRUSTED_PROXIES</code></strong> to your own proxies, and only those. Without it every visitor shares one set of per-address limits. The proxy must not add or rewrite <code>Origin</code>.</li>
     <li><strong>Set <code>SETUP_TOKEN</code> if the install is not yet set up and can be reached.</strong> It must be at least 16 characters or the server refuses to start. Without it, whoever reaches the setup page first becomes the administrator.</li>
     <li><strong>Turn on a second step, and consider passkeys.</strong> Under <em>Admin → System → Authentication → Multi-factor authentication</em>, <em>Require a second step</em> and <em>Require passkeys for roles</em> are the settings. Have every administrator who signs in only through single sign-on add an authenticator app or a passkey before upgrading from 1.2.</li>
