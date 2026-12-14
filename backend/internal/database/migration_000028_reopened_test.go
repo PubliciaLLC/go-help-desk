@@ -52,9 +52,13 @@ type migration028TestFixture struct {
 	newSt, resolvedSt, closedSt, inProgressSt, pendingSt ticket.Status
 }
 
+// The fixture has a database of its own: migration 000028 rewrites every ticket
+// and sla_records row it can see, so on the shared database it holds row locks
+// that stall (or deadlock with) every other package writing those tables, and
+// the other packages' open transactions stall it in turn (#682).
 func newMigration028Fixture(t *testing.T, namePrefix string) *migration028TestFixture {
 	t.Helper()
-	db, closeDB := testutil.NewDB(t)
+	db, closeDB := testutil.NewIsolatedDB(t)
 	t.Cleanup(closeDB)
 	ctx := context.Background()
 

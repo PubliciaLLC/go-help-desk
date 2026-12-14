@@ -10,7 +10,7 @@ import (
 // Categories of findings. Structural ones are errors by default; coverage and
 // staleness are warnings until the coverage phase closes.
 var allCategories = []string{"frontmatter", "names", "markdown", "links", "refs", "citations", "rules",
-	"inventory", "source-map", "status-board", "verified-at", "images", "coverage", "staleness", "pr"}
+	"inventory", "source-map", "status-board", "toc", "index", "verified-at", "images", "coverage", "staleness", "pr"}
 
 var warningOnly = map[string]bool{"coverage": true, "staleness": true, "pr": true}
 

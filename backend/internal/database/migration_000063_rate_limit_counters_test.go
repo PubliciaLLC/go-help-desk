@@ -15,13 +15,16 @@ const (
 )
 
 // Migration 000063 adds the rate-limit counters (#621). Down then up, verbatim,
-// inside a transaction that is rolled back.
+// inside a transaction that is rolled back, on a database of its own: the down's
+// DROP TABLE takes an ACCESS EXCLUSIVE lock on rate_limit_counters, which every
+// other package's rate-limited request reads, so on the shared database it waits
+// for them (and they for it) until the test times out (#682).
 //
 //   - down drops the table, up brings it back empty;
 //   - a key is stored once, and a count cannot go negative;
 //   - the sweep's index on window_end exists.
 func TestMigration063_RateLimitCounters(t *testing.T) {
-	db, closeDB := testutil.NewDB(t)
+	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
 	ctx := context.Background()
 	tx, err := db.SQL.BeginTx(ctx, nil)
