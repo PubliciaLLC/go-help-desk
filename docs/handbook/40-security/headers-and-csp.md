@@ -147,7 +147,7 @@ The CI pipeline does not run this suite. The frontend job in the CI workflow run
 `npm run test:e2e` (the main `e2e/` suite). No workflow file in `.github/workflows/`
 names `e2e:csp`, `e2e-csp` or `playwright.csp`, so the CSP suite runs only when someone
 starts `npm run test:e2e:csp` by hand. The Go test in rule 15 is the only part of the CSP
-proof that CI runs. (src: .github/workflows/ci.yml:79) (src: frontend/package.json:14)
+proof that CI runs. (src: .github/workflows/ci.yml:80) (src: frontend/package.json:14)
 
 ### What the SPA handler never serves
 
@@ -260,4 +260,4 @@ Not applicable: headers raise no events.
 
 ## Open questions
 
-> [!question] DESIGN.md's section "Other protections" says `no-store` is set on every `/api/` and `/mcp` response whose handler did not choose otherwise. DESIGN.md's section "One request policy" says `no-store` is set on every `/api/`, `/mcp` and `/oauth/` response unless the handler sets its own. The code sets it on `/api/`, `/oauth/`, `/mcp` and `/mcp/` (`noStorePath`). Which list is meant? (spec: DESIGN.md, section "Other protections") (spec: DESIGN.md, section "One request policy") (src: backend/internal/server/security_headers.go#noStorePath)
+> [!question] DESIGN.md's section "Other protections" says: "Since the 1.3.0 hardening, also `Cache-Control: no-store` on every `/api/` and `/mcp` response whose handler did not choose its own (the logo keeps five minutes; attachment downloads send `private, no-cache`)". DESIGN.md's section "One request policy" says: "`Cache-Control: no-store` on every `/api/`, `/mcp` and `/oauth/` response unless the handler sets its own". The code sets it when the path starts with `/api/` or `/oauth/`, or is `/mcp` or starts with `/mcp/` (`noStorePath`). Which list is meant? (spec: DESIGN.md, section "Other protections") (spec: DESIGN.md, section "One request policy") (src: backend/internal/server/security_headers.go#noStorePath)
