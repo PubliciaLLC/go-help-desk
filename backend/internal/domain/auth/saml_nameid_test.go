@@ -1,8 +1,10 @@
 package auth_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -91,6 +93,38 @@ func TestACSError_NameIDPolicyRefusalRedirectsToTheLoginPage(t *testing.T) {
 			if tc.wantLoc != "" {
 				require.Equal(t, tc.wantLoc, rec.Header().Get("Location"))
 			}
+		})
+	}
+}
+
+// The domain package writes the 403 and nothing else: the server package logs
+// the refusal. The library's own handler wrote the whole response (the
+// person's email and name when the assertion is not encrypted) to the log.
+// The captured logger also receives the standard library's log.Printf.
+func TestACSError_WritesNoLog(t *testing.T) {
+	mw := nameIDMiddleware(t)
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{"an invalid response", &saml.InvalidResponseError{
+			PrivateErr: errors.New("cannot validate signature"),
+			Response:   "<samlp:Response>leak-canary@example.com</samlp:Response>"}},
+		{"an error that is not a response error", errors.New("boom")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+
+			rec := httptest.NewRecorder()
+			mw.OnError(rec, httptest.NewRequest(http.MethodPost, "/api/v1/auth/saml/acs", nil), tc.err)
+
+			require.Equal(t, http.StatusForbidden, rec.Code)
+			require.Equal(t, "Forbidden\n", rec.Body.String())
+			require.Zero(t, buf.Len(), "logged: %s", buf.String())
 		})
 	}
 }
