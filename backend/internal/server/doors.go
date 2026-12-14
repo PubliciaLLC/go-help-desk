@@ -218,11 +218,12 @@ var _ ticket.ReplyDoor = (*Server)(nil).AddReply
 // orig, a new ticket that starts open and links back to the closed one (#349).
 // The caller resolved and authorised orig. In order:
 //
-//  1. the capability;
-//  2. may the viewer open orig at all (ticket.CanView), refused as the gate
+//  1. may the viewer open orig at all (ticket.CanView), refused as the gate
 //     refuses it. Without it a follow-up of a ticket out of scope would answer
 //     with that ticket's subject and description. A Guest viewer is refused here
 //     (its routes are /guest/*), and not told it has no user identity;
+//  2. the capability (a copy's CC cell is Refused; CanView has already answered
+//     it 404, and a viewer that cannot open orig is told nothing more);
 //  3. a user behind the credential;
 //  4. the requester's branch or the staff branch. A requester follows up their
 //     OWN closed ticket and holds to what they could set on a normal create:
@@ -235,11 +236,11 @@ var _ ticket.ReplyDoor = (*Server)(nil).AddReply
 //     returns the ticket as routed, so the answer carries whoever routing
 //     assigned and there is no read back.
 func (s *Server) CreateFollowUp(ctx context.Context, v viewer.Viewer, orig ticket.Ticket) (any, error) {
-	if err := capability.Require(v, capability.TicketFollowUp); err != nil {
-		return nil, err
-	}
 	if !ticket.CanView(orig, v) {
 		return nil, ticketstore.TicketNotFoundError(orig.ID.String())
+	}
+	if err := capability.Require(v, capability.TicketFollowUp); err != nil {
+		return nil, err
 	}
 	actor, ok := ticket.ActorOf(v)
 	if !ok {
