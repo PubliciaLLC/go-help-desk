@@ -46,8 +46,8 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[attachment-reputation]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[attachment-scanning]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[attachment-upload-and-storage]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[capability-table]] | stale | f214aec8e7221b64a4d263775b059bbeebf9ad4b |
-| [[parity-matrix]] | draft | f214aec8e7221b64a4d263775b059bbeebf9ad4b |
+| [[capability-table]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[parity-matrix]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[viewer-layer]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[cti-linked-groups]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
 | [[groups-and-scope]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
