@@ -118,6 +118,8 @@ Not applicable: environment variables are not stored. The database setting one o
 
 > [!question] No test pins this.
 
+> [!question] DESIGN.md, section "First-run setup and signup links (C-16, C-17)", says: "A `SETUP_TOKEN` shorter than 16 characters stops the server at start, because setup has no rate limit and a guess costs nothing; use a long random value." The check in `Load` is `if n := len(cfg.SetupToken); n > 0 && n < minSetupTokenLen`, and its error text is "SETUP_TOKEN must be at least %d characters, not %d; use a long random value (for example `openssl rand -hex 24`)"; `len` counts bytes. `ErrSessionSecretTooShort` reads "SESSION_SECRET must be at least 32 characters" and its check is `len(secret) < sessionKeyLen`. (src: backend/internal/config/config.go#Load) (src: backend/internal/domain/auth/sessionkeys.go#DeriveSessionKeys)
+
 9. A negative `AUTH_RATE_LIMIT_PER_MINUTE` is refused, `0` and `25` are accepted. (test: backend/internal/config/config_test.go#TestLoad_AuthRateLimitPerMinuteRefusesNegative)
 10. A `SESSION_SECRET` of 31 bytes stops the start before the migrations run, with the schema as it was. (test: backend/cmd/server/secrets_key_test.go#TestSecretsKey_MinimumLength) (test: backend/cmd/server/secrets_key_test.go#TestRun_ShortSessionSecretRefusesBeforeMigrating)
 11. `JWT_SECRET` of 31 bytes is not used: a generated key replaces it. An exact published example is discarded and a warning is logged. A long real value wins. (test: backend/internal/domain/auth/jwtsecret_test.go#TestResolveJWTSecret_ShortEnv) (test: backend/cmd/server/jwtsecret_test.go#TestResolveJWTSecret_ExampleValueNeverSigns) (test: backend/cmd/server/jwtsecret_test.go#TestResolveJWTSecret_RealLongValueStillWins)
@@ -231,7 +233,7 @@ A field's default, where it has one, is in the `envconfig` tag of `Config`. Wher
 
 | Budget | Key | Counted in |
 |---|---|---|
-| failed sign-in, per account, with the tarpit | hex SHA-256 of the lowercased, trimmed address typed | `Server.countFailedSignIn`, `Server.tarpitIfExceeded` (src: backend/internal/server/handler_auth.go#loginRateKey) |
+| failed sign-in, per account, with the tarpit | `login:` followed by the hex SHA-256 of the lowercased, trimmed address typed | `Server.countFailedSignIn`, `Server.tarpitIfExceeded` (src: backend/internal/server/handler_auth.go#loginRateKey) |
 | a wrong current password: the change form and `POST /me/reauth` | `change-password:<user id>` | `Server.verifyOwnPassword` |
 | signup | `signup:<client prefix>` | `Server.handleSignup` |
 | verify-email, `GET` and `POST` | `verify-email:<client prefix>` | `Server.handleLookupVerification`, `Server.handleVerifyEmail` |
@@ -242,7 +244,10 @@ A field's default, where it has one, is in the `envconfig` tag of `Config`. Wher
 | forgot password, and the sign-in refusal that mails a reset | `forgot-password:<client prefix>` | `Server.handleForgotPassword`, `Server.handleLocalLogin` |
 | reset password | `reset-password:<client prefix>` | `Server.handleResetPassword` |
 
-- The field comment lists the same surfaces: the sign-in failure count and its tarpit, the wrong-current-password count, and every per-address budget that shares the figure. DESIGN.md "Rate limits (#621)" lists the same budgets and gives the sign-in key as `auth:login:<email>`; the code keys it on the hash in the table. (src: backend/internal/config/config.go#Config.AuthRateLimitPerMinute) (spec: DESIGN.md, section "Rate limits (#621)")
+- The field comment lists the same surfaces: the sign-in failure count and its tarpit, the wrong-current-password count, and every per-address budget that shares the figure. DESIGN.md "Rate limits (#621)" lists the same budgets, and the key of the sign-in budget differs from the code (the callout below). (src: backend/internal/config/config.go#Config.AuthRateLimitPerMinute) (spec: DESIGN.md, section "Rate limits (#621)")
+
+> [!question] The table row of DESIGN.md, section "Rate limits (#621)", reads: "| sign-in, and a wrong current password (the Account page's change form and the step-up re-authentication share it) | `auth:login:<email>`, `auth:change-password:<user id>` | `AUTH_RATE_LIMIT_PER_MINUTE` a minute, failures only |". In the code, `handleLocalLogin` builds `loginKey := "login:" + loginRateKey(body.Email)`; `loginRateKey` returns the hex SHA-256 of the lowercased, trimmed address, and the `auth` limiter (`ratelimit.New(s.rateStore, "auth", ...)`) puts `auth:` in front of every key it stores. (src: backend/internal/server/handler_auth.go#loginRateKey) (src: backend/internal/ratelimit/ratelimit.go#Limiter.storeKey)
+
 - The field comment says the server test harness runs with `0`, because a suite that signs in hundreds of times a second is not an attack; `Load` accepts `0`. (src: backend/internal/config/config.go#Config.AuthRateLimitPerMinute) (test: backend/internal/config/config_test.go#TestLoad_AuthRateLimitPerMinuteRefusesNegative)
 - Since: the upgrade notes list it under the compose-forwarded variables and say a negative value now stops the start. (doc: docs/upgrade-notes-1.3.0.md, section "New Environment Variables (Compose-Forwarded)")
 
@@ -459,4 +464,5 @@ Reading the environment writes no audit entry and raises no event. The `APP_ENV`
 
 - The Compose comment above `SETUP_TOKEN` says nothing reads it, and the setup handler reads it. Both sides are quoted under the `SETUP_TOKEN` H3; this note decides nothing.
 - `.env.example` describes plain SMTP without a password as allowed to a private address, and the code refuses it when `SMTP_USER` is set. Both sides are quoted under the `SMTP_USER` H3; this note decides nothing.
+- The sign-in budget's key: DESIGN.md gives `auth:login:<email>` and the code stores `auth:login:` followed by a hash of the address. Both sides are quoted under the `AUTH_RATE_LIMIT_PER_MINUTE` H3; this note decides nothing.
 - Edge case 8 records that `SESSION_SECRET` and `SETUP_TOKEN` are measured in bytes where DESIGN.md and the refusal text say characters.
