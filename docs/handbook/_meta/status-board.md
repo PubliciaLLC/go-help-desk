@@ -239,3 +239,5 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[template-table-group]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[glossary]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[home]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[index]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[toc]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |

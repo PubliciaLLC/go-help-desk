@@ -9,7 +9,7 @@ aliases: []
 ---
 # Meta
 
-Notes about the handbook itself: the rule book, the templates, the inventory and the generated maps. Read [[conventions]] before writing any note.
+Notes about the handbook itself: the rule book, the templates, the inventory and the generated maps. Read [[conventions]] before writing any note. The checker also generates [[toc]] and [[index]]; [[home]] lists them.
 
 Every note below is listed in [[note-inventory]], which gives each note's status.
 
