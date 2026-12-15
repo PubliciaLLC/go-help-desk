@@ -1020,7 +1020,7 @@ func (s *Server) handleListTicketAudit(w http.ResponseWriter, r *http.Request) {
 	}
 	// See handleListAdminAudit: resolved from the diffs as sent, in one batch.
 	if len(diffs) > 0 {
-		resolved := s.resolveAuditNames(r.Context(), maskRequesters, diffs...)
+		resolved := s.resolveAuditNames(r.Context(), maskRequesters, mayReadGroups(authmw.GetActor(r)), diffs...)
 		for i := range views {
 			views[i].Names = resolved.forEntry(views[i].Before, views[i].After)
 		}

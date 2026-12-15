@@ -743,6 +743,10 @@ type Querier interface {
 	GetGroup(ctx context.Context, id uuid.UUID) (Group, error)
 	// Locks the row for an archive or restore and its audit entry (groupstore).
 	GetGroupForUpdate(ctx context.Context, id uuid.UUID) (Group, error)
+	// The audit view's name lookup (#598): one statement for every group id on a
+	// page. Archived groups included (no filter on active); an id with no row (a
+	// group deleted when no ticket held it) is absent from the result.
+	GetGroupNamesByIDs(ctx context.Context, ids []uuid.UUID) ([]GetGroupNamesByIDsRow, error)
 	GetInstanceSecret(ctx context.Context, name string) ([]byte, error)
 	GetItem(ctx context.Context, id uuid.UUID) (Item, error)
 	GetItemForUpdate(ctx context.Context, id uuid.UUID) (Item, error)
