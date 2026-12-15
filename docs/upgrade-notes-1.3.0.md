@@ -1647,14 +1647,14 @@ help desk does not know and an account already holds their address. What changes
 - **The link is refused if the account's address changed while it was being linked.** The guarded write
   asks again that the account still holds the address, which only the SAML write did. Two tabs signing
   the same person in at once now end with one link and no error on OIDC too.
-- **`allowed_email_domains` is asked of every SAML sign-in**, as it always was of every OIDC sign-in. Until
+- **`allowed_email_domains` is asked of every SAML sign-in**, as it was of every OIDC sign-in that carried a verified address. An OIDC sign-in whose token carries none (an unverified address, or no claim) is now judged by the address the account holds, so it no longer gets in when the list excludes it. Until
   now SAML asked it only of a new account and of a link. **After the upgrade a person who already signs
   in by SAML, and whose address is not on a non-empty list, is refused `domain_not_allowed`.** Check the
   list under Settings before you upgrade. An empty list is unrestricted, as before.
 - **New: clear an account's binding.** An account bound to one provider that signs in through the other
   is still refused. An administrator clears the binding on the user page (**Clear binding**), or with
   `DELETE /api/v1/admin/users/{id}/sso-binding`. The next sign-in through either provider then links the
-  account by address. Administrators only, session only (a key is refused `403 session_required`), asks
+  account by address. Administrators only, session only (an API key is refused `403 insufficient_scope`, an OAuth client `403 forbidden`), asks
   for a fresh proof (`403 reauth_required`), and is recorded as `sso_binding_cleared`. It signs nobody
   out and changes nothing else. An administrator with no password is refused (`400`): the binding is
   their only way in, and an administrator is never linked.

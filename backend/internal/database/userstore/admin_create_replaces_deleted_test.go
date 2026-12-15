@@ -180,7 +180,7 @@ func TestAdminCreate_OverADeletedOIDCAccountLeavesTheOIDCSubjectFree(t *testing.
 	addr := uniqueAddr("oidc-gone")
 	sub := "oidc-sub-" + uuid.NewString()
 
-	first, err := e.svc.UpsertOIDCUser(e.ctx, sub, addr, "Oidc Person")
+	first, err := e.svc.UpsertOIDCUser(e.ctx, sub, addr, "Oidc Person", nil)
 	require.NoError(t, err)
 	require.NoError(t, e.svc.SoftDelete(e.ctx, first.ID, nil))
 
@@ -188,7 +188,7 @@ func TestAdminCreate_OverADeletedOIDCAccountLeavesTheOIDCSubjectFree(t *testing.
 	require.NoError(t, err)
 	require.Empty(t, e.row(t, first.ID).OIDCSubject, "the retired row must not keep a subject nobody else can claim")
 
-	again, err := e.svc.UpsertOIDCUser(e.ctx, sub, addr, "Oidc Person")
+	again, err := e.svc.UpsertOIDCUser(e.ctx, sub, addr, "Oidc Person", nil)
 	require.NoError(t, err, "the person can sign in with OIDC again")
 	require.Equal(t, created.ID, again.ID)
 }

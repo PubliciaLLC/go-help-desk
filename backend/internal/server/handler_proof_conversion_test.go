@@ -189,8 +189,9 @@ func samlSignIn(t *testing.T, h *harness, idp *fakeIdP) *http.Response {
 // never converts a copy. The list is asked of every sign-in (owner decision 5),
 // a known subject's included, so the sign-in is refused before the conversion is
 // reached; it used to be accepted for a known subject and only the conversion's
-// own check stopped the copy. The check in the conversion stays as the second
-// line, for whatever the upsert lets through.
+// own check stopped the copy. That check in the conversion is no longer reached
+// from here, and is pinned on its own by
+// TestConvertEmailOnlyCCs_AnAddressOffTheDomainListConvertsNothing (internal/database).
 func TestSAML_DomainRecheckedAtConversion(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()

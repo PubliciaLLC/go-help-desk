@@ -70,7 +70,7 @@ func TestServiceAccount_OIDCDoesNotAdoptByEmail(t *testing.T) {
 	svc := user.NewService(store, testCeiling)
 	u := seedServiceUser(store)
 
-	_, err := svc.UpsertOIDCUser(context.Background(), "sub-1", u.Email, "Mallory")
+	_, err := svc.UpsertOIDCUser(context.Background(), "sub-1", u.Email, "Mallory", nil)
 	require.ErrorIs(t, err, user.ErrEmailTaken)
 	require.Zero(t, store.updates)
 }

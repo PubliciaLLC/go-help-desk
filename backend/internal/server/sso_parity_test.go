@@ -523,6 +523,25 @@ func ssoRows() []ssoRow {
 			why:  "SAML releases the address of a deleted SAML-created account (DESIGN: SAML step 3); OIDC has no such rule",
 		},
 		{
+			// The same person, the same subject, the same address: a deleted account
+			// holds all three. OIDC answers email_taken at once, not after three
+			// passes and as "this account cannot be linked" (the store test
+			// TestOIDCSignIn_ADeletedOIDCAccountComesBack also covers a new address,
+			// which ends in a unique violation this harness's one transaction cannot
+			// survive).
+			name: "a deleted account comes back with its own subject and address",
+			seed: func(t *testing.T, e *ssoEnv) {
+				e.held = e.newFederated(t, "deleted-same@test.local", "the-deleted-same-subject")
+				require.NoError(t, e.h.userSvc.SoftDelete(context.Background(), e.held.ID, nil))
+			},
+			person: func(e *ssoEnv) ssoPerson {
+				return ssoPerson{Subject: "the-deleted-same-subject", Email: "deleted-same@test.local", Name: "Come Back"}
+			},
+			saml: ssoWant{},
+			oidc: ssoWant{code: codeEmailTaken},
+			why:  "SAML releases the address of a deleted SAML-created account (DESIGN: SAML step 3); OIDC has no such rule",
+		},
+		{
 			name: "a deleted local account keeps its address",
 			seed: func(t *testing.T, e *ssoEnv) {
 				e.held = e.newLocal(t, "deleted-local@test.local", user.RoleUser, nil)
@@ -573,6 +592,22 @@ func ssoRows() []ssoRow {
 			},
 			person: func(e *ssoEnv) ssoPerson {
 				return ssoPerson{Subject: "sub-known-domain", Email: "known-domain@test.local", Name: "Known Domain"}
+			},
+			saml: ssoWant{code: codeDomain},
+			oidc: ssoWant{code: codeDomain},
+		},
+		{
+			// The provider vouches for no address (OIDC: email_verified false or no
+			// claim; SAML: no address attribute). The account is still judged, by the
+			// address it holds, or an identity provider could keep an account the list
+			// has put off signing in by saying less.
+			name:  "a known subject sent no address, off the allowed-domain list, is refused",
+			setup: domainsOff,
+			seed: func(t *testing.T, e *ssoEnv) {
+				e.held = e.newFederated(t, "known-silent@test.local", "sub-known-silent")
+			},
+			person: func(e *ssoEnv) ssoPerson {
+				return ssoPerson{Subject: "sub-known-silent", Name: "Known Silent"}
 			},
 			saml: ssoWant{code: codeDomain},
 			oidc: ssoWant{code: codeDomain},
@@ -843,6 +878,9 @@ func runSSORow(t *testing.T, row ssoRow, d ssoDriver, want ssoWant) {
 	t.Run("log", func(t *testing.T) {
 		out := e.logs.String()
 		for _, secret := range []string{e.who.Email, e.who.Subject, e.who.Name} {
+			if secret == "" { // a person who sends no address has none to leak
+				continue
+			}
 			require.NotContains(t, out, secret, "the log never holds the person's address, subject or name")
 		}
 		// Both checks above and below are true today and run whatever is pending.

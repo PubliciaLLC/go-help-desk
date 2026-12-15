@@ -12017,8 +12017,8 @@ paths:
       summary: Clear an account's SAML and OIDC binding.
       description: >-
         Administrators only, in a signed-in session (second factor required). Keys can't
-        change how a person signs in: an API key is refused with 403 session_required (an
-        OAuth client, by the role check, with 403 forbidden). Clears the account's SAML and
+        change how a person signs in: an API key is refused with 403 insufficient_scope (no
+        key can hold the scope the route asks for), an OAuth client with 403 forbidden. Clears the account's SAML and
         OIDC subjects, so that its next sign-in through either provider links it by address
         again. This is the way out for an account bound to the wrong identity, or to a
         provider the organisation has left: a sign-in never takes an account that is bound to
@@ -12059,11 +12059,11 @@ paths:
         '403':
           description: >-
             The authentication middleware refuses with the JSON envelope: forbidden (role),
-            mfa_required (second factor not passed) or session_required (an API key).
+            mfa_required (second factor not passed). A machine credential is refused before
+            the handler: an API key insufficient_scope, an OAuth client forbidden.
             reauth_required: the session's last proof of identity is more than 15 minutes
             old ("Confirm it's you to continue."); prove it again with POST /me/reauth and
-            repeat the request. An API key or OAuth client is refused with
-            session_required.
+            repeat the request.
           content:
             application/json:
               schema:

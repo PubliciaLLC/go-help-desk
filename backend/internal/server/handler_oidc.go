@@ -278,18 +278,18 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The allowed-domain list applies to every federated login, and SAML asks it
-	// of every one too (UpsertSAMLUser). The address judged here is the one the
-	// token carried; the upsert is not handed the list.
-	if email != "" {
-		domains, err := s.adminSvc.ReadAllowedEmailDomains(r.Context())
-		if err != nil {
-			failInternal(err)
-			return
-		}
-		if !user.IsEmailDomainAllowed(email, domains) {
-			fail("domain_not_allowed")
-			return
-		}
+	// of every one too (UpsertSAMLUser). The address the token carried is judged
+	// here, which is what covers a subject that is new; the list goes to the
+	// upsert as well, which judges a known subject by the address it will hold
+	// (the stored one, when the token vouches for none).
+	domains, err := s.adminSvc.ReadAllowedEmailDomains(r.Context())
+	if err != nil {
+		failInternal(err)
+		return
+	}
+	if email != "" && !user.IsEmailDomainAllowed(email, domains) {
+		fail("domain_not_allowed")
+		return
 	}
 
 	// Same fallback chain as the SAML ACS handler, ending at the email address.
@@ -342,6 +342,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		claims.Subject,
 		email,
 		name,
+		domains,
 	)
 
 	if err != nil {

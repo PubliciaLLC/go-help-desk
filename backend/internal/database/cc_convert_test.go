@@ -231,3 +231,26 @@ func TestConvertEmailOnlyCCs_AnUnreadableDomainListConvertsNothing(t *testing.T)
 	require.NoError(t, err)
 	require.Equal(t, 1, n, "the row is still email-only, so a healthy read converts it")
 }
+
+// An address off the allowed-domain list never converts a copy, whatever proof
+// asked. A SAML or OIDC sign-in is refused off the list before it gets here, so
+// this is the conversion's own line, held on its own: it is what stops a copy
+// for any proof that reaches it with an address the list does not admit.
+func TestConvertEmailOnlyCCs_AnAddressOffTheDomainListConvertsNothing(t *testing.T) {
+	f := newConvertFixture(t)
+	ctx := context.Background()
+	current := "off-list-" + f.acctID.String() + "@example.test"
+	f.addAccount(t, current)
+	_, err := f.ts.UpsertCC(ctx, ccRowFor(f.tk.ID, current))
+	require.NoError(t, err)
+
+	f.svc.SetCCDeps(ticket.CCDeps{AllowedDomains: func(context.Context) ([]string, error) { return []string{"elsewhere.test"}, nil }})
+	n, err := f.svc.ConvertEmailOnlyCCs(ctx, f.acctID, current, ticket.ConvertedBySAML)
+	require.NoError(t, err)
+	require.Equal(t, 0, n, "the list does not admit the address")
+
+	f.svc.SetCCDeps(ticket.CCDeps{AllowedDomains: func(context.Context) ([]string, error) { return []string{"example.test"}, nil }})
+	n, err = f.svc.ConvertEmailOnlyCCs(ctx, f.acctID, current, ticket.ConvertedBySAML)
+	require.NoError(t, err)
+	require.Equal(t, 1, n, "the control: a list that admits it converts the row")
+}

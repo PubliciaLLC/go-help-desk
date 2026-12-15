@@ -94,7 +94,7 @@ func TestFederatedSignIn_DoesNotWriteBackAnOldRoleOrPassword(t *testing.T) {
 	require.NoError(t, h.userSvc.AdminSetPassword(ctx, target.ID, "the-reset-passphrase", nil))
 
 	// And then they sign in again through the identity provider.
-	back, err := h.userSvc.UpsertOIDCUser(ctx, "sub-abc", "federated@test.local", "Federated")
+	back, err := h.userSvc.UpsertOIDCUser(ctx, "sub-abc", "federated@test.local", "Federated", nil)
 	require.NoError(t, err)
 	require.Equal(t, target.ID, back.ID)
 

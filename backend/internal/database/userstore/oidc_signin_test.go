@@ -17,7 +17,7 @@ import (
 // spelling, and the lost race.
 
 func (e *samlEnv) signInOIDC(subject, email, name string) (user.User, error) {
-	return e.svc.UpsertOIDCUser(e.ctx, subject, email, name)
+	return e.svc.UpsertOIDCUser(e.ctx, subject, email, name, nil)
 }
 
 func TestOIDCSignIn_FirstSignInLinksALocalAccount(t *testing.T) {
@@ -165,4 +165,74 @@ func TestOIDCSignIn_ConcurrentFirstSignInsLinkOneAccount(t *testing.T) {
 	require.True(t, uniq(ids)[local.ID], "every sign-in lands on the local account")
 	require.Equal(t, 1, e.count(t, `SELECT count(*) FROM users WHERE lower(email) = lower($1)`, addr))
 	require.Equal(t, 1, e.count(t, `SELECT count(*) FROM audit_log WHERE entity_id = $1 AND action = 'oidc_linked'`, local.ID))
+}
+
+// The allowed-domain list is asked of every OIDC sign-in, a known subject
+// included, as it is of SAML's (owner decision 5). The address judged is the one
+// the account will hold: what the provider now sends if it vouches for one, else
+// the stored one. An identity provider that stops vouching for the address (the
+// user edited it, so it is unverified; or no claim at all) must not let an
+// account the list has since put off sign in.
+func TestOIDCSignIn_KnownSubjectRespectsTheDomainAllowlist(t *testing.T) {
+	cases := []struct {
+		name    string
+		sent    func(addr string) string
+		domains []string
+		want    error
+	}{
+		{"the address it holds is off the list", func(a string) string { return a }, []string{"other.example"}, user.ErrDomainNotAllowed},
+		{"the address it holds is on the list", func(a string) string { return a }, []string{"example.com"}, nil},
+		{"the address the provider now sends is off the list", func(string) string { return "moved@elsewhere.test" }, []string{"example.com"}, user.ErrDomainNotAllowed},
+		{"no address sent, the held one is judged", func(string) string { return "" }, []string{"other.example"}, user.ErrDomainNotAllowed},
+		{"no address sent, the held one is on the list", func(string) string { return "" }, []string{"example.com"}, nil},
+		{"no list", func(a string) string { return a }, nil, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newSAMLEnv(t)
+			addr := uniqueAddr("oidc-known-domain")
+			first, err := e.signInOIDC("oidc-kd-1", addr, "Person")
+			require.NoError(t, err)
+			before := e.row(t, first.ID)
+
+			_, err = e.svc.UpsertOIDCUser(e.ctx, "oidc-kd-1", tc.sent(addr), "Renamed", tc.domains)
+			if tc.want != nil {
+				require.ErrorIs(t, err, tc.want)
+				require.Equal(t, before, e.row(t, first.ID), "a refusal writes nothing")
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+// A person whose OIDC account was deleted is told the address is taken
+// (email_taken), as before the shared rule: a deleted account keeps its address
+// and its subject, and neither is theirs to claim by signing in. Not "this
+// account cannot be linked", and not after three wasted passes.
+func TestOIDCSignIn_ADeletedOIDCAccountComesBack(t *testing.T) {
+	cases := []struct {
+		name    string
+		address func(old string) string
+	}{
+		{"the same address", func(old string) string { return old }},
+		{"a new address", func(string) string { return uniqueAddr("oidc-new-address") }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Committed: the new-address case ends in a unique violation, which
+			// poisons a test transaction (25P02) instead of being answered.
+			e := newCommittedSAMLEnv(t)
+			addr := uniqueAddr("oidc-gone-back")
+			sub := "oidc-sub-" + uuid.NewString()
+			first, err := e.signInOIDC(sub, addr, "Oidc Person")
+			require.NoError(t, err)
+			require.NoError(t, e.svc.SoftDelete(e.ctx, first.ID, nil))
+			before := e.row(t, first.ID)
+
+			_, err = e.signInOIDC(sub, tc.address(addr), "Oidc Person")
+			require.ErrorIs(t, err, user.ErrEmailTaken)
+			require.Equal(t, before, e.row(t, first.ID), "a refusal writes nothing")
+		})
+	}
 }

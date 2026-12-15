@@ -993,14 +993,17 @@ func (s *Service) GetByOIDCSubject(ctx context.Context, subject string) (User, e
 // unverified address is not evidence of who owns it. An empty email is never
 // used to look anything up, and never overwrites a stored address.
 //
-// The signature carries no allowed-domain list: the callback judges the address
-// it was sent before this runs (see IsEmailDomainAllowed), on every login. SAML
-// is held to the same scope inside UpsertSAMLUser.
+// allowedDomains is asked of a known subject on every sign-in, judged against
+// the address the account will hold: what the provider now sends, or, when it
+// vouches for none, the one stored (as UpsertSAMLUser does). The callback judges
+// the address it was sent before this runs, which is what covers a subject that
+// is new.
 func (s *Service) UpsertOIDCUser(
 	ctx context.Context,
 	oidcSubject string,
 	email string,
 	displayName string,
+	allowedDomains []string,
 ) (User, error) {
 	oidcSubject = strings.TrimSpace(oidcSubject)
 	email = strings.TrimSpace(email) // ValidateEmail normalises it
@@ -1014,17 +1017,20 @@ func (s *Service) UpsertOIDCUser(
 	if oidcSubject == "" {
 		return User{}, ErrSubjectRequired
 	}
-	return retryLostRace(
-		fmt.Errorf("%w: the account changed while it was being linked", ErrAccountLinkRefused),
-		func() (User, error) { return s.upsertOIDCOnce(ctx, oidcSubject, email, displayName) })
+	// Still changing underneath after three passes: the address is not ours to
+	// take, which is what the person is told (as for SAML). This is also what a
+	// subject the index already holds on a deleted row comes to.
+	return retryLostRace(ErrEmailTaken, func() (User, error) {
+		return s.upsertOIDCOnce(ctx, oidcSubject, email, displayName, allowedDomains)
+	})
 }
 
-func (s *Service) upsertOIDCOnce(ctx context.Context, oidcSubject, email, displayName string) (User, error) {
+func (s *Service) upsertOIDCOnce(ctx context.Context, oidcSubject, email, displayName string, allowedDomains []string) (User, error) {
 	u, err := s.store.GetByOIDCSubject(ctx, oidcSubject)
 	switch {
 	case err == nil:
 		// Known identity: the profile is synced from the claims we were given.
-		return s.syncKnownIdentity(ctx, u, email, displayName, nil)
+		return s.syncKnownIdentity(ctx, u, email, displayName, allowedDomains)
 	case !errors.Is(err, ErrNotFound):
 		// A store failure is not a missing row: falling through here would
 		// create a second account for an identity that already has one.
@@ -1050,10 +1056,12 @@ func (s *Service) upsertOIDCOnce(ctx context.Context, oidcSubject, email, displa
 	holder, err := s.store.GetByEmailAnyState(ctx, addr)
 	switch {
 	case err == nil:
-		if holder.OIDCSubject == oidcSubject {
+		if holder.OIDCSubject == oidcSubject && holder.DeletedAt == nil {
 			// The subject lookup above missed and the account has it now: this
 			// person's other request linked it in between. Decide again; the
-			// next pass finds it by its subject.
+			// next pass finds it by its subject. A deleted row that holds it is
+			// not that (the lookup hides deleted rows, and nothing will change),
+			// so it goes to linkRefusal: the address is taken.
 			return User{}, errLostRace
 		}
 		if err := linkRefusal(holder, idpOIDC, oidcSubject); err != nil {
