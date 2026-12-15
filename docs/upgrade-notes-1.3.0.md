@@ -318,6 +318,12 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 
 - **000082 `cti_levels_on_upgrade`**: on an upgraded install (a person exists), stores `users_show_items`, `guests_show_types` and `guests_show_items` as on, so requesters keep the Item and guests the type and item lists as 1.2 served them. A fresh install stores nothing (off). A value already saved is kept. The down does nothing.
 
+- **000083 `custom_field_staff_only`**: adds `custom_field_defs.staff_only` (default false; no rewrite). **The down refuses while any field is staff only**, and says so; see *Custom Fields: Staff-Only Fields (#603)* and step 0a of the rollback.
+
+- **000084 `custom_field_locked`**: adds `custom_field_defs.locked_once_resolved` (default false; no rewrite). The down drops it and does not refuse.
+
+- **000085 `custom_field_required_to_resolve`**: adds `custom_field_assignments.required_to_resolve` (default false; no rewrite). The down drops it and does not refuse.
+
 **The newest migration in 1.3.0 is 000085** (the startup log says `database migrated from 21 to 85`). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
 
 ### One set of rules for the web, the API and MCP
@@ -1309,13 +1315,13 @@ An administrator can now keep a custom field, and every value it holds, from req
 - **Making a staff-only field visible to requesters again shows them every value it holds,** on every ticket. The page asks first and says how many tickets hold a value. The change is audited (`custom_field_visibility_changed`, `staff_only` on each side).
 - **Changed (Beta only):** the beta notes said no field is staff only: "a value on a field kept off the new-ticket form is still shown to the requester". That is still true of a field kept off the form. What hides a field is **Staff only**; the editor's hint says so.
 - **Migration 000083** adds `custom_field_defs.staff_only` (boolean, default false: a constant default, no table rewrite, no row changed).
-- **Rolling back:** the down migration of 000083 **refuses while any field is staff only**, and says so, because dropping the column would show every value those fields hold to requesters on the older release. Clear **Who sees it** on each (which shows their values, on purpose) or delete their values, then roll back.
+- **Rolling back:** the down migration of 000083 **refuses while any field is staff only**, and says so, because dropping the column would show every value those fields hold to requesters on the older release. Clear **Who sees it** on each (which shows their values, on purpose), then roll back. Deleting their values does not lift the refusal by itself: if requesters must not see them, delete the values first and then clear **Who sees it**.
 
 ### Custom Fields: Locked Once Resolved (#603)
 
 An administrator can now take a custom field's value out of staff's hands once the ticket has been resolved. It is off for every field that exists, so an upgrade changes nothing until someone turns it on.
 
-- **A new setting on the field, `locked_once_resolved`** (Admin → Custom Fields, **Locked once resolved**; and `locked_once_resolved` on `POST` and `PATCH /admin/custom-fields`). Staff change the value until the ticket is **first resolved**; from then on only an administrator may, and the change is audited as every edit is (`custom_field_changed`). Staff who try get `403 forbidden` ("field "Serial number" is locked: its ticket has been resolved, and only an administrator can change it now") and **nothing in that request is written**, a field that is not locked included. "Resolved" means the ticket is Resolved or Closed now, or was and has been reopened since: **a reopen does not unlock it for staff**.
+- **A new setting on the field, `locked_once_resolved`** (Admin → Custom Fields, **Locked once resolved**; and `locked_once_resolved` on `POST` and `PATCH /admin/custom-fields`). Staff change the value until the ticket is **first resolved**; from then on only an administrator may, and the change is audited as every edit is (`custom_field_changed`). Staff who try get `403 forbidden` ("field "Serial number" is locked: its ticket has been resolved, and only an administrator can change it now") and **nothing in that request is written**, a field that is not locked included. "Resolved" means the ticket is Resolved or Closed now, or was and has been reopened since: **a reopen does not unlock it for staff**. **One limit:** the count of reopens that tells a reopened ticket from a never-resolved one began with 1.3.0 (migration 000047, not back-filled, as for the Reopened badge and the reopen rate). A ticket resolved and reopened under 1.2.x that is still open counts as never resolved, so staff can still change a locked field on it until its next resolve; from then on it is locked.
 - **A requester never changes a value after filing, locked or not.** That is the 1.3.0 rule and it does not change. A locked field is filled in when the ticket is filed (by a requester if the form offers it, by staff, by an API caller), and a follow-up copies it, as any other field.
 - **A new field defaults to not locked,** as every field was. A caller of `POST /admin/custom-fields` that does not send `locked_once_resolved` gets the old behaviour, and no answer carries a new key unless a field is locked.
 - **Who is told.** Staff and administrators are sent `locked_once_resolved: true` on a locked field's definition and on its value rows (the key is left out when false). A requester, a person copied and a guest are never sent it, and the lock hides nothing from them.
@@ -1330,7 +1336,7 @@ An administrator can now say, for a place a field is attached to, that a ticket 
 - **A new setting on each place, `required_to_resolve`** (Admin → Custom Fields, **Required to resolve** beside Required on each place; Admin → Categories, the same checkbox on each field; and `required_to_resolve` on `POST` and `PATCH` of the category, type and item assignment routes). It is the **place's** setting, as Required is, so a field can be required to resolve laptops and not printers; the most specific place wins. It does not depend on the new-ticket form: a field kept off the form can still be required to resolve.
 - **What it holds back:** a person's move of a ticket from an open status into **Resolved** or **Closed** while an active field its place requires holds no value (empty or spaces). `PATCH /tickets/{id}` with a `status_id`, `POST /tickets/{id}/resolve`, an administrator's `POST /tickets/{id}/close` of a ticket that is not yet Resolved or Closed, and the MCP tool `update_ticket_status` answer `400 bad_request`, naming each field (`custom field "Root cause" is required to resolve this ticket`), and **nothing in the request is saved**. Only Resolved and Closed can be required before; no other status.
 - **What it does not hold back:** a move between open statuses, Resolved to Closed (and so every auto-close), a reopen, resolving as a duplicate, a follow-up, and a re-resolve of a ticket that is already Resolved. **Resolve all children** resolves each child on its own terms: a child refused for a missing field is listed with the server's words, and the others resolve.
-- **Staff-only and locked fields count.** A field locked once resolved is no obstacle: staff fill it in before the ticket is first resolved, which is when the gate stands.
+- **Staff-only and locked fields count.** A field locked once resolved is usually no obstacle: staff fill it in before the ticket is first resolved, which is when the gate stands. **Both settings on one field can trap a ticket**: if it is empty on a ticket that was already resolved (as a duplicate, which is not gated) and then reopened, or if either setting was turned on after the first resolve, staff can neither fill it in (`403`, locked) nor resolve the ticket (`400`, required). An administrator can fill it in, or resolve the ticket as a duplicate. The Custom Fields page says so under a field that has both.
 - **A new place defaults to not required to resolve,** as every place was. A caller of the assignment routes that does not send `required_to_resolve` gets the old behaviour. The key is added to the answers of the admin assignment routes (always, `false` by default) and to the rows of `GET /tickets/fields` for staff and administrators; a requester, a person copied and a guest are never sent it, and a requester is never told which field a resolve needs.
 - **Audited:** changing it is `custom_field_attachment_changed`, `required_to_resolve` on each side; a place attached with it on says so in `custom_field_attached`. A refused resolve writes nothing.
 - **Migration 000085** adds `custom_field_assignments.required_to_resolve` (boolean, default false: a constant default, no table rewrite, no row changed).
@@ -1899,6 +1905,7 @@ cd docker
 ```
 
 0. **Unseal the stored secrets, with every replica stopped.** Only needed if any secret is sealed; an install that never stored a secret has none, and the down runs without it. With the 1.3.0 image and `SESSION_SECRET` set to the value in use, run `server unseal-secrets --confirm`. It writes every secret back as plaintext and deletes the check row. It refuses, and lists the values, if any cannot be opened: unsealing part of them would leave a rollback running with silently broken secrets. Without this step the 000078 down refuses, and says so.
+0a. **Clear Who sees it on every staff-only custom field.** Only needed if any field is staff only (Admin → Custom Fields; the 000083 down refuses while one is, and says so). Do it before step 2, not after: the script stops at 000083, and by then 000085 and 000084 have already been rolled back, so the only way on is the backup. Clearing the setting **shows that field's values to requesters on 1.2.0**, on your own hand. If they must stay hidden, delete the values first (on each ticket, or in the database), then clear the setting. Deleting the values alone does not lift the refusal. `rollback.sh` checks for this before it runs anything and stops with the message if a field is still staff only.
 1. **Stop the app and take a backup.** Do not skip this: the steps below delete data.
 
    ```sh
@@ -1917,6 +1924,12 @@ cd docker
    top=$(ls $MIG/*.down.sql | sort | tail -1 | xargs basename | cut -c1-6)
    if [ "$current" -gt $((10#$top)) ]; then
      echo "database is at $current but this checkout stops at $top: check out the release you run (v1.3.0)"; exit 1
+   fi
+   if [ "$current" -ge 83 ]; then
+     staff_only=$($PSQL -Atc "SELECT count(*) FROM custom_field_defs WHERE staff_only")
+     if [ "$staff_only" != 0 ]; then
+       echo "$staff_only custom field(s) are staff only: clear Who sees it on each (step 0a) and run this again; nothing was changed"; exit 1
+     fi
    fi
    dirty=$($PSQL -Atc "SELECT dirty FROM schema_migrations")
    if [ "$dirty" != f ]; then

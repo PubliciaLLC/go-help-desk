@@ -3,7 +3,7 @@ title: Ticket submission by role
 type: chapter
 area: features
 owner_area: backend
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
@@ -33,6 +33,8 @@ openapi_tags: [Tickets, Guest, Attachments]
 aliases: [filing a ticket, create ticket]
 ---
 # Ticket submission by role
+
+> [!warning] Stale: the custom field rules change (#603) makes this note out of date: a requester's value for a staff-only field is dropped as `not_on_ticket`, a staff-only required field does not bind a requester, and a requester's follow-up does not carry a staff-only value (custom field rules, #603). Re-read the note against the code and the specification, then set the status back to draft.
 
 This chapter says who may file a ticket, what each kind of caller may set, what happens when a caller sets something they may not, and what the system sends when a ticket is created. There are four ways in: a signed-in person in the web app, a key or OAuth client over REST, the MCP tool `create_ticket`, and the public guest form. A member of staff may also file on behalf of someone else. The personas are described in [[glossary#Persona]].
 

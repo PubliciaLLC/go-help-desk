@@ -292,7 +292,11 @@ for (const width of [320, 375, 390]) {
       const result = await page.evaluate((w) => {
         const main = document.querySelector('main') as HTMLElement
         const small: string[] = []
-        const controls = main.querySelectorAll('button, select, a[href], input:not([type=checkbox]), label:has(input[type=checkbox])')
+        // A checkbox or a radio is measured by its label, which carries the touch
+        // size; the bare input inside it is a few pixels and is not what a finger hits.
+        const controls = main.querySelectorAll(
+          'button, select, a[href], input:not([type=checkbox]):not([type=radio]), label:has(input[type=checkbox]), label:has(input[type=radio])',
+        )
         for (const el of controls) {
           const r = el.getBoundingClientRect()
           if (r.width === 0 || r.height === 0) continue

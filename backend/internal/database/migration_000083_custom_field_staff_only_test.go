@@ -60,6 +60,11 @@ func TestMigration083_DownRefusesWithStaffOnly(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "staff only", "the refusal says why")
 	require.Contains(t, err.Error(), "Custom Fields", "and where to clear it")
+	// No field here holds a value, and it still refuses: deleting values is not
+	// a way out, so the message must not offer it as one. The order it names is
+	// the only one that works: delete first (if they must stay hidden), then clear.
+	require.Contains(t, err.Error(), "then clear Who sees it", "the way out is clearing the flag, after any deletion")
+	require.NotContains(t, err.Error(), "or delete their values", "deleting values alone is not accepted")
 	_, err = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT down`)
 	require.NoError(t, err)
 

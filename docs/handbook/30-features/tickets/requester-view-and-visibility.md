@@ -3,7 +3,7 @@ title: Requester view and visibility
 type: chapter
 area: features
 owner_area: backend
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
@@ -33,6 +33,8 @@ openapi_tags: [Tickets, Guest]
 aliases: [requester view, ticket visibility]
 ---
 # Requester view and visibility
+
+> [!warning] Stale: the custom field rules change (#603) makes this note out of date: a requester never receives a staff-only field, its name, id or any value it holds, on any route or tool, and never receives `locked_once_resolved` or `required_to_resolve` (custom field rules, #603); rule 14 does not say so yet. Re-read the note against the code and the specification, then set the status back to draft.
 
 This chapter says what each kind of caller sees of one ticket and which tickets a caller may open at all. A requester is a signed-in account that is not staff or an administrator, including a role the code does not recognise ([[glossary#Requester]]). A guest holds a link, not an account ([[glossary#Guest]]). Staff and administrators see the ticket as the database holds it, subject to the scope rules in [[groups-and-scope]].
 

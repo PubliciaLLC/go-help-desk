@@ -755,6 +755,12 @@ function PlacesSection({ def, autoFocusAdd }: { def: FieldDef; autoFocusAdd: boo
           )}
           <p className="text-sm text-fg-muted wrap-anywhere">{describePlaces(places)}</p>
           {describeResolve(places) && <p className="text-sm text-fg-muted wrap-anywhere">{describeResolve(places)}</p>}
+          {def.locked_once_resolved && places.some((p) => p.required_to_resolve) && (
+            <p className="text-sm text-fg-muted wrap-anywhere">
+              Locked once resolved as well: on a ticket that was resolved and then reopened with this field empty, staff can
+              neither fill it in nor resolve the ticket, and only an administrator can fill it in.
+            </p>
+          )}
           {places.some((p) => p.scope_type === 'item' && p.visible_on_new) && (
             <p className="text-sm text-fg-muted">Requesters don't pick items, so only staff will see this.</p>
           )}

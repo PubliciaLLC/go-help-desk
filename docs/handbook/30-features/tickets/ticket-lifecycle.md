@@ -3,7 +3,7 @@ title: Ticket lifecycle
 type: chapter
 area: features
 owner_area: backend
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
@@ -34,6 +34,8 @@ openapi_tags: [Tickets]
 aliases: [lifecycle, status transitions, auto-close, reopen, force-reopen]
 ---
 # Ticket lifecycle
+
+> [!warning] Stale: the custom field rules change (#603) makes this note out of date: a person's move into Resolved or Closed is now refused with `400 bad_request` while an active field its place requires to resolve holds no value (custom field rules, #603; `Service.SetResolveGate`, `Service.CloseAs`, `Ticket.EverResolved`); a reopen is also what makes a locked field stay locked. Re-read the note against the code and the specification, then set the status back to draft.
 
 How a ticket moves between statuses after it is created: who may move it, by which door,
 what each move writes, and what each move announces. Staff and administrators move tickets

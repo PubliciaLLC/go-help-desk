@@ -12618,9 +12618,12 @@ reclassifying a ticket never shows a requester what staff wrote.
 - **Rollback.** The down migration of 000083 refuses while any field is staff
   only (`custom fields are marked staff only; rolling back would show their
   values to requesters. Clear Who sees it on each of them (Admin > Custom
-  Fields) first, or delete their values`), because the older release has no such
+  Fields) and run this again; if requesters must not see the values, delete
+  them first, then clear Who sees it`), because the older release has no such
   rule and would show those values to requesters. Clearing the flag on each
-  field shows its values, on purpose and by an administrator's own hand.
+  field shows its values, on purpose and by an administrator's own hand. The
+  check is on the flag alone: deleting the values does not lift it, so the
+  message does not offer that as a way out.
 - **A new reader of `ticket_custom_field_values`** must go through
   `ValuesFor`, which is the one place the rule is applied to a held value. The
   parity matrix plants a staff-only field's name and value as canaries and fails
@@ -12639,6 +12642,13 @@ filing, on any surface, locked or not (the 1.3.0 rule, unchanged).
   the count, and every door that moves a ticket out of Resolved or Closed counts
   the reopen, so nothing new is stored. A reopened ticket stays locked to staff:
   it has been resolved. Closing a ticket that was never resolved counts too.
+  **A ticket reopened before 1.3.0 does not count.** `reopen_count` came with
+  migration 000047 and was not back-filled (a count rebuilt from audit entries
+  would be a guess, and retention prunes them), so a ticket resolved and
+  reopened under 1.2.x that is still open reads as never resolved: staff may
+  change a locked field's value on it until its next resolve, after which it is
+  locked as any other. The same limit already holds for the Reopened badge and
+  the reopen rate.
 - **The rule.** `customfield.CanEditValue` takes the viewer, the field and the
   ticket's facts (`Facts.Resolved`): for a locked field on a ticket that has
   been resolved, staff get `403 forbidden`, "field "<name>" is locked: its
@@ -12707,8 +12717,17 @@ form: a place need not show the field on the new-ticket form.
   ordinary resolve per child, so each child is held to its own place and a refused
   child is listed with the server's words while the others resolve.
 - **Staff-only and locked fields count.** The gate is not a requester's form.
-  A field locked once resolved is no obstacle: staff may fill it in until the
-  ticket is first resolved, and the gate is what stands before that.
+  A field locked once resolved is usually no obstacle: staff may fill it in
+  until the ticket is first resolved, and the gate is what stands before that.
+  **The pair can still trap a ticket.** A field that is both locked and required
+  to resolve, and empty on a ticket that has already been resolved, cannot be
+  filled by staff (`403`, locked) and cannot be got past by them (`400`,
+  required). That ticket is one resolved as a duplicate (not gated)
+  and then reopened, or one where either setting was turned on after
+  its first resolve. Each rule does what the owner ruled and neither is bent for
+  the other: an administrator can fill the field (and so resolve), or resolve the
+  ticket as a duplicate. The Custom Fields page says so under a field that has
+  both settings, in the place list.
 - **Who it can refuse.** Staff and administrators: a requester never moves a
   ticket to Resolved or Closed, and the role rule (`CanTransitionStatus`) comes
   first, so a requester is refused as ever and is never told a field's name.

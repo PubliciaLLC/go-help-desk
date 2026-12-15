@@ -2,7 +2,7 @@
 title: "Package ticket"
 type: package
 area: code-map
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 owner_area: backend
@@ -18,6 +18,8 @@ openapi_tags: []
 aliases: [ticket package, ticket service]
 ---
 # Package ticket
+
+> [!warning] Stale: the custom field rules change (#603) makes this note out of date: `Service.SetResolveGate`, `Service.CloseAs` and `Ticket.EverResolved` are new, and `UpdateStatus`, `Update`, `Resolve` ask the gate (custom field rules, #603). Re-read the note against the code and the specification, then set the status back to draft.
 
 `backend/internal/domain/ticket`
 

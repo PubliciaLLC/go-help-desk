@@ -3,7 +3,7 @@ title: Error codes
 type: note
 area: api
 owner_area: backend
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
@@ -22,6 +22,8 @@ aliases: [error code list, codes]
 ---
 
 # Error codes
+
+> [!warning] Stale: the custom field rules change (#603) makes this note out of date: new refusals: `403 forbidden` for a locked custom field changed by staff after the first resolve, and `400 bad_request` for a field required to resolve (custom field rules, #603); the staff-only field is never named to a requester. Re-read the note against the code and the specification, then set the status back to draft.
 
 The catalogue of every error code the server writes: in the JSON envelope under `/api/` and
 `/mcp`, in the OAuth shape on the root OAuth endpoints, and in the query string of the consent

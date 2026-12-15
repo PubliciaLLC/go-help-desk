@@ -103,6 +103,30 @@ describe('the field editor: Required to resolve, per place', () => {
     expect(await within(row).findByText('Must hold a value before a ticket filed under Hardware (any type) is resolved.')).toBeTruthy()
   })
 
+  it('warns when the field is also locked once resolved: staff cannot fill it on a reopened ticket', async () => {
+    const LOCKED = def({ id: 'f-locked', name: 'Fix', locked_once_resolved: true })
+    fakeServer([LOCKED], { 'f-locked': [place('a-1', 'f-locked', { required_to_resolve: true })] })
+    renderWithQuery(<CustomFieldsPage />)
+    const row = await expand('Fix')
+    expect(await within(row).findByText(/Locked once resolved as well/)).toBeTruthy()
+    expect(within(row).getByText(/only an administrator can fill it in/)).toBeTruthy()
+  })
+
+  it('does not warn for a locked field no place requires, nor for a required field that is not locked', async () => {
+    const LOCKED = def({ id: 'f-locked', name: 'Fix', locked_once_resolved: true })
+    fakeServer([LOCKED, CAUSE], {
+      'f-locked': [place('a-1', 'f-locked')],
+      'f-cause': [place('a-2', 'f-cause', { required_to_resolve: true })],
+    })
+    renderWithQuery(<CustomFieldsPage />)
+    const fix = await expand('Fix')
+    await within(fix).findByRole('checkbox', { name: 'Required to resolve at Hardware' })
+    expect(within(fix).queryByText(/Locked once resolved as well/)).toBeNull()
+    const cause = await expand('Root cause')
+    await within(cause).findByText(/Must hold a value before/)
+    expect(within(cause).queryByText(/Locked once resolved as well/)).toBeNull()
+  })
+
   it('says nothing of resolving for a field no place requires', async () => {
     fakeServer([CAUSE], { 'f-cause': [place('a-1', 'f-cause')] })
     renderWithQuery(<CustomFieldsPage />)
