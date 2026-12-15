@@ -359,6 +359,7 @@ func TestIdempotencyKey_ReplaySpendsNoCopyReplyUnit(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyTicketCCEnabled, true))
+	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyGuestCCEnabled, true))
 	tk, err := h.ticketSvc.Create(ctx, ticket.CreateInput{
 		Subject: "Copied", Description: "x", DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
 		CategoryID: h.catID, Priority: ticket.PriorityMedium, ReporterUserID: &h.userID,
