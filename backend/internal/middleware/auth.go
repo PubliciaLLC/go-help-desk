@@ -412,9 +412,13 @@ func RequireResourceUnlessOwnKey(resource, param string) func(http.Handler) http
 		checked := scoped(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			a := GetActor(r)
-			if a != nil && a.Machine && a.APIKeyID != uuid.Nil && chi.URLParam(r, param) == a.APIKeyID.String() {
-				next.ServeHTTP(w, r)
-				return
+			// Parsed, not compared as text, so the id is read as the handler
+			// reads it: a key's own id in upper case is still its own.
+			if a != nil && a.Machine && a.APIKeyID != uuid.Nil {
+				if id, err := uuid.Parse(chi.URLParam(r, param)); err == nil && id == a.APIKeyID {
+					next.ServeHTTP(w, r)
+					return
+				}
 			}
 			checked.ServeHTTP(w, r)
 		})

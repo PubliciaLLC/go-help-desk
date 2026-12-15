@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -23,6 +24,9 @@ func TestRequireResourceUnlessOwnKey(t *testing.T) {
 		want   int
 	}{
 		{"own key, no scope", &Actor{Machine: true, APIKeyID: own, Role: user.RoleAdmin}, own.String(), nil, http.StatusNoContent},
+		{"own key, upper-case id, no scope", &Actor{Machine: true, APIKeyID: own, Role: user.RoleAdmin}, strings.ToUpper(own.String()), nil, http.StatusNoContent},
+		{"own key, id without dashes, no scope", &Actor{Machine: true, APIKeyID: own, Role: user.RoleAdmin}, strings.ReplaceAll(own.String(), "-", ""), nil, http.StatusNoContent},
+		{"not an id at all, no scope", &Actor{Machine: true, APIKeyID: own, Role: user.RoleAdmin}, "not-an-id", nil, http.StatusForbidden},
 		{"another key, no scope", &Actor{Machine: true, APIKeyID: own, Role: user.RoleAdmin}, uuid.NewString(), nil, http.StatusForbidden},
 		{"another key, with the scope", &Actor{Machine: true, APIKeyID: own, Role: user.RoleAdmin, Scopes: []string{"credentials:write"}}, uuid.NewString(), []string{"credentials:write"}, http.StatusNoContent},
 		{"a client has no key id, so the nil id is no match", &Actor{Machine: true, Role: user.RoleStaff}, uuid.Nil.String(), nil, http.StatusForbidden},

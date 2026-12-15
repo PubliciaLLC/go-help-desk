@@ -142,3 +142,35 @@ func TestMustChangePassword_AdminResetSetsTheFlag(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, done.MustChangePassword)
 }
+
+// The screenshot seed (frontend/scripts/screenshots/seed.mjs) resets a
+// requester's password to the one every seeded account shares, and then signs
+// that account in to file replies. It finishes the forced change with the same
+// password. Nothing in CI runs the seed, so this pins the three facts it relies
+// on: the reset flags the account, the change to the same password is accepted,
+// and the session is whole afterwards.
+func TestMustChangePassword_AdminResetThenSamePasswordChangeLeavesAWholeSession(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+
+	admin := signInAsAdmin(t, h)
+	res, body := admin.send(t, http.MethodPost, "/api/v1/admin/users/"+h.staffID.String()+"/password",
+		map[string]any{"new_password": "the-shared-seed-password"})
+	require.Equal(t, http.StatusNoContent, res.StatusCode, "%s", body)
+
+	s := &session{h: h}
+	res, body = s.send(t, http.MethodPost, "/api/v1/auth/local/login",
+		map[string]any{"email": "staff@test.local", "password": "the-shared-seed-password"})
+	require.Equal(t, http.StatusOK, res.StatusCode, "%s", body)
+	require.Contains(t, string(body), `"password_change_required":true`)
+
+	res, body = s.send(t, http.MethodGet, "/api/v1/me", nil)
+	require.Equal(t, http.StatusForbidden, res.StatusCode, "%s", body)
+
+	res, body = s.send(t, http.MethodPatch, "/api/v1/me/password",
+		map[string]any{"current_password": "the-shared-seed-password", "new_password": "the-shared-seed-password"})
+	require.Equal(t, http.StatusNoContent, res.StatusCode, "%s", body)
+
+	res, body = s.send(t, http.MethodGet, "/api/v1/me", nil)
+	require.Equal(t, http.StatusOK, res.StatusCode, "%s", body)
+}
