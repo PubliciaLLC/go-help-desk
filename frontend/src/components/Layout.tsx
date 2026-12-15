@@ -13,10 +13,9 @@ import { VIEW_NAME, type View } from '@/lib/ticketSearch'
 import { BrandLogo } from '@/components/BrandLogo'
 import { Button } from '@/components/ui/button'
 import { ThemeSwitch } from '@/components/theme/ThemeSwitch'
-import { TicketIcon, UsersIcon, SettingsIcon, LogOutIcon, HomeIcon, FolderIcon, CircleDotIcon, ShieldIcon, UsersRoundIcon, TagIcon, SlidersIcon, KeyIcon, MessageSquareTextIcon, PlugIcon, WebhookIcon, RouteIcon, MenuIcon,
-  UserIcon, HistoryIcon, MailIcon, ChevronDownIcon, WrenchIcon, ChartColumnIcon,
-  ToggleRightIcon, PaletteIcon, PaperclipIcon, DoorOpenIcon, LockIcon, EyeOffIcon,
-} from 'lucide-react'
+import { TicketIcon, LogOutIcon, HomeIcon, MenuIcon, UserIcon, ChevronDownIcon, WrenchIcon, ChartColumnIcon } from 'lucide-react'
+import { ADMIN_HUBS, SYSTEM_SECTION, hubOfPath, pathMatches } from '@/lib/adminNav'
+import { LinkTabs } from '@/components/LinkTabs'
 import { cn } from '@/lib/utils'
 import type { User } from '@/api/types'
 
@@ -31,11 +30,17 @@ interface NavItemProps {
   // can still run past the bottom of the nav; the nav then scrolls, and NavItem
   // brings the current link into view (admin-nav-sections.spec.ts).
   dense?: boolean
+  // A hub's link (#594): it opens `to`, its first page, and is current on any
+  // page of the hub, so it lists the hub's addresses. Absent, the link is
+  // current on its own address and below it. A hub link says aria-current "page"
+  // only on its own address, and "true" elsewhere in the hub: it marks the
+  // current set, not the page itself (as the tab bar does for a user's page).
+  match?: string[]
 }
 
-function NavItem({ to, icon, label, onNavigate, dense }: NavItemProps) {
+function NavItem({ to, icon, label, onNavigate, dense, match }: NavItemProps) {
   const { location } = useRouterState()
-  const active = location.pathname === to || location.pathname.startsWith(to + '/')
+  const active = (match ?? [to]).some((m) => pathMatches(location.pathname, m))
   // A link that becomes the current page is brought into view, so a page in a
   // tall section is never out of sight on arrival (#674).
   const ref = useRef<HTMLAnchorElement>(null)
@@ -47,9 +52,20 @@ function NavItem({ to, icon, label, onNavigate, dense }: NavItemProps) {
       ref={ref}
       to={to}
       onClick={onNavigate}
+      // The router's own rule is a prefix match, which would say "page" on a
+      // user's page; a hub link says it itself (see `match`).
+      {...(match
+        ? {
+            activeOptions: { exact: true, includeSearch: false },
+            'aria-current': location.pathname === to ? 'page' : active ? 'true' : undefined,
+          } as const
+        : {})}
       className={cn(
         'flex items-center gap-3 rounded-md px-3 text-sm font-medium transition-colors',
         dense ? 'py-1 pointer-coarse:py-2' : 'py-2',
+        // A hub is how a phone gets to its pages: a full finger-height row
+        // (#594), as the section headings are.
+        match && 'pointer-coarse:min-h-11',
         active
           ? 'bg-selected text-selected-fg'
           : 'text-fg-muted hover:bg-muted hover:text-fg'
@@ -61,64 +77,17 @@ function NavItem({ to, icon, label, onNavigate, dense }: NavItemProps) {
   )
 }
 
-// The admin pages, grouped. Order is the order on screen. Everything here is
-// administrators only, Audit Log included: staff read the history on a ticket,
-// not the whole log.
-const ADMIN_SECTIONS = [
-  {
-    id: 'people', label: 'People',
-    items: [
-      { to: '/admin/users', label: 'Users', icon: <UsersIcon className="h-4 w-4" /> },
-      { to: '/admin/groups', label: 'Groups', icon: <UsersRoundIcon className="h-4 w-4" /> },
-      { to: '/admin/roles', label: 'Roles', icon: <ShieldIcon className="h-4 w-4" /> },
-    ],
-  },
-  {
-    id: 'tickets', label: 'Tickets',
-    items: [
-      { to: '/admin/categories', label: 'Categories', icon: <FolderIcon className="h-4 w-4" /> },
-      { to: '/admin/statuses', label: 'Statuses', icon: <CircleDotIcon className="h-4 w-4" /> },
-      { to: '/admin/tags', label: 'Tags', icon: <TagIcon className="h-4 w-4" /> },
-      { to: '/admin/custom-fields', label: 'Custom Fields', icon: <SlidersIcon className="h-4 w-4" /> },
-      { to: '/admin/canned-responses', label: 'Canned Responses', icon: <MessageSquareTextIcon className="h-4 w-4" /> },
-      { to: '/admin/routing', label: 'Routing', icon: <RouteIcon className="h-4 w-4" /> },
-    ],
-  },
-  {
-    id: 'integrations', label: 'Integrations',
-    items: [
-      { to: '/admin/api-keys', label: 'API Keys', icon: <KeyIcon className="h-4 w-4" /> },
-      { to: '/admin/oauth-clients', label: 'OAuth Clients', icon: <PlugIcon className="h-4 w-4" /> },
-      { to: '/admin/webhooks', label: 'Webhooks', icon: <WebhookIcon className="h-4 w-4" /> },
-    ],
-  },
-  // Email Templates is on the Email settings page now (#674), a tab beside
-  // Notifications, so it has no link of its own here.
-  {
-    id: 'system', label: 'System',
-    items: [
-      { to: '/admin/settings/general', label: 'General', icon: <SettingsIcon className="h-4 w-4" /> },
-      { to: '/admin/settings/features', label: 'Features', icon: <ToggleRightIcon className="h-4 w-4" /> },
-      { to: '/admin/settings/branding', label: 'Branding', icon: <PaletteIcon className="h-4 w-4" /> },
-      { to: '/admin/settings/email', label: 'Email', icon: <MailIcon className="h-4 w-4" /> },
-      { to: '/admin/settings/attachments', label: 'File Attachments', icon: <PaperclipIcon className="h-4 w-4" /> },
-      { to: '/admin/settings/guest-access', label: 'Guest Access', icon: <DoorOpenIcon className="h-4 w-4" /> },
-      { to: '/admin/settings/authentication', label: 'Authentication', icon: <LockIcon className="h-4 w-4" /> },
-      { to: '/admin/settings/privacy', label: 'Privacy', icon: <EyeOffIcon className="h-4 w-4" /> },
-      { to: '/admin/audit', label: 'Audit Log', icon: <HistoryIcon className="h-4 w-4" /> },
-    ],
-  },
-]
-
 const ADMIN_NAV_KEY = 'ghd.admin-nav-open'
 
-// The top-level "Admin" toggle's id in the remembered list, beside the ids of
-// the sections.
+// The top-level "Admin" toggle's id in the remembered list, beside the id of
+// the one section.
 const ADMIN_ID = 'admin'
 
-// What the menu has open: Admin itself, and at most one section inside it.
-// One at a time (an accordion) because Admin plus a long section is already
-// what a 768-pixel-high laptop screen holds; two did not fit.
+// What the menu has open: Admin itself, and System inside it. System is the
+// only section left (#594: People, Tickets and Integrations are links now), so
+// there is nothing for it to be one-at-a-time with. It had been an accordion
+// because Admin plus a long section is what a 768-pixel-high laptop screen
+// holds; two did not fit.
 interface NavState {
   admin: boolean
   section: string | null
@@ -128,17 +97,18 @@ const NOTHING_OPEN: NavState = { admin: false, section: null }
 
 // Storage can be blocked (private windows, site data off) or hold something
 // another version wrote; neither may break the sidebar, so every access is
-// guarded and anything unrecognised reads as "nothing remembered". That
-// includes a list with several sections in it: earlier builds could leave
-// several open and stored them all, which is not a state the menu has now, so
-// it is not guessed at.
+// guarded and anything unrecognised reads as "nothing remembered". The ids of
+// the sections that became hub links (people, tickets, integrations), which
+// earlier builds stored, are not the id of a section any more, so they read as
+// nothing and what is left of the list is kept.
 function readRemembered(): NavState {
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(ADMIN_NAV_KEY) ?? 'null')
     if (!Array.isArray(parsed)) return NOTHING_OPEN
-    const sections = ADMIN_SECTIONS.map((s) => s.id).filter((id) => parsed.includes(id))
-    if (sections.length > 1) return NOTHING_OPEN
-    return { admin: parsed.includes(ADMIN_ID), section: sections[0] ?? null }
+    return {
+      admin: parsed.includes(ADMIN_ID),
+      section: parsed.includes(SYSTEM_SECTION.id) ? SYSTEM_SECTION.id : null,
+    }
   } catch {
     return NOTHING_OPEN
   }
@@ -153,9 +123,12 @@ function writeRemembered(r: NavState) {
   }
 }
 
-function sectionOfPath(pathname: string): string | null {
-  const hit = ADMIN_SECTIONS.find((s) => s.items.some((i) => pathname === i.to || pathname.startsWith(i.to + '/')))
-  return hit?.id ?? null
+// What an admin page shows: a System page opens Admin and System; a hub page
+// opens Admin and no section (its pages are the tabs on the page). Anything else
+// shows nothing of its own.
+function stateOfPath(pathname: string): NavState | null {
+  if (SYSTEM_SECTION.pages.some((p) => pathMatches(pathname, p.to))) return { admin: true, section: SYSTEM_SECTION.id }
+  return hubOfPath(pathname) ? { admin: true, section: null } : null
 }
 
 interface AdminNav {
@@ -163,17 +136,17 @@ interface AdminNav {
   toggle: (id: string) => void
 }
 
-// On an admin page the menu shows that page: Admin open, its section open, any
-// other section closed. Anywhere else it shows what the visitor last left open
-// by hand. Only by-hand choices are stored: storing what a page opened would
+// On an admin page the menu shows that page: Admin open, System open on a
+// System page and closed on a hub page. Anywhere else it shows what the visitor
+// last left open by hand. Only by-hand choices are stored: storing what a page opened would
 // leave every section you ever visited open and bring the flat list back. A
 // by-hand close lasts until the next navigation, not for good.
 // State lives here, above both copies of the sidebar (permanent and drawer),
 // so toggling in one is seen by the other.
 function useAdminNav(pathname: string): AdminNav {
-  const current = sectionOfPath(pathname)
+  const current = stateOfPath(pathname)
   const [remembered, setRemembered] = useState(readRemembered)
-  const showing = (r: NavState): NavState => (current ? { admin: true, section: current } : r)
+  const showing = (r: NavState): NavState => current ?? r
   const [live, setLive] = useState(() => showing(remembered))
   const [seenPath, setSeenPath] = useState(pathname)
   // Adjusting state while rendering (not in an effect) so the new page's
@@ -211,6 +184,9 @@ function AdminSections({ nav, onNavigate }: { nav: AdminNav; onNavigate?: () => 
   const uid = useId()
   const adminOpen = nav.isOpen(ADMIN_ID)
   const adminPanelId = `${uid}-admin-panel`
+  const systemOpen = nav.isOpen(SYSTEM_SECTION.id)
+  const headingId = `${uid}-system-heading`
+  const panelId = `${uid}-system-panel`
   return (
     <div>
       <button
@@ -234,31 +210,35 @@ function AdminSections({ nav, onNavigate }: { nav: AdminNav; onNavigate?: () => 
           taller and costs the 768px budget its headroom
           (admin-nav-sections.spec.ts). */}
       <div id={adminPanelId} hidden={!adminOpen} className="ml-3 border-l border-border pl-1">
-        {ADMIN_SECTIONS.map((s) => {
-          const open = nav.isOpen(s.id)
-          const headingId = `${uid}-${s.id}-heading`
-          const panelId = `${uid}-${s.id}-panel`
-          return (
-            <div key={s.id}>
-              <button
-                type="button"
-                id={headingId}
-                aria-expanded={open}
-                aria-controls={panelId}
-                onClick={() => nav.toggle(s.id)}
-                className="flex w-full items-center justify-between rounded-md px-3 py-1 text-xs font-semibold uppercase tracking-wider text-fg-faint hover:bg-muted hover:text-fg pointer-coarse:min-h-11"
-              >
-                {s.label}
-                <ChevronDownIcon className={cn('h-4 w-4 transition-transform', !open && '-rotate-90')} />
-              </button>
-              <div id={panelId} role="group" aria-labelledby={headingId} hidden={!open} className="ml-1">
-                {s.items.map((i) => (
-                  <NavItem key={i.to} to={i.to} icon={i.icon} label={i.label} onNavigate={onNavigate} dense />
-                ))}
-              </div>
-            </div>
-          )
-        })}
+        {ADMIN_HUBS.map((h) => (
+          <NavItem
+            key={h.id}
+            to={h.pages[0].to}
+            match={h.pages.map((p) => p.to)}
+            icon={h.icon}
+            label={h.label}
+            onNavigate={onNavigate}
+            dense
+          />
+        ))}
+        <div>
+          <button
+            type="button"
+            id={headingId}
+            aria-expanded={systemOpen}
+            aria-controls={panelId}
+            onClick={() => nav.toggle(SYSTEM_SECTION.id)}
+            className="flex w-full items-center justify-between rounded-md px-3 py-1 text-xs font-semibold uppercase tracking-wider text-fg-faint hover:bg-muted hover:text-fg pointer-coarse:min-h-11"
+          >
+            {SYSTEM_SECTION.label}
+            <ChevronDownIcon className={cn('h-4 w-4 transition-transform', !systemOpen && '-rotate-90')} />
+          </button>
+          <div id={panelId} role="group" aria-labelledby={headingId} hidden={!systemOpen} className="ml-1">
+            {SYSTEM_SECTION.pages.map((i) => (
+              <NavItem key={i.to} to={i.to} icon={i.icon} label={i.label} onNavigate={onNavigate} dense />
+            ))}
+          </div>
+        </div>
       </div>
     </div>
   )
@@ -404,7 +384,11 @@ interface LayoutProps {
 
 export function Layout({ children }: LayoutProps) {
   const { user, clear } = useAuthStore()
-  const adminNav = useAdminNav(useRouterState().location.pathname)
+  const pathname = useRouterState().location.pathname
+  const adminNav = useAdminNav(pathname)
+  // A page of a hub gets its hub's tabs above it (#594), here rather than in
+  // each page, so the bar is also there while the page shows its spinner.
+  const hub = hubOfPath(pathname)
 
   const { name: siteName, logoURL, version } = useSiteBranding()
 
@@ -504,7 +488,14 @@ export function Layout({ children }: LayoutProps) {
             (sr-only is position: absolute) has no positioned ancestor, escapes
             this overflow and stretches the document past the footer. */}
         <main className="relative flex-1 overflow-auto">
-          <div className="mx-auto max-w-5xl p-4 md:p-6">{children}</div>
+          <div className="mx-auto max-w-5xl p-4 md:p-6">
+            {hub && (
+              <div className="mb-6">
+                <LinkTabs label={`${hub.label} pages`} tabs={hub.pages} match="prefix" />
+              </div>
+            )}
+            {children}
+          </div>
         </main>
       </div>
 

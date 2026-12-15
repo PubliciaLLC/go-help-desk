@@ -80,6 +80,14 @@ How to read the table:
 | H4 | Phone layout | Phone layout | 3408 | [[small-screens]] | [[settings]] |
 | H4 | Docs, screenshots and tests | Docs, screenshots and tests | 3425 | [[settings]] | [[frontend-unit-tests]] |
 | H4 | Decisions taken without the owner | Decisions taken without the owner | 3579 | [[settings]] |  |
+| H3 | Admin hubs (#594) | Admin hubs (#594) | 3666 | [[fe-components]] | [[small-screens]] |
+| H4 | Addresses | Addresses | 3683 | [[fe-components]] |  |
+| H4 | Who sees the hubs | Who sees the hubs | 3692 | [[fe-components]] |  |
+| H4 | Hub links in the sidebar | Hub links in the sidebar | 3699 | [[fe-components]] |  |
+| H4 | The tab bar | The tab bar | 3712 | [[fe-components]] | [[accessibility]] |
+| H4 | Hub phone layout | Hub phone layout | 3729 | [[small-screens]] |  |
+| H4 | Hub docs, screenshots and tests | Hub docs, screenshots and tests | 3736 | [[frontend-unit-tests]] | [[end-to-end-and-csp-tests]] |
+| H4 | Decisions | Decisions | 3747 | [[fe-components]] |  |
 | H2 | Authentication | Authentication | 3667 | [[authn-overview]] |  |
 | H3 | Local Auth (Default) | Local Auth (Default) | 3669 | [[local-auth-and-passwords]] |  |
 | H3 | Forgot password (#451) | Forgot password (#451) | 3678 | [[local-auth-and-passwords]] |  |
@@ -206,9 +214,9 @@ Judgement calls a reviewer may want to change (each still maps to a planned note
 
 ## Counts
 
-- Headings in DESIGN.md (real markdown headings outside fenced code): **161**.
-- Rows in the table above: **161**. Rows equal headings.
-- Mapped to a planned note: **161**. UNMAPPED: **0**.
+- Headings in DESIGN.md (real markdown headings outside fenced code): **169**.
+- Rows in the table above: **169**. Rows equal headings.
+- Mapped to a planned note: **169**. UNMAPPED: **0**.
 - Every wikilink target above is a note name in [[note-inventory]].
 
 Per-target count (Primary = rows whose target is this note; Also = rows where it is the second note):
@@ -216,6 +224,7 @@ Per-target count (Primary = rows whose target is this note; Also = rows where it
 | Note | Primary | Also |
 |---|---|---|
 | [[api-conventions]] | 1 | 0 |
+| [[accessibility]] | 0 | 1 |
 | [[api-keys]] | 0 | 1 |
 | [[appearance-dark-mode]] | 9 | 1 |
 | [[attachment-reputation]] | 1 | 0 |
@@ -243,7 +252,9 @@ Per-target count (Primary = rows whose target is this note; Also = rows where it
 | [[follow-ups-and-linked-tickets]] | 1 | 0 |
 | [[followers-and-activity]] | 2 | 0 |
 | [[fresh-proof-reauth]] | 1 | 0 |
-| [[frontend-unit-tests]] | 0 | 1 |
+| [[end-to-end-and-csp-tests]] | 0 | 1 |
+| [[fe-components]] | 6 | 0 |
+| [[frontend-unit-tests]] | 1 | 1 |
 | [[groups-and-scope]] | 1 | 0 |
 | [[guest-access]] | 1 | 1 |
 | [[home]] | 1 | 0 |
@@ -282,7 +293,7 @@ Per-target count (Primary = rows whose target is this note; Also = rows where it
 | [[settings-shell-and-drafts]] | 3 | 1 |
 | [[setup-and-first-run]] | 1 | 0 |
 | [[sla-tracking]] | 9 | 0 |
-| [[small-screens]] | 2 | 0 |
+| [[small-screens]] | 3 | 1 |
 | [[system-context]] | 1 | 0 |
 | [[tags]] | 1 | 0 |
 | [[testing-strategy]] | 0 | 1 |

@@ -1447,6 +1447,10 @@ The settings page is now eight pages in the sidebar under **System**, and Email 
 - **Each page saves only its own changes.** Save changes sends the settings you changed on that page and nothing else. If you leave a page with unsaved edits, a "Leave without saving?" dialog asks first: choose Stay to keep editing, or Leave without saving to discard them. (Reloading or closing the tab gets the browser's own prompt instead.)
 - **The Audit Log item in the sidebar** still opens the audit viewer at `/admin/audit`. The audit settings are on **Privacy**.
 
+### Admin Pages Grouped Into People, Tickets and Integrations (#594)
+
+In the sidebar, Admin now holds three links, **People**, **Tickets** and **Integrations**, followed by **System** as before. Each opens a page whose sections are tabs: People has Users, Groups and Roles; Tickets has Categories, Statuses, Tags, Custom Fields, Canned Responses and Routing; Integrations has API Keys, OAuth Clients and Webhooks. Every page keeps its address, so bookmarks and links keep working, and nothing else changes: no setting, permission or API, and no migration. On a phone you can move between the pages of a hub with the tabs, without opening the menu.
+
 ### The Server Refuses Command-Line Arguments It Does Not Know
 
 **The server binary used to ignore any command-line argument it did not recognise and start anyway. It now prints the commands it has (`reset-factors`, `unlock` and `prepare-reply-search`) and exits with status `2`, without starting.** If your container or service definition passes extra arguments to the server (a `command:` or `args:` line, a leftover flag, or `/app/server` repeated after the image's own entrypoint), remove them: the server is configured by its environment, and the only arguments it takes are those commands. This is so that a mistyped command, such as `docker run <image> /app/server prepare-reply-search`, cannot start a full server that migrates the database. A container with no arguments is unchanged.

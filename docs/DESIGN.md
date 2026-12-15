@@ -2908,7 +2908,8 @@ address, so no link, notice or bookmark could open a tab: every one of them
 opened General. Email Templates was a separate page under Integrations. #674
 splits the tabs into pages listed in the sidebar under **System**, and moves
 Email Templates onto the Email page. It replaces #594's "System hub with
-tabs". #594's People, Tickets and Integrations hubs are not affected.
+tabs". #594's People, Tickets and Integrations hubs are described under
+**Admin hubs (#594)** below; System is not a hub.
 
 **This is a frontend change only.** No endpoint, setting key, default, stored
 value, MCP tool or permission changes. Every section keeps its controls, its
@@ -3053,22 +3054,25 @@ change.
 
 #### Sidebar
 
-`ADMIN_SECTIONS` in `Layout.tsx`:
+`SYSTEM_SECTION` in `frontend/src/lib/adminNav.tsx` (the list of every admin
+page left `Layout.tsx` in #594; People, Tickets and Integrations are hub links
+now, see **Admin hubs (#594)**):
 
 - **Integrations**: API Keys, OAuth Clients, Webhooks. Email Templates leaves
-  this section.
+  this page group.
 - **System**: General (`SettingsIcon`), Features (`ToggleRightIcon`),
   Branding (`PaletteIcon`), Email (`MailIcon`), File Attachments
   (`PaperclipIcon`), Guest Access (`DoorOpenIcon`), Authentication
   (`LockIcon`), Privacy (`EyeOffIcon`), Audit Log (`HistoryIcon`), in that
   order. The links are dense `NavItem`s, like every section's.
-- The section ids (`people`, `tickets`, `integrations`, `system`) do not
-  change, so the remembered open section (`ghd.admin-nav-open`) reads as
-  before.
+- The section ids (`people`, `tickets`, `integrations`, `system`) did not
+  change in #674, so the remembered open section (`ghd.admin-nav-open`) read as
+  before. After #594 only `system` is a section; the other three are ignored
+  when read.
 - Email is the current link on both Email tabs, because
   `/admin/settings/email/templates` starts with `/admin/settings/email/`.
 
-With nine links, System is now the longest section (Tickets has six). The fit
+With nine links, System is now the longest section (Tickets, now a hub, has six). The fit
 test in `e2e/admin-nav-sections.spec.ts` gains the System case on
 `/admin/settings/general`, at 1440×768, 800 and 900, with the notice bar
 showing and #676's ticket views in the sidebar. It keeps all its
@@ -3676,6 +3680,116 @@ Each can be overturned in one line.
   headroom check for System at every height.
 - **Page titles are the sidebar labels.** Rejected: "General settings" and
   similar, which repeat the section heading.
+
+### Admin hubs (#594)
+
+The administrator's pages outside System are grouped into three hubs. In the sidebar a hub is one link;
+on the page, the hub's pages are tabs above the page's own heading. System is not a hub: its pages keep
+one sidebar link each (#674).
+
+**This is a frontend change only.** No endpoint, setting, permission, address or MCP tool changes. There is
+no migration. Every page keeps its heading, controls, copy and API calls.
+
+| Hub | Sidebar link opens | Tabs, in order |
+| --- | --- | --- |
+| **People** | `/admin/users` | Users (`/admin/users`, and a user's page `/admin/users/{id}`) · Groups (`/admin/groups`) · Roles (`/admin/roles`) |
+| **Tickets** | `/admin/categories` | Categories (`/admin/categories`) · Statuses (`/admin/statuses`) · Tags (`/admin/tags`) · Custom Fields (`/admin/custom-fields`) · Canned Responses (`/admin/canned-responses`) · Routing (`/admin/routing`) |
+| **Integrations** | `/admin/api-keys` | API Keys (`/admin/api-keys`) · OAuth Clients (`/admin/oauth-clients`) · Webhooks (`/admin/webhooks`) |
+
+Email Templates is not under Integrations: it is the Templates tab of System → Email (#674).
+
+#### Addresses
+
+Every address stays as it was, with its query (`/admin/custom-fields?field=`, `/admin/audit?credential_id=`,
+`/admin/settings/email/templates?t=`). A hub has no address of its own; its sidebar link opens its first
+tab. So there are no redirects, and every bookmark and link made before #594 opens the same page, now with
+its hub's tabs above it: the server-notice bar's `/admin/oauth-clients` opens Integrations with OAuth
+Clients current, and Categories' link to a field opens Tickets with Custom Fields current. A page belongs to
+a hub when the path is the page's address or below it, so a user's page is under People with Users current.
+
+#### Who sees the hubs
+
+Unchanged. Every hub and every tab is for administrators only, as every admin page is: the sidebar shows
+Admin only to an administrator, and each route keeps `requireAdmin`, which sends anyone else to
+`/dashboard` (or `/login` when signed out). No tab is shown or hidden by role. Audit Log stays
+administrator-only and stays under System (#129, #674).
+
+#### Hub links in the sidebar
+
+The Admin panel holds, in order: **People**, **Tickets** and **Integrations** as one dense link each
+(icons `UsersIcon`, `FolderIcon`, `PlugIcon`), then the **System** section as #674 describes it. The hub is
+named "Tickets", as the section heading was; the sidebar's own Tickets views group is above Admin and is not
+the same item. A hub link is shown as current on every page of its hub; it has `aria-current="page"` on its
+own address and `aria-current="true"` on the hub's other pages. On a hub page Admin is open and System is
+closed. The remembered open state (`ghd.admin-nav-open`) keeps working: the ids `people`, `tickets` and
+`integrations` that earlier builds stored are no longer sections and are ignored, and what is left of the
+stored list (Admin, System) is kept. System is the one section left, so there is no "one section at a time"
+rule any more; the accordion code stays, and nothing special-cases the missing second section.
+
+**Height.** On a System page the sidebar is 12 px taller than before (Admin 28, three hub links 84, the System
+heading 24, nine links 252: 388 px); on a hub page it is 156 px shorter (Admin, three links and the closed
+System heading: 136 px). The fit test keeps its rule of 24 px of headroom under every heading, every hub link
+and the last link, at 1440×768, 800 and 900 with the notice bar showing, on a page of each hub and on
+`/admin/settings/general`. The #674 relaxation (the current link in view, the nav scrolls) still holds for
+System at 768 and 800. At 900 System keeps the full rule: it was measured with 73 px of headroom, so the
+fallback of extending the relaxation to 900 was not needed. A hub link is a dense row, and a full
+finger-height row (44 px) on a coarse pointer.
+
+The list of hubs, their pages and the System links lives in one module (`frontend/src/lib/adminNav.tsx`),
+read by both the sidebar and the tab bar.
+
+#### The tab bar
+
+`Layout` renders the tab bar for any path that belongs to a hub, above the page, so a page shows it while it
+is still loading and no page file renders it itself. It is `LinkTabs` (`frontend/src/components/LinkTabs.tsx`),
+the component behind #674's settings tabs: a `<nav aria-label="<Hub> pages">` of router links, a blue bottom
+border on the current one, scrolling sideways inside its own row when it does not fit. The tabs are links,
+not `role="tab"` buttons, for the reason given under #674: each tab is a page with its own address, and Back
+moves between them. Tab and Shift+Tab move between them; Enter follows one.
+
+The page's own `h1` (Users, Ticket Statuses, …) stays under the tab bar, unchanged.
+
+**Focus.** Following a tab keeps the keyboard on the tab bar: the link carries history state `focusTab`, and
+the next page's tab bar focuses its current tab (without scrolling). Back and Forward do the same, because
+the state is part of the history entry. A page opened any other way does not move focus. This applies to
+#674's settings tabs (Email) as well, which use the same component. On arrival, the current tab is scrolled
+into view inside the bar.
+
+#### Hub phone layout
+
+The rules in *Small screens → Admin pages (#522)* apply unchanged. In the drawer the hub links are full
+height on a coarse pointer and close the drawer when followed. The tab bar scrolls sideways inside its own
+row; the page does not. A tab is at least 44 px tall and 44 px wide on a coarse pointer. With Routing open at 320 px, the
+Routing tab is in view.
+
+#### Hub docs, screenshots and tests
+
+- Places are named "Admin → Hub → Page" in the docs and "Hub → Page" in UI copy. Existing text that names a
+  hub page without its hub ("Admin → Categories") is left as it is: that page is still a tab with that name.
+- `docs/upgrade-notes-1.3.0.md`: *Admin Pages Grouped Into People, Tickets and Integrations (#594)*.
+- No change to `docs/api/openapi.yaml`, the parity goldens, MCP or any route.
+- Screenshots keep their file names and paths; every admin screenshot shows the new sidebar and the hub
+  pages show the tab bar, so they are retaken in the next screenshot pass.
+- Browser tests: `admin-nav-sections.spec.ts` (sidebar, fit, reachability through a hub link and then its tab,
+  keyboard: Tab reaches Admin, the three hub links, then System; phone drawer) and `admin-hubs.spec.ts`
+  (tabs, deep links, focus, Back, phone). `AdminNavSections.test.tsx` covers the sidebar structure, the hub
+  links' current state and `aria-current`, and the remembered state.
+
+#### Decisions
+
+- **Addresses do not change.** Rejected: `/admin/<hub>/<page>` with a redirect from every old address,
+  which changes how addresses look and nothing a person can do.
+- **The page keeps its `h1`; the tab bar sits above it.** Rejected: the hub name as `h1` with the page as
+  `h2`, which renames the main heading of thirteen pages for no new information.
+- **Layout renders the tab bar from the hub data.** Rejected: each page rendering its own bar, which is
+  thirteen copies and misses the loading state.
+- **A hub link opens the hub's first tab.** Rejected: the last tab visited, which makes a link's target
+  depend on history and breaks "open in new tab".
+- **System is not a hub** (owner, #674).
+- **The hub is named "Tickets".** Rejected: "Ticket Setup" and "Ticketing".
+- **Built in two steps.** The data module and the tab bar come first and change nothing in the sidebar; the
+  hub links replace the three sections in the second step (done: the sidebar holds the three hub links and
+  System).
 
 ---
 
@@ -5194,7 +5308,7 @@ Categories tree, each sit in an `overflow-x-auto` box. Those tables are still
 wider than a phone with short data, so they scroll sideways inside that box and
 every column, action buttons included, can be reached; the page does not move.
 (They used to be `overflow-hidden`, which cut the columns off instead.) Groups,
-a user's page, Routing and the settings pages are cards and forms, not tables. On the pages with tabs, the tab bar scrolls inside its own row, and a
+a user's page, Routing and the settings pages are cards and forms, not tables. On the pages with tabs (the settings pages with tabs, and every page of a hub, #594), the tab bar scrolls inside its own row, and a
 setting's control sits under its label below `sm` instead of beside it, because
 a select or number box that cannot shrink does not fit beside a label at 320
 pixels. The end-to-end check pins every admin page, with a 300-character name,

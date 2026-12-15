@@ -109,6 +109,8 @@ const CASES: Case[] = [
   { name: 'admin: categories', me: ME_ADMIN, url: '/admin/categories', setup: (p) => mockAdminApi(p, { short: true }), ready: (p) => expect(main(p)).toBeVisible() },
   { name: 'admin: users', me: ME_ADMIN, url: '/admin/users', setup: (p) => mockAdminApi(p, { short: true }), ready: (p) => expect(p.getByText('a@b.co').first()).toBeVisible() },
   { name: 'admin: statuses', me: ME_ADMIN, url: '/admin/statuses', setup: (p) => mockAdminApi(p, { short: true }), ready: (p) => expect(main(p)).toBeVisible() },
+  // A hub page: the tab bar (#594) is on it, in both themes.
+  { name: 'admin: routing', me: ME_ADMIN, url: '/admin/routing', setup: (p) => mockAdminApi(p, { short: true }), ready: (p) => expect(main(p)).toBeVisible() },
   { name: 'admin: webhooks', me: ME_ADMIN, url: '/admin/webhooks', setup: (p) => mockAdminApi(p, { short: true }), ready: (p) => expect(main(p)).toBeVisible() },
 ]
 

@@ -254,15 +254,16 @@ test.describe('the Categories page and this one edit the same places', () => {
     await form.getByRole('button', { name: 'Add' }).click()
     await expect(page.getByRole('button', { name: 'Remove Hardware' })).toBeVisible()
 
-    // Through the sidebar, not page.goto: a reload throws the query cache away,
-    // and the cache (30 s fresh) is exactly what could show the old places.
-    await page.getByRole('link', { name: 'Categories', exact: true }).click()
+    // Through the Tickets tabs (#594), not page.goto: a reload throws the query
+    // cache away, and the cache (30 s fresh) is exactly what could show the old places.
+    const tabs = page.getByRole('navigation', { name: 'Tickets pages' })
+    await tabs.getByRole('link', { name: 'Categories', exact: true }).click()
     await page.getByRole('button', { name: 'Expand' }).first().click()
     await expect(page.getByRole('link', { name: 'Asset Tag' })).toBeVisible()
     await page.getByTitle('Remove assignment').last().click()
     await expect(page.getByRole('link', { name: 'Asset Tag' })).toHaveCount(0)
 
-    await page.getByRole('link', { name: 'Custom Fields', exact: true }).click()
+    await tabs.getByRole('link', { name: 'Custom Fields', exact: true }).click()
     const row = page.getByRole('group', { name: 'Asset Tag', exact: true })
     await expect(row.getByText('Not on any form yet')).toBeVisible()
     await rowToggle(page, 'Asset Tag').click()

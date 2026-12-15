@@ -10,6 +10,7 @@ code_sources:
   - frontend/index.html
   - frontend/playwright.config.ts
   - frontend/src/components/Layout.tsx
+  - frontend/src/components/LinkTabs.tsx
   - frontend/src/components/BrandLogo.tsx
   - frontend/src/components/ServerNoticeBar.tsx
   - frontend/src/components/admin/touchTargets.ts
@@ -43,7 +44,7 @@ The help desk is built to be used on a phone by two people: a staff member triag
 ## Scope
 
 In: the breakpoint, the drawer and the top bar, the touch-target classes, the ticket list and detail layouts below the breakpoint, the server warnings bar at phone width, the after-upgrade wizard and the guest ticket page at phone width, the 320-pixel and 390-pixel checks, and the phone screenshots.
-Out: the sidebar's contents and the admin accordion's remembered state ([[fe-components]]); the settings pages' own phone layout beyond the rules in "Phone layout" ([[settings-shell-and-drafts]]); the ticket list's filters and views ([[ticket-list-views-and-filters]]); the accessibility checks ([[accessibility]]); what copy recipients are and may do ([[copy-recipients]]); the theme switch's behaviour ([[theme-and-no-flash]]).
+Out: the sidebar's contents and the Admin menu's remembered state ([[fe-components]]); the settings pages' own phone layout beyond the rules in "Phone layout" ([[settings-shell-and-drafts]]); the ticket list's filters and views ([[ticket-list-views-and-filters]]); the accessibility checks ([[accessibility]]); what copy recipients are and may do ([[copy-recipients]]); the theme switch's behaviour ([[theme-and-no-flash]]).
 
 ## Concepts
 
@@ -67,7 +68,9 @@ Not applicable: no tables. The screens read the same data as the desktop pages. 
 4. The drawer is a Radix dialog, closed on load and opened by the top bar's button. Its overlay is `fixed inset-0 z-40 bg-overlay md:hidden`; its panel is `fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col bg-card shadow-lg outline-none md:hidden`, so it is 18 rem wide and at most 85% of the viewport. It has a screen-reader-only title, "Navigation", as its accessible name. Escape closes it. (src: frontend/src/components/Layout.tsx#Layout) (test: frontend/e2e/mobile-layout.spec.ts#"a drawer trigger opens the navigation, and it closes again")
 5. The permanent sidebar and the drawer render the same `SidebarContent`, so their links cannot drift. Every link in it (the `NavItem` links, the ticket view links and the admin section links) receives `onNavigate`, and in the drawer that closes it. The Sign out button takes no `onNavigate`; it calls the logout request, then loads `/login` as a new page. (src: frontend/src/components/Layout.tsx#SidebarContent) (src: frontend/src/components/Layout.tsx#NavItem) (test: frontend/src/components/Layout.ticket-views.test.tsx#"lists the same links as the permanent sidebar, and following one closes the drawer")
 6. Resizing to `md` or wider closes an open drawer. An effect in `Layout` reads `window.matchMedia('(min-width: 48rem)')`, runs the check once when the shell mounts and again on every `change`, and only ever closes the drawer: it never reopens it. (src: frontend/src/components/Layout.tsx#Layout) (test: frontend/e2e/mobile-layout.spec.ts#"resizing past md closes an open drawer instead of leaving it trapped behind the sidebar")
-7. The admin accordion's open state is held in `Layout`, above both copies of the sidebar, and each copy builds its element ids from `useId`. The permanent sidebar and the open drawer are both in the document at phone width, so fixed ids would collide and `aria-controls` would point at the wrong copy. (src: frontend/src/components/Layout.tsx#useAdminNav) (src: frontend/src/components/Layout.tsx#AdminSections)
+7. The Admin menu's open state (Admin and System) is held in `Layout`, above both copies of the sidebar, and each copy builds its element ids from `useId`. The permanent sidebar and the open drawer are both in the document at phone width, so fixed ids would collide and `aria-controls` would point at the wrong copy. (src: frontend/src/components/Layout.tsx#useAdminNav) (src: frontend/src/components/Layout.tsx#AdminSections)
+
+7a. After #594 a hub page (People, Tickets, Integrations) has a tab bar above its heading, drawn by `Layout`. The bar is a `nav` with `overflow-x-auto` and tabs that do not wrap, so a bar wider than the screen scrolls inside its own row and the page does not scroll sideways; on arrival the current tab is scrolled into view, so Routing is visible when it is open at 320 px. On a coarse pointer each tab is at least 44 px tall and 44 px wide (`pointer-coarse:min-h-11 pointer-coarse:min-w-11`), with its text at the bottom so the border stays on the bar's edge. In the drawer, Admin holds the three hub links (each at least 44 px high on a coarse pointer, and following one closes the drawer) and the System toggle, so moving between the pages of a hub on a phone is done with the bar and does not need the drawer. (spec: DESIGN.md, section "Small screens") (src: frontend/src/components/Layout.tsx#Layout) The bar is drawn by `LinkTabs` (`frontend/src/components/LinkTabs.tsx`) and the 320 px case is in `frontend/e2e/admin-hubs.spec.ts` ("on a phone at 320 px"); both are named, not cited, because this note is pinned before they exist.
 
 ### Touch sizes
 
@@ -79,7 +82,7 @@ Not applicable: no tables. The screens read the same data as the desktop pages. 
 | Control | Classes | Size on a coarse pointer | Pinned by |
 |---|---|---|---|
 | Open navigation menu button | `h-10 w-10` | 40 px, no coarse class | the 24 px floor of the drawer test |
-| Admin toggle, each admin section heading | `pointer-coarse:min-h-11` | at least 44 px | (test: frontend/e2e/admin-nav-sections.spec.ts#"the drawer holds Admin and its sections, their toggles are 44px, and choosing a page closes it") measures height |
+| Admin toggle, each hub link (People, Tickets, Integrations; #594), the System heading | `pointer-coarse:min-h-11` | at least 44 px | `admin-nav-sections.spec.ts`, "the drawer holds Admin, the three hub links and System, their rows are 44px, and choosing a page closes it", measures height (named, not cited: this note is pinned before the test changes) |
 | The ticket view links (Assigned to Me and the others) | `pointer-coarse:min-h-11` | at least 44 px | (test: frontend/src/components/Layout.ticket-views.test.tsx#"are at least 44 px tall on a coarse pointer") reads the class |
 | `NavItem` in an admin section, Dashboard, Reports, Your account | `py-1 pointer-coarse:py-2` | 36 px, computed | measured only as at least 24 px (a Webhooks link in the drawer) |
 | `NavItem` for a requester's Tickets link | `py-2` | 36 px, computed | none |
@@ -236,7 +239,7 @@ Not applicable: the phone layout reads no endpoint that the desktop layout does 
 
 - `frontend/e2e/mobile-layout.spec.ts`: the 390 px page checks, the drawer, the 24 px floor, the long text, the 320 px checks, the admin pages and the warnings bar. It has 44 `test(` call sites in 21 `test.describe` blocks (counted by script). The loops expand them: `#479` runs five tests at three widths, `#522` runs 46 admin entries at two widths (92 tests), `#480` runs five widths and two more, and so on. Adding up every loop by hand from the source gives 170 tests per browser project. `playwright.config.ts` runs this spec in two projects, `chromium` (Desktop Chrome) and `webkit` (Desktop Safari), so a full run executes it 340 times. The 170 is a hand count; `npx playwright test --list` is the authoritative one.
 - `frontend/e2e/after-upgrade.spec.ts`: the wizard at 320 px (three tests).
-- `frontend/e2e/admin-nav-sections.spec.ts` (the describe "on a phone"), `frontend/e2e/ticket-filters.spec.ts` (the describes "phone, 390x844" and "nothing scrolls sideways at 320 px") and `frontend/e2e/ticket-views.spec.ts`: the drawer's admin section, the filters dialog and the cards, and the drawer's views at 320 px.
+- `frontend/e2e/admin-nav-sections.spec.ts` (the describe "on a phone"), `frontend/e2e/ticket-filters.spec.ts` (the describes "phone, 390x844" and "nothing scrolls sideways at 320 px") and `frontend/e2e/ticket-views.spec.ts`: the drawer's Admin item (the hub links, then System), the filters dialog and the cards, and the drawer's views at 320 px.
 - Twenty-three spec files other than `mobile-layout.spec.ts` set a phone-width viewport (320 to 390 px) for their own screens: `admin-nav-sections`, `after-upgrade`, `axe-theme`, `branding-icon`, `categories-archive`, `connect`, `connected-apps`, `cti-choice`, `cti-description`, `custom-fields`, `dashboard`, `email-templates`, `guest-attach`, `lazy-layout`, `markdown`, `reauth-dialog`, `reports`, `saml-server-problem`, `saml-settings`, `theme-pages`, `ticket-filters`, `ticket-followers` and `ticket-views`. The four named above (`after-upgrade`, `admin-nav-sections`, `ticket-filters` and `ticket-views`) are among them. What each asserts belongs to the note for its screen.
 - `frontend/src/components/Layout.ticket-views.test.tsx`: the drawer's links and the ticket view links' coarse class. `frontend/src/components/theme/ThemeSwitch.test.tsx`: the switch's coarse-pointer sizes. `frontend/src/pages/ticket-list-filters.test.tsx` and `frontend/src/pages/ticket-list-views.test.tsx`: the phone form of the filters and the My Group's Tickets choice. `frontend/src/pages/admin/categories-archive.test.tsx`: the row actions on a touch screen.
 
@@ -262,7 +265,7 @@ No unit test pins the drawer's open and closed state beyond the one that follows
 To rebuild:
 
 1. Put the viewport meta tag in the page (`width=device-width, initial-scale=1.0`).
-2. Build one `SidebarContent` and render it twice: in a permanent `aside` that is `hidden md:flex` and `w-60`, and in a Radix dialog that is `md:hidden`, `w-72 max-w-[85vw]`, with a screen-reader title. Hold the accordion state above both copies and make element ids with `useId`.
+2. Build one `SidebarContent` and render it twice: in a permanent `aside` that is `hidden md:flex` and `w-60`, and in a Radix dialog that is `md:hidden`, `w-72 max-w-[85vw]`, with a screen-reader title. Hold the Admin menu's state above both copies and make element ids with `useId`.
 3. Add a top bar (`h-14 md:hidden`) with a button labelled "Open navigation menu", and a media-query effect on `(min-width: 48rem)` that closes the drawer.
 4. Put the pages in `<main class="relative flex-1 overflow-auto">` inside an `overflow-hidden` row, with `p-4 md:p-6`.
 5. Render both the table (`hidden md:block`) and the cards (`md:hidden`) in the ticket list; keep the bulk bar and the selection column in the table's side of the split. Choose the filters' panel or dialog with `useMediaQuery('(min-width: 768px)', true)`.
