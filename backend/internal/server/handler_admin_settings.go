@@ -664,6 +664,14 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			handleError(w, err)
 			return
 		}
+		// Reopening into the terminal statuses is not reopening. Only these two
+		// names are refused: an unknown or inactive name falls back to New at
+		// read time, and refusing it here would answer before the NUL checks.
+		if name == ticket.StatusNameResolved || name == ticket.StatusNameClosed {
+			Error(w, http.StatusBadRequest, "invalid_reopen_target",
+				"the reopen target cannot be Resolved or Closed; choose New or an active custom status")
+			return
+		}
 	}
 
 	// The key lifetime (#450): exactly one of the slider's six stops, 1 to 5

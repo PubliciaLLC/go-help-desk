@@ -57,10 +57,16 @@ func resolveAsAdmin(t *testing.T, h *harness, id string) {
 	require.Equal(t, http.StatusOK, res.StatusCode)
 }
 
-func TestReopenTarget_InactiveFallsBackToNew_OnEveryPath(t *testing.T) {
-	paths := []struct {
-		name string
-		// reopen runs the path against a fresh ticket and returns its id.
+// reopenPaths are the three ways a ticket reopens: a forced reopen of a Closed
+// ticket, a requester's reply and a guest's reply. Every test that asks where
+// reopening lands runs all three.
+func reopenPaths() []struct {
+	name string
+	// reopen runs the path against a fresh ticket and returns its id.
+	reopen func(t *testing.T, h *harness) string
+} {
+	return []struct {
+		name   string
 		reopen func(t *testing.T, h *harness) string
 	}{
 		{"forced reopen of a Closed ticket", func(t *testing.T, h *harness) string {
@@ -92,7 +98,10 @@ func TestReopenTarget_InactiveFallsBackToNew_OnEveryPath(t *testing.T) {
 			return tk.ID.String()
 		}},
 	}
-	for _, p := range paths {
+}
+
+func TestReopenTarget_InactiveFallsBackToNew_OnEveryPath(t *testing.T) {
+	for _, p := range reopenPaths() {
 		t.Run(p.name+"/inactive target reopens into New", func(t *testing.T) {
 			h, cleanup := newHarness(t)
 			defer cleanup()

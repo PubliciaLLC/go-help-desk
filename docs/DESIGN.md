@@ -472,7 +472,7 @@ Admins manage accounts from **Admin → Users**. The list is paged, 50 to a page
 - **MFA reset** — clears every second factor the user holds (the authenticator and all registered passkeys) and ends all of their sessions, so the user re-enrols on next login. Only shown when the user holds any second factor, and not on your own account (refused with `409 own_account`; see Passkeys, Losing a key).
 - **Passkeys** — the user's registered passkeys, each with **Remove**: one key goes and the user is signed out everywhere (`GET` and `DELETE /admin/users/{id}/passkeys[/{credId}]`, session only, audited). Not offered on your own account.
 - **Enable / Disable** — disabled accounts cannot log in. Tickets and history are preserved. Re-enable at any time. Disabling deletes the account's API keys in the same statement, and re-enabling does not bring them back (1.3.0 hardening; a role change deletes the keys the new role could not hold, and deleting an account deletes them all; see API hardening → A credential's life follows its owner's). Re-enabling, changing a role or an email address, resetting MFA and removing one of the person's passkeys ask the administrator for a proof of identity from the last 15 minutes; disabling never does. The Disable confirmation names how many API keys go with it and that webhooks made with them stop until re-approved.
-- **Password reset** — set a new password directly (shown only for accounts with a local password). No email link required for admin-initiated resets. The account holder can also reset their own by email (Authentication → Forgot password, #451); the administrator's route is unchanged and is the way back when email is off.
+- **Password reset** — set a new password directly (shown only for accounts with a local password). No email link required for admin-initiated resets. **The password an administrator sets is temporary:** it sets `must_change_password`, so the account must change it at its next password sign-in, as after the console unlock (#497), and the user page says so before and after the reset; it ends the account's sessions and MCP connections as before. The account holder can also reset their own by email (Authentication → Forgot password, #451); the administrator's route is the way back when email is off.
 - **Groups** — view current group membership, add to groups, or remove from groups.
 - **One edit, one outcome.** A single save from the detail page can change several fields (disabled, MFA reset, role, name, email). Every field is validated, the account is confirmed to exist, and the two refusals the database would otherwise give mid-save (a change that would remove the last active administrator, and an email address another account holds) are checked, all before the first write, so a refused save changes nothing. The writes themselves stay guarded statements, so a request that loses a race with another administrator is still refused by them, possibly after earlier steps have been applied. A deleted account answers `404` to every edit and to a password reset, and the checks run in the same order for a session and an API key.
 - **Last administrator.** Disabling, deleting or demoting the last active administrator is refused (`400`): setup does not reopen, so an instance with none is orphaned for good. The count and the write are one statement that locks every active administrator row, so two parallel requests (even one administrator removing both another and themselves) cannot both pass. Removing an administrator's *ability to authenticate* is a different door the guard does not watch; see the identity provider guard and the end of Passkeys.
@@ -493,7 +493,7 @@ admins, or staff and admins, to force-reopen; requesters never can.
 
 - **Resolved**: ticket is answered/fixed. Starts the configurable reopen window.
 - **Reopen window**: admin setting (`reopen_window_days`, shown as **Reopen window and auto-close**) — "Users can reopen tickets for X days after resolution." Requesters can add a reply to reopen during this window. **It is also when the ticket closes** (#349): the auto-close sweep closes a Resolved ticket once the window has passed, and a Closed ticket is read-only and a requester can never reopen it. **0 means no reopening, and the ticket is closed and read-only on the next sweep, about five minutes after it is resolved** — not "off". One window, for every kind of requester (guest and account holder alike).
-- **Reopen target status**: the status a ticket is moved to when it is reopened. Configured from **Admin → System → General → Ticket lifecycle → Reopen target status** (a picker limited to active, non-system statuses). Defaults to the status named "New" when unset, not to the first active custom status. It is stored by name, so it can be deactivated after it was picked. An inactive status is retired, so every reopen (forced reopen, a requester's reply on a Resolved ticket, a guest's reply) goes to New instead, administrators see a banner from `GET /admin/security-warnings` (`reopen_target`) asking for an active status, and the `PATCH /admin/statuses/{id}` that deactivates the target carries a `warning` in its response.
+- **Reopen target status**: the status a ticket is moved to when it is reopened. Configured from **Admin → System → General → Ticket lifecycle → Reopen target status** (a picker limited to active, non-system statuses). The server enforces the terminal half: `PATCH /admin/settings` refuses `Resolved` and `Closed` with `400 invalid_reopen_target`, and a value stored before 1.3.0 that names either reopens into New. Defaults to the status named "New" when unset, not to the first active custom status. It is stored by name, so it can be deactivated after it was picked. An inactive status is retired, so every reopen (forced reopen, a requester's reply on a Resolved ticket, a guest's reply) goes to New instead, administrators see a banner from `GET /admin/security-warnings` (`reopen_target`) asking for an active status, and the `PATCH /admin/statuses/{id}` that deactivates the target carries a `warning` in its response.
 - **Closed reopen policy**: admin setting (`closed_reopen_policy`, shown as **Reopening closed tickets** under Admin → System → General → Ticket lifecycle; session-gated like the other settings that widen who may do what). `off` (the default) | `admin` | `staff_admin`. **Closed is terminal by default; an instance setting can allow forced reopen by admins only, or by staff and admins; requesters never.** Unset, unreadable or unrecognised reads as `off`, never as a permissive value; an unrecognised value is refused (`400 invalid_closed_reopen_policy`) when saved. Read on every request, never cached, so a change applies to the very next request.
 - **A reopen** ([#464](https://github.com/PubliciaLLC/go-help-desk/issues/464)) is any move from Resolved or Closed back to an open status. Every way of doing it is the same reopen: a requester's reply on a Resolved ticket inside the window (an account holder, or a guest through their link); a status change by staff or an administrator (`PATCH /tickets/{id}` with `status_id`, and MCP `update_ticket_status`); and `POST /tickets/{id}/reopen`. Leaving Closed still needs `closed_reopen_policy` to allow the caller's role, and a refused request changes nothing. Resolved to Closed and Closed to Resolved are not reopens. A reopen does five things, in the same transaction as the status change (`ticket.Atomic`), so none of them happens without the others:
   - **It flags the ticket.** `tickets.reopen_count` (migration `000047`) goes up by one and is never reset; the ticket JSON carries it as `reopen_count`, to staff and administrators only (omitted when 0). A requester never receives it; see *What a requester sees of a ticket* below. Staff and administrators see a **Reopened** badge on the ticket page and on the ticket's row in the queue (table and mobile cards) while the ticket is open, and it goes away when the ticket is Resolved or Closed again. A requester does not see it. Tickets reopened before the upgrade start at 0: reopens were only ever audit entries, which retention can prune, so there is nothing reliable to count from.
@@ -4219,7 +4219,10 @@ own within a minute, and only delays a login, never refuses the right password).
 It refuses an OAuth client's service account (#490), which has no password to unlock, naming the client.
 
 **The password it prints must be changed at the next sign-in.** It sets
-`users.must_change_password` (migration 000045). While the flag is set the
+`users.must_change_password` (migration 000045), and so does an administrator's
+password reset (`POST /admin/users/{id}/password`: a password an
+administrator chose is known to the administrator; an administrator resetting
+their own account is flagged too). While the flag is set the
 session a correct password opens may do exactly one thing, change the password
 (`PATCH /me/password`, which asks for the current password as ever); the
 login answer carries `password_change_required`. The login page shows the
@@ -7247,7 +7250,7 @@ A scope is `resource:action`, where action is `read` or `write`. `audit` and
 | `tickets` | Tickets and everything under `/tickets/{id}` — replies, links, tags, attachments, custom fields, status transitions — plus the staff picker (`/staff`) and the signed-in catalogue (`GET /categories` and its children, 1.3.0: before, a credential with no scope read it) |
 | `audit` | The admin-wide audit view (`/admin/audit`), administrators only: staff get `403` whatever scope their credential holds, and a key owned by staff cannot be given `audit:read`. A signed-in administrator needs no scope; an administrator's API key needs `audit:read`, which an administrator grants on purpose and which `tickets:read` does not imply. There is no `audit:write`: only the running server writes audit entries, so granting it to an API key or OAuth client is refused like an unknown scope, and one stored before the refusal ([#371](https://github.com/PubliciaLLC/go-help-desk/issues/371)) grants nothing, not even `audit:read` |
 | `requester_search` | The free-text `requester` filter on `GET /tickets` and the same argument of the MCP `list_tickets` tool: tickets whose reporter's name or email, or whose guest name or email, contains the text. **It gates a parameter, not a route**, so the handler checks it and the router cannot. It is **never implied** by another scope (`tickets:read`, `users:read` and `tickets:write` do not grant it, and a key that exists before the scope does not gain it), and nothing is implied by it. A key owned by **staff or an administrator** may hold it, and so may an OAuth client, whose service user is staff; a requester never owns a key. A browser session needs no scope: staff and administrators may send free text on the web (Erik, 2026-11-10: "free text on web, api keys need explicit freetext search permission"). It does **not** open `GET /users/lookup`, which stays session-only ([#290](https://github.com/PubliciaLLC/go-help-desk/issues/290)), and the id-based `reporter_id` filter needs only `tickets:read`. There is no `requester_search:write`: it is refused like an unknown scope, and one stored by hand grants nothing |
-| `users` | Reading users, and the requester lookup (`GET /users/lookup`, #444). **Read only for keys:** keys can't write users, so `users:write` is no longer offered by the catalogue or the pickers (it still parses, so a stored key or a script that names it keeps working, and it opens nothing) |
+| `users` | Reading users. It does **not** open the requester lookup (`GET /users/lookup`, #444): that is session-only since [#290](https://github.com/PubliciaLLC/go-help-desk/issues/290), and a key or OAuth client gets `403 session_required` whatever scopes it holds. **Read only for keys:** keys can't write users, so `users:write` is no longer offered by the catalogue or the pickers (it still parses, so a stored key or a script that names it keeps working, and it opens nothing) |
 | `groups` | Groups, their members, and their category/type scopes. `groups:write` covers creating, renaming, archiving and restoring groups (and, from the delete rule, deleting one no ticket uses); **membership and scope writes are session-only** (keys can't write users), so it opens neither |
 | `categories` | Categories, types, items, and custom-field assignments |
 | `tags` | Tag administration |
@@ -7406,7 +7409,9 @@ itself: not its owner's other keys, and not anyone else's (any other id answers
 so a leaked key held by an administrator cannot revoke the owner's other keys,
 which are what would let the owner recover.
 Before 1.3, revoking ignored the owner while listing did not, so any admin
-credential that knew a key id could revoke another administrator's key.
+credential that knew a key id could revoke another administrator's key. The one scope-free act is the key revoking
+itself: `DELETE /admin/api-keys/{id}` with the key's own id needs no
+`credentials` scope, for an administrator's key only.
 
 **Who can create API keys** ([#450](https://github.com/PubliciaLLC/go-help-desk/issues/450)).
 A key is a long-lived bearer credential that acts as its owner, so who may make
@@ -7455,7 +7460,14 @@ one is a permission decision with one switch and no per-user exceptions.
   API key gets `403 session_required` on both; an OAuth client is a staff
   identity, so on the admin route the role check refuses it first (`403
   forbidden`). Listing and revoking stay open to a key on the admin routes (a key
-  lists and revokes only itself, #466). This also makes the "a machine
+  lists and revokes only itself, #466): listing needs `credentials:read`, but an
+  administrator's key can always revoke itself on `DELETE /admin/api-keys/{its
+  own id}`, whatever scopes it holds, so a leaked key can be switched off with
+  nothing but the key. Any other id still asks for `credentials:write` (a key
+  without it answers `403 insufficient_scope` and so learns nothing about other
+  ids; a key with it answers `404`). A staff key cannot revoke itself through
+  the API: the admin routes refuse its role and `/me/api-keys` refuses every
+  machine credential; a person revokes it. This also makes the "a machine
   credential naming another user" and "broader than itself" cases unreachable,
   so those checks are gone rather than left as dead code.
   **OAuth clients are covered by the same rule** ("API keys cannot create oauth",
@@ -10690,9 +10702,9 @@ and is not counted.
 ### The capability table and the parity matrix (1.3.0)
 
 **One table.** `internal/domain/capability` holds persona × capability as Go
-data: 109 capabilities (`ticket.links.read`, `ticket.custom_fields.write`,
+data: 109 capabilities (`ticket.links.read`, `fields.values.write`,
 `ticket.create.item`, `catalogue.items`, `people.staff_list`,
-`list.available_queue`, `auth.sign_up`, …) and six personas (anonymous, guest,
+`list.available`, `auth.sign_up`, …) and six personas (anonymous, guest,
 requester, CC (#696), staff,
 administrator). Each cell is one of: **allowed**; **refused** (also the value an
 unfilled cell has, so a forgotten cell refuses); **own** (the caller's own
@@ -10702,9 +10714,13 @@ one: `403 session_required`); **gated** (yes while a named setting says so); or
 **no such door** (this persona has no way to ask). A cell may also carry the
 setting that opens it (an *own* or *in scope* cell that is on offer only while a
 setting is on), the MCP tool that mirrors it (or "no tool", with the reason), the
-words of its refusal, and a `Why` that is required for every refusal or
-session-only cell of staff or administrators, every gated cell and every
-reachable cell with no tool. The words of a refusal that the web has always used
+words of its refusal, and a `Why`. A `Why` is required (the table's own test
+enforces it) on every refused or session-only cell of staff or administrators;
+on every gated cell and every cell that names a setting, an own or in-scope cell
+with a setting included; and on every cell a requester, CC, staff member or
+administrator can reach (allowed, own, in scope, session only or gated) that has
+no MCP tool. Anonymous and guest cells need no `Why` for having no tool: they
+cannot hold an MCP session. The words of a refusal that the web has always used
 live in the cell: "only staff can post internal notes", "only staff can file a
 ticket for someone else", "only staff can reclassify tickets", and the generic
 "you do not have permission to perform this action" on `ticket.assign` and
