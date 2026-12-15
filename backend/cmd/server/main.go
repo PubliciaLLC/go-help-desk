@@ -439,7 +439,7 @@ func run() error {
 	// verification; the send-time step is the server's (SendPasswordReset), wired
 	// below once it exists. The link's host is BASE_URL, never the request's.
 	passwordResetSvc := passwordreset.NewService(passwordresetstore.NewWithDB(q, sqlDB), userSvc, emailDisp, dispatcher, auStore,
-		adminSvc.SAMLEnabled, cfg.BaseURL, slog.Default())
+		adminSvc.ReadSAMLEnabled, cfg.BaseURL, slog.Default())
 
 	// ── Plugin registry ───────────────────────────────────────────────────────
 	pluginRegistry := plugin.NewRegistry()
@@ -807,7 +807,7 @@ func emitOriginLine(log *slog.Logger, accepted, baseURL string) {
 // arm64 what turning it on costs. Separated from run() so it can be tested
 // without a config or a database.
 func emitScanWarning(log *slog.Logger, envAddr, settingAddr string) {
-	// The precedence is Server.scanner()'s, and it is copied rather than
+	// The precedence is Server.scannerAt's (the saved address, else CLAMAV_ADDR), and it is copied rather than
 	// re-decided: if these two ever disagree the warning is wrong again,
 	// which is the defect this replaced.
 	addr := settingAddr
