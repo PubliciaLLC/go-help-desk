@@ -459,6 +459,7 @@ func TestWebhookRow_LayoutAddsNothingToRow(t *testing.T) {
 	for _, format := range []string{"raw", "slack", "teams", "discord", "jira"} {
 		for _, e := range notification.WebhookEvents {
 			ev := chatGoldenEvent(e)
+			ev.Placement = nil // names are read at send; an event being queued has none
 			a := rowFor(ev, authstore.WebhookConfig{PayloadFormat: format, Events: []string{"*"}})
 			b := rowFor(ev, authstore.WebhookConfig{PayloadFormat: format, Events: []string{"*"}, MessageLayouts: everything})
 			ja, err := json.Marshal(a)

@@ -162,20 +162,21 @@ func (q *Queries) CreateOAuthClient(ctx context.Context, arg CreateOAuthClientPa
 }
 
 const createWebhookConfig = `-- name: CreateWebhookConfig :exec
-INSERT INTO webhook_configs (id, url, events, secret, enabled, created_at, payload_format, ticket_filter, api_key_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+INSERT INTO webhook_configs (id, url, events, secret, enabled, created_at, payload_format, ticket_filter, api_key_id, message_layouts)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 `
 
 type CreateWebhookConfigParams struct {
-	ID            uuid.UUID       `json:"id"`
-	Url           string          `json:"url"`
-	Events        []string        `json:"events"`
-	Secret        string          `json:"secret"`
-	Enabled       bool            `json:"enabled"`
-	CreatedAt     time.Time       `json:"created_at"`
-	PayloadFormat string          `json:"payload_format"`
-	TicketFilter  json.RawMessage `json:"ticket_filter"`
-	ApiKeyID      uuid.NullUUID   `json:"api_key_id"`
+	ID             uuid.UUID       `json:"id"`
+	Url            string          `json:"url"`
+	Events         []string        `json:"events"`
+	Secret         string          `json:"secret"`
+	Enabled        bool            `json:"enabled"`
+	CreatedAt      time.Time       `json:"created_at"`
+	PayloadFormat  string          `json:"payload_format"`
+	TicketFilter   json.RawMessage `json:"ticket_filter"`
+	ApiKeyID       uuid.NullUUID   `json:"api_key_id"`
+	MessageLayouts json.RawMessage `json:"message_layouts"`
 }
 
 func (q *Queries) CreateWebhookConfig(ctx context.Context, arg CreateWebhookConfigParams) error {
@@ -189,6 +190,7 @@ func (q *Queries) CreateWebhookConfig(ctx context.Context, arg CreateWebhookConf
 		arg.PayloadFormat,
 		arg.TicketFilter,
 		arg.ApiKeyID,
+		arg.MessageLayouts,
 	)
 	return err
 }
@@ -400,7 +402,7 @@ func (q *Queries) GetOAuthClientWithUser(ctx context.Context, clientID string) (
 }
 
 const getWebhookConfig = `-- name: GetWebhookConfig :one
-SELECT id, url, events, secret, enabled, created_at, payload_format, last_delivery_at, last_delivery_status, last_delivery_error, ticket_filter, api_key_id FROM webhook_configs WHERE id = $1
+SELECT id, url, events, secret, enabled, created_at, payload_format, last_delivery_at, last_delivery_status, last_delivery_error, ticket_filter, api_key_id, message_layouts FROM webhook_configs WHERE id = $1
 `
 
 func (q *Queries) GetWebhookConfig(ctx context.Context, id uuid.UUID) (WebhookConfig, error) {
@@ -419,12 +421,13 @@ func (q *Queries) GetWebhookConfig(ctx context.Context, id uuid.UUID) (WebhookCo
 		&i.LastDeliveryError,
 		&i.TicketFilter,
 		&i.ApiKeyID,
+		&i.MessageLayouts,
 	)
 	return i, err
 }
 
 const getWebhookConfigForUpdate = `-- name: GetWebhookConfigForUpdate :one
-SELECT id, url, events, secret, enabled, created_at, payload_format, last_delivery_at, last_delivery_status, last_delivery_error, ticket_filter, api_key_id FROM webhook_configs WHERE id = $1 FOR UPDATE
+SELECT id, url, events, secret, enabled, created_at, payload_format, last_delivery_at, last_delivery_status, last_delivery_error, ticket_filter, api_key_id, message_layouts FROM webhook_configs WHERE id = $1 FOR UPDATE
 `
 
 // The hook as it is while its change is written, for the audit entry's
@@ -445,6 +448,7 @@ func (q *Queries) GetWebhookConfigForUpdate(ctx context.Context, id uuid.UUID) (
 		&i.LastDeliveryError,
 		&i.TicketFilter,
 		&i.ApiKeyID,
+		&i.MessageLayouts,
 	)
 	return i, err
 }
@@ -581,7 +585,7 @@ func (q *Queries) ListAPIKeysWithOwner(ctx context.Context, keyID uuid.NullUUID)
 }
 
 const listEnabledWebhookConfigs = `-- name: ListEnabledWebhookConfigs :many
-SELECT id, url, events, secret, enabled, created_at, payload_format, last_delivery_at, last_delivery_status, last_delivery_error, ticket_filter, api_key_id FROM webhook_configs WHERE enabled = TRUE ORDER BY created_at
+SELECT id, url, events, secret, enabled, created_at, payload_format, last_delivery_at, last_delivery_status, last_delivery_error, ticket_filter, api_key_id, message_layouts FROM webhook_configs WHERE enabled = TRUE ORDER BY created_at
 `
 
 func (q *Queries) ListEnabledWebhookConfigs(ctx context.Context) ([]WebhookConfig, error) {
@@ -606,6 +610,7 @@ func (q *Queries) ListEnabledWebhookConfigs(ctx context.Context) ([]WebhookConfi
 			&i.LastDeliveryError,
 			&i.TicketFilter,
 			&i.ApiKeyID,
+			&i.MessageLayouts,
 		); err != nil {
 			return nil, err
 		}
@@ -780,7 +785,7 @@ func (q *Queries) ListPausedWebhookIDs(ctx context.Context, now time.Time) ([]uu
 }
 
 const listWebhookConfigs = `-- name: ListWebhookConfigs :many
-SELECT id, url, events, secret, enabled, created_at, payload_format, last_delivery_at, last_delivery_status, last_delivery_error, ticket_filter, api_key_id FROM webhook_configs ORDER BY created_at
+SELECT id, url, events, secret, enabled, created_at, payload_format, last_delivery_at, last_delivery_status, last_delivery_error, ticket_filter, api_key_id, message_layouts FROM webhook_configs ORDER BY created_at
 `
 
 // The admin view: every subscription, enabled or not. The dispatcher keeps
@@ -807,6 +812,7 @@ func (q *Queries) ListWebhookConfigs(ctx context.Context) ([]WebhookConfig, erro
 			&i.LastDeliveryError,
 			&i.TicketFilter,
 			&i.ApiKeyID,
+			&i.MessageLayouts,
 		); err != nil {
 			return nil, err
 		}
@@ -941,7 +947,7 @@ func (q *Queries) UpdateAPIKeyLastUsed(ctx context.Context, arg UpdateAPIKeyLast
 const updateWebhookConfig = `-- name: UpdateWebhookConfig :exec
 UPDATE webhook_configs
 SET url = $2, events = $3, secret = $4, enabled = $5, payload_format = $6, ticket_filter = $7,
-    api_key_id = $8,
+    api_key_id = $8, message_layouts = $9,
     last_delivery_at     = CASE WHEN url = $2 THEN last_delivery_at END,
     last_delivery_status = CASE WHEN url = $2 THEN last_delivery_status ELSE 0 END,
     last_delivery_error  = CASE WHEN url = $2 THEN last_delivery_error ELSE '' END
@@ -949,14 +955,15 @@ WHERE id = $1
 `
 
 type UpdateWebhookConfigParams struct {
-	ID            uuid.UUID       `json:"id"`
-	Url           string          `json:"url"`
-	Events        []string        `json:"events"`
-	Secret        string          `json:"secret"`
-	Enabled       bool            `json:"enabled"`
-	PayloadFormat string          `json:"payload_format"`
-	TicketFilter  json.RawMessage `json:"ticket_filter"`
-	ApiKeyID      uuid.NullUUID   `json:"api_key_id"`
+	ID             uuid.UUID       `json:"id"`
+	Url            string          `json:"url"`
+	Events         []string        `json:"events"`
+	Secret         string          `json:"secret"`
+	Enabled        bool            `json:"enabled"`
+	PayloadFormat  string          `json:"payload_format"`
+	TicketFilter   json.RawMessage `json:"ticket_filter"`
+	ApiKeyID       uuid.NullUUID   `json:"api_key_id"`
+	MessageLayouts json.RawMessage `json:"message_layouts"`
 }
 
 // A new URL clears the last delivery result: it described a different target.
@@ -971,6 +978,7 @@ func (q *Queries) UpdateWebhookConfig(ctx context.Context, arg UpdateWebhookConf
 		arg.PayloadFormat,
 		arg.TicketFilter,
 		arg.ApiKeyID,
+		arg.MessageLayouts,
 	)
 	return err
 }

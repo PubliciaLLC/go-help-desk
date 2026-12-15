@@ -12481,6 +12481,14 @@ paths:
                   anyOf:
                     - $ref: '#/components/schemas/WebhookFilter'
                     - type: 'null'
+                message_layouts:
+                  description: >-
+                    Optional. Absent, null or {} means every event is sent as its format's
+                    default message. Stored whatever the format; only slack, teams and
+                    discord read it.
+                  anyOf:
+                    - $ref: '#/components/schemas/WebhookMessageLayouts'
+                    - type: 'null'
       responses:
         '201':
           description: The created subscription. last_delivery is null, and the secret is not returned.
@@ -12502,7 +12510,11 @@ paths:
             (inactive ones are accepted) or no group; unknown_filter_type or unknown_filter_item
             likewise. contradictory_filter for a type outside the ticked categories or an item
             outside the ticked types or categories. empty_inverted_filter when invert is true
-            with no condition, which would match no ticket. secret_too_short when secret is
+            with no condition, which would match no ticket. invalid_message_layout when
+            message_layouts is not an object of event name to {subject, lines}, a key is not
+            a webhook event, a layout has a key other than subject and lines, a line is not
+            offered for its event (see GET /admin/webhooks/message-fields) or is listed
+            twice; the message names the event and the field. secret_too_short when secret is
             set and shorter than 16 characters (counted as characters, not bytes).
           content:
             application/json:
@@ -12527,6 +12539,38 @@ paths:
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
+  /api/v1/admin/webhooks/message-fields:
+    get:
+      operationId: listWebhookMessageFields
+      summary: What a webhook message layout may hold, and each format's defaults.
+      description: >-
+        Administrators only (second factor required).
+        Answers what a message layout (#697) may contain, so a client keeps no second
+        copy: fields is every line a layout can name, in the order it is offered, with
+        the label the admin page shows; events has, for each webhook event, the fields it
+        offers (offered) and the layout a Slack, Teams and Discord hook sends for it when
+        no layout is stored (defaults). The offered fields are the ceiling: no address,
+        note text, ticket description, attachment, custom field value, guest link or
+        person's name other than the assignee can be chosen. The same for every caller
+        and every request; it reads nothing from the database.
+      tags: ['Admin: Webhooks']
+      x-ghd-handler: handleListMessageFields
+      security:
+        - sessionCookie: []
+        - apiKey: ['webhooks:read']
+      x-ghd-roles: [admin]
+      x-ghd-mfa: true
+      responses:
+        '200':
+          description: The catalogue.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookMessageFields'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/admin/webhooks/{id}:
     parameters:
       - name: id
@@ -12611,6 +12655,16 @@ paths:
                   anyOf:
                     - $ref: '#/components/schemas/WebhookFilter'
                     - type: 'null'
+                message_layouts:
+                  description: >-
+                    Replaces the whole map: an event the object leaves out returns to its
+                    default. null or {} removes every layout. Omit to keep the current ones.
+                    Validated only when sent. Changing a layout never asks for a fresh proof
+                    of identity: it opens no new destination. A session only, like every
+                    edit.
+                  anyOf:
+                    - $ref: '#/components/schemas/WebhookMessageLayouts'
+                    - type: 'null'
       responses:
         '200':
           description: >-
@@ -12626,7 +12680,8 @@ paths:
             ID" for a path id that is not a UUID, or "invalid JSON" for a body that does not
             decode. missing_events, invalid_event_name, invalid_url and
             invalid_payload_format and secret_too_short are as for create, and apply only when
-            the field is sent. The filter codes, as for create, apply only when filter is sent.
+            the field is sent. The filter codes, as for create, apply only when filter is sent,
+            and invalid_message_layout only when message_layouts is sent.
           content:
             application/json:
               schema:
@@ -17321,7 +17376,9 @@ components:
         Item) and who holds it (Group, Assignee, or Unassigned when nobody holds it),
         whatever events the hook lists. These are read when the message is built
         (a Redeliver names the ticket's current holder) and are not part of any
-        request or response schema. An omitted or empty payload_format is stored as
+        request or response schema. That is the default message: a message_layouts entry
+        for an event chooses the lines of a slack, teams or discord message for it (see
+        WebhookMessageLayouts). An omitted or empty payload_format is stored as
         raw.
       type: string
       enum: [raw, slack, teams, discord, jira]
@@ -17371,12 +17428,80 @@ components:
           items: {$ref: '#/components/schemas/Uuid'}
         invert:
           type: boolean
+    WebhookMessageLayout:
+      description: >-
+        What one event's Slack, Teams or Discord message carries besides its fixed first
+        line (the tracking number and the event's headline) and its closing link to the
+        ticket. subject puts the ticket subject on the first line (in its own block in
+        Teams). lines are shown in this order, one line each; a line with nothing to say
+        for this ticket (a status on a hook that subscribes to no status kind, a holder on a
+        row from before ticket state was kept) is left out, not blank.
+      type: object
+      additionalProperties: false
+      required: [subject, lines]
+      properties:
+        subject: {type: boolean}
+        lines:
+          type: array
+          items: {$ref: '#/components/schemas/WebhookMessageField'}
+    WebhookMessageField:
+      description: >-
+        One line a message may carry. classification is "Category > Type > Item" and
+        holder is "Group: G · Assignee: A" or "Unassigned" (both read by name when the
+        message is sent); priority is "Priority: High"; status is "Status: In Progress"
+        and is offered on ticket.status_changed, ticket.resolved, ticket.closed and
+        ticket.reopened only; changes is "Also: assigned, priority changed"; reply is the
+        public reply text, quoted, and is offered where a reply can be announced (never
+        on ticket.created), never for an internal note.
+      type: string
+      enum: [classification, holder, priority, status, changes, reply]
+    WebhookMessageLayouts:
+      description: >-
+        A layout per webhook event, for a Slack, Teams or Discord hook (#697). An event
+        with no entry is sent as its format's default, which is the message as it was
+        before layouts existed, byte for byte. Layouts are read from the hook at every
+        delivery attempt, like the format and the events. The raw format stays ids only and
+        the jira format keeps its fixed keys: a layout stored on a hook of either is kept
+        and has no effect.
+      type: object
+      propertyNames: {$ref: '#/components/schemas/WebhookEvent'}
+      additionalProperties: {$ref: '#/components/schemas/WebhookMessageLayout'}
+    WebhookMessageFields:
+      description: The catalogue of what a webhook message layout may hold.
+      type: object
+      required: [fields, events]
+      properties:
+        fields:
+          type: array
+          items:
+            type: object
+            required: [key, label]
+            properties:
+              key: {$ref: '#/components/schemas/WebhookMessageField'}
+              label: {type: string}
+        events:
+          type: object
+          propertyNames: {$ref: '#/components/schemas/WebhookEvent'}
+          additionalProperties:
+            type: object
+            required: [offered, defaults]
+            properties:
+              offered:
+                type: array
+                items: {$ref: '#/components/schemas/WebhookMessageField'}
+              defaults:
+                type: object
+                required: [slack, teams, discord]
+                properties:
+                  slack: {$ref: '#/components/schemas/WebhookMessageLayout'}
+                  teams: {$ref: '#/components/schemas/WebhookMessageLayout'}
+                  discord: {$ref: '#/components/schemas/WebhookMessageLayout'}
     Webhook:
       description: >-
         An outbound webhook subscription. The secret is write-only and is never
         returned.
       type: object
-      required: [id, url_masked, events, enabled, created_at, payload_format, last_delivery, paused, filter]
+      required: [id, url_masked, events, enabled, created_at, payload_format, last_delivery, paused, filter, message_layouts]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         url:
@@ -17419,6 +17544,7 @@ components:
           type: string
           description: Why it is paused. Present only when paused is true.
         filter: {$ref: '#/components/schemas/WebhookFilter'}
+        message_layouts: {$ref: '#/components/schemas/WebhookMessageLayouts'}
     WebhookDelivery:
       description: >-
         The result of one delivery attempt. No message or response body is stored. Error text goes to the server log only, because a

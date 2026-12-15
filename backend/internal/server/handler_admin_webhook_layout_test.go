@@ -150,6 +150,7 @@ func badLayoutCases() []struct {
 		{"an array", []string{"priority"}},
 		{"unknown event", map[string]any{"ticket.exploded": map[string]any{"subject": true, "lines": []string{}}}},
 		{"mail-only event", map[string]any{"guest.link_resent": map[string]any{"subject": true, "lines": []string{}}}},
+		{"a layout that is null", map[string]any{"ticket.created": nil}},
 		{"event is not an object", map[string]any{"ticket.created": []string{"priority"}}},
 		{"unknown key in a layout", map[string]any{"ticket.created": map[string]any{"subject": true, "lines": []string{}, "color": "red"}}},
 		{"subject is not a boolean", map[string]any{"ticket.created": map[string]any{"subject": "yes", "lines": []string{}}}},
@@ -198,12 +199,12 @@ func TestAdminWebhook_InvalidMessageLayoutNamesTheEventAndField(t *testing.T) {
 	defer cleanup()
 	id := seedWebhook(t, h)
 	res := h.doAsAdminSession(t, http.MethodPatch, hooksPath+"/"+id.String(), map[string]any{
-		"message_layouts": map[string]any{"ticket.assigned": map[string]any{"subject": true, "lines": []string{"reply"}}},
+		"message_layouts": map[string]any{"ticket.created": map[string]any{"subject": true, "lines": []string{"reply"}}},
 	})
 	b := readAll(t, res)
 	var out struct{ Error struct{ Message string } }
 	require.NoError(t, json.Unmarshal(b, &out))
-	require.Contains(t, out.Error.Message, "ticket.assigned")
+	require.Contains(t, out.Error.Message, "ticket.created")
 	require.Contains(t, out.Error.Message, `"reply"`)
 }
 

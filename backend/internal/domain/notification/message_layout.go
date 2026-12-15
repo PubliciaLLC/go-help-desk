@@ -1,6 +1,10 @@
 package notification
 
-import "slices"
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+)
 
 // MessageField is one line a chat message (Slack, Teams, Discord) may carry
 // besides its fixed header and its link (#697). The set below is the ceiling:
@@ -25,6 +29,10 @@ var catalogueOrder = []MessageField{
 	FieldClassification, FieldHolder, FieldPriority, FieldStatus, FieldChanges, FieldReply,
 }
 
+// CatalogueFields is every field a layout may ever hold, in the order they are
+// offered. A fresh slice: a caller may keep it.
+func CatalogueFields() []MessageField { return slices.Clone(catalogueOrder) }
+
 // MessageLayout is what one event's chat message carries besides its fixed
 // header ("[tracking number] headline") and its ticket link. Subject is a
 // switch rather than a line because it sits on the header line in Slack and
@@ -32,6 +40,62 @@ var catalogueOrder = []MessageField{
 type MessageLayout struct {
 	Subject bool           `json:"subject"`
 	Lines   []MessageField `json:"lines"`
+}
+
+// MarshalJSON writes nil lines as [] so the API never sends null for them: the
+// admin page maps over them.
+func (l MessageLayout) MarshalJSON() ([]byte, error) {
+	type plain MessageLayout
+	p := plain(l)
+	if p.Lines == nil {
+		p.Lines = []MessageField{}
+	}
+	return json.Marshal(p)
+}
+
+// MessageLayouts maps an event name to its layout, per hook. An event with no
+// entry is sent as the format's default: absent IS default, so there is no
+// "default" flag and no stored copy of a default to drift.
+type MessageLayouts map[EventType]MessageLayout
+
+// MarshalJSON writes nil as {} so the API never sends null for the map.
+func (l MessageLayouts) MarshalJSON() ([]byte, error) {
+	if l == nil {
+		return []byte("{}"), nil
+	}
+	type plain map[EventType]MessageLayout
+	return json.Marshal(plain(l))
+}
+
+// Validate reports the first thing that cannot be saved: a key that is not a
+// webhook event, a line the event does not offer (OfferedFields is the ceiling),
+// or a line named twice. The error names the event and the field. Events are
+// checked in the order of WebhookEvents so the answer does not depend on map
+// order.
+func (l MessageLayouts) Validate() error {
+	for e := range l {
+		if !slices.Contains(WebhookEvents, e) {
+			return fmt.Errorf("message layout for %q: not an event a webhook can receive", e)
+		}
+	}
+	for _, e := range WebhookEvents {
+		layout, ok := l[e]
+		if !ok {
+			continue
+		}
+		offered := OfferedFields(e)
+		var seen []MessageField
+		for _, f := range layout.Lines {
+			if !slices.Contains(offered, f) {
+				return fmt.Errorf("message layout for %s: line %q is not offered for this event", e, f)
+			}
+			if slices.Contains(seen, f) {
+				return fmt.Errorf("message layout for %s: line %q is listed twice", e, f)
+			}
+			seen = append(seen, f)
+		}
+	}
+	return nil
 }
 
 // OfferedFields is the fields a message for event e may carry, in catalogue

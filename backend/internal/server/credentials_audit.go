@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -83,8 +84,13 @@ func oauthClientRotatedEntry(actor uuid.UUID, c auth.OAuthClient) audit.Entry {
 // webhookState is what a webhook's entries say about it. The filter is one JSON
 // string, because the audit view drops arrays; it holds ids and priorities only
 // and is "" for no filter, so "had none" and "has one" are different values.
+//
+// message_layouts (#697) is one flat text of event and field names (layoutText)
+// and is present only while the hook has layouts, so an entry for a hook that
+// has none reads as it did before layouts existed. webhookUpdatedEntry adds it
+// as "" to the side that has none when the other has, so removing a layout shows.
 func webhookState(wh authstore.WebhookConfig) map[string]any {
-	return map[string]any{
+	st := map[string]any{
 		"url_host":       hostOf(wh.URL),
 		"events":         strings.Join(wh.Events, ","),
 		"enabled":        wh.Enabled,
@@ -92,6 +98,35 @@ func webhookState(wh authstore.WebhookConfig) map[string]any {
 		"filter":         filterText(wh.Filter),
 		"signed":         wh.Secret != "",
 	}
+	if len(wh.MessageLayouts) > 0 {
+		st["message_layouts"] = layoutText(wh.MessageLayouts)
+	}
+	return st
+}
+
+// layoutText is a hook's layouts as one sorted string, "event=subject|field,field"
+// per event joined by ";", with "subject" empty when the subject is off. It holds
+// event and field names only: enum words an administrator picked, nothing to redact.
+func layoutText(l notification.MessageLayouts) string {
+	events := make([]string, 0, len(l))
+	for e := range l {
+		events = append(events, string(e))
+	}
+	slices.Sort(events)
+	parts := make([]string, 0, len(events))
+	for _, e := range events {
+		layout := l[notification.EventType(e)]
+		subject := ""
+		if layout.Subject {
+			subject = "subject"
+		}
+		lines := make([]string, len(layout.Lines))
+		for i, f := range layout.Lines {
+			lines[i] = string(f)
+		}
+		parts = append(parts, e+"="+subject+"|"+strings.Join(lines, ","))
+	}
+	return strings.Join(parts, ";")
 }
 
 // hostOf is the host of a webhook URL, with no port, path, query or userinfo:
@@ -138,6 +173,17 @@ func webhookDeletedEntry(actor uuid.UUID, wh authstore.WebhookConfig) audit.Entr
 // invisible in webhookState by design, so the two flags carry it.
 func webhookUpdatedEntry(actor uuid.UUID, before, after authstore.WebhookConfig) *audit.Entry {
 	b, a := webhookState(before), webhookState(after)
+	// A layout removed (or the first one added) shows as the text changing, so
+	// the side with none says "".
+	_, hadB := b["message_layouts"]
+	_, hadA := a["message_layouts"]
+	if hadB != hadA {
+		for _, st := range []map[string]any{b, a} {
+			if _, ok := st["message_layouts"]; !ok {
+				st["message_layouts"] = ""
+			}
+		}
+	}
 	urlChanged := before.URL != after.URL
 	// An unreadable secret is "" in before, so clearing it is seen by its flag.
 	sigChanged := before.Secret != after.Secret || before.SecretUnreadable

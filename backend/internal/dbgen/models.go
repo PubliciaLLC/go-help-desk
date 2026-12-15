@@ -528,6 +528,7 @@ type WebhookConfig struct {
 	LastDeliveryError  string          `json:"last_delivery_error"`
 	TicketFilter       json.RawMessage `json:"ticket_filter"`
 	ApiKeyID           uuid.NullUUID   `json:"api_key_id"`
+	MessageLayouts     json.RawMessage `json:"message_layouts"`
 }
 
 type WebhookDelivery struct {

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf16"
 
 	"github.com/google/uuid"
@@ -85,6 +86,13 @@ type summary struct {
 	Classification string
 	Holder         string
 
+	// PriorityText is the ticket's priority as a line ("Priority: High") and
+	// StatusText its status ("Status: In Progress"), each "" when the event has
+	// nothing to say (no ticket state, or no status kind among the hook's kinds).
+	// A layout puts them in a message; no default layout does.
+	PriorityText string
+	StatusText   string
+
 	// Layout is the lines the message carries and their order (#697). Nil is
 	// "the format's default for this event" (DefaultLayout): absent IS default,
 	// so a summary built with no layout renders the message as it always was.
@@ -152,6 +160,7 @@ func summarize(ev notification.Event, baseURL string) summary {
 	}
 
 	classification, holder := placementLines(ev)
+	status := statusFor(ev)
 
 	return summary{
 		Event:          ev.Type,
@@ -162,9 +171,11 @@ func summarize(ev notification.Event, baseURL string) summary {
 		Also:           alsoLine(ev),
 		Classification: classification,
 		Holder:         holder,
+		PriorityText:   priorityLine(ev),
+		StatusText:     statusLine(status),
 		Subject:        sanitizeSubject(ev.Subject),
 		Body:           body,
-		StatusName:     statusFor(ev),
+		StatusName:     status,
 		Internal:       internal,
 		URL:            strings.TrimRight(baseURL, "/") + "/tickets/" + ev.TicketID.String(),
 		Priority:       priority,
@@ -194,7 +205,7 @@ func (s summary) layout(f Format) notification.MessageLayout {
 // lines is the lines of l that have something to say, in the layout's order. A
 // field with no text (a created ticket's holder when its names were not read, a
 // reply line on an event with no public reply) is not a blank line, it is no
-// line. A field with no builder yet adds nothing.
+// line.
 func (s summary) lines(l notification.MessageLayout) []chatLine {
 	var out []chatLine
 	for _, f := range l.Lines {
@@ -204,6 +215,10 @@ func (s summary) lines(l notification.MessageLayout) []chatLine {
 			text = s.Classification
 		case notification.FieldHolder:
 			text = s.Holder
+		case notification.FieldPriority:
+			text = s.PriorityText
+		case notification.FieldStatus:
+			text = s.StatusText
 		case notification.FieldChanges:
 			text = s.Also
 		case notification.FieldReply:
@@ -220,35 +235,27 @@ func (s summary) lines(l notification.MessageLayout) []chatLine {
 // administrators, but they end up in somebody else's message.
 const placementNameLimit = 100
 
-// showsPlacement reports whether f's default layout shows summary.Classification
-// and summary.Holder, which is the whole of what decides whether their names are
-// read: a format that would ignore them costs no query. List a format here when
-// its default layout (DefaultLayout) has the lines.
-func showsPlacement(f Format) bool {
-	return f == FormatSlack || f == FormatTeams
-}
-
-// placementLines is where a new ticket landed, for the message of a created
-// ticket: the classification as "Category > Type > Item" (only the levels with a
+// placementLines is where the ticket is, for a message whose layout asks for it:
+// the classification as "Category > Type > Item" (only the levels with a
 // name), and who holds it as "Group: G · Assignee: A" (only the parts that
 // have one), or "Unassigned" when the ticket holds nothing. Plain text, "" for
 // a part that has nothing to say, and both "" for a ticket whose placement has
 // not been read.
 //
-// Written for ticket.created; anything that wants the same lines for another
-// name (ticket.assigned could use the holder, ticket.classified the
-// classification) widens the Type test here and reads the same Placement.
+// Any event can carry them (#697): Slack and Teams show them on ticket.created
+// by default, and a layout can ask for them on any other. The lines are built
+// whenever the names were read, and shown only by a layout that has them.
 //
-// Who holds the ticket is shown to every Slack and Teams hook that gets the
-// message, whatever it subscribes to: it is a fact about the ticket as filed
-// (routing assigns inside the create, and the ids are the committed ones), not a
+// Who holds the ticket is shown to every hook whose layout asks for it, whatever
+// it subscribes to: it is a fact about the ticket (on a creation, as filed:
+// routing assigns inside the create, and the ids are the committed ones), not a
 // separate change the hook did not ask about. A ticket whose assignee has an id
 // and no readable name (a deleted account) adds nothing to the line, and is
 // never "Unassigned": it was assigned. Unassigned is decided from the ids, never
 // from a missing name.
 func placementLines(ev notification.Event) (classification, holder string) {
 	p := ev.Placement
-	if p == nil || ev.Type != notification.EventTicketCreated {
+	if p == nil {
 		return "", ""
 	}
 	var levels []string
@@ -287,6 +294,30 @@ func placementName(s string) string {
 		return string(r[:placementNameLimit]) + "…"
 	}
 	return s
+}
+
+// priorityLine is the ticket's priority as a line, from the state the row holds.
+// It is an enum word ("high"), shown with a capital. "" for a row with no ticket
+// state (queued before #413): never a guess.
+func priorityLine(ev notification.Event) string {
+	if ev.Ticket == nil {
+		return ""
+	}
+	p := []rune(placementName(ev.Ticket.Priority))
+	if len(p) == 0 {
+		return ""
+	}
+	p[0] = unicode.ToUpper(p[0])
+	return "Priority: " + string(p)
+}
+
+// statusLine is the status name statusFor allowed as a line, one line however
+// the administrator wrote it.
+func statusLine(status string) string {
+	if status = placementName(status); status == "" {
+		return ""
+	}
+	return "Status: " + status
 }
 
 // kindPhrases word a kind for the "Also" line.
@@ -521,7 +552,11 @@ func bodyFor(hook authstore.WebhookConfig, ev notification.Event, raw []byte, ba
 	if !ok {
 		return nil, fmt.Errorf("webhook %s: unknown payload_format %q", hook.ID, hook.PayloadFormat)
 	}
-	return r(summarize(ev, baseURL))
+	s := summarize(ev, baseURL)
+	if l, ok := hook.MessageLayouts[ev.Type]; ok {
+		s.Layout = &l
+	}
+	return r(s)
 }
 
 // utf16Len returns the number of UTF-16 code units needed to encode s.

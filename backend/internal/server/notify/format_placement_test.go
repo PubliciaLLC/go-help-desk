@@ -96,9 +96,10 @@ func TestSummarize_PlacementLines(t *testing.T) {
 	}
 }
 
-// Placement is for ticket.created and nothing else, and only once it has been
-// read. Every other name keeps the message it has.
-func TestSummarize_PlacementOnlyOnCreatedAndOnlyWhenRead(t *testing.T) {
+// Placement is built for any event once it has been read (#697: a layout can ask
+// for it on any event), and never before. What decides whether a message shows
+// it is the layout: the default of every other event has no such line.
+func TestSummarize_PlacementOnlyWhenRead(t *testing.T) {
 	p := &notification.Placement{Category: "Hardware", Group: "IT Support"}
 	held := heldBy(true, false)
 
@@ -112,7 +113,13 @@ func TestSummarize_PlacementOnlyOnCreatedAndOnlyWhenRead(t *testing.T) {
 		t.Run(string(typ), func(t *testing.T) {
 			ev := createdWith(p, held)
 			ev.Type = typ
-			require.Empty(t, placementOf(summarize(ev, fixtureBaseURL)))
+			require.NotEmpty(t, placementOf(summarize(ev, fixtureBaseURL)), "built, for a layout that asks")
+			for _, render := range renderers {
+				got, err := render(summarize(ev, fixtureBaseURL))
+				require.NoError(t, err)
+				require.NotContains(t, string(got), "IT Support", "the default message of this event has no such line")
+				require.NotContains(t, string(got), "Hardware")
+			}
 		})
 	}
 }

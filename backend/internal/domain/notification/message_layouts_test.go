@@ -50,8 +50,8 @@ func TestMessageLayouts_Validate(t *testing.T) {
 // The error names the event as well as the field, so an administrator knows
 // which of their layouts to fix.
 func TestMessageLayouts_ValidateNamesTheEvent(t *testing.T) {
-	err := MessageLayouts{EventTicketAssigned: {Lines: []MessageField{FieldReply}}}.Validate()
-	require.ErrorContains(t, err, "ticket.assigned")
+	err := MessageLayouts{EventTicketCreated: {Lines: []MessageField{FieldReply}}}.Validate()
+	require.ErrorContains(t, err, "ticket.created")
 	require.ErrorContains(t, err, `"reply"`)
 }
 

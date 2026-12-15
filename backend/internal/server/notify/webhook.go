@@ -423,6 +423,11 @@ func (d *WebhookDispatcher) deliverQueued(ctx context.Context, ev notification.E
 		d.markDropped(ctx, hook.ID, DropFilter)
 		return nil
 	}
+	if hook.LayoutsUnreadable {
+		// The stored layouts do not decode, so the default messages are sent.
+		d.log.WarnContext(ctx, "webhook layouts could not be read: sending the default messages",
+			"webhook_id", hook.ID)
+	}
 	ev = d.withPlacement(ctx, hook, ev)
 	// rawBody re-marshals an event that was just decoded from JSON, so this
 	// cannot fail in practice and has no test; the mark is here so that if it
@@ -467,9 +472,11 @@ func (d *WebhookDispatcher) deliverQueued(ctx context.Context, ev notification.E
 	return err
 }
 
-// withPlacement fills in the names a Slack or Teams ticket.created message
-// shows, from the ids the row holds, as they are at this attempt. The row keeps
-// ids only; nothing read here is stored.
+// withPlacement fills in the names the hook's layout for this event shows (the
+// category path and who holds the ticket; by default Slack and Teams show them
+// on ticket.created), from the ids the row holds, as they are at this attempt.
+// The row keeps ids only; nothing read here is stored. A layout with neither
+// line costs no query.
 //
 // The lines are an addition to a message that is complete without them, so a
 // read that fails (or no source wired) sends the message without them and logs
@@ -477,8 +484,7 @@ func (d *WebhookDispatcher) deliverQueued(ctx context.Context, ev notification.E
 // must not hold a notification back, and a failed attempt would leave the row's
 // content in the outbox past the scrub, which runs only after a failed POST.
 func (d *WebhookDispatcher) withPlacement(ctx context.Context, hook authstore.WebhookConfig, ev notification.Event) notification.Event {
-	if !showsPlacement(Format(hook.PayloadFormat)) || ev.Type != notification.EventTicketCreated ||
-		ev.Ticket == nil || d.queue == nil || d.queue.Source == nil {
+	if !needsNames(layoutFor(hook, ev.Type)) || ev.Ticket == nil || d.queue == nil || d.queue.Source == nil {
 		return ev
 	}
 	p, err := d.queue.Source.Placement(ctx, *ev.Ticket)
