@@ -433,8 +433,8 @@ func (s *Store) DeleteGrantForUser(ctx context.Context, grantID, userID uuid.UUI
 }
 
 // DeleteGrantsForUser takes the account's row (LockUserForConnectionEnd, the
-// lock an approval holds) and then deletes the person's connections and unspent
-// approvals, as two statements: the delete's snapshot is taken after the lock
+// lock an approval holds) and then deletes the person's connections and their
+// approvals, spent or not, as two statements: the delete's snapshot is taken after the lock
 // is held, so it sees an approval that committed while this waited. Run it in
 // Runner.InTx; on its own the lock ends with the first statement.
 func (s *Store) DeleteGrantsForUser(ctx context.Context, userID uuid.UUID) ([]connection.DeletedGrant, error) {

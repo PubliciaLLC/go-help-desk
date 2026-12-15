@@ -65,3 +65,26 @@ func TestOIDCLogin_SignedInSessionKeepsItsLifetime(t *testing.T) {
 
 	require.Greater(t, sessionLifetimeLeft(t, oh.harness, cookies), 24*time.Hour)
 }
+
+// S-20. A pre-login session (GET /auth/oidc/login; anyone can create one) names
+// no account. MFA verify must answer it as "not signed in", not spend an attempt
+// on uuid.Nil and fail with 500.
+func TestMFAVerify_PreLoginSessionIsUnauthorized(t *testing.T) {
+	oh, cleanup := newOIDCHarness(t)
+	defer cleanup()
+	cases := []struct {
+		name string
+		body any
+	}{
+		{"with a code", map[string]any{"code": "123456"}},
+		{"with no code", map[string]any{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, cookies := oh.startOIDCLoginFull(t, nil)
+			res := oh.rawPostJSON(t, "/api/v1/auth/local/mfa/verify", tc.body, cookies)
+			require.Equal(t, http.StatusUnauthorized, res.StatusCode)
+			require.Equal(t, "unauthorized", errorCode(t, res))
+		})
+	}
+}

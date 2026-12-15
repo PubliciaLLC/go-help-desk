@@ -26,9 +26,14 @@ func (q *Queries) AddTicketTag(ctx context.Context, arg AddTicketTagParams) erro
 }
 
 const createTag = `-- name: CreateTag :one
-INSERT INTO tags (name) VALUES ($1) RETURNING id, name, created_at, deleted_at
+INSERT INTO tags (name) VALUES ($1)
+ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name
+RETURNING id, name, created_at, deleted_at
 `
 
+// A name another request inserted first is that row, not an error: two
+// people adding the same new tag at once both get it (S-9). DO UPDATE, not
+// DO NOTHING, so RETURNING always yields the row, a deleted one included.
 func (q *Queries) CreateTag(ctx context.Context, name string) (Tag, error) {
 	row := q.db.QueryRowContext(ctx, createTag, name)
 	var i Tag

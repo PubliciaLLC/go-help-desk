@@ -11,7 +11,12 @@ SELECT * FROM tags WHERE deleted_at IS NULL AND name LIKE $1 ORDER BY name LIMIT
 SELECT * FROM tags WHERE name = $1;
 
 -- name: CreateTag :one
-INSERT INTO tags (name) VALUES ($1) RETURNING *;
+-- A name another request inserted first is that row, not an error: two
+-- people adding the same new tag at once both get it (S-9). DO UPDATE, not
+-- DO NOTHING, so RETURNING always yields the row, a deleted one included.
+INSERT INTO tags (name) VALUES ($1)
+ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name
+RETURNING *;
 
 -- name: SoftDeleteTag :execrows
 -- A tag that is already deleted keeps its original deleted_at but still counts
