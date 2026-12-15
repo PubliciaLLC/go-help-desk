@@ -142,6 +142,12 @@ export interface AuthProviders {
    * it: read as off.
    */
   password_reset?: boolean
+  /**
+   * True when "Require SAML for staff and users" is on: password and OIDC
+   * sign-in are limited to administrators. Absent from a server that predates
+   * it: read as off.
+   */
+  local_admin_only?: boolean
 }
 
 export async function getAuthProviders(): Promise<AuthProviders> {

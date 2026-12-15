@@ -20,6 +20,11 @@ import (
 // issued with the authorization request that began this login.
 var ErrNonceMismatch = errors.New("oidc: id token nonce mismatch")
 
+// ErrWrongAuthorizedParty reports an ID token whose azp claim names another
+// client than ours: a token issued to someone else that lists this client among
+// its audiences is not a token for this login (OIDC Core 3.1.3.7, rule 4).
+var ErrWrongAuthorizedParty = errors.New("oidc: id token was issued to another client")
+
 // OIDCConfig defines the configuration required to connect
 // to an OpenID Connect identity provider.
 type OIDCConfig struct {
@@ -38,6 +43,10 @@ type OIDCConfig struct {
 type OIDCProvider struct {
 	Config   *oauth2.Config
 	Verifier *oidc.IDTokenVerifier
+
+	// Issuer is the issuer the provider was discovered at. The authorization
+	// response's iss parameter (RFC 9207) is held to it.
+	Issuer string
 
 	// fetchTimeout bounds the token exchange; zero means oidcFetchTimeout.
 	// A field so a test can shorten it, nothing else sets it.
@@ -58,6 +67,9 @@ type OIDCClaims struct {
 
 	Email string `json:"email"`
 
+	// EmailVerified is true for the boolean true and for the string "true", which
+	// AWS Cognito sends; anything else is false, and never an error (see
+	// UnmarshalJSON).
 	EmailVerified bool `json:"email_verified"`
 
 	Name string `json:"name"`
@@ -77,6 +89,21 @@ type OIDCClaims struct {
 	// the epoch (OIDC Core 2.). Zero when the provider does not send it, or
 	// sends something that is not a number: a sign-in never fails because of it.
 	AuthTime authTime `json:"auth_time"`
+}
+
+// UnmarshalJSON reads the claims, with email_verified read by looseBool. The
+// field stays a bool for everything that reads it.
+func (c *OIDCClaims) UnmarshalJSON(raw []byte) error {
+	type plain OIDCClaims // no methods, so no recursion
+	aux := struct {
+		*plain
+		EmailVerified looseBool `json:"email_verified"`
+	}{plain: (*plain)(c)}
+	if err := json.Unmarshal(raw, &aux); err != nil {
+		return err
+	}
+	c.EmailVerified = bool(aux.EmailVerified)
+	return nil
 }
 
 // AuthenticatedAt is AuthTime as a time, zero when the provider sent none.
@@ -106,6 +133,29 @@ func (t *authTime) UnmarshalJSON(b []byte) error {
 		return nil
 	}
 	*t = authTime(f)
+	return nil
+}
+
+// looseBool reads a claim that is a boolean by the specification and a string
+// from some providers. Only true and "true" are true. Every other value, of any
+// type, is false rather than an error: decoding the claim as a plain bool made a
+// provider that sent a string fail every sign-in as an internal error, and the
+// claim only ever decides whether an address counts, where "no" is the safe
+// answer to anything unclear. go-oidc's own UserInfo reads the claim the same way.
+type looseBool bool
+
+func (b *looseBool) UnmarshalJSON(raw []byte) error {
+	*b = false
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return nil
+	}
+	switch t := v.(type) {
+	case bool:
+		*b = looseBool(t)
+	case string:
+		*b = t == "true"
+	}
 	return nil
 }
 
@@ -242,6 +292,7 @@ func NewOIDCProvider(
 	return &OIDCProvider{
 		Config:   oauthCfg,
 		Verifier: verifier,
+		Issuer:   cfg.IssuerURL,
 	}, nil
 }
 
@@ -351,6 +402,19 @@ func (p *OIDCProvider) VerifyIDToken(
 	// at all, quietly reinstating the defect this check exists to close.
 	if nonce == "" || subtle.ConstantTimeCompare([]byte(idToken.Nonce), []byte(nonce)) != 1 {
 		return nil, ErrNonceMismatch
+	}
+
+	// azp, when the provider sends it, is the client the token was issued to.
+	// go-oidc checks the audience but not this. A claim that is not a string is
+	// a token this client cannot make sense of.
+	var party struct {
+		AZP string `json:"azp"`
+	}
+	if err := idToken.Claims(&party); err != nil {
+		return nil, fmt.Errorf("reading the azp claim: %w", err)
+	}
+	if party.AZP != "" && party.AZP != p.Config.ClientID {
+		return nil, ErrWrongAuthorizedParty
 	}
 
 	return idToken, nil

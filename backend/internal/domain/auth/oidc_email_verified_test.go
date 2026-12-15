@@ -34,7 +34,7 @@ func TestOIDCClaims_EmailVerifiedDecodes(t *testing.T) {
 			if err := json.Unmarshal([]byte(tc.raw), &c); err != nil {
 				t.Fatalf("a claim that is not a boolean is not an error: %v", err)
 			}
-			if bool(c.EmailVerified) != tc.want {
+			if c.EmailVerified != tc.want {
 				t.Fatalf("EmailVerified = %v, want %v", c.EmailVerified, tc.want)
 			}
 			if c.Subject != "x" {

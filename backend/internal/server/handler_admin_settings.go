@@ -962,12 +962,29 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		warning = joinWarnings(warning, s.samlRequiredButNotLoadedWarning(context.WithoutCancel(r.Context())))
 	}
 
+	// "Require SAML" stops OIDC for staff and users too, and nothing on the
+	// switch says so. Said when this save turns it on while OIDC is loaded: that
+	// is when somebody who signs in that way is about to be refused.
+	if raw, ok := body[admin.KeySAMLEnabled]; ok {
+		var on bool
+		if json.Unmarshal(raw, &on) == nil && on && s.oidcReachableNow() {
+			warning = joinWarnings(warning, requireSAMLStopsOIDCWarning)
+		}
+	}
+
 	if warning != "" {
 		JSON(w, http.StatusOK, map[string]any{"warning": warning})
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+// requireSAMLStopsOIDCWarning is said when "Require SAML for staff and users"
+// is turned on while OIDC is loaded. The setting is one policy for every
+// federated door but SAML: user.MaySignInWithoutSAML refuses an OIDC sign-in by
+// anyone but an administrator, a returning one as much as a new one.
+const requireSAMLStopsOIDCWarning = "OIDC sign-in is limited to administrators too: staff and users who sign in through OIDC " +
+	"are refused until they use SAML. Turn off \"Require SAML for staff and users\" to let them back in."
 
 // allowedDomainRefusal is the 400 message for a non-ASCII allowed-domain entry.
 // It names the xn-- form when there is one, so the administrator is told what

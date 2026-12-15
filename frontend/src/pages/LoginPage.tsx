@@ -42,6 +42,9 @@ const SSO_ERRORS = new Map<string, string>([
   ['missing_id_token', 'The response from your identity provider could not be checked. Please try again.'],
   ['invalid_id_token', 'The response from your identity provider could not be checked. Please try again.'],
   ['internal_error', 'Something went wrong while signing you in. Please try again.'],
+  // The provider would not exchange the sign-in code: it was used already, or
+  // belonged to another sign-in. Starting again is the way out.
+  ['code_rejected', 'Your identity provider did not accept this sign-in. Please start again.'],
   // A re-authentication asked for by the "Confirm it's you" dialog that the provider
   // did not give. The person still holds a valid session (see REAUTH_ERRORS).
   // A passkey whose counter went backwards ends every session (see api/client.ts).
@@ -127,6 +130,10 @@ export function LoginPage() {
   // True when the server can email a reset link (#451); the link is offered
   // only then, because it would lead to a page that cannot work.
   const [resetOffered, setResetOffered] = useState(false)
+  // True under "Require SAML for staff and users": the OIDC button then works
+  // for administrators only. The page cannot tell who is about to sign in, so
+  // the button stays (an OIDC-only administrator needs it) and says who it is for.
+  const [adminOnly, setAdminOnly] = useState(false)
   const [providers, setProviders] = useState({
     password: true,
     saml: false,
@@ -150,6 +157,7 @@ export function LoginPage() {
         )
 
         setResetOffered(data.password_reset ?? false)
+        setAdminOnly(data.local_admin_only ?? false)
         setProviders({
           password: enabled.local ?? false,
           saml: enabled.saml ?? false,
@@ -399,7 +407,7 @@ export function LoginPage() {
                 className="w-full mt-3 bg-success text-success-foreground hover:bg-success-hover"
                 onClick={() => window.location.href = '/api/v1/auth/oidc/login'}
                >
-                Sign in with OIDC
+                {adminOnly ? 'Sign in with OIDC (administrators only)' : 'Sign in with OIDC'}
                </Button>
              )}
             {/* A plain link, not a button with an onClick: a full-page

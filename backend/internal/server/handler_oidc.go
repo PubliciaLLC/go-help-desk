@@ -1,16 +1,17 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/oauth2"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
@@ -77,13 +78,6 @@ func storableClaims(c auth.OIDCClaims) bool {
 	return true
 }
 
-// loginRefused sends a browser that came back from the identity provider to
-// the login page with one of our own fixed codes, never anything from the
-// request. The page turns the code into text; JSON here was shown raw (#401).
-func loginRefused(w http.ResponseWriter, r *http.Request, code string) {
-	http.Redirect(w, r, "/login?error="+url.QueryEscape(code), http.StatusSeeOther)
-}
-
 func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 
 	s.oidcMu.RLock()
@@ -104,9 +98,19 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Every refusal below is one WARN line with its code and, when there is
+	// something to say, a short reason: the first place an operator looks when
+	// someone could not sign in. Nothing about the person is in it, and nothing
+	// the other side chose is in it uncapped (capLogText). A fault of our own is
+	// one ERROR line instead (failInternal), never both.
+	refused := func(code string, attrs ...any) {
+		slog.Warn("OIDC sign-in refused", append([]any{"code", code}, attrs...)...)
+	}
+
 	sd, ok := session.Values[auth.SessionDataKey].(auth.SessionData)
 
 	if !ok {
+		refused("invalid_session")
 		loginRefused(w, r, "invalid_session")
 		return
 	}
@@ -114,14 +118,15 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	// An absent state parameter can never equal the non-empty session state, so
 	// this one check covers a missing, stale and mismatched state alike.
 	if sd.OIDCState == "" || r.URL.Query().Get("state") != sd.OIDCState {
+		refused("invalid_state")
 		loginRefused(w, r, "invalid_state")
 		return
 	}
 
-	// The state is now spent: one authorization request, one callback. fail
-	// drops it from the session before reporting the failure, so a state left
-	// behind by a failed callback cannot be completed later with another code.
-	fail := func(code string) {
+	// The state is now spent: one authorization request, one callback. end drops
+	// it from the session before reporting the failure, so a state left behind by
+	// a failed callback cannot be completed later with another code.
+	end := func(code string) {
 		sd.ReauthRequested = false
 		sd.OIDCState = ""
 		sd.OIDCNonce = ""
@@ -132,20 +137,38 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		loginRefused(w, r, code)
 	}
 
+	// fail refuses the sign-in: logs it once and ends it. attrs are the line's
+	// other attributes, usually a "reason".
+	fail := func(code string, attrs ...any) {
+		refused(code, attrs...)
+		end(code)
+	}
+
+	// failInternal ends a sign-in on a fault of ours: one ERROR line, no WARN.
 	failInternal := func(err error) {
-		slog.Error("OIDC callback failed", "error", err)
-		fail("internal_error")
+		slog.Error("OIDC sign-in failed", "error", capLogText(err.Error()))
+		end("internal_error")
+	}
+
+	// The authorization response names the issuer that sent it (RFC 9207) when
+	// the provider supports that; it has to be the one this login was started
+	// with, or the code in it is another provider's.
+	if iss := r.URL.Query().Get("iss"); iss != "" && iss != provider.Issuer {
+		fail("invalid_id_token", "reason", "the authorization response names another issuer")
+		return
 	}
 
 	// The IdP reports a refusal (access_denied, consent_required, …) by
 	// redirecting back with an error instead of a code.
 	if idpErr := r.URL.Query().Get("error"); idpErr != "" {
-		// The IdP's text is logged, not echoed: everything in the query string
-		// is attacker-controlled.
-		slog.Warn("OIDC provider returned an error",
-			"error", idpErr,
-			"description", r.URL.Query().Get("error_description"))
-		fail("idp_error")
+		// The IdP's text is logged, not echoed, and cut: everything in the query
+		// string is attacker-controlled, and anyone can start a sign-in to get a
+		// state that gets this far.
+		reason := capLogText(idpErr)
+		if desc := r.URL.Query().Get("error_description"); desc != "" {
+			reason += ": " + capLogText(desc)
+		}
+		fail("idp_error", "reason", reason)
 		return
 	}
 
@@ -163,6 +186,24 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	)
 
 	if err != nil {
+		// The token endpoint answered with a refusal. Its own error code is the
+		// only part of the answer that is logged, cut: the error's text holds the
+		// whole response body. A code it will not exchange (tampered, used, or
+		// another client's) is the provider refusing, not a fault, and the person
+		// is told so; anything else (a wrong client secret) is for an operator.
+		var refusal *oauth2.RetrieveError
+		if errors.As(err, &refusal) {
+			shown := "internal_error"
+			if refusal.ErrorCode == "invalid_grant" {
+				shown = "code_rejected"
+			}
+			reason := "the token endpoint refused the code"
+			if refusal.ErrorCode != "" {
+				reason += ": " + capLogText(refusal.ErrorCode)
+			}
+			fail(shown, "reason", reason)
+			return
+		}
 		failInternal(err)
 		return
 	}
@@ -181,12 +222,11 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	)
 
 	if err != nil {
-		// A nonce mismatch is logged distinctly: unlike a malformed or expired
-		// token it means a token valid for something else was presented here.
-		if errors.Is(err, auth.ErrNonceMismatch) {
-			slog.Warn("OIDC id token nonce mismatch")
-		}
-		fail("invalid_id_token")
+		// The reason is go-oidc's or ours: it names an issuer, an audience or an
+		// expiry, never a claim about the person. A nonce mismatch reads as its
+		// own reason: unlike a malformed or expired token it means a token valid
+		// for something else was presented here.
+		fail("invalid_id_token", "reason", capLogText(err.Error()))
 		return
 	}
 
@@ -201,7 +241,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	// use. Decided here, with the signature and nonce checks above, so nothing
 	// is looked up or written for it on any path below.
 	if !storableClaims(claims) {
-		fail("invalid_id_token")
+		fail("invalid_id_token", "reason", "a claim cannot be stored")
 		return
 	}
 
@@ -209,27 +249,16 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	// if the provider says it asked the person just now (C-02). Decided before
 	// anything is provisioned or replaced: a refusal leaves the session the
 	// person already holds as it was.
-	if sd.ReauthRequested && !auth.SSOFresh(claims.AuthenticatedAt(), time.Now()) {
-		fail("reauth_not_proved")
-		return
-	}
-	// ...and it has to be the same person. "Confirm it's you" answered by a
-	// different provider account must not swap this tab's identity: it is
-	// refused, with the session kept, before UpsertOIDCUser could provision or
-	// adopt anything for the other account. An account is known by its bound
-	// subject; a subject nobody holds would be provisioned, so it is another
-	// account too.
-	if sd.ReauthRequested && sd.UserID != uuid.Nil {
-		known, err := s.users.GetByOIDCSubject(r.Context(), claims.Subject)
-		switch {
-		case errors.Is(err, user.ErrNotFound):
-			fail("reauth_wrong_account")
-			return
-		case err != nil:
+	if sd.ReauthRequested {
+		code, err := reauthRefusal(r.Context(), sd.UserID, claims.AuthenticatedAt(), time.Now(), func(ctx context.Context) (user.User, error) {
+			return s.users.GetByOIDCSubject(ctx, claims.Subject)
+		})
+		if err != nil {
 			failInternal(err)
 			return
-		case known.ID != sd.UserID:
-			fail("reauth_wrong_account")
+		}
+		if code != "" {
+			fail(code)
 			return
 		}
 	}
@@ -275,7 +304,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	// A blank subject binds to nothing. It is reported as the malformed token
 	// it is, before the Require SAML check below can mislabel it.
 	if strings.TrimSpace(claims.Subject) == "" {
-		fail("invalid_id_token")
+		fail("invalid_id_token", "reason", "the token has no subject")
 		return
 	}
 
@@ -313,28 +342,11 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	)
 
 	if err != nil {
-		switch {
-		case errors.Is(err, user.ErrUserDisabled):
-			fail("account_disabled")
-		case errors.Is(err, user.ErrAccountLinkRefused):
-			fail("account_link_refused")
-		case errors.Is(err, user.ErrSubjectRequired):
-			fail("invalid_id_token")
-		case errors.Is(err, user.ErrEmailRequired):
-			fail("email_not_verified")
-		case errors.Is(err, user.ErrValidation):
-			// The name claims are refused when the token is read (storableClaims),
-			// so a validation refusal here is the address.
-			fail("invalid_email")
-		case errors.Is(err, user.ErrDomainNotAllowed):
-			fail("domain_not_allowed")
-		case errors.Is(err, user.ErrEmailTaken):
-			// Somebody else here already holds the address the identity
-			// provider sends. That is an administrator's problem to resolve,
-			// not a fault, and it used to be reported as an internal error on
-			// every sign-in attempt.
-			fail("email_taken")
-		default:
+		// The table is shared with the SAML ACS (ssoRefusalCode). No reason is
+		// logged: the code says which, and the error's text can carry the address.
+		if code, ok := ssoRefusalCode(err, "invalid_id_token"); ok {
+			fail(code)
+		} else {
 			failInternal(err)
 		}
 		return
@@ -371,13 +383,11 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 }
 
 // samlRequiredRefused turns away an OIDC sign-in that Require SAML does not
-// allow. It logs why, so an operator asked "why was I bounced?" can find the
-// line: the role and a short hash of the subject, never the email address. The
-// hash is enough to match against the identity provider's own sign-in log.
-func samlRequiredRefused(fail func(string), subject string, role user.Role) {
+// allow. It is the one refusal line, with the role and a short hash of the
+// subject (never the email address) beside the code: enough for an operator
+// asked "why was I bounced?" to find it, and to match it against the identity
+// provider's own sign-in log.
+func samlRequiredRefused(fail func(string, ...any), subject string, role user.Role) {
 	sum := sha256.Sum256([]byte(strings.TrimSpace(subject)))
-	slog.Info("OIDC sign-in refused: SAML is required for this role",
-		"role", string(role),
-		"subject_sha256", hex.EncodeToString(sum[:6]))
-	fail("saml_required")
+	fail("saml_required", "role", string(role), "subject_sha256", hex.EncodeToString(sum[:6]))
 }

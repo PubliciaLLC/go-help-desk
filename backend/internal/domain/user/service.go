@@ -968,36 +968,6 @@ func ASCIIDomain(domain string) string {
 	return converted
 }
 
-// UpsertSAMLUser creates or updates a user record based on a SAML assertion.
-// If a user with the given SAML subject already exists, their email and
-// display name are updated. If not, a new user with the User role is created,
-// provided the email domain is in allowedDomains (or the list is empty).
-
-// UpsertFederatedUser creates or updates a user from an external identity provider.
-//
-// providerSubject is the stable identifier from the IdP:
-// - SAML NameID
-// - OIDC sub claim
-//
-// This is intentionally provider-neutral so additional identity providers
-// can share the same user lifecycle.
-func (s *Service) UpsertFederatedUser(
-	ctx context.Context,
-	providerSubject string,
-	email string,
-	displayName string,
-	allowedDomains []string,
-) (User, error) {
-
-	return s.UpsertSAMLUser(
-		ctx,
-		providerSubject,
-		email,
-		displayName,
-		allowedDomains,
-	)
-}
-
 // GetBySAMLSubject returns the live account bound to a SAML NameID, or
 // ErrNotFound. Like GetByOIDCSubject it reads nothing else, so a caller can ask
 // who a sign-in would be before UpsertSAMLUser provisions or updates anything.
