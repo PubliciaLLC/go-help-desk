@@ -339,6 +339,29 @@ func seedLocal(email string, role user.Role) func(t *testing.T, e *ssoEnv) {
 	return func(t *testing.T, e *ssoEnv) { e.held = e.newLocal(t, email, role, nil) }
 }
 
+// seedFederatedAdmin creates an account that only this protocol's subject can
+// sign in to, promotes it, and sets or leaves its domain exemption.
+func seedFederatedAdmin(email, subject string, exempt bool) func(t *testing.T, e *ssoEnv) {
+	return func(t *testing.T, e *ssoEnv) {
+		t.Helper()
+		e.held = e.newFederated(t, email, subject)
+		require.NoError(t, e.h.userSvc.SetRole(context.Background(), e.held.ID, user.RoleAdmin, nil))
+		if exempt {
+			_, err := e.h.tx.ExecContext(context.Background(), `UPDATE users SET domain_exempt = TRUE WHERE id = $1`, e.held.ID)
+			require.NoError(t, err)
+		}
+	}
+}
+
+// signedInStored: the account that was there is signed in, holding this address.
+func signedInStored(email string) func(t *testing.T, e *ssoEnv) {
+	return func(t *testing.T, e *ssoEnv) {
+		t.Helper()
+		require.Equal(t, email, e.reloadHeld(t).Email)
+		signedInAs(t, e, e.held.ID.String())
+	}
+}
+
 func domainsOff(t *testing.T, h *harness) {
 	t.Helper()
 	require.NoError(t, h.adminSvc.SetRaw(context.Background(), admin.KeyAllowedEmailDomains, []byte(`["elsewhere.example"]`)))
@@ -644,6 +667,43 @@ func ssoRows() []ssoRow {
 			},
 			saml: ssoWant{code: codeDomain},
 			oidc: ssoWant{code: codeDomain},
+		},
+
+		// ── Domain exemption (administrators only; migration 000089) ─────────
+		{
+			// The exemption skips the comparison with the list, on both providers:
+			// a break-glass administrator whose address is off the list signs in.
+			name:  "an exempt administrator off the allowed-domain list signs in",
+			setup: domainsOff,
+			seed:  seedFederatedAdmin("exempt-admin@test.local", "sub-exempt-admin", true),
+			person: func(e *ssoEnv) ssoPerson {
+				return ssoPerson{Subject: "sub-exempt-admin", Email: "exempt-admin@test.local", Name: "Exempt Admin"}
+			},
+			saml: ssoWant{check: signedInStored("exempt-admin@test.local")},
+			oidc: ssoWant{check: signedInStored("exempt-admin@test.local")},
+		},
+		{
+			name:  "a non-exempt administrator off the allowed-domain list is refused",
+			setup: domainsOff,
+			seed:  seedFederatedAdmin("plain-admin@test.local", "sub-plain-admin", false),
+			person: func(e *ssoEnv) ssoPerson {
+				return ssoPerson{Subject: "sub-plain-admin", Email: "plain-admin@test.local", Name: "Plain Admin"}
+			},
+			saml: ssoWant{code: codeDomain},
+			oidc: ssoWant{code: codeDomain},
+		},
+		{
+			// Pins the OIDC callback's pre-check: it judged the token's address
+			// before it knew who the subject was, so an exempt administrator whose
+			// provider sends another off-list address was refused there.
+			name:  "an exempt administrator whose provider sends an off-list address signs in and the address is stored",
+			setup: domainsOff,
+			seed:  seedFederatedAdmin("exempt-moved@test.local", "sub-exempt-moved", true),
+			person: func(e *ssoEnv) ssoPerson {
+				return ssoPerson{Subject: "sub-exempt-moved", Email: "exempt-moved-new@test.local", Name: "Exempt Moved"}
+			},
+			saml: ssoWant{check: signedInStored("exempt-moved-new@test.local")},
+			oidc: ssoWant{check: signedInStored("exempt-moved-new@test.local")},
 		},
 
 		// ── Require SAML ("saml_enabled") ─────────────────────────────────────
