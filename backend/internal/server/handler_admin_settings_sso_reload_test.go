@@ -44,9 +44,10 @@ func TestPatchSettings_ReloadsSAML(t *testing.T) {
 	require.Equal(t, http.StatusFound, login.StatusCode)
 }
 
-// A change that cannot be loaded is saved, the running handler is kept, and the
+// The reload after the write can still fail: a body that does not set the URL
+// (here a certificate and key) is saved, the running handler is kept, and the
 // caller is told, in words that do not echo what the fetch said about whatever
-// the URL pointed at.
+// the stored URL pointed at.
 func TestPatchSettings_SAMLReloadFailureWarnsAndKeepsTheLiveHandler(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
@@ -57,23 +58,22 @@ func TestPatchSettings_SAMLReloadFailureWarnsAndKeepsTheLiveHandler(t *testing.T
 	})
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
 
-	html := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte("<html>internal admin console</html>"))
-	}))
-	defer html.Close()
+	// The stored URL stops answering; the reload refetches it and fails.
+	idp.srv.Close()
 
-	res, body = sess.send(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{"saml_metadata_url": html.URL})
+	res, body = sess.send(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{
+		"saml_cert_pem": validSAMLCert, "saml_key_pem": validSAMLKey,
+	})
 	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 	var out struct {
 		Warning string `json:"warning"`
 	}
 	require.NoError(t, json.Unmarshal(body, &out))
 	require.Contains(t, out.Warning, "SAML config saved, but the identity provider metadata could not be loaded")
-	require.False(t, strings.Contains(string(body), "EntityDescriptor") || strings.Contains(string(body), html.URL),
+	require.False(t, strings.Contains(string(body), "EntityDescriptor") || strings.Contains(string(body), idp.srv.URL),
 		"the failure text is not echoed: %s", body)
 
 	require.Equal(t, true, adminGet(t, sess, "/api/v1/admin/saml")["live"], "the working handler is kept")
-	require.Equal(t, html.URL, adminGet(t, sess, "/api/v1/admin/saml")["metadata_url"], "and the change is saved")
 }
 
 // Blanking a field is a reload too: a handler that can no longer be built is

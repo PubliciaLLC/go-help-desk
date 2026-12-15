@@ -30,19 +30,17 @@ func TestSaveSAMLConfig_OmittedFieldsPreserveExisting(t *testing.T) {
 	require.NoError(t, h.adminSvc.SetSAMLConfig(ctx, "https://idp.test/metadata", validSAMLCert, validSAMLKey))
 
 	sess := signInAsAdmin(t, h)
+	rotated := newFakeSAMLIdP(t).URL
 	res, body := sess.send(t, http.MethodPut, "/api/v1/admin/saml", map[string]any{
-		"metadata_url": "https://idp.test/rotated-metadata",
+		"metadata_url": rotated,
 		// cert_pem, key_pem omitted entirely.
 	})
-	// 200, not 204: the fields are complete, so buildSAMLMiddleware genuinely
-	// attempts to fetch metadata from "https://idp.test/rotated-metadata",
-	// which does not answer in this sandbox — a non-fatal reload-failure
-	// warning, not a #300 stranding one (the seeded local admin has a
-	// password, so nobody is stranded either way).
-	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
+	// 204: the new URL loads (a URL a save sets must), and the fields are
+	// complete, so the save goes live.
+	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
 
 	url, cert, key := h.adminSvc.GetSAMLConfig(ctx)
-	require.Equal(t, "https://idp.test/rotated-metadata", url)
+	require.Equal(t, rotated, url)
 	require.Equal(t, validSAMLCert, cert, "an omitted cert_pem must keep the stored certificate")
 	require.Equal(t, validSAMLKey, key, "an omitted key_pem must keep the stored key")
 }
