@@ -191,3 +191,71 @@ describe('the field editor: guests', () => {
     expect(within(row).getByText(/Guests are never offered a staff-only field/)).toBeTruthy()
   })
 })
+
+// Locked once resolved (#603, B2): the field's own rule about who may change a
+// value after the ticket is first resolved. Its own checkbox, not part of Who sees it.
+describe('the field editor: Locked once resolved', () => {
+  const SERIAL = def({ id: 'f-serial', name: 'Serial number', locked_once_resolved: true, sort_order: 3 })
+
+  it('is a checkbox that says what it does, ticked for a locked field', async () => {
+    fakeServer([CAUSE, SERIAL], {})
+    renderWithQuery(<CustomFieldsPage />)
+
+    let row = await expand('Root cause')
+    const box = (await within(row).findByRole('checkbox', { name: /Locked once resolved/ })) as HTMLInputElement
+    expect(box.checked).toBe(false)
+    expect(within(row).getByText(/After the ticket is first resolved, only an administrator can change it/)).toBeTruthy()
+
+    row = await expand('Serial number')
+    expect((within(row).getByRole('checkbox', { name: /Locked once resolved/ }) as HTMLInputElement).checked).toBe(true)
+  })
+
+  it('saves it with the rest of the details, and asks nothing', async () => {
+    const { patch } = fakeServer([CAUSE], {}, { 'f-cause': { tickets_with_value: 12, values: [] } })
+    renderWithQuery(<CustomFieldsPage />)
+    const row = await expand('Root cause')
+    await userEvent.click(await within(row).findByRole('checkbox', { name: /Locked once resolved/ }))
+    await userEvent.click(within(row).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(patch).toHaveBeenCalledWith('/admin/custom-fields/f-cause', { locked_once_resolved: true }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('unlocks it the same way', async () => {
+    const { patch } = fakeServer([SERIAL], {})
+    renderWithQuery(<CustomFieldsPage />)
+    const row = await expand('Serial number')
+    await userEvent.click(await within(row).findByRole('checkbox', { name: /Locked once resolved/ }))
+    await userEvent.click(within(row).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(patch).toHaveBeenCalledWith('/admin/custom-fields/f-serial', { locked_once_resolved: false }))
+  })
+
+  it('is on the create form, and is sent only when chosen', async () => {
+    const { post } = fakeServer([], {})
+    renderWithQuery(<CustomFieldsPage />)
+    await userEvent.click(await screen.findByRole('button', { name: /New field/ }))
+    await userEvent.type(screen.getByLabelText('Name'), 'Serial')
+    await userEvent.click(screen.getByRole('checkbox', { name: /Locked once resolved/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Create field' }))
+    await waitFor(() => expect(post).toHaveBeenCalled())
+    expect(post.mock.calls[0][1]).toMatchObject({ name: 'Serial', locked_once_resolved: true })
+  })
+
+  it('does not send it for a field left unlocked', async () => {
+    const { post } = fakeServer([], {})
+    renderWithQuery(<CustomFieldsPage />)
+    await userEvent.click(await screen.findByRole('button', { name: /New field/ }))
+    await userEvent.type(screen.getByLabelText('Name'), 'Plain')
+    await userEvent.click(screen.getByRole('button', { name: 'Create field' }))
+    await waitFor(() => expect(post).toHaveBeenCalled())
+    expect(post.mock.calls[0][1]).not.toHaveProperty('locked_once_resolved')
+  })
+
+  it('marks a locked field in the list, and no other', async () => {
+    fakeServer([CAUSE, SERIAL], {})
+    renderWithQuery(<CustomFieldsPage />)
+    const locked = await screen.findByRole('group', { name: 'Serial number' })
+    expect(within(locked).getByText('Locked')).toBeTruthy()
+    const plain = await screen.findByRole('group', { name: 'Root cause' })
+    expect(within(plain).queryByText('Locked')).toBeNull()
+  })
+})

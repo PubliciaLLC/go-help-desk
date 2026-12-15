@@ -429,3 +429,80 @@ describe('CustomFieldsPanel, staff-only fields', () => {
     expect(screen.queryByText('Staff only')).toBeNull()
   })
 })
+
+// Locked once resolved (#603, B2): staff edit such a field until its ticket is
+// first resolved, administrators only from then on. The page works out which it
+// is (the ticket's own resolved_at, closed_at and reopen_count) and says so with
+// `lockedClosed`; the server decides in any case and its words are shown on a
+// refusal. A requester is never told a field is locked.
+function setupLocked(opts: { staff: boolean; lockedClosed: boolean; values?: TicketFieldValue[] }) {
+  const serial = def('f1', 'Region', { locked_once_resolved: true })
+  const tier = def('f2', 'Tier')
+  vi.spyOn(ticketsApi, 'resolveFieldsForCTI').mockResolvedValue([assignment(serial, 'category'), assignment(tier, 'category')])
+  vi.spyOn(ticketsApi, 'listTicketCustomFields').mockResolvedValue(opts.values ?? [held(serial, 'SN-1')])
+  return renderWithQuery(
+    <CustomFieldsPanel ticketId="t1" categoryId="c1" typeId="ty1" itemId="i1" isStaffOrAdmin={opts.staff} lockedClosed={opts.lockedClosed} />
+  )
+}
+
+describe('CustomFieldsPanel, fields locked once resolved', () => {
+  it('lets staff edit a locked field until the ticket is first resolved, and marks it', async () => {
+    const put = vi.spyOn(ticketsApi, 'putTicketCustomFields').mockResolvedValue()
+    setupLocked({ staff: true, lockedClosed: false })
+
+    expect(await screen.findByText('Locked once resolved')).toBeTruthy()
+    expect(screen.queryByText(/Only an administrator can change/)).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    const input = screen.getByLabelText('Region')
+    await userEvent.clear(input)
+    await userEvent.type(input, 'SN-2')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(put).toHaveBeenCalledWith('t1', { f1: 'SN-2' }))
+  })
+
+  it('makes a locked field read-only for staff once the ticket has been resolved, and says who can change it', async () => {
+    const put = vi.spyOn(ticketsApi, 'putTicketCustomFields').mockResolvedValue()
+    setupLocked({ staff: true, lockedClosed: true })
+
+    expect(await screen.findByText('Locked once resolved')).toBeTruthy()
+    expect(screen.getByText('Only an administrator can change it now.')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    expect(screen.queryByLabelText('Region')).toBeNull()
+    await userEvent.type(screen.getByLabelText('Tier'), 'Gold')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(put).toHaveBeenCalledWith('t1', { f2: 'Gold' }))
+  })
+
+  it('offers no Edit at all when every field the ticket has is locked and closed to the viewer', async () => {
+    const serial = def('f1', 'Region', { locked_once_resolved: true })
+    vi.spyOn(ticketsApi, 'resolveFieldsForCTI').mockResolvedValue([assignment(serial, 'category')])
+    vi.spyOn(ticketsApi, 'listTicketCustomFields').mockResolvedValue([held(serial, 'SN-1')])
+    renderWithQuery(<CustomFieldsPanel ticketId="t1" categoryId="c1" isStaffOrAdmin lockedClosed />)
+    expect(await screen.findByText('Region')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
+  })
+
+  it('keeps a locked field editable for an administrator on a resolved ticket', async () => {
+    // The page passes lockedClosed false for an administrator.
+    setupLocked({ staff: true, lockedClosed: false })
+    await screen.findByText('Region')
+    await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    expect(screen.getByLabelText('Region')).toBeTruthy()
+  })
+
+  it('marks a locked field held on a ticket that no longer attaches it', async () => {
+    const orphan = def('f9', 'Owner', { locked_once_resolved: true })
+    vi.spyOn(ticketsApi, 'resolveFieldsForCTI').mockResolvedValue([])
+    vi.spyOn(ticketsApi, 'listTicketCustomFields').mockResolvedValue([{ ...held(orphan, 'kept'), locked_once_resolved: true }])
+    renderWithQuery(<CustomFieldsPanel ticketId="t1" categoryId="c1" isStaffOrAdmin />)
+    expect(await screen.findByText('Locked once resolved')).toBeTruthy()
+  })
+
+  it('shows a requester no marker, and the value as ever', async () => {
+    const serial = def('f1', 'Region')
+    setup({ fields: [], values: [heldNarrow(serial, 'SN-1')], staff: false })
+    expect(await screen.findByText('SN-1')).toBeTruthy()
+    expect(screen.queryByText('Locked once resolved')).toBeNull()
+    expect(screen.queryByText(/administrator/)).toBeNull()
+  })
+})
