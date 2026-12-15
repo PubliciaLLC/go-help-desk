@@ -1191,10 +1191,14 @@ paths:
         query says. Suspended while passkeys are unavailable. A refused sign-in is a redirect to /login?error=<code>, not a
         JSON body, so the login page can show a fixed message. The codes are:
         invalid_session, invalid_state, idp_error, missing_code, internal_error,
-        missing_id_token, invalid_id_token, domain_not_allowed, account_disabled,
+        code_rejected (the identity provider would not exchange the code:
+        invalid_grant), missing_id_token, invalid_id_token (also: the ID token's
+        azp names another client, or the authorization response's iss names
+        another issuer), domain_not_allowed, account_disabled,
         account_link_refused, email_not_verified, invalid_email, email_taken and
         saml_required (saml_enabled is on and the account is not an administrator:
-        see below).
+        see below). Each refusal is one WARN line in the server log with its code
+        and a reason cut to 200 bytes; the answer carries neither.
         The only JSON answer, apart from a rare internal error when the session
         cannot be read or saved, is 503 when OIDC is not configured.
         When saml_enabled ("Require SAML for staff and users") is on, only an
@@ -1350,7 +1354,10 @@ paths:
         status error of InvalidNameIDPolicy (the provider cannot issue the
         persistent NameID this server asks for) is a 303 to
         /login?error=saml_nameid_format. A body over 256 KiB is refused like any
-        other failure. The reason is in the server log, never in the answer.
+        other failure, and so is a request that carries SAMLart (the artifact
+        binding is not supported; the library is never given it, so the identity
+        provider is not called). The reason is in the server log, never in the
+        answer.
         Answers 503 when SAML is not configured.
       tags: ['Single sign-on']
       x-ghd-handler: handleSAMLACS
@@ -1409,7 +1416,9 @@ paths:
         and invalid_email. A first sign-in whose address belongs to a live local
         account that is enabled, not an administrator, not a service account and
         not bound to OIDC links that account to the NameID instead of refusing it
-        (email_taken stays the answer for an administrator). Answers 503 when SAML
+        (email_taken stays the answer for an administrator). A fault of the
+        server's own (the database, an unreadable sign-in policy) is a redirect to
+        /login?error=internal_error, not a JSON 500. Answers 503 when SAML
         is not configured. An identity
         provider that cannot issue the persistent NameID this server asks for is
         refused at the ACS with a redirect to /login?error=saml_nameid_format.
@@ -1436,8 +1445,9 @@ paths:
         '303':
           description: >-
             Signed in, Location is /. Or a passkey step is owed, Location is
-            /login?sso_step=<code>. Or refused, Location is /login?error=<code>
-            with one of the codes listed in the description.
+            /login?sso_step=<code>. Or refused, or failed for a reason of the
+            server's, Location is /login?error=<code> with one of the codes listed
+            in the description, or internal_error.
           headers:
             Location:
               description: / on success, /login?sso_step=<code> when a passkey step is owed, or /login?error=<code> on refusal.
@@ -1447,8 +1457,8 @@ paths:
           description: >-
             When a fresh sign-in is started and the request to the identity provider
             cannot be built, a plain-text body describing the error. Otherwise the JSON
-            envelope: saml_session_invalid when the hand-over could not be read as a
-            SAML session, or internal_error.
+            envelope, internal_error, when the session store itself cannot be read
+            (before this route runs).
           content:
             text/plain:
               schema:
