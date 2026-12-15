@@ -10,8 +10,9 @@ import { Select } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Spinner } from '@/components/ui/spinner'
+import { WebhookLayoutFields, type ChatFormat } from './WebhookLayoutFields'
 import { PlusIcon, PencilIcon, Trash2Icon } from 'lucide-react'
-import type { WebhookConfig, WebhookPayloadFormat, WebhookDelivery, WebhookDeliveryRecord, WebhookFilter, Priority, Category, Group, TicketType, TicketItem } from '@/api/types'
+import type { WebhookConfig, WebhookPayloadFormat, WebhookDelivery, WebhookDeliveryRecord, WebhookFilter, WebhookMessageLayouts, Priority, Category, Group, TicketType, TicketItem } from '@/api/types'
 
 // What the server accepts (notify.WebhookEvents, the OpenAPI WebhookEvent enum):
 // the ordinary events, which "All events" covers. The two opt-in events are
@@ -51,6 +52,9 @@ const FORMATS: { value: WebhookPayloadFormat; label: string }[] = [
   { value: 'discord', label: 'Discord' },
   { value: 'jira', label: 'Jira Automation' },
 ]
+
+// The formats a message layout (#697) applies to.
+const isChatFormat = (f: WebhookPayloadFormat): f is ChatFormat => f === 'slack' || f === 'teams' || f === 'discord'
 
 const formatLabel = (f: string) => FORMATS.find((x) => x.value === f)?.label ?? f
 
@@ -106,11 +110,17 @@ interface FormState {
   // Whether the hook had a filter when the form opened. An edit that clears
   // every condition must still send the empty filter, or the stored one stays.
   hadFilter: boolean
+  // Per-event message layouts (#697). Kept whatever the format: a layout stored
+  // on a raw or Jira hook does nothing and is there if the format changes back.
+  layouts: WebhookMessageLayouts
+  // Whether the hook had layouts when the form opened. An edit that resets every
+  // event must still send {}, or the stored ones stay.
+  hadLayouts: boolean
 }
 
 const emptyForm: FormState = {
   url: '', secret: '', format: 'raw', all: false, events: [],
-  categoryIds: [], priorities: [], groupIds: [], typeIds: [], itemIds: [], invert: false, hadFilter: false,
+  categoryIds: [], priorities: [], groupIds: [], typeIds: [], itemIds: [], invert: false, hadFilter: false, layouts: {}, hadLayouts: false,
 }
 
 function fromHook(h: WebhookConfig): FormState {
@@ -133,6 +143,8 @@ function fromHook(h: WebhookConfig): FormState {
     itemIds: filter.item_ids ?? [],
     invert: filter.invert,
     hadFilter: apiHasConditions(filter),
+    layouts: h.message_layouts ?? {},
+    hadLayouts: Object.keys(h.message_layouts ?? {}).length > 0,
   }
 }
 
@@ -200,10 +212,17 @@ function nameOf(list: { id: string; name: string }[] | undefined, id: string, go
   return list.find((x) => x.id === id)?.name ?? gone
 }
 
+// How many events have a custom message layout (#697).
+const customCount = (h: WebhookConfig) => Object.keys(h.message_layouts ?? {}).length
+
 function eventsOf(f: FormState): string[] {
   const named = OPT_IN_EVENTS.filter((e) => f.events.includes(e))
   return f.all ? ['*', ...named] : [...EVENTS.filter((e) => f.events.includes(e)), ...named]
 }
+
+// The events a hook is told about, "All events" expanded: the ordinary events,
+// plus the opt-in ones it names.
+const subscribedOf = (f: FormState): string[] => (f.all ? [...EVENTS, ...f.events.filter(isOptIn)] : eventsOf(f))
 
 const canSubmit = (f: FormState) => (f.urlMasked !== undefined || f.url.trim() !== '') && eventsOf(f).length > 0
 
@@ -218,6 +237,9 @@ function toInput(f: FormState) {
     events: eventsOf(f),
     ...(f.secret !== '' ? { secret: f.secret } : {}),
     ...(hasConditions(f) || f.hadFilter ? { filter: filterOf(f) } : {}),
+    // The whole map replaces the stored one. Sent when there is one to send, or
+    // when an edit has reset the last; a hook with none sends no key at all.
+    ...(Object.keys(f.layouts).length > 0 || f.hadLayouts ? { message_layouts: f.layouts } : {}),
   }
 }
 
@@ -449,6 +471,17 @@ function WebhookFields({
           ))}
         </div>
       </fieldset>
+
+      {isChatFormat(form.format) ? (
+        <WebhookLayoutFields
+          format={form.format}
+          events={subscribedOf(form)}
+          layouts={form.layouts}
+          onChange={(layouts) => onChange({ ...form, layouts })}
+        />
+      ) : (
+        <p className="text-xs text-fg-faint">Message layout applies to Slack, Teams and Discord.</p>
+      )}
 
       <fieldset className="space-y-3">
         <legend className="text-xs font-medium text-fg-soft">Tickets</legend>
@@ -822,7 +855,14 @@ export function WebhooksPage() {
                     <Fragment key={h.id}>
                     <tr>
                       <td className="px-4 py-3 font-mono text-xs text-fg break-all">{h.url ?? h.url_masked}</td>
-                      <td className="px-4 py-3 text-fg-soft">{formatLabel(h.payload_format)}</td>
+                      <td className="px-4 py-3 text-fg-soft">
+                        <div>{formatLabel(h.payload_format)}</div>
+                        {isChatFormat(h.payload_format) && customCount(h) > 0 && (
+                          <div className="text-xs text-fg-faint">
+                            {customCount(h)} custom layout{customCount(h) === 1 ? '' : 's'}
+                          </div>
+                        )}
+                      </td>
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap gap-1">
                           {h.events.length === 0 || h.events.includes('*') ? (

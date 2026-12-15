@@ -1,7 +1,7 @@
 import axios from 'axios'
 import { api, extractErrorCode } from './client'
 import { seg } from './seg'
-import type { User, AdminUser, Group, Category, TicketType, TicketItem, Status, APIKey, WebhookConfig, WebhookDeliveryRecord, WebhookFilter, WebhookPayloadFormat, Tag, CannedResponse, FieldDef, FieldPlacement, FieldUsage, Assignment, ScopeType, SLAPolicy, ScopeInfo, OAuthClient, AdminAuditListResponse } from './types'
+import type { User, AdminUser, Group, Category, TicketType, TicketItem, Status, APIKey, WebhookConfig, WebhookDeliveryRecord, WebhookFilter, WebhookMessageFields, WebhookMessageLayouts, WebhookPayloadFormat, Tag, CannedResponse, FieldDef, FieldPlacement, FieldUsage, Assignment, ScopeType, SLAPolicy, ScopeInfo, OAuthClient, AdminAuditListResponse } from './types'
 import type { Role } from './types'
 import type { Passkey } from './passkeys'
 
@@ -596,6 +596,12 @@ export async function listWebhooks(): Promise<WebhookConfig[]> {
   return res.data
 }
 
+// What a message layout may hold and each chat format's defaults (#697).
+export async function getWebhookMessageFields(): Promise<WebhookMessageFields> {
+  const res = await api.get<WebhookMessageFields>('/admin/webhooks/message-fields')
+  return res.data
+}
+
 export async function createWebhook(input: {
   url: string
   events?: string[]
@@ -603,6 +609,7 @@ export async function createWebhook(input: {
   payload_format?: WebhookPayloadFormat
   enabled?: boolean
   filter?: WebhookFilter
+  message_layouts?: WebhookMessageLayouts
 }): Promise<WebhookConfig> {
   const res = await api.post<WebhookConfig>('/admin/webhooks', input)
   return res.data
@@ -610,7 +617,7 @@ export async function createWebhook(input: {
 
 export async function updateWebhook(
   id: string,
-  patch: Partial<Pick<WebhookConfig, 'url' | 'events' | 'enabled' | 'payload_format' | 'filter'>> & {
+  patch: Partial<Pick<WebhookConfig, 'url' | 'events' | 'enabled' | 'payload_format' | 'filter' | 'message_layouts'>> & {
     // Write-only: sent to replace the stored secret, never returned.
     secret?: string
   }

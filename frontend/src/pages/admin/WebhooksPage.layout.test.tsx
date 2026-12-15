@@ -120,7 +120,7 @@ async function openEditor(url = 'https://example.com/ingest') {
 // The "Message layout" fieldset of a form, once the catalogue has loaded.
 async function layoutOf(form: HTMLElement) {
   const set = await within(form).findByRole('group', { name: 'Message layout' })
-  await within(set).findByRole('button', { name: /^Customise/ })
+  await within(set).findAllByRole('button', { name: /^(Customise|Reset to default)/ })
   return within(set)
 }
 
