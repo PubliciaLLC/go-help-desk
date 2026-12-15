@@ -137,8 +137,8 @@ interface AdminNav {
 }
 
 // On an admin page the menu shows that page: Admin open, System open on a
-// System page and closed on a hub page. Anywhere else it shows what the visitor last left open
-// by hand. Only by-hand choices are stored: storing what a page opened would
+// System page and closed on a hub page. Anywhere else it shows what the visitor
+// last left open by hand. Only by-hand choices are stored: storing what a page opened would
 // leave every section you ever visited open and bring the flat list back. A
 // by-hand close lasts until the next navigation, not for good.
 // State lives here, above both copies of the sidebar (permanent and drawer),
