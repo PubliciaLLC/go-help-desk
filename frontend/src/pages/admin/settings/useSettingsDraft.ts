@@ -126,6 +126,11 @@ export function useSettingsDraft(): SettingsDraft {
 
   const [saveError, setSaveError] = useState('')
   const [saved, setSaved] = useState(false)
+  // The timer that fades `saved` after 2.5s. One at a time: a second save
+  // restarts it rather than being cut short by the first, and leaving the page
+  // clears it, so it never sets state on a tree that is gone.
+  const savedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(savedTimer.current), [])
   // What the server said about a save that went through (the PATCH answers 200
   // with a warning instead of 204). Kept until the next save, not timed out:
   // it is something to act on, such as OAuth clients left seeing no tickets.
@@ -229,7 +234,8 @@ export function useSettingsDraft(): SettingsDraft {
       }
       putLayers({ ...L, edits, sent })
       dumpStamp.current = qc.getQueryState(SETTINGS_KEY)?.dataUpdatedAt ?? 0
-      setTimeout(() => setSaved(false), 2500)
+      clearTimeout(savedTimer.current)
+      savedTimer.current = setTimeout(() => setSaved(false), 2500)
       qc.invalidateQueries({ queryKey: ['site-config'] })
       // The scan policy and address feed the banner and the scanner status;
       // without this a saved "Do not scan" keeps warning for five minutes.

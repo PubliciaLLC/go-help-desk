@@ -1850,7 +1850,8 @@ func (s *Server) emailStatus(ctx context.Context) emailStatus {
 // The distinction is the point: "an address is configured" and "a scanner
 // answers" are different facts, and only the second one protects anybody.
 func (s *Server) scanStatus(ctx context.Context) scanStatus {
-	sc := s.scanner(ctx)
+	// Display: a read that fails shows the environment's scanner for this page load.
+	sc := s.scannerAt(s.adminSvc.AttachmentScanAddress(ctx))
 	configured := sc.Configured()
 	policy := s.adminSvc.AttachmentScanPolicy(ctx, configured)
 	reachable := configured && sc.Ping(ctx) == nil
