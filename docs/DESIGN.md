@@ -7370,9 +7370,10 @@ one is a permission decision with one switch and no per-user exceptions.
   back nor skips the proof. `POST /admin/webhooks/{id}/reapprove` (session only; it
   answers `204` and has no body) clears the link,
   and the hook fires again; the Webhooks page shows a Paused badge with the
-  reason and a Re-approve button. Nothing is written to the delivery history for
-  a skipped delivery, as for a disabled hook; #518's dropped-delivery record was
-  not merged when this was built, so this does not use it.
+  reason and a Re-approve button. A new event is not queued for a paused hook, so
+  it writes nothing to the delivery history, as for a disabled hook. A queued
+  retry for a paused hook is not sent; its History entry turns from retrying
+  into dropped with `drop_reason` `paused` (see Notifications, #499).
 - **A change of role revokes the keys the new role could not have been given**
   (1.3.0 hardening, replacing "a change of role keeps the person's keys", Erik,
   2026-10-16). That ruling relied on the role check refusing what a demoted
@@ -11009,7 +11010,10 @@ on the existing webhook feature instead of as plugins.
   and every problem, renders a valid draft with sample data (a real-format
   tracking number; links carrying `token=sample-not-a-real-link`, which answer
   `token_invalid`) inside the saved header and footer, and sends and stores
-  nothing. `test` mails the draft, or the saved text if none is given, to **the
+  nothing. A saved header or footer that no longer renders is not the draft's
+  fault: `preview` then answers 200 with `valid: true` and a `preview_error`
+  naming it, and `test` answers 409 `template_broken`; a failed read of the
+  stored templates is a server error (500) on both. `test` mails the draft, or the saved text if none is given, to **the
   signed-in administrator's own address only** (the request has no recipient to
   honour), with `[Test] ` in front of the subject, at most 5 per 10 minutes per
   administrator, counted in the database (429 with `Retry-After`), 503 `email_not_configured` when email
