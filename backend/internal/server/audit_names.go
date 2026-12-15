@@ -5,6 +5,9 @@ import (
 	"log/slog"
 
 	"github.com/google/uuid"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
 // auditName is what a diff id resolves to when an audit view is rendered
@@ -23,26 +26,36 @@ const (
 	auditNameCategory
 	auditNameType
 	auditNameItem
+	auditNameGroup
 )
 
 // auditNameFields are the diff keys whose ids are resolved, and what each
 // names. Deliberately a short list, not "any key ending in _id": a key is
 // resolved only once it is also on audit.Redact's allow-list, because a name
-// says more than its id does. assignee_group_id is allow-listed but has no
-// lookup on purpose: routing at create writes it into the ticket's `assigned`
-// entry, and the group may later be archived or deleted (a delete no longer
-// strips tickets, S-4, but a group no ticket holds can still go), so the raw id
-// is what the history shows in every case. category_id, type_id and item_id are written
-// by a reclassification (`classified`) and are allow-listed with it; a category,
+// says more than its id does. assignee_group_id is named only for a viewer who
+// may read groups (mayReadGroups: a session, or a credential holding
+// groups:read), by the group's current name, archived or not. A group deleted
+// since (only possible once no ticket holds it, S-4) has no name left, and
+// keeps its id. category_id, type_id and item_id are written by a
+// reclassification (`classified`) and are allow-listed with it; a category,
 // type or item that has since been deleted has no name left, and keeps its id.
 // Their names are admin-written catalogue labels, never ticket content.
 var auditNameFields = map[string]auditNameKind{
-	"status_id":        auditNameStatus,
-	"assignee_user_id": auditNameUser,
-	"follower_user_id": auditNameUser,
-	"category_id":      auditNameCategory,
-	"type_id":          auditNameType,
-	"item_id":          auditNameItem,
+	"status_id":         auditNameStatus,
+	"assignee_user_id":  auditNameUser,
+	"follower_user_id":  auditNameUser,
+	"category_id":       auditNameCategory,
+	"type_id":           auditNameType,
+	"item_id":           auditNameItem,
+	"assignee_group_id": auditNameGroup,
+}
+
+// mayReadGroups is whether the viewer may see group names: a person at their
+// browser always (GET /groups lists every group to staff and admins), an API
+// key or OAuth client only with groups:read, as on the groups routes. A name
+// says more than an id (#598).
+func mayReadGroups(a *authmw.Actor) bool {
+	return a != nil && (!a.Machine || auth.Allows(a.Scopes, auth.Scope{Resource: auth.ResourceGroups, Action: auth.ActionRead}))
 }
 
 // auditNames holds the resolved names for one page of audit entries.
@@ -56,21 +69,25 @@ var auditNameFields = map[string]auditNameKind{
 //
 // The lookups are batched for the whole page: one read of the statuses table
 // if any status id is present, one query for all the user ids, and one query
-// per catalogue table (category, type, item) for all of that table's ids. Never
-// one per entry and never one per id; TestAuditNames_CatalogueLookupIsOneQueryPerTable
-// pins the count.
+// per catalogue table (category, type, item) for all of that table's ids, and
+// one for the groups table. Never one per entry and never one per id;
+// TestAuditNames_CatalogueLookupIsOneQueryPerTable and
+// TestAuditNames_GroupLookupIsOneQuery pin the count.
 type auditNames struct {
 	statuses  map[string]string // id -> name
 	users     map[string]auditName
 	catalogue map[string]string // category, type and item id -> name
 }
 
-func (s *Server) resolveAuditNames(ctx context.Context, maskRequesters bool, diffs ...map[string]any) auditNames {
+// nameGroups is whether the viewer may read group names (mayReadGroups); when it
+// is false a group id is left bare.
+func (s *Server) resolveAuditNames(ctx context.Context, maskRequesters, nameGroups bool, diffs ...map[string]any) auditNames {
 	statusIDs := map[string]bool{}
 	userIDs := map[uuid.UUID]bool{}
 	categoryIDs := map[uuid.UUID]bool{}
 	typeIDs := map[uuid.UUID]bool{}
 	itemIDs := map[uuid.UUID]bool{}
+	groupIDs := map[uuid.UUID]bool{}
 	for _, d := range diffs {
 		for key, kind := range auditNameFields {
 			id, ok := diffID(d[key])
@@ -88,6 +105,10 @@ func (s *Server) resolveAuditNames(ctx context.Context, maskRequesters bool, dif
 				typeIDs[id] = true
 			case auditNameItem:
 				itemIDs[id] = true
+			case auditNameGroup:
+				if nameGroups {
+					groupIDs[id] = true
+				}
 			}
 		}
 	}
@@ -104,6 +125,7 @@ func (s *Server) resolveAuditNames(ctx context.Context, maskRequesters bool, dif
 		{"category", categoryIDs, s.categories.CategoryNames},
 		{"type", typeIDs, s.categories.TypeNames},
 		{"item", itemIDs, s.categories.ItemNames},
+		{"group", groupIDs, s.groups.GroupNames},
 	} {
 		if len(l.ids) == 0 {
 			continue

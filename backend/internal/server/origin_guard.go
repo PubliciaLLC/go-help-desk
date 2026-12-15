@@ -11,10 +11,15 @@ import (
 	"time"
 )
 
-// samlACSPath is the one route the guard does not cover: the identity
-// provider's sign-in form posts the assertion there from its own origin, and
-// the request is authenticated by the signed assertion, not by a cookie.
-const samlACSPath = "/api/v1/auth/saml/acs"
+// samlACSPath and samlSLOPath are the two routes the guard does not cover. The
+// identity provider's sign-in form posts the assertion to the first from its
+// own origin, and the request is authenticated by the signed assertion, not by
+// a cookie. The second is a landing for single-logout requests that reads
+// nothing and answers a constant redirect.
+const (
+	samlACSPath = "/api/v1/auth/saml/acs"
+	samlSLOPath = "/api/v1/auth/saml/slo"
+)
 
 const (
 	// originSeenMax bounds what the guard remembers about refusals.
@@ -145,7 +150,7 @@ func (g *originGuard) wrap(next http.Handler) http.Handler {
 // refuses reports whether r is refused and, if so, what to say it came from:
 // the Origin it carried, or the Sec-Fetch-Site that gave it away.
 func (g *originGuard) refuses(r *http.Request) (ref refusal, refused bool) {
-	if r.Method == http.MethodPost && r.URL.Path == samlACSPath {
+	if r.Method == http.MethodPost && (r.URL.Path == samlACSPath || r.URL.Path == samlSLOPath) {
 		return refusal{}, false
 	}
 	if origin, present := r.Header["Origin"]; present {

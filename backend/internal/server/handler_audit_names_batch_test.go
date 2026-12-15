@@ -11,8 +11,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database/categorystore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/groupstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/category"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/group"
 )
 
 // countingDBTX counts the statements a store sends to the database.
@@ -120,4 +122,64 @@ func TestAuditNames_DeletedCatalogueEntryStaysUnnamed(t *testing.T) {
 	e := entryNamed(t, es, "classified_mixed")
 	require.Equal(t, namesResolve{Name: "Kept"}, e.Names[cat.ID.String()])
 	require.NotContains(t, e.Names, gone)
+}
+
+// The group names on a page are read with one statement, however many ids
+// there are (#598), as the catalogue names are.
+func TestAuditNames_GroupLookupIsOneQuery(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	id := createTicketVia(t, h, h.doAsUser)
+
+	const n = 30
+	ids := make([]string, n)
+	want := map[string]string{}
+	for i := range ids {
+		g, err := h.groupSvc.Create(ctx, fmt.Sprintf("Group %d", i), "")
+		require.NoError(t, err)
+		ids[i] = g.ID.String()
+		want[ids[i]] = fmt.Sprintf("Group %d", i)
+	}
+	for i := 0; i < n/2; i++ {
+		plantEntry(t, h, id, fmt.Sprintf("planted_group_%d", i),
+			map[string]any{"assignee_group_id": ids[2*i]}, map[string]any{"assignee_group_id": ids[2*i+1]})
+	}
+
+	counter := &countingDBTX{DBTX: h.tx}
+	h.srv.SetGroupsForTest(group.NewService(groupstore.New(dbgen.New(counter))))
+
+	for _, view := range []string{"admin", "ticket"} {
+		t.Run(view, func(t *testing.T) {
+			counter.n.Store(0)
+			_, es := namesView(t, h, h.doAsAdmin, view, id)
+			require.Equal(t, int64(1), counter.n.Load(), "30 group ids: one statement")
+
+			got := map[string]string{}
+			for _, e := range es {
+				for k, v := range e.Names {
+					got[k] = v.Name
+				}
+			}
+			for k, name := range want {
+				require.Equal(t, name, got[k], "the name for %s", k)
+			}
+		})
+	}
+}
+
+// With no group id on the page nothing is asked of the groups table.
+func TestAuditNames_NoGroupIdsNoGroupQueries(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	id := createTicketVia(t, h, h.doAsUser)
+	plantEntry(t, h, id, "planted_none", nil, map[string]any{"priority": "low"})
+
+	counter := &countingDBTX{DBTX: h.tx}
+	h.srv.SetGroupsForTest(group.NewService(groupstore.New(dbgen.New(counter))))
+
+	res := h.doAsAdmin(t, http.MethodGet, "/api/v1/tickets/"+id+"/audit", nil)
+	require.Equal(t, http.StatusOK, res.StatusCode)
+	res.Body.Close()
+	require.Zero(t, counter.n.Load())
 }

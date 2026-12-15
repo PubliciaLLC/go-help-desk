@@ -92,6 +92,14 @@ func TestMigrateAndVerify(t *testing.T) {
 		{"a migration edited after it was applied is named", func(t *testing.T) fs.FS {
 			return withFile(t, webauthn, webauthn, "-- edited\n")
 		}, []string{"version 29", webauthn, "edited after it was applied"}},
+		{"a lower version another tree migrated past is named", func(t *testing.T) fs.FS {
+			// The other tree has 78 and above but not 77; the database it migrated is
+			// past 77, so golang-migrate will never apply 77 for this tree (#545).
+			return withFile(t, "000077_totp_last_step.up.sql", "", "")
+		}, []string{"version 77", "000077_totp_last_step.up.sql", "never applies a version below", "another branch or worktree"}},
+		{"a recorded 000048 this tree lacks is not a mismatch", func(t *testing.T) fs.FS {
+			return withFile(t, "", "000048_api_keys_created_by.up.sql", "SELECT 1;")
+		}, nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -270,4 +278,62 @@ func TestMigrateAndVerify_ReleasesTheLock(t *testing.T) {
 	// Clean up.
 	_, err = conn.Exec(ctx, `SELECT pg_advisory_unlock(hashtext('ghd testutil migrations'))`)
 	require.NoError(t, err)
+}
+
+// A version refused as skipped must not be recorded: a recorded row would make
+// the next run pass silently (#545).
+func TestMigrateAndVerify_PassedVersionIsNotRecorded(t *testing.T) {
+	dsn := freshDSN(t)
+	ctx := testCtx(t)
+	pool, err := database.New(ctx, dsn, "go-help-desk-test")
+	require.NoError(t, err)
+	defer pool.Close()
+
+	require.NoError(t, migrateAndVerify(ctx, pool, dsn, withFile(t, "000077_totp_last_step.up.sql", "", "")))
+	for i := 0; i < 2; i++ {
+		err = migrateAndVerify(ctx, pool, dsn, database.MigrationFiles())
+		require.Error(t, err, "call %d", i+1)
+		require.Contains(t, err.Error(), "version 77")
+	}
+
+	var n int
+	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM testutil_migration_checksums WHERE version = 77`).Scan(&n))
+	require.Equal(t, 0, n)
+}
+
+// The server migrates a shared dev database without recording checksums; the
+// suite then arrives at a database with no checksum rows at all. Pins existing
+// behaviour.
+func TestMigrateAndVerify_MigratedOutsideTheSuitePasses(t *testing.T) {
+	dsn := freshDSN(t)
+	ctx := testCtx(t)
+	pool, err := database.New(ctx, dsn, "go-help-desk-test")
+	require.NoError(t, err)
+	defer pool.Close()
+
+	require.NoError(t, database.Migrate(ctx, database.MigrateURL(dsn)))
+	require.NoError(t, migrateAndVerify(ctx, pool, dsn, database.MigrationFiles()))
+}
+
+// Versions above every recorded one are not "passed": a branch's newest
+// migrations that the server applied before the suite ran are recorded on the
+// next run. Pins existing behaviour.
+func TestMigrateAndVerify_UnrecordedTopVersionsPass(t *testing.T) {
+	dsn := freshDSN(t)
+	ctx := testCtx(t)
+	pool, err := database.New(ctx, dsn, "go-help-desk-test")
+	require.NoError(t, err)
+	defer pool.Close()
+
+	require.NoError(t, migrateAndVerify(ctx, pool, dsn, database.MigrationFiles()))
+	var before int
+	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM testutil_migration_checksums`).Scan(&before))
+	_, err = pool.Exec(ctx, `DELETE FROM testutil_migration_checksums
+		WHERE version >= (SELECT max(version) - 1 FROM testutil_migration_checksums)`)
+	require.NoError(t, err)
+
+	require.NoError(t, migrateAndVerify(ctx, pool, dsn, database.MigrationFiles()))
+	var after int
+	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM testutil_migration_checksums`).Scan(&after))
+	require.Equal(t, before, after)
 }

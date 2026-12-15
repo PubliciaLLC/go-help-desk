@@ -15,6 +15,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
 // adminAuditEntryView is one row of the admin-wide audit view. Shaped like
@@ -158,7 +159,7 @@ func (s *Server) handleListAdminAudit(w http.ResponseWriter, r *http.Request) {
 	// Names come from the diffs as sent, so what the diff gate and audit.Redact
 	// withheld is never resolved. One batch for the page.
 	if len(diffs) > 0 {
-		resolved := s.resolveAuditNames(ctx, maskRequesters, diffs...)
+		resolved := s.resolveAuditNames(ctx, maskRequesters, mayReadGroups(authmw.GetActor(r)), diffs...)
 		for i := range views {
 			views[i].Names = resolved.forEntry(views[i].Before, views[i].After)
 		}

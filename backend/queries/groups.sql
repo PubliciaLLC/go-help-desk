@@ -17,6 +17,12 @@ DELETE FROM groups WHERE id = $1;
 -- name: ListGroups :many
 SELECT * FROM groups ORDER BY name;
 
+-- name: GetGroupNamesByIDs :many
+-- The audit view's name lookup (#598): one statement for every group id on a
+-- page. Archived groups included (no filter on active); an id with no row (a
+-- group deleted when no ticket held it) is absent from the result.
+SELECT id, name FROM groups WHERE id = ANY(sqlc.arg(ids)::uuid[]);
+
 -- name: AddGroupMember :exec
 INSERT INTO group_members (group_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING;
 
