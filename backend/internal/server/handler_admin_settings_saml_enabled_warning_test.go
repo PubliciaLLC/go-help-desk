@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"testing"
@@ -126,6 +127,9 @@ func TestSaveSAMLConfig_SAMLEnabledWarning(t *testing.T) {
 	cases := []struct {
 		name string
 		live bool
+		// seed runs before the request: a stored URL that is down (a save that
+		// sets a URL that does not load is refused, so it cannot be stored by one).
+		seed func(t *testing.T, h *harness)
 		body map[string]any
 		// wantAll must all be in the warning; empty means no warning at all.
 		wantAll []string
@@ -137,11 +141,12 @@ func TestSaveSAMLConfig_SAMLEnabledWarning(t *testing.T) {
 			wantAll: []string{samlNotLoaded},
 		},
 		{
-			// The metadata cannot be fetched, so nothing loads: both sentences.
-			name: "unreachable metadata with a valid pair",
-			body: map[string]any{
-				"metadata_url": "https://idp.test/metadata", "cert_pem": validSAMLCert, "key_pem": validSAMLKey,
+			// The stored metadata cannot be fetched, so nothing loads: both sentences.
+			name: "unreachable stored metadata with a valid pair",
+			seed: func(t *testing.T, h *harness) {
+				require.NoError(t, h.adminSvc.SetSAMLConfig(context.Background(), "https://idp.test/metadata", "", ""))
 			},
+			body:    map[string]any{"cert_pem": validSAMLCert, "key_pem": validSAMLKey},
 			wantAll: []string{"could not be loaded", samlNotLoaded},
 		},
 		{
@@ -157,6 +162,9 @@ func TestSaveSAMLConfig_SAMLEnabledWarning(t *testing.T) {
 			sess := adminSession(t, h)
 			if tc.live {
 				loadSAML(t, h, sess)
+			}
+			if tc.seed != nil {
+				tc.seed(t, h)
 			}
 			enableSAML(t, sess)
 

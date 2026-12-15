@@ -469,6 +469,15 @@ func (s *Server) handleSaveSAMLConfig(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusBadRequest, code, msg)
 		return
 	}
+	// A URL this save sets must load. Before the pair is generated and before
+	// anything is stored, so a refused save leaves nothing behind and the
+	// running configuration alone.
+	if body.MetadataURL != nil {
+		if msg := s.metadataURLLoadRefusal(ctx, "metadata_url", *body.MetadataURL); msg != "" {
+			Error(w, http.StatusBadRequest, "invalid_saml_metadata", msg)
+			return
+		}
+	}
 
 	// No pair yet, and something to use it for: make one. After the refusals
 	// above, so a request that is refused generates nothing. The pair is stored

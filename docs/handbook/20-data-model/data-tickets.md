@@ -562,17 +562,17 @@ One row is the Idempotency-Key of a ticket create or reply that committed: the a
 as, the door it came by, the key, a SHA-256 of the request and the ticket (and reply) it made.
 The row is written as the first statement of the change's own transaction, so it exists exactly
 when the ticket or reply does; a later request with the same key and request is answered with
-what the row points at. Rows are kept at least 24 hours and swept hourly. Migration 000082.
+what the row points at. Rows are kept at least 24 hours and swept hourly. Migration 000086.
 
 | Column | Type | Null | Default | Constraints | Since migration |
 |---|---|---|---|---|---|
-| `user_id` | `uuid` | no | none | part of primary key; no foreign key | 000082 |
-| `scope` | `text` | no | none | part of primary key: `tickets.create`, `tickets.reply`, `mcp.create_ticket` or `mcp.add_reply` | 000082 |
-| `key` | `text` | no | none | CHECK 1 to 128 characters; part of primary key | 000082 |
-| `request_hash` | `bytea` | no | none | CHECK 32 bytes | 000082 |
-| `ticket_id` | `uuid` | no | none | none: no foreign key | 000082 |
-| `reply_id` | `uuid` | yes | none | none: set for a reply, null for a create | 000082 |
-| `created_at` | `timestamptz` | no | `now()` | none | 000082 |
+| `user_id` | `uuid` | no | none | part of primary key; no foreign key | 000086 |
+| `scope` | `text` | no | none | part of primary key: `tickets.create`, `tickets.reply`, `mcp.create_ticket` or `mcp.add_reply` | 000086 |
+| `key` | `text` | no | none | CHECK 1 to 128 characters; part of primary key | 000086 |
+| `request_hash` | `bytea` | no | none | CHECK 32 bytes | 000086 |
+| `ticket_id` | `uuid` | no | none | none: no foreign key | 000086 |
+| `reply_id` | `uuid` | yes | none | none: set for a reply, null for a create | 000086 |
+| `created_at` | `timestamptz` | no | `now()` | none | 000086 |
 
 - **Primary key**: `(user_id, scope, key)`.
 - **Indexes**: the primary key, and `idempotency_keys_created_at` on `created_at`, which the sweep reads.

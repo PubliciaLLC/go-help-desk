@@ -1332,10 +1332,12 @@ func (s *Server) handleRecheckAttachmentReputation(w http.ResponseWriter, r *htt
 	// Rebuilt through the ordinary render path so the re-checked provider and
 	// its siblings are described by exactly the same code. Refresh has already
 	// stored the fresh verdict, so this reads it back from the cache rather
-	// than spending a second lookup on it.
+	// than spending a second lookup on it. Shaped by AttachmentFor, as the
+	// upload's 201 and the list are, so the row the page swaps in carries the
+	// same keys.
 	s.addReputationURL(r.Context(), &att)
 	s.addReputation(r.Context(), &att)
-	JSON(w, http.StatusOK, att)
+	JSON(w, http.StatusOK, ticket.AttachmentFor(authmw.GetViewer(r), att))
 }
 
 // onlyProvider narrows a set of lookup services to the one named, or to none

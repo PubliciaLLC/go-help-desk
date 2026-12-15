@@ -14,8 +14,10 @@ const BaseProfile = "base"
 // (the same spelling as a Profile's Sets). Every key a profile sets or a cell is
 // gated on is here; GateOpen answers for these and for no other.
 var settingDefault = map[string]string{
-	"guest_submission_enabled":             "false",
-	"guest_attachments_enabled":            "false",
+	"guest_submission_enabled":  "false",
+	"guest_attachments_enabled": "false",
+	// The next three: absent is off, because the matrix's database never had
+	// users when it migrated. An upgraded install gets true from 000082.
 	"guests_show_types":                    "false",
 	"guests_show_items":                    "false",
 	"users_show_items":                     "false",

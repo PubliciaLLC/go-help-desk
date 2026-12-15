@@ -32,6 +32,57 @@ func TestDispatch_TemplateFailureIsAPermanentError(t *testing.T) {
 	require.ErrorIs(t, err, ErrPermanent)
 }
 
+// With email off Dispatch has nothing to deliver. The broken dispatcher tells
+// the two states apart: with email on, each of these events fails permanently.
+func TestDispatch_EmailOffSendsNothing(t *testing.T) {
+	off := []struct {
+		name string
+		set  func(*config.Config)
+	}{
+		{"no host", func(c *config.Config) { c.SMTPHost = "" }},
+		{"no from", func(c *config.Config) { c.SMTPFrom = "" }},
+	}
+	events := []notification.EventType{
+		notification.EventTicketCreated,
+		notification.EventTicketReplied,
+		notification.EventTicketStatusChanged,
+		notification.EventStaffAssigned,
+	}
+	for _, o := range off {
+		for _, et := range events {
+			t.Run(o.name+"/"+string(et), func(t *testing.T) {
+				d := brokenDispatcher()
+				o.set(d.cfg)
+				err := d.Dispatch(context.Background(), notification.Event{
+					Type: et, TicketID: uuid.New(), Recipient: "to@example.com",
+				})
+				require.NoError(t, err, "with email off there is nothing to deliver and nothing to retry")
+			})
+		}
+	}
+}
+
+// The row is settled as delivered, not failed and not rescheduled.
+func TestWorker_EmailOffSettlesTheRow(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeOutbox()
+	d := brokenDispatcher()
+	d.cfg.SMTPHost = ""
+	require.NoError(t, NewOutboxDispatcher(store, []string{"email"}, nil).Dispatch(ctx, notification.Event{
+		Type: notification.EventTicketCreated, TicketID: uuid.New(), Recipient: "to@example.com",
+	}))
+	w := newTestWorker(store, map[string]notification.Dispatcher{"email": d})
+
+	n, err := w.RunOnce(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	require.Empty(t, store.channelsQueued(), "the row was not settled")
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	require.Empty(t, store.failed, "email off must not fail the row")
+	require.Empty(t, store.retries, "email off must not reschedule the row")
+}
+
 func TestSendVerificationEmail_TemplateFailureIsAPermanentError(t *testing.T) {
 	err := brokenDispatcher().SendVerificationEmail(context.Background(), "to@example.com", "tok", "https://help.example.com")
 	require.ErrorIs(t, err, ErrPermanent)

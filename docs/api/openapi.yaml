@@ -42,9 +42,9 @@ info:
       mfa_required / password_change_required / insufficient_scope /
       session_required / mfa_cleanup_required) and the router's (404 no_such_route, 405
       method_not_allowed). A JSON-RPC error inside an MCP tool result is MCP's
-      own shape and is not this. Five answers are plain text and say so on their
-      operations: the SAML assertion consumer's 403, the SAML hand-over and
-      login-request failures, and the 404 for a missing logo or site icon file.
+      own shape and is not this. Four answers are plain text and say so on their
+      operations: the SAML hand-over and login-request failures, and the 404 for
+      a missing logo or site icon file.
     - Any operation may answer 500 internal_error ("an internal error
       occurred"); it is listed only where a handler has a 5xx of its own. A
       handler that panics is answered the same way (the panic is logged, never
@@ -106,7 +106,7 @@ info:
       message names both origins ("This request came from X, but this help desk is
       configured as Y"): when Y is not the address in the browser, the administrator
       must set BASE_URL. A request with neither header (curl, a script, an SDK) is not
-      affected. The identity provider's POST to /auth/saml/acs is outside the check.
+      affected. The identity provider's POSTs to /auth/saml/acs and /auth/saml/slo are outside the check.
     - Every write (any method but GET, HEAD and OPTIONS) by a signed-in caller counts
       against one of two budgets per account: user:<id>:session for a browser session
       and user:<id>:machine for every API key, OAuth client and MCP connection of the account
@@ -482,14 +482,20 @@ paths:
         newly generated one and reloads SAML with it (action saml_cert_regenerated):
         the identity provider has to be given the new certificate if it pinned the
         old one. It cannot be combined with cert_pem or key_pem. The
-        identity provider's metadata is then loaded once (fetched, for a URL),
-        from the candidate settings, before anything is saved. If no active administrator could sign
+        identity provider's metadata is then loaded from the candidate settings
+        (fetched, for a URL) before anything is saved. A metadata_url the request
+        sets is fetched twice: once for the check below and once when the
+        configuration is built. If no active administrator could sign
         in afterwards (a failed fetch counts as SAML being unusable), the save is
-        refused with 400 bad_request. If only some administrators would be
-        stranded, or the fetch failed without stranding everyone, the settings are
-        saved, the SAML configuration already in use is left as it was when the
-        fetch failed, and the response is 200 with a warning. Returns 204 when
-        nothing needs reporting. Requires a
+        refused with 400 bad_request. A metadata_url the request sets must also
+        load: it is fetched before anything is generated or stored, and one that
+        does not load is refused with 400 invalid_saml_metadata and a fixed message
+        (the fetch error goes to the server log only). Nothing is stored and the
+        SAML configuration already in use is kept. If only some administrators would
+        be stranded, the settings are saved and the response is 200 with a warning.
+        A save that does not send metadata_url, whose stored URL fails to load, is
+        saved too: the SAML configuration already in use is left as it was, and the
+        response is 200 with a warning. Returns 204 when nothing needs reporting. Requires a
         session that has passed MFA. API keys and OAuth clients cannot call this
         operation.
         Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
@@ -539,8 +545,8 @@ paths:
           $ref: '#/components/responses/NoContent'
         '200':
           description: >-
-            Saved, with a warning. The body is {warning}: the identity
-            provider metadata could not be loaded, the save would strand some
+            Saved, with a warning. The body is {warning}: the stored metadata URL
+            could not be loaded (a save that does not send metadata_url), the save would strand some
             administrators (who are named in the warning), or saml_enabled is on and
             the save leaves SAML not loaded (staff and users cannot sign in).
           content:
@@ -562,7 +568,8 @@ paths:
             metadata_url is not an https URL.
             invalid_saml_metadata: metadata_xml does not parse, is not SAML
             metadata, has no IDPSSODescriptor, or has no signing certificate
-            that parses as X.509. saml_metadata_too_large:
+            that parses as X.509, or the metadata_url the request sends could not
+            be loaded (a fixed message; nothing is stored). saml_metadata_too_large:
             metadata_xml is over 262144 bytes.
           content:
             application/json:
@@ -920,10 +927,12 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           description: >-
-            Either no session (unauthorized, from the auth middleware)
-            or a code that does not match, or one whose time step an accepted code
-            for this account already used (invalid_mfa_code in both cases; the message
-            differs). Either spends an attempt (application/json, from the handler).
+            Either no session, or a session that names no account (one an
+            unfinished single sign-in started), both unauthorized and both
+            from the handler; or a code that does not match, or one whose time
+            step an accepted code for this account already used
+            (invalid_mfa_code in both cases; the message differs). Either of
+            these spends an attempt (application/json, from the handler).
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -1337,12 +1346,14 @@ paths:
         provider posts the signed SAMLResponse and the RelayState it was given. On
         success the server sets a short-lived hand-over cookie and redirects to
         the URL the sign-in began at, normally /api/v1/auth/saml/complete, which
-        turns the hand-over into a session. A response that does not verify, an
-        IdP-initiated response (this server does not accept one) and any other
-        refusal are answered 403 with the plain body Forbidden, with one
-        exception: a status error of InvalidNameIDPolicy (the provider cannot
-        issue the persistent NameID this server asks for) is a 303 redirect to
-        /login?error=saml_nameid_format. Answers 503 when SAML is not configured.
+        turns the hand-over into a session. Every refusal (a response that does
+        not verify, an IdP-initiated response, a missing tracking cookie, a
+        replayed assertion) is a 303 redirect to /login?error=saml_refused; a
+        status error of InvalidNameIDPolicy (the provider cannot issue the
+        persistent NameID this server asks for) is a 303 to
+        /login?error=saml_nameid_format. A body over 256 KiB is refused like any
+        other failure. The reason is in the server log, never in the answer.
+        Answers 503 when SAML is not configured.
       tags: ['Single sign-on']
       x-ghd-handler: handleSAMLACS
       security: []
@@ -1369,16 +1380,10 @@ paths:
               schema:
                 type: string
         '303':
-          description: The identity provider answered with InvalidNameIDPolicy (it cannot issue a persistent NameID). Redirects to /login?error=saml_nameid_format.
+          description: The response was refused. Redirects to /login?error=saml_nameid_format when the identity provider answered with InvalidNameIDPolicy (it cannot issue a persistent NameID), otherwise to /login?error=saml_refused.
           headers:
             Location:
-              description: /login?error=saml_nameid_format.
-              schema:
-                type: string
-        '403':
-          description: The assertion did not verify, or the sign-in was not started by this server. Plain text body Forbidden.
-          content:
-            text/plain:
+              description: /login?error=saml_nameid_format or /login?error=saml_refused.
               schema:
                 type: string
         '503':
@@ -1403,7 +1408,11 @@ paths:
         /login?error=sso_session_used. Account refusals redirect to
         /login?error=<code>, with the codes domain_not_allowed, account_disabled,
         account_link_refused, email_taken, invalid_assertion, email_not_verified
-        and invalid_email. Answers 503 when SAML is not configured. An identity
+        and invalid_email. A first sign-in whose address belongs to a live local
+        account that is enabled, not an administrator, not a service account and
+        not bound to OIDC links that account to the NameID instead of refusing it
+        (email_taken stays the answer for an administrator). Answers 503 when SAML
+        is not configured. An identity
         provider that cannot issue the persistent NameID this server asks for is
         refused at the ACS with a redirect to /login?error=saml_nameid_format.
       tags: ['Single sign-on']
@@ -1498,8 +1507,9 @@ paths:
       summary: Fetch this server's SAML service provider metadata.
       description: >-
         The XML an identity provider needs to trust this server. An administrator
-        gives this URL to the identity provider. Answers 503 when SAML is not
-        configured.
+        gives this URL to the identity provider. It advertises one assertion
+        consumer service (HTTP-POST) and no single logout service. Answers 503
+        when SAML is not configured.
       tags: ['Single sign-on']
       x-ghd-handler: handleSAMLMetadata
       security: []
@@ -1515,6 +1525,27 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/auth/saml/slo:
+    post:
+      operationId: samlSlo
+      summary: Landing for a single-logout request.
+      description: >-
+        Single logout is not supported and the SP metadata does not advertise it.
+        An identity provider registered from older metadata may still post a
+        LogoutRequest here; it is not read, no session is ended, and the browser
+        is redirected to /login?error=saml_logout_unsupported. Outside the origin
+        check, like the ACS.
+      tags: ['Single sign-on']
+      x-ghd-handler: handleSAMLSLO
+      security: []
+      responses:
+        '303':
+          description: Redirects to /login?error=saml_logout_unsupported.
+          headers:
+            Location:
+              description: /login?error=saml_logout_unsupported.
+              schema:
+                type: string
   /api/v1/auth/signup:
     post:
       operationId: signup
@@ -2202,7 +2233,7 @@ paths:
                     description: |
                       Whether the guest form shows a Type under Category (#711). The
                       effective value: true only while guest submission is also on,
-                      false by default and after an upgrade. Public, and it reveals only
+                      false on a fresh install and true after an upgrade from 1.2. Public, and it reveals only
                       what opening /submit shows anyone; the type list it unlocks is
                       public in that state.
                   guests_show_items:
@@ -2210,7 +2241,8 @@ paths:
                     description: |
                       Whether the guest form shows an Item under Type (#711). The
                       effective value: true only while guests_show_types is too (an
-                      item hangs under a type), false by default and after an upgrade.
+                      item hangs under a type), false on a fresh install and true after an
+                      upgrade from 1.2.
                   guest_attachment_max_bytes:
                     type: integer
                     format: int64
@@ -3501,7 +3533,9 @@ paths:
         ASCII address without a display name (400 otherwise). guest_name is required. guest_phone is optional. Priority is always
         medium and cannot be set by a guest. type_id is read only while guests are shown types, and item_id only
         while they are shown items as well (guests_show_types and guests_show_items, #711); a level that is not
-        shown is ignored, as it always was. The fields a guest is offered stay the category's own.
+        shown is ignored, as it always was. An upgraded install has both switches on, so a type_id or item_id
+        that 1.2 ignored is now read: a malformed id, an item_id without its type_id, a type of another
+        category and an archived type or item are 400 bad_request. The fields a guest is offered stay the category's own.
         custom_fields takes only the fields GET /guest/fields lists for the category. Anything else (a field
         offered only to staff, one on a type, a deactivated one, an id that names nothing, a key that is not an
         id, an empty value for one of those) is 400 bad_request, as is a value the field does not accept and a
@@ -5586,9 +5620,9 @@ paths:
         offset; has_more says whether another page exists.
         The field-level before and after diff is returned on every entry. It is
         redacted by the same rule as the per-ticket feed.
-        With the diff comes names, which gives the current name of each status
-        and assignee id in it (see AuditNames); before and after still hold the
-        ids exactly as stored.
+        With the diff comes names, which gives the current name of each id in
+        it that AuditNames resolves (status, user, catalogue entry, group);
+        before and after still hold the ids exactly as stored.
         total counts the matching entries, up to 10,000.
         When more match, total_capped is true and total is 10000, which means
         at least that many.
@@ -5859,7 +5893,7 @@ paths:
           required: false
           description: >-
             Only tickets of this item. 403 forbidden (`item_id is not available to this account`) for a
-            reporting user while users_show_items is off (the default, #711), which is also when their tickets
+            reporting user while users_show_items is off (#711; off on a fresh install), which is also when their tickets
             carry no item_id. Staff and administrators always may.
           schema:
             $ref: '#/components/schemas/Uuid'
@@ -5982,7 +6016,7 @@ paths:
           headers:
             X-Replies-Searched:
               description: >-
-                Sent only when search_replies=true was asked for and the server knows the answer. "false"
+                Sent only when search_replies=true was asked for and the server knows the answer. "true" means the reply search ran to the end. "false"
                 means replies were not fully searched (the time cap was hit, or the reply index is not ready), so
                 the results match ticket text only. The page shows a notice. Absent otherwise.
               schema:
@@ -6056,9 +6090,9 @@ paths:
           active type when type_id is sent. A `priority` other than medium is not
           applied (the ticket is filed at medium) and is listed in `warnings`
           with the reason `not_offered`; so is a `type_id` while an administrator
-          has Types hidden from requesters, and an `item_id` unless an
-          administrator has turned on users_show_items (#711, off by default,
-          upgrades included). A priority of medium is not a warning. With
+          has Types hidden from requesters, and an `item_id` unless
+          users_show_items is on (#711; off on a fresh
+          install, on after an upgrade). A priority of medium is not a warning. With
           users_show_items on, item_id is validated like staff's (400 bad_request
           unless it belongs to type_id, which must be sent, and is active). The
           answer carries item_id for a requester only in that state.
@@ -6685,8 +6719,8 @@ paths:
         - before and after (the field-level diff, redacted) go only to
           administrators, and to staff when the staff change-history setting is
           on. Everyone else gets neither.
-        - names, sent with the diff, gives the name of each status and
-          assignee id in it (see AuditNames). Where requester-name masking
+        - names, sent with the diff, gives the current name of each id in it
+          that AuditNames resolves (status, user, catalogue entry, group). Where requester-name masking
           applies, a requester is the label Requester there too.
         - Where requester-name masking applies, actor_name is the label
           Requester and actor_masked is true.
@@ -7933,10 +7967,12 @@ paths:
           $ref: '#/components/responses/TicketNotFound'
         '429':
           description: |
-            A signed-in copy recipient only: the copy row has made its 20 replies this hour, whether by its
-            link or signed in (one budget, shared). `rate_limited`, with Retry-After. Nothing is written. A
-            reply refused for its body (400) or by a read-only copy (403) is not counted against it; staff and
-            the requester are never charged it.
+            Two budgets, each `rate_limited` with Retry-After; nothing is written. A signed-in
+            copy recipient: the copy row has made its 20 replies this hour, whether by its link
+            or signed in (one budget, shared). The ticket's requester: 20 replies an hour on the
+            ticket, REST and MCP together (`requester-reply`). Staff are never charged either.
+            A reply refused for its body (400), its shape or a read-only copy (403) is not
+            counted.
           headers:
             Retry-After:
               schema: {type: string}
@@ -8840,13 +8876,19 @@ paths:
           already UTF-8, and the XML is stored as sent.
         - saml_metadata_url, when sent and not empty, must be an https URL; otherwise
           400 bad_request, and nothing is written.
+        - saml_metadata_url, when sent and not empty, is fetched and must load as
+          SAML metadata (the same rules as every load), otherwise 400 bad_request
+          with a fixed message, and nothing is written.
         - A body that names saml_metadata_url, saml_metadata_xml, saml_cert_pem or
           saml_key_pem loads the saved SAML configuration into the running server,
           and one that names oidc_enabled, oidc_issuer_url, oidc_client_id,
           oidc_client_secret or oidc_redirect_url loads the saved OIDC provider,
           as PUT /admin/saml and PUT /admin/oidc do. If the new configuration cannot
           be loaded the settings stay saved, the running configuration is kept, and
-          the answer is 200 with a warning that does not carry the error text.
+          the answer is 200 with a warning that does not carry the error text. For
+          SAML this applies to a body that does not set saml_metadata_url, or whose
+          URL loaded for the check and failed the reload a moment later; a body that
+          sets a URL that does not load is refused above.
         - If the write leaves some administrators unable to sign in by any method,
           it is applied and the answer is 200 with a warning that names them. If it
           would leave no administrator able to sign in, it is refused with 400.
@@ -13006,6 +13048,7 @@ paths:
                     500 characters is refused with 400.
                 sort_order:
                   type: integer
+                  format: int32
                   description: Display order among categories. Defaults to 0.
       responses:
         '201':
@@ -13103,6 +13146,7 @@ paths:
                     More than 500 characters is refused with 400.
                 sort_order:
                   type: integer
+                  format: int32
                   description: New display order. Absent leaves it unchanged.
                 active:
                   type: boolean
@@ -13254,6 +13298,7 @@ paths:
                   $ref: '#/components/schemas/Uuid'
                 sort_order:
                   type: integer
+                  format: int32
                   description: Display order within this category. Defaults to 0.
                 visible_on_new:
                   type: boolean
@@ -13328,6 +13373,7 @@ paths:
               properties:
                 sort_order:
                   type: integer
+                  format: int32
                   description: New display order. Absent leaves it unchanged.
                 visible_on_new:
                   type: boolean
@@ -13456,6 +13502,7 @@ paths:
                     500 characters is refused with 400.
                 sort_order:
                   type: integer
+                  format: int32
                   description: Display order among this category's types. Defaults to 0.
       responses:
         '201':
@@ -13535,6 +13582,7 @@ paths:
                     More than 500 characters is refused with 400.
                 sort_order:
                   type: integer
+                  format: int32
                   description: New display order. Absent leaves it unchanged.
                 active:
                   type: boolean
@@ -13683,6 +13731,7 @@ paths:
                   $ref: '#/components/schemas/Uuid'
                 sort_order:
                   type: integer
+                  format: int32
                   description: Display order within this type. Defaults to 0.
                 visible_on_new:
                   type: boolean
@@ -13760,6 +13809,7 @@ paths:
               properties:
                 sort_order:
                   type: integer
+                  format: int32
                   description: New display order. Absent leaves it unchanged.
                 visible_on_new:
                   type: boolean
@@ -13894,6 +13944,7 @@ paths:
                     500 characters is refused with 400.
                 sort_order:
                   type: integer
+                  format: int32
                   description: Display order among this type's items. Defaults to 0.
       responses:
         '201':
@@ -13979,6 +14030,7 @@ paths:
                     More than 500 characters is refused with 400.
                 sort_order:
                   type: integer
+                  format: int32
                   description: New display order. Absent leaves it unchanged.
                 active:
                   type: boolean
@@ -14133,6 +14185,7 @@ paths:
                   $ref: '#/components/schemas/Uuid'
                 sort_order:
                   type: integer
+                  format: int32
                   description: Display order within this item. Defaults to 0.
                 visible_on_new:
                   type: boolean
@@ -14216,6 +14269,7 @@ paths:
               properties:
                 sort_order:
                   type: integer
+                  format: int32
                   description: New display order. Absent leaves it unchanged.
                 visible_on_new:
                   type: boolean
@@ -14341,6 +14395,7 @@ paths:
                     trimming) or a value listed twice is 400 bad_request, and so is an option over 255 characters.
                 sort_order:
                   type: integer
+                  format: int32
                   description: Display order. Defaults to 0.
                 max_length:
                   type: [integer, 'null']
@@ -14455,6 +14510,7 @@ paths:
                   description: Replacement list of retired options. Absent leaves the list unchanged; an empty list clears it, which deletes the retired options no ticket holds. Like options, it is stored as sent for any field type and only select fields use it; the rules about retiring apply to select fields only.
                 sort_order:
                   type: integer
+                  format: int32
                   description: New display order. Absent leaves it unchanged.
                 active:
                   type: boolean
@@ -14905,6 +14961,7 @@ paths:
                   description: Status name, trimmed. Must be non-empty and unique.
                 sort_order:
                   type: integer
+                  format: int32
                   description: Display order. Defaults to 0.
                 color:
                   type: string
@@ -14983,6 +15040,7 @@ paths:
                   description: New name, trimmed. Absent leaves it unchanged. Refused for a system status unless it is the current name.
                 sort_order:
                   type: integer
+                  format: int32
                   description: New display order. Absent leaves it unchanged.
                 color:
                   type: string
@@ -15495,7 +15553,7 @@ components:
               description: >-
                 Whether the new-ticket page offers this account an Item selector (#711): always true for staff
                 and administrators, and for a requester whether Items is visible to them (the users_show_items
-                setting, off by default). Always present on GET /me. Not on the public GET /site.
+                setting; off on a fresh install, on after an upgrade). Always present on GET /me. Not on the public GET /site.
             can_use_available_queue:
               type: boolean
               description: >-
@@ -15662,7 +15720,7 @@ components:
         only these keys: id, tracking_number, subject, description, description_format, status_id,
         priority, category_id, type_id, item_id, created_at, resolved_at
         and resolution_notes, except that item_id is sent only
-        while users_show_items is on (#711; off by default, so by default a
+        while users_show_items is on (#711; off on a fresh install, on after an upgrade from 1.2; while off a
         reporting user receives no item_id, in a ticket, a list, the dashboard,
         the answer to creating or following up, or over MCP). Everything else here
         (assignee_user_id and assignee_group_id, which say who holds the ticket and which a
@@ -16352,11 +16410,16 @@ components:
     AuditNames:
       description: |
         What the ids in an entry's before and after name now, keyed by the id
-        exactly as it appears there. Only the fields status_id (a status) and
-        assignee_user_id (a user) are resolved. Resolved when the entry is
+        exactly as it appears there. The fields status_id (a status),
+        assignee_user_id and follower_user_id (users), category_id, type_id and
+        item_id (the catalogue) and assignee_group_id (a group) are resolved.
+        assignee_group_id is resolved only for a session or a credential
+        holding groups:read; a group that no longer exists is not in this
+        object. Resolved when the entry is
         viewed; the stored entry keeps the ids and is not changed.
         An id that is missing from this object no longer resolves (a deleted
-        status or account): show the id. Present only when the caller is shown
+        status, group or catalogue entry): show the id. A deleted account is
+        named Deleted account. Present only when the caller is shown
         the diff, and only for ids in that shown diff, so the staff
         change-history setting, the diff allow-list and staff ticket scope
         apply to it as they do to before and after. A user the viewer may not
@@ -16784,21 +16847,23 @@ components:
           description: |
             Whether registered requesters are shown the Item (#711): the Item
             selector on the new-ticket page, and item_id on their tickets, in
-            lists, in filters and over MCP. Off by default and after an upgrade
-            (an absent row reads off). Staff and administrators always see items.
+            lists, in filters and over MCP. Off on a fresh install (an absent row
+            reads off); on after an upgrade from 1.2 (migration 000082). Staff and administrators always see items.
            
         guests_show_types:
           type: boolean
           description: |
-            Whether guests are shown the Type on the guest form (#711). Off by
-            default and after an upgrade (an absent row reads off). Only takes
+            Whether guests are shown the Type on the guest form (#711). Off on a
+            fresh install (an absent row reads off); on after an upgrade from 1.2
+            (migration 000082). Only takes
             effect while guest_submission_enabled is on. Turning it on makes every
             active type name and description public.
         guests_show_items:
           type: boolean
           description: |
-            Whether guests are shown the Item under the Type (#711). Off by default
-            and after an upgrade (an absent row reads off). Only takes effect while
+            Whether guests are shown the Item under the Type (#711). Off on a fresh
+            install (an absent row reads off); on after an upgrade from 1.2
+            (migration 000082). Only takes effect while
             guest_submission_enabled and guests_show_types are on. Turning it on
             makes every active item name and description public.
         mcp_enabled:

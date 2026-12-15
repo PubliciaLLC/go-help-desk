@@ -18,7 +18,7 @@ aliases: [migrations, schema history]
 ---
 # Migration history
 
-Every schema migration from `000001` to `000082`, in the order the server applies them, with
+Every schema migration from `000001` to `000086`, in the order the server applies them, with
 what each one does, whether it can be undone, and how the runner and the test guard treat
 the files. Read this before adding a migration or before upgrading or rolling back a
 database. The final schema these migrations produce is described table by table in the
@@ -171,7 +171,7 @@ everything from `000022` is 1.3.0 (`git ls-tree` of the release tags).
 | 000079 | Creates `ticket_ccs` and `ticket_cc_optouts`; adds `cc_id` and `revoked_at` to `guest_access_tokens` (with the composite FK and CHECK `guest_access_tokens_revoked_is_cc`), `cc_id`, `cc_email` and `by_cc` to `ticket_replies`, `cc_id` and `cc_email` to `attachments`, and `sent_to` to `password_reset_tokens`. No data step | Lossy: deletes copy links, then drops the copy tables and columns |
 | 000080 | Data repair: deletes the settings rows for `attachment_vt_lookup`, `attachment_vt_api_key`, `attachment_reputation_provider` and `attachment_reputation_api_key`, sealed or plaintext | `SELECT 1`: no inverse |
 | 000081 | `groups.active` (`boolean`, default `true`); `tickets.assignee_group_id` foreign key changed from `ON DELETE SET NULL` to `ON DELETE RESTRICT` | Puts `SET NULL` back and drops `active`: every archived group is active again |
-| 000082 | Creates `idempotency_keys` (primary key `(user_id, scope, key)`, `request_hash` of 32 bytes, `ticket_id`, nullable `reply_id`, `created_at`, an index on `created_at` for the sweep); no foreign keys, so a key insert takes no lock on a user row | Drops the table: every key is forgotten |
+| 000086 | Creates `idempotency_keys` (primary key `(user_id, scope, key)`, `request_hash` of 32 bytes, `ticket_id`, nullable `reply_id`, `created_at`, an index on `created_at` for the sweep); no foreign keys, so a key insert takes no lock on a user row | Drops the table: every key is forgotten |
 
 Sources: each row is the corresponding file in `backend/internal/database/migrations/`; the
 `down` column is the `.down.sql` file. (src: backend/internal/database/migrations/000001_init.up.sql:10)

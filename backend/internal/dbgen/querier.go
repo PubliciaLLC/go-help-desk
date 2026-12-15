@@ -406,6 +406,9 @@ type Querier interface {
 	CreateSLARecord(ctx context.Context, arg CreateSLARecordParams) error
 	CreateStatus(ctx context.Context, arg CreateStatusParams) error
 	CreateStatusHistoryEntry(ctx context.Context, arg CreateStatusHistoryEntryParams) error
+	// A name another request inserted first is that row, not an error: two
+	// people adding the same new tag at once both get it (S-9). DO UPDATE, not
+	// DO NOTHING, so RETURNING always yields the row, a deleted one included.
 	CreateTag(ctx context.Context, name string) (Tag, error)
 	CreateTicket(ctx context.Context, arg CreateTicketParams) error
 	// follow_up is true only for the link the follow-up action writes (#625); it is
@@ -506,7 +509,7 @@ type Querier interface {
 	DeleteGrant(ctx context.Context, id uuid.UUID) (DeleteGrantRow, error)
 	DeleteGrantForUser(ctx context.Context, arg DeleteGrantForUserParams) (DeleteGrantForUserRow, error)
 	DeleteGrantsForClient(ctx context.Context, clientID uuid.UUID) ([]DeleteGrantsForClientRow, error)
-	// Every connection of one person and their approvals whose code is unspent.
+	// Every connection of one person and every request they approved, spent or not.
 	// Only after LockUserForConnectionEnd in the same transaction (the store runs
 	// both): an approval holding the account's row has an insert this statement
 	// cannot see, so it waits for the row first, and its snapshot then has it.
@@ -754,6 +757,10 @@ type Querier interface {
 	GetGroup(ctx context.Context, id uuid.UUID) (Group, error)
 	// Locks the row for an archive or restore and its audit entry (groupstore).
 	GetGroupForUpdate(ctx context.Context, id uuid.UUID) (Group, error)
+	// The audit view's name lookup (#598): one statement for every group id on a
+	// page. Archived groups included (no filter on active); an id with no row (a
+	// group deleted when no ticket held it) is absent from the result.
+	GetGroupNamesByIDs(ctx context.Context, ids []uuid.UUID) ([]GetGroupNamesByIDsRow, error)
 	// No filter on age: a key is remembered at least 24 hours, and the sweep
 	// removes it after. That keeps the claim above free of an expired-row case.
 	GetIdempotencyKey(ctx context.Context, arg GetIdempotencyKeyParams) (GetIdempotencyKeyRow, error)
@@ -1082,6 +1089,16 @@ type Querier interface {
 	// TestSQL_DashboardQueriesShareTheListRule; the three filters are the list's,
 	// on the ticket's current values.
 	KPIPeriod(ctx context.Context, arg KPIPeriodParams) (KPIPeriodRow, error)
+	// Binds a SAML subject to a live local account at its owner's first SAML
+	// sign-in (DESIGN: SAML -> First sign-in provisioning and account matching,
+	// step 5). The rules are asked at the write, not only by the caller: the
+	// account still holds this address (ignoring case), is live, enabled, not an
+	// administrator, not a service account, and has neither a SAML nor an OIDC
+	// subject. A row that changed in between is not linked on the strength of the
+	// older read. Writes the subject and the name and nothing else: password, MFA,
+	// passkeys, role and the session epoch are untouched. An empty display name
+	// leaves the stored one alone.
+	LinkLocalUserToSAMLSubject(ctx context.Context, arg LinkLocalUserToSAMLSubjectParams) (User, error)
 	// Converts an email-only row to an account. Returns 0 when the row is no longer
 	// email-only, so a second conversion of the same row changes nothing.
 	LinkTicketCC(ctx context.Context, arg LinkTicketCCParams) (int64, error)

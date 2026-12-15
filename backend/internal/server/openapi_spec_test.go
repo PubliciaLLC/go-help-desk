@@ -583,11 +583,10 @@ func TestCallerSentence(t *testing.T) {
 }
 
 // plainTextOps are the operations that answer in text/plain, by design: the
-// SAML library's own refusals (the assertion consumer's 403, the hand-over
-// read, the login request that could not be built) and the two files' 404s.
+// SAML library's own refusals (the hand-over read, the login request that could
+// not be built) and the two files' 404s. The assertion consumer redirects.
 // Every other error is the JSON envelope.
 var plainTextOps = map[string]bool{
-	"POST /api/v1/auth/saml/acs":        true,
 	"GET /api/v1/auth/saml/complete":    true,
 	"GET /api/v1/auth/saml/login":       true,
 	"GET /api/v1/logo":                  true,

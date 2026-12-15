@@ -185,12 +185,15 @@ var _ ticket.CreateDoor = (*Server)(nil).CreateTicket
 //     (ticket.CheckReplyText), then the copy row's hourly charge (cc-reply). A
 //     refused body or a read-only copy spends nothing, and nothing is stored;
 //  5. a user behind the credential (a reply is written by somebody);
-//  6. who the requester is mailed at (ReplyRecipient), when anyone is;
-//  7. the reopen window and the status a reopen goes to;
-//  8. the reply (tickets.AddReply), which reopens a Resolved ticket a requester
+//  6. for the ticket's own requester (not staff, not a copy): the body rules,
+//     then the ticket's hourly charge (requester-reply, #558). A refused shape,
+//     body or identity spends nothing, and nothing is stored;
+//  7. who the requester is mailed at (ReplyRecipient), when anyone is;
+//  8. the reopen window and the status a reopen goes to;
+//  9. the reply (tickets.AddReply), which reopens a Resolved ticket a requester
 //     answers inside the window;
-//  9. the author's name, so the answer names who wrote it as the list does;
-//  10. the reply shaped for the viewer (ticket.ReplyFor).
+//  10. the author's name, so the answer names who wrote it as the list does;
+//  11. the reply shaped for the viewer (ticket.ReplyFor).
 func (s *Server) AddReply(ctx context.Context, v viewer.Viewer, t ticket.Ticket, req ticket.ReplyRequest) (ticket.ReplyResult, error) {
 	acc, err := s.tickets.Access(ctx, v, t)
 	if err != nil {
@@ -234,6 +237,17 @@ func (s *Server) AddReply(ctx context.Context, v viewer.Viewer, t ticket.Ticket,
 	actor, ok := ticket.ActorOf(v)
 	if !ok {
 		return ticket.ReplyResult{}, ErrNoUserIdentity
+	}
+	// The requester's own reply (not staff, not a copy) is charged the ticket's
+	// hour (#558), after the shape, the body rules and the identity, so a refused
+	// reply spends nothing, and before anything is stored.
+	if !v.IsStaff() && v.CC == nil {
+		if err := ticket.CheckReplyText(shaped.Request.Body, shaped.Request.Format); err != nil {
+			return ticket.ReplyResult{}, err
+		}
+		if err := s.chargeRequesterReply(ctx, t.ID); err != nil {
+			return ticket.ReplyResult{}, err
+		}
 	}
 	r := shaped.Request
 
@@ -370,11 +384,12 @@ func (s *Server) replayReply(ctx context.Context, v viewer.Viewer, t ticket.Tick
 // orig, a new ticket that starts open and links back to the closed one (#349).
 // The caller resolved and authorised orig. In order:
 //
-//  1. the capability;
-//  2. may the viewer open orig at all (ticket.CanView), refused as the gate
+//  1. may the viewer open orig at all (ticket.CanView), refused as the gate
 //     refuses it. Without it a follow-up of a ticket out of scope would answer
 //     with that ticket's subject and description. A Guest viewer is refused here
 //     (its routes are /guest/*), and not told it has no user identity;
+//  2. the capability (a copy's CC cell is Refused; CanView has already answered
+//     it 404, and a viewer that cannot open orig is told nothing more);
 //  3. a user behind the credential;
 //  4. the requester's branch or the staff branch. A requester follows up their
 //     OWN closed ticket and holds to what they could set on a normal create:
@@ -387,11 +402,11 @@ func (s *Server) replayReply(ctx context.Context, v viewer.Viewer, t ticket.Tick
 //     returns the ticket as routed, so the answer carries whoever routing
 //     assigned and there is no read back.
 func (s *Server) CreateFollowUp(ctx context.Context, v viewer.Viewer, orig ticket.Ticket) (any, error) {
-	if err := capability.Require(v, capability.TicketFollowUp); err != nil {
-		return nil, err
-	}
 	if !ticket.CanView(orig, v) {
 		return nil, ticketstore.TicketNotFoundError(orig.ID.String())
+	}
+	if err := capability.Require(v, capability.TicketFollowUp); err != nil {
+		return nil, err
 	}
 	actor, ok := ticket.ActorOf(v)
 	if !ok {
@@ -724,6 +739,21 @@ func (s *Server) chargeCopyReply(ctx context.Context, ccID uuid.UUID) error {
 	if !t.Allowed {
 		// The words are REST's own sentence for this code (tooManyAttempts); MCP
 		// reads them through Refusal, as it does for every rate limit.
+		return &OnBehalfError{Status: http.StatusTooManyRequests, Code: "rate_limited",
+			Message: "too many attempts; please wait and try again", RetryAfter: t.RetryAfter}
+	}
+	return nil
+}
+
+// chargeRequesterReply spends one of the ticket's requester replies in the hour
+// (requester-reply, #558). A refusal is the door's 429, with the time left in the
+// window; MCP reads the words through Refusal.
+func (s *Server) chargeRequesterReply(ctx context.Context, ticketID uuid.UUID) error {
+	t, err := s.requesterReplyLimiter.Take(ctx, ticketID.String())
+	if err != nil {
+		return fmt.Errorf("charging a requester's reply: %w", err)
+	}
+	if !t.Allowed {
 		return &OnBehalfError{Status: http.StatusTooManyRequests, Code: "rate_limited",
 			Message: "too many attempts; please wait and try again", RetryAfter: t.RetryAfter}
 	}

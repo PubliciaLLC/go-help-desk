@@ -11,11 +11,11 @@ import (
 )
 
 const (
-	migration082Up   = "migrations/000082_idempotency_keys.up.sql"
-	migration082Down = "migrations/000082_idempotency_keys.down.sql"
+	migration086Up   = "migrations/000086_idempotency_keys.up.sql"
+	migration086Down = "migrations/000086_idempotency_keys.down.sql"
 )
 
-// Migration 000082 adds the Idempotency-Key table. Down then up, verbatim, in a
+// Migration 000086 adds the Idempotency-Key table. Down then up, verbatim, in a
 // transaction that is rolled back, on a database of its own (the down's DROP
 // TABLE takes a lock on the table; see 000063's test for why that is not run on
 // the shared database).
@@ -28,7 +28,7 @@ const (
 //     last-administrator guards lock every administrator), and the key is
 //     written before the ticket row exists;
 //   - the sweep's index on created_at exists.
-func TestMigration082_IdempotencyKeys(t *testing.T) {
+func TestMigration086_IdempotencyKeys(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
 	ctx := context.Background()
@@ -43,9 +43,9 @@ func TestMigration082_IdempotencyKeys(t *testing.T) {
 	}
 	require.True(t, exists(), "the migration has run in the test database")
 
-	execMigrationFile(t, ctx, tx, migration082Down, nil)
+	execMigrationFile(t, ctx, tx, migration086Down, nil)
 	require.False(t, exists(), "down drops the table")
-	execMigrationFile(t, ctx, tx, migration082Up, nil)
+	execMigrationFile(t, ctx, tx, migration086Up, nil)
 	require.True(t, exists())
 
 	var n int
