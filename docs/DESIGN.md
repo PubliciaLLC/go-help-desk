@@ -6332,10 +6332,15 @@ encoder. The upload handler takes the first of these that applies.
    `.zip` — `sample.exe` becomes `sample.exe.zip`, so nothing downstream
    double-clicks an executable. The scanner's name for the detection is stored
    with it. Under the default, `refuse`, an infected upload is rejected with
-   `422` and never reaches this tier. The setting only ever decides what to do
-   with a verdict the scanner actually returned: with the scan policy `off`, or
-   the scanner unreachable under `permissive`, nothing is ever identified as
-   infected and `quarantine` does nothing at all.
+   `422 infected` and never reaches this tier. The message names the
+   scanner's detection (`file rejected: <name>`) to whoever uploaded it, a
+   guest included. That is intended (S-13, owner ruling): the name is how an
+   operator tells a false positive from a real detection, and a quarantined
+   file's `virus_name` is already shown to requesters and guests
+   (`TestUpload_InfectedFileIsRefused` pins it). The setting only ever decides
+   what to do with a verdict the scanner actually returned: with the scan
+   policy `off`, or the scanner unreachable under `permissive`, nothing is ever
+   identified as infected and `quarantine` does nothing at all.
 2. **The name claims a binary format, the content contradicts it, and the
    detected type is not on the operator's allowlist**, and the operator set
    `attachment_mismatch_handling` to `wrap`. The file is wrapped with no
