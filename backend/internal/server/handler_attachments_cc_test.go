@@ -144,6 +144,7 @@ func TestUploadAttachment_StaffCopyOutOfScope(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 	setTicketCC(t, h, true)
+	setGuestPosition(t, h, posCopyOnly) // where a copy reaches an account's ticket
 	setTicketCCUploads(t, h, true)
 	enableScope(t, h)
 	tk := ticketFor(t, h, "Out of scope for the staff member", h.userID)

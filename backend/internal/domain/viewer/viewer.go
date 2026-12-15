@@ -142,13 +142,29 @@ type Viewer struct {
 	Scopes       []string
 	// CC is set when the request reaches its ticket as a copy recipient.
 	CC *CCParty
-	// TicketCCEnabled is the ticket_cc_enabled switch as the viewer was built.
-	// A copy row reaches nothing while it is off.
-	TicketCCEnabled bool
+	// CopyReach is how far a copy row reaches, as the viewer was built
+	// (ticket_cc_enabled and the guest position).
+	CopyReach CopyReach
 	// TicketCCAttachmentsEnabled is the ticket_cc_attachments_enabled switch as
 	// the viewer was built: a copy's upload, through its link or signed in, is
 	// refused while it is off.
 	TicketCCAttachmentsEnabled bool
+}
+
+// CopyReach is how far a copy row reaches its ticket: ticket_cc_enabled with the
+// guest position (DESIGN "Ticket CC recipients": Off suspends every copy; a copy
+// on a guest's ticket needs guest submission). The zero value reaches nothing.
+type CopyReach int
+
+const (
+	CopyReachNone           CopyReach = iota // ticket_cc_enabled off, or position Off
+	CopyReachAccountTickets                  // Copy recipients only
+	CopyReachAll                             // Guest submission
+)
+
+// Reaches says whether a copy reaches a ticket of this kind.
+func (r CopyReach) Reaches(guestTicket bool) bool {
+	return r == CopyReachAll || (r == CopyReachAccountTickets && !guestTicket)
 }
 
 // IsStaff reports whether the caller is staff or an administrator.

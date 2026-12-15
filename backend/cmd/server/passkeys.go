@@ -19,7 +19,7 @@ import (
 // A nil service is the "off" state; the server treats it as such everywhere.
 // The reason is shown to administrators, so it is returned as well as logged.
 func configurePasskeys(baseURL, siteName string, log *slog.Logger) (*webauthn.Service, string) {
-	svc, err := webauthn.NewService(baseURL, siteName, log)
+	svc, err := webauthn.NewService(baseURL, siteName)
 	if err != nil {
 		reason := err.Error()
 		log.Warn("passkeys unavailable: BASE_URL must be a domain name (or localhost) to use passkeys",

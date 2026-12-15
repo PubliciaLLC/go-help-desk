@@ -3,6 +3,8 @@ package tagstore
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
@@ -34,6 +36,9 @@ func (s *Store) Create(ctx context.Context, name string) (tag.Tag, error) {
 
 func (s *Store) GetByName(ctx context.Context, name string) (tag.Tag, error) {
 	r, err := s.q.GetTagByName(ctx, name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return tag.Tag{}, fmt.Errorf("tag %q: %w", name, tag.ErrNotFound)
+	}
 	if err != nil {
 		return tag.Tag{}, fmt.Errorf("getting tag %q: %w", name, err)
 	}

@@ -132,7 +132,7 @@ type Access struct {
 //     Scope wins, so a staff member in scope keeps full staff rights even when
 //     they are also copied.
 //  2. A signed-in requester or staff member with a live copy row on t, while the
-//     copy switch is on: the CC persona.
+//     copy reaches t (viewer.CopyReach): the CC persona.
 //  3. Otherwise out of reach.
 //
 // The copy row is read only after CanView has said no, so the reporter and
@@ -141,7 +141,7 @@ func (s *Service) Access(ctx context.Context, v viewer.Viewer, t Ticket) (Access
 	if CanView(t, v) {
 		return Access{Open: true, Persona: capability.PersonaOf(v, capability.PartyNone)}, nil
 	}
-	if !v.TicketCCEnabled || v.UserID == uuid.Nil {
+	if !v.CopyReach.Reaches(t.GuestEmail != nil) || v.UserID == uuid.Nil {
 		return Access{}, nil
 	}
 	if v.Kind != viewer.Requester && v.Kind != viewer.Staff {

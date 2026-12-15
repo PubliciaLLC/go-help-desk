@@ -245,9 +245,7 @@ A field's default, where it has one, is in the `envconfig` tag of `Config`. Wher
 | forgot password, and the sign-in refusal that mails a reset | `forgot-password:<client prefix>` | `Server.handleForgotPassword`, `Server.handleLocalLogin` |
 | reset password | `reset-password:<client prefix>` | `Server.handleResetPassword` |
 
-- The field comment lists the same surfaces: the sign-in failure count and its tarpit, the wrong-current-password count, and every per-address budget that shares the figure. DESIGN.md "Rate limits (#621)" lists the same budgets, and the key of the sign-in budget differs from the code (the callout below). (src: backend/internal/config/config.go#Config.AuthRateLimitPerMinute) (spec: DESIGN.md, section "Rate limits (#621)")
-
-> [!question] The table row of DESIGN.md, section "Rate limits (#621)", reads: "| sign-in, and a wrong current password (the Account page's change form and the step-up re-authentication share it) | `auth:login:<email>`, `auth:change-password:<user id>` | `AUTH_RATE_LIMIT_PER_MINUTE` a minute, failures only |". In the code, `handleLocalLogin` builds `loginKey := "login:" + loginRateKey(body.Email)`; `loginRateKey` returns the hex SHA-256 of the lowercased, trimmed address, and the `auth` limiter (`ratelimit.New(s.rateStore, "auth", ...)`) puts `auth:` in front of every key it stores. (src: backend/internal/server/handler_auth.go#loginRateKey) (src: backend/internal/ratelimit/ratelimit.go#Limiter.storeKey)
+- The field comment lists the same surfaces: the sign-in failure count and its tarpit, the wrong-current-password count, and every per-address budget that shares the figure. DESIGN.md "Rate limits (#621)" lists the same budgets, with the same keys. (src: backend/internal/config/config.go#Config.AuthRateLimitPerMinute) (spec: DESIGN.md, section "Rate limits (#621)")
 
 - The field comment says the server test harness runs with `0`, because a suite that signs in hundreds of times a second is not an attack; `Load` accepts `0`. (src: backend/internal/config/config.go#Config.AuthRateLimitPerMinute) (test: backend/internal/config/config_test.go#TestLoad_AuthRateLimitPerMinuteRefusesNegative)
 - Since: the upgrade notes list it under the compose-forwarded variables and say a negative value now stops the start. (doc: docs/upgrade-notes-1.3.0.md, section "New Environment Variables (Compose-Forwarded)")
@@ -468,5 +466,4 @@ Reading the environment writes no audit entry and raises no event. The `APP_ENV`
 
 - The Compose comment above `SETUP_TOKEN` says nothing reads it, and the setup handler reads it. Both sides are quoted under the `SETUP_TOKEN` H3; this note decides nothing.
 - `.env.example` describes plain SMTP without a password as allowed to a private address, and the code refuses it when `SMTP_USER` is set. Both sides are quoted under the `SMTP_USER` H3; this note decides nothing.
-- The sign-in budget's key: DESIGN.md gives `auth:login:<email>` and the code stores `auth:login:` followed by a hash of the address. Both sides are quoted under the `AUTH_RATE_LIMIT_PER_MINUTE` H3; this note decides nothing.
 - Edge case 8 records that `SESSION_SECRET` and `SETUP_TOKEN` are measured in bytes where DESIGN.md and the refusal text say characters.

@@ -16,8 +16,10 @@ import (
 // claim. SAML had 3 test functions to OIDC's 32.
 //
 // It was half true. SAML genuinely is safer in one important way: it never
-// adopts an account by email address, so the account-takeover defect that
-// shipped in OIDC cannot happen here. But four of the defects #59 fixed in
+// adopts an administrator's account by email address, so the account-takeover
+// defect that shipped in OIDC cannot happen here. A live non-administrator
+// local account is linked (DESIGN step 5), tested against Postgres in
+// internal/database/userstore/saml_link_local_test.go. But four of the defects #59 fixed in
 // OIDC are present in SAML, unchanged, and were simply never looked for.
 //
 // Tests below that fail are defects, named in each case.
@@ -138,8 +140,9 @@ func TestUpsertSAMLUser_NewUserGetsRoleUser(t *testing.T) {
 
 // TestUpsertSAMLUser_NeverAdoptsAnAccountByEmail is the defect SAML does NOT
 // have, and the reason #59 was right to treat it as the safer path. An unknown
-// subject must not attach itself to an existing account that happens to share
-// the address — least of all an administrator's.
+// subject must not attach itself to an administrator's account that happens to
+// share the address. (A live non-administrator local account is linked, see
+// saml_link_local_test.go in userstore.)
 func TestUpsertSAMLUser_NeverAdoptsAnAccountByEmail(t *testing.T) {
 	admin := seedUser("admin@example.com", "The Admin", user.RoleAdmin)
 

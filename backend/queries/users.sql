@@ -761,6 +761,10 @@ SELECT upd.id, (SELECT count(*) FROM connections)::bigint AS connections_revoked
 -- reset-factors command spells out: a surviving session carries MFAPassed=true
 -- from the factor just cleared, and could register a factor of its own.
 --
+-- Clears the TOTP failure count and lock too: they guard guesses against the
+-- secret this statement removes, and a kept lock refuses the re-enrolment the
+-- reset exists for (S-34).
+--
 -- Works on a disabled or deleted account, like ClearMFA before it.
 WITH gone AS (
     DELETE FROM webauthn_credentials WHERE webauthn_credentials.user_id = $1 RETURNING webauthn_credentials.id
@@ -768,7 +772,7 @@ WITH gone AS (
     DELETE FROM sessions WHERE sessions.user_id = $1 RETURNING sessions.id
 ), cleared AS (
     UPDATE users
-    SET mfa_secret = '', mfa_fp = '', mfa_enabled = false, totp_last_step = NULL, session_epoch = session_epoch + 1, updated_at = now()
+    SET mfa_secret = '', mfa_fp = '', mfa_enabled = false, totp_last_step = NULL, mfa_failed_attempts = 0, mfa_locked_until = NULL, session_epoch = session_epoch + 1, updated_at = now()
     WHERE id = $1
     RETURNING id
 ), connections AS (
@@ -998,6 +1002,30 @@ WHERE id = sqlc.arg('id')
   AND saml_subject <> ''
   AND deleted_at IS NULL
   AND disabled = FALSE
+  AND NOT service_account
+RETURNING *;
+
+-- name: LinkLocalUserToSAMLSubject :one
+-- Binds a SAML subject to a live local account at its owner's first SAML
+-- sign-in (DESIGN: SAML -> First sign-in provisioning and account matching,
+-- step 5). The rules are asked at the write, not only by the caller: the
+-- account still holds this address (ignoring case), is live, enabled, not an
+-- administrator, not a service account, and has neither a SAML nor an OIDC
+-- subject. A row that changed in between is not linked on the strength of the
+-- older read. Writes the subject and the name and nothing else: password, MFA,
+-- passkeys, role and the session epoch are untouched. An empty display name
+-- leaves the stored one alone.
+UPDATE users
+SET saml_subject = sqlc.arg('saml_subject'),
+    display_name = COALESCE(sqlc.narg('display_name'), display_name),
+    updated_at   = now()
+WHERE id = sqlc.arg('id')
+  AND lower(email) = lower(sqlc.arg('email'))
+  AND saml_subject = ''
+  AND oidc_subject = ''
+  AND deleted_at IS NULL
+  AND disabled = FALSE
+  AND role <> 'admin'
   AND NOT service_account
 RETURNING *;
 

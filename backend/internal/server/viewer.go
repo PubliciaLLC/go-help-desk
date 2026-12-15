@@ -86,7 +86,7 @@ func (s *Server) finish(ctx context.Context, v viewer.Viewer) (viewer.Viewer, er
 		return viewer.Viewer{}, fmt.Errorf("building viewer: %w", err)
 	}
 	v.Levels = catalogue.VisibleLevels(ctx, snap, v.Who())
-	v.TicketCCEnabled = snap.TicketCCEnabled(ctx)
+	v.CopyReach = snap.CopyReach(ctx)
 	v.TicketCCAttachmentsEnabled = snap.TicketCCAttachmentsEnabled(ctx)
 	if v.Kind != viewer.Staff {
 		return v, nil

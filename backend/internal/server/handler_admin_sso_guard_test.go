@@ -256,11 +256,13 @@ func TestSaveSAMLConfig_WarnsEvenWhenOldMiddlewareIsStillLive(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "seeding save must succeed cleanly; body: %s", body)
 
 	// The middleware from the seeding save above is still loaded live in this
-	// process. This candidate metadata_url will not build at all.
+	// process. The stored URL now stops answering, and a save that does not
+	// set metadata_url is not refused for it (a URL a save sets must load, so
+	// it cannot be the candidate here): the candidate will not build at all.
+	idp.Close()
 	res, body = sess.send(t, http.MethodPut, "/api/v1/admin/saml", map[string]any{
-		"metadata_url": "https://idp.test/metadata",
-		"cert_pem":     validSAMLCert,
-		"key_pem":      validSAMLKey,
+		"cert_pem": validSAMLCert,
+		"key_pem":  validSAMLKey,
 	})
 	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 	require.Contains(t, string(body), "stale-live-saml-admin@test.local",
@@ -617,10 +619,12 @@ func TestSaveSAMLConfig_WarnsEvenWhenFieldsLookComplete(t *testing.T) {
 		map[string]any{"email": "admin@test.local", "password": "password"})
 	require.Equal(t, http.StatusOK, res.StatusCode, "admin login; body: %s", body)
 
+	// A stored URL that does not answer; a save that sets it is refused, so it
+	// is seeded, and the save sends the pair only.
+	require.NoError(t, h.adminSvc.SetSAMLConfig(ctx, "https://idp.test/metadata", "", ""))
 	res, body = sess.send(t, http.MethodPut, "/api/v1/admin/saml", map[string]any{
-		"metadata_url": "https://idp.test/metadata",
-		"cert_pem":     validSAMLCert,
-		"key_pem":      validSAMLKey,
+		"cert_pem": validSAMLCert,
+		"key_pem":  validSAMLKey,
 	})
 	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 	require.Contains(t, string(body), "field-complete-saml-admin@test.local",

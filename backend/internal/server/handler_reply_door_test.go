@@ -434,7 +434,7 @@ func TestCreateFollowUp_ACopyIsNotFound(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	v := viewer.Viewer{Kind: viewer.Requester, UserID: h.userID, TicketCCEnabled: true}
+	v := viewer.Viewer{Kind: viewer.Requester, UserID: h.userID, CopyReach: viewer.CopyReachAll}
 	acc, err := h.ticketSvc.Access(ctx, v, closed)
 	require.NoError(t, err)
 	require.Equal(t, capability.CC, acc.Persona, "the viewer reaches the ticket as a copy")
@@ -584,7 +584,7 @@ func TestDoors_ACopyReachedUnshapedIsStillACopy(t *testing.T) {
 	tk := copiedStaffTicket(t, h)
 	unshaped := h.viewerOfRole(viewer.Staff, viewer.ViaMCP)
 	unshaped.Scope = viewer.Scope{Enforced: true}
-	unshaped.TicketCCEnabled = true
+	unshaped.CopyReach = viewer.CopyReachAll
 
 	t.Run("an internal note is refused and nothing is written", func(t *testing.T) {
 		_, err := h.srv.AddReply(ctx, unshaped, tk, ticket.ReplyRequest{Body: "PROBE-NOTE", Format: ticket.TextFormatPlain, Internal: true})
