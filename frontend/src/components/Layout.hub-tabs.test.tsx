@@ -98,3 +98,40 @@ describe('the hub tab bar', () => {
     }
   })
 })
+
+// The sidebar's hub link (#594), under the real router: the router sets
+// aria-current="page" itself on a prefix match, and the link must say "page"
+// only on its own address and "true" on the hub's other pages.
+describe('the sidebar hub link', () => {
+  const sidebarLink = async (hub: string) => {
+    const nav = (await screen.findAllByRole('navigation')).find((n) => n.closest('aside'))!
+    return within(nav).getByRole('link', { name: hub, hidden: true })
+  }
+
+  it.each([
+    ['/admin/users', 'People', 'page'],
+    ['/admin/groups', 'People', 'true'],
+    ['/admin/users/u-1', 'People', 'true'],
+    ['/admin/categories', 'Tickets', 'page'],
+    ['/admin/routing', 'Tickets', 'true'],
+    ['/admin/api-keys', 'Integrations', 'page'],
+    ['/admin/oauth-clients', 'Integrations', 'true'],
+  ])('on %s, %s has aria-current=%s', async (path, hub, value) => {
+    renderAt(path)
+    expect((await sidebarLink(hub)).getAttribute('aria-current')).toBe(value)
+  })
+
+  it.each([
+    ['/admin/groups', 'Tickets'],
+    ['/admin/settings/general', 'People'],
+    ['/dashboard', 'Integrations'],
+  ])('on %s, %s has no aria-current', async (path, hub) => {
+    renderAt(path)
+    expect((await sidebarLink(hub)).hasAttribute('aria-current')).toBe(false)
+  })
+
+  it('opens the hub\'s first tab', async () => {
+    renderAt('/dashboard')
+    expect((await sidebarLink('Tickets')).getAttribute('href')).toBe('/admin/categories')
+  })
+})

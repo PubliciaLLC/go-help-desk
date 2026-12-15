@@ -6,10 +6,12 @@ import { api } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
 import type { User } from '@/api/types'
 
-// The admin sidebar is one expanding "Admin" item holding four collapsible
-// sections. The pages and URLs are unchanged; only where the links sit is.
-// Audit Log is administrators only (the server refuses staff), so it is in
-// System and nowhere else.
+// The admin sidebar is one expanding "Admin" item. Inside it People, Tickets
+// and Integrations are one link each (#594: their pages are tabs above each
+// page), then System is one collapsible section of nine links (#674). The pages
+// and URLs are unchanged; only where the links sit is. Audit Log is
+// administrators only (the server refuses staff), so it is in System and
+// nowhere else.
 
 const router = vi.hoisted(() => ({ pathname: '/dashboard' }))
 
@@ -25,7 +27,7 @@ import { Layout } from './Layout'
 
 const STORAGE_KEY = 'ghd.admin-nav-open'
 
-const SECTIONS = [
+const HUBS = [
   { name: 'People', links: [['Users', '/admin/users'], ['Groups', '/admin/groups'], ['Roles', '/admin/roles']] },
   {
     name: 'Tickets',
@@ -38,17 +40,21 @@ const SECTIONS = [
     name: 'Integrations',
     links: [['API Keys', '/admin/api-keys'], ['OAuth Clients', '/admin/oauth-clients'], ['Webhooks', '/admin/webhooks']],
   },
-  {
-    name: 'System',
-    links: [
-      ['General', '/admin/settings/general'], ['Features', '/admin/settings/features'],
-      ['Branding', '/admin/settings/branding'], ['Email', '/admin/settings/email'],
-      ['File Attachments', '/admin/settings/attachments'], ['Guest Access', '/admin/settings/guest-access'],
-      ['Authentication', '/admin/settings/authentication'], ['Privacy', '/admin/settings/privacy'],
-      ['Audit Log', '/admin/audit'],
-    ],
-  },
 ] as const
+
+const SYSTEM = {
+  name: 'System',
+  links: [
+    ['General', '/admin/settings/general'], ['Features', '/admin/settings/features'],
+    ['Branding', '/admin/settings/branding'], ['Email', '/admin/settings/email'],
+    ['File Attachments', '/admin/settings/attachments'], ['Guest Access', '/admin/settings/guest-access'],
+    ['Authentication', '/admin/settings/authentication'], ['Privacy', '/admin/settings/privacy'],
+    ['Audit Log', '/admin/audit'],
+  ],
+} as const
+
+// A hub's sidebar link opens its first tab.
+const HUB_LINKS = HUBS.map((h) => [h.name, h.links[0][1]] as const)
 
 function signInAs(role: User['role']) {
   useAuthStore.setState({
@@ -65,12 +71,13 @@ function renderAt(pathname: string, role: User['role'] = 'admin') {
   return renderWithQuery(<Layout>content</Layout>)
 }
 
-// hidden: true because a section's heading is itself inside the Admin panel,
+// hidden: true because System's heading is itself inside the Admin panel,
 // which is hidden while Admin is closed. State is read off aria-expanded.
 const heading = (name: string) => screen.getByRole('button', { name, hidden: true })
 const isOpen = (name: string) => heading(name).getAttribute('aria-expanded') === 'true'
 const adminOpen = () => isOpen('Admin')
-const openSections = () => SECTIONS.filter((s) => isOpen(s.name)).map((s) => s.name)
+// System is the one section left; the hubs are links, not sections.
+const openSections = () => (isOpen(SYSTEM.name) ? [SYSTEM.name] : [])
 // What a person can see: a section counts only while Admin is open too.
 const visibleSections = () => (adminOpen() ? openSections() : [])
 
@@ -100,22 +107,32 @@ afterEach(() => {
 })
 
 describe('structure', () => {
-  it('has Admin, then the four sections inside it, each controlling the panel that holds its entries', () => {
+  it('has Admin, then System inside it, each controlling the panel that holds its entries', () => {
     renderAt('/dashboard')
 
     const buttons = screen.getAllByRole('button', { hidden: true }).filter((b) => b.hasAttribute('aria-controls'))
-    expect(buttons.map((b) => b.textContent)).toEqual(['Admin', ...SECTIONS.map((s) => s.name)])
+    expect(buttons.map((b) => b.textContent)).toEqual(['Admin', 'System'])
     for (const b of buttons) expect(b.getAttribute('aria-expanded')).not.toBeNull()
 
-    // Nesting is what the indentation draws: sections sit in Admin's panel,
-    // links in their section's.
+    // Nesting is what the indentation draws: System sits in Admin's panel, its
+    // links in its own.
     const adminPanel = panelOf('Admin')
-    for (const s of SECTIONS) {
-      expect(adminPanel.contains(heading(s.name)), `${s.name} is not inside Admin`).toBe(true)
-      expect(panelOf(s.name).contains(heading(s.name))).toBe(false)
-      expect(adminPanel.contains(panelOf(s.name))).toBe(true)
-      expect(linksIn(panelOf(s.name))).toEqual(s.links.map(([label, href]) => [label, href]))
-    }
+    expect(adminPanel.contains(heading('System'))).toBe(true)
+    expect(panelOf('System').contains(heading('System'))).toBe(false)
+    expect(adminPanel.contains(panelOf('System'))).toBe(true)
+    expect(linksIn(panelOf('System'))).toEqual(SYSTEM.links.map(([label, href]) => [label, href]))
+  })
+
+  it('holds People, Tickets and Integrations as links, then the System section', () => {
+    renderAt('/dashboard')
+    const adminPanel = panelOf('Admin')
+    // Document order inside Admin: three links, then System's heading and its links.
+    const inOrder = Array.from(adminPanel.querySelectorAll('a, button')).map((e) => e.textContent)
+    expect(inOrder.slice(0, 4)).toEqual(['People', 'Tickets', 'Integrations', 'System'])
+    // The hub links are not inside a collapsible panel of their own.
+    const hubLinks = within(adminPanel).getAllByRole('link', { hidden: true }).slice(0, 3)
+    for (const a of hubLinks) expect(panelOf('System').contains(a)).toBe(false)
+    expect(hubLinks.map((a) => [a.textContent, a.getAttribute('href')])).toEqual(HUB_LINKS.map(([n, h]) => [n, h]))
   })
 
   it('puts Admin after Dashboard, Tickets and Reports, and keeps no Audit Log entry outside it', () => {
@@ -127,37 +144,112 @@ describe('structure', () => {
     ])
   })
 
-  // Email Templates left Integrations for the Email settings page (#674).
+  // Email Templates left Integrations for the Email settings page (#674). The
+  // hubs' pages are in each hub's tab bar, so each hub is rendered on its first
+  // page and its bar read; with System's nine that is every admin page, once.
   it('keeps every admin page at the same URL, once each', () => {
+    const all: (readonly [string | null, string | null])[] = []
+    for (const h of HUBS) {
+      const { unmount } = renderAt(h.links[0][1])
+      const bar = screen.getByRole('navigation', { name: `${h.name} pages` })
+      all.push(...within(bar).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')] as const))
+      unmount()
+    }
     renderAt('/dashboard')
-    const all = SECTIONS.flatMap((s) => linksIn(panelOf(s.name)))
+    all.push(...linksIn(panelOf('System')))
     expect(all).toHaveLength(21)
     expect(all.map(([, href]) => href).sort()).toEqual(
-      SECTIONS.flatMap((s) => s.links.map(([, href]) => href)).sort(),
+      [...HUBS.flatMap((h) => h.links), ...SYSTEM.links].map(([, href]) => href).sort(),
     )
   })
 
-  it('opens and closes a panel with its heading', async () => {
+  it('opens and closes the System panel with its heading', async () => {
     const user = userEvent.setup()
     renderAt('/dashboard')
     expect(panelOf('Admin').hidden).toBe(true)
-    expect(panelOf('People').hidden).toBe(true)
+    expect(panelOf('System').hidden).toBe(true)
 
     await user.click(heading('Admin'))
     expect(panelOf('Admin').hidden).toBe(false)
-    expect(panelOf('People').hidden).toBe(true)
+    expect(panelOf('System').hidden).toBe(true)
+    // The hub links are in Admin's panel, so they show with it.
+    expect(screen.getByRole('link', { name: 'People' })).toBeTruthy()
 
-    await user.click(heading('People'))
-    expect(isOpen('People')).toBe(true)
-    expect(panelOf('People').hidden).toBe(false)
-    expect(screen.getByRole('link', { name: 'Users' })).toBeTruthy()
+    await user.click(heading('System'))
+    expect(isOpen('System')).toBe(true)
+    expect(panelOf('System').hidden).toBe(false)
+    expect(screen.getByRole('link', { name: 'General' })).toBeTruthy()
 
-    await user.click(heading('People'))
-    expect(isOpen('People')).toBe(false)
-    expect(screen.queryByRole('link', { name: 'Users' })).toBeNull()
+    await user.click(heading('System'))
+    expect(isOpen('System')).toBe(false)
+    expect(screen.queryByRole('link', { name: 'General' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'People' })).toBeTruthy()
 
     await user.click(heading('Admin'))
-    expect(screen.queryByRole('button', { name: 'People' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'System' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'People' })).toBeNull()
+  })
+})
+
+// The hub links (#594): one link per hub, to its first tab, current on any page
+// of the hub.
+describe('the hub links', () => {
+  const hubLink = (name: string) => within(panelOf('Admin')).getByRole('link', { name, hidden: true })
+  const isCurrent = (name: string) => hubLink(name).className.includes('text-selected-fg')
+
+  it.each(HUB_LINKS)('%s points at its first tab, %s', (name, href) => {
+    renderAt('/dashboard')
+    expect(hubLink(name).getAttribute('href')).toBe(href)
+  })
+
+  it.each(HUBS.flatMap((h) => h.links.map(([label, href]) => [h.name, label, href] as const)))(
+    'is current for %s, and only for it, on the %s page (%s)',
+    (hub, _label, href) => {
+      renderAt(href)
+      expect(HUBS.filter((h) => isCurrent(h.name)).map((h) => h.name)).toEqual([hub])
+    },
+  )
+
+  it("is current for People on a user's page", () => {
+    renderAt('/admin/users/u-123')
+    expect(isCurrent('People')).toBe(true)
+    expect(isCurrent('Tickets')).toBe(false)
+  })
+
+  it.each(['/dashboard', '/admin/settings/general', '/admin/audit', '/admin/users-archive'])('is current for no hub on %s', (path) => {
+    renderAt(path)
+    expect(HUBS.filter((h) => isCurrent(h.name))).toEqual([])
+  })
+
+  // The link marks the current set, not the page itself, except on its own
+  // address.
+  it.each([
+    ['/admin/users', 'People', 'page'],
+    ['/admin/groups', 'People', 'true'],
+    ['/admin/users/u-123', 'People', 'true'],
+    ['/admin/categories', 'Tickets', 'page'],
+    ['/admin/routing', 'Tickets', 'true'],
+    ['/admin/api-keys', 'Integrations', 'page'],
+    ['/admin/webhooks', 'Integrations', 'true'],
+  ])('on %s the %s link has aria-current=%s, and the other hub links have none', (path, hub, value) => {
+    renderAt(path)
+    expect(hubLink(hub).getAttribute('aria-current')).toBe(value)
+    for (const [name] of HUB_LINKS) if (name !== hub) expect(hubLink(name).hasAttribute('aria-current')).toBe(false)
+  })
+
+  it('brings the hub link into view when navigation moves to its hub', () => {
+    const scroll = vi.fn()
+    Object.defineProperty(Element.prototype, 'scrollIntoView', { value: scroll, configurable: true, writable: true })
+    try {
+      const { rerender } = renderAt('/dashboard')
+      scroll.mockClear()
+      router.pathname = '/admin/webhooks'
+      rerender(<Layout>content</Layout>)
+      const names = scroll.mock.contexts.map((c) => (c as HTMLElement).textContent)
+      expect(names).toContain('Integrations')
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView
+    }
   })
 })
 
@@ -169,14 +261,22 @@ describe('what is open', () => {
     expect(panelOf('Admin').hidden).toBe(true)
   })
 
-  it.each(SECTIONS.flatMap((s) => s.links.map(([label, href]) => [s.name, label, href] as const)))(
-    'is Admin and only %s when the page is %s (%s)',
-    (section, _label, href) => {
+  // On a hub page Admin is open and System is closed: the hubs' pages are the
+  // page's own tabs, so the sidebar has no section to open for them.
+  it.each(HUBS.flatMap((h) => h.links.map(([label, href]) => [h.name, label, href] as const)))(
+    'is Admin open and System closed when the page is a %s page, %s (%s)',
+    (_hub, _label, href) => {
       renderAt(href)
       expect(adminOpen()).toBe(true)
-      expect(openSections()).toEqual([section])
+      expect(openSections()).toEqual([])
     },
   )
+
+  it.each(SYSTEM.links)('is Admin and System when the page is %s (%s)', (_label, href) => {
+    renderAt(href)
+    expect(adminOpen()).toBe(true)
+    expect(openSections()).toEqual(['System'])
+  })
 
   it('marks Email as the current link on the Templates address, and System stays open', () => {
     renderAt('/admin/settings/email/templates')
@@ -207,7 +307,7 @@ describe('what is open', () => {
   it('follows a sub-page of an admin page', () => {
     renderAt('/admin/users/u-123')
     expect(adminOpen()).toBe(true)
-    expect(openSections()).toEqual(['People'])
+    expect(openSections()).toEqual([])
   })
 
   it('opens Admin and the section of the page navigated to, and closes what only the last page had open', () => {
@@ -217,11 +317,16 @@ describe('what is open', () => {
     router.pathname = '/admin/tags'
     rerender(<Layout>content</Layout>)
     expect(adminOpen()).toBe(true)
-    expect(openSections()).toEqual(['Tickets'])
+    expect(openSections()).toEqual([])
+
+    router.pathname = '/admin/settings/privacy'
+    rerender(<Layout>content</Layout>)
+    expect(openSections()).toEqual(['System'])
 
     router.pathname = '/admin/webhooks'
     rerender(<Layout>content</Layout>)
-    expect(openSections()).toEqual(['Integrations'])
+    expect(adminOpen()).toBe(true)
+    expect(openSections()).toEqual([])
 
     router.pathname = '/dashboard'
     rerender(<Layout>content</Layout>)
@@ -231,13 +336,13 @@ describe('what is open', () => {
 
   it('opens a section again when a page links to another page in it that the visitor had closed', async () => {
     const user = userEvent.setup()
-    const { rerender } = renderAt('/admin/users')
-    await user.click(heading('People'))
-    expect(isOpen('People')).toBe(false)
+    const { rerender } = renderAt('/admin/settings/general')
+    await user.click(heading('System'))
+    expect(isOpen('System')).toBe(false)
 
-    router.pathname = '/admin/groups'
+    router.pathname = '/admin/settings/privacy'
     rerender(<Layout>content</Layout>)
-    expect(isOpen('People')).toBe(true)
+    expect(isOpen('System')).toBe(true)
   })
 
   it('opens Admin again on navigation when the visitor had closed it', async () => {
@@ -246,48 +351,39 @@ describe('what is open', () => {
     await user.click(heading('Admin'))
     expect(adminOpen()).toBe(false)
     // In the sidebar: the page's own hub tab bar (#594) has a Users link too.
-    expect(within(panelOf('Admin')).queryByRole('link', { name: 'Users' })).toBeNull()
+    expect(within(panelOf('Admin')).queryByRole('link', { name: 'People' })).toBeNull()
 
     router.pathname = '/admin/roles'
     rerender(<Layout>content</Layout>)
     expect(adminOpen()).toBe(true)
-    expect(within(panelOf('Admin')).getByRole('link', { name: 'Roles' })).toBeTruthy()
+    expect(within(panelOf('Admin')).getByRole('link', { name: 'People' })).toBeTruthy()
   })
 
   it('lets the visitor close the current section, and leaves it closed until the next navigation', async () => {
     const user = userEvent.setup()
-    renderAt('/admin/users')
-    await user.click(heading('People'))
-    await user.click(heading('System'))
+    renderAt('/admin/settings/general')
+    expect(openSections()).toEqual(['System'])
     await user.click(heading('System'))
     expect(openSections()).toEqual([])
     expect(adminOpen()).toBe(true)
   })
 
-  // One section at a time (an accordion): the menu has to fit a laptop screen
-  // with Admin open, and two long sections do not.
-  it('opens one section at a time: opening one closes the one that was open', async () => {
-    const user = userEvent.setup()
-    renderAt('/admin/users')
-    expect(openSections()).toEqual(['People'])
+  // Deleted in #594: "opens one section at a time: opening one closes the one
+  // that was open". System is the only section left, so there is no second one
+  // to close. The accordion code stays (it is how System opens); nothing
+  // special-cases the missing second section.
 
-    await user.click(heading('Integrations'))
-    expect(openSections()).toEqual(['Integrations'])
-    await user.click(heading('System'))
-    expect(openSections()).toEqual(['System'])
-    await user.click(heading('System'))
-    expect(openSections()).toEqual([])
-  })
-
-  it('closes the section the visitor opened when navigation opens the current page\'s', async () => {
+  it('closes System, which the visitor opened, when navigation lands on a hub page', async () => {
     const user = userEvent.setup()
     const { rerender } = renderAt('/admin/users')
-    await user.click(heading('Integrations'))
-    expect(openSections()).toEqual(['Integrations'])
+    expect(openSections()).toEqual([])
+    await user.click(heading('System'))
+    expect(openSections()).toEqual(['System'])
 
     router.pathname = '/admin/groups'
     rerender(<Layout>content</Layout>)
-    expect(openSections()).toEqual(['People'])
+    expect(openSections()).toEqual([])
+    expect(adminOpen()).toBe(true)
   })
 
   it('keeps the open section as it was when Admin is closed and opened again', async () => {
@@ -302,11 +398,11 @@ describe('what is open', () => {
 })
 
 describe('keyboard', () => {
-  it('reaches Admin and then each section with Tab, and Enter and Space toggle them', async () => {
+  it('reaches Admin, then the three hub links, then System with Tab, and Enter and Space toggle them', async () => {
     const user = userEvent.setup()
     renderAt('/dashboard')
 
-    // Sections are inside a closed Admin, so they are reached once it is open.
+    // The hub links and System are inside a closed Admin, so they are reached once it is open.
     for (let i = 0; i < 10 && document.activeElement !== heading('Admin'); i++) await user.tab()
     expect(document.activeElement).toBe(heading('Admin'))
     await user.keyboard('{Enter}')
@@ -316,15 +412,15 @@ describe('keyboard', () => {
     for (let i = 0; i < 40 && seen.length < 4; i++) {
       await user.tab()
       const el = document.activeElement
-      if (el?.hasAttribute('aria-controls')) seen.push(el.textContent ?? '')
+      if (panelOf('Admin').contains(el)) seen.push(el?.textContent ?? '')
     }
-    expect(seen).toEqual(SECTIONS.map((s) => s.name))
+    expect(seen).toEqual(['People', 'Tickets', 'Integrations', 'System'])
 
-    heading('People').focus()
+    expect(document.activeElement).toBe(heading('System'))
     await user.keyboard('{Enter}')
-    expect(isOpen('People')).toBe(true)
+    expect(isOpen('System')).toBe(true)
     await user.keyboard(' ')
-    expect(isOpen('People')).toBe(false)
+    expect(isOpen('System')).toBe(false)
     heading('Admin').focus()
     await user.keyboard(' ')
     expect(adminOpen()).toBe(false)
@@ -336,7 +432,7 @@ describe('keyboard', () => {
     for (let i = 0; i < 30; i++) {
       await user.tab()
       expect(document.activeElement?.getAttribute('href') ?? '').not.toMatch(/^\/admin\//)
-      expect(document.activeElement?.textContent).not.toBe('People')
+      expect(['People', 'Tickets', 'Integrations', 'System']).not.toContain(document.activeElement?.textContent)
     }
   })
 })
@@ -344,24 +440,25 @@ describe('keyboard', () => {
 describe('visibility by role', () => {
   const linkNames = () => screen.queryAllByRole('link').map((a) => a.textContent)
 
-  it('admin: all 21 admin links are reachable through Admin, Audit Log among them, under System', async () => {
+  // The 21 pages: nine through System, twelve through the tab bars of the three
+  // hub links (the "keeps every admin page at the same URL" case reads those).
+  it('admin: the three hub links and the nine System links are reachable through Admin, Audit Log among them, under System', async () => {
     const user = userEvent.setup()
     renderAt('/dashboard')
     await user.click(heading('Admin'))
-    // One section is open at a time, so each is opened in turn.
-    const reached: string[] = []
-    for (const s of SECTIONS) {
-      await user.click(heading(s.name))
-      const names = linkNames()
-      expect(names.slice(0, 5)).toEqual(['Dashboard', 'Assigned to Me', "My Group's Tickets", 'Available', 'Search'])
-      for (const [label, href] of s.links) {
-        expect(names.filter((n) => n === label), label).toHaveLength(1)
-        expect(within(panelOf(s.name)).getByRole('link', { name: label }).getAttribute('href')).toBe(href)
-        reached.push(label)
-      }
+    await user.click(heading('System'))
+    const names = linkNames()
+    expect(names.slice(0, 5)).toEqual(['Dashboard', 'Assigned to Me', "My Group's Tickets", 'Available', 'Search'])
+    for (const [name, href] of HUB_LINKS) {
+      expect(names.filter((n) => n === name), name).toHaveLength(1)
+      expect(within(panelOf('Admin')).getByRole('link', { name }).getAttribute('href')).toBe(href)
     }
-    expect(reached).toHaveLength(21)
-    expect(reached).toContain('Audit Log')
+    for (const [label, href] of SYSTEM.links) {
+      expect(names.filter((n) => n === label), label).toHaveLength(1)
+      expect(within(panelOf('System')).getByRole('link', { name: label }).getAttribute('href')).toBe(href)
+    }
+    expect(names).toContain('Audit Log')
+    expect(within(panelOf('System')).getByRole('link', { name: 'Audit Log' })).toBeTruthy()
   })
 
   // Audit Log is administrators only. Staff have the history on each ticket.
@@ -383,6 +480,8 @@ describe('visibility by role', () => {
     expect(document.querySelectorAll('[aria-controls]')).toHaveLength(0)
     expect(screen.queryByRole('button', { name: 'Admin', hidden: true })).toBeNull()
     expect(screen.queryByRole('button', { name: 'System', hidden: true })).toBeNull()
+    // By address: a requester's own Tickets link is not the Tickets hub's.
+    for (const [, href] of HUB_LINKS) expect(document.querySelector(`a[href="${href}"]`)).toBeNull()
     expect(screen.queryByRole('link', { name: 'Audit Log', hidden: true })).toBeNull()
   })
 
@@ -399,19 +498,17 @@ describe('remembered state', () => {
     renderAt('/admin/users')
     expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
 
-    await user.click(heading('Integrations'))
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null')).toEqual(['integrations'])
+    await user.click(heading('System'))
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null')).toEqual(['system'])
   })
 
-  it('remembers Admin when the visitor opens it, and at most one section beside it', async () => {
+  it('remembers Admin when the visitor opens it, and System beside it', async () => {
     const user = userEvent.setup()
     renderAt('/dashboard')
     await user.click(heading('Admin'))
     expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null')).toEqual(['admin'])
     await user.click(heading('System'))
     expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null')).toEqual(['admin', 'system'])
-    await user.click(heading('People'))
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null')).toEqual(['admin', 'people'])
   })
 
   it('opens the remembered Admin and section where no section is current', () => {
@@ -421,20 +518,20 @@ describe('remembered state', () => {
     expect(openSections()).toEqual(['System'])
   })
 
-  it('lets the current page\'s section win over the remembered one', () => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(['admin', 'integrations']))
+  it('lets a hub page win over the remembered System: Admin is open and System is closed there', () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(['admin', 'system']))
     renderAt('/admin/users')
     expect(adminOpen()).toBe(true)
-    expect(openSections()).toEqual(['People'])
+    expect(openSections()).toEqual([])
   })
 
   it('returns to the remembered state when navigation leaves the admin pages', () => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(['admin', 'integrations']))
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(['admin', 'system']))
     const { rerender } = renderAt('/admin/users')
     router.pathname = '/dashboard'
     rerender(<Layout>content</Layout>)
     expect(adminOpen()).toBe(true)
-    expect(openSections()).toEqual(['Integrations'])
+    expect(openSections()).toEqual(['System'])
   })
 
   it('keeps a remembered section shut away while Admin itself is closed', () => {
@@ -446,39 +543,38 @@ describe('remembered state', () => {
 
   it('forgets what the visitor closed', async () => {
     const user = userEvent.setup()
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(['admin', 'integrations']))
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(['admin', 'system']))
     renderAt('/dashboard')
-    await user.click(heading('Integrations'))
+    await user.click(heading('System'))
     expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null')).toEqual(['admin'])
     await user.click(heading('Admin'))
     expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null')).toEqual([])
   })
 
-  it('does not forget the remembered section when the visitor closes the current page\'s', async () => {
-    const user = userEvent.setup()
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(['admin', 'integrations']))
-    renderAt('/admin/users')
-    await user.click(heading('People'))
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null')).toEqual(['admin', 'integrations'])
-  })
+  // Deleted in #594: "does not forget the remembered section when the visitor
+  // closes the current page's". It needed a current page's section that was not
+  // the remembered one; with System the only section, the two are the same.
 
-  // Earlier builds let several sections stay open and stored them all. That
-  // is not a state the menu has now, so it is not guessed at.
+  // Earlier builds stored people, tickets and integrations as open sections, up
+  // to all of them. They are links now, so those ids are not sections and are
+  // ignored, and what Admin itself and System had remembered is kept.
   it.each([
-    ['several sections', ['admin', 'integrations', 'system']],
-    ['two sections without Admin', ['people', 'tickets']],
-  ])('treats a stored value with %s as nothing remembered', (_name, ids) => {
+    ['one of the old sections beside Admin', ['admin', 'people'], true, false],
+    ['several old sections and System', ['admin', 'integrations', 'system'], true, true],
+    ['two old sections without Admin', ['people', 'tickets'], false, false],
+    ['an old section and System, without Admin', ['tickets', 'system'], false, true],
+  ])('ignores the ids of the sections that are hubs now: %s', (_name, ids, admin, system) => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(ids))
     renderAt('/dashboard')
-    expect(adminOpen()).toBe(false)
-    expect(openSections()).toEqual([])
+    expect(adminOpen()).toBe(admin)
+    expect(isOpen('System')).toBe(system)
   })
 
   it.each(['not json', '{"a":1}', '"people"', '[1,null,{}]'])('ignores a stored value of %s', (junk) => {
     localStorage.setItem(STORAGE_KEY, junk)
-    renderAt('/admin/users')
+    renderAt('/admin/settings/general')
     expect(adminOpen()).toBe(true)
-    expect(openSections()).toEqual(['People'])
+    expect(openSections()).toEqual(['System'])
   })
 
   it('ignores a remembered entry that no longer exists', () => {
@@ -495,7 +591,7 @@ describe('remembered state', () => {
 
     renderAt('/admin/users')
     expect(adminOpen()).toBe(true)
-    expect(openSections()).toEqual(['People'])
+    expect(openSections()).toEqual([])
 
     await act(async () => { await user.click(heading('System')) })
     expect(openSections()).toEqual(['System'])
