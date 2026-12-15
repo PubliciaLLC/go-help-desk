@@ -747,6 +747,25 @@ the same way. An `https` URL never follows a redirect to `http`: not on a save, 
   Fetched over plain http, anyone on the path can swap it. The hourly refresh already refused
   http for that reason; a save now does the same.
 
+### SAML: a metadata URL that cannot be loaded is not saved (From 1.2)
+
+- 1.2 saved a SAML metadata URL that could not be loaded and answered 200 with a warning. The
+  running configuration was kept until the next restart, and then SAML did not load at all,
+  because the stored URL was bad.
+- **Now such a save is refused and nothing is saved.** `PUT /admin/saml` answers
+  `400 invalid_saml_metadata`, and the settings `PATCH` answers `400 bad_request`, with a fixed
+  message. The error itself is in the server log. The running configuration is kept.
+- **The web form always sends the URL**, so a form save while the identity provider is
+  unreachable from the server is refused, a certificate upload included. Retry when it is
+  reachable, or paste the metadata XML. Regenerating the help desk's own certificate sends no URL
+  and is not refused.
+- **Not changed:** an identity provider that is down at start-up or during the hourly refresh
+  still leaves SAML as it was, running or off, as before. A save that does not send the URL is
+  not refused when the stored URL does not load: it answers 200 with the warning. The same
+  happens in the rare case that a URL loads for the check and fails the second fetch a moment later.
+- **Private CA:** the help desk can only load a URL whose certificate its own trust store accepts.
+  Paste the metadata XML, or mount your CA certificate and set `SSL_CERT_FILE`.
+
 ### Also breaking, described elsewhere
 
 - A ticket-changing webhook delivers one event per change, and a receiver that switches on `Type` can miss a kind: see *One Change, One Event* under Changed behaviour.
@@ -815,6 +834,12 @@ Every MCP route (`/mcp`, `/mcp/sse`, `/mcp/message` and anything else under `/mc
 - **Upgrade path**: If you set `JWT_SECRET` to a long value in `.env`, it remains in use and nothing changes. If you unset it or provide a short value, a new key is generated on first boot. **OAuth clients must fetch a new access token once** (sessions are unaffected; they use `SESSION_SECRET`).
 - **Backup implications**: If the server generates its JWT signing key (`JWT_SECRET` unset, shorter than 32 bytes, or an example value), the key is stored in the database, so every backup contains it: protect backups accordingly. Restoring a backup onto another instance carries the key with it (tokens remain valid there).
 - **Rotation**: To rotate the key, delete the row from `instance_secrets` and restart. All OAuth tokens issued with the old key become invalid.
+
+### MFA verify on an unfinished single sign-on session answers 401, and the passkey clone log key changed (S-20, S-24)
+
+`POST /api/v1/auth/local/mfa/verify` sent with a session that names no account (the kind `GET /api/v1/auth/oidc/login` writes for any visitor) now answers `401 unauthorized`, the same as no session. It used to answer `500 internal_error`. Nothing else about the route changes, and no attempt is spent on the refused request.
+
+The warning logged when a passkey sign-in is refused because the key's counter did not advance now comes from the sign-in handler. The message and the level (WARN) are the same. The key that names the passkey is `passkey_id` where it was `credential`, and the line carries `user_id` and `stored`. If a log alert matches `credential=`, change it to `passkey_id=`.
 
 ### A TOTP code is accepted once (S-21)
 
@@ -1576,7 +1601,7 @@ SELECT id, email, deleted_at FROM users WHERE email LIKE 'deleted-%@invalid' ORD
   - **https only.** An `http://` metadata URL is never refreshed (and a redirect away from https is refused). Administrators see a warning ("SAML metadata is not refreshed automatically"); use an `https://` URL. Saving an http URL is now refused (see *SAML: the identity provider's metadata URL must be https* under Breaking changes); one stored before the upgrade still loads.
   - **Same EntityID.** Refreshed metadata for a different entity ID is not applied.
   - **A new signing certificate is never applied by the refresh.** The refresh applies metadata only if its signing certificates are the ones in use or fewer (a removed certificate stops being trusted on its own). If the metadata adds a certificate, whether beside the old one or replacing it, nothing from it is applied, SAML keeps working on the saved configuration, and administrators see a red notice: "The identity provider published a new signing certificate. Re-save the SAML settings to trust it", with the new certificate's SHA-256 fingerprint and expiry to compare with your identity provider's. Saving the SAML settings again (Admin → System → Authentication, SAML) trusts it. **So a certificate rollover needs one administrator re-save after your identity provider publishes the new certificate, and before the old one expires** (the expiry banner starts 30 days ahead).
-  - **Fetched metadata with no signing certificate, or one that cannot be read, is not loaded** (the library would fail every sign-in), at startup, on a manual save and on the hourly refresh, as pasted XML always was. The hourly refresh keeps the running configuration and administrators see a notice; saving such a URL by hand saves it, warns that the metadata could not be loaded, and keeps the running configuration.
+  - **Fetched metadata with no signing certificate, or one that cannot be read, is not loaded** (the library would fail every sign-in), at startup, on a manual save and on the hourly refresh, as pasted XML always was. The hourly refresh keeps the running configuration and administrators see a notice; saving such a URL by hand is refused (`400 invalid_saml_metadata` on `PUT /admin/saml`, `400 bad_request` on the settings PATCH) and nothing is saved; a save that does not set the URL still saves, warns that the metadata could not be loaded, and keeps the running configuration.
   - A change you saved on another replica is loaded within the hour without these tests, since it is your own change. If your IdP was unreachable when the server started, each hourly tick retries the load as a save does. An `https` URL that redirects to `http` is refused on every load, so it stays unloaded until the redirect stops or an administrator saves the final `https` address. Once the IdP or proxy stops redirecting, the next hourly retry or a restart loads it (see *SAML: the identity provider's metadata URL must be https*).
   - A database read that fails during the hourly tick leaves SAML as it is.
   - A SAML save can wait up to 15 seconds once an hour while the refresh fetches your metadata.

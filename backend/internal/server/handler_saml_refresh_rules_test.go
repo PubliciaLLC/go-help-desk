@@ -407,7 +407,7 @@ func TestRefreshSAML_DoesNotApplyMetadataWithAnUnreadableCertificate(t *testing.
 	require.Empty(t, r.refreshProblem(t))
 }
 
-func TestSaveSAMLConfig_AURLWithAnUnreadableCertificateKeepsTheLiveConfigAndWarns(t *testing.T) {
+func TestSaveSAMLConfig_AURLWithAnUnreadableCertificateIsRefusedAndTheLiveConfigKept(t *testing.T) {
 	r, cleanup := newRefreshRig(t)
 	defer cleanup()
 
@@ -415,7 +415,8 @@ func TestSaveSAMLConfig_AURLWithAnUnreadableCertificateKeepsTheLiveConfigAndWarn
 	res, body := r.sess.send(t, http.MethodPut, "/api/v1/admin/saml", map[string]any{
 		"metadata_url": r.tls.URL, "cert_pem": validSAMLCert, "key_pem": validSAMLKey,
 	})
-	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
+	require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
+	require.Equal(t, "invalid_saml_metadata", errCode(t, body))
 	require.Contains(t, string(body), "could not be loaded")
 	require.Equal(t, r.idp.idp.SSOURL.String(), r.ssoPrefix(t), "the running configuration is kept")
 }
@@ -476,7 +477,7 @@ func certlessIdP(t *testing.T) *httptest.Server {
 
 // Metadata with no signing certificate is refused wherever it is loaded, as
 // pasted XML always was, not only by the hourly refresh.
-func TestSaveSAMLConfig_AURLWithNoSigningCertificateKeepsTheLiveConfigAndWarns(t *testing.T) {
+func TestSaveSAMLConfig_AURLWithNoSigningCertificateIsRefusedAndTheLiveConfigKept(t *testing.T) {
 	r, cleanup := newRefreshRig(t)
 	defer cleanup()
 
@@ -484,9 +485,11 @@ func TestSaveSAMLConfig_AURLWithNoSigningCertificateKeepsTheLiveConfigAndWarns(t
 	res, body := r.sess.send(t, http.MethodPut, "/api/v1/admin/saml", map[string]any{
 		"metadata_url": certless.URL, "cert_pem": validSAMLCert, "key_pem": validSAMLKey,
 	})
-	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
+	require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
+	require.Equal(t, "invalid_saml_metadata", errCode(t, body))
 	require.Contains(t, string(body), "could not be loaded")
 	require.Equal(t, r.idp.idp.SSOURL.String(), r.ssoPrefix(t), "the running configuration is kept")
+	require.Equal(t, r.tls.URL, adminGet(t, r.sess, samlPath)["metadata_url"], "the stored URL is unchanged")
 }
 
 func TestInitSAML_AURLWithNoSigningCertificateIsNotLoaded(t *testing.T) {

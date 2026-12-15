@@ -72,6 +72,50 @@ func TestRecheckReputation_StaffCanAskAgain(t *testing.T) {
 		"a refused re-check must not reach the provider")
 }
 
+// The 200 replaces the list row the page re-checked, so it has the list's
+// keys, quarantined among them. Staff are the only callers, so it is the staff
+// view: nothing narrowed to the requester keys.
+func TestRecheckReputation_AnswersWithTheListsShape(t *testing.T) {
+	eicar := "Eicar-Test-Signature"
+	cases := []struct {
+		name  string
+		virus *string
+		want  bool
+	}{
+		{"a quarantined file", &eicar, true},
+		{"a file the scanner did not name", nil, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, cleanup := newHarness(t)
+			defer cleanup()
+
+			rig := newRecheckRig(t, h, repRespond200(vtCleanRecheckBody))
+			rig.setKey(t, "vt-key")
+
+			tk := rig.ticketFor(t, h.staffID)
+			attID := uuid.New()
+			hash := recheckHash
+			require.NoError(t, h.ticketStore.CreateAttachment(context.Background(), ticket.Attachment{
+				ID: attID, TicketID: tk, Filename: "invoice.exe.zip",
+				MimeType: "application/zip", SizeBytes: 42, StoragePath: "/dev/null",
+				SHA256: &hash, VirusName: tc.virus,
+			}))
+			rig.seed(t, cleanRecheckVerdict(), 30*recheckDay)
+
+			res, body := rig.recheck(t, h.apiKey, tk, attID)
+			require.Equal(t, http.StatusOK, res.StatusCode, "%s", body)
+
+			var row map[string]any
+			require.NoError(t, json.Unmarshal(body, &row))
+			require.Contains(t, row, "quarantined", "the 200 replaces a list row, so it carries the list's keys: %s", body)
+			require.Equal(t, tc.want, row["quarantined"])
+			require.Contains(t, row, "ticket_id", "the staff view is not narrowed to the requester keys")
+			require.Contains(t, row, "reputation")
+		})
+	}
+}
+
 // The floor holds whatever the setting says, including "never".
 //
 // An operator who turned automatic checking off to save quota did not mean
