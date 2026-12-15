@@ -5768,8 +5768,9 @@ paths:
             Requesters only. mine (also the default when absent) is the tickets they reported; cc is the
             tickets they are a copy on; all is both. Staff and administrators get 400 bad_request
             ("relation applies to requesters only") for any value. A value other than these is 400
-            bad_request ("invalid relation"). With copy recipients off every valid value answers the
-            caller's own tickets. A machine credential may send only mine: cc or all is 403
+            bad_request ("invalid relation"). With copy recipients off, or the guest position Off, every valid value
+            answers the caller's own tickets. A guest's tickets are left out of cc and all unless the
+            position is Guest submission. A machine credential may send only mine: cc or all is 403
             session_required.
           schema:
             type: string

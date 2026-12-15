@@ -105,11 +105,12 @@ describe('TicketsSection.cc', () => {
     expect(patch).toHaveBeenCalledWith('/admin/settings', { ticket_cc_attachments_enabled: true })
   })
 
-  // S6: in the guest position Off only staff copy. The switch's description says
-  // so, and says where requesters get the field.
-  it('says that in the Off position only staff can copy, and where requesters get the field', async () => {
+  // In the guest position Off every copy is paused (a copy reaches no ticket and
+  // is emailed nothing). The switch's description says so, and says where
+  // requesters get the field.
+  it('says that in the Off position copies are paused, and where requesters get the field', async () => {
     await renderAt({})
-    const desc = screen.getByText(/Where the guest position is Off, only staff can copy/)
+    const desc = screen.getByText(/Where the guest position is Off, copies are paused/)
     expect(desc.textContent).toContain('Requesters get the copy field in the other two positions')
   })
 
