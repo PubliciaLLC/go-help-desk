@@ -6,10 +6,6 @@ import type { LoginResponse } from '@/api/auth'
 // The login codes the OIDC parity programme adds (reuse design stage 0). The
 // backend tests in backend/internal/server/sso_oidc_decisions_test.go name each
 // one; this file holds the text the page must show for it.
-//
-// it.fails is vitest's expected-failure marker: the test passes while the code
-// has no message of its own and fails once it has, which is the cue to turn it
-// into a plain it() in the stage that adds the text (MISC).
 
 const navigate = vi.fn()
 
@@ -72,10 +68,54 @@ describe('OIDC login codes', () => {
   // invalid_grant at the token endpoint: the provider would not exchange the
   // code. Not the generic "Something went wrong" (that is internal_error), and
   // not the fallback for an unknown code.
-  it.fails('code_rejected has a message of its own', async () => {
+  it('code_rejected has a message of its own', async () => {
     renderAt('?error=code_rejected')
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).not.toBe('Single sign-on did not finish. Please try again, or ask an administrator.')
     expect(alert.textContent).not.toBe('Something went wrong while signing you in. Please try again.')
+  })
+})
+
+// Under "Require SAML for staff and users" only an administrator may sign in
+// through OIDC. The login page cannot tell who is about to sign in, so it keeps
+// the button (an OIDC-only administrator needs it) and says who it is for.
+describe('the OIDC button under Require SAML', () => {
+  it('is plainly labelled when the instance requires SAML', async () => {
+    vi.mocked(getAuthProviders).mockResolvedValue({
+      providers: [
+        { name: 'local', enabled: true },
+        { name: 'saml', enabled: true },
+        { name: 'oidc', enabled: true },
+      ],
+      local_admin_only: true,
+    })
+    renderAt('')
+    const button = await screen.findByRole('button', { name: /sign in with oidc/i })
+    expect(button.textContent).toMatch(/administrators only/i)
+  })
+
+  it('keeps its plain label otherwise', async () => {
+    vi.mocked(getAuthProviders).mockResolvedValue({
+      providers: [
+        { name: 'local', enabled: true },
+        { name: 'oidc', enabled: true },
+      ],
+      local_admin_only: false,
+    })
+    renderAt('')
+    const button = await screen.findByRole('button', { name: /sign in with oidc/i })
+    expect(button.textContent).toBe('Sign in with OIDC')
+  })
+
+  it('keeps its plain label from a server that does not say', async () => {
+    vi.mocked(getAuthProviders).mockResolvedValue({
+      providers: [
+        { name: 'local', enabled: true },
+        { name: 'oidc', enabled: true },
+      ],
+    })
+    renderAt('')
+    const button = await screen.findByRole('button', { name: /sign in with oidc/i })
+    expect(button.textContent).toBe('Sign in with OIDC')
   })
 })

@@ -438,11 +438,16 @@ func TestSAMLComplete_LedgerWriteFailureFailsClosed(t *testing.T) {
 	defer cleanup()
 	sh.srv.FailSAMLSpendForTest()
 
+	logs := captureLogs(t)
 	res := sh.rawGet(t, "/api/v1/auth/saml/complete", []*http.Cookie{sh.libraryCookie(t, "sso@test.local")})
 	res.Body.Close()
 
-	require.Equal(t, http.StatusInternalServerError, res.StatusCode)
+	// A browser is following the identity provider here, so a fault is the
+	// login page's own message, as it is for OIDC, and not a JSON 500.
+	require.Equal(t, http.StatusSeeOther, res.StatusCode)
+	require.Equal(t, "/login?error=internal_error", res.Header.Get("Location"))
 	require.Nil(t, sh.appSessionCookie(res), "no app session when the ledger write fails")
+	require.Equal(t, 1, strings.Count(logs.String(), "level=ERROR"), "the fault is logged once, at ERROR")
 }
 
 // TestSAMLComplete_TwoMintsInTheSameSecondBothSignIn verifies that two SAML

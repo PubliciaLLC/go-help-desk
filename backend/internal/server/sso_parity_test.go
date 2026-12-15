@@ -813,16 +813,14 @@ func runSSORow(t *testing.T, row ssoRow, d ssoDriver, want ssoWant) {
 	if want.code != "" {
 		// A refused sign-in leaves nobody signed in, and the answer to "who am I?"
 		// is 401 whatever cookie the browser holds: SAML leaves none; OIDC leaves
-		// the pre-login session, which answers 403 today (audit F12).
+		// the pre-login session, which has no user and so is not a session (audit
+		// F12).
 		t.Run("no session", func(t *testing.T) {
 			if want.pending != "" {
 				pendingSSO(t, want.pending, row.name)
 			}
 			if aborted {
 				t.Skip("the harness transaction is aborted, so the session lookup fails whatever the handler did")
-			}
-			if d.name == "oidc" {
-				pendingSSO(t, "MISC", "a pre-login OIDC session answers 403, not 401")
 			}
 			require.Equal(t, http.StatusUnauthorized, meStatus(t, h, e.res.Cookies))
 		})
@@ -854,7 +852,6 @@ func runSSORow(t *testing.T, row ssoRow, d ssoDriver, want ssoWant) {
 			require.NotContains(t, out, "level=ERROR", "a refusal is not a server fault")
 		}
 		if want.code != "" && d.logsRefusals {
-			pendingSSO(t, "S1", "OIDC logs no line for an application refusal")
 			var found bool
 			for _, line := range strings.Split(out, "\n") {
 				require.Less(t, len(line), 1024, "every line is bounded")

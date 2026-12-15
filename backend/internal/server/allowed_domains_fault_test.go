@@ -60,8 +60,8 @@ func TestOIDC_AnUnreadableDomainListRefusesTheSignIn(t *testing.T) {
 	requireNoSignIn(t, oh.harness, resp)
 }
 
-// TestSAML_AnUnreadableDomainListRefusesProvisioning: the ACS answers 500 and
-// provisions nothing.
+// TestSAML_AnUnreadableDomainListRefusesProvisioning: the sign-in ends at the
+// login page's internal_error and provisions nothing.
 func TestSAML_AnUnreadableDomainListRefusesProvisioning(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
@@ -84,9 +84,13 @@ func TestSAML_AnUnreadableDomainListRefusesProvisioning(t *testing.T) {
 	}
 	require.NotNil(t, token)
 	// Provisioning happens at the completion step, as samlSignIn follows it.
+	logs := captureLogs(t)
 	resp := h.rawGet(t, "/api/v1/auth/saml/complete", []*http.Cookie{token})
 	resp.Body.Close()
-	require.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+	// The same answer the OIDC callback gives: the login page's own message.
+	require.Equal(t, http.StatusSeeOther, resp.StatusCode)
+	require.Equal(t, "/login?error=internal_error", resp.Header.Get("Location"))
+	require.Contains(t, logs.String(), "level=ERROR")
 	_, exists := findUser(t, h, "sso@test.local")
 	require.False(t, exists, "no account is provisioned while the list cannot be read")
 }

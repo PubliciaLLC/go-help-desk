@@ -125,7 +125,6 @@ func TestOIDCCallback_RefusalLogIsBounded(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			pendingSSO(t, "S1", "the IdP's text is logged unbounded")
 			oh, cleanup := newOIDCHarness(t)
 			defer cleanup()
 			if tc.idp != nil {
@@ -180,7 +179,6 @@ func TestOIDCCallback_EveryRefusalLogsItsCode(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			pendingSSO(t, "S1", "OIDC logs no line, or no code, for this refusal")
 			oh, cleanup := newOIDCHarness(t)
 			defer cleanup()
 			logs := captureLogs(t)
@@ -202,7 +200,6 @@ func TestOIDCCallback_EveryRefusalLogsItsCode(t *testing.T) {
 // F14: a code the provider will not exchange is the provider refusing, not an
 // internal error. WARN, its own code, and the code in the log line.
 func TestOIDCCallback_InvalidGrantHasItsOwnCode(t *testing.T) {
-	pendingSSO(t, "MISC", "invalid_grant is an internal_error logged at ERROR")
 	oh, cleanup := newOIDCHarness(t)
 	defer cleanup()
 	oh.idp.tokenOverride = func(w http.ResponseWriter, _ *http.Request) {
@@ -253,13 +250,6 @@ func TestOIDCCallback_EmailVerifiedAsAString(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// A boolean is true today, and so is null (an absent claim is false);
-			// only a value of another type is an internal_error.
-			_, plain := tc.raw.(bool)
-			_, null := tc.raw.(json.RawMessage)
-			if !plain && !null {
-				pendingSSO(t, "MISC", "a string email_verified is an internal_error")
-			}
 			oh, cleanup := newOIDCHarness(t)
 			defer cleanup()
 			res := oh.login(t, fakeOIDCClaims{
@@ -278,23 +268,19 @@ func TestOIDCCallback_EmailVerifiedAsAString(t *testing.T) {
 // F13: azp and the authorization response's iss are checked when present.
 func TestOIDCCallback_ChecksAZPAndIssWhenPresent(t *testing.T) {
 	cases := []struct {
-		name    string
-		azp     string
-		iss     func(idp *fakeOIDC) string // "" = the parameter is absent
-		want    string                     // "" = signed in
-		pending bool
+		name string
+		azp  string
+		iss  func(idp *fakeOIDC) string // "" = the parameter is absent
+		want string                     // "" = signed in
 	}{
-		{"no azp and no iss", "", func(*fakeOIDC) string { return "" }, "", false},
-		{"azp is this client", "srv-test-client", func(*fakeOIDC) string { return "" }, "", false},
-		{"azp is another client", "other-app", func(*fakeOIDC) string { return "" }, codeWrongIssuer, true},
-		{"iss is the issuer", "", func(i *fakeOIDC) string { return i.issuer() }, "", false},
-		{"iss is another issuer", "", func(*fakeOIDC) string { return "https://evil.example" }, codeWrongIssuer, true},
+		{"no azp and no iss", "", func(*fakeOIDC) string { return "" }, ""},
+		{"azp is this client", "srv-test-client", func(*fakeOIDC) string { return "" }, ""},
+		{"azp is another client", "other-app", func(*fakeOIDC) string { return "" }, codeWrongIssuer},
+		{"iss is the issuer", "", func(i *fakeOIDC) string { return i.issuer() }, ""},
+		{"iss is another issuer", "", func(*fakeOIDC) string { return "https://evil.example" }, codeWrongIssuer},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.pending {
-				pendingSSO(t, "MISC", "azp and iss are not checked")
-			}
 			oh, cleanup := newOIDCHarness(t)
 			defer cleanup()
 			state, nonce, cookies := oh.startOIDCLoginFull(t, nil)
@@ -319,7 +305,6 @@ func TestOIDCCallback_ChecksAZPAndIssWhenPresent(t *testing.T) {
 // F12: ten minutes of "403 insufficient permissions" for a browser that has
 // only started a sign-in. A session with no user is unauthenticated.
 func TestOIDCPreLoginSession_AnswersUnauthorized(t *testing.T) {
-	pendingSSO(t, "MISC", "a pre-login session answers 403")
 	oh, cleanup := newOIDCHarness(t)
 	defer cleanup()
 	_, _, cookies := oh.startOIDCLoginFull(t, nil)
@@ -620,7 +605,6 @@ func TestPatchSettings_RequireSAMLWarnsThatOIDCStopsForNonAdministrators(t *test
 	})
 
 	t.Run("OIDC is live: the warning says so", func(t *testing.T) {
-		pendingSSO(t, "MISC", "Require SAML warns only when SAML is not loaded")
 		idp := tlsIdP(t)
 		require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
 			Enabled: true, IssuerURL: idp.issuer(), ClientID: idp.clientID, ClientSecret: idp.clientSecret,

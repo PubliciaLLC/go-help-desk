@@ -558,3 +558,31 @@ func TestSessionAuth_CarriesCleanupOnlyToTheActor(t *testing.T) {
 		require.Equal(t, restricted, got.CleanupOnly)
 	}
 }
+
+// A session that holds no user is not a sign-in. GET /oidc/login stores the
+// state, nonce and PKCE verifier in one, and so does a passkey sign-in's
+// challenge; for the ten minutes it lives it must answer as no session at all
+// (401), not as an actor with no role (403, "insufficient permissions").
+func TestSessionAuth_ASessionWithoutAUserIsNoActor(t *testing.T) {
+	cases := []struct {
+		name string
+		data auth.SessionData
+		want bool // an actor is attached
+	}{
+		{"state, nonce and verifier only", auth.SessionData{OIDCState: "s", OIDCNonce: "n", OIDCCodeVerifier: "v"}, false},
+		{"nothing at all", auth.SessionData{}, false},
+		{"a signed-in user", auth.SessionData{UserID: uuid.New(), Role: user.RoleStaff, MFAPassed: true}, true},
+		{"a user who owes a second factor", auth.SessionData{UserID: uuid.New(), Role: user.RoleStaff, PendingUntil: time.Now().Add(time.Hour)}, true},
+		// A signed-in browser that starts an OIDC re-authentication keeps its user.
+		{"a user in the middle of a re-authentication", auth.SessionData{UserID: uuid.New(), Role: user.RoleStaff, MFAPassed: true, ReauthRequested: true, OIDCState: "s"}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &stubStore{data: tc.data}
+			var got *Actor
+			h := SessionAuth(st)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = GetActor(r) }))
+			h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+			require.Equal(t, tc.want, got != nil)
+		})
+	}
+}
