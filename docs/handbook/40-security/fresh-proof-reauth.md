@@ -60,7 +60,7 @@ general ([[oidc]], [[saml]]); the settings that are step-up keys ([[settings-key
 |---|---|---|
 | `sessions` | `ProvedAt` is a field of the session payload (`auth.SessionData`), so it needs no column | [[data-identity-and-sessions#sessions]] |
 | `rate_limit_counters` | `POST /me/reauth` spends the `auth:change-password:<user id>` budget on a wrong password | [[data-instance-and-misc]] |
-| `settings` | `PATCH /admin/settings` asks for a proof when the body names one of the 28 step-up keys; `POST /me/reauth` reads `saml_enabled` | [[settings-keys]] |
+| `settings` | `PATCH /admin/settings` asks for a proof when the body names one of the 29 step-up keys; `POST /me/reauth` reads `saml_enabled` | [[settings-keys]] |
 
 ## Rules
 
@@ -170,7 +170,7 @@ general ([[oidc]], [[saml]]); the settings that are step-up keys ([[settings-key
     `reauth_required`, writing nothing, if the hook moved in between. `POST
     /admin/webhooks` also calls the rule in the handler, besides the route. (src: backend/internal/server/handler_admin_credentials.go#Server.handleUpdateWebhook) (src: backend/internal/server/handler_admin_credentials.go#webhookPatch.applyTo) (src: backend/internal/server/handler_admin_credentials.go#Server.handleCreateWebhook) (spec: DESIGN.md, section "Webhooks (C-08, DE-7, C-15)") (test: backend/internal/server/handler_webhook_session_only_test.go#TestWebhook_URLChangeAsksForFreshProof) (test: backend/internal/server/handler_webhook_session_only_test.go#TestWebhook_EnablingADisabledHookAsksForFreshProof) (test: backend/internal/server/handler_webhook_session_only_test.go#TestWebhook_CreateAsksForFreshProof) (test: backend/internal/server/handler_webhook_race_test.go#TestWebhookUpdate_IsBuiltOnTheLockedRow)
 14. `PATCH /admin/settings` asks when the body names any key whose writer is step-up
-    (`admin.StepUpKeys`: 28 of the 77 keys, two of them the write-only secrets
+    (`admin.StepUpKeys`: 29 of the 78 keys, two of them the write-only secrets
     `saml_key_pem` and `oidc_client_secret`). It asks after the `unknown_setting` and
     `readonly_setting` refusals and before any value is read, so nothing in the body,
     session-only keys included, is validated or written for a stale session. (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (src: backend/internal/domain/admin/settings.go#StepUpKeys) (test: backend/internal/server/handler_admin_settings_policy_test.go#TestSettingsPatch_StepUpKeysAsk)

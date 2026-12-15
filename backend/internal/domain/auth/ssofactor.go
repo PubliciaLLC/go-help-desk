@@ -23,6 +23,9 @@ import (
 // assertion simply is not passkey-grade, so they fall through to the local
 // passkey step after SSO.
 
+// What Entra sends in SAML is the method name under a namespace, not the bare
+// word (samlMethodNS); the bare word is accepted too.
+
 // samlAuthnMethodsAttr and samlMultipleAuthn are how Entra ID says, in a
 // SAML assertion, that the user completed MFA: the attribute holds
 // multipleauthn only then. For apps other than Salesforce the Entra
