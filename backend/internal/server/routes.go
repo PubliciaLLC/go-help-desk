@@ -42,6 +42,7 @@ func (s *Server) authRouter() *chi.Mux {
 
 	r.Get("/oidc/login", s.handleOIDCLogin)
 	r.Post("/saml/acs", s.handleSAMLACS)
+	r.Post("/saml/slo", s.handleSAMLSLO)
 	r.Get("/saml/metadata", s.handleSAMLMetadata)
 	r.Get("/saml/complete", s.handleSAMLComplete)
 

@@ -754,3 +754,64 @@ func TestSplit_TheNoticeCarriesTheGuestFlag(t *testing.T) {
 		})
 	}
 }
+
+// A guest create with copies: the domain now emits one create event that names
+// the guest as the requester notified as a guest. The splitter must put that flag
+// on the notice row, and the rendered notice must name /track and not a
+// signed-in ticket page. This passes before the domain fix by design: the domain
+// test is what proves the defect; this pins the end-to-end mail for the shape the
+// domain now emits.
+func TestSplit_GuestCreateWithCopiesSendsTheGuestNotice(t *testing.T) {
+	cases := []struct {
+		name  string
+		guest bool
+	}{
+		{"a guest requester", true},
+		{"a signed-in requester", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ev := notification.Event{
+				Type: notification.EventTicketCreated, TicketID: goldenTicketID, OccurredAt: time.Now(),
+				TrackingNumber: "GHD-2026-000010", Recipient: "walkin@example.com", GuestLink: tc.guest,
+				Kinds:             []notification.EventType{notification.EventTicketCreated},
+				CCAdded:           []uuid.UUID{uuid.New()},
+				CCNotifyRequester: true,
+				CCRequesterGuest:  tc.guest,
+			}
+			outbox := newFakeOutbox()
+			split := NewChangeSplitter(&recorder{}, outbox, nil, newFakeStaffUsers(), fakeStaffGroups{}, fakeStaffFollowers{}, noOverrides, quietLog())
+			ctx := context.WithValue(context.Background(), rowKey{}, uuid.New())
+			require.NoError(t, split.Dispatch(ctx, ev))
+
+			var notice notification.Event
+			n := 0
+			for _, row := range outbox.rows {
+				got, err := notification.DecodeEvent(row.event)
+				require.NoError(t, err)
+				if got.CCNotifyRequester {
+					notice = got
+					n++
+				}
+			}
+			require.Equal(t, 1, n, "one notice to the requester")
+			require.Equal(t, notification.EventTicketCCAdded, notice.Type)
+			require.Equal(t, tc.guest, notice.CCRequesterGuest)
+			require.False(t, notice.GuestLink, "the notice mints no link")
+			require.Empty(t, notice.GuestToken)
+
+			body := captureMessage(t, func(d *EmailDispatcher) error {
+				return d.Dispatch(context.Background(), notice)
+			}, nil)
+			if tc.guest {
+				require.Contains(t, body, "https://help.example.com/track")
+				require.Contains(t, body, "Use your original link")
+				require.NotContains(t, body, "/tickets/")
+				require.NotContains(t, body, "/g#")
+			} else {
+				require.Contains(t, body, "https://help.example.com/tickets/"+goldenTicketID.String())
+				require.NotContains(t, body, "/track")
+			}
+		})
+	}
+}

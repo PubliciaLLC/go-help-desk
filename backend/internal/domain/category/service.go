@@ -3,6 +3,7 @@ package category
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 	"unicode"
@@ -21,6 +22,15 @@ const MaxDescription = 500
 // difference, U+0085, Go already strips and the form strips as well.) Both sides
 // strip the same set, so a text the form accepts is not refused here for its length.
 func trimmable(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' }
+
+// checkSortOrder refuses a sort order the int32 column cannot hold, so it is a
+// 400 rather than a silent wraparound (#581).
+func checkSortOrder(kind string, n int) error {
+	if n < math.MinInt32 || n > math.MaxInt32 {
+		return fmt.Errorf("%s sort_order must be between %d and %d: %w", kind, math.MinInt32, math.MaxInt32, ErrValidation)
+	}
+	return nil
+}
 
 // checkName refuses an empty name, and one holding a NUL, which Postgres cannot store
 // (SQLSTATE 22021). The caller has trimmed it.
@@ -76,6 +86,9 @@ func (s *Service) CreateCategoryWithDescription(ctx context.Context, name, descr
 	if err := checkName("category", c.Name); err != nil {
 		return Category{}, err
 	}
+	if err := checkSortOrder("category", c.SortOrder); err != nil {
+		return Category{}, err
+	}
 	if err := s.store.CreateCategory(ctx, c); err != nil {
 		return Category{}, fmt.Errorf("creating category: %w", err)
 	}
@@ -87,6 +100,9 @@ func (s *Service) UpdateCategory(ctx context.Context, c Category, actor *uuid.UU
 	// handler reads back.
 	c.Name = strings.TrimSpace(c.Name)
 	if err := checkName("category", c.Name); err != nil {
+		return err
+	}
+	if err := checkSortOrder("category", c.SortOrder); err != nil {
 		return err
 	}
 	var err error
@@ -133,6 +149,9 @@ func (s *Service) CreateTypeWithDescription(ctx context.Context, categoryID uuid
 	if err := checkName("type", tp.Name); err != nil {
 		return Type{}, err
 	}
+	if err := checkSortOrder("type", tp.SortOrder); err != nil {
+		return Type{}, err
+	}
 	if err := s.store.CreateType(ctx, tp); err != nil {
 		return Type{}, fmt.Errorf("creating type: %w", err)
 	}
@@ -144,6 +163,9 @@ func (s *Service) UpdateType(ctx context.Context, tp Type, actor *uuid.UUID) err
 	// handler reads back.
 	tp.Name = strings.TrimSpace(tp.Name)
 	if err := checkName("type", tp.Name); err != nil {
+		return err
+	}
+	if err := checkSortOrder("type", tp.SortOrder); err != nil {
 		return err
 	}
 	var err error
@@ -189,6 +211,9 @@ func (s *Service) CreateItemWithDescription(ctx context.Context, typeID uuid.UUI
 	if err := checkName("item", it.Name); err != nil {
 		return Item{}, err
 	}
+	if err := checkSortOrder("item", it.SortOrder); err != nil {
+		return Item{}, err
+	}
 	if err := s.store.CreateItem(ctx, it); err != nil {
 		return Item{}, fmt.Errorf("creating item: %w", err)
 	}
@@ -200,6 +225,9 @@ func (s *Service) UpdateItem(ctx context.Context, it Item, actor *uuid.UUID) err
 	// handler reads back.
 	it.Name = strings.TrimSpace(it.Name)
 	if err := checkName("item", it.Name); err != nil {
+		return err
+	}
+	if err := checkSortOrder("item", it.SortOrder); err != nil {
 		return err
 	}
 	var err error

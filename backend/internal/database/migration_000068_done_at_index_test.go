@@ -16,9 +16,12 @@ const (
 
 // Migration 000068 adds the index the dashboard's volume trend reads its
 // resolved arm through (#675). Down, up, up again, verbatim, inside a
-// transaction that is rolled back.
+// transaction that is rolled back, on a database of its own: the down's DROP
+// INDEX takes an ACCESS EXCLUSIVE lock on tickets, which waits for any other
+// package's open transaction that has read the table, and holds the suite up
+// until the test times out (#682).
 func TestMigration068_TicketsDoneAtIndex(t *testing.T) {
-	db, closeDB := testutil.NewDB(t)
+	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
 	ctx := context.Background()
 	tx, err := db.SQL.BeginTx(ctx, nil)

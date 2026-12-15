@@ -52,6 +52,15 @@ func (f *fakeGroupStore) List(_ context.Context) ([]group.Group, error) {
 	}
 	return out, nil
 }
+func (f *fakeGroupStore) GroupNames(_ context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	out := map[uuid.UUID]string{}
+	for _, id := range ids {
+		if g, ok := f.groups[id]; ok {
+			out[id] = g.Name
+		}
+	}
+	return out, nil
+}
 func (f *fakeGroupStore) AddMember(_ context.Context, groupID, userID uuid.UUID) error {
 	f.members[groupID] = append(f.members[groupID], userID)
 	return nil
