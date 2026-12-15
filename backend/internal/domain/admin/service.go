@@ -766,15 +766,36 @@ func (s *Service) MCPConnectionRedirectHosts(ctx context.Context) (raw []byte, p
 	return raw, true, nil
 }
 
-// APIKeyMaxLifetimeYears is the longest a new API key may live, in years (1 to
-// 5), or APIKeyNoLimit (#450). Unset, unreadable or not one of those reads as
-// the default of 2: a damaged row must not quietly lift the cap.
+// APIKeyMaxLifetimeYears is the display form of ReadAPIKeyMaxLifetimeYears: the
+// limit, or the default when the read fails. Key creation reads the erroring
+// form.
 func (s *Service) APIKeyMaxLifetimeYears(ctx context.Context) int {
-	v, err := s.GetInt(ctx, KeyAPIKeyMaxLifetimeYears)
-	if err != nil || !ValidAPIKeyMaxLifetime(v) {
+	v, err := s.ReadAPIKeyMaxLifetimeYears(ctx)
+	if err != nil {
 		return APIKeyMaxLifetimeDefault
 	}
 	return v
+}
+
+// ReadAPIKeyMaxLifetimeYears is the longest a new API key may live, in years (1
+// to 5), or APIKeyNoLimit (#450), for the decision made when a key is created.
+// No row, a value that does not parse and one out of range read as the default
+// of 2, so a damaged row does not quietly lift the cap. A read that FAILS is an
+// error, never the default: that can be longer than the limit an administrator
+// set.
+func (s *Service) ReadAPIKeyMaxLifetimeYears(ctx context.Context) (int, error) {
+	raw, err := s.store.Get(ctx, KeyAPIKeyMaxLifetimeYears)
+	if errors.Is(err, ErrSettingNotFound) {
+		return APIKeyMaxLifetimeDefault, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("reading %s: %w", KeyAPIKeyMaxLifetimeYears, err)
+	}
+	var v int
+	if json.Unmarshal(raw, &v) != nil || !ValidAPIKeyMaxLifetime(v) {
+		return APIKeyMaxLifetimeDefault, nil
+	}
+	return v, nil
 }
 
 // AuditRetentionDays returns the audit-log retention window in days, or
@@ -1175,14 +1196,39 @@ func (s *Service) AutoAssignUserIDs(ctx context.Context) []uuid.UUID {
 // An unrecognised stored value falls back the same way rather than being
 // treated as "off", so a typo cannot silently disable scanning.
 func (s *Service) AttachmentScanPolicy(ctx context.Context, addrConfigured bool) attachment.ScanPolicy {
-	v, _ := s.GetString(ctx, KeyAttachmentScanPolicy)
+	p, err := s.ReadAttachmentScanPolicy(ctx, addrConfigured)
+	if err != nil {
+		// Display only: the derived default, as before the erroring reader
+		// existed, so the scan status keeps its branch. Uploads still refuse
+		// through ReadAttachmentScanPolicy.
+		if addrConfigured {
+			return attachment.ScanPolicyRequired
+		}
+		return attachment.ScanPolicyOff
+	}
+	return p
+}
+
+// ReadAttachmentScanPolicy is AttachmentScanPolicy for the decision made when
+// an upload is scanned. A read that FAILS is an error, never the derived
+// default: with no scanner address that default is "off", and a saved
+// "required" would then store the file unscanned.
+func (s *Service) ReadAttachmentScanPolicy(ctx context.Context, addrConfigured bool) (attachment.ScanPolicy, error) {
+	raw, err := s.store.Get(ctx, KeyAttachmentScanPolicy)
+	if err != nil && !errors.Is(err, ErrSettingNotFound) {
+		return "", fmt.Errorf("reading %s: %w", KeyAttachmentScanPolicy, err)
+	}
+	var v string
+	if err == nil {
+		_ = json.Unmarshal(raw, &v)
+	}
 	if attachment.ValidScanPolicy(v) {
-		return attachment.ScanPolicy(v)
+		return attachment.ScanPolicy(v), nil
 	}
 	if addrConfigured {
-		return attachment.ScanPolicyRequired
+		return attachment.ScanPolicyRequired, nil
 	}
-	return attachment.ScanPolicyOff
+	return attachment.ScanPolicyOff, nil
 }
 
 // AttachmentScanPolicyExplicit reports whether an administrator has saved a
@@ -1199,8 +1245,27 @@ func (s *Service) AttachmentScanPolicyExplicit(ctx context.Context) bool {
 // Follows the same shape as SAML and the rest: the environment sets what the
 // instance starts with, and a saved setting takes precedence.
 func (s *Service) AttachmentScanAddress(ctx context.Context) string {
-	v, _ := s.GetString(ctx, KeyAttachmentScanAddress)
-	return strings.TrimSpace(v)
+	v, _ := s.ReadAttachmentScanAddress(ctx)
+	return v
+}
+
+// ReadAttachmentScanAddress is AttachmentScanAddress for the decision made when
+// an upload is scanned. No row, and a value that is not a string, read as no
+// address (the environment's stands). A read that FAILS is an error: with no
+// address the default policy is off, so a fault must not store a file unscanned.
+func (s *Service) ReadAttachmentScanAddress(ctx context.Context) (string, error) {
+	raw, err := s.store.Get(ctx, KeyAttachmentScanAddress)
+	if errors.Is(err, ErrSettingNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("reading %s: %w", KeyAttachmentScanAddress, err)
+	}
+	var v string
+	if json.Unmarshal(raw, &v) != nil {
+		return "", nil
+	}
+	return strings.TrimSpace(v), nil
 }
 
 // DefaultAllowedTypes is what an instance accepts as an attachment when the

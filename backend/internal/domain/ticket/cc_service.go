@@ -560,17 +560,24 @@ func (s *Service) raiseCopiesAdded(ctx context.Context, ch *notification.Changes
 	ev := raiseOn(t, actor, time.Now())
 	ev.Kinds = []notification.EventType{notification.EventTicketCCAdded}
 	ev.CCAdded = added
-	if copyAddNotifiesRequester(t, actor) {
+	if notify, guest := requesterCopyNotice(t, actor); notify {
 		addr, err := s.requesterAddress(ctx, t)
 		if err != nil {
 			return err
 		}
 		ev.Recipient = addr
-		ev.CCNotifyRequester = true
-		ev.CCRequesterGuest = hasGuestRecipient(t)
+		ev.CCNotifyRequester, ev.CCRequesterGuest = true, guest
 	}
 	ch.Raise(ev)
 	return nil
+}
+
+// requesterCopyNotice is the notice an add of copies sends the requester, at
+// creation or later: whether they are told, and whether as a guest, who is sent
+// the request page rather than a sign-in link.
+func requesterCopyNotice(t Ticket, actor Actor) (notify, guest bool) {
+	notify = copyAddNotifiesRequester(t, actor)
+	return notify, notify && hasGuestRecipient(t)
 }
 
 // copyAddNotifiesRequester is whether an add of copies tells the requester: every
