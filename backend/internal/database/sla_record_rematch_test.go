@@ -44,7 +44,16 @@ type rematchFx struct {
 
 func newRematchFx(t *testing.T) *rematchFx {
 	t.Helper()
-	db, closeDB := testutil.NewDB(t)
+	return newRematchFxOn(t, testutil.NewDB)
+}
+
+// newRematchFxOn is newRematchFx on the database openDB gives. A test that runs
+// a down step on the real sla_records (its ALTER TABLE takes an ACCESS EXCLUSIVE
+// lock that waits for any other package's open transaction that has read the
+// table, #682) passes testutil.NewIsolatedDB.
+func newRematchFxOn(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())) *rematchFx {
+	t.Helper()
+	db, closeDB := openDB(t)
 	t.Cleanup(closeDB)
 	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	t.Cleanup(rollback)
@@ -338,9 +347,10 @@ func TestSLARecordSuperseded_BreachCandidatesAreASupersetForRestartedRecords(t *
 func durPtr(d time.Duration) *time.Duration { return &d }
 
 // Down then up round-trips. The down migration restores ticket_id as the
-// primary key, which it can only do by deleting the superseded history.
+// primary key, which it can only do by deleting the superseded history. On a
+// database of its own for the lock reason on newRematchFxOn.
 func TestMigration000043_DownThenUpRoundTrips(t *testing.T) {
-	f := newRematchFx(t)
+	f := newRematchFxOn(t, testutil.NewIsolatedDB)
 	tk := f.ticket(t, time.Hour, nil, 0)
 	p := f.policy(t, "p", 30, 120)
 	require.NoError(t, f.ss.CreateRecord(f.ctx, sla.Record{TicketID: tk.ID, PolicyID: p.ID}))
