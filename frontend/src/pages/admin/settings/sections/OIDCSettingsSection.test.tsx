@@ -49,7 +49,8 @@ describe('the OIDC settings form', () => {
     mockOIDC({ live: false })
     renderWithQuery(<OIDCSettingsSection />)
     expect(await screen.findByText(/not running/)).toBeTruthy()
-    expect(screen.getByText(/every hour/)).toBeTruthy()
+    expect(screen.getByText(/discovery document was refused/)).toBeTruthy()
+    expect(screen.getByText(/every eight hours at most/)).toBeTruthy()
   })
 
   it('says nothing about it when the provider is running', async () => {

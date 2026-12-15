@@ -104,12 +104,18 @@ func (s *Server) handleSaveOIDCConfig(w http.ResponseWriter, r *http.Request) {
 
 	// The stored redirect URL stays as it is, blank included: the default is
 	// computed from BASE_URL whenever the provider is built, and never stored.
+	// One exception: a stored value that IS today's default is the one an earlier
+	// release froze into the setting, and this save is where it is let go.
+	redirectURL := existing.RedirectURL
+	if redirectURL == s.cfg.BaseURL+oidcCallbackPath {
+		redirectURL = ""
+	}
 	cfg := auth.OIDCConfig{
 		Enabled:      body.Enabled,
 		IssuerURL:    body.IssuerURL,
 		ClientID:     body.ClientID,
 		ClientSecret: clientSecret,
-		RedirectURL:  existing.RedirectURL,
+		RedirectURL:  redirectURL,
 	}
 
 	// Refused outright rather than reachability-checked: see

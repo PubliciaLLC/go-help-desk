@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { revertEmailTemplate, securityWarningsQuery } from '@/api/admin'
+import { revertEmailTemplate, securityWarningsQuery, updateSettings } from '@/api/admin'
 import type { BrokenEmailTemplate } from '@/api/admin'
 import { extractError } from '@/api/client'
 import { ServerNoticeBar, type Notice } from '@/components/ServerNoticeBar'
@@ -439,17 +439,7 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
       severity: 'config',
       signature: `${oidcRedirect.stored}|${oidcRedirect.expected}`,
       title,
-      body: (
-        <>
-          <p className="font-semibold">{title}</p>
-          <p className="mt-1 [overflow-wrap:anywhere]">
-            A redirect URL was saved with the OIDC settings: <code className={CODE}>{oidcRedirect.stored}</code>.
-            This instance&apos;s address gives <code className={CODE}>{oidcRedirect.expected}</code>. If the
-            instance moved, sign-in sends people back to the old address. Register the new one at your
-            identity provider.
-          </p>
-        </>
-      ),
+      body: <OIDCRedirectNotice title={title} stored={oidcRedirect.stored} expected={oidcRedirect.expected} onCleared={() => void refetch()} />,
     })
   }
   if (samlRefresh) {
@@ -696,6 +686,39 @@ function BrokenTemplateNotice({ template, title, onReverted }: { template: Broke
         </a>
       </p>
       {revert.error && <p className="mt-1">Could not revert: {extractError(revert.error)}</p>}
+    </>
+  )
+}
+
+// Registering the new address at the identity provider changes nothing while the
+// stored one is still what sign-in sends. Clearing the stored one makes it the
+// address this instance gives, which is what the administrator then registers.
+// One click and no confirmation: the setting is blank again, as it was by default.
+function OIDCRedirectNotice({ title, stored, expected, onCleared }: { title: string; stored: string; expected: string; onCleared: () => void }) {
+  const clear = useMutation({
+    mutationFn: () => updateSettings({ oidc_redirect_url: '' }),
+    onSuccess: onCleared,
+  })
+  return (
+    <>
+      <p className="font-semibold">{title}</p>
+      <p className="mt-1 [overflow-wrap:anywhere]">
+        A redirect URL was saved with the OIDC settings: <code className={CODE}>{stored}</code>. Sign-in sends people
+        back to it. This instance&apos;s address gives <code className={CODE}>{expected}</code>. If the instance moved,
+        use this instance&apos;s address, then register <code className={CODE}>{expected}</code> at your identity
+        provider.
+      </p>
+      <p className="mt-2 flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          className="min-h-[44px] rounded-md border border-warning-border bg-card px-3 text-sm font-medium hover:bg-warning-soft disabled:opacity-50"
+          disabled={clear.isPending}
+          onClick={() => clear.mutate()}
+        >
+          Use this instance&apos;s address
+        </button>
+      </p>
+      {clear.error && <p className="mt-1">Could not clear it: {extractError(clear.error)}</p>}
     </>
   )
 }

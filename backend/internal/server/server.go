@@ -1360,11 +1360,29 @@ const maxOIDCRetrySkip = 7
 // (as InitOIDC does) and the next tries come after 0, 1, 3, then 7 sweeps, so a
 // provider that stays down is asked about once in eight hours, not every hour.
 // A provider that is loaded is not fetched again: its key set keeps itself fresh.
+// The sweep converges on "off" too: a provider still loaded while the saved settings
+// have OIDC off (another replica's save) is unloaded. A read that fails changes nothing.
 func (s *Server) RefreshOIDC(ctx context.Context) {
 	s.oidcReloadMu.Lock()
 	defer s.oidcReloadMu.Unlock()
-	cfg := s.adminSvc.GetOIDCConfig(ctx)
-	if !cfg.Enabled || !oidcConfigComplete(cfg) || s.oidcLiveNow(cfg) {
+	cfg, err := s.adminSvc.OIDCSettings(ctx)
+	if err != nil {
+		slog.Warn("OIDC sweep: the settings could not be read; keeping what runs", "error", err)
+		return
+	}
+	if !cfg.Enabled || !oidcConfigComplete(cfg) {
+		// Switched off (or emptied) on another replica: stop signing people in
+		// with what was loaded, as a save here would.
+		s.oidcMu.RLock()
+		loaded := s.oidcProvider != nil
+		s.oidcMu.RUnlock()
+		if loaded {
+			s.commitOIDCProvider(nil, cfg)
+			slog.Info("OIDC provider unloaded: the saved settings have it off")
+		}
+		return
+	}
+	if s.oidcLiveNow(cfg) {
 		return
 	}
 	s.oidcMu.Lock()

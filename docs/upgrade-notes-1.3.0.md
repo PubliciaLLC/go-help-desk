@@ -1689,15 +1689,19 @@ client. **Check these before you upgrade if you run OIDC.**
   issuer that is not what is running (another replica saved since, or the provider has not loaded the
   save yet) is `live: false`. `redirect_url` is now always the one in use.
 - **An issuer that was down comes back by itself.** The hourly tick that refreshes SAML metadata also
-  loads the saved OIDC settings while OIDC is enabled and not live. After a failed try it waits 1
-  tick, then 3, then 7 before the next (so about every eight hours at most). Nothing is fetched when OIDC is off or
-  already loaded.
+  loads the saved OIDC settings while OIDC is enabled and not live. After a failed try it tries again
+  on the next tick, then waits 1, then 3, then 7 ticks (so about every eight hours at most). Nothing is fetched when OIDC is off or
+  already loaded, and a provider still loaded after another replica switched OIDC off is unloaded by the same tick.
 - **The default redirect URL is no longer stored.** It is `BASE_URL` plus `/api/v1/auth/oidc/callback`,
   computed when the provider is built, so moving the instance moves it. A redirect URL already stored
   (by you, or by the first save of an earlier release, which stored the default) is used as it is:
   after you change `BASE_URL`, administrators see a banner ("The OIDC redirect URL is not this
-  instance's address", `oidc_redirect_url_differs`) naming both. Register the new address at your
-  provider; to clear the stored one, set `oidc_redirect_url` to an empty string in the settings.
+  instance's address", `oidc_redirect_url_differs`) naming both. Registering the new address at your
+  provider is not enough while the stored one is set: sign-in keeps sending the stored one. Press "Use this
+  instance's address" in the banner (or set `oidc_redirect_url` to an empty string in the settings), then
+  register the new address at your provider. Saving the OIDC settings also clears a stored redirect URL that
+  equals today's default, so an install whose default was frozen by an earlier release stops being frozen at
+  its next save.
 
 ### SAML and sign-in settings (#618, #619)
 

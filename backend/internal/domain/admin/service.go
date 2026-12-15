@@ -206,6 +206,35 @@ func (s *Service) GetOIDCConfig(ctx context.Context) auth.OIDCConfig {
 	}
 }
 
+// OIDCSettings is GetOIDCConfig for a caller that acts on "off": an unset
+// setting reads as its zero value, but a read that FAILS is an error, which
+// GetOIDCConfig cannot tell apart from unset. A sweep that mistook a database
+// hiccup for "OIDC is switched off" would unload a working provider.
+func (s *Service) OIDCSettings(ctx context.Context) (auth.OIDCConfig, error) {
+	all, err := s.store.List(ctx)
+	if err != nil {
+		return auth.OIDCConfig{}, fmt.Errorf("reading the OIDC settings: %w", err)
+	}
+	str := func(key string) string {
+		var v string
+		if raw, ok := all[key]; ok && json.Unmarshal(raw, &v) == nil {
+			return v
+		}
+		return ""
+	}
+	var enabled bool
+	if raw, ok := all[KeyOIDCEnabled]; ok {
+		_ = json.Unmarshal(raw, &enabled)
+	}
+	return auth.OIDCConfig{
+		Enabled:      enabled,
+		IssuerURL:    str(KeyOIDCIssuerURL),
+		ClientID:     str(KeyOIDCClientID),
+		ClientSecret: str(KeyOIDCClientSecret),
+		RedirectURL:  str(KeyOIDCRedirectURL),
+	}, nil
+}
+
 // SAMLConfigured returns true when the IdP metadata (a URL or XML), the
 // certificate and the key are all non-empty.
 func (s *Service) SAMLConfigured(ctx context.Context) bool {

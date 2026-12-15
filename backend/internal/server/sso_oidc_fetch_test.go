@@ -274,3 +274,77 @@ func TestSaveOIDCConfig_RefusalBodiesAreFixed(t *testing.T) {
 	require.Equal(t, codeInvalidOIDCConfig, out.Error.Code)
 	require.Contains(t, out.Error.Message, "nothing was saved")
 }
+
+// Review F1. A 1.2 or beta install that ever saved OIDC has the default redirect
+// URL frozen in the setting (the old PUT filled it in). A save now stores the
+// default as blank, so the install stops being frozen without anyone knowing.
+func TestSaveOIDCConfig_UnfreezesAStoredRedirectURLThatIsTheDefault(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	sess := adminSession(t, h)
+	idp := tlsIdP(t)
+
+	computed := h.cfgBaseURL() + "/api/v1/auth/oidc/callback"
+	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
+		Enabled: true, IssuerURL: idp.issuer(), ClientID: idp.clientID, ClientSecret: idp.clientSecret, RedirectURL: computed,
+	}))
+
+	res, body := putOIDC(t, sess, idp.issuer(), true)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
+	require.Empty(t, h.adminSvc.GetOIDCConfig(ctx).RedirectURL, "the frozen default is gone")
+	require.Equal(t, true, adminGet(t, sess, oidcAdminPath)["live"])
+}
+
+// Review F1, the remedy the banner gives. Clearing the stored redirect URL
+// (PATCH oidc_redirect_url "") is what moves sign-in to this instance's address
+// and what clears the warning; registering the new address at the identity
+// provider alone changes nothing.
+func TestPatchSettings_ClearingAStaleRedirectURLFixesIt(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	sess := adminSession(t, h)
+	idp := liveOIDC(t, h, sess)
+
+	stale := "https://old.example.test/api/v1/auth/oidc/callback"
+	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
+		Enabled: true, IssuerURL: idp.issuer(), ClientID: idp.clientID, ClientSecret: idp.clientSecret, RedirectURL: stale,
+	}))
+	require.NoError(t, h.srv.InitOIDC(ctx))
+	require.Contains(t, adminGet(t, sess, securityWarningsPath), warnOIDCRedirectURL)
+
+	res, body := sess.send(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{"oidc_redirect_url": ""})
+	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+
+	require.NotContains(t, adminGet(t, sess, securityWarningsPath), warnOIDCRedirectURL)
+	require.Equal(t, true, adminGet(t, sess, oidcAdminPath)["live"])
+	login := h.rawGet(t, "/api/v1/auth/oidc/login", nil)
+	login.Body.Close()
+	loc, err := url.Parse(login.Header.Get("Location"))
+	require.NoError(t, err)
+	require.Equal(t, h.cfgBaseURL()+"/api/v1/auth/oidc/callback", loc.Query().Get("redirect_uri"))
+}
+
+// Review F2. An administrator who switches OIDC off on one replica (the identity
+// provider was compromised, say) must not leave the others signing people in
+// until they restart: the sweep converges on "off" as it does on a new issuer.
+func TestOIDCSweep_UnloadsAProviderThatWasSwitchedOffElsewhere(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	sess := adminSession(t, h)
+	idp := liveOIDC(t, h, sess)
+
+	// Another replica's save: the store changes, this process is not told.
+	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
+		Enabled: false, IssuerURL: idp.issuer(), ClientID: idp.clientID, ClientSecret: idp.clientSecret,
+	}))
+	require.True(t, h.srv.OIDCReachableForTest(), "precondition: this replica still runs it")
+
+	h.srv.RefreshSSO(ctx)
+	require.False(t, h.srv.OIDCReachableForTest(), "the sweep unloaded it")
+	res := h.rawGet(t, "/api/v1/auth/oidc/login", nil)
+	res.Body.Close()
+	require.NotEqual(t, http.StatusFound, res.StatusCode, "sign-in through it has stopped")
+}

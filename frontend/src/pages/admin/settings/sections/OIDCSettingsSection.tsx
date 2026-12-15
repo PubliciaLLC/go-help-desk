@@ -93,8 +93,9 @@ function OIDCSection() {
 
       {configured && enabled && oidc?.live === false && (
         <p role="status" className="text-sm text-warning-fg">
-          The saved configuration is not running: the identity provider did not answer, so nobody can
-          sign in with OIDC. It is tried again every hour, and again when you save.
+          The saved configuration is not running, so nobody can sign in with OIDC. The identity provider
+          did not answer, or its discovery document was refused. Saving tries again now; so does the
+          server, at first every hour, then less often (about every eight hours at most).
         </p>
       )}
 
