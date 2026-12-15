@@ -560,3 +560,20 @@ func TestEmailTemplatesHTML_ANameAlreadyLongMakesTheNoticeAppear(t *testing.T) {
 	w := h.tmplWarnings(t)
 	require.NotEmpty(t, w.Email.BrokenTemplates, "renaming the site to something long shows the notice at once")
 }
+
+// #584: a header written straight to the database, past the save's checks, is
+// reported once and is not executed by the size checks that every save runs.
+func TestEmailTemplatesHTML_AHostileStoredHeaderIsListedOnceAndNotExecuted(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	h.seedStaleHTML(t, "_header", "", "", `{{printf "%0200000d" 1}}`)
+
+	w := h.tmplWarnings(t)
+	require.Len(t, w.Email.BrokenTemplates, 1)
+	require.Equal(t, "_header", w.Email.BrokenTemplates[0].Name)
+	require.Contains(t, w.Email.BrokenTemplates[0].Reason, "printf is not allowed")
+
+	def := h.getTemplate(t, "ticket_created")
+	code, b := h.putTemplateHTML(t, "ticket_created", def.DefaultSubject, def.DefaultBody, `<a href="{{.TicketURL}}">x</a>`)
+	require.Equal(t, http.StatusOK, code, string(b))
+}

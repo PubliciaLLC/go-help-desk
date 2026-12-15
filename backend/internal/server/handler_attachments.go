@@ -1629,8 +1629,18 @@ func rfc5987(s string) string {
 // downloading its signature database and the application is already serving.
 func (s *Server) scanUpload(w http.ResponseWriter, r *http.Request, data []byte, filename string, ticketID uuid.UUID) (string, bool) {
 	ctx := r.Context()
-	sc := s.scanner(ctx)
-	policy := s.adminSvc.AttachmentScanPolicy(ctx, sc.Configured())
+	sc, err := s.scanner(ctx)
+	if err != nil {
+		// Nothing is stored yet. With no address the policy is off, so a read
+		// that fails must refuse the upload, not store it unscanned.
+		handleError(w, err)
+		return "", false
+	}
+	policy, err := s.adminSvc.ReadAttachmentScanPolicy(ctx, sc.Configured())
+	if err != nil {
+		handleError(w, err)
+		return "", false
+	}
 	if policy == antivirus.PolicyOff {
 		return "", true
 	}

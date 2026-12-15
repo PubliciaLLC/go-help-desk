@@ -41,6 +41,8 @@ func main() {
 	summary := flag.String("summary", "", "file to append a markdown summary to; set to $GITHUB_STEP_SUMMARY in CI")
 	writeMap := flag.Bool("write-source-map", false, "regenerate _meta/source-map.md from code_sources before checking")
 	writeBoard := flag.Bool("write-status-board", false, "regenerate _meta/status-board.md from the notes before checking")
+	writeTOC := flag.Bool("write-toc", false, "regenerate toc.md (table of contents) from home and the maps of content before checking")
+	writeIndex := flag.Bool("write-index", false, "regenerate index.md from titles, aliases, the glossary and the index sources before checking")
 	importDir := flag.String("import-shots", "", "import a screenshot capture run (its manifest.txt, png/ and source.txt) into the vault's assets/screenshots, then exit")
 	flag.Parse()
 
@@ -68,7 +70,7 @@ func main() {
 		os.Exit(2)
 	}
 	rep, err := run(Options{Root: *root, Repo: *repoDir, Base: *base, Head: *head, Errors: cats,
-		ChangedFrom: *changed, WriteSourceMap: *writeMap, WriteStatusBoard: *writeBoard})
+		ChangedFrom: *changed, WriteSourceMap: *writeMap, WriteTOC: *writeTOC, WriteIndex: *writeIndex, WriteStatusBoard: *writeBoard})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "handbookcheck:", err)
 		os.Exit(2)

@@ -4,18 +4,30 @@ type: note
 area: operations
 owner_area: ops
 status: draft
-verified_at: 77ea943e4f5d8972c9df203dafea4d00cc39ee6a
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/cmd/server/main.go
+  - backend/cmd/server/secrets.go
+  - backend/cmd/server/secrets_key_test.go
+  - backend/internal/atrest/atrest.go
+  - backend/internal/config/config.go
   - backend/internal/database/migrate.go
   - backend/internal/database/migrations/**
+  - backend/internal/database/migrate_report_test.go
   - backend/internal/database/migrate_older_source_test.go
-  - backend/cmd/server/secrets.go
+  - backend/internal/database/service_account_migration_down_test.go
+  - backend/internal/database/atreststore/ops.go
+  - backend/internal/database/atreststore/open.go
+  - backend/internal/database/atreststore/unseal.go
+  - backend/internal/database/atreststore/unseal_test.go
+  - backend/internal/testutil/dbenv/dbenv.go
+  - docker/docker-compose.yml
   - docs/upgrade-notes-1.3.0.md
 design_sections:
   - What an existing install or script sees
-migrations: ["000072", "000075", "000076", "000077", "000078"]
+  - Secrets at rest (1.3.0)
+migrations: ["000028", "000036", "000039", "000052", "000053", "000072", "000073", "000075", "000076", "000077", "000078", "000079", "000080", "000081"]
 openapi_tags: []
 aliases: [upgrade, rollback, upgrading, rolling back]
 ---
@@ -26,70 +38,135 @@ does the forward work itself: it applies every pending migration at start and sa
 rollback is manual, is done with the `down` files of the newer release, and discards the data that
 only the newer release has. The step-by-step text for the 1.2 to 1.3 move is in
 `docs/upgrade-notes-1.3.0.md`, which is the authority for that release. This note states the general
-procedure and what the code does; it does not repeat the notes.
+procedure and what the code does, so that a team can rebuild both the start behaviour and the
+rollback; it does not repeat the notes' release text.
 
 **Spec:** `DESIGN.md` has no section on the upgrade or the rollback procedure. Its section "What an
-existing install or script sees" lists what the API hardening changes for an existing install. The
-procedure is in `docs/upgrade-notes-1.3.0.md`. DESIGN.md wins on conflict.
+existing install or script sees" lists what the API hardening changes for an existing install, and its
+section "Secrets at rest (1.3.0)" describes the three secrets commands, `server unseal-secrets` among
+them as "the rollback path". The procedure is in `docs/upgrade-notes-1.3.0.md`. DESIGN.md wins on
+conflict.
 
 ## Scope
 
-In: what the server does at start for an existing database; the migration log line; the order of
-the steps an operator follows; the manual rollback and what it discards.
+In: what the server does at start for an existing database; the migration log line; the order of the
+steps an operator follows; the manual rollback, what each newest `down` file does, and what the
+rollback discards.
 
-Out: the content of each release's changes ([[upgrade-and-rollback]] points to the upgrade notes; the
-changes are in the notes themselves); the migrations' SQL ([[migration-history]]); the procedure for
-adding a migration ([[schema-changes]]); the Compose file ([[docker-and-compose]]).
+Out: the content of each release's changes (the upgrade notes themselves); the migrations' SQL and
+the tables they make ([[migration-history]], [[erd-overview]]); the procedure for adding a migration,
+and the mechanics of how golang-migrate runs a file ([[schema-changes]]); the Compose file
+([[docker-and-compose]]); the command line of the secrets commands ([[cli-subcommands]]); what the
+sealing does to each secret ([[secrets-and-crypto]], [[pkg-atrest]]); the copy recipient feature whose
+tables migration 000079 makes ([[copy-recipients]]); the screen an upgraded administrator meets first
+([[post-upgrade-wizard]]); the steps that cut a release ([[release-process]]).
 
 ## Concepts
 
 - **Upgrade**: start a newer image against an existing database. The server migrates on start.
-- **Rollback**: run the `down` files of the newer release, newest first, and start an older image. The server never does this itself.
-- **Schema version**: the number in `schema_migrations`. A 1.2.x database is at 21 (the upgrade notes say 1.2.x ends at migration 000021).
+- **Rollback**: run the `down` files of the newer release, newest first, and start an older release. The server never does this itself.
+- **Schema version**: the number in `schema_migrations`. A 1.2.x database is at 21 (the upgrade notes say 1.2.x ends at migration 000021). The newest migration of 1.3.0 is 000081.
 - **Breaking change**: a change to the API or to what a script sees, listed in the upgrade notes before the procedure. The notes say to check scripts against them before the upgrade.
+- **Sealed secret**: a stored secret in the form `enc:v1:<key id>:<ciphertext>`, made under a key derived from `SESSION_SECRET`. Migration 000078 added the check table; the first start seals the values already stored. A rollback past 000078 needs them back in plaintext.
+- **Fence**: the check that the three secrets commands make before they change anything. They refuse while another connection named `go-help-desk` is open to the database. The server names its connections that, and the commands name theirs `go-help-desk-cli`. (src: backend/internal/database/atreststore/ops.go#begin) (src: backend/internal/database/atreststore/ops.go#serverAppName) (src: backend/cmd/server/secrets.go#secretsCommand)
 
 ## Data
 
 | Table | Role here | Data note |
 |---|---|---|
 | `schema_migrations` | version and dirty flag, read by the runner and by the rollback steps | [[migration-history]] |
+| `secret_key_check` | single row, made by 000078; its presence and key id decide whether a start may carry on; `unseal-secrets` deletes the row and the 000078 down drops the table | [[data-instance-and-misc]] |
 | every table | changed by the migrations between the two versions | [[erd-overview]] |
 
 ## Rules
 
-1. The server applies every pending up migration before it opens the database pool and before it listens. A failure stops the start with `running migrations:` followed by the error. (src: backend/cmd/server/main.go#run)
-2. After a successful run the server logs one line through `Migration.String`, with `from` and `to` fields. (src: backend/cmd/server/main.go#run) (src: backend/internal/database/migrate.go#Migration.String)
-3. The log line reads `database migrated from F to T` when the call applied migrations, and `database schema at V, no migrations needed` when it did not. (src: backend/internal/database/migrate.go#Migration.String) (test: backend/internal/database/migrate_report_test.go#TestMigrateReport_SaysWhatRan)
-4. When six replicas start at once on a database at version 21, exactly one reports `from` 21, and the others report `from` equal to `to`. (src: backend/internal/database/migrate.go#MigrateReport) (test: backend/internal/database/migrate_report_test.go#TestMigrateReport_OnlyTheReplicaThatMigratedSaysSo)
-5. A database that was never migrated reports `from 0` and the newest version as `to`. (test: backend/internal/database/migrate_report_test.go#TestMigrateReport_NewDatabaseStartsFromZero)
-6. A dirty database is refused. (test: backend/internal/database/migrate_report_test.go#TestMigrateReport_RefusesADirtyDatabase)
-7. The server runs only the up direction. Migrations are forward-only as far as the server is concerned, and no command runs a down file. (src: backend/internal/database/migrate.go#MigrateReport) (src: backend/cmd/server/main.go#main)
-8. A build refuses a database whose recorded version is above the newest up file it embeds. The check runs before any migration is applied, and the start stops with the error `database is at schema N, newer than the M this build knows: refusing to start on a schema from a newer release`. So an older image cannot start on a schema it does not know. (src: backend/internal/database/migrate.go#migrateReport) (src: backend/internal/database/migrate.go#latestVersion) (test: backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceRefusesNewerSchema)
-9. The 000078 down file refuses to run while any stored secret is sealed, so a rollback past 000078 must first run `unseal-secrets --confirm` with the 1.3.0 image and the `SESSION_SECRET` in use. The upgrade notes give this as step 0 of the rollback procedure. (src: backend/internal/database/migrations/000078_secrets_at_rest.down.sql:10) (src: backend/cmd/server/secrets.go#unsealSecrets) (doc: docs/upgrade-notes-1.3.0.md, section "Procedure")
+### What the server does at start
+
+1. The start order that matters to an upgrade is: load the configuration, install the logger, derive the at-rest key from `SESSION_SECRET`, apply the pending migrations, open the database pool, then run the secrets check (`atreststore.Open`). The key is derived first because it touches no database. A `SESSION_SECRET` shorter than 32 stops the start with the schema as it was, and the error reads `deriving secrets key: SESSION_SECRET must be at least 32 characters`. The length is measured with Go `len`, which counts bytes. The configuration loader requires only that the variable be set. (src: backend/internal/config/config.go#Config.SessionSecret) (src: backend/cmd/server/main.go#run) (src: backend/cmd/server/main.go#secretsKey) (src: backend/internal/atrest/atrest.go#DeriveKey) (test: backend/cmd/server/secrets_key_test.go#TestSecretsKey_MinimumLength) (test: backend/cmd/server/secrets_key_test.go#TestRun_ShortSessionSecretRefusesBeforeMigrating)
+2. The server applies every pending up migration before it opens the database pool and before it listens. A failure stops the start with `running migrations:` followed by the error. (src: backend/cmd/server/main.go#run)
+3. After a successful run the server logs one line through `Migration.String`, with `from` and `to` attributes. (src: backend/cmd/server/main.go#run) (src: backend/internal/database/migrate.go#Migration.String)
+4. The log line reads `database migrated from F to T` when the call applied migrations, and `database schema at V, no migrations needed` when it did not. (src: backend/internal/database/migrate.go#Migration.String) (test: backend/internal/database/migrate_report_test.go#TestMigrateReport_SaysWhatRan)
+5. When six replicas start at once on a database at version 21, exactly one reports `from` 21, and the others report `from` equal to `to`. (src: backend/internal/database/migrate.go#migrateReport) (test: backend/internal/database/migrate_report_test.go#TestMigrateReport_OnlyTheReplicaThatMigratedSaysSo)
+6. A database that was never migrated reports `from 0` and the newest version as `to`. (test: backend/internal/database/migrate_report_test.go#TestMigrateReport_NewDatabaseStartsFromZero)
+7. A dirty database is refused: golang-migrate's `Up` returns `Dirty database version N. Fix and force version.`, and `run` puts `running migrations:` in front. The test requires the word `dirty` in the error and no `running migrations` in the report's own text. (src: backend/internal/database/migrate.go#migrateReport) (test: backend/internal/database/migrate_report_test.go#TestMigrateReport_RefusesADirtyDatabase)
+8. The server runs only the up direction. Migrations are forward-only as far as the server is concerned, and no command runs a down file. (src: backend/internal/database/migrate.go#MigrateReport) (src: backend/cmd/server/main.go#main)
+9. A build refuses a database whose recorded version is above the newest up file it embeds. The check runs before any migration is applied, and the start stops with the error `database is at schema N, newer than the M this build knows: refusing to start on a schema from a newer release`. So an older image cannot start on a schema it does not know. The test builds the older source from the embedded files up to 80 and a database at 81, and requires both numbers in the error. (src: backend/internal/database/migrate.go#migrateReport) (src: backend/internal/database/migrate.go#latestVersion) (test: backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceRefusesNewerSchema)
+10. The first 1.3.0 start, after the migrations and with the pool open, runs `atreststore.Open` in one transaction under an advisory lock. With no `secret_key_check` row it writes the row (the canary) and seals every secret still stored in plaintext: the five write-only settings (`saml_key_pem`, `oidc_client_secret` and the three reputation keys), each webhook's signing secret, and each account's TOTP secret. It logs `secrets at rest: key check written` with `key_id`, and `secrets at rest: stored secrets sealed` with `count` when it sealed anything, and writes a `secrets_sealed` audit entry through the system door. When the check row names another key and no stored value is sealed under it, the start re-keys the row and logs the warning `stored secrets key changed; no stored secrets were affected`. When a value is sealed under another key, or the canary does not open, the start stops and writes nothing. A start that finds sealed values it cannot read logs the warning `secrets at rest: stored secrets cannot be read and read as unset`. (src: backend/cmd/server/main.go#run) (src: backend/internal/database/atreststore/open.go#Open) (src: backend/internal/database/atreststore/open.go#allLocations) (src: backend/internal/domain/admin/settings.go#SecretKeys) (test: backend/internal/database/atreststore/open_test.go#TestOpen_FirstStartWritesCanaryAndSealsEveryLocation) (test: backend/internal/database/atreststore/open_test.go#TestOpen_WrongKeyRefusesAndWritesNothing) (test: backend/internal/database/atreststore/open_test.go#TestOpen_WrongKeyWithNothingSealedRekeysCanary) (test: backend/internal/database/atreststore/open_test.go#TestOpen_SealingWritesAnAuditEntry) (method: `grep -n "secret(" backend/internal/domain/admin/settings.go` finds five write-only settings: `saml_key_pem`, `oidc_client_secret` and three reputation keys.)
+
+### The numbers at `verified_at`
+
+11. The migrations directory holds 80 up files and 80 down files, with the same 80 numbers, from 000001 to 000081 and with no file numbered 000048. A 1.2.x database at 21 therefore has 59 up files to apply, the numbers 000022 to 000081 without 000048, and a rollback has 59 down files to run. The log line for that upgrade reads `database migrated from 21 to 81`. (src: backend/internal/database/migrate.go#MigrationFiles) (method: `ls backend/internal/database/migrations/*.up.sql | wc -l` gives 80, the same for `*.down.sql`; the number prefixes above 21 counted by a script give 59; `ls | grep -c 000048` gives 0.)
+12. Six down files do nothing to the schema: 000039, 000052, 000053, 000072 and 000080 each run `SELECT 1;`, and 000028 holds only a comment. So a rollback does not restore what those six up files changed or deleted. (src: backend/internal/database/migrations/000039_drop_orphaned_field_assignments.down.sql:2) (src: backend/internal/database/migrations/000052_staff_email_off_on_upgrade.down.sql:7) (src: backend/internal/database/migrations/000053_unassign_deleted_assignees.down.sql:6) (src: backend/internal/database/migrations/000072_api_keys_owner_cleanup.down.sql:5) (src: backend/internal/database/migrations/000080_retired_beta_keys.down.sql:5) (method: for each `*.down.sql`, strip `--` comment lines and blanks; six files leave nothing or `SELECT 1;`: 000028, 000039, 000052, 000053, 000072, 000080.)
 
 ## Edge cases
 
-1. A database at version 21 with no 1.3.0 activity, started on 1.3.0: applies migrations 22 to 81 and logs `from 21 to 81`. The test checks the newest embedded version, not the number 81. (test: backend/internal/database/migrate_report_test.go#TestMigrateReport_SaysWhatRan)
+1. A database at version 21 with no 1.3.0 activity, started on 1.3.0: applies the 59 up files and logs `from 21 to 81`. The test checks the newest embedded version, not the number 81. (test: backend/internal/database/migrate_report_test.go#TestMigrateReport_SaysWhatRan)
 2. A restart on a current database: logs `no migrations needed`. (test: backend/internal/database/migrate_report_test.go#TestMigrateReport_SaysWhatRan)
 3. A failed migration: `run` returns `running migrations:` and the server does not start. The upgrade notes say a failed migration can leave the database marked dirty, and tell the operator to restore the backup rather than continue. (src: backend/cmd/server/main.go#run) (doc: docs/upgrade-notes-1.3.0.md, section "Procedure")
-4. A 1.3.0 beta database that saw different numbers for the same features: the runner does not reapply lower numbers, and the upgrade notes say such a database must be rebuilt. (src: backend/internal/database/migrate.go#MigrateReport) (doc: docs/upgrade-notes-1.3.0.md, section "Migrations")
+4. A 1.3.0 beta database that saw different numbers for the same features: the runner reads only the files above the recorded version (the source's `Next` of that version, in golang-migrate v4.19.1, which was read for this note), so a file with a lower number than the recorded version is never applied and the database is not told. The upgrade notes say such a database must be rebuilt or restored. No test starts the runner on a database recorded above a file that was never applied. (src: backend/internal/database/migrate.go#migrateReport) (doc: docs/upgrade-notes-1.3.0.md, section "Migrations")
 
-> [!question] No test pins edge case 4. It depends on golang-migrate's rule for versions below the recorded one, which this note did not read.
+> [!question] No test pins this.
+
+5. The beta renumbering of the TOTP step migration is the case in point. The git history of the beta branch shows `000078_totp_last_step` committed on 2026-12-06 (`1ef44a1a`), renumbered to `000077_totp_last_step` the same day (`3547b513`), and `000078_secrets_at_rest` added on 2026-12-07 (`f214aec8`). A beta database that ran the file under 000078 records 78. On it the runner reads from 79 and never applies `000078_secrets_at_rest`, so `secret_key_check` is never made; the secrets check then reads that table, `open` returns the read error as `reading secret key check: ...` (it treats only `sql.ErrNoRows` as an absent row), and the start stops with `checking secrets at rest: ...`. A database that was built from the files as they now stand is not affected. The consequence for a database recorded at 78 under the old file is read from the runner and from `open`; no test builds such a database. (src: backend/internal/database/migrate.go#migrateReport) (src: backend/internal/database/atreststore/open.go#open) (method: `git log --format='%h %ad %s' --name-status` over `backend/internal/database/migrations/*totp_last_step*` and `000078*` on the beta branch.)
+
+> [!question] No test pins this.
+
+6. A start with a `SESSION_SECRET` that opens none of the stored secrets, after the migrations ran: the secrets check refuses with a message that names the two key ids (`stored key id`, `this SESSION_SECRET's key id`) and the commands `server rotate-secrets` and `server adopt-secrets-key`, and writes nothing. The migrations are already applied by then, because the check runs after them. (src: backend/internal/database/atreststore/open.go#mismatchError) (test: backend/internal/database/atreststore/open_test.go#TestOpen_RefusalMessageNamesTheCommandsAndNoSecret)
+7. An older image started on a newer schema: refused by rule 9, before it changes anything. (test: backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceRefusesNewerSchema)
+8. The same older build starts on its own schema, and a second start succeeds. (test: backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceAcceptsItsOwnSchema)
 
 ## Procedure (from the upgrade notes)
 
 The upgrade notes are the authority for each release's steps. The checker does not read these as citations; each step names its source.
 
-10. The upgrade notes give the order of an upgrade: check `BASE_URL`, take a backup while keeping `SESSION_SECRET` safe apart from it, check scripts against the breaking changes, set staff email and SLA alerts, start the new version, then follow the after-start steps. (doc: docs/upgrade-notes-1.3.0.md, section "Upgrade steps") (doc: docs/upgrade-notes-1.3.0.md, section "Secrets at rest: back up `SESSION_SECRET`, and changing it now needs a command (new in 1.3.0)")
-11. The upgrade notes say 1.2.x ends at migration 000021, and that there is no migration 000048. (doc: docs/upgrade-notes-1.3.0.md, section "Migrations") The numbering check is in [[schema-changes]].
-12. The rollback is a manual procedure. It needs a checkout of the newer release, because the `down` files live in `backend/internal/database/migrations`, and the upgrade notes say the release is deployed from an image, so a checkout may not exist. (doc: docs/upgrade-notes-1.3.0.md, section "Procedure")
-13. The rollback procedure stops the app, writes a `pg_dump` backup, runs the down files newest first in one transaction each, sets `schema_migrations` to version 21 with `dirty` false, and then checks out 1.2.0 with Postgres bound to loopback. (doc: docs/upgrade-notes-1.3.0.md, section "Procedure") The down files run from the newest down to 000022; files numbered 21 or lower are not run. The procedure has two guards: it refuses when the database version is above the checkout's newest file, and when `schema_migrations.dirty` is true. Its step 3 checks that Postgres is bound to `127.0.0.1` only, and warns not to use a Compose override file for it. Five migrations have a down file that does nothing: 000039, 000052, 000053 and 000072 run `SELECT 1;`, and 000028 has no statement at all. (src: backend/internal/database/migrations/000039_drop_orphaned_field_assignments.down.sql:2) (src: backend/internal/database/migrations/000052_staff_email_off_on_upgrade.down.sql:7) (src: backend/internal/database/migrations/000053_unassign_deleted_assignees.down.sql:6) (src: backend/internal/database/migrations/000072_api_keys_owner_cleanup.down.sql:5) (test: backend/internal/database/service_account_migration_down_test.go#TestMigrationDownChain_CompletesWithOAuthCreatedTickets)
-14. Version 1.2.0 is started with `docker compose up -d --build`, which builds it from source. It needs a `JWT_SECRET` of at least 32 bytes in `docker/.env`, because the generated JWT key is stored in `instance_secrets` (created by migration 000036), which the rollback drops. (src: backend/internal/database/migrations/000036_instance_secrets.up.sql:4) (doc: docs/upgrade-notes-1.3.0.md, section "Procedure")
-15. The pre-upgrade steps of the upgrade notes go beyond `BASE_URL` and the backup: stop every 1.2 replica before the first 1.3.0 one starts, administrators who sign in only through single sign-on add a factor first, and the pre-upgrade key query is run. The two migrations that need every old instance stopped first are 000055 and 000056, and 000073 needs the same care (stop every 1.2 replica before migrating). (doc: docs/upgrade-notes-1.3.0.md, section "Upgrade steps") (doc: docs/upgrade-notes-1.3.0.md, section "Migrations")
-16. The rollback discards data that only 1.3.0 keeps, listed release by release in the upgrade notes. Each item says what is lost and whether re-upgrading restores it. (doc: docs/upgrade-notes-1.3.0.md, section "What you lose")
-17. The rollback does not restore the API keys that migration 000072 deleted, and it discards the audit provenance: the 000075 down file drops the three provenance columns (`via`, `credential_kind`, `credential_id`), and upgrading again does not bring the values back. (src: backend/internal/database/migrations/000075_audit_provenance.down.sql:8) (doc: docs/upgrade-notes-1.3.0.md, section "What you lose")
-18. Going forward again after a rollback, the server runs every migration from 22 onwards. (doc: docs/upgrade-notes-1.3.0.md, section "Procedure")
-19. The 000076 down file first deletes every session whose account epoch differs from its account's session epoch, then drops the two epoch columns and the four OAuth tables. The delete runs only when both epoch columns exist, and the check finds the two tables through the whole search path, so a schema named after the role cannot hide them and skip the delete. (src: backend/internal/database/migrations/000076_mcp_connections.down.sql:9) (test: backend/internal/database/migration_000076_mcp_connections_test.go#TestMigration076_DownFindsSessionsThroughSearchPath)
+### Upgrade
+
+13. The upgrade notes give the order of an upgrade: check `BASE_URL`, take a backup while keeping `SESSION_SECRET` safe apart from it, check scripts against the breaking changes, set staff email and SLA alerts, restart on the new version (`docker compose up -d` from `docker/`), then follow the after-start steps. (doc: docs/upgrade-notes-1.3.0.md, section "Upgrade steps") (doc: docs/upgrade-notes-1.3.0.md, section "Secrets at rest: back up `SESSION_SECRET`, and changing it now needs a command (new in 1.3.0)")
+14. The pre-upgrade steps go beyond `BASE_URL` and the backup. Stop every 1.2 replica before the first 1.3.0 one starts. Administrators who sign in only through single sign-on add an authenticator app or a passkey first. Run the pre-upgrade key query that lists the owners whose API keys migration 000072 deletes. A SAML metadata URL must not redirect to `http`. The migrations that need every old instance stopped first are 000055 and 000056, and 000073 needs the same care. (doc: docs/upgrade-notes-1.3.0.md, section "Before you upgrade (From 1.2 unless marked)") (doc: docs/upgrade-notes-1.3.0.md, section "Migrations")
+15. The upgrade notes say 1.2.x ends at migration 000021, and that there is no migration 000048. (doc: docs/upgrade-notes-1.3.0.md, section "Migrations") The numbering check is in [[schema-changes]].
+16. Keep the old replicas stopped during the upgrade: the notes say an old binary that reads a sealed value would use the envelope text as the secret. Replicas that start together write one canary, because the secrets check runs under an advisory lock (rule 10). (doc: docs/upgrade-notes-1.3.0.md, section "Secrets at rest: back up `SESSION_SECRET`, and changing it now needs a command (new in 1.3.0)") (test: backend/internal/database/atreststore/open_test.go#TestOpen_ConcurrentFirstStartsWriteOneCanary)
+17. Back up `SESSION_SECRET` apart from the database. A backup holds the sealed secrets as ciphertext, and a restore needs the same value. Changing `SESSION_SECRET` later, once any secret is stored, needs `server rotate-secrets --confirm` with `SESSION_SECRET_PREVIOUS` set for that one command, with every replica stopped; the lost-key recovery is `server adopt-secrets-key`. (doc: docs/upgrade-notes-1.3.0.md, section "Secrets at rest: back up `SESSION_SECRET`, and changing it now needs a command (new in 1.3.0)") See [[cli-subcommands]] and [[env-vars]].
+
+### Rollback
+
+18. The rollback is a manual procedure. It needs a checkout of the newer release, because the `down` files live in `backend/internal/database/migrations`, and the upgrade notes say the release is deployed from an image, so a checkout may not exist. The notes tell the operator to `git checkout v1.3.0` first. (doc: docs/upgrade-notes-1.3.0.md, section "Procedure")
+19. The procedure has six steps, numbered 0 to 5. Step 0 unseals the stored secrets. Step 1 stops the app and writes a `pg_dump` backup. Step 2 runs the down files newest first, each in its own transaction (`psql --single-transaction`), from the database's version down to 000022, then sets `schema_migrations` to version 21 with `dirty` false. Step 3 checks out `v1.2.0` and edits its Compose file to bind Postgres to `127.0.0.1`. Step 4 starts 1.2.0 with `docker compose up -d --build`. Step 5 checks the result. (doc: docs/upgrade-notes-1.3.0.md, section "Procedure")
+20. Step 0 is `server unseal-secrets --confirm`, run with the 1.3.0 image and the `SESSION_SECRET` in use. It is needed only when any secret is sealed. It writes every sealed value back as plaintext in the three places the start seals (the five write-only settings, `webhook_configs.secret`, `users.mfa_secret`), deletes the `secret_key_check` row, and writes a `secrets_unsealed` audit entry through the command-line door, all in one transaction. It refuses, and changes nothing, when any value does not open under the key, and the error says that each listed value must first be fixed through the admin API (set again, or for a TOTP secret reset that account's factors), then names the locations. Without `--confirm` it only reports `Would unseal <n> stored secrets. Nothing was changed. Run again with --confirm to unseal.` (src: backend/cmd/server/secrets.go#unsealSecrets) (src: backend/internal/database/atreststore/unseal.go#Unseal) (src: backend/internal/database/atreststore/open.go#allLocations) (src: backend/internal/database/atreststore/ops.go#ErrUnreadableSecrets) (test: backend/internal/database/atreststore/unseal_test.go#TestUnseal_LeavesPlaintextAndNoCanary) (test: backend/internal/database/atreststore/unseal_test.go#TestUnseal_RefusesIfAnythingUnreadable) (test: backend/internal/database/atreststore/unseal_test.go#TestUnseal_WithoutConfirmChangesNothing)
+21. The unseal is fenced, dry run included: it refuses with `a server is connected to this database: stop every replica first; nothing was changed` and the number of connections while any other connection named `go-help-desk` is open. The upgrade notes number the unseal 0 and the stop 1, and step 0 itself says "with every replica stopped"; the fence in the code needs the stop to have happened before the unseal runs, so a team following the steps in a different order must stop the app first. The notes do not give the command line for running the image while the `app` service is stopped. (src: backend/internal/database/atreststore/ops.go#begin) (src: backend/internal/database/atreststore/ops.go#ErrServerConnected) (test: backend/internal/database/atreststore/unseal_test.go#TestUnseal_RefusesWhileAServerIsConnected) (doc: docs/upgrade-notes-1.3.0.md, section "Procedure")
+22. The 000078 down file refuses to run while any stored secret is sealed. It raises `stored secrets are sealed: run \`server unseal-secrets --confirm\` with this release first` when any `settings.value` (as text), any `webhook_configs.secret` or any `users.mfa_secret` starts with `enc:v1:`. So a rollback past 000078 needs step 0 first. `TestMigration078_DownRefusesWhileSealed` seals one `settings` row only; no test seals a `webhook_configs.secret` or a `users.mfa_secret` value before running the down file. (src: backend/internal/database/migrations/000078_secrets_at_rest.down.sql:7) (src: backend/internal/database/migrations/000078_secrets_at_rest.down.sql:10) (test: backend/internal/database/migration_000078_secrets_at_rest_test.go#TestMigration078_DownRefusesWhileSealed) (test: backend/internal/database/migration_000078_secrets_at_rest_test.go#TestMigration078_DownAfterUnsealSucceeds)
+23. The down chain runs newest first, so with a database at 81 and a sealed secret still present, 000081, 000080 and 000079 have already run, each committed in its own transaction, when 000078 refuses. The script writes `schema_migrations` once, at the end, so the table still says 81 while the schema is partly rolled back. The notes' own instruction for a stop is to restore the backup rather than continue. This is why step 0 comes before the chain. (doc: docs/upgrade-notes-1.3.0.md, section "Procedure")
+24. The step-2 script has two guards before it runs a file: it refuses when the database version is above the newest `down` file of the checkout (so a checkout of the wrong release stops), and when `schema_migrations.dirty` is not false. There is no 000048 down file, so the loop skips that number. Files above the database's version are skipped, and the loop stops at 21. (doc: docs/upgrade-notes-1.3.0.md, section "Procedure")
+25. The step-3 script checks that the edited Compose file publishes the database on `127.0.0.1` only, and refuses to continue otherwise. It warns not to use a Compose override file for this, because Compose before 2.24.4 ignores the `!override` tag without a warning. 1.3.0's own `docker/docker-compose.yml` publishes `127.0.0.1:5432:5432`; 1.2.0's published `5432:5432` on every interface. (src: docker/docker-compose.yml:22) (doc: docs/upgrade-notes-1.3.0.md, section "Procedure") (doc: docs/upgrade-notes-1.3.0.md, section "Security: what you give up")
+26. Version 1.2.0 is started with `docker compose up -d --build`, which builds it from source. It needs a `JWT_SECRET` of at least 32 bytes in `docker/.env`, because the generated JWT key is stored in `instance_secrets` (created by migration 000036), which the rollback drops. (src: backend/internal/database/migrations/000036_instance_secrets.up.sql:4) (src: backend/internal/database/migrations/000036_instance_secrets.down.sql:1) (doc: docs/upgrade-notes-1.3.0.md, section "Procedure")
+27. Going forward again after a rollback, the server runs every migration from 22 onwards (59 files), and the log line says `database migrated from 21 to 81`. The `secret_key_check` table is made again by 000078, and the first start seals again. The notes tell the operator to drop the Compose edit with `git checkout -- docker-compose.yml` and then `git checkout v1.3.0`. (doc: docs/upgrade-notes-1.3.0.md, section "Procedure") (doc: docs/upgrade-notes-1.3.0.md, section "The Server Logs Which Migrations Ran (#525)")
+28. Rolling back to an older 1.3 build instead of 1.2: that build has no file above its own newest migration, so by rule 9 it refuses a database at a higher version, and the down files of the migrations it lacks must be run first. The notes' example is a build without SLA alerts, which needs the 000067 down file, and they list what happens to the SLA rows already queued. (doc: docs/upgrade-notes-1.3.0.md, section "What you lose") (src: backend/internal/database/migrate.go#migrateReport)
+29. The rollback discards data that only 1.3.0 keeps, listed release by release in the upgrade notes. Each item says what is lost and whether re-upgrading restores it. (doc: docs/upgrade-notes-1.3.0.md, section "What you lose") The shell steps (the unseal, the backup, the version update, the loopback edit) are not tested: nothing under `scripts/`, `.github` or the Go sources holds them. The upgrade notes say the procedure was run end to end, which this note did not verify.
+
+> [!question] No test pins this.
+
+### What the newest down files do
+
+30. The newest ten migrations of 1.3.0 are 000072 to 000081. Their down files do this, read from the files. (src: backend/internal/database/migrations/000072_api_keys_owner_cleanup.down.sql:5)
+
+| Migration | Down file does | Restored by a second up |
+|---|---|---|
+| 000072 `api_keys_owner_cleanup` | `SELECT 1;` only. The keys the up deleted are not restored: a key is stored only as its hash. The `api_keys_revoked` audit entries stay. | No. Issue new keys. |
+| 000073 `pending_registration_token_hash` | deletes every `pending_registrations` row whose `token` is NULL (every signup made since the upgrade), makes `token` NOT NULL with default `gen_random_uuid()` again, drops `pending_registrations_token_hash_idx` and `token_hash`. A row with an old-style `token` stays. | No. Those people sign up again, and links mailed under 1.3.0 stop working. |
+| 000074 `oauth_clients_last_used` | drops `oauth_clients.last_used_at` | No. The Last used column starts at Never used. |
+| 000075 `audit_provenance` | drops `audit_log_credential_idx`, three constraints and the columns `via`, `credential_kind`, `credential_id` | No. Every entry's door and credential is lost, those written under 1.3.0 included. |
+| 000076 `mcp_connections` | when both `sessions.account_epoch` and `users.session_epoch` exist, deletes every session whose `account_epoch` differs from its user's `session_epoch`; then drops the two epoch columns and `oauth_tokens`, `oauth_authorization_requests`, `oauth_grants`, `oauth_public_clients`. The two settings rows stay. | No. Every connection ends and every registered app is forgotten. |
+| 000077 `totp_last_step` | drops `users.totp_last_step`. A code accepted just before the rollback can be used once more inside its window. | Starts empty: no code is remembered. |
+| 000078 `secrets_at_rest` | refuses while anything is sealed (rule 22); then drops `users.mfa_fp` and `secret_key_check`. | The first start seals again. |
+| 000079 `ticket_ccs` | deletes every `guest_access_tokens` row with a `cc_id`, then drops the constraints, indexes and columns it added to `guest_access_tokens`, `ticket_replies`, `attachments` and `password_reset_tokens`, and drops `ticket_cc_optouts` and `ticket_ccs`. Replies and attachments a copy recipient wrote keep their text and lose only the link. | No. Every copy recipient and opt-out is lost, and the up starts with none. |
+| 000080 `retired_beta_keys` | `SELECT 1;` only | Nothing to restore: the four settings rows it deleted were retired inside the beta. |
+| 000081 `group_archive` | puts `ON DELETE SET NULL` back on `tickets_assignee_group_id_fkey` and drops `groups.active`. Group audit entries stay. | Every group is active again, so every archived group can be routed to. |
+
+(src: backend/internal/database/migrations/000073_pending_registration_token_hash.down.sql:4) (src: backend/internal/database/migrations/000074_oauth_clients_last_used.down.sql:2) (src: backend/internal/database/migrations/000075_audit_provenance.down.sql:8) (src: backend/internal/database/migrations/000076_mcp_connections.down.sql:15) (src: backend/internal/database/migrations/000077_totp_last_step.down.sql:4) (src: backend/internal/database/migrations/000078_secrets_at_rest.down.sql:13) (src: backend/internal/database/migrations/000079_ticket_ccs.down.sql:4) (src: backend/internal/database/migrations/000080_retired_beta_keys.down.sql:5) (src: backend/internal/database/migrations/000081_group_archive.down.sql:4) (test: backend/internal/database/migration_000072_api_keys_owner_cleanup_test.go#TestMigration072_RunnerUpDownUp) (test: backend/internal/database/migration_000073_pending_registration_token_hash_test.go#TestMigration073_TokenHash) (test: backend/internal/database/migration_000074_oauth_clients_last_used_test.go#TestMigration074_OAuthClientsLastUsed) (test: backend/internal/database/migration_000075_audit_provenance_test.go#TestMigration075_AuditProvenance) (test: backend/internal/database/migration_000076_mcp_connections_test.go#TestMigration076_MCPConnections) (test: backend/internal/database/migration_000077_totp_last_step_test.go#TestMigration077_TOTPLastStep) (test: backend/internal/database/migration_000079_ticket_ccs_test.go#TestMigration000079_UpDownUp) (test: backend/internal/database/migration_000080_retired_keys_test.go#TestMigration080_DeletesRetiredBetaKeysOnly) (test: backend/internal/database/migration_000081_group_archive_test.go#TestMigration081_GroupsActiveAndRestrict)
+
+31. The 000075 down file drops the three provenance columns and discards the audit provenance for good: upgrading again does not bring the values back, because the entries carry nothing to rebuild them from. The 000072 down does not restore the API keys. (src: backend/internal/database/migrations/000075_audit_provenance.down.sql:8) (doc: docs/upgrade-notes-1.3.0.md, section "What you lose")
+32. The 000076 down file first deletes every session whose account epoch differs from its account's session epoch, then drops the two epoch columns and the four OAuth tables. The delete runs only when both epoch columns exist, and the check finds the two tables through the whole search path, so a schema named after the role cannot hide them and skip the delete. (src: backend/internal/database/migrations/000076_mcp_connections.down.sql:9) (test: backend/internal/database/migration_000076_mcp_connections_test.go#TestMigration076_DownFindsSessionsThroughSearchPath)
+33. The 000079 down file removes the copy recipients. The upgrade notes' section "Copy Recipients (CC): new in 1.3.0 (#696)" says the copies, their links and their opt-outs are lost and the conversation keeps its text; the section "What you lose" has no entry for 000079. The guest link tokens of copy recipients are deleted rather than kept, because with `cc_id` gone a kept token would be a working guest link to the ticket. See [[copy-recipients]]. (src: backend/internal/database/migrations/000079_ticket_ccs.down.sql:1) (test: backend/internal/database/migration_000079_ticket_ccs_test.go#TestMigration000079_UpDownUp) (doc: docs/upgrade-notes-1.3.0.md, section "Copy Recipients (CC): new in 1.3.0 (#696)")
+34. The chain of down files is run by one test, from the highest number on disk down to 000022, in one transaction, on a database that holds data only 1.3.0 can create: a ticket an OAuth client filed naming no reporter, so that its service user is the reporter (with and without a guest name), a webhook with a dropped delivery, and a pending registration. It requires that the chain completes (more than 30 files). It does not seal a secret and it makes no copy recipient, so neither the 000078 refusal nor the 000079 token delete runs on data there. (src: backend/internal/database/service_account_migration_down_test.go#TestMigrationDownChain_CompletesWithOAuthCreatedTickets) (test: backend/internal/database/service_account_migration_down_test.go#TestMigrationDownChain_CompletesWithOAuthCreatedTickets)
 
 ## Flows
 
@@ -100,6 +177,10 @@ sequenceDiagram
     participant Mig as MigrateReport
     participant DB as Postgres
     Op->>App: docker compose up -d (1.3.0 image)
+    App->>App: derive at-rest key from SESSION_SECRET
+    alt SESSION_SECRET under 32 bytes
+        App-->>Op: refuse, database untouched
+    end
     App->>Mig: MigrateReport(DATABASE_URL)
     Mig->>DB: read schema_migrations version
     alt recorded version is above the newest embedded up file
@@ -109,10 +190,26 @@ sequenceDiagram
     end
     Mig-->>App: From, To
     App->>App: log "database migrated from F to T"
-    App->>DB: open pool, then listen
+    App->>DB: open pool
+    App->>DB: atreststore.Open: check row, seal plaintext
+    App->>DB: listen after the stores and services are built
 ```
 
-A 1.3.0 start against an existing database. The migration runs and is logged before the pool opens. (src: backend/cmd/server/main.go#run) (src: backend/internal/database/migrate.go#MigrateReport)
+A 1.3.0 start against an existing database. The key is derived and the migration runs and is logged before the pool opens, and the secrets check runs after the migration. (src: backend/cmd/server/main.go#run) (src: backend/internal/database/migrate.go#MigrateReport)
+
+```mermaid
+flowchart TD
+    S["stop the app (step 1, first command)"] --> U["step 0: server unseal-secrets --confirm"]
+    U --> B["step 1: pg_dump backup"]
+    B --> D["step 2: down files newest first, one transaction each"]
+    D --> V["set schema_migrations to 21, dirty false"]
+    V --> C["step 3: checkout v1.2.0, bind Postgres to 127.0.0.1, check"]
+    C --> R["step 4: docker compose up -d --build"]
+    R --> K["step 5: sign in, open tickets, check version 21"]
+    D -- "a file fails" --> X["restore the backup"]
+```
+
+The rollback in the order the code needs. The upgrade notes number the unseal 0 and the stop 1; the fence (rule 21) needs the stop first. (doc: docs/upgrade-notes-1.3.0.md, section "Procedure") (src: backend/internal/database/atreststore/ops.go#begin)
 
 ## Interfaces
 
@@ -128,20 +225,27 @@ Not applicable.
 
 The after-upgrade wizard is described in [[post-upgrade-wizard]].
 
+### Command line
+
+The unseal and the two other secrets commands are listed in [[cli-subcommands]]. No command applies or reverts a migration. (src: backend/cmd/server/main.go#main)
+
 ## Configuration
 
-- `DATABASE_URL` is the database that is migrated. See [[env-vars]].
+- `DATABASE_URL` is the database that is migrated. `SESSION_SECRET` is the key the secrets check and `unseal-secrets` work under, and its length is checked before the migration. `SESSION_SECRET_PREVIOUS` is read only by `rotate-secrets`, never by the server or by `unseal-secrets`. See [[env-vars]].
+- `TEST_DATABASE_URL`, `CI` and `TEST_DATABASE_OPTIONAL` decide what the tests in "Tests that pin it" do: a non-empty URL runs them, and with no URL they skip, except that `CI=true` without `TEST_DATABASE_OPTIONAL=1` fails them. (src: backend/internal/testutil/dbenv/dbenv.go#decide) (src: backend/internal/testutil/dbenv/dbenv.go#URL) (test: backend/internal/testutil/dbenv/dbenv_test.go#TestDecide)
 - No setting controls the migration.
 
 ## Events and audit
 
-The migration log line is written to standard output at INFO. Migrations that write audit entries do so inside their SQL. The upgrade notes list them, for example the API key cleanup in 000072.
+The migration log line is written to standard output at INFO. Migrations that write audit entries do so inside their SQL. The upgrade notes list them, for example the API key cleanup in 000072. The secrets check writes `secrets_sealed`, and `unseal-secrets` writes `secrets_unsealed`, each with counts and never a value. (src: backend/internal/database/atreststore/ops.go#recordSealed) (src: backend/internal/database/atreststore/ops.go#record) (test: backend/internal/database/atreststore/open_test.go#TestOpen_SealingWritesAnAuditEntry)
 
 ## Security notes
 
 - A rollback reopens the security gaps that 1.3.0 closed. The upgrade notes list them in "Security: what you give up" and tell the operator to put the instance behind network controls until the upgrade is redone.
 - The backup taken before a rollback contains the JWT signing key if the server generated it, so it needs the same protection as the live database. The upgrade notes say so in the upgrade steps.
-- A backup holds the sealed secrets as ciphertext. A restore, and the unseal step of a rollback, need the same `SESSION_SECRET` the values were sealed under. (doc: docs/upgrade-notes-1.3.0.md, section "Secrets at rest: back up `SESSION_SECRET`, and changing it now needs a command (new in 1.3.0)") (src: backend/cmd/server/secrets.go#unsealSecrets)
+- A backup of a 1.3.0 database holds the sealed secrets as ciphertext. A restore, and the unseal step of a rollback, need the same `SESSION_SECRET` the values were sealed under. (doc: docs/upgrade-notes-1.3.0.md, section "Secrets at rest: back up `SESSION_SECRET`, and changing it now needs a command (new in 1.3.0)") (src: backend/cmd/server/secrets.go#unsealSecrets)
+- In the order the notes give, the unseal (step 0) comes before the backup (step 1). The database then holds the webhook signing secrets, the SAML key, the OIDC client secret, the reputation keys and the TOTP secrets in plaintext (rule 20), so the rollback backup holds them in plaintext too and needs no `SESSION_SECRET` to read. It needs the protection of the live database. (src: backend/internal/database/atreststore/unseal.go#unseal) (doc: docs/upgrade-notes-1.3.0.md, section "Procedure")
+- The 000077 down file lets a TOTP code accepted just before the rollback be used once more inside its window, because 1.2.0 does not remember used codes. (src: backend/internal/database/migrations/000077_totp_last_step.down.sql:1)
 
 ## Tests that pin it
 
@@ -149,28 +253,41 @@ The migration log line is written to standard output at INFO. Migrations that wr
 - `backend/internal/database/migrate_report_test.go#TestMigrateReport_NewDatabaseStartsFromZero`: a new database starts at zero.
 - `backend/internal/database/migrate_report_test.go#TestMigrateReport_OnlyTheReplicaThatMigratedSaysSo`: six concurrent runs, one of which reports the migration.
 - `backend/internal/database/migrate_report_test.go#TestMigrateReport_RefusesADirtyDatabase`: the dirty refusal.
-- `backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceRefusesNewerSchema`: an older build refuses a database at a newer schema.
+- `backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceRefusesNewerSchema`: a build with files up to 80 refuses a database at 81.
 - `backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceAcceptsItsOwnSchema`: the same older build starts on its own schema.
+- `backend/cmd/server/secrets_key_test.go#TestSecretsKey_MinimumLength` and `#TestRun_ShortSessionSecretRefusesBeforeMigrating`: 31 characters are refused and 32 accepted, and a short secret stops `run` before the migrator creates its table.
+- `backend/internal/database/atreststore/unseal_test.go`: `TestUnseal_LeavesPlaintextAndNoCanary`, `TestUnseal_RefusesIfAnythingUnreadable`, `TestUnseal_WithoutConfirmChangesNothing` and `TestUnseal_RefusesWhileAServerIsConnected` (the dry run is fenced too).
+- `backend/internal/database/migration_000078_secrets_at_rest_test.go#TestMigration078_DownRefusesWhileSealed` and `#TestMigration078_DownAfterUnsealSucceeds`: the refusal and the run once nothing is sealed.
+- `backend/internal/database/migration_000079_ticket_ccs_test.go#TestMigration000079_UpDownUp`, `migration_000080_retired_keys_test.go#TestMigration080_DeletesRetiredBetaKeysOnly` and `migration_000081_group_archive_test.go#TestMigration081_GroupsActiveAndRestrict`: the up and the down of each of the three newest migrations.
 
-The chain of down files is tested: `backend/internal/database/service_account_migration_down_test.go#TestMigrationDownChain_CompletesWithOAuthCreatedTickets` runs every down file from the newest back to 000022 on a database with 1.3.0-only data. The shell steps around it (the backup, the version update, the loopback edit) are not tested. The upgrade notes say the rollback was run end to end, which this note did not verify.
+The chain of down files is tested: `backend/internal/database/service_account_migration_down_test.go#TestMigrationDownChain_CompletesWithOAuthCreatedTickets` runs every down file from the newest back to 000022 (rule 34). The shell steps around it (the unseal, the backup, the version update, the loopback edit) are not tested. These tests need a database: they skip without `TEST_DATABASE_URL` and fail under `CI=true` (see Configuration).
 
 ## Rebuild checklist
 
-- [x] C1 `schema_migrations` linked to [[migration-history]].
+- [x] C1 `schema_migrations` linked to [[migration-history]]; `secret_key_check` to [[data-instance-and-misc]].
 - [x] C2 Not applicable: no routes.
 - [x] C3 Not applicable: no MCP tools.
-- [x] C4 `DATABASE_URL` linked to [[env-vars]].
+- [x] C4 `DATABASE_URL`, `SESSION_SECRET` and `SESSION_SECRET_PREVIOUS` linked to [[env-vars]].
 - [x] C5 Rules and edge cases numbered and cited.
-- [x] C6 Not applicable: no events of its own.
+- [x] C6 Audit entries `secrets_sealed` and `secrets_unsealed` named under Events and audit.
 - [x] C7 Not applicable.
 - [x] C8 Pinning tests named.
-- [x] C9 Related: [[schema-changes]], [[migration-history]].
-- [x] C10 Open questions flagged.
-- [x] C11 The start behaviour and the rollback steps are stated here, with the upgrade notes as the release text.
+- [x] C9 Related: [[schema-changes]], [[migration-history]], [[cli-subcommands]], [[copy-recipients]], [[docker-and-compose]].
+- [x] C10 Open questions listed.
+- [x] C11 The start behaviour, the rollback steps and what each newest `down` file does are stated here, with the upgrade notes as the release text.
+
+To rebuild this behaviour a team produces:
+
+1. A start that derives the at-rest key from `SESSION_SECRET` before it touches the database and refuses a secret under 32 bytes (rule 1). Proof: `TestSecretsKey_MinimumLength` and `TestRun_ShortSessionSecretRefusesBeforeMigrating`.
+2. A migrator that applies only up files, takes the lock, reports `From` and `To`, refuses a dirty database and a database above its newest file (rules 2 to 9). Proof: the six tests of `migrate_report_test.go` and `migrate_older_source_test.go`.
+3. A secrets check after the migration that writes the check row and seals plaintext (rule 10). Proof: the `TestOpen_*` tests.
+4. A pair of migrations for every number from 000001 to 000081 except 000048, whose down files do what rules 12 and 22 to 34 say. Proof: the migration tests in rule 30 and the down-chain test.
+5. An `unseal-secrets` command that is fenced, dry-run by default, all-or-nothing and audited (rules 20 and 21). Proof: the `TestUnseal_*` tests.
+6. The rollback procedure of the upgrade notes, in the order the fence needs (rules 18 to 29), kept in the release's upgrade notes. No test proves the shell steps.
 
 ## Open questions
 
-> [!question] The shell steps of the rollback procedure are not tested, although the chain of down files is. Should a script hold them?
-
-
-> [!question] The upgrade notes say a beta database that saw other migration numbers must be rebuilt. Is there a check that detects such a database?
+- The shell steps of the rollback procedure are not tested, although the chain of down files is (rule 34). No script in the repository holds them.
+- The upgrade notes number the unseal 0 and the stop 1, and the code's fence needs the stop first (rule 21). The notes do not say how to run the 1.3.0 image for the unseal while the `app` service is stopped.
+- The upgrade notes' section "What you lose" has no entry for migration 000079; the loss is described in the notes' copy recipients section instead (rule 33).
+- Nothing detects, at start, a beta database that saw other migration numbers (edge cases 4 and 5); the rule is that such a database is rebuilt.

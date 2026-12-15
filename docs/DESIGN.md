@@ -426,7 +426,7 @@ Core fields (all editions):
   | The guest form, and a guest's follow-up | `guest` |
   | Staff filing on someone's behalf from the web form, with "Phone call" picked | `phone` |
 
-  **`phone` is the one value a person chooses**, and only a member of staff in a browser session who also names a requester (`reporter_user_id` or `reporter_email`, #444); the default stays `web`. `POST /tickets` takes a `source_channel` member for that alone. **Every other use is refused with `400` and nothing is written** (refusal rather than ignoring, as for a requester's `reporter_*`): any value from an API key or OAuth client, any value but `phone` from a session, `phone` without a requester, and MCP `create_ticket` with a `source_channel` argument. The ticket service backs this up: `phone` without a filer is a validation error. **A follow-up records its own entry point**, not its original's: the person who clicks follow-up is the one opening this ticket, by whatever route (a follow-up of a phone ticket is `web`). **Existing tickets read `web`** (migration 000056), which invents history for those that came in by API or MCP; the 1.3.0 upgrade notes say so. The column has no default after the migration, so a new entry point that forgets to name its channel fails the NOT NULL check instead of being recorded as `web`. **Staff and administrators see it** (the ticket object, MCP `get_ticket`, and a small "via phone" line next to "Opened" on the ticket page); **requesters and guests never do**: it is on the requester never list, because it is operational and `phone` would tell them that staff filed it. A filter on the ticket list is not built.
+  **`phone` is the one value a person chooses**, and only a member of staff in a browser session who also names a requester (`reporter_user_id` or `reporter_email`, #444); the default stays `web`. `POST /tickets` takes a `source_channel` member for that alone. **Every other use is refused with `400` and nothing is written** (refusal rather than ignoring, as for a requester's `reporter_*`): any value from an API key or OAuth client, any value but `phone` from a session, `phone` without a requester, and MCP `create_ticket` with a `source_channel` argument. The ticket service backs this up: `phone` without a filer is a validation error. **A follow-up records its own entry point**, not its original's: the person who clicks follow-up is the one opening this ticket, by whatever route (a follow-up of a phone ticket is `web`). **Existing tickets read `web`** (migration 000056), which invents history for those that came in by API or MCP; the 1.3.0 upgrade notes say so. The column has no default after the migration, so a new entry point that forgets to name its channel fails the NOT NULL check instead of being recorded as `web`. **Staff and administrators see it** (the ticket object, MCP `get_ticket`, and a small "via phone" line next to "Opened" on the ticket page); **requesters and guests never do**: it is on the requester never list, because it is operational and `phone` would tell them that staff filed it. Staff and administrators can filter the ticket list on it (`source_channel`, see **List filters**); because existing tickets read `web`, a filter over dates before the upgrade does not reflect how those tickets arrived.
 
 SLA fields (optional feature toggle, all editions):
 
@@ -1034,6 +1034,8 @@ they attempt answers `403` (owner default, R0 Q1).
   is `429 rate_limited` and nothing is stored. Staff and the requester are not charged it
   (`TestCopyBudget_StaffAndTheRequesterAreNotCharged`). A guest's own link has its own budget,
   `guest-reply:<ticket id>`, 20 an hour, charged at the same point (Rate limits).
+  The requester's signed-in replies have their own budget, `requester-reply:<ticket id>`,
+  20 an hour, REST and MCP together (Rate limits, #558).
 - **The persona is decided once per request (R0 P1, Q1).** Access
   (`requireTicketAccess` and MCP `resolveTicket`) decides the party. When it
   returns the CC persona, the request's viewer and actor are replaced for the
@@ -1365,7 +1367,7 @@ they attempt answers `403` (owner default, R0 Q1).
   with database access can erase one address with the statements in the 1.3.0
   upgrade notes (Data protection).
 - **Setting.** `ticket_cc_enabled` (**Admin → System → General → Tickets →
-  Copy recipients (CC)**, beside the limits), session-only like the guest
+  Allow copy recipients on tickets**, beside the limits), session-only like the guest
   settings because it widens what holders of a link can do. **An absent value
   reads as off**, so an upgraded install starts with copies off. A copy switch
   that cannot be read is a fault, never "off": a route answers `500`, and a
@@ -3680,7 +3682,7 @@ Each can be overturned in one line.
 A person who cannot sign in can ask for a link by email and choose a new password. It needs email: with `SMTP_HOST` and `SMTP_FROM` unset, `GET /api/v1/auth/providers` reports `password_reset: false`, the sign-in page shows no "Forgot password?" link, and `POST /auth/forgot-password` answers `503 email_not_configured`. An administrator setting the password directly (`POST /admin/users/{id}/password`) is unchanged and is the route when email is off. It is not "Send reset link" from the user page; that is not built.
 
 - **Ask.** `POST /api/v1/auth/forgot-password` takes `{email}` and **always answers `202`** to a well-formed request (`400` only for a body that is not JSON), with the same body whether or not the address has an account. A string that is not an email address is also answered `202` and queues nothing. The request does the same work for every address: it validates the string and queues **one outbox event** carrying the address, and looks nothing up and writes nothing else, so the timing does not say who has an account either (pinned by a Postgres work-counting test in the style of signup's, #348). Each client address has the `AUTH_RATE_LIMIT_PER_MINUTE` budget (`429`).
-- **Decided at send time.** The worker (the `verification` outbox channel, which also carries signup's mail) looks the account up and mails nothing, and does not retry, for an address with no account, a disabled or deleted account, a service account, an account that cannot use a password because `saml_enabled` limits password sign-in to administrators (`user.IsLocalAuthAllowed`, the rule sign-in applies; an administrator keeps it), or an account with **no password** (`password_hash` empty: an identity-provider account, or a local account created without one). **An account is mailed at most once per five minutes**, charged once per request (a retry skips the charge only if an earlier attempt of that row made it, not merely because it is a retry), so the endpoint cannot be used to fill an inbox; the earlier link is still good, so nobody is left without one. The budget is a counter in the database (`rate_limit_counters`, key `password-reset:<account id>`, see Rate limits), so a restart does not clear it and every replica shares it; if the counter cannot be written the send fails and the worker retries it, and nothing is mailed meanwhile. A mail that fails to send is retried by the worker.
+- **Decided at send time.** The worker (the `verification` outbox channel, which also carries signup's mail) looks the account up and mails nothing, and does not retry, for an address with no account, a disabled or deleted account, a service account, an account that cannot use a password because `saml_enabled` limits password sign-in to administrators (`user.IsLocalAuthAllowed`, the rule sign-in applies; an administrator keeps it), or an account with **no password** (`password_hash` empty: an identity-provider account, or a local account created without one). **An account is mailed at most once per five minutes**, charged once per request (a retry skips the charge only if an earlier attempt of that row made it, not merely because it is a retry), so the endpoint cannot be used to fill an inbox; the earlier link is still good, so nobody is left without one. The budget is a counter in the database (`rate_limit_counters`, key `password-reset:<account id>`, see Rate limits), so a restart does not clear it and every replica shares it; if the counter cannot be written the send fails and the worker retries it, and nothing is mailed meanwhile. A mail that fails to send is retried by the worker. A read of `saml_enabled` that fails is returned to the worker, which retries the row as it retries a failed mail; it is never taken as off.
 - **The link.** `{BASE_URL}/reset-password?token=…`, never built from the request's host. The token is 256 random bits made **when the mail is sent**, so the outbox row holds the address that was typed and no token, and only its **SHA-256 is stored** (`password_reset_tokens`, migration `000049`): a copy of the database holds nothing that can be turned into a reset. **One live link per account**: a newer link replaces the older. **Single use**, and **valid 30 minutes** by the database's clock (`passwordreset.TokenTTL`). Since #696 the link also records the address it was mailed to (`password_reset_tokens.sent_to`, migration 000079), and a completed reset reports it, so a reset proves that address only while it is still the account's (see Ticket CC recipients).
 - **Choose.** `POST /api/v1/auth/reset-password` takes `{token, password}`. The password goes through `user.ValidatePassword` first (`400 password_too_short` or `password_too_long`) and a refused password does not use the link up. A link that is not live is refused next, by one indexed read and before the password is hashed, so a made-up link costs no bcrypt (1.3.0 hardening). Then **one SQL statement** spends the link, stores the new hash, clears `must_change_password` and **ends every session the account holds**, so a failure part-way cannot leave a spent link with the old password or a new password with old sessions signed in. The same statement also deletes the account's MCP connections and unspent approvals (the link is a recovery: someone who held the inbox must not keep an assistant connected through the owner getting back in), and writes the `connections_revoked` entry (`connection_reason` `password_reset`, no actor) in the same transaction. A link that is unknown, used, replaced, expired, or for an account disabled, deleted or left with no password since is `422 token_invalid`, one answer for all of them. It works with email switched off afterwards: a mailed link was a promise made while it was on. Counted per client address like the request (`429`), which bounds the bcrypt work an anonymous caller can cause.
 - **The link never gives a session.** On success the response is `204` with no cookie. The page says the password is changed and goes back to `/login`, and the person signs in with the new password **and their second factor**, if they have one. A reset link is a credential that sits in an inbox; if it also skipped MFA, a stolen inbox alone would be a stolen account. A test pins that an MFA-enrolled account still answers `mfa_needed` after a reset and that its session cannot read `/me`.
@@ -3702,6 +3704,7 @@ Every rate limit counts in the database, in one table, `rate_limit_counters` (mi
 | refused guest uploads | `guest-refusal:<ticket id>` | 20 an hour |
 | guest link resend | `guest-resend:<ticket id>` | 1 per 5 minutes |
 | guest replies, the guest's own link | `guest-reply:<ticket id>` | 20 an hour; a reply refused for its body is not counted; a refused attempt (the 21st) is counted too, so the row reads 21 for the first refusal |
+| a ticket's requester's replies, signed in (REST and MCP, every credential) | `requester-reply:<ticket id>` | 20 an hour; staff and copies are not charged it; a reply refused for its shape, body or identity is not counted; a refused attempt (the 21st) is counted too, so the row reads 21 for the first refusal |
 | forgot-password mail | `password-reset:<account id>` | 1 per 5 minutes |
 | template test send | `template-test:<administrator id>` | 5 per 10 minutes |
 | the consent page's `POST /connect/request` and `POST /connect/deny` (one bucket) | `connect-page:<client address>` (`/64` for IPv6) | 60 a minute; `429 rate_limited` with `Retry-After`, a counter fault is `500` |
@@ -6086,6 +6089,8 @@ application is already serving, so uploads wait for the scanner rather than
 bypassing it. The help desk works throughout; only the one operation that
 depends on the scanner is delayed.
 
+A saved `attachment_scan_address` that cannot be read is a fault, not "no address": the upload is refused `500 internal_error` and logged, because with no address the default policy is `off` and the file would be stored unscanned. The security-warnings status reads it as it reads the other display settings. The saved scan policy (`attachment_scan_policy`) is read the same way: a read that fails is `500 internal_error` for an upload, never the derived default, which is `off` with no address.
+
 An unrecognised policy value falls back the same way an empty one does, so a
 typo cannot silently disable scanning — and the settings endpoint refuses an
 invalid value outright, so the operator finds out at save time.
@@ -7454,8 +7459,10 @@ one is a permission decision with one switch and no per-user exceptions.
   `POST /admin/api-keys`, own or on someone's behalf, must expire, and no later
   than this: **2 years by default**, set on a slider with six stops, 1 to 5 years
   and Never. Stored as the integer 1 to 5, or `-1` for Never; `0`, `6`, a
-  fraction, a string and null are refused with 400, and an unreadable stored
-  value reads as 2. With a limit, a missing expiry is `400 expires_at_required`
+  fraction, a string and null are refused with 400, and a stored value that does
+  not parse or is out of range reads as 2. A read that fails when a key is made
+  answers `500 internal_error` and makes no key (it is not taken as 2, which can
+  be longer than the limit). With a limit, a missing expiry is `400 expires_at_required`
   and one past it `400 expires_at_too_far`, naming the limit; only with Never may
   `expires_at` be omitted. The setting is **auth-critical** (session only),
   because raising it, or choosing Never, widens how long a stolen key stays
@@ -7507,7 +7514,7 @@ so they are not removed as dead weight:
   restart does not clear it and replicas share it; `AUTH_RATE_LIMIT_PER_MINUTE=0`
   disables it and every per-address budget that shares the figure (signup, verify-email, the guest form, guest field lookup, guest follow-up and resend, forgot and reset password, and the wrong-current-password count with the change form and `/me/reauth`). A negative value stops the server at start. The MFA failed-attempt count is on
   the user row and does survive a restart.
-- **Sign-in policy that cannot be read refuses the sign-in.** `saml_enabled`, `mfa_enabled`, `mfa_enforced_roles`, `passkey_required_roles` and `allowed_email_domains` are read when a password, SSO, OIDC or SAML sign-in, signup (its link and its address), the TOTP cleanup step, the removal of your own passkey or `POST /me/reauth` decides. A read that fails answers `500 internal_error` (the OIDC callback redirects to `/login?error=internal_error`), is logged at ERROR with the setting's name, and happens before any session is written; a verification link is not spent. No row is the default. A stored value that does not parse reads as before (off, or no roles). Copy conversion on proof is the exception: an unreadable list converts no copy and the proof still succeeds (Ticket CC recipients). The display readers (providers, signup status, warnings) are unchanged.
+- **Sign-in policy that cannot be read refuses the sign-in.** `saml_enabled`, `mfa_enabled`, `mfa_enforced_roles`, `passkey_required_roles` and `allowed_email_domains` are read when a password, SSO, OIDC or SAML sign-in, signup (its link and its address), the TOTP cleanup step, the removal of your own passkey, `POST /me/reauth` or your own `PATCH /me/password` decides. A read that fails answers `500 internal_error` (the OIDC callback redirects to `/login?error=internal_error`), is logged at ERROR with the setting's name, and happens before any session is written; a verification link is not spent. A password change reads `saml_enabled` before anything is written, so a failed read changes nothing. No row is the default. A stored value that does not parse reads as before (off, or no roles). Copy conversion on proof is the exception: an unreadable list converts no copy and the proof still succeeds (Ticket CC recipients). The display readers (providers, signup status, warnings) are unchanged. A test holds every other caller to the erroring readers.
 - **Ticket list paging.** `GET /tickets` takes `?limit=` (default 100, maximum
   200) and `?offset=`. Offset-based, not page-based. The window is cut in SQL by
   the one list query (`ListTicketsFiltered`), whatever the caller's role or queue,
@@ -7890,7 +7897,10 @@ ask: incident response must not wait for a prompt.
   password itself and sets `ProvedAt`, but only where sign-in would accept a
   password for the account (`user.IsLocalAuthAllowed`, the check
   `POST /me/reauth` makes); where it would not (SAML is required for the role)
-  the change still goes through and the earlier `ProvedAt` is carried.
+  the change still goes through and the earlier `ProvedAt` is carried. It reads
+  `saml_enabled` before it checks the current password; a read that fails
+  answers `500 internal_error` and changes nothing (the password, the sessions
+  and `ProvedAt` stay as they were), and is never taken as off.
 - **Proving it again.** With a factor: the mid-session verify routes above.
   With a password: `POST /me/reauth` takes `{"password"}` and answers `204`,
   rewriting the session with `ProvedAt` now. Session only, behind
@@ -12437,8 +12447,9 @@ field, a deactivated one, and one attached at a type or item the ticket does not
 have are not required. `POST /tickets` and MCP `create_ticket` check this **before
 the ticket is created**, so a refusal spends no tracking number, and for every
 caller: browser session, API key, OAuth client, and staff or administrators
-filing for someone else. A reporting user's request is judged without an item,
-because a requester cannot pick one. A missing field, an empty value or spaces is
+filing for someone else. A reporting user's request is judged without an item
+unless Items is visible to requesters (`users_show_items`, #711), because only then
+can a requester pick one. A missing field, an empty value or spaces is
 `400 bad_request` naming each missing field. The value must also be one the field
 accepts (an option in use, a number for a number field): a required value that
 creation would drop is refused instead, because a ticket without it is what the
