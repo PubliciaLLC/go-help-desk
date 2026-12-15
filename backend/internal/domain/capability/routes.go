@@ -45,6 +45,7 @@ var RouteCaps = map[string][]Cap{
 	"GET /api/v1/auth/oidc/login":                {AuthSignIn},
 	"GET /api/v1/auth/oidc/callback":             {AuthSignIn},
 	"GET /api/v1/auth/saml/login":                {AuthSignIn},
+	"POST /api/v1/auth/saml/slo":                 {AuthSignIn},
 	"POST /api/v1/auth/saml/acs":                 {AuthSignIn},
 	"GET /api/v1/auth/saml/complete":             {AuthSignIn},
 	"GET /api/v1/auth/saml/metadata":             {AuthSignIn},
