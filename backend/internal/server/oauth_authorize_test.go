@@ -662,7 +662,9 @@ func TestAuthorize_Limited(t *testing.T) {
 	for i := 0; i < 60; i++ {
 		requirePage(t, h.oauthAuthorize(t, unknown), "unknown_app")
 	}
-	requirePage(t, h.oauthAuthorize(t, unknown), "rate_limited")
+	limited := h.oauthAuthorize(t, unknown)
+	requirePage(t, limited, "rate_limited")
+	require.Empty(t, limited.Header().Get("Retry-After"), "authorize is a page redirect; it names no wait")
 	// The limit comes before the work: a good request from the same address is
 	// refused too, and stores nothing.
 	requirePage(t, h.oauthAuthorize(t, authQuery(c)), "rate_limited")

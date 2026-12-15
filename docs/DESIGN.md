@@ -3707,7 +3707,7 @@ Every rate limit counts in the database, in one table, `rate_limit_counters` (mi
 
 | Limiter | Key | Budget |
 |---|---|---|
-| sign-in, and a wrong current password (the Account page's change form and the step-up re-authentication share it) | `auth:login:<email>`, `auth:change-password:<user id>` | `AUTH_RATE_LIMIT_PER_MINUTE` a minute, failures only |
+| sign-in, and a wrong current password (the Account page's change form and the step-up re-authentication share it) | `auth:login:<sha256 hex of the trimmed, lower-cased email>`, `auth:change-password:<user id>` | `AUTH_RATE_LIMIT_PER_MINUTE` a minute, failures only |
 | signup, guest form, guest form field lookup (`GET /guest/fields`), guest resend form, forgot-password request, reset-password, verify-email (`GET` and `POST`) | `auth:<route>:<client address>` | the same figure, per address (an IPv6 address counts as its `/64`; the client address is the connecting address, or with `TRUSTED_PROXIES` the forwarded one; API hardening → Rate limits) |
 | authenticated writes and MCP calls, fully signed-in callers only | `actor:user:<user id>:session` (a browser session) and `actor:user:<user id>:machine` (every API key and OAuth connection of the account together) | `ACTOR_RATE_LIMIT_PER_MINUTE` a minute each (default 300, `0` off) |
 | `reporter_email`, and a staff follow-up of a guest ticket | `on-behalf:<staff user id>` | 40 an hour; a refused attempt is counted too, so the row reads 41 for the first refusal |
