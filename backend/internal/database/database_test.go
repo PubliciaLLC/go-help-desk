@@ -2233,6 +2233,147 @@ func TestAuthStore_WebhookWithoutAFilterReadsBackEmpty(t *testing.T) {
 	require.Contains(t, string(raw), `"filter":{"category_ids":[],"priorities":[],"group_ids":[],"invert":false}`)
 }
 
+// #697: a hook's chat message layouts. '{}' is "every event as the format's
+// default", so a hook inserted without any, as every hook before #697 was, keeps
+// sending today's messages. The CHECK refuses anything that is not an object.
+func TestMigration_MessageLayouts_DefaultEmptyObject(t *testing.T) {
+	db, closeDB := testutil.NewDB(t)
+	defer closeDB()
+
+	ctx := context.Background()
+	tx, err := db.SQL.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer tx.Rollback()
+
+	id := uuid.New()
+	_, err = tx.ExecContext(ctx, `INSERT INTO webhook_configs (id, url) VALUES ($1, $2)`,
+		id, "https://example.com/hook")
+	require.NoError(t, err)
+
+	var layouts string
+	require.NoError(t, tx.QueryRowContext(ctx,
+		`SELECT message_layouts::text FROM webhook_configs WHERE id = $1`, id).Scan(&layouts))
+	require.JSONEq(t, `{}`, layouts,
+		"a row inserted without message_layouts must read as no layouts, not NULL or an array")
+}
+
+func TestMigration_MessageLayouts_CheckRefusesNonObject(t *testing.T) {
+	db, closeDB := testutil.NewDB(t)
+	defer closeDB()
+
+	ctx := context.Background()
+	tx, err := db.SQL.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer tx.Rollback()
+
+	// Each refusal runs in a savepoint, as for the filter above.
+	for _, bad := range []string{`'[]'::jsonb`, `'"subject"'::jsonb`, `'null'::jsonb`} {
+		_, err = tx.ExecContext(ctx, `SAVEPOINT bad_layouts`)
+		require.NoError(t, err)
+		_, err = tx.ExecContext(ctx,
+			`INSERT INTO webhook_configs (id, url, message_layouts) VALUES ($1, $2, `+bad+`)`,
+			uuid.New(), "https://example.com/bad")
+		require.ErrorContains(t, err, "violates check constraint",
+			"the CHECK must refuse %s", bad)
+		_, err = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT bad_layouts`)
+		require.NoError(t, err)
+	}
+}
+
+func fullLayouts() notification.MessageLayouts {
+	return notification.MessageLayouts{
+		notification.EventTicketCreated: {Subject: false, Lines: []notification.MessageField{
+			notification.FieldPriority, notification.FieldHolder, notification.FieldClassification}},
+		notification.EventTicketReplied: {Subject: true, Lines: []notification.MessageField{notification.FieldReply}},
+		notification.EventTicketClosed:  {Subject: true, Lines: []notification.MessageField{}},
+	}
+}
+
+// Every read path returns the layouts a create stored, and an update that
+// sends none clears them.
+func TestAuthstore_WebhookMessageLayoutsRoundTrip(t *testing.T) {
+	db, closeDB := testutil.NewDB(t)
+	defer closeDB()
+	q, rollback := testutil.TxQueries(t, db)
+	defer rollback()
+
+	ctx := context.Background()
+	as := authstore.New(q).WithKey(webhookAtRestKey())
+
+	wh := authstore.WebhookConfig{
+		ID:             uuid.New(),
+		URL:            "https://example.com/hook",
+		Events:         []string{"ticket.created"},
+		Enabled:        true,
+		CreatedAt:      time.Now().UTC().Truncate(time.Millisecond),
+		PayloadFormat:  "slack",
+		MessageLayouts: fullLayouts(),
+	}
+	require.NoError(t, as.CreateWebhook(ctx, wh))
+
+	got, err := as.GetWebhook(ctx, wh.ID)
+	require.NoError(t, err)
+	require.Equal(t, wh.MessageLayouts, got.MessageLayouts)
+
+	list, err := as.ListWebhooks(ctx)
+	require.NoError(t, err)
+	require.Equal(t, wh.MessageLayouts, findWebhook(t, list, wh.ID).MessageLayouts)
+
+	enabled, err := as.ListEnabledWebhooks(ctx)
+	require.NoError(t, err)
+	require.Equal(t, wh.MessageLayouts, findWebhook(t, enabled, wh.ID).MessageLayouts)
+
+	// A replacement replaces the whole map.
+	wh.MessageLayouts = notification.MessageLayouts{notification.EventTicketAssigned: {Lines: []notification.MessageField{notification.FieldHolder}}}
+	require.NoError(t, as.UpdateWebhook(ctx, wh))
+	got, err = as.GetWebhook(ctx, wh.ID)
+	require.NoError(t, err)
+	require.Equal(t, wh.MessageLayouts, got.MessageLayouts)
+
+	wh.MessageLayouts = nil
+	require.NoError(t, as.UpdateWebhook(ctx, wh))
+	got, err = as.GetWebhook(ctx, wh.ID)
+	require.NoError(t, err)
+	require.Empty(t, got.MessageLayouts, "an update with none must clear the stored ones")
+
+	raw, err := json.Marshal(got)
+	require.NoError(t, err)
+	require.Contains(t, string(raw), `"message_layouts":{}`, "the API never sends null")
+}
+
+// A stored value that is an object but not layouts (written outside this
+// application) reads as none, so the hook sends the default messages and is
+// never broken by it. The dispatcher is told, to log it.
+func TestAuthstore_UndecodableLayoutsReadAsDefault(t *testing.T) {
+	db, closeDB := testutil.NewDB(t)
+	defer closeDB()
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
+	defer rollback()
+
+	ctx := context.Background()
+	as := authstore.New(q).WithKey(webhookAtRestKey())
+
+	id := uuid.New()
+	require.NoError(t, as.CreateWebhook(ctx, authstore.WebhookConfig{
+		ID: id, URL: "https://example.com/hook", Events: []string{"*"}, Enabled: true,
+		CreatedAt: time.Now().UTC().Truncate(time.Millisecond), PayloadFormat: "slack",
+	}))
+	// An object, so the CHECK passes, with the wrong shape inside.
+	_, err := tx.ExecContext(ctx,
+		`UPDATE webhook_configs SET message_layouts = '{"ticket.created": 5}'::jsonb WHERE id = $1`, id)
+	require.NoError(t, err)
+
+	got, err := as.GetWebhook(ctx, id)
+	require.NoError(t, err, "an unreadable layout must not fail the read")
+	require.Empty(t, got.MessageLayouts)
+	require.True(t, got.LayoutsUnreadable)
+	require.Equal(t, "slack", got.PayloadFormat)
+
+	list, err := as.ListWebhooks(ctx)
+	require.NoError(t, err)
+	require.True(t, findWebhook(t, list, id).LayoutsUnreadable)
+}
+
 // findWebhook returns the hook with id from list, failing the test if absent.
 func findWebhook(t *testing.T, list []authstore.WebhookConfig, id uuid.UUID) authstore.WebhookConfig {
 	t.Helper()
