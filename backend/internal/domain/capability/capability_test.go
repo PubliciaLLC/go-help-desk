@@ -587,7 +587,7 @@ func TestCapability_LinksWriteIsInScopeForStaff(t *testing.T) {
 	}
 }
 
-// The routes that H5.1's first table has no row for (28 of the router's 199) get
+// The routes that H5.1's first table has no row for (29 of the router's 200) get
 // theirs: one capability per kind of route, with the cells the contract gives
 // them. A public route does not look at who is calling, so its cells say the
 // same for everybody.

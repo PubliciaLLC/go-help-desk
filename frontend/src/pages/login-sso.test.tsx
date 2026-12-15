@@ -69,6 +69,8 @@ describe('SSO error messages', () => {
   it.each([
     ['email_taken', 'An account with the email address your identity provider sent already exists here and was not created by single sign-on, or is held by a removed account. Ask an administrator.'],
     ['saml_nameid_format', 'Your identity provider cannot issue the persistent identifier this help desk asks for. Ask an administrator to check the single sign-on setup.'],
+    ['saml_refused', 'The answer from your identity provider could not be accepted, so you were not signed in. Try again, and if it happens again, ask an administrator to check the single sign-on setup.'],
+    ['saml_logout_unsupported', 'Signing out at your identity provider does not sign you out of this help desk. If you are still signed in here, use Sign out in the help desk.'],
     ['domain_not_allowed', 'Accounts from your email domain cannot sign in here.'],
     ['account_disabled', 'This account is disabled. Ask an administrator if you need access.'],
     ['saml_required', 'Staff and users must sign in with SAML here. Sign in with SAML if it is offered, or ask an administrator.'],

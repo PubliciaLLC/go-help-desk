@@ -75,7 +75,7 @@ existing rows and does not build an index, on purpose (src: backend/internal/dat
 
 ## Rules
 
-1. A search applies when the caller asked for one: the search text, trimmed, is not empty. The search clause then has three arms, joined with OR (the search-arms flow below): the tracking number, the stored vector, and the reply hits. The vector arm matches `tickets.search_vector` with `@@` against a `to_tsquery('english', ...)` of the search text, and only when that tsquery is not empty. A search whose text has no words (for example `???`) therefore matches on the tracking number or nothing; it does not match every ticket. (src: backend/queries/tickets.sql:262) (src: backend/queries/tickets.sql:554) (spec: DESIGN.md, section "Ticket Search")
+1. A search applies when the caller asked for one: the search text, trimmed, is not empty. The search clause then has three arms, joined with OR (the search-arms flow below): the tracking number, the stored vector, and the reply hits. The vector arm matches `tickets.search_vector` with `@@` against a `to_tsquery('english', ...)` of the search text, and only when that tsquery is not empty. A search whose text has no words (for example `???`) therefore matches on the tracking number or nothing; it does not match every ticket. (src: backend/queries/tickets.sql:262) (src: backend/queries/tickets.sql:533) (spec: DESIGN.md, section "Ticket Search")
 2. The search text becomes a `tsquery` in Go: letter and digit runs only, at most 10 of them, each cut to 64 characters, lower-cased, given a `:*` prefix, and joined with `&`. Text with no such run becomes the empty string. (src: backend/internal/database/ticketstore/ticketstore.go#buildSearchTSQuery) (src: backend/internal/database/ticketstore/ticketstore.go#maxSearchTokens) (src: backend/internal/database/ticketstore/ticketstore.go#maxSearchTokenRunes) (test: backend/internal/database/ticketstore/ticketstore_test.go#TestBuildSearchTSQuery) (test: backend/internal/database/ticketstore/ticketstore_test.go#TestBuildSearchTSQuery_Caps)
 3. The order is relevance when the sort is `relevance`, which is the default when a search is given and no sort is named. Under relevance, a ticket that matches on its subject or description has a positive `ts_rank` and comes first. A ticket that matches only through a reply, or only through its tracking number, has rank 0; those two tie and are ordered by `created_at DESC`, `id`. Under any other sort, the sort decides the order and rank is not used. Every sort ends with `created_at DESC, id`. (src: backend/queries/tickets.sql:262) (spec: DESIGN.md, section "Ticket Search")
 4. The tracking-number arm uses `searchPattern`. When the trimmed search text starts with an ASCII letter, in either case, and contains a hyphen, the tracking number is matched as a prefix: the text, upper-cased, followed by `%`. Otherwise it is matched as a substring: `%` followed by the raw text and `%`, case-insensitive. The substring pattern is not escaped, so `%` and `_` in the search text are wildcards in this arm. (The `requester` filter does escape them; rule 5.) (src: backend/internal/database/ticketstore/ticketstore.go#searchPattern) (test: backend/internal/server/handler_tickets_filters_test.go#TestListTickets_TicketNumberSearchIsUnchanged)
@@ -411,26 +411,6 @@ The GET /staff figure was measured on synthetic data on one laptop, and the reco
 
 The reply-search build time was not measured on a real database. The estimate in the migration comment is the only figure in the repository.
 
-DESIGN.md, section "Ticket Search", says: "A ticket also matches when **one** reply holds every word of the search, each as a prefix as above." The same section says: "Uses Postgres's `english` text search configuration, which drops common English stop words (e.g. searching just "IT" matches nothing) — an accepted tradeoff of FTS, not a bug." The code is `buildSearchTSQuery`, in full:
-
-```go
-func buildSearchTSQuery(q string) string {
-	tokens := searchTokenPattern.FindAllString(q, -1)
-	if len(tokens) == 0 {
-		return ""
-	}
-	if len(tokens) > maxSearchTokens {
-		tokens = tokens[:maxSearchTokens]
-	}
-	for i, t := range tokens {
-		t = strings.ToLower(t)
-		if runes := []rune(t); len(runes) > maxSearchTokenRunes {
-			t = string(runes[:maxSearchTokenRunes])
-		}
-		tokens[i] = t + ":*"
-	}
-	return strings.Join(tokens, " & ")
-}
-```
+DESIGN.md, section "Ticket Search", says: "A ticket also matches when **one** reply holds every word of the search, each as a prefix as above." The same section says: "Uses Postgres's `english` text search configuration, which drops common English stop words (e.g. searching just "IT" matches nothing) — an accepted tradeoff of FTS, not a bug." The code is `buildSearchTSQuery`: it lower-cases each letter-and-digit run, gives it a `:*` prefix and joins the runs with `&`; it does not remove stop words. `to_tsquery('english', ...)` removes them afterwards, so a reply does not have to hold a stop word of the search. The fact for the owner: "every word" in DESIGN.md means every word that is not a stop word (Edge case 11).
 
 The reply arm passes that string to `to_tsquery('english', ...)`: `AND r.body_tsv @@ to_tsquery('english', sqlc.arg(search_query)::text)` (backend/queries/tickets.sql:318, the `reply_hits` CTE of `ListTicketsFiltered`; the same line is at backend/queries/tickets.sql:587 in `CountTicketsFiltered`). `ReplyMatchesForTickets` uses the same expression for the excerpt (backend/queries/ticket_reply_search.sql:31). (spec: DESIGN.md, section "Ticket Search") (src: backend/internal/database/ticketstore/ticketstore.go#buildSearchTSQuery) (src: backend/queries/tickets.sql:318) (src: backend/queries/ticket_reply_search.sql:31)

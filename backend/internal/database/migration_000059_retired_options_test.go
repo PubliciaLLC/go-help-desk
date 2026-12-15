@@ -15,14 +15,17 @@ const (
 )
 
 // Migration 000059 adds custom_field_defs.retired_options (#603). Run verbatim
-// in a rolled-back transaction, like 000058's test.
+// in a rolled-back transaction, like 000058's test, and on a database of its own
+// for the same reason: the down's ALTER TABLE takes an ACCESS EXCLUSIVE lock on
+// custom_field_defs, which waits for any other package's open transaction that
+// has read the table, and holds the suite up until the test times out (#682).
 //
 //   - down removes the column, up brings it back;
 //   - a row saved before the column existed reads NULL ("none retired") and is
 //     otherwise untouched, so upgrading changes nothing a field shows;
 //   - the column holds JSON.
 func TestMigration059_AddsRetiredOptionsWithoutTouchingRows(t *testing.T) {
-	db, closeDB := testutil.NewDB(t)
+	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
 	ctx := context.Background()
 	tx, err := db.SQL.BeginTx(ctx, nil)
