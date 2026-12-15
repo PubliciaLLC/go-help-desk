@@ -572,7 +572,7 @@ function FieldDetails({
 
 interface Scope { categoryId: string; typeId?: string; itemId?: string }
 interface PlaceInput { field_def_id: string; visible_on_new: boolean; required_on_new: boolean }
-interface PlacePatch { visible_on_new?: boolean; required_on_new?: boolean; visible_to_guests?: boolean }
+interface PlacePatch { visible_on_new?: boolean; required_on_new?: boolean; visible_to_guests?: boolean; required_to_resolve?: boolean }
 
 const scopeOf = (p: FieldPlacement): Scope => ({ categoryId: p.category.id, typeId: p.type?.id, itemId: p.item?.id })
 
@@ -605,6 +605,14 @@ function describePlaces(places: FieldPlacement[]): string {
     return p.required_on_new ? `${where}, required` : where
   })
   return `Shown when a ticket is filed under ${parts.join(', or under ')}.`
+}
+
+// What Required to resolve adds up to: nothing to say when no place has it on.
+function describeResolve(places: FieldPlacement[]): string {
+  const gated = places.filter((p) => p.required_to_resolve)
+  if (gated.length === 0) return ''
+  const parts = gated.map((p) => (p.scope_type === 'category' ? `${pathOf(p)} (any type)` : pathOf(p)))
+  return `Must hold a value before a ticket filed under ${parts.join(', or under ')} is resolved.`
 }
 
 // Which place the settings of an overlapping pair come from: the more specific
@@ -696,6 +704,17 @@ function PlacesSection({ def, autoFocusAdd }: { def: FieldDef; autoFocusAdd: boo
                       />
                       Required
                     </label>
+                    <label className={`${CHECK_LABEL} max-sm:order-4 max-sm:basis-full pointer-coarse:justify-start`}>
+                      <input
+                        type="checkbox"
+                        aria-label={`Required to resolve at ${path}`}
+                        checked={p.required_to_resolve ?? false}
+                        // Not tied to the form: a field kept off the new-ticket form can
+                        // still be needed to resolve a ticket.
+                        onChange={(e) => toggleMutation.mutate({ p, patch: { required_to_resolve: e.target.checked } })}
+                      />
+                      Required to resolve
+                    </label>
                     {/* Only a category's own place: the fields a guest is offered are the category's, even when guests are shown a Type and Item (#711). */}
                     {p.scope_type === 'category' && (
                       <label className={`${CHECK_LABEL} max-sm:order-4 max-sm:basis-full pointer-coarse:justify-start`}>
@@ -735,6 +754,7 @@ function PlacesSection({ def, autoFocusAdd }: { def: FieldDef; autoFocusAdd: boo
             <p className="text-xs text-fg-faint">Guests are never offered a staff-only field.</p>
           )}
           <p className="text-sm text-fg-muted wrap-anywhere">{describePlaces(places)}</p>
+          {describeResolve(places) && <p className="text-sm text-fg-muted wrap-anywhere">{describeResolve(places)}</p>}
           {places.some((p) => p.scope_type === 'item' && p.visible_on_new) && (
             <p className="text-sm text-fg-muted">Requesters don't pick items, so only staff will see this.</p>
           )}

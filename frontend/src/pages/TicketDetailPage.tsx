@@ -765,6 +765,7 @@ export function TicketDetailPage() {
               itemId={ticket.item_id}
               isStaffOrAdmin={isStaffOrAdmin}
               lockedClosed={!isAdmin && everResolved(ticket)}
+              resolveOpen={canResolve}
             />
 
             <Card>

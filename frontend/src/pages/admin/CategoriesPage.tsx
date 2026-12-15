@@ -387,7 +387,7 @@ type FieldsScope =
 
 // visible_to_guests is sent for a category's own attachment only; the server
 // refuses it on a type or an item, where no guest can reach the field (#627).
-type AssignmentPatch = { visible_on_new?: boolean; required_on_new?: boolean; visible_to_guests?: boolean }
+type AssignmentPatch = { visible_on_new?: boolean; required_on_new?: boolean; visible_to_guests?: boolean; required_to_resolve?: boolean }
 
 const FIELD_CHECK = `inline-flex cursor-pointer select-none items-center gap-2 text-fg-soft ${TOUCH_SIZE}`
 const fieldName = (a: Assignment) => a.field_def?.name ?? a.field_def_id
@@ -538,6 +538,16 @@ function FieldsSubsection({ scope }: { scope: FieldsScope }) {
                 className="h-3 w-3"
               />
               Required
+            </label>
+            <label className={FIELD_CHECK}>
+              <input
+                type="checkbox"
+                aria-label={`Required to resolve for ${fieldName(a)}`}
+                checked={a.required_to_resolve ?? false}
+                onChange={(e) => toggleMutation.mutate({ id: a.id, patch: { required_to_resolve: e.target.checked } })}
+                className="h-3 w-3"
+              />
+              Required to resolve
             </label>
             {scope.kind === 'category' && (
               <label className={FIELD_CHECK}>

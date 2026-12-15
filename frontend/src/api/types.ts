@@ -846,6 +846,9 @@ export interface FieldPlacement {
   // Offered on the public guest form (#627). Meaningful on a category's own
   // attachment only.
   visible_to_guests?: boolean
+  // A ticket filed under this place cannot be resolved while the field holds no
+  // value (#603). The place's own setting.
+  required_to_resolve?: boolean
   category: PlacementNode
   type: PlacementNode | null
   item: PlacementNode | null
@@ -869,6 +872,9 @@ export interface Assignment {
   // Offered on the public guest form (#627). Off unless an administrator turns
   // it on, and only a category's own attachment can be.
   visible_to_guests?: boolean
+  // A ticket filed under this place cannot be resolved while the field holds no
+  // value (#603). Sent to staff and administrators, never to a requester.
+  required_to_resolve?: boolean
 }
 
 // A custom field as the public guest form is told about it, from

@@ -750,7 +750,7 @@ export async function updateCategoryAssignment(
   assignmentId: string,
   // visible_to_guests is for a category's own attachment only: the server
   // refuses it on a type or an item (#627).
-  patch: { sort_order?: number; visible_on_new?: boolean; required_on_new?: boolean; visible_to_guests?: boolean }
+  patch: { sort_order?: number; visible_on_new?: boolean; required_on_new?: boolean; visible_to_guests?: boolean; required_to_resolve?: boolean }
 ): Promise<Assignment> {
   const res = await api.patch<Assignment>(`/admin/categories/${seg(categoryId)}/fields/${seg(assignmentId)}`, patch)
   return res.data
@@ -760,7 +760,7 @@ export async function updateTypeAssignment(
   categoryId: string,
   typeId: string,
   assignmentId: string,
-  patch: { sort_order?: number; visible_on_new?: boolean; required_on_new?: boolean }
+  patch: { sort_order?: number; visible_on_new?: boolean; required_on_new?: boolean; required_to_resolve?: boolean }
 ): Promise<Assignment> {
   const res = await api.patch<Assignment>(`/admin/categories/${seg(categoryId)}/types/${seg(typeId)}/fields/${seg(assignmentId)}`, patch)
   return res.data
@@ -771,7 +771,7 @@ export async function updateItemAssignment(
   typeId: string,
   itemId: string,
   assignmentId: string,
-  patch: { sort_order?: number; visible_on_new?: boolean; required_on_new?: boolean }
+  patch: { sort_order?: number; visible_on_new?: boolean; required_on_new?: boolean; required_to_resolve?: boolean }
 ): Promise<Assignment> {
   const res = await api.patch<Assignment>(`/admin/categories/${seg(categoryId)}/types/${seg(typeId)}/items/${seg(itemId)}/fields/${seg(assignmentId)}`, patch)
   return res.data

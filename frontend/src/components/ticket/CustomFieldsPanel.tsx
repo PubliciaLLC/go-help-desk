@@ -21,6 +21,10 @@ interface CustomFieldsPanelProps {
   // has been resolved and they are not an administrator. The page works it out from
   // the ticket; the server decides in any case and its refusal is shown.
   lockedClosed?: boolean
+  // The ticket is open, so a field its place requires to resolve and that holds
+  // nothing is marked as needed (#603). The server decides in any case and names
+  // the fields when it refuses a resolve.
+  resolveOpen?: boolean
 }
 
 // One line of the card. `editable` is the whole rule for what edit mode offers
@@ -40,6 +44,9 @@ interface Row {
   staffOnly: boolean
   // The field is locked once resolved (#603). Staff and administrators only.
   locked: boolean
+  // The place requires a value before the ticket is resolved, and there is none
+  // (#603). Staff and administrators only.
+  neededToResolve: boolean
 }
 
 export function CustomFieldsPanel({
@@ -49,6 +56,7 @@ export function CustomFieldsPanel({
   itemId,
   isStaffOrAdmin,
   lockedClosed = false,
+  resolveOpen = false,
 }: CustomFieldsPanelProps) {
   const qc = useQueryClient()
   const { data: values, isLoading: valuesLoading, isError: valuesFailed } = useQuery<TicketFieldValue[]>({
@@ -134,6 +142,7 @@ export function CustomFieldsPanel({
       inactive: !active,
       staffOnly: isStaffOrAdmin && (def?.staff_only ?? v?.staff_only ?? false),
       locked,
+      neededToResolve: isStaffOrAdmin && resolveOpen && active && !!a.required_to_resolve && !value.trim(),
     })
   }
   // A value the ticket's classification no longer attaches comes last, in the
@@ -154,6 +163,8 @@ export function CustomFieldsPanel({
       inactive: false,
       staffOnly: isStaffOrAdmin && (v.staff_only ?? false),
       locked: isStaffOrAdmin && (v.locked_once_resolved ?? false),
+      // A field the ticket's classification no longer attaches gates nothing.
+      neededToResolve: false,
     })
   }
 
@@ -293,6 +304,9 @@ export function CustomFieldsPanel({
             )}
             {r.locked && (
               <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs text-fg-muted">Locked once resolved</span>
+            )}
+            {r.neededToResolve && (
+              <span className="ml-2 rounded bg-warning-soft px-1.5 py-0.5 text-xs text-warning-fg">Needed to resolve</span>
             )}
             {r.locked && lockedClosed && (
               <p className="text-xs text-fg-faint">Only an administrator can change it now.</p>
