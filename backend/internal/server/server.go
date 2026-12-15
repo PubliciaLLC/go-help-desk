@@ -326,6 +326,12 @@ type Server struct {
 	// reply is not stored. A copy's link is budgeted by its row instead, above.
 	guestReplyLimiter *ratelimit.Limiter
 
+	// requesterReplyLimiter bounds the replies a ticket's signed-in requester
+	// makes on it, per ticket (#558), charged in the reply door (AddReply) so
+	// REST and MCP share it. Staff and copies are not charged it (a copy has
+	// ccReplyLimiter). A refused reply is not stored.
+	requesterReplyLimiter *ratelimit.Limiter
+
 	// onBehalfMailLimiter caps how many times one member of staff can use
 	// reporter_email in an hour (#290, #444): each one may mail a stranger the
 	// "we have received your ticket" message with a link, and each answers
@@ -724,6 +730,7 @@ func New(
 	s.ccStaffMailLimiter = ratelimit.New(s.rateStore, "cc-mail-staff", ccStaffMailPerHour, time.Hour)
 	s.ccReplyLimiter = ratelimit.New(s.rateStore, "cc-reply", ccReplyPerHour, time.Hour)
 	s.guestReplyLimiter = ratelimit.New(s.rateStore, "guest-reply", guestReplyPerHour, time.Hour)
+	s.requesterReplyLimiter = ratelimit.New(s.rateStore, "requester-reply", requesterReplyPerHour, time.Hour)
 	// Keyed by ticket, with the figure read from the setting on each use
 	// (TakeWithLimit): the constructor's limit is not consulted.
 	s.guestUploadLimiter = ratelimit.New(s.rateStore, "guest-upload", 1, time.Hour)
