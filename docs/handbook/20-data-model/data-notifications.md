@@ -12,7 +12,7 @@ code_sources:
   - backend/internal/database/migrations/000034_webhook_last_delivery.up.sql
   - backend/internal/database/migrations/000037_webhook_deliveries.up.sql
   - backend/internal/database/migrations/000038_webhook_ticket_filter.up.sql
-  - backend/internal/database/migrations/000086_webhook_message_layouts.up.sql
+  - backend/internal/database/migrations/000088_webhook_message_layouts.up.sql
   - backend/internal/database/migrations/000050_api_keys_created_by.up.sql
   - backend/internal/database/migrations/000051_webhook_delivery_dropped.up.sql
   - backend/internal/database/migrations/000057_email_template_overrides.up.sql
@@ -50,7 +50,7 @@ aliases: [notification tables, outbox tables, webhook tables]
 ---
 # Notification tables
 
-> [!warning] Stale: the message layouts column and its CHECK now come from migration 000086 (renamed from 000082, which beta uses for `cti_levels_on_upgrade`); any `000082` reference here is out of date. Reset to draft after the later handbook sweep re-checks it.
+> [!warning] Stale: the message layouts column and its CHECK now come from migration 000088 (renamed from 000082, which beta uses for `cti_levels_on_upgrade`); any `000082` reference here is out of date. Reset to draft after the later handbook sweep re-checks it.
 
 These four tables carry messages out of the help desk. `notification_outbox` holds one event waiting for,
 or failed at, one delivery channel. `webhook_configs` holds one webhook target and its filters.
@@ -211,12 +211,12 @@ One row is one webhook target: a URL, the events it subscribes to, its signing s
 | `last_delivery_error` | `text` | no | `''` | CHECK one of `''`, `http_status`, `timeout`, `dns`, `tls`, `blocked_address`, `connection`, `other` | 000034 |
 | `ticket_filter` | `jsonb` | no | `'{}'` | CHECK `jsonb_typeof(...) = 'object'`; `{}` means no filter. Its keys and ids are checked by the handler ([[webhooks]]) | 000038 |
 | `api_key_id` | `uuid` | yes | none | no foreign key, on purpose | 000050 |
-| `message_layouts` | `jsonb` | no | `'{}'` | CHECK `jsonb_typeof(...) = 'object'`; `{}` means every event is sent as its format's default. The keys are event names and the values are `{subject, lines}`, checked by the handler ([[webhooks]]). Read only by the Slack, Teams and Discord renderers; a layout on a raw or JIRA hook is kept and does nothing | 000086 |
+| `message_layouts` | `jsonb` | no | `'{}'` | CHECK `jsonb_typeof(...) = 'object'`; `{}` means every event is sent as its format's default. The keys are event names and the values are `{subject, lines}`, checked by the handler ([[webhooks]]). Read only by the Slack, Teams and Discord renderers; a layout on a raw or JIRA hook is kept and does nothing | 000088 |
 
 - **Primary key**: `webhook_configs_pkey` on `id`. (src: backend/internal/database/migrations/000001_init.up.sql:250)
 - **Indexes**: the primary key only.
 - **Foreign keys**: None on this table. `webhook_deliveries.webhook_id` refers to it, ON DELETE CASCADE.
-- **CHECK constraints**: `webhook_configs_payload_format_check` (000026), `webhook_configs_last_delivery_status_check` and `webhook_configs_last_delivery_error_check` (000034), `webhook_configs_ticket_filter_check` (000038), `webhook_configs_message_layouts_check` (000086). (src: backend/internal/database/migrations/000026_webhook_payload_format.up.sql:11) (src: backend/internal/database/migrations/000034_webhook_last_delivery.up.sql:13) (src: backend/internal/database/migrations/000038_webhook_ticket_filter.up.sql:7)
+- **CHECK constraints**: `webhook_configs_payload_format_check` (000026), `webhook_configs_last_delivery_status_check` and `webhook_configs_last_delivery_error_check` (000034), `webhook_configs_ticket_filter_check` (000038), `webhook_configs_message_layouts_check` (000088). (src: backend/internal/database/migrations/000026_webhook_payload_format.up.sql:11) (src: backend/internal/database/migrations/000034_webhook_last_delivery.up.sql:13) (src: backend/internal/database/migrations/000038_webhook_ticket_filter.up.sql:7)
 - **Triggers**: None.
 - **Data-repair migrations**: None.
 - **Migrations**: `000001` creates the table. `000026` adds the payload format. `000034` adds the last-delivery columns. `000038` adds the ticket filter. `000050` adds `api_key_id` with no foreign key, and its comment says deleting the key must not clear the link. `000078` changes no column of this table, but its `down` refuses to run while any `secret` is stored sealed (a value starting `enc:v1:`), with the message "stored secrets are sealed: run `server unseal-secrets --confirm` with this release first". (src: backend/internal/database/migrations/000050_api_keys_created_by.up.sql:25) (src: backend/internal/database/migrations/000078_secrets_at_rest.down.sql:8)

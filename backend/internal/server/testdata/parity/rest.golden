@@ -8765,6 +8765,7 @@ GET /api/v1/admin/webhooks/message-fields	anon	audit_mask_ticket_log	401:unautho
 GET /api/v1/admin/webhooks/message-fields	anon	available_staff	401:unauthorized	error,error.code,error.message
 GET /api/v1/admin/webhooks/message-fields	anon	base	401:unauthorized	error,error.code,error.message
 GET /api/v1/admin/webhooks/message-fields	anon	cc_guest_only	401:unauthorized	error,error.code,error.message
+GET /api/v1/admin/webhooks/message-fields	anon	cc_off_position	401:unauthorized	error,error.code,error.message
 GET /api/v1/admin/webhooks/message-fields	anon	cc_on	401:unauthorized	error,error.code,error.message
 GET /api/v1/admin/webhooks/message-fields	anon	cc_scope_on	401:unauthorized	error,error.code,error.message
 GET /api/v1/admin/webhooks/message-fields	anon	cc_uploads_off	401:unauthorized	error,error.code,error.message
@@ -8792,6 +8793,7 @@ GET /api/v1/admin/webhooks/message-fields	guest	audit_mask_ticket_log	401:unauth
 GET /api/v1/admin/webhooks/message-fields	guest	available_staff	401:unauthorized	error,error.code,error.message
 GET /api/v1/admin/webhooks/message-fields	guest	base	401:unauthorized	error,error.code,error.message
 GET /api/v1/admin/webhooks/message-fields	guest	cc_guest_only	401:unauthorized	error,error.code,error.message
+GET /api/v1/admin/webhooks/message-fields	guest	cc_off_position	401:unauthorized	error,error.code,error.message
 GET /api/v1/admin/webhooks/message-fields	guest	cc_on	401:unauthorized	error,error.code,error.message
 GET /api/v1/admin/webhooks/message-fields	guest	cc_scope_on	401:unauthorized	error,error.code,error.message
 GET /api/v1/admin/webhooks/message-fields	guest	cc_uploads_off	401:unauthorized	error,error.code,error.message
@@ -8815,6 +8817,7 @@ GET /api/v1/admin/webhooks/message-fields	oauth_user_role	audit_mask_ticket_log	
 GET /api/v1/admin/webhooks/message-fields	oauth_user_role	available_staff	403:forbidden	error,error.code,error.message
 GET /api/v1/admin/webhooks/message-fields	oauth_user_role	base	403:forbidden	error,error.code,error.message
 GET /api/v1/admin/webhooks/message-fields	oauth_user_role	cc_guest_only	403:forbidden	error,error.code,error.message
+GET /api/v1/admin/webhooks/message-fields	oauth_user_role	cc_off_position	403:forbidden	error,error.code,error.message
 GET /api/v1/admin/webhooks/message-fields	oauth_user_role	cc_on	403:forbidden	error,error.code,error.message
 GET /api/v1/admin/webhooks/message-fields	oauth_user_role	cc_scope_on	403:forbidden	error,error.code,error.message
 GET /api/v1/admin/webhooks/message-fields	oauth_user_role	cc_uploads_off	403:forbidden	error,error.code,error.message
@@ -8836,6 +8839,7 @@ GET /api/v1/admin/webhooks/message-fields	req	audit_mask_ticket_log	403:forbidde
 GET /api/v1/admin/webhooks/message-fields	req	available_staff	403:forbidden	error,error.code,error.message
 GET /api/v1/admin/webhooks/message-fields	req	base	403:forbidden	error,error.code,error.message
 GET /api/v1/admin/webhooks/message-fields	req	cc_guest_only	403:forbidden	error,error.code,error.message
+GET /api/v1/admin/webhooks/message-fields	req	cc_off_position	403:forbidden	error,error.code,error.message
 GET /api/v1/admin/webhooks/message-fields	req	cc_on	403:forbidden	error,error.code,error.message
 GET /api/v1/admin/webhooks/message-fields	req	cc_scope_on	403:forbidden	error,error.code,error.message
 GET /api/v1/admin/webhooks/message-fields	req	cc_uploads_off	403:forbidden	error,error.code,error.message

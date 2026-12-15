@@ -150,6 +150,16 @@ type GuestAccessToken struct {
 	RevokedAt  sql.NullTime  `json:"revoked_at"`
 }
 
+type IdempotencyKey struct {
+	UserID      uuid.UUID     `json:"user_id"`
+	Scope       string        `json:"scope"`
+	Key         string        `json:"key"`
+	RequestHash []byte        `json:"request_hash"`
+	TicketID    uuid.UUID     `json:"ticket_id"`
+	ReplyID     uuid.NullUUID `json:"reply_id"`
+	CreatedAt   time.Time     `json:"created_at"`
+}
+
 type InstanceSecret struct {
 	Name      string    `json:"name"`
 	Value     []byte    `json:"value"`

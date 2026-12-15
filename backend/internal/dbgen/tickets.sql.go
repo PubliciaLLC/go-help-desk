@@ -729,6 +729,57 @@ func (q *Queries) GetPlacementNames(ctx context.Context, arg GetPlacementNamesPa
 	return i, err
 }
 
+const getReplyByID = `-- name: GetReplyByID :one
+SELECT r.id, r.ticket_id, r.author_id, r.body, r.internal, r.created_at, r.notify_customer, r.body_format, r.body_tsv, r.cc_id, r.cc_email, r.by_cc, u.display_name AS author_display_name,
+       CAST(COALESCE(r.author_id = t.reporter_user_id, false) AS boolean) AS author_is_requester
+FROM ticket_replies r
+JOIN tickets t ON t.id = r.ticket_id
+LEFT JOIN users u ON u.id = r.author_id
+WHERE r.id = $1
+`
+
+type GetReplyByIDRow struct {
+	ID                uuid.UUID      `json:"id"`
+	TicketID          uuid.UUID      `json:"ticket_id"`
+	AuthorID          uuid.NullUUID  `json:"author_id"`
+	Body              string         `json:"body"`
+	Internal          bool           `json:"internal"`
+	CreatedAt         time.Time      `json:"created_at"`
+	NotifyCustomer    bool           `json:"notify_customer"`
+	BodyFormat        string         `json:"body_format"`
+	BodyTsv           interface{}    `json:"body_tsv"`
+	CcID              uuid.NullUUID  `json:"cc_id"`
+	CcEmail           sql.NullString `json:"cc_email"`
+	ByCc              bool           `json:"by_cc"`
+	AuthorDisplayName sql.NullString `json:"author_display_name"`
+	AuthorIsRequester bool           `json:"author_is_requester"`
+}
+
+// One reply with what ListReplies carries beside it (the author's name, whether
+// the author is the ticket's reporter, the copy row's address), for an
+// Idempotency-Key replay, which answers with the reply as it is now.
+func (q *Queries) GetReplyByID(ctx context.Context, id uuid.UUID) (GetReplyByIDRow, error) {
+	row := q.db.QueryRowContext(ctx, getReplyByID, id)
+	var i GetReplyByIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.TicketID,
+		&i.AuthorID,
+		&i.Body,
+		&i.Internal,
+		&i.CreatedAt,
+		&i.NotifyCustomer,
+		&i.BodyFormat,
+		&i.BodyTsv,
+		&i.CcID,
+		&i.CcEmail,
+		&i.ByCc,
+		&i.AuthorDisplayName,
+		&i.AuthorIsRequester,
+	)
+	return i, err
+}
+
 const getTicketByID = `-- name: GetTicketByID :one
 SELECT id, tracking_number, subject, description, category_id, type_id, item_id, priority, status_id, assignee_user_id, assignee_group_id, reporter_user_id, guest_email, resolution_notes, resolved_at, closed_at, created_at, updated_at, guest_name, guest_phone, pending_since, sla_paused_seconds, reopen_count, last_reopened_at, paused_seconds_at_last_reopen, description_format, source_channel FROM tickets WHERE id = $1
 `
