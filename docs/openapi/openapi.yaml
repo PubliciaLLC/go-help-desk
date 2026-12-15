@@ -738,8 +738,10 @@ paths:
         (POST /auth/local/mfa/verify), passkey_needed means a passkey is owed
         (POST /auth/local/passkey/start), and mfa_enrollment_needed means the
         role must enrol a second factor before it is fully signed in.
-        password_change_required means the account was unlocked from the server
-        console (/app/server unlock) and still holds the password it was handed:
+        password_change_required means the account still holds a password someone
+        else chose, because it was unlocked from the server console
+        (/app/server unlock) or an administrator reset its password
+        (POST /admin/users/{id}/password):
         the session may only change the password (PATCH /me/password) and every
         other route answers 403 password_change_required until it has. Until the
         second-factor step is done the session is only half signed in, and it expires: after
@@ -8817,7 +8819,8 @@ paths:
           removed, an unchanged list), and mfa_enabled does not matter;
           available_queue_roles an array of admin and staff only (an empty array is
           accepted; user or any other value is 400 bad_request);
-          reopen_target_status_name a string. null or any other type is refused
+          reopen_target_status_name a string; Resolved and Closed are refused with
+          400 invalid_reopen_target. null or any other type is refused
           (bad_request) and nothing is written. site_logo_url is not a setting a request may
           write: it is kept by the server, set by POST /admin/settings/logo, and PATCH
           answers 400 readonly_setting, as it does for password_rehash_started_at and
@@ -8917,7 +8920,7 @@ paths:
             invalid_mismatch_handling, invalid_reputation_refresh,
             invalid_ticket_prefix, invalid_scanner_address, invalid_allowed_types,
             invalid_reputation_config, invalid_staff_email_override,
-            invalid_site_short_name, invalid_saml_mfa_profile.
+            invalid_site_short_name, invalid_reopen_target, invalid_saml_mfa_profile.
             Also refused with 400 bad_request for a value holding a NUL in any string, a list element or an object key included, or a string that is not UTF-8 or holds a lone surrogate escape (nothing is written).
           content:
             application/json:
@@ -10221,12 +10224,17 @@ paths:
         An administrator signed in through the browser deletes any key, whoever owns
         it. An API key can delete only itself; any other id, its owner's other keys
         included, answers 404 not_found, the same as an id that does not exist.
+        An administrator's key needs no scope to delete itself; for any other id it
+        needs credentials:write, and without that scope answers 403
+        insufficient_scope. A staff member's key cannot call this route at all.
         Either way the deleted key stops working on the next request. Before 1.3 an
         API key could delete another administrator's key if it knew the id. Revoking
         is audited (entity_type api_key, action api_key_revoked); on_behalf says the
         key was someone else's.
       tags: ['Admin: Credentials']
       x-ghd-handler: handleDeleteAPIKey
+      # credentials:write is what a key needs for an id that is not its own. An
+      # administrator's key revokes itself with no scope (see the description).
       security:
         - sessionCookie: []
         - apiKey: ['credentials:write']
@@ -12014,7 +12022,9 @@ paths:
         (an OAuth client by the role check, 403 forbidden), whatever the account and
         whatever the body. Sets a new local password without asking for the old one,
         and ends all of the account's sessions, since a reset usually answers a
-        compromise. The sessions and every MCP connection the account holds end in the same
+        compromise. The password is temporary: it sets must_change_password, so the
+        account must change it at its next password sign-in (login answers
+        password_change_required, as after a console unlock). The sessions and every MCP connection the account holds end in the same
         statement as the new password (audited in the same transaction, connections_revoked,
         connection_reason password_reset), so nothing can be connected from one of those sessions
         afterwards. The body and the password are checked first (400), then the
@@ -15499,7 +15509,7 @@ components:
         role: {$ref: '#/components/schemas/Role'}
         mfa_enabled: {type: boolean}
         disabled: {type: boolean}
-        must_change_password: {type: boolean, description: "Set by /app/server unlock on the server console; cleared when the account holder changes the password."}
+        must_change_password: {type: boolean, description: "Set by /app/server unlock on the server console and by an administrator's password reset (POST /admin/users/{id}/password); cleared when the account holder changes the password."}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
         email_notify_assigned: {type: boolean, description: 'Email me when a ticket is assigned to me. Staff email switch, on by default.'}
@@ -16949,7 +16959,7 @@ components:
           description: Days after resolution during which a reporter may still reply to a Resolved ticket.
         reopen_target_status_name:
           type: string
-          description: Name of the status a reopened ticket is moved to. If that status is inactive, reopened tickets go to New instead and GET /admin/security-warnings says so.
+          description: Name of the status a reopened ticket is moved to. If that status is inactive, reopened tickets go to New instead and GET /admin/security-warnings says so. Resolved and Closed are refused with 400 invalid_reopen_target, and a value stored before that refusal reopens into New.
         closed_reopen_policy:
           type: string
           enum: [off, admin, staff_admin]
