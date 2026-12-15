@@ -11,6 +11,7 @@ code_sources:
   - backend/internal/server/routes.go
   - backend/internal/server/server.go
   - backend/internal/server/oauth_server.go
+  - backend/internal/server/oauth_metadata.go
   - backend/internal/server/route_policy_test.go
   - backend/internal/server/openapi_spec_test.go
   - backend/internal/server/error_shape_test.go
@@ -80,7 +81,7 @@ Not applicable: routing reads and writes no table.
 8. Every `capability.RouteCaps` key names a served route (with or without a variant), and each key's door may not let in a caller the route's class refuses: a `session` route's door lets no machine credential through, a `public` route's door admits a caller with no credential, a `guest` route's door admits a guest. (src: backend/internal/domain/capability/routes.go#RouteCaps) (test: backend/internal/server/capability_routes_test.go#TestCapability_RouteCapsAgreeWithRoutePolicy)
 9. `RouteCaps` has 271 keys: one per served route (218) and 53 variants. Every route and every MCP tool has a capability. The capability package's test holds the keys to the table and the tools to their maps; the server's test holds the keys to the router, so every served route has a key. (src: backend/internal/domain/capability/routes.go#RouteCaps) (test: backend/internal/domain/capability/routes_test.go#TestCapability_EveryRouteAndToolHasACap) (test: backend/internal/server/capability_routes_test.go#TestCapability_EveryRouteHasACap)
 10. The OpenAPI file documents 226 operations: the 218 routes of the `/api` router, each with an `x-ghd-handler` equal to the handler the router serves it with, and 8 root OAuth operations listed as served elsewhere (`specOnlyRoutes`). The file's `x-ghd-roles`, `x-ghd-mfa` and security requirements are checked against the router's middleware. (src: backend/internal/server/openapi_spec_test.go#specOnlyRoutes) (test: backend/internal/server/openapi_spec_test.go#TestOpenAPISpec_CoversEveryRoute) (test: backend/internal/server/openapi_spec_test.go#TestOpenAPISpec_AuthMatchesRouter)
-11. The OAuth router registers nine paths: the four protected-resource documents (`/.well-known/oauth-protected-resource`, its `/mcp`, `/mcp/` and `/mcp/sse` forms), `/.well-known/oauth-authorization-server`, `POST /oauth/register`, `GET /oauth/authorize`, `POST /oauth/token` and `POST /oauth/revoke`. OpenAPI documents eight of them; the `/mcp/` form is the same document as `/mcp`'s and is not a separate operation. (src: backend/internal/server/oauth_server.go#Server.OAuthHandler) (src: backend/internal/server/openapi_spec_test.go#specOnlyRoutes) (test: backend/internal/server/openapi_spec_test.go#TestOpenAPISpec_RootEndpointsAreWhatOAuthHandlerServes)
+11. The OAuth router registers nine paths: the four protected-resource documents (`/.well-known/oauth-protected-resource`, its `/mcp`, `/mcp/` and `/mcp/sse` forms), `/.well-known/oauth-authorization-server`, `POST /oauth/register`, `GET /oauth/authorize`, `POST /oauth/token` and `POST /oauth/revoke`. OpenAPI documents eight of them; the `/mcp/` form has no operation of its own, because an OpenAPI path cannot spell the trailing slash and the test's walk folds `/mcp/` into `/mcp` (rule 13). The four documents are not the same document: each names its own `resource`, which is the issuer followed by nothing, `/mcp`, `/mcp/` or `/mcp/sse` ([[oauth-and-well-known]] rule 6). (src: backend/internal/server/oauth_server.go#Server.OAuthHandler) (src: backend/internal/server/openapi_spec_test.go#specOnlyRoutes) (src: backend/internal/server/oauth_metadata.go#Server.handleProtectedResource) (test: backend/internal/server/openapi_spec_test.go#TestOpenAPISpec_RootEndpointsAreWhatOAuthHandlerServes) (test: backend/internal/server/oauth_metadata_test.go#TestMetadata_ResourceFollowsPath)
 12. The MCP handler answers `/mcp` and `/mcp/` (Streamable HTTP), `/mcp/sse` (opens an SSE stream) and `POST /mcp/message` (sends to one); OpenAPI does not describe them. See [[mcp-server]]. (src: backend/internal/mcp/server.go#Server.Handler) (src: backend/internal/server/rootmux.go#NewRootMux)
 13. The OpenAPI path of a route mounted at a sub-router root has no trailing slash; the router answers both spellings, so the walk folds `/x/` into `/x` and fails if both are registered. (src: backend/internal/server/openapi_spec_test.go#canonicalPath) (src: backend/internal/server/openapi_spec_test.go#walkRouter)
 14. Within `/api/v1`, routes are grouped into seven sub-routers: `/auth`, `/tickets`, `/guest`, `/connect`, `/groups`, `/admin` and `/me`. `/tickets`, `/groups`, `/admin` and `/me` carry a gate of their own for every route in them; `/auth`, `/connect` and `/guest` gate route by route. Routes outside them (`/site`, `/logo`, `/branding/*`, `/setup*`, `/tags`, `/categories*`, `/statuses`, `/dashboard`, `/reports/kpi`, `/staff`, `/users/lookup`) each carry their own chain. The gate order inside each group is in [[request-lifecycle]] rule 16. (src: backend/internal/server/server.go#Server.buildRouter) (src: backend/internal/server/routes.go#Server.adminRouter)
@@ -127,9 +128,10 @@ operations on the route key. Columns:
   guest routes. A machine credential acts at a role too (an API key at its owner's, an OAuth
   client at its service user's).
 - **API key scopes**: the smallest set an API key needs (`machine` routes only). Two scopes
-  means both are needed.
+  means both are needed. `none` is the empty set: the route admits a key whatever scopes it
+  holds (only `GET /api/v1/me`, rule 4).
 - **OAuth client scopes**: the same for an OAuth client; `refused` when the router refuses an
-  OAuth client.
+  OAuth client; `none` as above.
 - **Step-up**: `always` or `conditional` (rule 6); empty for none.
 - **Door**: the first capability of the route's `RouteCaps` key.
 
@@ -610,6 +612,27 @@ exercises (the first is its door). Listed from `capability.RouteCaps`. (src: bac
 | `PUT /api/v1/tickets/{id}/custom-fields#hidden_field` | `fields.values.write` |
 | `PUT /api/v1/tickets/{id}/custom-fields#non_field` | `fields.values.write` |
 
+#### Body capabilities of base keys
+
+Fourteen base keys carry capabilities after their door; every other base key has its door only. Listed from `capability.RouteCaps`. (src: backend/internal/domain/capability/routes.go#RouteCaps) (src: backend/internal/domain/capability/routes.go#BodyCaps)
+
+| Route key | Door | Body capabilities |
+|---|---|---|
+| `GET /api/v1/admin/audit` | `admin.audit` | `audit.requester_names` |
+| `GET /api/v1/categories` | `catalogue.categories` | `catalogue.archived` |
+| `GET /api/v1/categories/{id}/types` | `catalogue.types` | `catalogue.archived` |
+| `GET /api/v1/categories/{id}/types/{typeId}/items` | `catalogue.items` | `catalogue.archived` |
+| `GET /api/v1/tickets` | `list.own` | `list.default_scope`, `list.paging` |
+| `GET /api/v1/tickets/{id}` | `ticket.read` | `ticket.staff_view` |
+| `GET /api/v1/tickets/{id}/audit` | `ticket.audit` | `ticket.audit.diff`, `ticket.audit.follow`, `audit.requester_names` |
+| `GET /api/v1/tickets/{id}/ccs` | `ticket.ccs.read` | `ticket.ccs.account_state` |
+| `GET /api/v1/tickets/{id}/history` | `ticket.history` | `audit.requester_names` |
+| `GET /api/v1/tickets/{id}/replies` | `ticket.read` | `ticket.internal_notes.read` |
+| `POST /api/v1/guest/replies` | `ticket.reply.public` | `ticket.reply.internal` |
+| `POST /api/v1/guest/tickets` | `ticket.create` | `ticket.create.type`, `ticket.create.item`, `ticket.create.priority`, `fields.values.at_create` |
+| `POST /api/v1/tickets` | `ticket.create` | `text.default_format` |
+| `POST /api/v1/tickets/{id}/replies` | `ticket.reply.public` | `text.default_format` |
+
 #### Routes outside the `/api` router
 
 | Mount | Paths | Note |
@@ -691,3 +714,13 @@ Not applicable: routing raises no event and writes no audit entry.
 > one staff-reachable route that needed it (#514), is session-only since #290: keys have no user
 > lookup. A key files for someone with reporter_email."
 > (src: backend/internal/domain/auth/scope.go#ScopesForRole) (src: backend/internal/server/route_policy_test.go#routePolicy)
+
+> [!question] The comment above `TestOpenAPISpec_RootEndpointsAreWhatOAuthHandlerServes` reads: "The endpoints the spec documents outside /api are the ones OAuthHandler serves,
+> no more and no fewer: specOnlyRoutes would otherwise let the spec describe a
+> route that does not exist. The /mcp/ form of the protected resource metadata
+> is the same document as /mcp's, which a path of the spec (no trailing slash)
+> cannot spell, so both walk to one key." The comment on `handleProtectedResource` reads: "handleProtectedResource serves RFC 9728 metadata. Claude requires the
+> resource to equal the URL the person entered, path included, so each of the
+> four documents names its own (suffix is "" for the root document, which names
+> the origin). Everything comes from BASE_URL, never from Host." The code registers `/mcp/` with the suffix `/mcp/`, so its `resource` is the issuer followed by `/mcp/`, and differs from `/mcp`'s (rule 11), as `TestMetadata_ResourceFollowsPath` pins.
+> (src: backend/internal/server/oauth_metadata.go#Server.handleProtectedResource) (src: backend/internal/server/openapi_spec_test.go#TestOpenAPISpec_RootEndpointsAreWhatOAuthHandlerServes) (test: backend/internal/server/oauth_metadata_test.go#TestMetadata_ResourceFollowsPath)

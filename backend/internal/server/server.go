@@ -326,6 +326,12 @@ type Server struct {
 	// reply is not stored. A copy's link is budgeted by its row instead, above.
 	guestReplyLimiter *ratelimit.Limiter
 
+	// requesterReplyLimiter bounds the replies a ticket's signed-in requester
+	// makes on it, per ticket (#558), charged in the reply door (AddReply) so
+	// REST and MCP share it. Staff and copies are not charged it (a copy has
+	// ccReplyLimiter). A refused reply is not stored.
+	requesterReplyLimiter *ratelimit.Limiter
+
 	// onBehalfMailLimiter caps how many times one member of staff can use
 	// reporter_email in an hour (#290, #444): each one may mail a stranger the
 	// "we have received your ticket" message with a link, and each answers
@@ -724,6 +730,7 @@ func New(
 	s.ccStaffMailLimiter = ratelimit.New(s.rateStore, "cc-mail-staff", ccStaffMailPerHour, time.Hour)
 	s.ccReplyLimiter = ratelimit.New(s.rateStore, "cc-reply", ccReplyPerHour, time.Hour)
 	s.guestReplyLimiter = ratelimit.New(s.rateStore, "guest-reply", guestReplyPerHour, time.Hour)
+	s.requesterReplyLimiter = ratelimit.New(s.rateStore, "requester-reply", requesterReplyPerHour, time.Hour)
 	// Keyed by ticket, with the figure read from the setting on each use
 	// (TakeWithLimit): the constructor's limit is not consulted.
 	s.guestUploadLimiter = ratelimit.New(s.rateStore, "guest-upload", 1, time.Hour)
@@ -1551,17 +1558,31 @@ var (
 	_ = uuid.Nil
 )
 
-// scanner returns a Scanner for wherever the scanner currently lives.
+// scanner returns a Scanner for wherever the scanner currently lives. A saved
+// address that cannot be read is an error, never "no address": with no address
+// the default policy is off, and the upload would be stored unscanned.
 //
 // The saved setting wins over the environment, matching SAML and the rest: the
 // environment is what the instance starts with, and an administrator can move
 // it without a redeploy.
 //
-// Never nil. An unconfigured one answers Unavailable to every scan, which the
-// policy then decides about — rather than a nil check a caller can forget,
-// turning "no scanner" into a dereference instead of a decision.
-func (s *Server) scanner(ctx context.Context) *antivirus.Scanner {
-	if addr := s.adminSvc.AttachmentScanAddress(ctx); addr != "" {
+// The Scanner is never nil when the error is nil. An unconfigured one answers
+// Unavailable to every scan, which the policy then decides about — rather than
+// a nil check a caller can forget, turning "no scanner" into a dereference
+// instead of a decision. When the saved address cannot be read the result is
+// (nil, err) and the caller refuses the upload.
+func (s *Server) scanner(ctx context.Context) (*antivirus.Scanner, error) {
+	addr, err := s.adminSvc.ReadAttachmentScanAddress(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.scannerAt(addr), nil
+}
+
+// scannerAt is the Scanner for a saved address, or for CLAMAV_ADDR when it is
+// empty. Never nil.
+func (s *Server) scannerAt(addr string) *antivirus.Scanner {
+	if addr != "" {
 		return antivirus.New(addr)
 	}
 	return antivirus.New(s.cfg.ClamAVAddr)

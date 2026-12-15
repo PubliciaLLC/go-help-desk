@@ -81,9 +81,9 @@ one whose issuer was later deleted (src: backend/internal/database/migrations/00
   Migration `000021` dropped it because it duplicated the constraint's index (src: backend/internal/database/migrations/000021_search_indexes.up.sql:41).
   There is no index on `user_id`. The per-account count (the cap) and the per-account list read the
   table filtered by owner (src: backend/queries/auth.sql:59) (src: backend/queries/auth.sql:81).
-- **Foreign keys**: `user_id` -> `users(id)` ON DELETE CASCADE (migration 000001,
+- **Foreign keys**: `user_id` -> `users(id)` ON DELETE CASCADE (`api_keys_user_id_fkey`; migration 000001,
   src: backend/internal/database/migrations/000001_init.up.sql:266); `created_by` -> `users(id)`
-  ON DELETE SET NULL (migration 000050, src: backend/internal/database/migrations/000050_api_keys_created_by.up.sql:15).
+  ON DELETE SET NULL (`api_keys_created_by_fkey`; migration 000050, src: backend/internal/database/migrations/000050_api_keys_created_by.up.sql:15).
   The application never hard-deletes a user, so the CASCADE is a backstop.
 - **CHECK constraints**: none on this table. The schema does not limit the scope strings, the
   length or format of `hashed_token`, the presence of an expiry, or the number of keys per
@@ -268,7 +268,7 @@ shown once, and kept only as a SHA-256 hash.
 - **Indexes**: `oauth_clients_client_id_key` (UNIQUE on `client_id`) and `oauth_clients_user_id_key`
   (UNIQUE on `user_id`). Both are the constraints that migrations `000001` and `000041` created
   (src: backend/internal/database/migrations/000001_init.up.sql:281) (src: backend/internal/database/migrations/000041_oauth_client_service_users.up.sql:42).
-- **Foreign keys**: `user_id` -> `users(id)` ON DELETE RESTRICT (migration 000041). A user with a client cannot be hard-deleted; the client row goes first, then the user is soft-deleted (src: backend/internal/database/migrations/000041_oauth_client_service_users.up.sql:43).
+- **Foreign keys**: `user_id` -> `users(id)` ON DELETE RESTRICT (`oauth_clients_user_id_fkey`; migration 000041). A user with a client cannot be hard-deleted; the client row goes first, then the user is soft-deleted (src: backend/internal/database/migrations/000041_oauth_client_service_users.up.sql:43).
 - **CHECK constraints**: none on this table. The rule that makes the service user inert lives on
   `users`: `users_service_account_inert` says a service account is never `admin` and holds no
   password, TOTP secret, SAML subject or OIDC subject (src: backend/internal/database/migrations/000041_oauth_client_service_users.up.sql:10).

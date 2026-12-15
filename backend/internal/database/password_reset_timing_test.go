@@ -68,7 +68,7 @@ func TestPasswordResetRequest_KnownAndUnknownAddressesDoTheSameDatabaseWork(t *t
 
 	queue := notify.NewOutboxDispatcher(outboxstore.New(q), []string{"email", "webhook", "verification"}, nil)
 	svc := passwordreset.NewService(passwordresetstore.New(q), users, noResetMail{}, queue, auditstore.New(q),
-		func(context.Context) bool { return false }, "https://desk.example", nil)
+		func(context.Context) (bool, error) { return false, nil }, "https://desk.example", nil)
 
 	tables := []string{"users", "password_reset_tokens", "notification_outbox", "sessions"}
 	request := func(email string) map[string]int64 {
