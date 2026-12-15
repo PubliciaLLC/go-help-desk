@@ -3,7 +3,7 @@ title: Guest access
 type: chapter
 area: features
 owner_area: backend
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
@@ -25,6 +25,10 @@ migrations: ["000005", "000022", "000054", "000065", "000079"]
 openapi_tags: [Guest]
 aliases: [guest submission, guest link, guest token]
 ---
+
+
+> [!warning] Stale: A signed-in copy now follows the same position rule as a copy's link (`ccLinkMayReach` delegates to `admin.CopyReachOf`); the position table describes links only. Change: the copy-access-honours-guest-position fix (branch fix/copy-access-honours-guest-cc-off). Re-check against the code before relying on it.
+
 # Guest access
 
 A visitor with no account files a ticket on the public form, and the help desk mails them a

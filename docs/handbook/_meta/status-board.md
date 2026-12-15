@@ -13,7 +13,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | note | status | verified_at |
 |---|---|---|
 | [[moc-overview]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
-| [[personas-and-roles]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[personas-and-roles]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[product-and-scope]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[background-jobs]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[configuration-loading]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
@@ -47,12 +47,12 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[attachment-scanning]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[attachment-upload-and-storage]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[capability-table]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[parity-matrix]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[viewer-layer]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[parity-matrix]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[viewer-layer]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[cti-linked-groups]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[groups-and-scope]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[custom-fields]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[guest-access]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[guest-access]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[idp-lockout-guard]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[local-auth-and-passwords]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[mfa-totp]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
@@ -63,7 +63,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[self-service-signup]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[sessions-and-jwt]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[users-and-user-management]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[dashboard]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[dashboard]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[kpi-reports]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[api-keys]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[mcp-connections]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
@@ -84,11 +84,11 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[setup-and-first-run]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[update-check]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[sla-tracking]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[copy-recipients]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[copy-recipients]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[cti-classification]] | reviewed | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[follow-ups-and-linked-tickets]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[follow-ups-and-linked-tickets]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[followers-and-activity]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[requester-view-and-visibility]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[requester-view-and-visibility]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[tags]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[text-formatting]] | reviewed | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[ticket-lifecycle]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
@@ -121,7 +121,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[markdown-pipeline]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[moc-frontend]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[routing-and-guards]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[settings-shell-and-drafts]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[settings-shell-and-drafts]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[small-screens]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[state-stores]] | draft | 77ea943e4f5d8972c9df203dafea4d00cc39ee6a |
 | [[theme-and-no-flash]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
@@ -139,7 +139,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[end-to-end-and-csp-tests]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[frontend-unit-tests]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[moc-testing]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
-| [[parity-harness]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[parity-harness]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[test-guards]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[testing-strategy]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[pkg-admin]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
@@ -150,7 +150,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[pkg-audit]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[pkg-auth]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[pkg-cannedresponse]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
-| [[pkg-capability]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[pkg-capability]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[pkg-catalogue]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[pkg-category]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[pkg-cmd-server]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
@@ -179,12 +179,12 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[pkg-sla]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[pkg-tag]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[pkg-testutil]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[pkg-ticket]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[pkg-ticket]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[pkg-ui]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[pkg-updatecheck]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[pkg-user]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[pkg-version]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[pkg-viewer]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[pkg-viewer]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[pkg-webauthn]] | draft | 886631b18f9ba3a9c5a949dc7a1539b284799d34 |
 | [[fe-api]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[fe-components]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |

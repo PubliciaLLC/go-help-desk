@@ -541,6 +541,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/components/ConnectedAppsSection.tsx` | [[mcp-connections]] |
 | `frontend/src/components/InsecureConfigBanner.tsx` | [[attachment-scanning]], [[state-stores]], [[update-check]] |
 | `frontend/src/components/Layout.tsx` | [[accessibility]], [[small-screens]], [[state-stores]] |
+| `frontend/src/components/LinkTabs.tsx` | [[accessibility]], [[settings-shell-and-drafts]], [[small-screens]] |
 | `frontend/src/components/ReauthDialog.tsx` | [[accessibility]], [[api-client-and-data]], [[fresh-proof-reauth]] |
 | `frontend/src/components/ServerNoticeBar.tsx` | [[small-screens]] |
 | `frontend/src/components/TagInput.tsx` | [[tags]] |

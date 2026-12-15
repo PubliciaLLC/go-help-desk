@@ -316,7 +316,7 @@ var serverSetFields = []string{
 	"StatusID", "Priority", // deprecated singulars, still read by MCP and the store
 	"Sort", "Order", // covered by the sort tests
 	"ReopenedAfter", // the dashboard's "recently reopened" window; never a parameter
-	"CopiesOn",      // the ticket_cc_enabled switch, set from the viewer
+	"Copies",        // how far the caller's copy rows reach, set from the viewer
 }
 
 func TestFilter_EveryFieldIsClassified(t *testing.T) {

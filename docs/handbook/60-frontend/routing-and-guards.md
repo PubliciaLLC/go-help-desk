@@ -280,7 +280,7 @@ Not applicable: the router raises no events and writes no audit entries.
 - The writers of the memory: `frontend/src/api/client-return-to.test.ts`, `frontend/src/api/client.mfa-cleanup.test.ts`, `frontend/src/lib/mfaCleanup.test.ts`, `frontend/src/lib/enrolNow.test.ts`, `frontend/src/components/reauth-dialog.test.tsx`, `frontend/src/pages/connect-page.test.tsx`; the readers and clearers: `frontend/src/pages/login-return-to.test.tsx`, `frontend/src/pages/mfa-cleanup.test.tsx`, `frontend/src/components/Layout.logout-notices.test.tsx`, `frontend/src/pages/account-sign-out-everywhere.test.tsx` (the Data section's table).
 - `frontend/src/pages/guest-cc-link.test.tsx`: the kept copy link and its redemption (rule 31).
 - Browser tests: `frontend/e2e/connect.spec.ts` (a signed-out visitor to the consent page is sent to `/login` with the way back kept), `frontend/e2e/copy-recipients.spec.ts` (a restricted session on `/g`, and an old copy link redeemed after sign-up) and `frontend/e2e/after-upgrade.spec.ts` (the dashboard sends an upgraded install's administrator to `/after-upgrade`). (test: frontend/e2e/after-upgrade.spec.ts#"an upgraded install is walked through the wizard once, at 320px")
-- `frontend/src/components/Layout.routing-nav.test.tsx`: the sidebar links, not the guards.
+- `frontend/src/components/Layout.routing-nav.test.tsx`: the Routing tab of the Tickets bar and the sidebar's Tickets hub link, not the guards.
 
 ## Rebuild checklist
 

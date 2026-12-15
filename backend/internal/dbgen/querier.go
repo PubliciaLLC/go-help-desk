@@ -175,6 +175,10 @@ type Querier interface {
 	// reset-factors command spells out: a surviving session carries MFAPassed=true
 	// from the factor just cleared, and could register a factor of its own.
 	//
+	// Clears the TOTP failure count and lock too: they guard guesses against the
+	// secret this statement removes, and a kept lock refuses the re-enrolment the
+	// reset exists for (S-34).
+	//
 	// Works on a disabled or deleted account, like ClearMFA before it.
 	ClearFactors(ctx context.Context, userID uuid.UUID) (ClearFactorsRow, error)
 	// :execrows, not :exec: an UPDATE matching zero rows still reports no error,
@@ -1137,8 +1141,10 @@ type Querier interface {
 	// The tickets a signed-in account is linked to as a copy recipient: the picker's
 	// copied arm (relation=cc, design 2.8). Linked rows only: an email-only row is
 	// not the account's, and a deleted or disabled account signs in no more. The
-	// visibility rule of the list still applies to each ticket.
-	ListCopiedTicketIDs(ctx context.Context, dollar_1 uuid.UUID) ([]uuid.UUID, error)
+	// visibility rule of the list still applies to each ticket. guest_tickets false
+	// leaves out a guest's tickets: in Copy recipients only a copy does not reach
+	// them (DESIGN, Ticket CC recipients).
+	ListCopiedTicketIDs(ctx context.Context, arg ListCopiedTicketIDsParams) ([]uuid.UUID, error)
 	// place_count is how many places the field is attached to, counted in this one
 	// query so the admin list does not ask once per field. It counts exactly what
 	// ListAssignmentsForFieldDef returns: an attachment whose category, type or item

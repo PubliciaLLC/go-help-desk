@@ -243,7 +243,7 @@ test.describe('copy recipients', () => {
 
   test('a staff member copied outside their scope sees the copy marker, and no staff controls', async ({ page }) => {
     await mockApi(page, { me: ME_STAFF })
-    await siteWith(page, { ticket_cc_enabled: true })
+    await siteWith(page, { ticket_cc_enabled: true, guest_cc_enabled: true })
     await page.route(`**/api/v1/tickets/${T}/ccs`, (route) =>
       ok(route, { ccs: [{ id: 'cc-self', email: ME_STAFF.email, self: true, access: 'reply' }], total: 1 }),
     )
