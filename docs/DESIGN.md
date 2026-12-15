@@ -8180,10 +8180,6 @@ ticket is the generic guest `404`; the requester's add on a closed ticket is
   account, or an address that opted out of this ticket). The per-address and
   per-client units bound the probing; a guest-wide probe unit was not added,
   because it would recreate the shared-bucket denial of service;
-- `capability.Require` checks a copy against the Requester column of the
-  capability table, not its CC column. The CC column is enforced by the parity
-  check. Safe today, because the one cell where a CC is narrower (follow-up) is
-  also blocked by the door's `CanView`;
 - a requester's add of an address whose account is already copied under an older
   address answers `200` with no new row. The requester can therefore learn the
   current address of that account, at the cost of one hourly unit per probe, and
@@ -10574,7 +10570,10 @@ the table where a handler or a tool used to compare roles
 (`capability.Require(v, c)`: a refused cell answers `ErrForbidden` with its
 words, a session-only cell answers `session_required` to a machine credential,
 and own, in-scope and gated cells pass to the object check or the setting reader
-that already decides them; `RequireWith` asks the gate too). The domain rules
+that already decides them; no production call reads a cell's gate: the
+parity matrix holds each door's own setting reader to it). `Require` reads the CC
+column for a copy (the viewer's `CC` party, set only by `Access.AsCopy`); the
+follow-up door asks `CanView` first, so a copy's follow-up is still `404`. The domain rules
 that already take the role (`CanTransitionStatus`, `ReplyRecipient`, …) stay, named in the table as what
 enforces the cell. The package imports `viewer` and `auth` (for a tool's scope).
 It is not the v3 custom-roles feature: there is no storage, no editor, and the
