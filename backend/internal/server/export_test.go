@@ -373,3 +373,7 @@ func (s *Server) TicketVisibility(ctx context.Context, a *authmw.Actor) (ticket.
 	}
 	return ticket.TicketVisibility(v), nil
 }
+
+// OIDCReachableForTest reports whether any OIDC provider is loaded, whatever it
+// was built from (GET /admin/oidc's "live" is stricter).
+func (s *Server) OIDCReachableForTest() bool { return s.oidcReachableNow() }

@@ -349,7 +349,6 @@ func TestOIDCPreLoginSession_AnswersUnauthorized(t *testing.T) {
 // Owner decision 6: https only, no loopback exception, and a refusal before
 // anything is fetched or stored.
 func TestSaveOIDCConfig_RefusesAnIssuerThatIsNotHTTPS(t *testing.T) {
-	pendingSSO(t, "S3", "an http issuer is accepted on any host")
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	sess := adminSession(t, h)
@@ -383,6 +382,7 @@ func TestSaveOIDCConfig_RefusesAnIssuerThatIsNotHTTPS(t *testing.T) {
 	t.Run("the settings PATCH refuses it too", func(t *testing.T) {
 		res, body := sess.send(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{"oidc_issuer_url": plain.issuer()})
 		require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
+		require.Equal(t, "invalid_url", errorCodeOf(t, body))
 		require.Contains(t, string(body), "oidc_issuer_url")
 		require.Contains(t, string(body), "https")
 		require.Zero(t, plain.hits.Load())
@@ -394,7 +394,6 @@ func TestSaveOIDCConfig_RefusesAnIssuerThatIsNotHTTPS(t *testing.T) {
 // as a stored http SAML metadata URL is (#746); a save that does not set the
 // issuer is not refused over it.
 func TestSaveOIDCConfig_AStoredHTTPIssuerIsKeptWithAWarning(t *testing.T) {
-	pendingSSO(t, "S3", "no warning for a stored http issuer")
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -420,7 +419,6 @@ func TestSaveOIDCConfig_AStoredHTTPIssuerIsKeptWithAWarning(t *testing.T) {
 // token endpoint) and whose ID tokens verify (the key set), so an https issuer
 // that names an http endpoint is refused.
 func TestSaveOIDCConfig_RefusesADiscoveryDocumentWithEndpointsThatAreNotHTTPS(t *testing.T) {
-	pendingSSO(t, "S3", "endpoints named by discovery are not checked")
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	sess := adminSession(t, h)
@@ -441,7 +439,6 @@ func TestSaveOIDCConfig_RefusesADiscoveryDocumentWithEndpointsThatAreNotHTTPS(t 
 // An https issuer that redirects its discovery document to http is not followed:
 // the document would then come from a place nobody vouched for.
 func TestSaveOIDCConfig_DoesNotFollowAnHTTPSToHTTPRedirect(t *testing.T) {
-	pendingSSO(t, "S3", "the discovery client follows an https to http redirect")
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	sess := adminSession(t, h)
@@ -489,7 +486,6 @@ func TestSaveOIDCConfig_RefusesAnIssuerThatCannotBeLoaded(t *testing.T) {
 	broken.down.Store(true)
 
 	t.Run("PUT", func(t *testing.T) {
-		pendingSSO(t, "S3", "a failed discovery is stored with a 200 warning")
 		res, body := putOIDC(t, sess, broken.issuer(), true)
 		require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
 		require.Equal(t, codeInvalidOIDCConfig, errorCodeOf(t, body))
@@ -501,10 +497,11 @@ func TestSaveOIDCConfig_RefusesAnIssuerThatCannotBeLoaded(t *testing.T) {
 	})
 
 	t.Run("PATCH is atomic", func(t *testing.T) {
-		pendingSSO(t, "S3", "a failed discovery is stored with a 200 warning")
 		res, body := sess.send(t, http.MethodPatch, "/api/v1/admin/settings",
 			map[string]any{"site_name": "Written", "oidc_issuer_url": broken.issuer()})
 		require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
+		require.Equal(t, codeInvalidOIDCConfig, errorCodeOf(t, body))
+		require.NotContains(t, string(body), strings.TrimPrefix(broken.issuer(), "https://"))
 		require.Equal(t, good.issuer(), adminGet(t, sess, oidcAdminPath)["issuer_url"])
 		name, err := h.adminSvc.GetString(context.Background(), admin.KeySiteName)
 		require.NoError(t, err)
@@ -521,7 +518,6 @@ func TestSaveOIDCConfig_RefusesAnIssuerThatCannotBeLoaded(t *testing.T) {
 // F2, the other half: "live" says a provider built from the saved settings is
 // loaded. A stored issuer the running provider was not built from is not live.
 func TestGetOIDCConfig_LiveIsHonest(t *testing.T) {
-	pendingSSO(t, "S3", "live is true while another issuer is stored")
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -540,7 +536,6 @@ func TestGetOIDCConfig_LiveIsHonest(t *testing.T) {
 // restart or an administrator pressing Save. The hourly sweep (the one that
 // refreshes SAML metadata) retries while OIDC is enabled and not loaded.
 func TestOIDCSweep_LoadsAConfigThatIsNotLive(t *testing.T) {
-	pendingSSO(t, "S3", "nothing retries a failed discovery")
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -555,7 +550,7 @@ func TestOIDCSweep_LoadsAConfigThatIsNotLive(t *testing.T) {
 	require.Equal(t, false, adminGet(t, sess, oidcAdminPath)["live"])
 
 	idp.down.Store(false)
-	h.srv.RefreshSAML(ctx) // the hourly sweep; renamed by the stage that adds OIDC to it
+	h.srv.RefreshSSO(ctx) // the hourly sweep: SAML metadata, and OIDC while it is enabled and not loaded
 	require.Equal(t, true, adminGet(t, sess, oidcAdminPath)["live"], "the sweep loaded it")
 }
 
@@ -568,7 +563,7 @@ func TestOIDCSweep_LeavesAConfigThatIsNotEnabledAlone(t *testing.T) {
 	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
 		Enabled: false, IssuerURL: idp.issuer(), ClientID: idp.clientID, ClientSecret: idp.clientSecret,
 	}))
-	h.srv.RefreshSAML(ctx)
+	h.srv.RefreshSSO(ctx)
 	require.Zero(t, idp.hits.Load(), "a disabled configuration is not fetched")
 }
 
@@ -576,7 +571,6 @@ func TestOIDCSweep_LeavesAConfigThatIsNotEnabledAlone(t *testing.T) {
 // built, never stored, so moving the instance moves it too. A stored one that
 // differs (set by an administrator, or frozen by 1.3 betas) is warned about.
 func TestSaveOIDCConfig_DoesNotFreezeTheRedirectURL(t *testing.T) {
-	pendingSSO(t, "S3", "the first save stores BASE_URL's callback")
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -595,7 +589,6 @@ func TestSaveOIDCConfig_DoesNotFreezeTheRedirectURL(t *testing.T) {
 }
 
 func TestSecurityWarnings_AStoredRedirectURLThatIsNotBaseURLs(t *testing.T) {
-	pendingSSO(t, "S3", "no warning for a stored redirect URL that differs from BASE_URL")
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()

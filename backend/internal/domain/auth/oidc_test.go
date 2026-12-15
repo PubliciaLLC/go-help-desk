@@ -59,9 +59,24 @@ type fakeIDP struct {
 	// cap can refuse.
 	discoveryPad int
 	keysPad      int
+
+	// discoveryPatch, when set, edits the discovery document before it is sent.
+	discoveryPatch func(doc map[string]any)
 }
 
 func newFakeIDP(t *testing.T) *fakeIDP {
+	t.Helper()
+	return newFakeIDPOn(t, httptest.NewServer)
+}
+
+// newFakeIDPTLS is the same provider over https, which the app trusts only
+// through the client it is given (OIDCConfig.HTTPClient).
+func newFakeIDPTLS(t *testing.T) *fakeIDP {
+	t.Helper()
+	return newFakeIDPOn(t, httptest.NewTLSServer)
+}
+
+func newFakeIDPOn(t *testing.T, start func(http.Handler) *httptest.Server) *fakeIDP {
 	t.Helper()
 
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -80,7 +95,7 @@ func newFakeIDP(t *testing.T) *fakeIDP {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		doc := map[string]any{
 			"x_pad":                                 idp.pad(idp.discoveryPad),
 			"issuer":                                idp.issuer(),
 			"authorization_endpoint":                idp.issuer() + "/authorize",
@@ -91,7 +106,11 @@ func newFakeIDP(t *testing.T) *fakeIDP {
 			"response_types_supported":              []string{"code"},
 			"subject_types_supported":               []string{"public"},
 			"scopes_supported":                      []string{"openid", "profile", "email"},
-		})
+		}
+		if idp.discoveryPatch != nil {
+			idp.discoveryPatch(doc)
+		}
+		_ = json.NewEncoder(w).Encode(doc)
 	})
 	mux.HandleFunc("/keys", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -119,7 +138,7 @@ func newFakeIDP(t *testing.T) *fakeIDP {
 		})
 	})
 
-	idp.srv = httptest.NewServer(mux)
+	idp.srv = start(mux)
 	t.Cleanup(idp.srv.Close)
 	return idp
 }

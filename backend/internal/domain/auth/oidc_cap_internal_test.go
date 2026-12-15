@@ -39,8 +39,8 @@ func TestCappedBody_StopsOneByteOverTheLimit(t *testing.T) {
 
 			got, err := io.ReadAll(b)
 			if tc.wantErr {
-				if !errors.Is(err, errOIDCResponseTooLarge) {
-					t.Fatalf("err = %v, want errOIDCResponseTooLarge", err)
+				if !errors.Is(err, errIdPResponseTooLarge) {
+					t.Fatalf("err = %v, want errIdPResponseTooLarge", err)
 				}
 				if src.n > 11 {
 					t.Fatalf("read %d bytes from the source, want at most 11", src.n)

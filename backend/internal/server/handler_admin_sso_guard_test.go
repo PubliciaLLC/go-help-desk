@@ -776,12 +776,12 @@ func testTLSClient() *http.Client {
 // the reason goes to the server log.
 func TestSaveOIDCConfig_DiscoveryFailureIsNotEchoed(t *testing.T) {
 	const marker = "INTERNAL-ONLY: aws_secret_access_key=PROBE-SECRET-42"
-	internal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	internal := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = w.Write([]byte(marker))
 	}))
 	defer internal.Close()
-	dead := httptest.NewServer(http.NotFoundHandler())
+	dead := httptest.NewTLSServer(http.NotFoundHandler())
 	deadURL := dead.URL
 	dead.Close()
 
@@ -804,12 +804,10 @@ func TestSaveOIDCConfig_DiscoveryFailureIsNotEchoed(t *testing.T) {
 				"client_id":     "c",
 				"client_secret": "s",
 			})
-			require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
-			require.JSONEq(t,
-				`{"warning":"OIDC config saved, but the identity provider could not be reached. Check the issuer URL and the server log."}`,
-				string(body))
+			require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
+			require.Equal(t, "invalid_oidc_config", errorCodeOf(t, body))
 			for _, leak := range []string{marker, "PROBE-SECRET", "403", "connection refused",
-				strings.TrimPrefix(tc.issuer, "http://")} {
+				strings.TrimPrefix(tc.issuer, "https://")} {
 				require.NotContains(t, string(body), leak)
 			}
 		})

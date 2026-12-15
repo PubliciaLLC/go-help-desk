@@ -77,6 +77,10 @@ type fakeOIDC struct {
 	down atomic.Bool
 	// hits counts every request the identity provider received.
 	hits atomic.Int64
+	// downFrom, when non-zero, makes the request with that number (hits counted
+	// from 1) and every later one answer 503: an identity provider that answers
+	// a check and is gone by the reload that follows it.
+	downFrom atomic.Int64
 }
 
 func newFakeOIDC(t *testing.T) *fakeOIDC {
@@ -155,8 +159,8 @@ func newFakeOIDCOn(t *testing.T, start func(http.Handler) *httptest.Server) *fak
 	})
 
 	idp.srv = start(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		idp.hits.Add(1)
-		if idp.down.Load() {
+		n := idp.hits.Add(1)
+		if idp.down.Load() || (idp.downFrom.Load() != 0 && n >= idp.downFrom.Load()) {
 			http.Error(w, "not up yet", http.StatusServiceUnavailable)
 			return
 		}

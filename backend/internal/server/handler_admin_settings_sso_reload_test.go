@@ -3,7 +3,6 @@ package server_test
 import (
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -99,7 +98,7 @@ func TestPatchSettings_ReloadsOIDC(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	sess := adminSession(t, h)
-	idp := newFakeOIDC(t)
+	idp := tlsIdP(t)
 
 	require.Equal(t, false, adminGet(t, sess, "/api/v1/admin/oidc")["live"], "precondition")
 
@@ -115,28 +114,33 @@ func TestPatchSettings_ReloadsOIDC(t *testing.T) {
 	require.Equal(t, false, adminGet(t, sess, "/api/v1/admin/oidc")["live"], "turning it off unloads it")
 }
 
+// A save whose discovery fails is refused (see TestSaveOIDCConfig_RefusesAnIssuerThatCannotBeLoaded),
+// so this warning is the rare case of an identity provider that answered the
+// check and not the reload that follows the write: the running provider is
+// kept, the settings stay saved, and the caller is told, in words that do not
+// echo what the fetch said.
 func TestPatchSettings_OIDCReloadFailureWarnsAndKeepsTheLiveProvider(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	sess := adminSession(t, h)
-	idp := newFakeOIDC(t)
+	idp := tlsIdP(t)
 	res, body := sess.send(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{
 		"oidc_enabled": true, "oidc_issuer_url": idp.issuer(),
 		"oidc_client_id": idp.clientID, "oidc_client_secret": idp.clientSecret,
 	})
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
 
-	dead := httptest.NewTLSServer(http.NotFoundHandler())
-	deadURL := dead.URL
-	dead.Close()
+	// Down from the request after next: the check passes, the reload does not.
+	other := tlsIdP(t)
+	other.downFrom.Store(other.hits.Load() + 2)
 
-	res, body = sess.send(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{"oidc_issuer_url": deadURL})
+	res, body = sess.send(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{"oidc_issuer_url": other.issuer()})
 	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 	var out struct {
 		Warning string `json:"warning"`
 	}
 	require.NoError(t, json.Unmarshal(body, &out))
 	require.Contains(t, out.Warning, "OIDC config saved, but the identity provider could not be reached")
-	require.NotContains(t, string(body), deadURL, "the failure text is not echoed")
-	require.Equal(t, true, adminGet(t, sess, "/api/v1/admin/oidc")["live"], "the working provider is kept")
+	require.NotContains(t, string(body), other.issuer(), "the failure text is not echoed")
+	require.Equal(t, true, h.srv.OIDCReachableForTest(), "the working provider is kept")
 }
