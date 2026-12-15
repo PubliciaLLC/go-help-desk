@@ -153,5 +153,5 @@ func seedLinkableStaff(t *testing.T, e *samlEnv, _ ssoLinkWrite, addr string) uu
 // adoptOIDC is the one place the OIDC write is called, so its signature is
 // written once in this file.
 func adoptOIDC(e *samlEnv, id uuid.UUID, email, subject, displayName string) (bool, error) {
-	return e.store.AdoptOIDCSubject(e.ctx, id, subject, displayName)
+	return e.store.AdoptOIDCSubject(e.ctx, id, email, subject, displayName)
 }

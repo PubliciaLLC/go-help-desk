@@ -383,8 +383,10 @@ var shownKeys = map[string]bool{
 	// A deleted account giving up its address to a new one (email_released,
 	// replaced_deleted_user): the two user ids, which are UUIDs, and a SAML
 	// account being relinked to a new NameID (saml_relinked): the flag. Neither
-	// the address nor the NameID is ever written.
-	"replacedbyuserid": true, "previoususerid": true, "samlsubjectchanged": true,
+	// the address nor the NameID is ever written. The OIDC twin of the flag
+	// (oidc_linked, and sso_binding_cleared for either provider) is the same fact
+	// and holds the same: that a subject changed, never what it was.
+	"replacedbyuserid": true, "previoususerid": true, "samlsubjectchanged": true, "oidcsubjectchanged": true,
 	// The site icon being uploaded, recoloured or removed (#708): the SHA-256
 	// of the uploaded file, the side of the square it was, the home screen
 	// background colour and the version digest of the generated files. A

@@ -212,7 +212,7 @@ func TestSAMLSignIn_LocalAccountHoldingTheAddressIsNotRelinked(t *testing.T) {
 	before := e.row(t, local.ID)
 
 	_, err := e.signIn("some-subject", addr, "Impostor")
-	require.ErrorIs(t, err, user.ErrEmailTaken)
+	require.ErrorIs(t, err, user.ErrAccountLinkRefused)
 
 	after := e.row(t, local.ID)
 	require.Equal(t, before, after, "the local account must be untouched")
@@ -567,7 +567,7 @@ func TestSAMLSignIn_LegacyMixedCaseRows(t *testing.T) {
 		e.exec(t, `INSERT INTO users (id, email, display_name, role) VALUES ($1, 'LocalLegacy@Example.com', 'Local', 'admin')`, uuid.New())
 
 		_, err := e.signIn("some-subject", "locallegacy@example.com", "Impostor")
-		require.ErrorIs(t, err, user.ErrEmailTaken)
+		require.ErrorIs(t, err, user.ErrAccountLinkRefused)
 		require.Equal(t, 1, e.count(t, `SELECT count(*) FROM users WHERE lower(email) = 'locallegacy@example.com'`))
 	})
 }
@@ -634,7 +634,7 @@ func TestSAMLSignIn_LegacyTwins(t *testing.T) {
 		local := insert(t, e, "twin2@example.com", "admin", "", time.Hour, false)
 
 		_, err := e.signIn("persistent-twin2", "twin2@example.com", "Twin")
-		require.ErrorIs(t, err, user.ErrEmailTaken)
+		require.ErrorIs(t, err, user.ErrAccountLinkRefused)
 		require.Empty(t, e.row(t, local).SAMLSubject)
 	})
 

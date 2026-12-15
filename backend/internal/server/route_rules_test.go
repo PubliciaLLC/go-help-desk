@@ -189,6 +189,7 @@ func TestRoutes_AlwaysAskForAFreshProof(t *testing.T) {
 		{http.MethodPost, "/api/v1/admin/users", map[string]any{"email": "x@test.local", "display_name": "X", "role": "user"}, false},
 		{http.MethodPost, "/api/v1/admin/users/" + h.staffID.String() + "/password", map[string]any{"new_password": "a-new-password-1"}, false},
 		{http.MethodDelete, "/api/v1/admin/users/" + h.staffID.String() + "/passkeys/abc", nil, false},
+		{http.MethodDelete, "/api/v1/admin/users/" + h.staffID.String() + "/sso-binding", nil, false},
 		{http.MethodPost, hooksPath, map[string]any{"url": publicHookURL, "events": []string{"*"}}, false},
 		{http.MethodPost, hooksPath + "/" + hook.String() + "/reapprove", nil, false},
 		{http.MethodPut, "/api/v1/admin/email-templates/password_reset", map[string]any{"subject": "s", "body": "b"}, false},

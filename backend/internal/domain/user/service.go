@@ -985,17 +985,17 @@ func (s *Service) GetByOIDCSubject(ctx context.Context, subject string) (User, e
 // UpsertOIDCUser creates or updates a user record from an OIDC identity.
 //
 // The "sub" claim is the primary key: it is immutable and scoped to the
-// provider. Email is only a secondary lookup key, used to adopt an account that
-// already exists locally the first time its owner logs in through the IdP — and
-// only when that account is safe to adopt (see canAdoptByEmail).
+// provider. Email is only a secondary lookup key, used to link an account that
+// already exists locally the first time its owner logs in through the IdP, and
+// only when that account may be linked (see linkRefusal, the rule SAML asks too).
 //
 // Callers must pass an empty email when the IdP has not verified it: an
 // unverified address is not evidence of who owns it. An empty email is never
 // used to look anything up, and never overwrites a stored address.
 //
-// The signature carries no allowed-domain list: the caller enforces that policy
-// (see IsEmailDomainAllowed), because for OIDC it applies to the whole login,
-// not only to just-in-time provisioning.
+// The signature carries no allowed-domain list: the callback judges the address
+// it was sent before this runs (see IsEmailDomainAllowed), on every login. SAML
+// is held to the same scope inside UpsertSAMLUser.
 func (s *Service) UpsertOIDCUser(
 	ctx context.Context,
 	oidcSubject string,
@@ -1008,177 +1008,123 @@ func (s *Service) UpsertOIDCUser(
 
 	// An identity with no subject cannot be bound to an account. The subject
 	// lookup would miss (the query ignores empty subjects), so without this
-	// guard every such login would re-run the email-adoption path and store a
-	// user whose OIDCSubject is empty — leaving the "already bound to another
-	// subject" check permanently disarmed for that account.
+	// guard every such login would re-run the email path and store a user whose
+	// OIDCSubject is empty, leaving the "already bound to another subject"
+	// check permanently disarmed for that account.
 	if oidcSubject == "" {
 		return User{}, ErrSubjectRequired
 	}
+	return retryLostRace(
+		fmt.Errorf("%w: the account changed while it was being linked", ErrAccountLinkRefused),
+		func() (User, error) { return s.upsertOIDCOnce(ctx, oidcSubject, email, displayName) })
+}
 
+func (s *Service) upsertOIDCOnce(ctx context.Context, oidcSubject, email, displayName string) (User, error) {
 	u, err := s.store.GetByOIDCSubject(ctx, oidcSubject)
 	switch {
 	case err == nil:
-		// Known identity — sync the profile from the claims we were given.
-		if !u.IsActive() {
-			return User{}, ErrUserDisabled
-		}
-		if email != "" {
-			// Validate the email but keep the stored address if invalid. An IdP now
-			// sending an address that cannot be mailed must not lock out or
-			// overwrite an existing account (#389).
-			// The parsed form is stored, not the input: ValidateEmail strips
-			// brackets and needless quotes, and storing "<a@b>" verbatim made
-			// an account that could only be signed into by typing the brackets.
-			if addr, err := ValidateEmail(email); err == nil {
-				u.Email = addr
-			}
-		}
-		if displayName != "" {
-			u.DisplayName = displayName
-		}
-		u.UpdatedAt = time.Now()
-		// The address and the name, and nothing else.
-		//
-		// This used to write the whole row on every sign-in, carrying role,
-		// password hash and MFA state from the read a few statements up. A
-		// login is something the account holder triggers whenever they like,
-		// so a demotion or an administrator's password reset landing in that
-		// window was written back by their next sign-in — and they were an
-		// administrator again, with their old password.
-		//
-		// ErrEmailTaken because the address the provider now sends may belong
-		// to another account here. Without it the person got "an internal
-		// error occurred" on every attempt and nothing told the administrator
-		// which two accounts collide.
-		if err := s.store.SyncFederated(ctx, u.ID, u.Email, u.DisplayName); err != nil {
-			return User{}, err
-		}
-		return u, nil
+		// Known identity: the profile is synced from the claims we were given.
+		return s.syncKnownIdentity(ctx, u, email, displayName, nil)
 	case !errors.Is(err, ErrNotFound):
 		// A store failure is not a missing row: falling through here would
 		// create a second account for an identity that already has one.
 		return User{}, fmt.Errorf("looking up user by OIDC subject: %w", err)
 	}
 
-	if email != "" {
-		// Looked up by the parsed address, the form every account is stored
-		// in. The raw claim missed the account when the provider wrapped it in
-		// brackets or needless quotes (<a@x>, "a"@x), and the login then
-		// created a second account or failed email_taken (#401). An address
-		// that does not parse is the same refusal Create would give.
-		addr, err := ValidateEmail(email)
-		if err != nil {
+	if email == "" {
+		// No subject match and no address to provision from.
+		return User{}, ErrEmailRequired
+	}
+	// Looked up by the parsed address, the form every account is stored in. The
+	// raw claim missed the account when the provider wrapped it in brackets or
+	// needless quotes (<a@x>, "a"@x), and the login then created a second
+	// account or failed email_taken (#401). An address that does not parse is the
+	// same refusal Create would give.
+	addr, err := ValidateEmail(email)
+	if err != nil {
+		return User{}, err
+	}
+	// Whoever holds the address, ignoring case and whatever state the row is in:
+	// a legacy row from before addresses were lower-cased is the same person, and
+	// a deleted account keeps its address. The lookup SAML uses.
+	holder, err := s.store.GetByEmailAnyState(ctx, addr)
+	switch {
+	case err == nil:
+		if holder.OIDCSubject == oidcSubject {
+			// The subject lookup above missed and the account has it now: this
+			// person's other request linked it in between. Decide again; the
+			// next pass finds it by its subject.
+			return User{}, errLostRace
+		}
+		if err := linkRefusal(holder, idpOIDC, oidcSubject); err != nil {
 			return User{}, err
 		}
-		u, err := s.store.GetByEmail(ctx, addr)
-		switch {
-		case err == nil:
-			if err := canAdoptByEmail(u, oidcSubject); err != nil {
-				return User{}, err
-			}
-			// The subject and, if the provider sent one, the name. Nothing
-			// else.
-			//
-			// This used to write the whole row from the read above, so an
-			// administrator's password reset, disable or promotion landing
-			// between the two was written back. The rules in
-			// canAdoptByEmail were read from that same stale copy, so an
-			// account promoted in the window was adopted as an
-			// administrator — which is the one account type adoption is
-			// never allowed to take. The statement asks them again at the
-			// write; canAdoptByEmail stays because it is what says which
-			// rule refused.
-			applied, err := s.store.AdoptOIDCSubject(ctx, u.ID, oidcSubject, displayName)
-			if err != nil {
-				return User{}, fmt.Errorf("linking OIDC subject to user: %w", err)
-			}
-			if !applied {
-				return User{}, fmt.Errorf("%w: the account changed while it was being linked",
-					ErrAccountLinkRefused)
-			}
-			u.OIDCSubject = oidcSubject
-			if displayName != "" {
-				u.DisplayName = displayName
-			}
-			u.UpdatedAt = time.Now()
-			return u, nil
-		case !errors.Is(err, ErrNotFound):
-			return User{}, fmt.Errorf("looking up user by email: %w", err)
+		// The subject and, if the provider sent one, the name. Nothing else.
+		//
+		// This used to write the whole row from the read above, so an
+		// administrator's password reset, disable or promotion landing between the
+		// two was written back. The rule was read from that same stale copy, so an
+		// account promoted in the window was adopted as an administrator, which is
+		// the one account type adoption never takes. The statement asks it again at
+		// the write, with the address too; linkRefusal stays because it is what
+		// says which rule refused.
+		applied, err := s.store.AdoptOIDCSubject(ctx, holder.ID, holder.Email, oidcSubject, displayName)
+		if err != nil {
+			return User{}, fmt.Errorf("linking OIDC subject to user: %w", err)
 		}
-		return s.Create(ctx, CreateUserInput{
-			Email:       addr,
-			DisplayName: displayName,
-			Role:        RoleUser,
-			OIDCSubject: oidcSubject,
-		})
+		if !applied {
+			return User{}, errLostRace
+		}
+		holder.OIDCSubject = oidcSubject
+		if displayName != "" {
+			holder.DisplayName = displayName
+		}
+		holder.UpdatedAt = time.Now()
+		s.writeLinkAudit(ctx, idpOIDC, holder, false)
+		return holder, nil
+	case !errors.Is(err, ErrNotFound):
+		return User{}, fmt.Errorf("looking up user by email: %w", err)
 	}
-
-	// No subject match and no address to provision from.
-	return User{}, ErrEmailRequired
-}
-
-// canAdoptByEmail reports whether an unknown OIDC subject may take over the
-// local account found by email address. Adopting an account hands it to
-// whoever the IdP says owns that address, so it is allowed only for an active,
-// unprivileged account that is not already federated.
-func canAdoptByEmail(u User, oidcSubject string) error {
-	switch {
-	case u.ServiceAccount:
-		return fmt.Errorf("%w: the account is a service account", ErrAccountLinkRefused)
-	case !u.IsActive():
-		return ErrUserDisabled
-	case u.Role == RoleAdmin:
-		return fmt.Errorf("%w: the account is an administrator", ErrAccountLinkRefused)
-	case u.SAMLSubject != "":
-		return fmt.Errorf("%w: the account already federates via SAML", ErrAccountLinkRefused)
-	case u.OIDCSubject != "" && u.OIDCSubject != oidcSubject:
-		return fmt.Errorf("%w: the account is bound to another OIDC subject", ErrAccountLinkRefused)
+	created, err := s.Create(ctx, CreateUserInput{
+		Email:       addr,
+		DisplayName: displayName,
+		Role:        RoleUser,
+		OIDCSubject: oidcSubject,
+	})
+	if err != nil && addressTaken(err) {
+		// Someone took the address between the lookup and the insert; most often
+		// the same person's other request.
+		return User{}, errLostRace
 	}
-	return nil
+	return created, err
 }
-
-// errSAMLLostRace is what one pass of UpsertSAMLUser returns when something
-// changed under it (another request created or retired the row it was about to
-// write), so the sign-in is decided again from the start. Never leaves the
-// package.
-var errSAMLLostRace = errors.New("the account changed during the sign-in")
-
-// samlSignInAttempts bounds those passes. One lost race is the normal case
-// (two first sign-ins of one person); a third pass only happens when a second
-// concurrent change landed in between.
-const samlSignInAttempts = 3
 
 // UpsertSAMLUser finds or provisions the account for a SAML assertion. The
 // order, and why, is DESIGN.md's "First sign-in provisioning and account
 // matching": by subject; else by address among accounts SAML created (live:
 // relink the subject; deleted: retire the old row's address and create anew);
-// a live local account that is not an administrator is linked (step 5); else
+// a live local account that may be linked is linked (step 5, linkRefusal); else
 // create; any other holder of the address is refused.
+//
+// allowedDomains is asked on every sign-in, as the OIDC callback asks it.
 func (s *Service) UpsertSAMLUser(ctx context.Context, samlSubject, email, displayName string, allowedDomains []string) (User, error) {
-	for range samlSignInAttempts {
-		u, err := s.upsertSAMLOnce(ctx, samlSubject, email, displayName, allowedDomains)
-		if !errors.Is(err, errSAMLLostRace) {
-			return u, err
-		}
-	}
 	// Still changing underneath after three passes: the address is not ours to
 	// take, which is what the person is told.
-	return User{}, ErrEmailTaken
+	return retryLostRace(ErrEmailTaken, func() (User, error) {
+		return s.upsertSAMLOnce(ctx, samlSubject, email, displayName, allowedDomains)
+	})
 }
 
 // linkLocalAccount binds samlSubject to the live local account that holds the
-// assertion's address (DESIGN: SAML, step 5). An administrator is never linked
-// (they keep password and OIDC sign-in under Require SAML), nor an account
-// that federates through OIDC; both stay email_taken. A disabled account is
-// account_disabled. The domain allowlist applies, as it does to a new account.
-// Credentials, sessions and the role are untouched.
+// assertion's address (DESIGN: SAML, step 5), if linkRefusal allows it: not an
+// administrator (they keep password and OIDC sign-in under Require SAML), not an
+// account that federates through OIDC, and so on. The domain allowlist applies,
+// as it does to a new account. Credentials, sessions and the role are untouched.
 func (s *Service) linkLocalAccount(ctx context.Context, holder User, samlSubject, displayName string, allowedDomains []string) (User, error) {
-	switch {
-	case holder.Disabled:
-		return User{}, ErrUserDisabled
-	case holder.Role == RoleAdmin, holder.OIDCSubject != "":
-		return User{}, ErrEmailTaken
-	case !IsEmailDomainAllowed(holder.Email, allowedDomains):
+	if err := linkRefusal(holder, idpSAML, samlSubject); err != nil {
+		return User{}, err
+	}
+	if !IsEmailDomainAllowed(holder.Email, allowedDomains) {
 		return User{}, ErrDomainNotAllowed
 	}
 	linked, ok, err := s.store.LinkSAMLSubject(ctx, holder.ID, holder.Email, samlSubject, displayName)
@@ -1186,12 +1132,9 @@ func (s *Service) linkLocalAccount(ctx context.Context, holder User, samlSubject
 		return User{}, err
 	}
 	if !ok {
-		return User{}, errSAMLLostRace
+		return User{}, errLostRace
 	}
-	s.writeAuditEntry(context.WithoutCancel(ctx), audit.Entry{
-		ActorID: &linked.ID, EntityType: "user", EntityID: linked.ID, Action: "saml_linked",
-		After: map[string]any{"saml_subject_changed": true},
-	})
+	s.writeLinkAudit(ctx, idpSAML, linked, false)
 	return linked, nil
 }
 
@@ -1201,8 +1144,8 @@ func (s *Service) upsertSAMLOnce(ctx context.Context, samlSubject, email, displa
 	displayName = strings.TrimSpace(displayName)
 
 	// An assertion with no NameID cannot be bound to an account. The subject
-	// lookup would miss — the unique index on saml_subject is partial and
-	// ignores the empty sentinel every local account carries — so without this
+	// lookup would miss, because the unique index on saml_subject is partial and
+	// ignores the empty sentinel every local account carries, so without this
 	// guard each such login falls to the create path and mints another
 	// empty-subject account.
 	if samlSubject == "" {
@@ -1212,54 +1155,8 @@ func (s *Service) upsertSAMLOnce(ctx context.Context, samlSubject, email, displa
 	u, err := s.store.GetBySAMLSubject(ctx, samlSubject)
 	switch {
 	case err == nil:
-		// Known identity — sync the profile from the attributes we were given.
-		// The domain restriction deliberately does not apply to existing users,
-		// matching the behaviour this path has always had.
-		if !u.IsActive() {
-			return User{}, ErrUserDisabled
-		}
-		// Synced only when present. An IdP that stops releasing an attribute
-		// must not blank what is already stored: the email column is unique, so
-		// the second user that happened to could not log in at all.
-		if email != "" {
-			// Validate the email but keep the stored address if invalid. An IdP now
-			// sending an address that cannot be mailed must not lock out or
-			// overwrite an existing account (#389).
-			// The parsed form is stored, not the input: ValidateEmail strips
-			// brackets and needless quotes, and storing "<a@b>" verbatim made
-			// an account that could only be signed into by typing the brackets.
-			//
-			// An address that differs from the stored one only in case is not
-			// a change: the stored spelling stays. Rows from before addresses
-			// were lower-cased can be mixed case, and writing the lower-cased
-			// form could collide on the (case-sensitive) unique index with a
-			// deleted row that holds exactly that spelling, which would turn
-			// every later sign-in into email_taken.
-			if addr, err := ValidateEmail(email); err == nil && !strings.EqualFold(addr, u.Email) {
-				u.Email = addr
-			}
-		}
-		if displayName != "" {
-			u.DisplayName = displayName
-		}
-		u.UpdatedAt = time.Now()
-		// The address and the name, and nothing else.
-		//
-		// This used to write the whole row on every sign-in, carrying role,
-		// password hash and MFA state from the read a few statements up. A
-		// login is something the account holder triggers whenever they like,
-		// so a demotion or an administrator's password reset landing in that
-		// window was written back by their next sign-in — and they were an
-		// administrator again, with their old password.
-		//
-		// ErrEmailTaken because the address the provider now sends may belong
-		// to another account here. Without it the person got "an internal
-		// error occurred" on every attempt and nothing told the administrator
-		// which two accounts collide.
-		if err := s.store.SyncFederated(ctx, u.ID, u.Email, u.DisplayName); err != nil {
-			return User{}, err
-		}
-		return u, nil
+		// Known identity: the profile is synced from the attributes we were given.
+		return s.syncKnownIdentity(ctx, u, email, displayName, allowedDomains)
 	case !errors.Is(err, ErrNotFound):
 		// A store failure is not a missing row: falling through here would
 		// create a second account for an identity that already has one.
@@ -1274,33 +1171,29 @@ func (s *Service) upsertSAMLOnce(ctx context.Context, samlSubject, email, displa
 		switch {
 		case err == nil:
 			switch {
-			case holder.ServiceAccount:
-				// Not a person.
-				return User{}, ErrEmailTaken
-			case holder.SAMLSubject == "" && holder.DeletedAt != nil:
-				// A deleted local account keeps its address.
-				return User{}, ErrEmailTaken
 			case holder.SAMLSubject == "":
-				// A live local account: its owner's first SAML sign-in links it.
+				// A local account: linkRefusal says whether its owner's first SAML
+				// sign-in may take it (step 5). A service account and a deleted
+				// local account are refused there, and keep their address.
 				return s.linkLocalAccount(ctx, holder, samlSubject, displayName, allowedDomains)
 			case holder.DeletedAt == nil:
-				// The same person under a NameID the account does not know:
-				// an IdP that sends a different one each time, or an account
-				// made before persistent was requested.
+				// The same person under a NameID the account does not know: an IdP
+				// that sends a different one each time, or an account made before
+				// persistent was requested.
 				if holder.Disabled {
 					return User{}, ErrUserDisabled
+				}
+				if !IsEmailDomainAllowed(addr, allowedDomains) {
+					return User{}, ErrDomainNotAllowed
 				}
 				relinked, ok, err := s.store.RelinkSAMLSubject(ctx, holder.ID, samlSubject, displayName)
 				if err != nil {
 					return User{}, err
 				}
 				if !ok {
-					return User{}, errSAMLLostRace
+					return User{}, errLostRace
 				}
-				s.writeAuditEntry(context.WithoutCancel(ctx), audit.Entry{
-					ActorID: &relinked.ID, EntityType: "user", EntityID: relinked.ID, Action: "saml_relinked",
-					After: map[string]any{"saml_subject_changed": true},
-				})
+				s.writeLinkAudit(ctx, idpSAML, relinked, true)
 				return relinked, nil
 			}
 			// A deleted account SAML created: it is gone. Fall through to
@@ -1331,7 +1224,7 @@ func (s *Service) upsertSAMLOnce(ctx context.Context, samlSubject, email, displa
 		if addressTaken(err) {
 			// Someone took the address between the lookup and the insert;
 			// most often the same person's other request.
-			return User{}, errSAMLLostRace
+			return User{}, errLostRace
 		}
 		return User{}, fmt.Errorf("creating user: %w", err)
 	}

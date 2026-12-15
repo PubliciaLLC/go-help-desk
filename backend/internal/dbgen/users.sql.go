@@ -95,12 +95,13 @@ SET oidc_subject = $1,
     display_name = COALESCE($2, display_name),
     updated_at   = now()
 WHERE id = $3
+  AND lower(email) = lower($4)
+  AND saml_subject = ''
+  AND oidc_subject = ''
   AND deleted_at IS NULL
   AND disabled = FALSE
   AND role <> 'admin'
   AND NOT service_account
-  AND saml_subject = ''
-  AND oidc_subject IN ('', $1)
 RETURNING id
 `
 
@@ -108,27 +109,39 @@ type AdoptUserByOIDCSubjectParams struct {
 	OidcSubject string         `json:"oidc_subject"`
 	DisplayName sql.NullString `json:"display_name"`
 	ID          uuid.UUID      `json:"id"`
+	Email       string         `json:"email"`
 }
 
 // Binds an OIDC subject to a local account found by email address, and
 // reports whether it applied.
 //
-// The conditions are the adoption rules, asked at the write rather than by
-// the caller: the account is live, it is not an administrator, it does not
-// federate via SAML, and it is not already bound to a different OIDC
-// subject. Adoption hands an account to whoever the identity provider says
-// owns that address, so every one of them matters.
+// The conditions are the takeover rule (user.linkRefusal), asked at the write
+// rather than by the caller, and the same ones LinkLocalUserToSAMLSubject asks:
+// the account still holds this address (ignoring case), is live and enabled,
+// is not an administrator or a service account, and holds no subject of either
+// provider. Adoption hands an account to whoever the identity provider says
+// owns that address, so every one of them matters. A test runs one table of
+// rows against both statements, so a rule added to one is added to the other.
 //
 // One statement, because this used to be a read, a check in Go, and a write
 // of the whole row. That carried role, password hash and MFA state from the
 // read back over anything an administrator changed in between, and the checks
 // themselves were answered from the same stale copy: an account promoted
-// between the read and the write was adopted anyway, as an administrator.
+// between the read and the write was adopted anyway, as an administrator. The
+// address was the one thing still taken from the read: an administrator who
+// moved the account to another address in between had it adopted by whoever
+// owned the old one.
 //
 // The Go-side check still runs first, because it is what tells the person
-// WHICH rule refused them. This one is what binds.
+// WHICH rule refused them. This one is what binds. Writes the subject and the
+// name and nothing else; an empty name leaves the stored one alone.
 func (q *Queries) AdoptUserByOIDCSubject(ctx context.Context, arg AdoptUserByOIDCSubjectParams) (uuid.UUID, error) {
-	row := q.db.QueryRowContext(ctx, adoptUserByOIDCSubject, arg.OidcSubject, arg.DisplayName, arg.ID)
+	row := q.db.QueryRowContext(ctx, adoptUserByOIDCSubject,
+		arg.OidcSubject,
+		arg.DisplayName,
+		arg.ID,
+		arg.Email,
+	)
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
@@ -319,6 +332,39 @@ WHERE id = $1
 func (q *Queries) ClearMFAFailures(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.ExecContext(ctx, clearMFAFailures, id)
 	return err
+}
+
+const clearSSOBinding = `-- name: ClearSSOBinding :one
+UPDATE users u
+SET saml_subject = '', oidc_subject = '', updated_at = now()
+FROM (SELECT o.id, o.saml_subject, o.oidc_subject FROM users o WHERE o.id = $1 FOR UPDATE) old
+WHERE u.id = old.id
+  AND u.deleted_at IS NULL
+  AND NOT (u.role = 'admin' AND u.password_hash = '')
+RETURNING (old.saml_subject <> '')::boolean AS had_saml, (old.oidc_subject <> '')::boolean AS had_oidc
+`
+
+type ClearSSOBindingRow struct {
+	HadSaml bool `json:"had_saml"`
+	HadOidc bool `json:"had_oidc"`
+}
+
+// Clears both SSO subjects of a live account, so the next sign-in through
+// either provider links it by address again (the administrator's way out of an
+// account bound to the wrong identity, or to the other provider). It says which
+// subjects were there, for the audit entry, and writes nothing else: role,
+// password, second factors, sessions and the security epoch are untouched.
+//
+// An administrator with no password is not cleared: the binding is their only
+// way in, and an administrator is never linked, so the next sign-in could not
+// put it back. The statement asks, so the answer holds when two requests meet.
+// No row comes back for a missing or deleted account or for that refusal; the
+// caller reads the row to say which.
+func (q *Queries) ClearSSOBinding(ctx context.Context, id uuid.UUID) (ClearSSOBindingRow, error) {
+	row := q.db.QueryRowContext(ctx, clearSSOBinding, id)
+	var i ClearSSOBindingRow
+	err := row.Scan(&i.HadSaml, &i.HadOidc)
+	return i, err
 }
 
 const clearUnreadableMFA = `-- name: ClearUnreadableMFA :execrows

@@ -160,6 +160,7 @@ var routePolicy = map[string]routeRule{
 	"DELETE /api/v1/admin/users/{id}/connections/{grantId}":                                    {class: classSession, stepUp: stepUpAlways},
 	"GET /api/v1/admin/users/{id}/passkeys":                                                    {class: classSession},
 	"DELETE /api/v1/admin/users/{id}/passkeys/{credId}":                                        {class: classSession, stepUp: stepUpAlways},
+	"DELETE /api/v1/admin/users/{id}/sso-binding":                                              {class: classSession, stepUp: stepUpAlways},
 	"POST /api/v1/admin/users/{id}/password":                                                   {class: classSession, stepUp: stepUpAlways},
 	"GET /api/v1/admin/webhooks":                                                               {class: classMachine, keyScopes: []string{"webhooks:read"}},
 	"POST /api/v1/admin/webhooks":                                                              {class: classSession, stepUp: stepUpAlways},
@@ -434,11 +435,12 @@ func TestRoutePolicy_StepUpCounts(t *testing.T) {
 	for _, rule := range routePolicy {
 		steps[rule.stepUp]++
 	}
-	// DESIGN, Fresh proof: twenty-one routes always ask, three ask for some bodies
-	// (seventeen, and four more: approving a connection and the administrator's
-	// three deletes of connections).
-	if steps[stepUpAlways] != 21 || steps[stepUpConditional] != 3 {
-		t.Errorf("step-up rows: %d always, %d conditional; want 21 and 3. Update these numbers (and DESIGN) when a route that asks is added by decision", steps[stepUpAlways], steps[stepUpConditional])
+	// DESIGN, Fresh proof: twenty-two routes always ask, three ask for some bodies
+	// (seventeen, four more: approving a connection and the administrator's
+	// three deletes of connections, and one more: clearing an account's SSO
+	// binding).
+	if steps[stepUpAlways] != 22 || steps[stepUpConditional] != 3 {
+		t.Errorf("step-up rows: %d always, %d conditional; want 22 and 3. Update these numbers (and DESIGN) when a route that asks is added by decision", steps[stepUpAlways], steps[stepUpConditional])
 	}
 }
 

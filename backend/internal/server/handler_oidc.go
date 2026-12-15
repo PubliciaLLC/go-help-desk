@@ -277,8 +277,9 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		email = ""
 	}
 
-	// The allowed-domain list applies to every federated login, as it does for
-	// SAML JIT provisioning.
+	// The allowed-domain list applies to every federated login, and SAML asks it
+	// of every one too (UpsertSAMLUser). The address judged here is the one the
+	// token carried; the upsert is not handed the list.
 	if email != "" {
 		domains, err := s.adminSvc.ReadAllowedEmailDomains(r.Context())
 		if err != nil {
@@ -315,7 +316,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	// bind this subject to an existing local one, for a sign-in that is then
 	// refused. Only a subject already bound to an administrator passes: a new
 	// account is a plain user, and an unknown subject is never adopted onto an
-	// administrator (canAdoptByEmail), so anything else could not get through.
+	// administrator (linkRefusal), so anything else could not get through.
 	// A disabled administrator passes this and is refused by the upsert.
 	samlOn, err := s.adminSvc.ReadSAMLEnabled(r.Context())
 	if err != nil {

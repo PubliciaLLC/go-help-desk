@@ -93,11 +93,18 @@ type Store interface {
 	// no secret left to enable.
 	EnableMFAIfStillEnrolled(ctx context.Context, id uuid.UUID) (bool, error)
 	SyncFederated(ctx context.Context, id uuid.UUID, email, displayName string) error
-	// AdoptOIDCSubject binds an OIDC subject to an account found by email
-	// address, and reports whether it applied. The adoption rules live in
-	// the statement, so an account promoted or disabled between the lookup
-	// and the write is not adopted on the strength of the older read.
-	AdoptOIDCSubject(ctx context.Context, id uuid.UUID, subject, displayName string) (bool, error)
+	// AdoptOIDCSubject binds an OIDC subject to a live, enabled local account
+	// that still holds email (ignoring case), is not an administrator or a
+	// service account and has no SAML or OIDC subject, and reports whether it
+	// applied. The takeover rule lives in the statement, so an account promoted,
+	// disabled or re-addressed between the lookup and the write is not adopted on
+	// the strength of the older read. It means what LinkSAMLSubject means: one
+	// table of rows is run against both.
+	AdoptOIDCSubject(ctx context.Context, id uuid.UUID, email, subject, displayName string) (bool, error)
+	// ClearSSOBinding clears the SAML and OIDC subjects of a live account and
+	// says which were there. False means it did not apply: no such live account,
+	// or an administrator with no password, whose binding is their only way in.
+	ClearSSOBinding(ctx context.Context, id uuid.UUID) (ClearedBinding, bool, error)
 	// EmailIsTaken covers deleted rows too, because the unique constraint
 	// does. GetByEmail is the login lookup and hides them.
 	EmailIsTaken(ctx context.Context, email string) (bool, error)

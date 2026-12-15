@@ -47,10 +47,9 @@ import (
 //
 // Deliberately not here: the address re-check on adoption (S2, rule C). It
 // guards AdoptUserByOIDCSubject against an account whose address changed between
-// the read and the write, which no HTTP sign-in can arrange, and at the store
-// level it needs the new email parameter, so a test written today would not
-// compile. S2 writes it first (TestLinkWritesAskTheSameRules): the store refuses
-// the adoption when the address no longer matches.
+// the read and the write, which no HTTP sign-in can arrange. It is
+// TestLinkWritesAskTheSameRules (internal/database/userstore): the store refuses
+// the adoption when the address no longer matches, for both providers.
 const pendingEnv = "SSO_PARITY_PENDING"
 
 func pendingSSO(t *testing.T, stage, why string) {
@@ -379,7 +378,7 @@ func ssoRows() []ssoRow {
 				return ssoPerson{Subject: "sub-case-known", Email: "case-known@test.local", Name: "Case Known"}
 			},
 			saml: ssoWant{check: storedEmailIs("Case-Known@test.local")},
-			oidc: ssoWant{checkPending: "S2", check: storedEmailIs("Case-Known@test.local")},
+			oidc: ssoWant{check: storedEmailIs("Case-Known@test.local")},
 		},
 		{
 			name: "a known subject whose address changed at the provider gets the new one",
@@ -428,7 +427,7 @@ func ssoRows() []ssoRow {
 			name: "a link is audited",
 			seed: seedLocal("audited-link@test.local", user.RoleStaff),
 			saml: ssoWant{check: linkAudited},
-			oidc: ssoWant{checkPending: "S2", check: linkAudited},
+			oidc: ssoWant{check: linkAudited},
 		},
 		{
 			// Rule Q. A link moves neither the security epoch nor any session: the
@@ -458,7 +457,7 @@ func ssoRows() []ssoRow {
 				return ssoPerson{Subject: "sub-legacy-case", Email: "legacy-case@test.local", Name: "Legacy Case"}
 			},
 			saml: ssoWant{check: linkedWithoutATwin},
-			oidc: ssoWant{pending: "S2", check: linkedWithoutATwin},
+			oidc: ssoWant{check: linkedWithoutATwin},
 		},
 		{
 			name: "a disabled local account is refused",
@@ -475,7 +474,7 @@ func ssoRows() []ssoRow {
 			seed: func(t *testing.T, e *ssoEnv) {
 				e.held = e.newLocal(t, "second-admin@test.local", user.RoleAdmin, nil)
 			},
-			saml: ssoWant{code: codeLinkRefused, pending: "S2", check: nothingBound},
+			saml: ssoWant{code: codeLinkRefused, check: nothingBound},
 			oidc: ssoWant{code: codeLinkRefused, check: nothingBound},
 		},
 		{
@@ -488,14 +487,14 @@ func ssoRows() []ssoRow {
 					e.d.bindOther(in, "the-other-idp-subject")
 				})
 			},
-			saml: ssoWant{code: codeLinkRefused, pending: "S2", check: otherBindingKept},
+			saml: ssoWant{code: codeLinkRefused, check: otherBindingKept},
 			oidc: ssoWant{code: codeLinkRefused, check: otherBindingKept},
 		},
 		{
 			// Intended difference. A NameID can differ from one sign-in to the next
 			// (transient format, an account made before persistent was requested), so
 			// SAML relinks the same person; an OIDC subject is stable, so another
-			// subject on the address is somebody else (canAdoptByEmail).
+			// subject on the address is somebody else (linkRefusal).
 			name: "an account bound to another subject of this provider",
 			seed: func(t *testing.T, e *ssoEnv) {
 				e.held = e.newFederated(t, "other-subject@test.local", "the-old-subject")
@@ -520,7 +519,7 @@ func ssoRows() []ssoRow {
 				return ssoPerson{Subject: "a-new-subject", Email: "deleted-sso@test.local", Name: "Come Back"}
 			},
 			saml: ssoWant{},
-			oidc: ssoWant{code: codeEmailTaken, abortsTx: true},
+			oidc: ssoWant{code: codeEmailTaken},
 			why:  "SAML releases the address of a deleted SAML-created account (DESIGN: SAML step 3); OIDC has no such rule",
 		},
 		{
@@ -530,7 +529,7 @@ func ssoRows() []ssoRow {
 				require.NoError(t, e.h.userSvc.SoftDelete(context.Background(), e.held.ID, nil))
 			},
 			saml: ssoWant{code: codeEmailTaken},
-			oidc: ssoWant{code: codeEmailTaken, abortsTx: true},
+			oidc: ssoWant{code: codeEmailTaken},
 		},
 		{
 			// A service account is not a person. Both answer email_taken today and
@@ -543,11 +542,10 @@ func ssoRows() []ssoRow {
 				require.NoError(t, err)
 				e.held = u
 			},
-			// No check afterwards: OIDC's create hits the unique address (abortsTx),
-			// so nothing can be read back. The database refuses an SSO identity on a
-			// service account (users CHECK), so there is nothing to find anyway.
+			// No check afterwards: the database refuses an SSO identity on a service
+			// account (users CHECK), so there is nothing to find.
 			saml: ssoWant{code: codeEmailTaken},
-			oidc: ssoWant{code: codeEmailTaken, abortsTx: true},
+			oidc: ssoWant{code: codeEmailTaken},
 		},
 
 		// ── Allowed-domain scope (owner decision 5: every login, both providers) ──
@@ -565,8 +563,9 @@ func ssoRows() []ssoRow {
 			oidc:  ssoWant{code: codeDomain, check: nothingBound},
 		},
 		{
-			// SAML today checks the list only for a new account and for a link, and
-			// TestSAMLSignIn_RelinkIgnoresTheDomainAllowlist pins that. S2 flips both.
+			// Owner decision 5: both providers ask the list of every sign-in. SAML
+			// used to ask it only of a new account and of a link
+			// (TestSAMLSignIn_RelinkRespectsTheDomainAllowlist is the store-level pin).
 			name:  "a known subject off the allowed-domain list is refused",
 			setup: domainsOff,
 			seed: func(t *testing.T, e *ssoEnv) {
@@ -575,7 +574,7 @@ func ssoRows() []ssoRow {
 			person: func(e *ssoEnv) ssoPerson {
 				return ssoPerson{Subject: "sub-known-domain", Email: "known-domain@test.local", Name: "Known Domain"}
 			},
-			saml: ssoWant{code: codeDomain, pending: "S2"},
+			saml: ssoWant{code: codeDomain},
 			oidc: ssoWant{code: codeDomain},
 		},
 		{
@@ -587,7 +586,7 @@ func ssoRows() []ssoRow {
 			person: func(e *ssoEnv) ssoPerson {
 				return ssoPerson{Subject: "the-new-subject", Email: "relink-domain@test.local", Name: "Relink Domain"}
 			},
-			saml: ssoWant{code: codeDomain, pending: "S2"},
+			saml: ssoWant{code: codeDomain},
 			oidc: ssoWant{code: codeDomain},
 		},
 

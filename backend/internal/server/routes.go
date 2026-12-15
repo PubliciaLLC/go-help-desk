@@ -238,6 +238,10 @@ func (s *Server) adminRouter() *chi.Mux {
 		// integration's business, so it is session only like the delete.
 		r.With(authmw.DenyMachineCredentials).Get("/{id}/passkeys", s.handleAdminListPasskeys)
 		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Delete("/{id}/passkeys/{credId}", s.handleAdminDeletePasskey)
+		// The way out of an account bound to the wrong identity or provider: clears
+		// its SAML and OIDC subjects so the next sign-in links it again. Session
+		// only, with a fresh proof; audited.
+		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Delete("/{id}/sso-binding", s.handleAdminClearSSOBinding)
 		// A person's connected apps. Session only, like the org-wide view
 		// below; the deletes end credentials, so they ask for a fresh proof.
 		r.With(authmw.DenyMachineCredentials).Get("/{id}/connections", s.handleListUserConnections)

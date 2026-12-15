@@ -587,13 +587,14 @@ func (r *rpRun) sessionRows(t *testing.T) {
 			unreachable = append(unreachable, row.Key)
 		}
 	}
-	// Twenty-two today (7 under users:write, 15 under settings:write): covered by the
+	// Twenty-three today (8 under users:write, 15 under settings:write): covered by the
 	// check's own rp:users_write and rp:settings_write callers. The number is pinned,
-	// because a twenty-third row is a route somebody put behind a scope no key can
+	// because a twenty-fourth row is a route somebody put behind a scope no key can
 	// hold, and a Logf on a passing test is read by nobody. The two administrator deletes of
-	// connections (a person's, and one of them) are the same case as the delete of
-	// a person's passkey: under /admin/users, whose write scope no key is offered.
-	require.Len(t, unreachable, 22, "session rows whose group scope cannot be minted (no caller the product can make reaches session_required): %s", strings.Join(unreachable, ", "))
+	// connections (a person's, and one of them) and the clearing of an account's SSO
+	// binding are the same case as the delete of a person's passkey: under
+	// /admin/users, whose write scope no key is offered.
+	require.Len(t, unreachable, 23, "session rows whose group scope cannot be minted (no caller the product can make reaches session_required): %s", strings.Join(unreachable, ", "))
 	t.Logf("%d session rows, %d requests (sampled: %v)", sessionRows, asked, rpRace)
 }
 
@@ -790,6 +791,7 @@ var (
 		"DELETE /api/v1/admin/users/{id}/connections",
 		"DELETE /api/v1/admin/users/{id}/connections/{grantId}",
 		"DELETE /api/v1/admin/users/{id}/passkeys/{credId}",
+		"DELETE /api/v1/admin/users/{id}/sso-binding",
 		"POST /api/v1/admin/users/{id}/password",
 		"POST /api/v1/admin/webhooks",
 		"POST /api/v1/admin/webhooks/{id}/reapprove",

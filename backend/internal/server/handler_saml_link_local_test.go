@@ -100,7 +100,7 @@ func TestSAMLSignIn_RequireSAML_AdministratorIsNotLinkedAndKeepsPassword(t *test
 
 	res := samlComplete(t, h, idp, "admin@test.local", nil)
 	require.Equal(t, http.StatusSeeOther, res.StatusCode)
-	require.Equal(t, "/login?error=email_taken", res.Header.Get("Location"))
+	require.Equal(t, "/login?error=account_link_refused", res.Header.Get("Location"))
 	require.Empty(t, appCookies(res))
 
 	got, err := h.userSvc.GetByEmail(ctx, "admin@test.local")
