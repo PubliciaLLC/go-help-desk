@@ -751,7 +751,7 @@ Until now a SAML sign-in whose address belonged to a local account was refused
 not sign in at all. Now the first SAML sign-in **links** a live, enabled, non-administrator
 local account that has no OIDC identity and whose domain passes the allowed-domains list. Role,
 tickets, password and factors stay, sessions are not ended, and an audit entry `saml_linked` is
-written. **Administrators are never linked**: they keep password (and OIDC) sign-in, also under
+written. **Administrators are never linked** (their SAML sign-in answers `account_link_refused`): they keep password (and OIDC) sign-in, also under
 Require SAML. A disabled local account now answers `account_disabled` instead of `email_taken`.
 A domain off the list now answers `domain_not_allowed` instead of `email_taken`.
 
@@ -1624,6 +1624,40 @@ What changes for you if you run OIDC or SAML. Nothing here changes who may sign 
 - **Turning on "Require SAML for staff and users" warns when OIDC is loaded.** Staff and users who sign in through OIDC are refused too (administrators keep it). The settings save says so in its `warning`, and the login page labels the OIDC button "Sign in with OIDC (administrators only)" while the setting is on.
 - **SAML: a fault at `/api/v1/auth/saml/complete` is the login page's message.** A database fault or an unreadable sign-in policy (`allowed_email_domains`, `passkey_required_roles`) used to answer a JSON `500` that a browser shows raw. It is now `303` to `/login?error=internal_error` with one ERROR line (`SAML sign-in failed`), as the OIDC callback has always done. A script that read the `500` from this route needs to read the redirect.
 - **SAML: a request with `SAMLart` is refused at the ACS** (`303` to `/login?error=saml_refused`). The library would have called your identity provider's artifact resolution endpoint, with no timeout, for anyone who posted one. The help desk does not support the artifact binding and does not advertise it, so nothing that worked stops.
+
+### OIDC and SAML: one rule for who may be linked, and an administrator's way out of a binding
+
+OIDC and SAML now ask the same question the same way when a person arrives under a subject the
+help desk does not know and an account already holds their address. What changes:
+
+- **One refusal code, `account_link_refused`, for "this account cannot be linked", on both.** A SAML
+  sign-in whose address belongs to an **administrator** or to an account **bound to OIDC** used to
+  answer `/login?error=email_taken`; it now answers `account_link_refused`, as OIDC always did. A
+  script or a support page that matched `email_taken` for those two cases needs the new code. A
+  **service account** and a **deleted** account still answer `email_taken` on both providers: their
+  address is not available.
+- **OIDC matches the address ignoring case, as SAML does.** A local account stored in mixed case (rows
+  from before 1.2 can be) is now linked at its owner's first OIDC sign-in. It used to be missed, and a
+  second account was made for the same person. If you have such twins already, find them with
+  `SELECT lower(email), count(*) FROM users GROUP BY 1 HAVING count(*) > 1;` before upgrading.
+- **OIDC keeps the stored spelling of an address that differs only in case**, as SAML does, instead of
+  rewriting it.
+- **An OIDC link is audited**: `oidc_linked` on the account (actor: the account; `oidc_subject_changed:
+  true`; never the subject or the address), as `saml_linked` already was.
+- **The link is refused if the account's address changed while it was being linked.** The guarded write
+  asks again that the account still holds the address, which only the SAML write did. Two tabs signing
+  the same person in at once now end with one link and no error on OIDC too.
+- **`allowed_email_domains` is asked of every SAML sign-in**, as it always was of every OIDC sign-in. Until
+  now SAML asked it only of a new account and of a link. **After the upgrade a person who already signs
+  in by SAML, and whose address is not on a non-empty list, is refused `domain_not_allowed`.** Check the
+  list under Settings before you upgrade. An empty list is unrestricted, as before.
+- **New: clear an account's binding.** An account bound to one provider that signs in through the other
+  is still refused. An administrator clears the binding on the user page (**Clear binding**), or with
+  `DELETE /api/v1/admin/users/{id}/sso-binding`. The next sign-in through either provider then links the
+  account by address. Administrators only, session only (a key is refused `403 session_required`), asks
+  for a fresh proof (`403 reauth_required`), and is recorded as `sso_binding_cleared`. It signs nobody
+  out and changes nothing else. An administrator with no password is refused (`400`): the binding is
+  their only way in, and an administrator is never linked.
 
 ### SAML and sign-in settings (#618, #619)
 

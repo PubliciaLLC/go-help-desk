@@ -1421,7 +1421,8 @@ paths:
         and invalid_email. A first sign-in whose address belongs to a live local
         account that is enabled, not an administrator, not a service account and
         not bound to OIDC links that account to the NameID instead of refusing it
-        (email_taken stays the answer for an administrator). A fault of the
+        (an administrator, an account bound to OIDC and a disabled account are refused; the
+        first two with account_link_refused, the same code OIDC gives). A fault of the
         server's own (the database, an unreadable sign-in policy) is a redirect to
         /login?error=internal_error, not a JSON 500. Answers 503 when SAML
         is not configured. An identity
@@ -11998,6 +11999,78 @@ paths:
         '409':
           description: >-
             own_account, when the user is the caller. The message points to the Account page.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/admin/users/{id}/sso-binding:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The user's UUID.
+        schema:
+          type: string
+          format: uuid
+    delete:
+      operationId: adminClearSSOBinding
+      summary: Clear an account's SAML and OIDC binding.
+      description: >-
+        Administrators only, in a signed-in session (second factor required). Keys can't
+        change how a person signs in: an API key is refused with 403 session_required (an
+        OAuth client, by the role check, with 403 forbidden). Clears the account's SAML and
+        OIDC subjects, so that its next sign-in through either provider links it by address
+        again. This is the way out for an account bound to the wrong identity, or to a
+        provider the organisation has left: a sign-in never takes an account that is bound to
+        one provider over to the other (it is refused with account_link_refused), and an
+        identity provider is not who decides that. Nothing else about the account changes:
+        role, password, second factors and API keys stay, no session ends and the security
+        epoch does not move (a first-sign-in link does neither). 204 whether or not a
+        subject was there; an account with nothing bound is a no-op and writes no entry.
+        The clearing is recorded in the audit log as sso_binding_cleared on the account, the
+        administrator as the actor, with a flag for each provider that was bound
+        (saml_subject_changed, oidc_subject_changed) and never the subject itself. An
+        administrator with no password is refused with 400 bad_request, because the binding is
+        their only way in and an administrator is never linked, so the next sign-in could not
+        put it back. Asks for a fresh proof of identity (x-ghd-step-up: always): a session
+        whose last proof is more than 15 minutes old, or that has none, is refused with 403
+        reauth_required before anything is read or changed. POST /me/reauth, or signing in
+        again, gives it a new one.
+      tags: ['Admin: Users']
+      x-ghd-handler: handleAdminClearSSOBinding
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin]
+      x-ghd-mfa: true
+      x-ghd-step-up: always
+      responses:
+        '204':
+          $ref: '#/components/responses/NoContent'
+        '400':
+          description: >-
+            bad_request, "invalid user ID", when the path id is not a UUID; or an
+            administrator with no password, whose binding is their only way in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: >-
+            The authentication middleware refuses with the JSON envelope: forbidden (role),
+            mfa_required (second factor not passed) or session_required (an API key).
+            reauth_required: the session's last proof of identity is more than 15 minutes
+            old ("Confirm it's you to continue."); prove it again with POST /me/reauth and
+            repeat the request. An API key or OAuth client is refused with
+            session_required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: >-
+            not_found, when no live account has this id (a deleted account answers the same).
           content:
             application/json:
               schema:
