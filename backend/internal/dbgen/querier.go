@@ -1783,6 +1783,12 @@ type Querier interface {
 	// q matches everyone. id breaks created_at ties so a page boundary never
 	// repeats or drops an account.
 	SearchUsersAdmin(ctx context.Context, arg SearchUsersAdminParams) ([]User, error)
+	// Sets the allowed-domain exemption of a live administrator. No row when the
+	// account is not a live administrator or already holds the value: the service
+	// reads the account to say which. No session ends and the epoch does not move:
+	// the list is asked at sign-in. The role test duplicates the CHECK so the
+	// answer is "no row", not a constraint error.
+	SetDomainExemption(ctx context.Context, arg SetDomainExemptionParams) (uuid.UUID, error)
 	// First enrolment only: adopts the secret if, and only if, the account still
 	// has no TOTP when the row is written (#338). The handler's "no factor yet"
 	// check and the write used to be two statements, so concurrent first

@@ -83,6 +83,13 @@ type User struct {
 	// Read with the password hash in the same row, so a sign-in's session
 	// carries the epoch of the hash it checked. Internal; never sent.
 	SessionEpoch int64 `json:"-"`
+
+	// DomainExempt switches the allowed-domain list off for this account's SSO
+	// sign-ins. Only an administrator can hold it (the database CHECK
+	// users_domain_exempt_admin_only), and only another administrator sets it
+	// (SetDomainExemption). Never sent on its own: the administrator's views
+	// carry it, nothing else does. See AdmitsDomain.
+	DomainExempt bool `json:"-"`
 }
 
 // Theme is how the person wants the web UI to look (#709).

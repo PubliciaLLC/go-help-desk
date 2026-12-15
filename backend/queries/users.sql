@@ -480,7 +480,10 @@ WITH admins AS (
     FOR UPDATE
 ), upd AS (
     UPDATE users AS t
-    SET role = sqlc.arg(role), session_epoch = t.session_epoch + 1, updated_at = now()
+    -- domain_exempt = FALSE: only an administrator can be exempt from the
+    -- allowed-domain list (users_domain_exempt_admin_only), and a later
+    -- promotion starts without it. Without this the CHECK would refuse a demotion.
+    SET role = sqlc.arg(role), domain_exempt = FALSE, session_epoch = t.session_epoch + 1, updated_at = now()
     WHERE t.id = sqlc.arg(id)
       AND t.deleted_at IS NULL
       -- Only a change. Here and not only in the handler's earlier read: a
@@ -520,7 +523,7 @@ WITH admins AS (
     -- takes no lock, so the lock order above is unchanged. The statement's
     -- snapshot is what it is, so two role changes racing on one account can
     -- leave this one behind; the entry records what this statement saw.
-    SELECT u.role AS role FROM users u WHERE u.id = sqlc.arg(id)
+    SELECT u.role AS role, u.domain_exempt AS domain_exempt FROM users u WHERE u.id = sqlc.arg(id)
 ), granted AS (
     -- The copy rows that name the account and hold a staff grant: the rows a
     -- crossing of the staff line moves (T4). Counts only.
@@ -531,8 +534,23 @@ SELECT target.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked,
        (SELECT count(*) FROM connections)::bigint AS connections_revoked,
        EXISTS (SELECT 1 FROM upd) AS role_changed,
        (SELECT role FROM prior) AS role_before,
+       (SELECT domain_exempt FROM prior) AS exempt_before,
        (SELECT n FROM granted) AS granted_rows
 FROM target;
+
+-- name: SetDomainExemption :one
+-- Sets the allowed-domain exemption of a live administrator. No row when the
+-- account is not a live administrator or already holds the value: the service
+-- reads the account to say which. No session ends and the epoch does not move:
+-- the list is asked at sign-in. The role test duplicates the CHECK so the
+-- answer is "no row", not a constraint error.
+UPDATE users
+SET domain_exempt = sqlc.arg(exempt), updated_at = now()
+WHERE id = sqlc.arg(id)
+  AND deleted_at IS NULL
+  AND role = 'admin'
+  AND domain_exempt IS DISTINCT FROM sqlc.arg(exempt)
+RETURNING id;
 
 -- name: RevokeAPIKeysOutsideScopes :execrows
 -- Step 2 of SetUserRoleUnlessLastAdmin: the keys of the account that hold a

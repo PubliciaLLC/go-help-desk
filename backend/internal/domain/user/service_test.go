@@ -68,6 +68,8 @@ type fakeUserStore struct {
 	keepScopes  [][]string
 	actors      []*uuid.UUID // the actor each guarded write was handed
 
+	exemptionCalls []exemptionCall // what SetDomainExemption was asked, in order
+
 	// Rehash injection, for the sign-in upgrade tests.
 	rehashCalls  int
 	errRehash    error
@@ -545,9 +547,31 @@ func (f *fakeUserStore) SetRoleUnlessLastAdmin(_ context.Context, id uuid.UUID, 
 	}
 	u := f.byID[id]
 	u.Role = user.Role(role)
+	u.DomainExempt = false // the statement clears it, as the CHECK requires
 	f.byID[id] = u
 	f.byEmail[u.Email] = u
 	return true, f.keysRevoked, nil
+}
+
+// SetDomainExemption applies to a live administrator that does not hold the
+// value, as the statement does, and records the calls (the entry is the real
+// store's, written in its transaction).
+func (f *fakeUserStore) SetDomainExemption(_ context.Context, id uuid.UUID, exempt bool, actorID *uuid.UUID) (bool, error) {
+	f.actors = append(f.actors, actorID)
+	f.exemptionCalls = append(f.exemptionCalls, exemptionCall{id: id, exempt: exempt})
+	u, ok := f.byID[id]
+	if !ok || u.DeletedAt != nil || u.Role != user.RoleAdmin || u.DomainExempt == exempt {
+		return false, nil
+	}
+	u.DomainExempt = exempt
+	f.byID[id] = u
+	f.byEmail[u.Email] = u
+	return true, nil
+}
+
+type exemptionCall struct {
+	id     uuid.UUID
+	exempt bool
 }
 
 // ListAssignableStaff returns the active staff and admins in this fake.

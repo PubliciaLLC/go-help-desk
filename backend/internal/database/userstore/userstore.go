@@ -519,7 +519,7 @@ func (s *Store) SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role s
 				// of its own: the role before and the copy-row count are read by the
 				// statement itself, from the snapshot it began with (see
 				// queries/users.sql), so the lock order is the one it always was.
-				if err := s.writeRoleChanged(ctx, q, id, actorID, row.RoleBefore, role, row.GrantedRows); err != nil {
+				if err := s.writeRoleChanged(ctx, q, id, actorID, row.RoleBefore, role, row.GrantedRows, row.ExemptBefore); err != nil {
 					return 0, 0, err
 				}
 			}
@@ -538,13 +538,43 @@ func (s *Store) SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role s
 		})
 }
 
+// SetDomainExemption sets the allowed-domain exemption of a live administrator
+// and writes its user.domain_exemption_changed entry in the same transaction: an
+// entry committed apart from the change it describes is not an audit trail, so
+// an entry the database refuses undoes the flag. False means nothing applied
+// (not a live administrator, or the value it already holds); the service reads
+// the account to say which, and nothing is audited. No session ends.
+func (s *Store) SetDomainExemption(ctx context.Context, id uuid.UUID, exempt bool, actorID *uuid.UUID) (bool, error) {
+	err := database.InTx(ctx, s.db, s.q, func(q *dbgen.Queries) error {
+		if _, err := q.SetDomainExemption(ctx, dbgen.SetDomainExemptionParams{ID: id, Exempt: exempt}); err != nil {
+			return err
+		}
+		if err := auditstore.New(q).Create(ctx, audit.Entry{
+			ID: uuid.New(), ActorID: actorID, EntityType: "user", EntityID: id,
+			Action: "user.domain_exemption_changed",
+			Before: map[string]any{"domain_exempt": !exempt},
+			After:  map[string]any{"domain_exempt": exempt},
+		}); err != nil {
+			return fmt.Errorf("writing the domain exemption entry: %w", err)
+		}
+		return nil
+	})
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, sql.ErrNoRows):
+		return false, nil
+	}
+	return false, fmt.Errorf("setting the domain exemption: %w", err)
+}
+
 // writeRoleChanged writes the user.role_changed entry for a change that applied,
 // in the change's own transaction: the actor, the account, the role before and
 // after, and how many of the account's copy rows with a staff grant changed
 // their tier with it (T4). Counts only: no address is written. A crossing of the
 // staff line moves every such row (their base tier is never reply_notes); a
 // move between staff and administrator moves none.
-func (s *Store) writeRoleChanged(ctx context.Context, q *dbgen.Queries, id uuid.UUID, actorID *uuid.UUID, before, after string, granted int64) error {
+func (s *Store) writeRoleChanged(ctx context.Context, q *dbgen.Queries, id uuid.UUID, actorID *uuid.UUID, before, after string, granted int64, exemptBefore bool) error {
 	var widened, narrowed int64
 	switch fromStaffLine, toStaffLine := staffLine(before), staffLine(after); {
 	case !fromStaffLine && toStaffLine:
@@ -552,12 +582,19 @@ func (s *Store) writeRoleChanged(ctx context.Context, q *dbgen.Queries, id uuid.
 	case fromStaffLine && !toStaffLine:
 		narrowed = granted
 	}
+	beforeKeys := map[string]any{"role": before}
+	afterKeys := map[string]any{"role": after, "cc_grants_widened": widened, "cc_grants_narrowed": narrowed}
+	if exemptBefore {
+		// The change dropped the exemption (the statement clears it): say so
+		// here, so the demotion needs no second entry.
+		beforeKeys["domain_exempt"] = true
+		afterKeys["domain_exempt"] = false
+	}
 	if err := auditstore.New(q).Create(ctx, audit.Entry{
 		ID: uuid.New(), ActorID: actorID, EntityType: "user", EntityID: id,
 		Action: "user.role_changed",
-		Before: map[string]any{"role": before},
-		After: map[string]any{"role": after,
-			"cc_grants_widened": widened, "cc_grants_narrowed": narrowed},
+		Before: beforeKeys,
+		After:  afterKeys,
 	}); err != nil {
 		return fmt.Errorf("writing the role change entry: %w", err)
 	}
@@ -1018,6 +1055,8 @@ func convertRow(k *atrest.Key, r dbgen.User) user.User {
 		Theme: user.Theme(r.Theme),
 
 		SessionEpoch: r.SessionEpoch,
+
+		DomainExempt: r.DomainExempt,
 	}
 }
 

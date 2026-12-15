@@ -291,6 +291,10 @@ var shownKeys = map[string]bool{
 	// vocabulary, and how many copy rows on tickets changed their tier with it
 	// (counts only; no address is written).
 	"role": true, "ccgrantswidened": true, "ccgrantsnarrowed": true,
+	// Whether an administrator is exempt from the allowed-domain list
+	// (user.domain_exemption_changed, and user.role_changed when a demotion
+	// dropped it): a boolean, no address.
+	"domainexempt": true,
 	// The priority change and SLA re-match (#443b): why the priority changed
 	// and what happened to the SLA (fixed enums), and the policy and record
 	// ids before and after.

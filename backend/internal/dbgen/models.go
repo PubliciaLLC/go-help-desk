@@ -511,6 +511,7 @@ type User struct {
 	SessionEpoch        int64         `json:"session_epoch"`
 	TotpLastStep        sql.NullInt64 `json:"totp_last_step"`
 	MfaFp               string        `json:"mfa_fp"`
+	DomainExempt        bool          `json:"domain_exempt"`
 }
 
 type WebauthnCredential struct {

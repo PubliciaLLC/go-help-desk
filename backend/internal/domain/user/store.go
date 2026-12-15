@@ -130,6 +130,10 @@ type Store interface {
 	DisableUnlessLastAdmin(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) (applied bool, keysRevoked int64, err error)
 	SoftDeleteUnlessLastAdmin(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) (applied bool, keysRevoked int64, err error)
 	SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role string, keepScopes []string, actorID *uuid.UUID) (applied bool, keysRevoked int64, err error)
+	// SetDomainExemption sets the allowed-domain exemption of a live
+	// administrator and writes its audit entry in the same transaction. False
+	// means nothing applied: not a live administrator, or already that value.
+	SetDomainExemption(ctx context.Context, id uuid.UUID, exempt bool, actorID *uuid.UUID) (applied bool, err error)
 
 	// GetByEmailAnyState is the row holding this address, ignoring case, live
 	// or deleted, person or service account (ErrNotFound when none does). When
