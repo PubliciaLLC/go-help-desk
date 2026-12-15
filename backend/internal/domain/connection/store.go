@@ -371,7 +371,7 @@ type Store interface {
 	// DeleteGrantForUser is false for somebody else's connection.
 	DeleteGrantForUser(ctx context.Context, grantID, userID uuid.UUID) (DeletedGrant, bool, error)
 	// DeleteGrantsForUser deletes every connection of the person and their
-	// unspent approvals. It takes the account's row first (the lock an approval
+	// approvals, spent or not. It takes the account's row first (the lock an approval
 	// takes), so it must run inside Atomic.InTx: an approval in flight is then
 	// either waited for and deleted, or comes after and is the person's own.
 	DeleteGrantsForUser(ctx context.Context, userID uuid.UUID) ([]DeletedGrant, error)

@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,8 +16,9 @@ import (
 // (docs/DESIGN.md, SAML, "A server problem while saml_enabled is on and SAML is
 // not loaded").
 
-// brokenIdP is a metadata URL that answers 500, so a save of it stores the
-// settings and SAML does not load. Local, so the tests do not depend on DNS.
+// brokenIdP is a metadata URL that answers 500. A save that sets it is refused;
+// stored directly it is the state after a restart with the IdP down, where SAML
+// does not load. Local, so the tests do not depend on DNS.
 func brokenIdP(t *testing.T) string {
 	t.Helper()
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -46,16 +48,16 @@ func TestGetSecurityWarnings_SAMLRequiredNotLoaded(t *testing.T) {
 		// live: SAML is loaded. enabled: saml_enabled is on. setup runs before
 		// the switch is turned on.
 		live, enabled bool
-		setup         func(t *testing.T, sess *session)
+		setup         func(t *testing.T, h *harness, sess *session)
 		// wantReason is "" when the field must be absent.
 		wantReason string
 	}{
 		{name: "enabled, nothing saved", enabled: true, wantReason: "incomplete"},
 		{
 			name: "enabled, the key is missing", enabled: true, wantReason: "incomplete",
-			setup: func(t *testing.T, sess *session) {
+			setup: func(t *testing.T, h *harness, sess *session) {
 				res, body := sess.send(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{
-					"saml_metadata_url": brokenIdP(t), "saml_cert_pem": validSAMLCert,
+					"saml_metadata_url": newFakeSAMLIdP(t).URL, "saml_cert_pem": validSAMLCert,
 				})
 				require.Contains(t, []int{http.StatusOK, http.StatusNoContent}, res.StatusCode, "body: %s", body)
 			},
@@ -63,11 +65,8 @@ func TestGetSecurityWarnings_SAMLRequiredNotLoaded(t *testing.T) {
 		{
 			// Everything saved, but the metadata cannot be fetched, so SAML did not load.
 			name: "enabled, metadata fails to load", enabled: true, wantReason: "not_loaded",
-			setup: func(t *testing.T, sess *session) {
-				res, body := sess.send(t, http.MethodPut, "/api/v1/admin/saml", map[string]any{
-					"metadata_url": brokenIdP(t), "cert_pem": validSAMLCert, "key_pem": validSAMLKey,
-				})
-				require.Equal(t, http.StatusOK, res.StatusCode, "a save that did not load answers a warning; body: %s", body)
+			setup: func(t *testing.T, h *harness, sess *session) {
+				require.NoError(t, h.adminSvc.SetSAMLConfig(context.Background(), brokenIdP(t), validSAMLCert, validSAMLKey))
 			},
 		},
 		{name: "enabled and loaded", live: true, enabled: true},
@@ -76,18 +75,15 @@ func TestGetSecurityWarnings_SAMLRequiredNotLoaded(t *testing.T) {
 		{
 			// A half-filled form with the switch off is an operator part-way through.
 			name: "disabled, half configured",
-			setup: func(t *testing.T, sess *session) {
+			setup: func(t *testing.T, h *harness, sess *session) {
 				res, body := sess.send(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{"saml_cert_pem": validSAMLCert})
 				require.Contains(t, []int{http.StatusOK, http.StatusNoContent}, res.StatusCode, "body: %s", body)
 			},
 		},
 		{
 			name: "disabled, metadata fails to load",
-			setup: func(t *testing.T, sess *session) {
-				res, body := sess.send(t, http.MethodPut, "/api/v1/admin/saml", map[string]any{
-					"metadata_url": brokenIdP(t), "cert_pem": validSAMLCert, "key_pem": validSAMLKey,
-				})
-				require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
+			setup: func(t *testing.T, h *harness, sess *session) {
+				require.NoError(t, h.adminSvc.SetSAMLConfig(context.Background(), brokenIdP(t), validSAMLCert, validSAMLKey))
 			},
 		},
 	}
@@ -100,7 +96,7 @@ func TestGetSecurityWarnings_SAMLRequiredNotLoaded(t *testing.T) {
 				loadSAML(t, h, sess)
 			}
 			if tc.setup != nil {
-				tc.setup(t, sess)
+				tc.setup(t, h, sess)
 			}
 			if tc.enabled {
 				enableSAML(t, sess)
