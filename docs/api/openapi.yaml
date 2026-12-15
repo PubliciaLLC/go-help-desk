@@ -1406,7 +1406,11 @@ paths:
         /login?error=sso_session_used. Account refusals redirect to
         /login?error=<code>, with the codes domain_not_allowed, account_disabled,
         account_link_refused, email_taken, invalid_assertion, email_not_verified
-        and invalid_email. Answers 503 when SAML is not configured. An identity
+        and invalid_email. A first sign-in whose address belongs to a live local
+        account that is enabled, not an administrator, not a service account and
+        not bound to OIDC links that account to the NameID instead of refusing it
+        (email_taken stays the answer for an administrator). Answers 503 when SAML
+        is not configured. An identity
         provider that cannot issue the persistent NameID this server asks for is
         refused at the ACS with a redirect to /login?error=saml_nameid_format.
       tags: ['Single sign-on']

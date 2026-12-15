@@ -112,7 +112,7 @@ func (f *fakeUserStore) Create(_ context.Context, u user.User) error {
 	return nil
 }
 
-// The three below exist so the fake satisfies user.Store. How a SAML sign-in
+// The four below exist so the fake satisfies user.Store. How a SAML sign-in
 // matches, relinks and retires accounts is tested against Postgres (see
 // internal/database/userstore/saml_signin_test.go), not against this fake.
 func (f *fakeUserStore) GetByEmailAnyState(ctx context.Context, email string) (user.User, error) {
@@ -120,6 +120,10 @@ func (f *fakeUserStore) GetByEmailAnyState(ctx context.Context, email string) (u
 }
 
 func (f *fakeUserStore) RelinkSAMLSubject(context.Context, uuid.UUID, string, string) (user.User, bool, error) {
+	return user.User{}, false, nil
+}
+
+func (f *fakeUserStore) LinkSAMLSubject(context.Context, uuid.UUID, string, string, string) (user.User, bool, error) {
 	return user.User{}, false, nil
 }
 
