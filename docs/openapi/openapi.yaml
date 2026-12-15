@@ -5998,7 +5998,7 @@ paths:
           headers:
             X-Replies-Searched:
               description: >-
-                Sent only when search_replies=true was asked for and the server knows the answer. "false"
+                Sent only when search_replies=true was asked for and the server knows the answer. "true" means the reply search ran to the end. "false"
                 means replies were not fully searched (the time cap was hit, or the reply index is not ready), so
                 the results match ticket text only. The page shows a notice. Absent otherwise.
               schema:
