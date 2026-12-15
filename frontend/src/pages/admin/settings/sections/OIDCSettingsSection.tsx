@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import { Section } from '@/components/admin/Section'
 import { StepUpLock, Toggle } from '@/pages/admin/settings/primitives'
+import { SSOMFAClaimWarning } from '@/pages/admin/settings/sections/SSOMFAClaimWarning'
 
 // ── OIDC section ─────────────────────────────────────────────────────────────
 
@@ -199,6 +200,8 @@ function OIDCSection() {
           </p>
         )}
       </div>
+
+      <SSOMFAClaimWarning />
     </div>
   )
 }

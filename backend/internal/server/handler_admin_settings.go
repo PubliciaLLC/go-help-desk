@@ -28,6 +28,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/version"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/group"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
@@ -111,6 +112,10 @@ var choiceSettings = map[string]choiceSetting{
 	admin.KeyStaffEmailActivityOverride: staffEmailOverrideSetting,
 	admin.KeyStaffEmailGroupOverride:    staffEmailOverrideSetting,
 	admin.KeyStaffEmailSLAOverride:      staffEmailOverrideSetting,
+	// Anything else reads as none, the profile that recognises least (#538). Null and wrong types are refused by name.
+	admin.KeySAMLMFAProfile: {auth.ValidSAMLMFAProfile, string(auth.SAMLMFAProfileNone),
+		"invalid_saml_mfa_profile", "saml_mfa_profile must be one of: none, standard, entra, entra-pki-only",
+		true, ""},
 	// Anything else reads as biweekly, never "never". Decoded bare for compatibility, as above.
 	admin.KeyAttachmentReputationRefresh: {admin.ValidReputationRefresh, admin.ReputationRefreshBiweekly,
 		"invalid_reputation_refresh", "reputation refresh must be one of: weekly, biweekly, monthly, quarterly, never",
@@ -829,6 +834,13 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	// quota still spending it, or one who chose "weekly" reading a verdict a
 	// fortnight old — and in both cases the page looks exactly as it should.
 	if refuseChoice(w, body, admin.KeyAttachmentReputationRefresh) {
+		return
+	}
+
+	// Which classes a SAML sign-in may say MFA with (#538). The reader falls
+	// back to none, so a typo would leave an administrator who meant to
+	// recognise their provider's MFA believing they had; refused by name instead.
+	if refuseChoice(w, body, admin.KeySAMLMFAProfile) {
 		return
 	}
 

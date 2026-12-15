@@ -88,7 +88,7 @@ func (f *fakeIdP) sign(t *testing.T, redirect string, email string) url.Values {
 	req, err := saml.NewIdpAuthnRequest(f.idp, httptest.NewRequest(http.MethodGet, redirect, nil))
 	require.NoError(t, err)
 	require.NoError(t, req.Validate())
-	require.NoError(t, saml.DefaultAssertionMaker{}.MakeAssertion(req, &saml.Session{
+	require.NoError(t, f.assertionMaker().MakeAssertion(req, &saml.Session{
 		ID: "s1", NameID: "sso-" + email, UserEmail: email, UserCommonName: "SSO Person",
 	}))
 	form, err := req.PostBinding()

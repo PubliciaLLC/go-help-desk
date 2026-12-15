@@ -776,8 +776,18 @@ func (s *Server) handleSAMLSession(w http.ResponseWriter, r *http.Request) {
 	if authnAt.IsZero() {
 		authnAt = time.Now()
 	}
-	to, err := s.signInSSO(w, r, u,
-		auth.SAMLAssertedMFA(claims.Attributes), auth.SAMLAssertedPasskey(claims.Attributes), authnAt)
+	// Two ways an assertion proves a factor: the Entra attribute, and the
+	// authentication context of every statement under the profile the
+	// administrator chose (#538). Neither makes the sign-in passkey-grade but
+	// the attribute's fido or hwk.
+	byContext := auth.SAMLAuthnContextMFA(claims.Attributes, s.adminSvc.SAMLMFAProfile(r.Context()))
+	factorProved := auth.SAMLAssertedMFA(claims.Attributes) || byContext
+	// What an administrator setting this up needs to see: which classes the
+	// provider sent and whether they counted. A method name, not a person, so
+	// no email and no subject; DEBUG because it runs on every sign-in.
+	slog.DebugContext(r.Context(), "SAML sign-in authentication context",
+		"classes", auth.SAMLAuthnContextClasses(claims.Attributes), "factor_proved", factorProved)
+	to, err := s.signInSSO(w, r, u, factorProved, auth.SAMLAssertedPasskey(claims.Attributes), authnAt)
 	if err != nil {
 		ssoFault(w, r, "SAML", err)
 		return

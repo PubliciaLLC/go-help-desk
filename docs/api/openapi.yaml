@@ -8772,6 +8772,10 @@ paths:
           invalid_infected_handling, invalid_mismatch_handling,
           invalid_reputation_refresh). Before v1.3.0, null and a non-string were
           refused with bad_request for some of these.
+        - saml_mfa_profile takes none, standard, entra or entra-pki-only, and
+          nothing else: null, a non-string, an empty string and any other string are
+          refused with invalid_saml_mfa_profile. It is a step-up key, and a machine
+          credential can neither write nor read it.
         - staff_email_assigned_override, staff_email_activity_override,
           staff_email_group_override and staff_email_sla_override take user, on or off; a string outside the list
           is refused with invalid_staff_email_override, as are null and a non-string.
@@ -8917,6 +8921,7 @@ paths:
           SAML configuration while saml_enabled is on says so too.
         The step-up keys (decide who may sign in or how, what the instance accepts and keeps, or
         send data to a place the caller chooses): saml_enabled, saml_metadata_url, saml_metadata_xml, saml_cert_pem, saml_key_pem,
+        saml_mfa_profile,
         oidc_enabled, oidc_issuer_url, oidc_client_id, oidc_client_secret,
         oidc_redirect_url, mfa_enabled, mfa_enforced_roles, passkey_required_roles,
         allowed_email_domains, self_signup_enabled, open_registration_enabled,
@@ -8973,7 +8978,7 @@ paths:
             invalid_mismatch_handling, invalid_reputation_refresh,
             invalid_ticket_prefix, invalid_scanner_address, invalid_allowed_types,
             invalid_reputation_config, invalid_staff_email_override,
-            invalid_site_short_name.
+            invalid_site_short_name, invalid_saml_mfa_profile.
             Also refused with 400 bad_request for a value holding a NUL in any string, a list element or an object key included, or a string that is not UTF-8 or holds a lone surrogate escape (nothing is written).
           content:
             application/json:
@@ -16864,6 +16869,20 @@ components:
           type: string
           writeOnly: true
           description: SAML private key, PEM. Write-only.
+        saml_mfa_profile:
+          type: string
+          enum: [none, standard, entra, entra-pki-only]
+          description: >-
+            Which SAML AuthnContextClassRef values count as the person having used two
+            factors. none (the default, and what an unset or damaged value reads as)
+            reads no class. standard counts MobileTwoFactorContract,
+            MobileTwoFactorUnregistered, https://refeds.org/profile/mfa and
+            http://schemas.microsoft.com/claims/multipleauthn; entra adds TimeSyncToken
+            and SmartcardPKI; entra-pki-only adds SmartcardPKI alone. A class counts
+            only when every authentication statement carries a listed one. Microsoft
+            Entra ID's authnmethodsreferences attribute counts whatever this says, and a
+            class never makes a sign-in count as a passkey. Absent from the dump until
+            first saved; a session sees it, a machine credential does not.
         oidc_enabled:
           type: boolean
           description: Whether OIDC sign-in is offered.
