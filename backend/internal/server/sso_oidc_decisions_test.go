@@ -13,9 +13,11 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
@@ -650,22 +652,22 @@ func TestPatchSettings_RequireSAMLWarnsThatOIDCStopsForNonAdministrators(t *test
 
 // ── Owner decision 7: an administrator clears an SSO binding (ADMIN) ─────────
 
-const ssoBindingPath = "/api/v1/users/%s/sso-binding"
+const ssoBindingPath = "/api/v1/admin/users/%s/sso-binding"
 
 // An account bound to one provider that signs in through the other is still
-// refused. The way out is an administrator: DELETE /users/{id}/sso-binding
+// refused. The way out is an administrator: DELETE /admin/users/{id}/sso-binding
 // clears the account's SSO subjects (audited, administrators only, session
 // only, with a fresh sign-in), after which the next sign-in links it.
 //
-// Not pinned here, because the owner has not decided it (review of stage 0,
-// OWNER QUESTION 3): step-up (the "fresh sign-in" above is not tested), clearing
-// the binding of an administrator or of the caller's own account, the stranding
-// guard (clearing the only way an OIDC-only administrator signs in), whether it
-// moves the security epoch and ends the account's sessions, and the OAuth and
-// MCP credentials (the parity golden covers the route once it exists). The
-// ADMIN stage writes each of these as a test before the route, or asks.
+// What the owner has not decided is answered the safe way and listed as OWNER
+// QUESTIONS in the stage report: it asks for a fresh proof like every route that
+// changes how someone signs in; it does not end sessions or move the security
+// epoch (a link does neither, and a clear is the same kind of change); and it is
+// refused for an administrator whose only way in it is (no password), which the
+// next sign-in could not repair, because an administrator is never linked.
+func ssoBindingURL(id uuid.UUID) string { return strings.Replace(ssoBindingPath, "%s", id.String(), 1) }
+
 func TestAdminClearsAnSSOBinding(t *testing.T) {
-	pendingSSO(t, "ADMIN", "there is no such route")
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -674,7 +676,7 @@ func TestAdminClearsAnSSOBinding(t *testing.T) {
 		Email: "bound@test.local", DisplayName: "Bound", Role: user.RoleStaff, OIDCSubject: "the-oidc-subject",
 	})
 	require.NoError(t, err)
-	path := strings.Replace(ssoBindingPath, "%s", bound.ID.String(), 1)
+	path := ssoBindingURL(bound.ID)
 
 	t.Run("a staff member cannot", func(t *testing.T) {
 		staff, _ := loginAs(t, h, "staff@test.local")
@@ -694,8 +696,20 @@ func TestAdminClearsAnSSOBinding(t *testing.T) {
 		require.Equal(t, "the-oidc-subject", got.OIDCSubject)
 	})
 
+	t.Run("a session without a fresh proof is asked for one", func(t *testing.T) {
+		stale, _ := h.staleSessionFor(t, auth.SessionData{UserID: h.adminID, Role: user.RoleAdmin, MFAPassed: true})
+		res, body := stale.send(t, http.MethodDelete, path, nil)
+		require.Equal(t, http.StatusForbidden, res.StatusCode, "body: %s", body)
+		require.Equal(t, "reauth_required", errorCodeOf(t, body))
+		got, err := h.userSvc.GetByIDAdmin(ctx, bound.ID)
+		require.NoError(t, err)
+		require.Equal(t, "the-oidc-subject", got.OIDCSubject, "nothing was cleared")
+		require.Empty(t, auditActionsOf(h.entriesFor(t, "user", bound.ID), "sso_binding_cleared"))
+	})
+
 	t.Run("an administrator can, and it is audited", func(t *testing.T) {
 		sess := adminSession(t, h)
+		epoch := bound.SessionEpoch
 		res, body := sess.send(t, http.MethodDelete, path, nil)
 		require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
 
@@ -704,17 +718,21 @@ func TestAdminClearsAnSSOBinding(t *testing.T) {
 		require.Empty(t, got.OIDCSubject)
 		require.Empty(t, got.SAMLSubject)
 		require.Equal(t, user.RoleStaff, got.Role, "nothing else about the account changed")
+		require.Equal(t, epoch, got.SessionEpoch, "no session is ended")
 
-		var found bool
-		for _, en := range h.entriesFor(t, "user", bound.ID) {
-			if en.Action == "sso_binding_cleared" {
-				found = true
-				require.NotNil(t, en.ActorID)
-				require.Equal(t, h.adminID, *en.ActorID, "the actor is the administrator")
-			}
-		}
-		require.True(t, found, "an sso_binding_cleared entry")
+		entries := auditActionsOf(h.entriesFor(t, "user", bound.ID), "sso_binding_cleared")
+		require.Len(t, entries, 1)
+		require.NotNil(t, entries[0].ActorID)
+		require.Equal(t, h.adminID, *entries[0].ActorID, "the actor is the administrator")
+		require.Equal(t, map[string]any{"oidc_subject_changed": true}, entries[0].After, "it says which provider's binding went")
 		require.NotContains(t, h.rawAudit(t, bound.ID), "the-oidc-subject", "the subject is never in the trail")
+	})
+
+	t.Run("clearing what is not there is a no-op and writes no entry", func(t *testing.T) {
+		sess := adminSession(t, h)
+		res, body := sess.send(t, http.MethodDelete, path, nil)
+		require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+		require.Len(t, auditActionsOf(h.entriesFor(t, "user", bound.ID), "sso_binding_cleared"), 1, "still the one entry")
 	})
 
 	t.Run("the next sign-in through the other provider links the account", func(t *testing.T) {
@@ -726,12 +744,68 @@ func TestAdminClearsAnSSOBinding(t *testing.T) {
 		require.Equal(t, "the-saml-subject", got.SAMLSubject)
 	})
 
+	t.Run("both providers' bindings go, and the entry says so", func(t *testing.T) {
+		both, err := h.userSvc.Create(ctx, user.CreateUserInput{
+			Email: "both@test.local", DisplayName: "Both", Role: user.RoleUser, SAMLSubject: "saml-b", OIDCSubject: "oidc-b",
+		})
+		require.NoError(t, err)
+		res, body := adminSession(t, h).send(t, http.MethodDelete, ssoBindingURL(both.ID), nil)
+		require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+		got, err := h.userSvc.GetByIDAdmin(ctx, both.ID)
+		require.NoError(t, err)
+		require.Empty(t, got.SAMLSubject)
+		require.Empty(t, got.OIDCSubject)
+		entries := auditActionsOf(h.entriesFor(t, "user", both.ID), "sso_binding_cleared")
+		require.Len(t, entries, 1)
+		require.Equal(t, map[string]any{"saml_subject_changed": true, "oidc_subject_changed": true}, entries[0].After)
+	})
+
+	t.Run("an administrator whose only way in is the binding is refused", func(t *testing.T) {
+		only, err := h.userSvc.Create(ctx, user.CreateUserInput{
+			Email: "sso-only-admin@test.local", DisplayName: "SSO Only", Role: user.RoleAdmin, OIDCSubject: "oidc-only-admin",
+		})
+		require.NoError(t, err)
+		res, body := adminSession(t, h).send(t, http.MethodDelete, ssoBindingURL(only.ID), nil)
+		require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
+		got, err := h.userSvc.GetByIDAdmin(ctx, only.ID)
+		require.NoError(t, err)
+		require.Equal(t, "oidc-only-admin", got.OIDCSubject, "nothing was cleared")
+	})
+
+	t.Run("an administrator with a password can have the binding cleared", func(t *testing.T) {
+		withPw, err := h.userSvc.Create(ctx, user.CreateUserInput{
+			Email: "pw-admin@test.local", DisplayName: "PW Admin", Role: user.RoleAdmin, Password: "password", OIDCSubject: "oidc-pw-admin",
+		})
+		require.NoError(t, err)
+		res, body := adminSession(t, h).send(t, http.MethodDelete, ssoBindingURL(withPw.ID), nil)
+		require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+		got, err := h.userSvc.GetByIDAdmin(ctx, withPw.ID)
+		require.NoError(t, err)
+		require.Empty(t, got.OIDCSubject)
+	})
+
 	t.Run("an unknown account is 404", func(t *testing.T) {
 		sess := adminSession(t, h)
-		res, body := sess.send(t, http.MethodDelete, strings.Replace(ssoBindingPath, "%s", "00000000-0000-0000-0000-000000000001", 1), nil)
+		res, body := sess.send(t, http.MethodDelete, ssoBindingURL(uuid.MustParse("00000000-0000-0000-0000-000000000001")), nil)
 		require.Equal(t, http.StatusNotFound, res.StatusCode, "body: %s", body)
 		// Without the route the router answers 404 too; the handler's answer is
 		// the named not_found.
 		require.Equal(t, "not_found", errorCodeOf(t, body), "the account is unknown, not the route")
 	})
+
+	t.Run("a malformed id is 400", func(t *testing.T) {
+		res, body := adminSession(t, h).send(t, http.MethodDelete, "/api/v1/admin/users/not-a-uuid/sso-binding", nil)
+		require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
+	})
+}
+
+// auditActionsOf is the entries with this action.
+func auditActionsOf(entries []audit.Entry, action string) []audit.Entry {
+	var out []audit.Entry
+	for _, en := range entries {
+		if en.Action == action {
+			out = append(out, en)
+		}
+	}
+	return out
 }

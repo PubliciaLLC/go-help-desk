@@ -323,17 +323,57 @@ func TestSAMLSignIn_DeletedSAMLAccountRespectsTheDomainAllowlist(t *testing.T) {
 	require.Equal(t, before, e.row(t, old.ID))
 }
 
-// Relinking is not provisioning: an existing account is not re-checked against
-// the allowlist, as a known subject never was.
-func TestSAMLSignIn_RelinkIgnoresTheDomainAllowlist(t *testing.T) {
+// The allowed-domain list applies to every sign-in, not only to the one that
+// creates an account (owner decision 5; OIDC always did it). A relink is a
+// sign-in, so an address off the list is refused and nothing is written.
+func TestSAMLSignIn_RelinkRespectsTheDomainAllowlist(t *testing.T) {
 	e := newSAMLEnv(t)
 	addr := uniqueAddr("relink-domain")
 	first, err := e.signIn("rd-1", addr, "Person")
 	require.NoError(t, err)
+	before := e.row(t, first.ID)
 
-	got, err := e.svc.UpsertSAMLUser(e.ctx, "rd-2", addr, "Person", []string{"other.example"})
-	require.NoError(t, err)
+	_, err = e.svc.UpsertSAMLUser(e.ctx, "rd-2", addr, "Person", []string{"other.example"})
+	require.ErrorIs(t, err, user.ErrDomainNotAllowed)
+	require.Equal(t, before, e.row(t, first.ID), "the old subject is kept")
+
+	got, err := e.svc.UpsertSAMLUser(e.ctx, "rd-2", addr, "Person", []string{"example.com"})
+	require.NoError(t, err, "an address on the list is relinked as before")
 	require.Equal(t, first.ID, got.ID)
+}
+
+// Nor is a known subject let in on the strength of having signed in before: the
+// list may have changed since, and the address the account holds now is judged.
+func TestSAMLSignIn_KnownSubjectRespectsTheDomainAllowlist(t *testing.T) {
+	cases := []struct {
+		name    string
+		sent    func(addr string) string
+		domains []string
+		want    error
+	}{
+		{"the address it holds is off the list", func(a string) string { return a }, []string{"other.example"}, user.ErrDomainNotAllowed},
+		{"the address it holds is on the list", func(a string) string { return a }, []string{"example.com"}, nil},
+		{"the address the provider now sends is off the list", func(string) string { return "moved@elsewhere.test" }, []string{"example.com"}, user.ErrDomainNotAllowed},
+		{"no address sent, the held one is judged", func(string) string { return "" }, []string{"other.example"}, user.ErrDomainNotAllowed},
+		{"no list", func(a string) string { return a }, nil, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newSAMLEnv(t)
+			addr := uniqueAddr("known-domain")
+			first, err := e.signIn("kd-1", addr, "Person")
+			require.NoError(t, err)
+			before := e.row(t, first.ID)
+
+			_, err = e.svc.UpsertSAMLUser(e.ctx, "kd-1", tc.sent(addr), "Renamed", tc.domains)
+			if tc.want != nil {
+				require.ErrorIs(t, err, tc.want)
+				require.Equal(t, before, e.row(t, first.ID), "a refusal writes nothing")
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
 }
 
 // A deleted LOCAL account still owns its address and still blocks.
