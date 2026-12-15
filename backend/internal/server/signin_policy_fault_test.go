@@ -15,6 +15,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/adminstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
 // captureLog collects the default logger's text output for the rest of the
@@ -306,4 +307,45 @@ func TestMFAVerify_CleanupWithAnUnreadablePasskeyPolicyIs500(t *testing.T) {
 	require.Equal(t, http.StatusInternalServerError, res.StatusCode, "body: %s", body)
 	require.Equal(t, "internal_error", errorCodeOfBody(t, body))
 	require.Contains(t, logs.String(), admin.KeyPasskeyRequiredRoles)
+}
+
+// A password change whose SAML switch cannot be read is 500 and changes
+// nothing. The read decides whether the change is a fresh proof, so a read that
+// fails must not be taken as "SAML off": that stamped a proof for an account
+// sign-in would refuse a password. Read before the current password is checked,
+// the fault also writes no hash and ends no session.
+func TestChangePassword_AnUnreadableSAMLSwitchIs500AndChangesNothing(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	s, stale := h.staleSessionFor(t, auth.SessionData{UserID: h.staffID, Role: user.RoleStaff, MFAPassed: true})
+	change := map[string]any{"current_password": "password", "new_password": "a-better-password-1", "disconnect_apps": true}
+	before, err := h.userStore.GetByID(ctx, h.staffID)
+	require.NoError(t, err)
+
+	logs := captureLog(t)
+	failRead(t, h, admin.KeySAMLEnabled)
+	res, body := s.send(t, http.MethodPatch, "/api/v1/me/password", change)
+	require.Equal(t, http.StatusInternalServerError, res.StatusCode, "body: %s", body)
+	require.Equal(t, "internal_error", errorCodeOfBody(t, body))
+	require.NotContains(t, string(body), "10.0.0.5", "the store's text must not reach the client")
+	require.Contains(t, logs.String(), "level=ERROR")
+	require.Contains(t, logs.String(), admin.KeySAMLEnabled)
+	for _, c := range res.Cookies() {
+		require.NotEqual(t, auth.SessionName, c.Name, "a refused change writes no session")
+	}
+
+	h.srv.SetAdminServiceForTest(h.adminSvc)
+	require.True(t, sessionFrom(t, h, s.jar).ProvedAt.Equal(stale), "no proof is stamped")
+	me, meBody := s.send(t, http.MethodGet, "/api/v1/me", nil)
+	require.Equal(t, http.StatusOK, me.StatusCode, "the change ended no session: %s", meBody)
+	after, err := h.userStore.GetByID(ctx, h.staffID)
+	require.NoError(t, err)
+	require.Equal(t, before.PasswordHash, after.PasswordHash, "the password is unchanged")
+
+	// Positive control: the same request, with the setting readable, succeeds
+	// and stamps a proof, so the 500 came from the read.
+	res, body = s.send(t, http.MethodPatch, "/api/v1/me/password", change)
+	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+	requireJustNow(t, sessionFrom(t, h, s.jar).ProvedAt, "a healthy change stamps the proof")
 }

@@ -632,10 +632,7 @@ func (k parityKnownRow) explains(c parityCaller, route, profile, class string) b
 
 // parityKnownRESTRows is every such row, each held to still happening
 // (TestParityMatrix_RESTKnownRowsStillHappen).
-var parityKnownRESTRows = []parityKnownRow{
-	{Route: "POST /api/v1/auth/saml/acs", Profile: "sso_on", Callers: "every", Class: "403:?",
-		Why: "a refused assertion is answered by onACSError's plain 403 (the library's shape, kept): 403 with the body 'Forbidden' as text/plain, not the API's error envelope (handleSAMLACS hands the request to the library's middleware). Every other refusal in the API is the envelope; this one cannot be classified by code, which is the finding. The fix is the library's OnError, which is production code and not this step's: open an issue (the right answer is probably a redirect to the sign-in page with an error, a design decision with a UI half, not a hardening fix); the row fails the day the answer changes"},
-}
+var parityKnownRESTRows = []parityKnownRow{}
 
 // parityKnownRESTRow is the entry that explains a row, nil for none.
 func parityKnownRESTRow(c parityCaller, route, profile, class string) *parityKnownRow {
@@ -1055,8 +1052,7 @@ func TestParityMatrix_RESTKnownRowsStillHappen(t *testing.T) {
 func TestParityKnownRESTRow_ExplainsOnlyItsOwnAnswer(t *testing.T) {
 	const route = "POST /api/v1/auth/saml/acs"
 	staff, anon := parityCallerOrPanic("staff"), parityCallerOrPanic("anon")
-	require.NotNil(t, parityKnownRESTRow(staff, route, "sso_on", "403:?"))
-	require.NotNil(t, parityKnownRESTRow(anon, route, "sso_on", "403:?"))
+	require.Nil(t, parityKnownRESTRow(staff, route, "sso_on", "403:?"), "the ACS refusal is a redirect now, not a known row")
 	require.Nil(t, parityKnownRESTRow(staff, route, "sso_on", "2xx"), "a 2xx from the same route and profile is not the known 403")
 	require.Nil(t, parityKnownRESTRow(staff, route, "sso_on", "403:forbidden"))
 	require.Nil(t, parityKnownRESTRow(staff, route, "base", "403:?"), "another profile")

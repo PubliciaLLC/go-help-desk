@@ -246,6 +246,18 @@ func TestOriginGuard_SAMLACSIsExempt(t *testing.T) {
 	requireOriginMessage(t, res, "https://idp.example")
 }
 
+// The single-logout landing is outside the check as well: an identity provider
+// posts to it from its own origin, and it reads nothing and answers a constant.
+func TestOriginGuard_SAMLSLOIsExempt(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	res := h.send(newReq("POST", "/api/v1/auth/saml/slo", "SAMLRequest=x",
+		map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Origin": "https://idp.example"}))
+	body := readBody(t, res)
+	require.NotContains(t, body, "origin_not_allowed", "reached the handler: %d", res.StatusCode)
+	require.Equal(t, http.StatusSeeOther, res.StatusCode, body)
+}
+
 // MCP: the same guard, with the Sec-Fetch-Site rule added.
 func TestMCPOrigin_CrossSiteWithoutOriginIsRefused(t *testing.T) {
 	h, cleanup := newHarness(t)

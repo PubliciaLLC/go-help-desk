@@ -63,6 +63,7 @@ func responseWithStatus(top, sub string) string {
 func TestACSError_NameIDPolicyRefusalRedirectsToTheLoginPage(t *testing.T) {
 	mw := nameIDMiddleware(t)
 	requester := "urn:oasis:names:tc:SAML:2.0:status:Requester"
+	const refused = "/login?error=saml_refused"
 	cases := []struct {
 		name     string
 		err      error
@@ -73,32 +74,36 @@ func TestACSError_NameIDPolicyRefusalRedirectsToTheLoginPage(t *testing.T) {
 			&saml.InvalidResponseError{PrivateErr: saml.ErrBadStatus{Status: requester},
 				Response: responseWithStatus(requester, "urn:oasis:names:tc:SAML:2.0:status:InvalidNameIDPolicy")},
 			http.StatusSeeOther, "/login?error=saml_nameid_format"},
-		{"another status error keeps the library's 403",
+		{"another status error is saml_refused",
 			&saml.InvalidResponseError{PrivateErr: saml.ErrBadStatus{Status: requester},
 				Response: responseWithStatus(requester, "urn:oasis:names:tc:SAML:2.0:status:AuthnFailed")},
-			http.StatusForbidden, ""},
-		{"only a status refusal is redirected: the same XML under another failure stays a 403",
+			http.StatusSeeOther, refused},
+		{"only a status refusal is saml_nameid_format: the same XML under another failure is saml_refused",
 			&saml.InvalidResponseError{PrivateErr: errors.New("response IssueInstant expired"),
 				Response: responseWithStatus(requester, "urn:oasis:names:tc:SAML:2.0:status:InvalidNameIDPolicy")},
-			http.StatusForbidden, ""},
+			http.StatusSeeOther, refused},
 		{"a response that is not XML", &saml.InvalidResponseError{PrivateErr: errors.New("x"), Response: "garbage"},
-			http.StatusForbidden, ""},
-		{"an error that is not a response error", errors.New("boom"), http.StatusForbidden, ""},
+			http.StatusSeeOther, refused},
+		{"an error that is not a response error", errors.New("boom"), http.StatusSeeOther, refused},
+		{"nothing from the error or the response reaches the browser",
+			&saml.InvalidResponseError{PrivateErr: errors.New("SECRET-REASON"), Response: "<x>SECRET-XML</x>"},
+			http.StatusSeeOther, refused},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
 			mw.OnError(rec, httptest.NewRequest(http.MethodPost, "/api/v1/auth/saml/acs", nil), tc.err)
 			require.Equal(t, tc.wantCode, rec.Code)
-			if tc.wantLoc != "" {
-				require.Equal(t, tc.wantLoc, rec.Header().Get("Location"))
-			}
+			require.Equal(t, tc.wantLoc, rec.Header().Get("Location"))
+			require.NotContains(t, rec.Header().Get("Location"), "SECRET")
+			require.NotContains(t, rec.Body.String(), "SECRET")
+			require.Empty(t, rec.Header().Values("Set-Cookie"))
 		})
 	}
 }
 
-// The domain package writes the 403 and nothing else: the server package logs
-// the refusal. The library's own handler wrote the whole response (the
+// The domain package writes the redirect and nothing else: the server package
+// logs the refusal. The library's own handler wrote the whole response (the
 // person's email and name when the assertion is not encrypted) to the log.
 // The captured logger also receives the standard library's log.Printf.
 func TestACSError_WritesNoLog(t *testing.T) {
@@ -122,8 +127,8 @@ func TestACSError_WritesNoLog(t *testing.T) {
 			rec := httptest.NewRecorder()
 			mw.OnError(rec, httptest.NewRequest(http.MethodPost, "/api/v1/auth/saml/acs", nil), tc.err)
 
-			require.Equal(t, http.StatusForbidden, rec.Code)
-			require.Equal(t, "Forbidden\n", rec.Body.String())
+			require.Equal(t, http.StatusSeeOther, rec.Code)
+			require.Equal(t, "/login?error=saml_refused", rec.Header().Get("Location"))
 			require.Zero(t, buf.Len(), "logged: %s", buf.String())
 		})
 	}
