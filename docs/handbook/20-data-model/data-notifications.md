@@ -12,7 +12,7 @@ code_sources:
   - backend/internal/database/migrations/000034_webhook_last_delivery.up.sql
   - backend/internal/database/migrations/000037_webhook_deliveries.up.sql
   - backend/internal/database/migrations/000038_webhook_ticket_filter.up.sql
-  - backend/internal/database/migrations/000082_webhook_message_layouts.up.sql
+  - backend/internal/database/migrations/000086_webhook_message_layouts.up.sql
   - backend/internal/database/migrations/000050_api_keys_created_by.up.sql
   - backend/internal/database/migrations/000051_webhook_delivery_dropped.up.sql
   - backend/internal/database/migrations/000057_email_template_overrides.up.sql
@@ -50,7 +50,7 @@ aliases: [notification tables, outbox tables, webhook tables]
 ---
 # Notification tables
 
-> [!warning] Stale: the message layouts column and its CHECK now come from migration 000085 (renamed from 000082, which beta uses for `cti_levels_on_upgrade`); the `000082` references here and the source path are out of date. Reset to draft after the later handbook sweep re-checks it.
+> [!warning] Stale: the message layouts column and its CHECK now come from migration 000086 (renamed from 000082, which beta uses for `cti_levels_on_upgrade`); any `000082` reference here is out of date. Reset to draft after the later handbook sweep re-checks it.
 
 These four tables carry messages out of the help desk. `notification_outbox` holds one event waiting for,
 or failed at, one delivery channel. `webhook_configs` holds one webhook target and its filters.

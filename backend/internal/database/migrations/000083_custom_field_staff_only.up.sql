@@ -1,0 +1,11 @@
+-- Staff-only custom fields (#603, B1).
+--
+-- A field flagged staff_only does not exist for a requester, a CC or a guest:
+-- its definition, its name, its id and every value it holds are kept from them
+-- on every route and tool. The rule is the field's and not the place's, so it
+-- travels with each value, attached or not, active or not.
+--
+-- Off for every field that exists: every field stays readable by its requester
+-- exactly as it was, so an upgrade changes nothing until an administrator sets
+-- it. A constant default, so Postgres adds the column without rewriting the table.
+ALTER TABLE custom_field_defs ADD COLUMN staff_only BOOLEAN NOT NULL DEFAULT FALSE;

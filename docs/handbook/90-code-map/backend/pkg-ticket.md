@@ -23,6 +23,8 @@ aliases: [ticket package, ticket service]
 
 # Package ticket
 
+> [!warning] Stale: the custom field rules change (#603) makes this note out of date: `Service.SetResolveGate`, `Service.CloseAs` and `Ticket.EverResolved` are new, and `UpdateStatus`, `Update`, `Resolve` ask the gate (custom field rules, #603). Re-read the note against the code and the specification, then set the status back to draft.
+
 `backend/internal/domain/ticket`
 
 ## Responsibility

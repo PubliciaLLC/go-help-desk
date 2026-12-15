@@ -387,7 +387,7 @@ type FieldsScope =
 
 // visible_to_guests is sent for a category's own attachment only; the server
 // refuses it on a type or an item, where no guest can reach the field (#627).
-type AssignmentPatch = { visible_on_new?: boolean; required_on_new?: boolean; visible_to_guests?: boolean }
+type AssignmentPatch = { visible_on_new?: boolean; required_on_new?: boolean; visible_to_guests?: boolean; required_to_resolve?: boolean }
 
 const FIELD_CHECK = `inline-flex cursor-pointer select-none items-center gap-2 text-fg-soft ${TOUCH_SIZE}`
 const fieldName = (a: Assignment) => a.field_def?.name ?? a.field_def_id
@@ -539,6 +539,16 @@ function FieldsSubsection({ scope }: { scope: FieldsScope }) {
               />
               Required
             </label>
+            <label className={FIELD_CHECK}>
+              <input
+                type="checkbox"
+                aria-label={`Required to resolve for ${fieldName(a)}`}
+                checked={a.required_to_resolve ?? false}
+                onChange={(e) => toggleMutation.mutate({ id: a.id, patch: { required_to_resolve: e.target.checked } })}
+                className="h-3 w-3"
+              />
+              Required to resolve
+            </label>
             {scope.kind === 'category' && (
               <label className={FIELD_CHECK}>
                 <input
@@ -548,11 +558,12 @@ function FieldsSubsection({ scope }: { scope: FieldsScope }) {
                   // Guests are offered a field only while it is on the form, so it
                   // cannot be switched on for one that is not. A box already on
                   // stays enabled, so it can still be turned off.
-                  disabled={!a.visible_on_new && !a.visible_to_guests}
+                  disabled={a.field_def?.staff_only ? !a.visible_to_guests : !a.visible_on_new && !a.visible_to_guests}
                   onChange={(e) => toggleMutation.mutate({ id: a.id, patch: { visible_to_guests: e.target.checked } })}
                   className="h-3 w-3"
                 />
                 Offer to guests
+                {a.field_def?.staff_only && <span className="text-fg-faint">Staff only: never offered to guests.</span>}
               </label>
             )}
             <button

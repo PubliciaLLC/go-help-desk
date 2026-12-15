@@ -30,6 +30,8 @@ aliases: [routes, route table, route policy]
 
 # Route map
 
+> [!warning] Stale: the custom field rules change (#603) makes this note out of date: the custom field assignment routes take `required_to_resolve`, the field routes take `staff_only` and `locked_once_resolved`, and the ticket routes can answer the new 400 and 403 (custom field rules, #603). Re-read the note against the code and the specification, then set the status back to draft.
+
 Every HTTP route the server answers, where it is mounted, and for each REST route: its OpenAPI
 operation, who the router lets in (class, roles, scopes), whether it asks for a fresh proof, and
 the capability that is its door. It is for anyone adding a route, writing a client, or checking

@@ -428,16 +428,21 @@ func (s *Server) adminRouter() *chi.Mux {
 	})
 
 	r.Route("/api-keys", func(r chi.Router) {
-		r.Use(authmw.RequireResource(auth.ResourceCredentials))
-		r.Get("/", s.handleListAPIKeys)
+		credentials := authmw.RequireResource(auth.ResourceCredentials)
+		r.With(credentials).Get("/", s.handleListAPIKeys)
 		// Keys can't make keys (Erik, 2026-10-16): only a signed-in person
 		// creates an API key. A key that could would mint a successor before
 		// it expired, and that one another, so the lifetime limit would mean
 		// nothing and revoking the first would remove none of the rest. Listing
 		// and revoking stay open to a key. An OAuth client never gets this far:
 		// it is staff, and the role check above has already refused it.
-		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Post("/", s.handleCreateAPIKey)
-		r.Delete("/{id}", s.handleDeleteAPIKey)
+		r.With(credentials, authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Post("/", s.handleCreateAPIKey)
+		// An administrator's key can always revoke itself, whatever scopes it
+		// holds (S-14): a leaked key must not need the very scope an
+		// administrator may have withheld in order to be switched off. Any
+		// other id still needs credentials:write. A staff key never gets here:
+		// the admin router has already refused its role.
+		r.With(authmw.RequireResourceUnlessOwnKey(auth.ResourceCredentials, "id")).Delete("/{id}", s.handleDeleteAPIKey)
 	})
 
 	r.Route("/oauth-clients", func(r chi.Router) {

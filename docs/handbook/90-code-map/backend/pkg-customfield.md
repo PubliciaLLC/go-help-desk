@@ -3,7 +3,7 @@ title: Package customfield
 type: package
 area: code-map
 owner_area: backend
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
@@ -17,6 +17,8 @@ openapi_tags: ["Admin: Catalogue", "Tickets"]
 aliases: [customfield package, custom fields package]
 ---
 # Package customfield
+
+> [!warning] Stale: the custom field rules change (#603) makes this note out of date: `Readable`, `CanEditValue`, `Service.MissingToResolve`, `Service.CheckToResolve` and the staff-only, locked and required-to-resolve settings are new (custom field rules, #603); the chapter custom-fields is the current account. Re-read the note against the code and the specification, then set the status back to draft.
 
 `backend/internal/domain/customfield`
 

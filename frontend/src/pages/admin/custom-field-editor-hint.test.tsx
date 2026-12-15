@@ -6,11 +6,12 @@ import { api } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
 
 // What an administrator is told where they decide whether a field is on the
-// new-ticket form (1.3.0, H3; DESIGN, "Custom fields: the UI is the rule"): the
-// form is not a way to hide a field's value from the requester, because a
-// requester reads every value their ticket holds.
+// new-ticket form (1.3.0, H3; DESIGN, "Custom fields: who sees what"): the form
+// is not a way to hide a field's value from the requester, because a requester
+// reads every value their ticket holds. What does hide a field is Staff only
+// (#603), and the hint says so.
 const HINT =
-  'Not showing a field on the form does not hide it: a value staff enter is shown to the requester on their ticket. Do not use custom fields for notes about the requester.'
+  'Not showing a field on the form does not hide it: a value staff enter is shown to the requester on their ticket. To keep a field from requesters, set Who sees it to Staff only.'
 
 let search: { field?: string } = {}
 

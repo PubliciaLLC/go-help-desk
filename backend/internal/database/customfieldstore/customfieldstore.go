@@ -77,14 +77,16 @@ func (s *Store) CreateFieldDef(ctx context.Context, def customfield.FieldDef, en
 	var out customfield.FieldDef
 	err := s.inTx(ctx, "field definition", func(q *dbgen.Queries) error {
 		row, err := q.CreateCustomFieldDef(ctx, dbgen.CreateCustomFieldDefParams{
-			ID:             def.ID,
-			Name:           def.Name,
-			FieldType:      string(def.FieldType),
-			Options:        optionsToNullRaw(def.Options),
-			RetiredOptions: optionsToNullRaw(def.RetiredOptions),
-			SortOrder:      int32(def.SortOrder),
-			Active:         def.Active,
-			MaxLength:      maxLengthToNull(def.MaxLength),
+			ID:                 def.ID,
+			Name:               def.Name,
+			FieldType:          string(def.FieldType),
+			Options:            optionsToNullRaw(def.Options),
+			RetiredOptions:     optionsToNullRaw(def.RetiredOptions),
+			SortOrder:          int32(def.SortOrder),
+			Active:             def.Active,
+			MaxLength:          maxLengthToNull(def.MaxLength),
+			StaffOnly:          def.StaffOnly,
+			LockedOnceResolved: def.LockedOnceResolved,
 		})
 		if err != nil {
 			return mapWriteError("creating field def", err, nameTaken, "")
@@ -108,6 +110,7 @@ func (s *Store) ListFieldDefs(ctx context.Context) ([]customfield.FieldDef, erro
 		out[i] = defFromRow(dbgen.CustomFieldDef{
 			ID: r.ID, Name: r.Name, FieldType: r.FieldType, Options: r.Options, SortOrder: r.SortOrder,
 			Active: r.Active, CreatedAt: r.CreatedAt, RetiredOptions: r.RetiredOptions, MaxLength: r.MaxLength,
+			StaffOnly: r.StaffOnly, LockedOnceResolved: r.LockedOnceResolved,
 		})
 		places := int(r.PlaceCount)
 		out[i].PlaceCount = &places
@@ -145,14 +148,16 @@ func (s *Store) UpdateFieldDef(ctx context.Context, id uuid.UUID, decide func(cu
 			return err
 		}
 		err = q.UpdateCustomFieldDef(ctx, dbgen.UpdateCustomFieldDefParams{
-			ID:             id,
-			Name:           next.Name,
-			FieldType:      string(next.FieldType),
-			Options:        optionsToNullRaw(next.Options),
-			RetiredOptions: optionsToNullRaw(next.RetiredOptions),
-			SortOrder:      int32(next.SortOrder),
-			Active:         next.Active,
-			MaxLength:      maxLengthToNull(next.MaxLength),
+			ID:                 id,
+			Name:               next.Name,
+			FieldType:          string(next.FieldType),
+			Options:            optionsToNullRaw(next.Options),
+			RetiredOptions:     optionsToNullRaw(next.RetiredOptions),
+			SortOrder:          int32(next.SortOrder),
+			Active:             next.Active,
+			MaxLength:          maxLengthToNull(next.MaxLength),
+			StaffOnly:          next.StaffOnly,
+			LockedOnceResolved: next.LockedOnceResolved,
 		})
 		if err := mapWriteError("updating field def", err, nameTaken, ""); err != nil {
 			return err
@@ -248,14 +253,15 @@ func (s *Store) CreateAssignment(ctx context.Context, a customfield.Assignment, 
 			return err
 		}
 		row, err := q.CreateCustomFieldAssignment(ctx, dbgen.CreateCustomFieldAssignmentParams{
-			ID:              a.ID,
-			FieldDefID:      a.FieldDefID,
-			ScopeType:       string(a.ScopeType),
-			ScopeID:         a.ScopeID,
-			SortOrder:       int32(a.SortOrder),
-			VisibleOnNew:    a.VisibleOnNew,
-			RequiredOnNew:   a.RequiredOnNew,
-			VisibleToGuests: a.VisibleToGuests,
+			ID:                a.ID,
+			FieldDefID:        a.FieldDefID,
+			ScopeType:         string(a.ScopeType),
+			ScopeID:           a.ScopeID,
+			SortOrder:         int32(a.SortOrder),
+			VisibleOnNew:      a.VisibleOnNew,
+			RequiredOnNew:     a.RequiredOnNew,
+			VisibleToGuests:   a.VisibleToGuests,
+			RequiredToResolve: a.RequiredToResolve,
 		})
 		if err != nil {
 			return mapWriteError("creating assignment", err, alreadyAssigned, "field_def_id does not name a field")
@@ -348,25 +354,28 @@ func (s *Store) ListAssignments(ctx context.Context, scopeType customfield.Scope
 	for i, r := range rows {
 		opts := optionsFromNullRaw(r.FieldOptions)
 		fd := &customfield.FieldDef{
-			ID:             r.FieldDefID,
-			Name:           r.FieldName,
-			FieldType:      customfield.FieldType(r.FieldType),
-			Options:        opts,
-			RetiredOptions: optionsFromNullRaw(r.FieldRetiredOptions),
-			SortOrder:      int(r.FieldSortOrder),
-			Active:         r.FieldActive,
-			MaxLength:      maxLengthFromNull(r.FieldMaxLength),
+			ID:                 r.FieldDefID,
+			Name:               r.FieldName,
+			FieldType:          customfield.FieldType(r.FieldType),
+			Options:            opts,
+			RetiredOptions:     optionsFromNullRaw(r.FieldRetiredOptions),
+			SortOrder:          int(r.FieldSortOrder),
+			Active:             r.FieldActive,
+			MaxLength:          maxLengthFromNull(r.FieldMaxLength),
+			StaffOnly:          r.FieldStaffOnly,
+			LockedOnceResolved: r.FieldLockedOnceResolved,
 		}
 		out[i] = customfield.Assignment{
-			ID:              r.ID,
-			FieldDefID:      r.FieldDefID,
-			FieldDef:        fd,
-			ScopeType:       customfield.ScopeType(r.ScopeType),
-			ScopeID:         r.ScopeID,
-			SortOrder:       int(r.SortOrder),
-			VisibleOnNew:    r.VisibleOnNew,
-			RequiredOnNew:   r.RequiredOnNew,
-			VisibleToGuests: r.VisibleToGuests,
+			ID:                r.ID,
+			FieldDefID:        r.FieldDefID,
+			FieldDef:          fd,
+			ScopeType:         customfield.ScopeType(r.ScopeType),
+			ScopeID:           r.ScopeID,
+			SortOrder:         int(r.SortOrder),
+			VisibleOnNew:      r.VisibleOnNew,
+			RequiredOnNew:     r.RequiredOnNew,
+			VisibleToGuests:   r.VisibleToGuests,
+			RequiredToResolve: r.RequiredToResolve,
 		}
 	}
 	return out, nil
@@ -382,7 +391,7 @@ func (s *Store) ListPlacements(ctx context.Context, fieldDefID uuid.UUID) ([]cus
 		p := customfield.Placement{
 			Assignment: customfield.Assignment{
 				ID: r.ID, FieldDefID: r.FieldDefID, ScopeType: customfield.ScopeType(r.ScopeType), ScopeID: r.ScopeID,
-				SortOrder: int(r.SortOrder), VisibleOnNew: r.VisibleOnNew, RequiredOnNew: r.RequiredOnNew, VisibleToGuests: r.VisibleToGuests,
+				SortOrder: int(r.SortOrder), VisibleOnNew: r.VisibleOnNew, RequiredOnNew: r.RequiredOnNew, VisibleToGuests: r.VisibleToGuests, RequiredToResolve: r.RequiredToResolve,
 			},
 			Category: customfield.PlaceNode{ID: r.CategoryID, Name: r.CategoryName, Active: r.CategoryActive},
 		}
@@ -412,11 +421,12 @@ func (s *Store) UpdateAssignment(ctx context.Context, a customfield.Assignment, 
 			return err
 		}
 		if err := q.UpdateCustomFieldAssignment(ctx, dbgen.UpdateCustomFieldAssignmentParams{
-			ID:              a.ID,
-			SortOrder:       int32(a.SortOrder),
-			VisibleOnNew:    a.VisibleOnNew,
-			RequiredOnNew:   a.RequiredOnNew,
-			VisibleToGuests: a.VisibleToGuests,
+			ID:                a.ID,
+			SortOrder:         int32(a.SortOrder),
+			VisibleOnNew:      a.VisibleOnNew,
+			RequiredOnNew:     a.RequiredOnNew,
+			VisibleToGuests:   a.VisibleToGuests,
+			RequiredToResolve: a.RequiredToResolve,
 		}); err != nil {
 			return fmt.Errorf("updating assignment %s: %w", a.ID, err)
 		}
@@ -513,15 +523,17 @@ func (s *Store) ListValuesForTicket(ctx context.Context, ticketID uuid.UUID) ([]
 	out := make([]customfield.TicketFieldValue, len(rows))
 	for i, r := range rows {
 		out[i] = customfield.TicketFieldValue{
-			TicketID:       r.TicketID,
-			FieldDefID:     r.FieldDefID,
-			FieldName:      r.FieldName,
-			FieldType:      customfield.FieldType(r.FieldType),
-			Options:        optionsFromNullRaw(r.FieldOptions),
-			RetiredOptions: optionsFromNullRaw(r.FieldRetiredOptions),
-			MaxLength:      maxLengthFromNull(r.FieldMaxLength),
-			Value:          r.Value,
-			UpdatedAt:      r.UpdatedAt,
+			TicketID:           r.TicketID,
+			FieldDefID:         r.FieldDefID,
+			FieldName:          r.FieldName,
+			FieldType:          customfield.FieldType(r.FieldType),
+			Options:            optionsFromNullRaw(r.FieldOptions),
+			RetiredOptions:     optionsFromNullRaw(r.FieldRetiredOptions),
+			MaxLength:          maxLengthFromNull(r.FieldMaxLength),
+			StaffOnly:          r.FieldStaffOnly,
+			LockedOnceResolved: r.FieldLockedOnceResolved,
+			Value:              r.Value,
+			UpdatedAt:          r.UpdatedAt,
 		}
 	}
 	return out, nil
@@ -654,15 +666,17 @@ func mapWriteError(op string, err error, conflictMsg, refMsg string) error {
 
 func defFromRow(r dbgen.CustomFieldDef) customfield.FieldDef {
 	return customfield.FieldDef{
-		ID:             r.ID,
-		Name:           r.Name,
-		FieldType:      customfield.FieldType(r.FieldType),
-		Options:        optionsFromNullRaw(r.Options),
-		RetiredOptions: optionsFromNullRaw(r.RetiredOptions),
-		SortOrder:      int(r.SortOrder),
-		Active:         r.Active,
-		CreatedAt:      r.CreatedAt,
-		MaxLength:      maxLengthFromNull(r.MaxLength),
+		ID:                 r.ID,
+		Name:               r.Name,
+		FieldType:          customfield.FieldType(r.FieldType),
+		Options:            optionsFromNullRaw(r.Options),
+		RetiredOptions:     optionsFromNullRaw(r.RetiredOptions),
+		SortOrder:          int(r.SortOrder),
+		Active:             r.Active,
+		CreatedAt:          r.CreatedAt,
+		MaxLength:          maxLengthFromNull(r.MaxLength),
+		StaffOnly:          r.StaffOnly,
+		LockedOnceResolved: r.LockedOnceResolved,
 	}
 }
 
@@ -706,7 +720,8 @@ func assignmentFromRow(r dbgen.CustomFieldAssignment) customfield.Assignment {
 		VisibleOnNew:  r.VisibleOnNew,
 		RequiredOnNew: r.RequiredOnNew,
 
-		VisibleToGuests: r.VisibleToGuests,
+		VisibleToGuests:   r.VisibleToGuests,
+		RequiredToResolve: r.RequiredToResolve,
 	}
 }
 

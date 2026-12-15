@@ -182,7 +182,7 @@ func (f *fakeStore) ListValuesForTicket(_ context.Context, ticketID uuid.UUID) (
 		d := f.defs[k[1]]
 		out = append(out, customfield.TicketFieldValue{
 			TicketID: ticketID, FieldDefID: k[1], FieldName: d.Name, FieldType: d.FieldType,
-			Options: d.Options, RetiredOptions: d.RetiredOptions, MaxLength: d.MaxLength, Value: v,
+			Options: d.Options, RetiredOptions: d.RetiredOptions, MaxLength: d.MaxLength, StaffOnly: d.StaffOnly, LockedOnceResolved: d.LockedOnceResolved, Value: v,
 		})
 	}
 	// The real store's order: field number, then name.

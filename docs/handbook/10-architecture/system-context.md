@@ -32,7 +32,7 @@ aliases: [C4 context, containers]
 ---
 # System context
 
-> [!warning] Stale: the migration range `000001` to `000082` and the up-migration count are out of date: the webhook message layouts migration is now 000085.
+> [!warning] Stale: the migration range `000001` to `000082` and the up-migration count are out of date: the webhook message layouts migration is now 000086.
 
 Go Help Desk is one Go process that serves a REST API, an MCP endpoint, the OAuth endpoints MCP clients use to connect, and the built React single-page application, all from one port. It keeps every piece of state in one PostgreSQL database plus one directory of attachment files, and it talks outward to a mail server, an optional virus scanner, optional hash-reputation services, webhook targets, identity providers and one release feed. This note names every party the system talks to, in which direction, over what, and who starts the conversation. It is the first note a rebuilder reads.
 

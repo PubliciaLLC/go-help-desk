@@ -48,13 +48,13 @@ func classify(t *testing.T, what string, found []string, allowed, never map[stri
 
 func TestRequesterKeys_EveryFieldValueKeyIsClassified(t *testing.T) {
 	allowed := setOf("field_def_id", "field_name", "field_type", "value")
-	never := setOf("ticket_id", "options", "retired_options", "effective_max_length", "updated_at")
+	never := setOf("ticket_id", "options", "retired_options", "effective_max_length", "updated_at", "staff_only", "locked_once_resolved")
 
 	// What the store's row says on the wire, and what the view can say.
 	max := 10
 	row, err := json.Marshal(customfield.TicketFieldValue{
 		TicketID: uuid.New(), FieldDefID: uuid.New(), FieldName: "x", FieldType: customfield.FieldTypeSelect,
-		Options: []string{"a"}, RetiredOptions: []string{"b"}, MaxLength: &max, Value: "a", UpdatedAt: time.Now(),
+		Options: []string{"a"}, RetiredOptions: []string{"b"}, MaxLength: &max, StaffOnly: true, LockedOnceResolved: true, Value: "a", UpdatedAt: time.Now(),
 	})
 	require.NoError(t, err)
 	var rowKeys map[string]json.RawMessage
@@ -79,9 +79,9 @@ func TestRequesterKeys_EveryFieldValueKeyIsClassified(t *testing.T) {
 
 func TestRequesterKeys_EveryFormFieldKeyIsClassified(t *testing.T) {
 	allowed := setOf("id", "field_def_id", "field_def", "scope_type", "scope_id", "visible_on_new", "required_on_new")
-	never := setOf("sort_order", "visible_to_guests")
+	never := setOf("sort_order", "visible_to_guests", "required_to_resolve")
 	defAllowed := setOf("id", "name", "field_type", "options", "retired_options", "sort_order", "active", "created_at", "max_length", "effective_max_length")
-	defNever := setOf("place_count") // only the admin list sets it
+	defNever := setOf("place_count", "staff_only", "locked_once_resolved") // place_count: only the admin list sets it; staff_only: a requester is never given a staff-only field, so the key is never theirs
 
 	// The assignment as the admin routes send it, and the form field's members.
 	found := structKeys(t, reflect.TypeOf(customfield.FormField{}))
@@ -96,7 +96,7 @@ func TestRequesterKeys_EveryFormFieldKeyIsClassified(t *testing.T) {
 	classify(t, "form field", found, allowed, never)
 
 	zero := 0
-	def, err := json.Marshal(customfield.FieldDef{PlaceCount: &zero})
+	def, err := json.Marshal(customfield.FieldDef{PlaceCount: &zero, StaffOnly: true, LockedOnceResolved: true})
 	require.NoError(t, err)
 	var defKeys map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(def, &defKeys))

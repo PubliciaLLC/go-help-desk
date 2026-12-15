@@ -48,8 +48,9 @@ const (
 	// administrator's credential can hold it (ScopesForRole). With it a machine
 	// credential can read the scope catalogue, list API keys and OAuth clients
 	// (credentials:read), and revoke the one API key it authenticated with
-	// (credentials:write; any other id answers 404). It cannot create an API
-	// key, create an OAuth client, rotate a client's secret or delete a
+	// (credentials:write; any other id answers 404). An administrator's key can
+	// revoke itself even without credentials:write (S-14). It cannot create an
+	// API key, create an OAuth client, rotate a client's secret or delete a
 	// client: those routes refuse every machine credential whatever its scopes
 	// (DenyMachineCredentials in routes.go). Keys can't make keys
 	// (2026-10-16), so this scope is no longer an escalation path.

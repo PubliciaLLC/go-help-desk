@@ -12,12 +12,14 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 )
 
-// The viewer's rules for custom fields (DESIGN, "Custom fields: the UI is the
-// rule"; 1.3.0, H3). One owner decision, no flag: a requester (and a CC) sees the
-// definitions of the fields the new-ticket form shows them and the values a
-// ticket holds, read-only, and never writes a value after creation. Staff and
-// administrators see and edit all of it. A guest is offered the fields an
-// administrator chose for guests and sees no value after.
+// The viewer's rules for custom fields (DESIGN, "Custom fields: who sees what";
+// 1.3.0, H3, and #603). One owner decision, no flag: a requester (and a CC) sees
+// the definitions of the fields the new-ticket form shows them that are not
+// staff only, and the values a ticket holds on every field that is not staff
+// only, read-only, and never writes a value after creation. Staff and
+// administrators see and edit all of it, except that a field locked once
+// resolved is an administrator's to change from the first resolve on. A guest is
+// offered the fields an administrator chose for guests and sees no value after.
 //
 // These functions are the one place those rules are; the handlers and MCP call
 // them.
@@ -34,6 +36,11 @@ type Facts struct {
 	CategoryID uuid.UUID
 	TypeID     *uuid.UUID
 	ItemID     *uuid.UUID
+	// Resolved is whether the ticket has been resolved at least once (#603): it is
+	// resolved or closed now, or was and has been reopened since. Only
+	// CanEditValue reads it, for a field locked once resolved. The caller has the
+	// ticket and is the one that knows (ticket.Ticket.EverResolved).
+	Resolved bool
 }
 
 // CutLevels is the type and item a viewer may resolve fields for (#711): a level
@@ -65,6 +72,10 @@ type FormField struct {
 	RequiredOnNew bool      `json:"required_on_new"`
 	// VisibleToGuests is nil (absent) for everyone but staff.
 	VisibleToGuests *bool `json:"visible_to_guests,omitempty"`
+	// RequiredToResolve is nil (absent) for everyone but staff (#603): what a
+	// ticket needs before it is resolved is the staff's business, and a requester
+	// never moves a ticket there.
+	RequiredToResolve *bool `json:"required_to_resolve,omitempty"`
 }
 
 func formFieldOf(a Assignment, staff bool) FormField {
@@ -73,17 +84,32 @@ func formFieldOf(a Assignment, staff bool) FormField {
 		VisibleOnNew: a.VisibleOnNew, RequiredOnNew: a.RequiredOnNew,
 	}
 	if staff {
-		f.SortOrder, f.VisibleToGuests = &a.SortOrder, &a.VisibleToGuests
+		f.SortOrder, f.VisibleToGuests, f.RequiredToResolve = &a.SortOrder, &a.VisibleToGuests, &a.RequiredToResolve
+	} else if a.FieldDef != nil && a.FieldDef.LockedOnceResolved {
+		// Who may change a value after the ticket is resolved is the administrator's
+		// business (#603): a copy of the definition without it, so the stored one,
+		// which other callers hold, is not changed.
+		def := *a.FieldDef
+		def.LockedOnceResolved = false
+		f.FieldDef = &def
 	}
 	return f
 }
 
-// shownOnForm is the fields a person filling in the form is offered: shown on the
-// new-ticket form and active.
+// Readable is whether the viewer may know the field exists: its definition, its
+// name, its id and any value it holds (#603). Staff and administrators read every
+// field; anyone else, a CC included (whose viewer is a requester whatever their
+// account's role), reads no staff-only field. It is asked before every other
+// rule, so a field that is not readable is not shown whatever the form, the
+// levels or the guest switch say.
+func Readable(v viewer.Viewer, staffOnly bool) bool { return v.IsStaff() || !staffOnly }
+
+// shownOnForm is the fields a person who is not staff filling in the form is
+// offered: shown on the new-ticket form, active, and not staff only.
 func shownOnForm(all []Assignment) []Assignment {
 	out := make([]Assignment, 0, len(all))
 	for _, a := range all {
-		if a.VisibleOnNew && a.FieldDef != nil && a.FieldDef.Active {
+		if a.VisibleOnNew && a.FieldDef != nil && a.FieldDef.Active && !a.FieldDef.StaffOnly {
 			out = append(out, a)
 		}
 	}
@@ -96,9 +122,9 @@ func shownOnForm(all []Assignment) []Assignment {
 //
 //	Staff, admin  every resolved assignment: the editor and the staff form read
 //	              the hidden and the deactivated too.
-//	Requester     the rows with visible_on_new on an active field, at the levels
-//	              they see (v.Levels), and nothing when archived, with no
-//	              visible_to_guests and no sort_order.
+//	Requester     the rows with visible_on_new on an active field that is not
+//	              staff only, at the levels they see (v.Levels), and nothing
+//	              when archived, with no visible_to_guests and no sort_order.
 //	Guest         the fields offered to guests, the category's own (GuestFields),
 //	              and nothing when archived.
 //	Anonymous     ErrForbidden.
@@ -153,6 +179,11 @@ type ValueView struct {
 	Options            []string   `json:"options,omitempty"`
 	RetiredOptions     []string   `json:"retired_options,omitempty"`
 	EffectiveMaxLength *int       `json:"effective_max_length,omitempty"`
+	// StaffOnly is sent to staff only, and only when true: a requester is never
+	// given a staff-only value (ValuesFor).
+	StaffOnly bool `json:"staff_only,omitempty"`
+	// LockedOnceResolved is sent to staff only, and only when true (#603).
+	LockedOnceResolved bool       `json:"locked_once_resolved,omitempty"`
 	Value              string     `json:"value"`
 	UpdatedAt          *time.Time `json:"updated_at,omitempty"`
 }
@@ -163,6 +194,7 @@ func valueViewOf(v TicketFieldValue, staff bool) ValueView {
 		max := effectiveMax(v.FieldType, v.MaxLength)
 		out.TicketID, out.Options, out.RetiredOptions = &v.TicketID, v.Options, v.RetiredOptions
 		out.EffectiveMaxLength, out.UpdatedAt = &max, &v.UpdatedAt
+		out.StaffOnly, out.LockedOnceResolved = v.StaffOnly, v.LockedOnceResolved
 	}
 	return out
 }
@@ -177,7 +209,9 @@ func valueViewOf(v TicketFieldValue, staff bool) ValueView {
 // display order: the category's fields, the type's, the item's, then a field the
 // ticket holds but is no longer attached to. A field kept off the new-ticket
 // form is still shown when it holds a value (owner, 1.3.0, declining DE-1b): not
-// being on the form has never meant "internal", and the editor says so. A guest
+// being on the form has never meant "internal", and the editor says so. What
+// does is Staff only (#603): a value on a staff-only field is not shown to a
+// requester or a CC, whether the field is attached, detached or deactivated. A guest
 // and an anonymous caller see none, and are refused.
 //
 // The caller has checked that the viewer may see the ticket at all.
@@ -252,7 +286,9 @@ func (s *Service) ValuesFor(ctx context.Context, v viewer.Viewer, t Facts) ([]Va
 
 	rows := make([]TicketFieldValue, 0, len(held))
 	for _, h := range held {
-		if hidden[h.FieldDefID] || (!staff && h.Value == "") {
+		// Readable first (#603): a staff-only value is not shown to a requester or a
+		// CC whether its field is attached, detached or deactivated.
+		if !Readable(v, h.StaffOnly) || hidden[h.FieldDefID] || (!staff && h.Value == "") {
 			continue
 		}
 		rows = append(rows, h)
@@ -312,12 +348,19 @@ func levelRank(st ScopeType) int {
 // requester reads their ticket's fields and never writes one after creation,
 // through any surface. A deactivated field takes no write from anybody, and is
 // refused as it always was (a 400: the request is what is wrong, not the caller).
-func CanEditValue(v viewer.Viewer, def FieldDef) error {
+//
+// A field locked once resolved (#603) is staff's until the ticket has been
+// resolved, and an administrator's alone from then on: staff are ErrForbidden,
+// naming the field. t says whether it has (Facts.Resolved).
+func CanEditValue(v viewer.Viewer, def FieldDef, t Facts) error {
 	if !v.IsStaff() {
 		return Forbidden(onlyStaffEdit)
 	}
 	if !def.Active {
 		return refusal(def, "", ReasonInactive)
+	}
+	if def.LockedOnceResolved && t.Resolved && v.Kind != viewer.Admin {
+		return Forbidden(fmt.Sprintf("field %q is locked: its ticket has been resolved, and only an administrator can change it now", def.Name))
 	}
 	return nil
 }
@@ -338,7 +381,8 @@ func RequireWrite(v viewer.Viewer) error {
 //  2. every key is a field id;
 //  3. no two keys spell one id;
 //  4. every field is one the ticket has, at the levels the viewer sees;
-//  5. CanEditValue for each (an inactive field takes no write);
+//  5. CanEditValue for each (an inactive field takes no write, and a field locked
+//     once resolved takes none from staff once its ticket has been);
 //  6. every value is one its field accepts;
 //  7. one transaction writes the values and one audit entry for each field whose
 //     value changed (ActionValueChanged), or writes nothing.
@@ -394,7 +438,7 @@ func (s *Service) SetValues(ctx context.Context, v viewer.Viewer, t Facts, raw m
 		}
 	}
 	for _, id := range sortedIDs(values) {
-		if err := CanEditValue(v, onTicket[id]); err != nil {
+		if err := CanEditValue(v, onTicket[id], t); err != nil {
 			return err
 		}
 	}
@@ -428,11 +472,19 @@ func (s *Service) creationFields(ctx context.Context, v viewer.Viewer, categoryI
 	if v.IsStaff() {
 		return resolved, resolved, nil
 	}
+	// A staff-only field is not one this viewer's ticket has, as far as they can tell
+	// (#603): a value they send for it is not_on_ticket, the answer for an id that
+	// names no field, so the reason does not say the id is one.
+	readable := make([]Assignment, 0, len(resolved))
 	offered = make([]Assignment, 0, len(resolved))
 	for _, a := range resolved {
+		if a.FieldDef != nil && !Readable(v, a.FieldDef.StaffOnly) {
+			continue
+		}
+		readable = append(readable, a)
 		if a.VisibleOnNew {
 			offered = append(offered, a)
 		}
 	}
-	return resolved, offered, nil
+	return readable, offered, nil
 }

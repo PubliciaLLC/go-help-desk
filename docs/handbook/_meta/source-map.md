@@ -139,7 +139,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/database/migrations/000078_secrets_at_rest.down.sql` | [[data-notifications]] |
 | `backend/internal/database/migrations/000078_secrets_at_rest.up.sql` | [[adr-0031-secrets-sealed-under-session-secret]], [[data-identity-and-sessions]], [[secrets-and-crypto]] |
 | `backend/internal/database/migrations/000079_ticket_ccs.up.sql` | [[copy-recipients]], [[data-attachments]], [[data-identity-and-sessions]] |
-| `backend/internal/database/migrations/000082_webhook_message_layouts.up.sql` | [[data-notifications]] |
+| `backend/internal/database/migrations/000086_webhook_message_layouts.up.sql` | [[data-notifications]] |
 | `backend/internal/database/outboxstore/**` | [[notifications-and-email]] |
 | `backend/internal/database/outboxstore/outboxstore.go` | [[adr-0024-one-event-transactional-outbox]], [[adr-0025-consumer-is-a-channel-row]], [[data-notifications]], [[events-and-outbox]], [[transactions-and-atomic]] |
 | `backend/internal/database/passwordresetstore/**` | [[pkg-passwordreset]] |

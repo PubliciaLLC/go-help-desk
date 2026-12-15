@@ -73,6 +73,40 @@ func TestAdminAPIKeys_AKeyCanStillListAndRevoke(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, res.StatusCode)
 }
 
+// An administrator's key can always revoke itself, whatever scopes it holds
+// (S-14). A key that leaked and then lost its credentials scope would
+// otherwise be revocable only by a person. It still revokes only itself, and a
+// key without the scope learns nothing about other keys: another id answers
+// 403, not 404.
+func TestAdminAPIKeys_AKeyWithNoCredentialsScopeCanRevokeItself(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	raw := adminKeyWithScopes(t, h, "tickets:read")
+	own, err := h.authStore.GetByHash(ctx, auth.HashToken(raw))
+	require.NoError(t, err)
+	other := h.mintMine(t, h.session(t, asAdmin), "tickets:read")
+
+	res := h.sendAs(t, raw, http.MethodDelete, adminKeys+"/"+other.ID.String(), "", "")
+	out := readAll(t, res)
+	require.Equal(t, http.StatusForbidden, res.StatusCode, string(out))
+	require.Equal(t, "insufficient_scope", errCode(t, out))
+
+	res = h.sendAs(t, raw, http.MethodDelete, adminKeys+"/"+own.ID.String(), "", "")
+	out = readAll(t, res)
+	require.Equal(t, http.StatusNoContent, res.StatusCode, string(out))
+
+	_, err = h.authStore.GetByHash(ctx, auth.HashToken(raw))
+	require.Error(t, err, "the key is gone")
+
+	// The carve-out is the DELETE alone: listing still needs credentials:read.
+	raw2 := adminKeyWithScopes(t, h, "tickets:read")
+	res = h.sendAs(t, raw2, http.MethodGet, adminKeys, "", "")
+	out = readAll(t, res)
+	require.Equal(t, http.StatusForbidden, res.StatusCode, string(out))
+	require.Equal(t, "insufficient_scope", errCode(t, out))
+}
+
 // createCredential makes a credential the way a person does, in a signed-in
 // session: a key can create neither an API key nor an OAuth client.
 func (h *harness) createCredential(t *testing.T, path string, body any) *http.Response {

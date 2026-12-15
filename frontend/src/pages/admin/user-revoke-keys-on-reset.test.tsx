@@ -54,6 +54,19 @@ async function reset(tick: boolean) {
 }
 
 describe('the admin password reset', () => {
+  // The password an administrator sets is temporary (must_change_password):
+  // the page says so before the reset and again once it has gone through.
+  it('says before the reset that the password is temporary', async () => {
+    renderWithQuery(<UserDetailPage />)
+    await screen.findByPlaceholderText('New password')
+    expect(screen.getByText(/the password you set is temporary/i)).toBeTruthy()
+  })
+
+  it('tells the administrator that the person must change it, once it is set', async () => {
+    await reset(false)
+    expect((await screen.findByText(/^Password updated\./)).textContent).toMatch(/must change it at their next sign-in/i)
+  })
+
   it('offers to revoke the keys, unticked', async () => {
     vi.spyOn(api, 'post').mockResolvedValue({ data: undefined } as never)
     renderWithQuery(<UserDetailPage />)
@@ -91,6 +104,6 @@ describe('the admin password reset', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: /also revoke/i }))
     await userEvent.click(screen.getByRole('button', { name: 'Set password' }))
     expect((await screen.findByRole('alert')).textContent).toBe(message)
-    expect(screen.queryByText('Password updated.')).toBeNull()
+    expect(screen.queryByText(/Password updated/)).toBeNull()
   })
 })

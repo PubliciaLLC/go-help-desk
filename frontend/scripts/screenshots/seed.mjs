@@ -100,7 +100,19 @@ async function login(email) {
   const r = await call(c, 'POST', '/api/v1/auth/local/login', { email, password: PASSWORD }, 200)
   const owed = ['mfa_needed', 'passkey_needed', 'mfa_enrollment_needed', 'passkey_enrollment_needed'].filter((k) => r?.[k])
   if (owed.length) throw new Error(`${email}: sign-in owes a second step (${owed.join(', ')}); the seed signs in with a password alone`)
+  await finishForcedChange(c, r, email)
   return c
+}
+
+// An administrator's reset leaves the account holding a temporary password: the
+// sign-in works, but every other call answers 403 password_change_required until
+// the person changes it. The seed keeps one password for every account, and a
+// change to the same password is accepted, so it makes the change with it.
+async function finishForcedChange(c, loginReply, email) {
+  if (!loginReply?.password_change_required) return
+  await call(c, 'PATCH', '/api/v1/me/password', { current_password: PASSWORD, new_password: PASSWORD }, 204)
+  const me = await raw(c, 'GET', '/api/v1/me')
+  if (me.status !== 200) throw new Error(`${email}: still held after the password change (GET /me -> ${me.status})`)
 }
 
 const SETTINGS = () => clean({

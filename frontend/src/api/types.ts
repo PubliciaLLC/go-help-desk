@@ -840,6 +840,13 @@ export interface FieldDef {
   // area). Every route that returns a definition sends it, so a form can set
   // maxlength.
   effective_max_length?: number
+  // The field and every value it holds are kept from everyone but staff and
+  // administrators (#603). Sent only when true, and never to a requester, who is
+  // not given a staff-only field at all.
+  staff_only?: boolean
+  // Staff change a value until its ticket is first resolved, administrators only
+  // from then on (#603). Staff and administrators only; sent only when true.
+  locked_once_resolved?: boolean
   // How many places the field is attached to. GET /admin/custom-fields only:
   // a POST or PATCH response does not carry it.
   place_count?: number
@@ -867,6 +874,9 @@ export interface FieldPlacement {
   // Offered on the public guest form (#627). Meaningful on a category's own
   // attachment only.
   visible_to_guests?: boolean
+  // A ticket filed under this place cannot be resolved while the field holds no
+  // value (#603). The place's own setting.
+  required_to_resolve?: boolean
   category: PlacementNode
   type: PlacementNode | null
   item: PlacementNode | null
@@ -890,6 +900,9 @@ export interface Assignment {
   // Offered on the public guest form (#627). Off unless an administrator turns
   // it on, and only a category's own attachment can be.
   visible_to_guests?: boolean
+  // A ticket filed under this place cannot be resolved while the field holds no
+  // value (#603). Sent to staff and administrators, never to a requester.
+  required_to_resolve?: boolean
 }
 
 // A custom field as the public guest form is told about it, from
@@ -919,6 +932,11 @@ export interface TicketFieldValue {
   retired_options?: string[]
   // The longest value the server accepts for the field, in characters.
   effective_max_length?: number
+  // The value's field is staff only (#603). Staff and administrators only; true
+  // or absent.
+  staff_only?: boolean
+  // The value's field is locked once resolved (#603). Staff and administrators only.
+  locked_once_resolved?: boolean
   updated_at?: string
 }
 

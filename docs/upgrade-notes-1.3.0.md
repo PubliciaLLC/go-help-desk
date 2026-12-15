@@ -95,7 +95,7 @@ A session lasts seven days, so a borrowed one could mint an API key that outlive
 
 - `PATCH /admin/users/{id}` when it changes `role` or `email`, sets `reset_mfa: true` or sets `disabled: false` (re-enabling). Renaming and disabling never ask.
 - `PATCH /admin/webhooks/{id}` when it changes `url`, or sends `enabled: true` for a hook that is switched off.
-- `PATCH /admin/settings` when the body names one of the **27 step-up settings**: `saml_enabled`, `saml_metadata_url`, `saml_metadata_xml`, `saml_cert_pem`, `saml_key_pem`; `oidc_enabled`, `oidc_issuer_url`, `oidc_client_id`, `oidc_client_secret`, `oidc_redirect_url`; `mfa_enabled`, `mfa_enforced_roles`, `passkey_required_roles`; `allowed_email_domains`, `self_signup_enabled`, `open_registration_enabled`; `staff_can_create_api_keys`, `api_key_max_lifetime_years`, `password_rehash_grace_days`; `audit_retention_days`; and the settings that decide what the instance accepts and keeps: `attachment_scan_address`, `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling`, `attachment_allowed_types`; and the two that decide whether people may hand their account to an AI assistant, `mcp_connections_enabled` and `mcp_connection_redirect_hosts`. (The four upload-safety settings ask because a stale session that cannot move the scanner's address must not be able to switch scanning off, `wrap` a mismatch or allow `.exe`, `.html`, `.svg` and `.js`.) `GET /admin/settings/policy` lists them. The After-upgrade page saves `staff_can_create_api_keys`, so **the first screen an upgraded administrator sees may ask.**
+- `PATCH /admin/settings` when the body names one of the **28 step-up settings**: `saml_enabled`, `saml_metadata_url`, `saml_metadata_xml`, `saml_cert_pem`, `saml_key_pem`, `saml_mfa_profile`; `oidc_enabled`, `oidc_issuer_url`, `oidc_client_id`, `oidc_client_secret`, `oidc_redirect_url`; `mfa_enabled`, `mfa_enforced_roles`, `passkey_required_roles`; `allowed_email_domains`, `self_signup_enabled`, `open_registration_enabled`; `staff_can_create_api_keys`, `api_key_max_lifetime_years`, `password_rehash_grace_days`; `audit_retention_days`; and the settings that decide what the instance accepts and keeps: `attachment_scan_address`, `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling`, `attachment_allowed_types`; and the two that decide whether people may hand their account to an AI assistant, `mcp_connections_enabled` and `mcp_connection_redirect_hosts`. (The four upload-safety settings ask because a stale session that cannot move the scanner's address must not be able to switch scanning off, `wrap` a mismatch or allow `.exe`, `.html`, `.svg` and `.js`.) `GET /admin/settings/policy` lists them. The After-upgrade page saves `staff_can_create_api_keys`, so **the first screen an upgraded administrator sees may ask.**
 
 What else to know:
 
@@ -297,7 +297,7 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - An empty body is `400 bad_request` ("a JSON body is required") except on three routes that read it as `{}`: `PATCH /tickets/{id}`, `POST /tickets/{id}/resolve` and `POST /guest/resend`. Duplicate keys are not detected (the last wins), and keys match declared fields without regard to case; the settings and custom-field-values maps keep their keys exact.
 - **Not done, deliberately:** no `ETag`/`If-Match` on `PATCH` and no idempotency key on creates.
 
-#### Migrations in this release (000072 to 000085)
+#### Migrations in this release (000072 to 000086)
 
 - **000072 `api_keys_owner_cleanup`**: deletes keys of deleted, disabled and requester owners and writes the audit rows (above). **Irreversible**; the `down` does nothing.
 - **000073 `pending_registration_token_hash`**: signup links are hashed. The up adds `token_hash` and relaxes the old `token` column. **The down deletes every pending signup made since the upgrade** (the old column cannot hold them), so those people sign up again; accounts already verified are not affected. **Stop every 1.2 replica before migrating:** a 1.2 process cannot read a pending signup written by 1.3.0 (its `token` is NULL) and its links do not open 1.3.0 rows.
@@ -318,9 +318,15 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 
 - **000082 `cti_levels_on_upgrade`**: on an upgraded install (a person exists), stores `users_show_items`, `guests_show_types` and `guests_show_items` as on, so requesters keep the Item and guests the type and item lists as 1.2 served them. A fresh install stores nothing (off). A value already saved is kept. The down does nothing.
 
-- **000085 `webhook_message_layouts`**: adds `webhook_configs.message_layouts` (`jsonb`, default `{}`, CHECK that it is an object). A constant default, so no row is rewritten and every hook keeps sending its default messages. The down drops the column, so the layouts are lost and every hook sends its default messages (*Webhooks: choose what each Slack, Teams or Discord message says*).
+- **000083 `custom_field_staff_only`**: adds `custom_field_defs.staff_only` (default false; no rewrite). **The down refuses while any field is staff only**, and says so; see *Custom Fields: Staff-Only Fields (#603)* and step 0 of the rollback.
 
-**The newest migration in 1.3.0 is 000085** (the startup log says `database migrated from 21 to 85`). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
+- **000084 `custom_field_locked`**: adds `custom_field_defs.locked_once_resolved` (default false; no rewrite). The down drops it and does not refuse.
+
+- **000085 `custom_field_required_to_resolve`**: adds `custom_field_assignments.required_to_resolve` (default false; no rewrite). The down drops it and does not refuse.
+
+- **000086 `webhook_message_layouts`**: adds `webhook_configs.message_layouts` (`jsonb`, default `{}`, CHECK that it is an object). A constant default, so no row is rewritten and every hook keeps sending its default messages. The down drops the column, so the layouts are lost and every hook sends its default messages (*Webhooks: choose what each Slack, Teams or Discord message says*).
+
+**The newest migration in 1.3.0 is 000086** (the startup log says `database migrated from 21 to 86`). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
 
 ### One set of rules for the web, the API and MCP
 
@@ -645,6 +651,9 @@ Later in 1.3.0 the payload gained ids, and new events gained their own (all addi
 - **Category, type and item names are trimmed on `PATCH`**, as they are on create. A name sent with spaces around it is stored without them, and the response is the saved row. Names already stored are not changed.
 
 - **API keys list and revoke only themselves.** See *API key delete is scoped to its owner* under Security.
+- **The reopen target cannot be Resolved or Closed.** `PATCH /admin/settings` with `reopen_target_status_name` set to either now answers `400 invalid_reopen_target` and writes nothing; before, it was stored, and a requester's reply then closed the ticket or left it Resolved. An instance that already stores one of them reopens into New; pick another target under Ticket lifecycle.
+- **An administrator's password reset is temporary.** `POST /admin/users/{id}/password` now sets `must_change_password`: the account signs in with the password the administrator chose, and may then do only one thing, change it (`password_change_required`, as after a console unlock). Before, the reset left the flag as it was and the account kept the administrator's password indefinitely. Tell the person to expect the prompt; an administrator who resets their own account is prompted too. An account that signs in by single sign-on is not affected.
+- **An administrator's API key can always revoke itself.** `DELETE /admin/api-keys/{its own id}` needs no `credentials` scope from an administrator's key; before, it needed `credentials:write`. Any other id still needs `credentials:write` (without it `403 insufficient_scope`, with it `404`), listing still needs `credentials:read`, and a staff member's key still cannot revoke itself through the API.
 
 ### Guests Can No Longer Upload Until You Turn It On (#445)
 
@@ -1187,7 +1196,7 @@ On Admin, Webhooks, a Slack, Teams or Discord hook has a **Message layout** for 
 
 A layout is read at every delivery attempt, like the format and the filter, so an edit while a delivery is retrying changes the message of its next attempt (under the same `X-GHD-Delivery`, signed again). The category path and the group and assignee are names read from the ticket's ids when the message is sent, and only for a layout that has one of those lines. Changing a layout does not ask you to confirm it's you, because it opens no new destination, and the change is audited as event and field names.
 
-API (additive): every webhook response carries `message_layouts` (`{}` when none); `POST` and `PATCH /api/v1/admin/webhooks` accept it (`400 invalid_message_layout`); a new `GET /api/v1/admin/webhooks/message-fields` lists what each event offers and each format's defaults. The audit entries for a webhook gain a `message_layouts` text while it has layouts. **Migration 000085** adds the `webhook_configs.message_layouts` column with a default of `{}`; no data is rewritten.
+API (additive): every webhook response carries `message_layouts` (`{}` when none); `POST` and `PATCH /api/v1/admin/webhooks` accept it (`400 invalid_message_layout`); a new `GET /api/v1/admin/webhooks/message-fields` lists what each event offers and each format's defaults. The audit entries for a webhook gain a `message_layouts` text while it has layouts. **Migration 000086** adds the `webhook_configs.message_layouts` column with a default of `{}`; no data is rewritten.
 
 ### Webhooks: a ticket filter (#413)
 
@@ -1313,6 +1322,44 @@ Until now a ticket filed through the guest form or by an MCP client started with
 - **Migration 000065** adds `custom_field_assignments.visible_to_guests` (boolean, default false: a constant default, no table rewrite) and `custom_field_defs.max_length` (nullable integer: no row is rewritten, and every field keeps its type's limit), and replaces the index `idx_cfv_field_def` on `ticket_custom_field_values`, which was `(field_def_id, value)`, with one on `(field_def_id, left(value, 255))`. Postgres refuses an index row over about 2,704 bytes, so the old index could not hold the 10,000-character values the new limit allows. The only lookups by value are of a select field's values, never over 255 characters, and the query that does them now states the prefix. The new index is built while the table is locked against writes; on an installation with millions of values, run the migration in a quiet hour.
 - **Custom field values over 255 characters in a `text` field** (and over 10,000 in a `textarea`) that a 1.3.0-beta database holds are left as they are: see the length limits under Breaking changes.
 
+### Custom Fields: Staff-Only Fields (#603)
+
+An administrator can now keep a custom field, and every value it holds, from requesters. It is off for every field that exists, so an upgrade changes nothing until someone turns it on.
+
+- **A new setting on the field, `staff_only`** (Admin → Custom Fields, **Who sees it**: *Requester and staff* or *Staff only*; and `staff_only` on `POST` and `PATCH /admin/custom-fields`). A staff-only field does not exist for a requester, for a person copied on the ticket, or for a guest: they are sent neither its definition, nor its name or id, nor any value it holds, on `GET /tickets/fields`, `GET /tickets/{id}/custom-fields`, MCP `list_ticket_fields` and `get_ticket`, and on a ticket's copy views. That holds for a value on a field that is deactivated or no longer attached to the ticket, so reclassifying a ticket never shows a requester what staff wrote. Staff and administrators see and edit it as before, and are sent `staff_only: true` on it (the key is left out when false, so every row a requester is sent keeps exactly the keys it had).
+- **A new field defaults to *Requester and staff*,** as every field did. A caller of `POST /admin/custom-fields` that does not send `staff_only` gets the old behaviour, so no API caller changes.
+- **A staff-only field is never offered to guests.** `visible_to_guests` on any of its places is `400 bad_request`, and so is making a field staff only while a place offers it to guests (the message names the place; turn **Offer to guests** off there first). The page disables both controls and says why.
+- **A requester's follow-up does not carry a staff-only value; a staff member's does.** A value a requester sends for a staff-only field when filing is dropped, as `not_on_ticket`, the answer for an id that names no field. A staff-only required field does not stop a requester filing.
+- **Making a staff-only field visible to requesters again shows them every value it holds,** on every ticket. The page asks first and says how many tickets hold a value. The change is audited (`custom_field_visibility_changed`, `staff_only` on each side).
+- **Changed (Beta only):** the beta notes said no field is staff only: "a value on a field kept off the new-ticket form is still shown to the requester". That is still true of a field kept off the form. What hides a field is **Staff only**; the editor's hint says so.
+- **Migration 000083** adds `custom_field_defs.staff_only` (boolean, default false: a constant default, no table rewrite, no row changed).
+- **Rolling back:** the down migration of 000083 **refuses while any field is staff only**, and says so, because dropping the column would show every value those fields hold to requesters on the older release. Clear **Who sees it** on each (which shows their values, on purpose), then roll back. Deleting their values does not lift the refusal by itself: if requesters must not see them, delete the values first and then clear **Who sees it**.
+
+### Custom Fields: Locked Once Resolved (#603)
+
+An administrator can now take a custom field's value out of staff's hands once the ticket has been resolved. It is off for every field that exists, so an upgrade changes nothing until someone turns it on.
+
+- **A new setting on the field, `locked_once_resolved`** (Admin → Custom Fields, **Locked once resolved**; and `locked_once_resolved` on `POST` and `PATCH /admin/custom-fields`). Staff change the value until the ticket is **first resolved**; from then on only an administrator may, and the change is audited as every edit is (`custom_field_changed`). Staff who try get `403 forbidden` ("field "Serial number" is locked: its ticket has been resolved, and only an administrator can change it now") and **nothing in that request is written**, a field that is not locked included. "Resolved" means the ticket is Resolved or Closed now, or was and has been reopened since: **a reopen does not unlock it for staff**. **One limit:** the count of reopens that tells a reopened ticket from a never-resolved one began with 1.3.0 (migration 000047, not back-filled, as for the Reopened badge and the reopen rate). A ticket resolved and reopened under 1.2.x that is still open counts as never resolved, so staff can still change a locked field on it until its next resolve; from then on it is locked.
+- **A requester never changes a value after filing, locked or not.** That is the 1.3.0 rule and it does not change. A locked field is filled in when the ticket is filed (by a requester if the form offers it, by staff, by an API caller), and a follow-up copies it, as any other field.
+- **A new field defaults to not locked,** as every field was. A caller of `POST /admin/custom-fields` that does not send `locked_once_resolved` gets the old behaviour, and no answer carries a new key unless a field is locked.
+- **Who is told.** Staff and administrators are sent `locked_once_resolved: true` on a locked field's definition and on its value rows (the key is left out when false). A requester, a person copied and a guest are never sent it, and the lock hides nothing from them.
+- **Audited:** changing it is `custom_field_lock_changed`, `locked_once_resolved` on each side.
+- **Migration 000084** adds `custom_field_defs.locked_once_resolved` (boolean, default false: a constant default, no table rewrite, no row changed).
+- **Rolling back:** the down migration of 000084 drops the column and does not refuse; the locks are lost, and every field is unlocked after you upgrade again. A rollback that goes on past 000083 still **refuses while any field is staff only** (see *Custom Fields: Staff-Only Fields (#603)*).
+
+### Custom Fields: Required to Resolve (#603)
+
+An administrator can now say, for a place a field is attached to, that a ticket filed there cannot be resolved until the field holds a value. It is off for every place that exists, so an upgrade changes nothing until someone turns it on.
+
+- **A new setting on each place, `required_to_resolve`** (Admin → Custom Fields, **Required to resolve** beside Required on each place; Admin → Categories, the same checkbox on each field; and `required_to_resolve` on `POST` and `PATCH` of the category, type and item assignment routes). It is the **place's** setting, as Required is, so a field can be required to resolve laptops and not printers; the most specific place wins. It does not depend on the new-ticket form: a field kept off the form can still be required to resolve.
+- **What it holds back:** a person's move of a ticket from an open status into **Resolved** or **Closed** while an active field its place requires holds no value (empty or spaces). `PATCH /tickets/{id}` with a `status_id`, `POST /tickets/{id}/resolve`, an administrator's `POST /tickets/{id}/close` of a ticket that is not yet Resolved or Closed, and the MCP tool `update_ticket_status` answer `400 bad_request`, naming each field (`custom field "Root cause" is required to resolve this ticket`), and **nothing in the request is saved**. Only Resolved and Closed can be required before; no other status.
+- **What it does not hold back:** a move between open statuses, Resolved to Closed (and so every auto-close), a reopen, resolving as a duplicate, a follow-up, and a re-resolve of a ticket that is already Resolved. **Resolve all children** resolves each child on its own terms: a child refused for a missing field is listed with the server's words, and the others resolve.
+- **Staff-only and locked fields count.** A field locked once resolved is usually no obstacle: staff fill it in before the ticket is first resolved, which is when the gate stands. **Both settings on one field can trap a ticket**: if it is empty on a ticket that was already resolved (as a duplicate, which is not gated) and then reopened, or if either setting was turned on after the first resolve, staff can neither fill it in (`403`, locked) nor resolve the ticket (`400`, required). An administrator can fill it in, or resolve the ticket as a duplicate. The Custom Fields page says so under a field that has both.
+- **A new place defaults to not required to resolve,** as every place was. A caller of the assignment routes that does not send `required_to_resolve` gets the old behaviour. The key is added to the answers of the admin assignment routes (always, `false` by default) and to the rows of `GET /tickets/fields` for staff and administrators; a requester, a person copied and a guest are never sent it, and a requester is never told which field a resolve needs.
+- **Audited:** changing it is `custom_field_attachment_changed`, `required_to_resolve` on each side; a place attached with it on says so in `custom_field_attached`. A refused resolve writes nothing.
+- **Migration 000085** adds `custom_field_assignments.required_to_resolve` (boolean, default false: a constant default, no table rewrite, no row changed).
+- **Rolling back:** the down migration of 000085 drops the column and does not refuse; every gate is lost, and every place gates nothing after you upgrade again. A rollback that goes on past 000083 still **refuses while any field is staff only** (see *Custom Fields: Staff-Only Fields (#603)*).
+
 ### Administrators Can Remove One Passkey of Another User (#615)
 
 Until now an administrator who learned that somebody had lost one key could only press **Reset MFA**, which clears the authenticator app and every passkey. **Admin → Users → the user** now lists their passkeys, each with **Remove**.
@@ -1342,6 +1389,19 @@ Until now an administrator who learned that somebody had lost one key could only
 - **Recovery.** If someone loses their key: an administrator removes it (**Admin → Users**) or resets their MFA, and the person then registers a new key at their next sign-in; they can enter an authenticator code and register a key only when they have none. A sole administrator does the same through another administrator, or runs `reset-factors` on the server.
 - **You cannot newly tick your own role without a passkey.** Saving the list so that your own role becomes ticked is refused (`400 bad_request`, "register a passkey first") unless you have at least one passkey registered, whether or not **Require a second step** is on. The point is that you do not require a passkey of your own role before you have shown you can hold one: if you cannot create a passkey on your device or browser, you would be stuck at the registration step at your next sign-in. Any other edit is never refused, including ticking or unticking other roles, unticking your own role, saving the list unchanged, and changing other roles while yours stays ticked. The check does not tell whether your key still works, so it does not help if you lose your key later; that is the recovery above. While passkeys are unavailable (a bad `BASE_URL`) an administrator with no passkey cannot register one, so cannot newly tick their own role until that is fixed; a key registered earlier still counts. The settings page sends the whole form, so if another administrator unticks your role after you loaded the page and you have no passkey, any save from that stale page is refused until you reload.
 - **Forced password change.** A ticked-role account that must change its password and holds an authenticator but no key enters the code, changes the password, then registers a key. One that already holds a key uses it first. The change does not extend the time allowed to finish signing in, and a session with no forced change cannot call the password route to get one.
+
+### SAML: MFA Done at Your Identity Provider Can Be Recognised (#538)
+
+**Off until you choose.** A SAML sign-in counts as having proved a second factor, which lets that session add or replace a sign-in factor on the account and spares an authenticator-only account the code before it registers a passkey in a passkey-required role, when the identity provider says MFA ran. Until now the only signal was Microsoft Entra ID's `authnmethodsreferences` attribute. 1.3.0 can also read the `AuthnContextClassRef` of the assertion, under a provider profile you choose.
+
+- **Nothing changes on upgrade.** The new setting `saml_mfa_profile` is `none` until an administrator sets it, in **System, Authentication, SAML**, "MFA claims from your identity provider" (saved by the page's Save changes, and it asks for a fresh proof like the other sign-in settings). The Entra attribute keeps counting whatever the profile is.
+- **The four profiles.** `none`: no class is read. `standard`: `MobileTwoFactorContract`, `MobileTwoFactorUnregistered`, `https://refeds.org/profile/mfa` and `http://schemas.microsoft.com/claims/multipleauthn`, the four whose names say two factors. `entra`: the four, plus `TimeSyncToken` (Authenticator code, OATH token) and `SmartcardPKI` (FIDO2 key, device-bound passkey, Windows Hello, multi-factor certificate). `entra-pki-only`: the four plus `SmartcardPKI` alone. Every statement of the assertion must carry a listed class; `unspecified`, `Password`, `PasswordProtectedTransport`, `PreviousSession` and every other single-factor class never count.
+- **Check that your provider does not send these values unconditionally.** A hard-coded attribute mapper (for example in Keycloak), or a fixed "authentication context class" setting, makes every sign-in count, password-only ones included. The SAML and OIDC settings pages now say so.
+- **A class never makes a sign-in passkey-grade.** A passkey-required role still owes a passkey; passkey-grade stays on the Entra attribute (`fido` or `hwk`).
+- **Keycloak is not helped by any profile.** It sends `unspecified` even after a real one-time code. For OIDC, Keycloak's "Authentication Method Reference (AMR)" mapper with the one-time-code step's reference set to `mfa` is recognised as before; `amr` is read as written and the profile does not apply to it.
+- **The server does not ask your provider for MFA** (no `RequestedAuthnContext`): the provider decides whether to run it. Asking is planned for 1.4.
+- **API.** `PATCH /admin/settings` accepts `saml_mfa_profile` (`none`, `standard`, `entra`, `entra-pki-only`; anything else is `400 invalid_saml_mfa_profile`). It is a step-up key, so the count of step-up settings is 28 and the settings policy lists it. A machine credential neither writes nor reads it.
+- **Rolling back** to a release before this one ignores the setting; no migration.
 
 ### OAuth Client and Webhook Changes Are Audited
 
@@ -1764,8 +1824,8 @@ Changing a ticket's category (`PATCH /tickets/{id}` with `category_id`, or the c
 
 The server now says what it did to the schema, once, at startup, before it opens the port:
 
-- `database migrated from 21 to 85`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
-- `database schema at 85, no migrations needed`: an ordinary restart.
+- `database migrated from 21 to 86`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
+- `database schema at 86, no migrations needed`: an ordinary restart.
 
 The line carries `from` and `to` fields as well. Use it to check that an upgrade ran before you look anywhere else. Migrations still run on their own, before the server accepts traffic, and a failed one still stops the start with `running migrations: ...`.
 
@@ -1790,6 +1850,12 @@ The ones these notes describe: 000038 (webhook ticket filter column), 000039 (re
 **Migrations 000072 to 000074** are the API hardening: 000072 deletes the API keys of deleted, disabled and requester owners and writes an audit entry per account (irreversible; run the query in *Keys follow their owner* first), 000073 stores signup-link tokens hashed (stop every 1.2 replica before migrating; its rollback deletes the pending signups made since), and 000074 adds `oauth_clients.last_used_at`. The two after them, the audit trail's provenance and the MCP connections' tables, are described under *Migrations in this release*. The runner never applies a version below the one a database is already at: a beta database that saw other numbers for the same features must be rebuilt.
 
 **Migration 000079 `ticket_ccs`** creates the copy recipient tables and the columns on guest links, replies, attachments and password reset links (see *Copy Recipients (CC)*). It has no data step: no copy exists until someone adds one, and no settings row is written. Copies stay off after the upgrade because `ticket_cc_enabled` is absent, and an absent value reads as off.
+
+**Migration 000083 `custom_field_staff_only`** adds `custom_field_defs.staff_only` (default false; see *Custom Fields: Staff-Only Fields (#603)*). The down **refuses while any field is staff only**.
+
+**Migration 000084 `custom_field_locked`** adds `custom_field_defs.locked_once_resolved` (default false; see *Custom Fields: Locked Once Resolved (#603)*). The down drops the column and does not refuse.
+
+**Migration 000085 `custom_field_required_to_resolve`** adds `custom_field_assignments.required_to_resolve` (default false; see *Custom Fields: Required to Resolve (#603)*). The down drops the column and does not refuse.
 
 **Migration 000081 `group_archive`** adds `groups.active` and makes `tickets.assignee_group_id` `ON DELETE RESTRICT`. The down puts `ON DELETE SET NULL` back and drops the column: the archive state is lost, so **every archived group is active again** and can be routed to; group audit entries already written stay in `audit_log`.
 
@@ -1821,7 +1887,7 @@ Each `down` migration undoes its `up`. These are dropped or deleted, and cannot 
 - **Nothing from secrets at rest (000078).** Once unsealed, every secret is plaintext again. The down drops `secret_key_check` and `users.mfa_fp`, which hold no data a 1.2.0 install uses.
 - **Passkeys** (`webauthn_credentials`, 000029) and **guest links** (`guest_access_tokens`, 000022). People re-register their passkeys; a guest needs a new link.
 - **The notification queue** (`notification_outbox`, 000031): any mail or webhook delivery still waiting is gone.
-- **Webhook delivery history** (000037), each hook's **payload format** (Slack, Teams, Discord, Jira, 000026), its **ticket filter** (000038), its **message layouts** (000085: hooks send the default messages) and its last-delivery status (000034). Hooks go back to plain JSON.
+- **Webhook delivery history** (000037), each hook's **payload format** (Slack, Teams, Discord, Jira, 000026), its **ticket filter** (000038), its **message layouts** (000086: hooks send the default messages) and its last-delivery status (000034). Hooks go back to plain JSON.
 - **Attachment scan results** (hash, detected type, virus name, quarantine flags, 000023) and the **reputation cache** (000024).
 - **SLA**: pause bookkeeping (000025), the frozen elapsed times (000027), and every superseded SLA record (000043), the history a reopen kept.
 - **SLA alert stamps and switches** (000067): `sla_records.response_at_risk_at` and `resolution_at_risk_at` are dropped, so the record of which targets were already announced at risk is forgotten (after you upgrade again, a target still at risk is announced only if the sweep finds it fresh, as for any new crossing), and every person's **SLA alerts** switch (`users.email_notify_sla`) is lost. The breach stamps are kept.
@@ -1836,6 +1902,9 @@ Each `down` migration undoes its `up`. These are dropped or deleted, and cannot 
 - **Edited email wording** (000057, 000058): the table `email_template_overrides` is dropped, so every edited email, the shared header and footer, and every HTML part go back to the shipped text. The text of each save, HTML included, stays in the `audit_log` table. 1.2.0 has no audit page, so after a rollback it can be read only with SQL; it shows in the Audit Log again after you upgrade again. Rolling back 000058 alone drops only the HTML parts.
 - **Retired custom-field options** (000059): the down migration is `DROP COLUMN` on `custom_field_defs.retired_options`, so the retired options are lost. `options` never held them, so each ends up in neither list. The tickets that hold one keep their value and keep showing it. After you upgrade again the option is still in neither list: setting a ticket to it is refused (`400 bad_request`, "not a valid option"), the same as for a value left behind by removing an option under 1.2.0. Add its text back to the field's options if you want it offered again. The audit entry for the retirement stays in the `audit_log` table (1.2.0 has no audit page).
 - **Custom fields offered to guests** (000065): the down migration is `DROP COLUMN` on `custom_field_assignments.visible_to_guests`, so every choice of which fields guests are offered is lost. 1.2.0 offers guests none, and the tickets already filed keep their values. After you upgrade again every attachment is off, and each field must be offered again. The same down migration drops `custom_field_defs.max_length`, so the administrators' own limits on a value are lost and each field goes back to its type's. The audit entries that recorded the choices stay in the `audit_log` table. **Long custom-field values are cut** (also 000065): the same down migration puts back the index `(field_def_id, value)`, which cannot hold a value over about 2,704 bytes. So **any value over 2,600 bytes is first cut to its first 650 characters** (at most 2,600 bytes). That includes values the old index could hold only because they compress well (a long run of one character, say): 1.2.0 stored those, and the down migration cuts them too, because the check is on length, not on whether the old index would have accepted the value. The cut text is lost for good. Values of 2,600 bytes or fewer are not touched. Upgrading again does not bring the cut text back.
+- **Staff-only custom fields** (000083): the down migration **refuses while any field is staff only** and names where to clear it (Admin → Custom Fields, **Who sees it**), because the column is dropped and 1.2.0 would show those values to requesters. Once none is staff only, the down drops `custom_field_defs.staff_only`, which holds nothing else; every field is requester-and-staff again after you upgrade.
+- **Custom fields locked once resolved** (000084): the down migration drops `custom_field_defs.locked_once_resolved`, so every lock is lost and staff may change those values on a resolved ticket again after you upgrade again, each field to be locked again by hand. Nothing is exposed by it, and no value changes. The audit entries that recorded the locks stay in `audit_log`.
+- **Custom fields required to resolve** (000085): the down migration drops `custom_field_assignments.required_to_resolve`, so every gate is lost and tickets can be resolved without those fields again after you upgrade again, each place to be set again by hand. Nothing is exposed by it, and no value changes. The audit entries that recorded the settings stay in `audit_log`.
 - **API keys deleted by the upgrade** (000072): the down migration does nothing. The keys of deleted, disabled and requester owners that 000072 removed are not restored (a key is stored only as its hash); the `api_keys_revoked` audit entries it wrote stay in `audit_log`. Issue new keys.
 - **Pending signups made since the upgrade** (000073): the down migration deletes every pending signup made since the upgrade (the rows with no old-style `token`), because the 1.2.0 column cannot hold them; those people sign up again. Signup links mailed under 1.3.0 stop working. Accounts already verified are not affected. Stop 1.3.0 before you run it, and note that a 1.2 process cannot read a pending signup written by 1.3.0.
 - **OAuth client last-used** (000074): `oauth_clients.last_used_at` is dropped, so the "Last used" column starts again at "Never used" after you upgrade. Nothing else changes.
@@ -1870,15 +1939,23 @@ git checkout v1.3.0
 cd docker
 ```
 
-0. **Unseal the stored secrets, with every replica stopped.** Only needed if any secret is sealed; an install that never stored a secret has none, and the down runs without it. With the 1.3.0 image and `SESSION_SECRET` set to the value in use, run `server unseal-secrets --confirm`. It writes every secret back as plaintext and deletes the check row. It refuses, and lists the values, if any cannot be opened: unsealing part of them would leave a rollback running with silently broken secrets. Without this step the 000078 down refuses, and says so.
-1. **Stop the app and take a backup.** Do not skip this: the steps below delete data.
+0. **Clear Who sees it on every staff-only custom field, first, while the app is still running.** Only needed if any field is staff only (Admin → Custom Fields; the 000083 down refuses while one is, and says so). It has to come first: it is done in the running app, and a start of the app after step 2 seals the secrets again (see step 2), so it cannot come after the unseal. Do it before step 3 too, not after: the script stops at 000083, and by then 000085 and 000084 have already been rolled back, so the only way on is the backup. Clearing the setting **shows that field's values to requesters on 1.2.0**, on your own hand. If they must stay hidden, delete the values first (on each ticket, or in the database), then clear the setting. Deleting the values alone does not lift the refusal. `rollback.sh` checks for this before it runs anything and stops with the message if a field is still staff only. If the app is already stopped, start it, do this, and go on to step 1.
+1. **Stop the app and take a backup.** Do not skip this: the steps below delete data. Until step 5 starts 1.2.0, nothing may start the app: a start seals every stored secret again (step 2) and writes the check row back.
 
    ```sh
    docker compose stop app
    docker compose exec -T db pg_dump -U helpdesk helpdesk > ../backup-before-rollback.sql
    ```
 
-2. **Run the down migrations**, newest first, each in its own transaction, starting from the version the database is at. Save this as `rollback.sh` in `go-help-desk/docker` and run `bash rollback.sh`:
+2. **Unseal the stored secrets, with every replica stopped.** Only needed if any secret is sealed; an install that never stored a secret has none, and the down runs without it. The command refuses while any server is connected to the database, so it comes after the stop in step 1. Run it in a one-off container of the 1.3.0 image (the Compose file you checked out is 1.3.0's; `--no-deps` keeps `db` as it is and does not start the app), with `SESSION_SECRET` set to the value in use, which Compose reads from `docker/.env`:
+
+   ```sh
+   docker compose run --rm --no-deps app unseal-secrets --confirm
+   ```
+
+   It writes every secret back as plaintext and deletes the check row. It refuses, and lists the values, if any cannot be opened: unsealing part of them would leave a rollback running with silently broken secrets. Without this step the 000078 down refuses, and says so. **Do not start the app between this step and step 5 (which starts 1.2.0).** With no check row, every start writes the canary and seals all the plaintext again, and the down chain then rolls back as far as 000079 before the 000078 down refuses, leaving only the backup. `rollback.sh` checks for sealed values before it runs anything and stops with a message if there are any; run this step again if it does.
+
+3. **Run the down migrations**, newest first, each in its own transaction, starting from the version the database is at. Save this as `rollback.sh` in `go-help-desk/docker` and run `bash rollback.sh`:
 
    ```sh
    set -euo pipefail
@@ -1889,6 +1966,18 @@ cd docker
    top=$(ls $MIG/*.down.sql | sort | tail -1 | xargs basename | cut -c1-6)
    if [ "$current" -gt $((10#$top)) ]; then
      echo "database is at $current but this checkout stops at $top: check out the release you run (v1.3.0)"; exit 1
+   fi
+   if [ "$current" -ge 78 ]; then
+     sealed=$($PSQL -Atc "SELECT (SELECT count(*) FROM settings WHERE value #>> '{}' LIKE 'enc:v1:%') + (SELECT count(*) FROM webhook_configs WHERE secret LIKE 'enc:v1:%') + (SELECT count(*) FROM users WHERE mfa_secret LIKE 'enc:v1:%')")
+     if [ "$sealed" != 0 ]; then
+       echo "$sealed stored secret(s) are sealed: run the unseal (step 2) with the app stopped and run this again; nothing was changed"; exit 1
+     fi
+   fi
+   if [ "$current" -ge 83 ]; then
+     staff_only=$($PSQL -Atc "SELECT count(*) FROM custom_field_defs WHERE staff_only")
+     if [ "$staff_only" != 0 ]; then
+       echo "$staff_only custom field(s) are staff only: clear Who sees it on each (step 0) and run this again; nothing was changed"; exit 1
+     fi
    fi
    dirty=$($PSQL -Atc "SELECT dirty FROM schema_migrations")
    if [ "$dirty" != f ]; then
@@ -1908,7 +1997,7 @@ cd docker
 
    There is no `000048`; the script skips it because there is no file. If it stops, the failed file made no change (it ran in a transaction) but the ones before it did: restore `backup-before-rollback.sql` rather than continue.
 
-3. **Check out 1.2.0 and bind Postgres to loopback, before anything starts.** 1.2.0's Compose file would publish the database on every interface (see *Security* above), so edit it first, then check it. Save this as `bind.sh` in `go-help-desk/docker` and run it with `bash bind.sh`, from the directory you ran `rollback.sh` in:
+4. **Check out 1.2.0 and bind Postgres to loopback, before anything starts.** 1.2.0's Compose file would publish the database on every interface (see *Security* above), so edit it first, then check it. Save this as `bind.sh` in `go-help-desk/docker` and run it with `bash bind.sh`, from the directory you ran `rollback.sh` in:
 
    ```sh
    set -euo pipefail
@@ -1927,7 +2016,7 @@ cd docker
 
    `git checkout v1.2.0` needs a clean working tree, so it also stops you if you have changed tracked files. If the check fails, stop and fix `docker-compose.yml` by hand until `docker compose config` shows `host_ip: 127.0.0.1` on the `5432` binding and no other. Do not use a `docker-compose.override.yml` for this: Compose before 2.24.4 ignores the `!override` tag without a warning and publishes the port on both.
 
-4. **Start 1.2.0**, only once step 3 has printed `ok`. It builds the app from source, the way 1.2.0 did:
+5. **Start 1.2.0**, only once step 4 has printed `ok`. It builds the app from source, the way 1.2.0 did:
 
    ```sh
    docker compose up -d --build
@@ -1935,6 +2024,6 @@ cd docker
 
    Keep your `docker/.env`, and make sure it has a `JWT_SECRET` as described above: 1.2.0's Compose file refuses to start without one.
 
-5. **Check it.** Sign in as an administrator, open a few tickets, and download an attachment. `SELECT version, dirty FROM schema_migrations` should say `21 | f`. `docker compose port db 5432` should say `127.0.0.1:5432`.
+6. **Check it.** Sign in as an administrator, open a few tickets, and download an attachment. `SELECT version, dirty FROM schema_migrations` should say `21 | f`. `docker compose port db 5432` should say `127.0.0.1:5432`.
 
-To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 3, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 85`).
+To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 4, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 86`).
