@@ -55,8 +55,9 @@ type User struct {
 	// sign in: the database refuses a password, a second factor, an SSO
 	// identity or the admin role on such a row.
 	ServiceAccount bool `json:"service_account"`
-	// MustChangePassword is set by the server console's unlock command and
-	// cleared when the account holder sets a password of their own (#497).
+	// MustChangePassword is set by the server console's unlock command and by
+	// an administrator's password reset, and cleared when the account holder
+	// changes the password (#497).
 	MustChangePassword bool       `json:"must_change_password"`
 	CreatedAt          time.Time  `json:"created_at"`
 	UpdatedAt          time.Time  `json:"updated_at"`

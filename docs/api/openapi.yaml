@@ -731,8 +731,10 @@ paths:
         (POST /auth/local/mfa/verify), passkey_needed means a passkey is owed
         (POST /auth/local/passkey/start), and mfa_enrollment_needed means the
         role must enrol a second factor before it is fully signed in.
-        password_change_required means the account was unlocked from the server
-        console (/app/server unlock) and still holds the password it was handed:
+        password_change_required means the account still holds a password someone
+        else chose, because it was unlocked from the server console
+        (/app/server unlock) or an administrator reset its password
+        (POST /admin/users/{id}/password):
         the session may only change the password (PATCH /me/password) and every
         other route answers 403 password_change_required until it has. Until the
         second-factor step is done the session is only half signed in, and it expires: after
@@ -10203,6 +10205,8 @@ paths:
         key was someone else's.
       tags: ['Admin: Credentials']
       x-ghd-handler: handleDeleteAPIKey
+      # credentials:write is what a key needs for an id that is not its own. An
+      # administrator's key revokes itself with no scope (see the description).
       security:
         - sessionCookie: []
         - apiKey: ['credentials:write']
@@ -11991,7 +11995,7 @@ paths:
         whatever the body. Sets a new local password without asking for the old one,
         and ends all of the account's sessions, since a reset usually answers a
         compromise. The password is temporary: it sets must_change_password, so the
-        account must choose its own at its next sign-in (login answers
+        account must change it at its next password sign-in (login answers
         password_change_required, as after a console unlock). The sessions and every MCP connection the account holds end in the same
         statement as the new password (audited in the same transaction, connections_revoked,
         connection_reason password_reset), so nothing can be connected from one of those sessions
@@ -15477,7 +15481,7 @@ components:
         role: {$ref: '#/components/schemas/Role'}
         mfa_enabled: {type: boolean}
         disabled: {type: boolean}
-        must_change_password: {type: boolean, description: "Set by /app/server unlock on the server console; cleared when the account holder changes the password."}
+        must_change_password: {type: boolean, description: "Set by /app/server unlock on the server console and by an administrator's password reset (POST /admin/users/{id}/password); cleared when the account holder changes the password."}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
         email_notify_assigned: {type: boolean, description: 'Email me when a ticket is assigned to me. Staff email switch, on by default.'}
