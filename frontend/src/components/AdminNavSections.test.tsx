@@ -42,6 +42,9 @@ const HUBS = [
   },
 ] as const
 
+// The same list as plain tuples, for the cases that map over every page.
+const HUB_PAGES: readonly { name: string; links: readonly (readonly [string, string])[] }[] = HUBS
+
 const SYSTEM = {
   name: 'System',
   links: [
@@ -148,19 +151,18 @@ describe('structure', () => {
   // hubs' pages are in each hub's tab bar, so each hub is rendered on its first
   // page and its bar read; with System's nine that is every admin page, once.
   it('keeps every admin page at the same URL, once each', () => {
-    const all: (readonly [string | null, string | null])[] = []
+    const all: [string | null, string | null][] = []
     for (const h of HUBS) {
       const { unmount } = renderAt(h.links[0][1])
       const bar = screen.getByRole('navigation', { name: `${h.name} pages` })
-      all.push(...within(bar).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')] as const))
+      all.push(...within(bar).getAllByRole('link').map((a): [string | null, string | null] => [a.textContent, a.getAttribute('href')]))
       unmount()
     }
     renderAt('/dashboard')
-    all.push(...linksIn(panelOf('System')))
+    all.push(...linksIn(panelOf('System')).map((l): [string | null, string | null] => [l[0], l[1]]))
     expect(all).toHaveLength(21)
-    expect(all.map(([, href]) => href).sort()).toEqual(
-      [...HUBS.flatMap((h) => h.links), ...SYSTEM.links].map(([, href]) => href).sort(),
-    )
+    const expected: (readonly [string, string])[] = [...HUB_PAGES.flatMap((h) => h.links), ...SYSTEM.links]
+    expect(all.map(([, href]) => href).sort()).toEqual(expected.map(([, href]) => href).sort())
   })
 
   it('opens and closes the System panel with its heading', async () => {
@@ -202,7 +204,7 @@ describe('the hub links', () => {
     expect(hubLink(name).getAttribute('href')).toBe(href)
   })
 
-  it.each(HUBS.flatMap((h) => h.links.map(([label, href]) => [h.name, label, href] as const)))(
+  it.each(HUB_PAGES.flatMap((h) => h.links.map(([label, href]) => [h.name, label, href] as const)))(
     'is current for %s, and only for it, on the %s page (%s)',
     (hub, _label, href) => {
       renderAt(href)
@@ -263,7 +265,7 @@ describe('what is open', () => {
 
   // On a hub page Admin is open and System is closed: the hubs' pages are the
   // page's own tabs, so the sidebar has no section to open for them.
-  it.each(HUBS.flatMap((h) => h.links.map(([label, href]) => [h.name, label, href] as const)))(
+  it.each(HUB_PAGES.flatMap((h) => h.links.map(([label, href]) => [h.name, label, href] as const)))(
     'is Admin open and System closed when the page is a %s page, %s (%s)',
     (_hub, _label, href) => {
       renderAt(href)

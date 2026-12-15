@@ -79,9 +79,6 @@ export const SYSTEM_SECTION: AdminSection = {
   ],
 }
 
-// What the sidebar lists today, in order.
-export const ADMIN_SECTIONS: AdminSection[] = [...ADMIN_HUBS, SYSTEM_SECTION]
-
 // A path is a page's when it is the page's address or below it
 // (/admin/users/u-1 is Users). The "/" is what keeps /admin/users-archive out.
 export function pathMatches(pathname: string, to: string): boolean {
