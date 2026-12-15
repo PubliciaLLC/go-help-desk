@@ -3,7 +3,7 @@ title: Viewer layer
 type: chapter
 area: features
 owner_area: security
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
@@ -44,6 +44,10 @@ migrations: []
 openapi_tags: []
 aliases: [viewer layer, viewer, who is asking]
 ---
+
+
+> [!warning] Stale: `Viewer.TicketCCEnabled` and `Filter.CopiesOn` were replaced by `Viewer.CopyReach` and `Filter.Copies`; the Data table and rules 9 and 25 name the removed fields. Change: the copy-access-honours-guest-position fix (branch fix/copy-access-honours-guest-cc-off). Re-check against the code before relying on it.
+
 # Viewer layer
 
 The viewer layer answers one question for every request: who is asking. The server builds one

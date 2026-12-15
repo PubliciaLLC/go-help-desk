@@ -76,8 +76,14 @@ WHERE c.ticket_id = $1
 -- The tickets a signed-in account is linked to as a copy recipient: the picker's
 -- copied arm (relation=cc, design 2.8). Linked rows only: an email-only row is
 -- not the account's, and a deleted or disabled account signs in no more. The
--- visibility rule of the list still applies to each ticket.
-SELECT ticket_id FROM ticket_ccs WHERE user_id = $1::uuid ORDER BY ticket_id;
+-- visibility rule of the list still applies to each ticket. guest_tickets false
+-- leaves out a guest's tickets: in Copy recipients only a copy does not reach
+-- them (DESIGN, Ticket CC recipients).
+SELECT c.ticket_id FROM ticket_ccs c
+JOIN tickets t ON t.id = c.ticket_id
+WHERE c.user_id = sqlc.arg(user_id)::uuid
+  AND (sqlc.arg(guest_tickets)::bool OR t.guest_email IS NULL)
+ORDER BY c.ticket_id;
 
 -- name: EmailOnlyCCsForUpdate :many
 -- The email-only rows for one address, on every ticket, for the conversion

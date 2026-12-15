@@ -123,11 +123,11 @@ describe('SubmissionsSection.positions', () => {
     expect(screen.getByText(/unavailable outside the guest submission position/i)).toBeTruthy()
   })
 
-  it('the Off description says only staff can copy, and names the positions where a requester can', async () => {
+  it('the Off description says copies are paused, and names the positions where a requester can', async () => {
     await renderAt({})
     const desc = document.getElementById(radio('Off').getAttribute('aria-describedby')!)
     expect(desc?.textContent).toBe(
-      'Only people with an account can file tickets. Only staff can copy people on tickets, and only an address that has an account. A requester can copy people in Copy recipients only or Guest submission.',
+      'Only people with an account can file tickets. Copies are paused: staff can still add them, but a copy reaches no ticket and is emailed nothing. A requester can copy people in Copy recipients only or Guest submission.',
     )
   })
 

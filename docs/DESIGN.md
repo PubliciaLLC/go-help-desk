@@ -1232,7 +1232,7 @@ they attempt answers `403` (owner default, R0 Q1).
   the mail they were sent. The choice is in the address (`?relation=mine` or
   `?relation=cc`; no parameter is `mine`), so it survives a reload and a shared link; the
   dashboard's "Your tickets" opens `?relation=mine`, the count it shows. The
-  picker shows only for a requester while `ticket_cc_enabled` is on; staff
+  picker shows only for a requester where a copy can reach a ticket (`ticket_cc_enabled` on and the guest position not Off; in Off the server answers the caller's own tickets for every `relation`); staff
   lists are not affected. It is one list filter, `relation=all|mine|cc` on
   `GET /tickets`, and **one predicate**: the visibility block shared by every
   list and count query (the eleven blocks and the two reply-search arms that
@@ -1387,8 +1387,10 @@ they attempt answers `403` (owner default, R0 Q1).
   no settings row for it (no data step), and a stored value is always kept. The post-upgrade wizard (1.3.0) gains a step for it. **The guest position (owner, O6, D3).** Guests have three positions:
 "Guest submission" (`guest_submission_enabled`), "Copy recipients only" and
 "Off". "Copy recipients only" writes `guest_submission_enabled` false and
-`guest_cc_enabled` true. Submission implies CC links; a CC's link on a guest's
-ticket needs submission, and a CC's link on an account's ticket needs neither.
+`guest_cc_enabled` true. Submission implies CC links. A CC, by its link or signed
+in, reaches a guest's ticket only in Guest submission, and an account's ticket in
+Copy recipients only or Guest submission; in Off it reaches no ticket
+(`viewer.CopyReach`, one rule for links, sessions, lists and mail).
 `guest_cc_enabled` is validated like `guest_submission_enabled`, is in the
 viewer snapshot (`server/viewer.go`), and is in `/site`. `ticket_cc_attachments_enabled`
 (S8) is validated the same way and is in the viewer snapshot and `/site` too; the
@@ -1404,7 +1406,7 @@ submission and do not move to the position. Off:
   guest copies, only staff copy). Staff can still add a copy that holds an
   account in this position, and an address with no account is `422
   cc_needs_account` for them. No CC mail
-  is queued and queued CC mail is dropped at send, CC access and CC links are
+  is sent (to a linked or an email-only CC): the row is queued as in any position and settled unsent at send, and CC access, signed in or by link, and CC links are
   **suspended** (a CC is a stranger to the ticket again), and the rows are
   **kept**; staff can still list and remove them, and the requester's and CC's
   card is hidden. `GET /site` carries `ticket_cc_enabled` and
@@ -1549,7 +1551,7 @@ A `q` or `requester` that is not valid UTF-8 or holds a NUL is `400 bad_request`
 | `sla` | `breached` or `at_risk`, the same buckets the list's indicator shows. `400` while SLA tracking is off, so an empty list is never mistaken for "nothing is breached" | staff and admin |
 | `held_by` | who personally holds the ticket, relative to the caller: `nobody` (no assignee user), `me` (the caller is the assignee user) or `others` (an assignee user who is not the caller). One value. Applies on every queue; it is how the three filters of **My Group's Tickets** are sent (see **Ticket list views**) | staff and admin |
 | `awaiting_reply` | `true` or `false` (absent and `false` are the same): the ticket is not Resolved or Closed and the newest public message is the requester's side, so it is waiting for the help desk. It reads the current role of the newest public reply's author, which a requester is never sent, so a requester sending it is `403` (see **Awaiting reply: the new list filter** under **Dashboard**, #675) | staff and admin |
-| `relation` | `all`, `mine` or `cc` (absent means `mine`): the tickets the caller is the requester of, a linked CC of, or both (#696, see Ticket CC recipients → Where a signed-in CC finds the ticket). Any other value is `400`. `cc` and `all` add CC tickets only while `ticket_cc_enabled` is on | requesters in a signed-in session; `400` from staff and administrators for any value, `403 session_required` for `all` or `cc` from an API key or OAuth client |
+| `relation` | `all`, `mine` or `cc` (absent means `mine`): the tickets the caller is the requester of, a linked CC of, or both (#696, see Ticket CC recipients → Where a signed-in CC finds the ticket). Any other value is `400`. `cc` and `all` add only the CC tickets the caller's copy reaches (`ticket_cc_enabled` on, not in Off, and a guest's ticket only in Guest submission); where no copy reaches (the switch off, or Off), every value answers the caller's own tickets | requesters in a signed-in session; `400` from staff and administrators for any value, `403 session_required` for `all` or `cc` from an API key or OAuth client |
 
 **A requester may filter or sort only on what they are sent.** A requester's tickets go through the allowed list (see **What a requester sees of a ticket**). Filtering or sorting on a field they are never sent would read it: narrowing `updated_after` step by step would show the minute staff last touched a ticket. So a filter outside the list above's "everyone" rows is `403 forbidden` ("<param> is not available to requesters"), and a test holds each rule to the allowed list.
 
@@ -10676,16 +10678,16 @@ and `/demoted`: a requester's with each scope, a staff member's, an administrato
 changed, which deleted the connection), and the four copy recipients: `cc`, a signed-in account copied on the
 requester's ticket (tier 1); `cc_link` and `cc_link_ro`, a copy's own link on that ticket (tier 1, and tier 3
 read-only, added by staff); and `staff@cc`, the out-of-scope staff member copied by staff on the out-of-scope
-ticket (tier 2). It runs in **twenty-two profiles** on REST (the base, `sso_on` and twenty settings profiles):
+ticket (tier 2). It runs in **twenty-three profiles** on REST (the base, `sso_on` and twenty-one settings profiles):
 `base`, `scope_on`, `available_staff`, `guests_on`, `guests_attach`,
 `guests_types_items`, `users_items`, `sla_on`, `reopen_staff`, `reopen_admin`,
 `history_on`, `follow_audit_on`, `staff_keys_on`, `audit_mask_admin_log`,
-`audit_mask_ticket_log`, `signup_on`, `connections_on` (the switch for connections on), the four copy profiles
+`audit_mask_ticket_log`, `signup_on`, `connections_on` (the switch for connections on), the five copy profiles
 `cc_on` (copies on, with guest submission, guest attachments and copy uploads), `cc_guest_only` (copies on, with the guest copy switch
-alone), `cc_uploads_off` (copies and guest uploads on, copy uploads off) and `cc_scope_on` (copies on, with scope enforced), and `sso_on`, a
+alone), `cc_uploads_off` (copies and guest uploads on, copy uploads off), `cc_scope_on` (copies on in Copy recipients only, with scope enforced) and `cc_off_position` (copies on in the position Off: a copy reaches no ticket), and `sso_on`, a
 server state with an identity provider wired, run on its own environment. MCP
-runs the twenty-one profiles other than `sso_on` (the base and twenty settings profiles) and `mcp_off`, which only it
-has: 22 in all. A connection token is
+runs the twenty-two profiles other than `sso_on` (the base and twenty-one settings profiles) and `mcp_off`, which only it
+has: 23 in all. A connection token is
 served only in `connections_on`: the REST rows of the five connection callers are the base's (1,300) and `sso_on`'s
 for the six single sign-on routes that run only there (30), because no REST route accepts the token.
 `audit_mask_requester_names` has two profiles, one for each view the mask leaves
@@ -10694,8 +10696,8 @@ sign-in, which the matrix does not do (its sessions are minted), and
 `TestParityProfiles_MFAAndPasskeyRolesChangeNothingTheMatrixSees` holds that.
 Each profile flips the settings a gate names. The class of
 each answer and the **keys** of its body are compared with two checked-in files,
-`backend/internal/server/testdata/parity/rest.golden` (32,962 rows over 266 route
-keys) and `mcp.golden` (5,378 rows over 33 tool keys; where copy recipients are on, the signed-in copies are sent every tool that names a ticket). **The cross product is committed, with no
+`backend/internal/server/testdata/parity/rest.golden` (33,768 rows over 267 route
+keys) and `mcp.golden` (5,473 rows over 33 tool keys; where copy recipients are on, the signed-in copies are sent every tool that names a ticket). **The cross product is committed, with no
 sampling.** A class is the status class with the error code where the code says
 which answer it is: `2xx`, `3xx` (the single-sign-on login routes and
 `GET /auth/verify-email` redirect), `401:<code>` (`unauthorized`,

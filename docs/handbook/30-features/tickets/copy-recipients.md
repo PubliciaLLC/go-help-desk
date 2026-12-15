@@ -3,7 +3,7 @@ title: Copy recipients
 type: chapter
 area: features
 owner_area: backend
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
@@ -74,6 +74,10 @@ migrations: ["000079"]
 openapi_tags: [Tickets, Guest, Account]
 aliases: [copy recipients, CC, copies, copied on, copy recipient]
 ---
+
+
+> [!warning] Stale: A copy's access, list, mail and `/me/cc-link` answer now follow the guest position (`viewer.CopyReach`); Open question 1, rules 6, 39, 50, 72, 73 and 82, and the `cc_scope_on` profile text describe the earlier behaviour. Change: the copy-access-honours-guest-position fix (branch fix/copy-access-honours-guest-cc-off). Re-check against the code before relying on it.
+
 # Copy recipients
 
 A copy recipient (a **CC**) is an extra requester on one ticket: an email address that hears what the

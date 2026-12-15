@@ -43,9 +43,9 @@ const (
 
 // PrepareCCMail is the send-time step for a copy's mail (#696), run by the email
 // channel just before it sends, as PrepareGuestLink is for a guest's. It reads
-// what is true now: the copy row, the switch, the position for an email-only
-// copy, the account for a linked one, and the requester's address for the
-// dedupe. It makes the copy's own link when the copy has none of its account's.
+// what is true now: the copy row, the switch, the position and the ticket's
+// kind (for every copy, linked or email-only), the account for a linked one,
+// and the requester's address for the dedupe. It makes the copy's own link when the copy has none of its account's.
 // ok is false when nobody is to be mailed; that is settled, not retried.
 func (s *Server) PrepareCCMail(ctx context.Context, ev notification.Event) (notification.Event, bool, error) {
 	var ccID uuid.UUID
@@ -108,10 +108,10 @@ func (s *Server) PrepareCCMail(ctx context.Context, ev notification.Event) (noti
 		}
 		taken = append(taken, a.Email)
 	}
-	// An email-only copy follows the position as its link does; a linked copy
-	// is not paused by it.
-	emailOnlyOK := ccLinkMayReach(true, sw.Position(), guestTicket(t))
-	m, mail := ticket.DecideCopyMail(rec, acct, emailOnlyOK, taken...)
+	// Every copy, linked or email-only, follows the position (DESIGN: in Off no
+	// copy mail is queued and queued mail is dropped at send).
+	reaches := ccLinkMayReach(true, sw.Position(), guestTicket(t))
+	m, mail := ticket.DecideCopyMail(rec, acct, reaches, taken...)
 	if !mail {
 		return ev, false, nil
 	}

@@ -3,7 +3,7 @@ title: Parity matrix
 type: chapter
 area: features
 owner_area: security
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
@@ -16,6 +16,9 @@ migrations: []
 openapi_tags: []
 aliases: [parity matrix, parity tests, golden files]
 ---
+
+> [!warning] Stale: The profile and golden counts are one profile and several hundred rows out of date (22 profiles in `capability.Profiles`, `cc_off_position` added), and `staff@cc` is a copy only where the position reaches the ticket (`cc_scope_on` now sets Copy recipients only). Change: the copy-access-honours-guest-position fix (branch fix/copy-access-honours-guest-cc-off). Re-check against the code before relying on it.
+
 # Parity matrix
 
 The parity matrix is the test contract for who may call what. A harness in `backend/internal/server`
