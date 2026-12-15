@@ -8,7 +8,8 @@ import (
 const (
 	testAuthnAttr = "http://schemas.microsoft.com/claims/authnmethodsreferences"
 	testMultiple  = "http://schemas.microsoft.com/claims/multipleauthn"
-	testPassword  = "http://schemas.microsoft.com/ws/2008/06/identity/authenticationmethod/password"
+	testNS        = "http://schemas.microsoft.com/ws/2008/06/identity/authenticationmethod/"
+	testPassword  = testNS + "password"
 )
 
 // An SSO sign-in counts as having proved a second factor only when the
@@ -82,6 +83,23 @@ func TestSSOPasskeyGrade(t *testing.T) {
 			{"phr", map[string][]string{testAuthnAttr: {"phr", testMultiple}}, false},
 			{"webauthn", map[string][]string{testAuthnAttr: {"webauthn", testMultiple}}, false},
 			{"empty", map[string][]string{}, false},
+			// N2: Entra sends every value but multipleauthn under the
+			// authenticationmethod namespace (Microsoft Learn, "Single sign-on SAML
+			// protocol", authnmethodreferences). The bare words are all the tests
+			// above used, which a real tenant never sends.
+			{"fido in Entra's namespace", map[string][]string{testAuthnAttr: {testNS + "fido", testMultiple}}, true},
+			{"hwk in Entra's namespace", map[string][]string{testAuthnAttr: {testMultiple, testNS + "hwk"}}, true},
+			{"namespaced fido under the friendly name", map[string][]string{"authnmethodsreferences": {testNS + "fido", testMultiple}}, true},
+			{"the Learn FIDO2 row, whole", map[string][]string{testAuthnAttr: {testNS + "password", testNS + "fido", testMultiple}}, true},
+			{"namespaced fido alone", map[string][]string{testAuthnAttr: {testNS + "fido"}}, false},
+			{"namespaced password with multipleauthn", map[string][]string{testAuthnAttr: {testPassword, testMultiple}}, false},
+			{"namespaced rsa with multipleauthn", map[string][]string{testAuthnAttr: {testNS + "rsa", testMultiple}}, false},
+			{"namespaced swk with multipleauthn", map[string][]string{testAuthnAttr: {testNS + "swk", testMultiple}}, false},
+			{"another host's fido", map[string][]string{testAuthnAttr: {"http://evil.example/ws/2008/06/identity/authenticationmethod/fido", testMultiple}}, false},
+			{"the claims namespace is not the method namespace", map[string][]string{testAuthnAttr: {"http://schemas.microsoft.com/claims/fido", testMultiple}}, false},
+			{"namespaced, wrong case", map[string][]string{testAuthnAttr: {testNS + "FIDO", testMultiple}}, false},
+			{"namespace with a trailing path", map[string][]string{testAuthnAttr: {testNS + "fido/x", testMultiple}}, false},
+			{"bare multipleauthn still does not count", map[string][]string{testAuthnAttr: {testNS + "fido", "multipleauthn"}}, false},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {

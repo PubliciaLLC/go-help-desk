@@ -22,6 +22,7 @@ import (
 const (
 	ssoMethodsAttr = "http://schemas.microsoft.com/claims/authnmethodsreferences"
 	ssoMultiple    = "http://schemas.microsoft.com/claims/multipleauthn"
+	ssoMethodNS    = "http://schemas.microsoft.com/ws/2008/06/identity/authenticationmethod/"
 )
 
 func meStatus(t *testing.T, h *harness, cookies []*http.Cookie) int {
@@ -210,6 +211,13 @@ func TestSAMLComplete_PasskeyRequired(t *testing.T) {
 		{"fido alone", true, samlAttrs("fido"), "/login?sso_step=passkey_enroll", http.StatusForbidden},
 		{"entra fido with multipleauthn", true, samlAttrs("fido", ssoMultiple), "/", http.StatusOK},
 		{"entra hwk with multipleauthn", true, samlAttrs(ssoMultiple, "hwk"), "/", http.StatusOK},
+		// What Entra really sends (Microsoft Learn, "Single sign-on SAML protocol"):
+		// every method but multipleauthn under the authenticationmethod namespace.
+		{"namespaced fido with multipleauthn", true, samlAttrs(ssoMethodNS+"fido", ssoMultiple), "/", http.StatusOK},
+		{"namespaced hwk with multipleauthn", true, samlAttrs(ssoMethodNS+"hwk", ssoMultiple), "/", http.StatusOK},
+		{"the Learn FIDO2 sample, whole", true, samlAttrs(ssoMethodNS+"password", ssoMethodNS+"fido", ssoMultiple), "/", http.StatusOK},
+		{"namespaced fido alone", true, samlAttrs(ssoMethodNS + "fido"), "/login?sso_step=passkey_enroll", http.StatusForbidden},
+		{"namespaced phone sign-in (swk) is not a passkey", true, samlAttrs(ssoMethodNS+"swk", ssoMultiple), "/login?sso_step=passkey_enroll", http.StatusForbidden},
 		{"a role not listed goes straight in", false, nil, "/", http.StatusOK},
 	}
 	for _, tc := range cases {

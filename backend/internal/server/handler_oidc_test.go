@@ -50,6 +50,8 @@ type fakeOIDCClaims struct {
 	EmailVerifiedRaw any
 	// AZP is the authorized party claim, omitted when empty.
 	AZP string
+	// ACR is the authentication context class reference, omitted when empty.
+	ACR string
 }
 
 type fakeOIDC struct {
@@ -211,6 +213,9 @@ func (i *fakeOIDC) mint(t *testing.T, c fakeOIDCClaims) string {
 	}
 	if c.AMR != nil {
 		tok.Claims.(jwt.MapClaims)["amr"] = c.AMR
+	}
+	if c.ACR != "" {
+		tok.Claims.(jwt.MapClaims)["acr"] = c.ACR
 	}
 	if c.AuthTimeRaw != nil {
 		tok.Claims.(jwt.MapClaims)["auth_time"] = c.AuthTimeRaw

@@ -404,6 +404,22 @@ describe('MFA at the identity provider', () => {
     expect(put).not.toHaveBeenCalled()
   })
 
+  // Stage 4: the OIDC twin, its own setting in the same draft.
+  it('offers the OIDC profile beside, and saves it with the same page Save', async () => {
+    const put = vi.spyOn(api, 'put').mockResolvedValue({ data: undefined })
+    const patch = vi.spyOn(api, 'patch').mockResolvedValue({ data: undefined })
+    const { user } = await openPage()
+    const oidc = screen.getByLabelText('MFA claims from your OIDC provider') as HTMLSelectElement
+    expect(oidc.value).toBe('none')
+    expect(Array.from(oidc.options).map((o) => o.value)).toEqual(['none', 'standard', 'factors'])
+
+    await user.selectOptions(oidc, 'factors')
+    await user.click(pageSave())
+    await waitFor(() => expect(patch).toHaveBeenCalled())
+    expect(patch.mock.calls[0][1]).toEqual({ oidc_mfa_profile: 'factors' })
+    expect(put).not.toHaveBeenCalled()
+  })
+
   it('warns against a hard-coded MFA claim on the SAML and the OIDC sections', async () => {
     await openPage()
     const warnings = screen.getAllByText(/never configure your identity provider to send an MFA claim unconditionally/i)
