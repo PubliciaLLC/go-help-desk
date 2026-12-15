@@ -142,6 +142,7 @@ The table lists every envelope code: the status or statuses it is written under,
 | `icon_not_square` | `400` | (composed at run time) | (src: backend/internal/server/handler_site_icon.go#Server.handleUploadSiteIcon) |
 | `icon_too_large` | `400` | (composed at run time) | (src: backend/internal/server/handler_site_icon.go#Server.handleUploadSiteIcon) |
 | `icon_too_small` | `400` | (composed at run time) | (src: backend/internal/server/handler_site_icon.go#Server.handleUploadSiteIcon) |
+| `idempotency_key_reused` | `422` | this Idempotency-Key was already used for a different request | (src: backend/internal/server/doors.go#writeDoorError) |
 | `infected` | `422` | (composed at run time) | (src: backend/internal/server/handler_attachments.go#Server.scanUpload) |
 | `insufficient_scope` | `403` | (composed at run time) | (src: backend/internal/middleware/auth.go#RequireScope) (src: backend/internal/server/handler_tickets.go#writeFilterError) |
 | `internal_error` | `500` | an internal error occurred | 18 functions in 15 files, for example (src: backend/internal/middleware/actorlimit.go#ActorLimit) |
@@ -166,6 +167,7 @@ The table lists every envelope code: the status or statuses it is written under,
 | `invalid_form` | `400` | file too large or invalid multipart form | (src: backend/internal/server/handler_logo.go#Server.handleUploadLogo) (src: backend/internal/server/handler_site_icon.go#Server.handleUploadSiteIcon) |
 | `invalid_format` | `400` | (composed at run time) | (src: backend/internal/server/respond.go#handleError) |
 | `invalid_id` | `400` | invalid attachment id | 9 functions in 4 files, for example (src: backend/internal/server/handler_attachments.go#Server.handleRecheckAttachmentReputation) |
+| `invalid_idempotency_key` | `400` | Idempotency-Key must be 1 to 128 visible ASCII characters | (src: backend/internal/server/doors.go#writeDoorError) (src: backend/internal/server/handler_tickets.go#Server.handleCreateTicket) |
 | `invalid_image` | `400`, `422` | (composed at run time) | (src: backend/internal/server/handler_attachments.go#Server.storeUploadedAttachment) (src: backend/internal/server/handler_logo.go#Server.handleUploadLogo) (src: backend/internal/server/handler_site_icon.go#Server.handleUploadSiteIcon) |
 | `invalid_infected_handling` | `400` | infected attachment handling must be one of: refuse, quarantine | (src: backend/internal/server/handler_admin_settings.go#refuseChoice) (src: backend/internal/server/handler_admin_settings.go#choiceSettings) |
 | `invalid_limit` | `400` | (composed at run time) | (src: backend/internal/server/handler_tickets.go#refusePaging) |

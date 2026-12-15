@@ -57,7 +57,7 @@ describe('ReplyComposer with the editor', () => {
     await user.click(await screen.findByRole('button', { name: /greeting/i }))
     await waitFor(() => expect(document.querySelector('.md-editor strong')?.textContent).toBe('there'))
     await user.click(screen.getByRole('button', { name: 'Save entry' }))
-    expect(add).toHaveBeenCalledWith('t', 'Hello **there**', false, true)
+    expect(add).toHaveBeenCalledWith('t', 'Hello **there**', false, true, expect.any(String))
   })
 
   it('sends the reply as Markdown', async () => {
@@ -68,6 +68,6 @@ describe('ReplyComposer with the editor', () => {
     await user.click(screen.getByRole('button', { name: /switch to plain editor/i }))
     await user.type(screen.getByRole('textbox'), 'a **b**')
     await user.click(screen.getByRole('button', { name: 'Save entry' }))
-    expect(add).toHaveBeenCalledWith('t', 'a **b**', false, true)
+    expect(add).toHaveBeenCalledWith('t', 'a **b**', false, true, expect.any(String))
   })
 })

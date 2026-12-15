@@ -11,6 +11,7 @@ import {
   uploadAttachment,
 } from '@/api/tickets'
 import { extractError } from '@/api/client'
+import { saveError, useIdempotencyKey } from '@/lib/idempotencyKey'
 import { getSiteConfig } from '@/api/admin'
 import { getMe } from '@/api/auth'
 import { useAuthStore } from '@/store/auth'
@@ -136,6 +137,9 @@ export function NewTicketPage() {
   const [ccError, setCcError] = useState<{ index: number; message: string }>()
   const [submitting, setSubmitting] = useState(false)
   const [createdTicketId, setCreatedTicketId] = useState<string | null>(null)
+  // One key per ticket: a resubmit of the same form is a retry and the server
+  // returns the ticket the first one made; a changed form gets a new key.
+  const idem = useIdempotencyKey()
 
   // One set of endpoints for everybody. They answer according to who is
   // asking: active rows for a guest or a reporting user, the whole tree for
@@ -223,7 +227,7 @@ export function NewTicketPage() {
 
     setSubmitting(true)
     try {
-      const t = await createTicket({
+      const request = {
         ...who.fields,
         ...(isStaffOrAdmin && requester.mode !== 'me' && channel === 'phone'
           ? { source_channel: 'phone' as const }
@@ -236,7 +240,9 @@ export function NewTicketPage() {
         priority: isStaffOrAdmin ? priority : undefined,
         custom_fields: Object.keys(customFieldValues).length > 0 ? customFieldValues : undefined,
         cc: mayAddCopies(site, isStaffOrAdmin) && ccs.length > 0 ? ccs : undefined,
-      })
+      }
+      const t = await createTicket(request, idem.keyFor(request))
+      idem.renew()
 
       if (files.length === 0) {
         navigate({ to: '/tickets/$id', params: { id: t.id } })
@@ -272,7 +278,7 @@ export function NewTicketPage() {
     } catch (err) {
       const index = ccFieldIndex(err)
       if (index !== undefined) setCcError({ index, message: extractError(err) })
-      else setError(extractError(err))
+      else setError(saveError(err))
     } finally {
       setSubmitting(false)
     }

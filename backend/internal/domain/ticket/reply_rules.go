@@ -21,6 +21,9 @@ type ReplyRequest struct {
 	// NotifyCustomer is the raw "notify_customer" member: nil when the request
 	// did not send one, which is true. False is a silent reply, which is staff's.
 	NotifyCustomer *bool
+	// Key is the Idempotency-Key the surface read, with the hash of this request,
+	// nil when the request carried none.
+	Key *RequestKey
 }
 
 // ShapedReply is a request after ShapeReply: what was asked for (Request), whether
@@ -37,6 +40,9 @@ type ShapedReply struct {
 type ReplyResult struct {
 	Reply    any
 	Warnings []Warning
+	// Replayed says the answer is the reply an earlier request with the same
+	// Idempotency-Key made, read now.
+	Replayed bool
 }
 
 // MarshalJSON writes the reply's own keys with "warnings" among them, when there

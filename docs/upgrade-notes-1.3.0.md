@@ -295,9 +295,9 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - **Refused (`400 unknown_field`), because ignoring them hid a mistake:** an unknown email-preference switch on `PATCH /me/email-preferences`; recipient fields (`to`, `recipient`, `email`) on the email-template test send; `theme` on an administrator's `PATCH /admin/users/{id}` (a person's own choice); any key but `theme` on `PATCH /me/appearance`; `revoke_api_keys` on a person's own `PATCH /me/password` (it belongs to the administrator's reset); `expires_at` on `POST /admin/oauth-clients` (a client has no expiry).
 - **Still accepted and ignored** (declared so a form or documented behaviour does not become a `400`): the signup form's `password` and `display_name`; the guest create form's `priority`, `type_id` and `item_id` (where the catalogue rules do not read them) and the guest reply's `internal`; a `category_id` in the body of `PATCH /admin/categories/{id}/types/{typeId}` and a `type_id` in the body of the matching item `PATCH`.
 - An empty body is `400 bad_request` ("a JSON body is required") except on three routes that read it as `{}`: `PATCH /tickets/{id}`, `POST /tickets/{id}/resolve` and `POST /guest/resend`. Duplicate keys are not detected (the last wins), and keys match declared fields without regard to case; the settings and custom-field-values maps keep their keys exact.
-- **Not done, deliberately:** no `ETag`/`If-Match` on `PATCH` and no idempotency key on creates.
+- **Not done, deliberately:** no `ETag`/`If-Match` on `PATCH`. The idempotency key on creates is done for ticket create and reply: see *Safe retries*, below.
 
-#### Migrations in this release (000072 to 000085)
+#### Migrations in this release (000072 to 000087)
 
 - **000072 `api_keys_owner_cleanup`**: deletes keys of deleted, disabled and requester owners and writes the audit rows (above). **Irreversible**; the `down` does nothing.
 - **000073 `pending_registration_token_hash`**: signup links are hashed. The up adds `token_hash` and relaxes the old `token` column. **The down deletes every pending signup made since the upgrade** (the old column cannot hold them), so those people sign up again; accounts already verified are not affected. **Stop every 1.2 replica before migrating:** a 1.2 process cannot read a pending signup written by 1.3.0 (its `token` is NULL) and its links do not open 1.3.0 rows.
@@ -315,7 +315,6 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - **000080 `retired_beta_keys`**: deletes the settings rows for `attachment_vt_lookup`, `attachment_vt_api_key`, `attachment_reputation_provider` and `attachment_reputation_api_key`, sealed or plaintext. These four keys were retired inside the 1.3.0 beta and never shipped, so nothing live is lost: 1.2.0 never read them and no release reads them. The `down` does nothing; a deleted value is not restored.
 
 - **000081 `group_archive`**: adds `groups.active` (every existing group is active, no rewrite) and makes `tickets.assignee_group_id` `ON DELETE RESTRICT`, so the database refuses to delete a group a ticket holds. The constraint is re-created under lock, which checks every ticket once at start-up: seconds on a large table. The down puts `ON DELETE SET NULL` back and drops `groups.active`, so **every archived group is active again** and can be routed to. Group audit entries already written stay in `audit_log`.
-
 - **000082 `cti_levels_on_upgrade`**: on an upgraded install (a person exists), stores `users_show_items`, `guests_show_types` and `guests_show_items` as on, so requesters keep the Item and guests the type and item lists as 1.2 served them. A fresh install stores nothing (off). A value already saved is kept. The down does nothing.
 
 - **000083 `custom_field_staff_only`**: adds `custom_field_defs.staff_only` (default false; no rewrite). **The down refuses while any field is staff only**, and says so; see *Custom Fields: Staff-Only Fields (#603)* and step 0 of the rollback.
@@ -324,7 +323,9 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 
 - **000085 `custom_field_required_to_resolve`**: adds `custom_field_assignments.required_to_resolve` (default false; no rewrite). The down drops it and does not refuse.
 
-**The newest migration in 1.3.0 is 000085** (the startup log says `database migrated from 21 to 85`). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
+- **000087 `idempotency_keys`**: one new table, `idempotency_keys` (account, route or tool, key, a SHA-256 of the request, the ticket and the reply), for *Safe retries*, below. It is empty until a client sends an `Idempotency-Key`, has no foreign keys, and takes no lock on an existing table. The down drops it, which forgets every key: a retry of a request sent before that is no longer recognised, and makes a second ticket or reply.
+
+**The newest migration in 1.3.0 is 000087** (the startup log says `database migrated from 21 to 87`). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
 
 ### One set of rules for the web, the API and MCP
 
@@ -897,6 +898,18 @@ What you will notice: a code used once cannot be used again within its 30-second
 - **MCP `create_ticket` takes `reporter_email` too** (with `guest_name`, required, and `guest_phone`), by the same code as REST: an account if the address has one, otherwise a guest ticket, with the same 40-an-hour budget (one budget per staff member across REST and MCP), the same mail and the same actor. `reporter_user_id` still works.
 
 What to check: an API key that files tickets does not need `users:read` to use `reporter_user_id` or `reporter_email`, and cannot use the lookup at all.
+
+### Safe retries: `Idempotency-Key` on ticket create and reply (new)
+
+`POST /api/v1/tickets` and `POST /api/v1/tickets/{id}/replies` accept an optional `Idempotency-Key` header, and MCP's `create_ticket` and `add_reply` an optional `idempotency_key` argument. Send a new random value (a UUID) with each new ticket or reply, and the same value when you retry it. A retry within 24 hours returns what the first request made, with `Idempotent-Replayed: true` (MCP: `"replayed": true`), and files, mails and announces nothing. The same key with a different body is `422 idempotency_key_reused`; a malformed key (empty, over 128 characters, not visible ASCII, or sent twice) is `400 invalid_idempotency_key`. This is the safe answer to `500 outcome_unknown`: after it, send the same request with the same key and you get what was saved, or it is saved once.
+
+- A key belongs to the account the request acts as and to the route or tool, so a browser session, an API key and an OAuth client of one account share it, and REST and MCP do not.
+- Requests without the header are unchanged. The guest form and the guest link take no key.
+- **After `outcome_unknown`, check the ticket.** What the key protects is the ticket or the reply. A ticket's custom field values and its SLA clock are written just after the ticket is saved, so if the first request was saved but never got that far (the commit's outcome was unknown, or the connection or the server was lost in between), the retry returns that ticket with `201` and does not add them: not even a required custom field value. The answer does not say so (it carries no custom field members), so open the ticket and enter what is missing. A create that was answered `500` naming its tracking number because its custom field values failed to save is the same case.
+- **Copies on a create (REST).** A create that carries copy recipients (`cc`) is refused while copy recipients are off before its key is read, as any such request is. A retry sent after the switch was turned off therefore gets that refusal and not the ticket; the ticket exists. MCP does not read the switch ahead of the key and replays.
+- **Replaying a reply.** The retry of a reply the caller may no longer read (an internal note, for someone who is no longer staff) or that has gone is `404 not_found`, as a create replay is for a ticket the caller can no longer open.
+- A replay counts against the account's write budget like any write, and spends no on-behalf or copy unit. The web app sends a key on the new-ticket form and the reply box, so a double click or a retry after "We could not confirm this was saved" does not file twice; the guest form and the guest link page send none.
+- Migration 000087 adds the `idempotency_keys` table; keys older than 24 hours are removed hourly.
 
 ### Tickets Record How They Arrived (#130)
 
@@ -1814,8 +1827,8 @@ Changing a ticket's category (`PATCH /tickets/{id}` with `category_id`, or the c
 
 The server now says what it did to the schema, once, at startup, before it opens the port:
 
-- `database migrated from 21 to 85`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
-- `database schema at 85, no migrations needed`: an ordinary restart.
+- `database migrated from 21 to 87`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
+- `database schema at 87, no migrations needed`: an ordinary restart.
 
 The line carries `from` and `to` fields as well. Use it to check that an upgrade ran before you look anywhere else. Migrations still run on their own, before the server accepts traffic, and a failed one still stops the start with `running migrations: ...`.
 
@@ -1850,6 +1863,8 @@ The ones these notes describe: 000038 (webhook ticket filter column), 000039 (re
 **Migration 000081 `group_archive`** adds `groups.active` and makes `tickets.assignee_group_id` `ON DELETE RESTRICT`. The down puts `ON DELETE SET NULL` back and drops the column: the archive state is lost, so **every archived group is active again** and can be routed to; group audit entries already written stay in `audit_log`.
 
 **Migration 000082 `cti_levels_on_upgrade`** stores the three #711 switches as on for an upgraded install; its down does nothing.
+
+**Migration 000087 `idempotency_keys`** adds the table of Idempotency-Keys (*Safe retries*). The down drops it: the keys are forgotten, so a client that retries a request sent before the downgrade gets a second ticket or reply, as under 1.2.0, which has no keys.
 
 A database that ran a 1.3.0 beta build containing `000046` before `000043` to `000045` were merged would skip them: see *Ticket Followers (#441)*.
 
@@ -1901,6 +1916,7 @@ Each `down` migration undoes its `up`. These are dropped or deleted, and cannot 
 - **Audit provenance** (000075): `audit_log.via`, `credential_kind` and `credential_id`, their three constraints and `audit_log_credential_idx` are dropped. **Every entry's door and credential is lost for good**, those written under 1.3.0 included: the Audit Log shows no "via" chip and no Door filter result, and re-upgrading does not bring them back (the entries carry nothing to rebuild them from). The entries themselves, their actors and their diffs stay.
 - **MCP connections** (000076): `oauth_public_clients`, `oauth_grants`, `oauth_authorization_requests` and `oauth_tokens` are dropped, and so are `users.session_epoch` and `sessions.account_epoch`. Before the columns go, every session whose epoch is not its account's is deleted: those are sessions a recovery ended (a password or MFA reset, a disable, sign out everywhere) that only the epoch kept dead, and 1.2.0, which has no epoch, would load them again. **Every connection ends** (each assistant answers `401` and must be connected again from its app, after you upgrade again), every app that registered itself is forgotten, and every pending approval is lost. The two settings rows stay, and 1.2.0 never reads them. Audit entries about connections stay in `audit_log`.
 - **Group archive state** (000081): `groups.active` is dropped, so every archived group is active again and can be given tickets and routed to, and the database again sets a group to empty on a ticket when the group is deleted (`ON DELETE SET NULL`). Group audit entries stay in `audit_log`.
+- **Idempotency keys** (000087): the table `idempotency_keys` is dropped, so every key is forgotten. Nothing else is stored in it, and 1.2.0 has no keys; after you upgrade again clients start with none.
 - **Used SAML hand-over cookies** (000035): the table `spent_saml_handovers` is dropped. It holds only short-lived replay-protection rows, and 1.2.0 does not make those cookies single-use.
 - **Rate-limit counters** (000063): the table `rate_limit_counters` is dropped, so every limit starts again with a full budget. Nothing else is stored in it, and 1.2.0 counts in memory.
 - **Ticket list indexes** (000060, 000061): the four indexes `tickets_updated_at_idx`, `tickets_guest_name_trgm_idx`, `tickets_guest_email_trgm_idx` and `tickets_type_id_idx` are dropped. Nothing is lost, and 1.2.0 has no query that uses them; upgrading again recreates them.
@@ -2016,4 +2032,4 @@ cd docker
 
 6. **Check it.** Sign in as an administrator, open a few tickets, and download an attachment. `SELECT version, dirty FROM schema_migrations` should say `21 | f`. `docker compose port db 5432` should say `127.0.0.1:5432`.
 
-To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 4, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 85`).
+To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 4, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 87`).

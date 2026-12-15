@@ -258,7 +258,7 @@ func TestParseArgs_SearchRepliesIsAnArgumentIncludeInternalIsNot(t *testing.T) {
 func (d *doorSpy) CreateTicket(_ context.Context, v viewer.Viewer, req ticket.CreateRequest) (ticket.CreatedTicket, error) {
 	d.created++
 	d.viewer, d.createReq = v, req
-	return ticket.CreatedTicket{Ticket: map[string]any{"id": "x"}}, d.err
+	return ticket.CreatedTicket{Ticket: map[string]any{"id": "x"}, Replayed: d.replayed}, d.err
 }
 
 var _ = errors.New
