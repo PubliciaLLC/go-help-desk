@@ -816,6 +816,9 @@ export interface FieldDef {
   // administrators (#603). Sent only when true, and never to a requester, who is
   // not given a staff-only field at all.
   staff_only?: boolean
+  // Staff change a value until its ticket is first resolved, administrators only
+  // from then on (#603). Staff and administrators only; sent only when true.
+  locked_once_resolved?: boolean
   // How many places the field is attached to. GET /admin/custom-fields only:
   // a POST or PATCH response does not carry it.
   place_count?: number
@@ -898,6 +901,8 @@ export interface TicketFieldValue {
   // The value's field is staff only (#603). Staff and administrators only; true
   // or absent.
   staff_only?: boolean
+  // The value's field is locked once resolved (#603). Staff and administrators only.
+  locked_once_resolved?: boolean
   updated_at?: string
 }
 

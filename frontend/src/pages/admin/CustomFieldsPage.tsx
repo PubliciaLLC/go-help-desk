@@ -173,7 +173,7 @@ function optionErrors(draft: OptionsDraft, retired: string[], attempted: boolean
 }
 
 // What makes two copies of a definition the same, for the parts the Details form edits.
-const definitionKey = (d: FieldDef) => JSON.stringify([d.name, d.field_type, d.options, d.retired_options, d.max_length ?? null, d.staff_only ?? false])
+const definitionKey = (d: FieldDef) => JSON.stringify([d.name, d.field_type, d.options, d.retired_options, d.max_length ?? null, d.staff_only ?? false, d.locked_once_resolved ?? false])
 
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((v, i) => v === b[i])
 
@@ -363,6 +363,25 @@ function WhoSeesField({
   )
 }
 
+// Locked once resolved (#603): the field's own rule about who may change a value
+// after the ticket is first resolved. Not part of Who sees it: it hides nothing
+// from anyone, and a requester never edits a value after filing either way.
+function LockedField({ locked, onChange }: { locked: boolean; onChange: (locked: boolean) => void }) {
+  const id = useId()
+  return (
+    <div className="space-y-1">
+      <label className={`${CHECK_LABEL} pointer-coarse:justify-start`}>
+        <input type="checkbox" checked={locked} aria-describedby={`${id}-hint`} onChange={(e) => onChange(e.target.checked)} />
+        Locked once resolved
+      </label>
+      <p id={`${id}-hint`} className="text-xs text-fg-faint">
+        Staff can change the value until the ticket is first resolved. After the ticket is first resolved, only an
+        administrator can change it, and the change is audited. A requester never changes a value after filing.
+      </p>
+    </div>
+  )
+}
+
 // ── Details ───────────────────────────────────────────────────────────────────
 
 function FieldDetails({
@@ -387,6 +406,7 @@ function FieldDetails({
   const initialMax = def.max_length != null ? String(def.max_length) : ''
   const [maxText, setMaxText] = useState(initialMax)
   const [staffOnly, setStaffOnly] = useState(def.staff_only ?? false)
+  const [locked, setLocked] = useState(def.locked_once_resolved ?? false)
   const [confirmWiden, setConfirmWiden] = useState(false)
   const [attempted, setAttempted] = useState(false)
   const [error, setError] = useState('')
@@ -420,6 +440,7 @@ function FieldDetails({
     patch.max_length = maxParsed.value
   }
   if (staffOnly !== (def.staff_only ?? false)) patch.staff_only = staffOnly
+  if (locked !== (def.locked_once_resolved ?? false)) patch.locked_once_resolved = locked
   const dirty = Object.keys(patch).length > 0 || (maxChanged && !maxParsed.ok)
   // Showing requesters what staff wrote asks first, with how many tickets it covers.
   const widening = def.staff_only === true && !staffOnly && (usage?.tickets_with_value ?? 0) > 0
@@ -520,6 +541,7 @@ function FieldDetails({
       {type === 'select' && <OptionsEditor draft={draft} usage={usage} attempted={attempted} persisted showRetired={showRetired} onShowRetired={onShowRetired} />}
 
       <WhoSeesField staffOnly={staffOnly} onChange={setStaffOnly} offeredToGuestsAt={offeredToGuestsAt} />
+      <LockedField locked={locked} onChange={setLocked} />
 
       {attempted && !name.trim() && <p role="alert" className="text-sm text-danger-fg">A field needs a name.</p>}
       {error && <p role="alert" className="text-sm text-danger-fg wrap-anywhere">{error}</p>}
@@ -978,6 +1000,7 @@ function FieldRow({
             <span className={`min-w-0 text-sm font-medium wrap-anywhere sm:flex-1 ${def.active ? 'text-fg' : 'text-fg-faint'}`}>
               {def.name}
               {def.staff_only && <Badge variant="secondary" className="ml-2">Staff only</Badge>}
+              {def.locked_once_resolved && <Badge variant="secondary" className="ml-2">Locked</Badge>}
             </span>
             <span className="flex flex-wrap items-center gap-x-1 text-xs text-fg-faint sm:gap-x-4">
               <span className="sm:w-20">{typeLabel(def.field_type)}</span>
@@ -1078,6 +1101,7 @@ function CreateForm({
   const draft = useOptionsDraft([], [])
   const [maxText, setMaxText] = useState('')
   const [staffOnly, setStaffOnly] = useState(false)
+  const [locked, setLocked] = useState(false)
   const [attempted, setAttempted] = useState(false)
 
   const maxParsed = parseMaxLength(maxText, type)
@@ -1094,6 +1118,7 @@ function CreateForm({
       ...(hasOwnLimit(type) && maxParsed.ok && maxParsed.value !== null ? { max_length: maxParsed.value } : {}),
       // Only when chosen: a new field is for the requester and staff.
       ...(staffOnly ? { staff_only: true } : {}),
+      ...(locked ? { locked_once_resolved: true } : {}),
       sort_order: defs.reduce((max, d) => Math.max(max, d.sort_order), 0) + 1,
     }),
     onSuccess: onCreated,
@@ -1143,6 +1168,7 @@ function CreateForm({
       <MaxLengthField type={type} text={maxText} onChange={setMaxText} attempted={attempted} />
       {type === 'select' && <OptionsEditor draft={draft} usage={undefined} attempted={attempted} persisted={false} />}
       <WhoSeesField staffOnly={staffOnly} onChange={setStaffOnly} offeredToGuestsAt={[]} />
+      <LockedField locked={locked} onChange={setLocked} />
       {createMutation.isError && <p role="alert" className="text-sm text-danger-fg">{extractError(createMutation.error)}</p>}
       <div className="flex gap-2">
         <Button className={BTN_TOUCH} onClick={submit} disabled={!name.trim() || createMutation.isPending}>

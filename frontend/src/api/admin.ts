@@ -654,6 +654,8 @@ export async function createFieldDef(input: {
   max_length?: number
   // Keep the field from everyone but staff (#603). Sent only when chosen.
   staff_only?: boolean
+  // Staff edit it until the ticket is first resolved, administrators only after (#603). Sent only when chosen.
+  locked_once_resolved?: boolean
 }): Promise<FieldDef> {
   const res = await api.post<FieldDef>('/admin/custom-fields', input)
   return res.data
@@ -661,7 +663,7 @@ export async function createFieldDef(input: {
 
 export async function updateFieldDef(
   id: string,
-  patch: Partial<Pick<FieldDef, 'name' | 'field_type' | 'options' | 'retired_options' | 'sort_order' | 'active' | 'staff_only'>> & {
+  patch: Partial<Pick<FieldDef, 'name' | 'field_type' | 'options' | 'retired_options' | 'sort_order' | 'active' | 'staff_only' | 'locked_once_resolved'>> & {
     // A number sets the field's own limit, null removes it.
     max_length?: number | null
   }
