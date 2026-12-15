@@ -115,6 +115,10 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
   // somebody served different metadata for the same URL.
   const samlRefresh = data?.saml_metadata_refresh
 
+  // OIDC: a stored http issuer, and a stored redirect URL that is not BASE_URL's.
+  const oidcIssuerHTTP = data?.oidc_issuer_http
+  const oidcRedirect = data?.oidc_redirect_url_differs
+
   // "Require SAML for staff and users" is on and SAML is not loaded: staff and
   // users cannot sign in. Present only while that is true.
   const samlRequired = data?.saml_required_not_loaded
@@ -404,6 +408,45 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
             If your identity provider offers a metadata URL, switch to it under System → Authentication → SAML: it is re-read every
             hour, so a new certificate arrives by itself. If you pasted the metadata, download the current metadata
             from your identity provider and paste it again.
+          </p>
+        </>
+      ),
+    })
+  }
+  if (oidcIssuerHTTP) {
+    const title = 'The OIDC issuer URL is not https'
+    notices.push({
+      id: 'oidc-issuer-http',
+      severity: 'config',
+      signature: oidcIssuerHTTP.problem,
+      title,
+      body: (
+        <>
+          <p className="font-semibold">{title}</p>
+          <p className="mt-1">
+            Sign-in still works, but the discovery document, the client secret and the sign-in code travel
+            in the clear, and anyone on that path can change where they go. Switch to the https address of
+            your identity provider under System → Authentication → OIDC.
+          </p>
+        </>
+      ),
+    })
+  }
+  if (oidcRedirect) {
+    const title = 'The OIDC redirect URL is not this instance\'s address'
+    notices.push({
+      id: 'oidc-redirect-url',
+      severity: 'config',
+      signature: `${oidcRedirect.stored}|${oidcRedirect.expected}`,
+      title,
+      body: (
+        <>
+          <p className="font-semibold">{title}</p>
+          <p className="mt-1 [overflow-wrap:anywhere]">
+            A redirect URL was saved with the OIDC settings: <code className={CODE}>{oidcRedirect.stored}</code>.
+            This instance&apos;s address gives <code className={CODE}>{oidcRedirect.expected}</code>. If the
+            instance moved, sign-in sends people back to the old address. Register the new one at your
+            identity provider.
           </p>
         </>
       ),

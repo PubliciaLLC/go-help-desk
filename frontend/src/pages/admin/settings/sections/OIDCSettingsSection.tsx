@@ -91,6 +91,13 @@ function OIDCSection() {
         )}
       </div>
 
+      {configured && enabled && oidc?.live === false && (
+        <p role="status" className="text-sm text-warning-fg">
+          The saved configuration is not running: the identity provider did not answer, so nobody can
+          sign in with OIDC. It is tried again every hour, and again when you save.
+        </p>
+      )}
+
       <div className="space-y-1">
         <label className="block text-sm font-medium text-fg-soft">
           Enable OIDC login
@@ -109,7 +116,11 @@ function OIDCSection() {
           className="max-w-lg font-mono text-sm"
         />
         <p className="text-xs text-fg-faint">
-          The OpenID Connect issuer URL for your identity provider.
+          The OpenID Connect issuer URL for your identity provider. It must be https: its discovery
+          document tells Go Help Desk where to send the client secret and the sign-in code, and a save
+          is refused when that document cannot be loaded or names an endpoint that is not https. For a
+          provider whose certificate comes from a private CA, add that CA to the server&apos;s trust
+          store (for example with SSL_CERT_FILE).
         </p>
       </div>
 
