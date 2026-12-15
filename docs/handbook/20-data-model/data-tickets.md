@@ -34,7 +34,7 @@ aliases: [ticket tables, ticket schema]
 ---
 # Data model: tickets
 
-The ten tables that hold a ticket and everything kept against it: the ticket row itself, its
+The eleven tables that hold a ticket and everything kept against it: the ticket row itself, its
 replies, its status history, the status list, its links to other tickets, its followers, its
 tags (the `tags` table and the `ticket_tags` join), and its copied recipients (`ticket_ccs` and
 `ticket_cc_optouts`, added by `000079`). The tickets feature owns them; the
@@ -74,7 +74,7 @@ as stated in `000001`, `000008` and `000079`. (src: backend/internal/database/mi
 
 ## Scope
 
-In: the ten tables, the `ticket_seq` sequence, the one trigger on a reply, and the search
+In: the eleven tables, the `ticket_seq` sequence, the one trigger on a reply, and the search
 columns on `tickets` and `ticket_replies`. The lifecycle rules are stated here only where the
 schema or the status tables hold the state; the full rule set is in [[ticket-lifecycle]].
 Out: the other groups' tables, the search indexes as a whole ([[search-and-indexes]]), the
@@ -556,9 +556,36 @@ clears the row. (src: backend/internal/database/migrations/000079_ticket_ccs.up.
 - **Enforced only by the application**: which removals write a row (only the copy's own removal), and the rule that a staff add clears it.
 - **Used by**: [[copy-recipients]] (planned).
 
+## idempotency_keys
+
+One row is the Idempotency-Key of a ticket create or reply that committed: the account it acted
+as, the door it came by, the key, a SHA-256 of the request and the ticket (and reply) it made.
+The row is written as the first statement of the change's own transaction, so it exists exactly
+when the ticket or reply does; a later request with the same key and request is answered with
+what the row points at. Rows are kept at least 24 hours and swept hourly. Migration 000082.
+
+| Column | Type | Null | Default | Constraints | Since migration |
+|---|---|---|---|---|---|
+| `user_id` | `uuid` | no | none | part of primary key; no foreign key | 000082 |
+| `scope` | `text` | no | none | part of primary key: `tickets.create`, `tickets.reply`, `mcp.create_ticket` or `mcp.add_reply` | 000082 |
+| `key` | `text` | no | none | CHECK 1 to 128 characters; part of primary key | 000082 |
+| `request_hash` | `bytea` | no | none | CHECK 32 bytes | 000082 |
+| `ticket_id` | `uuid` | no | none | none: no foreign key | 000082 |
+| `reply_id` | `uuid` | yes | none | none: set for a reply, null for a create | 000082 |
+| `created_at` | `timestamptz` | no | `now()` | none | 000082 |
+
+- **Primary key**: `(user_id, scope, key)`.
+- **Indexes**: the primary key, and `idempotency_keys_created_at` on `created_at`, which the sweep reads.
+- **Foreign keys**: none, on purpose. A key to `users` would take a share lock on the account row at insert, which joins the lock cycle the last-administrator guards close; a key to `tickets` could not be satisfied, because the key is written before the ticket row.
+- **Writers**: `ticketstore.Store.ClaimIdempotencyKey` (`INSERT ... ON CONFLICT DO NOTHING`, from `Service.create` and `Service.addReply`); `Store.DeleteExpiredIdempotencyKeys` (the hourly sweep, batches of 5,000 with `SKIP LOCKED`).
+- **Readers**: `Store.GetIdempotencyKey`, from the create and reply doors (`Server.lookupKey`).
+- **Lifecycle**: inserted with the ticket or reply, deleted by the hourly sweep once older than 24 hours.
+- **Enforced by the database**: one row per account, door and key; the length checks.
+- **Enforced only by the application**: that the row commits with the ticket or reply, that the same key with another request is refused, and the 24 hours.
+
 ## Rebuild notes for this group
 
-- The ten tables, the sequence and the trigger above are the whole group. Recreate them in
+- The eleven tables, the sequence and the trigger above are the whole group. Recreate them in
   the order of the migrations: `statuses` and `tickets` before `ticket_replies`, and the
   composite `(category_id, type_id)` key on `types` before `tickets`. `ticket_ccs` comes after
   `tickets` and `users`; `ticket_replies.cc_id` and `attachments.cc_id` come after `ticket_ccs`.

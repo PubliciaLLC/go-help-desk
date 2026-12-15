@@ -6843,7 +6843,7 @@ Inside `/api/v1`, `POST /connect/request` and `POST /connect/deny` (the consent 
 **Unknown settings keys.** `PATCH /admin/settings` accepts only the keys declared as `Key*` constants in `internal/domain/admin/settings.go` (`admin.KnownKeys()`, held equal to the constants by a test, with further tests that every key the settings pages send and every key a migration seeds is in it). A body with any other key is refused whole with `400 unknown_setting` naming the first such key (sorted), and nothing is written, the valid keys beside it included. A key ending in `_set` keeps its own `400 readonly_setting`. Before 1.3.0 any key was stored, so a typo answered 204 and changed nothing (#421).
 **A NUL in a setting.** A value that holds a NUL in any string, a list element or an object key included, or a string that is not UTF-8 or holds a lone surrogate escape, is refused with `400 bad_request` naming the key, after every other check and before anything is written, the valid keys beside it included: the column is `jsonb`, which cannot hold these. The raw bytes are checked for the last two, since the decoder has already replaced them with U+FFFD. Secret keys are refused the same way. The other administrator writes store such a string with U+FFFD in place of the bad bytes (`201`, or `200` on `PUT /admin/oidc`) and are not refused. `PUT /admin/oidc` refuses one in `issuer_url`, `client_id` or `client_secret` before it saves anything.
 
-**Errors and limits worth knowing.** A handler panic answers the standard `500 internal_error` JSON envelope (logged with the request id and stack, never echoed), not an empty body. A `429 rate_limited` from a counted window carries `Retry-After` as the whole seconds *left in the refused key's own window* (rounded up, at least 1, at most the window's length: 60 for sign-in, signup and the guest forms); the per-account MFA lock keeps its fixed length. `POST /tickets/{id}/resolve` takes an optional body: empty resolves with no notes, malformed JSON is `400`. `POST /guest/resend` accepts an empty body as `{}`. The passkey finish routes read at most 64 KiB (`413 too_large`) and answer a fault writing the session as `500`, not `400 no_challenge`. `POST /me/mfa/enroll/confirm` answers a wrong code or an unstarted enrolment as `400 invalid_code` and a storage fault as `500` (`user.ErrMFAInvalidCode`, `user.ErrMFANotStarted`). A 405 on `/tickets` names its methods in `Allow` as one line per method (chi's behaviour); read every line (#421). Every HTTP-level refusal under `/api/` and `/mcp`, the authentication middleware's and the router's included, is the same JSON envelope served as `application/json` (a JSON-RPC error inside a `200` from an MCP tool is MCP's own shape and is not this): an unknown path is `404 no_such_route` (`not_found` is kept for a thing that was named and is not there, so a client may read it as "already gone"), a wrong method `405 method_not_allowed`, a JSON body over 1 MiB `413 request_too_large`, and a JSON body sent under another `Content-Type` `415 unsupported_media_type` (see API hardening → One request policy). The exceptions are listed there too (One error shape). A ticket change (a ticket, reply, copy, follow-up or attachment) whose COMMIT failed may have been saved: it is answered `500 outcome_unknown` with "the change may have been saved; check before trying again" (MCP: "<op>: the change may have been saved; check before trying again"), so a person or a client looks before repeating it. No route takes an idempotency key yet (see C-12). A NUL in a name, description, option, colour or body that an administrator writes for a category, type, item, group, custom field, SLA policy, status or canned response is `400 bad_request` before anything is written (Postgres cannot store the character).
+**Errors and limits worth knowing.** A handler panic answers the standard `500 internal_error` JSON envelope (logged with the request id and stack, never echoed), not an empty body. A `429 rate_limited` from a counted window carries `Retry-After` as the whole seconds *left in the refused key's own window* (rounded up, at least 1, at most the window's length: 60 for sign-in, signup and the guest forms); the per-account MFA lock keeps its fixed length. `POST /tickets/{id}/resolve` takes an optional body: empty resolves with no notes, malformed JSON is `400`. `POST /guest/resend` accepts an empty body as `{}`. The passkey finish routes read at most 64 KiB (`413 too_large`) and answer a fault writing the session as `500`, not `400 no_challenge`. `POST /me/mfa/enroll/confirm` answers a wrong code or an unstarted enrolment as `400 invalid_code` and a storage fault as `500` (`user.ErrMFAInvalidCode`, `user.ErrMFANotStarted`). A 405 on `/tickets` names its methods in `Allow` as one line per method (chi's behaviour); read every line (#421). Every HTTP-level refusal under `/api/` and `/mcp`, the authentication middleware's and the router's included, is the same JSON envelope served as `application/json` (a JSON-RPC error inside a `200` from an MCP tool is MCP's own shape and is not this): an unknown path is `404 no_such_route` (`not_found` is kept for a thing that was named and is not there, so a client may read it as "already gone"), a wrong method `405 method_not_allowed`, a JSON body over 1 MiB `413 request_too_large`, and a JSON body sent under another `Content-Type` `415 unsupported_media_type` (see API hardening → One request policy). The exceptions are listed there too (One error shape). A ticket change (a ticket, reply, copy, follow-up or attachment) whose COMMIT failed may have been saved: it is answered `500 outcome_unknown` with "the change may have been saved; check before trying again" (MCP: "<op>: the change may have been saved; check before trying again"), so a person or a client looks before repeating it. `POST /tickets` and `POST /tickets/{id}/replies` take an `Idempotency-Key`, and MCP's `create_ticket` and `add_reply` an `idempotency_key`: a retry with the same key is safe after `outcome_unknown` (see *Idempotency-Key (1.3.0)*). A NUL in a name, description, option, colour or body that an administrator writes for a category, type, item, group, custom field, SLA policy, status or canned response is `400 bad_request` before anything is written (Postgres cannot store the character).
 
 **Settings dump and choice-list settings.** Six settings take one value from a fixed list: `closed_reopen_policy`, `audit_mask_requester_names`, `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling` and `attachment_reputation_refresh`. `PATCH /admin/settings` refuses any other value, `null` and a non-string included. `GET /admin/settings` reports each one as the value in force, not the stored bytes. A stored value the `PATCH` would refuse (only a direct database edit can put one there) is reported as what the server does with it instead: `off`, `everywhere`, `refuse`, `refuse` and `biweekly` respectively. The exception is `attachment_scan_policy`, which is reported as unset, because an unrecognised scan policy follows the scanner address exactly as an unset one does. Echoing the stored value made every save on every tab fail until someone changed that one dropdown, because the settings page sent every setting on each save ([#383](https://github.com/PubliciaLLC/go-help-desk/issues/383)). The page now sends only the settings the operator changed ([#394](https://github.com/PubliciaLLC/go-help-desk/issues/394)), so a damaged value of any kind blocks only a save that changes it. The dump still reports the value in force, for clients that send it back whole. An unset setting stays absent from the dump. A machine credential is also not shown the session-only rows (`SessionRead` in the settings table): the SAML and OIDC configuration, the two secret flags included, so the dump is no wider for a key than the dedicated SSO routes.
 
@@ -7735,14 +7735,11 @@ longer write "invalid JSON" for every kind of failure:
   "n of N", the group member picker reads every page of staff and administrators,
   and the dashboard's By Client list reads `role=user` 50 at a time with a "Show
   more clients" button.
-- **Not done, deliberately (C-12):** no `ETag`/`If-Match` on `PATCH` and no
-  idempotency key on creates. Both need a version or key on every resource and
-  a client that sends it; no lost update or duplicate create has been reported,
-  and the narrow writers already refuse the races that matter. Revisit with v2's
-  plugin API. Recorded as a follow-up: an `Idempotency-Key` on the create and reply
-  routes, stored with a unique index in the change's own transaction, is the fix for
-  the client retry, the double click, the proxy retry and the unknown commit. Until
-  it exists, a ticket change whose COMMIT outcome is unknown is answered `500 outcome_unknown`.
+- **Not done, deliberately (C-12):** no `ETag`/`If-Match` on `PATCH`. It needs a
+  version on every resource and a client that sends it; no lost update has been
+  reported, and the narrow writers already refuse the races that matter. Revisit
+  with v2's plugin API. The idempotency key on creates that C-12 also deferred is
+  done for ticket create and reply: see *Idempotency-Key (1.3.0)*.
 
 **3. One error shape (C-11).** `{"error":{"code","message"}}` as
 `application/json` for every HTTP-level refusal. The authentication middleware
@@ -7805,6 +7802,70 @@ an SSO proxy that passes its header on) makes the browser send `Authorization:
 Basic …` on every request, and the session must still count. The guest link's
 `Authorization: Guest …` is read only on guest routes, which never read the
 session.
+
+#### Idempotency-Key (1.3.0)
+
+A client that sent a ticket or a reply and did not hear back (a timeout, a dropped
+connection, a proxy that retried, a double click, `500 outcome_unknown`) cannot tell
+whether it was saved. A key makes the retry safe.
+
+- **Where.** `POST /api/v1/tickets` and `POST /api/v1/tickets/{id}/replies` read
+  the `Idempotency-Key` header. MCP's `create_ticket` and `add_reply` read an
+  `idempotency_key` argument. No other route or tool reads it, and the guest form
+  and the guest link do not take one (they have no account to scope a key to; a
+  follow-up, not part of 1.3.0). It is optional: a request without one behaves as
+  before.
+- **The value.** 1 to 128 visible ASCII characters, chosen by the client; a random
+  UUID is the intended use. An empty value, a longer one, any other character or
+  the header sent twice is `400 invalid_idempotency_key`, before the body is read.
+  MCP refuses the same value in the same words as a tool error.
+- **Whose.** A key belongs to the account the request acts as and to the route or
+  tool. A browser session, an API key and an OAuth client of one account share it;
+  another account, or another route or tool (REST and MCP hash different shapes of
+  the same request, so they are separate key spaces), never sees it.
+- **Same key, same request.** The answer is what the first request made: the
+  ticket or the reply, read now and shaped for the caller as any answer is, with
+  `201` and the header `Idempotent-Replayed: true` (MCP: `"replayed": true` in the
+  result). Nothing is written, audited, announced or mailed, and no on-behalf,
+  copy-reply or copy-add unit is spent. The warnings of the first answer are not
+  repeated. "The same request" is the same decoded body (key order and spacing do
+  not count) and, for a reply, the same ticket (MCP: whether it was named by id or
+  by tracking number). A replay of a create answers only while the caller may still
+  open the ticket, and a replay of a reply only while the caller may still read the
+  reply; otherwise, or when the ticket or reply is gone, `404 not_found`, as a GET
+  would answer.
+- **Same key, different request.** `422 idempotency_key_reused`, and nothing is
+  written.
+- **Two at once.** A request whose key is still in use by a request that has not
+  finished waits for it, then replays what it made or, if it made nothing,
+  proceeds as new. There is no `409`.
+- **Only what was made is remembered.** The key is written in the same transaction
+  as the ticket or reply (the *one transaction* rule), first, before the tracking
+  number is drawn and before any lock. A refused or failed request leaves no key,
+  so the corrected request may reuse it; a commit whose outcome is unknown leaves
+  the key exactly when it leaves the ticket or reply. So after `outcome_unknown`
+  the same request with the same key either returns what was saved or saves it
+  once. A create whose custom field values failed after the commit (`500` naming the
+  tracking number) did commit: its retry replays `201` with the ticket as it is,
+  and the missing values show on it.
+- **For how long.** At least 24 hours from first use; the hourly housekeeping
+  removes keys older than that, after which the same key makes a new ticket or
+  reply. A constant (`ticket.IdempotencyKeyTTL`), not a setting. Lookups do not
+  filter by age.
+- **Budgets.** The per-account write budget counts a replay like any write. A
+  duplicate that arrives while the first is still running may already have spent a
+  unit of a budget that is charged before the transaction (the on-behalf and
+  copy-reply budgets); that unit is not given back, as the on-behalf unit never
+  is.
+- **Storage.** `idempotency_keys` (migration 000082): account, route or tool, key,
+  a SHA-256 of the request, the ticket and the reply. No foreign keys: an
+  account-row lock taken by a key insert would join the lock cycle the
+  last-administrator guards close, and the key is written before the ticket row
+  exists. The claim is `INSERT ... ON CONFLICT DO NOTHING`, so a duplicate is a
+  plain "taken" and not an aborted transaction, and Postgres's own unique-index
+  wait is the rule for two at once.
+- **The web app** sends a key on the new-ticket form and the reply box, kept
+  across a resubmit and renewed after a success.
 
 #### Fresh proof for actions that make credentials (C-02)
 
