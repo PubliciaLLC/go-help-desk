@@ -1,0 +1,656 @@
+package server_test
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+)
+
+// The owner's OIDC decisions (the reuse programme, decision 6) as tests. Each
+// one is true of SAML already or is a fix OIDC needs, and each carries the stage
+// that makes it pass: see sso_parity_test.go for the stage names and for how a
+// pending test is run.
+//
+// Codes the owner's decision does not spell out are named here, once, so the
+// stage that implements them has one place to read and change them:
+const (
+	// invalid_grant at the token endpoint: the code was rejected (tampered,
+	// swapped for another client's, already used). Shown like invalid_state.
+	codeRejectedByIdP = "code_rejected"
+	// The authorization response named another issuer than the one configured
+	// (RFC 9207), or the ID token's azp is another client.
+	codeWrongIssuer = "invalid_id_token"
+	// A save whose discovery fails (PUT /admin/oidc, 400).
+	codeInvalidOIDCConfig = "invalid_oidc_config"
+	// The security warnings this stage adds, mirroring saml_metadata_refresh.
+	warnOIDCIssuerHTTP   = "oidc_issuer_http"
+	warnOIDCRedirectURL  = "oidc_redirect_url_differs"
+	oidcAdminPath        = "/api/v1/admin/oidc"
+	securityWarningsPath = "/api/v1/admin/security-warnings"
+	// The refusal text that is logged is cut at this many bytes (the SAML cap).
+	logReasonMax = 200
+)
+
+// trustTLS makes the app's outbound IdP client trust idp's certificate for the
+// length of the test. Discovery and the key set go through http.DefaultTransport
+// (cappedTransport), so a test over TLS swaps it. S3 gives OIDCConfig a client
+// to inject, as SAMLConfig has, and this helper goes away.
+func trustTLS(t *testing.T, srv *httptest.Server) {
+	t.Helper()
+	pool := x509.NewCertPool()
+	pool.AddCert(srv.Certificate())
+	prev := http.DefaultTransport
+	tr := prev.(*http.Transport).Clone()
+	tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	http.DefaultTransport = tr
+	t.Cleanup(func() { http.DefaultTransport = prev })
+}
+
+// tlsIdP is an https identity provider the app trusts.
+func tlsIdP(t *testing.T) *fakeOIDC {
+	t.Helper()
+	idp := newFakeOIDCTLS(t)
+	trustTLS(t, idp.srv)
+	return idp
+}
+
+func putOIDC(t *testing.T, sess *session, issuer string, enabled bool) (*http.Response, []byte) {
+	t.Helper()
+	return sess.send(t, http.MethodPut, oidcAdminPath, map[string]any{
+		"enabled": enabled, "issuer_url": issuer, "client_id": "srv-test-client", "client_secret": "srv-test-client-secret",
+	})
+}
+
+// liveOIDC saves a working configuration over https and returns the provider.
+func liveOIDC(t *testing.T, h *harness, sess *session) *fakeOIDC {
+	t.Helper()
+	idp := tlsIdP(t)
+	res, body := putOIDC(t, sess, idp.issuer(), true)
+	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
+	require.Equal(t, true, adminGet(t, sess, oidcAdminPath)["live"], "precondition")
+	return idp
+}
+
+func errorCodeOf(t *testing.T, body []byte) string {
+	t.Helper()
+	var out struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal(body, &out))
+	return out.Error.Code
+}
+
+// ── The callback: logging and the small fixes (S1, MISC) ─────────────────────
+
+// Owner decision 6: IdP error text is capped at 200 bytes and every line is
+// bounded. Anyone can get a state from GET /oidc/login and then write whatever
+// the query string holds (audit F6: one 1,040,137-byte WARN line).
+func TestOIDCCallback_RefusalLogIsBounded(t *testing.T) {
+	huge := strings.Repeat("A", 512<<10)
+	cases := []struct {
+		name  string
+		query func(state string) url.Values
+		idp   func(idp *fakeOIDC)
+	}{
+		{"a huge error_description", func(state string) url.Values {
+			return url.Values{"state": {state}, "error": {"access_denied"}, "error_description": {huge}}
+		}, nil},
+		{"a huge error", func(state string) url.Values {
+			return url.Values{"state": {state}, "error": {huge}}
+		}, nil},
+		{"a refused code with a huge body", func(state string) url.Values {
+			return url.Values{"state": {state}, "code": {"junk"}}
+		}, func(idp *fakeOIDC) {
+			idp.tokenOverride = func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_client", "error_description": huge[:100<<10]})
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pendingSSO(t, "S1", "the IdP's text is logged unbounded")
+			oh, cleanup := newOIDCHarness(t)
+			defer cleanup()
+			if tc.idp != nil {
+				tc.idp(oh.idp)
+			}
+			logs := captureLogs(t)
+			state, _, cookies := oh.startOIDCLoginFull(t, nil)
+			res := oh.callback(t, tc.query(state), cookies)
+			res.Body.Close()
+			require.Equal(t, http.StatusSeeOther, res.StatusCode)
+
+			out := logs.String()
+			for _, line := range strings.Split(out, "\n") {
+				require.Less(t, len(line), 1024, "every log line is bounded")
+			}
+			require.NotContains(t, out, strings.Repeat("A", logReasonMax+1), "what the IdP wrote is cut at %d bytes", logReasonMax)
+			require.Contains(t, out, "level=WARN", "a refusal by the provider is a warning")
+		})
+	}
+}
+
+// F14: a code the provider will not exchange is the provider refusing, not an
+// internal error. WARN, its own code, and the code in the log line.
+func TestOIDCCallback_InvalidGrantHasItsOwnCode(t *testing.T) {
+	pendingSSO(t, "MISC", "invalid_grant is an internal_error logged at ERROR")
+	oh, cleanup := newOIDCHarness(t)
+	defer cleanup()
+	oh.idp.tokenOverride = func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"invalid_grant","error_description":"Code not valid"}`))
+	}
+	logs := captureLogs(t)
+	state, _, cookies := oh.startOIDCLoginFull(t, nil)
+	res := oh.callback(t, url.Values{"state": {state}, "code": {"tampered"}}, cookies)
+	res.Body.Close()
+	requireLoginRefused(t, oh.harness, res, codeRejectedByIdP)
+
+	require.Contains(t, logs.String(), "level=WARN")
+	require.NotContains(t, logs.String(), "level=ERROR", "a rejected code is not a server fault")
+}
+
+// Any other refusal at the token endpoint stays internal_error: the operator
+// has to look (a wrong client secret is invalid_client).
+func TestOIDCCallback_OtherTokenRefusalsStayInternalError(t *testing.T) {
+	oh, cleanup := newOIDCHarness(t)
+	defer cleanup()
+	oh.idp.tokenOverride = func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":"invalid_client"}`))
+	}
+	state, _, cookies := oh.startOIDCLoginFull(t, nil)
+	res := oh.callback(t, url.Values{"state": {state}, "code": {"x"}}, cookies)
+	res.Body.Close()
+	requireLoginRefused(t, oh.harness, res, "internal_error")
+}
+
+// F8: Cognito and others send email_verified as a string. Anything that is not
+// true counts as false and is never an error.
+func TestOIDCCallback_EmailVerifiedAsAString(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  any
+		want string // "" = signed in
+	}{
+		{"the string true", "true", ""},
+		{"the string false", "false", "email_not_verified"},
+		{"some other string", "yes", "email_not_verified"},
+		{"a number", 1, "email_not_verified"},
+		{"null", json.RawMessage("null"), "email_not_verified"},
+		{"the boolean true", true, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, plain := tc.raw.(bool); !plain {
+				pendingSSO(t, "MISC", "a string email_verified is an internal_error")
+			}
+			oh, cleanup := newOIDCHarness(t)
+			defer cleanup()
+			res := oh.login(t, fakeOIDCClaims{
+				Subject: "str-sub", Email: "str@test.local", Name: "Str", EmailVerifiedRaw: tc.raw,
+			})
+			res.Body.Close()
+			if tc.want == "" {
+				require.Equal(t, "/", res.Header.Get("Location"))
+				return
+			}
+			requireLoginRefused(t, oh.harness, res, tc.want)
+		})
+	}
+}
+
+// F13: azp and the authorization response's iss are checked when present.
+func TestOIDCCallback_ChecksAZPAndIssWhenPresent(t *testing.T) {
+	cases := []struct {
+		name    string
+		azp     string
+		iss     func(idp *fakeOIDC) string // "" = the parameter is absent
+		want    string                     // "" = signed in
+		pending bool
+	}{
+		{"no azp and no iss", "", func(*fakeOIDC) string { return "" }, "", false},
+		{"azp is this client", "srv-test-client", func(*fakeOIDC) string { return "" }, "", false},
+		{"azp is another client", "other-app", func(*fakeOIDC) string { return "" }, codeWrongIssuer, true},
+		{"iss is the issuer", "", func(i *fakeOIDC) string { return i.issuer() }, "", false},
+		{"iss is another issuer", "", func(*fakeOIDC) string { return "https://evil.example" }, codeWrongIssuer, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.pending {
+				pendingSSO(t, "MISC", "azp and iss are not checked")
+			}
+			oh, cleanup := newOIDCHarness(t)
+			defer cleanup()
+			state, nonce, cookies := oh.startOIDCLoginFull(t, nil)
+			oh.idp.staged = oh.idp.mint(t, fakeOIDCClaims{
+				Subject: "azp-sub", Email: "azp@test.local", EmailVerified: true, Name: "Azp", Nonce: nonce, AZP: tc.azp,
+			})
+			q := url.Values{"state": {state}, "code": {"the-code"}}
+			if iss := tc.iss(oh.idp); iss != "" {
+				q.Set("iss", iss)
+			}
+			res := oh.callback(t, q, cookies)
+			res.Body.Close()
+			if tc.want == "" {
+				require.Equal(t, "/", res.Header.Get("Location"))
+				return
+			}
+			requireLoginRefused(t, oh.harness, res, tc.want)
+		})
+	}
+}
+
+// F12: ten minutes of "403 insufficient permissions" for a browser that has
+// only started a sign-in. A session with no user is unauthenticated.
+func TestOIDCPreLoginSession_AnswersUnauthorized(t *testing.T) {
+	pendingSSO(t, "MISC", "a pre-login session answers 403")
+	oh, cleanup := newOIDCHarness(t)
+	defer cleanup()
+	_, _, cookies := oh.startOIDCLoginFull(t, nil)
+	for _, path := range []string{"/api/v1/me", "/api/v1/tickets", "/api/v1/admin/oidc"} {
+		res := oh.rawGet(t, path, cookies)
+		res.Body.Close()
+		require.Equal(t, http.StatusUnauthorized, res.StatusCode, path)
+	}
+}
+
+// ── Configuration: https only, a save that loads, a sweep that retries (S3) ──
+
+// Owner decision 6: https only, no loopback exception, and a refusal before
+// anything is fetched or stored.
+func TestSaveOIDCConfig_RefusesAnIssuerThatIsNotHTTPS(t *testing.T) {
+	pendingSSO(t, "S3", "an http issuer is accepted on any host")
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	sess := adminSession(t, h)
+	good := liveOIDC(t, h, sess)
+
+	plain := newFakeOIDC(t)
+	host := strings.TrimPrefix(plain.issuer(), "http://")
+	cases := []struct{ name, url string }{
+		{"plain http", plain.issuer()},
+		{"plain http on 127.0.0.1", "http://127.0.0.1:9"},
+		{"plain http on localhost", "http://localhost:9"},
+		{"upper-case HTTP scheme", "HTTP://" + host},
+		{"ftp", "ftp://" + host},
+		{"no scheme", "idp.example.com"},
+		{"scheme-relative", "//" + host},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, body := putOIDC(t, sess, tc.url, true)
+			require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
+			require.Equal(t, "invalid_url", errorCodeOf(t, body))
+			require.Contains(t, string(body), "https")
+			require.Zero(t, plain.hits.Load(), "nothing is fetched from a refused URL")
+
+			after := adminGet(t, sess, oidcAdminPath)
+			require.Equal(t, good.issuer(), after["issuer_url"], "nothing was stored")
+			require.Equal(t, true, after["live"])
+		})
+	}
+
+	t.Run("the settings PATCH refuses it too", func(t *testing.T) {
+		res, body := sess.send(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{"oidc_issuer_url": plain.issuer()})
+		require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
+		require.Contains(t, string(body), "oidc_issuer_url")
+		require.Contains(t, string(body), "https")
+		require.Zero(t, plain.hits.Load())
+		require.Equal(t, good.issuer(), adminGet(t, sess, oidcAdminPath)["issuer_url"])
+	})
+}
+
+// A 1.2 install may hold an http issuer. It keeps loading and is warned about,
+// as a stored http SAML metadata URL is (#746); a save that does not set the
+// issuer is not refused over it.
+func TestSaveOIDCConfig_AStoredHTTPIssuerIsKeptWithAWarning(t *testing.T) {
+	pendingSSO(t, "S3", "no warning for a stored http issuer")
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	sess := adminSession(t, h)
+
+	plain := newFakeOIDC(t)
+	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
+		Enabled: true, IssuerURL: plain.issuer(), ClientID: plain.clientID, ClientSecret: plain.clientSecret,
+	}))
+	require.NoError(t, h.srv.InitOIDC(ctx))
+	require.Equal(t, true, adminGet(t, sess, oidcAdminPath)["live"], "a stored legacy issuer still loads")
+
+	res, body := sess.send(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{"site_name": "Parity"})
+	require.NotEqual(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
+
+	warnings := adminGet(t, sess, securityWarningsPath)
+	w, ok := warnings[warnOIDCIssuerHTTP].(map[string]any)
+	require.True(t, ok, "the http issuer is reported: %v", warnings)
+	require.Equal(t, "http_url", w["problem"])
+}
+
+// The discovery document decides where the client secret and the code go (the
+// token endpoint) and whose ID tokens verify (the key set), so an https issuer
+// that names an http endpoint is refused.
+func TestSaveOIDCConfig_RefusesADiscoveryDocumentWithEndpointsThatAreNotHTTPS(t *testing.T) {
+	pendingSSO(t, "S3", "endpoints named by discovery are not checked")
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	sess := adminSession(t, h)
+	good := liveOIDC(t, h, sess)
+
+	for _, field := range []string{"token_endpoint", "jwks_uri", "authorization_endpoint"} {
+		t.Run(field, func(t *testing.T) {
+			bad := tlsIdP(t)
+			bad.discoveryPatch = func(doc map[string]any) { doc[field] = "http://idp.example.test/" + field }
+			res, body := putOIDC(t, sess, bad.issuer(), true)
+			require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
+			require.Equal(t, codeInvalidOIDCConfig, errorCodeOf(t, body))
+			require.Equal(t, good.issuer(), adminGet(t, sess, oidcAdminPath)["issuer_url"], "nothing was stored")
+		})
+	}
+}
+
+// An https issuer that redirects its discovery document to http is not followed:
+// the document would then come from a place nobody vouched for.
+func TestSaveOIDCConfig_DoesNotFollowAnHTTPSToHTTPRedirect(t *testing.T) {
+	pendingSSO(t, "S3", "the discovery client follows an https to http redirect")
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	sess := adminSession(t, h)
+	good := liveOIDC(t, h, sess)
+
+	var hits atomic.Int64
+	var front *httptest.Server
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"issuer":                                front.URL,
+			"authorization_endpoint":                front.URL + "/authorize",
+			"token_endpoint":                        front.URL + "/token",
+			"jwks_uri":                              front.URL + "/keys",
+			"id_token_signing_alg_values_supported": []string{"RS256"},
+			"response_types_supported":              []string{"code"},
+			"subject_types_supported":               []string{"public"},
+		})
+	}))
+	t.Cleanup(plain.Close)
+	front = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, plain.URL+r.URL.Path, http.StatusFound)
+	}))
+	t.Cleanup(front.Close)
+	trustTLS(t, front)
+
+	res, body := putOIDC(t, sess, front.URL, true)
+	require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
+	require.Equal(t, codeInvalidOIDCConfig, errorCodeOf(t, body))
+	require.Zero(t, hits.Load(), "the http hop was never made")
+	require.Equal(t, good.issuer(), adminGet(t, sess, oidcAdminPath)["issuer_url"])
+}
+
+// F2, as f7 did for SAML: a save whose discovery fails is refused with 400, and
+// nothing is stored, so the stored settings are never ones that cannot load at
+// the next restart.
+func TestSaveOIDCConfig_RefusesAnIssuerThatCannotBeLoaded(t *testing.T) {
+	pendingSSO(t, "S3", "a failed discovery is stored with a 200 warning")
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	sess := adminSession(t, h)
+	good := liveOIDC(t, h, sess)
+
+	broken := tlsIdP(t)
+	broken.down.Store(true)
+
+	t.Run("PUT", func(t *testing.T) {
+		res, body := putOIDC(t, sess, broken.issuer(), true)
+		require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
+		require.Equal(t, codeInvalidOIDCConfig, errorCodeOf(t, body))
+		require.NotContains(t, string(body), strings.TrimPrefix(broken.issuer(), "https://"),
+			"what the fetch said about the URL is not echoed")
+		after := adminGet(t, sess, oidcAdminPath)
+		require.Equal(t, good.issuer(), after["issuer_url"], "nothing was stored")
+		require.Equal(t, true, after["live"])
+	})
+
+	t.Run("PATCH is atomic", func(t *testing.T) {
+		res, body := sess.send(t, http.MethodPatch, "/api/v1/admin/settings",
+			map[string]any{"site_name": "Written", "oidc_issuer_url": broken.issuer()})
+		require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
+		require.Equal(t, good.issuer(), adminGet(t, sess, oidcAdminPath)["issuer_url"])
+		name, err := h.adminSvc.GetString(context.Background(), admin.KeySiteName)
+		require.NoError(t, err)
+		require.NotEqual(t, "Written", name, "nothing else in the body was written")
+	})
+
+	t.Run("switching it off needs no discovery", func(t *testing.T) {
+		res, body := putOIDC(t, sess, broken.issuer(), false)
+		require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
+	})
+}
+
+// F2, the other half: "live" says a provider built from the saved settings is
+// loaded. A stored issuer the running provider was not built from is not live.
+func TestGetOIDCConfig_LiveIsHonest(t *testing.T) {
+	pendingSSO(t, "S3", "live is true while another issuer is stored")
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	sess := adminSession(t, h)
+	liveOIDC(t, h, sess)
+
+	other := tlsIdP(t)
+	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
+		Enabled: true, IssuerURL: other.issuer(), ClientID: other.clientID, ClientSecret: other.clientSecret,
+	}))
+	require.Equal(t, false, adminGet(t, sess, oidcAdminPath)["live"],
+		"the loaded provider was not built from the stored issuer")
+}
+
+// F3: an issuer that was down at boot comes back, and OIDC with it, without a
+// restart or an administrator pressing Save. The hourly sweep (the one that
+// refreshes SAML metadata) retries while OIDC is enabled and not loaded.
+func TestOIDCSweep_LoadsAConfigThatIsNotLive(t *testing.T) {
+	pendingSSO(t, "S3", "nothing retries a failed discovery")
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	sess := adminSession(t, h)
+
+	idp := tlsIdP(t)
+	idp.down.Store(true)
+	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
+		Enabled: true, IssuerURL: idp.issuer(), ClientID: idp.clientID, ClientSecret: idp.clientSecret,
+	}))
+	require.Error(t, h.srv.InitOIDC(ctx), "the provider is down at boot")
+	require.Equal(t, false, adminGet(t, sess, oidcAdminPath)["live"])
+
+	idp.down.Store(false)
+	h.srv.RefreshSAML(ctx) // the hourly sweep; renamed by the stage that adds OIDC to it
+	require.Equal(t, true, adminGet(t, sess, oidcAdminPath)["live"], "the sweep loaded it")
+}
+
+func TestOIDCSweep_LeavesAConfigThatIsNotEnabledAlone(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	idp := tlsIdP(t)
+	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
+		Enabled: false, IssuerURL: idp.issuer(), ClientID: idp.clientID, ClientSecret: idp.clientSecret,
+	}))
+	h.srv.RefreshSAML(ctx)
+	require.Zero(t, idp.hits.Load(), "a disabled configuration is not fetched")
+}
+
+// F4: the default redirect URL is computed from BASE_URL when the provider is
+// built, never stored, so moving the instance moves it too. A stored one that
+// differs (set by an administrator, or frozen by 1.3 betas) is warned about.
+func TestSaveOIDCConfig_DoesNotFreezeTheRedirectURL(t *testing.T) {
+	pendingSSO(t, "S3", "the first save stores BASE_URL's callback")
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	sess := adminSession(t, h)
+	liveOIDC(t, h, sess)
+
+	require.Empty(t, h.adminSvc.GetOIDCConfig(ctx).RedirectURL, "the default is not stored")
+
+	res := h.rawGet(t, "/api/v1/auth/oidc/login", nil)
+	res.Body.Close()
+	require.Equal(t, http.StatusFound, res.StatusCode)
+	loc, err := url.Parse(res.Header.Get("Location"))
+	require.NoError(t, err)
+	require.Equal(t, h.cfgBaseURL()+"/api/v1/auth/oidc/callback", loc.Query().Get("redirect_uri"),
+		"the redirect URI is computed from BASE_URL")
+}
+
+func TestSecurityWarnings_AStoredRedirectURLThatIsNotBaseURLs(t *testing.T) {
+	pendingSSO(t, "S3", "no warning for a stored redirect URL that differs from BASE_URL")
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	sess := adminSession(t, h)
+
+	idp := tlsIdP(t)
+	cfg := auth.OIDCConfig{Enabled: true, IssuerURL: idp.issuer(), ClientID: idp.clientID, ClientSecret: idp.clientSecret}
+	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, cfg))
+	require.NotContains(t, adminGet(t, sess, securityWarningsPath), warnOIDCRedirectURL, "no stored redirect, nothing to say")
+
+	cfg.RedirectURL = "https://old.example.test/api/v1/auth/oidc/callback"
+	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, cfg))
+	require.Contains(t, adminGet(t, sess, securityWarningsPath), warnOIDCRedirectURL)
+
+	cfg.RedirectURL = h.cfgBaseURL() + "/api/v1/auth/oidc/callback"
+	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, cfg))
+	require.NotContains(t, adminGet(t, sess, securityWarningsPath), warnOIDCRedirectURL, "it matches BASE_URL")
+}
+
+// F11: "Require SAML" also stops OIDC for staff and users. The warning that
+// says SAML is not loaded says nothing about that, and a switch that is turned
+// on with both providers loaded warns of nothing.
+func TestPatchSettings_RequireSAMLWarnsThatOIDCStopsForNonAdministrators(t *testing.T) {
+	pendingSSO(t, "MISC", "Require SAML warns only when SAML is not loaded")
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	sess := adminSession(t, h)
+	loadSAML(t, h, sess)
+
+	t.Run("OIDC is not configured: nothing to add", func(t *testing.T) {
+		res, body := sess.send(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{"saml_enabled": true})
+		require.Empty(t, warningOf(t, res.StatusCode, body))
+		res, body = sess.send(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{"saml_enabled": false})
+		require.Empty(t, warningOf(t, res.StatusCode, body))
+	})
+
+	t.Run("OIDC is live: the warning says so", func(t *testing.T) {
+		idp := tlsIdP(t)
+		require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
+			Enabled: true, IssuerURL: idp.issuer(), ClientID: idp.clientID, ClientSecret: idp.clientSecret,
+		}))
+		require.NoError(t, h.srv.InitOIDC(ctx))
+
+		res, body := sess.send(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{"saml_enabled": true})
+		w := warningOf(t, res.StatusCode, body)
+		require.Contains(t, w, "OIDC")
+		require.Contains(t, w, "administrators", "who is not affected")
+
+		res, body = sess.send(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{"saml_enabled": false})
+		require.Empty(t, warningOf(t, res.StatusCode, body), "switching it off warns of nothing")
+	})
+}
+
+// ── Owner decision 7: an administrator clears an SSO binding (ADMIN) ─────────
+
+const ssoBindingPath = "/api/v1/users/%s/sso-binding"
+
+// An account bound to one provider that signs in through the other is still
+// refused. The way out is an administrator: DELETE /users/{id}/sso-binding
+// clears the account's SSO subjects (audited, administrators only, session
+// only, with a fresh sign-in), after which the next sign-in links it.
+func TestAdminClearsAnSSOBinding(t *testing.T) {
+	pendingSSO(t, "ADMIN", "there is no such route")
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	bound, err := h.userSvc.Create(ctx, user.CreateUserInput{
+		Email: "bound@test.local", DisplayName: "Bound", Role: user.RoleStaff, OIDCSubject: "the-oidc-subject",
+	})
+	require.NoError(t, err)
+	path := strings.Replace(ssoBindingPath, "%s", bound.ID.String(), 1)
+
+	t.Run("a staff member cannot", func(t *testing.T) {
+		staff, _ := loginAs(t, h, "staff@test.local")
+		res, body := staff.send(t, http.MethodDelete, path, nil)
+		require.Equal(t, http.StatusForbidden, res.StatusCode, "body: %s", body)
+		got, err := h.userSvc.GetByIDAdmin(ctx, bound.ID)
+		require.NoError(t, err)
+		require.Equal(t, "the-oidc-subject", got.OIDCSubject)
+	})
+
+	t.Run("a machine credential cannot", func(t *testing.T) {
+		res := h.doAsAdmin(t, http.MethodDelete, path, nil)
+		res.Body.Close()
+		require.Equal(t, http.StatusForbidden, res.StatusCode, "session only")
+		got, err := h.userSvc.GetByIDAdmin(ctx, bound.ID)
+		require.NoError(t, err)
+		require.Equal(t, "the-oidc-subject", got.OIDCSubject)
+	})
+
+	t.Run("an administrator can, and it is audited", func(t *testing.T) {
+		sess := adminSession(t, h)
+		res, body := sess.send(t, http.MethodDelete, path, nil)
+		require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+
+		got, err := h.userSvc.GetByIDAdmin(ctx, bound.ID)
+		require.NoError(t, err)
+		require.Empty(t, got.OIDCSubject)
+		require.Empty(t, got.SAMLSubject)
+		require.Equal(t, user.RoleStaff, got.Role, "nothing else about the account changed")
+
+		var found bool
+		for _, en := range h.entriesFor(t, "user", bound.ID) {
+			if en.Action == "sso_binding_cleared" {
+				found = true
+				require.NotNil(t, en.ActorID)
+				require.Equal(t, h.adminID, *en.ActorID, "the actor is the administrator")
+			}
+		}
+		require.True(t, found, "an sso_binding_cleared entry")
+		require.NotContains(t, h.rawAudit(t, bound.ID), "the-oidc-subject", "the subject is never in the trail")
+	})
+
+	t.Run("the next sign-in through the other provider links the account", func(t *testing.T) {
+		idp := samlIdPFor(t, h)
+		res := samlParityIdP{h: h, idp: idp}.signIn(t, ssoPerson{Subject: "the-saml-subject", Email: "bound@test.local", Name: "Bound"})
+		require.Equal(t, "/", res.Location)
+		got, err := h.userSvc.GetByIDAdmin(ctx, bound.ID)
+		require.NoError(t, err)
+		require.Equal(t, "the-saml-subject", got.SAMLSubject)
+	})
+
+	t.Run("an unknown account is 404", func(t *testing.T) {
+		sess := adminSession(t, h)
+		res, body := sess.send(t, http.MethodDelete, strings.Replace(ssoBindingPath, "%s", "00000000-0000-0000-0000-000000000001", 1), nil)
+		require.Equal(t, http.StatusNotFound, res.StatusCode, "body: %s", body)
+	})
+}

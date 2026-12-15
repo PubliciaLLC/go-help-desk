@@ -143,6 +143,16 @@ TEST_DATABASE_URL="..." go test ./... -race -count=1 -timeout 20m
 
 If `TEST_DATABASE_URL` is not set, integration tests are skipped (not failed), except under `CI=true`, where they fail unless `TEST_DATABASE_OPTIONAL=1` is set (CI sets it in the two steps that run without a database on purpose: the unit-test step and the site OpenAPI spec tests). `-timeout 20m` is what CI uses: `internal/server` alone can run longer than `go test`'s default ten minutes under `-race`.
 
+### The SSO parity tests (SAML and OIDC)
+
+`backend/internal/server/sso_parity_test.go` runs each sign-in scenario through SAML and through OIDC with one driver, and each row of its table says what each protocol must answer. A difference between the two is written into the row with its reason, so it is a decision and not a drift. `sso_oidc_decisions_test.go` holds the OIDC rules that have no SAML twin (https-only issuer, a save that must load, the sweep, the refusal log).
+
+A part of a row that is not true yet carries a `pending` stage, and the test skips with that stage in its reason. The stage that fixes it deletes the `pending` field in the same commit. To run the table as it will be once every stage has landed, and watch the pending parts fail:
+
+```sh
+SSO_PARITY_PENDING=1 ./scripts/test-db.sh test ./internal/server/ -run 'TestSSOParity|TestOIDC|TestSaveOIDC'
+```
+
 ### The parity matrix (routes, tools, and who may call them)
 
 Every route and every MCP tool is called as every kind of caller, under every setting that changes who may call it, and the class of each answer and the keys of its body are compared with two checked-in files: `backend/internal/server/testdata/parity/rest.golden` and `mcp.golden`. The tests are `TestParity*` in `backend/internal/server` and `TestCapability*` there and in `backend/internal/domain/capability`, beside the route-policy and OpenAPI tests that a new route also has to satisfy. They need the test database: without `TEST_DATABASE_URL` (the script sets it) they skip, and the run still says `ok` (under `CI=true` they fail unless `TEST_DATABASE_OPTIONAL=1` is set). Run the whole of both packages, with no `-run`:

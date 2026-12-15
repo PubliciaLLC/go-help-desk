@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -44,6 +45,11 @@ type fakeOIDCClaims struct {
 	// AuthTimeRaw, when set, is put into the token as auth_time exactly as given
 	// (a float, a string, ...) and AuthTime is ignored.
 	AuthTimeRaw any
+	// EmailVerifiedRaw, when set, is put into the token as email_verified exactly
+	// as given (AWS Cognito sends the string "true") and EmailVerified is ignored.
+	EmailVerifiedRaw any
+	// AZP is the authorized party claim, omitted when empty.
+	AZP string
 }
 
 type fakeOIDC struct {
@@ -61,9 +67,31 @@ type fakeOIDC struct {
 	// tokenRequests records the posted form of every call to /token, so a test
 	// can assert on what was actually sent on the back channel.
 	tokenRequests []url.Values
+
+	// tokenOverride, when set, answers /token instead of the staged ID token: a
+	// refused code, a server fault, a body of the test's choosing.
+	tokenOverride func(w http.ResponseWriter, r *http.Request)
+	// discoveryPatch, when set, edits the discovery document before it is sent.
+	discoveryPatch func(doc map[string]any)
+	// down makes every endpoint answer 503, as an identity provider that is not up yet.
+	down atomic.Bool
+	// hits counts every request the identity provider received.
+	hits atomic.Int64
 }
 
 func newFakeOIDC(t *testing.T) *fakeOIDC {
+	t.Helper()
+	return newFakeOIDCOn(t, httptest.NewServer)
+}
+
+// newFakeOIDCTLS is an https identity provider, which a saved issuer must be.
+// Pair it with trustTLS: the app's discovery client uses http.DefaultTransport.
+func newFakeOIDCTLS(t *testing.T) *fakeOIDC {
+	t.Helper()
+	return newFakeOIDCOn(t, httptest.NewTLSServer)
+}
+
+func newFakeOIDCOn(t *testing.T, start func(http.Handler) *httptest.Server) *fakeOIDC {
 	t.Helper()
 
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -82,7 +110,7 @@ func newFakeOIDC(t *testing.T) *fakeOIDC {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		doc := map[string]any{
 			"issuer":                                idp.issuer(),
 			"authorization_endpoint":                idp.issuer() + "/authorize",
 			"token_endpoint":                        idp.issuer() + "/token",
@@ -90,7 +118,11 @@ func newFakeOIDC(t *testing.T) *fakeOIDC {
 			"id_token_signing_alg_values_supported": []string{"RS256"},
 			"response_types_supported":              []string{"code"},
 			"subject_types_supported":               []string{"public"},
-		})
+		}
+		if idp.discoveryPatch != nil {
+			idp.discoveryPatch(doc)
+		}
+		_ = json.NewEncoder(w).Encode(doc)
 	})
 	mux.HandleFunc("/keys", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -106,6 +138,10 @@ func newFakeOIDC(t *testing.T) *fakeOIDC {
 		})
 	})
 	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
+		if idp.tokenOverride != nil {
+			idp.tokenOverride(w, r)
+			return
+		}
 		if err := r.ParseForm(); err == nil {
 			idp.tokenRequests = append(idp.tokenRequests, r.PostForm)
 		}
@@ -118,7 +154,14 @@ func newFakeOIDC(t *testing.T) *fakeOIDC {
 		})
 	})
 
-	idp.srv = httptest.NewServer(mux)
+	idp.srv = start(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		idp.hits.Add(1)
+		if idp.down.Load() {
+			http.Error(w, "not up yet", http.StatusServiceUnavailable)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	}))
 	t.Cleanup(idp.srv.Close)
 	return idp
 }
@@ -151,6 +194,12 @@ func (i *fakeOIDC) mint(t *testing.T, c fakeOIDCClaims) string {
 		"email_verified": c.EmailVerified,
 		"name":           c.Name,
 	})
+	if c.EmailVerifiedRaw != nil {
+		tok.Claims.(jwt.MapClaims)["email_verified"] = c.EmailVerifiedRaw
+	}
+	if c.AZP != "" {
+		tok.Claims.(jwt.MapClaims)["azp"] = c.AZP
+	}
 	// Omitted entirely when unset, so a test can mint a token carrying no nonce
 	// at all and confirm the callback refuses it.
 	if c.Nonce != "" {
