@@ -42,9 +42,9 @@ info:
       mfa_required / password_change_required / insufficient_scope /
       session_required / mfa_cleanup_required) and the router's (404 no_such_route, 405
       method_not_allowed). A JSON-RPC error inside an MCP tool result is MCP's
-      own shape and is not this. Five answers are plain text and say so on their
-      operations: the SAML assertion consumer's 403, the SAML hand-over and
-      login-request failures, and the 404 for a missing logo or site icon file.
+      own shape and is not this. Four answers are plain text and say so on their
+      operations: the SAML hand-over and login-request failures, and the 404 for
+      a missing logo or site icon file.
     - Any operation may answer 500 internal_error ("an internal error
       occurred"); it is listed only where a handler has a 5xx of its own. A
       handler that panics is answered the same way (the panic is logged, never
