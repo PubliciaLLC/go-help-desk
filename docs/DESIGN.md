@@ -10998,7 +10998,10 @@ on the existing webhook feature instead of as plugins.
   and every problem, renders a valid draft with sample data (a real-format
   tracking number; links carrying `token=sample-not-a-real-link`, which answer
   `token_invalid`) inside the saved header and footer, and sends and stores
-  nothing. `test` mails the draft, or the saved text if none is given, to **the
+  nothing. A saved header or footer that no longer renders is not the draft's
+  fault: `preview` then answers 200 with `valid: true` and a `preview_error`
+  naming it, and `test` answers 409 `template_broken`; a failed read of the
+  stored templates is a server error (500) on both. `test` mails the draft, or the saved text if none is given, to **the
   signed-in administrator's own address only** (the request has no recipient to
   honour), with `[Test] ` in front of the subject, at most 5 per 10 minutes per
   administrator, counted in the database (429 with `Retry-After`), 503 `email_not_configured` when email

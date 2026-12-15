@@ -467,8 +467,10 @@ func (s *Server) handleTestEmailTemplate(w http.ResponseWriter, r *http.Request)
 		invalidTemplate(w, invalid.Errors)
 		return
 	}
+	// Anything else is not a template fault: a failed read of the stored
+	// overrides is a server error, as it is for the preview.
 	if err != nil {
-		Error(w, http.StatusConflict, "template_broken", err.Error())
+		handleError(w, err)
 		return
 	}
 
