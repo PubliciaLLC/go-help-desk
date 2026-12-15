@@ -13,9 +13,11 @@ import (
 )
 
 // accessSites are the doors that ask Access: the gate, the reply door, the
-// signed-in upload door (WP-20) and MCP's ticket resolve. They read the
-// viewer's persona, so a copy reaches them.
-var accessSites = []string{"requireTicketAccess", "AddReply", "handleUploadAttachment", "resolveTicket"}
+// signed-in upload door (WP-20), MCP's ticket resolve and the replay of a create
+// by its Idempotency-Key (a replay answers only while the caller may still open
+// the ticket, as the gate would). They read the viewer's persona, so a copy
+// reaches them.
+var accessSites = []string{"requireTicketAccess", "AddReply", "handleUploadAttachment", "resolveTicket", "replayCreate"}
 
 // pureSites ask CanView, which says only whether the viewer is the requester,
 // in scope, or admin. They stay pure on purpose (M3): a copy must not link to
