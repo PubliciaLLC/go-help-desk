@@ -480,14 +480,20 @@ paths:
         newly generated one and reloads SAML with it (action saml_cert_regenerated):
         the identity provider has to be given the new certificate if it pinned the
         old one. It cannot be combined with cert_pem or key_pem. The
-        identity provider's metadata is then loaded once (fetched, for a URL),
-        from the candidate settings, before anything is saved. If no active administrator could sign
+        identity provider's metadata is then loaded from the candidate settings
+        (fetched, for a URL) before anything is saved. A metadata_url the request
+        sets is fetched twice: once for the check below and once when the
+        configuration is built. If no active administrator could sign
         in afterwards (a failed fetch counts as SAML being unusable), the save is
-        refused with 400 bad_request. If only some administrators would be
-        stranded, or the fetch failed without stranding everyone, the settings are
-        saved, the SAML configuration already in use is left as it was when the
-        fetch failed, and the response is 200 with a warning. Returns 204 when
-        nothing needs reporting. Requires a
+        refused with 400 bad_request. A metadata_url the request sets must also
+        load: it is fetched before anything is generated or stored, and one that
+        does not load is refused with 400 invalid_saml_metadata and a fixed message
+        (the fetch error goes to the server log only). Nothing is stored and the
+        SAML configuration already in use is kept. If only some administrators would
+        be stranded, the settings are saved and the response is 200 with a warning.
+        A save that does not send metadata_url, whose stored URL fails to load, is
+        saved too: the SAML configuration already in use is left as it was, and the
+        response is 200 with a warning. Returns 204 when nothing needs reporting. Requires a
         session that has passed MFA. API keys and OAuth clients cannot call this
         operation.
         Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
@@ -537,8 +543,8 @@ paths:
           $ref: '#/components/responses/NoContent'
         '200':
           description: >-
-            Saved, with a warning. The body is {warning}: the identity
-            provider metadata could not be loaded, the save would strand some
+            Saved, with a warning. The body is {warning}: the stored metadata URL
+            could not be loaded (a save that does not send metadata_url), the save would strand some
             administrators (who are named in the warning), or saml_enabled is on and
             the save leaves SAML not loaded (staff and users cannot sign in).
           content:
@@ -560,7 +566,8 @@ paths:
             metadata_url is not an https URL.
             invalid_saml_metadata: metadata_xml does not parse, is not SAML
             metadata, has no IDPSSODescriptor, or has no signing certificate
-            that parses as X.509. saml_metadata_too_large:
+            that parses as X.509, or the metadata_url the request sends could not
+            be loaded (a fixed message; nothing is stored). saml_metadata_too_large:
             metadata_xml is over 262144 bytes.
           content:
             application/json:
@@ -918,10 +925,12 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           description: >-
-            Either no session (unauthorized, from the auth middleware)
-            or a code that does not match, or one whose time step an accepted code
-            for this account already used (invalid_mfa_code in both cases; the message
-            differs). Either spends an attempt (application/json, from the handler).
+            Either no session, or a session that names no account (one an
+            unfinished single sign-in started), both unauthorized and both
+            from the handler; or a code that does not match, or one whose time
+            step an accepted code for this account already used
+            (invalid_mfa_code in both cases; the message differs). Either of
+            these spends an attempt (application/json, from the handler).
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -5998,7 +6007,7 @@ paths:
           headers:
             X-Replies-Searched:
               description: >-
-                Sent only when search_replies=true was asked for and the server knows the answer. "false"
+                Sent only when search_replies=true was asked for and the server knows the answer. "true" means the reply search ran to the end. "false"
                 means replies were not fully searched (the time cap was hit, or the reply index is not ready), so
                 the results match ticket text only. The page shows a notice. Absent otherwise.
               schema:
@@ -8814,13 +8823,19 @@ paths:
           already UTF-8, and the XML is stored as sent.
         - saml_metadata_url, when sent and not empty, must be an https URL; otherwise
           400 bad_request, and nothing is written.
+        - saml_metadata_url, when sent and not empty, is fetched and must load as
+          SAML metadata (the same rules as every load), otherwise 400 bad_request
+          with a fixed message, and nothing is written.
         - A body that names saml_metadata_url, saml_metadata_xml, saml_cert_pem or
           saml_key_pem loads the saved SAML configuration into the running server,
           and one that names oidc_enabled, oidc_issuer_url, oidc_client_id,
           oidc_client_secret or oidc_redirect_url loads the saved OIDC provider,
           as PUT /admin/saml and PUT /admin/oidc do. If the new configuration cannot
           be loaded the settings stay saved, the running configuration is kept, and
-          the answer is 200 with a warning that does not carry the error text.
+          the answer is 200 with a warning that does not carry the error text. For
+          SAML this applies to a body that does not set saml_metadata_url, or whose
+          URL loaded for the check and failed the reload a moment later; a body that
+          sets a URL that does not load is refused above.
         - If the write leaves some administrators unable to sign in by any method,
           it is applied and the answer is 200 with a warning that names them. If it
           would leave no administrator able to sign in, it is refused with 400.

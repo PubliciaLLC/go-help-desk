@@ -1121,10 +1121,10 @@ func (s *Server) handleListPublicCategories(w http.ResponseWriter, r *http.Reque
 	JSON(w, http.StatusOK, cats)
 }
 
-// levelsOf is the one wrapper over the #711 policy for the three places that
-// have no request viewer: GET /site (guest levels), the public guest create and
-// meView, which also answers PATCH /me/appearance and /me/email-preferences from
-// a group where no viewer is built. Everything else reads Viewer.Levels.
+// levelsOf is the one wrapper over the #711 policy for the two places that
+// have no request viewer: GET /site (guest levels) and meView, which also
+// answers PATCH /me/appearance and /me/email-preferences from a group where
+// no viewer is built. Everything else reads Viewer.Levels.
 func (s *Server) levelsOf(ctx context.Context, who catalogue.Who) catalogue.Levels {
 	return catalogue.VisibleLevels(ctx, s.adminSvc, who)
 }

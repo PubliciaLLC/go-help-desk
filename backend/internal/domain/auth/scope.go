@@ -44,10 +44,15 @@ const (
 	ResourcePlugins         = "plugins"
 	ResourceWebhooks        = "webhooks"
 
-	// ResourceCredentials covers API keys and OAuth clients. A credential
-	// holding credentials:write can mint another credential, so it is an
-	// escalation path by design — treat it as equivalent to the owner's full
-	// access, and prefer not to grant it to an integration.
+	// ResourceCredentials covers API keys and OAuth clients. Only an
+	// administrator's credential can hold it (ScopesForRole). With it a machine
+	// credential can read the scope catalogue, list API keys and OAuth clients
+	// (credentials:read), and revoke the one API key it authenticated with
+	// (credentials:write; any other id answers 404). It cannot create an API
+	// key, create an OAuth client, rotate a client's secret or delete a
+	// client: those routes refuse every machine credential whatever its scopes
+	// (DenyMachineCredentials in routes.go). Keys can't make keys
+	// (2026-10-16), so this scope is no longer an escalation path.
 	ResourceCredentials = "credentials"
 
 	// ResourceAudit covers the admin-wide audit view (#362). A signed-in
