@@ -59,6 +59,9 @@ func entriesForCreated(actor *uuid.UUID, d FieldDef) []audit.Entry {
 	if d.StaffOnly {
 		created["staff_only"] = true
 	}
+	if d.LockedOnceResolved {
+		created["locked_once_resolved"] = true
+	}
 	out := []audit.Entry{newEntry(actor, d.ID, "custom_field_created", nil, created)}
 	for i, o := range d.Options {
 		out = append(out, newEntry(actor, d.ID, "custom_field_option_added", nil, optionKeys(d.Name, o, i+1)))
@@ -111,6 +114,15 @@ func entriesForChange(actor *uuid.UUID, before, after FieldDef) []audit.Entry {
 		add("custom_field_visibility_changed",
 			map[string]any{"field_name": n, "staff_only": before.StaffOnly},
 			map[string]any{"field_name": n, "staff_only": after.StaffOnly})
+	}
+
+	// Who may change a value after the ticket is first resolved, on both sides: an
+	// administrator taking that from staff, or giving it back, is a change someone
+	// will later want to find.
+	if before.LockedOnceResolved != after.LockedOnceResolved {
+		add("custom_field_lock_changed",
+			map[string]any{"field_name": n, "locked_once_resolved": before.LockedOnceResolved},
+			map[string]any{"field_name": n, "locked_once_resolved": after.LockedOnceResolved})
 	}
 
 	// The limit that applies, before and after, so clearing one reads as the

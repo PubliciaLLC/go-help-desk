@@ -34,6 +34,11 @@ type Facts struct {
 	CategoryID uuid.UUID
 	TypeID     *uuid.UUID
 	ItemID     *uuid.UUID
+	// Resolved is whether the ticket has been resolved at least once (#603): it is
+	// resolved or closed now, or was and has been reopened since. Only
+	// CanEditValue reads it, for a field locked once resolved. The caller has the
+	// ticket and is the one that knows (ticket.Ticket.EverResolved).
+	Resolved bool
 }
 
 // CutLevels is the type and item a viewer may resolve fields for (#711): a level
@@ -74,6 +79,13 @@ func formFieldOf(a Assignment, staff bool) FormField {
 	}
 	if staff {
 		f.SortOrder, f.VisibleToGuests = &a.SortOrder, &a.VisibleToGuests
+	} else if a.FieldDef != nil && a.FieldDef.LockedOnceResolved {
+		// Who may change a value after the ticket is resolved is the administrator's
+		// business (#603): a copy of the definition without it, so the stored one,
+		// which other callers hold, is not changed.
+		def := *a.FieldDef
+		def.LockedOnceResolved = false
+		f.FieldDef = &def
 	}
 	return f
 }
@@ -163,9 +175,11 @@ type ValueView struct {
 	EffectiveMaxLength *int       `json:"effective_max_length,omitempty"`
 	// StaffOnly is sent to staff only, and only when true: a requester is never
 	// given a staff-only value (ValuesFor).
-	StaffOnly bool       `json:"staff_only,omitempty"`
-	Value     string     `json:"value"`
-	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+	StaffOnly bool `json:"staff_only,omitempty"`
+	// LockedOnceResolved is sent to staff only, and only when true (#603).
+	LockedOnceResolved bool       `json:"locked_once_resolved,omitempty"`
+	Value              string     `json:"value"`
+	UpdatedAt          *time.Time `json:"updated_at,omitempty"`
 }
 
 func valueViewOf(v TicketFieldValue, staff bool) ValueView {
@@ -174,7 +188,7 @@ func valueViewOf(v TicketFieldValue, staff bool) ValueView {
 		max := effectiveMax(v.FieldType, v.MaxLength)
 		out.TicketID, out.Options, out.RetiredOptions = &v.TicketID, v.Options, v.RetiredOptions
 		out.EffectiveMaxLength, out.UpdatedAt = &max, &v.UpdatedAt
-		out.StaffOnly = v.StaffOnly
+		out.StaffOnly, out.LockedOnceResolved = v.StaffOnly, v.LockedOnceResolved
 	}
 	return out
 }
@@ -328,12 +342,19 @@ func levelRank(st ScopeType) int {
 // requester reads their ticket's fields and never writes one after creation,
 // through any surface. A deactivated field takes no write from anybody, and is
 // refused as it always was (a 400: the request is what is wrong, not the caller).
-func CanEditValue(v viewer.Viewer, def FieldDef) error {
+//
+// A field locked once resolved (#603) is staff's until the ticket has been
+// resolved, and an administrator's alone from then on: staff are ErrForbidden,
+// naming the field. t says whether it has (Facts.Resolved).
+func CanEditValue(v viewer.Viewer, def FieldDef, t Facts) error {
 	if !v.IsStaff() {
 		return Forbidden(onlyStaffEdit)
 	}
 	if !def.Active {
 		return refusal(def, "", ReasonInactive)
+	}
+	if def.LockedOnceResolved && t.Resolved && v.Kind != viewer.Admin {
+		return Forbidden(fmt.Sprintf("field %q is locked: its ticket has been resolved, and only an administrator can change it now", def.Name))
 	}
 	return nil
 }
@@ -354,7 +375,8 @@ func RequireWrite(v viewer.Viewer) error {
 //  2. every key is a field id;
 //  3. no two keys spell one id;
 //  4. every field is one the ticket has, at the levels the viewer sees;
-//  5. CanEditValue for each (an inactive field takes no write);
+//  5. CanEditValue for each (an inactive field takes no write, and a field locked
+//     once resolved takes none from staff once its ticket has been);
 //  6. every value is one its field accepts;
 //  7. one transaction writes the values and one audit entry for each field whose
 //     value changed (ActionValueChanged), or writes nothing.
@@ -410,7 +432,7 @@ func (s *Service) SetValues(ctx context.Context, v viewer.Viewer, t Facts, raw m
 		}
 	}
 	for _, id := range sortedIDs(values) {
-		if err := CanEditValue(v, onTicket[id]); err != nil {
+		if err := CanEditValue(v, onTicket[id], t); err != nil {
 			return err
 		}
 	}

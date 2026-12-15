@@ -1,8 +1,8 @@
 -- ── Field definitions ─────────────────────────────────────────────────────────
 
 -- name: CreateCustomFieldDef :one
-INSERT INTO custom_field_defs (id, name, field_type, options, retired_options, sort_order, active, max_length, staff_only)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+INSERT INTO custom_field_defs (id, name, field_type, options, retired_options, sort_order, active, max_length, staff_only, locked_once_resolved)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 RETURNING *;
 
 -- name: ListCustomFieldDefs :many
@@ -60,7 +60,7 @@ SELECT * FROM custom_field_defs ORDER BY id FOR UPDATE;
 
 -- name: UpdateCustomFieldDef :exec
 UPDATE custom_field_defs
-SET name = $2, field_type = $3, options = $4, retired_options = $5, sort_order = $6, active = $7, max_length = $8, staff_only = $9
+SET name = $2, field_type = $3, options = $4, retired_options = $5, sort_order = $6, active = $7, max_length = $8, staff_only = $9, locked_once_resolved = $10
 WHERE id = $1;
 
 -- name: ReorderCustomFieldDefs :exec
@@ -117,6 +117,7 @@ SELECT
     d.retired_options AS field_retired_options,
     d.max_length AS field_max_length,
     d.staff_only AS field_staff_only,
+    d.locked_once_resolved AS field_locked_once_resolved,
     d.sort_order AS field_sort_order,
     d.active     AS field_active
 FROM custom_field_assignments a
@@ -218,6 +219,7 @@ SELECT
     d.retired_options AS field_retired_options,
     d.max_length AS field_max_length,
     d.staff_only AS field_staff_only,
+    d.locked_once_resolved AS field_locked_once_resolved,
     v.value,
     v.updated_at
 FROM ticket_custom_field_values v

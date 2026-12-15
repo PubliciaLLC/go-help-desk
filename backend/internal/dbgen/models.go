@@ -98,16 +98,17 @@ type CustomFieldAssignment struct {
 }
 
 type CustomFieldDef struct {
-	ID             uuid.UUID             `json:"id"`
-	Name           string                `json:"name"`
-	FieldType      string                `json:"field_type"`
-	Options        pqtype.NullRawMessage `json:"options"`
-	SortOrder      int32                 `json:"sort_order"`
-	Active         bool                  `json:"active"`
-	CreatedAt      time.Time             `json:"created_at"`
-	RetiredOptions pqtype.NullRawMessage `json:"retired_options"`
-	MaxLength      sql.NullInt32         `json:"max_length"`
-	StaffOnly      bool                  `json:"staff_only"`
+	ID                 uuid.UUID             `json:"id"`
+	Name               string                `json:"name"`
+	FieldType          string                `json:"field_type"`
+	Options            pqtype.NullRawMessage `json:"options"`
+	SortOrder          int32                 `json:"sort_order"`
+	Active             bool                  `json:"active"`
+	CreatedAt          time.Time             `json:"created_at"`
+	RetiredOptions     pqtype.NullRawMessage `json:"retired_options"`
+	MaxLength          sql.NullInt32         `json:"max_length"`
+	StaffOnly          bool                  `json:"staff_only"`
+	LockedOnceResolved bool                  `json:"locked_once_resolved"`
 }
 
 type EmailTemplateOverride struct {

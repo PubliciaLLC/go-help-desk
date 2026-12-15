@@ -52,6 +52,9 @@ func (s *Server) handleCreateFieldDef(w http.ResponseWriter, r *http.Request) {
 		// Keeps the field and its values from everyone but staff (#603). Off
 		// unless sent: a new field is for the requester and staff.
 		StaffOnly bool `json:"staff_only"`
+		// Staff edit it until the ticket is first resolved, administrators only
+		// from then on (#603). Off unless sent.
+		LockedOnceResolved bool `json:"locked_once_resolved"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -63,7 +66,7 @@ func (s *Server) handleCreateFieldDef(w http.ResponseWriter, r *http.Request) {
 	}
 	def, err := s.customFields.CreateFieldDefWith(r.Context(), customfield.NewFieldDef{
 		Name: body.Name, FieldType: body.FieldType, Options: body.Options, SortOrder: body.SortOrder,
-		MaxLength: maxLength, StaffOnly: body.StaffOnly,
+		MaxLength: maxLength, StaffOnly: body.StaffOnly, LockedOnceResolved: body.LockedOnceResolved,
 	}, actorIDOf(r))
 	if err != nil {
 		handleError(w, err)
@@ -92,6 +95,8 @@ func (s *Server) handleUpdateFieldDef(w http.ResponseWriter, r *http.Request) {
 		MaxLength json.RawMessage `json:"max_length"`
 		// Who sees the field (#603). Absent leaves it as it is.
 		StaffOnly *bool `json:"staff_only"`
+		// Who may change a value once the ticket is resolved (#603). Absent leaves it as it is.
+		LockedOnceResolved *bool `json:"locked_once_resolved"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -107,7 +112,7 @@ func (s *Server) handleUpdateFieldDef(w http.ResponseWriter, r *http.Request) {
 	saved, err := s.customFields.PatchFieldDef(r.Context(), id, customfield.FieldDefPatch{
 		Name: body.Name, FieldType: body.FieldType, Options: body.Options, RetiredOptions: body.RetiredOptions,
 		SortOrder: body.SortOrder, Active: body.Active, MaxLength: maxLength, ClearMaxLength: clearMaxLength,
-		StaffOnly: body.StaffOnly,
+		StaffOnly: body.StaffOnly, LockedOnceResolved: body.LockedOnceResolved,
 	}, actorIDOf(r))
 	if err != nil {
 		handleFieldDefNotFound(w, err)
@@ -353,7 +358,7 @@ func (s *Server) guestFormViewer(ctx context.Context, _ *authmw.Actor) (viewer.V
 
 // factsOf is the ticket the field rules judge, from the ticket the route has.
 func factsOf(t ticket.Ticket) customfield.Facts {
-	return customfield.Facts{TicketID: t.ID, CategoryID: t.CategoryID, TypeID: t.TypeID, ItemID: t.ItemID}
+	return customfield.Facts{TicketID: t.ID, CategoryID: t.CategoryID, TypeID: t.TypeID, ItemID: t.ItemID, Resolved: t.EverResolved()}
 }
 
 // handleListTicketCustomFields reads the ticket the route's gate already

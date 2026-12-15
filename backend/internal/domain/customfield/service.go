@@ -38,6 +38,9 @@ type NewFieldDef struct {
 	// MaxLength is the field's own limit on a value (see FieldDef.MaxLength).
 	MaxLength *int
 	StaffOnly bool
+	// LockedOnceResolved is false unless asked for: a new field is editable by staff
+	// at any time, as it always was (see FieldDef.LockedOnceResolved).
+	LockedOnceResolved bool
 }
 
 // CreateFieldDefWith is CreateFieldDefLimited with every setting of the field.
@@ -70,14 +73,15 @@ func (s *Service) CreateFieldDefWith(ctx context.Context, n NewFieldDef, actorID
 		return FieldDef{}, err
 	}
 	def := FieldDef{
-		ID:        uuid.New(),
-		Name:      name,
-		FieldType: fieldType,
-		Options:   options,
-		SortOrder: sortOrder,
-		Active:    true,
-		MaxLength: maxLength,
-		StaffOnly: n.StaffOnly,
+		ID:                 uuid.New(),
+		Name:               name,
+		FieldType:          fieldType,
+		Options:            options,
+		SortOrder:          sortOrder,
+		Active:             true,
+		MaxLength:          maxLength,
+		StaffOnly:          n.StaffOnly,
+		LockedOnceResolved: n.LockedOnceResolved,
 	}
 	return s.store.CreateFieldDef(ctx, def, entriesForCreated(actorID, def))
 }
@@ -110,6 +114,9 @@ type FieldDefPatch struct {
 	// StaffOnly sets who sees the field (#603). A field offered to guests at any
 	// place cannot be made staff only.
 	StaffOnly *bool
+	// LockedOnceResolved sets who may change a value after the ticket is first
+	// resolved (#603). Absent leaves it as it is.
+	LockedOnceResolved *bool
 }
 
 // PatchFieldDef applies p to the definition and audits what changed, in one
@@ -139,6 +146,9 @@ func (s *Service) PatchFieldDef(ctx context.Context, id uuid.UUID, p FieldDefPat
 		}
 		if p.StaffOnly != nil {
 			cur.StaffOnly = *p.StaffOnly
+		}
+		if p.LockedOnceResolved != nil {
+			cur.LockedOnceResolved = *p.LockedOnceResolved
 		}
 		if p.ClearMaxLength {
 			cur.MaxLength = nil

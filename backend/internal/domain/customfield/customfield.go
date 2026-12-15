@@ -75,6 +75,13 @@ type FieldDef struct {
 	// not. Sent only when true (omitempty), so a requester's rows, which never
 	// include a staff-only field, keep exactly the keys they had.
 	StaffOnly bool `json:"staff_only,omitempty"`
+	// LockedOnceResolved is who may change a value after the ticket has first been
+	// resolved (#603): staff until then, administrators only from then on, audited
+	// as every edit is. It narrows who may change a value and hides nothing. The
+	// field's rule, not the place's. Sent to staff and administrators only when
+	// true, never to anyone else (formFieldOf strips it): it is the
+	// administrator's business.
+	LockedOnceResolved bool `json:"locked_once_resolved,omitempty"`
 }
 
 // EffectiveMaxLength is the longest value the API accepts for the field: the
@@ -210,9 +217,12 @@ type TicketFieldValue struct {
 	MaxLength *int `json:"-"`
 	// StaffOnly is the field's flag, so ValuesFor can judge a held value whose
 	// field is no longer attached. Not sent as it is: ValueView carries it for staff.
-	StaffOnly bool      `json:"-"`
-	Value     string    `json:"value"`
-	UpdatedAt time.Time `json:"updated_at"`
+	StaffOnly bool `json:"-"`
+	// LockedOnceResolved is the field's flag, for the same reason. Not sent as it
+	// is: ValueView carries it for staff.
+	LockedOnceResolved bool      `json:"-"`
+	Value              string    `json:"value"`
+	UpdatedAt          time.Time `json:"updated_at"`
 }
 
 var (
