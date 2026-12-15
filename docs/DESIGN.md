@@ -10208,8 +10208,8 @@ what the API happened to send:
 |---|---|---|
 | Reply | `id`, `body`, `body_format`, `created_at`, `author_name` (never empty: "Unknown user" when there is no name to give) | `author_id`, `ticket_id`, `internal`, `notify_customer` |
 | Attachment | `id`, `filename`, `mime_type`, `size_bytes`, `created_at`, `detected_mime`, `sha256`, `virus_name`, `mismatch`, `reputation_url`, `quarantined` | `ticket_id`, `reputation` (the paid verdict, staff only) |
-| Custom field value | `field_def_id`, `field_name`, `field_type`, `value`; values that are not empty only, in the page's display order; never a value on a staff-only field | `ticket_id`, `options`, `retired_options`, `effective_max_length`, `updated_at`, `staff_only` |
-| Form field (`/tickets/fields`) | the rows the form shows (`visible_on_new`, field active, not staff only, levels per #711, and nothing under an archived category, type or item), in the shape staff get, less `visible_to_guests` and `sort_order` | the rows the form does not show, every staff-only field, and `staff_only` |
+| Custom field value | `field_def_id`, `field_name`, `field_type`, `value`; values that are not empty only, in the page's display order; never a value on a staff-only field | `ticket_id`, `options`, `retired_options`, `effective_max_length`, `updated_at`, `staff_only`, `locked_once_resolved` |
+| Form field (`/tickets/fields`) | the rows the form shows (`visible_on_new`, field active, not staff only, levels per #711, and nothing under an archived category, type or item), in the shape staff get, less `visible_to_guests` and `sort_order` | the rows the form does not show, every staff-only field, `staff_only` and `locked_once_resolved` (also off the nested `field_def`) |
 
 A guest's replies come from the same function: `id`, `body`, `body_format`,
 `created_at`, `from_you`. `quarantined` (whether `virus_name` is set) is new on
@@ -12325,6 +12325,7 @@ Defined globally under **Admin → Custom Fields**. Each definition has:
   *Display order*.
 - **Active flag**: field defs are never hard-deleted — only deactivated.
 - **Staff only** (`staff_only`, #603): see *Who sees a field*.
+- **Locked once resolved** (`locked_once_resolved`, #603): see *Who sees a field*.
 
 Every change an administrator makes to a definition, its options or its
 attachments is written to the audit log in the same transaction as the change.
@@ -12534,11 +12535,13 @@ form, some of them internal, to anyone on the internet.
 
 ### Who sees a field
 
-(#603, 1.3.0.) A field has one rule about who sees it, and it belongs to the
-field, not to a place it is attached to. It is off for every field that existed
-before, so an upgrade changes nothing, and a new field is for the requester and
-staff unless `staff_only` is sent (`POST /admin/custom-fields`; no API change for
-a caller that does not send it).
+(#603, 1.3.0.) A field has one rule about who sees it and one about who changes
+a value once its ticket is resolved, and both belong to the field, not to a place
+it is attached to. Both are off for every field that existed before, so an
+upgrade changes nothing, and a new field is for the requester and staff, not
+locked, unless `staff_only` or `locked_once_resolved` is sent
+(`POST /admin/custom-fields`; no API change for a caller that does not send
+them).
 
 **Staff only** (`custom_field_defs.staff_only`). Staff and administrators see
 and edit the field as any other, and are told it is staff only (the Custom Fields
@@ -12586,6 +12589,58 @@ reclassifying a ticket never shows a requester what staff wrote.
   parity matrix plants a staff-only field's name and value as canaries and fails
   if any body sent to a requester, a CC or a guest carries either.
 
+**Locked once resolved** (`custom_field_defs.locked_once_resolved`, owner,
+#603). Staff change the value of a locked field until its ticket is **first
+resolved**, and administrators only from then on. It narrows who may change a
+value and hides nothing from anyone, and it is separate from *Staff only*: a
+field may be either, both or neither. A requester never changes a value after
+filing, on any surface, locked or not (the 1.3.0 rule, unchanged).
+
+- **What "first resolved" means.** The ticket is Resolved or Closed now, or was
+  and has since been reopened: `ticket.Ticket.EverResolved` reads `resolved_at`,
+  `closed_at` or `reopen_count > 0`. A reopen clears the first two and never
+  the count, and every door that moves a ticket out of Resolved or Closed counts
+  the reopen, so nothing new is stored. A reopened ticket stays locked to staff:
+  it has been resolved. Closing a ticket that was never resolved counts too.
+- **The rule.** `customfield.CanEditValue` takes the viewer, the field and the
+  ticket's facts (`Facts.Resolved`): for a locked field on a ticket that has
+  been resolved, staff get `403 forbidden`, "field "<name>" is locked: its
+  ticket has been resolved, and only an administrator can change it now", and
+  an administrator may. Until then staff and administrators edit it as any
+  other field. An inactive field still takes no write from anyone (`400`, as
+  ever); a requester is refused first, with the old words ("only staff can edit
+  custom fields"), before the body is read.
+- **All or nothing.** `PUT /tickets/{id}/custom-fields` refuses the whole request
+  if one field in it is refused, and writes nothing and no audit entry, as for
+  any refusal.
+- **An administrator's change is audited** as every edit is
+  (`custom_field_changed`, with the administrator as actor, the field's id and
+  name and whether it holds a value; never the value).
+- **Creation and follow-ups.** A locked field is written when the ticket is
+  filed, by a requester (if the form offers it), by staff or by an API caller,
+  and a follow-up copies it, as any other field. The lock is about changing a
+  value after the ticket has been resolved, not about filing.
+- **The page.** The Custom Fields editor has a **Locked once resolved**
+  checkbox (create and edit) and the list a **Locked** badge. The ticket's field
+  card marks a locked field for staff and administrators (**Locked once
+  resolved**), and makes it read-only for staff once the ticket has been resolved,
+  with "Only an administrator can change it now". It works that out from the
+  ticket's own `resolved_at`, `closed_at` and `reopen_count` and the server
+  decides regardless. Nobody else is told: `locked_once_resolved` is sent to staff
+  and administrators only, and only when true, on field definitions
+  (`GET /tickets/fields`, the admin routes) and value rows
+  (`GET /tickets/{id}/custom-fields`, MCP `get_ticket`); a requester, a copy and a
+  guest are sent a definition without it.
+- **Audit.** Changing it is entity `custom_field`, action
+  `custom_field_lock_changed`, `field_name` and `locked_once_resolved` on each
+  side; a field created locked says `locked_once_resolved: true` in its
+  `custom_field_created` entry, and any other field's entry reads exactly as
+  before.
+- **Rollback.** The down migration of 000083 drops the column and does not
+  refuse: losing a lock shows nobody anything they could not read before. Every
+  field is unlocked after you upgrade again. (000082's refuses while any field
+  is staff only, and a rollback past 000083 reaches it.)
+
 ### Display order
 
 Fields are grouped by level — the category's, then the type's, then the
@@ -12623,7 +12678,7 @@ statement as the delete.
 
 ### Values
 
-Stored normalized in `ticket_custom_field_values` (one row per ticket + field def, `value TEXT`) for filterability — not as a JSON blob. Values are edited with `PUT /tickets/{id}/custom-fields`, restricted to fields the ticket actually has (those assigned to its category, type and item, for every role). Staff and admin can edit at any time after creation, from the ticket detail page, except a deactivated field, which is read-only. **A reporting user never edits a value after creation, on any surface** (owner, 1.3.0): `customfield.CanEditValue` is the rule, `customfield.Service.SetValues` asks it, and `PUT /tickets/{id}/custom-fields` answers a requester `403 forbidden` ("only staff can edit custom fields"). Before 1.3.0 the API let a reporting user edit any field on their own ticket (the betas stopped it on a Closed ticket), unaudited, although the page offered **Edit** only to staff and admin; that was a hole, not a feature, and the upgrade notes list the change. Every edit is audited (`custom_field_changed`, see Ticket Activity Feed). The checks the handler made (the field is on the ticket, a key listed twice, a key that is not an id) move into `SetValues` with their wording, so every caller gets them.
+Stored normalized in `ticket_custom_field_values` (one row per ticket + field def, `value TEXT`) for filterability — not as a JSON blob. Values are edited with `PUT /tickets/{id}/custom-fields`, restricted to fields the ticket actually has (those assigned to its category, type and item, for every role). Staff and admin can edit at any time after creation, from the ticket detail page, except a deactivated field, which is read-only, and a field locked once resolved, which staff can edit only until the ticket is first resolved and only an administrator after (see *Who sees a field*). **A reporting user never edits a value after creation, on any surface** (owner, 1.3.0): `customfield.CanEditValue` is the rule, `customfield.Service.SetValues` asks it, and `PUT /tickets/{id}/custom-fields` answers a requester `403 forbidden` ("only staff can edit custom fields"). Before 1.3.0 the API let a reporting user edit any field on their own ticket (the betas stopped it on a Closed ticket), unaudited, although the page offered **Edit** only to staff and admin; that was a hole, not a feature, and the upgrade notes list the change. Every edit is audited (`custom_field_changed`, see Ticket Activity Feed). The checks the handler made (the field is on the ticket, a key listed twice, a key that is not an id) move into `SetValues` with their wording, so every caller gets them.
 
 On ticket creation, custom field values are written after the ticket exists
 and never fail the request, except for the fields the classification requires,
@@ -12703,7 +12758,7 @@ touches stored data**, and a value over a lowered limit stays and shows. **A wri
 that bypasses the API** (an import, a migration, a direct store call) **is held
 only to the fixed cap**, so it can store a value the API would refuse.
 
-Guests are offered the fields an administrator chose for them, through their own endpoints, and see no custom fields on a ticket after (see *Guests*). The public form offers exactly the fields `GET /guest/fields` returns for the category, and holds the visitor to the required ones; the server judges what is sent. The authenticated field endpoints filter by viewer since 1.3.0 (`FormFieldsFor`, `ValuesFor`, `CanEditValue`; see *Where a field appears* and *Values*): staff and administrators get every field and value the ticket has and may write any active one; a reporting user gets the form's fields and the values that hold something, never a staff-only field or its value (see *Who sees a field*), and writes none after creation. At creation a reporting user may set the fields their form offers; a value for any other field is not written and comes back under `warnings` as `not_offered`, and one for a staff-only field is dropped as `not_on_ticket`.
+Guests are offered the fields an administrator chose for them, through their own endpoints, and see no custom fields on a ticket after (see *Guests*). The public form offers exactly the fields `GET /guest/fields` returns for the category, and holds the visitor to the required ones; the server judges what is sent. The authenticated field endpoints filter by viewer since 1.3.0 (`FormFieldsFor`, `ValuesFor`, `CanEditValue`; see *Where a field appears* and *Values*): staff and administrators get every field and value the ticket has and may write any active one that is not locked once resolved on a resolved ticket (administrators: any active one); a reporting user gets the form's fields and the values that hold something, never a staff-only field or its value (see *Who sees a field*), and writes none after creation. At creation a reporting user may set the fields their form offers; a value for any other field is not written and comes back under `warnings` as `not_offered`, and one for a staff-only field is dropped as `not_on_ticket`.
 
 ---
 

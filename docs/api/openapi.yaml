@@ -6352,7 +6352,9 @@ paths:
         switches), and nothing when the category, type or item is archived, and
         never a staff-only field (#603); each
         row has the same shape as staff's less visible_to_guests and sort_order.
-        Staff get field_def.staff_only: true on a staff-only field.
+        Staff get field_def.staff_only: true on a staff-only field and
+        field_def.locked_once_resolved: true on a field locked once resolved
+        (#603); a reporting user or guest never gets the second key.
         category_id is required. type_id and item_id are optional, and each must be a UUID when
         it is sent. Answers an empty array when no field applies.
         One entry per field: a field attached at more than one of the three levels
@@ -7207,7 +7209,8 @@ paths:
         reads what the requester reads. A reporting user never gets ticket_id,
         options, retired_options, effective_max_length, updated_at or staff_only.
         Staff and administrators get staff_only: true on the rows of a staff-only
-        field.
+        field, and locked_once_resolved: true on the rows of a field locked once
+        resolved (#603); a reporting user is never sent that key either.
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
@@ -7274,6 +7277,11 @@ paths:
         web never offered). Every change of a value is audited
         (custom_field_changed, the field's id and name and whether it holds a
         value, never the value).
+        A field locked once resolved (#603) is changed by staff until the ticket is
+        first resolved (Resolved or Closed now, or reopened since), and by
+        administrators only from then on: staff get 403 forbidden ("field "<name>"
+        is locked: its ticket has been resolved, and only an administrator can
+        change it now") and the whole request is refused, nothing written.
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
@@ -14315,6 +14323,11 @@ paths:
                   description: >-
                     Keeps the field and every value it holds from everyone but staff and administrators (#603).
                     Absent is false: a new field is for the requester and staff, as it always was.
+                locked_once_resolved:
+                  type: boolean
+                  description: >-
+                    Staff change the value of the field until its ticket is first resolved, and administrators
+                    only from then on (#603). Absent is false: a new field is not locked, as it always was.
       responses:
         '201':
           description: The created definition, active.
@@ -14442,6 +14455,12 @@ paths:
                     Absent leaves it unchanged. Refused with 400 bad_request while any place offers the field
                     to guests (the message names the place). Audited (custom_field_visibility_changed, with
                     staff_only on each side).
+                locked_once_resolved:
+                  type: boolean
+                  description: >-
+                    Whether staff may still change the value of the field once its ticket has been resolved:
+                    true means only an administrator may then (#603). Absent leaves it unchanged. Audited
+                    (custom_field_lock_changed, with locked_once_resolved on each side).
       responses:
         '200':
           description: >-
@@ -17667,6 +17686,12 @@ components:
             Present, and true, when the field is staff only (#603): only staff and administrators are
             sent the field or any value it holds. Absent otherwise. Never sent to a reporting user or a
             guest, who are not given a staff-only field at all.
+        locked_once_resolved:
+          type: boolean
+          description: >-
+            Present, and true, when staff may change a value of the field only until its ticket is first
+            resolved, and administrators only from then on (#603). Absent otherwise. Sent to staff and
+            administrators only: a reporting user, a person copied and a guest are sent the field without it.
     CustomFieldWarning:
       description: |
         A part of a request that was not applied, said so rather than dropped. Used by the
