@@ -506,3 +506,55 @@ describe('CustomFieldsPanel, fields locked once resolved', () => {
     expect(screen.queryByText(/administrator/)).toBeNull()
   })
 })
+
+// Required to resolve (#603, B3): a field the ticket's place requires before it is
+// resolved, and that holds nothing, is marked for staff while the ticket is open,
+// so they know what the server will ask for. The server decides in any case. A
+// requester is never sent the setting, so never sees the marker.
+function setupGate(opts: { staff: boolean; open?: boolean; values?: TicketFieldValue[]; requiredToResolve?: boolean }) {
+  const cause = def('f1', 'Region')
+  const tier = def('f2', 'Tier')
+  const rows = [
+    { ...assignment(cause, 'category'), required_to_resolve: opts.requiredToResolve ?? true },
+    assignment(tier, 'category'),
+  ]
+  vi.spyOn(ticketsApi, 'resolveFieldsForCTI').mockResolvedValue(rows)
+  vi.spyOn(ticketsApi, 'listTicketCustomFields').mockResolvedValue(opts.values ?? [])
+  return renderWithQuery(
+    <CustomFieldsPanel ticketId="t1" categoryId="c1" isStaffOrAdmin={opts.staff} resolveOpen={opts.open ?? true} />
+  )
+}
+
+describe('CustomFieldsPanel, fields required to resolve', () => {
+  it('marks an empty one for staff while the ticket is open, and no other', async () => {
+    setupGate({ staff: true })
+    expect(await screen.findAllByText('Needed to resolve')).toHaveLength(1)
+    const label = screen.getByText('Region')
+    expect(label.parentElement?.textContent).toContain('Needed to resolve')
+    expect(screen.getByText('Tier').parentElement?.textContent).not.toContain('Needed to resolve')
+  })
+
+  it('stops marking it once it holds a value', async () => {
+    setupGate({ staff: true, values: [held(def('f1', 'Region'), 'EMEA')] })
+    await screen.findByText('Region')
+    expect(screen.queryByText('Needed to resolve')).toBeNull()
+  })
+
+  it('does not mark a field whose place does not require it', async () => {
+    setupGate({ staff: true, requiredToResolve: false })
+    await screen.findByText('Region')
+    expect(screen.queryByText('Needed to resolve')).toBeNull()
+  })
+
+  it('does not mark anything once the ticket is resolved: nothing is left to resolve', async () => {
+    setupGate({ staff: true, open: false })
+    await screen.findByText('Region')
+    expect(screen.queryByText('Needed to resolve')).toBeNull()
+  })
+
+  it('marks nothing for a requester, who is never sent the setting', async () => {
+    setupGate({ staff: false, values: [heldNarrow(def('f2', 'Tier'), 'Gold')] })
+    await screen.findByText('Tier')
+    expect(screen.queryByText('Needed to resolve')).toBeNull()
+  })
+})

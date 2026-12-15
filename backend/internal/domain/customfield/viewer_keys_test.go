@@ -79,7 +79,7 @@ func TestRequesterKeys_EveryFieldValueKeyIsClassified(t *testing.T) {
 
 func TestRequesterKeys_EveryFormFieldKeyIsClassified(t *testing.T) {
 	allowed := setOf("id", "field_def_id", "field_def", "scope_type", "scope_id", "visible_on_new", "required_on_new")
-	never := setOf("sort_order", "visible_to_guests")
+	never := setOf("sort_order", "visible_to_guests", "required_to_resolve")
 	defAllowed := setOf("id", "name", "field_type", "options", "retired_options", "sort_order", "active", "created_at", "max_length", "effective_max_length")
 	defNever := setOf("place_count", "staff_only", "locked_once_resolved") // place_count: only the admin list sets it; staff_only: a requester is never given a staff-only field, so the key is never theirs
 
