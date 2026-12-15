@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -353,7 +354,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 // POST /api/v1/auth/local/mfa/verify
 func (s *Server) handleMFAVerify(w http.ResponseWriter, r *http.Request) {
 	a := authmw.GetActor(r)
-	if a == nil {
+	if a == nil || a.UserID == uuid.Nil {
 		Error(w, http.StatusUnauthorized, "unauthorized", "not logged in")
 		return
 	}
@@ -554,6 +555,11 @@ func (s *Server) handleSAMLLogin(w http.ResponseWriter, r *http.Request) {
 // was started as a re-authentication.
 const samlReauthQuery = "reauth=1"
 
+// maxSAMLACSBody caps what the ACS reads. A real response, even signed and
+// encrypted with a certificate chain, is tens of KiB; the route is
+// unauthenticated and exempt from the origin guard.
+const maxSAMLACSBody = 256 << 10
+
 // POST /api/v1/auth/saml/acs — assertion consumer service.
 func (s *Server) handleSAMLACS(w http.ResponseWriter, r *http.Request) {
 	mw := s.samlHTTP()
@@ -561,6 +567,7 @@ func (s *Server) handleSAMLACS(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusServiceUnavailable, "saml_not_configured", "SAML is not configured")
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxSAMLACSBody)
 	mw.ServeHTTP(w, r)
 }
 
@@ -571,7 +578,25 @@ func (s *Server) handleSAMLMetadata(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusServiceUnavailable, "saml_not_configured", "SAML is not configured")
 		return
 	}
-	mw.ServeHTTP(w, r)
+	buf, err := xml.MarshalIndent(auth.SPMetadata(&mw.ServiceProvider), "", "  ")
+	if err != nil {
+		handleError(w, fmt.Errorf("encoding SP metadata: %w", err))
+		return
+	}
+	w.Header().Set("Content-Type", "application/samlmetadata+xml")
+	_, _ = w.Write(buf)
+}
+
+// POST /api/v1/auth/saml/slo — landing for a single-logout request.
+//
+// Single logout is not supported and the SP metadata does not advertise it;
+// metadata before 1.3.0 did, so an identity provider registered from it may
+// still post here. The request is not read and no session is ended: an
+// unauthenticated cross-site POST that signs people out is a logout CSRF, and
+// checking a signed LogoutRequest is the single-logout feature itself. It does
+// not depend on SAML being loaded, and reads no body and no cookie.
+func (s *Server) handleSAMLSLO(w http.ResponseWriter, r *http.Request) {
+	http.Redirect(w, r, "/login?error=saml_logout_unsupported", http.StatusSeeOther)
 }
 
 // GET /api/v1/auth/saml/complete — post-ACS landing page.

@@ -54,10 +54,11 @@ type Service struct {
 	// Nil in most test harnesses, which is fine — writeAuditEntry no-ops without it.
 	audit audit.Store
 
-	// log records an audit write failure; see WithLogger and writeAuditEntry.
-	// Injected rather than reached for as the global log/slog functions, the
-	// same way webauthn.Service takes one, so this stays an explicit
-	// dependency rather than a hidden one.
+	// log records the best-effort failures the service swallows on purpose
+	// (an audit write, a password rehash); see WithLogger, writeAuditEntry and
+	// rehashIfBelowTarget. Injected rather than reached for as the global
+	// log/slog functions, so this stays an explicit dependency rather than a
+	// hidden one.
 	log *slog.Logger
 
 	// now is the clock the TOTP checks read; time.Now outside tests (S-21).
@@ -182,8 +183,8 @@ func WithAuditStore(store audit.Store) Option {
 	}
 }
 
-// WithLogger overrides where writeAuditEntry reports a write failure.
-// Defaults to slog.Default(), the same fallback webauthn.NewService uses;
+// WithLogger overrides where the service reports the best-effort failures it
+// swallows (an audit write, a password rehash). Defaults to slog.Default();
 // nil is treated the same as omitting the option.
 func WithLogger(log *slog.Logger) Option {
 	return func(s *Service) {
@@ -199,10 +200,10 @@ func WithLogger(log *slog.Logger) Option {
 // audit entry does not gate anything the caller is doing (see audit.Store's
 // own doc comment), and a factor reset or password reset that already
 // applied must not be reported as failed, or retried, because a separate
-// logging table had a bad moment. Domain code otherwise never logs — this is
-// the one exception, matching the same trade-off webauthn.Service makes for
-// its own non-fatal anomaly signal, through the same shape: an injected
-// *slog.Logger rather than the global log/slog functions.
+// logging table had a bad moment. Domain code otherwise does not log; the
+// best-effort exceptions (this and rehashIfBelowTarget) have no error to
+// return, so they report through the injected *slog.Logger. The exception is
+// recorded in docs/code-conventions.md, "Error handling".
 func (s *Service) writeAuditEntry(ctx context.Context, e audit.Entry) {
 	if s.audit == nil {
 		return
@@ -1181,7 +1182,8 @@ const samlSignInAttempts = 3
 // order, and why, is DESIGN.md's "First sign-in provisioning and account
 // matching": by subject; else by address among accounts SAML created (live:
 // relink the subject; deleted: retire the old row's address and create anew);
-// else create; an address a local account holds is refused.
+// a live local account that is not an administrator is linked (step 5); else
+// create; any other holder of the address is refused.
 func (s *Service) UpsertSAMLUser(ctx context.Context, samlSubject, email, displayName string, allowedDomains []string) (User, error) {
 	for range samlSignInAttempts {
 		u, err := s.upsertSAMLOnce(ctx, samlSubject, email, displayName, allowedDomains)
@@ -1192,6 +1194,35 @@ func (s *Service) UpsertSAMLUser(ctx context.Context, samlSubject, email, displa
 	// Still changing underneath after three passes: the address is not ours to
 	// take, which is what the person is told.
 	return User{}, ErrEmailTaken
+}
+
+// linkLocalAccount binds samlSubject to the live local account that holds the
+// assertion's address (DESIGN: SAML, step 5). An administrator is never linked
+// (they keep password and OIDC sign-in under Require SAML), nor an account
+// that federates through OIDC; both stay email_taken. A disabled account is
+// account_disabled. The domain allowlist applies, as it does to a new account.
+// Credentials, sessions and the role are untouched.
+func (s *Service) linkLocalAccount(ctx context.Context, holder User, samlSubject, displayName string, allowedDomains []string) (User, error) {
+	switch {
+	case holder.Disabled:
+		return User{}, ErrUserDisabled
+	case holder.Role == RoleAdmin, holder.OIDCSubject != "":
+		return User{}, ErrEmailTaken
+	case !IsEmailDomainAllowed(holder.Email, allowedDomains):
+		return User{}, ErrDomainNotAllowed
+	}
+	linked, ok, err := s.store.LinkSAMLSubject(ctx, holder.ID, holder.Email, samlSubject, displayName)
+	if err != nil {
+		return User{}, err
+	}
+	if !ok {
+		return User{}, errSAMLLostRace
+	}
+	s.writeAuditEntry(context.WithoutCancel(ctx), audit.Entry{
+		ActorID: &linked.ID, EntityType: "user", EntityID: linked.ID, Action: "saml_linked",
+		After: map[string]any{"saml_subject_changed": true},
+	})
+	return linked, nil
 }
 
 func (s *Service) upsertSAMLOnce(ctx context.Context, samlSubject, email, displayName string, allowedDomains []string) (User, error) {
@@ -1273,10 +1304,15 @@ func (s *Service) upsertSAMLOnce(ctx context.Context, samlSubject, email, displa
 		switch {
 		case err == nil:
 			switch {
-			case holder.SAMLSubject == "" || holder.ServiceAccount:
-				// Not made by SAML (local, live or deleted) or not a person.
-				// SAML never takes over an account it did not create.
+			case holder.ServiceAccount:
+				// Not a person.
 				return User{}, ErrEmailTaken
+			case holder.SAMLSubject == "" && holder.DeletedAt != nil:
+				// A deleted local account keeps its address.
+				return User{}, ErrEmailTaken
+			case holder.SAMLSubject == "":
+				// A live local account: its owner's first SAML sign-in links it.
+				return s.linkLocalAccount(ctx, holder, samlSubject, displayName, allowedDomains)
 			case holder.DeletedAt == nil:
 				// The same person under a NameID the account does not know:
 				// an IdP that sends a different one each time, or an account

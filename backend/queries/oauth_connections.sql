@@ -213,7 +213,7 @@ DELETE FROM oauth_grants WHERE id = $1 RETURNING id, user_id, client_id, scopes,
 DELETE FROM oauth_grants WHERE id = $1 AND user_id = $2 RETURNING id, client_id, scopes, redirect_uri;
 
 -- name: DeleteGrantsForUser :many
--- Every connection of one person and their approvals whose code is unspent.
+-- Every connection of one person and every request they approved, spent or not.
 -- Only after LockUserForConnectionEnd in the same transaction (the store runs
 -- both): an approval holding the account's row has an insert this statement
 -- cannot see, so it waits for the row first, and its snapshot then has it.

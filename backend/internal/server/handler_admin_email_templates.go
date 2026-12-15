@@ -394,12 +394,14 @@ func (s *Server) handlePreviewEmailTemplate(w http.ResponseWriter, r *http.Reque
 	p, err := s.templateMailer.PreviewDraftHTML(r.Context(), def, in.subject(), in.body(), in.html(), s.adminSvc.TicketPrefix(r.Context()))
 	var invalid *notify.InvalidTemplateError
 	switch {
-	case errors.As(err, &invalid):
-		JSON(w, http.StatusOK, map[string]any{"valid": false, "errors": invalid.Errors})
 	case errors.Is(err, notify.ErrPermanent):
 		// The draft is valid on its own, but it cannot be rendered with what is
-		// saved (a saved header or footer that no longer works).
+		// saved (a saved header or footer that no longer works). Checked before
+		// the draft's own errors: the stale shell's error wraps an
+		// InvalidTemplateError, which must not be blamed on the draft.
 		JSON(w, http.StatusOK, map[string]any{"valid": true, "errors": []notify.TemplateError{}, "preview_error": err.Error()})
+	case errors.As(err, &invalid):
+		JSON(w, http.StatusOK, map[string]any{"valid": false, "errors": invalid.Errors})
 	case err != nil:
 		handleError(w, err)
 	default:
@@ -454,13 +456,21 @@ func (s *Server) handleTestEmailTemplate(w http.ResponseWriter, r *http.Request)
 	}
 
 	p, err := s.templateMailer.PreviewDraftHTML(r.Context(), def, subject, body, html, s.adminSvc.TicketPrefix(r.Context()))
+	// A saved header or footer that no longer renders is not the draft's fault,
+	// though its error wraps an InvalidTemplateError: ask for it first.
+	if errors.Is(err, notify.ErrPermanent) {
+		Error(w, http.StatusConflict, "template_broken", err.Error())
+		return
+	}
 	var invalid *notify.InvalidTemplateError
 	if errors.As(err, &invalid) {
 		invalidTemplate(w, invalid.Errors)
 		return
 	}
+	// Anything else is not a template fault: a failed read of the stored
+	// overrides is a server error, as it is for the preview.
 	if err != nil {
-		Error(w, http.StatusConflict, "template_broken", err.Error())
+		handleError(w, err)
 		return
 	}
 

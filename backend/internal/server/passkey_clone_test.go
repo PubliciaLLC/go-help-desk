@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -189,4 +190,39 @@ func TestPasskeySignIn_SuspectedCloneEndsConnections(t *testing.T) {
 	require.Zero(t, connectionCount(t, h, h.staffID), "the connection outlived a suspected clone")
 	require.Zero(t, sessionCount(t, h))
 	require.Equal(t, []string{"passkey_suspect"}, connectionEntriesOf(t, h, h.staffID))
+}
+
+// S-24. The clone refusal is logged at the boundary, once, naming the account,
+// the key and the stored count. The domain returns ErrCloneSuspected and logs
+// nothing.
+func TestPasskeySignIn_CloneRefusalIsLoggedByTheHandler(t *testing.T) {
+	cases := []struct {
+		name     string
+		asserted uint32
+	}{
+		{"same counter", 5},
+		{"lower counter", 4},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, s, key := cloneHarness(t, 5)
+			buf := captureLog(t) // after the harness, which resets the default logger
+			res, body := signInWithKey(t, h, s, key, tc.asserted)
+			require.Equal(t, http.StatusUnauthorized, res.StatusCode, "body: %s", body)
+			creds, err := h.passkeyStore.ListByUser(context.Background(), h.staffID)
+			require.NoError(t, err)
+
+			var lines []string
+			for _, l := range strings.Split(buf.String(), "\n") {
+				if strings.Contains(l, "signature counter did not advance") {
+					lines = append(lines, l)
+				}
+			}
+			require.Len(t, lines, 1, "logged once: %s", buf.String())
+			require.Contains(t, lines[0], "level=WARN")
+			require.Contains(t, lines[0], "user_id="+h.staffID.String())
+			require.Contains(t, lines[0], "passkey_id="+creds[0].ID.String())
+			require.Contains(t, lines[0], "stored=5")
+		})
+	}
 }

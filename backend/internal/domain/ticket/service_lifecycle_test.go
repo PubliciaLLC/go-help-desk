@@ -3,6 +3,8 @@ package ticket_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -1541,6 +1543,111 @@ func TestStatus_NULInNameOrColourIsErrValidation(t *testing.T) {
 	for name, call := range cases {
 		t.Run(name, func(t *testing.T) {
 			require.ErrorIs(t, call(), ticket.ErrValidation)
+		})
+	}
+}
+
+// A status sort order the int32 column cannot hold is ErrValidation on add and
+// on save; the bounds themselves are accepted (#581).
+func TestStatus_SortOrderOutOfRangeIsErrValidation(t *testing.T) {
+	ctx := context.Background()
+	for _, bad := range []int{math.MaxInt32 + 1, math.MinInt32 - 1} {
+		h := newHarness(t)
+		st := seedStatus(h)
+		t.Run("add", func(t *testing.T) {
+			_, err := h.svc.AddStatus(ctx, ticket.Status{ID: uuid.New(), Name: "B", Kind: ticket.StatusKindCustom, SortOrder: bad})
+			require.ErrorIs(t, err, ticket.ErrValidation)
+		})
+		t.Run("save", func(t *testing.T) {
+			x := st
+			x.SortOrder = bad
+			_, err := h.svc.SaveStatus(ctx, x)
+			require.ErrorIs(t, err, ticket.ErrValidation)
+			require.Equal(t, 0, h.statuses.updates, "a refused save must never reach the store")
+		})
+	}
+}
+
+func TestStatus_SortOrderAtTheInt32BoundsIsAccepted(t *testing.T) {
+	ctx := context.Background()
+	for i, ok := range []int{math.MaxInt32, math.MinInt32} {
+		h := newHarness(t)
+		st := seedStatus(h)
+		_, err := h.svc.AddStatus(ctx, ticket.Status{ID: uuid.New(), Name: fmt.Sprintf("B%d", i), Kind: ticket.StatusKindCustom, SortOrder: ok})
+		require.NoError(t, err)
+		x := st
+		x.SortOrder = ok
+		_, err = h.svc.SaveStatus(ctx, x)
+		require.NoError(t, err)
+	}
+}
+
+// seedStatus puts a custom status in the fake store, which SaveStatus looks up.
+func seedStatus(h *harness) ticket.Status {
+	st := ticket.Status{ID: uuid.New(), Name: "Escalated", Kind: ticket.StatusKindCustom, SortOrder: 20, Active: true}
+	h.statuses.byName[st.Name] = st
+	return st
+}
+
+// TestReopen_KeepsResolutionNotes pins the owner's ruling on S-7: a reopen,
+// by any door, keeps the last resolution note. The note is stored nowhere
+// else (the audit trail does not copy it), the requester already received it
+// when the ticket was resolved, and staff working the reopen still see what
+// was tried. It is replaced only when the ticket is resolved again through
+// Resolve. Resolved to Closed keeps it too.
+func TestReopen_KeepsResolutionNotes(t *testing.T) {
+	const note = "Replaced the toner"
+	reporter := uuid.New()
+	staff := ticket.Actor{UserID: &staffID, Role: user.RoleStaff}
+	admin := ticket.Actor{UserID: &staffID, Role: user.RoleAdmin}
+
+	cases := []struct {
+		name   string
+		closed bool // seed a Closed ticket (policy staff_admin) instead of a Resolved one
+		act    func(h *harness, id uuid.UUID) error
+	}{
+		{"status change to New", false, func(h *harness, id uuid.UUID) error {
+			_, err := h.svc.UpdateStatus(context.Background(), id, h.newStatus.ID, staff)
+			return err
+		}},
+		{"reporter reply reopens", false, func(h *harness, id uuid.UUID) error {
+			_, err := h.svc.AddReply(context.Background(), id, "Still broken", ticket.TextFormatPlain,
+				false, true, "reporter@example.com", ticket.Actor{UserID: &reporter, Role: user.RoleUser},
+				30, h.newStatus.ID)
+			return err
+		}},
+		{"force reopen of Closed", true, func(h *harness, id uuid.UUID) error {
+			_, err := h.svc.Reopen(context.Background(), id, h.newStatus.ID, staff)
+			return err
+		}},
+		{"Resolved to Closed", false, func(h *harness, id uuid.UUID) error {
+			_, err := h.svc.UpdateStatus(context.Background(), id, h.closedStatus.ID, admin)
+			return err
+		}},
+		{"re-resolve by status change", false, func(h *harness, id uuid.UUID) error {
+			_, err := h.svc.UpdateStatus(context.Background(), id, h.resolvedStatus.ID, staff)
+			return err
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			var seeded ticket.Ticket
+			if tc.closed {
+				h.policy = ticket.ReopenPolicyStaffAdmin
+				seeded = h.seedClosed()
+			} else {
+				seeded = h.seedResolved(reporter)
+			}
+			seeded.ResolutionNotes = ptrTo(note)
+			h.store.seed(seeded)
+
+			require.NoError(t, tc.act(h, seeded.ID))
+
+			stored, err := h.store.GetByID(context.Background(), seeded.ID)
+			require.NoError(t, err)
+			require.NotNil(t, stored.ResolutionNotes, "the note must survive")
+			require.Equal(t, note, *stored.ResolutionNotes)
 		})
 	}
 }

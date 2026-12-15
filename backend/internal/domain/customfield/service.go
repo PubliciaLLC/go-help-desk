@@ -3,6 +3,7 @@ package customfield
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -53,6 +54,9 @@ func (s *Service) CreateFieldDefWith(ctx context.Context, n NewFieldDef, actorID
 		return FieldDef{}, Invalid(nulNameMsg)
 	}
 	if err := validateFieldType(fieldType); err != nil {
+		return FieldDef{}, err
+	}
+	if err := checkSortOrder(sortOrder); err != nil {
 		return FieldDef{}, err
 	}
 	if err := checkOptionText(options, nil); err != nil {
@@ -175,6 +179,16 @@ func (s *Service) change(ctx context.Context, id uuid.UUID, actor *uuid.UUID, ap
 	})
 }
 
+// checkSortOrder refuses a sort order the int32 column cannot hold, so it is a
+// 400 rather than a silent wraparound (#581). A stored value always fits, so it
+// cannot block a legacy row.
+func checkSortOrder(n int) error {
+	if n < math.MinInt32 || n > math.MaxInt32 {
+		return Invalid(fmt.Sprintf("sort_order must be between %d and %d", math.MinInt32, math.MaxInt32))
+	}
+	return nil
+}
+
 // checkChange is the rule for changing a definition from cur to next.
 func checkChange(cur, next FieldDef, held Held) error {
 	if next.Name == "" {
@@ -182,6 +196,9 @@ func checkChange(cur, next FieldDef, held Held) error {
 	}
 	if strings.ContainsRune(next.Name, 0) {
 		return Invalid(nulNameMsg)
+	}
+	if err := checkSortOrder(next.SortOrder); err != nil {
+		return err
 	}
 	if err := validateFieldType(next.FieldType); err != nil {
 		return err
@@ -418,6 +435,9 @@ func (s *Service) Attach(ctx context.Context, a Assignment, actor *uuid.UUID) (A
 	if err := s.checkGuestOffer(ctx, a); err != nil {
 		return Assignment{}, err
 	}
+	if err := checkSortOrder(a.SortOrder); err != nil {
+		return Assignment{}, err
+	}
 	a.ID = uuid.New()
 	return s.store.CreateAssignment(ctx, a, func(info AssignmentInfo) audit.Entry { return entryAttached(actor, info, a) })
 }
@@ -481,6 +501,9 @@ func (s *Service) GetAssignment(ctx context.Context, id uuid.UUID) (Assignment, 
 
 func (s *Service) UpdateAssignment(ctx context.Context, a Assignment, actor *uuid.UUID) error {
 	if err := s.checkGuestOffer(ctx, a); err != nil {
+		return err
+	}
+	if err := checkSortOrder(a.SortOrder); err != nil {
 		return err
 	}
 	return s.store.UpdateAssignment(ctx, a, func(before Assignment, info AssignmentInfo) []audit.Entry {

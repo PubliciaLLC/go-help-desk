@@ -194,9 +194,10 @@ func TestAdminCreate_OverADeletedOIDCAccountLeavesTheOIDCSubjectFree(t *testing.
 }
 
 // To bring a deleted SAML user back, they sign in through SAML. The New user
-// form makes a LOCAL account, which SAML refuses to take over (DESIGN.md, SAML
-// step 5). Pinned so it is a documented consequence and not a surprise.
-func TestAdminCreate_OverADeletedSAMLAccountMakesALocalAccountSAMLRefuses(t *testing.T) {
+// form makes a LOCAL account, which that person's first SAML sign-in links
+// (DESIGN.md, SAML step 5), so it is also a way back, and the person ends up
+// with one account.
+func TestAdminCreate_OverADeletedSAMLAccountMakesALocalAccountSAMLLinks(t *testing.T) {
 	e := newCommittedSAMLEnv(t)
 	addr := uniqueAddr("saml-gone")
 	old, err := e.signIn("p-1", addr, "Person")
@@ -207,8 +208,10 @@ func TestAdminCreate_OverADeletedSAMLAccountMakesALocalAccountSAMLRefuses(t *tes
 	require.NoError(t, err)
 	require.Empty(t, e.row(t, created.ID).SAMLSubject, "a local account")
 
-	_, err = e.signIn("p-1", addr, "Person")
-	require.ErrorIs(t, err, user.ErrEmailTaken)
+	got, err := e.signIn("p-1", addr, "Person")
+	require.NoError(t, err)
+	require.Equal(t, created.ID, got.ID, "the account the administrator made is the one linked")
+	require.Equal(t, "p-1", e.row(t, created.ID).SAMLSubject)
 }
 
 // Rows written before addresses were lower-cased (v1.2.0) can hold mixed case.

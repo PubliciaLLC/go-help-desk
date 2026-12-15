@@ -10,13 +10,13 @@ import (
 )
 
 const (
-	migration083Up   = "migrations/000083_custom_field_locked.up.sql"
-	migration083Down = "migrations/000083_custom_field_locked.down.sql"
+	migration084Up   = "migrations/000084_custom_field_locked.up.sql"
+	migration084Down = "migrations/000084_custom_field_locked.down.sql"
 )
 
-// Migration 000083 adds custom_field_defs.locked_once_resolved (#603, B2). Every
+// Migration 000084 adds custom_field_defs.locked_once_resolved (#603, B2). Every
 // field that exists stays what it was: editable by staff at any time.
-func TestMigration083_DefaultKeepsBehaviour(t *testing.T) {
+func TestMigration084_DefaultKeepsBehaviour(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
 	ctx := context.Background()
@@ -37,8 +37,8 @@ func TestMigration083_DefaultKeepsBehaviour(t *testing.T) {
 
 // The down migration drops the column. Losing a lock shows nobody anything they
 // could not read before (a lock only narrows who may change a value), so it does
-// not refuse, unlike 000082's. It must go down and up again cleanly.
-func TestMigration083_DownDropsItAndUpRestoresIt(t *testing.T) {
+// not refuse, unlike 000083's. It must go down and up again cleanly.
+func TestMigration084_DownDropsItAndUpRestoresIt(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
 	ctx := context.Background()
@@ -49,7 +49,7 @@ func TestMigration083_DownDropsItAndUpRestoresIt(t *testing.T) {
 	_, err = tx.ExecContext(ctx, `INSERT INTO custom_field_defs (name, field_type, locked_once_resolved) VALUES ('Serial', 'text', true), ('Cause', 'text', false)`)
 	require.NoError(t, err)
 
-	execMigrationFile(t, ctx, tx, migration083Down, nil)
+	execMigrationFile(t, ctx, tx, migration084Down, nil)
 	var n int
 	require.NoError(t, tx.QueryRowContext(ctx, `SELECT count(*) FROM information_schema.columns
 		WHERE table_name = 'custom_field_defs' AND column_name = 'locked_once_resolved'`).Scan(&n))
@@ -57,7 +57,7 @@ func TestMigration083_DownDropsItAndUpRestoresIt(t *testing.T) {
 	require.NoError(t, tx.QueryRowContext(ctx, `SELECT count(*) FROM custom_field_defs`).Scan(&n))
 	require.Equal(t, 2, n, "no field is lost")
 
-	execMigrationFile(t, ctx, tx, migration083Up, nil)
+	execMigrationFile(t, ctx, tx, migration084Up, nil)
 	require.NoError(t, tx.QueryRowContext(ctx, `SELECT count(*) FROM custom_field_defs WHERE NOT locked_once_resolved`).Scan(&n))
 	require.Equal(t, 2, n, "every field is back to the default")
 }

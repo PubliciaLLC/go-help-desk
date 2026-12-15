@@ -11,13 +11,13 @@ import (
 )
 
 const (
-	migration082Up   = "migrations/000082_custom_field_staff_only.up.sql"
-	migration082Down = "migrations/000082_custom_field_staff_only.down.sql"
+	migration083Up   = "migrations/000083_custom_field_staff_only.up.sql"
+	migration083Down = "migrations/000083_custom_field_staff_only.down.sql"
 )
 
-// Migration 000082 adds custom_field_defs.staff_only (#603, B1). Every field
+// Migration 000083 adds custom_field_defs.staff_only (#603, B1). Every field
 // that exists stays what it was: readable by its requester.
-func TestMigration082_DefaultKeepsBehaviour(t *testing.T) {
+func TestMigration083_DefaultKeepsBehaviour(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
 	ctx := context.Background()
@@ -39,7 +39,7 @@ func TestMigration082_DefaultKeepsBehaviour(t *testing.T) {
 // The down migration drops the column, which would show every staff-only value
 // to the requester of the older release. It refuses while any field is staff
 // only, and says what to do.
-func TestMigration082_DownRefusesWithStaffOnly(t *testing.T) {
+func TestMigration083_DownRefusesWithStaffOnly(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
 	ctx := context.Background()
@@ -52,7 +52,7 @@ func TestMigration082_DownRefusesWithStaffOnly(t *testing.T) {
 
 	// The down file is one string, as golang-migrate runs it. Its RAISE aborts
 	// the transaction, so it runs inside a savepoint that is rolled back.
-	b, err := os.ReadFile(migration082Down)
+	b, err := os.ReadFile(migration083Down)
 	require.NoError(t, err)
 	_, err = tx.ExecContext(ctx, `SAVEPOINT down`)
 	require.NoError(t, err)
@@ -71,11 +71,11 @@ func TestMigration082_DownRefusesWithStaffOnly(t *testing.T) {
 	t.Run("once no field is staff only it goes down, and up again", func(t *testing.T) {
 		_, err := tx.ExecContext(ctx, `UPDATE custom_field_defs SET staff_only = false`)
 		require.NoError(t, err)
-		execMigrationFile(t, ctx, tx, migration082Down, nil)
+		execMigrationFile(t, ctx, tx, migration083Down, nil)
 		require.NoError(t, tx.QueryRowContext(ctx, `SELECT count(*) FROM information_schema.columns
 			WHERE table_name = 'custom_field_defs' AND column_name = 'staff_only'`).Scan(&n))
 		require.Zero(t, n)
-		execMigrationFile(t, ctx, tx, migration082Up, nil)
+		execMigrationFile(t, ctx, tx, migration083Up, nil)
 		require.NoError(t, tx.QueryRowContext(ctx, `SELECT count(*) FROM custom_field_defs WHERE NOT staff_only`).Scan(&n))
 		require.Equal(t, 2, n, "every field is back to the default")
 	})

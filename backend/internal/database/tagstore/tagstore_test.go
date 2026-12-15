@@ -77,3 +77,42 @@ func TestSoftDeleteThenRestore(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, got.DeletedAt)
 }
+
+// S-9: a name another request inserted first is that row, not an error. This is
+// the losing step of a race between two people adding the same new tag.
+func TestCreate_ExistingNameReturnsTheRow(t *testing.T) {
+	cases := []struct {
+		name    string
+		deleted bool
+	}{
+		{"dup-live", false},
+		{"dup-deleted", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s, done := newStore(t)
+			defer done()
+			ctx := context.Background()
+
+			first, err := s.Create(ctx, tc.name)
+			require.NoError(t, err)
+			if tc.deleted {
+				require.NoError(t, s.SoftDelete(ctx, first.ID))
+			}
+
+			second, err := s.Create(ctx, tc.name)
+			require.NoError(t, err)
+			require.Equal(t, first.ID, second.ID)
+			require.Equal(t, tc.deleted, second.DeletedAt != nil)
+		})
+	}
+}
+
+// S-9: the domain tells "no such tag" from a database fault by the sentinel.
+func TestGetByName_UnknownIsErrNotFound(t *testing.T) {
+	s, done := newStore(t)
+	defer done()
+
+	_, err := s.GetByName(context.Background(), "no-such-"+uuid.NewString())
+	require.ErrorIs(t, err, tag.ErrNotFound)
+}
