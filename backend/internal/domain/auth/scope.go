@@ -49,7 +49,8 @@ const (
 	// can't make keys", #450), and so is deleting a client. On a machine
 	// credential, credentials:read lists API keys (a key sees only itself),
 	// OAuth clients and the scope catalogue, and credentials:write revokes an
-	// API key (a key revokes only itself). Still an administrator's grant, not
+	// API key (a key revokes only itself). An administrator's key revokes
+	// itself without either scope (S-14). Still an administrator's grant, not
 	// an integration's.
 	ResourceCredentials = "credentials"
 

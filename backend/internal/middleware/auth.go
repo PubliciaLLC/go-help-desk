@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/gorilla/sessions"
 	"github.com/publiciallc/go-help-desk/backend/internal/apierr"
@@ -393,6 +394,26 @@ func RequireResource(resource string) func(http.Handler) http.Handler {
 				return
 			}
 			writeH.ServeHTTP(w, r)
+		})
+	}
+}
+
+// RequireResourceUnlessOwnKey is RequireResource, except that an API key whose
+// own id is the URL parameter param needs no scope: a key can always be
+// revoked by the key itself (S-14), so a leaked key can be switched off with
+// nothing but the key. Any other id, and every OAuth client (which has no key
+// id), is asked for the scope as RequireResource asks it.
+func RequireResourceUnlessOwnKey(resource, param string) func(http.Handler) http.Handler {
+	scoped := RequireResource(resource)
+	return func(next http.Handler) http.Handler {
+		checked := scoped(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			a := GetActor(r)
+			if a != nil && a.Machine && a.APIKeyID != uuid.Nil && chi.URLParam(r, param) == a.APIKeyID.String() {
+				next.ServeHTTP(w, r)
+				return
+			}
+			checked.ServeHTTP(w, r)
 		})
 	}
 }

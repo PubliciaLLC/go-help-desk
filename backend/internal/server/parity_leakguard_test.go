@@ -300,9 +300,18 @@ var parityVariantScopes = map[string][]string{
 	"GET /api/v1/tickets#?requester=x": {"requester_search:read"},
 }
 
+// paritySelfRevoke is the route whose scope check does not apply to a key's own id.
+const paritySelfRevoke = "DELETE /api/v1/admin/api-keys/{id}"
+
 // parityScopesFor is every scope a machine credential needs for a key: its route's
 // (routePolicy) and its variant's.
 func parityScopesFor(key string) []string {
+	// A key revokes itself whatever it holds (S-14): the route's own key, which
+	// is what a key caller sends, asks for no scope. The variant that names
+	// another key asks for credentials:write, as the route does.
+	if key == paritySelfRevoke {
+		return nil
+	}
 	route, _ := capability.SplitKey(key)
 	return append(append([]string(nil), parityKeyScopes[route]...), parityVariantScopes[key]...)
 }
