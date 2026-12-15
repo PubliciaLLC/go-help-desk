@@ -11181,7 +11181,7 @@ on the existing webhook feature instead of as plugins.
   text (never a note's text, and never an address), including for
   `ticket.note_added`.
   Administrators manage them under **Admin → Webhooks** (URL, payload format,
-  events, ticket filter, enabled — also when creating — edit, delete). A secret is write-only:
+  events, ticket filter, message layout, enabled — also when creating — edit, delete). A secret is write-only:
   it signs deliveries and is never returned by the API or shown again, and
   leaving the field empty on edit keeps the stored one. The list shows each
   hook's most recent delivery: when it started, the HTTP status, and on failure
