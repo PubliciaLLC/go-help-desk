@@ -3,7 +3,7 @@ title: Webhooks
 type: chapter
 area: features
 owner_area: backend
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
@@ -39,6 +39,8 @@ openapi_tags: ["Admin: Webhooks"]
 aliases: [webhook, outgoing webhooks]
 ---
 # Webhooks
+
+> [!warning] Stale: the message layouts migration is now 000085 (renamed from 000082), so the `migrations:` front matter and any `000082` reference are out of date. Rule 68 also needs the F3 wording from the #697 review (the next save of the hook, not the next save that sends `message_layouts`) and the error-code catalogue misses `invalid_message_layout`.
 
 Webhooks send ticket events to an address the administrator chooses. An administrator creates a
 hook with a URL, a list of event names, an optional signing secret, a payload format and an

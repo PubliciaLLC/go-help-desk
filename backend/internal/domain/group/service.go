@@ -57,6 +57,12 @@ func (s *Service) List(ctx context.Context) ([]Group, error) {
 	return s.store.List(ctx)
 }
 
+// GroupNames names many ids with one statement (the audit view, #598). An id
+// with no row is not in the map.
+func (s *Service) GroupNames(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	return s.store.GroupNames(ctx, ids)
+}
+
 func (s *Service) AddMember(ctx context.Context, groupID, userID uuid.UUID) error {
 	return s.store.AddMember(ctx, groupID, userID)
 }

@@ -30,7 +30,7 @@ func TestNewService_BindsToTheInstancesOwnOrigin(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := NewService(tc.baseURL, "Help Desk", nil)
+			_, err := NewService(tc.baseURL, "Help Desk")
 			if tc.wantErr {
 				require.Error(t, err, "an unusable BASE_URL was accepted")
 				return
@@ -58,7 +58,7 @@ func TestNewService_WhichHostsTheLibraryAccepts(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.baseURL, func(t *testing.T) {
-			_, err := NewService(tc.baseURL, "Help Desk", nil)
+			_, err := NewService(tc.baseURL, "Help Desk")
 			if tc.wantErr {
 				require.Error(t, err)
 				return
@@ -103,7 +103,7 @@ func TestDisplayName_FallsBackToTheAddress(t *testing.T) {
 // One left sitting in a long-lived session is a replay window that stays open
 // as long as the tab does. The same rule the MFA lockout follows.
 func TestStagedChallenge_ExpiresAndDoesNotSlide(t *testing.T) {
-	svc, err := NewService("https://help.example.com", "Help Desk", nil)
+	svc, err := NewService("https://help.example.com", "Help Desk")
 	require.NoError(t, err)
 	ctx := context.Background()
 	a := Account{ID: uuid.New(), Email: "sam@example.com", DisplayName: "Sam"}
@@ -129,7 +129,7 @@ func TestStagedChallenge_ExpiresAndDoesNotSlide(t *testing.T) {
 // the library is asked to build a challenge with an empty allow-list, which
 // is a prompt the person cannot answer.
 func TestBeginLogin_RefusesAnAccountWithNoCredentials(t *testing.T) {
-	svc, err := NewService("https://help.example.com", "Help Desk", nil)
+	svc, err := NewService("https://help.example.com", "Help Desk")
 	require.NoError(t, err)
 	a := Account{ID: uuid.New(), Email: "sam@example.com"}
 

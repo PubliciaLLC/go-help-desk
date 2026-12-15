@@ -442,9 +442,9 @@ func TestGetSAMLConfig_WithNoCertificate(t *testing.T) {
 }
 
 // TestSaveSAMLConfig_MetadataFailureIsNotEchoed pins that PUT /admin/saml
-// answers a failed metadata fetch with the fixed sentence and nothing of what
-// the URL returned. The metadata URL is the administrator's own input, so the
-// error describes whatever it reached: a 403 page, a closed port, or an HTML
+// refuses a metadata URL that does not load with a fixed sentence and nothing of
+// what the URL returned. The metadata URL is the administrator's own input, so
+// the error describes whatever it reached: a 403 page, a closed port, or an HTML
 // page where the metadata should be. The OIDC save and the settings PATCH
 // behave the same way.
 func TestSaveSAMLConfig_MetadataFailureIsNotEchoed(t *testing.T) {
@@ -462,7 +462,6 @@ func TestSaveSAMLConfig_MetadataFailureIsNotEchoed(t *testing.T) {
 	deadURL := dead.URL
 	dead.Close()
 
-	const sentence = "SAML config saved, but the identity provider metadata could not be loaded. Check the metadata URL and the server log."
 	cases := []struct {
 		name string
 		url  string
@@ -479,8 +478,10 @@ func TestSaveSAMLConfig_MetadataFailureIsNotEchoed(t *testing.T) {
 			sess := adminSession(t, h)
 
 			res, body := putSAML(t, sess, map[string]any{"metadata_url": tc.url})
-			require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
-			require.Contains(t, string(body), sentence)
+			require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
+			require.Equal(t, "invalid_saml_metadata", errCode(t, body))
+			require.Contains(t, string(body), "could not be loaded")
+			require.NotContains(t, string(body), "SAML config saved")
 			for _, leak := range append(tc.leak, strings.TrimPrefix(tc.url, "https://")) {
 				require.NotContains(t, string(body), leak)
 			}

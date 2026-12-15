@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"time"
@@ -37,8 +36,7 @@ var ErrNoCredentials = errors.New("this account has no passkey registered")
 // exactly right about them is the whole value of the feature, so the only
 // thing written here is the part that is specific to this application.
 type Service struct {
-	w   *lib.WebAuthn
-	log *slog.Logger
+	w *lib.WebAuthn
 }
 
 // NewService builds the relying party from the instance's own base URL.
@@ -59,13 +57,10 @@ type Service struct {
 // (cmd/server) runs without them and tells administrators why, rather than
 // taking the whole help desk down. Nothing here changes: the error is still
 // returned and nothing is defaulted.
-func NewService(baseURL, siteName string, log *slog.Logger) (*Service, error) {
+func NewService(baseURL, siteName string) (*Service, error) {
 	u, err := url.Parse(baseURL)
 	if err != nil || u.Hostname() == "" {
 		return nil, fmt.Errorf("BASE_URL %q is not a URL passkeys can be bound to", baseURL)
-	}
-	if log == nil {
-		log = slog.Default()
 	}
 	if siteName == "" {
 		siteName = "Go Help Desk"
@@ -80,7 +75,7 @@ func NewService(baseURL, siteName string, log *slog.Logger) (*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("configuring passkeys: %w", err)
 	}
-	return &Service{w: w, log: log}, nil
+	return &Service{w: w}, nil
 }
 
 // Account is what the ceremonies need to know about a person. The caller
@@ -209,8 +204,6 @@ func (s *Service) FinishLogin(ctx context.Context, a Account, staged Staged, r *
 		// comparison is dead code that reads like a working check. Found by
 		// the pre-merge gate on #302.
 		if c.Authenticator.CloneWarning {
-			s.log.WarnContext(ctx, "passkey signature counter did not advance; refusing the sign-in",
-				"user_id", a.ID, "credential", known.ID, "stored", known.SignCount)
 			return used, ErrCloneSuspected
 		}
 		break

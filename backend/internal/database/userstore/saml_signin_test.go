@@ -203,7 +203,8 @@ func TestSAMLSignIn_NewSubjectSameAddressRelinks(t *testing.T) {
 	}
 }
 
-// SAML must never take over a local account, an administrator least of all.
+// SAML must never take over a local administrator's account. (A live non-administrator
+// local account is linked: see saml_link_local_test.go.)
 func TestSAMLSignIn_LocalAccountHoldingTheAddressIsNotRelinked(t *testing.T) {
 	e := newSAMLEnv(t)
 	addr := uniqueAddr("local-admin")

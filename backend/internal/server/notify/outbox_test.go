@@ -411,6 +411,15 @@ func TestWorker_ABatchFitsInsideItsLease(t *testing.T) {
 	require.Equal(t, 2, w.safeBatch(), "the channel overrun was left out of each send's time")
 }
 
+// Run's hourly cleanup is the only reader of KeepFailed and cannot be reached
+// without waiting an hour, so the default is pinned here; the SQL it feeds is
+// covered by the outbox store tests.
+func TestNewWorker_KeepsFailedRowsThirtyDays(t *testing.T) {
+	w := NewWorker(newFakeOutbox(), nil, quietLog())
+	require.Equal(t, 30*24*time.Hour, w.KeepFailed,
+		"DESIGN (Notifications) and the handbook promise a failed row is kept thirty days")
+}
+
 // guest.link_resent is never delivered to webhooks, so it must not queue a
 // webhook row: every unauthenticated resend request wrote one, for nothing.
 func TestOutboxDispatcher_QueuesOnlyForChannelsThatCarryTheEvent(t *testing.T) {

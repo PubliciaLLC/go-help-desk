@@ -10,11 +10,11 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/attempt"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
-	"github.com/publiciallc/go-help-desk/backend/internal/ratelimit"
 )
 
 // Adding and removing copy recipients (1.3.0, design §3.3 to §3.5). The rules
@@ -96,23 +96,25 @@ type CCLimits struct {
 //
 // The limiters are constructed with a positive nominal limit, because
 // ratelimit's Refund reads it: a limiter built with zero refunds nothing. The
-// limit each add is held to is the one in Limits, read at the add.
+// limit each add is held to is the one in Limits, read at the add. Leave a
+// budget unset, never a nil limiter: a nil *ratelimit.Limiter in a CCBudget
+// field is not a nil interface.
 type CCDeps struct {
 	// Limits is read at each add, so an administrator's change applies at once.
 	// Nil means no limits.
 	Limits func(context.Context) CCLimits
 	// Hourly is the requester's per-address budget, keyed "cc-add:<user id>".
-	Hourly *ratelimit.Limiter
+	Hourly CCBudget
 	// Daily is the per-address budget for new copies on the requester side,
 	// keyed by the sha256 of the address (stored as "cc-target:<sha256>").
-	Daily *ratelimit.Limiter
+	Daily CCBudget
 	// Staff is the staff member's budget, keyed "cc-add-staff:<user id>",
 	// CCStaffAddsPerHour an hour.
-	Staff *ratelimit.Limiter
+	Staff CCBudget
 	// GuestDay is the guest side's day budget, a day long: the key "all" for
 	// the whole guest side and "client:<digest>" for one client's share. A new
 	// copy by a guest spends it only when the add commits (copyDays).
-	GuestDay *ratelimit.Limiter
+	GuestDay CCBudget
 	// LookupHolder finds the account holding an address, in any state, or nil
 	// when none does. A deleted holder counts as none (O2). Nil means none.
 	LookupHolder func(context.Context, string) (*user.User, error)
@@ -130,6 +132,14 @@ type CCDeps struct {
 	// on proof (§2.3). Nil, or an empty list, means unrestricted. A read that
 	// fails is an error: the conversion stops, and no copy converts unchecked.
 	AllowedDomains func(context.Context) ([]string, error)
+}
+
+// CCBudget is one copy budget: what the copy writes spend and give back. The server wires
+// a *ratelimit.Limiter; the domain names only the two calls it makes, so it does not import
+// the limiter (.claude/CLAUDE.md, "Dependencies point inward").
+type CCBudget interface {
+	TakeWithLimit(ctx context.Context, key string, limit int) (attempt.Taken, error)
+	Refund(ctx context.Context, key string, window time.Time) error
 }
 
 // SetCCDeps wires the copy writes. Called once at start-up, before the service
@@ -205,13 +215,13 @@ func ccAuditFields(r CCRecord, holder *user.User, outside bool) map[string]any {
 // takeCCUnit spends one unit of a copy budget. A nil limiter allows everything.
 // The unit is charged even when the attempt is refused: the store counts a
 // refused attempt too, and refundCCUnit gives back a refusal only.
-func takeCCUnit(ctx context.Context, l *ratelimit.Limiter, key string, limit int) (ratelimit.Taken, error) {
+func takeCCUnit(ctx context.Context, l CCBudget, key string, limit int) (attempt.Taken, error) {
 	if l == nil {
-		return ratelimit.Taken{Allowed: true}, nil
+		return attempt.Taken{Allowed: true}, nil
 	}
 	t, err := l.TakeWithLimit(ctx, key, limit)
 	if err != nil {
-		return ratelimit.Taken{}, fmt.Errorf("counting a copy attempt: %w", err)
+		return attempt.Taken{}, fmt.Errorf("counting a copy attempt: %w", err)
 	}
 	return t, nil
 }
@@ -219,7 +229,7 @@ func takeCCUnit(ctx context.Context, l *ratelimit.Limiter, key string, limit int
 // ccUnit is one budget an attempt spends: its limiter, the key it counts under
 // and the limit it is held to.
 type ccUnit struct {
-	budget *ratelimit.Limiter
+	budget CCBudget
 	key    string
 	limit  int
 }
@@ -254,7 +264,7 @@ func takeCCUnits(ctx context.Context, units []ccUnit) ([]ccDayUnit, error) {
 // that did not commit (copyDays). No hourly unit is refunded after a lookup:
 // one whose address reached a holder lookup stays spent, whatever the add does
 // after it, so a probe cannot be priced and then undone.
-func refundCCUnit(ctx context.Context, l *ratelimit.Limiter, key string, t ratelimit.Taken) error {
+func refundCCUnit(ctx context.Context, l CCBudget, key string, t attempt.Taken) error {
 	if l == nil {
 		return nil
 	}
@@ -278,9 +288,9 @@ type ccPlan struct {
 // ccDayUnit is one budget unit that an add has taken and not yet seen commit:
 // the limiter, the key and the take. It is given back if the add does not commit.
 type ccDayUnit struct {
-	budget *ratelimit.Limiter
+	budget CCBudget
 	key    string
-	taken  ratelimit.Taken
+	taken  attempt.Taken
 }
 
 // AddCCs adds addresses as copy recipients of a ticket, all or nothing (O2). The
@@ -491,7 +501,7 @@ func (s *Service) planCopies(ctx context.Context, st Store, t Ticket, emails []s
 
 // guestDayUnits are the guest side's day units for one new copy: the whole
 // guest side's, and the client's share of it.
-func guestDayUnits(budget *ratelimit.Limiter, actor Actor, lim CCLimits) []ccUnit {
+func guestDayUnits(budget CCBudget, actor Actor, lim CCLimits) []ccUnit {
 	return []ccUnit{
 		{budget, "all", lim.GuestAddsPerDay},
 		// A key-less guest actor shares the one "client:" share (fails closed).
@@ -550,17 +560,24 @@ func (s *Service) raiseCopiesAdded(ctx context.Context, ch *notification.Changes
 	ev := raiseOn(t, actor, time.Now())
 	ev.Kinds = []notification.EventType{notification.EventTicketCCAdded}
 	ev.CCAdded = added
-	if copyAddNotifiesRequester(t, actor) {
+	if notify, guest := requesterCopyNotice(t, actor); notify {
 		addr, err := s.requesterAddress(ctx, t)
 		if err != nil {
 			return err
 		}
 		ev.Recipient = addr
-		ev.CCNotifyRequester = true
-		ev.CCRequesterGuest = hasGuestRecipient(t)
+		ev.CCNotifyRequester, ev.CCRequesterGuest = true, guest
 	}
 	ch.Raise(ev)
 	return nil
+}
+
+// requesterCopyNotice is the notice an add of copies sends the requester, at
+// creation or later: whether they are told, and whether as a guest, who is sent
+// the request page rather than a sign-in link.
+func requesterCopyNotice(t Ticket, actor Actor) (notify, guest bool) {
+	notify = copyAddNotifiesRequester(t, actor)
+	return notify, notify && hasGuestRecipient(t)
 }
 
 // copyAddNotifiesRequester is whether an add of copies tells the requester: every

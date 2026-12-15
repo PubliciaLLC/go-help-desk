@@ -925,7 +925,8 @@ export interface SecurityWarnings {
    * cannot sign in (administrators keep password and OIDC sign-in). Present only while
    * that is true, so it clears with no restart. `incomplete`: the IdP metadata,
    * the certificate or the private key is not saved. `not_loaded`: all are
-   * saved and SAML is still not running (the metadata could not be loaded).
+   * saved and SAML is still not running (the stored metadata URL did not load at
+   * start-up or at the last reload, or the pair is unusable).
    */
   saml_required_not_loaded?: { reason: 'incomplete' | 'not_loaded' }
 

@@ -3,7 +3,7 @@ title: Migration history
 type: note
 area: data-model
 owner_area: data
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
@@ -17,6 +17,8 @@ openapi_tags: []
 aliases: [migrations, schema history]
 ---
 # Migration history
+
+> [!warning] Stale: the webhook message layouts migration is now 000085 (renamed from 000082, which beta uses for `cti_levels_on_upgrade`), and the range `000001` to `000082` and the 000082 row are out of date. The sweep must also add the 000082 `cti_levels_on_upgrade` row.
 
 Every schema migration from `000001` to `000082`, in the order the server applies them, with
 what each one does, whether it can be undone, and how the runner and the test guard treat

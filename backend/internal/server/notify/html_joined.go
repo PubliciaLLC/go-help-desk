@@ -67,6 +67,12 @@ func htmlSize(def TemplateDef, src, siteName string) (int, error) {
 	if src == "" {
 		return 0, nil
 	}
+	// A stored row can be written straight to the database, past the save's
+	// checks; only what the walk accepts (fields and {{if}}, each run once) is
+	// executed (#584).
+	if _, _, te := parseAndWalk(def, "html", src); te != nil {
+		return 0, te
+	}
 	t, err := htpl.New(def.Name).Option("missingkey=error").Parse(src)
 	if err != nil {
 		return 0, err

@@ -3,7 +3,7 @@ title: Notification tables
 type: table-group
 area: data-model
 owner_area: data
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
@@ -49,6 +49,8 @@ openapi_tags: ["Admin: Webhooks", "Admin: Email templates"]
 aliases: [notification tables, outbox tables, webhook tables]
 ---
 # Notification tables
+
+> [!warning] Stale: the message layouts column and its CHECK now come from migration 000085 (renamed from 000082, which beta uses for `cti_levels_on_upgrade`); the `000082` references here and the source path are out of date. Reset to draft after the later handbook sweep re-checks it.
 
 These four tables carry messages out of the help desk. `notification_outbox` holds one event waiting for,
 or failed at, one delivery channel. `webhook_configs` holds one webhook target and its filters.

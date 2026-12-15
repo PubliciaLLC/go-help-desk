@@ -320,7 +320,7 @@ func probeWildcardScopes(t *testing.T) {
 	}
 }
 
-// A token signed with "none", or with another secret, is no credential.
+// A token signed with "none", with another secret, or with an HMAC method the server does not issue, is no credential.
 func probeAlgNone(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
@@ -337,13 +337,17 @@ func probeAlgNone(t *testing.T) {
 	require.NoError(t, err)
 	wrongKey, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte("not the server's secret"))
 	require.NoError(t, err)
+	hs384, err := jwt.NewWithClaims(jwt.SigningMethodHS384, claims).SignedString([]byte(h.cfg.JWTSecret))
+	require.NoError(t, err)
+	hs512, err := jwt.NewWithClaims(jwt.SigningMethodHS512, claims).SignedString([]byte(h.cfg.JWTSecret))
+	require.NoError(t, err)
 	// And one written out by hand, empty signature included.
 	hdr := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`))
 	payload, err := json.Marshal(claims)
 	require.NoError(t, err)
 	byHand := hdr + "." + base64.RawURLEncoding.EncodeToString(payload) + "."
 
-	for name, tok := range map[string]string{"none": none, "another secret": wrongKey, "by hand": byHand} {
+	for name, tok := range map[string]string{"none": none, "another secret": wrongKey, "by hand": byHand, "HS384 under the key": hs384, "HS512 under the key": hs512} {
 		res := h.doWithBearer(t, tok, "/api/v1/tickets")
 		res.Body.Close()
 		require.Equal(t, http.StatusUnauthorized, res.StatusCode, name)

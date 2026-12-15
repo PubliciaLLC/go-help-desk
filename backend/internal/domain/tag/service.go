@@ -13,7 +13,8 @@ import (
 var ErrDeleted = errors.New("tag has been deleted and can only be restored by an admin")
 
 // ErrNotFound is returned when a tag id names no tag. The Postgres store
-// reports it when a delete or restore touches no row.
+// reports it when a delete or restore touches no row, and when GetByName finds
+// no row.
 var ErrNotFound = errors.New("tag not found")
 
 // Service encapsulates tag business logic.
@@ -50,9 +51,11 @@ func (s *Service) Search(ctx context.Context, prefix string) ([]Tag, error) {
 	return s.store.Search(ctx, p+"%")
 }
 
-// Resolve looks up a tag by name (case-insensitive). If the tag does not exist
-// it is created. If the tag exists but is deleted, ErrDeleted is returned so
-// the caller can inform the user that only an admin may restore it.
+// Resolve looks up a tag by name (case-insensitive). It creates the tag only
+// when the lookup says there is none; any other lookup error is returned. A
+// name another caller created at the same moment is the same tag. A deleted
+// row, found or created, is ErrDeleted, so the caller can inform the user that
+// only an admin may restore it.
 func (s *Service) Resolve(ctx context.Context, rawName string) (Tag, error) {
 	// A NUL is refused before the store is asked: Postgres faults on it, on the
 	// lookup and on the insert alike (SQLSTATE 22021).
@@ -64,17 +67,17 @@ func (s *Service) Resolve(ctx context.Context, rawName string) (Tag, error) {
 		return Tag{}, fmt.Errorf("%w: tag name must not be empty", ErrValidation)
 	}
 
-	existing, err := s.store.GetByName(ctx, name)
-	if err == nil {
-		// Tag exists — check if it's deleted.
-		if existing.DeletedAt != nil {
-			return Tag{}, ErrDeleted
-		}
-		return existing, nil
+	t, err := s.store.GetByName(ctx, name)
+	if errors.Is(err, ErrNotFound) {
+		t, err = s.store.Create(ctx, name)
 	}
-
-	// Create new tag.
-	return s.store.Create(ctx, name)
+	if err != nil {
+		return Tag{}, err
+	}
+	if t.DeletedAt != nil {
+		return Tag{}, ErrDeleted
+	}
+	return t, nil
 }
 
 // Delete soft-deletes a tag. Ticket associations are preserved.
