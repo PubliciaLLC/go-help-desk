@@ -231,6 +231,44 @@ func (s *Service) writeLinkAudit(ctx context.Context, p idp, u User, relinked bo
 	})
 }
 
+// SetDomainExemption exempts an administrator from the allowed-domain list, or
+// ends the exemption (SSO, Domain exemption). actorID is the administrator who
+// asked: never the account itself (ErrOwnAccount), and the store writes the
+// user.domain_exemption_changed entry in the same transaction as the flag.
+//
+// ErrNotFound for an account that does not exist or is deleted. A validation
+// error for an account that is not an administrator, in either direction: the
+// database would refuse the flag on any other role. A value the account already
+// holds changes nothing and writes no entry. A disabled administrator may be
+// changed (a re-enabled one comes back as it was). No session ends: the list is
+// asked at sign-in.
+//
+// The stranding guard on clearing is the caller's (it knows what is reachable).
+func (s *Service) SetDomainExemption(ctx context.Context, id uuid.UUID, exempt bool, actorID uuid.UUID) error {
+	if id == actorID {
+		return ErrOwnAccount
+	}
+	ctx = context.WithoutCancel(ctx)
+	applied, err := s.store.SetDomainExemption(ctx, id, exempt, &actorID)
+	if err != nil {
+		return err
+	}
+	if applied {
+		return nil
+	}
+	u, err := s.store.GetByIDAdmin(ctx, id)
+	if err != nil {
+		return err
+	}
+	switch {
+	case u.DeletedAt != nil:
+		return fmt.Errorf("setting the domain exemption of user %s: %w", id, ErrNotFound)
+	case u.Role != RoleAdmin:
+		return ErrExemptNeedsAdmin
+	}
+	return nil // already the value asked for
+}
+
 // ClearedBinding is which providers' subjects ClearSSOBinding took off an account.
 type ClearedBinding struct{ SAML, OIDC bool }
 

@@ -12242,6 +12242,123 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/admin/users/{id}/domain-exemption:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The user's UUID.
+        schema:
+          type: string
+          format: uuid
+    put:
+      operationId: adminSetDomainExemption
+      summary: Exempt an administrator from the allowed-domain list, or end the exemption.
+      description: >-
+        Administrators only, in a signed-in session (second factor required). An API key
+        is refused with 403 insufficient_scope (no key can hold the scope the route asks
+        for), an OAuth client with 403 forbidden. The allowed-domain list applies to every
+        SAML and OIDC sign-in; an exempt administrator signs in through either with an
+        address that is not on it, so a break-glass account whose address is outside the
+        organisation's domains is not locked out. The exemption skips the comparison with
+        the list and nothing else: a disabled account, the takeover rule, Require SAML,
+        passkey-required roles and the second factor apply as before, and it does not widen
+        which copies a sign-in converts or who may sign up. Only an administrator can hold
+        it: any other account is refused with 400 bad_request, in either direction. The body
+        is {"exempt": true|false}; exempt is required and no other key is allowed. Never on
+        your own account: 409 own_account ("Another administrator must change this on your
+        account."), checked before the guard below. A deleted or unknown account is 404; a
+        disabled administrator may be changed. Setting it needs no guard. Clearing it runs
+        the stranding guard with the list: 400 bad_request when no active administrator
+        would be left able to sign in, 200 {warning} naming the account when it would lose
+        single sign-on (and saying so when it has no password and so no way in at all), and
+        204 otherwise. The value the account already holds is 204 and writes nothing. No
+        session ends. The flag and its audit entry are one transaction: user.domain_exemption_changed
+        on the account, the administrator as the actor, with before and after domain_exempt
+        (and no address). Asks for a fresh proof of identity (x-ghd-step-up: always): a
+        session whose last proof is more than 15 minutes old, or that has none, is refused
+        with 403 reauth_required before anything is read or changed. POST /me/reauth, or
+        signing in again, gives it a new one. Every administrator that exists when this
+        feature arrives (an upgrade) is exempt; a new install, a new or promoted
+        administrator is not. Demotion clears it.
+      tags: ['Admin: Users']
+      x-ghd-handler: handleAdminSetDomainExemption
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin]
+      x-ghd-mfa: true
+      x-ghd-step-up: always
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [exempt]
+              additionalProperties: false
+              properties:
+                exempt:
+                  type: boolean
+                  description: True exempts the administrator from the allowed-domain list; false ends it.
+      responses:
+        '204':
+          $ref: '#/components/responses/NoContent'
+        '200':
+          description: >-
+            Cleared, with a warning. The body is {warning}: the account is excluded by the
+            allowed-domain list now that its exemption is gone, so it can no longer sign
+            in through single sign-on.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [warning]
+                properties:
+                  warning:
+                    type: string
+                    description: A plain-language warning about the change.
+        '400':
+          description: >-
+            bad_request: "invalid user ID" when the path id is not a UUID, a body that is
+            not JSON or has a value of the wrong type, an unknown key or no exempt; the
+            account is not an administrator; or clearing it would leave no active
+            administrator able to sign in (nothing is written).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: >-
+            The authentication middleware refuses with the JSON envelope: forbidden (role),
+            mfa_required (second factor not passed). A machine credential is refused before
+            the handler: an API key insufficient_scope, an OAuth client forbidden.
+            reauth_required: the session's last proof of identity is more than 15 minutes
+            old ("Confirm it's you to continue."); prove it again with POST /me/reauth and
+            repeat the request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: >-
+            not_found, when no live account has this id (a deleted account answers the same).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: >-
+            own_account: the administrator asked about their own account.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/admin/users/{id}/password:
     parameters:
       - name: id
@@ -18086,7 +18203,7 @@ components:
         An account as the administrator list shows it. Password hash, MFA
         secret, SSO subjects and deletion time are never returned.
       type: object
-      required: [id, email, display_name, role, disabled, auth_type, service_account, mfa_enabled, created_at, updated_at]
+      required: [id, email, display_name, role, disabled, auth_type, service_account, mfa_enabled, domain_exempt, created_at, updated_at]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         email: {type: string}
@@ -18118,6 +18235,12 @@ components:
         mfa_enabled:
           type: boolean
           description: The TOTP flag only. A passkey-only account reads false here.
+        domain_exempt:
+          type: boolean
+          description: >-
+            True for an administrator exempted from the allowed-domain list (set with
+            PUT /admin/users/{id}/domain-exemption); false for every other account. Only the
+            administrator's views carry it: GET /me, the staff views and MCP do not.
         created_at:
           type: string
           format: date-time

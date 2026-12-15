@@ -242,6 +242,9 @@ func (s *Server) adminRouter() *chi.Mux {
 		// its SAML and OIDC subjects so the next sign-in links it again. Session
 		// only, with a fresh proof; audited.
 		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Delete("/{id}/sso-binding", s.handleAdminClearSSOBinding)
+		// Exempts an administrator from the allowed-domain list, or ends it.
+		// Session only, with a fresh proof, never on your own account; audited.
+		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Put("/{id}/domain-exemption", s.handleAdminSetDomainExemption)
 		// A person's connected apps. Session only, like the org-wide view
 		// below; the deletes end credentials, so they ask for a fresh proof.
 		r.With(authmw.DenyMachineCredentials).Get("/{id}/connections", s.handleListUserConnections)

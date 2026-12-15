@@ -1,6 +1,9 @@
 package user
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
 // ErrWouldOrphanInstance is the refusal to change an SSO setting that would
 // leave every active administrator with no way to authenticate.
@@ -11,6 +14,15 @@ import "fmt"
 // *UnlessLastAdmin statement passes. See #300.
 var ErrWouldOrphanInstance = fmt.Errorf(
 	"%w: this change would leave no administrator able to sign in", ErrValidation)
+
+// ErrOwnAccount is the refusal to change on your own account something only
+// another administrator may change (the domain exemption). The caller says so
+// in its own words.
+var ErrOwnAccount = errors.New("another administrator must change this on your account")
+
+// ErrExemptNeedsAdmin is the refusal to set or clear the domain exemption of an
+// account that is not an administrator. Only an administrator can hold it.
+var ErrExemptNeedsAdmin = fmt.Errorf("%w: only an administrator can be exempt from the allowed-domain list", ErrValidation)
 
 // StrandedAdmins reports which of the given active administrators would have
 // no way to authenticate if SAML's reachability becomes samlReachable and

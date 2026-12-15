@@ -131,3 +131,45 @@ func TestUpsertSAMLUser_RelinkExemptAdministrator(t *testing.T) {
 		})
 	}
 }
+
+func TestSetDomainExemption(t *testing.T) {
+	ctx := context.Background()
+	actor := uuid.New()
+	setup := func() (*fakeUserStore, *user.Service, user.User, user.User) {
+		store := newFakeUserStore()
+		adminU := seedUser("a@x.example", "A", user.RoleAdmin)
+		staffU := seedUser("s@x.example", "S", user.RoleStaff)
+		store.seed(adminU)
+		store.seed(staffU)
+		return store, user.NewService(store, testCeiling), adminU, staffU
+	}
+
+	t.Run("own account", func(t *testing.T) {
+		store, svc, adminU, _ := setup()
+		require.ErrorIs(t, svc.SetDomainExemption(ctx, adminU.ID, true, adminU.ID), user.ErrOwnAccount)
+		require.Empty(t, store.exemptionCalls, "refused before the store is asked")
+	})
+	t.Run("not an administrator", func(t *testing.T) {
+		_, svc, _, staffU := setup()
+		require.ErrorIs(t, svc.SetDomainExemption(ctx, staffU.ID, true, actor), user.ErrExemptNeedsAdmin)
+		require.ErrorIs(t, svc.SetDomainExemption(ctx, staffU.ID, false, actor), user.ErrValidation)
+	})
+	t.Run("deleted", func(t *testing.T) {
+		store, svc, adminU, _ := setup()
+		now := adminU.CreatedAt
+		adminU.DeletedAt = &now
+		store.seed(adminU)
+		err := svc.SetDomainExemption(ctx, adminU.ID, true, actor)
+		require.Error(t, err)
+		require.ErrorIs(t, err, user.ErrNotFound)
+	})
+	t.Run("a change, then the same value again", func(t *testing.T) {
+		store, svc, adminU, _ := setup()
+		require.NoError(t, svc.SetDomainExemption(ctx, adminU.ID, true, actor))
+		require.True(t, store.byID[adminU.ID].DomainExempt)
+		require.NoError(t, svc.SetDomainExemption(ctx, adminU.ID, true, actor), "already held: a no-op, not an error")
+		require.NoError(t, svc.SetDomainExemption(ctx, adminU.ID, false, actor))
+		require.False(t, store.byID[adminU.ID].DomainExempt)
+		require.Len(t, store.exemptionCalls, 3)
+	})
+}

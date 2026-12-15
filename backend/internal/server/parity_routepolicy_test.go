@@ -593,14 +593,14 @@ func (r *rpRun) sessionRows(t *testing.T) {
 			unreachable = append(unreachable, row.Key)
 		}
 	}
-	// Twenty-three today (8 under users:write, 15 under settings:write): covered by the
+	// Twenty-four today (9 under users:write, 15 under settings:write): covered by the
 	// check's own rp:users_write and rp:settings_write callers. The number is pinned,
-	// because a twenty-fourth row is a route somebody put behind a scope no key can
+	// because a twenty-fifth row is a route somebody put behind a scope no key can
 	// hold, and a Logf on a passing test is read by nobody. The two administrator deletes of
-	// connections (a person's, and one of them) and the clearing of an account's SSO
-	// binding are the same case as the delete of a person's passkey: under
+	// connections (a person's, and one of them), the clearing of an account's SSO
+	// binding and an account's exemption from the allowed-domain list are the same case as the delete of a person's passkey: under
 	// /admin/users, whose write scope no key is offered.
-	require.Len(t, unreachable, 23, "session rows whose group scope cannot be minted (no caller the product can make reaches session_required): %s", strings.Join(unreachable, ", "))
+	require.Len(t, unreachable, 24, "session rows whose group scope cannot be minted (no caller the product can make reaches session_required): %s", strings.Join(unreachable, ", "))
 	t.Logf("%d session rows, %d requests (sampled: %v)", sessionRows, asked, rpRace)
 }
 
@@ -778,8 +778,9 @@ func (r *rpRun) caller(id string) (parityCaller, bool) {
 }
 
 // The step-up classes, spelt out. They are written here from DESIGN ("Fresh proof for
-// actions that make credentials" and "Settings": twenty-one routes always ask (the seventeen of
-// request policy and four more: approving a connection and the administrator's three deletes of them), three
+// actions that make credentials" and "Settings": twenty-three routes always ask (the seventeen of
+// request policy and six more: approving a connection, the administrator's three deletes of them,
+// the clearing of an SSO binding and an account's domain exemption), three
 // ask for some bodies, twenty-nine settings need a fresh proof) and not read from
 // routePolicy or admin.StepUpKeys(): a list read from the table it holds the table
 // to agrees with it whatever the table says (R.21, M31: a setting demoted to a
@@ -798,6 +799,7 @@ var (
 		"DELETE /api/v1/admin/users/{id}/connections/{grantId}",
 		"DELETE /api/v1/admin/users/{id}/passkeys/{credId}",
 		"DELETE /api/v1/admin/users/{id}/sso-binding",
+		"PUT /api/v1/admin/users/{id}/domain-exemption",
 		"POST /api/v1/admin/users/{id}/password",
 		"POST /api/v1/admin/webhooks",
 		"POST /api/v1/admin/webhooks/{id}/reapprove",
