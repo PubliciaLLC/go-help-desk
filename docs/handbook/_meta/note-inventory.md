@@ -53,7 +53,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | glossary |  | moc-overview | A4 | Haiku | glossary | draft |
 | product-and-scope | 00-overview | moc-overview | B3 | Opus | note | draft |
 | personas-and-roles | 00-overview | moc-overview | B3 | Opus | note | stale |
-| system-context | 10-architecture | moc-architecture | B1 | Opus | note | draft |
+| system-context | 10-architecture | moc-architecture | B1 | Opus | note | stale |
 | runtime-and-processes | 10-architecture | moc-architecture | B1 | Opus | note | draft |
 | request-lifecycle | 10-architecture | moc-architecture | B1 | Opus | note | draft |
 | layering-and-dependencies | 10-architecture | moc-architecture | B1 | Opus | note | draft |
@@ -73,7 +73,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | data-custom-fields | 20-data-model | moc-data-model | C5 | Haiku | table-group | draft |
 | data-attachments | 20-data-model | moc-data-model | C5 | Haiku | table-group | draft |
 | data-sla | 20-data-model | moc-data-model | C6 | Haiku | table-group | draft |
-| data-notifications | 20-data-model | moc-data-model | C6 | Haiku | table-group | draft |
+| data-notifications | 20-data-model | moc-data-model | C6 | Haiku | table-group | stale |
 | data-audit | 20-data-model | moc-data-model | C7 | Haiku | table-group | draft |
 | data-instance-and-misc | 20-data-model | moc-data-model | C7 | Haiku | table-group | draft |
 | settings-keys | 20-data-model | moc-data-model | C8 | Haiku | note | draft |
@@ -96,7 +96,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | sla-tracking | 30-features/sla | moc-features | D11 | Haiku | chapter | draft |
 | notifications-and-email | 30-features/messaging | moc-features | D12 | Haiku | chapter | draft |
 | email-templates | 30-features/messaging | moc-features | D12 | Haiku | chapter | draft |
-| webhooks | 30-features/messaging | moc-features | D13 | Haiku | chapter | draft |
+| webhooks | 30-features/messaging | moc-features | D13 | Haiku | chapter | stale |
 | canned-responses | 30-features/messaging | moc-features | D14 | Haiku | chapter | draft |
 | plugins-stub | 30-features/platform | moc-features | D14 | Haiku | chapter | draft |
 | attachment-upload-and-storage | 30-features/attachments | moc-features | D15 | Haiku | chapter | draft |
@@ -118,7 +118,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | mcp-server | 30-features/machine | moc-features | D22 | Haiku | chapter | stale |
 | mcp-connections | 30-features/machine | moc-features | D23 | Haiku (Opus outline) | chapter | draft |
 | viewer-layer | 30-features/authz | moc-features | D24 | Opus | chapter | stale |
-| capability-table | 30-features/authz | moc-features | D24 | Opus | chapter | draft |
+| capability-table | 30-features/authz | moc-features | D24 | Opus | chapter | stale |
 | parity-matrix | 30-features/authz | moc-features | D25 | Haiku | chapter | stale |
 | rate-limits | 30-features/platform | moc-features | D25 | Haiku | chapter | draft |
 | audit | 30-features/platform | moc-features | D26 | Haiku | chapter | draft |
@@ -131,7 +131,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | dashboard | 30-features/insight | moc-features | D29 | Haiku | chapter | stale |
 | kpi-reports | 30-features/insight | moc-features | D29 | Haiku | chapter | draft |
 | guest-access | 30-features/guest | moc-features | D30 | Haiku | chapter | stale |
-| threat-model | 40-security | moc-security | B3 | Opus | note | draft |
+| threat-model | 40-security | moc-security | B3 | Opus | note | stale |
 | authn-overview | 40-security | moc-security | B3 | Opus | note | draft |
 | accepted-risks | 40-security | moc-security | B3; E3 | Opus; Haiku | note | draft |
 | request-policy | 40-security | moc-security | E1 | Haiku | note | draft |
@@ -143,7 +143,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | secrets-and-crypto | 40-security | moc-security | E3 | Haiku (Opus review) | note | draft |
 | api-conventions | 50-api | moc-api | F1 | Haiku | note | draft |
 | error-codes | 50-api | moc-api | F1 | Haiku | note | stale |
-| auth-methods-and-scopes | 50-api | moc-api | F2 | Haiku | note | draft |
+| auth-methods-and-scopes | 50-api | moc-api | F2 | Haiku | note | stale |
 | route-map | 50-api | moc-api | F2 | Haiku | note | stale |
 | mcp-tools | 50-api | moc-api | F3 | Haiku | note | draft |
 | oauth-and-well-known | 50-api | moc-api | F3 | Haiku | note | draft |
@@ -210,7 +210,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | pkg-ratelimit | 90-code-map/backend | moc-code-map | J7 | Haiku | package | draft |
 | pkg-reputation | 90-code-map/backend | moc-code-map | J7 | Haiku | package | draft |
 | pkg-safehttp | 90-code-map/backend | moc-code-map | J7 | Haiku | package | draft |
-| pkg-server | 90-code-map/backend | moc-code-map | J8 | Haiku | package | draft |
+| pkg-server | 90-code-map/backend | moc-code-map | J8 | Haiku | package | stale |
 | pkg-notify | 90-code-map/backend | moc-code-map | J8 | Haiku | package | draft |
 | pkg-testutil | 90-code-map/backend | moc-code-map | J8 | Haiku | package | draft |
 | pkg-ui | 90-code-map/backend | moc-code-map | J8 | Haiku | package | draft |
@@ -238,7 +238,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | adr-0014-fail-closed-defaults | 95-decisions | moc-decisions | K2 | Haiku | adr | draft |
 | adr-0015-capability-table | 95-decisions | moc-decisions | K2 | Haiku | adr | draft |
 | adr-0016-parity-matrix-contract | 95-decisions | moc-decisions | K2 | Haiku | adr | draft |
-| adr-0017-route-policy-table | 95-decisions | moc-decisions | K2 | Haiku | adr | draft |
+| adr-0017-route-policy-table | 95-decisions | moc-decisions | K2 | Haiku | adr | stale |
 | adr-0018-one-request-policy | 95-decisions | moc-decisions | K2 | Haiku | adr | draft |
 | adr-0019-settings-one-table | 95-decisions | moc-decisions | K2 | Haiku | adr | draft |
 | adr-0020-mcp-mirrors-the-person | 95-decisions | moc-decisions | K2 | Haiku | adr | draft |

@@ -297,7 +297,7 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - An empty body is `400 bad_request` ("a JSON body is required") except on three routes that read it as `{}`: `PATCH /tickets/{id}`, `POST /tickets/{id}/resolve` and `POST /guest/resend`. Duplicate keys are not detected (the last wins), and keys match declared fields without regard to case; the settings and custom-field-values maps keep their keys exact.
 - **Not done, deliberately:** no `ETag`/`If-Match` on `PATCH`. The idempotency key on creates is done for ticket create and reply: see *Safe retries*, below.
 
-#### Migrations in this release (000072 to 000087)
+#### Migrations in this release (000072 to 000088)
 
 - **000072 `api_keys_owner_cleanup`**: deletes keys of deleted, disabled and requester owners and writes the audit rows (above). **Irreversible**; the `down` does nothing.
 - **000073 `pending_registration_token_hash`**: signup links are hashed. The up adds `token_hash` and relaxes the old `token` column. **The down deletes every pending signup made since the upgrade** (the old column cannot hold them), so those people sign up again; accounts already verified are not affected. **Stop every 1.2 replica before migrating:** a 1.2 process cannot read a pending signup written by 1.3.0 (its `token` is NULL) and its links do not open 1.3.0 rows.
@@ -324,8 +324,9 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - **000085 `custom_field_required_to_resolve`**: adds `custom_field_assignments.required_to_resolve` (default false; no rewrite). The down drops it and does not refuse.
 
 - **000087 `idempotency_keys`**: one new table, `idempotency_keys` (account, route or tool, key, a SHA-256 of the request, the ticket and the reply), for *Safe retries*, below. It is empty until a client sends an `Idempotency-Key`, has no foreign keys, and takes no lock on an existing table. The down drops it, which forgets every key: a retry of a request sent before that is no longer recognised, and makes a second ticket or reply.
+- **000088 `webhook_message_layouts`**: adds `webhook_configs.message_layouts` (`jsonb`, default `{}`, CHECK that it is an object). A constant default, so no row is rewritten and every hook keeps sending its default messages. The down drops the column, so the layouts are lost and every hook sends its default messages (*Webhooks: choose what each Slack, Teams or Discord message says*).
 
-**The newest migration in 1.3.0 is 000087** (the startup log says `database migrated from 21 to 87`). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
+**The newest migration in 1.3.0 is 000088** (the startup log says `database migrated from 21 to 88`). 000086 is intentionally unused: the webhook message layouts migration was first numbered 000086 and was renumbered to 000088 when the idempotency keys migration took 000087 first (as 000048 is absent for the same kind of reason). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
 
 ### One set of rules for the web, the API and MCP
 
@@ -1201,6 +1202,14 @@ Every Slack and Teams hook that gets the message gets both lines, whatever event
 
 The names are read when the message is sent, from the ids the ticket was filed with, so a category, group or person renamed in between is named as it is then. The raw JSON body, its fields and the OpenAPI schemas are unchanged, there is no migration, and nothing new is stored. If the names cannot be read the message goes without the lines and the reason is logged.
 
+### Webhooks: choose what each Slack, Teams or Discord message says (#697)
+
+On Admin, Webhooks, a Slack, Teams or Discord hook has a **Message layout** for each event it receives. You choose which lines appear and in what order: subject, category path, group and assignee, priority, status, other changes, and reply text. Each event is Default until you press Customise, which starts from that format's default; tick the lines you want and move them up or down, then Save. Reset to default puts the event back. The first line (the tracking number and what happened) and the link to the ticket are always there, and you write no text of your own. **Nothing changes until you customise an event**: every existing hook sends exactly the messages it sent before, byte for byte. The raw and Jira formats are not affected. The list of lines is the ceiling: no address, note text, ticket description, attachment, custom field value or guest link, and no person's name other than the assignee, can be chosen.
+
+A layout is read at every delivery attempt, like the format and the filter, so an edit while a delivery is retrying changes the message of its next attempt (under the same `X-GHD-Delivery`, signed again). The category path and the group and assignee are names read from the ticket's ids when the message is sent, and only for a layout that has one of those lines. Changing a layout does not ask you to confirm it's you, because it opens no new destination, and the change is audited as event and field names.
+
+API (additive): every webhook response carries `message_layouts` (`{}` when none); `POST` and `PATCH /api/v1/admin/webhooks` accept it (`400 invalid_message_layout`); a new `GET /api/v1/admin/webhooks/message-fields` lists what each event offers and each format's defaults. The audit entries for a webhook gain a `message_layouts` text while it has layouts. **Migration 000088** adds the `webhook_configs.message_layouts` column with a default of `{}`; no data is rewritten.
+
 ### Webhooks: a ticket filter (#413)
 
 A hook can now be limited to tickets in chosen categories, priorities or assigned groups (Admin, Webhooks, Ticket filter), or inverted to send for every ticket that does not match. A hook with no filter, which is every hook after the upgrade, behaves exactly as before. The raw payload is not changed by a filter.
@@ -1827,8 +1836,8 @@ Changing a ticket's category (`PATCH /tickets/{id}` with `category_id`, or the c
 
 The server now says what it did to the schema, once, at startup, before it opens the port:
 
-- `database migrated from 21 to 87`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
-- `database schema at 87, no migrations needed`: an ordinary restart.
+- `database migrated from 21 to 88`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
+- `database schema at 88, no migrations needed`: an ordinary restart.
 
 The line carries `from` and `to` fields as well. Use it to check that an upgrade ran before you look anywhere else. Migrations still run on their own, before the server accepts traffic, and a failed one still stops the start with `running migrations: ...`.
 
@@ -1866,6 +1875,8 @@ The ones these notes describe: 000038 (webhook ticket filter column), 000039 (re
 
 **Migration 000087 `idempotency_keys`** adds the table of Idempotency-Keys (*Safe retries*). The down drops it: the keys are forgotten, so a client that retries a request sent before the downgrade gets a second ticket or reply, as under 1.2.0, which has no keys.
 
+**Migration 000088 `webhook_message_layouts`** adds `webhook_configs.message_layouts`. The down drops the column: every hook's layouts are lost and every hook sends its default messages. 000086 is not used (the migration was renumbered from it), so a database at 88 has no version 86 to go back to.
+
 A database that ran a 1.3.0 beta build containing `000046` before `000043` to `000045` were merged would skip them: see *Ticket Followers (#441)*.
 
 If you downgrade, the `down` migration of 000041 deletes the OAuth service users; see *OAuth Clients Now Act Through a Service User*.
@@ -1892,7 +1903,7 @@ Each `down` migration undoes its `up`. These are dropped or deleted, and cannot 
 - **Nothing from secrets at rest (000078).** Once unsealed, every secret is plaintext again. The down drops `secret_key_check` and `users.mfa_fp`, which hold no data a 1.2.0 install uses.
 - **Passkeys** (`webauthn_credentials`, 000029) and **guest links** (`guest_access_tokens`, 000022). People re-register their passkeys; a guest needs a new link.
 - **The notification queue** (`notification_outbox`, 000031): any mail or webhook delivery still waiting is gone.
-- **Webhook delivery history** (000037), each hook's **payload format** (Slack, Teams, Discord, Jira, 000026), its **ticket filter** (000038) and its last-delivery status (000034). Hooks go back to plain JSON.
+- **Webhook delivery history** (000037), each hook's **payload format** (Slack, Teams, Discord, Jira, 000026), its **ticket filter** (000038), its **message layouts** (000088: hooks send the default messages) and its last-delivery status (000034). Hooks go back to plain JSON.
 - **Attachment scan results** (hash, detected type, virus name, quarantine flags, 000023) and the **reputation cache** (000024).
 - **SLA**: pause bookkeeping (000025), the frozen elapsed times (000027), and every superseded SLA record (000043), the history a reopen kept.
 - **SLA alert stamps and switches** (000067): `sla_records.response_at_risk_at` and `resolution_at_risk_at` are dropped, so the record of which targets were already announced at risk is forgotten (after you upgrade again, a target still at risk is announced only if the sweep finds it fresh, as for any new crossing), and every person's **SLA alerts** switch (`users.email_notify_sla`) is lost. The breach stamps are kept.
@@ -2032,4 +2043,4 @@ cd docker
 
 6. **Check it.** Sign in as an administrator, open a few tickets, and download an attachment. `SELECT version, dirty FROM schema_migrations` should say `21 | f`. `docker compose port db 5432` should say `127.0.0.1:5432`.
 
-To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 4, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 87`).
+To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 4, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 88`).

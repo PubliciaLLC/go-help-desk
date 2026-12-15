@@ -26,6 +26,18 @@ func createdWith(p *notification.Placement, held notification.TicketState) notif
 	}
 }
 
+// placementOf is the lines a created ticket's summary holds for where it landed:
+// the classification, then who holds it, each only when it has something to say.
+func placementOf(s summary) []string {
+	var out []string
+	for _, l := range []string{s.Classification, s.Holder} {
+		if l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
 var (
 	someGroup = uuid.MustParse("aaaaaaaa-0000-0000-0000-000000000001")
 	someUser  = uuid.MustParse("aaaaaaaa-0000-0000-0000-000000000002")
@@ -78,20 +90,21 @@ func TestSummarize_PlacementLines(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			p := tc.p
-			got := summarize(createdWith(&p, tc.held), fixtureBaseURL).Placement
+			got := placementOf(summarize(createdWith(&p, tc.held), fixtureBaseURL))
 			require.Equal(t, tc.want, got)
 		})
 	}
 }
 
-// Placement is for ticket.created and nothing else, and only once it has been
-// read. Every other name keeps the message it has.
-func TestSummarize_PlacementOnlyOnCreatedAndOnlyWhenRead(t *testing.T) {
+// Placement is built for any event once it has been read (#697: a layout can ask
+// for it on any event), and never before. What decides whether a message shows
+// it is the layout: the default of every other event has no such line.
+func TestSummarize_PlacementOnlyWhenRead(t *testing.T) {
 	p := &notification.Placement{Category: "Hardware", Group: "IT Support"}
 	held := heldBy(true, false)
 
 	t.Run("not read", func(t *testing.T) {
-		require.Empty(t, summarize(createdWith(nil, held), fixtureBaseURL).Placement)
+		require.Empty(t, placementOf(summarize(createdWith(nil, held), fixtureBaseURL)))
 	})
 	for _, typ := range []notification.EventType{
 		notification.EventTicketAssigned, notification.EventTicketClassified,
@@ -100,7 +113,13 @@ func TestSummarize_PlacementOnlyOnCreatedAndOnlyWhenRead(t *testing.T) {
 		t.Run(string(typ), func(t *testing.T) {
 			ev := createdWith(p, held)
 			ev.Type = typ
-			require.Empty(t, summarize(ev, fixtureBaseURL).Placement)
+			require.NotEmpty(t, placementOf(summarize(ev, fixtureBaseURL)), "built, for a layout that asks")
+			for _, render := range renderers {
+				got, err := render(summarize(ev, fixtureBaseURL))
+				require.NoError(t, err)
+				require.NotContains(t, string(got), "IT Support", "the default message of this event has no such line")
+				require.NotContains(t, string(got), "Hardware")
+			}
 		})
 	}
 }
@@ -131,7 +150,7 @@ func TestSummarize_HolderDoesNotDependOnTheHooksKinds(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ev := createdWith(&notification.Placement{Category: "Hardware", Group: "IT Support", Assignee: "Jordan Blake"}, tc.held)
 			ev.Kinds = tc.kinds
-			require.Equal(t, tc.want, summarize(ev, fixtureBaseURL).Placement)
+			require.Equal(t, tc.want, placementOf(summarize(ev, fixtureBaseURL)))
 		})
 	}
 }
@@ -142,12 +161,12 @@ func TestSummarize_HolderDoesNotDependOnTheHooksKinds(t *testing.T) {
 func TestSummarize_PlacementNamesAreOneLineAndBounded(t *testing.T) {
 	long := strings.Repeat("é", 500)
 	// Any line separator or control whitespace is one space, not only CR and LF.
-	odd := summarize(createdWith(&notification.Placement{Category: "A\u2028B\u0085C\vD\tE  F"}, heldBy(false, false)), fixtureBaseURL).Placement
+	odd := placementOf(summarize(createdWith(&notification.Placement{Category: "A\u2028B\u0085C\vD\tE  F"}, heldBy(false, false)), fixtureBaseURL))
 	require.Equal(t, "A B C D E F", odd[0])
 	ev := createdWith(&notification.Placement{
 		Category: "Hard\r\nware", Group: "IT\nSupport", Assignee: long,
 	}, heldBy(true, true))
-	lines := summarize(ev, fixtureBaseURL).Placement
+	lines := placementOf(summarize(ev, fixtureBaseURL))
 
 	require.Len(t, lines, 2)
 	require.Equal(t, "Hard ware", lines[0])

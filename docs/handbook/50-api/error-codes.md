@@ -21,6 +21,8 @@ openapi_tags: []
 aliases: [error code list, codes]
 ---
 
+> [!warning] Stale: the catalogue of every error code misses the new `invalid_message_layout` (400, written by `checkMessageLayouts`). Change: the webhook message layouts feature (#697), branch feat/697-layout-ui. Re-check against the code before relying on it.
+
 # Error codes
 
 > [!warning] Stale: the custom field rules change (#603) makes this note out of date: new refusals: `403 forbidden` for a locked custom field changed by staff after the first resolve, and `400 bad_request` for a field required to resolve (custom field rules, #603); the staff-only field is never named to a requester. Re-read the note against the code and the specification, then set the status back to draft.

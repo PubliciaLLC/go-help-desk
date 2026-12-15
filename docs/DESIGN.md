@@ -8,7 +8,7 @@ Open-source, self-hosted help desk system inspired by HESK, with local, SAML and
 
 | Version | Scope |
 |---------|-------|
-| **v1** | Core ticketing (KPI reports, linked tickets, follow-ups from Closed tickets, auto-assignment, optional SLA tracking with breach and at-risk alerts), local + SAML + OIDC auth, self-service signup, guest submission, MFA (TOTP or passkey), custom fields, CTI-linked group management, canned responses, full-text search (Postgres FTS), attachments with malware scanning and hash-reputation lookup, admin audit view with retention, REST API, MCP interface, email + webhook notifications delivered through a database outbox (with Slack/Teams/Discord/JIRA payload formats and per-hook ticket filters), Docker deployment |
+| **v1** | Core ticketing (KPI reports, linked tickets, follow-ups from Closed tickets, auto-assignment, optional SLA tracking with breach and at-risk alerts), local + SAML + OIDC auth, self-service signup, guest submission, MFA (TOTP or passkey), custom fields, CTI-linked group management, canned responses, full-text search (Postgres FTS), attachments with malware scanning and hash-reputation lookup, admin audit view with retention, REST API, MCP interface, email + webhook notifications delivered through a database outbox (with Slack/Teams/Discord/JIRA payload formats, per-hook ticket filters and per-event message layouts for Slack, Teams and Discord), Docker deployment |
 | **v1.4** | ITSM ticket types (Incident/SR/Problem/Change), Impact × Urgency priority matrix, default ticket type per CTI (#135); incident management (#408); monitoring events (#411); operational reporting beyond the 1.3 KPI reports: scheduled reports, channel and agent cuts (#131); asset reference (#415); continual improvement (#405); suppliers (#406); relationship management (#407) |
 | **v2** | Plugin system (1st/3rd-party, sandboxed, admin UI install); plugin runtime (#416); Snipe-IT reference plugin (#403) |
 | **v3** | Knowledge base, custom admin-defined roles |
@@ -7753,6 +7753,8 @@ so they are not removed as dead weight:
   server. All four formats (Slack, Teams, Discord, JIRA) are built from the
   same summary the raw format's internal-note omission already produces, so
   an internal note's body reaches none of them, not just the raw payload.
+  A message layout (#697) chooses only among fields escaped this way; it adds no
+  text of its own.
 
 **Scopes are enforced** (since 1.2.0). Before it they were accepted, stored and
 returned by the API and no code read them, so every credential issued as
@@ -8512,8 +8514,8 @@ each operation's `security` to the router; it now also requires
 `x-ghd-step-up` to match the table's mark. The full table is `routePolicy` in
 `internal/server/route_policy_test.go`; at the beta it was 189 routes, 117 of them
 machine-reachable; with the rulings below and the routes merged since (the icon
-and branding routes, `PATCH /me/appearance`) it is 218 routes (the eleven of MCP connections and the seven copy-recipient
-routes included), 106 of them machine-reachable (the `machine` class). A route that fails the walk for having
+and branding routes, `PATCH /me/appearance`) it is 220 routes (the eleven of MCP connections and the seven copy-recipient
+routes included), 107 of them machine-reachable (the `machine` class). A route that fails the walk for having
 no row prints the line to paste, as the router measures it. The counts of
 `always` (21) and `conditional` (3) rows stay pinned in
 `TestRoutePolicy_StepUpCounts`; the class totals are not, because every row's
@@ -10844,7 +10846,7 @@ status history and the admin log, open to staff and administrators where
 it masks every view. `ticket.create.phone`
 is session only for staff and administrators.
 
-**Routes and tools.** `RouteCaps` maps every route `routePolicy` lists (218) and
+**Routes and tools.** `RouteCaps` maps every route `routePolicy` lists (220) and
 53 variants (a route called a particular way: `PATCH /tickets/{id}` with a
 status, an assignee, a priority or a classification; a create with a priority,
 an item or an on-behalf reporter; `GET /tickets?scope=visible`; the guest
@@ -11447,7 +11449,7 @@ on the existing webhook feature instead of as plugins.
   text (never a note's text, and never an address), including for
   `ticket.note_added`.
   Administrators manage them under **Admin → Webhooks** (URL, payload format,
-  events, ticket filter, enabled — also when creating — edit, delete). A secret is write-only:
+  events, ticket filter, message layout, enabled — also when creating — edit, delete). A secret is write-only:
   it signs deliveries and is never returned by the API or shown again, and
   leaving the field empty on edit keeps the stored one. The list shows each
   hook's most recent delivery: when it started, the HTTP status, and on failure
@@ -11548,6 +11550,67 @@ on the existing webhook feature instead of as plugins.
   the ticket's classification, so it is tested again at its own send. Refusal
   codes are in the API reference. (An earlier version of this section had the
   filter evaluated once, at the fan-out; that rule was reversed on #290.)
+- **Message layout per event** ([#697](https://github.com/PubliciaLLC/go-help-desk/issues/697)).
+  A Slack, Teams or Discord hook can choose, for each event it receives, which
+  lines its message carries and in what order. It is a field picker, not a
+  template: an administrator chooses from a fixed list and writes no text. Every
+  message still starts with the tracking number and the event's headline, and
+  still ends with the link to the ticket. The lines on offer are the subject (on
+  the first line), the classification (`Category > Type > Item`), who holds the
+  ticket (`Group: … · Assignee: …` or `Unassigned`), the priority, the status
+  (on `ticket.status_changed`, `ticket.resolved`, `ticket.closed` and
+  `ticket.reopened` only), the other kinds of the change (`Also: …`) and the
+  reply text (on the events that can announce a public reply, never on
+  `ticket.created`; public replies only, a note's text is never sent). **That
+  list is the ceiling.** No address, note text, ticket description, attachment
+  name, custom field value, guest link or person's name other than the assignee
+  can be chosen, and a layout naming anything else is refused with
+  `400 invalid_message_layout`. An event with no layout is sent as that format's
+  default, which is the message as it was before layouts existed, byte for byte
+  (the defaults are written as data in `notify.DefaultLayout`, and a layout the
+  administrator stores goes through the same code as a default does). Every
+  existing hook therefore sends what it sent before until an administrator
+  changes it. Layouts are stored on the hook (`webhook_configs.message_layouts`,
+  `{}` for none; migration 000088, and 000086 is deliberately unused, as 000048
+  is) and returned with it. They apply only to Slack, Teams and
+  Discord. The raw format stays ids only (see *What the raw format carries*), and
+  the JIRA body keeps its fixed keys. A layout stored on a raw or JIRA hook does
+  nothing and is kept if the format changes back.
+  **Escaping.** The administrator supplies no text, so the only untrusted input
+  is the values, and they are not cleaned alike. Each category, type, item,
+  group and assignee name, the status and the priority is one line of at most
+  100 characters (any run of whitespace, Unicode line separators included,
+  becomes one space; a longer name is cut at 100 characters and then ends in
+  `…`). The classification
+  and holder lines are made of several such names, so a line can be longer than
+  100 characters. The subject is not shortened and has only CR and LF replaced
+  by a space (`sanitizeSubject`), exactly as before layouts existed, so it can
+  still carry other Unicode line separators and is sent at its full length; the
+  golden files pin this. The reply keeps its lines, is quoted in Slack and
+  Discord (Teams sends it as its own text block, not quoted), and is cut at
+  1000 characters. Slack escapes `&`,
+  `<` and `>`. Teams and Discord backslash-escape Markdown. Discord sends no
+  mentions. Every body is built as JSON by the server, so no value can leave
+  its field.
+  **When it is applied.** The layout is read from the hook at every attempt,
+  like the format, the events and the filter. An edit while a delivery is
+  retrying changes the next attempt's message under the same `X-GHD-Delivery`,
+  signed again as every attempt is. Nothing a layout shows is stored in the
+  outbox beyond what a chat hook's row already held: the classification and the
+  holder are the ids committed with the change, and their names are read when
+  the message is sent, and only for a layout that has one of those two lines (a
+  name read that fails sends the message without those lines and is logged).
+  A row queued before the ticket's state was kept has no ids, so its
+  classification, holder and priority lines are left out. Redeliver rebuilds the
+  message from the ticket as it is now and applies the layout in force when it
+  is sent. Layouts that cannot be decoded (written outside the application)
+  read as none: the hook sends its default messages and the attempt logs it.
+  Changing a layout is audited (`message_layouts` in the `webhook_updated` diff,
+  as event and field names only, and present only while the hook has layouts).
+  It does not ask for a fresh proof of identity, because it opens no new
+  destination; like every edit it is a signed-in person's, not a key's.
+  `GET /admin/webhooks/message-fields` lists the fields each event offers and
+  each format's defaults, so the page keeps no second copy.
 - **Delivery is queued, not done on the request**
   ([#164](https://github.com/PubliciaLLC/go-help-desk/issues/164)). A request
   that triggers a notification writes it to `notification_outbox`, one row per

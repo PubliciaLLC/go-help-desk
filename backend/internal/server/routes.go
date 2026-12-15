@@ -464,6 +464,8 @@ func (s *Server) adminRouter() *chi.Mux {
 	r.Route("/webhooks", func(r chi.Router) {
 		r.Use(authmw.RequireResource(auth.ResourceWebhooks))
 		r.Get("/", s.handleListWebhooks)
+		// What a message layout may hold, and each format's defaults (#697).
+		r.Get("/message-fields", s.handleListMessageFields)
 		// A webhook is a standing channel out of the instance, so making and
 		// repointing one is a person's act (B2): a key lists, reads the
 		// deliveries, redelivers and deletes. The handlers refuse a machine as

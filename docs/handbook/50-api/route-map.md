@@ -25,6 +25,9 @@ migrations: []
 openapi_tags: ["Health", "Site", "Setup", "Authentication", "Single sign-on", "Signup", "Account", "Catalogue", "Reference data", "Tickets", "Attachments", "Guest", "Audit", "Admin: Users", "Admin: Groups", "Admin: Catalogue", "Admin: SLA", "Admin: Statuses", "Admin: Settings", "Admin: Single sign-on", "Admin: Plugins", "Admin: Credentials", "Admin: Email templates", "Admin: Webhooks", "Admin: Tags", "Admin: Canned responses", "MCP connections", "Admin: MCP connections"]
 aliases: [routes, route table, route policy]
 ---
+
+> [!warning] Stale: route, key and operation counts and the webhooks route count (7) predate the new route `GET /api/v1/admin/webhooks/message-fields` (now 220 routes, 107 `machine`, one more `RouteCaps` key, one more OpenAPI operation). Change: the webhook message layouts feature (#697), branch feat/697-layout-ui. Re-check against the code before relying on it.
+
 # Route map
 
 > [!warning] Stale: the custom field rules change (#603) makes this note out of date: the custom field assignment routes take `required_to_resolve`, the field routes take `staff_only` and `locked_once_resolved`, and the ticket routes can answer the new 400 and 403 (custom field rules, #603). Re-read the note against the code and the specification, then set the status back to draft.

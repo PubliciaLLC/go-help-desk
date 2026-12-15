@@ -18,6 +18,7 @@ aliases: [parity matrix, parity tests, golden files]
 ---
 
 > [!warning] Stale: The profile and golden counts are one profile and several hundred rows out of date (22 profiles in `capability.Profiles`, `cc_off_position` added), and `staff@cc` is a copy only where the position reaches the ticket (`cc_scope_on` now sets Copy recipients only). Change: the copy-access-honours-guest-position fix (branch fix/copy-access-honours-guest-cc-off). Re-check against the code before relying on it.
+> [!warning] Stale: the `RouteCaps` key and route counts and the golden row counts predate the new route `GET /api/v1/admin/webhooks/message-fields` (220 routes, 273 keys). Change: the webhook message layouts feature (#697), branch feat/697-layout-ui. Re-check against the code before relying on it.
 
 # Parity matrix
 

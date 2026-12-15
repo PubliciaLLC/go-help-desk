@@ -758,6 +758,31 @@ export interface WebhookDeliveryRecord {
 
 export type WebhookDropReason = 'disabled' | 'unsubscribed' | 'url_changed' | 'filter' | 'paused' | 'unbuildable'
 
+// A line a Slack, Teams or Discord message may carry (#697). The server owns the
+// list (GET /admin/webhooks/message-fields); this only names the strings.
+export type WebhookMessageField = 'classification' | 'holder' | 'priority' | 'status' | 'changes' | 'reply'
+
+// What one event's message carries besides its fixed first line and link:
+// whether the subject sits on the first line, and the other lines in order.
+export interface WebhookMessageLayout {
+  subject: boolean
+  lines: WebhookMessageField[]
+}
+
+// An event name to its layout. An event with no entry is sent as the format's
+// default, so absent is the default and there is no stored copy of one.
+export type WebhookMessageLayouts = Partial<Record<string, WebhookMessageLayout>>
+
+// The catalogue: every line a layout may name, and for each webhook event the
+// lines it offers and the layout each chat format sends for it by default.
+export interface WebhookMessageFields {
+  fields: { key: WebhookMessageField; label: string }[]
+  events: Record<string, {
+    offered: WebhookMessageField[]
+    defaults: Record<'slack' | 'teams' | 'discord', WebhookMessageLayout>
+  }>
+}
+
 export interface WebhookConfig {
   id: string
   /** The address, for a signed-in session only: for Slack, Teams and Discord it
@@ -769,6 +794,9 @@ export interface WebhookConfig {
   // Optional only because fixtures written before #413 omit it; the server
   // always sends it.
   filter?: WebhookFilter
+  // Per-event message layouts (#697). Optional only because fixtures written
+  // before it omit it; the server always sends it ({} for none).
+  message_layouts?: WebhookMessageLayouts
   // No `secret`: it is write-only. The API accepts one on create and update
   // and never returns it, so a client has nothing to show or prefill.
   enabled: boolean

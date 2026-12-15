@@ -3,7 +3,7 @@ title: Authentication methods and scopes
 type: note
 area: api
 owner_area: backend
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
@@ -24,6 +24,9 @@ migrations: ["000076"]
 openapi_tags: []
 aliases: [scopes, authorization header, credential schemes]
 ---
+
+> [!warning] Stale: the route counts by class (218 routes, 106 `machine`) predate the new `machine` route `GET /api/v1/admin/webhooks/message-fields` (now 220, 107). Change: the webhook message layouts feature (#697), branch feat/697-layout-ui. Re-check against the code before relying on it.
+
 # Authentication methods and scopes
 
 How a program proves who it is to the REST API and to MCP, as the API sees it: the headers and

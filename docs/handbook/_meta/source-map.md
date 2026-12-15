@@ -139,6 +139,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/database/migrations/000078_secrets_at_rest.down.sql` | [[data-notifications]] |
 | `backend/internal/database/migrations/000078_secrets_at_rest.up.sql` | [[adr-0031-secrets-sealed-under-session-secret]], [[data-identity-and-sessions]], [[secrets-and-crypto]] |
 | `backend/internal/database/migrations/000079_ticket_ccs.up.sql` | [[copy-recipients]], [[data-attachments]], [[data-identity-and-sessions]] |
+| `backend/internal/database/migrations/000088_webhook_message_layouts.up.sql` | [[data-notifications]] |
 | `backend/internal/database/outboxstore/**` | [[notifications-and-email]] |
 | `backend/internal/database/outboxstore/outboxstore.go` | [[adr-0024-one-event-transactional-outbox]], [[adr-0025-consumer-is-a-channel-row]], [[data-notifications]], [[events-and-outbox]], [[transactions-and-atomic]] |
 | `backend/internal/database/passwordresetstore/**` | [[pkg-passwordreset]] |
@@ -236,6 +237,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/domain/notification/changes.go` | [[adr-0024-one-event-transactional-outbox]], [[webhook-payloads]] |
 | `backend/internal/domain/notification/channels.go` | [[adr-0025-consumer-is-a-channel-row]], [[data-notifications]], [[webhook-payloads]], [[webhooks]] |
 | `backend/internal/domain/notification/codec.go` | [[data-notifications]], [[webhooks]] |
+| `backend/internal/domain/notification/message_layout.go` | [[webhooks]] |
 | `backend/internal/domain/notification/notification.go` | [[adr-0024-one-event-transactional-outbox]], [[copy-recipients]], [[webhook-payloads]] |
 | `backend/internal/domain/notification/staff.go` | [[followers-and-activity]] |
 | `backend/internal/domain/notification/webhook_filter.go` | [[webhooks]] |
@@ -386,6 +388,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/server/notify/golden_test.go` | [[rebuild-acceptance]] |
 | `backend/internal/server/notify/html_joined.go` | [[data-notifications]], [[email-templates]] |
 | `backend/internal/server/notify/html_validate.go` | [[data-notifications]], [[email-templates]] |
+| `backend/internal/server/notify/layout.go` | [[webhooks]] |
 | `backend/internal/server/notify/outbox.go` | [[adr-0024-one-event-transactional-outbox]], [[background-jobs]], [[data-notifications]], [[events-and-outbox]], [[notifications-and-email]], [[runtime-and-processes]], [[self-service-signup]], [[webhooks]] |
 | `backend/internal/server/notify/split.go` | [[adr-0024-one-event-transactional-outbox]], [[copy-recipients]], [[data-notifications]], [[events-and-outbox]], [[notifications-and-email]] |
 | `backend/internal/server/notify/staff.go` | [[copy-recipients]], [[followers-and-activity]], [[notifications-and-email]] |

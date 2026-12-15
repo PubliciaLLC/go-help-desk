@@ -23,7 +23,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[moc-architecture]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[request-lifecycle]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[runtime-and-processes]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[system-context]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[system-context]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[transactions-and-atomic]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[data-attachments]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[data-audit]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
@@ -33,7 +33,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[data-identity-and-sessions]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[data-instance-and-misc]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[data-mcp-connections]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[data-notifications]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[data-notifications]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[data-sla]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[data-tickets]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[erd-overview]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
@@ -46,7 +46,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[attachment-reputation]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[attachment-scanning]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[attachment-upload-and-storage]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[capability-table]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[capability-table]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[parity-matrix]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[viewer-layer]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[cti-linked-groups]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
@@ -72,7 +72,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[canned-responses]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[email-templates]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[notifications-and-email]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[webhooks]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[webhooks]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[moc-features]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[appearance-dark-mode]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[audit]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
@@ -105,10 +105,10 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[request-policy]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[secrets-and-crypto]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[ssrf-and-outbound]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[threat-model]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[threat-model]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[xss-and-content]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[api-conventions]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[auth-methods-and-scopes]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[auth-methods-and-scopes]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[error-codes]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[mcp-tools]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[moc-api]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
@@ -174,7 +174,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[pkg-report]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[pkg-reputation]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[pkg-safehttp]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
-| [[pkg-server]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[pkg-server]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[pkg-siteicon]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[pkg-sla]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[pkg-tag]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
@@ -209,7 +209,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[adr-0014-fail-closed-defaults]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[adr-0015-capability-table]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[adr-0016-parity-matrix-contract]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[adr-0017-route-policy-table]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[adr-0017-route-policy-table]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[adr-0018-one-request-policy]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[adr-0019-settings-one-table]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[adr-0020-mcp-mirrors-the-person]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |

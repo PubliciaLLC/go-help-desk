@@ -30,6 +30,7 @@ aliases: [parity matrix tests, golden files, rest.golden, mcp.golden, -update-pa
 ---
 
 > [!warning] Stale: The profile list, the profile count, the per-profile row counts and the copy profiles (now five, with `cc_off_position`) describe the matrix before this change. Change: the copy-access-honours-guest-position fix (branch fix/copy-access-honours-guest-cc-off). Re-check against the code before relying on it.
+> [!warning] Stale: the `RouteCaps` key and route counts and the unskipped `GET` key count predate the new route `GET /api/v1/admin/webhooks/message-fields` (220 routes, 273 keys). Change: the webhook message layouts feature (#697), branch feat/697-layout-ui. Re-check against the code before relying on it.
 
 # Parity harness
 

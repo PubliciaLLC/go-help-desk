@@ -3,7 +3,7 @@ title: Threat model
 type: note
 area: security
 owner_area: security
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
@@ -48,6 +48,9 @@ migrations: []
 openapi_tags: []
 aliases: [threats, security model, STRIDE]
 ---
+
+> [!warning] Stale: the `routePolicy` row counts in rule 7 (218 rows, 106 `machine`) predate the new `machine` route `GET /api/v1/admin/webhooks/message-fields` (now 220, 107). Change: the webhook message layouts feature (#697), branch feat/697-layout-ui. Re-check against the code before relying on it.
+
 # Threat model
 
 This note names what Go Help Desk protects, from whom, across which boundaries, and which

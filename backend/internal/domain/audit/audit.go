@@ -364,6 +364,10 @@ var shownKeys = map[string]bool{
 	// secret because "secret" in a key name is redacted, and a flag is the point.
 	"serviceuserid": true, "events": true, "enabled": true, "payloadformat": true,
 	"signed": true, "signaturechanged": true, "urlchanged": true, "filter": true,
+	// A webhook's chat message layouts (#697), one text of event and field names
+	// ("ticket.created=subject|priority,holder"): enum words an administrator
+	// picked from a fixed list, never ticket content.
+	"messagelayouts": true,
 	// A re-approved webhook: whether it was still tied to the API key that made
 	// or last re-pointed it (the link is cleared by the approval).
 	"keylinked": true,
