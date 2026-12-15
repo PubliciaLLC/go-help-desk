@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database/ticketstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
@@ -410,9 +411,41 @@ func TestFollowUp_DoorRefusalsAndRequesterBranch(t *testing.T) {
 	// a credential with no person behind it
 	_, err := h.srv.CreateFollowUp(ctx, viewer.Viewer{Kind: viewer.Staff, Via: viewer.ViaAPI, Machine: true}, closed)
 	require.ErrorIs(t, err, server.ErrNoUserIdentity)
-	// the capability is first
+	// the object check is first: a viewer that cannot open the ticket learns nothing
 	_, err = h.srv.CreateFollowUp(ctx, viewer.Viewer{Kind: viewer.Anonymous, UserID: h.userID}, closed)
-	require.ErrorIs(t, err, capability.ErrForbidden)
+	require.ErrorIs(t, err, ticket.ErrNotFound)
+}
+
+// A copy recipient may not follow up the ticket it is copied on, and the door
+// answers it "not found" (the object check), the same as before the capability
+// table read the copy's own column. The table says Refused for the copy; the
+// door's order keeps the answer a 404 and not a 403.
+func TestCreateFollowUp_ACopyIsNotFound(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyTicketCCEnabled, true))
+	closed := ticketFor(t, h, "Copied requester", h.staffID)
+	require.NoError(t, h.ticketSvc.Close(ctx, closed.ID, ticket.Actor{UserID: &h.adminID, Role: user.RoleAdmin}))
+	_, err := h.ticketStore.InsertCC(ctx, ticketstore.CC{
+		ID: uuid.New(), TicketID: closed.ID, Email: "copied-requester@example.test",
+		UserID:  uuid.NullUUID{UUID: h.userID, Valid: true},
+		AddedBy: "requester", CanReply: true,
+	})
+	require.NoError(t, err)
+
+	v := viewer.Viewer{Kind: viewer.Requester, UserID: h.userID, TicketCCEnabled: true}
+	acc, err := h.ticketSvc.Access(ctx, v, closed)
+	require.NoError(t, err)
+	require.Equal(t, capability.CC, acc.Persona, "the viewer reaches the ticket as a copy")
+	cp := h.ticketSvc.CopyViewer(ctx, v, acc)
+	require.NotNil(t, cp.CC)
+
+	_, err = h.srv.CreateFollowUp(ctx, cp, closed)
+	require.ErrorIs(t, err, ticket.ErrNotFound)
+	links, err := h.ticketSvc.ListLinks(ctx, closed.ID)
+	require.NoError(t, err)
+	require.Empty(t, links, "no follow-up was made")
 }
 
 // A requester's follow-up of a ticket whose category was retired is the 400 the
