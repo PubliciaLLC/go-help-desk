@@ -3,6 +3,8 @@ package notify
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 )
 
 // renderSlack builds a Slack incoming-webhook body: the single required
@@ -29,23 +31,21 @@ func renderSlack(s summary) ([]byte, error) {
 	b.WriteString(s.Ref)
 	b.WriteString("]* ")
 	b.WriteString(slackEscape(s.Headline))
-	if s.Subject != "" {
+	l := s.layout(FormatSlack)
+	if l.Subject && s.Subject != "" {
 		b.WriteString(" — ")
 		b.WriteString(slackEscape(s.Subject))
 	}
-	// Where a new ticket landed, a line each. The ">" between levels is escaped
-	// with the rest, and shows as ">".
-	for _, l := range s.Placement {
+	// The layout's lines, each on its own line. A ">" between classification
+	// levels is escaped with the rest, and shows as ">".
+	for _, ln := range s.lines(l) {
+		if ln.Field == notification.FieldReply {
+			b.WriteString("\n> ")
+			b.WriteString(strings.ReplaceAll(slackEscape(ln.Text), "\n", "\n> "))
+			continue
+		}
 		b.WriteString("\n")
-		b.WriteString(slackEscape(l))
-	}
-	if s.Also != "" {
-		b.WriteString("\n")
-		b.WriteString(slackEscape(s.Also))
-	}
-	if s.Body != "" {
-		b.WriteString("\n> ")
-		b.WriteString(strings.ReplaceAll(slackEscape(s.Body), "\n", "\n> "))
+		b.WriteString(slackEscape(ln.Text))
 	}
 	b.WriteString("\n<")
 	b.WriteString(s.URL)

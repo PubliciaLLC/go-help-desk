@@ -76,12 +76,19 @@ type summary struct {
 	// status or group NAME would be content. "" when the change is one kind.
 	Also string
 
-	// Placement is where a new ticket landed, as at most two lines of plain
-	// text: "Hardware > Printer", then "Group: IT Support · Assignee: Jordan
-	// Blake" or "Unassigned". Only on ticket.created, only once its names have
-	// been read, and only the Slack and Teams renderers show it
-	// (placementLines). Each renderer escapes the lines for itself.
-	Placement []string
+	// Classification and Holder are where a new ticket landed, each a line of
+	// plain text or "": "Hardware > Printer", then "Group: IT Support · Assignee:
+	// Jordan Blake" or "Unassigned". Only on ticket.created until a layout can
+	// ask for them on other events, and only once their names have been read.
+	// A layout puts them in a message (Slack and Teams show them by default);
+	// each renderer escapes them for itself.
+	Classification string
+	Holder         string
+
+	// Layout is the lines the message carries and their order (#697). Nil is
+	// "the format's default for this event" (DefaultLayout): absent IS default,
+	// so a summary built with no layout renders the message as it always was.
+	Layout *notification.MessageLayout
 
 	// Extra fields the JIRA body needs and no chat renderer reads. Kept on
 	// summary rather than read off Payload in format_jira.go so every
@@ -144,6 +151,8 @@ func summarize(ev notification.Event, baseURL string) summary {
 		}
 	}
 
+	classification, holder := placementLines(ev)
+
 	return summary{
 		Event:          ev.Type,
 		TicketID:       ev.TicketID,
@@ -151,7 +160,8 @@ func summarize(ev notification.Event, baseURL string) summary {
 		Tracking:       trackingOf(ev),
 		Headline:       headlineFor(ev, internal, linkedTicketID, linkType),
 		Also:           alsoLine(ev),
-		Placement:      placementLines(ev),
+		Classification: classification,
+		Holder:         holder,
 		Subject:        sanitizeSubject(ev.Subject),
 		Body:           body,
 		StatusName:     statusFor(ev),
@@ -164,25 +174,69 @@ func summarize(ev notification.Event, baseURL string) summary {
 	}
 }
 
+// chatLine is one line of a chat message, as plain text a renderer escapes. The
+// field says what it is, because a renderer styles some (Teams sets the
+// classification and holder quietly) and quotes one (the reply).
+type chatLine struct {
+	Field notification.MessageField
+	Text  string
+}
+
+// layout is the layout the message of format f is built from: the one the
+// summary carries, or the format's default for its event.
+func (s summary) layout(f Format) notification.MessageLayout {
+	if s.Layout != nil {
+		return *s.Layout
+	}
+	return DefaultLayout(f, s.Event)
+}
+
+// lines is the lines of l that have something to say, in the layout's order. A
+// field with no text (a created ticket's holder when its names were not read, a
+// reply line on an event with no public reply) is not a blank line, it is no
+// line. A field with no builder yet adds nothing.
+func (s summary) lines(l notification.MessageLayout) []chatLine {
+	var out []chatLine
+	for _, f := range l.Lines {
+		var text string
+		switch f {
+		case notification.FieldClassification:
+			text = s.Classification
+		case notification.FieldHolder:
+			text = s.Holder
+		case notification.FieldChanges:
+			text = s.Also
+		case notification.FieldReply:
+			text = s.Body
+		}
+		if text != "" {
+			out = append(out, chatLine{Field: f, Text: text})
+		}
+	}
+	return out
+}
+
 // placementNameLimit caps one name in a placement line. Names are written by
 // administrators, but they end up in somebody else's message.
 const placementNameLimit = 100
 
-// showsPlacement reports whether f's renderer shows summary.Placement, which is
-// the whole of what decides whether its names are read: a format that would
-// ignore them costs no query. List a format here when its renderer reads it.
+// showsPlacement reports whether f's default layout shows summary.Classification
+// and summary.Holder, which is the whole of what decides whether their names are
+// read: a format that would ignore them costs no query. List a format here when
+// its default layout (DefaultLayout) has the lines.
 func showsPlacement(f Format) bool {
 	return f == FormatSlack || f == FormatTeams
 }
 
 // placementLines is where a new ticket landed, for the message of a created
 // ticket: the classification as "Category > Type > Item" (only the levels with a
-// name), then who holds it as "Group: G · Assignee: A" (only the parts that
-// have one), or "Unassigned" when the ticket holds nothing. Plain text, one line
-// each, nothing at all for a ticket whose placement has not been read.
+// name), and who holds it as "Group: G · Assignee: A" (only the parts that
+// have one), or "Unassigned" when the ticket holds nothing. Plain text, "" for
+// a part that has nothing to say, and both "" for a ticket whose placement has
+// not been read.
 //
-// Written for ticket.created; anything that wants the same two lines for
-// another name (ticket.assigned could use the holder, ticket.classified the
+// Written for ticket.created; anything that wants the same lines for another
+// name (ticket.assigned could use the holder, ticket.classified the
 // classification) widens the Type test here and reads the same Placement.
 //
 // Who holds the ticket is shown to every Slack and Teams hook that gets the
@@ -192,25 +246,18 @@ func showsPlacement(f Format) bool {
 // and no readable name (a deleted account) adds nothing to the line, and is
 // never "Unassigned": it was assigned. Unassigned is decided from the ids, never
 // from a missing name.
-func placementLines(ev notification.Event) []string {
+func placementLines(ev notification.Event) (classification, holder string) {
 	p := ev.Placement
 	if p == nil || ev.Type != notification.EventTicketCreated {
-		return nil
+		return "", ""
 	}
-	var lines []string
 	var levels []string
 	for _, n := range []string{p.Category, p.Type, p.Item} {
 		if n = placementName(n); n != "" {
 			levels = append(levels, n)
 		}
 	}
-	if len(levels) > 0 {
-		lines = append(lines, strings.Join(levels, " > "))
-	}
-	if h := holderLine(ev, p); h != "" {
-		lines = append(lines, h)
-	}
-	return lines
+	return strings.Join(levels, " > "), holderLine(ev, p)
 }
 
 func holderLine(ev notification.Event, p *notification.Placement) string {

@@ -3,6 +3,8 @@ package notify
 import (
 	"encoding/json"
 	"fmt"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 )
 
 // Adaptive Card schema version 1.4: the highest version both the classic
@@ -50,12 +52,14 @@ type teamsAction struct {
 
 // renderTeams builds a message envelope carrying one Adaptive Card.
 //
-// body[0] is always "[Ref] Headline". Then, each only when present: the
-// Subject, the placement lines of a new ticket (category path, then group and
-// assignee, each its own subtle block), the "Also" line naming the change's other kinds, and the Body (a
-// public reply only — an internal note has no block for it, not an empty one). actions is
-// always the single Action.OpenUrl back to the ticket. No mention entities
-// are emitted, so user-chosen text cannot page anyone through this format.
+// body[0] is always "[Ref] Headline". Then, each only when the message's
+// layout has it and it has something to say: the Subject, and one block per line
+// of the layout, in its order (by default, for a new ticket, the category path
+// and the group and assignee as subtle blocks, then the "Also" line naming the
+// change's other kinds, and the reply for a public reply only: an internal note
+// has no block for it, not an empty one). actions is always the single
+// Action.OpenUrl back to the ticket. No mention entities are emitted, so
+// user-chosen text cannot page anyone through this format.
 //
 // Subject and Body are reporter-controlled, and Headline carries an
 // admin-defined StatusName on ticket.status_changed — all three pass through
@@ -68,21 +72,20 @@ func renderTeams(s summary) ([]byte, error) {
 		{Type: "TextBlock", Size: "Medium", Weight: "Bolder", Wrap: true,
 			Text: fmt.Sprintf("[%s] %s", s.Ref, escapeChatMarkdown(s.Headline))},
 	}
-	if s.Subject != "" {
+	l := s.layout(FormatTeams)
+	if l.Subject && s.Subject != "" {
 		body = append(body, teamsTextBlock{Type: "TextBlock", Wrap: true, Text: escapeChatMarkdown(s.Subject)})
 	}
-	// Where a new ticket landed: one subtle line each, wrapping. The names are
-	// admin-written text and pass through escapeChatMarkdown like the subject, so
-	// a "[name](url)" or "*" in one is literal.
-	for _, l := range s.Placement {
-		body = append(body, teamsTextBlock{Type: "TextBlock", Wrap: true, IsSubtle: true, Spacing: "Small",
-			Text: escapeChatMarkdown(l)})
-	}
-	if s.Also != "" {
-		body = append(body, teamsTextBlock{Type: "TextBlock", Wrap: true, Text: escapeChatMarkdown(s.Also)})
-	}
-	if s.Body != "" {
-		body = append(body, teamsTextBlock{Type: "TextBlock", Wrap: true, Text: escapeChatMarkdown(s.Body)})
+	// One block per line of the layout, wrapping. Where a new ticket landed is
+	// set quietly, under the subject. All of it passes through escapeChatMarkdown
+	// like the subject, so a "[name](url)" or "*" in a category or group name is
+	// literal.
+	for _, ln := range s.lines(l) {
+		blk := teamsTextBlock{Type: "TextBlock", Wrap: true, Text: escapeChatMarkdown(ln.Text)}
+		if ln.Field == notification.FieldClassification || ln.Field == notification.FieldHolder {
+			blk.IsSubtle, blk.Spacing = true, "Small"
+		}
+		body = append(body, blk)
 	}
 
 	env := teamsEnvelope{

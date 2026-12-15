@@ -3,6 +3,8 @@ package notify
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 )
 
 type discordPayload struct {
@@ -55,18 +57,19 @@ func renderDiscord(s summary) ([]byte, error) {
 	b.WriteString(s.Ref)
 	b.WriteString("]** ")
 	b.WriteString(escapeChatMarkdown(s.Headline))
-	if s.Subject != "" {
+	l := s.layout(FormatDiscord)
+	if l.Subject && s.Subject != "" {
 		b.WriteString(" — ")
 		b.WriteString(escapeChatMarkdown(s.Subject))
 	}
-	if s.Also != "" {
+	for _, ln := range s.lines(l) {
+		if ln.Field == notification.FieldReply {
+			b.WriteString("\n> ")
+			b.WriteString(strings.ReplaceAll(escapeChatMarkdown(ln.Text), "\n", "\n> "))
+			continue
+		}
 		b.WriteString("\n")
-		b.WriteString(escapeChatMarkdown(s.Also))
-	}
-	if s.Body != "" {
-		body := escapeChatMarkdown(s.Body)
-		b.WriteString("\n> ")
-		b.WriteString(strings.ReplaceAll(body, "\n", "\n> "))
+		b.WriteString(escapeChatMarkdown(ln.Text))
 	}
 
 	text := truncateUTF16(b.String(), max(0, discordContentLimit-1-utf16Len(s.URL)))
