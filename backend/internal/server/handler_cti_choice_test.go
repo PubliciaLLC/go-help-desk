@@ -128,7 +128,7 @@ func TestCTIChoice_AbsentMeansOff(t *testing.T) {
 	all, err := h.adminSvc.ListAll(ctx)
 	require.NoError(t, err)
 	for _, k := range showKeys {
-		require.NotContains(t, all, k, "no migration seeds it: absent is the default")
+		require.NotContains(t, all, k, "a fresh install has no rows: absent reads off (000082 seeds them only when a person exists)")
 	}
 
 	require.Equal(t, catalogue.Levels{Types: true}, levels(t, h, catalogue.Requester), "types always, items off")

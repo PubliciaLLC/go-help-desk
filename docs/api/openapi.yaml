@@ -6057,8 +6057,8 @@ paths:
           active type when type_id is sent. A `priority` other than medium is not
           applied (the ticket is filed at medium) and is listed in `warnings`
           with the reason `not_offered`; so is a `type_id` while an administrator
-          has Types hidden from requesters, and an `item_id` unless an
-          administrator has turned on users_show_items (#711; off on a fresh
+          has Types hidden from requesters, and an `item_id` unless
+          users_show_items is on (#711; off on a fresh
           install, on after an upgrade). A priority of medium is not a warning. With
           users_show_items on, item_id is validated like staff's (400 bad_request
           unless it belongs to type_id, which must be sent, and is active). The
