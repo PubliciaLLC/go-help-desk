@@ -401,6 +401,9 @@ var shownKeys = map[string]bool{
 	// (oidc_linked, and sso_binding_cleared for either provider) is the same fact
 	// and holds the same: that a subject changed, never what it was.
 	"replacedbyuserid": true, "previoususerid": true, "samlsubjectchanged": true, "oidcsubjectchanged": true,
+	// A relink an administrator confirmed with their help desk password
+	// (saml_relinked): the flag, so the entry says which way it was made.
+	"localproof": true,
 	// The site icon being uploaded, recoloured or removed (#708): the SHA-256
 	// of the uploaded file, the side of the square it was, the home screen
 	// background colour and the version digest of the generated files. A

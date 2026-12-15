@@ -1659,6 +1659,14 @@ type Querier interface {
 	// name and nothing else, so the role, the groups and the MFA state it carries
 	// are not touched. An empty display name leaves the stored one alone.
 	RelinkSAMLSubject(ctx context.Context, arg RelinkSAMLSubjectParams) (User, error)
+	// The relink an administrator with a password confirms with that password
+	// (DESIGN: SAML, step 2). RelinkSAMLSubject with a compare-and-swap on the
+	// subject the account held when the prompt was made, so a prompt that went
+	// stale (the binding was cleared, another browser confirmed first, the account
+	// was disabled or deleted) writes nothing. No other account may hold the new
+	// subject: saml_subject has no unique index, so the statement is what keeps one
+	// NameID to one account. Writes the subject and the name and nothing else.
+	RelinkSAMLSubjectFrom(ctx context.Context, arg RelinkSAMLSubjectFromParams) (User, error)
 	RemoveGroupMember(ctx context.Context, arg RemoveGroupMemberParams) (int64, error)
 	RemoveGroupScope(ctx context.Context, arg RemoveGroupScopeParams) (int64, error)
 	RemoveTicketFollower(ctx context.Context, arg RemoveTicketFollowerParams) (int64, error)

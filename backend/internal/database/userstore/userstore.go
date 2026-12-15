@@ -118,6 +118,21 @@ func (s *Store) RelinkSAMLSubject(ctx context.Context, id uuid.UUID, subject, di
 	return user.User{}, false, fmt.Errorf("relinking SAML subject: %w", err)
 }
 
+// RelinkSAMLSubjectFrom: see the RelinkSAMLSubjectFrom query.
+func (s *Store) RelinkSAMLSubjectFrom(ctx context.Context, id uuid.UUID, oldSubject, subject, displayName string) (user.User, bool, error) {
+	row, err := s.q.RelinkSAMLSubjectFrom(ctx, dbgen.RelinkSAMLSubjectFromParams{
+		ID: id, OldSubject: oldSubject, SamlSubject: subject,
+		DisplayName: sql.NullString{String: displayName, Valid: displayName != ""},
+	})
+	switch {
+	case err == nil:
+		return s.fromRow(row), true, nil
+	case errors.Is(err, sql.ErrNoRows):
+		return user.User{}, false, nil
+	}
+	return user.User{}, false, fmt.Errorf("relinking SAML subject from the one the prompt saw: %w", err)
+}
+
 // LinkSAMLSubject: see the LinkLocalUserToSAMLSubject query.
 func (s *Store) LinkSAMLSubject(ctx context.Context, id uuid.UUID, email, subject, displayName string) (user.User, bool, error) {
 	row, err := s.q.LinkLocalUserToSAMLSubject(ctx, dbgen.LinkLocalUserToSAMLSubjectParams{

@@ -1032,6 +1032,29 @@ WHERE id = sqlc.arg('id')
   AND NOT service_account
 RETURNING *;
 
+-- name: RelinkSAMLSubjectFrom :one
+-- The relink an administrator with a password confirms with that password
+-- (DESIGN: SAML, step 2). RelinkSAMLSubject with a compare-and-swap on the
+-- subject the account held when the prompt was made, so a prompt that went
+-- stale (the binding was cleared, another browser confirmed first, the account
+-- was disabled or deleted) writes nothing. No other account may hold the new
+-- subject: saml_subject has no unique index, so the statement is what keeps one
+-- NameID to one account. Writes the subject and the name and nothing else.
+UPDATE users
+SET saml_subject = sqlc.arg('saml_subject'),
+    display_name = COALESCE(sqlc.narg('display_name'), display_name),
+    updated_at   = now()
+WHERE users.id = sqlc.arg('id')
+  AND users.saml_subject = sqlc.arg('old_subject')
+  AND saml_subject <> ''
+  AND deleted_at IS NULL
+  AND disabled = FALSE
+  AND NOT service_account
+  AND NOT EXISTS (
+        SELECT 1 FROM users o
+        WHERE o.saml_subject = sqlc.arg('saml_subject') AND o.id <> sqlc.arg('id'))
+RETURNING *;
+
 -- name: LinkLocalUserToSAMLSubject :one
 -- Binds a SAML subject to a live local account at its owner's first SAML
 -- sign-in (DESIGN: SAML -> First sign-in provisioning and account matching,

@@ -195,6 +195,11 @@ const (
 	// and writes one per hit, so it must not get the full session lifetime; it
 	// only has to outlast one trip to the identity provider.
 	PreLoginWindow = 10 * time.Minute
+	// SAMLRelinkWindow is how long a new NameID waits for the administrator it
+	// belongs to to confirm it with their password. Derived, not chosen: the
+	// pre-login row lives PreLoginWindow until the password, and the longest
+	// second step after it (enrolling a factor) gets MFAEnrolWindow.
+	SAMLRelinkWindow = PreLoginWindow + MFAEnrolWindow
 )
 
 const (
@@ -285,6 +290,15 @@ func (a AccountFactors) Any() bool {
 func TOTPFingerprint(secret string) string {
 	sum := sha256.Sum256([]byte(secret))
 	return hex.EncodeToString(sum[:])[:16]
+}
+
+// ProvedLocally is whether a session's proof was made with this help desk's own
+// credentials (the password, an authenticator code, a passkey) and not by an
+// identity provider's word or by nothing. It is what a SAML relink confirmation
+// requires of the session it is made from.
+func ProvedLocally(sd SessionData) bool {
+	p := sd.ProvedWith
+	return p == "password" || strings.HasPrefix(p, "totp:") || strings.HasPrefix(p, "passkey:")
 }
 
 // Restricted reports whether a signed-in session must be confined to the

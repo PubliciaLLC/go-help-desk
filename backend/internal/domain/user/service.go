@@ -1216,6 +1216,13 @@ func (s *Service) upsertSAMLOnce(ctx context.Context, samlSubject, email, displa
 				if !AdmitsDomain(holder, addr, allowedDomains) {
 					return User{}, ErrDomainNotAllowed
 				}
+				if relinkNeedsLocalProof(holder) {
+					// Nothing is written and nobody is signed in: the server parks
+					// the new NameID and the administrator confirms it with their
+					// password (ConfirmSAMLRelink). Only the prompt is audited.
+					s.writeRelinkPromptAudit(ctx, holder)
+					return holder, ErrSAMLRelinkNeedsProof
+				}
 				relinked, ok, err := s.store.RelinkSAMLSubject(ctx, holder.ID, samlSubject, displayName)
 				if err != nil {
 					return User{}, err

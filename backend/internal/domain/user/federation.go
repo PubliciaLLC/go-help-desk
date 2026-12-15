@@ -231,6 +231,100 @@ func (s *Service) writeLinkAudit(ctx context.Context, p idp, u User, relinked bo
 	})
 }
 
+// PendingSAMLRelink is a new NameID for a SAML-bound administrator who has a
+// password, waiting for that administrator to sign in locally once. It lives in
+// the browser's session and nowhere else; nothing is written to the account
+// until ConfirmSAMLRelink. The server stores it opaquely, as it does a staged
+// passkey ceremony.
+type PendingSAMLRelink struct {
+	UserID      uuid.UUID `json:"user_id"`      // the administrator the address matched
+	OldSubject  string    `json:"old_subject"`  // the subject the account held when the prompt was made
+	NewSubject  string    `json:"new_subject"`  // the NameID that arrived
+	DisplayName string    `json:"display_name"` // from the assertion, as RelinkSAMLSubject writes it
+	Until       time.Time `json:"until"`        // the prompt dies here
+}
+
+// Expired is whether the prompt has run out of time at now.
+func (p PendingSAMLRelink) Expired(now time.Time) bool { return !now.Before(p.Until) }
+
+var (
+	// ErrSAMLRelinkNeedsProof is what UpsertSAMLUser answers, with the account
+	// it matched, when the NameID is new and the account is an administrator
+	// with a password: nothing was written, and nobody is signed in.
+	ErrSAMLRelinkNeedsProof = errors.New("the administrator must confirm the new SAML identity with their password")
+	// ErrSAMLRelinkStale is the one refusal for a prompt that is expired, or
+	// whose account changed under it (another subject, disabled, deleted, the
+	// NameID taken).
+	ErrSAMLRelinkStale = errors.New("the SAML identity to link has expired or changed")
+	// ErrSAMLRelinkWrongAccount is a confirmation by a session signed in as an
+	// account other than the one the address matched.
+	ErrSAMLRelinkWrongAccount = errors.New("signed in as a different account from the one the SAML identity matched")
+)
+
+// relinkNeedsLocalProof: an administrator with a password must prove it before
+// an identity provider may move their account to a new NameID. A SAML-only
+// administrator (no password) has no local proof to give and keeps the
+// documented trust (DESIGN: SAML, step 2).
+func relinkNeedsLocalProof(u User) bool { return u.Role == RoleAdmin && u.PasswordHash != "" }
+
+// ConfirmSAMLRelink binds p.NewSubject to the account, for a session that has
+// just signed in locally as that account: signedIn is the session's user. It is
+// the only door that completes a relink UpsertSAMLUser stopped at
+// ErrSAMLRelinkNeedsProof.
+//
+// ErrSAMLRelinkStale for an expired prompt, and for an account that is no
+// longer live, enabled and bound to the subject it held when the prompt was
+// made, or whose new subject another account holds now.
+// ErrSAMLRelinkWrongAccount when signedIn is not the account the prompt names.
+// ErrDomainNotAllowed when the allowed-domain list, asked again because the
+// setting can change inside the window, no longer admits the address. The role
+// is not asked again: an account demoted meanwhile would have relinked without
+// proof, so requiring it only makes this stricter.
+//
+// Audited as saml_relinked with local_proof; no session ends and the security
+// epoch does not move, as for every link.
+func (s *Service) ConfirmSAMLRelink(ctx context.Context, p PendingSAMLRelink, signedIn uuid.UUID, now time.Time, allowedDomains []string) (User, error) {
+	switch {
+	case p.Expired(now):
+		return User{}, ErrSAMLRelinkStale
+	case signedIn != p.UserID:
+		return User{}, ErrSAMLRelinkWrongAccount
+	}
+	u, err := s.store.GetByIDAdmin(ctx, p.UserID)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return User{}, ErrSAMLRelinkStale
+	case err != nil:
+		return User{}, fmt.Errorf("reading the account to relink: %w", err)
+	case u.DeletedAt != nil, u.Disabled, u.ServiceAccount:
+		return User{}, ErrSAMLRelinkStale
+	case !AdmitsDomain(u, u.Email, allowedDomains):
+		return User{}, ErrDomainNotAllowed
+	}
+	relinked, ok, err := s.store.RelinkSAMLSubjectFrom(ctx, p.UserID, p.OldSubject, p.NewSubject, p.DisplayName)
+	if err != nil {
+		return User{}, err
+	}
+	if !ok {
+		return User{}, ErrSAMLRelinkStale
+	}
+	s.writeAuditEntry(context.WithoutCancel(ctx), audit.Entry{
+		ActorID: &relinked.ID, EntityType: "user", EntityID: relinked.ID, Action: "saml_relinked",
+		After: map[string]any{"saml_subject_changed": true, "local_proof": true},
+	})
+	return relinked, nil
+}
+
+// writeRelinkPromptAudit records that an administrator with a password was
+// asked to confirm a new NameID: someone at the identity provider asserted
+// their address. No actor (nobody here is signed in), no flags, and neither the
+// NameID nor the address. Detached and best effort (ADR-0005).
+func (s *Service) writeRelinkPromptAudit(ctx context.Context, u User) {
+	s.writeAuditEntry(context.WithoutCancel(ctx), audit.Entry{
+		EntityType: "user", EntityID: u.ID, Action: "saml_relink_prompted", After: map[string]any{},
+	})
+}
+
 // SetDomainExemption exempts an administrator from the allowed-domain list, or
 // ends the exemption (SSO, Domain exemption). actorID is the administrator who
 // asked: never the account itself (ErrOwnAccount), and the store writes the

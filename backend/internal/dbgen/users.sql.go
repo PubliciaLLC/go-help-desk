@@ -1857,6 +1857,76 @@ func (q *Queries) RelinkSAMLSubject(ctx context.Context, arg RelinkSAMLSubjectPa
 	return i, err
 }
 
+const relinkSAMLSubjectFrom = `-- name: RelinkSAMLSubjectFrom :one
+UPDATE users
+SET saml_subject = $1,
+    display_name = COALESCE($2, display_name),
+    updated_at   = now()
+WHERE users.id = $3
+  AND users.saml_subject = $4
+  AND saml_subject <> ''
+  AND deleted_at IS NULL
+  AND disabled = FALSE
+  AND NOT service_account
+  AND NOT EXISTS (
+        SELECT 1 FROM users o
+        WHERE o.saml_subject = $1 AND o.id <> $3)
+RETURNING id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt
+`
+
+type RelinkSAMLSubjectFromParams struct {
+	SamlSubject string         `json:"saml_subject"`
+	DisplayName sql.NullString `json:"display_name"`
+	ID          uuid.UUID      `json:"id"`
+	OldSubject  string         `json:"old_subject"`
+}
+
+// The relink an administrator with a password confirms with that password
+// (DESIGN: SAML, step 2). RelinkSAMLSubject with a compare-and-swap on the
+// subject the account held when the prompt was made, so a prompt that went
+// stale (the binding was cleared, another browser confirmed first, the account
+// was disabled or deleted) writes nothing. No other account may hold the new
+// subject: saml_subject has no unique index, so the statement is what keeps one
+// NameID to one account. Writes the subject and the name and nothing else.
+func (q *Queries) RelinkSAMLSubjectFrom(ctx context.Context, arg RelinkSAMLSubjectFromParams) (User, error) {
+	row := q.db.QueryRowContext(ctx, relinkSAMLSubjectFrom,
+		arg.SamlSubject,
+		arg.DisplayName,
+		arg.ID,
+		arg.OldSubject,
+	)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.DisplayName,
+		&i.Role,
+		&i.PasswordHash,
+		&i.MfaSecret,
+		&i.MfaEnabled,
+		&i.SamlSubject,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+		&i.Disabled,
+		&i.OidcSubject,
+		&i.MfaFailedAttempts,
+		&i.MfaLockedUntil,
+		&i.ServiceAccount,
+		&i.EmailNotifyAssigned,
+		&i.EmailNotifyActivity,
+		&i.EmailNotifyGroup,
+		&i.MustChangePassword,
+		&i.EmailNotifySla,
+		&i.Theme,
+		&i.SessionEpoch,
+		&i.TotpLastStep,
+		&i.MfaFp,
+		&i.DomainExempt,
+	)
+	return i, err
+}
+
 const restoreUser = `-- name: RestoreUser :exec
 UPDATE users SET deleted_at = NULL, updated_at = now() WHERE id = $1
 `

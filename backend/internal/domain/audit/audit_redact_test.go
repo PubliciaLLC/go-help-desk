@@ -205,3 +205,15 @@ func TestRedact_AccountReplacementKeysAreShown(t *testing.T) {
 		}
 	}
 }
+
+// A relink an administrator confirmed with their password says so, and the
+// audit view shows it: the flag is the difference between the two ways in.
+func TestRedact_LocalProofIsShown(t *testing.T) {
+	entry := map[string]any{"saml_subject_changed": true, "local_proof": true}
+	got, _ := audit.Redact(entry, nil)
+	for k, v := range entry {
+		if got[k] != v {
+			t.Errorf("%s: got %v, want %v", k, got[k], v)
+		}
+	}
+}

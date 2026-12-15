@@ -146,6 +146,11 @@ type Store interface {
 	// that rule (deleted, disabled or changed meanwhile). An empty displayName
 	// leaves the stored name alone.
 	RelinkSAMLSubject(ctx context.Context, id uuid.UUID, subject, displayName string) (User, bool, error)
+	// RelinkSAMLSubjectFrom is RelinkSAMLSubject that also requires the account
+	// to hold oldSubject now, and no other account to hold subject: the write
+	// an administrator's confirmed relink makes. False means a row no longer
+	// meets that rule; nothing was written.
+	RelinkSAMLSubjectFrom(ctx context.Context, id uuid.UUID, oldSubject, subject, displayName string) (User, bool, error)
 	// LinkSAMLSubject binds a SAML subject to a live, enabled local account that
 	// still holds email (ignoring case), is not an administrator or a service
 	// account and has no SAML or OIDC subject, and returns it. False means the

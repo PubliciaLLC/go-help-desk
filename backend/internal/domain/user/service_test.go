@@ -140,6 +140,10 @@ func (f *fakeUserStore) RelinkSAMLSubject(context.Context, uuid.UUID, string, st
 	return user.User{}, false, nil
 }
 
+func (f *fakeUserStore) RelinkSAMLSubjectFrom(context.Context, uuid.UUID, string, string, string) (user.User, bool, error) {
+	return user.User{}, false, nil
+}
+
 func (f *fakeUserStore) LinkSAMLSubject(context.Context, uuid.UUID, string, string, string) (user.User, bool, error) {
 	return user.User{}, false, nil
 }
