@@ -3,7 +3,7 @@ title: Parity harness
 type: note
 area: testing
 owner_area: backend
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
@@ -28,6 +28,9 @@ migrations: []
 openapi_tags: []
 aliases: [parity matrix tests, golden files, rest.golden, mcp.golden, -update-parity]
 ---
+
+> [!warning] Stale: The profile list, the profile count, the per-profile row counts and the copy profiles (now five, with `cc_off_position`) describe the matrix before this change. Change: the copy-access-honours-guest-position fix (branch fix/copy-access-honours-guest-cc-off). Re-check against the code before relying on it.
+
 # Parity harness
 
 The parity harness is the set of Go tests in `backend/internal/server` that check the routes and

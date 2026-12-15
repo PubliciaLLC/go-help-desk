@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/database/ticketstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
@@ -214,4 +215,39 @@ func TestCCLink_OutOfReachIsTheGeneric404(t *testing.T) {
 	got = postCCLink(t, s, raw)
 	require.Equal(t, http.StatusOK, got.status, string(got.raw))
 	require.JSONEq(t, `{"ticket_id":"`+tk.String()+`"}`, string(got.raw))
+}
+
+// A guest's ticket is reached by a signed-in copy only in Guest submission
+// (DESIGN: one reach rule). The converted link answers the ticket there and
+// the generic 404, byte for byte, in Copy recipients only and in Off.
+func TestCCLink_GuestTicketNeedsGuestSubmission(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	setTicketCC(t, h, true)
+	setGuestPosition(t, h, posSubmission)
+	tk, _ := guestOwnedTicket(t, h)
+	addr := "guest-ticket-copy@test.local"
+	acct, err := h.userSvc.Create(ctx, user.CreateUserInput{Email: addr, DisplayName: "Copy", Role: user.RoleUser, Password: "the-old-password"})
+	require.NoError(t, err)
+	row := uuid.New()
+	_, err = h.ticketStore.InsertCC(ctx, ticketstore.CC{ID: row, TicketID: tk.ID, Email: addr, AddedBy: "requester", CanReply: true})
+	require.NoError(t, err)
+	raw := mintCCLink(t, h, tk.ID, row)
+	_, err = h.ticketSvc.ConvertEmailOnlyCCs(ctx, acct.ID, addr, "signup")
+	require.NoError(t, err)
+	s := verifiedSession(t, h, acct.ID, user.RoleUser)
+	generic := postCCLink(t, s, uuid.NewString())
+	require.Equal(t, http.StatusNotFound, generic.status, string(generic.raw))
+
+	got := postCCLink(t, s, raw)
+	require.Equal(t, http.StatusOK, got.status, string(got.raw))
+	require.JSONEq(t, `{"ticket_id":"`+tk.ID.String()+`"}`, string(got.raw))
+
+	for _, pos := range []string{posCopyOnly, posOff} {
+		setGuestPosition(t, h, pos)
+		got = postCCLink(t, s, raw)
+		require.Equal(t, generic.status, got.status, pos)
+		require.Equal(t, string(generic.raw), string(got.raw), pos)
+	}
 }

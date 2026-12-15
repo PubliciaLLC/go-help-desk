@@ -1404,7 +1404,7 @@ submission and do not move to the position. Off:
   guest copies, only staff copy). Staff can still add a copy that holds an
   account in this position, and an address with no account is `422
   cc_needs_account` for them. No CC mail
-  is queued (to a linked or an email-only CC) and queued CC mail is dropped at send, CC access, signed in or by link, and CC links are
+  is sent (to a linked or an email-only CC): the row is queued as in any position and settled unsent at send, and CC access, signed in or by link, and CC links are
   **suspended** (a CC is a stranger to the ticket again), and the rows are
   **kept**; staff can still list and remove them, and the requester's and CC's
   card is hidden. `GET /site` carries `ticket_cc_enabled` and
@@ -10661,16 +10661,16 @@ and `/demoted`: a requester's with each scope, a staff member's, an administrato
 changed, which deleted the connection), and the four copy recipients: `cc`, a signed-in account copied on the
 requester's ticket (tier 1); `cc_link` and `cc_link_ro`, a copy's own link on that ticket (tier 1, and tier 3
 read-only, added by staff); and `staff@cc`, the out-of-scope staff member copied by staff on the out-of-scope
-ticket (tier 2). It runs in **twenty-two profiles** on REST (the base, `sso_on` and twenty settings profiles):
+ticket (tier 2). It runs in **twenty-three profiles** on REST (the base, `sso_on` and twenty-one settings profiles):
 `base`, `scope_on`, `available_staff`, `guests_on`, `guests_attach`,
 `guests_types_items`, `users_items`, `sla_on`, `reopen_staff`, `reopen_admin`,
 `history_on`, `follow_audit_on`, `staff_keys_on`, `audit_mask_admin_log`,
-`audit_mask_ticket_log`, `signup_on`, `connections_on` (the switch for connections on), the four copy profiles
+`audit_mask_ticket_log`, `signup_on`, `connections_on` (the switch for connections on), the five copy profiles
 `cc_on` (copies on, with guest submission, guest attachments and copy uploads), `cc_guest_only` (copies on, with the guest copy switch
-alone), `cc_uploads_off` (copies and guest uploads on, copy uploads off) and `cc_scope_on` (copies on, with scope enforced), and `sso_on`, a
+alone), `cc_uploads_off` (copies and guest uploads on, copy uploads off), `cc_scope_on` (copies on in Copy recipients only, with scope enforced) and `cc_off_position` (copies on in the position Off: a copy reaches no ticket), and `sso_on`, a
 server state with an identity provider wired, run on its own environment. MCP
-runs the twenty-one profiles other than `sso_on` (the base and twenty settings profiles) and `mcp_off`, which only it
-has: 22 in all. A connection token is
+runs the twenty-two profiles other than `sso_on` (the base and twenty-one settings profiles) and `mcp_off`, which only it
+has: 23 in all. A connection token is
 served only in `connections_on`: the REST rows of the five connection callers are the base's (1,300) and `sso_on`'s
 for the six single sign-on routes that run only there (30), because no REST route accepts the token.
 `audit_mask_requester_names` has two profiles, one for each view the mask leaves
@@ -10679,8 +10679,8 @@ sign-in, which the matrix does not do (its sessions are minted), and
 `TestParityProfiles_MFAAndPasskeyRolesChangeNothingTheMatrixSees` holds that.
 Each profile flips the settings a gate names. The class of
 each answer and the **keys** of its body are compared with two checked-in files,
-`backend/internal/server/testdata/parity/rest.golden` (32,962 rows over 266 route
-keys) and `mcp.golden` (5,378 rows over 33 tool keys; where copy recipients are on, the signed-in copies are sent every tool that names a ticket). **The cross product is committed, with no
+`backend/internal/server/testdata/parity/rest.golden` (33,768 rows over 267 route
+keys) and `mcp.golden` (5,473 rows over 33 tool keys; where copy recipients are on, the signed-in copies are sent every tool that names a ticket). **The cross product is committed, with no
 sampling.** A class is the status class with the error code where the code says
 which answer it is: `2xx`, `3xx` (the single-sign-on login routes and
 `GET /auth/verify-email` redirect), `401:<code>` (`unauthorized`,

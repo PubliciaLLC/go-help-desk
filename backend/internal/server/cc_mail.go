@@ -44,8 +44,8 @@ const (
 // PrepareCCMail is the send-time step for a copy's mail (#696), run by the email
 // channel just before it sends, as PrepareGuestLink is for a guest's. It reads
 // what is true now: the copy row, the switch, the position and the ticket's
-// kind (for every copy, linked or email-only), the account for a linked one, and the requester's address for the
-// dedupe. It makes the copy's own link when the copy has none of its account's.
+// kind (for every copy, linked or email-only), the account for a linked one,
+// and the requester's address for the dedupe. It makes the copy's own link when the copy has none of its account's.
 // ok is false when nobody is to be mailed; that is settled, not retried.
 func (s *Server) PrepareCCMail(ctx context.Context, ev notification.Event) (notification.Event, bool, error) {
 	var ccID uuid.UUID
