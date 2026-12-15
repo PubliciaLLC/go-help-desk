@@ -116,6 +116,10 @@ var choiceSettings = map[string]choiceSetting{
 	admin.KeySAMLMFAProfile: {auth.ValidSAMLMFAProfile, string(auth.SAMLMFAProfileNone),
 		"invalid_saml_mfa_profile", "saml_mfa_profile must be one of: none, standard, entra, entra-pki-only",
 		true, ""},
+	// The same for an OIDC provider's amr and acr values: anything else reads as none.
+	admin.KeyOIDCMFAProfile: {auth.ValidOIDCMFAProfile, string(auth.OIDCMFAProfileNone),
+		"invalid_oidc_mfa_profile", "oidc_mfa_profile must be one of: none, standard, factors",
+		true, ""},
 	// Anything else reads as biweekly, never "never". Decoded bare for compatibility, as above.
 	admin.KeyAttachmentReputationRefresh: {admin.ValidReputationRefresh, admin.ReputationRefreshBiweekly,
 		"invalid_reputation_refresh", "reputation refresh must be one of: weekly, biweekly, monthly, quarterly, never",
@@ -841,6 +845,11 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	// back to none, so a typo would leave an administrator who meant to
 	// recognise their provider's MFA believing they had; refused by name instead.
 	if refuseChoice(w, body, admin.KeySAMLMFAProfile) {
+		return
+	}
+
+	// The same for an OIDC provider's amr and acr values.
+	if refuseChoice(w, body, admin.KeyOIDCMFAProfile) {
 		return
 	}
 

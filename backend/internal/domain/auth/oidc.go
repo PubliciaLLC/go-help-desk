@@ -94,6 +94,11 @@ type OIDCClaims struct {
 	// claim on the app registration.
 	AMR amrList `json:"amr"`
 
+	// ACR is the authentication context class reference (OIDC Core 2): a
+	// string, and absent (never an error) when it is anything else. The profile
+	// the administrator chose decides whether the REFEDS MFA value counts.
+	ACR acrValue `json:"acr"`
+
 	// AuthTime is when the provider authenticated the person, in seconds since
 	// the epoch (OIDC Core 2.). Zero when the provider does not send it, or
 	// sends something that is not a number: a sign-in never fails because of it.
@@ -190,14 +195,10 @@ func (l *amrList) UnmarshalJSON(b []byte) error {
 // AssertedMFA reports whether the provider says the user completed a second
 // factor: "mfa" in amr, the RFC 8176 value Entra, Okta and others send. A
 // provider that sends no amr fails closed — the sign-in still succeeds, it
-// just does not count as having proved a factor.
+// just does not count as having proved a factor. It is AssertedMFAUnder with
+// the none profile; the callback reads the administrator's.
 func (c OIDCClaims) AssertedMFA() bool {
-	for _, m := range c.AMR {
-		if m == "mfa" {
-			return true
-		}
-	}
-	return false
+	return c.AssertedMFAUnder(OIDCMFAProfileNone)
 }
 
 // oidcFetchTimeout bounds discovery, JWKS fetches and token exchange. Discovery

@@ -320,6 +320,18 @@ func (s *Service) SAMLMFAProfile(ctx context.Context) auth.SAMLMFAProfile {
 	return auth.SAMLMFAProfileNone
 }
 
+// OIDCMFAProfile is the profile that decides which of an OIDC provider's amr
+// and acr values count as the person having used two factors. Unset reads as
+// none, and so does anything that is not one of the three: a damaged row must
+// not widen who is counted.
+func (s *Service) OIDCMFAProfile(ctx context.Context) auth.OIDCMFAProfile {
+	v, _ := s.GetString(ctx, KeyOIDCMFAProfile)
+	if auth.ValidOIDCMFAProfile(v) {
+		return auth.OIDCMFAProfile(v)
+	}
+	return auth.OIDCMFAProfileNone
+}
+
 // GetSAMLMetadataXML returns the pasted IdP metadata, or "" when the metadata
 // is given by URL or not at all.
 func (s *Service) GetSAMLMetadataXML(ctx context.Context) string {

@@ -33,8 +33,9 @@ func TestOIDCClaims_AssertedMFAUnder(t *testing.T) {
 	}{
 		// Read as written today, under every profile.
 		{"literal mfa", `{"amr":["pwd","mfa"]}`, map[OIDCMFAProfile]bool{none: true, standard: true, factors: true}},
-		{"fido is a factor and a passkey", `{"amr":["fido"]}`, map[OIDCMFAProfile]bool{none: true, standard: true, factors: true}},
-		{"hwk alone", `{"amr":["hwk"]}`, map[OIDCMFAProfile]bool{none: true, standard: true, factors: true}},
+		// fido and hwk are passkey-grade (AssertedPasskey, read apart), not a class.
+		{"fido alone", `{"amr":["fido"]}`, map[OIDCMFAProfile]bool{none: false, standard: false, factors: false}},
+		{"hwk alone", `{"amr":["hwk"]}`, map[OIDCMFAProfile]bool{none: false, standard: false, factors: false}},
 		{"nothing", `{}`, map[OIDCMFAProfile]bool{none: false, standard: false, factors: false}},
 		{"pwd only", `{"amr":["pwd"]}`, map[OIDCMFAProfile]bool{none: false, standard: false, factors: false}},
 		{"mfa in capitals", `{"amr":["MFA"]}`, map[OIDCMFAProfile]bool{none: false, standard: false, factors: false}},
@@ -63,7 +64,7 @@ func TestOIDCClaims_AssertedMFAUnder(t *testing.T) {
 		{"windows integrated is not a factor", `{"amr":["pwd","wia"]}`, map[OIDCMFAProfile]bool{none: false, standard: false, factors: false}},
 		{"unknown values are not factors", `{"amr":["pwd","totp"]}`, map[OIDCMFAProfile]bool{none: false, standard: false, factors: false}},
 		{"upper case is not the value", `{"amr":["PWD","OTP"]}`, map[OIDCMFAProfile]bool{none: false, standard: false, factors: false}},
-		{"hwk beside pwd is a passkey-grade sign-in", `{"amr":["pwd","hwk"]}`, map[OIDCMFAProfile]bool{none: true, standard: true, factors: true}},
+		{"pwd beside hwk: a key and a password", `{"amr":["pwd","hwk"]}`, map[OIDCMFAProfile]bool{none: false, standard: false, factors: true}},
 	}
 	for _, tc := range cases {
 		for _, p := range []OIDCMFAProfile{none, standard, factors} {

@@ -4,10 +4,12 @@ import { getOIDCConfig, saveOIDCConfig } from '@/api/admin'
 import { extractError } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Select } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
 import { Section } from '@/components/admin/Section'
-import { StepUpLock, Toggle } from '@/pages/admin/settings/primitives'
+import { SettingRow, StepUpLock, Toggle } from '@/pages/admin/settings/primitives'
 import { SSOMFAClaimWarning } from '@/pages/admin/settings/sections/SSOMFAClaimWarning'
+import type { SettingsDraft } from '@/pages/admin/settings/useSettingsDraft'
 
 // ── OIDC section ─────────────────────────────────────────────────────────────
 
@@ -200,17 +202,40 @@ function OIDCSection() {
           </p>
         )}
       </div>
-
-      <SSOMFAClaimWarning />
     </div>
   )
 }
 
-// Reads nothing from the draft: its own query and save (#674).
-export function OIDCSettingsSection() {
+// The form has its own query and save (#674). The MFA profile is a setting, so
+// it is the one thing here that is in the page's draft and saved by its Save.
+export function OIDCSettingsSection({ draft }: { draft: SettingsDraft }) {
+  const { str, setStr } = draft
   return (
     <Section title="OIDC / OpenID Connect">
-      <OIDCSection />
+      <div>
+        <OIDCSection />
+        <div className="border-t">
+          <SettingRow
+            settingKey="oidc_mfa_profile"
+            label="MFA claims from your OIDC provider"
+            description="Which of the claims your identity provider sends count as a second factor having been used. The amr value mfa always counts, whatever is chosen here, and so do fido and hwk, which also count as a passkey. Standard also counts the authentication context (acr) of the REFEDS MFA profile, https://refeds.org/profile/mfa. Two factors also counts amr that names two different kinds of method, such as pwd with otp, which is what Keycloak's AMR mapper sends after a one-time code. A password alone, sms, tel and a numeric acr never count, and a claim never makes a sign-in count as a passkey. Saved by the page's Save changes."
+          >
+            <Select
+              className="w-72 max-w-full"
+              aria-label="MFA claims from your OIDC provider"
+              value={str('oidc_mfa_profile') || 'none'}
+              onChange={(e) => setStr('oidc_mfa_profile', e.target.value)}
+            >
+              <option value="none">Read the amr value mfa only</option>
+              <option value="standard">Standard: mfa, and the REFEDS MFA context</option>
+              <option value="factors">Two factors: standard, plus two different kinds of method in amr</option>
+            </Select>
+          </SettingRow>
+          <div className="px-5 pb-4">
+            <SSOMFAClaimWarning />
+          </div>
+        </div>
+      </div>
     </Section>
   )
 }

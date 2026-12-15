@@ -377,7 +377,17 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	// identity the provider vouched for.
 	// Counts as MFA, except for a role that must use a passkey and was not
 	// given a passkey-grade assertion (#616c): see signInSSO.
-	to, err := s.signInSSO(w, r, u, claims.AssertedMFA(), claims.AssertedPasskey(), claims.AuthenticatedAt())
+	// Two things say a factor was proved: amr's literal mfa, and what the
+	// profile the administrator chose adds (the REFEDS acr, two kinds of method
+	// in amr). Neither makes the sign-in passkey-grade but fido or hwk.
+	factorProved := claims.AssertedMFAUnder(s.adminSvc.OIDCMFAProfile(r.Context()))
+	// What an administrator setting this up needs to see: which values the
+	// provider sent and whether they counted. Method names, not a person, so no
+	// email and no subject; DEBUG because it runs on every sign-in.
+	acr, amr := claims.MFAValuesForLog()
+	slog.DebugContext(r.Context(), "OIDC sign-in authentication context",
+		"acr", acr, "amr", amr, "factor_proved", factorProved)
+	to, err := s.signInSSO(w, r, u, factorProved, claims.AssertedPasskey(), claims.AuthenticatedAt())
 	if err != nil {
 		failInternal(err)
 		return

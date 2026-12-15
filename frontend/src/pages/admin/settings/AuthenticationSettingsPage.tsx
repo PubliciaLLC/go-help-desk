@@ -26,7 +26,7 @@ export function AuthenticationSettingsPage() {
     >
       <div className="space-y-6">
         <SAMLSettingsSection draft={draft} />
-        <OIDCSettingsSection />
+        <OIDCSettingsSection draft={draft} />
         <MFASection draft={draft} />
         <PasswordsSection draft={draft} />
         <APIKeysSettingsSection draft={draft} />
