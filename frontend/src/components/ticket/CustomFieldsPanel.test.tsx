@@ -400,3 +400,32 @@ describe('CustomFieldsPanel, query cache', () => {
     expect(labels()).toEqual(['Tier', 'Region'])
   })
 })
+
+// Staff-only fields (#603, B1): staff are told which fields a requester will
+// never read, so nobody types a note thinking the requester will see it, or the
+// reverse. The server sends a requester no such field, so they see no marker.
+describe('CustomFieldsPanel, staff-only fields', () => {
+  it('marks a staff-only field for staff, on a field the ticket has and one it only holds', async () => {
+    const cause = def('f1', 'Region', { staff_only: true })
+    const orphan = def('f2', 'Owner', { staff_only: true })
+    setup({
+      fields: [assignment(cause, 'category'), assignment(def('f3', 'Tier'), 'category')],
+      values: [held(cause, 'bad cable'), { ...held(orphan, 'kept'), staff_only: true }],
+      staff: true,
+    })
+
+    expect(await screen.findByText('Region')).toBeTruthy()
+    expect(screen.getAllByText('Staff only')).toHaveLength(2)
+    const region = screen.getByText('Region').closest('div') as HTMLElement
+    expect(region.textContent).toContain('Staff only')
+    const tier = screen.getByText('Tier').closest('div') as HTMLElement
+    expect(tier.textContent).not.toContain('Staff only')
+  })
+
+  it('shows a requester no marker', async () => {
+    const plain = def('f1', 'Region')
+    setup({ fields: [], values: [heldNarrow(plain, 'EMEA')], staff: false })
+    expect(await screen.findByText('Region')).toBeTruthy()
+    expect(screen.queryByText('Staff only')).toBeNull()
+  })
+})

@@ -737,8 +737,8 @@ func leakIsReporter(r leakResult) bool {
 }
 
 // leakCanaries are the six of H5.4, the two archived entries of the catalogue
-// (catalogue.archived is a body cap, and the canary is how the matrix sees it) and the
-// names of two custom fields.
+// (catalogue.archived is a body cap, and the canary is how the matrix sees it), the
+// names of two custom fields, and a staff-only field's name and value.
 func leakCanaries() []leakCanary {
 	staffOrAdmin := func(r leakResult) bool { return leakPersonaIs(r, capability.Staff, capability.Admin) }
 	// Outside the staff member's scope while scope is enforced: only an
@@ -790,6 +790,11 @@ func leakCanaries() []leakCanary {
 				return false
 			}},
 		{"form-hidden field name", func(*parityFixture) string { return canaryFormHidden }, staffOrAdmin},
+		// A staff-only field (#603, B1): the field does not exist for anyone else, so neither
+		// its name nor a value it holds is carried by any body they are sent. The canaries ride
+		// the same walk of every route and tool as the others, so a door added later is covered.
+		{"staff-only field name", func(*parityFixture) string { return canaryStaffOnlyName }, staffOrAdmin},
+		{"staff-only field value", func(*parityFixture) string { return canaryStaffOnlyValue }, staffOrAdmin},
 		// The copy recipients (DESIGN §5): a copy's address is the requester's and staff's, and
 		// a copy reads only its own (the read-only link sees its own address and no other).
 		// A copy's account is staff's and an administrator's.
@@ -829,6 +834,11 @@ var leakPins = []leakPin{
 	{"item field name", "oauth_user_role", "GET /api/v1/tickets/fields", "users_items"},
 	{"form-hidden field name", "staff", "GET /api/v1/tickets/fields", "base"},
 	{"form-hidden field name", "admin", "GET /api/v1/tickets/fields", "base"},
+	{"staff-only field name", "staff", "GET /api/v1/tickets/fields", "base"},
+	{"staff-only field name", "admin", "GET /api/v1/tickets/fields", "base"},
+	{"staff-only field name", "staff", "GET /api/v1/tickets/{id}/custom-fields", "base"},
+	{"staff-only field value", "staff", "GET /api/v1/tickets/{id}/custom-fields", "base"},
+	{"staff-only field value", "admin", "GET /api/v1/tickets/{id}/custom-fields", "base"},
 	// The out-of-scope ticket is linked to the in-scope one: the ends of a link are the staff
 	// member's to read only where they could open the other (M03, M04).
 	{"out-of-scope ticket id", "admin", "GET /api/v1/tickets/{id}/links", "scope_on"},
