@@ -28,7 +28,7 @@ const (
 //     last-administrator guards lock every administrator), and the key is
 //     written before the ticket row exists;
 //   - the sweep's index on created_at exists.
-func TestMigration086_IdempotencyKeys(t *testing.T) {
+func TestMigration087_IdempotencyKeys(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
 	ctx := context.Background()
