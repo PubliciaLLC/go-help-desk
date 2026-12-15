@@ -34,6 +34,11 @@ const (
 	// guestReplyPerHour is the most replies one guest's own link may make on a
 	// ticket in an hour (the guest's own-link budget, guestReplyLimiter).
 	guestReplyPerHour = 20
+
+	// requesterReplyPerHour is the most replies a ticket's signed-in requester
+	// may make on it in an hour, over REST and MCP together (#558,
+	// requesterReplyLimiter). Staff and copies are not charged it.
+	requesterReplyPerHour = 20
 )
 
 // PrepareCCMail is the send-time step for a copy's mail (#696), run by the email

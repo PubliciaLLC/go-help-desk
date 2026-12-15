@@ -117,7 +117,7 @@ tools in general ([[mcp-server]]); webhook formats in full ([[webhooks]]).
 6. A link survives only when `safeUrl` accepts it: an absolute URL with protocol
    `http`, `https` or `mailto`. A `mailto` is refused when its URL contains a `?` (any
    query, even an empty one); when its address part, after one decode, holds a control
-   character, a quote, a backslash, `;`, `%` or white space; when an address has no
+   character, a double quote (`"`; a single quote is accepted), a backslash, `;`, `%` or white space; when an address has no
    local part or its local part holds a second `@`; or when a domain is not a bare host
    (no path, query, fragment, user information or port). A refused link is shown as its
    text. (src: frontend/src/lib/markdownAllowList.ts#safeUrl) (src: frontend/src/lib/markdownAllowList.ts#mailtoAddresses) (test: frontend/src/components/TicketText.xss.test.tsx#"the link refused by the allow-list is shown as its text, not as a link") (test: frontend/src/components/TicketText.hardening.test.tsx#"with %s are not linked at all") (test: frontend/src/components/TicketText.hardening.test.tsx#"with a domain that is not a host are not linked")
@@ -283,8 +283,9 @@ tools in general ([[mcp-server]]); webhook formats in full ([[webhooks]]).
    does not match the pattern. (test: backend/internal/mcp/untrusted_rules_test.go#TestUntrusted_EveryStructuralKeyHasAValueRule)
 7. A request for several byte ranges of an attachment at once: the response's
    `Content-Type` is `multipart/byteranges` (Go's `http.ServeContent` sets it), and
-   each part inside carries `application/octet-stream`. No browser renders a byteranges
-   response. (src: backend/internal/server/handler_attachments.go#Server.handleDownloadAttachment)
+   each part inside carries `application/octet-stream`. The comment on the handler says
+   that no browser renders a byteranges response; that is the code's claim about
+   browsers, and nothing in the repository tests it. (src: backend/internal/server/handler_attachments.go#Server.handleDownloadAttachment)
 
 > [!question] No test pins this.
 
