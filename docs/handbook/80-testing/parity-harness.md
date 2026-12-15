@@ -272,6 +272,4 @@ Keys by row count in `rest.golden`: 60 keys have exactly 133 rows (all `GET`) an
 
 ## Open questions
 
-> [!question] DESIGN.md, section "The capability table and the parity matrix (1.3.0)", says: "the fixture holds **canary values** (a hidden field's value, an internal note, an out-of-scope ticket's id, another requester's name, a reputation verdict), and no body a caller may not see a canary in carries it (`TestParityMatrix_NoCanaryInForbiddenBody`)". The comment above `leakCanaries` in `parity_leakguard_test.go` says: "leakCanaries are the six of H5.4, the two archived entries of the catalogue (catalogue.archived is a body cap, and the canary is how the matrix sees it) and the names of two custom fields." The function returns twelve canaries (Data section): the four named in DESIGN.md other than a reputation verdict, the item name, the webhook URL path, the two archived entries, the two field names and the two copy canaries. No canary is a reputation verdict.
-
-> [!question] The comment above `newParityEnv` in `parity_harness_test.go` says: "newParityEnv builds the harness, the fixture and the 49 credentials. It is the one place the matrix pays for setup." `parityCallers` returns 53 callers and `TestParityCallers_AreWhoTheTableDeclares` requires 53 (Rule 2).
+None open. DESIGN.md and the parity test comments agree with the code on the caller count (53), the credential kinds (15), the canaries (12, none a reputation verdict) and the session rows pinned at 22.
