@@ -3,7 +3,7 @@ title: Requester view and visibility
 type: chapter
 area: features
 owner_area: backend
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
@@ -32,6 +32,10 @@ migrations: ["000056", "000064", "000079"]
 openapi_tags: [Tickets, Guest]
 aliases: [requester view, ticket visibility]
 ---
+
+
+> [!warning] Stale: A copy row reaches a ticket only as far as `viewer.CopyReach` says (the switch, the guest position and the ticket's kind), not by the switch alone; the `ticket_cc_enabled` bullet and the copy rules describe the earlier rule. Change: the copy-access-honours-guest-position fix (branch fix/copy-access-honours-guest-cc-off). Re-check against the code before relying on it.
+
 # Requester view and visibility
 
 This chapter says what each kind of caller sees of one ticket and which tickets a caller may open at all. A requester is a signed-in account that is not staff or an administrator, including a role the code does not recognise ([[glossary#Requester]]). A guest holds a link, not an account ([[glossary#Guest]]). Staff and administrators see the ticket as the database holds it, subject to the scope rules in [[groups-and-scope]].

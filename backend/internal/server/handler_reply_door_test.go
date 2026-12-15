@@ -434,7 +434,7 @@ func TestCreateFollowUp_ACopyIsNotFound(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	v := viewer.Viewer{Kind: viewer.Requester, UserID: h.userID, TicketCCEnabled: true}
+	v := viewer.Viewer{Kind: viewer.Requester, UserID: h.userID, CopyReach: viewer.CopyReachAll}
 	acc, err := h.ticketSvc.Access(ctx, v, closed)
 	require.NoError(t, err)
 	require.Equal(t, capability.CC, acc.Persona, "the viewer reaches the ticket as a copy")
