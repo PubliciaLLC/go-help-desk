@@ -144,7 +144,12 @@ func (s *Server) handleSaveOIDCConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	warning, err := s.refuseIfOrphaning(ctx, s.samlReachableNow(), reachable)
+	domains, err := s.adminSvc.ReadAllowedEmailDomains(ctx)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	warning, err := s.refuseIfOrphaning(ctx, s.samlReachableNow(), reachable, domains)
 	if err != nil {
 		handleError(w, err)
 		return
@@ -542,7 +547,12 @@ func (s *Server) handleSaveSAMLConfig(w http.ResponseWriter, r *http.Request) {
 	// will really answer, not just whether the fields are non-empty.
 	reachable, mw, commit, buildErr := s.buildSAMLMiddleware(ctx, c, samlLoadSaved)
 
-	warning, err := s.refuseIfOrphaning(ctx, reachable, s.oidcReachableNow())
+	domains, err := s.adminSvc.ReadAllowedEmailDomains(ctx)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	warning, err := s.refuseIfOrphaning(ctx, reachable, s.oidcReachableNow(), domains)
 	if err != nil {
 		handleError(w, err)
 		return

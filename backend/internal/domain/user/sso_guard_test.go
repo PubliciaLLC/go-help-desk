@@ -105,8 +105,63 @@ func TestStrandedAdmins(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := user.StrandedAdmins(tc.admins, tc.samlReachable, tc.oidcReachable)
+			got := user.StrandedAdmins(tc.admins, tc.samlReachable, tc.oidcReachable, nil)
 			require.Len(t, got, tc.wantStranded)
 		})
 	}
+}
+
+func adminAt(email, passwordHash, samlSubject, oidcSubject string, exempt bool) user.User {
+	u := admin(passwordHash, samlSubject, oidcSubject)
+	u.Email = email
+	u.DomainExempt = exempt
+	return u
+}
+
+// The allowed-domain list is asked of every SSO sign-in, so a subject is a way
+// in only when the list admits the account or the account is exempt. A password
+// is never judged by the list. An empty list changes nothing.
+func TestStrandedAdmins_CountsTheDomainList(t *testing.T) {
+	list := []string{"corp.example"}
+	cases := []struct {
+		name   string
+		admins []user.User
+		list   []string
+		want   int
+	}{
+		{"SSO-only admin off the list is stranded though the provider is reachable",
+			[]user.User{adminAt("a@other.example", "", "", "sub", false)}, list, 1},
+		{"exempt SSO-only admin off the list is not stranded",
+			[]user.User{adminAt("a@other.example", "", "", "sub", true)}, list, 0},
+		{"SSO-only admin on the list is not stranded",
+			[]user.User{adminAt("a@corp.example", "", "", "sub", false)}, list, 0},
+		{"a password is never judged by the list",
+			[]user.User{adminAt("a@other.example", "hash", "", "sub", false)}, list, 0},
+		{"an empty list changes nothing",
+			[]user.User{adminAt("a@other.example", "", "saml", "", false)}, nil, 0},
+		{"SAML subject off the list is stranded too",
+			[]user.User{adminAt("a@other.example", "", "saml", "", false)}, list, 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Len(t, user.StrandedAdmins(tc.admins, true, true, tc.list), tc.want)
+		})
+	}
+}
+
+// DomainExcludedAdmins is who a list takes single sign-on from: administrators
+// with a subject, not exempt, whose address the list refuses.
+func TestDomainExcludedAdmins(t *testing.T) {
+	list := []string{"corp.example"}
+	off := adminAt("off@other.example", "", "", "sub-1", false)
+	offSAML := adminAt("off-saml@other.example", "hash", "saml-1", "", false)
+	exempt := adminAt("exempt@other.example", "", "", "sub-2", true)
+	noSubject := adminAt("local@other.example", "hash", "", "", false)
+	on := adminAt("on@corp.example", "", "", "sub-3", false)
+	staff := adminAt("staff@other.example", "", "", "sub-4", false)
+	staff.Role = user.RoleStaff
+
+	got := user.DomainExcludedAdmins([]user.User{off, offSAML, exempt, noSubject, on, staff}, list)
+	require.Equal(t, []user.User{off, offSAML}, got)
+	require.Empty(t, user.DomainExcludedAdmins([]user.User{off, offSAML}, nil), "an empty list is unrestricted")
 }
