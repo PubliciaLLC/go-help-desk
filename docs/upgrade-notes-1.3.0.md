@@ -80,11 +80,12 @@ Reading with the right scope is unchanged for every route in this list. Where a 
 
 A session lasts seven days, so a borrowed one could mint an API key that outlives it by years. These actions now ask for a proof of identity from the **last 15 minutes**, a password, an authenticator code, a passkey, or a fresh sign-in through the identity provider, otherwise `403 reauth_required` ("Confirm it's you to continue."). The web app shows a "Confirm it's you" dialog and sends the action again by itself (after single sign-on, the person returns to the page and presses the button again). Actions that only take access away from someone else (revoking a key, disabling an account) never ask.
 
-**Twenty-one routes always ask:**
+**Twenty-three routes always ask:**
 
 - `POST /me/api-keys`, `POST /admin/api-keys` (create a key);
 - `POST /admin/oauth-clients`, `POST /admin/oauth-clients/{id}/rotate-secret`;
 - `POST /admin/users`, `POST /admin/users/{id}/password`, `DELETE /admin/users/{id}/passkeys/{credId}`;
+- `DELETE /admin/users/{id}/sso-binding` (clear an account's single sign-on binding), `PUT /admin/users/{id}/domain-exemption` (exempt an administrator from the allowed-domain list, or end it);
 - `PUT /admin/saml`, `PUT /admin/oidc`, `PUT /admin/email-templates/{name}`;
 - `POST /admin/webhooks`, `POST /admin/webhooks/{id}/reapprove`;
 - `POST /me/mfa/enroll`, `POST /me/mfa/enroll/confirm` (authenticator app, start and confirm);
@@ -297,7 +298,7 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - An empty body is `400 bad_request` ("a JSON body is required") except on three routes that read it as `{}`: `PATCH /tickets/{id}`, `POST /tickets/{id}/resolve` and `POST /guest/resend`. Duplicate keys are not detected (the last wins), and keys match declared fields without regard to case; the settings and custom-field-values maps keep their keys exact.
 - **Not done, deliberately:** no `ETag`/`If-Match` on `PATCH`. The idempotency key on creates is done for ticket create and reply: see *Safe retries*, below.
 
-#### Migrations in this release (000072 to 000088)
+#### Migrations in this release (000072 to 000089)
 
 - **000072 `api_keys_owner_cleanup`**: deletes keys of deleted, disabled and requester owners and writes the audit rows (above). **Irreversible**; the `down` does nothing.
 - **000073 `pending_registration_token_hash`**: signup links are hashed. The up adds `token_hash` and relaxes the old `token` column. **The down deletes every pending signup made since the upgrade** (the old column cannot hold them), so those people sign up again; accounts already verified are not affected. **Stop every 1.2 replica before migrating:** a 1.2 process cannot read a pending signup written by 1.3.0 (its `token` is NULL) and its links do not open 1.3.0 rows.
@@ -325,8 +326,9 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 
 - **000087 `idempotency_keys`**: one new table, `idempotency_keys` (account, route or tool, key, a SHA-256 of the request, the ticket and the reply), for *Safe retries*, below. It is empty until a client sends an `Idempotency-Key`, has no foreign keys, and takes no lock on an existing table. The down drops it, which forgets every key: a retry of a request sent before that is no longer recognised, and makes a second ticket or reply.
 - **000088 `webhook_message_layouts`**: adds `webhook_configs.message_layouts` (`jsonb`, default `{}`, CHECK that it is an object). A constant default, so no row is rewritten and every hook keeps sending its default messages. The down drops the column, so the layouts are lost and every hook sends its default messages (*Webhooks: choose what each Slack, Teams or Discord message says*).
+- **000089 `admin_domain_exemption`**: adds `users.domain_exempt` (`boolean`, default `false`, with a CHECK that only an administrator can hold it) and sets it for **every administrator that exists when it runs**, disabled and deleted rows included, so an upgrade keeps single sign-on working for an administrator whose address is off `allowed_email_domains` (see *Administrators that exist when you upgrade are exempt from the allowed-domain list*, below). A new install migrates with no people, so its first administrator, and every administrator created or promoted later, is not exempt. A constant default, so no table rewrite. The down drops the constraint and the column: every choice is lost and the list applies to every administrator again.
 
-**The newest migration in 1.3.0 is 000088** (the startup log says `database migrated from 21 to 88`). 000086 is intentionally unused: the webhook message layouts migration was first numbered 000086 and was renumbered to 000088 when the idempotency keys migration took 000087 first (as 000048 is absent for the same kind of reason). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
+**The newest migration in 1.3.0 is 000089** (the startup log says `database migrated from 21 to 89`). 000086 is intentionally unused: the webhook message layouts migration was first numbered 000086 and was renumbered to 000088 when the idempotency keys migration took 000087 first (as 000048 is absent for the same kind of reason). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
 
 ### One set of rules for the web, the API and MCP
 
@@ -1754,6 +1756,23 @@ help desk does not know and an account already holds their address. What changes
   now SAML asked it only of a new account and of a link. **After the upgrade a person who already signs
   in by SAML, and whose address is not on a non-empty list, is refused `domain_not_allowed`.** Check the
   list under Settings before you upgrade. An empty list is unrestricted, as before.
+- **Administrators that exist when you upgrade are exempt from the allowed-domain list.** Since this
+  release the list is asked of every SAML and OIDC sign-in. So that an administrator who signs in only
+  through single sign-on, with an address outside the list, is not locked out, every administrator account
+  present at upgrade is marked **Exempt from the allowed-domain list** (Admin → Users → the account;
+  migration 000089). Administrators you create or promote afterwards are not exempt, and neither is the
+  first administrator of a new install. **The case to check:** an administrator who has no password,
+  signs in through SAML or OIDC, and whose address is not on your list. They keep signing in because of the
+  exemption. If you end it, they are refused `domain_not_allowed` and have no way in until another
+  administrator exempts them again or you run `server unlock <email>` on the server. Saving a list that
+  excludes a non-exempt administrator with a single sign-on identity now answers with a warning that names
+  them (and says which have no password), and a save that would leave no administrator able to sign in is
+  refused (`400`). Ending an exemption is guarded the same way. Review the exemptions after upgrading: one
+  you do not need is a door the list does not close. Demoting an administrator clears the exemption. New
+  route `PUT /api/v1/admin/users/{id}/domain-exemption` (`{"exempt": true|false}`; administrators only,
+  session only, asks for a fresh proof, never on your own account), audited as
+  `user.domain_exemption_changed`. The admin user views gain `domain_exempt`; **Domain exempt** badges the
+  users list.
 - **New: clear an account's binding.** An account bound to one provider that signs in through the other
   is still refused. An administrator clears the binding on the user page (**Clear binding**), or with
   `DELETE /api/v1/admin/users/{id}/sso-binding`. The next sign-in through either provider then links the
@@ -1952,8 +1971,8 @@ Changing a ticket's category (`PATCH /tickets/{id}` with `category_id`, or the c
 
 The server now says what it did to the schema, once, at startup, before it opens the port:
 
-- `database migrated from 21 to 88`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
-- `database schema at 88, no migrations needed`: an ordinary restart.
+- `database migrated from 21 to 89`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
+- `database schema at 89, no migrations needed`: an ordinary restart.
 
 The line carries `from` and `to` fields as well. Use it to check that an upgrade ran before you look anywhere else. Migrations still run on their own, before the server accepts traffic, and a failed one still stops the start with `running migrations: ...`.
 
@@ -1990,6 +2009,8 @@ The ones these notes describe: 000038 (webhook ticket filter column), 000039 (re
 **Migration 000082 `cti_levels_on_upgrade`** stores the three #711 switches as on for an upgraded install; its down does nothing.
 
 **Migration 000087 `idempotency_keys`** adds the table of Idempotency-Keys (*Safe retries*). The down drops it: the keys are forgotten, so a client that retries a request sent before the downgrade gets a second ticket or reply, as under 1.2.0, which has no keys.
+
+**Migration 000089 `admin_domain_exemption`** adds `users.domain_exempt` and its CHECK. The down drops both: every administrator's choice is lost, so the allowed-domain list applies to every administrator again, and an administrator who signs in only through single sign-on with an address off the list is refused `domain_not_allowed`. Rolling the binary back to a build without this feature has the same effect. The way back in is `server unlock <email>`, or clearing or extending the list.
 
 **Migration 000088 `webhook_message_layouts`** adds `webhook_configs.message_layouts`. The down drops the column: every hook's layouts are lost and every hook sends its default messages. 000086 is not used (the migration was renumbered from it), so a database at 88 has no version 86 to go back to.
 
@@ -2043,6 +2064,7 @@ Each `down` migration undoes its `up`. These are dropped or deleted, and cannot 
 - **Audit provenance** (000075): `audit_log.via`, `credential_kind` and `credential_id`, their three constraints and `audit_log_credential_idx` are dropped. **Every entry's door and credential is lost for good**, those written under 1.3.0 included: the Audit Log shows no "via" chip and no Door filter result, and re-upgrading does not bring them back (the entries carry nothing to rebuild them from). The entries themselves, their actors and their diffs stay.
 - **MCP connections** (000076): `oauth_public_clients`, `oauth_grants`, `oauth_authorization_requests` and `oauth_tokens` are dropped, and so are `users.session_epoch` and `sessions.account_epoch`. Before the columns go, every session whose epoch is not its account's is deleted: those are sessions a recovery ended (a password or MFA reset, a disable, sign out everywhere) that only the epoch kept dead, and 1.2.0, which has no epoch, would load them again. **Every connection ends** (each assistant answers `401` and must be connected again from its app, after you upgrade again), every app that registered itself is forgotten, and every pending approval is lost. The two settings rows stay, and 1.2.0 never reads them. Audit entries about connections stay in `audit_log`.
 - **Group archive state** (000081): `groups.active` is dropped, so every archived group is active again and can be given tickets and routed to, and the database again sets a group to empty on a ticket when the group is deleted (`ON DELETE SET NULL`). Group audit entries stay in `audit_log`.
+- **Domain exemptions** (000089): `users.domain_exempt` is dropped, so the allowed-domain list applies to every administrator again, and 1.2.0 has no exemption to keep one off it. An administrator who signs in only through single sign-on with an address off a non-empty list is refused; `server unlock <email>` or clearing the list is the way back.
 - **Idempotency keys** (000087): the table `idempotency_keys` is dropped, so every key is forgotten. Nothing else is stored in it, and 1.2.0 has no keys; after you upgrade again clients start with none.
 - **Used SAML hand-over cookies** (000035): the table `spent_saml_handovers` is dropped. It holds only short-lived replay-protection rows, and 1.2.0 does not make those cookies single-use.
 - **Rate-limit counters** (000063): the table `rate_limit_counters` is dropped, so every limit starts again with a full budget. Nothing else is stored in it, and 1.2.0 counts in memory.
@@ -2159,4 +2181,4 @@ cd docker
 
 6. **Check it.** Sign in as an administrator, open a few tickets, and download an attachment. `SELECT version, dirty FROM schema_migrations` should say `21 | f`. `docker compose port db 5432` should say `127.0.0.1:5432`.
 
-To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 4, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 88`).
+To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 4, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 89`).
