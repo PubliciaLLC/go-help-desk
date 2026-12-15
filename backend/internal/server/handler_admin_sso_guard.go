@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"strings"
 
@@ -161,6 +162,23 @@ func (c samlSettings) metadataRefusal() (code, msg string) {
 		return "invalid_saml_metadata", err.Error()
 	}
 	return "", ""
+}
+
+// metadataURLLoadRefusal fetches a metadata URL a save sets and returns the
+// refusal message when it does not load, or "". The message is fixed. The error
+// goes to the log only, because echoing it would make the form a port scanner
+// (see TestSaveSAMLConfig_MetadataFailureIsNotEchoed). httpsOnly is safe: both
+// doors have already refused a URL that is not https.
+func (s *Server) metadataURLLoadRefusal(ctx context.Context, field, raw string) string {
+	if raw == "" {
+		return ""
+	}
+	if _, err := auth.LoadIdPMetadataURL(ctx, raw, s.samlMetadataClient, true); err != nil {
+		slog.WarnContext(ctx, "SAML metadata URL refused at save: it could not be loaded", "error", err)
+		return field + " could not be loaded as identity provider metadata, so nothing was saved. " +
+			"Check the URL and the server log. For an identity provider whose certificate comes from a private CA, paste the metadata XML instead."
+	}
+	return ""
 }
 
 func oidcFieldsLookConfigured(cfg auth.OIDCConfig) bool {

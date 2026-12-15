@@ -1001,6 +1001,30 @@ WHERE id = sqlc.arg('id')
   AND NOT service_account
 RETURNING *;
 
+-- name: LinkLocalUserToSAMLSubject :one
+-- Binds a SAML subject to a live local account at its owner's first SAML
+-- sign-in (DESIGN: SAML -> First sign-in provisioning and account matching,
+-- step 5). The rules are asked at the write, not only by the caller: the
+-- account still holds this address (ignoring case), is live, enabled, not an
+-- administrator, not a service account, and has neither a SAML nor an OIDC
+-- subject. A row that changed in between is not linked on the strength of the
+-- older read. Writes the subject and the name and nothing else: password, MFA,
+-- passkeys, role and the session epoch are untouched. An empty display name
+-- leaves the stored one alone.
+UPDATE users
+SET saml_subject = sqlc.arg('saml_subject'),
+    display_name = COALESCE(sqlc.narg('display_name'), display_name),
+    updated_at   = now()
+WHERE id = sqlc.arg('id')
+  AND lower(email) = lower(sqlc.arg('email'))
+  AND saml_subject = ''
+  AND oidc_subject = ''
+  AND deleted_at IS NULL
+  AND disabled = FALSE
+  AND role <> 'admin'
+  AND NOT service_account
+RETURNING *;
+
 -- name: ReleaseDeletedUserEmail :many
 -- Frees an address held by a deleted account, so a new account can have it:
 -- the old row's address becomes 'deleted-<id>@invalid' (a reserved top-level

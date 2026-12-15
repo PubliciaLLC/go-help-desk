@@ -6,10 +6,10 @@
 // Require answers the role question only. It does not read a setting and it
 // does not look at an object: Own, InScope and Gated cells return nil and leave
 // the rest to the object check (ticket.CanView) and to the setting reader the
-// caller already has. RequireWith is Require for a caller that has a reader: it
-// asks the gate a cell carries (a Gated cell, or a SessionOnly, InScope or Own
-// cell that is open only while a setting is on) and refuses while the gate is off.
-// Where the table and a door disagree, the parity matrix fails.
+// caller already has. A cell's gate (a Gated cell, or a SessionOnly, InScope or
+// Own cell that is open only while a setting is on) is what the parity matrix
+// expects of the door: each door enforces it with its own setting reader, and
+// where the table and a door disagree, the parity matrix fails.
 //
 // The route and tool maps are beside the table: RouteCaps and the declared
 // exceptions and profiles (routes.go), ToolCaps and ToolScopes (tools.go) and the
@@ -171,28 +171,19 @@ func PersonaOf(v viewer.Viewer, party Party) Persona {
 //	Gated                      nil: the caller's own setting reader decides
 //
 // A capability that is not in the table is refused, as is a cell nobody
-// defined. A gate on a cell is not read here; RequireWith reads it.
-func Require(v viewer.Viewer, c Cap) error { return RequireWith(v, c, nil) }
-
-// RequireWith is Require for a caller that can answer a setting: open reports
-// whether the setting named by a cell's gate admits the caller. A cell with a
-// gate that open says is off is refused (ErrForbidden, the cell's words), before
-// the cell's own answer is given, so a machine credential is not told to "use a
-// session" for something the persona may not do at all. A nil open asks nothing
-// and is Require.
-//
-// open gets the gate's key and answers for it. Most gates are booleans; for the
-// two that are not (closed_reopen_policy, available_queue_roles) the caller's
-// open decides what "admits this caller" means.
-func RequireWith(v viewer.Viewer, c Cap, open func(gate string) bool) error {
+// defined. A gate on a cell is not read here. A copy recipient (a viewer whose CC
+// is set, which only Access.AsCopy does) is answered from the CC column, not the
+// Requester one; off a ticket v.CC is nil, so a copy is still a requester there.
+func Require(v viewer.Viewer, c Cap) error {
 	rules, ok := table[c]
 	if !ok {
 		return Refusal{Cap: c, Err: ErrForbidden}
 	}
-	r := rules[PersonaOf(v, PartyNone)]
-	if open != nil && r.Gate != "" && !open(r.Gate) {
-		return Refusal{Cap: c, Err: ErrForbidden, Msg: r.Msg}
+	party := PartyNone
+	if v.CC != nil {
+		party = PartyCC
 	}
+	r := rules[PersonaOf(v, party)]
 	switch r.Cell {
 	case Yes, Own, InScope, Gated:
 		return nil

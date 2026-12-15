@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/crewjam/saml"
@@ -162,17 +163,9 @@ func NewSAMLMiddleware(ctx context.Context, cfg SAMLConfig) (*samlsp.Middleware,
 			return nil, fmt.Errorf("parsing IdP metadata XML: %w", err)
 		}
 	} else {
-		idpMeta, err = fetchIdPMetadata(ctx, cfg.MetadataURL, cfg.HTTPClient, cfg.HTTPSOnly)
+		idpMeta, err = LoadIdPMetadataURL(ctx, cfg.MetadataURL, cfg.HTTPClient, cfg.HTTPSOnly)
 		if err != nil {
 			return nil, err
-		}
-		// Pasted XML gets this check at save; fetched metadata gets it here, so
-		// startup, a manual save and the hourly refresh all refuse what pasted
-		// XML always did: no signing certificate, or one that does not parse. The
-		// library fails every sign-in in either case, so such metadata must not
-		// replace a working configuration (or load at all).
-		if err := checkIdPSigningCerts(idpMeta); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrIdPMetadataInvalid, err)
 		}
 	}
 
@@ -230,39 +223,71 @@ func NewSAMLMiddleware(ctx context.Context, cfg SAMLConfig) (*samlsp.Middleware,
 	if spURL.Scheme == "https" {
 		tracker.SameSite = http.SameSiteNoneMode
 	}
-	mw.RequestTracker = tracker
+	mw.RequestTracker = hostOnlyTracker{tracker}
 	return mw, nil
+}
+
+// hostOnlyTracker deletes the tracking cookie the way it was set. The library's
+// StopTrackingRequest adds Domain=<ACS host>, which names a different cookie
+// from the host-only one TrackRequest set, so on a real host the original
+// survived until it expired.
+type hostOnlyTracker struct{ samlsp.CookieRequestTracker }
+
+func (t hostOnlyTracker) StopTrackingRequest(w http.ResponseWriter, r *http.Request, index string) error {
+	name := t.NamePrefix + index
+	if _, err := r.Cookie(name); err != nil {
+		return err
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name: name, Value: "", Path: t.ServiceProvider.AcsURL.Path, MaxAge: -1,
+		HttpOnly: true, Secure: t.ServiceProvider.AcsURL.Scheme == "https", SameSite: t.SameSite,
+	})
+	return nil
+}
+
+// SPMetadata is the SP metadata this instance serves: the library's, minus what
+// the app does not serve. Single logout is not supported (no route ends a
+// session on the IdP's word), and assertions arrive only by HTTP-POST.
+func SPMetadata(sp *saml.ServiceProvider) *saml.EntityDescriptor {
+	md := sp.Metadata()
+	for i := range md.SPSSODescriptors {
+		d := &md.SPSSODescriptors[i]
+		d.SingleLogoutServices = nil
+		d.AssertionConsumerServices = slices.DeleteFunc(d.AssertionConsumerServices, func(e saml.IndexedEndpoint) bool {
+			return e.Binding != saml.HTTPPostBinding
+		})
+	}
+	return md
 }
 
 // statusInvalidNameIDPolicy is the second-level status an identity provider
 // answers with when it cannot issue the NameID format the request named.
 const statusInvalidNameIDPolicy = "urn:oasis:names:tc:SAML:2.0:status:InvalidNameIDPolicy"
 
-// onACSError is the ACS's error handler. An identity provider that cannot
-// issue a persistent NameID answers the request with a status error, which the
-// library reports as a bare 403 page that tells the person nothing. That one
-// case is sent to the login page with a code it has a message for; every
-// other failure keeps the library's handler (a 403 and a log line).
+// onACSError is the ACS's error handler. Every refusal, whatever the cause (a
+// response that does not verify, an IdP-initiated one, a missing tracking
+// cookie, a replayed assertion), is a 303 to the login page with one of two
+// constant codes, where the library's handler wrote a bare 403 that tells the
+// person nothing. Nothing from the response or the error reaches the browser;
+// the boundary logs the reason (see buildSAMLMiddleware).
 //
 // What this does and does not prove. The library has checked the response's
 // destination, InResponseTo, issue time and issuer before it looks at the
 // status, but not its signature: it returns the bad status first, so an error
 // response with a missing or invalid signature still gets here. (Identity
 // providers commonly leave error responses unsigned, so requiring one would
-// break this.) An unproven response can therefore trigger the one fixed
-// redirect below. Nothing from the response is shown or followed: the target
-// and the message are constants.
+// break this.) An unproven response can therefore choose between the two
+// fixed redirects below; both targets and messages are constants.
 func onACSError(w http.ResponseWriter, r *http.Request, err error) {
-	// Only a response the library refused for its status. The status check is
-	// what the nested code belongs to; any other failure is not this case,
-	// whatever the XML says.
+	// The NameID code belongs to the status check, so only a response refused
+	// for its status gets it, whatever the XML says.
+	code := "saml_refused"
 	var invalid *saml.InvalidResponseError
 	var badStatus saml.ErrBadStatus
 	if errors.As(err, &invalid) && errors.As(invalid.PrivateErr, &badStatus) && refusesNameIDPolicy(invalid.Response) {
-		http.Redirect(w, r, "/login?error=saml_nameid_format", http.StatusSeeOther)
-		return
+		code = "saml_nameid_format"
 	}
-	samlsp.DefaultOnError(w, r, err)
+	http.Redirect(w, r, "/login?error="+code, http.StatusSeeOther)
 }
 
 // refusesNameIDPolicy reports whether a response's status carries the nested
@@ -274,6 +299,25 @@ func refusesNameIDPolicy(response string) bool {
 	}
 	nested := resp.Status.StatusCode.StatusCode
 	return nested != nil && nested.Value == statusInvalidNameIDPolicy
+}
+
+// LoadIdPMetadataURL is the URL half of NewSAMLMiddleware: fetch (timeout,
+// 4 MiB cap, https never redirected to http), parse, and the signing-certificate
+// check. Pasted XML gets that check at save; fetched metadata gets it here, so
+// startup, a save and the hourly refresh all refuse what pasted XML always did:
+// no signing certificate, or one that does not parse. The library fails every
+// sign-in in either case, so such metadata must not replace a working
+// configuration (or load at all). A save calls it on its own to refuse a URL
+// that does not load before anything is stored.
+func LoadIdPMetadataURL(ctx context.Context, rawURL string, client *http.Client, httpsOnly bool) (*saml.EntityDescriptor, error) {
+	idpMeta, err := fetchIdPMetadata(ctx, rawURL, client, httpsOnly)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkIdPSigningCerts(idpMeta); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrIdPMetadataInvalid, err)
+	}
+	return idpMeta, nil
 }
 
 // fetchIdPMetadata fetches and parses the IdP metadata at rawURL.

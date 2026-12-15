@@ -16,9 +16,10 @@ import (
 // reaches the callback is a response that holds a character reference for it.
 // The reason the library refuses that response is pinned by
 // TestSAMLParser_ACharacterReferenceForANULIsInvalidXML below. This test pins
-// the outcome at the callback: the response is refused (403, no account, no
-// ERROR line). Its 403 comes from the signature check, because the test has
-// to rewrite the signed bytes; it does not show the NUL was the reason.
+// the outcome at the callback: the response is refused (a redirect to the login
+// page, no account, no ERROR line). The refusal comes from the signature
+// check, because the test has to rewrite the signed bytes; it does not show
+// the NUL was the reason.
 func TestSAMLACS_ANULCharacterIsRefusedBeforeAnyAccount(t *testing.T) {
 	for _, repl := range []string{"&#0;", "&#xFFFE;"} {
 		t.Run(repl, func(t *testing.T) {
@@ -64,7 +65,8 @@ func TestSAMLACS_ANULCharacterIsRefusedBeforeAnyAccount(t *testing.T) {
 			post.AddCookie(tracking)
 			h.srv.ServeHTTP(rr, post)
 
-			require.Equal(t, http.StatusForbidden, rr.Code)
+			require.Equal(t, http.StatusSeeOther, rr.Code)
+			require.Equal(t, "/login?error=saml_refused", rr.Header().Get("Location"))
 			for _, c := range rr.Result().Cookies() {
 				require.NotEqual(t, "token", c.Name, "a refused assertion must not sign anyone in")
 			}

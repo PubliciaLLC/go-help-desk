@@ -18,6 +18,7 @@ import { history } from '@milkdown/kit/plugin/history'
 import { clipboard } from '@milkdown/kit/plugin/clipboard'
 import { $prose, $remark, getMarkdown, insert, replaceAll } from '@milkdown/kit/utils'
 import { Plugin, TextSelection } from '@milkdown/kit/prose/state'
+import type { TagParseRule } from '@milkdown/kit/prose/model'
 import { visit } from 'unist-util-visit'
 import type { Root } from 'mdast'
 import type { MilkdownPlugin } from '@milkdown/kit/ctx'
@@ -46,10 +47,39 @@ const imageAsText = imageSchema.extendSchema((prev) => (ctx) => ({
   toDOM: (node) => ['span', { class: 'md-image' }, `[image: ${String(node.attrs.alt ?? '')}]`],
 }))
 
-// Typing at the end of a link does not extend it (the link mark is inclusive by
-// default, which kept the caret "inside" a link just inserted, left the toolbar's
-// Link button shown as active, and made the next word part of the link).
-const linkEndsAtItsEnd = linkSchema.extendSchema((prev) => (ctx) => ({ ...prev(ctx), inclusive: false }))
+// The editor's link mark, with two changes to the preset's:
+//
+// - Typing at the end of a link does not extend it (the link mark is inclusive by
+//   default, which kept the caret "inside" a link just inserted, left the toolbar's
+//   Link button shown as active, and made the next word part of the link).
+// - #586: a link in pasted HTML is parsed only when its href passes safeUrl, the
+//   rule the renderer and the Link button already use. The stock rule kept any
+//   href, so a pasted <a href="javascript:..."> sat live in the author's own
+//   editor (what is saved, and what anyone else sees, was already safe). A
+//   refused <a> is not a link; its text stays. The stock rules are wrapped rather
+//   than replaced, so their other attributes (the title) come through unchanged.
+//
+// One extendSchema, not two: each call extends the preset's own schema, so a
+// second one would silently drop the first's change.
+const editorLinkSchema = linkSchema.extendSchema((prev) => (ctx) => {
+  const spec = prev(ctx)
+  return {
+    ...spec,
+    inclusive: false,
+    parseDOM: spec.parseDOM?.map((stock) => {
+      const rule = stock as TagParseRule // the link mark has tag rules only
+      return {
+        ...rule,
+        getAttrs: (dom: HTMLElement) => {
+          const attrs = rule.getAttrs?.(dom)
+          if (!attrs) return attrs ?? null
+          const href = typeof attrs.href === 'string' ? attrs.href : ''
+          return safeUrl(href) === null ? false : attrs
+        },
+      }
+    }),
+  }
+})
 
 function without(plugins: MilkdownPlugin[]): MilkdownPlugin[] {
   return plugins.filter((p) => !dropped.has(p))
@@ -97,7 +127,7 @@ export const editorPlugins: MilkdownPlugin[] = [
   ...without(commonmark),
   ...without(gfm),
   imageAsText,
-  linkEndsAtItsEnd,
+  editorLinkSchema,
   footnotesAsText,
   history,
   clipboard,

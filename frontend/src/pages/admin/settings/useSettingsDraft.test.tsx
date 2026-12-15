@@ -132,6 +132,48 @@ describe('useSettingsDraft', () => {
     expect(result.current.secret('virustotal_api_key')).toBe('')
   })
 
+  // The "Saved" flag fades after 2.5s. That timer outlives the hook unless it is
+  // cleared: a page left (or a test file finished) within 2.5s of a save would
+  // set state on an unmounted tree, or, in a test run, after jsdom is gone
+  // ("ReferenceError: window is not defined" as an unhandled error after
+  // teardown).
+  describe('the Saved flag timer', () => {
+    // The timer ids the hook started for the 2.5s fade, in order.
+    function fadeTimers(spy: { mock: { calls: unknown[][]; results: { value: unknown }[] } }) {
+      return spy.mock.calls.flatMap((c, i) => (c[1] === 2500 ? [spy.mock.results[i].value] : []))
+    }
+
+    it('is cleared when the hook unmounts', async () => {
+      const set = vi.spyOn(globalThis, 'setTimeout')
+      const clear = vi.spyOn(globalThis, 'clearTimeout')
+      const { result, unmount } = setup()
+      await loaded(result)
+      act(() => result.current.setBool('sla_enabled', true))
+      act(() => result.current.save())
+      await waitFor(() => expect(result.current.saved).toBe(true))
+      const [id] = fadeTimers(set)
+      expect(id).toBeDefined()
+      unmount()
+      expect(clear).toHaveBeenCalledWith(id)
+    })
+
+    it('is restarted by the next save, so the first one cannot end the second\'s flag early', async () => {
+      const set = vi.spyOn(globalThis, 'setTimeout')
+      const clear = vi.spyOn(globalThis, 'clearTimeout')
+      const { result } = setup()
+      await loaded(result)
+      act(() => result.current.setBool('sla_enabled', true))
+      act(() => result.current.save())
+      await waitFor(() => expect(fadeTimers(set)).toHaveLength(1))
+      await waitFor(() => expect(result.current.isPending).toBe(false))
+      act(() => result.current.setBool('sla_enabled', false))
+      act(() => result.current.save())
+      await waitFor(() => expect(fadeTimers(set)).toHaveLength(2))
+      const [first] = fadeTimers(set)
+      expect(clear).toHaveBeenCalledWith(first)
+    })
+  })
+
   it('keeps every edit, and stays dirty, when the save is refused', async () => {
     const { result } = setup()
     await loaded(result)
