@@ -3944,7 +3944,10 @@ one exception (*Restricted sessions and own factor changes*).
 
 **Signing in.** `POST /auth/local/passkey/start` and `/finish` sit beside
 `/auth/local/mfa/verify`, are refused to machine credentials, and need the
-session the password step already produced (`401` otherwise). On a valid
+session the password step already produced (`401` otherwise: no session, or a
+session that names no account, such as the one `GET /auth/oidc/login` writes
+for anyone; `/auth/local/mfa/verify` answers that case `401 unauthorized` too,
+where it used to answer 500). On a valid
 assertion they re-issue the session with `MFAPassed` and `FactorVerified` true.
 The gate downstream is `Actor.MFAPassed`, already enforced by `RequireMFA`, so
 no route learned a new idea.

@@ -54,10 +54,11 @@ type Service struct {
 	// Nil in most test harnesses, which is fine — writeAuditEntry no-ops without it.
 	audit audit.Store
 
-	// log records an audit write failure; see WithLogger and writeAuditEntry.
-	// Injected rather than reached for as the global log/slog functions, the
-	// same way webauthn.Service takes one, so this stays an explicit
-	// dependency rather than a hidden one.
+	// log records the best-effort failures the service swallows on purpose
+	// (an audit write, a password rehash); see WithLogger, writeAuditEntry and
+	// rehashIfBelowTarget. Injected rather than reached for as the global
+	// log/slog functions, so this stays an explicit dependency rather than a
+	// hidden one.
 	log *slog.Logger
 
 	// now is the clock the TOTP checks read; time.Now outside tests (S-21).
@@ -182,8 +183,8 @@ func WithAuditStore(store audit.Store) Option {
 	}
 }
 
-// WithLogger overrides where writeAuditEntry reports a write failure.
-// Defaults to slog.Default(), the same fallback webauthn.NewService uses;
+// WithLogger overrides where the service reports the best-effort failures it
+// swallows (an audit write, a password rehash). Defaults to slog.Default();
 // nil is treated the same as omitting the option.
 func WithLogger(log *slog.Logger) Option {
 	return func(s *Service) {
@@ -199,10 +200,10 @@ func WithLogger(log *slog.Logger) Option {
 // audit entry does not gate anything the caller is doing (see audit.Store's
 // own doc comment), and a factor reset or password reset that already
 // applied must not be reported as failed, or retried, because a separate
-// logging table had a bad moment. Domain code otherwise never logs — this is
-// the one exception, matching the same trade-off webauthn.Service makes for
-// its own non-fatal anomaly signal, through the same shape: an injected
-// *slog.Logger rather than the global log/slog functions.
+// logging table had a bad moment. Domain code otherwise does not log; the
+// best-effort exceptions (this and rehashIfBelowTarget) have no error to
+// return, so they report through the injected *slog.Logger. The exception is
+// recorded in docs/code-conventions.md, "Error handling".
 func (s *Service) writeAuditEntry(ctx context.Context, e audit.Entry) {
 	if s.audit == nil {
 		return
