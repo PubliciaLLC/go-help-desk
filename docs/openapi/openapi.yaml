@@ -1340,8 +1340,9 @@ paths:
         replayed assertion) is a 303 redirect to /login?error=saml_refused; a
         status error of InvalidNameIDPolicy (the provider cannot issue the
         persistent NameID this server asks for) is a 303 to
-        /login?error=saml_nameid_format. The reason is in the server log, never
-        in the answer. Answers 503 when SAML is not configured.
+        /login?error=saml_nameid_format. A body over 256 KiB is refused like any
+        other failure. The reason is in the server log, never in the answer.
+        Answers 503 when SAML is not configured.
       tags: ['Single sign-on']
       x-ghd-handler: handleSAMLACS
       security: []
