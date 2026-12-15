@@ -6355,6 +6355,8 @@ paths:
         Staff get field_def.staff_only: true on a staff-only field and
         field_def.locked_once_resolved: true on a field locked once resolved
         (#603); a reporting user or guest never gets the second key.
+        Staff also get required_to_resolve on every row (#603); a reporting user or
+        guest never gets it.
         category_id is required. type_id and item_id are optional, and each must be a UUID when
         it is sent. Answers an empty array when no field applies.
         One entry per field: a field attached at more than one of the three levels
@@ -6498,6 +6500,12 @@ paths:
           entry, no SLA change.
         - Only an administrator may set the status to Closed (403 forbidden for
           anyone else).
+        - A status change from an open status into Resolved or Closed is refused
+          400 bad_request while a custom field required to resolve (an assignment
+          with required_to_resolve, #603) holds no value, naming each field, and
+          nothing in the request is saved. A move between open statuses, Resolved to
+          Closed and a reopen are not held to it. The role rule comes first, so a
+          reporting user is refused 403 as ever.
         - Leaving Closed needs closed_reopen_policy to allow the caller's role.
           Otherwise the answer is 409 ticket_closed.
         - A status_id that moves a Resolved or Closed ticket to an open status
@@ -7948,7 +7956,10 @@ paths:
         present but not valid JSON is refused with 400 bad_request and the ticket
         is left as it was. Resolving a Closed ticket is a way out
         of Closed, so it answers 409 ticket_closed unless closed_reopen_policy
-        allows the caller's role. The path id is a UUID or a tracking number. An OAuth client
+        allows the caller's role. A ticket that is still open cannot be resolved while
+        a custom field required to resolve (an assignment with required_to_resolve,
+        #603) holds no value: 400 bad_request, naming each field, and the ticket is left
+        as it was. The path id is a UUID or a tracking number. An OAuth client
         acts as its service user.
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
@@ -7982,7 +7993,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Ticket'
         '400':
-          description: "`bad_request`: the body is present but is not valid JSON, or `notes` holds a NUL character."
+          description: "`bad_request`: the body is present but is not valid JSON, `notes` holds a NUL character, or a custom field required to resolve holds no value (the message names each field)."
           content:
             application/json:
               schema:
@@ -13229,6 +13240,9 @@ paths:
                 required_on_new:
                   type: boolean
                   description: Whether the field must be filled in on the new-ticket form. Defaults to false when omitted.
+                required_to_resolve:
+                  type: boolean
+                  description: Whether a ticket filed under this place cannot be resolved until the field has a value (#603). Defaults to false when omitted.
                 visible_to_guests:
                   type: boolean
                   description: Whether the public guest form offers the field. Defaults to false when omitted.
@@ -13304,6 +13318,9 @@ paths:
                 required_on_new:
                   type: boolean
                   description: Absent leaves it unchanged.
+                required_to_resolve:
+                  type: boolean
+                  description: Holds back resolving a ticket filed under this place until the field has a value (#603). Absent leaves it unchanged.
                 visible_to_guests:
                   type: boolean
                   description: Offers the field on the public guest form. Absent leaves it unchanged.
@@ -13659,6 +13676,9 @@ paths:
                 required_on_new:
                   type: boolean
                   description: Whether the field must be filled in on the new-ticket form. Defaults to false when omitted.
+                required_to_resolve:
+                  type: boolean
+                  description: Whether a ticket filed under this place cannot be resolved until the field has a value (#603). Defaults to false when omitted.
       responses:
         '201':
           description: The created assignment. It has no field_def.
@@ -13736,6 +13756,9 @@ paths:
                 required_on_new:
                   type: boolean
                   description: Absent leaves it unchanged.
+                required_to_resolve:
+                  type: boolean
+                  description: Holds back resolving a ticket filed under this place until the field has a value (#603). Absent leaves it unchanged.
       responses:
         '200':
           description: The assignment as stored after the update. It has no field_def.
@@ -14109,6 +14132,9 @@ paths:
                 required_on_new:
                   type: boolean
                   description: Whether the field must be filled in on the new-ticket form. Defaults to false when omitted.
+                required_to_resolve:
+                  type: boolean
+                  description: Whether a ticket filed under this place cannot be resolved until the field has a value (#603). Defaults to false when omitted.
       responses:
         '201':
           description: The created assignment. It has no field_def.
@@ -14192,6 +14218,9 @@ paths:
                 required_on_new:
                   type: boolean
                   description: Absent leaves it unchanged.
+                required_to_resolve:
+                  type: boolean
+                  description: Holds back resolving a ticket filed under this place until the field has a value (#603). Absent leaves it unchanged.
       responses:
         '200':
           description: The assignment as stored after the update. It has no field_def.
@@ -17736,6 +17765,7 @@ components:
         visible_on_new: {type: boolean}
         required_on_new: {type: boolean}
         visible_to_guests: {type: boolean, description: Offered on the public guest form. Category attachments only.}
+        required_to_resolve: {type: boolean, description: "A ticket filed under this place cannot be moved by a person into Resolved or Closed while the field holds no value (#603)."}
         category: {$ref: '#/components/schemas/CustomFieldPlaceNode'}
         type:
           oneOf:
@@ -17784,6 +17814,13 @@ components:
           description: >-
             Whether the public guest form offers the field (see GET /guest/fields). Off unless an
             administrator turns it on, and only a category's own attachment can be on.
+        required_to_resolve:
+          type: boolean
+          description: >-
+            Whether a ticket filed under this place can be moved by a person into Resolved or Closed
+            only once the field holds a value (#603). Off unless an administrator turns it on. Sent
+            on the admin routes, and to staff and administrators on the rows of GET /tickets/fields; a
+            requester, a person copied and a guest are never sent it.
     SlaPolicy:
       description: >-
         An SLA policy. priority and category_id are absent when the

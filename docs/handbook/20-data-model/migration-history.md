@@ -12,13 +12,13 @@ code_sources:
   - backend/internal/testutil/migrationcheck.go
   - backend/internal/database/replyindex/replyindex.go
 design_sections: []
-migrations: ["000001", "000021", "000022", "000028", "000039", "000041", "000043", "000050", "000052", "000053", "000062", "000065", "000072", "000073", "000076", "000077", "000078", "000079", "000080", "000081", "000082", "000083"]
+migrations: ["000001", "000021", "000022", "000028", "000039", "000041", "000043", "000050", "000052", "000053", "000062", "000065", "000072", "000073", "000076", "000077", "000078", "000079", "000080", "000081", "000082", "000083", "000084"]
 openapi_tags: []
 aliases: [migrations, schema history]
 ---
 # Migration history
 
-Every schema migration from `000001` to `000083`, in the order the server applies them, with
+Every schema migration from `000001` to `000084`, in the order the server applies them, with
 what each one does, whether it can be undone, and how the runner and the test guard treat
 the files. Read this before adding a migration or before upgrading or rolling back a
 database. The final schema these migrations produce is described table by table in the
@@ -173,6 +173,7 @@ everything from `000022` is 1.3.0 (`git ls-tree` of the release tags).
 | 000081 | `groups.active` (`boolean`, default `true`); `tickets.assignee_group_id` foreign key changed from `ON DELETE SET NULL` to `ON DELETE RESTRICT` | Puts `SET NULL` back and drops `active`: every archived group is active again |
 | 000082 | `custom_field_defs.staff_only` (`boolean`, NOT NULL, default `false`; #603): a staff-only field and its values are kept from requesters, copies and guests | Refuses (`RAISE EXCEPTION`) while any field is staff only, because the older release would show those values to requesters; otherwise drops the column |
 | 000083 | `custom_field_defs.locked_once_resolved` (`boolean`, NOT NULL, default `false`; #603): staff change a value until its ticket is first resolved, administrators only from then on | Drops the column and does not refuse: losing a lock exposes nothing; every field is unlocked again |
+| 000084 | `custom_field_assignments.required_to_resolve` (`boolean`, NOT NULL, default `false`; #603): a ticket filed under the place cannot be moved by a person into Resolved or Closed while the field holds no value | Drops the column and does not refuse: losing a gate exposes nothing; every place gates nothing again |
 
 Sources: each row is the corresponding file in `backend/internal/database/migrations/`; the
 `down` column is the `.down.sql` file. (src: backend/internal/database/migrations/000001_init.up.sql:10)

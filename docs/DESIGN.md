@@ -10209,7 +10209,7 @@ what the API happened to send:
 | Reply | `id`, `body`, `body_format`, `created_at`, `author_name` (never empty: "Unknown user" when there is no name to give) | `author_id`, `ticket_id`, `internal`, `notify_customer` |
 | Attachment | `id`, `filename`, `mime_type`, `size_bytes`, `created_at`, `detected_mime`, `sha256`, `virus_name`, `mismatch`, `reputation_url`, `quarantined` | `ticket_id`, `reputation` (the paid verdict, staff only) |
 | Custom field value | `field_def_id`, `field_name`, `field_type`, `value`; values that are not empty only, in the page's display order; never a value on a staff-only field | `ticket_id`, `options`, `retired_options`, `effective_max_length`, `updated_at`, `staff_only`, `locked_once_resolved` |
-| Form field (`/tickets/fields`) | the rows the form shows (`visible_on_new`, field active, not staff only, levels per #711, and nothing under an archived category, type or item), in the shape staff get, less `visible_to_guests` and `sort_order` | the rows the form does not show, every staff-only field, `staff_only` and `locked_once_resolved` (also off the nested `field_def`) |
+| Form field (`/tickets/fields`) | the rows the form shows (`visible_on_new`, field active, not staff only, levels per #711, and nothing under an archived category, type or item), in the shape staff get, less `visible_to_guests`, `sort_order` and `required_to_resolve` | the rows the form does not show, every staff-only field, `staff_only`, `locked_once_resolved` and `required_to_resolve` (the first two also off the nested `field_def`) |
 
 A guest's replies come from the same function: `id`, `body`, `body_format`,
 `created_at`, `from_you`. `quarantined` (whether `virus_name` is set) is new on
@@ -12418,6 +12418,10 @@ Each attachment has:
 - **Offer to guests** (`visible_to_guests`, #627): off for every attachment
   until an administrator turns it on, and available on a category's own
   attachment only. See *Guests*.
+- **Required to resolve** (`required_to_resolve`, #603): off for every attachment
+  until an administrator turns it on. Independent of the form: a field kept off
+  the new-ticket form can still be needed to resolve a ticket. See *Who sees a
+  field*.
 
 A field reaches a ticket once, however many of the ticket's category, type and
 item it is attached to. The most specific attachment wins — item over type over
@@ -12537,11 +12541,13 @@ form, some of them internal, to anyone on the internet.
 
 (#603, 1.3.0.) A field has one rule about who sees it and one about who changes
 a value once its ticket is resolved, and both belong to the field, not to a place
-it is attached to. Both are off for every field that existed before, so an
-upgrade changes nothing, and a new field is for the requester and staff, not
-locked, unless `staff_only` or `locked_once_resolved` is sent
-(`POST /admin/custom-fields`; no API change for a caller that does not send
-them).
+it is attached to. A third, **required to resolve**, belongs to each place the
+field is attached to, because it is one classification's workflow. All three are
+off for every field and place that existed before, so an upgrade changes nothing,
+and a new field is for the requester and staff, not locked, and gates nothing,
+unless `staff_only`, `locked_once_resolved` or `required_to_resolve` is sent
+(`POST /admin/custom-fields`, and the assignment routes for the last; no API
+change for a caller that does not send them).
 
 **Staff only** (`custom_field_defs.staff_only`). Staff and administrators see
 and edit the field as any other, and are told it is staff only (the Custom Fields
@@ -12640,6 +12646,64 @@ filing, on any surface, locked or not (the 1.3.0 rule, unchanged).
   refuse: losing a lock shows nobody anything they could not read before. Every
   field is unlocked after you upgrade again. (000082's refuses while any field
   is staff only, and a rollback past 000083 reaches it.)
+
+**Required to resolve** (`custom_field_assignments.required_to_resolve`, owner,
+#603). Per place, as `required_on_new` is: the most specific place of a field on
+the ticket's classification decides (item over type over category), so a field
+can be required to resolve laptops and not printers. It is separate from the
+form: a place need not show the field on the new-ticket form.
+
+- **What it holds back.** A *person's* move of a ticket from an open status into
+  **Resolved** or **Closed** while an active field whose place says so holds no
+  value (empty or spaces): `PATCH /tickets/{id}` (a status, alone or with other
+  changes), `POST /tickets/{id}/resolve` and MCP `update_ticket_status` answer
+  `400 bad_request`, naming each field in the order the form lists them
+  (`custom field "Root cause" is required to resolve this ticket`, or `custom
+  fields are required to resolve this ticket: "Fix", "Root cause"`), and change
+  and announce nothing: a status in the same request as a priority or an
+  assignment is refused with them, as ever. Only Resolved and Closed can be
+  required before; no other status is.
+- **What it does not.** A move between open statuses; Resolved to Closed (the
+  ticket was resolved), which is also every auto-close; the auto-close scheduler
+  and `Close`, which have no actor and whose authorisation is the caller's
+  (recorded in CLAUDE.md, and pinned by a test); a reopen; resolving as a
+  duplicate (the work lives on the other ticket); a follow-up; a resolve of a
+  ticket that is already Resolved with new notes. **Resolve all children** is one
+  ordinary resolve per child, so each child is held to its own place and a refused
+  child is listed with the server's words while the others resolve.
+- **Staff-only and locked fields count.** The gate is not a requester's form.
+  A field locked once resolved is no obstacle: staff may fill it in until the
+  ticket is first resolved, and the gate is what stands before that.
+- **Who it can refuse.** Staff and administrators: a requester never moves a
+  ticket to Resolved or Closed, and the role rule (`CanTransitionStatus`) comes
+  first, so a requester is refused as ever and is never told a field's name.
+- **How it is made.** `customfield.Service.MissingToResolve` names the fields and
+  `CheckToResolve` makes them the 400; `ticket.Service.SetResolveGate` is the one
+  narrow function across the package boundary (this package does not import
+  `customfield`), wired once in the server. `UpdateStatus`, `Update` and `Resolve`
+  ask it before their transaction, only when the target is Resolved or Closed and
+  the ticket is not already finished. The check and the move are not one
+  transaction: a value cleared between the two lets one ticket through, as for
+  *Required fields*.
+- **The routes.** `POST` and `PATCH` of an assignment (the category, type and
+  item routes) take `required_to_resolve` (a boolean; absent leaves it). It is
+  sent on the admin routes and, to staff and administrators only, on each
+  `GET /tickets/fields` row; a requester, a copy and a guest are never sent it.
+- **The page.** The Custom Fields page has a **Required to resolve** checkbox on
+  each place, beside Required, and says in words which places hold a ticket back;
+  the Categories page has the same checkbox on each field of a node. Both write
+  the same rows. The ticket's field card marks an empty field its place requires
+  **Needed to resolve**, while the ticket is open, and a refused resolve shows the
+  server's words.
+- **Audit.** Changing it is entity `custom_field`, action
+  `custom_field_attachment_changed`, `required_to_resolve` on each side; a place
+  attached with it on says `required_to_resolve: true` in its
+  `custom_field_attached` entry, and every other entry reads exactly as before. A
+  refused resolve writes nothing.
+- **Rollback.** The down migration of 000084 drops the column and does not
+  refuse: losing a gate lets a ticket be resolved without a value and shows nobody
+  anything they could not read before. Every place gates nothing after you
+  upgrade again.
 
 ### Display order
 

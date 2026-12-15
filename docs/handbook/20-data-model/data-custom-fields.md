@@ -26,7 +26,7 @@ design_sections:
   - Field Definitions
   - "Options: retiring and deleting"
   - Where a field appears
-migrations: ["000009", "000039", "000040", "000059", "000065"]
+migrations: ["000009", "000039", "000040", "000059", "000065", "000082", "000083", "000084"]
 openapi_tags: ["Admin: Catalogue", "Tickets", "Guest"]
 aliases: [custom field tables, custom_field tables]
 ---
@@ -99,6 +99,7 @@ attachment on the same path of the tree (Rules 4 and 10).
 | `visible_on_new` | `boolean` | no | `false` | none | 000009 (default changed to `false` by 000040) | Whether the field is shown on the new-ticket form. The API has always treated an omitted value as false. |
 | `required_on_new` | `boolean` | no | `false` | none | 000009 | Whether the new-ticket form requires a value. |
 | `visible_to_guests` | `boolean` | no | `false` | none | 000065 | Whether an anonymous guest is offered the field. Only a category's attachment can carry it: the domain refuses it elsewhere, on attach and on change, with "only a field attached to a category can be offered to guests" (application). |
+| `required_to_resolve` | `boolean` | no | `false` | none | 000084 | Whether a ticket filed under this place can be moved by a person into Resolved or Closed only once the field holds a value (#603). The place's own setting, independent of the form. The down migration drops the column and does not refuse. |
 
 - **Primary key**: `custom_field_assignments_pkey` on `id`.
 - **Unique constraint**: `custom_field_assignments_field_def_id_scope_type_scope_id_key` on `(field_def_id, scope_type, scope_id)`. Apart from the primary key, it is the only index on the table. Its leading column is `field_def_id`; no index leads with `scope_type` or `scope_id`. (src: backend/internal/database/migrations/000009_custom_fields.up.sql:21)
@@ -106,7 +107,7 @@ attachment on the same path of the tree (Rules 4 and 10).
 - **CHECK constraints**: `custom_field_assignments_scope_type_check`, `scope_type` must be `category`, `type` or `item`. (src: backend/internal/database/migrations/000009_custom_fields.up.sql:16)
 - **Triggers**: None.
 - **Data-repair migrations**: `000039` deletes every assignment whose `scope_id` names a category, type or item that no longer exists. Its down file is `SELECT 1`, so the deleted rows cannot come back. `000040` changes the default of `visible_on_new` from `true` to `false` and leaves existing rows as they are. The `000065` down file drops `visible_to_guests`, which loses every guest opt-in. (src: backend/internal/database/migrations/000039_drop_orphaned_field_assignments.up.sql:4) (src: backend/internal/database/migrations/000040_assignment_visible_on_new_default.up.sql:6) (src: backend/internal/database/migrations/000065_custom_field_guest_visible.down.sql:11)
-- **Migrations that created or changed it**: `000009` creates it. `000039` deletes orphans. `000040` changes the `visible_on_new` default. `000065` adds `visible_to_guests`.
+- **Migrations that created or changed it**: `000009` creates it. `000039` deletes orphans. `000040` changes the `visible_on_new` default. `000065` adds `visible_to_guests`. `000084` adds `required_to_resolve`.
 - **Queries**: `backend/queries/custom_fields.sql`: `CreateCustomFieldAssignment`, `ListAssignmentsForScope`, `ListAssignmentsForFieldDef`, `GetScopeChain`, `GetAssignmentScopePath`, `GetCustomFieldAssignment`, `GetCustomFieldAssignmentForUpdate`, `UpdateCustomFieldAssignment`, `DeleteCustomFieldAssignment`. The category, type and item delete statements in `backend/queries/categories.sql` (`DeleteCategory`, `DeleteType`, `DeleteItem`) delete the assignments of the node in the same statement. Store: `customfieldstore.Store.CreateAssignment`, which also runs the overlap check.
 - **Used by**: [[custom-fields]], [[data-catalogue-and-groups]] (the tree that `scope_id` names), [[guest-access]], [[pkg-customfield]].
 - **Lifecycle**: An administrator attaches a field to a node. The store locks the definition `FOR UPDATE` (a missing definition is an invalid reference, "field_def_id does not name a field"), checks the path, then inserts. A second attachment at the same node is refused by the path check with the conflict "this field is already assigned here"; the unique constraint is the backstop, and the store maps its violation (SQLSTATE `23505`) to the same words. A change or a removal locks the assignment row `FOR UPDATE` (`GetCustomFieldAssignmentForUpdate`) so the audit entry's "before" is the row it changes. Deleting a node in the category tree deletes its assignments and those of the nodes below it (Rules 9). An assignment is also deleted on its own through `DeleteCustomFieldAssignment`. (src: backend/internal/database/customfieldstore/customfieldstore.go#refuseOverlap) (src: backend/internal/database/customfieldstore/customfieldstore.go#mapWriteError) (src: backend/internal/database/customfieldstore/customfieldstore.go#lockAssignment) (test: backend/internal/database/custom_field_overlap_test.go#TestCreateAssignment_RefusesAFieldAlreadyAboveOrBelow)
