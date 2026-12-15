@@ -74,6 +74,21 @@ func (s *Store) Update(ctx context.Context, g group.Group, actor *uuid.UUID) err
 	})
 }
 
+// GroupNames names every id given in one statement, archived groups included
+// (the audit view, #598). An id with no row is left out of the map; it is not
+// an error.
+func (s *Store) GroupNames(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	rows, err := s.q.GetGroupNamesByIDs(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("getting group names: %w", err)
+	}
+	out := make(map[uuid.UUID]string, len(rows))
+	for _, r := range rows {
+		out[r.ID] = r.Name
+	}
+	return out, nil
+}
+
 func (s *Store) List(ctx context.Context) ([]group.Group, error) {
 	rows, err := s.q.ListGroups(ctx)
 	if err != nil {
