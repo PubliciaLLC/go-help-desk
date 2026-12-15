@@ -202,7 +202,8 @@ func WithLogger(log *slog.Logger) Option {
 // applied must not be reported as failed, or retried, because a separate
 // logging table had a bad moment. Domain code otherwise does not log; the
 // best-effort exceptions (this and rehashIfBelowTarget) have no error to
-// return, so they report through the injected *slog.Logger.
+// return, so they report through the injected *slog.Logger. The exception is
+// recorded in docs/code-conventions.md, "Error handling".
 func (s *Service) writeAuditEntry(ctx context.Context, e audit.Entry) {
 	if s.audit == nil {
 		return

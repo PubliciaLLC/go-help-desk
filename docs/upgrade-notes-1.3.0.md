@@ -813,6 +813,12 @@ Every MCP route (`/mcp`, `/mcp/sse`, `/mcp/message` and anything else under `/mc
 - **Backup implications**: If the server generates its JWT signing key (`JWT_SECRET` unset, shorter than 32 bytes, or an example value), the key is stored in the database, so every backup contains it: protect backups accordingly. Restoring a backup onto another instance carries the key with it (tokens remain valid there).
 - **Rotation**: To rotate the key, delete the row from `instance_secrets` and restart. All OAuth tokens issued with the old key become invalid.
 
+### MFA verify on an unfinished single sign-on session answers 401, and the passkey clone log key changed (S-20, S-24)
+
+`POST /api/v1/auth/local/mfa/verify` sent with a session that names no account (the kind `GET /api/v1/auth/oidc/login` writes for any visitor) now answers `401 unauthorized`, the same as no session. It used to answer `500 internal_error`. Nothing else about the route changes, and no attempt is spent on the refused request.
+
+The warning logged when a passkey sign-in is refused because the key's counter did not advance now comes from the sign-in handler. The message and the level (WARN) are the same. The key that names the passkey is `passkey_id` where it was `credential`, and the line carries `user_id` and `stored`. If a log alert matches `credential=`, change it to `passkey_id=`.
+
 ### A TOTP code is accepted once (S-21)
 
 A correct authenticator code is now accepted once per account. Migration 000077 adds `users.totp_last_step`, a nullable column with no default, so no rows are rewritten. It records the time step of the last code the account accepted. A code whose step is at or before that one is refused with `401 invalid_mfa_code` and the message "That code has already been used. Wait for your authenticator app to show a new code, then enter it." The refusal spends an attempt, as a wrong code does. The browser behaves as before; only the message differs.
