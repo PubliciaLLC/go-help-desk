@@ -402,6 +402,9 @@ type Querier interface {
 	CreateSLARecord(ctx context.Context, arg CreateSLARecordParams) error
 	CreateStatus(ctx context.Context, arg CreateStatusParams) error
 	CreateStatusHistoryEntry(ctx context.Context, arg CreateStatusHistoryEntryParams) error
+	// A name another request inserted first is that row, not an error: two
+	// people adding the same new tag at once both get it (S-9). DO UPDATE, not
+	// DO NOTHING, so RETURNING always yields the row, a deleted one included.
 	CreateTag(ctx context.Context, name string) (Tag, error)
 	CreateTicket(ctx context.Context, arg CreateTicketParams) error
 	// follow_up is true only for the link the follow-up action writes (#625); it is
@@ -496,7 +499,7 @@ type Querier interface {
 	DeleteGrant(ctx context.Context, id uuid.UUID) (DeleteGrantRow, error)
 	DeleteGrantForUser(ctx context.Context, arg DeleteGrantForUserParams) (DeleteGrantForUserRow, error)
 	DeleteGrantsForClient(ctx context.Context, clientID uuid.UUID) ([]DeleteGrantsForClientRow, error)
-	// Every connection of one person and their approvals whose code is unspent.
+	// Every connection of one person and every request they approved, spent or not.
 	// Only after LockUserForConnectionEnd in the same transaction (the store runs
 	// both): an approval holding the account's row has an insert this statement
 	// cannot see, so it waits for the row first, and its snapshot then has it.

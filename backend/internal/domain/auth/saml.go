@@ -163,17 +163,9 @@ func NewSAMLMiddleware(ctx context.Context, cfg SAMLConfig) (*samlsp.Middleware,
 			return nil, fmt.Errorf("parsing IdP metadata XML: %w", err)
 		}
 	} else {
-		idpMeta, err = fetchIdPMetadata(ctx, cfg.MetadataURL, cfg.HTTPClient, cfg.HTTPSOnly)
+		idpMeta, err = LoadIdPMetadataURL(ctx, cfg.MetadataURL, cfg.HTTPClient, cfg.HTTPSOnly)
 		if err != nil {
 			return nil, err
-		}
-		// Pasted XML gets this check at save; fetched metadata gets it here, so
-		// startup, a manual save and the hourly refresh all refuse what pasted
-		// XML always did: no signing certificate, or one that does not parse. The
-		// library fails every sign-in in either case, so such metadata must not
-		// replace a working configuration (or load at all).
-		if err := checkIdPSigningCerts(idpMeta); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrIdPMetadataInvalid, err)
 		}
 	}
 
@@ -307,6 +299,25 @@ func refusesNameIDPolicy(response string) bool {
 	}
 	nested := resp.Status.StatusCode.StatusCode
 	return nested != nil && nested.Value == statusInvalidNameIDPolicy
+}
+
+// LoadIdPMetadataURL is the URL half of NewSAMLMiddleware: fetch (timeout,
+// 4 MiB cap, https never redirected to http), parse, and the signing-certificate
+// check. Pasted XML gets that check at save; fetched metadata gets it here, so
+// startup, a save and the hourly refresh all refuse what pasted XML always did:
+// no signing certificate, or one that does not parse. The library fails every
+// sign-in in either case, so such metadata must not replace a working
+// configuration (or load at all). A save calls it on its own to refuse a URL
+// that does not load before anything is stored.
+func LoadIdPMetadataURL(ctx context.Context, rawURL string, client *http.Client, httpsOnly bool) (*saml.EntityDescriptor, error) {
+	idpMeta, err := fetchIdPMetadata(ctx, rawURL, client, httpsOnly)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkIdPSigningCerts(idpMeta); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrIdPMetadataInvalid, err)
+	}
+	return idpMeta, nil
 }
 
 // fetchIdPMetadata fetches and parses the IdP metadata at rawURL.

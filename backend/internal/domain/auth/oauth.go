@@ -63,6 +63,10 @@ func SecretVersion(c OAuthClient) string {
 
 const accessTokenTTL = time.Hour
 
+// accessTokenMethod is the one method access tokens are signed with, and so the
+// one VerifyAccessToken accepts.
+var accessTokenMethod = jwt.SigningMethodHS256
+
 // IssueAccessToken signs a short-lived JWT for the given client carrying
 // scopes, which the caller has already checked are a subset of the client's:
 // the token must not say more than the client may. Pass client.Scopes for the
@@ -79,7 +83,7 @@ func IssueAccessToken(client OAuthClient, scopes []string, jwtSecret string) (st
 			ExpiresAt: jwt.NewNumericDate(now.Add(accessTokenTTL)),
 		},
 	}
-	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	tok := jwt.NewWithClaims(accessTokenMethod, claims)
 	signed, err := tok.SignedString([]byte(jwtSecret))
 	if err != nil {
 		return "", fmt.Errorf("signing access token: %w", err)
@@ -87,14 +91,13 @@ func IssueAccessToken(client OAuthClient, scopes []string, jwtSecret string) (st
 	return signed, nil
 }
 
-// VerifyAccessToken parses and validates a JWT, returning the embedded claims.
+// VerifyAccessToken parses and validates a JWT signed with accessTokenMethod
+// (HS256) and the given key, returning the embedded claims. Any other
+// algorithm, other HMAC ones included, is refused.
 func VerifyAccessToken(tokenString, jwtSecret string) (Claims, error) {
-	tok, err := jwt.ParseWithClaims(tokenString, &Claims{}, func(t *jwt.Token) (any, error) {
-		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
-			return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
-		}
+	tok, err := jwt.ParseWithClaims(tokenString, &Claims{}, func(*jwt.Token) (any, error) {
 		return []byte(jwtSecret), nil
-	})
+	}, jwt.WithValidMethods([]string{accessTokenMethod.Alg()}))
 	if err != nil {
 		return Claims{}, fmt.Errorf("parsing token: %w", err)
 	}

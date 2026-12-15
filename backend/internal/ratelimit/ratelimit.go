@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/attempt"
 )
 
 // Count is where an attempt landed.
@@ -102,22 +104,9 @@ func (l *Limiter) Window() time.Duration { return l.window }
 
 func (l *Limiter) storeKey(key string) string { return l.name + ":" + key }
 
-// Taken is the outcome of an attempt.
-type Taken struct {
-	Allowed bool
-	// Count is the attempt count in the window this attempt was counted in,
-	// this one included. Zero when the limiter is off.
-	Count int
-	// Reached is true for the one attempt whose Count is exactly the limit: the
-	// moment the key is first spent in its window. Never true when the limiter
-	// is off, and never again in the same window.
-	Reached bool
-	// Window identifies the window the attempt was counted in, for Refund.
-	Window time.Time
-	// RetryAfter is the time until this key's window ends, which is when it may
-	// try again. Zero when the limiter is off, never negative.
-	RetryAfter time.Duration
-}
+// Taken is the outcome of an attempt. It is defined in the domain (attempt.Taken), which
+// names it for the copy budgets without importing this package.
+type Taken = attempt.Taken
 
 // Allow records an attempt against key and reports whether it may proceed.
 func (l *Limiter) Allow(ctx context.Context, key string) (bool, error) {

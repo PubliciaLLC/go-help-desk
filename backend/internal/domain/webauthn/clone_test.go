@@ -19,7 +19,7 @@ import (
 // something a hand-built fake can vouch for.
 func TestFinishLogin_RefusesACounterThatDidNotAdvance(t *testing.T) {
 	const origin = "https://help.example.com"
-	svc, err := NewService(origin, "Help Desk", nil)
+	svc, err := NewService(origin, "Help Desk")
 	require.NoError(t, err)
 
 	cases := []struct {
