@@ -17,6 +17,11 @@ const (
 	KeySAMLMetadataXML = "saml_metadata_xml"
 	KeySAMLCertPEM     = "saml_cert_pem"
 	KeySAMLKeyPEM      = "saml_key_pem"
+	// KeySAMLMFAProfile is which identity provider's authentication-context
+	// classes a SAML sign-in may say MFA with (#538): none (the default) |
+	// standard | entra | entra-pki-only. Each is a fixed list in
+	// auth.SAMLMFAProfile. Anything else reads as none.
+	KeySAMLMFAProfile = "saml_mfa_profile"
 
 	KeyOIDCEnabled            = "oidc_enabled"
 	KeyOIDCIssuerURL          = "oidc_issuer_url"
@@ -604,7 +609,11 @@ func settingPolicy() map[string]SettingPolicy {
 		KeySAMLCertPEM: sessionOnly(stepUp), KeySAMLKeyPEM: sessionOnly(secret(WriterStepUp)),
 		KeyOIDCEnabled: sessionOnly(stepUp), KeyOIDCIssuerURL: sessionOnly(stepUp), KeyOIDCClientID: sessionOnly(stepUp),
 		KeyOIDCClientSecret: sessionOnly(secret(WriterStepUp)), KeyOIDCRedirectURL: sessionOnly(stepUp),
-		KeyMFAEnabled: stepUp, KeyMFAEnforcedRoles: stepUp, KeyPasskeyRequiredRoles: stepUp,
+		// Which of the provider's claims count as a proved factor: it decides
+		// who may add or replace a factor, so it asks like the rest of the SSO
+		// configuration, and a key may not read it either.
+		KeySAMLMFAProfile: sessionOnly(stepUp),
+		KeyMFAEnabled:     stepUp, KeyMFAEnforcedRoles: stepUp, KeyPasskeyRequiredRoles: stepUp,
 		KeyAllowedEmailDomains: stepUp, KeySelfSignupEnabled: stepUp, KeyOpenRegistrationEnabled: stepUp,
 		KeyStaffCanCreateAPIKeys: stepUp, KeyAPIKeyMaxLifetimeYears: stepUp, KeyPasswordRehashGraceDays: stepUp,
 		// Pointed at a daemon of the caller's choosing, the scanner receives

@@ -371,3 +371,42 @@ describe('SAML service-provider certificate', () => {
     expect(screen.getByRole('dialog')).toBeTruthy()
   })
 })
+
+// #538: which of the identity provider's claims count as a proved factor. A
+// choice saved with the page's own Save (it is a setting, not part of Save
+// SAML config), and one static warning about the mistake that makes every
+// sign-in count, shown on the SAML and the OIDC sections alike.
+describe('MFA at the identity provider', () => {
+  const PROFILE = 'MFA claims from your identity provider'
+  const profile = () => screen.getByLabelText(PROFILE) as HTMLSelectElement
+
+  it('offers the four profiles, with none until one is chosen', async () => {
+    await openPage()
+    expect(profile().value).toBe('none')
+    expect(Array.from(profile().options).map((o) => o.value)).toEqual(['none', 'standard', 'entra', 'entra-pki-only'])
+  })
+
+  it('shows the stored profile', async () => {
+    settings = { ...settings, saml_mfa_profile: 'entra' }
+    await openPage()
+    await waitFor(() => expect(profile().value).toBe('entra'))
+  })
+
+  it('saves the chosen profile with the page Save, and nothing else', async () => {
+    const put = vi.spyOn(api, 'put').mockResolvedValue({ data: undefined })
+    const patch = vi.spyOn(api, 'patch').mockResolvedValue({ data: undefined })
+    const { user } = await openPage()
+
+    await user.selectOptions(profile(), 'standard')
+    await user.click(pageSave())
+    await waitFor(() => expect(patch).toHaveBeenCalled())
+    expect(patch.mock.calls[0][1]).toEqual({ saml_mfa_profile: 'standard' })
+    expect(put).not.toHaveBeenCalled()
+  })
+
+  it('warns against a hard-coded MFA claim on the SAML and the OIDC sections', async () => {
+    await openPage()
+    const warnings = screen.getAllByText(/never configure your identity provider to send an MFA claim unconditionally/i)
+    expect(warnings).toHaveLength(2)
+  })
+})

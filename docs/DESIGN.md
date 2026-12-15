@@ -2908,7 +2908,8 @@ address, so no link, notice or bookmark could open a tab: every one of them
 opened General. Email Templates was a separate page under Integrations. #674
 splits the tabs into pages listed in the sidebar under **System**, and moves
 Email Templates onto the Email page. It replaces #594's "System hub with
-tabs". #594's People, Tickets and Integrations hubs are not affected.
+tabs". #594's People, Tickets and Integrations hubs are described under
+**Admin hubs (#594)** below; System is not a hub.
 
 **This is a frontend change only.** No endpoint, setting key, default, stored
 value, MCP tool or permission changes. Every section keeps its controls, its
@@ -3053,22 +3054,25 @@ change.
 
 #### Sidebar
 
-`ADMIN_SECTIONS` in `Layout.tsx`:
+`SYSTEM_SECTION` in `frontend/src/lib/adminNav.tsx` (the list of every admin
+page left `Layout.tsx` in #594; People, Tickets and Integrations are hub links
+now, see **Admin hubs (#594)**):
 
 - **Integrations**: API Keys, OAuth Clients, Webhooks. Email Templates leaves
-  this section.
+  this page group.
 - **System**: General (`SettingsIcon`), Features (`ToggleRightIcon`),
   Branding (`PaletteIcon`), Email (`MailIcon`), File Attachments
   (`PaperclipIcon`), Guest Access (`DoorOpenIcon`), Authentication
   (`LockIcon`), Privacy (`EyeOffIcon`), Audit Log (`HistoryIcon`), in that
   order. The links are dense `NavItem`s, like every section's.
-- The section ids (`people`, `tickets`, `integrations`, `system`) do not
-  change, so the remembered open section (`ghd.admin-nav-open`) reads as
-  before.
+- The section ids (`people`, `tickets`, `integrations`, `system`) did not
+  change in #674, so the remembered open section (`ghd.admin-nav-open`) read as
+  before. After #594 only `system` is a section; the other three are ignored
+  when read.
 - Email is the current link on both Email tabs, because
   `/admin/settings/email/templates` starts with `/admin/settings/email/`.
 
-With nine links, System is now the longest section (Tickets has six). The fit
+With nine links, System is now the longest section (Tickets, now a hub, has six). The fit
 test in `e2e/admin-nav-sections.spec.ts` gains the System case on
 `/admin/settings/general`, at 1440×768, 800 and 900, with the notice bar
 showing and #676's ticket views in the sidebar. It keeps all its
@@ -3677,6 +3681,116 @@ Each can be overturned in one line.
 - **Page titles are the sidebar labels.** Rejected: "General settings" and
   similar, which repeat the section heading.
 
+### Admin hubs (#594)
+
+The administrator's pages outside System are grouped into three hubs. In the sidebar a hub is one link;
+on the page, the hub's pages are tabs above the page's own heading. System is not a hub: its pages keep
+one sidebar link each (#674).
+
+**This is a frontend change only.** No endpoint, setting, permission, address or MCP tool changes. There is
+no migration. Every page keeps its heading, controls, copy and API calls.
+
+| Hub | Sidebar link opens | Tabs, in order |
+| --- | --- | --- |
+| **People** | `/admin/users` | Users (`/admin/users`, and a user's page `/admin/users/{id}`) · Groups (`/admin/groups`) · Roles (`/admin/roles`) |
+| **Tickets** | `/admin/categories` | Categories (`/admin/categories`) · Statuses (`/admin/statuses`) · Tags (`/admin/tags`) · Custom Fields (`/admin/custom-fields`) · Canned Responses (`/admin/canned-responses`) · Routing (`/admin/routing`) |
+| **Integrations** | `/admin/api-keys` | API Keys (`/admin/api-keys`) · OAuth Clients (`/admin/oauth-clients`) · Webhooks (`/admin/webhooks`) |
+
+Email Templates is not under Integrations: it is the Templates tab of System → Email (#674).
+
+#### Addresses
+
+Every address stays as it was, with its query (`/admin/custom-fields?field=`, `/admin/audit?credential_id=`,
+`/admin/settings/email/templates?t=`). A hub has no address of its own; its sidebar link opens its first
+tab. So there are no redirects, and every bookmark and link made before #594 opens the same page, now with
+its hub's tabs above it: the server-notice bar's `/admin/oauth-clients` opens Integrations with OAuth
+Clients current, and Categories' link to a field opens Tickets with Custom Fields current. A page belongs to
+a hub when the path is the page's address or below it, so a user's page is under People with Users current.
+
+#### Who sees the hubs
+
+Unchanged. Every hub and every tab is for administrators only, as every admin page is: the sidebar shows
+Admin only to an administrator, and each route keeps `requireAdmin`, which sends anyone else to
+`/dashboard` (or `/login` when signed out). No tab is shown or hidden by role. Audit Log stays
+administrator-only and stays under System (#129, #674).
+
+#### Hub links in the sidebar
+
+The Admin panel holds, in order: **People**, **Tickets** and **Integrations** as one dense link each
+(icons `UsersIcon`, `FolderIcon`, `PlugIcon`), then the **System** section as #674 describes it. The hub is
+named "Tickets", as the section heading was; the sidebar's own Tickets views group is above Admin and is not
+the same item. A hub link is shown as current on every page of its hub; it has `aria-current="page"` on its
+own address and `aria-current="true"` on the hub's other pages. On a hub page Admin is open and System is
+closed. The remembered open state (`ghd.admin-nav-open`) keeps working: the ids `people`, `tickets` and
+`integrations` that earlier builds stored are no longer sections and are ignored, and what is left of the
+stored list (Admin, System) is kept. System is the one section left, so there is no "one section at a time"
+rule any more; the accordion code stays, and nothing special-cases the missing second section.
+
+**Height.** On a System page the sidebar is 12 px taller than before (Admin 28, three hub links 84, the System
+heading 24, nine links 252: 388 px); on a hub page it is 156 px shorter (Admin, three links and the closed
+System heading: 136 px). The fit test keeps its rule of 24 px of headroom under every heading, every hub link
+and the last link, at 1440×768, 800 and 900 with the notice bar showing, on a page of each hub and on
+`/admin/settings/general`. The #674 relaxation (the current link in view, the nav scrolls) still holds for
+System at 768 and 800. At 900 System keeps the full rule: it was measured with 73 px of headroom, so the
+fallback of extending the relaxation to 900 was not needed. A hub link is a dense row, and a full
+finger-height row (44 px) on a coarse pointer.
+
+The list of hubs, their pages and the System links lives in one module (`frontend/src/lib/adminNav.tsx`),
+read by both the sidebar and the tab bar.
+
+#### The tab bar
+
+`Layout` renders the tab bar for any path that belongs to a hub, above the page, so a page shows it while it
+is still loading and no page file renders it itself. It is `LinkTabs` (`frontend/src/components/LinkTabs.tsx`),
+the component behind #674's settings tabs: a `<nav aria-label="<Hub> pages">` of router links, a blue bottom
+border on the current one, scrolling sideways inside its own row when it does not fit. The tabs are links,
+not `role="tab"` buttons, for the reason given under #674: each tab is a page with its own address, and Back
+moves between them. Tab and Shift+Tab move between them; Enter follows one.
+
+The page's own `h1` (Users, Ticket Statuses, …) stays under the tab bar, unchanged.
+
+**Focus.** Following a tab keeps the keyboard on the tab bar: the link carries history state `focusTab`, and
+the next page's tab bar focuses its current tab (without scrolling). Back and Forward do the same, because
+the state is part of the history entry. A page opened any other way does not move focus. This applies to
+#674's settings tabs (Email) as well, which use the same component. On arrival, the current tab is scrolled
+into view inside the bar.
+
+#### Hub phone layout
+
+The rules in *Small screens → Admin pages (#522)* apply unchanged. In the drawer the hub links are full
+height on a coarse pointer and close the drawer when followed. The tab bar scrolls sideways inside its own
+row; the page does not. A tab is at least 44 px tall and 44 px wide on a coarse pointer. With Routing open at 320 px, the
+Routing tab is in view.
+
+#### Hub docs, screenshots and tests
+
+- Places are named "Admin → Hub → Page" in the docs and "Hub → Page" in UI copy. Existing text that names a
+  hub page without its hub ("Admin → Categories") is left as it is: that page is still a tab with that name.
+- `docs/upgrade-notes-1.3.0.md`: *Admin Pages Grouped Into People, Tickets and Integrations (#594)*.
+- No change to `docs/api/openapi.yaml`, the parity goldens, MCP or any route.
+- Screenshots keep their file names and paths; every admin screenshot shows the new sidebar and the hub
+  pages show the tab bar, so they are retaken in the next screenshot pass.
+- Browser tests: `admin-nav-sections.spec.ts` (sidebar, fit, reachability through a hub link and then its tab,
+  keyboard: Tab reaches Admin, the three hub links, then System; phone drawer) and `admin-hubs.spec.ts`
+  (tabs, deep links, focus, Back, phone). `AdminNavSections.test.tsx` covers the sidebar structure, the hub
+  links' current state and `aria-current`, and the remembered state.
+
+#### Decisions
+
+- **Addresses do not change.** Rejected: `/admin/<hub>/<page>` with a redirect from every old address,
+  which changes how addresses look and nothing a person can do.
+- **The page keeps its `h1`; the tab bar sits above it.** Rejected: the hub name as `h1` with the page as
+  `h2`, which renames the main heading of thirteen pages for no new information.
+- **Layout renders the tab bar from the hub data.** Rejected: each page rendering its own bar, which is
+  thirteen copies and misses the loading state.
+- **A hub link opens the hub's first tab.** Rejected: the last tab visited, which makes a link's target
+  depend on history and breaks "open in new tab".
+- **System is not a hub** (owner, #674).
+- **The hub is named "Tickets".** Rejected: "Ticket Setup" and "Ticketing".
+- **Built in two steps.** The data module and the tab bar come first and change nothing in the sidebar; the
+  hub links replace the three sections in the second step (done: the sidebar holds the three hub links and
+  System).
+
 ---
 
 ## Authentication
@@ -3870,11 +3984,18 @@ separate session fact, `FactorVerified`, set only by:
 - a TOTP code (`/auth/local/mfa/verify`) or a passkey sign-in;
 - this session finishing a TOTP enrolment or passkey registration;
 - an SSO sign-in whose identity provider asserted MFA: OIDC `amr` containing
-  `mfa` (RFC 8176), or SAML `authnmethodsreferences` containing
-  `http://schemas.microsoft.com/claims/multipleauthn`. Entra ID sends neither by
-  default: add the `amr` optional claim to the app registration (for SAML, with
-  `include_granular_amr`). Without it SSO sign-in still works, but a user who
-  also has a local factor must enter it before changing factors;
+  `mfa` (RFC 8176); or, for SAML, either the attribute `authnmethodsreferences`
+  containing `http://schemas.microsoft.com/claims/multipleauthn` (Entra ID), or,
+  under the provider profile the administrator chose (`saml_mfa_profile`, below),
+  an `AuthnContextClassRef` in **every** `AuthnStatement` of the signed assertion
+  that the profile lists (#538). Entra ID sends the attribute only when the `amr`
+  optional claim is on the app registration (for SAML, with
+  `include_granular_amr`). Without a signal SSO sign-in still works, but a user
+  who also has a local factor must enter it before changing factors. The provider
+  is trusted to send these only when MFA ran: a provider configured to send one
+  unconditionally (a hard-coded attribute mapper, a fixed "authentication
+  context" setting) makes every sign-in count as a proved factor, and the SAML
+  and OIDC settings pages say so;
 - an SSO sign-in whose assertion is passkey-grade (below), which also counts as
   having proved a factor.
 
@@ -4747,7 +4868,18 @@ SP metadata. The certificate itself is public and is not sealed.
   4. **Otherwise create.** No account holds the address: an unknown subject creates a `User`-role account, provided the email's domain passes `allowed_email_domains` (an empty list is unrestricted for this path; a list that cannot be read refuses the provisioning with `500`).
   5. **A local account holds the address: link it, or refuse.** A **live** local account (no `saml_subject`) is **linked** at its owner's first SAML sign-in: its `saml_subject` is set to the NameID, its display name is refreshed, and the person is signed in as that account. This applies only when the account is enabled, is not an administrator, is not a service account and is not bound to an OIDC subject, and the address's domain passes `allowed_email_domains`. Password, authenticator, passkeys, role, groups, sessions and the security epoch are untouched. A `saml_linked` audit entry is written (actor: the account; `after`: `saml_subject_changed: true`; never the NameID or the address). The write is one guarded statement (`LinkLocalUserToSAMLSubject`) that asks every rule again, including that the account still holds the address. A row that changed in between is decided again from step 1. A disabled account is refused `account_disabled`. A domain off the list is refused `domain_not_allowed`. **An administrator is never linked**: their SAML sign-in is refused `email_taken` and they keep password and OIDC sign-in, including under `saml_enabled`. A service account, a deleted local account and an OIDC-bound account are refused `email_taken`, and nothing is written. Once linked, the account is a SAML account for every later step (1 to 3), and OIDC no longer adopts it. **Legacy case twins:** when one address is held by two live rows that differ only in case (old data; nothing writes such pairs now), the holder is the live row whose address is exactly lower-case; if that is a local account and the other is a SAML-created account, a new NameID links the local one, so the person holds two SAML-bound accounts. An operator finds such pairs with `SELECT lower(email), count(*) FROM users GROUP BY 1 HAVING count(*) > 1`. **Trust:** as for step 2, the identity provider's address attribute is the identity here. The login page says what is true for `email_taken`: an account with this address exists and was not created by single sign-on, or is held by a removed account; ask an administrator. Pinned by `TestSAMLSignIn_FirstSignInLinksALocalAccount`, `TestSAMLSignIn_LocalAccountsThatAreNotLinked`, `TestSAMLSignIn_LinkReasksTheRulesAtTheWrite`, `TestSAMLSignIn_ConcurrentFirstSignInsLinkOneAccount` and `TestSAMLSignIn_RequireSAML_*`.
 
-  Two first sign-ins of the same person at the same moment end with one account and no error for either: the loser's create hits the unique address, the sign-in is decided again from step 1, and the winner's row is found. The email comes from `email`, `mail`, the LDAP `mail` OID or Entra ID's `…/claims/emailaddress`, falling back to the NameID. The name comes from `displayName`, Entra ID's `…/identity/claims/displayname`, `cn` or `name`, then the given name (`givenName`, `firstName` or `…/claims/givenname`) and surname (`sn`, `lastName` or `…/claims/surname`), either alone if only one is sent, then Entra ID's `…/claims/name` (ranked last because Entra fills it with the user principal name), falling back to the email (#461; `TestSAMLIdentity`). A blank value counts as absent. Each sign-in of a known subject rewrites the stored name, and the email when it is valid, from these, so an IdP that starts sending a name, or a release that starts reading one, changes the display name at the next sign-in. Other refusals redirect to `/login?error=` with `domain_not_allowed`, `account_disabled`, `account_link_refused`, `saml_nameid_format` and `saml_refused` (raised at the ACS, above), `saml_logout_unsupported` (the single-logout landing, above), `invalid_assertion`, `email_not_verified`, `sso_session_used` or `invalid_email` (an address that needs quotation marks, see Guest Submission). The login page shows a fixed message for each of these codes and a generic one for any other; it never displays text from the query string. An SSO sign-in counts as having passed MFA, **except for a role in `passkey_required_roles`** (#616c): that role is let in only when the assertion is passkey-grade, namely `authnmethodsreferences` (under its `Name` or `FriendlyName`) containing `fido` or `hwk` **together with** `http://schemas.microsoft.com/claims/multipleauthn`. Otherwise the session is pending (`MFAPassed` false, `PasskeyOwed` true) and the browser is redirected to `/login?sso_step=<code>` instead of `/`, where `<code>` is `passkey` (the account has a key: use it), `passkey_enroll` (register one) or `verify_then_passkey_enroll` (an authenticator code, then register one). The login page reads the code through an allowlist and ignores an unknown value; it only chooses the screen, and the server enforces the step whatever the URL says. With no live pending session behind it (a bookmark, or the 5 or 15 minute window ran out) that step cannot succeed, so it carries a **Start over** button: it signs out any partial session, removes `sso_step` from the URL and shows the ordinary credentials form. With passkeys unavailable (#494) the requirement is suspended and the redirect is to `/`. **The accepted values are documented for Microsoft Entra ID only.** Okta and Google Workspace values are unverified and none is invented, so those providers fall through to the local passkey step. All accepted values, and the check for whether MFA was asserted, live in one file, `backend/internal/domain/auth/ssofactor.go`. Whether an SSO sign-in counts as having proved a factor is under Passkeys above.
+  Two first sign-ins of the same person at the same moment end with one account and no error for either: the loser's create hits the unique address, the sign-in is decided again from step 1, and the winner's row is found. The email comes from `email`, `mail`, the LDAP `mail` OID or Entra ID's `…/claims/emailaddress`, falling back to the NameID. The name comes from `displayName`, Entra ID's `…/identity/claims/displayname`, `cn` or `name`, then the given name (`givenName`, `firstName` or `…/claims/givenname`) and surname (`sn`, `lastName` or `…/claims/surname`), either alone if only one is sent, then Entra ID's `…/claims/name` (ranked last because Entra fills it with the user principal name), falling back to the email (#461; `TestSAMLIdentity`). A blank value counts as absent. Each sign-in of a known subject rewrites the stored name, and the email when it is valid, from these, so an IdP that starts sending a name, or a release that starts reading one, changes the display name at the next sign-in. Other refusals redirect to `/login?error=` with `domain_not_allowed`, `account_disabled`, `account_link_refused`, `saml_nameid_format` and `saml_refused` (raised at the ACS, above), `saml_logout_unsupported` (the single-logout landing, above), `invalid_assertion`, `email_not_verified`, `sso_session_used` or `invalid_email` (an address that needs quotation marks, see Guest Submission). The login page shows a fixed message for each of these codes and a generic one for any other; it never displays text from the query string. An SSO sign-in counts as having passed MFA, **except for a role in `passkey_required_roles`** (#616c): that role is let in only when the assertion is passkey-grade, namely `authnmethodsreferences` (under its `Name` or `FriendlyName`) containing `fido` or `hwk` **together with** `http://schemas.microsoft.com/claims/multipleauthn`. Otherwise the session is pending (`MFAPassed` false, `PasskeyOwed` true) and the browser is redirected to `/login?sso_step=<code>` instead of `/`, where `<code>` is `passkey` (the account has a key: use it), `passkey_enroll` (register one) or `verify_then_passkey_enroll` (an authenticator code, then register one). The login page reads the code through an allowlist and ignores an unknown value; it only chooses the screen, and the server enforces the step whatever the URL says. With no live pending session behind it (a bookmark, or the 5 or 15 minute window ran out) that step cannot succeed, so it carries a **Start over** button: it signs out any partial session, removes `sso_step` from the URL and shows the ordinary credentials form. With passkeys unavailable (#494) the requirement is suspended and the redirect is to `/`. **Passkey-grade is documented for Microsoft Entra ID only** and is read from the attribute alone: an `AuthnContextClassRef` never makes a sign-in passkey-grade, whatever its value and whatever the profile, because a class such as `SmartcardPKI` covers smartcards and certificates as well as passkeys. Okta and Google Workspace values are unverified and none is invented, so those providers fall through to the local passkey step. The Entra values and the check for whether MFA was asserted live in `backend/internal/domain/auth/ssofactor.go`; the authentication-context profiles in `backend/internal/domain/auth/saml_authncontext.go`. Whether an SSO sign-in counts as having proved a factor is under Passkeys above.
+
+**MFA read from the authentication context (#538).** The administrator chooses the provider profile, `saml_mfa_profile` (a choice setting, step-up and session-read-only like the other SSO settings; `GET /admin/settings` shows it as `none` until set). Each profile is a fixed list in code; the administrator picks a profile, never a value:
+
+| Profile | `AuthnContextClassRef` values that count |
+|---|---|
+| `none` (the default) | none: only the Entra attribute can say MFA ran, as before |
+| `standard` | `urn:oasis:names:tc:SAML:2.0:ac:classes:MobileTwoFactorContract`, `urn:oasis:names:tc:SAML:2.0:ac:classes:MobileTwoFactorUnregistered`, `https://refeds.org/profile/mfa`, `http://schemas.microsoft.com/claims/multipleauthn` (the four whose names say two factors) |
+| `entra` | the four, and `TimeSyncToken` (an Authenticator code or OATH token) and `SmartcardPKI` (a FIDO2 key, device-bound passkey, Windows Hello or multi-factor certificate), the two Entra sends only for MFA but whose standard definitions do not say so |
+| `entra-pki-only` | the four, and `SmartcardPKI` alone |
+
+A class counts only when **every** `AuthnStatement` carries a listed one, matched exactly (case matters) after trimming whitespace; a statement with no class, or one weaker one, fails closed. `unspecified`, `Password`, `PasswordProtectedTransport`, `PreviousSession`, `X509`, `Kerberos`, `SoftwarePKI`, the single-factor mobile and telephony classes and `https://refeds.org/profile/sfa` never count, in any profile. The classes travel from the ACS to `/auth/saml/complete` in the hand-over token's `ghd:authn_context_class` attribute, written by the hand-over codec from the signed assertion; the codec first drops every attribute the provider sent whose name starts with `ghd:`. The server writes one DEBUG line per sign-in, "SAML sign-in authentication context", with the classes and whether they counted (no email, no subject). The Entra attribute counts whatever the profile. No `RequestedAuthnContext` is sent (the provider decides whether to run MFA): asking the provider for MFA is planned for 1.4. Keycloak sends `unspecified` even after a real OTP and is not recognised by any profile; the handbook gives its recipe.
 
 **Supported IdPs:** Okta, Azure AD / Entra ID, Google Workspace (whose metadata is a download: paste or upload it; standard SAML 2.0; additional IdPs should work via metadata import).
 
@@ -4817,7 +4949,7 @@ After a lost key is adopted, generate a new client secret at the IdP and save it
 - **Require SAML covers OIDC.** With `saml_enabled` on ("Require SAML for staff and users"), only an administrator may sign in through OIDC, as only an administrator may use a password (`user.MaySignInWithoutSAML`, the rule `user.IsLocalAuthAllowed` uses). Anyone else is refused at the callback with `/login?error=saml_required`, no session is set, and nothing is written: a first sign-in is not provisioned and an existing local account is not adopted, because the check runs before `UpsertOIDCUser`. The check asks who the subject is already bound to; an unknown subject can only become a `User` (never an administrator), so it is refused. A disabled administrator is refused as `account_disabled`, as before. With the setting off nothing changes. The check is made at sign-in only: sessions already issued when the setting is turned on are not revoked, which is the same for passwords. The row that gets the session is checked again after the upsert, so an administrator demoted in between does not sign in as staff, and each refusal is logged at info level with the role and a short hash of the subject (never the address). A blank subject is `invalid_id_token`, not `saml_required`.
 - **`allowed_email_domains` applies to every OIDC sign-in** that carries an email (`domain_not_allowed`), unlike SAML where it gates provisioning only; an empty list is unrestricted. An unreadable list refuses the sign-in (`500`, the OIDC callback `internal_error`).
 - **Provisioning and linking.** The `sub` claim is the primary key. A known subject has its email and name refreshed. An unknown subject whose verified email matches an existing local account **adopts** it (matched on the parsed address, so `<a@x>` or `"a"@x` from the provider finds `a@x`), but only when that account is active, is not an administrator, is not already federated through SAML and is not bound to a different OIDC subject (otherwise `account_link_refused`; the write statement asks the rule again, so an account promoted in between is not adopted). An unknown subject with no matching account creates a `User`-role account. A disabled account is refused (`account_disabled`), an address held by another account is `email_taken` and a missing subject is `invalid_id_token`. So is a token whose `sub`, or any claim the name is taken from (`name`, `preferred_username`, `given_name`, `family_name`), holds a NUL, which Postgres cannot store. That is decided when the claims are read, with the token's own checks, so it is the answer whatever else is wrong with the sign-in. The address is not part of it: an address with a NUL is `invalid_email` when it would create or adopt an account, and is ignored for an account that already exists, as any unusable address is. The name comes from `name`, `preferred_username`, given plus family name, then the email.
-- An OIDC sign-in counts as having passed MFA (the identity provider's job); `FactorVerified` is set when the ID token's `amr` contains `mfa`, or contains `fido` or `hwk`, for every role including one not in `passkey_required_roles` (Passkeys above). The exception is a role in `passkey_required_roles` (#616c): it is let in only when `amr` contains `fido` or `hwk` (documented for Entra ID; other providers' values are unverified and not accepted, see SAML above), which also sets `FactorVerified`. Without one the callback redirects to `/login?sso_step=<code>` (`passkey`, `passkey_enroll` or `verify_then_passkey_enroll`) with a pending session, exactly as the SAML sign-in does. The accepted values are in `backend/internal/domain/auth/ssofactor.go`.
+- An OIDC sign-in counts as having passed MFA (the identity provider's job); `FactorVerified` is set when the ID token's `amr` contains `mfa`, or contains `fido` or `hwk`, for every role including one not in `passkey_required_roles` (Passkeys above). The exception is a role in `passkey_required_roles` (#616c): it is let in only when `amr` contains `fido` or `hwk` (documented for Entra ID; other providers' values are unverified and not accepted, see SAML above), which also sets `FactorVerified`. Without one the callback redirects to `/login?sso_step=<code>` (`passkey`, `passkey_enroll` or `verify_then_passkey_enroll`) with a pending session, exactly as the SAML sign-in does. The accepted values are in `backend/internal/domain/auth/ssofactor.go`. `amr` is read as written (the literal `mfa`, `fido` or `hwk`) and the SAML provider profile does not apply: RFC 8176 names its methods and has no ambiguous class. Keycloak sends no `amr` by default; with its "Authentication Method Reference (AMR)" mapper, set the reference of the one-time-code step to `mfa` and nothing else to it. A reference set on a step that does not run a second factor makes password-only sign-ins count (#538).
 
 ### Self-Service Signup (Optional, Off by Default)
 
@@ -5197,7 +5329,7 @@ Categories tree, each sit in an `overflow-x-auto` box. Those tables are still
 wider than a phone with short data, so they scroll sideways inside that box and
 every column, action buttons included, can be reached; the page does not move.
 (They used to be `overflow-hidden`, which cut the columns off instead.) Groups,
-a user's page, Routing and the settings pages are cards and forms, not tables. On the pages with tabs, the tab bar scrolls inside its own row, and a
+a user's page, Routing and the settings pages are cards and forms, not tables. On the pages with tabs (the settings pages with tabs, and every page of a hub, #594), the tab bar scrolls inside its own row, and a
 setting's control sits under its label below `sm` instead of beside it, because
 a select or number box that cannot shrink does not fit beside a label at 320
 pixels. The end-to-end check pins every admin page, with a 300-character name,
@@ -6873,7 +7005,7 @@ Inside `/api/v1`, `POST /connect/request` and `POST /connect/deny` (the consent 
 
 **Errors and limits worth knowing.** A handler panic answers the standard `500 internal_error` JSON envelope (logged with the request id and stack, never echoed), not an empty body. A `429 rate_limited` from a counted window carries `Retry-After` as the whole seconds *left in the refused key's own window* (rounded up, at least 1, at most the window's length: 60 for sign-in, signup and the guest forms); the per-account MFA lock keeps its fixed length. `POST /tickets/{id}/resolve` takes an optional body: empty resolves with no notes, malformed JSON is `400`. `POST /guest/resend` accepts an empty body as `{}`. The passkey finish routes read at most 64 KiB (`413 too_large`) and answer a fault writing the session as `500`, not `400 no_challenge`. `POST /me/mfa/enroll/confirm` answers a wrong code or an unstarted enrolment as `400 invalid_code` and a storage fault as `500` (`user.ErrMFAInvalidCode`, `user.ErrMFANotStarted`). A 405 on `/tickets` names its methods in `Allow` as one line per method (chi's behaviour); read every line (#421). Every HTTP-level refusal under `/api/` and `/mcp`, the authentication middleware's and the router's included, is the same JSON envelope served as `application/json` (a JSON-RPC error inside a `200` from an MCP tool is MCP's own shape and is not this): an unknown path is `404 no_such_route` (`not_found` is kept for a thing that was named and is not there, so a client may read it as "already gone"), a wrong method `405 method_not_allowed`, a JSON body over 1 MiB `413 request_too_large`, and a JSON body sent under another `Content-Type` `415 unsupported_media_type` (see API hardening → One request policy). The exceptions are listed there too (One error shape). A ticket change (a ticket, reply, copy, follow-up or attachment) whose COMMIT failed may have been saved: it is answered `500 outcome_unknown` with "the change may have been saved; check before trying again" (MCP: "<op>: the change may have been saved; check before trying again"), so a person or a client looks before repeating it. No route takes an idempotency key yet (see C-12). A NUL in a name, description, option, colour or body that an administrator writes for a category, type, item, group, custom field, SLA policy, status or canned response is `400 bad_request` before anything is written (Postgres cannot store the character).
 
-**Settings dump and choice-list settings.** Six settings take one value from a fixed list: `closed_reopen_policy`, `audit_mask_requester_names`, `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling` and `attachment_reputation_refresh`. `PATCH /admin/settings` refuses any other value, `null` and a non-string included. `GET /admin/settings` reports each one as the value in force, not the stored bytes. A stored value the `PATCH` would refuse (only a direct database edit can put one there) is reported as what the server does with it instead: `off`, `everywhere`, `refuse`, `refuse` and `biweekly` respectively. The exception is `attachment_scan_policy`, which is reported as unset, because an unrecognised scan policy follows the scanner address exactly as an unset one does. Echoing the stored value made every save on every tab fail until someone changed that one dropdown, because the settings page sent every setting on each save ([#383](https://github.com/PubliciaLLC/go-help-desk/issues/383)). The page now sends only the settings the operator changed ([#394](https://github.com/PubliciaLLC/go-help-desk/issues/394)), so a damaged value of any kind blocks only a save that changes it. The dump still reports the value in force, for clients that send it back whole. An unset setting stays absent from the dump. A machine credential is also not shown the session-only rows (`SessionRead` in the settings table): the SAML and OIDC configuration, the two secret flags included, so the dump is no wider for a key than the dedicated SSO routes.
+**Settings dump and choice-list settings.** Seven settings take one value from a fixed list: `closed_reopen_policy`, `audit_mask_requester_names`, `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling`, `attachment_reputation_refresh` and `saml_mfa_profile`. `PATCH /admin/settings` refuses any other value, `null` and a non-string included. `GET /admin/settings` reports each one as the value in force, not the stored bytes. A stored value the `PATCH` would refuse (only a direct database edit can put one there) is reported as what the server does with it instead: `off`, `everywhere`, `refuse`, `refuse`, `biweekly` and `none` respectively. The exception is `attachment_scan_policy`, which is reported as unset, because an unrecognised scan policy follows the scanner address exactly as an unset one does. Echoing the stored value made every save on every tab fail until someone changed that one dropdown, because the settings page sent every setting on each save ([#383](https://github.com/PubliciaLLC/go-help-desk/issues/383)). The page now sends only the settings the operator changed ([#394](https://github.com/PubliciaLLC/go-help-desk/issues/394)), so a damaged value of any kind blocks only a save that changes it. The dump still reports the value in force, for clients that send it back whole. An unset setting stays absent from the dump. A machine credential is also not shown the session-only rows (`SessionRead` in the settings table): the SAML and OIDC configuration, the two secret flags included, so the dump is no wider for a key than the dedicated SSO routes.
 
 ### MCP Interface
 
@@ -8162,9 +8294,9 @@ writes it). There is no "machine" writer: the review ruled on every key a key
 could still change and none of them was ordinary configuration. A future key
 that is gets a fourth value then, by the same test.
 
-| Writer | Keys (76: 27 step-up, 3 server, 46 session) |
+| Writer | Keys (77: 28 step-up, 3 server, 46 session) |
 |---|---|
-| step-up | `saml_*` (five), `oidc_*` (five), `mfa_enabled`, `mfa_enforced_roles`, `passkey_required_roles`, `allowed_email_domains`, `self_signup_enabled`, `open_registration_enabled`, `staff_can_create_api_keys`, `api_key_max_lifetime_years`, `password_rehash_grace_days`, `mcp_connections_enabled` and `mcp_connection_redirect_hosts` (whether, and to which apps, a person may hand their account to an assistant: a standing channel), `attachment_scan_address` (pointed at a daemon of the caller's choosing it receives every upload and answers "clean": a standing channel), `audit_retention_days` (the one setting that destroys evidence), and the four that decide what the instance will accept and keep: `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling` and `attachment_allowed_types` (review ruling: a stale or hijacked session that cannot move the scanner's address must not be able to reach the same "nothing is scanned or refused" by switching scanning `off`, choosing to `wrap` a mismatch or allowing `.exe`, `.html`, `.svg` and `.js`) |
+| step-up | `saml_*` (five), `saml_mfa_profile` (which of the provider's authentication contexts count as MFA: it decides who may add or replace a factor), `oidc_*` (five), `mfa_enabled`, `mfa_enforced_roles`, `passkey_required_roles`, `allowed_email_domains`, `self_signup_enabled`, `open_registration_enabled`, `staff_can_create_api_keys`, `api_key_max_lifetime_years`, `password_rehash_grace_days`, `mcp_connections_enabled` and `mcp_connection_redirect_hosts` (whether, and to which apps, a person may hand their account to an assistant: a standing channel), `attachment_scan_address` (pointed at a daemon of the caller's choosing it receives every upload and answers "clean": a standing channel), `audit_retention_days` (the one setting that destroys evidence), and the four that decide what the instance will accept and keep: `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling` and `attachment_allowed_types` (review ruling: a stale or hijacked session that cannot move the scanner's address must not be able to reach the same "nothing is scanned or refused" by switching scanning `off`, choosing to `wrap` a mismatch or allowing `.exe`, `.html`, `.svg` and `.js`) |
 | server | `password_rehash_started_at`, `update_check_result`, `site_logo_url` |
 | session | every other key, including `attachment_max_mb` (it costs disk, it does not let anything in), `ticket_scope_enforced`, the guest switches (`guest_submission_enabled`, `guest_attachments_enabled`) and `ticket_cc_attachments_enabled` (a copy's upload switch, S8), which stay session by the same review, and the eleven keys a key could change until now and the ruling on each: `site_name` (the name the sign-in page shows, a phishing aid), `ticket_prefix` (the numbering every ticket carries), `sla_enabled` and `sla_alerts_enabled` (whether breach mail goes to staff), `reopen_window_days` and `reopen_target_status_name` (who may reopen and to what, the family of `closed_reopen_policy`), the four `staff_email_*_override` keys (mail forced on every staff member), and `post_upgrade_130_seen` (a key must not dismiss the upgrade questions for the administrators) |
 
@@ -8174,6 +8306,7 @@ Rows whose reason is not obvious from the key:
 |---|---|---|---|
 | `users_show_items`, `guests_show_types`, `guests_show_items` | which levels of the tree are shown (#711) | session | shown |
 | `site_short_name` | home-screen icon (#708) | session (the name under the icon is identity, like `site_name`) | shown |
+| `saml_mfa_profile` | which authentication-context classes a SAML sign-in may say MFA with (#538): `none`, `standard`, `entra` or `entra-pki-only` | step-up and session-read-only; absent, or any stored value that is not one of the four, reads as `none` | shown (as `none` for a damaged value; absent stays absent) |
 | `mcp_enabled` | MCP can be turned off (see *MCP hardening*) | session; its reader treats an absent row as on, and a stored value that is not a boolean is an error, not a default | shown |
 | `mcp_connections_enabled` | people may connect AI assistants with their own account (see *MCP connections*) | step-up; absent reads as off (an upgraded install), setup writes it on when `BASE_URL` is usable, and a stored value that is not a boolean is an error | shown |
 | `mcp_connection_redirect_hosts` | which apps may be approved: a JSON list of at most 50 entries, each an exact callback address, an address prefix ending in `/`, a host, or `localhost` | step-up; absent or empty means any app, and an unreadable value fails closed | shown |
