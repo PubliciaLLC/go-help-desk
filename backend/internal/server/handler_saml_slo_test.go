@@ -32,8 +32,12 @@ func TestSAMLSLO_LandsOnTheLoginPage(t *testing.T) {
 		"cross-site only": {"Sec-Fetch-Site": "cross-site"},
 	}
 	for _, loaded := range []bool{false, true} {
+		state := "not configured"
+		if loaded {
+			state = "loaded"
+		}
 		for name, hdr := range headers {
-			t.Run(name, func(t *testing.T) {
+			t.Run(state+"/"+name, func(t *testing.T) {
 				h, cleanup := newHarness(t)
 				defer cleanup()
 				if loaded {

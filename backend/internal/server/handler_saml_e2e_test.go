@@ -322,6 +322,8 @@ func TestSAMLACS_DeletesTheTrackingCookieItSet(t *testing.T) {
 	require.Less(t, gone.MaxAge, 0)
 	require.Equal(t, tracking.Domain, gone.Domain)
 	require.Equal(t, tracking.Path, gone.Path)
+	require.Equal(t, tracking.Secure, gone.Secure)
+	require.Equal(t, tracking.SameSite, gone.SameSite)
 }
 
 // A refusal is logged at the boundary with its reason, and never with the
