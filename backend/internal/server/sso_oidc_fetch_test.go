@@ -32,7 +32,6 @@ func TestInitOIDC_DoesNotFollowAnHTTPSToHTTPRedirect(t *testing.T) {
 		http.Redirect(w, r, plain.URL+r.URL.Path, http.StatusFound)
 	}))
 	t.Cleanup(front.Close)
-	trustTLS(t, front)
 
 	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
 		Enabled: true, IssuerURL: front.URL, ClientID: "c", ClientSecret: "s",

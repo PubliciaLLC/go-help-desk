@@ -89,7 +89,7 @@ func newFakeOIDC(t *testing.T) *fakeOIDC {
 }
 
 // newFakeOIDCTLS is an https identity provider, which a saved issuer must be.
-// Pair it with trustTLS: the app's discovery client uses http.DefaultTransport.
+// The harness's OIDC client trusts its certificate.
 func newFakeOIDCTLS(t *testing.T) *fakeOIDC {
 	t.Helper()
 	return newFakeOIDCOn(t, httptest.NewTLSServer)

@@ -2,8 +2,6 @@ package server_test
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -47,27 +45,12 @@ const (
 	logReasonMax = 200
 )
 
-// trustTLS makes the app's outbound IdP client trust idp's certificate for the
-// length of the test. Discovery and the key set go through http.DefaultTransport
-// (cappedTransport), so a test over TLS swaps it. S3 gives OIDCConfig a client
-// to inject, as SAMLConfig has, and this helper goes away.
-func trustTLS(t *testing.T, srv *httptest.Server) {
-	t.Helper()
-	pool := x509.NewCertPool()
-	pool.AddCert(srv.Certificate())
-	prev := http.DefaultTransport
-	tr := prev.(*http.Transport).Clone()
-	tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
-	http.DefaultTransport = tr
-	t.Cleanup(func() { http.DefaultTransport = prev })
-}
-
-// tlsIdP is an https identity provider the app trusts.
+// tlsIdP is an https identity provider the app trusts: the test harness gives
+// every OIDC fetch a client that trusts the certificate all httptest TLS servers
+// share (Server.SetOIDCHTTPClientForTest).
 func tlsIdP(t *testing.T) *fakeOIDC {
 	t.Helper()
-	idp := newFakeOIDCTLS(t)
-	trustTLS(t, idp.srv)
-	return idp
+	return newFakeOIDCTLS(t)
 }
 
 func putOIDC(t *testing.T, sess *session, issuer string, enabled bool) (*http.Response, []byte) {
@@ -464,7 +447,6 @@ func TestSaveOIDCConfig_DoesNotFollowAnHTTPSToHTTPRedirect(t *testing.T) {
 		http.Redirect(w, r, plain.URL+r.URL.Path, http.StatusFound)
 	}))
 	t.Cleanup(front.Close)
-	trustTLS(t, front)
 
 	res, body := putOIDC(t, sess, front.URL, true)
 	require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)

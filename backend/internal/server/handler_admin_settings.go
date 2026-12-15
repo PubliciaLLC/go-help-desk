@@ -918,6 +918,11 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	// field-completeness kind rather than a real construction attempt.
 	warning, err := s.ssoSettingsWarning(r.Context(), body)
 	if err != nil {
+		var refusal ssoRefusal
+		if errors.As(err, &refusal) {
+			Error(w, http.StatusBadRequest, refusal.code, refusal.msg)
+			return
+		}
 		handleError(w, err)
 		return
 	}
@@ -1209,9 +1214,13 @@ func (s *Server) ssoSettingsWarning(ctx context.Context, body map[string]json.Ra
 			return "", err
 		}
 	}
+	storedIssuer := cfg.IssuerURL
 	if raw, ok := body[admin.KeyOIDCIssuerURL]; ok {
 		if err := unmarshalSetting(raw, "oidc_issuer_url", &cfg.IssuerURL); err != nil {
 			return "", err
+		}
+		if msg := oidcIssuerRefusal("oidc_issuer_url", cfg.IssuerURL, storedIssuer); msg != "" {
+			return "", ssoRefusal{code: codeInvalidURL, msg: msg}
 		}
 	}
 	if raw, ok := body[admin.KeyOIDCClientID]; ok {
@@ -1232,6 +1241,17 @@ func (s *Server) ssoSettingsWarning(ctx context.Context, body map[string]json.Ra
 	// errIncompleteOIDCConfig's own comment.
 	if cfg.Enabled && !oidcConfigComplete(cfg) {
 		return "", errIncompleteOIDCConfig
+	}
+
+	// An OIDC configuration this body leaves enabled must load, as on PUT
+	// /admin/oidc: the provider is built from the merged candidate before
+	// anything is written, so a refusal takes the whole body down with it and the
+	// running provider is left alone. Switching it off needs no discovery.
+	if touchesOIDC && cfg.Enabled {
+		if _, _, _, buildErr := s.buildOIDCProvider(ctx, cfg); buildErr != nil {
+			slog.WarnContext(ctx, "OIDC settings refused: the provider could not be loaded", "error", buildErr)
+			return "", ssoRefusal{code: codeInvalidOIDCConfig, msg: oidcLoadRefusalMessage("oidc_issuer_url")}
+		}
 	}
 
 	warning, err := s.refuseIfOrphaning(ctx, samlFieldsLookConfigured(c), oidcFieldsLookConfigured(cfg))
@@ -1457,6 +1477,19 @@ type securityWarnings struct {
 	// (new_certificate, with each one's fingerprint and expiry). The last two
 	// need an administrator to re-save the SAML settings. Absent otherwise.
 	SAMLMetadataRefresh *samlRefreshStatus `json:"saml_metadata_refresh,omitempty"`
+
+	// OIDCIssuerHTTP is set while OIDC is enabled and its stored issuer is not
+	// https (problem http_url): a 1.2 install's, which keeps loading but sends
+	// the discovery document, the client secret and the sign-in code in the
+	// clear. A save of a new issuer is refused unless it is https. Absent
+	// otherwise.
+	OIDCIssuerHTTP *oidcIssuerStatus `json:"oidc_issuer_http,omitempty"`
+
+	// OIDCRedirectURLDiffers is set while OIDC is enabled and a stored redirect
+	// URL is not the one BASE_URL gives: after the instance moved, a stored one
+	// keeps sending people back to the old address. Absent when none is stored
+	// (the default follows BASE_URL) or it matches.
+	OIDCRedirectURLDiffers *oidcRedirectStatus `json:"oidc_redirect_url_differs,omitempty"`
 
 	// SAMLRequiredNotLoaded is set while saml_enabled ("Require SAML for staff
 	// and users") is on and SAML is not loaded: every staff and user password
@@ -1744,6 +1777,8 @@ func (s *Server) handleGetSecurityWarnings(w http.ResponseWriter, r *http.Reques
 		Update:                    update,
 		SAMLIdPCertificate:        s.samlIdPCertificateWarning(),
 		SAMLMetadataRefresh:       s.samlMetadataRefreshWarning(r.Context()),
+		OIDCIssuerHTTP:            s.oidcIssuerWarning(r.Context()),
+		OIDCRedirectURLDiffers:    s.oidcRedirectWarning(r.Context()),
 		SAMLRequiredNotLoaded:     s.samlRequiredNotLoadedWarning(r.Context()),
 		ReopenTarget:              reopen,
 		InsecureSecrets:           s.cfg.InsecureSecrets(),

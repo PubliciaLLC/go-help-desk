@@ -627,8 +627,10 @@ func run() error {
 				return
 			case <-t.C:
 				// First, so a failing session sweep below (which continues)
-				// cannot starve it. Bounded by the metadata fetch timeout.
-				srv.RefreshSAML(sweepCtx)
+				// cannot starve it. SAML's metadata refresh, then OIDC's retry
+				// while its provider is not loaded. Each bounded by its fetch
+				// timeout.
+				srv.RefreshSSO(sweepCtx)
 				// Before the session sweep, whose failure continues the loop:
 				// a closed ticket collects a guest token per mail sent on it
 				// and nothing else deletes the expired ones (#625).

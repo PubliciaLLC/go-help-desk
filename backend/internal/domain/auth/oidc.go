@@ -6,9 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -37,6 +37,12 @@ type OIDCConfig struct {
 	ClientSecret string
 
 	RedirectURL string
+
+	// HTTPClient supplies the TLS roots for every fetch from the provider
+	// (discovery, the key set, the token exchange). Nil means the default
+	// transport. Tests give one that trusts their TLS server; see idpClient for
+	// what is added to it.
+	HTTPClient *http.Client
 }
 
 // OIDCProvider represents an initialized OIDC authorization provider.
@@ -51,6 +57,9 @@ type OIDCProvider struct {
 	// fetchTimeout bounds the token exchange; zero means oidcFetchTimeout.
 	// A field so a test can shorten it, nothing else sets it.
 	fetchTimeout time.Duration
+
+	// httpClient is the config's HTTPClient, for the token exchange.
+	httpClient *http.Client
 }
 
 func (p *OIDCProvider) exchangeTimeout() time.Duration {
@@ -200,40 +209,6 @@ const oidcFetchTimeout = 15 * time.Second
 // few KiB; the token response is capped at 1 MiB by golang.org/x/oauth2.
 const oidcMaxResponseBytes = 1 << 20
 
-var errOIDCResponseTooLarge = errors.New("OIDC response is larger than 1 MiB")
-
-// cappedTransport hands back response bodies that fail once more than max
-// bytes are read. go-oidc reads discovery and the key set with io.ReadAll, so
-// the client it is given is the only place a bound can go.
-type cappedTransport struct{ max int64 }
-
-func (t cappedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	resp, err := http.DefaultTransport.RoundTrip(req)
-	if err != nil {
-		return nil, err
-	}
-	resp.Body = &cappedBody{ReadCloser: resp.Body, left: t.max}
-	return resp, nil
-}
-
-// cappedBody reads at most left bytes; one more byte is an error.
-type cappedBody struct {
-	io.ReadCloser
-	left int64
-}
-
-func (b *cappedBody) Read(p []byte) (int, error) {
-	if int64(len(p)) > b.left+1 {
-		p = p[:b.left+1]
-	}
-	n, err := b.ReadCloser.Read(p)
-	b.left -= int64(n)
-	if b.left < 0 {
-		return n, errOIDCResponseTooLarge
-	}
-	return n, err
-}
-
 // NewOIDCProvider initializes an OIDC provider using discovery.
 func NewOIDCProvider(
 	ctx context.Context,
@@ -243,16 +218,14 @@ func NewOIDCProvider(
 	// go-oidc uses http.DefaultClient unless one is in the context: no timeout
 	// at all. Discovery runs synchronously at startup, so a tarpit issuer hung
 	// the boot indefinitely. This context reaches discovery and the key set
-	// only; Exchange puts the same bound on its own.
+	// only; Exchange builds its own client the same way.
 	//
-	// Not address-guarded, for the same reason as the SAML metadata fetch: a
-	// self-hosted IdP on a private network is a normal topology and refusing it
-	// would break working installs. The same client reads the discovery document
-	// and, later, the key set, so it also caps the body of each.
-	ctx = oidc.ClientContext(ctx, &http.Client{
-		Timeout:   oidcFetchTimeout,
-		Transport: cappedTransport{max: oidcMaxResponseBytes},
-	})
+	// Not address-guarded, for the same reason as the SAML metadata fetch (see
+	// idpClient). The same client reads the discovery document and, later, the
+	// key set, so it also caps the body of each, and an https issuer is never
+	// redirected to http by either.
+	issuerURL, _ := url.Parse(cfg.IssuerURL)
+	ctx = oidc.ClientContext(ctx, idpClient(cfg.HTTPClient, oidcFetchTimeout, oidcMaxResponseBytes, issuerURL))
 
 	provider, err := oidc.NewProvider(
 		ctx,
@@ -265,6 +238,30 @@ func NewOIDCProvider(
 			cfg.IssuerURL,
 			err,
 		)
+	}
+
+	// The discovery document decides where the code and the client secret go (the
+	// token endpoint), whose ID tokens verify (the key set) and where the person
+	// is sent. An https issuer that names an endpoint that is not https is refused.
+	// An issuer that is not https is a stored legacy one (a save refuses a new
+	// one), and keeps the endpoints its own document names.
+	if issuerURL != nil && issuerURL.Scheme == "https" {
+		var doc struct {
+			JWKSURI string `json:"jwks_uri"`
+		}
+		if err := provider.Claims(&doc); err != nil {
+			return nil, fmt.Errorf("OIDC discovery for issuer %q: reading the discovery document: %w", cfg.IssuerURL, err)
+		}
+		endpoint := provider.Endpoint()
+		for _, e := range []struct{ name, raw string }{
+			{"authorization_endpoint", endpoint.AuthURL},
+			{"token_endpoint", endpoint.TokenURL},
+			{"jwks_uri", doc.JWKSURI},
+		} {
+			if u, err := url.Parse(e.raw); err != nil || u.Scheme != "https" {
+				return nil, fmt.Errorf("OIDC discovery for issuer %q: %s is not an https URL: an https issuer must name https endpoints", cfg.IssuerURL, e.name)
+			}
+		}
 	}
 
 	verifier := provider.Verifier(
@@ -293,6 +290,8 @@ func NewOIDCProvider(
 		Config:   oauthCfg,
 		Verifier: verifier,
 		Issuer:   cfg.IssuerURL,
+
+		httpClient: cfg.HTTPClient,
 	}, nil
 }
 
@@ -367,8 +366,11 @@ func (p *OIDCProvider) Exchange(
 
 	// The client rides on the context: oauth2 takes it from there, and with
 	// none it uses http.DefaultClient, which waits forever. Set here rather
-	// than at the call so no caller can forget it.
-	ctx = oidc.ClientContext(ctx, &http.Client{Timeout: p.exchangeTimeout()})
+	// than at the call so no caller can forget it. It is the discovery client's
+	// kind: the code and the client secret go only to an https token endpoint
+	// that stays https.
+	tokenURL, _ := url.Parse(p.Config.Endpoint.TokenURL)
+	ctx = oidc.ClientContext(ctx, idpClient(p.httpClient, p.exchangeTimeout(), oidcMaxResponseBytes, tokenURL))
 
 	return p.Config.Exchange(
 		ctx,
