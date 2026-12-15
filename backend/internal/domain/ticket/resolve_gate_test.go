@@ -48,11 +48,11 @@ func TestResolveGate_UpdateStatusIntoResolvedAndClosedFromOpen(t *testing.T) {
 		{"New to Closed", func(h *harness) ticket.Status { return h.closedStatus }, (*harness).seedOpen, adminActor()},
 		{"Pending to Resolved", func(h *harness) ticket.Status { return h.resolvedStatus },
 			func(h *harness) ticket.Ticket {
-			tk := h.seedOpen()
-			tk.StatusID = h.pendingStatus.ID
-			h.store.seed(tk)
-			return tk
-		}, staffActor()},
+				tk := h.seedOpen()
+				tk.StatusID = h.pendingStatus.ID
+				h.store.seed(tk)
+				return tk
+			}, staffActor()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)

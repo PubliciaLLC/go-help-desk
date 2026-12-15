@@ -70,6 +70,10 @@ type FormField struct {
 	RequiredOnNew bool      `json:"required_on_new"`
 	// VisibleToGuests is nil (absent) for everyone but staff.
 	VisibleToGuests *bool `json:"visible_to_guests,omitempty"`
+	// RequiredToResolve is nil (absent) for everyone but staff (#603): what a
+	// ticket needs before it is resolved is the staff's business, and a requester
+	// never moves a ticket there.
+	RequiredToResolve *bool `json:"required_to_resolve,omitempty"`
 }
 
 func formFieldOf(a Assignment, staff bool) FormField {
@@ -78,7 +82,7 @@ func formFieldOf(a Assignment, staff bool) FormField {
 		VisibleOnNew: a.VisibleOnNew, RequiredOnNew: a.RequiredOnNew,
 	}
 	if staff {
-		f.SortOrder, f.VisibleToGuests = &a.SortOrder, &a.VisibleToGuests
+		f.SortOrder, f.VisibleToGuests, f.RequiredToResolve = &a.SortOrder, &a.VisibleToGuests, &a.RequiredToResolve
 	} else if a.FieldDef != nil && a.FieldDef.LockedOnceResolved {
 		// Who may change a value after the ticket is resolved is the administrator's
 		// business (#603): a copy of the definition without it, so the stored one,

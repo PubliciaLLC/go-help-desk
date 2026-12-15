@@ -697,6 +697,17 @@ func New(
 				"ticket_id", to.ID, "original_id", from.ID, "values_left_out", len(warnings))
 		}
 	})
+	// A ticket cannot be resolved by a person while a field its place requires to
+	// resolve is empty (#603). One narrow function across the package boundary, as
+	// the copy above: REST, MCP and Resolve all reach the ticket service, so it is
+	// wired once, here. The refusal is the field rules' own words, a 400.
+	if customFields != nil {
+		tickets.SetResolveGate(func(ctx context.Context, t ticket.Ticket) error {
+			return customFields.CheckToResolve(ctx, customfield.Facts{
+				TicketID: t.ID, CategoryID: t.CategoryID, TypeID: t.TypeID, ItemID: t.ItemID,
+			})
+		})
+	}
 	tickets.SetUserEmailLookup(func(ctx context.Context, id uuid.UUID) (string, error) {
 		u, err := users.GetByID(ctx, id)
 		if err != nil {

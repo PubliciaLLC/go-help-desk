@@ -64,14 +64,14 @@ func TestRequiredToResolve_REST(t *testing.T) {
 		require.Equal(t, ticket.StatusNameNew, statusNow())
 	})
 
-	t.Run("PATCH into Resolved is refused as a whole, a priority in the same request not applied", func(t *testing.T) {
-		res := h.do(t, http.MethodPatch, tkPath, map[string]any{"status_id": resolved, "priority": "critical"})
+	t.Run("PATCH into Resolved is refused as a whole, an assignment in the same request not applied", func(t *testing.T) {
+		res := h.do(t, http.MethodPatch, tkPath, map[string]any{"status_id": resolved, "assignee_user_id": h.staffID})
 		b := readAll(t, res)
 		require.Equal(t, http.StatusBadRequest, res.StatusCode, string(b))
 		require.Contains(t, string(b), "GATE-NAME-4c2")
 		got, err := h.ticketSvc.GetByID(context.Background(), f.tk.ID)
 		require.NoError(t, err)
-		require.Equal(t, f.tk.Priority, got.Priority)
+		require.Nil(t, got.AssigneeUserID, "the assignment in the same request was not applied")
 		require.Equal(t, ticket.StatusNameNew, statusNow())
 	})
 

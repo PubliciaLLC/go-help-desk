@@ -129,6 +129,12 @@ type Assignment struct {
 	RequiredOnNew bool      `json:"required_on_new"`
 	// VisibleToGuests offers the field on the guest form. See GuestFields.
 	VisibleToGuests bool `json:"visible_to_guests"`
+	// RequiredToResolve holds a ticket filed under this place back from being
+	// resolved while the field holds no value (#603; see MissingToResolve). The
+	// place's setting, as RequiredOnNew is, and independent of the form: a field not
+	// shown on the new-ticket form can still be required to resolve. Sent on the
+	// admin routes; a form row carries it for staff only (FormField).
+	RequiredToResolve bool `json:"required_to_resolve"`
 }
 
 // PlaceNode is one level of a Placement's path.

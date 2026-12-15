@@ -87,14 +87,15 @@ type Category struct {
 }
 
 type CustomFieldAssignment struct {
-	ID              uuid.UUID `json:"id"`
-	FieldDefID      uuid.UUID `json:"field_def_id"`
-	ScopeType       string    `json:"scope_type"`
-	ScopeID         uuid.UUID `json:"scope_id"`
-	SortOrder       int32     `json:"sort_order"`
-	VisibleOnNew    bool      `json:"visible_on_new"`
-	RequiredOnNew   bool      `json:"required_on_new"`
-	VisibleToGuests bool      `json:"visible_to_guests"`
+	ID                uuid.UUID `json:"id"`
+	FieldDefID        uuid.UUID `json:"field_def_id"`
+	ScopeType         string    `json:"scope_type"`
+	ScopeID           uuid.UUID `json:"scope_id"`
+	SortOrder         int32     `json:"sort_order"`
+	VisibleOnNew      bool      `json:"visible_on_new"`
+	RequiredOnNew     bool      `json:"required_on_new"`
+	VisibleToGuests   bool      `json:"visible_to_guests"`
+	RequiredToResolve bool      `json:"required_to_resolve"`
 }
 
 type CustomFieldDef struct {

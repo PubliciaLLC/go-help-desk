@@ -216,6 +216,12 @@ func withGuests(keys map[string]any, a Assignment) map[string]any {
 	if a.VisibleToGuests {
 		keys["visible_to_guests"] = true
 	}
+	if a.RequiredToResolve {
+		// Same shape and the same reason (#603): only where it is true, so every
+		// entry for a place that does not gate a resolve, and every one recorded
+		// before the setting existed, reads as it did.
+		keys["required_to_resolve"] = true
+	}
 	return keys
 }
 
@@ -225,12 +231,16 @@ func entryAttached(actor *uuid.UUID, info AssignmentInfo, a Assignment) audit.En
 
 func entriesForAttachmentChange(actor *uuid.UUID, info AssignmentInfo, before, after Assignment) []audit.Entry {
 	if before.VisibleOnNew == after.VisibleOnNew && before.RequiredOnNew == after.RequiredOnNew &&
-		before.SortOrder == after.SortOrder && before.VisibleToGuests == after.VisibleToGuests {
+		before.SortOrder == after.SortOrder && before.VisibleToGuests == after.VisibleToGuests &&
+		before.RequiredToResolve == after.RequiredToResolve {
 		return nil
 	}
 	b, a := withGuests(attachmentKeys(info, before), before), withGuests(attachmentKeys(info, after), after)
 	if before.VisibleToGuests != after.VisibleToGuests {
 		b["visible_to_guests"], a["visible_to_guests"] = before.VisibleToGuests, after.VisibleToGuests
+	}
+	if before.RequiredToResolve != after.RequiredToResolve {
+		b["required_to_resolve"], a["required_to_resolve"] = before.RequiredToResolve, after.RequiredToResolve
 	}
 	b["sort_order"], a["sort_order"] = before.SortOrder, after.SortOrder
 	return []audit.Entry{newEntry(actor, after.FieldDefID, "custom_field_attachment_changed", b, a)}

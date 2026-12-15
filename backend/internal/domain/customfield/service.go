@@ -982,6 +982,69 @@ func (s *Service) CheckRequired(ctx context.Context, categoryID uuid.UUID, typeI
 	return checkRequired(fields, raw, false)
 }
 
+// MissingToResolve is the names of the fields a ticket must hold before a person
+// may move it from an open status into Resolved or Closed (#603): every active
+// field whose most specific place on the ticket's classification says
+// required_to_resolve, and that holds no value (empty or spaces). Names come in
+// the order the form lists the fields (category, type, item). A field the
+// classification does not attach is not required, whatever the ticket holds of
+// it; a staff-only or locked one counts, because this is not a requester's form.
+// Which moves are held to it is the ticket service's to say, not this package's.
+func (s *Service) MissingToResolve(ctx context.Context, t Facts) ([]string, error) {
+	fields, err := s.ResolveFieldsForCTI(ctx, t.CategoryID, t.TypeID, t.ItemID)
+	if err != nil {
+		return nil, fmt.Errorf("resolving the ticket's fields: %w", err)
+	}
+	var required []Assignment
+	for _, a := range fields {
+		if a.RequiredToResolve && a.FieldDef != nil && a.FieldDef.Active {
+			required = append(required, a)
+		}
+	}
+	if len(required) == 0 {
+		return nil, nil
+	}
+	held, err := s.store.ListValuesForTicket(ctx, t.TicketID)
+	if err != nil {
+		return nil, fmt.Errorf("reading the ticket's values: %w", err)
+	}
+	filled := make(map[uuid.UUID]bool, len(held))
+	for _, v := range held {
+		if strings.TrimSpace(v.Value) != "" {
+			filled[v.FieldDefID] = true
+		}
+	}
+	var missing []string
+	for _, a := range required {
+		if !filled[a.FieldDefID] {
+			missing = append(missing, a.FieldDef.Name)
+		}
+	}
+	return missing, nil
+}
+
+// CheckToResolve refuses, as a 400, what MissingToResolve finds missing, naming
+// each field. Called before the status change is made, as CheckCreation is before
+// a ticket is: a value cleared between the check and the move lets one ticket
+// through, which is accepted, as it is for the fields required to file.
+func (s *Service) CheckToResolve(ctx context.Context, t Facts) error {
+	missing, err := s.MissingToResolve(ctx, t)
+	if err != nil {
+		return err
+	}
+	switch len(missing) {
+	case 0:
+		return nil
+	case 1:
+		return Invalid(fmt.Sprintf("custom field %q is required to resolve this ticket", missing[0]))
+	}
+	quoted := make([]string, len(missing))
+	for i, n := range missing {
+		quoted[i] = fmt.Sprintf("%q", n)
+	}
+	return Invalid("custom fields are required to resolve this ticket: " + strings.Join(quoted, ", "))
+}
+
 // CheckCreation is CheckRequired for a viewer, that also says whether the
 // classification has a required field. The creation doors need that if the write
 // of the values fails afterwards: a ticket that was to hold a required value and

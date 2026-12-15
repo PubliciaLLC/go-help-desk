@@ -253,14 +253,15 @@ func (s *Store) CreateAssignment(ctx context.Context, a customfield.Assignment, 
 			return err
 		}
 		row, err := q.CreateCustomFieldAssignment(ctx, dbgen.CreateCustomFieldAssignmentParams{
-			ID:              a.ID,
-			FieldDefID:      a.FieldDefID,
-			ScopeType:       string(a.ScopeType),
-			ScopeID:         a.ScopeID,
-			SortOrder:       int32(a.SortOrder),
-			VisibleOnNew:    a.VisibleOnNew,
-			RequiredOnNew:   a.RequiredOnNew,
-			VisibleToGuests: a.VisibleToGuests,
+			ID:                a.ID,
+			FieldDefID:        a.FieldDefID,
+			ScopeType:         string(a.ScopeType),
+			ScopeID:           a.ScopeID,
+			SortOrder:         int32(a.SortOrder),
+			VisibleOnNew:      a.VisibleOnNew,
+			RequiredOnNew:     a.RequiredOnNew,
+			VisibleToGuests:   a.VisibleToGuests,
+			RequiredToResolve: a.RequiredToResolve,
 		})
 		if err != nil {
 			return mapWriteError("creating assignment", err, alreadyAssigned, "field_def_id does not name a field")
@@ -365,15 +366,16 @@ func (s *Store) ListAssignments(ctx context.Context, scopeType customfield.Scope
 			LockedOnceResolved: r.FieldLockedOnceResolved,
 		}
 		out[i] = customfield.Assignment{
-			ID:              r.ID,
-			FieldDefID:      r.FieldDefID,
-			FieldDef:        fd,
-			ScopeType:       customfield.ScopeType(r.ScopeType),
-			ScopeID:         r.ScopeID,
-			SortOrder:       int(r.SortOrder),
-			VisibleOnNew:    r.VisibleOnNew,
-			RequiredOnNew:   r.RequiredOnNew,
-			VisibleToGuests: r.VisibleToGuests,
+			ID:                r.ID,
+			FieldDefID:        r.FieldDefID,
+			FieldDef:          fd,
+			ScopeType:         customfield.ScopeType(r.ScopeType),
+			ScopeID:           r.ScopeID,
+			SortOrder:         int(r.SortOrder),
+			VisibleOnNew:      r.VisibleOnNew,
+			RequiredOnNew:     r.RequiredOnNew,
+			VisibleToGuests:   r.VisibleToGuests,
+			RequiredToResolve: r.RequiredToResolve,
 		}
 	}
 	return out, nil
@@ -389,7 +391,7 @@ func (s *Store) ListPlacements(ctx context.Context, fieldDefID uuid.UUID) ([]cus
 		p := customfield.Placement{
 			Assignment: customfield.Assignment{
 				ID: r.ID, FieldDefID: r.FieldDefID, ScopeType: customfield.ScopeType(r.ScopeType), ScopeID: r.ScopeID,
-				SortOrder: int(r.SortOrder), VisibleOnNew: r.VisibleOnNew, RequiredOnNew: r.RequiredOnNew, VisibleToGuests: r.VisibleToGuests,
+				SortOrder: int(r.SortOrder), VisibleOnNew: r.VisibleOnNew, RequiredOnNew: r.RequiredOnNew, VisibleToGuests: r.VisibleToGuests, RequiredToResolve: r.RequiredToResolve,
 			},
 			Category: customfield.PlaceNode{ID: r.CategoryID, Name: r.CategoryName, Active: r.CategoryActive},
 		}
@@ -419,11 +421,12 @@ func (s *Store) UpdateAssignment(ctx context.Context, a customfield.Assignment, 
 			return err
 		}
 		if err := q.UpdateCustomFieldAssignment(ctx, dbgen.UpdateCustomFieldAssignmentParams{
-			ID:              a.ID,
-			SortOrder:       int32(a.SortOrder),
-			VisibleOnNew:    a.VisibleOnNew,
-			RequiredOnNew:   a.RequiredOnNew,
-			VisibleToGuests: a.VisibleToGuests,
+			ID:                a.ID,
+			SortOrder:         int32(a.SortOrder),
+			VisibleOnNew:      a.VisibleOnNew,
+			RequiredOnNew:     a.RequiredOnNew,
+			VisibleToGuests:   a.VisibleToGuests,
+			RequiredToResolve: a.RequiredToResolve,
 		}); err != nil {
 			return fmt.Errorf("updating assignment %s: %w", a.ID, err)
 		}
@@ -717,7 +720,8 @@ func assignmentFromRow(r dbgen.CustomFieldAssignment) customfield.Assignment {
 		VisibleOnNew:  r.VisibleOnNew,
 		RequiredOnNew: r.RequiredOnNew,
 
-		VisibleToGuests: r.VisibleToGuests,
+		VisibleToGuests:   r.VisibleToGuests,
+		RequiredToResolve: r.RequiredToResolve,
 	}
 }
 

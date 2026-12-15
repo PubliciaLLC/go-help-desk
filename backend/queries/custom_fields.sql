@@ -97,8 +97,8 @@ GROUP BY value;
 -- ── Assignments ───────────────────────────────────────────────────────────────
 
 -- name: CreateCustomFieldAssignment :one
-INSERT INTO custom_field_assignments (id, field_def_id, scope_type, scope_id, sort_order, visible_on_new, required_on_new, visible_to_guests)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO custom_field_assignments (id, field_def_id, scope_type, scope_id, sort_order, visible_on_new, required_on_new, visible_to_guests, required_to_resolve)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 RETURNING *;
 
 -- name: ListAssignmentsForScope :many
@@ -111,6 +111,7 @@ SELECT
     a.visible_on_new,
     a.required_on_new,
     a.visible_to_guests,
+    a.required_to_resolve,
     d.name       AS field_name,
     d.field_type AS field_type,
     d.options    AS field_options,
@@ -140,6 +141,7 @@ SELECT
     a.visible_on_new,
     a.required_on_new,
     a.visible_to_guests,
+    a.required_to_resolve,
     c.id     AS category_id,
     c.name   AS category_name,
     c.active AS category_active,
@@ -191,7 +193,7 @@ SELECT * FROM custom_field_assignments WHERE id = $1 FOR UPDATE;
 
 -- name: UpdateCustomFieldAssignment :exec
 UPDATE custom_field_assignments
-SET sort_order = $2, visible_on_new = $3, required_on_new = $4, visible_to_guests = $5
+SET sort_order = $2, visible_on_new = $3, required_on_new = $4, visible_to_guests = $5, required_to_resolve = $6
 WHERE id = $1;
 
 -- name: DeleteCustomFieldAssignment :execrows

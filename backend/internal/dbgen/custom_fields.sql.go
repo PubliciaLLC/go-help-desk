@@ -75,20 +75,21 @@ func (q *Queries) CountCustomFieldValuesByValue(ctx context.Context, fieldDefID 
 
 const createCustomFieldAssignment = `-- name: CreateCustomFieldAssignment :one
 
-INSERT INTO custom_field_assignments (id, field_def_id, scope_type, scope_id, sort_order, visible_on_new, required_on_new, visible_to_guests)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-RETURNING id, field_def_id, scope_type, scope_id, sort_order, visible_on_new, required_on_new, visible_to_guests
+INSERT INTO custom_field_assignments (id, field_def_id, scope_type, scope_id, sort_order, visible_on_new, required_on_new, visible_to_guests, required_to_resolve)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+RETURNING id, field_def_id, scope_type, scope_id, sort_order, visible_on_new, required_on_new, visible_to_guests, required_to_resolve
 `
 
 type CreateCustomFieldAssignmentParams struct {
-	ID              uuid.UUID `json:"id"`
-	FieldDefID      uuid.UUID `json:"field_def_id"`
-	ScopeType       string    `json:"scope_type"`
-	ScopeID         uuid.UUID `json:"scope_id"`
-	SortOrder       int32     `json:"sort_order"`
-	VisibleOnNew    bool      `json:"visible_on_new"`
-	RequiredOnNew   bool      `json:"required_on_new"`
-	VisibleToGuests bool      `json:"visible_to_guests"`
+	ID                uuid.UUID `json:"id"`
+	FieldDefID        uuid.UUID `json:"field_def_id"`
+	ScopeType         string    `json:"scope_type"`
+	ScopeID           uuid.UUID `json:"scope_id"`
+	SortOrder         int32     `json:"sort_order"`
+	VisibleOnNew      bool      `json:"visible_on_new"`
+	RequiredOnNew     bool      `json:"required_on_new"`
+	VisibleToGuests   bool      `json:"visible_to_guests"`
+	RequiredToResolve bool      `json:"required_to_resolve"`
 }
 
 // ── Assignments ───────────────────────────────────────────────────────────────
@@ -102,6 +103,7 @@ func (q *Queries) CreateCustomFieldAssignment(ctx context.Context, arg CreateCus
 		arg.VisibleOnNew,
 		arg.RequiredOnNew,
 		arg.VisibleToGuests,
+		arg.RequiredToResolve,
 	)
 	var i CustomFieldAssignment
 	err := row.Scan(
@@ -113,6 +115,7 @@ func (q *Queries) CreateCustomFieldAssignment(ctx context.Context, arg CreateCus
 		&i.VisibleOnNew,
 		&i.RequiredOnNew,
 		&i.VisibleToGuests,
+		&i.RequiredToResolve,
 	)
 	return i, err
 }
@@ -247,7 +250,7 @@ func (q *Queries) GetAssignmentScopePath(ctx context.Context, arg GetAssignmentS
 }
 
 const getCustomFieldAssignment = `-- name: GetCustomFieldAssignment :one
-SELECT id, field_def_id, scope_type, scope_id, sort_order, visible_on_new, required_on_new, visible_to_guests FROM custom_field_assignments WHERE id = $1
+SELECT id, field_def_id, scope_type, scope_id, sort_order, visible_on_new, required_on_new, visible_to_guests, required_to_resolve FROM custom_field_assignments WHERE id = $1
 `
 
 func (q *Queries) GetCustomFieldAssignment(ctx context.Context, id uuid.UUID) (CustomFieldAssignment, error) {
@@ -262,12 +265,13 @@ func (q *Queries) GetCustomFieldAssignment(ctx context.Context, id uuid.UUID) (C
 		&i.VisibleOnNew,
 		&i.RequiredOnNew,
 		&i.VisibleToGuests,
+		&i.RequiredToResolve,
 	)
 	return i, err
 }
 
 const getCustomFieldAssignmentForUpdate = `-- name: GetCustomFieldAssignmentForUpdate :one
-SELECT id, field_def_id, scope_type, scope_id, sort_order, visible_on_new, required_on_new, visible_to_guests FROM custom_field_assignments WHERE id = $1 FOR UPDATE
+SELECT id, field_def_id, scope_type, scope_id, sort_order, visible_on_new, required_on_new, visible_to_guests, required_to_resolve FROM custom_field_assignments WHERE id = $1 FOR UPDATE
 `
 
 // Locked, so the audit entry's "before" is the row this transaction then writes.
@@ -283,6 +287,7 @@ func (q *Queries) GetCustomFieldAssignmentForUpdate(ctx context.Context, id uuid
 		&i.VisibleOnNew,
 		&i.RequiredOnNew,
 		&i.VisibleToGuests,
+		&i.RequiredToResolve,
 	)
 	return i, err
 }
@@ -349,6 +354,7 @@ SELECT
     a.visible_on_new,
     a.required_on_new,
     a.visible_to_guests,
+    a.required_to_resolve,
     c.id     AS category_id,
     c.name   AS category_name,
     c.active AS category_active,
@@ -369,23 +375,24 @@ ORDER BY c.sort_order, c.name, c.id,
 `
 
 type ListAssignmentsForFieldDefRow struct {
-	ID              uuid.UUID      `json:"id"`
-	FieldDefID      uuid.UUID      `json:"field_def_id"`
-	ScopeType       string         `json:"scope_type"`
-	ScopeID         uuid.UUID      `json:"scope_id"`
-	SortOrder       int32          `json:"sort_order"`
-	VisibleOnNew    bool           `json:"visible_on_new"`
-	RequiredOnNew   bool           `json:"required_on_new"`
-	VisibleToGuests bool           `json:"visible_to_guests"`
-	CategoryID      uuid.UUID      `json:"category_id"`
-	CategoryName    string         `json:"category_name"`
-	CategoryActive  bool           `json:"category_active"`
-	TypeID          uuid.NullUUID  `json:"type_id"`
-	TypeName        sql.NullString `json:"type_name"`
-	TypeActive      sql.NullBool   `json:"type_active"`
-	ItemID          uuid.NullUUID  `json:"item_id"`
-	ItemName        sql.NullString `json:"item_name"`
-	ItemActive      sql.NullBool   `json:"item_active"`
+	ID                uuid.UUID      `json:"id"`
+	FieldDefID        uuid.UUID      `json:"field_def_id"`
+	ScopeType         string         `json:"scope_type"`
+	ScopeID           uuid.UUID      `json:"scope_id"`
+	SortOrder         int32          `json:"sort_order"`
+	VisibleOnNew      bool           `json:"visible_on_new"`
+	RequiredOnNew     bool           `json:"required_on_new"`
+	VisibleToGuests   bool           `json:"visible_to_guests"`
+	RequiredToResolve bool           `json:"required_to_resolve"`
+	CategoryID        uuid.UUID      `json:"category_id"`
+	CategoryName      string         `json:"category_name"`
+	CategoryActive    bool           `json:"category_active"`
+	TypeID            uuid.NullUUID  `json:"type_id"`
+	TypeName          sql.NullString `json:"type_name"`
+	TypeActive        sql.NullBool   `json:"type_active"`
+	ItemID            uuid.NullUUID  `json:"item_id"`
+	ItemName          sql.NullString `json:"item_name"`
+	ItemActive        sql.NullBool   `json:"item_active"`
 }
 
 // Where a field is attached, in tree order: category by number and name, and
@@ -411,6 +418,7 @@ func (q *Queries) ListAssignmentsForFieldDef(ctx context.Context, fieldDefID uui
 			&i.VisibleOnNew,
 			&i.RequiredOnNew,
 			&i.VisibleToGuests,
+			&i.RequiredToResolve,
 			&i.CategoryID,
 			&i.CategoryName,
 			&i.CategoryActive,
@@ -444,6 +452,7 @@ SELECT
     a.visible_on_new,
     a.required_on_new,
     a.visible_to_guests,
+    a.required_to_resolve,
     d.name       AS field_name,
     d.field_type AS field_type,
     d.options    AS field_options,
@@ -473,6 +482,7 @@ type ListAssignmentsForScopeRow struct {
 	VisibleOnNew            bool                  `json:"visible_on_new"`
 	RequiredOnNew           bool                  `json:"required_on_new"`
 	VisibleToGuests         bool                  `json:"visible_to_guests"`
+	RequiredToResolve       bool                  `json:"required_to_resolve"`
 	FieldName               string                `json:"field_name"`
 	FieldType               string                `json:"field_type"`
 	FieldOptions            pqtype.NullRawMessage `json:"field_options"`
@@ -502,6 +512,7 @@ func (q *Queries) ListAssignmentsForScope(ctx context.Context, arg ListAssignmen
 			&i.VisibleOnNew,
 			&i.RequiredOnNew,
 			&i.VisibleToGuests,
+			&i.RequiredToResolve,
 			&i.FieldName,
 			&i.FieldType,
 			&i.FieldOptions,
@@ -810,16 +821,17 @@ func (q *Queries) ReorderCustomFieldDefs(ctx context.Context, ids []uuid.UUID) e
 
 const updateCustomFieldAssignment = `-- name: UpdateCustomFieldAssignment :exec
 UPDATE custom_field_assignments
-SET sort_order = $2, visible_on_new = $3, required_on_new = $4, visible_to_guests = $5
+SET sort_order = $2, visible_on_new = $3, required_on_new = $4, visible_to_guests = $5, required_to_resolve = $6
 WHERE id = $1
 `
 
 type UpdateCustomFieldAssignmentParams struct {
-	ID              uuid.UUID `json:"id"`
-	SortOrder       int32     `json:"sort_order"`
-	VisibleOnNew    bool      `json:"visible_on_new"`
-	RequiredOnNew   bool      `json:"required_on_new"`
-	VisibleToGuests bool      `json:"visible_to_guests"`
+	ID                uuid.UUID `json:"id"`
+	SortOrder         int32     `json:"sort_order"`
+	VisibleOnNew      bool      `json:"visible_on_new"`
+	RequiredOnNew     bool      `json:"required_on_new"`
+	VisibleToGuests   bool      `json:"visible_to_guests"`
+	RequiredToResolve bool      `json:"required_to_resolve"`
 }
 
 func (q *Queries) UpdateCustomFieldAssignment(ctx context.Context, arg UpdateCustomFieldAssignmentParams) error {
@@ -829,6 +841,7 @@ func (q *Queries) UpdateCustomFieldAssignment(ctx context.Context, arg UpdateCus
 		arg.VisibleOnNew,
 		arg.RequiredOnNew,
 		arg.VisibleToGuests,
+		arg.RequiredToResolve,
 	)
 	return err
 }

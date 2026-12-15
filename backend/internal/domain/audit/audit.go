@@ -333,6 +333,8 @@ var shownKeys = map[string]bool{
 	"staffonly": true,
 	// Whether a field is locked to administrators once its ticket is resolved (#603): a flag.
 	"lockedonceresolved": true,
+	// Whether a place holds back the resolving of a ticket until the field has a value (#603): a flag.
+	"requiredtoresolve": true,
 	// Then free text: the field's name, an option's text and the path of the
 	// category, type or item a field is attached to ("Hardware › Laptop"). An
 	// administrator wrote all three and none of them can hold ticket content;
