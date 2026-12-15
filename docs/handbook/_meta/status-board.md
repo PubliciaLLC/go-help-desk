@@ -23,7 +23,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[moc-architecture]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[request-lifecycle]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[runtime-and-processes]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[system-context]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[system-context]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[transactions-and-atomic]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[data-attachments]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[data-audit]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
@@ -33,11 +33,11 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[data-identity-and-sessions]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[data-instance-and-misc]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[data-mcp-connections]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[data-notifications]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[data-notifications]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[data-sla]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[data-tickets]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[erd-overview]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[migration-history]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[migration-history]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[moc-data-model]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[schema-conventions]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[search-and-indexes]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
@@ -72,7 +72,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[canned-responses]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[email-templates]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[notifications-and-email]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[webhooks]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[webhooks]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[moc-features]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[appearance-dark-mode]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[audit]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |

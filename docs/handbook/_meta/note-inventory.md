@@ -53,7 +53,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | glossary |  | moc-overview | A4 | Haiku | glossary | draft |
 | product-and-scope | 00-overview | moc-overview | B3 | Opus | note | draft |
 | personas-and-roles | 00-overview | moc-overview | B3 | Opus | note | draft |
-| system-context | 10-architecture | moc-architecture | B1 | Opus | note | draft |
+| system-context | 10-architecture | moc-architecture | B1 | Opus | note | stale |
 | runtime-and-processes | 10-architecture | moc-architecture | B1 | Opus | note | draft |
 | request-lifecycle | 10-architecture | moc-architecture | B1 | Opus | note | draft |
 | layering-and-dependencies | 10-architecture | moc-architecture | B1 | Opus | note | draft |
@@ -64,7 +64,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | background-jobs | 10-architecture | moc-architecture | B2 | Opus | note | draft |
 | erd-overview | 20-data-model | moc-data-model | B4 | Opus | note | draft |
 | schema-conventions | 20-data-model | moc-data-model | B4 | Opus | note | draft |
-| migration-history | 20-data-model | moc-data-model | B4 | Opus | note | draft |
+| migration-history | 20-data-model | moc-data-model | B4 | Opus | note | stale |
 | data-identity-and-sessions | 20-data-model | moc-data-model | C1 | Haiku | table-group | draft |
 | data-credentials | 20-data-model | moc-data-model | C2 | Haiku | table-group | draft |
 | data-mcp-connections | 20-data-model | moc-data-model | C2 | Haiku | table-group | draft |
@@ -73,7 +73,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | data-custom-fields | 20-data-model | moc-data-model | C5 | Haiku | table-group | draft |
 | data-attachments | 20-data-model | moc-data-model | C5 | Haiku | table-group | draft |
 | data-sla | 20-data-model | moc-data-model | C6 | Haiku | table-group | draft |
-| data-notifications | 20-data-model | moc-data-model | C6 | Haiku | table-group | draft |
+| data-notifications | 20-data-model | moc-data-model | C6 | Haiku | table-group | stale |
 | data-audit | 20-data-model | moc-data-model | C7 | Haiku | table-group | draft |
 | data-instance-and-misc | 20-data-model | moc-data-model | C7 | Haiku | table-group | draft |
 | settings-keys | 20-data-model | moc-data-model | C8 | Haiku | note | draft |
@@ -96,7 +96,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | sla-tracking | 30-features/sla | moc-features | D11 | Haiku | chapter | draft |
 | notifications-and-email | 30-features/messaging | moc-features | D12 | Haiku | chapter | draft |
 | email-templates | 30-features/messaging | moc-features | D12 | Haiku | chapter | draft |
-| webhooks | 30-features/messaging | moc-features | D13 | Haiku | chapter | draft |
+| webhooks | 30-features/messaging | moc-features | D13 | Haiku | chapter | stale |
 | canned-responses | 30-features/messaging | moc-features | D14 | Haiku | chapter | draft |
 | plugins-stub | 30-features/platform | moc-features | D14 | Haiku | chapter | draft |
 | attachment-upload-and-storage | 30-features/attachments | moc-features | D15 | Haiku | chapter | draft |
