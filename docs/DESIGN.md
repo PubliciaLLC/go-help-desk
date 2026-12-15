@@ -8428,6 +8428,11 @@ new cases here.
   `ConnectionAuth`, so `BearerAuth` never has to tell the two kinds apart. The
   house error envelope and `allowOrRefuse` stay as they are; the RFC
   6749-shaped error and 429 writer of the OAuth endpoints sits beside them.
+- **Verified as HS256 only.** The token is signed with HS256 and verification
+  accepts that algorithm alone: a token whose header names HS384, HS512, `none`
+  or any other algorithm is refused, even when its signature checks out under
+  the key. Every token the server has issued is HS256, so no issued token is
+  affected.
 - **No failure limit.** Client secrets are 256 random bits compared through
   SHA-256, so guessing is not the threat, and a bucket keyed on the address (or
   on the client id, which anyone can send) would let one caller stop every
