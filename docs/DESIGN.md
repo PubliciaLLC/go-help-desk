@@ -12729,8 +12729,10 @@ reclassifying a ticket never shows a requester what staff wrote.
 - **Widening.** Making a staff-only field visible to requesters again shows them
   every value it holds on every ticket. The page asks first, with the number of
   tickets (`GET /admin/custom-fields/{id}/usage`): "12 tickets hold a value for
-  Root cause. Their requesters, and anyone copied, will see these values." Making
-  a field staff only needs no question.
+  Root cause. Their requesters, and anyone copied, will see these values." When
+  the count could not be loaded the page asks anyway and says "Some tickets may
+  hold a value for Root cause" instead of a number. Making a field staff only
+  needs no question.
 - **Audit.** Changing it is entity `custom_field`, action
   `custom_field_visibility_changed`, `field_name` and `staff_only` on each side;
   a field created staff only says `staff_only: true` in its `custom_field_created`

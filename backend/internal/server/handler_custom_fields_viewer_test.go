@@ -17,9 +17,10 @@ import (
 )
 
 // The viewer rules of custom fields over HTTP (1.3.0, H3; DESIGN, "Custom
-// fields: the UI is the rule"): a requester sees what the page shows, read-only,
-// and never writes a value after creation; staff see and edit all of it, and
-// every change of a value is audited.
+// fields: who sees what"): a requester sees what the page shows them, read-only,
+// and never writes a value after creation; staff see and edit all of it (a field
+// locked once resolved, #603, excepted: see the locked tests), and every change
+// of a value is audited.
 
 type cfViewFixture struct {
 	tree                                 choiceTree

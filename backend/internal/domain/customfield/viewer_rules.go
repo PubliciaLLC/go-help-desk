@@ -12,12 +12,14 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 )
 
-// The viewer's rules for custom fields (DESIGN, "Custom fields: the UI is the
-// rule"; 1.3.0, H3). One owner decision, no flag: a requester (and a CC) sees the
-// definitions of the fields the new-ticket form shows them and the values a
-// ticket holds, read-only, and never writes a value after creation. Staff and
-// administrators see and edit all of it. A guest is offered the fields an
-// administrator chose for guests and sees no value after.
+// The viewer's rules for custom fields (DESIGN, "Custom fields: who sees what";
+// 1.3.0, H3, and #603). One owner decision, no flag: a requester (and a CC) sees
+// the definitions of the fields the new-ticket form shows them that are not
+// staff only, and the values a ticket holds on every field that is not staff
+// only, read-only, and never writes a value after creation. Staff and
+// administrators see and edit all of it, except that a field locked once
+// resolved is an administrator's to change from the first resolve on. A guest is
+// offered the fields an administrator chose for guests and sees no value after.
 //
 // These functions are the one place those rules are; the handlers and MCP call
 // them.

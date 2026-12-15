@@ -318,7 +318,7 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 
 - **000082 `cti_levels_on_upgrade`**: on an upgraded install (a person exists), stores `users_show_items`, `guests_show_types` and `guests_show_items` as on, so requesters keep the Item and guests the type and item lists as 1.2 served them. A fresh install stores nothing (off). A value already saved is kept. The down does nothing.
 
-- **000083 `custom_field_staff_only`**: adds `custom_field_defs.staff_only` (default false; no rewrite). **The down refuses while any field is staff only**, and says so; see *Custom Fields: Staff-Only Fields (#603)* and step 0a of the rollback.
+- **000083 `custom_field_staff_only`**: adds `custom_field_defs.staff_only` (default false; no rewrite). **The down refuses while any field is staff only**, and says so; see *Custom Fields: Staff-Only Fields (#603)* and step 0 of the rollback.
 
 - **000084 `custom_field_locked`**: adds `custom_field_defs.locked_once_resolved` (default false; no rewrite). The down drops it and does not refuse.
 
@@ -1913,16 +1913,23 @@ git checkout v1.3.0
 cd docker
 ```
 
-0. **Unseal the stored secrets, with every replica stopped.** Only needed if any secret is sealed; an install that never stored a secret has none, and the down runs without it. With the 1.3.0 image and `SESSION_SECRET` set to the value in use, run `server unseal-secrets --confirm`. It writes every secret back as plaintext and deletes the check row. It refuses, and lists the values, if any cannot be opened: unsealing part of them would leave a rollback running with silently broken secrets. Without this step the 000078 down refuses, and says so.
-0a. **Clear Who sees it on every staff-only custom field.** Only needed if any field is staff only (Admin → Custom Fields; the 000083 down refuses while one is, and says so). Do it before step 2, not after: the script stops at 000083, and by then 000085 and 000084 have already been rolled back, so the only way on is the backup. Clearing the setting **shows that field's values to requesters on 1.2.0**, on your own hand. If they must stay hidden, delete the values first (on each ticket, or in the database), then clear the setting. Deleting the values alone does not lift the refusal. `rollback.sh` checks for this before it runs anything and stops with the message if a field is still staff only.
-1. **Stop the app and take a backup.** Do not skip this: the steps below delete data.
+0. **Clear Who sees it on every staff-only custom field, first, while the app is still running.** Only needed if any field is staff only (Admin → Custom Fields; the 000083 down refuses while one is, and says so). It has to come first: it is done in the running app, and a start of the app after step 2 seals the secrets again (see step 2), so it cannot come after the unseal. Do it before step 3 too, not after: the script stops at 000083, and by then 000085 and 000084 have already been rolled back, so the only way on is the backup. Clearing the setting **shows that field's values to requesters on 1.2.0**, on your own hand. If they must stay hidden, delete the values first (on each ticket, or in the database), then clear the setting. Deleting the values alone does not lift the refusal. `rollback.sh` checks for this before it runs anything and stops with the message if a field is still staff only. If the app is already stopped, start it, do this, and go on to step 1.
+1. **Stop the app and take a backup.** Do not skip this: the steps below delete data. Until step 5 starts 1.2.0, nothing may start the app: a start seals every stored secret again (step 2) and writes the check row back.
 
    ```sh
    docker compose stop app
    docker compose exec -T db pg_dump -U helpdesk helpdesk > ../backup-before-rollback.sql
    ```
 
-2. **Run the down migrations**, newest first, each in its own transaction, starting from the version the database is at. Save this as `rollback.sh` in `go-help-desk/docker` and run `bash rollback.sh`:
+2. **Unseal the stored secrets, with every replica stopped.** Only needed if any secret is sealed; an install that never stored a secret has none, and the down runs without it. The command refuses while any server is connected to the database, so it comes after the stop in step 1. Run it in a one-off container of the 1.3.0 image (the Compose file you checked out is 1.3.0's; `--no-deps` keeps `db` as it is and does not start the app), with `SESSION_SECRET` set to the value in use, which Compose reads from `docker/.env`:
+
+   ```sh
+   docker compose run --rm --no-deps app /app/server unseal-secrets --confirm
+   ```
+
+   It writes every secret back as plaintext and deletes the check row. It refuses, and lists the values, if any cannot be opened: unsealing part of them would leave a rollback running with silently broken secrets. Without this step the 000078 down refuses, and says so. **Do not start the app between this step and step 5 (which starts 1.2.0).** With no check row, every start writes the canary and seals all the plaintext again, and the down chain then rolls back as far as 000079 before the 000078 down refuses, leaving only the backup. `rollback.sh` checks for sealed values before it runs anything and stops with a message if there are any; run this step again if it does.
+
+3. **Run the down migrations**, newest first, each in its own transaction, starting from the version the database is at. Save this as `rollback.sh` in `go-help-desk/docker` and run `bash rollback.sh`:
 
    ```sh
    set -euo pipefail
@@ -1934,10 +1941,16 @@ cd docker
    if [ "$current" -gt $((10#$top)) ]; then
      echo "database is at $current but this checkout stops at $top: check out the release you run (v1.3.0)"; exit 1
    fi
+   if [ "$current" -ge 78 ]; then
+     sealed=$($PSQL -Atc "SELECT (SELECT count(*) FROM settings WHERE value #>> '{}' LIKE 'enc:v1:%') + (SELECT count(*) FROM webhook_configs WHERE secret LIKE 'enc:v1:%') + (SELECT count(*) FROM users WHERE mfa_secret LIKE 'enc:v1:%')")
+     if [ "$sealed" != 0 ]; then
+       echo "$sealed stored secret(s) are sealed: run the unseal (step 2) with the app stopped and run this again; nothing was changed"; exit 1
+     fi
+   fi
    if [ "$current" -ge 83 ]; then
      staff_only=$($PSQL -Atc "SELECT count(*) FROM custom_field_defs WHERE staff_only")
      if [ "$staff_only" != 0 ]; then
-       echo "$staff_only custom field(s) are staff only: clear Who sees it on each (step 0a) and run this again; nothing was changed"; exit 1
+       echo "$staff_only custom field(s) are staff only: clear Who sees it on each (step 0) and run this again; nothing was changed"; exit 1
      fi
    fi
    dirty=$($PSQL -Atc "SELECT dirty FROM schema_migrations")
@@ -1958,7 +1971,7 @@ cd docker
 
    There is no `000048`; the script skips it because there is no file. If it stops, the failed file made no change (it ran in a transaction) but the ones before it did: restore `backup-before-rollback.sql` rather than continue.
 
-3. **Check out 1.2.0 and bind Postgres to loopback, before anything starts.** 1.2.0's Compose file would publish the database on every interface (see *Security* above), so edit it first, then check it. Save this as `bind.sh` in `go-help-desk/docker` and run it with `bash bind.sh`, from the directory you ran `rollback.sh` in:
+4. **Check out 1.2.0 and bind Postgres to loopback, before anything starts.** 1.2.0's Compose file would publish the database on every interface (see *Security* above), so edit it first, then check it. Save this as `bind.sh` in `go-help-desk/docker` and run it with `bash bind.sh`, from the directory you ran `rollback.sh` in:
 
    ```sh
    set -euo pipefail
@@ -1977,7 +1990,7 @@ cd docker
 
    `git checkout v1.2.0` needs a clean working tree, so it also stops you if you have changed tracked files. If the check fails, stop and fix `docker-compose.yml` by hand until `docker compose config` shows `host_ip: 127.0.0.1` on the `5432` binding and no other. Do not use a `docker-compose.override.yml` for this: Compose before 2.24.4 ignores the `!override` tag without a warning and publishes the port on both.
 
-4. **Start 1.2.0**, only once step 3 has printed `ok`. It builds the app from source, the way 1.2.0 did:
+5. **Start 1.2.0**, only once step 4 has printed `ok`. It builds the app from source, the way 1.2.0 did:
 
    ```sh
    docker compose up -d --build
@@ -1985,6 +1998,6 @@ cd docker
 
    Keep your `docker/.env`, and make sure it has a `JWT_SECRET` as described above: 1.2.0's Compose file refuses to start without one.
 
-5. **Check it.** Sign in as an administrator, open a few tickets, and download an attachment. `SELECT version, dirty FROM schema_migrations` should say `21 | f`. `docker compose port db 5432` should say `127.0.0.1:5432`.
+6. **Check it.** Sign in as an administrator, open a few tickets, and download an attachment. `SELECT version, dirty FROM schema_migrations` should say `21 | f`. `docker compose port db 5432` should say `127.0.0.1:5432`.
 
-To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 3, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 85`).
+To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 4, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 85`).

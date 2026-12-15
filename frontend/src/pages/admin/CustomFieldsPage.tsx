@@ -443,7 +443,8 @@ function FieldDetails({
   if (locked !== (def.locked_once_resolved ?? false)) patch.locked_once_resolved = locked
   const dirty = Object.keys(patch).length > 0 || (maxChanged && !maxParsed.ok)
   // Showing requesters what staff wrote asks first, with how many tickets it covers.
-  const widening = def.staff_only === true && !staffOnly && (usage?.tickets_with_value ?? 0) > 0
+  // When the count has not loaded, ask anyway: not knowing is no reason to show requesters what staff wrote.
+  const widening = def.staff_only === true && !staffOnly && (usage === undefined || usage.tickets_with_value > 0)
 
   // The row holds off rebuilding this form while it has unsaved edits.
   useEffect(() => {
@@ -558,7 +559,7 @@ function FieldDetails({
         open={confirmWiden}
         onOpenChange={setConfirmWiden}
         title={`Show ${def.name} to requesters?`}
-        description={`${plural(usage?.tickets_with_value ?? 0, 'ticket holds', 'tickets hold')} a value for ${def.name}. Their requesters, and anyone copied, will see these values.`}
+        description={`${usage ? plural(usage.tickets_with_value, 'ticket holds', 'tickets hold') : 'Some tickets may hold'} a value for ${def.name}. Their requesters, and anyone copied, will see these values.`}
         confirmLabel="Show them"
         destructive={false}
         isPending={saveMutation.isPending}
@@ -757,8 +758,9 @@ function PlacesSection({ def, autoFocusAdd }: { def: FieldDef; autoFocusAdd: boo
           {describeResolve(places) && <p className="text-sm text-fg-muted wrap-anywhere">{describeResolve(places)}</p>}
           {def.locked_once_resolved && places.some((p) => p.required_to_resolve) && (
             <p className="text-sm text-fg-muted wrap-anywhere">
-              Locked once resolved as well: on a ticket that was resolved and then reopened with this field empty, staff can
-              neither fill it in nor resolve the ticket, and only an administrator can fill it in.
+              Locked once resolved as well: on a ticket that was resolved (before or after this was turned on) and then
+              reopened with this field empty, staff can neither fill it in nor resolve the ticket, and only an administrator
+              can fill it in.
             </p>
           )}
           {places.some((p) => p.scope_type === 'item' && p.visible_on_new) && (

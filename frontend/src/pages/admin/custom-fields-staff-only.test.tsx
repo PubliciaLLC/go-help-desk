@@ -138,6 +138,21 @@ describe('the field editor: Who sees it', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it('asks anyway when the count of tickets could not be loaded', async () => {
+    const { patch } = fakeServer([SECRET], {})
+    const ok = vi.mocked(api.get).getMockImplementation()!
+    vi.mocked(api.get).mockImplementation(((url: string) => (
+      url.endsWith('/usage') ? Promise.reject(new Error('down')) : ok(url)
+    )) as never)
+    renderWithQuery(<CustomFieldsPage />)
+    const row = await expand('Internal note')
+    await userEvent.click(await within(row).findByRole('radio', { name: 'Requester and staff' }))
+    await userEvent.click(within(row).getByRole('button', { name: 'Save' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText(/Some tickets may hold a value for Internal note/)).toBeTruthy()
+    expect(patch).not.toHaveBeenCalled()
+  })
+
   it('is on the create form, and is sent only when chosen', async () => {
     const { post } = fakeServer([], {})
     renderWithQuery(<CustomFieldsPage />)
