@@ -148,3 +148,30 @@ describe('the users list', () => {
     expect(screen.queryByText(/Showing/)).toBeNull()
   })
 })
+
+// An administrator exempted from the allowed-domain list is badged in the list,
+// so the exemptions can be reviewed at a glance; nobody else carries the badge.
+describe('Domain exempt badge', () => {
+  it('appears for domain_exempt rows only', async () => {
+    vi.spyOn(api, 'get').mockImplementation(((url: string) => {
+      if (url === '/admin/users') {
+        return Promise.resolve({
+          data: [
+            { ...account(1), role: 'admin', display_name: 'Exempt Admin', domain_exempt: true },
+            { ...account(2), role: 'admin', display_name: 'Plain Admin', domain_exempt: false },
+            { ...account(3), display_name: 'Ordinary Person', domain_exempt: false },
+          ],
+          headers: { 'x-total-count': '3' },
+        })
+      }
+      if (url === '/site') return Promise.resolve({ data: {} })
+      return Promise.resolve({ data: [] })
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    }) as any)
+    renderWithQuery(<UsersPage />)
+    await screen.findByText('Exempt Admin')
+    expect(screen.getAllByText('Domain exempt')).toHaveLength(1)
+    const row = screen.getByText('Exempt Admin').closest('tr')!
+    expect(row.textContent).toContain('Domain exempt')
+  })
+})

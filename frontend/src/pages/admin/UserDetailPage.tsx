@@ -5,7 +5,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   getUser, updateUser, adminResetPassword, deleteUser,
   listGroups, addGroupMember, removeGroupMember,
-  listUserPasskeys, removeUserPasskey, clearSSOBinding, listAPIKeys,
+  listUserPasskeys, removeUserPasskey, clearSSOBinding, setDomainExemption, listAPIKeys,
 } from '@/api/admin'
 import type { Passkey } from '@/api/passkeys'
 import { useAuthStore } from '@/store/auth'
@@ -90,6 +90,10 @@ export function UserDetailPage() {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [confirmDisable, setConfirmDisable] = useState(false)
   const [confirmClearSSO, setConfirmClearSSO] = useState(false)
+  // The value the exemption switch was asked to take, while its confirmation is open.
+  const [pendingExempt, setPendingExempt] = useState<boolean | null>(null)
+  // What the server said about a change that went through (a 200 {warning}).
+  const [actionWarning, setActionWarning] = useState('')
 
   // ── Passkey removal ─────────────────────────────────────────────────────────
   const [pendingKey, setPendingKey] = useState<Passkey | null>(null)
@@ -189,6 +193,18 @@ export function UserDetailPage() {
     onError: (err) => { setConfirmClearSSO(false); setActionError(extractError(err)) },
   })
 
+  // ── Exempt from the allowed-domain list ─────────────────────────────────────
+  const exemptMutation = useMutation({
+    mutationFn: (exempt: boolean) => setDomainExemption(id, exempt),
+    onSuccess: (warning) => {
+      setActionError('')
+      setActionWarning(warning ?? '')
+      setPendingExempt(null)
+      invalidate()
+    },
+    onError: (err) => { setPendingExempt(null); setActionWarning(''); setActionError(extractError(err)) },
+  })
+
   // ── Remove one passkey ──────────────────────────────────────────────────────
   const removeKeyMutation = useMutation({
     mutationFn: (credId: string) => removeUserPasskey(id, credId),
@@ -272,6 +288,9 @@ export function UserDetailPage() {
             {isService && <Badge variant="secondary" className="text-xs">Service</Badge>}
             {user.disabled && (
               <Badge variant="secondary" className="text-xs">Disabled</Badge>
+            )}
+            {user.domain_exempt && (
+              <Badge variant="secondary" className="text-xs">Domain exempt</Badge>
             )}
           </div>
           {isService ? (
@@ -454,6 +473,34 @@ export function UserDetailPage() {
 
               {actionError && (
                 <p role="alert" className="text-sm text-danger-fg">{actionError}</p>
+              )}
+              {actionWarning && (
+                <p role="status" className="text-sm text-warning-fg">{actionWarning}</p>
+              )}
+
+              {/* Exempt from the allowed-domain list: an administrator's, set by another */}
+              {user.role === 'admin' && !isService && (
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <Label htmlFor="domain-exempt" className="text-sm font-medium text-fg-soft">
+                      Exempt from the allowed-domain list
+                    </Label>
+                    <p className="text-xs text-fg-faint">
+                      When this is on, this administrator can sign in through SAML or OIDC with an address that is not on Settings → Authentication → Allowed domains. Use it for a break-glass account. Changing it asks you to confirm your identity.
+                    </p>
+                    {isOwnAccount && (
+                      <p className="mt-1 text-xs text-fg-faint">Another administrator must change this.</p>
+                    )}
+                  </div>
+                  <input
+                    id="domain-exempt"
+                    type="checkbox"
+                    className="mt-1 h-4 w-4"
+                    checked={!!user.domain_exempt}
+                    disabled={isOwnAccount || exemptMutation.isPending}
+                    onChange={(e) => { setActionWarning(''); setPendingExempt(e.target.checked) }}
+                  />
+                </div>
               )}
 
               {/* Enable / Disable */}
@@ -650,6 +697,19 @@ export function UserDetailPage() {
         confirmLabel="Clear"
         isPending={clearSSOMutation.isPending}
         onConfirm={() => clearSSOMutation.mutate()}
+      />
+      <ConfirmDialog
+        open={pendingExempt !== null}
+        onOpenChange={(open) => !open && setPendingExempt(null)}
+        title={pendingExempt
+          ? `Exempt "${user?.display_name ?? 'this administrator'}" from the allowed-domain list?`
+          : `End the exemption of "${user?.display_name ?? 'this administrator'}"?`}
+        description={pendingExempt
+          ? 'They will be able to sign in through single sign-on with an address that is not on the list. Nothing else about their sign-in changes: a disabled account, Require SAML and second factors apply as before.'
+          : 'If their address is not on the list, they can no longer sign in through single sign-on.'}
+        confirmLabel={pendingExempt ? 'Exempt' : 'End exemption'}
+        isPending={exemptMutation.isPending}
+        onConfirm={() => { if (pendingExempt !== null) exemptMutation.mutate(pendingExempt) }}
       />
       <ConfirmDialog
         open={confirmDelete}

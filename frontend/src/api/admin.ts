@@ -177,6 +177,18 @@ export async function clearSSOBinding(id: string): Promise<void> {
   await api.delete(`/admin/users/${seg(id)}/sso-binding`)
 }
 
+/**
+ * Exempts an administrator from the allowed-domain list, or ends the exemption.
+ * Asks for a fresh proof of identity. Resolves to the server's warning when
+ * ending it would take single sign-on from the account (200), and to undefined
+ * otherwise (204). Refused (400) when no administrator would be left able to sign
+ * in, and (409) on your own account.
+ */
+export async function setDomainExemption(id: string, exempt: boolean): Promise<string | undefined> {
+  const res = await api.put<{ warning?: string } | undefined>(`/admin/users/${seg(id)}/domain-exemption`, { exempt })
+  return res.data?.warning
+}
+
 export async function deleteUser(id: string): Promise<void> {
   await api.delete(`/admin/users/${seg(id)}`)
 }

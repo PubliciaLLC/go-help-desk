@@ -202,6 +202,9 @@ export function UsersPage() {
                       {u.disabled && (
                         <Badge variant="secondary" className="ml-2 text-[10px]">Disabled</Badge>
                       )}
+                      {u.domain_exempt && (
+                        <Badge variant="secondary" className="ml-2 text-[10px]">Domain exempt</Badge>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-fg-muted wrap-anywhere">{u.email}</td>
                     <td className="px-4 py-3">
