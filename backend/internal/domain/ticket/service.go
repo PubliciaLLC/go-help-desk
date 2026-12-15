@@ -1087,7 +1087,9 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 		// The copies ride on the create's own event: one transaction, one event
 		// (design §2.5). The requester is told when someone else filed for them.
 		created.CCAdded = ccAdded
-		created.CCNotifyRequester = len(ccAdded) > 0 && copyAddNotifiesRequester(t, actor)
+		if len(ccAdded) > 0 {
+			created.CCNotifyRequester, created.CCRequesterGuest = requesterCopyNotice(t, actor)
+		}
 		ch.Raise(created)
 		if routed != nil {
 			assigned := raiseOn(t, actor, now)

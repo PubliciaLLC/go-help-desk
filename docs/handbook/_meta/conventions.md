@@ -40,6 +40,8 @@ above it. So **every note must stand on its own**:
   relies on its folder for meaning.
 - The complete list of notes, planned and written, is [[note-inventory]]. A new note is
   added to the inventory and to exactly one map of content in the same change.
+  A map of content lists each note once. **(checked)** Its line for the note is also that
+  note's line in [[toc]], so write it for a reader scanning the contents.
 - Obsidian's own folder `docs/handbook/.obsidian/` is ignored by git. Do not commit it.
   Obsidian's default location for new notes is `_inbox/`; nothing in `_inbox/` is committed.
 
@@ -313,7 +315,7 @@ When unsure, write a question callout and stop. Never guess:
 | `package` | [[template-package]] | One Go package or one frontend source folder (folder `90-code-map/`). |
 | `table-group` | [[template-table-group]] | A group of database tables (`data-*` notes). Every table is an H2 in exactly one group note. |
 | `adr` | [[template-adr]] | One decision (folder `95-decisions/`), named `adr-NNNN-slug`. |
-| `moc` | none | A map of content: a short introduction, an ordered list of its notes with one line each, then related DESIGN.md sections as plain-text references. A map of content holds no rules. |
+| `moc` | none | A map of content: a short introduction, an ordered list of its notes with one line each, then related DESIGN.md sections as plain-text references. A map of content holds no rules. Each line is copied into [[toc]]. |
 | `meta` | none | Notes about the handbook itself (folder `_meta/`). |
 
 ## What "rebuildable" means: the per-chapter checklist
@@ -397,7 +399,16 @@ Feature-specific items are listed in each chapter's brief and copied into its ch
   notes). The checker errors when the committed map differs from the notes' `code_sources`.
 - `go run ./tools/handbookcheck -write-status-board` regenerates [[status-board]] (every note,
   its status and `verified_at`). The checker errors when the committed board differs from the
-  notes. Run both flags in one command after any change to a note's status or `verified_at`.
+  notes.
+- `-write-toc` regenerates [[toc]] from [[home]] and the maps of content; `-write-index`
+  regenerates [[index]] from titles, aliases, the glossary and the reference notes named in
+  `indexSources`. The checker errors when either committed file differs. **(checked)**
+- After any change to a title, an alias, a map-of-content line, a glossary term, a settings
+  key, an environment variable heading, an error code, a capability or a migration row, or to
+  a status or `verified_at`, run all four from `tools/handbookcheck`:
+  `go run . -root ../../docs/handbook -repo ../.. -write-source-map -write-toc -write-index -write-status-board`.
+- A merge conflict in a generated file is never resolved by hand: take either side, rerun the
+  command above, commit the result.
 - On every pull request the Handbook job lists the notes whose code the PR changes. This is
   a prompt, not an error: update the note, or set `status: stale` with a reason.
 - Before a release, every stale note is re-verified or listed as stale in the release notes.
@@ -409,7 +420,8 @@ the target branch; wikilinks resolve (or target a `planned` inventory row); cita
 at `verified_at` and are well formed; markdown links to repo files are refused in every form
 (inline, reference-style, HTML); screenshot references follow [[conventions#Screenshots]];
 code fences are closed; every Rules and Edge cases item
-carries a citation; the committed source map and status board match the notes. Coverage is
+carries a citation; the committed source map, status board, table of contents and index match the notes; a map
+of content lists each note once. Coverage is
 an error (the CI job runs the checker with `-errors structural,coverage`): every DESIGN.md
 heading is in [[design-map]]; every table is in one `data-*` note; every package under
 `backend/internal`, `backend/internal/domain` and `backend/cmd` has a code-map note named
