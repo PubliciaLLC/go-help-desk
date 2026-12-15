@@ -788,8 +788,10 @@ SELECT
 -- Returns a row only when an account matched, for the same reason as ClearMFA
 -- above: a nonexistent id reported success (204, no error) and still wrote an
 -- audit entry. Ends the account's MCP connections in the same statement.
+-- Sets must_change_password: a password an administrator chose is known to the
+-- administrator, so the account must choose its own at its next sign-in (S-29).
 WITH upd AS (
-    UPDATE users SET password_hash = $2, session_epoch = session_epoch + 1, updated_at = now()
+    UPDATE users SET password_hash = $2, must_change_password = true, session_epoch = session_epoch + 1, updated_at = now()
     WHERE users.id = $1 AND users.deleted_at IS NULL
     RETURNING users.id
 ), ended AS (

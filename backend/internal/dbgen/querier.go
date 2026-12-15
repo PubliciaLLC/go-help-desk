@@ -36,6 +36,8 @@ type Querier interface {
 	// Returns a row only when an account matched, for the same reason as ClearMFA
 	// above: a nonexistent id reported success (204, no error) and still wrote an
 	// audit entry. Ends the account's MCP connections in the same statement.
+	// Sets must_change_password: a password an administrator chose is known to the
+	// administrator, so the account must choose its own at its next sign-in (S-29).
 	AdminSetPassword(ctx context.Context, arg AdminSetPasswordParams) (AdminSetPasswordRow, error)
 	// Binds an OIDC subject to a local account found by email address, and
 	// reports whether it applied.
