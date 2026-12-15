@@ -221,7 +221,8 @@ const (
 	//
 	// The three are stored as written; what a caller actually sees is decided
 	// in one place, catalogue.VisibleLevels (the guest levels need guest
-	// submission, and Items needs Types).
+	// submission, and Items needs Types). An absent row reads off (a fresh
+	// install); an upgraded install has all three stored on by 000082.
 	KeyUsersShowItems  = "users_show_items"  // bool: registered requesters see the Item
 	KeyGuestsShowTypes = "guests_show_types" // bool: guests see the Type
 	KeyGuestsShowItems = "guests_show_items" // bool: guests see the Item (needs Types)
