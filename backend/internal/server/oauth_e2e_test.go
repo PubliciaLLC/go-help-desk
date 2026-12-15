@@ -500,8 +500,15 @@ func TestOAuthE2E_TwoDevicesAreTwoConnections(t *testing.T) {
 	requireTooManyStreams(t, rig.open(withBearer(phone.Access)))
 
 	// The person ends the laptop's connection from their account: the phone stays.
-	var laptopGrant uuid.UUID
-	require.NoError(t, h.tx.QueryRow(`SELECT g.id FROM oauth_grants g JOIN oauth_tokens t ON t.grant_id = g.id WHERE t.expires_at > now() AND g.user_id = $1 ORDER BY g.created_at LIMIT 1`, h.staffID).Scan(&laptopGrant))
+	// The laptop's grant is found through the laptop's own access token. Both
+	// grants were created inside the harness's one transaction, where now() does
+	// not move, so their created_at is equal and "the first one" is whichever the
+	// query plan happens to return: sometimes the phone's, and then the laptop's
+	// token still works.
+	var laptopGrant, phoneGrant uuid.UUID
+	require.NoError(t, h.tx.QueryRow(`SELECT grant_id FROM oauth_tokens WHERE token_hash = $1`, connection.HashSecret(laptop.Access)).Scan(&laptopGrant))
+	require.NoError(t, h.tx.QueryRow(`SELECT grant_id FROM oauth_tokens WHERE token_hash = $1`, connection.HashSecret(phone.Access)).Scan(&phoneGrant))
+	require.NotEqual(t, laptopGrant, phoneGrant, "two devices, two grants")
 	res, body = r.api(http.MethodDelete, "/api/v1/me/connections/"+laptopGrant.String(), nil, session)
 	require.Equal(t, http.StatusNoContent, res.StatusCode, string(body))
 	r.requireRefused(laptop.Access)

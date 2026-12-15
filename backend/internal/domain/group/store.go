@@ -13,6 +13,9 @@ type Store interface {
 	GetByID(ctx context.Context, id uuid.UUID) (Group, error)
 	Update(ctx context.Context, g Group, actor *uuid.UUID) error
 	List(ctx context.Context) ([]Group, error)
+	// GroupNames names every id given in one statement, archived groups
+	// included. An id with no row is left out of the map; it is not an error.
+	GroupNames(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error)
 
 	// Members
 	AddMember(ctx context.Context, groupID, userID uuid.UUID) error
