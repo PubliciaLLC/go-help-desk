@@ -219,7 +219,7 @@ Not applicable: the frontend raises no server events and writes no audit entries
 - `backend/internal/server/spa_restricted_test.go#TestSPAHandler_RefusesRestrictedPaths`: eleven refused paths (dotfiles, traversal, percent-encoded dots, restricted extensions, a source map) answer `404` with no content and the security headers.
 - `backend/internal/ui/restricted_test.go#TestEmbeddedFilesAreServable`: the embedded build holds no refused file.
 
-At this commit there are 349 unit test files under `frontend/src`, 30 Playwright specs under `frontend/e2e` and 4 under `frontend/e2e-csp` (counted by listing the files). The commands and what each suite covers are in [[frontend-unit-tests]] and [[end-to-end-and-csp-tests]]; the copy-recipient components (`CCChips`, `CopiedOnCard`, `CanReplyBox`, `GuestTicketViewPage`) have unit tests beside them and `frontend/e2e/copy-recipients.spec.ts`, described in [[copy-recipients]].
+At this commit there are 352 unit test files under `frontend/src`, 31 Playwright specs under `frontend/e2e` and 4 under `frontend/e2e-csp` (counted by listing the files). The commands and what each suite covers are in [[frontend-unit-tests]] and [[end-to-end-and-csp-tests]]; the copy-recipient components (`CCChips`, `CopiedOnCard`, `CanReplyBox`, `GuestTicketViewPage`) have unit tests beside them and `frontend/e2e/copy-recipients.spec.ts`, described in [[copy-recipients]].
 
 ## Rebuild checklist
 
