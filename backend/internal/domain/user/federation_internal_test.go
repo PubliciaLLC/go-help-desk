@@ -52,6 +52,50 @@ func TestLinkRefusal(t *testing.T) {
 	})
 }
 
+// TestRecreatesAfterDelete is the recreate rule in one table (DESIGN: SSO,
+// a deleted account): may a sign-in of provider p whose address a deleted
+// account holds make a new account and retire the old row's address? Only when
+// that account is a person p itself created, so a deleted local account, a
+// deleted account of the other provider and a service account keep their
+// address. One answer a row, for both providers.
+func TestRecreatesAfterDelete(t *testing.T) {
+	gone := time.Now()
+	cases := []struct {
+		name   string
+		holder func(p idp) User
+		want   bool
+	}{
+		{"a deleted account this provider created", func(p idp) User { return withSubject(User{DeletedAt: &gone}, p, "old") }, true},
+		{"a deleted administrator this provider created", func(p idp) User { return withSubject(User{Role: RoleAdmin, DeletedAt: &gone}, p, "old") }, true},
+		{"a deleted account bound to both providers", func(p idp) User {
+			return withSubject(withSubject(User{DeletedAt: &gone}, p, "old"), p.other(), "other")
+		}, true},
+		{"a deleted account only the other provider created", func(p idp) User { return withSubject(User{DeletedAt: &gone}, p.other(), "other") }, false},
+		{"a deleted local account", func(idp) User { return User{DeletedAt: &gone} }, false},
+		{"a deleted service account", func(p idp) User {
+			return withSubject(User{ServiceAccount: true, DeletedAt: &gone}, p, "old")
+		}, false},
+		{"a live account this provider created", func(p idp) User { return withSubject(User{}, p, "old") }, false},
+		{"a live local account", func(idp) User { return User{} }, false},
+	}
+	for _, p := range []idp{idpOIDC, idpSAML} {
+		for _, tc := range cases {
+			t.Run(p.String()+"/"+tc.name, func(t *testing.T) {
+				require.Equal(t, tc.want, recreatesAfterDelete(tc.holder(p), p))
+			})
+		}
+	}
+}
+
+func withSubject(u User, p idp, subject string) User {
+	if p == idpSAML {
+		u.SAMLSubject = subject
+	} else {
+		u.OIDCSubject = subject
+	}
+	return u
+}
+
 func requireRefusal(t *testing.T, want, got error) {
 	t.Helper()
 	if want == nil {

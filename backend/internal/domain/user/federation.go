@@ -15,9 +15,10 @@ import (
 // What an OIDC sign-in and a SAML sign-in must decide the same way is decided
 // here, once: who may be bound to a new subject (linkRefusal), what a known
 // subject's sign-in updates (syncKnownIdentity) and what a link leaves in the
-// audit trail (writeLinkAudit). The protocols stay apart where they differ
-// (SAML relinks a changed NameID and retires a deleted account's address; an
-// OIDC subject is stable): those flows are UpsertOIDCUser and UpsertSAMLUser.
+// audit trail (writeLinkAudit), and whether a deleted account's person may sign
+// in as a new one (recreatesAfterDelete). The protocols stay apart where they
+// differ (SAML relinks a changed NameID; an OIDC subject is stable): those flows
+// are UpsertOIDCUser and UpsertSAMLUser.
 // A rule added to one provider and not the other is how the two drifted before
 // this file existed.
 
@@ -34,6 +35,14 @@ func (p idp) String() string {
 		return "saml"
 	}
 	return "oidc"
+}
+
+// other is the provider that is not p.
+func (p idp) other() idp {
+	if p == idpSAML {
+		return idpOIDC
+	}
+	return idpSAML
 }
 
 // subjectOf is the subject p has bound to u, and otherSubjectOf the one the
@@ -89,6 +98,33 @@ func linkRefusal(holder User, p idp, subject string) error {
 		return fmt.Errorf("%w: the account is bound to another %s subject", ErrAccountLinkRefused, p)
 	}
 	return nil
+}
+
+// recreatesAfterDelete says whether a sign-in of p that arrives with the
+// address a deleted account holds may make a new account in its place: holder
+// is a person p itself created (a subject of p is bound to it), and not a
+// service account. It is the one place the recreate rule lives (DESIGN: SSO, a
+// deleted account), for both providers.
+//
+// Deleting someone means they are gone, so their next sign-in is a new person:
+// the caller creates the account with CreateReleasingDeleted scoped to p, which
+// retires the old row's address and subjects in the same transaction and leaves
+// the row, and what points at it, where it was. A deleted local account, a
+// deleted account only the other provider created, and a service account keep
+// their address: linkRefusal's ErrEmailTaken. Whether the new account may be
+// made at all (the allowed-domain list, a verified address) is asked of it as of
+// any first sign-in, not here.
+func recreatesAfterDelete(holder User, p idp) bool {
+	return holder.DeletedAt != nil && !holder.ServiceAccount && p.subjectOf(holder) != ""
+}
+
+// releaseScope is what a create by a sign-in of p may free of the deleted rows
+// that hold its address: the ones p created.
+func (p idp) releaseScope() ReleaseScope {
+	if p == idpSAML {
+		return ReleaseSAMLCreated
+	}
+	return ReleaseOIDCCreated
 }
 
 // errLostRace is what one pass of a sign-in returns when something changed under

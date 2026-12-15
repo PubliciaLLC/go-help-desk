@@ -67,11 +67,11 @@ func (s *Store) Create(ctx context.Context, u user.User) error {
 // changed), and its insert meets the first one's account: a unique violation
 // (or user.ErrEmailTaken, from the check for a live holder in another case)
 // for the caller to report as "taken", not a fault.
-func (s *Store) CreateReleasingDeleted(ctx context.Context, u user.User, samlCreatedOnly bool) ([]uuid.UUID, error) {
+func (s *Store) CreateReleasingDeleted(ctx context.Context, u user.User, scope user.ReleaseScope) ([]uuid.UUID, error) {
 	var released []uuid.UUID
 	err := database.InTx(ctx, s.db, s.q, func(q *dbgen.Queries) error {
 		ids, err := q.ReleaseDeletedUserEmail(ctx, dbgen.ReleaseDeletedUserEmailParams{
-			Email: u.Email, SamlCreatedOnly: samlCreatedOnly,
+			Email: u.Email, CreatedBy: string(scope), OidcSubject: u.OIDCSubject,
 		})
 		if err != nil {
 			return fmt.Errorf("releasing deleted address: %w", err)

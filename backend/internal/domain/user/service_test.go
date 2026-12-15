@@ -142,7 +142,7 @@ func (f *fakeUserStore) LinkSAMLSubject(context.Context, uuid.UUID, string, stri
 	return user.User{}, false, nil
 }
 
-func (f *fakeUserStore) CreateReleasingDeleted(ctx context.Context, u user.User, _ bool) ([]uuid.UUID, error) {
+func (f *fakeUserStore) CreateReleasingDeleted(ctx context.Context, u user.User, _ user.ReleaseScope) ([]uuid.UUID, error) {
 	return nil, f.Create(ctx, u)
 }
 

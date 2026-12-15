@@ -42,6 +42,7 @@ import (
 //	S2    one takeover rule in the domain: link/adopt/refuse, one code, case folding,
 //	      the audit entry, the address re-check, the allowed-domain scope on every login
 //	S3    one fetch policy and the OIDC configuration rules
+//	S5    OIDC recreates a deleted account's person, as SAML does
 //	MISC  the small OIDC fixes (pre-login 401, string email_verified, iss/azp, invalid_grant)
 //	ADMIN the administrator action that clears an SSO binding
 //
@@ -507,10 +508,10 @@ func ssoRows() []ssoRow {
 			why:  "SAML relinks a changed NameID (DESIGN: SAML step 3); an OIDC subject is stable",
 		},
 		{
-			// Intended difference (reuse design rule G). SAML retires the address of a
-			// deleted account its own sign-in created, and creates a new one. OIDC has
-			// no such rule: a deleted account keeps its address.
-			name: "a deleted account this provider created",
+			// Both providers recreate the account of a person who was deleted (owner
+			// ruling, stage 5): the old row's address is retired, a fresh row is made,
+			// and the old row keeps its id and so its tickets.
+			name: "a deleted account this provider created is recreated",
 			seed: func(t *testing.T, e *ssoEnv) {
 				e.held = e.newFederated(t, "deleted-sso@test.local", "the-deleted-subject")
 				require.NoError(t, e.h.userSvc.SoftDelete(context.Background(), e.held.ID, nil))
@@ -518,17 +519,12 @@ func ssoRows() []ssoRow {
 			person: func(e *ssoEnv) ssoPerson {
 				return ssoPerson{Subject: "a-new-subject", Email: "deleted-sso@test.local", Name: "Come Back"}
 			},
-			saml: ssoWant{},
-			oidc: ssoWant{code: codeEmailTaken},
-			why:  "SAML releases the address of a deleted SAML-created account (DESIGN: SAML step 3); OIDC has no such rule",
+			saml: ssoWant{check: recreatedAfterDelete},
+			oidc: ssoWant{check: recreatedAfterDelete},
 		},
 		{
 			// The same person, the same subject, the same address: a deleted account
-			// holds all three. OIDC answers email_taken at once, not after three
-			// passes and as "this account cannot be linked" (the store test
-			// TestOIDCSignIn_ADeletedOIDCAccountComesBack also covers a new address,
-			// which ends in a unique violation this harness's one transaction cannot
-			// survive).
+			// holds all three. The retired row gives up the subject with the address.
 			name: "a deleted account comes back with its own subject and address",
 			seed: func(t *testing.T, e *ssoEnv) {
 				e.held = e.newFederated(t, "deleted-same@test.local", "the-deleted-same-subject")
@@ -537,9 +533,34 @@ func ssoRows() []ssoRow {
 			person: func(e *ssoEnv) ssoPerson {
 				return ssoPerson{Subject: "the-deleted-same-subject", Email: "deleted-same@test.local", Name: "Come Back"}
 			},
-			saml: ssoWant{},
-			oidc: ssoWant{code: codeEmailTaken},
-			why:  "SAML releases the address of a deleted SAML-created account (DESIGN: SAML step 3); OIDC has no such rule",
+			saml: ssoWant{check: recreatedAfterDelete},
+			oidc: ssoWant{check: recreatedAfterDelete},
+		},
+		{
+			// The recreate is a first sign-in and asks what a first sign-in asks: the
+			// allowed-domain list. Refused, the deleted row is as it was.
+			name:  "a deleted account off the allowed-domain list is not recreated",
+			setup: domainsOff,
+			seed: func(t *testing.T, e *ssoEnv) {
+				e.held = e.newFederated(t, "deleted-domain@test.local", "the-deleted-domain-subject")
+				require.NoError(t, e.h.userSvc.SoftDelete(context.Background(), e.held.ID, nil))
+			},
+			saml: ssoWant{code: codeDomain, check: deletedRowUntouched},
+			oidc: ssoWant{code: codeDomain, check: deletedRowUntouched},
+		},
+		{
+			// What the other provider created is not this provider's to recreate: the
+			// address stays taken, as it was.
+			name: "a deleted account the other provider created keeps its address",
+			seed: func(t *testing.T, e *ssoEnv) {
+				e.held = e.newLocal(t, "deleted-other@test.local", user.RoleUser, func(in *user.CreateUserInput) {
+					in.Password = ""
+					e.d.bindOther(in, "the-other-deleted-subject")
+				})
+				require.NoError(t, e.h.userSvc.SoftDelete(context.Background(), e.held.ID, nil))
+			},
+			saml: ssoWant{code: codeEmailTaken, check: deletedRowUntouched},
+			oidc: ssoWant{code: codeEmailTaken, check: deletedRowUntouched},
 		},
 		{
 			name: "a deleted local account keeps its address",
@@ -746,6 +767,56 @@ func linkedWithoutATwin(t *testing.T, e *ssoEnv) {
 	require.Equal(t, 1, e.accountsAt(t, e.who.Email), "one account holds the address, not a twin of it")
 	signedInAs(t, e, e.held.ID.String())
 	require.Equal(t, e.who.Subject, e.d.own(e.reloadHeld(t)))
+}
+
+// recreatedAfterDelete: the person is signed in as a new account that holds the
+// address and the subject; the deleted row stays, with its id, under a retired
+// address and no subject; both rows' audit entries say so, and neither holds the
+// address or a subject.
+func recreatedAfterDelete(t *testing.T, e *ssoEnv) {
+	t.Helper()
+	fresh, ok := findUser(t, e.h, e.who.Email)
+	require.True(t, ok)
+	require.NotEqual(t, e.held.ID, fresh.ID, "a fresh row, not the deleted one brought back")
+	require.Nil(t, fresh.DeletedAt)
+	require.Equal(t, user.RoleUser, fresh.Role)
+	require.Equal(t, e.who.Subject, e.d.own(fresh))
+	require.Empty(t, e.d.other(fresh))
+	require.Equal(t, e.who.Name, fresh.DisplayName)
+	signedInAs(t, e, fresh.ID.String())
+
+	old := e.reloadHeld(t)
+	require.NotNil(t, old.DeletedAt, "the old row stays deleted")
+	require.Equal(t, "deleted-"+e.held.ID.String()+"@invalid", old.Email, "the old row's address is retired")
+	require.Empty(t, old.OIDCSubject)
+	require.Empty(t, old.SAMLSubject)
+	require.Equal(t, e.held.DisplayName, old.DisplayName, "the old row keeps its name")
+
+	require.Contains(t, e.auditActions(t), "email_released")
+	var replaced bool
+	for _, en := range e.h.entriesFor(t, "user", fresh.ID) {
+		if en.Action == "replaced_deleted_user" {
+			replaced = true
+			require.Equal(t, e.held.ID.String(), en.After["previous_user_id"])
+		}
+	}
+	require.True(t, replaced, "the new row says which deleted row it replaced")
+	for _, id := range []uuid.UUID{e.held.ID, fresh.ID} {
+		raw := e.h.rawAudit(t, id)
+		require.NotContains(t, raw, e.who.Subject, "the audit trail never holds the subject")
+		require.NotContains(t, raw, e.who.Email, "the audit trail never holds the address")
+	}
+}
+
+// deletedRowUntouched: a refused sign-in leaves the deleted row as it was.
+func deletedRowUntouched(t *testing.T, e *ssoEnv) {
+	t.Helper()
+	got := e.reloadHeld(t)
+	require.NotNil(t, got.DeletedAt)
+	require.Equal(t, e.held.Email, got.Email, "the address is not retired")
+	require.Equal(t, e.d.own(e.held), e.d.own(got))
+	require.Equal(t, e.d.other(e.held), e.d.other(got))
+	require.Equal(t, 1, e.accountsAt(t, e.held.Email))
 }
 
 func nothingBound(t *testing.T, e *ssoEnv) {

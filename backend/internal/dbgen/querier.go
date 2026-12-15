@@ -1641,11 +1641,15 @@ type Querier interface {
 	// included, so a retired row that kept it would stop the person ever signing
 	// in with OIDC again. The row keeps its id, so the tickets, replies and audit
 	// entries that point at it stay on it. Only a deleted row is ever touched.
-	// saml_created_only narrows it to rows SAML created (a SAML sign-in recreates
-	// those and leaves a deleted local account blocking); an administrator
-	// creating an account passes false. Matched ignoring case, like
-	// GetUserByEmailAnyState, so legacy rows that differ only in case are all
-	// released by one call, and every id comes back so each can be audited.
+	// created_by narrows what an address releases to the rows one provider created
+	// ('saml': a row with a SAML subject, 'oidc': one with an OIDC subject; a SAML
+	// or OIDC sign-in recreates those and leaves a deleted local account
+	// blocking); empty is an administrator creating an account, which frees any.
+	// A deleted row that holds oidc_subject is freed whatever its address is, which
+	// is what makes the same person's sign-in work after their address changed
+	// (an empty subject frees none). Matched ignoring case, like GetUserByEmailAnyState, so legacy
+	// rows that differ only in case are all released by one call, and every id comes
+	// back so each can be audited.
 	ReleaseDeletedUserEmail(ctx context.Context, arg ReleaseDeletedUserEmailParams) ([]uuid.UUID, error)
 	// Replaces the SAML subject of an account that was created by SAML, when the
 	// identity provider sends a NameID the account does not know. The conditions

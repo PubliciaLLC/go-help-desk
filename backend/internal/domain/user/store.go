@@ -151,12 +151,15 @@ type Store interface {
 	// CreateReleasingDeleted creates u after freeing u's address from a
 	// deleted row that holds it, in one transaction: the old row's address
 	// becomes deleted-<id>@invalid and its SAML and OIDC subjects are cleared, so the row,
-	// and whatever points at it, stays. samlCreatedOnly limits what may be
-	// freed to a row SAML created. It returns the ids of the rows it freed, none
-	// when there were none, and a unique-violation error or
-	// ErrEmailTaken when a live row holds the address (or another create got
-	// there first).
-	CreateReleasingDeleted(ctx context.Context, u User, samlCreatedOnly bool) (released []uuid.UUID, err error)
+	// and whatever points at it, stays. scope limits what may be freed by
+	// address to the rows one provider created. A deleted row that holds u's
+	// OIDC subject is freed too, whatever its address: the subject is unique
+	// across every row, deleted ones included, so a person whose address
+	// changed since they were deleted would otherwise never sign in again. It
+	// returns the ids of the rows it freed, none when there were none, and a
+	// unique-violation error or ErrEmailTaken when a live row holds the address
+	// (or another create got there first).
+	CreateReleasingDeleted(ctx context.Context, u User, scope ReleaseScope) (released []uuid.UUID, err error)
 
 	Create(ctx context.Context, u User) error
 	GetByID(ctx context.Context, id uuid.UUID) (User, error)
@@ -237,3 +240,17 @@ type Store interface {
 	// when apps is set and the caller's own session is restricted.
 	EndRestrictedSessions(ctx context.Context, userID uuid.UUID, callerSession string, apps bool) (EndUnverifiedResult, error)
 }
+
+// ReleaseScope is which deleted rows holding an address a create may free.
+type ReleaseScope string
+
+const (
+	// ReleaseAnyDeleted frees any deleted row: an administrator creating an
+	// account, which cannot bring the old one back.
+	ReleaseAnyDeleted ReleaseScope = ""
+	// ReleaseSAMLCreated frees a deleted row that has a SAML subject: the
+	// SAML sign-in of the person who was deleted.
+	ReleaseSAMLCreated ReleaseScope = "saml"
+	// ReleaseOIDCCreated frees a deleted row that has an OIDC subject.
+	ReleaseOIDCCreated ReleaseScope = "oidc"
+)
