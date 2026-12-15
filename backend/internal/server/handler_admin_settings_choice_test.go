@@ -31,6 +31,8 @@ var choiceKeys = []struct {
 		func(h *harness, ctx context.Context) string { return h.adminSvc.MismatchHandling(ctx) }},
 	{admin.KeyAttachmentReputationRefresh, []string{"weekly", "biweekly", "monthly", "quarterly", "never"},
 		func(h *harness, ctx context.Context) string { return h.adminSvc.ReputationRefresh(ctx) }},
+	{admin.KeySAMLMFAProfile, []string{"none", "standard", "entra", "entra-pki-only"},
+		func(h *harness, ctx context.Context) string { return string(h.adminSvc.SAMLMFAProfile(ctx)) }},
 	{admin.KeyStaffEmailAssignedOverride, []string{"user", "on", "off"},
 		func(h *harness, ctx context.Context) string {
 			return string(h.adminSvc.StaffEmailOverrides(ctx).Assigned)
@@ -110,6 +112,11 @@ func TestSettings_ChoiceSettingsRefusalsAreUnchanged(t *testing.T) {
 		{"attachment_reputation_refresh", "bool", true, "invalid_reputation_refresh", "reputation refresh must be a string"},
 		{"attachment_reputation_refresh", "unknown", "bogus", "invalid_reputation_refresh", "reputation refresh must be one of: weekly, biweekly, monthly, quarterly, never"},
 		{"attachment_reputation_refresh", "empty", "", "invalid_reputation_refresh", "reputation refresh must be one of: weekly, biweekly, monthly, quarterly, never"},
+		{"saml_mfa_profile", "null", nil, "invalid_saml_mfa_profile", "invalid input: saml_mfa_profile must not be null"},
+		{"saml_mfa_profile", "number", 42, "invalid_saml_mfa_profile", "invalid input: saml_mfa_profile has the wrong type"},
+		{"saml_mfa_profile", "bool", true, "invalid_saml_mfa_profile", "invalid input: saml_mfa_profile has the wrong type"},
+		{"saml_mfa_profile", "unknown", "bogus", "invalid_saml_mfa_profile", "saml_mfa_profile must be one of: none, standard, entra, entra-pki-only"},
+		{"saml_mfa_profile", "empty", "", "invalid_saml_mfa_profile", "saml_mfa_profile must be one of: none, standard, entra, entra-pki-only"},
 	}
 	for _, c := range cases {
 		t.Run(c.key+"/"+c.name, func(t *testing.T) {

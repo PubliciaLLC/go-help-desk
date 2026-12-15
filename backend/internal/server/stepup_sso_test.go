@@ -223,7 +223,7 @@ func (f *fakeIdP) signAt(t *testing.T, redirect, email string, authnAt time.Time
 	req, err := saml.NewIdpAuthnRequest(f.idp, httptest.NewRequest(http.MethodGet, redirect, nil))
 	require.NoError(t, err)
 	require.NoError(t, req.Validate())
-	require.NoError(t, saml.DefaultAssertionMaker{}.MakeAssertion(req, &saml.Session{
+	require.NoError(t, f.assertionMaker().MakeAssertion(req, &saml.Session{
 		ID: "s1", NameID: "sso-" + email, UserEmail: email, UserCommonName: "SSO Person", CreateTime: authnAt,
 	}))
 	form, err := req.PostBinding()
@@ -420,7 +420,7 @@ func (f *fakeIdP) signWithAttrsAt(t *testing.T, redirect, email string, attrs []
 	req, err := saml.NewIdpAuthnRequest(f.idp, httptest.NewRequest(http.MethodGet, redirect, nil))
 	require.NoError(t, err)
 	require.NoError(t, req.Validate())
-	require.NoError(t, saml.DefaultAssertionMaker{}.MakeAssertion(req, &saml.Session{
+	require.NoError(t, f.assertionMaker().MakeAssertion(req, &saml.Session{
 		ID: "s1", NameID: "sso-" + email, UserEmail: email, UserCommonName: "SSO Person",
 		CustomAttributes: attrs, CreateTime: authnAt,
 	}))
