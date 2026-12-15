@@ -182,7 +182,7 @@ Counted at verified_at (8e0829e97b23), by script. The browser suite is counted i
 
 - Vitest files: 352 (279 `.tsx`, 73 `.ts`), from `find frontend/src -name '*.test.ts' -o -name '*.test.tsx' | wc -l`.
 - By top folder: `pages` 171 (90 under `pages/admin`, 81 elsewhere), `components` 103, `lib` 42, `api` 19, `router.*` 9, `test` 3, `hooks` 1, `store` 1, and three at the top of `src` (`dev-proxy`, `index-html`, `lint-bans`). The nine groups sum to 352.
-- Call sites of `it(` or `test(`, including `.each` (counted with the line pattern `^\s*(it|test)(\.\w+)?\(`): 3,229; `.each` call sites: 220 (`^\s*(it|test)\.each`); `describe(` call sites, including `describe.each`: 839 (`^\s*describe(\.\w+)?\(`). These are lexical counts of source lines, not the number of tests that run, because `.each` expands and loops repeat. No test run was made to count executed tests.
+- Call sites of `it(` or `test(`, including `.each` (counted with the line pattern `^\s*(it|test)(\.\w+)?\(`): 3,240; `.each` call sites: 227 (`^\s*(it|test)\.each`); `describe(` call sites, including `describe.each`: 841 (`^\s*describe(\.\w+)?\(`). These are lexical counts of source lines, not the number of tests that run, because `.each` expands and loops repeat. No test run was made to count executed tests.
 - Tests that are skipped, `.todo`, or `.only` in these files: none, from `grep -E '\.(skip|todo|only)\('`.
 
 ## Rebuild checklist

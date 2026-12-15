@@ -223,7 +223,7 @@ Counted at verified_at (8e0829e97b23) by script, with the method in each line. T
 - Go test files that import `github.com/stretchr/testify`: 1,059 of 1,168, from `grep -rl 'github.com/stretchr/testify' --include='*_test.go' backend`.
 - Vitest files under `frontend/src`: 352 (279 `.tsx`, 73 `.ts`), from `find frontend/src -name '*.test.ts*' | wc -l`.
 - Playwright spec files: 31 under `frontend/e2e`, and 4 under `frontend/e2e-csp`.
-- Playwright and Vitest call sites: 230 `test(` call sites that open a line after indentation (`^\s*test\(`) (235 anywhere on a line) and 90 `test.describe(` call sites across the 35 Playwright files that call `test(`, and 3,229 `it(`/`test(` call sites across the Vitest files (line pattern `^\s*(it|test)(\.\w+)?\(`), all counted by a line regex. A call inside a loop or an `.each` counts once here, so these are not test runs.
+- Playwright and Vitest call sites: 232 `test(` call sites that open a line after indentation (`^\s*test\(`) (237 anywhere on a line) and 90 `test.describe(` call sites across the 35 Playwright files that call `test(`, and 3,240 `it(`/`test(` call sites across the Vitest files (line pattern `^\s*(it|test)(\.\w+)?\(`), all counted by a line regex. A call inside a loop or an `.each` counts once here, so these are not test runs.
 
 ## Rebuild checklist
 

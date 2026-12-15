@@ -3039,22 +3039,25 @@ change.
 
 #### Sidebar
 
-`ADMIN_SECTIONS` in `Layout.tsx`:
+`SYSTEM_SECTION` in `frontend/src/lib/adminNav.tsx` (the list of every admin
+page left `Layout.tsx` in #594; People, Tickets and Integrations are hub links
+now, see **Admin hubs (#594)**):
 
 - **Integrations**: API Keys, OAuth Clients, Webhooks. Email Templates leaves
-  this section.
+  this page group.
 - **System**: General (`SettingsIcon`), Features (`ToggleRightIcon`),
   Branding (`PaletteIcon`), Email (`MailIcon`), File Attachments
   (`PaperclipIcon`), Guest Access (`DoorOpenIcon`), Authentication
   (`LockIcon`), Privacy (`EyeOffIcon`), Audit Log (`HistoryIcon`), in that
   order. The links are dense `NavItem`s, like every section's.
-- The section ids (`people`, `tickets`, `integrations`, `system`) do not
-  change, so the remembered open section (`ghd.admin-nav-open`) reads as
-  before.
+- The section ids (`people`, `tickets`, `integrations`, `system`) did not
+  change in #674, so the remembered open section (`ghd.admin-nav-open`) read as
+  before. After #594 only `system` is a section; the other three are ignored
+  when read.
 - Email is the current link on both Email tabs, because
   `/admin/settings/email/templates` starts with `/admin/settings/email/`.
 
-With nine links, System is now the longest section (Tickets has six). The fit
+With nine links, System is now the longest section (Tickets, now a hub, has six). The fit
 test in `e2e/admin-nav-sections.spec.ts` gains the System case on
 `/admin/settings/general`, at 1440×768, 800 and 900, with the notice bar
 showing and #676's ticket views in the sidebar. It keeps all its
@@ -3704,7 +3707,18 @@ named "Tickets", as the section heading was; the sidebar's own Tickets views gro
 the same item. A hub link is shown as current on every page of its hub; it has `aria-current="page"` on its
 own address and `aria-current="true"` on the hub's other pages. On a hub page Admin is open and System is
 closed. The remembered open state (`ghd.admin-nav-open`) keeps working: the ids `people`, `tickets` and
-`integrations` that earlier builds stored are no longer sections and are ignored.
+`integrations` that earlier builds stored are no longer sections and are ignored, and what is left of the
+stored list (Admin, System) is kept. System is the one section left, so there is no "one section at a time"
+rule any more; the accordion code stays, and nothing special-cases the missing second section.
+
+**Height.** On a System page the sidebar is 12 px taller than before (Admin 28, three hub links 84, the System
+heading 24, nine links 252: 388 px); on a hub page it is 156 px shorter (Admin, three links and the closed
+System heading: 136 px). The fit test keeps its rule of 24 px of headroom under every heading, every hub link
+and the last link, at 1440×768, 800 and 900 with the notice bar showing, on a page of each hub and on
+`/admin/settings/general`. The #674 relaxation (the current link in view, the nav scrolls) still holds for
+System at 768 and 800. At 900 System keeps the full rule: it was measured with 73 px of headroom, so the
+fallback of extending the relaxation to 900 was not needed. A hub link is a dense row, and a full
+finger-height row (44 px) on a coarse pointer.
 
 The list of hubs, their pages and the System links lives in one module (`frontend/src/lib/adminNav.tsx`),
 read by both the sidebar and the tab bar.
@@ -3741,8 +3755,10 @@ Routing tab is in view.
 - No change to `docs/api/openapi.yaml`, the parity goldens, MCP or any route.
 - Screenshots keep their file names and paths; every admin screenshot shows the new sidebar and the hub
   pages show the tab bar, so they are retaken in the next screenshot pass.
-- Browser tests: `admin-nav-sections.spec.ts` (sidebar, fit, reachability, keyboard, phone) and a new
-  `admin-hubs.spec.ts` (tabs, deep links, focus, Back, phone).
+- Browser tests: `admin-nav-sections.spec.ts` (sidebar, fit, reachability through a hub link and then its tab,
+  keyboard: Tab reaches Admin, the three hub links, then System; phone drawer) and `admin-hubs.spec.ts`
+  (tabs, deep links, focus, Back, phone). `AdminNavSections.test.tsx` covers the sidebar structure, the hub
+  links' current state and `aria-current`, and the remembered state.
 
 #### Decisions
 
@@ -3757,7 +3773,8 @@ Routing tab is in view.
 - **System is not a hub** (owner, #674).
 - **The hub is named "Tickets".** Rejected: "Ticket Setup" and "Ticketing".
 - **Built in two steps.** The data module and the tab bar come first and change nothing in the sidebar; the
-  hub links replace the three sections in the second step.
+  hub links replace the three sections in the second step (done: the sidebar holds the three hub links and
+  System).
 
 ---
 

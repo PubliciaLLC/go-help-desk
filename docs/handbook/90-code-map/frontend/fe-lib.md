@@ -142,7 +142,7 @@ Posts are Markdown. The text is parsed in a Web Worker under a time budget, and 
 | `branding.ts` | `DEFAULT_SITE_NAME`, `siteName`, `siteTitle` (rule 34) (src: frontend/src/lib/branding.ts#siteName) | `hooks/useSiteBranding.ts` |
 | `format.ts` | `priorityVariant`, `fmtMin`, `slaTargetText`, `fmtDuration`, `fmtAgo` (rule 34) (src: frontend/src/lib/format.ts#slaTargetText) | `components/dashboard/NeedsAttention.tsx`, `components/ticket/SLAIndicator.tsx`, `pages/admin/settings/sections/SLAPoliciesSection.tsx`, `pages/TicketListPage.tsx`, `pages/TicketDetailPage.tsx`; in lib: `connections.ts`, `kpi.ts` |
 | `saveFile.ts` | `saveDataUrl` (rule 34) (src: frontend/src/lib/saveFile.ts#saveDataUrl) | `components/reports/exportElement.ts`, `pages/ReportsPage.tsx` |
-| `adminNav.tsx` | `ADMIN_HUBS` (People, Tickets, Integrations), `SYSTEM_SECTION`, `ADMIN_SECTIONS` (the four the sidebar lists), `pathMatches`, `hubOfPath` (#594; the rule is [[fe-components]] rule 3a, and the test is `frontend/src/lib/adminNav.test.ts`, named here and not cited because this note is pinned before the file exists) | `components/Layout.tsx`, `components/LinkTabs.tsx`, `pages/admin/settings/SettingsTabs.tsx` |
+| `adminNav.tsx` | `ADMIN_HUBS` (People, Tickets, Integrations), `SYSTEM_SECTION`, `pathMatches`, `hubOfPath` (#594; the rule is [[fe-components]] rule 3a, and the test is `frontend/src/lib/adminNav.test.ts`, named here and not cited because this note is pinned before the file exists) | `components/Layout.tsx`, `components/LinkTabs.tsx`, `pages/admin/settings/SettingsTabs.tsx` |
 | `utils.ts` | `cn`, the class-name helper (`clsx` then `tailwind-merge`) (src: frontend/src/lib/utils.ts#cn) | 22 non-test files, among them the nine `components/ui` primitives |
 
 ## Rules
