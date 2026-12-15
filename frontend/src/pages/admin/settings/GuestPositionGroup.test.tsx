@@ -43,10 +43,10 @@ describe('GuestPositionGroup', () => {
     expect(describedBy('Guest submission')).toContain('Anyone can file a ticket with the public form')
   })
 
-  it('the Off description says that only staff can copy people, and only people with an account', () => {
+  it('the Off description says copies are paused, and only people with an account can file', () => {
     mount('off')
     const text = describedBy('Off')
-    expect(text).toContain('Only staff can copy people on tickets')
+    expect(text).toContain('Copies are paused')
     expect(text).toContain('Only people with an account can file tickets')
   })
 

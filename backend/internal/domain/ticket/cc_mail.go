@@ -29,9 +29,10 @@ type CopyMail struct {
 //
 // account is the linked account as it is now, nil when none was found. A
 // linked row whose account is disabled, deleted, a service account or has no
-// address is not mailed (the mail is inert, as the row is at use). emailOnlyOK
-// is the guest position's answer for an email-only copy on this ticket, which
-// the caller computes from the switches and the ticket's kind. taken are the
+// address is not mailed (the mail is inert, as the row is at use). reaches says
+// the copy reaches this ticket, whether linked or email-only: the switch, the
+// guest position and the ticket's kind, which the caller computes. A copy that
+// does not reach it is a stranger to it and is mailed nothing. taken are the
 // addresses already mailed about this change, "" ignored: a copy at one of them
 // is not mailed again. They are the requester's address and each staff member's
 // the change mails, since staff mail wins, then the requester's, then the copy's
@@ -39,7 +40,10 @@ type CopyMail struct {
 //
 // The tier is computed from the account's current role, as EffectiveCCAccess
 // does everywhere else, so a promotion or demotion changes the notice at once.
-func DecideCopyMail(r CCRecord, account *user.User, emailOnlyOK bool, taken ...string) (CopyMail, bool) {
+func DecideCopyMail(r CCRecord, account *user.User, reaches bool, taken ...string) (CopyMail, bool) {
+	if !reaches {
+		return CopyMail{}, false
+	}
 	row := CCRow{Linked: r.UserID.Valid, AddedBy: CCAddedBy(r.AddedBy), CanReply: r.CanReply, StaffGrant: r.StaffGrant}
 	acting := viewer.Requester
 	var m CopyMail
@@ -55,9 +59,6 @@ func DecideCopyMail(r CCRecord, account *user.User, emailOnlyOK bool, taken ...s
 			acting = viewer.Admin
 		}
 	} else {
-		if !emailOnlyOK {
-			return CopyMail{}, false
-		}
 		m.Email, m.Own = strings.ToLower(r.Email), true
 	}
 	for _, addr := range taken {

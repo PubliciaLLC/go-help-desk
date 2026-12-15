@@ -16,7 +16,7 @@ import (
 // copyViewerOf is a copy recipient's viewer as requireTicketAccess builds it:
 // a requester, with the copy row and its tier attached (P1).
 func copyViewerOf(account, row uuid.UUID, tier viewer.CCAccess) viewer.Viewer {
-	return viewer.Viewer{Kind: viewer.Requester, UserID: account, TicketCCEnabled: true,
+	return viewer.Viewer{Kind: viewer.Requester, UserID: account, CopyReach: viewer.CopyReachAll,
 		CC: &viewer.CCParty{RowID: row, Access: tier}}
 }
 

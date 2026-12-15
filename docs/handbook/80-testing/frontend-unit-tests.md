@@ -180,9 +180,9 @@ Tests added or extended with the 1.3.0 features. Each row names the files and on
 
 Counted at verified_at (8e0829e97b23), by script. The browser suite is counted in [[end-to-end-and-csp-tests]].
 
-- Vitest files: 349 (277 `.tsx`, 72 `.ts`), from `find frontend/src -name '*.test.ts' -o -name '*.test.tsx' | wc -l`.
-- By top folder: `pages` 171 (90 under `pages/admin`, 81 elsewhere), `components` 101, `lib` 41, `api` 19, `router.*` 9, `test` 3, `hooks` 1, `store` 1, and three at the top of `src` (`dev-proxy`, `index-html`, `lint-bans`). The nine groups sum to 349.
-- Call sites of `it(` or `test(`, including `.each` (counted with the line pattern `^\s*(it|test)(\.\w+)?\(`): 3,207; `.each` call sites: 214 (`^\s*(it|test)\.each`); `describe(` call sites, including `describe.each`: 834 (`^\s*describe(\.\w+)?\(`). These are lexical counts of source lines, not the number of tests that run, because `.each` expands and loops repeat. No test run was made to count executed tests.
+- Vitest files: 352 (279 `.tsx`, 73 `.ts`), from `find frontend/src -name '*.test.ts' -o -name '*.test.tsx' | wc -l`.
+- By top folder: `pages` 171 (90 under `pages/admin`, 81 elsewhere), `components` 103, `lib` 42, `api` 19, `router.*` 9, `test` 3, `hooks` 1, `store` 1, and three at the top of `src` (`dev-proxy`, `index-html`, `lint-bans`). The nine groups sum to 352.
+- Call sites of `it(` or `test(`, including `.each` (counted with the line pattern `^\s*(it|test)(\.\w+)?\(`): 3,240; `.each` call sites: 227 (`^\s*(it|test)\.each`); `describe(` call sites, including `describe.each`: 841 (`^\s*describe(\.\w+)?\(`). These are lexical counts of source lines, not the number of tests that run, because `.each` expands and loops repeat. No test run was made to count executed tests.
 - Tests that are skipped, `.todo`, or `.only` in these files: none, from `grep -E '\.(skip|todo|only)\('`.
 
 ## Rebuild checklist

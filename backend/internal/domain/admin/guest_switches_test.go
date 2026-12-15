@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 )
 
 func TestReadGuestSwitches(t *testing.T) {
@@ -84,4 +85,37 @@ func TestReadGuestSwitches_ReadsOnceWhenTheStoreCanBatch(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, m.manys)
 	require.Equal(t, 0, m.gets)
+}
+
+func TestCopyReachOf(t *testing.T) {
+	cases := []struct {
+		name       string
+		ticketCC   bool
+		submission bool
+		guestCC    bool
+		want       viewer.CopyReach
+	}{
+		{"copy switch off, position off", false, false, false, viewer.CopyReachNone},
+		{"copy switch off, copy recipients only", false, false, true, viewer.CopyReachNone},
+		{"copy switch off, guest submission", false, true, false, viewer.CopyReachNone},
+		{"copy switch off, guest submission and guest copies", false, true, true, viewer.CopyReachNone},
+		{"position off", true, false, false, viewer.CopyReachNone},
+		{"copy recipients only", true, false, true, viewer.CopyReachAccountTickets},
+		{"guest submission", true, true, false, viewer.CopyReachAll},
+		{"guest submission and guest copies", true, true, true, viewer.CopyReachAll},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, admin.CopyReachOf(tc.ticketCC, admin.PositionOf(tc.submission, tc.guestCC)))
+		})
+	}
+}
+
+// The snapshot a viewer is built from reads the same three switches.
+func TestSnapshot_CopyReach(t *testing.T) {
+	ctx := context.Background()
+	f := seeded(map[string]string{admin.KeyTicketCCEnabled: "true", admin.KeyGuestCCEnabled: "true"})
+	snap, err := admin.NewService(f).Snapshot(ctx, admin.KeyGuestSubmissionEnabled, admin.KeyGuestCCEnabled, admin.KeyTicketCCEnabled)
+	require.NoError(t, err)
+	require.Equal(t, viewer.CopyReachAccountTickets, snap.CopyReach(ctx))
 }

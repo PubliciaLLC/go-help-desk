@@ -130,6 +130,42 @@ func TestClearFactors(t *testing.T) {
 		require.Zero(t, removed)
 	})
 
+	// S-34: the lock guards guesses against the secret this statement removes,
+	// and a kept lock refuses the re-enrolment the reset exists for.
+	t.Run("clears the TOTP failure count and lock", func(t *testing.T) {
+		cases := []struct {
+			name      string
+			attempts  int
+			lockedFor time.Duration
+		}{
+			{name: "locked", attempts: 5, lockedFor: 15 * time.Minute},
+			{name: "counting, not locked", attempts: 2},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				u := seedFactorUser(t, db, store, "TOTPSECRET", true)
+				var until any
+				if tc.lockedFor > 0 {
+					until = time.Now().Add(tc.lockedFor)
+				}
+				_, err := db.SQL.Exec("UPDATE users SET mfa_failed_attempts = $2, mfa_locked_until = $3 WHERE id = $1", u.ID, tc.attempts, until)
+				require.NoError(t, err)
+
+				_, err = store.ClearFactors(ctx, u.ID, nil, user.ConnReasonMFAReset)
+				require.NoError(t, err)
+
+				attempts, locked, err := store.GetMFALock(ctx, u.ID)
+				require.NoError(t, err)
+				require.Zero(t, attempts, "the failure count outlived the secret it counted against")
+				require.Nil(t, locked, "the lock outlived the secret it guarded")
+
+				n, _, err := store.ClaimMFAAttempt(ctx, u.ID, user.MFAMaxFailedAttempts, user.MFALockDuration)
+				require.NoError(t, err)
+				require.EqualValues(t, 1, n, "the re-enrolment confirm was refused")
+			})
+		}
+	})
+
 	// The same promise ClearMFA made after #306's review: a nonexistent id must
 	// not look like a successful clear, because an audit entry follows one.
 	t.Run("a nonexistent user is ErrNotFound", func(t *testing.T) {

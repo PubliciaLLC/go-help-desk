@@ -350,7 +350,7 @@ func TestRegister_Limits(t *testing.T) {
 		}
 		rr := h.reg(t, app("Loop", "https://x.example/cb-over"))
 		requireOAuthError(t, rr, http.StatusTooManyRequests, "temporarily_unavailable")
-		require.NotEmpty(t, rr.Header().Get("Retry-After"))
+		require.Equal(t, "3600", rr.Header().Get("Retry-After"), "register's Retry-After is the whole hourly window")
 		// The name is trimmed and lower-cased for the key.
 		requireOAuthError(t, h.reg(t, app("  LOOP ", "https://x.example/cb-over2")), http.StatusTooManyRequests, "temporarily_unavailable")
 		// Another name from the same address is a bucket of its own.
