@@ -3689,14 +3689,14 @@ its hub's tabs above it: the server-notice bar's `/admin/oauth-clients` opens In
 Clients current, and Categories' link to a field opens Tickets with Custom Fields current. A page belongs to
 a hub when the path is the page's address or below it, so a user's page is under People with Users current.
 
-#### Who sees what
+#### Who sees the hubs
 
 Unchanged. Every hub and every tab is for administrators only, as every admin page is: the sidebar shows
 Admin only to an administrator, and each route keeps `requireAdmin`, which sends anyone else to
 `/dashboard` (or `/login` when signed out). No tab is shown or hidden by role. Audit Log stays
 administrator-only and stays under System (#129, #674).
 
-#### Sidebar
+#### Hub links in the sidebar
 
 The Admin panel holds, in order: **People**, **Tickets** and **Integrations** as one dense link each
 (icons `UsersIcon`, `FolderIcon`, `PlugIcon`), then the **System** section as #674 describes it. The hub is
@@ -3726,14 +3726,14 @@ the state is part of the history entry. A page opened any other way does not mov
 #674's settings tabs (Email) as well, which use the same component. On arrival, the current tab is scrolled
 into view inside the bar.
 
-#### Phone layout
+#### Hub phone layout
 
 The rules in *Small screens → Admin pages (#522)* apply unchanged. In the drawer the hub links are full
 height on a coarse pointer and close the drawer when followed. The tab bar scrolls sideways inside its own
 row; the page does not. A tab is at least 44 px tall and 44 px wide on a coarse pointer. With Routing open at 320 px, the
 Routing tab is in view.
 
-#### Docs, screenshots and tests
+#### Hub docs, screenshots and tests
 
 - Places are named "Admin → Hub → Page" in the docs and "Hub → Page" in UI copy. Existing text that names a
   hub page without its hub ("Admin → Categories") is left as it is: that page is still a tab with that name.

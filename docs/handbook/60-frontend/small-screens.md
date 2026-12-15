@@ -10,6 +10,7 @@ code_sources:
   - frontend/index.html
   - frontend/playwright.config.ts
   - frontend/src/components/Layout.tsx
+  - frontend/src/components/LinkTabs.tsx
   - frontend/src/components/BrandLogo.tsx
   - frontend/src/components/ServerNoticeBar.tsx
   - frontend/src/components/admin/touchTargets.ts
@@ -68,6 +69,8 @@ Not applicable: no tables. The screens read the same data as the desktop pages. 
 5. The permanent sidebar and the drawer render the same `SidebarContent`, so their links cannot drift. Every link in it (the `NavItem` links, the ticket view links and the admin section links) receives `onNavigate`, and in the drawer that closes it. The Sign out button takes no `onNavigate`; it calls the logout request, then loads `/login` as a new page. (src: frontend/src/components/Layout.tsx#SidebarContent) (src: frontend/src/components/Layout.tsx#NavItem) (test: frontend/src/components/Layout.ticket-views.test.tsx#"lists the same links as the permanent sidebar, and following one closes the drawer")
 6. Resizing to `md` or wider closes an open drawer. An effect in `Layout` reads `window.matchMedia('(min-width: 48rem)')`, runs the check once when the shell mounts and again on every `change`, and only ever closes the drawer: it never reopens it. (src: frontend/src/components/Layout.tsx#Layout) (test: frontend/e2e/mobile-layout.spec.ts#"resizing past md closes an open drawer instead of leaving it trapped behind the sidebar")
 7. The admin accordion's open state is held in `Layout`, above both copies of the sidebar, and each copy builds its element ids from `useId`. The permanent sidebar and the open drawer are both in the document at phone width, so fixed ids would collide and `aria-controls` would point at the wrong copy. (src: frontend/src/components/Layout.tsx#useAdminNav) (src: frontend/src/components/Layout.tsx#AdminSections)
+
+7a. After #594 a hub page (People, Tickets, Integrations) has a tab bar above its heading, drawn by `Layout`. The bar is a `nav` with `overflow-x-auto` and tabs that do not wrap, so a bar wider than the screen scrolls inside its own row and the page does not scroll sideways; on arrival the current tab is scrolled into view, so Routing is visible when it is open at 320 px. On a coarse pointer each tab is at least 44 px tall and 44 px wide (`pointer-coarse:min-h-11 pointer-coarse:min-w-11`), with its text at the bottom so the border stays on the bar's edge. The drawer is unchanged by that step. (spec: DESIGN.md, section "Small screens") (src: frontend/src/components/Layout.tsx#Layout)
 
 ### Touch sizes
 
