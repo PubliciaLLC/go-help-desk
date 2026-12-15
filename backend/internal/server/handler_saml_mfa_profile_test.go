@@ -56,6 +56,15 @@ func (m classRefMaker) MakeAssertion(req *saml.IdpAuthnRequest, s *saml.Session)
 // these classes, one AuthnStatement each.
 func (f *fakeIdP) sendsClassRefs(refs ...string) { f.idp.AssertionMaker = classRefMaker{refs} }
 
+// assertionMaker is what every signing helper builds its assertion with: the
+// library's own, unless the test said which classes the provider sends.
+func (f *fakeIdP) assertionMaker() saml.AssertionMaker {
+	if f.idp.AssertionMaker != nil {
+		return f.idp.AssertionMaker
+	}
+	return saml.DefaultAssertionMaker{}
+}
+
 func enrollTOTPFor(t *testing.T, h *harness, id uuid.UUID) {
 	t.Helper()
 	enrollMFA(t, context.Background(), h.userStore, id)

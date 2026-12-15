@@ -75,7 +75,9 @@ func TestSAMLAuthnContextMFA(t *testing.T) {
 		{"standard, MobileTwoFactorUnregistered", SAMLMFAProfileStandard, ctx(acStandard[1]), true},
 		{"standard, REFEDS MFA", SAMLMFAProfileStandard, ctx(acStandard[2]), true},
 		{"standard, multipleauthn as a class", SAMLMFAProfileStandard, ctx(acStandard[3]), true},
-		{"standard, surrounding whitespace and newlines", SAMLMFAProfileStandard, ctx("\n  " + acStandard[0] + "\t\n"), true},
+		// Whitespace is trimmed where the class is read from the assertion (the
+		// hand-over codec test), so a padded entry here is not a listed value.
+		{"standard, an entry that is padded", SAMLMFAProfileStandard, ctx(" " + acStandard[0]), false},
 		{"standard, wrong case", SAMLMFAProfileStandard, ctx(acPrefix + "mobiletwofactorcontract"), false},
 		{"standard, prefix only", SAMLMFAProfileStandard, ctx(acPrefix), false},
 		{"standard, TimeSyncToken is not in it", SAMLMFAProfileStandard, ctx(acTimeSync), false},

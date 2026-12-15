@@ -7,6 +7,8 @@ import { extractError } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Input } from '@/components/ui/input'
+import { Select } from '@/components/ui/select'
+import { SSOMFAClaimWarning } from '@/pages/admin/settings/sections/SSOMFAClaimWarning'
 import { cn } from '@/lib/utils'
 import type { SettingsDraft } from '@/pages/admin/settings/useSettingsDraft'
 
@@ -368,7 +370,7 @@ function SAMLSection() {
 }
 
 export function SAMLSettingsSection({ draft }: { draft: SettingsDraft }) {
-  const { bool, setBool } = draft
+  const { bool, setBool, str, setStr } = draft
   return (
     <Section title="SAML">
       <div>
@@ -377,6 +379,28 @@ export function SAMLSettingsSection({ draft }: { draft: SettingsDraft }) {
             <p className="text-xs font-medium uppercase tracking-wider text-fg-faint">SAML configuration</p>
           </div>
           <SAMLSection />
+        </div>
+        <div className="border-t">
+          <SettingRow
+            settingKey="saml_mfa_profile"
+            label="MFA claims from your identity provider"
+            description="Which authentication contexts your identity provider sends count as a second factor having been used. Microsoft Entra ID's authnmethodsreferences claim always counts, whatever is chosen here. An authentication context never makes a sign-in count as a passkey. Saved by the page's Save changes."
+          >
+            <Select
+              className="w-72 max-w-full"
+              aria-label="MFA claims from your identity provider"
+              value={str('saml_mfa_profile') || 'none'}
+              onChange={(e) => setStr('saml_mfa_profile', e.target.value)}
+            >
+              <option value="none">Do not read the authentication context</option>
+              <option value="standard">Standard: the four contexts that say two factors</option>
+              <option value="entra">Microsoft Entra ID: all MFA methods</option>
+              <option value="entra-pki-only">Microsoft Entra ID: passkeys, keys and certificates only</option>
+            </Select>
+          </SettingRow>
+          <div className="px-5 pb-4">
+            <SSOMFAClaimWarning />
+          </div>
         </div>
         <div className="border-t">
           <SettingRow

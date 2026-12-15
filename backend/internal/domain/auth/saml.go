@@ -79,7 +79,11 @@ func (c HandoverCodec) New(assertion *saml.Assertion) (samlsp.Session, error) {
 		return nil, fmt.Errorf("generating jti: %w", err)
 	}
 	claims.Id = base64.RawURLEncoding.EncodeToString(jtiBytes)
+	// Whatever the provider sent under the reserved prefix is dropped before
+	// anything of ours is written there.
+	dropReservedSAMLAttrs(claims.Attributes)
 	setSAMLAuthnInstant(claims.Attributes, assertion)
+	setSAMLAuthnContext(claims.Attributes, assertion)
 	return claims, nil
 }
 
