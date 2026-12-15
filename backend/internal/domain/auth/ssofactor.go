@@ -1,6 +1,9 @@
 package auth
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 // What an identity provider's assertion may say about how the user
 // authenticated, and what that is worth to us. Every accepted value lives in
@@ -19,6 +22,9 @@ import "slices"
 // A user of such a provider in a passkey-required role is not refused; the
 // assertion simply is not passkey-grade, so they fall through to the local
 // passkey step after SSO.
+
+// What Entra sends in SAML is the method name under a namespace, not the bare
+// word (samlMethodNS); the bare word is accepted too.
 
 // samlAuthnMethodsAttr and samlMultipleAuthn are how Entra ID says, in a
 // SAML assertion, that the user completed MFA: the attribute holds
@@ -48,6 +54,13 @@ var oidcPasskeyAMR = []string{"fido", "hwk"}
 // diverge, so do not merge them.
 var samlPasskeyMethods = []string{"fido", "hwk"}
 
+// samlMethodNS is the namespace Entra sends every method value under, except
+// multipleauthn: ".../authenticationmethod/fido" (Microsoft Learn, "Single
+// sign-on SAML protocol", authnmethodreferences). The bare word is accepted as
+// well, as it always was. The prefix is removed exactly, so another host's
+// value, another path or another case is no method of ours.
+const samlMethodNS = "http://schemas.microsoft.com/ws/2008/06/identity/authenticationmethod/"
+
 // SAMLAssertedMFA reports whether a SAML assertion's attributes say the user
 // completed a second factor. Anything else fails closed.
 func SAMLAssertedMFA(attrs map[string][]string) bool {
@@ -60,7 +73,9 @@ func SAMLAssertedMFA(attrs map[string][]string) bool {
 func SAMLAssertedPasskey(attrs map[string][]string) bool {
 	methods := samlAuthnMethods(attrs)
 	return slices.Contains(methods, samlMultipleAuthn) &&
-		slices.ContainsFunc(methods, func(m string) bool { return slices.Contains(samlPasskeyMethods, m) })
+		slices.ContainsFunc(methods, func(m string) bool {
+			return slices.Contains(samlPasskeyMethods, strings.TrimPrefix(m, samlMethodNS))
+		})
 }
 
 func samlAuthnMethods(attrs map[string][]string) []string {

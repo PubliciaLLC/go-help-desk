@@ -303,6 +303,7 @@ var RouteCaps = map[string][]Cap{
 	"PATCH /api/v1/admin/users/{id}":                                                           {AdminUsersWrite},
 	"GET /api/v1/admin/users/{id}/passkeys":                                                    {AdminOtherSession},
 	"DELETE /api/v1/admin/users/{id}/passkeys/{credId}":                                        {AdminUsersWrite},
+	"DELETE /api/v1/admin/users/{id}/sso-binding":                                              {AdminUsersWrite},
 	"POST /api/v1/admin/users/{id}/password":                                                   {AdminUsersWrite},
 	"GET /api/v1/admin/webhooks":                                                               {AdminWebhooksRead},
 	"GET /api/v1/admin/webhooks/message-fields":                                                {AdminWebhooksRead},

@@ -116,6 +116,10 @@ var choiceSettings = map[string]choiceSetting{
 	admin.KeySAMLMFAProfile: {auth.ValidSAMLMFAProfile, string(auth.SAMLMFAProfileNone),
 		"invalid_saml_mfa_profile", "saml_mfa_profile must be one of: none, standard, entra, entra-pki-only",
 		true, ""},
+	// The same for an OIDC provider's amr and acr values: anything else reads as none.
+	admin.KeyOIDCMFAProfile: {auth.ValidOIDCMFAProfile, string(auth.OIDCMFAProfileNone),
+		"invalid_oidc_mfa_profile", "oidc_mfa_profile must be one of: none, standard, factors",
+		true, ""},
 	// Anything else reads as biweekly, never "never". Decoded bare for compatibility, as above.
 	admin.KeyAttachmentReputationRefresh: {admin.ValidReputationRefresh, admin.ReputationRefreshBiweekly,
 		"invalid_reputation_refresh", "reputation refresh must be one of: weekly, biweekly, monthly, quarterly, never",
@@ -852,6 +856,11 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The same for an OIDC provider's amr and acr values.
+	if refuseChoice(w, body, admin.KeyOIDCMFAProfile) {
+		return
+	}
+
 	// The staff-email overrides (#441). A typo would be read as "leave it to
 	// the user", so an administrator who meant to force a switch off would
 	// believe they had; refused by name instead. The fourth is the SLA switch (#670).
@@ -938,6 +947,11 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	// field-completeness kind rather than a real construction attempt.
 	warning, err := s.ssoSettingsWarning(r.Context(), body)
 	if err != nil {
+		var refusal ssoRefusal
+		if errors.As(err, &refusal) {
+			Error(w, http.StatusBadRequest, refusal.code, refusal.msg)
+			return
+		}
 		handleError(w, err)
 		return
 	}
@@ -982,12 +996,30 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		warning = joinWarnings(warning, s.samlRequiredButNotLoadedWarning(context.WithoutCancel(r.Context())))
 	}
 
+	// "Require SAML" stops OIDC for staff and users too, and nothing on the
+	// switch says so. Said when this save sends it on while OIDC is loaded, also when
+	// it was already on (the SPA sends only the keys that changed): that is when
+	// somebody who signs in that way is about to be refused.
+	if raw, ok := body[admin.KeySAMLEnabled]; ok {
+		var on bool
+		if json.Unmarshal(raw, &on) == nil && on && s.oidcReachableNow() {
+			warning = joinWarnings(warning, requireSAMLStopsOIDCWarning)
+		}
+	}
+
 	if warning != "" {
 		JSON(w, http.StatusOK, map[string]any{"warning": warning})
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+// requireSAMLStopsOIDCWarning is said when "Require SAML for staff and users"
+// is turned on while OIDC is loaded. The setting is one policy for every
+// federated door but SAML: user.MaySignInWithoutSAML refuses an OIDC sign-in by
+// anyone but an administrator, a returning one as much as a new one.
+const requireSAMLStopsOIDCWarning = "OIDC sign-in is limited to administrators too: staff and users who sign in through OIDC " +
+	"are refused until they use SAML. Turn off \"Require SAML for staff and users\" to let them back in."
 
 // allowedDomainRefusal is the 400 message for a non-ASCII allowed-domain entry.
 // It names the xn-- form when there is one, so the administrator is told what
@@ -1211,9 +1243,13 @@ func (s *Server) ssoSettingsWarning(ctx context.Context, body map[string]json.Ra
 			return "", err
 		}
 	}
+	storedIssuer := cfg.IssuerURL
 	if raw, ok := body[admin.KeyOIDCIssuerURL]; ok {
 		if err := unmarshalSetting(raw, "oidc_issuer_url", &cfg.IssuerURL); err != nil {
 			return "", err
+		}
+		if msg := oidcIssuerRefusal("oidc_issuer_url", cfg.IssuerURL, storedIssuer); msg != "" {
+			return "", ssoRefusal{code: codeInvalidURL, msg: msg}
 		}
 	}
 	if raw, ok := body[admin.KeyOIDCClientID]; ok {
@@ -1234,6 +1270,17 @@ func (s *Server) ssoSettingsWarning(ctx context.Context, body map[string]json.Ra
 	// errIncompleteOIDCConfig's own comment.
 	if cfg.Enabled && !oidcConfigComplete(cfg) {
 		return "", errIncompleteOIDCConfig
+	}
+
+	// An OIDC configuration this body leaves enabled must load, as on PUT
+	// /admin/oidc: the provider is built from the merged candidate before
+	// anything is written, so a refusal takes the whole body down with it and the
+	// running provider is left alone. Switching it off needs no discovery.
+	if touchesOIDC && cfg.Enabled {
+		if _, _, _, buildErr := s.buildOIDCProvider(ctx, cfg); buildErr != nil {
+			slog.WarnContext(ctx, "OIDC settings refused: the provider could not be loaded", "error", buildErr)
+			return "", ssoRefusal{code: codeInvalidOIDCConfig, msg: oidcLoadRefusalMessage("oidc_issuer_url")}
+		}
 	}
 
 	warning, err := s.refuseIfOrphaning(ctx, samlFieldsLookConfigured(c), oidcFieldsLookConfigured(cfg))
@@ -1459,6 +1506,19 @@ type securityWarnings struct {
 	// (new_certificate, with each one's fingerprint and expiry). The last two
 	// need an administrator to re-save the SAML settings. Absent otherwise.
 	SAMLMetadataRefresh *samlRefreshStatus `json:"saml_metadata_refresh,omitempty"`
+
+	// OIDCIssuerHTTP is set while OIDC is enabled and its stored issuer is not
+	// https (problem http_url): a 1.2 install's, which keeps loading but sends
+	// the discovery document, the client secret and the sign-in code in the
+	// clear. A save of a new issuer is refused unless it is https. Absent
+	// otherwise.
+	OIDCIssuerHTTP *oidcIssuerStatus `json:"oidc_issuer_http,omitempty"`
+
+	// OIDCRedirectURLDiffers is set while OIDC is enabled and a stored redirect
+	// URL is not the one BASE_URL gives: after the instance moved, a stored one
+	// keeps sending people back to the old address. Absent when none is stored
+	// (the default follows BASE_URL) or it matches.
+	OIDCRedirectURLDiffers *oidcRedirectStatus `json:"oidc_redirect_url_differs,omitempty"`
 
 	// SAMLRequiredNotLoaded is set while saml_enabled ("Require SAML for staff
 	// and users") is on and SAML is not loaded: every staff and user password
@@ -1746,6 +1806,8 @@ func (s *Server) handleGetSecurityWarnings(w http.ResponseWriter, r *http.Reques
 		Update:                    update,
 		SAMLIdPCertificate:        s.samlIdPCertificateWarning(),
 		SAMLMetadataRefresh:       s.samlMetadataRefreshWarning(r.Context()),
+		OIDCIssuerHTTP:            s.oidcIssuerWarning(r.Context()),
+		OIDCRedirectURLDiffers:    s.oidcRedirectWarning(r.Context()),
 		SAMLRequiredNotLoaded:     s.samlRequiredNotLoadedWarning(r.Context()),
 		ReopenTarget:              reopen,
 		InsecureSecrets:           s.cfg.InsecureSecrets(),

@@ -151,8 +151,8 @@ func requireMFAFor(t *testing.T, h *harness, role string) {
 	require.NoError(t, h.adminSvc.SetRaw(ctx, admin.KeyMFAEnforcedRoles, raw))
 }
 
-// An SSO sign-in whose passkey policy cannot be read is refused. OIDC sends the
-// browser to the login page with internal_error; SAML answers 500.
+// An SSO sign-in whose passkey policy cannot be read is refused. OIDC and SAML
+// send the browser to the login page with internal_error.
 func TestSSO_AnUnreadablePasskeyPolicyRefusesTheSignIn(t *testing.T) {
 	t.Run("OIDC", func(t *testing.T) {
 		oh, cleanup := newOIDCHarness(t)
@@ -205,7 +205,8 @@ func TestSSO_AnUnreadablePasskeyPolicyRefusesTheSignIn(t *testing.T) {
 		failRead(t, h, admin.KeyPasskeyRequiredRoles)
 		resp := complete()
 		resp.Body.Close()
-		require.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+		require.Equal(t, http.StatusSeeOther, resp.StatusCode)
+		require.Equal(t, "/login?error=internal_error", resp.Header.Get("Location"))
 		require.Contains(t, logs.String(), admin.KeyPasskeyRequiredRoles)
 		requireNoSignIn(t, h, resp)
 	})

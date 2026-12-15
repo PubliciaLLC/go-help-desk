@@ -95,7 +95,7 @@ A session lasts seven days, so a borrowed one could mint an API key that outlive
 
 - `PATCH /admin/users/{id}` when it changes `role` or `email`, sets `reset_mfa: true` or sets `disabled: false` (re-enabling). Renaming and disabling never ask.
 - `PATCH /admin/webhooks/{id}` when it changes `url`, or sends `enabled: true` for a hook that is switched off.
-- `PATCH /admin/settings` when the body names one of the **28 step-up settings**: `saml_enabled`, `saml_metadata_url`, `saml_metadata_xml`, `saml_cert_pem`, `saml_key_pem`, `saml_mfa_profile`; `oidc_enabled`, `oidc_issuer_url`, `oidc_client_id`, `oidc_client_secret`, `oidc_redirect_url`; `mfa_enabled`, `mfa_enforced_roles`, `passkey_required_roles`; `allowed_email_domains`, `self_signup_enabled`, `open_registration_enabled`; `staff_can_create_api_keys`, `api_key_max_lifetime_years`, `password_rehash_grace_days`; `audit_retention_days`; and the settings that decide what the instance accepts and keeps: `attachment_scan_address`, `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling`, `attachment_allowed_types`; and the two that decide whether people may hand their account to an AI assistant, `mcp_connections_enabled` and `mcp_connection_redirect_hosts`. (The four upload-safety settings ask because a stale session that cannot move the scanner's address must not be able to switch scanning off, `wrap` a mismatch or allow `.exe`, `.html`, `.svg` and `.js`.) `GET /admin/settings/policy` lists them. The After-upgrade page saves `staff_can_create_api_keys`, so **the first screen an upgraded administrator sees may ask.**
+- `PATCH /admin/settings` when the body names one of the **29 step-up settings**: `saml_enabled`, `saml_metadata_url`, `saml_metadata_xml`, `saml_cert_pem`, `saml_key_pem`, `saml_mfa_profile`; `oidc_enabled`, `oidc_issuer_url`, `oidc_client_id`, `oidc_client_secret`, `oidc_redirect_url`, `oidc_mfa_profile`; `mfa_enabled`, `mfa_enforced_roles`, `passkey_required_roles`; `allowed_email_domains`, `self_signup_enabled`, `open_registration_enabled`; `staff_can_create_api_keys`, `api_key_max_lifetime_years`, `password_rehash_grace_days`; `audit_retention_days`; and the settings that decide what the instance accepts and keeps: `attachment_scan_address`, `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling`, `attachment_allowed_types`; and the two that decide whether people may hand their account to an AI assistant, `mcp_connections_enabled` and `mcp_connection_redirect_hosts`. (The four upload-safety settings ask because a stale session that cannot move the scanner's address must not be able to switch scanning off, `wrap` a mismatch or allow `.exe`, `.html`, `.svg` and `.js`.) `GET /admin/settings/policy` lists them. The After-upgrade page saves `staff_can_create_api_keys`, so **the first screen an upgraded administrator sees may ask.**
 
 What else to know:
 
@@ -766,7 +766,7 @@ Until now a SAML sign-in whose address belonged to a local account was refused
 not sign in at all. Now the first SAML sign-in **links** a live, enabled, non-administrator
 local account that has no OIDC identity and whose domain passes the allowed-domains list. Role,
 tickets, password and factors stay, sessions are not ended, and an audit entry `saml_linked` is
-written. **Administrators are never linked**: they keep password (and OIDC) sign-in, also under
+written. **Administrators are never linked** (their SAML sign-in answers `account_link_refused`): they keep password (and OIDC) sign-in, also under
 Require SAML. A disabled local account now answers `account_disabled` instead of `email_taken`.
 A domain off the list now answers `domain_not_allowed` instead of `email_taken`.
 
@@ -1410,9 +1410,22 @@ Until now an administrator who learned that somebody had lost one key could only
 - **The four profiles.** `none`: no class is read. `standard`: `MobileTwoFactorContract`, `MobileTwoFactorUnregistered`, `https://refeds.org/profile/mfa` and `http://schemas.microsoft.com/claims/multipleauthn`, the four whose names say two factors. `entra`: the four, plus `TimeSyncToken` (Authenticator code, OATH token) and `SmartcardPKI` (FIDO2 key, device-bound passkey, Windows Hello, multi-factor certificate). `entra-pki-only`: the four plus `SmartcardPKI` alone. Every statement of the assertion must carry a listed class; `unspecified`, `Password`, `PasswordProtectedTransport`, `PreviousSession` and every other single-factor class never count.
 - **Check that your provider does not send these values unconditionally.** A hard-coded attribute mapper (for example in Keycloak), or a fixed "authentication context class" setting, makes every sign-in count, password-only ones included. The SAML and OIDC settings pages now say so.
 - **A class never makes a sign-in passkey-grade.** A passkey-required role still owes a passkey; passkey-grade stays on the Entra attribute (`fido` or `hwk`).
-- **Keycloak is not helped by any profile.** It sends `unspecified` even after a real one-time code. For OIDC, Keycloak's "Authentication Method Reference (AMR)" mapper with the one-time-code step's reference set to `mfa` is recognised as before; `amr` is read as written and the profile does not apply to it.
+- **Keycloak is not helped by any SAML profile.** It sends `unspecified` even after a real one-time code. For OIDC see the next section: the OIDC profile reads Keycloak's `amr`.
 - **The server does not ask your provider for MFA** (no `RequestedAuthnContext`): the provider decides whether to run it. Asking is planned for 1.4.
-- **API.** `PATCH /admin/settings` accepts `saml_mfa_profile` (`none`, `standard`, `entra`, `entra-pki-only`; anything else is `400 invalid_saml_mfa_profile`). It is a step-up key, so the count of step-up settings is 28 and the settings policy lists it. A machine credential neither writes nor reads it.
+- **API.** `PATCH /admin/settings` accepts `saml_mfa_profile` (`none`, `standard`, `entra`, `entra-pki-only`; anything else is `400 invalid_saml_mfa_profile`). It is a step-up key, so the settings policy lists it (28 step-up settings with it, 29 with `oidc_mfa_profile` below). A machine credential neither writes nor reads it.
+- **Rolling back** to a release before this one ignores the setting; no migration.
+
+### OIDC: MFA Done at Your Identity Provider Can Be Recognised, and Entra's Passkey Values Are Matched (Stage 4)
+
+**Off until you choose.** An OIDC sign-in counts as having proved a second factor, which lets that session add or replace a sign-in factor on the account and spares an authenticator-only account the code before it registers a passkey in a passkey-required role, when the identity provider says MFA ran. Until now the only signals were the literal `amr` value `mfa` and, as a passkey, `fido` or `hwk`. 1.3.0 can also read the `acr` claim and a combination of `amr` values, under a provider profile you choose, the way SAML can read the authentication context (#538).
+
+- **Nothing changes on upgrade.** The new setting `oidc_mfa_profile` is `none` until an administrator sets it, in **System, Authentication, OIDC**, "MFA claims from your OIDC provider" (saved by the page's Save changes, and it asks for a fresh proof like the other sign-in settings). `none` reads exactly what was read before: `mfa`, and `fido` or `hwk` as a passkey.
+- **The three profiles.** `none`: as before. `standard`: also an `acr` of exactly `https://refeds.org/profile/mfa` (the REFEDS MFA profile). `factors`: also `amr` that names two different kinds of method: knowledge (`pwd`, `pin`, `kba`), possession (`otp`, `swk`, `hwk`, `sc`) or inherence (`face`, `fpt`, `iris`, `retina`, `vbm`). Keycloak's AMR mapper sends `["pwd","otp"]` after a one-time code, which `factors` reads as two. `pwd` alone, `pwd` with `pin` (one kind twice), `sms`, `tel`, `mca`, `geo`, `rba`, `wia`, `x509`, a numeric `acr` such as Keycloak's `1`, and values a provider invents never count.
+- **Keycloak recipe.** Add the "Authentication Method Reference (AMR)" mapper to the client's ID token. In the browser flow give the username and password step the reference `pwd` and the one-time-code (or WebAuthn) step `otp`, and nothing else any reference. Choose `factors`. Or keep `none` and give the one-time-code step the reference `mfa`, as the 1.3 beta documented. **Never give the password step `mfa` or `otp`**: password-only sign-ins would count.
+- **Check that your provider does not send these values unconditionally.** A hard-coded claim mapper (`amr` fixed to `["mfa"]`), or a reference set on a step that does not run a second factor, makes every sign-in count. The OIDC settings page says so beside the select.
+- **A class never makes a sign-in passkey-grade.** A passkey-required role still owes a passkey after `["pwd","otp"]` or the REFEDS `acr`; only `fido` or `hwk` in `amr` is passkey-grade, as before.
+- **SAML: a passkey sign-in at Microsoft Entra ID now counts as one.** Entra sends every `authnmethodsreferences` value except `multipleauthn` under `http://schemas.microsoft.com/ws/2008/06/identity/authenticationmethod/` (for example `.../authenticationmethod/fido`). Only the bare words `fido` and `hwk` matched, so a real tenant's passkey sign-in was not recognised and a passkey-required role was asked for a local passkey after it. Both spellings match now. Nothing is loosened beyond that: the namespace must be exactly Microsoft's, in lower case, and `multipleauthn` must still be present.
+- **API.** `PATCH /admin/settings` accepts `oidc_mfa_profile` (`none`, `standard`, `factors`; anything else is `400 invalid_oidc_mfa_profile`). It is a step-up key and session-read-only: a machine credential neither writes nor reads it. The settings policy lists it, so the count of step-up settings is 29.
 - **Rolling back** to a release before this one ignores the setting; no migration.
 
 ### OAuth Client and Webhook Changes Are Audited
@@ -1630,7 +1643,7 @@ The rest of the #421 changes to scripts and integrations change what an answer s
 - **A NUL character in free text is `400`, not `500`.** A NUL (or invalid UTF-8) in a ticket's `subject`, `description`, `guest_name` or `guest_phone`, or in a reply `body`, reached Postgres, which refuses it: a `500`, and for a create a tracking number already taken, so a gap in the numbering. It is now `400 bad_request` naming the field, before anything is written. Nothing else changed: every other character (tabs, newlines, escape codes) is accepted and stored as given, as before.
 - **A NUL (or invalid UTF-8) in a value that is looked up, filtered or written gets the route's usual answer, not a `500` with an error in the log.** A value Postgres cannot store names nothing, so a lookup is a miss, and a filter, a name or a field value is refused; nothing is queued. Outside `PATCH /admin/settings` (below), in a JSON request body a value that is not UTF-8 is stored with U+FFFD in place of its bytes, as the route always did (a value in a query string, such as a passkey name, is refused instead), and a lone surrogate escape gets the same answer: a probe of each admin write with a raw invalid byte or a lone surrogate answered `201` (category, group, custom field, SLA policy, status, canned response) or `200` (`PUT /admin/oidc`). Per route: `POST /auth/oauth/token` with a `client_id` that holds one is `401 invalid_client` (Beta only: 1.2 answered any lookup error that way already); a ticket id or tracking number in `/tickets/{id}` and its subroutes, and in MCP, is `404` or the MCP not-found answer (From 1.2 for the lookup; the MCP wording is Beta only); `q` on `GET /tickets` and MCP `list_tickets` is `400 bad_request` (From 1.2), and `requester` on them is `400` (Beta only); `q` on `GET /tags` is `400 bad_request` (From 1.2; a `q` that is not UTF-8 is still `200`, as before); `display_name` on setup is `400 bad_request` (From 1.2), and on verify-email it is `400` (Beta only); the same display-name check refuses with a `400` `POST /admin/users` and `PATCH /admin/users/{id}` (From 1.2: 1.2 faulted on a NUL there too), and an OIDC sign-in whose `sub` claim or name claim holds a NUL is sent back to the sign-in page with `invalid_id_token`, whether it would create, adopt or refresh an account, before any other check of the sign-in (From 1.2, where it was a `500` `internal_error`; in the Beta every path but a new account with a NUL name answered `/login?error=internal_error`), and so is a re-authentication (Beta only); the first category's name on setup is `400` (Beta only); `notes` on resolve and a tag `name` are `400` (From 1.2); `resolution_notes` on a duplicate link is `400` (Beta only); a guest form's custom field value is `400` and nothing is filed (guest custom fields are 1.3.0 features); a staff create with a NUL in a custom field value is `400` and files nothing, where 1.2 filed the ticket and dropped the value silently (From 1.2); MCP `create_ticket` with one is a tool error and files nothing (Beta only: MCP had no custom fields in 1.2); a value that is not UTF-8 cannot arrive, since the JSON decoder replaces its bytes with U+FFFD and the value is stored with that character, so it is never reported as `not_saved`; `PUT /tickets/{id}/custom-fields` is `400` for a NUL (From 1.2: 1.2 answered `400` with the database's error text); an administrator's write of a category, type, item, group, custom field, SLA policy, status or canned response with a NUL in a name, description, option, colour or body is `400 bad_request` (From 1.2); `PATCH /admin/settings` with a NUL, or a string that is not UTF-8 or holds a lone surrogate escape, in any string of any value is `400 bad_request` and writes nothing, where 1.2 answered `500` and could already have written the keys before it (From 1.2; a secret key such as `oidc_client_secret` was stored in the Beta, and is now refused); `PUT /admin/oidc` with one in `issuer_url`, `client_id` or `client_secret` is `400` and saves nothing (From 1.2; the secret was saved in the Beta); a passkey `name` with a NUL or bytes that are not UTF-8 is `400` before the challenge is taken, so the same answer finishes with a good name (Beta only: passkeys are new in 1.3.0); `POST /guest/resend` stays `202`, and no longer logs an error or queues anything (Beta only).
 - **`GET /api/v1/auth/providers`** is served as `application/json` (it had no content type). `oidc` and `saml` now mean "loaded and working", not "switched on": an identity provider that did not answer shows `false`, and SAML shows `true` whenever it is loaded, whatever `saml_enabled` says. `local` is still always `true`; the new `local_admin_only` is `true` when `saml_enabled` limits password sign-in to administrators.
-- **`GET /api/v1/admin/oidc` and `/admin/saml`** gain `live`. `configured: true, live: false` means "saved, not working". `configured` is unchanged.
+- **`GET /api/v1/admin/oidc` and `/admin/saml`** gain `live`. `configured: true, live: false` means "saved, not working". `configured` is unchanged. (For OIDC, `live` also needs the loaded provider to have been built from the saved settings: see *OIDC: an https issuer, a save that must load, an hourly retry, and the redirect URL*.)
 - **`GET /api/v1/auth/signup/status`**: `open_registration` is now what is in force, so it reads `false` when an allowed-domains list limits signup, even with the open-registration setting on. The new `restricted_by_domain_list` says why. Who can sign up is unchanged.
 - **`Retry-After` on a `429`** from the sixty-second login, signup and guest limits is now the seconds left in the refused key's own window (1 to 60) instead of always 60. The 15-minute MFA lock still says 900.
 - **A server crash inside a request** answers the JSON `500 internal_error` body instead of an empty body.
@@ -1700,9 +1713,102 @@ FROM users WHERE lower(email) = lower('person@example.com');
 SELECT id, email, deleted_at FROM users WHERE email LIKE 'deleted-%@invalid' ORDER BY deleted_at;
 ```
 
+### OIDC and SAML: one refusal table, readable logs, and small OIDC fixes
+
+What changes for you if you run OIDC or SAML. Nothing here changes who may sign in.
+
+- **Every OIDC callback refusal is logged once, with its code.** One WARN line, `OIDC sign-in refused`, with `code` and, where there is something to say, a `reason`. Until now most refusals (an expired or wrong-audience ID token, `account_disabled`, `account_link_refused`, `email_not_verified`, `email_taken`, `domain_not_allowed`) wrote nothing. No address, subject or name is in the line. Search your log for `OIDC sign-in refused` when someone says they were bounced.
+- **The identity provider's error text is cut to 200 bytes.** The WARN line for an `error` or `error_description` that came back from the provider used to hold whatever was sent, up to about 1 MB (anyone can start a sign-in and write that query). Both are now cut at 200 bytes, and an ellipsis marks the cut.
+- **A code the provider refuses to exchange is `code_rejected`, at WARN.** `invalid_grant` at the token endpoint (a tampered or already used code, or another client's) used to show "Something went wrong" and log at ERROR, so anyone could write ERROR lines. The login page now says the provider did not accept the sign-in and to start again. Any other refusal at the token endpoint (a wrong or expired client secret is `invalid_client`, or the endpoint is down) is still `internal_error` and still ERROR, now one line with the provider's error code (cut) and the HTTP status and nothing else from its answer.
+- **The Require SAML refusal is the same line.** `OIDC sign-in refused: SAML is required for this role` (INFO, with `role` and `subject_sha256`) is now the WARN line above with `code=saml_required` and the same `role` and `subject_sha256`. If you alert on the old INFO message, change the match.
+- **`email_verified` may be the string `"true"`.** AWS Cognito sends it that way, and every sign-in from such a provider was an internal error. Only the boolean `true` and the string `"true"` count; any other value means "not verified", as before.
+- **`azp` and `iss` are checked when present.** An ID token whose `azp` names another client, or an authorization response whose `iss` parameter (RFC 9207, sent by Keycloak) is not the issuer you configured, is refused as `invalid_id_token`. A provider that sends neither is unaffected.
+- **A browser that started an OIDC sign-in and went no further gets `401`, not `403`,** from the API for the ten minutes the sign-in state lives. A client that waits for `401` before sending the person to sign in now works.
+- **Turning on "Require SAML for staff and users" warns when OIDC is loaded.** Staff and users who sign in through OIDC are refused too (administrators keep it). The settings save says so in its `warning`, and the login page labels the OIDC button "Sign in with OIDC (administrators only)" while the setting is on.
+- **SAML: a fault at `/api/v1/auth/saml/complete` is the login page's message.** A database fault or an unreadable sign-in policy (`allowed_email_domains`, `passkey_required_roles`) used to answer a JSON `500` that a browser shows raw. It is now `303` to `/login?error=internal_error` with one ERROR line (`SAML sign-in failed`), as the OIDC callback has always done. A script that read the `500` from this route needs to read the redirect.
+- **SAML: a request with `SAMLart` is refused at the ACS** (`303` to `/login?error=saml_refused`). The library would have called your identity provider's artifact resolution endpoint, with no timeout, for anyone who posted one. The help desk does not support the artifact binding and does not advertise it, so nothing that worked stops.
+
+### OIDC and SAML: one rule for who may be linked, and an administrator's way out of a binding
+
+OIDC and SAML now ask the same question the same way when a person arrives under a subject the
+help desk does not know and an account already holds their address. What changes:
+
+- **One refusal code, `account_link_refused`, for "this account cannot be linked", on both.** A SAML
+  sign-in whose address belongs to an **administrator** or to an account **bound to OIDC** used to
+  answer `/login?error=email_taken`; it now answers `account_link_refused`, as OIDC always did. A
+  script or a support page that matched `email_taken` for those two cases needs the new code. A
+  **service account** and a **deleted** account still answer `email_taken` on both providers: their
+  address is not available.
+- **OIDC matches the address ignoring case, as SAML does.** A local account stored in mixed case (rows
+  from before 1.2 can be) is now linked at its owner's first OIDC sign-in. It used to be missed, and a
+  second account was made for the same person. If you have such twins already, find them with
+  `SELECT lower(email), count(*) FROM users GROUP BY 1 HAVING count(*) > 1;` before upgrading.
+- **OIDC keeps the stored spelling of an address that differs only in case**, as SAML does, instead of
+  rewriting it.
+- **An OIDC link is audited**: `oidc_linked` on the account (actor: the account; `oidc_subject_changed:
+  true`; never the subject or the address), as `saml_linked` already was.
+- **The link is refused if the account's address changed while it was being linked.** The guarded write
+  asks again that the account still holds the address, which only the SAML write did. Two tabs signing
+  the same person in at once now end with one link and no error on OIDC too.
+- **`allowed_email_domains` is asked of every SAML sign-in**, as it was of every OIDC sign-in that carried a verified address. An OIDC sign-in whose token carries none (an unverified address, or no claim) is now judged by the address the account holds, so it no longer gets in when the list excludes it. Until
+  now SAML asked it only of a new account and of a link. **After the upgrade a person who already signs
+  in by SAML, and whose address is not on a non-empty list, is refused `domain_not_allowed`.** Check the
+  list under Settings before you upgrade. An empty list is unrestricted, as before.
+- **New: clear an account's binding.** An account bound to one provider that signs in through the other
+  is still refused. An administrator clears the binding on the user page (**Clear binding**), or with
+  `DELETE /api/v1/admin/users/{id}/sso-binding`. The next sign-in through either provider then links the
+  account by address. Administrators only, session only (an API key is refused `403 insufficient_scope`, an OAuth client `403 forbidden`), asks
+  for a fresh proof (`403 reauth_required`), and is recorded as `sso_binding_cleared`. It signs nobody
+  out and changes nothing else. An administrator with no password is refused (`400`): the binding is
+  their only way in, and an administrator is never linked.
+
+### OIDC: an https issuer, a save that must load, an hourly retry, and the redirect URL
+
+OIDC now follows the rules SAML's metadata URL already had, and both providers fetch through one
+client. **Check these before you upgrade if you run OIDC.**
+
+- **A new OIDC issuer URL must be `https`, with no exception for `localhost`.** `PUT /admin/oidc` and
+  `PATCH /admin/settings` refuse another scheme, or none, with `400 invalid_url` before anything is
+  fetched. **An issuer already stored over `http` keeps working**, and saving the same issuer again
+  (to change the client id, say) is not refused. Administrators see a banner, "The OIDC issuer URL is
+  not https" (`oidc_issuer_http` in `GET /admin/security-warnings`), because the discovery document,
+  the client secret and the sign-in code travel in the clear. If you test against a local provider over
+  `http`, put it behind `https` (a self-signed certificate works if the server trusts it: see below).
+- **An https issuer whose discovery document names an endpoint that is not `https` is refused**
+  (`authorization_endpoint`, `token_endpoint`, `jwks_uri`), at start-up and on every save. Some
+  providers behind a proxy publish `http://` endpoints when the proxy does not pass the original
+  scheme (Keycloak: set the hostname and "proxy headers" so it knows it is served over https). A
+  stored `http` issuer is not held to this.
+- **An https issuer never follows a redirect to `http`**, in discovery, the key set or the token
+  exchange. The client secret and the code are never sent in the clear after a redirect.
+- **A save whose provider cannot be loaded is refused and stores nothing** (`400 invalid_oidc_config`,
+  on `PUT /admin/oidc` and on `PATCH /admin/settings`, when the body leaves OIDC enabled and sets
+  `oidc_enabled`, the issuer, the client id or the client secret). Before, the save was stored with
+  a 200 "could not be reached" warning, and a restart then left OIDC off. A script that sent a save
+  while the provider was down now gets the `400`, and the running provider is untouched. Switching OIDC
+  off needs no discovery. A private CA is trusted by the server, not by this form: add the CA to the
+  server's trust store (for example `SSL_CERT_FILE`), as the message says.
+- **`live` on `GET /admin/oidc` means the loaded provider was built from the saved settings.** A saved
+  issuer that is not what is running (another replica saved since, or the provider has not loaded the
+  save yet) is `live: false`. `redirect_url` is now always the one in use.
+- **An issuer that was down comes back by itself.** The hourly tick that refreshes SAML metadata also
+  loads the saved OIDC settings while OIDC is enabled and not live. After a failed try it tries again
+  on the next tick, then waits 1, then 3, then 7 ticks (so about every eight hours at most). Nothing is fetched when OIDC is off or
+  already loaded, and a provider still loaded after another replica switched OIDC off is unloaded by the same tick.
+- **The default redirect URL is no longer stored.** It is `BASE_URL` plus `/api/v1/auth/oidc/callback`,
+  computed when the provider is built, so moving the instance moves it. A redirect URL already stored
+  (by you, or by the first save of an earlier release, which stored the default) is used as it is:
+  after you change `BASE_URL`, administrators see a banner ("The OIDC redirect URL is not this
+  instance's address", `oidc_redirect_url_differs`) naming both. Registering the new address at your
+  provider is not enough while the stored one is set: sign-in keeps sending the stored one. Press "Use this
+  instance's address" in the banner (or set `oidc_redirect_url` to an empty string in the settings), then
+  register the new address at your provider. Saving the OIDC settings also clears a stored redirect URL that
+  equals today's default, so an install whose default was frozen by an earlier release stops being frozen at
+  its next save.
+
 ### SAML and sign-in settings (#618, #619)
 
-- **(From 1.2.) A refused SAML response is no longer a bare "Forbidden" page.** `POST /api/v1/auth/saml/acs` answers every refusal with `303` to `/login?error=saml_refused`, and the login page says the answer could not be accepted. The reason is logged once, at WARN (`SAML sign-in refused`, with `path` and `reason`, at most 200 bytes), and the response XML is no longer logged.
+- **(From 1.2.) A refused SAML response is no longer a bare "Forbidden" page.** `POST /api/v1/auth/saml/acs` answers every refusal with `303` to `/login?error=saml_refused`, and the login page says the answer could not be accepted. The reason is logged once, at WARN (`SAML sign-in refused`, with `path` and `reason`: the first 200 bytes of the text and an ellipsis when it was cut, so at most 203), and the response XML is no longer logged. A replayed assertion is one WARN line, and an assertion the server could not record is one ERROR line, not two lines each.
 - **(From 1.2.) The SP metadata no longer advertises single logout or the HTTP-Artifact binding**, neither of which the help desk supports. If your identity provider was registered from older metadata, clear its single logout URL for this application (Keycloak: "Logout Service POST Binding URL"; also its artifact binding URL). Until then, a sign-out at the identity provider lands on `/login?error=saml_logout_unsupported` and **does not sign the person out of the help desk**. New route: `POST /api/v1/auth/saml/slo`.
 - **(From 1.2.) On https, the SAML request-tracking cookie is now actually deleted** after a successful sign-in (it was left to expire after 90 seconds).
 - **A SAML assertion can be used once.** The library accepted the same signed response again for about 90 seconds; it is now refused (a redirect to `/login?error=saml_refused`) on its second use, on every replica. An identity provider that reuses assertion IDs breaks the SAML specification and will be refused from its second sign-in. If the database cannot record the assertion, sign-in fails rather than going ahead.

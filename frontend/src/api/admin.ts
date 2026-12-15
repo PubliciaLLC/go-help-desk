@@ -167,6 +167,16 @@ export async function removeUserPasskey(id: string, credId: string): Promise<voi
   await api.delete(`/admin/users/${seg(id)}/passkeys/${seg(credId)}`)
 }
 
+/**
+ * Clears the account's SAML and OIDC subjects, so its next single sign-on links
+ * it by address again. Nothing else about the account changes and nobody is
+ * signed out. Asks for a fresh proof of identity; refused (400) for an
+ * administrator with no password, whose binding is their only way in.
+ */
+export async function clearSSOBinding(id: string): Promise<void> {
+  await api.delete(`/admin/users/${seg(id)}/sso-binding`)
+}
+
 export async function deleteUser(id: string): Promise<void> {
   await api.delete(`/admin/users/${seg(id)}`)
 }
@@ -381,8 +391,11 @@ export interface OIDCConfig {
   issuer_url: string
   client_id: string
   client_secret: string
+  /** The callback URL in use: the stored one, or the default from BASE_URL. */
   redirect_url: string
   configured: boolean
+  /** A provider built from the saved settings is loaded. Absent from a server that predates it. */
+  live?: boolean
 }
 
 export async function getOIDCConfig(): Promise<OIDCConfig> {
@@ -923,6 +936,20 @@ export interface SecurityWarnings {
     problem: 'http_url' | 'entity_id_changed' | 'new_certificate' | 'metadata_invalid'
     new_certificates?: { sha256: string; expires_at: string }[]
   }
+
+  /**
+   * OIDC is enabled and its stored issuer is not https (a 1.2 install's): it
+   * keeps loading, with the discovery document, the client secret and the
+   * sign-in code in the clear. Absent otherwise.
+   */
+  oidc_issuer_http?: { problem: 'http_url' }
+
+  /**
+   * OIDC is enabled and a stored redirect URL is not the one BASE_URL gives, so
+   * sign-in sends people back to the old address. Both are the administrator's
+   * own values: render them as text. Absent otherwise.
+   */
+  oidc_redirect_url_differs?: { stored: string; expected: string }
 
   /**
    * "Require SAML for staff and users" is on while SAML is not loaded, so they

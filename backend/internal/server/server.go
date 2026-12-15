@@ -493,6 +493,17 @@ type Server struct {
 	// oidcProvider contains the configured OpenID Connect provider.
 	oidcProvider *auth.OIDCProvider
 
+	// oidcBuiltFrom is the stored configuration oidcProvider was built from, so
+	// "live" can say the loaded provider is the saved one (GET /admin/oidc), and
+	// the sweep can tell settings another replica saved. oidcRetry is the
+	// sweep's backoff while a provider that should be loaded is not. Both under
+	// oidcMu.
+	oidcBuiltFrom auth.OIDCConfig
+	oidcRetry     oidcRetryState
+	// oidcHTTPClient supplies the TLS roots for every OIDC fetch; nil outside
+	// tests.
+	oidcHTTPClient *http.Client
+
 	// rrIdx is the round-robin counter for auto-assigning tickets to users.
 	rrIdx atomic.Uint64
 
@@ -1263,9 +1274,13 @@ func (s *Server) buildOIDCProvider(ctx context.Context, cfg auth.OIDCConfig) (re
 		// issuer URL is not a discovery failure, it is nothing to discover.
 		return false, nil, false, fmt.Errorf("OIDC configuration is incomplete")
 	}
-	if cfg.RedirectURL == "" {
-		cfg.RedirectURL = s.cfg.BaseURL + "/api/v1/auth/oidc/callback"
-	}
+	// The redirect URL is computed here, from BASE_URL as it is now, and never
+	// stored: a default frozen at the first save would keep pointing at the old
+	// address after the instance moves. A stored one is the administrator's (or an
+	// earlier release's) and is used as it is; the security warnings say when it
+	// differs from BASE_URL's.
+	cfg.RedirectURL = s.oidcRedirectURL(cfg)
+	cfg.HTTPClient = s.oidcHTTPClient
 	// Discovery runs here, against the candidate config, before anything is
 	// persisted. commit=false on failure is the same fail-safe as above: the
 	// LIVE process keeps whatever provider is already running rather than
@@ -1278,12 +1293,36 @@ func (s *Server) buildOIDCProvider(ctx context.Context, cfg auth.OIDCConfig) (re
 	return true, provider, true, nil
 }
 
-// commitOIDCProvider installs p as the live provider. p is nil when OIDC is
-// disabled.
-func (s *Server) commitOIDCProvider(p *auth.OIDCProvider) {
+// oidcRedirectURL is the callback URL the provider is built with: the stored
+// one, or the default from BASE_URL.
+func (s *Server) oidcRedirectURL(cfg auth.OIDCConfig) string {
+	if cfg.RedirectURL != "" {
+		return cfg.RedirectURL
+	}
+	return s.cfg.BaseURL + oidcCallbackPath
+}
+
+const oidcCallbackPath = "/api/v1/auth/oidc/callback"
+
+// commitOIDCProvider installs p as the live provider, built from the stored
+// configuration cfg (as stored: the redirect URL is blank when it is the
+// default). p is nil when OIDC is disabled. A commit is a configuration somebody
+// chose or one that loaded, so the sweep's backoff starts over.
+func (s *Server) commitOIDCProvider(p *auth.OIDCProvider, cfg auth.OIDCConfig) {
 	s.oidcMu.Lock()
 	s.oidcProvider = p
+	s.oidcBuiltFrom = cfg
+	s.oidcRetry = oidcRetryState{}
 	s.oidcMu.Unlock()
+}
+
+// oidcLiveNow is GET /admin/oidc's "live": a provider is loaded AND it was built
+// from the settings that are saved now. A saved issuer the running provider was
+// not built from is not live, whatever else is running.
+func (s *Server) oidcLiveNow(cfg auth.OIDCConfig) bool {
+	s.oidcMu.RLock()
+	defer s.oidcMu.RUnlock()
+	return s.oidcProvider != nil && s.oidcBuiltFrom == cfg
 }
 
 // InitOIDC initializes the OpenID Connect provider.
@@ -1293,7 +1332,11 @@ func (s *Server) InitOIDC(ctx context.Context) error {
 	// older reload cannot commit after a newer one.
 	s.oidcReloadMu.Lock()
 	defer s.oidcReloadMu.Unlock()
-	cfg := s.adminSvc.GetOIDCConfig(ctx)
+	return s.initOIDCLocked(ctx, s.adminSvc.GetOIDCConfig(ctx))
+}
+
+// initOIDCLocked loads cfg, which the caller read while holding oidcReloadMu.
+func (s *Server) initOIDCLocked(ctx context.Context, cfg auth.OIDCConfig) error {
 	_, provider, commit, err := s.buildOIDCProvider(ctx, cfg)
 	if !commit {
 		if err != nil {
@@ -1301,11 +1344,78 @@ func (s *Server) InitOIDC(ctx context.Context) error {
 		}
 		return err
 	}
-	s.commitOIDCProvider(provider)
+	s.commitOIDCProvider(provider, cfg)
 	if provider != nil {
 		slog.Info("OIDC provider loaded", "issuer", cfg.IssuerURL)
 	}
 	return nil
+}
+
+// oidcRetryState is the sweep's backoff while OIDC is enabled and not loaded:
+// how many tries in a row failed, and how many sweeps to let pass before the
+// next one.
+type oidcRetryState struct {
+	failures, skip int
+}
+
+// maxOIDCRetrySkip is the most sweeps (hours) a failing provider is left alone
+// between tries.
+const maxOIDCRetrySkip = 7
+
+// RefreshOIDC is the sweep's OIDC half. An issuer that was down at start-up, or
+// that was reachable at no save since, leaves OIDC off until somebody restarts or
+// saves, and an administrator who saved while it was down has nothing that says
+// it came back. So while OIDC is enabled and complete but the provider that is
+// loaded is not the saved one (none, or built from other settings, as another
+// replica's save leaves it), load the saved settings. A failure keeps what runs
+// (as InitOIDC does) and the next tries come after 0, 1, 3, then 7 sweeps, so a
+// provider that stays down is asked about once in eight hours, not every hour.
+// A provider that is loaded is not fetched again: its key set keeps itself fresh.
+// The sweep converges on "off" too: a provider still loaded while the saved settings
+// have OIDC off (another replica's save) is unloaded. A read that fails changes nothing.
+func (s *Server) RefreshOIDC(ctx context.Context) {
+	s.oidcReloadMu.Lock()
+	defer s.oidcReloadMu.Unlock()
+	cfg, err := s.adminSvc.OIDCSettings(ctx)
+	if err != nil {
+		slog.Warn("OIDC sweep: the settings could not be read; keeping what runs", "error", err)
+		return
+	}
+	if !cfg.Enabled || !oidcConfigComplete(cfg) {
+		// Switched off (or emptied) on another replica: stop signing people in
+		// with what was loaded, as a save here would.
+		s.oidcMu.RLock()
+		loaded := s.oidcProvider != nil
+		s.oidcMu.RUnlock()
+		if loaded {
+			s.commitOIDCProvider(nil, cfg)
+			slog.Info("OIDC provider unloaded: the saved settings have it off")
+		}
+		return
+	}
+	if s.oidcLiveNow(cfg) {
+		return
+	}
+	s.oidcMu.Lock()
+	if s.oidcRetry.skip > 0 {
+		s.oidcRetry.skip--
+		s.oidcMu.Unlock()
+		return
+	}
+	s.oidcMu.Unlock()
+	if err := s.initOIDCLocked(ctx, cfg); err != nil {
+		s.oidcMu.Lock()
+		s.oidcRetry.failures = min(s.oidcRetry.failures+1, 8) // 1<<7 already exceeds the cap
+		s.oidcRetry.skip = min(1<<(s.oidcRetry.failures-1)-1, maxOIDCRetrySkip)
+		s.oidcMu.Unlock()
+	}
+}
+
+// RefreshSSO is main's hourly tick for single sign-on: SAML's metadata refresh
+// and OIDC's retry. SAML first, as before.
+func (s *Server) RefreshSSO(ctx context.Context) {
+	s.RefreshSAML(ctx)
+	s.RefreshOIDC(ctx)
 }
 
 // InitSAML reads SAML config from the database and initialises the SP

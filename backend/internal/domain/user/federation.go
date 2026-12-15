@@ -1,0 +1,231 @@
+package user
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
+)
+
+// What an OIDC sign-in and a SAML sign-in must decide the same way is decided
+// here, once: who may be bound to a new subject (linkRefusal), what a known
+// subject's sign-in updates (syncKnownIdentity) and what a link leaves in the
+// audit trail (writeLinkAudit). The protocols stay apart where they differ
+// (SAML relinks a changed NameID and retires a deleted account's address; an
+// OIDC subject is stable): those flows are UpsertOIDCUser and UpsertSAMLUser.
+// A rule added to one provider and not the other is how the two drifted before
+// this file existed.
+
+// idp names the identity provider a subject belongs to.
+type idp int
+
+const (
+	idpOIDC idp = iota
+	idpSAML
+)
+
+func (p idp) String() string {
+	if p == idpSAML {
+		return "saml"
+	}
+	return "oidc"
+}
+
+// subjectOf is the subject p has bound to u, and otherSubjectOf the one the
+// other provider has.
+func (p idp) subjectOf(u User) string {
+	if p == idpSAML {
+		return u.SAMLSubject
+	}
+	return u.OIDCSubject
+}
+
+func (p idp) otherSubjectOf(u User) string {
+	if p == idpSAML {
+		return u.OIDCSubject
+	}
+	return u.SAMLSubject
+}
+
+// linkRefusal says why holder, the account that holds the address a new subject
+// of p arrived with, may not be bound to that subject, or nil when it may. It is
+// the one place the takeover rule lives (DESIGN: SSO, who may be linked).
+//
+// Binding hands an account to whoever the identity provider says owns the
+// address, so it is allowed only for an account that is a live, enabled person
+// who is not an administrator and has no subject of either provider yet:
+//
+//   - a service account is not a person, and a deleted account keeps its
+//     address: ErrEmailTaken, because the address is simply not available;
+//   - a disabled account: ErrUserDisabled;
+//   - an administrator, an account already bound to the other provider, and an
+//     account already bound to this one (to another subject, or to this one):
+//     ErrAccountLinkRefused, "this account cannot be linked", the one answer
+//     for both providers. Clearing the binding is an administrator's action
+//     (Service.ClearSSOBinding), never an identity provider's.
+//
+// The guarded writes ask the same things again at the write
+// (AdoptUserByOIDCSubject, LinkLocalUserToSAMLSubject); a test runs one table of
+// rows against both so the statements and this function mean the same.
+//
+// A SAML sign-in whose NameID is new but whose address belongs to an account
+// SAML created is not a link but a relink, and does not come here.
+func linkRefusal(holder User, p idp, subject string) error {
+	switch {
+	case holder.ServiceAccount, holder.DeletedAt != nil:
+		return ErrEmailTaken
+	case holder.Disabled:
+		return ErrUserDisabled
+	case holder.Role == RoleAdmin:
+		return fmt.Errorf("%w: the account is an administrator", ErrAccountLinkRefused)
+	case p.otherSubjectOf(holder) != "":
+		return fmt.Errorf("%w: the account is bound to another identity provider", ErrAccountLinkRefused)
+	case p.subjectOf(holder) != "":
+		return fmt.Errorf("%w: the account is bound to another %s subject", ErrAccountLinkRefused, p)
+	}
+	return nil
+}
+
+// errLostRace is what one pass of a sign-in returns when something changed under
+// it (another request created or retired the row it was about to write), so the
+// sign-in is decided again from the start. Never leaves the package.
+var errLostRace = errors.New("the account changed during the sign-in")
+
+// signInAttempts bounds those passes. One lost race is the normal case (two
+// first sign-ins of one person); a third pass only happens when a second
+// concurrent change landed in between.
+const signInAttempts = 3
+
+// retryLostRace runs one pass until it stops losing, at most signInAttempts
+// times, and answers exhausted when it never did.
+func retryLostRace(exhausted error, pass func() (User, error)) (User, error) {
+	for range signInAttempts {
+		u, err := pass()
+		if !errors.Is(err, errLostRace) {
+			return u, err
+		}
+	}
+	return User{}, exhausted
+}
+
+// syncKnownIdentity is what a sign-in of a subject the account already holds
+// updates, the same for both providers: refuse an inactive account; take the
+// address the provider now sends when it parses and is more than a change of
+// case; refuse an address the allowed-domain list does not admit; take the name
+// when one was sent; write the address and the name and nothing else.
+//
+// The stored spelling stays when the provider's differs only in case. Rows from
+// before addresses were lower-cased can be mixed case, and writing the
+// lower-cased form could collide on the (case-sensitive) unique index with a
+// deleted row that holds exactly that spelling, which would turn every later
+// sign-in into email_taken.
+//
+// An address that does not parse leaves the stored one alone: an IdP now
+// sending one that cannot be mailed must not lock out or overwrite an existing
+// account (#389). The parsed form is stored, not the input: ValidateEmail strips
+// brackets and needless quotes, and storing "<a@b>" verbatim made an account
+// that could only be signed into by typing the brackets. An IdP that stops
+// releasing an attribute must not blank what is stored either: the email column
+// is unique, so the second user that happened to could not log in at all.
+//
+// allowedDomains is judged against the address the account will have, on every
+// sign-in. The OIDC callback judges the address it was sent before it gets here
+// (and so passes nil); SAML hands the list in, because the assertion's address is
+// only read here.
+//
+// The address and the name, and nothing else. This used to write the whole row on
+// every sign-in, carrying role, password hash and MFA state from the read a few
+// statements up, so a demotion or an administrator's password reset landing in
+// that window was written back by the next sign-in. ErrEmailTaken comes from the
+// store when the address the provider now sends belongs to another account.
+func (s *Service) syncKnownIdentity(ctx context.Context, u User, email, displayName string, allowedDomains []string) (User, error) {
+	if !u.IsActive() {
+		return User{}, ErrUserDisabled
+	}
+	if email != "" {
+		if addr, err := ValidateEmail(email); err == nil && !strings.EqualFold(addr, u.Email) {
+			u.Email = addr
+		}
+	}
+	if !IsEmailDomainAllowed(u.Email, allowedDomains) {
+		return User{}, ErrDomainNotAllowed
+	}
+	if displayName != "" {
+		u.DisplayName = displayName
+	}
+	u.UpdatedAt = time.Now()
+	if err := s.store.SyncFederated(ctx, u.ID, u.Email, u.DisplayName); err != nil {
+		return User{}, err
+	}
+	return u, nil
+}
+
+// writeLinkAudit records that account u was bound (relinked: its subject was
+// replaced) to a subject of p, as <p>_linked or <p>_relinked: actor the account,
+// since its owner signing in is the one thing that happened, and a flag. Neither
+// the subject nor the address is written. Detached and best effort (ADR-0005),
+// as every entry this service writes is.
+func (s *Service) writeLinkAudit(ctx context.Context, p idp, u User, relinked bool) {
+	action := p.String() + "_linked"
+	if relinked {
+		action = p.String() + "_relinked"
+	}
+	s.writeAuditEntry(context.WithoutCancel(ctx), audit.Entry{
+		ActorID: &u.ID, EntityType: "user", EntityID: u.ID, Action: action,
+		After: map[string]any{p.String() + "_subject_changed": true},
+	})
+}
+
+// ClearedBinding is which providers' subjects ClearSSOBinding took off an account.
+type ClearedBinding struct{ SAML, OIDC bool }
+
+// ClearSSOBinding clears an account's SAML and OIDC subjects, so that its next
+// sign-in through either provider links it by address again. It is the way out
+// for an account bound to the wrong identity, or to the provider it no longer
+// uses: the sign-in itself never takes a bound account from one provider to the
+// other (owner decision 7).
+//
+// Audited as sso_binding_cleared, actor the administrator, flags only for the
+// providers that were bound; nothing is written when nothing was. Nothing else
+// about the account changes, and no session ends: a link does neither, and this
+// is the same kind of change.
+//
+// ErrNotFound for an account that does not exist or is deleted. A refused
+// administrator (no password, so the binding is their only way in) is a
+// validation error: signing in could not put the binding back, because an
+// administrator is never linked.
+func (s *Service) ClearSSOBinding(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) (ClearedBinding, error) {
+	ctx = context.WithoutCancel(ctx)
+	cleared, applied, err := s.store.ClearSSOBinding(ctx, id)
+	if err != nil {
+		return ClearedBinding{}, err
+	}
+	if !applied {
+		u, err := s.store.GetByIDAdmin(ctx, id)
+		if err != nil {
+			return ClearedBinding{}, err
+		}
+		if u.DeletedAt != nil {
+			return ClearedBinding{}, fmt.Errorf("clearing the binding of user %s: %w", id, ErrNotFound)
+		}
+		return ClearedBinding{}, fmt.Errorf("%w: this administrator has no password, so the binding is their only way in", ErrValidation)
+	}
+	after := map[string]any{}
+	if cleared.SAML {
+		after["saml_subject_changed"] = true
+	}
+	if cleared.OIDC {
+		after["oidc_subject_changed"] = true
+	}
+	if len(after) > 0 {
+		s.writeAuditEntry(ctx, audit.Entry{
+			ActorID: actorID, EntityType: "user", EntityID: id, Action: "sso_binding_cleared", After: after,
+		})
+	}
+	return cleared, nil
+}

@@ -33,6 +33,7 @@ type idpClaims struct {
 	Issuer        string        // defaults to the IdP's own URL
 	Expiry        time.Duration // relative to now; defaults to +1h
 	SignWithWrong bool          // sign with a key that is not published in the JWKS
+	AZP           string        // the authorized party; the claim is left out when empty
 }
 
 // fakeIDP is a minimal OpenID Connect provider: discovery document, JWKS, and
@@ -58,9 +59,24 @@ type fakeIDP struct {
 	// cap can refuse.
 	discoveryPad int
 	keysPad      int
+
+	// discoveryPatch, when set, edits the discovery document before it is sent.
+	discoveryPatch func(doc map[string]any)
 }
 
 func newFakeIDP(t *testing.T) *fakeIDP {
+	t.Helper()
+	return newFakeIDPOn(t, httptest.NewServer)
+}
+
+// newFakeIDPTLS is the same provider over https, which the app trusts only
+// through the client it is given (OIDCConfig.HTTPClient).
+func newFakeIDPTLS(t *testing.T) *fakeIDP {
+	t.Helper()
+	return newFakeIDPOn(t, httptest.NewTLSServer)
+}
+
+func newFakeIDPOn(t *testing.T, start func(http.Handler) *httptest.Server) *fakeIDP {
 	t.Helper()
 
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -79,7 +95,7 @@ func newFakeIDP(t *testing.T) *fakeIDP {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		doc := map[string]any{
 			"x_pad":                                 idp.pad(idp.discoveryPad),
 			"issuer":                                idp.issuer(),
 			"authorization_endpoint":                idp.issuer() + "/authorize",
@@ -90,7 +106,11 @@ func newFakeIDP(t *testing.T) *fakeIDP {
 			"response_types_supported":              []string{"code"},
 			"subject_types_supported":               []string{"public"},
 			"scopes_supported":                      []string{"openid", "profile", "email"},
-		})
+		}
+		if idp.discoveryPatch != nil {
+			idp.discoveryPatch(doc)
+		}
+		_ = json.NewEncoder(w).Encode(doc)
 	})
 	mux.HandleFunc("/keys", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -118,7 +138,7 @@ func newFakeIDP(t *testing.T) *fakeIDP {
 		})
 	})
 
-	idp.srv = httptest.NewServer(mux)
+	idp.srv = start(mux)
 	t.Cleanup(idp.srv.Close)
 	return idp
 }
@@ -172,6 +192,9 @@ func (i *fakeIDP) mint(t *testing.T, c idpClaims) string {
 	}
 	if c.Nonce != "" {
 		claims["nonce"] = c.Nonce
+	}
+	if c.AZP != "" {
+		claims["azp"] = c.AZP
 	}
 
 	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
@@ -426,6 +449,45 @@ func TestVerifyIDToken(t *testing.T) {
 			require.Equal(t, tc.claims.Subject, tok.Subject)
 		})
 	}
+}
+
+// azp names the client the token was issued to. A token for another client that
+// lists this one as an audience is not a token for this login (OIDC Core 3.1.3.7,
+// rule 4). Absent is fine: most providers send it only when it matters.
+func TestVerifyIDToken_AuthorizedParty(t *testing.T) {
+	idp := newFakeIDP(t)
+	p, err := auth.NewOIDCProvider(context.Background(), idp.config("http://app.test/callback"))
+	require.NoError(t, err)
+
+	cases := []struct {
+		name    string
+		azp     string
+		wantErr bool
+	}{
+		{"absent", "", false},
+		{"this client", idp.clientID, false},
+		{"another client", "other-app", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := idp.mint(t, idpClaims{Subject: "sub-1", Nonce: "n", AZP: tc.azp})
+			_, err := p.VerifyIDToken(context.Background(), raw, "n")
+			if tc.wantErr {
+				require.ErrorIs(t, err, auth.ErrWrongAuthorizedParty)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+// The provider remembers the issuer it was discovered at: the callback holds the
+// authorization response's iss parameter (RFC 9207) to it.
+func TestNewOIDCProvider_KnowsItsIssuer(t *testing.T) {
+	idp := newFakeIDP(t)
+	p, err := auth.NewOIDCProvider(context.Background(), idp.config("http://app.test/callback"))
+	require.NoError(t, err)
+	require.Equal(t, idp.issuer(), p.Issuer)
 }
 
 func TestVerifyIDToken_GarbageToken(t *testing.T) {

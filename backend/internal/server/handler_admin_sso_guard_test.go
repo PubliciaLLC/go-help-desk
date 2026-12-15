@@ -631,16 +631,16 @@ func TestSaveSAMLConfig_WarnsEvenWhenFieldsLookComplete(t *testing.T) {
 		"a config that only LOOKS complete must still warn about who it would strand")
 }
 
-// TestSaveOIDCConfig_WarnsEvenWhenFieldsLookComplete is
-// TestSaveSAMLConfig_WarnsEvenWhenFieldsLookComplete's OIDC counterpart:
-// Finding C applied to both providers equally (oidcFieldsLookConfigured is
-// its OIDC twin), and buildOIDCProvider's own real-discovery-attempt fix
-// needs the same proof. Deliberately uses a plain harness rather than
-// newOIDCHarness: OIDC has never been successfully live here, so
-// s.oidcProvider is nil and oidcReachableNow() cannot mask a real discovery
-// failure behind an old, still-working provider the way it correctly would
-// once one exists (see handleSaveOIDCConfig's own fail-safe comment).
-func TestSaveOIDCConfig_WarnsEvenWhenFieldsLookComplete(t *testing.T) {
+// TestSaveOIDCConfig_RefusesAConfigThatOnlyLooksComplete is what
+// TestSaveOIDCConfig_WarnsEvenWhenFieldsLookComplete became when a save whose
+// discovery fails stopped being stored (stage 3, as f7 did for SAML). Finding C
+// of #300's review still holds: all four fields being filled in is not
+// "reachable", and the guard must not call it so. What changed is the answer:
+// the save is refused outright (400 invalid_oidc_config), so there is no stored
+// configuration for a stranded administrator to be warned about, and nothing is
+// stored. Deliberately a plain harness: no provider has ever been live here, so
+// oidcReachableNow() cannot mask a real discovery failure.
+func TestSaveOIDCConfig_RefusesAConfigThatOnlyLooksComplete(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
@@ -663,9 +663,9 @@ func TestSaveOIDCConfig_WarnsEvenWhenFieldsLookComplete(t *testing.T) {
 		"client_id":     "x",
 		"client_secret": "y",
 	})
-	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
-	require.Contains(t, string(body), "field-complete-oidc-admin@test.local",
-		"a config that only LOOKS complete must still warn about who it would strand")
+	require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
+	require.Equal(t, "invalid_oidc_config", errorCodeOf(t, body))
+	require.Empty(t, h.adminSvc.GetOIDCConfig(context.Background()).IssuerURL, "nothing was stored")
 }
 
 // ── The generic settings PATCH: Finding A ───────────────────────────────────
@@ -776,12 +776,12 @@ func testTLSClient() *http.Client {
 // the reason goes to the server log.
 func TestSaveOIDCConfig_DiscoveryFailureIsNotEchoed(t *testing.T) {
 	const marker = "INTERNAL-ONLY: aws_secret_access_key=PROBE-SECRET-42"
-	internal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	internal := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = w.Write([]byte(marker))
 	}))
 	defer internal.Close()
-	dead := httptest.NewServer(http.NotFoundHandler())
+	dead := httptest.NewTLSServer(http.NotFoundHandler())
 	deadURL := dead.URL
 	dead.Close()
 
@@ -804,12 +804,10 @@ func TestSaveOIDCConfig_DiscoveryFailureIsNotEchoed(t *testing.T) {
 				"client_id":     "c",
 				"client_secret": "s",
 			})
-			require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
-			require.JSONEq(t,
-				`{"warning":"OIDC config saved, but the identity provider could not be reached. Check the issuer URL and the server log."}`,
-				string(body))
+			require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
+			require.Equal(t, "invalid_oidc_config", errorCodeOf(t, body))
 			for _, leak := range []string{marker, "PROBE-SECRET", "403", "connection refused",
-				strings.TrimPrefix(tc.issuer, "http://")} {
+				strings.TrimPrefix(tc.issuer, "https://")} {
 				require.NotContains(t, string(body), leak)
 			}
 		})

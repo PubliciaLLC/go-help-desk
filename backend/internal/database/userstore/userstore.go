@@ -840,13 +840,13 @@ func (s *Store) SyncFederated(ctx context.Context, id uuid.UUID, email, displayN
 	return nil
 }
 
-// AdoptOIDCSubject binds an OIDC subject to an existing account. An empty
-// displayName leaves the stored name alone — an identity provider that stops
-// releasing the attribute must not blank it.
-func (s *Store) AdoptOIDCSubject(ctx context.Context, id uuid.UUID, subject, displayName string) (bool, error) {
+// AdoptOIDCSubject binds an OIDC subject to an existing account that still holds
+// email (ignoring case). An empty displayName leaves the stored name alone: an
+// identity provider that stops releasing the attribute must not blank it.
+func (s *Store) AdoptOIDCSubject(ctx context.Context, id uuid.UUID, email, subject, displayName string) (bool, error) {
 	name := sql.NullString{String: displayName, Valid: displayName != ""}
 	_, err := s.q.AdoptUserByOIDCSubject(ctx, dbgen.AdoptUserByOIDCSubjectParams{
-		ID: id, OidcSubject: subject, DisplayName: name,
+		ID: id, Email: email, OidcSubject: subject, DisplayName: name,
 	})
 	switch {
 	case err == nil:
@@ -862,6 +862,18 @@ func (s *Store) AdoptOIDCSubject(ctx context.Context, id uuid.UUID, subject, dis
 		return false, user.ErrAccountLinkRefused
 	}
 	return false, fmt.Errorf("adopting OIDC subject: %w", err)
+}
+
+// ClearSSOBinding: see the ClearSSOBinding query.
+func (s *Store) ClearSSOBinding(ctx context.Context, id uuid.UUID) (user.ClearedBinding, bool, error) {
+	row, err := s.q.ClearSSOBinding(ctx, id)
+	switch {
+	case err == nil:
+		return user.ClearedBinding{SAML: row.HadSaml, OIDC: row.HadOidc}, true, nil
+	case errors.Is(err, sql.ErrNoRows):
+		return user.ClearedBinding{}, false, nil
+	}
+	return user.ClearedBinding{}, false, fmt.Errorf("clearing SSO binding: %w", err)
 }
 
 // EnableMFAIfStillEnrolled turns the flag on without carrying a copy of the

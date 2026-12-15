@@ -171,6 +171,17 @@ func SessionAuth(store sessions.Store) func(http.Handler) http.Handler {
 				return
 			}
 
+			// A session that holds no user is not a sign-in: it is what GET
+			// /oidc/login leaves (the state, nonce and PKCE verifier), and what a
+			// passkey sign-in's challenge is kept in. For the ten minutes it
+			// lives it answers as no session at all, so the route's own 401 does,
+			// and not as an actor with no role, which would be a 403 "insufficient
+			// permissions".
+			if sd.UserID == uuid.Nil {
+				next.ServeHTTP(w, r)
+				return
+			}
+
 			// A half-signed-in session past its deadline is a session that does
 			// not exist: delete the row so the cookie is dead for good, and carry
 			// on without an actor so the route's own 401 answers. Every handler

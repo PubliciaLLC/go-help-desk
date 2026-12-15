@@ -169,7 +169,7 @@ func TestServiceUser_MayBeRenamedAndMovedBetweenStaffAndUser(t *testing.T) {
 
 func TestServiceUser_CannotBeAdoptedBySSO(t *testing.T) {
 	store, svc, _, _ := newServiceUserFixture(t)
-	applied, err := store.AdoptOIDCSubject(context.Background(), svc.ID, "sub-"+uuid.NewString(), "Mallory")
+	applied, err := store.AdoptOIDCSubject(context.Background(), svc.ID, svc.Email, "sub-"+uuid.NewString(), "Mallory")
 	require.NoError(t, err)
 	require.False(t, applied)
 }

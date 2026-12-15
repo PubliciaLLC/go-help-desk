@@ -344,28 +344,7 @@ func fetchIdPMetadata(ctx context.Context, rawURL string, client *http.Client, h
 	// by the timeout and by not echoing the fetch error back to the caller —
 	// see handleSaveSAMLConfig. Webhook targets ARE guarded, because those are
 	// external by definition.
-	c := &http.Client{Timeout: metadataFetchTimeout}
-	if client != nil {
-		copied := *client
-		c = &copied
-	}
-	if metadataURL.Scheme == "https" {
-		// The default policy follows a redirect to http, which would put the
-		// trust anchor back in the clear, and whoever is on that path could swap
-		// the signing certificate. An https URL never gets that, at any load. The
-		// refusal names the host and says what to change. No response carries the
-		// redirect target; the log may, because the client's error does. A stored http URL keeps the
-		// default policy, as it always has.
-		c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-			if req.URL.Scheme != "https" {
-				return fmt.Errorf("the IdP metadata URL on %s redirects to %s, which is not https: an https metadata URL must not redirect to http, so change the saved metadata URL to its final https address", metadataURL.Host, req.URL.Scheme)
-			}
-			if len(via) >= 10 {
-				return errors.New("stopped after 10 redirects")
-			}
-			return nil
-		}
-	}
+	c := idpClient(client, metadataFetchTimeout, maxMetadataBytes, metadataURL)
 	// samlsp.FetchMetadata reads the whole body with io.ReadAll, so the fetch is
 	// done here, as it does it, with the read bounded.
 	req, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, metadataURL.String(), nil)
@@ -380,12 +359,12 @@ func fetchIdPMetadata(ctx context.Context, rawURL string, client *http.Client, h
 	if resp.StatusCode >= 400 {
 		return nil, fmt.Errorf("fetching IdP metadata from %s: failed to fetch metadata: unexpected status code %d", rawURL, resp.StatusCode)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxMetadataBytes+1))
+	data, err := io.ReadAll(resp.Body)
+	if errors.Is(err, errIdPResponseTooLarge) {
+		return nil, fmt.Errorf("fetching IdP metadata from %s: IdP metadata is larger than 4 MiB", rawURL)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("fetching IdP metadata from %s: %w", rawURL, err)
-	}
-	if len(data) > maxMetadataBytes {
-		return nil, fmt.Errorf("fetching IdP metadata from %s: IdP metadata is larger than 4 MiB", rawURL)
 	}
 	idpMeta, err := samlsp.ParseMetadata(data)
 	if err != nil {

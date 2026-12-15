@@ -115,6 +115,21 @@ func (f *fakeUserStore) Create(_ context.Context, u user.User) error {
 // The four below exist so the fake satisfies user.Store. How a SAML sign-in
 // matches, relinks and retires accounts is tested against Postgres (see
 // internal/database/userstore/saml_signin_test.go), not against this fake.
+// ClearSSOBinding mirrors the statement.
+func (f *fakeUserStore) ClearSSOBinding(_ context.Context, id uuid.UUID) (user.ClearedBinding, bool, error) {
+	u, ok := f.byID[id]
+	if !ok || u.DeletedAt != nil || (u.Role == user.RoleAdmin && u.PasswordHash == "") {
+		return user.ClearedBinding{}, false, nil
+	}
+	cleared := user.ClearedBinding{SAML: u.SAMLSubject != "", OIDC: u.OIDCSubject != ""}
+	delete(f.bySAML, u.SAMLSubject)
+	delete(f.byOIDC, u.OIDCSubject)
+	u.SAMLSubject, u.OIDCSubject = "", ""
+	f.byID[id] = u
+	f.byEmail[u.Email] = u
+	return cleared, true, nil
+}
+
 func (f *fakeUserStore) GetByEmailAnyState(ctx context.Context, email string) (user.User, error) {
 	return f.GetByEmail(ctx, email)
 }
@@ -469,13 +484,13 @@ func (f *fakeUserStore) EnableMFAIfStillEnrolled(_ context.Context, id uuid.UUID
 // AdoptOIDCSubject applies the same conditions the statement does, from the
 // stored row rather than from whatever the caller read earlier — which is the
 // whole reason the real one is a single statement.
-func (f *fakeUserStore) AdoptOIDCSubject(_ context.Context, id uuid.UUID, subject, displayName string) (bool, error) {
+func (f *fakeUserStore) AdoptOIDCSubject(_ context.Context, id uuid.UUID, email, subject, displayName string) (bool, error) {
 	u, ok := f.byID[id]
 	if !ok {
 		return false, nil
 	}
-	if u.Disabled || u.DeletedAt != nil || u.Role == user.RoleAdmin ||
-		u.SAMLSubject != "" || (u.OIDCSubject != "" && u.OIDCSubject != subject) {
+	if !strings.EqualFold(u.Email, email) || u.Disabled || u.DeletedAt != nil || u.Role == user.RoleAdmin ||
+		u.ServiceAccount || u.SAMLSubject != "" || u.OIDCSubject != "" {
 		return false, nil
 	}
 	f.updates++

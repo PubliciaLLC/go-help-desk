@@ -593,13 +593,14 @@ func (r *rpRun) sessionRows(t *testing.T) {
 			unreachable = append(unreachable, row.Key)
 		}
 	}
-	// Twenty-two today (7 under users:write, 15 under settings:write): covered by the
+	// Twenty-three today (8 under users:write, 15 under settings:write): covered by the
 	// check's own rp:users_write and rp:settings_write callers. The number is pinned,
-	// because a twenty-third row is a route somebody put behind a scope no key can
+	// because a twenty-fourth row is a route somebody put behind a scope no key can
 	// hold, and a Logf on a passing test is read by nobody. The two administrator deletes of
-	// connections (a person's, and one of them) are the same case as the delete of
-	// a person's passkey: under /admin/users, whose write scope no key is offered.
-	require.Len(t, unreachable, 22, "session rows whose group scope cannot be minted (no caller the product can make reaches session_required): %s", strings.Join(unreachable, ", "))
+	// connections (a person's, and one of them) and the clearing of an account's SSO
+	// binding are the same case as the delete of a person's passkey: under
+	// /admin/users, whose write scope no key is offered.
+	require.Len(t, unreachable, 23, "session rows whose group scope cannot be minted (no caller the product can make reaches session_required): %s", strings.Join(unreachable, ", "))
 	t.Logf("%d session rows, %d requests (sampled: %v)", sessionRows, asked, rpRace)
 }
 
@@ -779,7 +780,7 @@ func (r *rpRun) caller(id string) (parityCaller, bool) {
 // The step-up classes, spelt out. They are written here from DESIGN ("Fresh proof for
 // actions that make credentials" and "Settings": twenty-one routes always ask (the seventeen of
 // request policy and four more: approving a connection and the administrator's three deletes of them), three
-// ask for some bodies, twenty-eight settings need a fresh proof) and not read from
+// ask for some bodies, twenty-nine settings need a fresh proof) and not read from
 // routePolicy or admin.StepUpKeys(): a list read from the table it holds the table
 // to agrees with it whatever the table says (R.21, M31: a setting demoted to a
 // session write was asked about by a check that iterated the very policy demoted).
@@ -796,6 +797,7 @@ var (
 		"DELETE /api/v1/admin/users/{id}/connections",
 		"DELETE /api/v1/admin/users/{id}/connections/{grantId}",
 		"DELETE /api/v1/admin/users/{id}/passkeys/{credId}",
+		"DELETE /api/v1/admin/users/{id}/sso-binding",
 		"POST /api/v1/admin/users/{id}/password",
 		"POST /api/v1/admin/webhooks",
 		"POST /api/v1/admin/webhooks/{id}/reapprove",
@@ -812,11 +814,11 @@ var (
 		"PATCH /api/v1/admin/users/{id}",
 		"PATCH /api/v1/admin/webhooks/{id}",
 	}
-	// parityStepUpSettings is the twenty-eight settings DESIGN lists as step-up writes:
-	// the twenty-five of the request policy and three more (mcp_connections_enabled, which lets
+	// parityStepUpSettings is the twenty-nine settings DESIGN lists as step-up writes:
+	// the twenty-five of the request policy and four more (mcp_connections_enabled, which lets
 	// people hand a credential for their account to a program,
 	// mcp_connection_redirect_hosts, which decides where an app is sent back to, and
-	// saml_mfa_profile, which decides which of an identity provider's claims count as a proved factor).
+	// saml_mfa_profile and oidc_mfa_profile, which decide which of an identity provider's claims count as a proved factor).
 	parityStepUpSettings = []string{
 		"saml_enabled", "saml_metadata_url", "saml_metadata_xml", "saml_cert_pem", "saml_key_pem",
 		"oidc_enabled", "oidc_issuer_url", "oidc_client_id", "oidc_client_secret", "oidc_redirect_url",
@@ -825,14 +827,14 @@ var (
 		"api_key_max_lifetime_years", "password_rehash_grace_days", "attachment_scan_address",
 		"audit_retention_days", "attachment_scan_policy", "attachment_infected_handling",
 		"attachment_mismatch_handling", "attachment_allowed_types",
-		"mcp_connections_enabled", "mcp_connection_redirect_hosts", "saml_mfa_profile",
+		"mcp_connections_enabled", "mcp_connection_redirect_hosts", "saml_mfa_profile", "oidc_mfa_profile",
 	}
 )
 
 // stepUp: routePolicy's step-up marks held to a session whose proof is twenty
 // minutes old (admin_stale): it is told 403 reauth_required on the 21 routes that
 // always ask and on the bodies of the 3 that ask for some, and by no other row; a
-// fresh session (admin) is never told it. The 21, the 3 and the 28 settings are the
+// fresh session (admin) is never told it. The 21, the 3 and the 29 settings are the
 // literal lists above, and the rows of routePolicy and the settings policy are held
 // to them as well as the behaviour.
 func (r *rpRun) stepUp(t *testing.T) {
@@ -854,7 +856,7 @@ func (r *rpRun) stepUp(t *testing.T) {
 	require.Equal(t, wantConditional, conditional, "the routes routePolicy says ask for a fresh proof for some bodies are not DESIGN's three")
 	wantSettings := append([]string(nil), parityStepUpSettings...)
 	sort.Strings(wantSettings)
-	require.Equal(t, wantSettings, admin.StepUpKeys(), "the settings the policy says need a fresh proof are not DESIGN's twenty-eight")
+	require.Equal(t, wantSettings, admin.StepUpKeys(), "the settings the policy says need a fresh proof are not DESIGN's twenty-nine")
 	stale, fresh := parityCallerOrPanic("admin_stale"), parityCallerOrPanic("admin")
 	var bad []string
 	for _, row := range r.rows {

@@ -84,7 +84,7 @@ func TestReloadOIDC_ANewerReloadIsNotOverwrittenByAnOlderSlowOne(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
-	idp2 := newFakeOIDC(t)
+	idp2 := tlsIdP(t)
 
 	var slowURL string
 	slow, started, release := gatedServerOn(t, func(w http.ResponseWriter, _ *http.Request) {

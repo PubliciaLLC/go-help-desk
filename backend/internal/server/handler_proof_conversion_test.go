@@ -185,10 +185,13 @@ func samlSignIn(t *testing.T, h *harness, idp *fakeIdP) *http.Response {
 	return res
 }
 
-// SAML converts on the asserted address, and the domain list is checked again at
-// conversion, whatever the upsert did for a subject it already knew. The list is
-// set after the subject is bound, so the second sign-in's upsert does not refuse
-// and only the conversion can stop the copy.
+// SAML converts on the asserted address, and an address outside the domain list
+// never converts a copy. The list is asked of every sign-in (owner decision 5),
+// a known subject's included, so the sign-in is refused before the conversion is
+// reached; it used to be accepted for a known subject and only the conversion's
+// own check stopped the copy. That check in the conversion is no longer reached
+// from here, and is pinned on its own by
+// TestConvertEmailOnlyCCs_AnAddressOffTheDomainListConvertsNothing (internal/database).
 func TestSAML_DomainRecheckedAtConversion(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
@@ -206,8 +209,8 @@ func TestSAML_DomainRecheckedAtConversion(t *testing.T) {
 	_, row := emailOnlyCopy(t, h, "sso@test.local")
 
 	res = samlSignIn(t, h, idp)
-	require.Equal(t, "/", res.Header.Get("Location"),
-		"the sign-in is accepted, so only the conversion's own check can refuse the copy")
+	require.Equal(t, "/login?error=domain_not_allowed", res.Header.Get("Location"),
+		"the list is asked of a known subject's sign-in too")
 	require.False(t, copyAccount(t, h, row).Valid, "an address outside the list never converts a copy")
 
 	// The control: the list admits the address, and the same SAML sign-in converts

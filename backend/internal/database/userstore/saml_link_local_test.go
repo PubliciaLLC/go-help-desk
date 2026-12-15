@@ -93,7 +93,7 @@ func TestSAMLSignIn_LocalAccountsThatAreNotLinked(t *testing.T) {
 	}{
 		{"administrator", func(t *testing.T, e *samlEnv, addr string) uuid.UUID {
 			return e.localWithRole(t, addr, user.RoleAdmin).ID
-		}, nil, user.ErrEmailTaken},
+		}, nil, user.ErrAccountLinkRefused},
 		{"disabled staff", func(t *testing.T, e *samlEnv, addr string) uuid.UUID {
 			u := e.localWithRole(t, addr, user.RoleStaff)
 			require.NoError(t, e.svc.Disable(e.ctx, u.ID, nil))
@@ -119,7 +119,7 @@ func TestSAMLSignIn_LocalAccountsThatAreNotLinked(t *testing.T) {
 			u := e.localWithRole(t, addr, user.RoleStaff)
 			e.exec(t, `UPDATE users SET oidc_subject = 'oidc-x' WHERE id = $1`, u.ID)
 			return u.ID
-		}, nil, user.ErrEmailTaken},
+		}, nil, user.ErrAccountLinkRefused},
 		{"staff whose domain is not allowed", func(t *testing.T, e *samlEnv, addr string) uuid.UUID {
 			return e.localWithRole(t, addr, user.RoleStaff).ID
 		}, []string{"other.example"}, user.ErrDomainNotAllowed},

@@ -225,3 +225,41 @@ func metadataURLRefusal(field, raw string) string {
 	}
 	return ""
 }
+
+// The codes of an OIDC save that is refused before it is stored.
+const (
+	codeInvalidURL        = "invalid_url"
+	codeInvalidOIDCConfig = "invalid_oidc_config"
+)
+
+// ssoRefusal is a refusal of an SSO settings write that carries its own error
+// code: the PATCH door reports every other refusal as bad_request, and these two
+// have codes the PUT door answers with.
+type ssoRefusal struct{ code, msg string }
+
+func (e ssoRefusal) Error() string { return e.msg }
+
+// oidcIssuerRefusal is the refusal for an issuer a request sets, or "". Only
+// https, with no exception for loopback: the discovery document decides where the
+// client secret and the authorization code go, so it is not fetched in the clear.
+// An issuer that is blank (switching it off) or is the one already stored is not
+// judged: a 1.2 install may hold an http issuer, which keeps loading and is
+// warned about (see oidcIssuerWarning).
+func oidcIssuerRefusal(field, raw, stored string) string {
+	if raw == "" || raw == stored {
+		return ""
+	}
+	if u, err := url.Parse(raw); err != nil || u.Scheme != "https" || u.Host == "" {
+		return field + " must be an https URL: the identity provider's discovery document decides where the client secret and the sign-in code go, so it is not fetched over plain http"
+	}
+	return ""
+}
+
+// oidcLoadRefusalMessage is the fixed answer to an OIDC save whose provider does
+// not load. The fetch error names what the URL reached, so it is logged and not
+// returned (see TestSaveOIDCConfig_DiscoveryFailureIsNotEchoed).
+func oidcLoadRefusalMessage(field string) string {
+	return field + " could not be loaded as an OpenID Connect provider, so nothing was saved. " +
+		"Check the issuer URL, that its discovery document names https endpoints, and the server log. " +
+		"For a provider whose certificate comes from a private CA, add that CA to the server's trust store (SSL_CERT_FILE)."
+}

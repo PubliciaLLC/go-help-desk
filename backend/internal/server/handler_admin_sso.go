@@ -33,9 +33,12 @@ import (
 // Returns the persisted OIDC configuration.
 // The client secret is intentionally never returned to the browser.
 //
-// `configured` says the saved settings are complete; `live` says the provider
-// is loaded and can sign someone in now. They differ when the identity
-// provider did not answer at startup or at the last save (#421).
+// `configured` says the saved settings are complete; `live` says a provider
+// built from those saved settings is loaded and can sign someone in now. They
+// differ when the identity provider did not answer at startup or at the last
+// save (#421), and `live` is false while the loaded provider was built from
+// other settings. `redirect_url` is the callback URL in use: the stored one, or
+// the default from BASE_URL, which is the one to register at the provider.
 func (s *Server) handleGetOIDCConfig(w http.ResponseWriter, r *http.Request) {
 	cfg := s.adminSvc.GetOIDCConfig(r.Context())
 
@@ -44,9 +47,9 @@ func (s *Server) handleGetOIDCConfig(w http.ResponseWriter, r *http.Request) {
 		"issuer_url":    cfg.IssuerURL,
 		"client_id":     cfg.ClientID,
 		"client_secret": "",
-		"redirect_url":  cfg.RedirectURL,
+		"redirect_url":  s.oidcRedirectURL(cfg),
 		"configured":    s.adminSvc.OIDCConfigured(r.Context()),
-		"live":          s.oidcReachableNow(),
+		"live":          s.oidcLiveNow(cfg),
 	})
 }
 
@@ -87,18 +90,26 @@ func (s *Server) handleSaveOIDCConfig(w http.ResponseWriter, r *http.Request) {
 
 	existing := s.adminSvc.GetOIDCConfig(ctx)
 
+	// An issuer this save sets is https, before anything is fetched or stored.
+	if msg := oidcIssuerRefusal("issuer_url", body.IssuerURL, existing.IssuerURL); msg != "" {
+		Error(w, http.StatusBadRequest, codeInvalidURL, msg)
+		return
+	}
+
 	clientSecret := body.ClientSecret
 
 	if clientSecret == "" {
 		clientSecret = existing.ClientSecret
 	}
 
+	// The stored redirect URL stays as it is, blank included: the default is
+	// computed from BASE_URL whenever the provider is built, and never stored.
+	// One exception: a stored value that IS today's default is the one an earlier
+	// release froze into the setting, and this save is where it is let go.
 	redirectURL := existing.RedirectURL
-
-	if redirectURL == "" {
-		redirectURL = s.cfg.BaseURL + "/api/v1/auth/oidc/callback"
+	if redirectURL == s.cfg.BaseURL+oidcCallbackPath {
+		redirectURL = ""
 	}
-
 	cfg := auth.OIDCConfig{
 		Enabled:      body.Enabled,
 		IssuerURL:    body.IssuerURL,
@@ -122,6 +133,17 @@ func (s *Server) handleSaveOIDCConfig(w http.ResponseWriter, r *http.Request) {
 	// buildOIDCProvider's own comment.
 	reachable, provider, commit, buildErr := s.buildOIDCProvider(ctx, cfg)
 
+	// An enabled configuration that does not load is refused, as an unloadable
+	// SAML metadata URL is: nothing is stored, so what is stored is never a
+	// configuration the next restart cannot load, and the running provider is
+	// left alone. The reason goes to the log, not the response (it describes
+	// whatever the issuer URL reached).
+	if cfg.Enabled && buildErr != nil {
+		slog.WarnContext(ctx, "OIDC save refused: the provider could not be loaded", "error", buildErr)
+		Error(w, http.StatusBadRequest, codeInvalidOIDCConfig, oidcLoadRefusalMessage("issuer_url"))
+		return
+	}
+
 	warning, err := s.refuseIfOrphaning(ctx, s.samlReachableNow(), reachable)
 	if err != nil {
 		handleError(w, err)
@@ -138,25 +160,7 @@ func (s *Server) handleSaveOIDCConfig(w http.ResponseWriter, r *http.Request) {
 	// second attempt could answer differently than the first (the IdP
 	// recovering or failing in between).
 	if commit {
-		s.commitOIDCProvider(provider)
-	}
-	if buildErr != nil {
-		// Fail-safe: config is saved regardless (retried on next restart),
-		// the live provider is untouched, and the caller is told why. Folded
-		// together with any stranding warning, matching handleSaveSAMLConfig
-		// below — returning buildErr alone through handleError used to fall
-		// through to a bare 500 and silently drop the stranding warning
-		// computed above, the one case where the caller most needs to see
-		// it: the config LOOKS complete enough to pass validation, so
-		// whatever guard ran on field-completeness alone would have called
-		// it reachable and said nothing.
-		slog.Error("OIDC provider reload failed", "error", buildErr)
-		reloadWarning := "OIDC config saved, but the identity provider could not be reached. Check the issuer URL and the server log."
-		if warning != "" {
-			reloadWarning = warning + " " + reloadWarning
-		}
-		JSON(w, http.StatusOK, map[string]any{"warning": reloadWarning})
-		return
+		s.commitOIDCProvider(provider, cfg)
 	}
 	if provider != nil {
 		slog.Info("OIDC provider loaded", "issuer", cfg.IssuerURL)
@@ -192,6 +196,44 @@ func touchesOIDCProvider(body map[string]json.RawMessage) bool {
 		}
 	}
 	return false
+}
+
+// oidcIssuerStatus is the security warning for an OIDC issuer that is not
+// https. Problem is http_url, as the SAML metadata warning's is.
+type oidcIssuerStatus struct {
+	Problem string `json:"problem"`
+}
+
+// oidcIssuerWarning reads the STORED issuer, so it shows the moment the issuer
+// is saved and clears the moment it is fixed. Nil for a disabled or https one.
+func (s *Server) oidcIssuerWarning(ctx context.Context) *oidcIssuerStatus {
+	cfg := s.adminSvc.GetOIDCConfig(ctx)
+	if !cfg.Enabled || cfg.IssuerURL == "" {
+		return nil
+	}
+	if u, err := url.Parse(cfg.IssuerURL); err != nil || u.Scheme != "https" {
+		return &oidcIssuerStatus{Problem: "http_url"}
+	}
+	return nil
+}
+
+// oidcRedirectStatus is the security warning for a stored OIDC redirect URL that
+// is not the default BASE_URL gives. Both are the administrator's own settings,
+// shown to administrators.
+type oidcRedirectStatus struct {
+	Stored   string `json:"stored"`
+	Expected string `json:"expected"`
+}
+
+func (s *Server) oidcRedirectWarning(ctx context.Context) *oidcRedirectStatus {
+	cfg := s.adminSvc.GetOIDCConfig(ctx)
+	if !cfg.Enabled || cfg.RedirectURL == "" {
+		return nil
+	}
+	if want := s.cfg.BaseURL + oidcCallbackPath; cfg.RedirectURL != want {
+		return &oidcRedirectStatus{Stored: cfg.RedirectURL, Expected: want}
+	}
+	return nil
 }
 
 // samlCertWarnWindow is how long before expiry the IdP certificate warning

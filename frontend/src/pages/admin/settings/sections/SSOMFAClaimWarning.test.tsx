@@ -52,7 +52,7 @@ describe('SSOMFAClaimWarning', () => {
 
 describe('where the warning is shown', () => {
   it('is on the OIDC section', async () => {
-    renderWithQuery(<OIDCSettingsSection />)
+    renderWithQuery(<OIDCSettingsSection draft={draftOf()} />)
     expect(await screen.findByText(WARNING)).toBeTruthy()
   })
 

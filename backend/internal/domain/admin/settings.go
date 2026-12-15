@@ -22,6 +22,10 @@ const (
 	// standard | entra | entra-pki-only. Each is a fixed list in
 	// auth.SAMLMFAProfile. Anything else reads as none.
 	KeySAMLMFAProfile = "saml_mfa_profile"
+	// KeyOIDCMFAProfile is the same for an OIDC provider's amr and acr values:
+	// none (the default) | standard | factors. Each is a fixed rule in
+	// auth.OIDCMFAProfile. Anything else reads as none.
+	KeyOIDCMFAProfile = "oidc_mfa_profile"
 
 	KeyOIDCEnabled            = "oidc_enabled"
 	KeyOIDCIssuerURL          = "oidc_issuer_url"
@@ -612,8 +616,8 @@ func settingPolicy() map[string]SettingPolicy {
 		// Which of the provider's claims count as a proved factor: it decides
 		// who may add or replace a factor, so it asks like the rest of the SSO
 		// configuration, and a key may not read it either.
-		KeySAMLMFAProfile: sessionOnly(stepUp),
-		KeyMFAEnabled:     stepUp, KeyMFAEnforcedRoles: stepUp, KeyPasskeyRequiredRoles: stepUp,
+		KeySAMLMFAProfile: sessionOnly(stepUp), KeyOIDCMFAProfile: sessionOnly(stepUp),
+		KeyMFAEnabled: stepUp, KeyMFAEnforcedRoles: stepUp, KeyPasskeyRequiredRoles: stepUp,
 		KeyAllowedEmailDomains: stepUp, KeySelfSignupEnabled: stepUp, KeyOpenRegistrationEnabled: stepUp,
 		KeyStaffCanCreateAPIKeys: stepUp, KeyAPIKeyMaxLifetimeYears: stepUp, KeyPasswordRehashGraceDays: stepUp,
 		// Pointed at a daemon of the caller's choosing, the scanner receives

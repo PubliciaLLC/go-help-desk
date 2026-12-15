@@ -3,7 +3,7 @@ package server
 import (
 	"context"
 	"errors"
-	"log/slog"
+	"fmt"
 	"time"
 
 	"github.com/crewjam/saml"
@@ -29,6 +29,7 @@ const samlAssertionTimeout = 5 * time.Second
 // this one starts with a word and a NUL. The ledger is shared between
 // replicas, which an in-process cache would not be. Any error answers as an
 // invalid assertion, so a database outage fails closed, as /complete already does.
+// Neither refusal is logged here: see errSAMLLedgerFailed and logSAMLRefusals.
 //
 // An IdP that reuses assertion IDs breaks the SAML specification and will be
 // refused from the second sign-in on.
@@ -37,6 +38,14 @@ type samlAssertionSpender struct {
 }
 
 var errSAMLAssertionReplayed = errors.New("SAML assertion already used or not spendable")
+
+// errSAMLLedgerFailed marks a refusal that is the help desk's own fault: the
+// single-use record could not be written. The sign-in is refused all the same
+// (letting it through would make a database fault a way to replay an
+// assertion), and the person is told what they are told for any refusal, but
+// the boundary logs it as the fault it is. The spender logs nothing itself: the
+// refusal wrapper writes the one line, so a refusal is never two lines.
+var errSAMLLedgerFailed = errors.New("recording a SAML assertion failed")
 
 func (h samlAssertionSpender) HandleAssertion(a *saml.Assertion) error {
 	// An empty ID cannot be told apart from another empty ID, so it could not
@@ -50,11 +59,9 @@ func (h samlAssertionSpender) HandleAssertion(a *saml.Assertion) error {
 	defer cancel()
 	first, err := h.spend(ctx, "saml-assertion\x00"+a.Issuer.Value+"\x00"+a.ID)
 	if err != nil {
-		slog.Error("recording a SAML assertion failed; refusing it", "error", err)
-		return errSAMLAssertionReplayed
+		return fmt.Errorf("%w: %w", errSAMLLedgerFailed, err)
 	}
 	if !first {
-		slog.Warn("a SAML assertion was presented again; refusing it")
 		return errSAMLAssertionReplayed
 	}
 	return nil

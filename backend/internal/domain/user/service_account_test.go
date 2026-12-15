@@ -58,12 +58,19 @@ func TestServiceAccount_RefusedEveryWayIn(t *testing.T) {
 // An OIDC login whose address matches a service user's must not adopt it. The
 // store's login lookup already does not return service users; this is the rule
 // itself, so that it still holds if a lookup ever does.
+//
+// The answer is the one the real sign-in has always given, for both providers:
+// the address is taken (email_taken), because a service account is not a person
+// and nothing about it can be linked. It used to be ErrAccountLinkRefused here
+// only because the fake handed the account back from a lookup the real store
+// answers with a miss and a create that fails on the address. Both providers now
+// look the holder up the same way (linkRefusal), so the rule itself gives it.
 func TestServiceAccount_OIDCDoesNotAdoptByEmail(t *testing.T) {
 	store := newFakeUserStore()
 	svc := user.NewService(store, testCeiling)
 	u := seedServiceUser(store)
 
-	_, err := svc.UpsertOIDCUser(context.Background(), "sub-1", u.Email, "Mallory")
-	require.ErrorIs(t, err, user.ErrAccountLinkRefused)
+	_, err := svc.UpsertOIDCUser(context.Background(), "sub-1", u.Email, "Mallory", nil)
+	require.ErrorIs(t, err, user.ErrEmailTaken)
 	require.Zero(t, store.updates)
 }

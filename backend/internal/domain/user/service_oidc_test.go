@@ -352,7 +352,7 @@ func TestUpsertOIDCUser(t *testing.T) {
 
 			svc := user.NewService(store, testCeiling)
 
-			got, err := svc.UpsertOIDCUser(context.Background(), tc.subject, tc.email, tc.displayName)
+			got, err := svc.UpsertOIDCUser(context.Background(), tc.subject, tc.email, tc.displayName, nil)
 
 			if tc.wantErr {
 				require.Error(t, err)

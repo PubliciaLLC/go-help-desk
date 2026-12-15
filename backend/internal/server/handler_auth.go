@@ -568,8 +568,26 @@ func (s *Server) handleSAMLACS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxSAMLACSBody)
+	// Read the form here, as the library's own ACS does, to see what it would
+	// see: the library resolves an artifact (SAMLart, from the query or the body)
+	// by calling the identity provider's artifact endpoint with http.DefaultClient,
+	// which has no timeout, for whoever posts one. The artifact binding is not
+	// supported and not advertised, so the request is refused here, before the
+	// library can send anything anywhere. Through OnError so it is logged and
+	// answered like every other refusal at the ACS.
+	if err := r.ParseForm(); err != nil {
+		mw.OnError(w, r, err)
+		return
+	}
+	if r.Form.Has("SAMLart") {
+		mw.OnError(w, r, errSAMLArtifact)
+		return
+	}
 	mw.ServeHTTP(w, r)
 }
+
+// errSAMLArtifact is why the ACS turned a request away: it carries an artifact.
+var errSAMLArtifact = errors.New("the SAML artifact binding is not supported")
 
 // GET /api/v1/auth/saml/metadata — SP metadata XML for IdP registration.
 func (s *Server) handleSAMLMetadata(w http.ResponseWriter, r *http.Request) {
@@ -632,7 +650,7 @@ func (s *Server) handleSAMLComplete(w http.ResponseWriter, r *http.Request) {
 		// reachable today; if a different SessionProvider is ever configured,
 		// failing closed is the safe default.
 		if err := mw.Session.DeleteSession(w, r); err != nil {
-			handleError(w, fmt.Errorf("clearing SAML login cookie: %w", err))
+			ssoFault(w, r, "SAML", fmt.Errorf("clearing SAML login cookie: %w", err))
 			return
 		}
 
@@ -643,12 +661,12 @@ func (s *Server) handleSAMLComplete(w http.ResponseWriter, r *http.Request) {
 		// spent.
 		cp, ok := mw.Session.(samlsp.CookieSessionProvider)
 		if !ok {
-			handleError(w, errors.New("SAML session provider is not cookie-based"))
+			ssoFault(w, r, "SAML", errors.New("SAML session provider is not cookie-based"))
 			return
 		}
 		c, err := r.Cookie(cp.Name)
 		if err != nil {
-			handleError(w, fmt.Errorf("reading SAML login cookie: %w", err))
+			ssoFault(w, r, "SAML", fmt.Errorf("reading SAML login cookie: %w", err))
 			return
 		}
 
@@ -662,19 +680,19 @@ func (s *Server) handleSAMLComplete(w http.ResponseWriter, r *http.Request) {
 		// segments cannot happen after RequireAccount; fail closed anyway.
 		parts := strings.Split(c.Value, ".")
 		if len(parts) != 3 {
-			handleError(w, errors.New("invalid SAML cookie format"))
+			ssoFault(w, r, "SAML", errors.New("invalid SAML cookie format"))
 			return
 		}
 		spendKey := strings.Join(parts[:2], ".")
 
 		first, err := s.sessions.SpendSAMLHandover(context.WithoutCancel(r.Context()), spendKey)
 		if err != nil {
-			handleError(w, err)
+			ssoFault(w, r, "SAML", err)
 			return
 		}
 		if !first {
 			slog.Warn("spent SAML hand-over cookie presented again")
-			http.Redirect(w, r, "/login?error=sso_session_used", http.StatusSeeOther)
+			loginRefused(w, r, "sso_session_used")
 			return
 		}
 
@@ -688,13 +706,13 @@ func (s *Server) handleSAMLComplete(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSAMLSession(w http.ResponseWriter, r *http.Request) {
 	session := samlsp.SessionFromContext(r.Context())
 	if session == nil {
-		Error(w, http.StatusUnauthorized, "saml_session_missing", "no SAML session")
+		ssoFault(w, r, "SAML", errors.New("no SAML session"))
 		return
 	}
 
 	claims, ok := session.(samlsp.JWTSessionClaims)
 	if !ok {
-		Error(w, http.StatusInternalServerError, "saml_session_invalid", "unexpected SAML session type")
+		ssoFault(w, r, "SAML", errors.New("unexpected SAML session type"))
 		return
 	}
 
@@ -708,59 +726,40 @@ func (s *Server) handleSAMLSession(w http.ResponseWriter, r *http.Request) {
 	// already holds keeps its content (the browser keeps its cookie).
 	authnAt := auth.SAMLAuthnInstant(claims.Attributes)
 	if r.URL.RawQuery == samlReauthQuery {
-		if !auth.SSOFresh(authnAt, time.Now()) {
-			http.Redirect(w, r, "/login?error=reauth_not_proved", http.StatusSeeOther)
-			return
-		}
 		current, _ := s.sessions.Get(r, auth.SessionName)
 		held, _ := current.Values[auth.SessionDataKey].(auth.SessionData)
-		if held.UserID != uuid.Nil {
-			known, err := s.users.GetBySAMLSubject(r.Context(), nameID)
-			switch {
-			case errors.Is(err, user.ErrNotFound) || (err == nil && known.ID != held.UserID):
-				http.Redirect(w, r, "/login?error=reauth_wrong_account", http.StatusSeeOther)
-				return
-			case err != nil:
-				handleError(w, err)
-				return
-			}
+		code, err := reauthRefusal(r.Context(), held.UserID, authnAt, time.Now(), func(ctx context.Context) (user.User, error) {
+			return s.users.GetBySAMLSubject(ctx, nameID)
+		})
+		if err != nil {
+			ssoFault(w, r, "SAML", err)
+			return
+		}
+		if code != "" {
+			loginRefused(w, r, code)
+			return
 		}
 	}
 
 	allowedDomains, err := s.adminSvc.ReadAllowedEmailDomains(r.Context())
 	if err != nil {
-		handleError(w, err)
+		ssoFault(w, r, "SAML", err)
 		return
 	}
 	u, err := s.users.UpsertSAMLUser(r.Context(), nameID, email, displayName, allowedDomains)
 	if err != nil {
-		// Every refusal the upsert can make, not just the one. Only
-		// ErrDomainNotAllowed was mapped, so a disabled user's SAML login —
-		// and a provider that sent no subject, or no email — answered 500
-		// "an internal error occurred" and was logged as a fault on this
-		// server. Nothing is wrong with this server in any of those cases;
-		// the login was refused, and the person needs to be told which.
-		//
-		// The OIDC handler has mapped all of these since it was written.
-		// This is the same list, redirected rather than JSON because this
-		// endpoint is reached by a browser following the identity provider.
-		switch {
-		case errors.Is(err, user.ErrDomainNotAllowed):
-			http.Redirect(w, r, "/login?error=domain_not_allowed", http.StatusSeeOther)
-		case errors.Is(err, user.ErrUserDisabled):
-			http.Redirect(w, r, "/login?error=account_disabled", http.StatusSeeOther)
-		case errors.Is(err, user.ErrAccountLinkRefused):
-			http.Redirect(w, r, "/login?error=account_link_refused", http.StatusSeeOther)
-		case errors.Is(err, user.ErrEmailTaken):
-			http.Redirect(w, r, "/login?error=email_taken", http.StatusSeeOther)
-		case errors.Is(err, user.ErrSubjectRequired):
-			http.Redirect(w, r, "/login?error=invalid_assertion", http.StatusSeeOther)
-		case errors.Is(err, user.ErrEmailRequired):
-			http.Redirect(w, r, "/login?error=email_not_verified", http.StatusSeeOther)
-		case errors.Is(err, user.ErrValidation):
-			http.Redirect(w, r, "/login?error=invalid_email", http.StatusSeeOther)
-		default:
-			handleError(w, err)
+		// Every refusal the upsert can make, not just one: a disabled user, a
+		// provider that sent no subject or no email, and the rest answered 500
+		// "an internal error occurred" and were logged as a fault on this server
+		// when only ErrDomainNotAllowed was mapped. Nothing is wrong with this
+		// server in any of those cases; the login was refused, and the person needs
+		// to be told which. The table is the OIDC callback's (ssoRefusalCode),
+		// redirected rather than JSON because this endpoint is reached by a browser
+		// following the identity provider. Anything else is a fault.
+		if code, ok := ssoRefusalCode(err, "invalid_assertion"); ok {
+			loginRefused(w, r, code)
+		} else {
+			ssoFault(w, r, "SAML", err)
 		}
 		return
 	}
@@ -790,7 +789,7 @@ func (s *Server) handleSAMLSession(w http.ResponseWriter, r *http.Request) {
 		"classes", auth.SAMLAuthnContextClasses(claims.Attributes), "factor_proved", factorProved)
 	to, err := s.signInSSO(w, r, u, factorProved, auth.SAMLAssertedPasskey(claims.Attributes), authnAt)
 	if err != nil {
-		handleError(w, err)
+		ssoFault(w, r, "SAML", err)
 		return
 	}
 	http.Redirect(w, r, to, http.StatusSeeOther)
