@@ -183,6 +183,22 @@ type Store interface {
 	// Replies
 	CreateReply(ctx context.Context, r Reply) error
 	ListReplies(ctx context.Context, ticketID uuid.UUID) ([]Reply, error)
+	// GetReplyByID reads one reply with what ListReplies carries beside it. A
+	// reply that is not there is an error that wraps ErrNotFound.
+	GetReplyByID(ctx context.Context, id uuid.UUID) (Reply, error)
+
+	// ClaimIdempotencyKey writes the claim of an Idempotency-Key, with the ticket
+	// (and, for a reply, the reply) the change makes. It is the first write of the
+	// change's transaction. false: a row for (account, door, key) already exists
+	// and nothing was written; the transaction is not aborted. A claim whose
+	// conflicting row belongs to a transaction still running waits for it to end.
+	ClaimIdempotencyKey(ctx context.Context, c IdempotencyClaim, ticketID uuid.UUID, replyID *uuid.UUID) (bool, error)
+	// GetIdempotencyKey reads a claim, outside any transaction. It is not filtered
+	// by age: a key is remembered at least IdempotencyKeyTTL.
+	GetIdempotencyKey(ctx context.Context, userID uuid.UUID, scope, key string) (IdempotencyRecord, bool, error)
+	// DeleteExpiredIdempotencyKeys removes the keys created before cutoff, in
+	// batches, and reports how many.
+	DeleteExpiredIdempotencyKeys(ctx context.Context, cutoff time.Time) (int64, error)
 
 	// Attachments
 	CreateAttachment(ctx context.Context, a Attachment) error

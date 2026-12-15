@@ -238,6 +238,11 @@ func writeFilterError(w http.ResponseWriter, err error) {
 // sits behind RequireRole, so a caller is always signed in: the guest form is
 // POST /guest/tickets.
 func (s *Server) handleCreateTicket(w http.ResponseWriter, r *http.Request) {
+	// The key's form is checked before the body is read.
+	key, ok := readIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
 	var body struct {
 		Subject     string `json:"subject"`
 		Description string `json:"description"`
@@ -289,7 +294,13 @@ func (s *Server) handleCreateTicket(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	rk, err := idempotencyRequestKey(ticket.ScopeCreate, key, uuid.Nil, body)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
 	out, err := s.CreateTicket(r.Context(), authmw.GetViewer(r), ticket.CreateRequest{
+		Key:               rk,
 		Subject:           body.Subject,
 		Description:       body.Description,
 		DescriptionFormat: descFormat,
@@ -309,6 +320,9 @@ func (s *Server) handleCreateTicket(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeDoorError(w, err)
 		return
+	}
+	if out.Replayed {
+		w.Header().Set(idempotentReplayedHeader, "true")
 	}
 	JSON(w, http.StatusCreated, out)
 }
@@ -547,6 +561,10 @@ func (s *Server) handleUpdateTicket(w http.ResponseWriter, r *http.Request) {
 // the reply door's (Server.AddReply): this reads the body, calls the door and
 // answers.
 func (s *Server) handleAddReply(w http.ResponseWriter, r *http.Request) {
+	key, ok := readIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
 	var body struct {
 		Body           string `json:"body"`
 		Internal       bool   `json:"internal"`
@@ -562,12 +580,21 @@ func (s *Server) handleAddReply(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	res, err := s.AddReply(r.Context(), authmw.GetViewer(r), ticketFrom(r), ticket.ReplyRequest{
-		Body: body.Body, Format: format, Internal: body.Internal, NotifyCustomer: body.NotifyCustomer,
+	t := ticketFrom(r)
+	rk, err := idempotencyRequestKey(ticket.ScopeReply, key, t.ID, body)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	res, err := s.AddReply(r.Context(), authmw.GetViewer(r), t, ticket.ReplyRequest{
+		Body: body.Body, Format: format, Internal: body.Internal, NotifyCustomer: body.NotifyCustomer, Key: rk,
 	})
 	if err != nil {
 		writeDoorError(w, err)
 		return
+	}
+	if res.Replayed {
+		w.Header().Set(idempotentReplayedHeader, "true")
 	}
 	JSON(w, http.StatusCreated, res)
 }

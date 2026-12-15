@@ -116,7 +116,7 @@ func TestCreateTicketTool_ReplayedIsInTheAnswerOnlyOnAReplay(t *testing.T) {
 	msg, isErr = handleCreate(s, map[string]any{"idempotency_key": "k"})
 	require.False(t, isErr, msg)
 	require.Contains(t, msg, `"replayed":true`)
-	require.Contains(t, msg, `"id":"x"`, "the ticket's own members are still there")
+	require.Contains(t, msg, `"id":{"untrusted_text":"x"}`, "the ticket's own members are still there, marked as any ticket text is")
 }
 
 func TestCreateTicketTool_ReusedKeyIsRefusedInTheWordsOfREST(t *testing.T) {

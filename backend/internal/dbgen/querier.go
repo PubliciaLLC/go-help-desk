@@ -109,6 +109,14 @@ type Querier interface {
 	// that check is about whether the category is OPEN to them, not whether it
 	// exists.
 	CategoryExists(ctx context.Context, id uuid.UUID) (bool, error)
+	// Writes the claim of a key, as the first statement of the change's own
+	// transaction. ON CONFLICT DO NOTHING, not a unique violation: a duplicate does
+	// not abort the transaction, and the caller reads zero rows as "taken". When the
+	// conflicting row belongs to a transaction that has not ended, Postgres waits
+	// for it to end and then inserts (it rolled back) or does nothing (it
+	// committed): that wait is how a duplicate that arrives while the first is
+	// still running comes to replay it.
+	ClaimIdempotencyKey(ctx context.Context, arg ClaimIdempotencyKeyParams) (int64, error)
 	// Takes one attempt off the account's TOTP budget, and reports what is left.
 	//
 	// Called BEFORE the code is checked, which is the whole point. The previous
@@ -475,6 +483,12 @@ type Querier interface {
 	// The bad plan is chosen when the table is estimated at about one row (measured
 	// at default planner settings).
 	DeleteExpiredGuestAccessTokens(ctx context.Context, batchSize int32) (int64, error)
+	// Removes up to batch keys older than the cutoff, oldest first, called in a
+	// loop. SKIP LOCKED: a key that a transaction is still reading or claiming is
+	// left for the next sweep, which is what makes the sweep need no lock between
+	// replicas. The outer WHERE is the subquery's test repeated, for the reason
+	// DeleteExpiredRateLimits gives.
+	DeleteExpiredIdempotencyKeys(ctx context.Context, arg DeleteExpiredIdempotencyKeysParams) (int64, error)
 	// Removes up to batch rows whose window has ended. A bounded batch, called in a
 	// loop, so that clearing a backlog (a burst of attempts on made-up email
 	// addresses) is many short statements and not one that holds locks and writes a
@@ -740,6 +754,9 @@ type Querier interface {
 	GetGroup(ctx context.Context, id uuid.UUID) (Group, error)
 	// Locks the row for an archive or restore and its audit entry (groupstore).
 	GetGroupForUpdate(ctx context.Context, id uuid.UUID) (Group, error)
+	// No filter on age: a key is remembered at least 24 hours, and the sweep
+	// removes it after. That keeps the claim above free of an expired-row case.
+	GetIdempotencyKey(ctx context.Context, arg GetIdempotencyKeyParams) (GetIdempotencyKeyRow, error)
 	GetInstanceSecret(ctx context.Context, name string) ([]byte, error)
 	GetItem(ctx context.Context, id uuid.UUID) (Item, error)
 	GetItemForUpdate(ctx context.Context, id uuid.UUID) (Item, error)
@@ -786,6 +803,10 @@ type Querier interface {
 	// The count in a key's live window, without counting an attempt. No row back
 	// (never used, or its window has ended) means nothing has been spent.
 	GetRateLimitCount(ctx context.Context, arg GetRateLimitCountParams) (int32, error)
+	// One reply with what ListReplies carries beside it (the author's name, whether
+	// the author is the ticket's reporter, the copy row's address), for an
+	// Idempotency-Key replay, which answers with the reply as it is now.
+	GetReplyByID(ctx context.Context, id uuid.UUID) (GetReplyByIDRow, error)
 	// A copy's own link once it is revoked (its row converted to an account): the
 	// ticket, the copy row and the row's account. Only a revoked link that has not
 	// expired answers, so POST /me/cc-link works until the old link would have

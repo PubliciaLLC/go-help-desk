@@ -849,6 +849,7 @@ func (s *Server) registerTools() {
 		mcpgo.WithString("guest_name", mcpgo.Description("With reporter_email: the name. Required, whether or not the address has an account (ignored for an account).")),
 		mcpgo.WithString("guest_phone", mcpgo.Description("With reporter_email and no account behind it: the guest's phone (optional).")),
 		mcpgo.WithObject("custom_fields", mcpgo.Description("Custom field values: an object of field id to a string value, the ids and the options from list_ticket_fields. A field the category requires must have a value, or the ticket is refused and nothing is created. For any other field, a value that is not accepted is dropped and listed under warnings in the result.")),
+		mcpgo.WithString("idempotency_key", mcpgo.Description("Optional. A value you choose (1 to 128 visible ASCII characters; a random UUID will do) that makes a retry of this call safe: a second call with the same key and the same arguments, within 24 hours, returns what the first one made (with replayed: true) and files nothing. The same key with different arguments is refused.")),
 	), s.handleCreateTicket)
 
 	s.addTool(newTool(
@@ -858,6 +859,7 @@ func (s *Server) registerTools() {
 		mcpgo.WithString("body", mcpgo.Required(), mcpgo.Description("Reply body. Rendered as Markdown (CommonMark plus GitHub tables, strikethrough and autolinks; no images, no raw HTML). Escape characters you mean literally (\\*, \\#, \\_). Pass format: \"plain\" to store plain text instead.")),
 		mcpgo.WithString("format", mcpgo.Description("How body is shown: markdown (default) or plain"), mcpgo.Enum("plain", "markdown")),
 		mcpgo.WithBoolean("internal", mcpgo.Description("Internal note, not visible to the reporter (staff and administrators only; default false)")),
+		mcpgo.WithString("idempotency_key", mcpgo.Description("Optional. A value you choose (1 to 128 visible ASCII characters; a random UUID will do) that makes a retry of this call safe: a second call with the same key and the same arguments, within 24 hours, returns what the first one made (with replayed: true) and sends nothing. The same key with different arguments is refused.")),
 		// No author parameter: the author is the authenticated caller.
 	), s.handleAddReply)
 
@@ -1142,6 +1144,9 @@ func (s *Server) handleCreateTicket(ctx context.Context, req mcpgo.CallToolReque
 	if cr.CustomFields, err = customFieldArgs(args); err != nil {
 		return errResult(err.Error())
 	}
+	if cr.Key, err = idempotencyKeyArg(args, ticket.ScopeMCPCreate, uuid.Nil); err != nil {
+		return errResult(err.Error())
+	}
 
 	created, err := s.doors.CreateTicket(ctx, viewerOf(ctx), cr)
 	if err != nil {
@@ -1149,7 +1154,59 @@ func (s *Server) handleCreateTicket(ctx context.Context, req mcpgo.CallToolReque
 		// Server.ResolveOnBehalf.
 		return storeErr(ctx, "create ticket", err)
 	}
-	return jsonResult(ctx, created)
+	return jsonResult(ctx, replayedAnswer(created, created.Replayed))
+}
+
+// idempotencyKeyArg reads the idempotency_key argument of create_ticket and
+// add_reply and hashes the call: nil when the argument is absent or null. A value
+// that is not a string is refused as every argument of the wrong type is, and a
+// string that is not 1 to 128 visible ASCII characters in the words REST answers
+// with (ticket.ErrInvalidIdempotencyKey). The hash covers the other arguments as
+// they were sent, and ticketID for a reply (the ticket the call resolved; its
+// ticket_id argument is left out, since a UUID and a tracking number name one
+// ticket), and not the key.
+func idempotencyKeyArg(args map[string]any, scope string, ticketID uuid.UUID) (*ticket.RequestKey, error) {
+	key, err := optionalString(args, "idempotency_key")
+	if err != nil {
+		return nil, err
+	}
+	if _, given := args["idempotency_key"]; !given || args["idempotency_key"] == nil {
+		return nil, nil
+	}
+	if !ticket.ValidIdempotencyKey(key) {
+		return nil, ticket.ErrInvalidIdempotencyKey
+	}
+	rest := make(map[string]any, len(args))
+	for k, v := range args {
+		if k != "idempotency_key" && !(ticketID != uuid.Nil && k == "ticket_id") {
+			rest[k] = v
+		}
+	}
+	rk, err := ticket.NewRequestKey(scope, key, ticketID, rest)
+	if err != nil {
+		return nil, fmt.Errorf("hashing the arguments: %w", err)
+	}
+	return &rk, nil
+}
+
+// replayedAnswer is v, with "replayed": true among its members when the answer
+// is a replay of an earlier call with the same idempotency_key, and v itself
+// when it is not. A v that does not encode as an object is left as it is: the
+// answer's own encoding reports that.
+func replayedAnswer(v any, replayed bool) any {
+	if !replayed {
+		return v
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return v
+	}
+	var members map[string]json.RawMessage
+	if json.Unmarshal(b, &members) != nil {
+		return v
+	}
+	members["replayed"] = json.RawMessage("true")
+	return members
 }
 
 // customFieldArgs reads create_ticket's custom_fields: an object of field id to
@@ -1297,17 +1354,27 @@ func (s *Server) handleAddReply(ctx context.Context, req mcpgo.CallToolRequest) 
 	if err != nil {
 		return errResult(err.Error())
 	}
+	// The key's form is refused before the ticket is looked up, as a malformed
+	// argument is.
+	if _, err := idempotencyKeyArg(args, ticket.ScopeMCPReply, uuid.Nil); err != nil {
+		return errResult(err.Error())
+	}
 	// The viewer the ticket is reached by replaces the caller's (a copy row, P1),
 	// as HEAD's resolveTicket returns it; the internal check above stays first (#730).
 	t, v, refused, err := s.resolveTicket(ctx, v, "add reply", args, "ticket_id")
 	if refused != nil || err != nil {
 		return refused, err
 	}
-	res, err := s.doors.AddReply(ctx, v, t, ticket.ReplyRequest{Body: body, Format: format, Internal: internal})
+	// Hashed once the ticket is known: its id, not the spelling the caller used.
+	key, err := idempotencyKeyArg(args, ticket.ScopeMCPReply, t.ID)
+	if err != nil {
+		return errResult(err.Error())
+	}
+	res, err := s.doors.AddReply(ctx, v, t, ticket.ReplyRequest{Body: body, Format: format, Internal: internal, Key: key})
 	if err != nil {
 		return storeErr(ctx, "add reply", err)
 	}
-	return jsonResult(ctx, res)
+	return jsonResult(ctx, replayedAnswer(res, res.Replayed))
 }
 
 // stringOrStringArray is the schema of an argument that takes one string, as it

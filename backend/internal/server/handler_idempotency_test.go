@@ -539,10 +539,20 @@ func (l lazyRunner) InTx(ctx context.Context, fn func(ticket.Store, audit.Store,
 func TestIdempotencyKey_ConcurrentDuplicatesMakeOneTicket(t *testing.T) {
 	var h *harness
 	h, cleanup := newHarnessMode(t, testutil.NewIsolatedDB, 0, "", nil, true, true, func(ticket.Atomic) ticket.Atomic {
-		return lazyRunner{get: func() ticket.Atomic { return txrunner.New(h.sqlDB, []string{"email"}, nil) }}
+		return lazyRunner{get: func() ticket.Atomic { return txrunner.New(h.sqlDB, []string{"webhook"}, nil) }}
 	})
 	defer cleanup()
 	body := h.newTicketBody(nil)
+	outboxRows := func() int {
+		var n int
+		require.NoError(t, h.sqlDB.QueryRow(`SELECT count(*) FROM notification_outbox`).Scan(&n))
+		return n
+	}
+	// What one create announces, measured on a create of its own.
+	probe := h.keyed(t, h.asKey(h.apiKey), http.MethodPost, idemCreatePath, nil, body)
+	require.Equal(t, http.StatusCreated, probe.StatusCode, readBody(t, probe))
+	perCreate := outboxRows()
+	require.NotZero(t, perCreate, "positive control: a create announces itself")
 
 	const n = 10
 	answers := make([]idemAnswer, n)
@@ -581,13 +591,12 @@ func TestIdempotencyKey_ConcurrentDuplicatesMakeOneTicket(t *testing.T) {
 		}
 	}
 	require.Equal(t, n-1, replays, "exactly one request made the ticket")
-	var tickets, keys, outbox int
+	var tickets, keys int
 	require.NoError(t, h.sqlDB.QueryRow(`SELECT count(*) FROM tickets`).Scan(&tickets))
 	require.NoError(t, h.sqlDB.QueryRow(`SELECT count(*) FROM idempotency_keys`).Scan(&keys))
-	require.NoError(t, h.sqlDB.QueryRow(`SELECT count(*) FROM notification_outbox WHERE event->>'type' = 'ticket.created'`).Scan(&outbox))
-	require.Equal(t, 1, tickets)
+	require.Equal(t, 2, tickets, "the probe, and the one the ten made")
 	require.Equal(t, 1, keys)
-	require.Equal(t, 1, outbox, "announced once")
+	require.Equal(t, 2*perCreate, outboxRows(), "the ten announced one create between them")
 }
 
 // Only the two routes read the header: anywhere else it is an unknown header.

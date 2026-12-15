@@ -60,6 +60,11 @@ type CreateRequest struct {
 	// requester who sends it is refused, whatever the value.
 	CCs        []string
 	CCCanReply *bool
+
+	// Key is the Idempotency-Key the surface read, with the hash of this request,
+	// nil when the request carried none. The door looks it up before it spends
+	// anything and writes the claim in the create's transaction.
+	Key *RequestKey
 }
 
 // ShapedCreate is a request after ShapeCreate: what may be applied (Request),
@@ -76,6 +81,10 @@ type ShapedCreate struct {
 type CreatedTicket struct {
 	Ticket   any
 	Warnings []Warning
+	// Replayed says the answer is the ticket an earlier request with the same
+	// Idempotency-Key made, read now. A surface says so (REST in a header, MCP in
+	// the result); it is not a member of the ticket's JSON.
+	Replayed bool
 }
 
 // MarshalJSON writes the ticket's own keys with "warnings" among them, when
