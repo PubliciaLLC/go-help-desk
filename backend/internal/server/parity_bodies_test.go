@@ -754,6 +754,13 @@ var parityDeclaredAnswers = map[string][]parityDeclared{
 	"PUT /api/v1/tickets/{id}/custom-fields#non_field": {{Class: "400:bad_request",
 		Why: "the variant writes a field that is not on the ticket's form: ValuesFor/CanEditValue refuse it, which is what the variant is for (R.15)"}},
 
+	// ---- The confirmation of a parked SAML identity (SAML, step 2). The matrix's
+	// sessions are minted from session data with nothing parked in them, which is the
+	// state the route answers 409 to, for every signed-in caller. The parked state, the
+	// refusals and the 204 are TestSAMLRelink_*'s.
+	"POST /api/v1/auth/saml/relink": {{Class: "409:saml_relink_not_pending",
+		Why: "no SAML identity is parked in a session the matrix minted: the route answers 409 saml_relink_not_pending to every signed-in caller, the parked state being made only by a SAML sign-in the matrix does not run"}},
+
 	// ---- Requests that name a ticket in the state a write is refused in (R.21, S4): the
 	// rows exist to show the refusal, so it is the answer, and the cell is the requester's
 	// own ("own, not Closed": DESIGN's table), which says yes to a ticket that is open.

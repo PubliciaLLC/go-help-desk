@@ -51,8 +51,7 @@ func ssoRefusalCode(err error, malformed string) (code string, ok bool) {
 	switch {
 	case errors.Is(err, user.ErrUserDisabled):
 		return "account_disabled", true
-	case errors.Is(err, user.ErrAccountLinkRefused), errors.Is(err, user.ErrSAMLRelinkNeedsProof):
-		// Fail closed until the SAML hand-over parks the prompt (the next change).
+	case errors.Is(err, user.ErrAccountLinkRefused):
 		return "account_link_refused", true
 	case errors.Is(err, user.ErrSubjectRequired):
 		return malformed, true

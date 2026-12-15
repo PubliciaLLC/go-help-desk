@@ -45,6 +45,10 @@ func (failingUserLookup) GetByID(context.Context, uuid.UUID) (user.User, error) 
 // that connection again.
 func (s *Server) WaitBackgroundForTest() { s.bg.Wait() }
 
+// SAMLRelinkKeyForTest is where a parked SAML relink lives in the browser's
+// session, so a test can read it and plant one.
+const SAMLRelinkKeyForTest = samlRelinkKey
+
 // PasskeyStartHandlersForTest returns the two passkey handlers that look the
 // account up before doing anything else, so a test can drive them with an
 // actor the router never produces (a service user, whose session cannot load).

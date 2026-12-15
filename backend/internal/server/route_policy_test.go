@@ -188,6 +188,7 @@ var routePolicy = map[string]routeRule{
 	"GET /api/v1/auth/oidc/login":                                                              {class: classPublic},
 	"GET /api/v1/auth/providers":                                                               {class: classPublic},
 	"POST /api/v1/auth/reset-password":                                                         {class: classPublic},
+	"POST /api/v1/auth/saml/relink":                                                            {class: classSession},
 	"POST /api/v1/auth/saml/slo":                                                               {class: classPublic},
 	"POST /api/v1/auth/saml/acs":                                                               {class: classPublic},
 	"GET /api/v1/auth/saml/complete":                                                           {class: classPublic},

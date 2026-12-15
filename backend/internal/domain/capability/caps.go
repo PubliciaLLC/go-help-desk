@@ -135,9 +135,13 @@ const (
 	AuthSignUp       Cap = "auth.sign_up"
 	AuthSignOut      Cap = "auth.sign_out"
 	AuthSecondFactor Cap = "auth.second_factor"
-	AuthOAuthToken   Cap = "auth.oauth_token"
-	GroupsList       Cap = "groups.list"
-	GuestResend      Cap = "guest.resend"
+	// AuthSAMLRelink is POST /auth/saml/relink: the administrator who has just
+	// signed in locally confirms the new single sign-on identity their provider
+	// sent (DESIGN: SAML, step 2).
+	AuthSAMLRelink Cap = "auth.saml_relink"
+	AuthOAuthToken Cap = "auth.oauth_token"
+	GroupsList     Cap = "groups.list"
+	GuestResend    Cap = "guest.resend"
 	// TagsList is GET /tags: the list a staff member picks a tag from. It is not
 	// ticket.tags, whose staff cell is the object check (a ticket in reach); this
 	// route has no ticket.

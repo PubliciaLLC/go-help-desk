@@ -747,6 +747,12 @@ func (s *Server) handleSAMLSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := s.users.UpsertSAMLUser(r.Context(), nameID, email, displayName, allowedDomains)
+	if errors.Is(err, user.ErrSAMLRelinkNeedsProof) {
+		// An administrator with a password does not move to a new NameID on the
+		// provider's word: nothing was written, and nobody is signed in.
+		s.promptSAMLRelink(w, r, u, nameID, displayName)
+		return
+	}
 	if err != nil {
 		// Every refusal the upsert can make, not just one: a disabled user, a
 		// provider that sent no subject or no email, and the rest answered 500
@@ -787,6 +793,9 @@ func (s *Server) handleSAMLSession(w http.ResponseWriter, r *http.Request) {
 	// no email and no subject; DEBUG because it runs on every sign-in.
 	slog.DebugContext(r.Context(), "SAML sign-in authentication context",
 		"classes", auth.SAMLAuthnContextClasses(claims.Attributes), "factor_proved", factorProved)
+	// A sign-in that went through drops any older prompt this browser held.
+	held, _ := s.sessions.Get(r, auth.SessionName)
+	delete(held.Values, samlRelinkKey)
 	to, err := s.signInSSO(w, r, u, factorProved, auth.SAMLAssertedPasskey(claims.Attributes), authnAt)
 	if err != nil {
 		ssoFault(w, r, "SAML", err)

@@ -1267,11 +1267,12 @@ paths:
         '303':
           description: >-
             Signed in, Location is /. Or a passkey step is owed, Location is
-            /login?sso_step=<code>. Or refused, Location is /login?error=<code>
+            /login?sso_step=<code>. Or an administrator with a password must
+            confirm a new NameID, Location is /login?sso_step=saml_relink. Or refused, Location is /login?error=<code>
             with one of the codes listed in the description.
           headers:
             Location:
-              description: / on success, /login?sso_step=<code> when a passkey step is owed, or /login?error=<code> on refusal.
+              description: / on success, /login?sso_step=<code> when a passkey step is owed or an administrator's new NameID waits for their password (saml_relink), or /login?error=<code> on refusal.
               schema:
                 type: string
         '503':
@@ -1437,7 +1438,12 @@ paths:
         (#616) whose assertion is not passkey-grade (authnmethodsreferences with
         fido or hwk together with the Entra multipleauthn value), to
         /login?sso_step=passkey, passkey_enroll or verify_then_passkey_enroll with a
-        half-signed-in session. If the hand-over cookie is missing, expired or does not
+        half-signed-in session. A new NameID that arrives with the address of a
+        SAML-bound administrator who has a help desk password signs nobody in: the
+        browser's session is replaced by a pre-login session holding the new NameID,
+        and the redirect is to /login?sso_step=saml_relink (see POST
+        /auth/saml/relink); an administrator with no password is relinked directly,
+        as before. If the hand-over cookie is missing, expired or does not
         verify, the request starts a fresh SAML sign-in instead. A hand-over that was already spent is refused with a redirect to
         /login?error=sso_session_used. Account refusals redirect to
         /login?error=<code>, with the codes domain_not_allowed, account_disabled,
@@ -1563,6 +1569,66 @@ paths:
                 type: string
         '503':
           description: SAML is not configured (saml_not_configured). Sent as application/json.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/auth/saml/relink:
+    post:
+      operationId: samlRelink
+      summary: Confirm a new SAML identity with a local sign-in.
+      description: >-
+        The last step of a SAML relink that an administrator with a help desk
+        password confirms with it. When a SAML sign-in arrives under a NameID the
+        account does not know and the address belongs to a SAML-bound administrator
+        who has a password, nothing is written and nobody is signed in: the browser
+        gets a pre-login session that holds the new NameID, and is sent to
+        /login?sso_step=saml_relink. The person signs in with the ordinary form
+        (POST /auth/local/login and, when owed, the second step: a code, a passkey,
+        an enrolment, a new password), with the same per-address budget, tarpit and
+        authenticator-code budget as any password sign-in. This route takes no
+        password, so there is no second place to guess one. Called once the session
+        is fully signed in as that account, it replaces the account's NameID with the
+        parked one, only if the account still holds the NameID it held when the
+        prompt was made and is still live, enabled and not a service account. No
+        session ends and the security epoch does not move. The parked value is spent
+        by the call, whatever the outcome, except that a session that still owes a
+        step is refused 403 mfa_required before it is read. It lives for 25 minutes
+        (the pre-login window plus the enrolment window). Audited as saml_relinked
+        with saml_subject_changed and local_proof, actor the account; the prompt
+        itself is audited as saml_relink_prompted. Reachable with a session only
+        (403 session_required for an API key or OAuth client). Takes no body.
+      tags: ['Single sign-on']
+      x-ghd-handler: handleSAMLRelink
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin, staff, user]
+      x-ghd-mfa: true
+      responses:
+        '204':
+          $ref: '#/components/responses/NoContent'
+        '401':
+          description: Not signed in (unauthorized, from the middleware).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '403':
+          description: >-
+            session_required for a machine credential; mfa_required while the
+            sign-in still owes a step (the parked value is not spent);
+            password_change_required while a new password is owed;
+            saml_relink_wrong_account when the session is signed in as an account
+            other than the one the address matched; saml_relink_needs_password when
+            the session did not prove itself with the password, a code or a passkey;
+            domain_not_allowed when the allowed-domain list no longer admits the
+            address.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '409':
+          description: >-
+            saml_relink_not_pending: nothing is parked in this session, or it has
+            expired, or the account changed since (it holds another NameID, was
+            disabled or deleted, or another account holds the new NameID).
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}

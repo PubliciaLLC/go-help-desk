@@ -53,6 +53,7 @@ var RouteCaps = map[string][]Cap{
 	"POST /api/v1/auth/local/mfa/verify":         {AuthSecondFactor},
 	"POST /api/v1/auth/local/passkey/start":      {AuthSecondFactor},
 	"POST /api/v1/auth/local/passkey/finish":     {AuthSecondFactor},
+	"POST /api/v1/auth/saml/relink":              {AuthSAMLRelink},
 	"POST /api/v1/auth/oauth/token":              {AuthOAuthToken},
 	"POST /api/v1/auth/oauth/token#wrong_secret": {AuthOAuthToken},
 

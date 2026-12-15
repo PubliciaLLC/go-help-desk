@@ -49,6 +49,7 @@ func TestCapability_RoutesWithNoRowGetTheirs(t *testing.T) {
 		capability.AuthSignUp:       1, // POST /auth/signup: gated on self_signup_enabled, with its own refusal code
 		capability.AuthSignOut:      1,
 		capability.AuthSecondFactor: 3,
+		capability.AuthSAMLRelink:   1, // POST /auth/saml/relink: confirms a parked SAML identity after a local sign-in
 		capability.AuthOAuthToken:   1,
 		capability.GroupsList:       1,
 		capability.GuestResend:      1,
@@ -69,8 +70,9 @@ func TestCapability_RoutesWithNoRowGetTheirs(t *testing.T) {
 			t.Errorf("%s: %d routes, want %d", c, got[c], n)
 		}
 	}
-	if total != 29 {
-		t.Errorf("%d routes with no row in DESIGN's first table, want 29", total)
+	// 29, and POST /auth/saml/relink (SAML, step 2).
+	if total != 30 {
+		t.Errorf("%d routes with no row in DESIGN's first table, want 30", total)
 	}
 }
 

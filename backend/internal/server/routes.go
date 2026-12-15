@@ -45,6 +45,11 @@ func (s *Server) authRouter() *chi.Mux {
 	r.Post("/saml/slo", s.handleSAMLSLO)
 	r.Get("/saml/metadata", s.handleSAMLMetadata)
 	r.Get("/saml/complete", s.handleSAMLComplete)
+	// Confirms a new NameID for an administrator who has a password, once the
+	// browser has signed in locally as that administrator (the ordinary form,
+	// its second step and its budgets). Session only; takes no body; the one
+	// door that completes a relink.
+	r.With(authmw.DenyMachineCredentials, authmw.RequireMFA).Post("/saml/relink", s.handleSAMLRelink)
 
 	r.Get("/oidc/callback", s.handleOIDCCallback)
 
