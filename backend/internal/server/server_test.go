@@ -516,7 +516,7 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 	resetMail := &resetMailbox{}
 	resetNow := &lateDispatcher{}
 	resetSvc := passwordreset.NewService(passwordresetstore.New(q), userSvc, resetMail, resetNow, auStore,
-		adminSvc.SAMLEnabled, "https://help.example.com", nil)
+		adminSvc.ReadSAMLEnabled, "https://help.example.com", nil)
 	srvOpts = append(srvOpts, server.WithPasswordReset(resetSvc))
 	// The real webhook dispatcher over the harness transaction, so Redeliver
 	// writes a real outbox row a test can read.
