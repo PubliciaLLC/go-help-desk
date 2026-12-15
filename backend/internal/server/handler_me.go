@@ -324,6 +324,17 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
+	// Read before the current password is checked and before anything is
+	// written. Whether this change is a proof depends on it (provedByPassword),
+	// and a read that fails must not be taken as "SAML off": that stamps a fresh
+	// proof for an account sign-in would refuse a password. A fault answers 500
+	// with nothing changed: not the password, not the hash an upgrade would
+	// rewrite (verifyOwnPassword can), not the wrong-password budget.
+	samlOn, err := s.adminSvc.ReadSAMLEnabled(r.Context())
+	if err != nil {
+		handleError(w, err)
+		return
+	}
 	verified, ok := s.verifyOwnPassword(w, r, a.UserID, u.Email, body.CurrentPassword)
 	if !ok {
 		return
@@ -363,10 +374,10 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		MFAPassed:      a.MFAPassed,
 		FactorVerified: a.FactorVerified,
 		// The current password was just checked: a proof (C-02), where sign-in
-		// would accept that password. Where it would not (SAML is required
-		// for this role) the password is no more a proof here than at POST
-		// /me/reauth, and the earlier one is carried.
-		ProvedAt: provedByPassword(u, s.adminSvc.SAMLEnabled(r.Context()), prev.ProvedAt, time.Now()),
+		// would accept that password (samlOn, read above). Where it would not
+		// (SAML is required for this role) the password is no more a proof here
+		// than at POST /me/reauth, and the earlier one is carried.
+		ProvedAt: provedByPassword(u, samlOn, prev.ProvedAt, time.Now()),
 		// Carried: the proof of the factor the session holds is not lost by
 		// changing the password (the restriction reads it at load).
 		ProvedWith: prev.ProvedWith,

@@ -837,9 +837,11 @@ func TestListFiltered_SLAAgreesWithStatusFor(t *testing.T) {
 }
 
 // 000060 adds indexes only. Down drops them, up brings them back, and neither
-// touches a row.
+// touches a row. On a database of its own: the down's DROP INDEX takes an
+// ACCESS EXCLUSIVE lock on tickets, which waits for any other package's open
+// transaction that has read the table (#682).
 func TestMigration060_TicketFilterIndexes(t *testing.T) {
-	db, closeDB := testutil.NewDB(t)
+	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
 	ctx := context.Background()
 	tx, err := db.SQL.BeginTx(ctx, nil)
@@ -867,9 +869,10 @@ func TestMigration060_TicketFilterIndexes(t *testing.T) {
 }
 
 // 000061 adds the index the scoped list uses for a group that covers one type
-// of a category. Index only, and partial: most tickets have no type.
+// of a category. Index only, and partial: most tickets have no type. On a
+// database of its own, like 000060's test, for the same lock reason (#682).
 func TestMigration061_TicketTypeIndex(t *testing.T) {
-	db, closeDB := testutil.NewDB(t)
+	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
 	ctx := context.Background()
 	tx, err := db.SQL.BeginTx(ctx, nil)

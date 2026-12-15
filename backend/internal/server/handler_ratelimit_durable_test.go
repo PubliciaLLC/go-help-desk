@@ -12,6 +12,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/ratelimit"
 )
 
@@ -244,6 +245,19 @@ func TestRateLimits_FailClosedWhenTheCounterCannotBeUsed(t *testing.T) {
 		res := h.doUnauth(t, http.MethodPost, "/api/v1/guest/tickets", map[string]any{})
 		res.Body.Close()
 		require.Equal(t, http.StatusInternalServerError, res.StatusCode)
+	})
+
+	t.Run("a requester's reply is refused", func(t *testing.T) {
+		h, cleanup := newHarness(t)
+		defer cleanup()
+		tk := ticketFor(t, h, "A", h.userID)
+		s := verifiedSession(t, h, h.userID, user.RoleUser)
+		h.failRateCounts()
+		res, b := s.send(t, http.MethodPost, "/api/v1/tickets/"+tk.ID.String()+"/replies", map[string]any{"body": "hello"})
+		require.Equal(t, http.StatusInternalServerError, res.StatusCode, string(b))
+		require.Equal(t, "internal_error", errCode(t, b))
+		require.Empty(t, res.Header.Get("Retry-After"))
+		require.Equal(t, 0, replyCount(t, h, tk.ID))
 	})
 
 	t.Run("a wrong password is not answered as a plain 401", func(t *testing.T) {
