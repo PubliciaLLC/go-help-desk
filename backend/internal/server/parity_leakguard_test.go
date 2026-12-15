@@ -300,9 +300,18 @@ var parityVariantScopes = map[string][]string{
 	"GET /api/v1/tickets#?requester=x": {"requester_search:read"},
 }
 
+// paritySelfRevoke is the route whose scope check does not apply to a key's own id.
+const paritySelfRevoke = "DELETE /api/v1/admin/api-keys/{id}"
+
 // parityScopesFor is every scope a machine credential needs for a key: its route's
 // (routePolicy) and its variant's.
 func parityScopesFor(key string) []string {
+	// A key revokes itself whatever it holds (S-14): the route's own key, which
+	// is what a key caller sends, asks for no scope. The variant that names
+	// another key asks for credentials:write, as the route does.
+	if key == paritySelfRevoke {
+		return nil
+	}
 	route, _ := capability.SplitKey(key)
 	return append(append([]string(nil), parityKeyScopes[route]...), parityVariantScopes[key]...)
 }
@@ -381,7 +390,12 @@ func parityState(rules []capability.Rule, profile string, p capability.Persona, 
 // link upload. Each is removed by the package that builds it, and the test then fails on the
 // entry, so it cannot outlive the work. The rows that have no owner are not here (see the
 // WP-13 report): they are failures.
-var parityKnownDisagreements = map[string]string{}
+// The one entry below is not owed to a work package: it is lasting. It is the judge's limit (the
+// route's ticket is not in the request the judge reads), not an unbuilt feature, and it stays
+// while that is so; the test still fails on it the day the guard stops flagging the row.
+var parityKnownDisagreements = map[string]string{
+	"cc | POST /api/v1/me/cc-link | cc_off_position": "in the guest position Off a copy reaches no ticket, so the account's converted link opens nothing and the route answers the generic 404 (DESIGN: the account can still see the ticket as a CC). The cell is open for the CC column, and the route's ticket is not the one in the request the judge reads, so the 404 reads as a request the route does not accept",
+}
 
 // parityDisagreement is the key of a row in the list.
 func parityDisagreement(c parityCaller, key, profile string) string {
@@ -736,9 +750,10 @@ func leakIsReporter(r leakResult) bool {
 	return r.C.ID == "req" || strings.HasPrefix(r.C.ID, "req_oauth")
 }
 
-// leakCanaries are the six of H5.4, the two archived entries of the catalogue
-// (catalogue.archived is a body cap, and the canary is how the matrix sees it) and the
-// names of two custom fields.
+// leakCanaries are the six of H5.4, the names of two custom fields, the two copy
+// recipients' values (address and account), the two archived entries of the
+// catalogue (catalogue.archived is a body cap, and the canary is how the matrix
+// sees it), and a staff-only field's name and value.
 func leakCanaries() []leakCanary {
 	staffOrAdmin := func(r leakResult) bool { return leakPersonaIs(r, capability.Staff, capability.Admin) }
 	// Outside the staff member's scope while scope is enforced: only an
@@ -790,6 +805,11 @@ func leakCanaries() []leakCanary {
 				return false
 			}},
 		{"form-hidden field name", func(*parityFixture) string { return canaryFormHidden }, staffOrAdmin},
+		// A staff-only field (#603, B1): the field does not exist for anyone else, so neither
+		// its name nor a value it holds is carried by any body they are sent. The canaries ride
+		// the same walk of every route and tool as the others, so a door added later is covered.
+		{"staff-only field name", func(*parityFixture) string { return canaryStaffOnlyName }, staffOrAdmin},
+		{"staff-only field value", func(*parityFixture) string { return canaryStaffOnlyValue }, staffOrAdmin},
 		// The copy recipients (DESIGN §5): a copy's address is the requester's and staff's, and
 		// a copy reads only its own (the read-only link sees its own address and no other).
 		// A copy's account is staff's and an administrator's.
@@ -829,6 +849,11 @@ var leakPins = []leakPin{
 	{"item field name", "oauth_user_role", "GET /api/v1/tickets/fields", "users_items"},
 	{"form-hidden field name", "staff", "GET /api/v1/tickets/fields", "base"},
 	{"form-hidden field name", "admin", "GET /api/v1/tickets/fields", "base"},
+	{"staff-only field name", "staff", "GET /api/v1/tickets/fields", "base"},
+	{"staff-only field name", "admin", "GET /api/v1/tickets/fields", "base"},
+	{"staff-only field name", "staff", "GET /api/v1/tickets/{id}/custom-fields", "base"},
+	{"staff-only field value", "staff", "GET /api/v1/tickets/{id}/custom-fields", "base"},
+	{"staff-only field value", "admin", "GET /api/v1/tickets/{id}/custom-fields", "base"},
 	// The out-of-scope ticket is linked to the in-scope one: the ends of a link are the staff
 	// member's to read only where they could open the other (M03, M04).
 	{"out-of-scope ticket id", "admin", "GET /api/v1/tickets/{id}/links", "scope_on"},

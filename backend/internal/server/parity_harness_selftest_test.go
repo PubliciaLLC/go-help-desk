@@ -355,7 +355,7 @@ func parityHarnessTheOAuthRequesterIsSentToItsOwnTicket(t *testing.T, e *parityE
 }
 
 // The checks above that only read, or work inside a savepoint, share one
-// environment: a fixture, 44 credentials and a transaction cost about a second each
+// environment: a fixture, 53 credentials and a transaction cost about a second each
 // under -race, and what these do to it is put back by the savepoint that holds it.
 // The tests that need a pristine one (a profile put back, a row that escapes the
 // savepoint, the disk, a normal run leaving every table as it was) build their own.

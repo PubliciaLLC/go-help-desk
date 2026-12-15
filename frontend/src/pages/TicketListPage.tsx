@@ -52,6 +52,7 @@ import {
   type View,
 } from '@/lib/ticketSearch'
 import { useFilterLookups } from '@/lib/useFilterLookups'
+import { mayAddCopies } from '@/lib/copyPosition'
 import { useMediaQuery } from '@/lib/useMediaQuery'
 
 // What an empty list says when the box and the filters are empty (DESIGN.md,
@@ -222,9 +223,12 @@ export function TicketListPage() {
     retry: false,
   })
   const hideItem = !isStaffOrAdmin && me?.can_choose_item !== true
-  // The copy picker (WP-23) is a requester's, and only while copy recipients are on.
+  // The copy picker (WP-23) is a requester's, and only where a copy can reach a
+  // ticket: copy recipients on and the guest position not Off. In Off the server
+  // answers the caller's own tickets for every relation, so the picker would
+  // offer a list it cannot show.
   const { data: site } = useQuery({ queryKey: ['site-config'], queryFn: getSiteConfig, retry: false })
-  const showRelation = !isStaffOrAdmin && site?.ticket_cc_enabled === true
+  const showRelation = !isStaffOrAdmin && mayAddCopies(site, false)
   const slaOn = (me?.sla_enabled ?? user?.sla_enabled) === true
 
   // The view this address means (DESIGN.md, Ticket list views). Until /me has

@@ -3,7 +3,7 @@ title: MCP server
 type: chapter
 area: features
 owner_area: backend
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
@@ -33,6 +33,8 @@ openapi_tags: []
 aliases: [MCP, MCP endpoint, mcp, AI assistant endpoint, /mcp]
 ---
 # MCP server
+
+> [!warning] Stale: the custom field rules change (#603) makes this note out of date: `update_ticket_status` into Resolved or Closed now answers `400 bad_request` when a field the ticket's place requires to resolve is empty (custom field rules, #603). Re-read the note against the code and the specification, then set the status back to draft.
 
 The MCP server exposes a fixed set of ticket operations to an AI assistant over the Model Context Protocol. It is one JSON-RPC endpoint at `/mcp`, with an older HTTP+SSE pair beside it. Every call is authenticated by the same credentials the REST API takes (a browser session, an API key, an OAuth client token), plus one MCP-only credential, the connection token, which is described in [[mcp-connections]]. A call acts as the person behind the credential, through the same domain rules and the same doors that REST uses. A tool can do no more than its credential's role and scopes allow.
 
@@ -193,7 +195,7 @@ Every tool is in the capability table under the capability named. "Requester" me
 
 Counted from the tool list the code registers (`Server.registerTools`) and from the capability table. Requester list: nine tools, every tool but `assign_ticket` and `update_ticket_status`. Staff and administrator list: eleven. A read-only key: the six tools with `tickets:read` (`get_ticket`, `list_tickets`, `list_attachments`, `list_categories`, `list_statuses`, `list_ticket_fields`). (src: backend/internal/mcp/server.go#Server.registerTools) (src: backend/internal/domain/capability/tools.go#ToolCaps) (src: backend/internal/domain/capability/tools.go#ToolScopes) (src: backend/internal/domain/capability/table.go#buildTable) (test: backend/internal/server/mcp_envelope_test.go#TestToolsList_PerCaller)
 
-Tool annotations, from `toolHints`: the six read tools are `readOnlyHint` and `idempotentHint`. `create_ticket`, `add_reply` and `create_follow_up` are `openWorldHint` (they send mail). `assign_ticket` and `update_ticket_status` are neither idempotent nor open-world: a repeat writes a second history row or audit entry. `update_ticket_status` is `destructiveHint`. (src: backend/internal/mcp/envelope.go#toolHints)
+Tool annotations, from `toolHints`: the six read tools are `readOnlyHint` and `idempotentHint`. `create_ticket`, `add_reply` and `create_follow_up` are `openWorldHint` (they send mail). `assign_ticket` and `update_ticket_status` are neither idempotent nor open-world: a repeat writes a second history row or audit entry. `update_ticket_status` is `destructiveHint`. `create_ticket` and `add_reply` take an optional `idempotency_key` that makes a retry safe (the same key and arguments return what the first call made, with `"replayed": true`); they are still not `idempotentHint`, because without a key a repeat files or sends again. (src: backend/internal/mcp/envelope.go#toolHints)
 
 The initialize answer returns instructions that say the write tools change real tickets and mail people. (test: backend/internal/mcp/envelope_test.go#TestInitialize_HasInstructions)
 

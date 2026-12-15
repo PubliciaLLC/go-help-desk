@@ -604,6 +604,16 @@ type WebhookConfig struct {
 	// Filter narrows which tickets the hook fires for (#413). The zero value
 	// is no filter, which is what every hook created before #413 has.
 	Filter notification.WebhookFilter `json:"filter"`
+
+	// MessageLayouts is what each chat event's message carries, per event
+	// (#697). Nil is no layouts, which is what every hook created before #697
+	// has: every event is sent as its format's default. It marshals as {}.
+	// Only Slack, Teams and Discord read it; it is kept whatever the format.
+	MessageLayouts notification.MessageLayouts `json:"message_layouts"`
+	// LayoutsUnreadable is set when the stored layouts do not decode (written
+	// outside this application). MessageLayouts is then nil, so the hook sends
+	// its default messages; the dispatcher logs it.
+	LayoutsUnreadable bool `json:"-"`
 }
 
 // SecretUnreadableReason is what the admin page and the API say about a hook
@@ -653,6 +663,14 @@ func (s *Store) webhookFromRow(r dbgen.WebhookConfig) (WebhookConfig, error) {
 	wh := WebhookConfig{ID: r.ID, URL: r.Url, Events: r.Events, Secret: r.Secret,
 		Enabled: r.Enabled, CreatedAt: r.CreatedAt, PayloadFormat: r.PayloadFormat,
 		Filter: filter, APIKeyID: database.UUIDPtr(r.ApiKeyID)}
+	// Unlike the filter, layouts that do not decode are not an error: the hook
+	// falls back to its default messages rather than being unreadable.
+	var layouts notification.MessageLayouts
+	if err := json.Unmarshal(r.MessageLayouts, &layouts); err != nil {
+		wh.LayoutsUnreadable = true
+	} else if len(layouts) > 0 {
+		wh.MessageLayouts = layouts
+	}
 	plain, err := atrest.Reveal(s.key, webhookSecretLocation(r.ID), r.Secret)
 	if err != nil {
 		wh.Secret, wh.SecretUnreadable = "", true
@@ -685,20 +703,25 @@ func (s *Store) CreateWebhook(ctx context.Context, wh WebhookConfig) error {
 	if err != nil {
 		return err
 	}
+	layouts, err := json.Marshal(wh.MessageLayouts)
+	if err != nil {
+		return fmt.Errorf("encoding message layouts: %w", err)
+	}
 	secret, err := s.sealSecret(wh.ID, wh.Secret)
 	if err != nil {
 		return err
 	}
 	return s.q.CreateWebhookConfig(ctx, dbgen.CreateWebhookConfigParams{
-		ID:            wh.ID,
-		Url:           wh.URL,
-		Events:        wh.Events,
-		Secret:        secret,
-		Enabled:       wh.Enabled,
-		CreatedAt:     wh.CreatedAt,
-		PayloadFormat: format,
-		TicketFilter:  filter,
-		ApiKeyID:      database.NullUUID(wh.APIKeyID),
+		ID:             wh.ID,
+		Url:            wh.URL,
+		Events:         wh.Events,
+		Secret:         secret,
+		Enabled:        wh.Enabled,
+		CreatedAt:      wh.CreatedAt,
+		PayloadFormat:  format,
+		TicketFilter:   filter,
+		ApiKeyID:       database.NullUUID(wh.APIKeyID),
+		MessageLayouts: layouts,
 	})
 }
 
@@ -775,6 +798,10 @@ func (s *Store) UpdateWebhook(ctx context.Context, wh WebhookConfig) error {
 	if err != nil {
 		return err
 	}
+	layouts, err := json.Marshal(wh.MessageLayouts)
+	if err != nil {
+		return fmt.Errorf("encoding message layouts: %w", err)
+	}
 	secret, err := s.sealSecret(wh.ID, wh.Secret)
 	if err != nil {
 		return err
@@ -789,14 +816,15 @@ func (s *Store) UpdateWebhook(ctx context.Context, wh WebhookConfig) error {
 		return fmt.Errorf("getting webhook %s: %w", wh.ID, err)
 	}
 	if err := s.q.UpdateWebhookConfig(ctx, dbgen.UpdateWebhookConfigParams{
-		ID:            wh.ID,
-		Url:           wh.URL,
-		Events:        wh.Events,
-		Secret:        secret,
-		Enabled:       wh.Enabled,
-		PayloadFormat: format,
-		TicketFilter:  filter,
-		ApiKeyID:      database.NullUUID(wh.APIKeyID),
+		ID:             wh.ID,
+		Url:            wh.URL,
+		Events:         wh.Events,
+		Secret:         secret,
+		Enabled:        wh.Enabled,
+		PayloadFormat:  format,
+		TicketFilter:   filter,
+		ApiKeyID:       database.NullUUID(wh.APIKeyID),
+		MessageLayouts: layouts,
 	}); err != nil {
 		return err
 	}

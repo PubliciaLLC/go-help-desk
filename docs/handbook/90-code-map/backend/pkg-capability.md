@@ -3,7 +3,7 @@ title: Package capability
 type: package
 area: code-map
 owner_area: security
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
@@ -15,6 +15,9 @@ migrations: []
 openapi_tags: []
 aliases: [capability package, capability table package]
 ---
+
+> [!warning] Stale: Line 51 counts four copy profiles and 21 profiles in all; there are now five copy profiles (`cc_off_position`) and 22 entries in `capability.Profiles`. Change: the copy-access-honours-guest-position fix (branch fix/copy-access-honours-guest-cc-off). Re-check against the code before relying on it.
+
 # Package capability
 
 `backend/internal/domain/capability`

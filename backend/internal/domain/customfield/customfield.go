@@ -68,6 +68,20 @@ type FieldDef struct {
 	// (checkValue) and the forms, and by nothing below them: the store and the
 	// database know only the type's limit.
 	MaxLength *int `json:"max_length,omitempty"`
+	// StaffOnly keeps the field and every value it holds from everyone but staff
+	// and administrators (#603): a requester, a CC and a guest are sent neither
+	// its definition nor its name, id or values, on any route or tool. It is the
+	// field's rule and not the place's, so it goes with every value, attached or
+	// not. Sent only when true (omitempty), so a requester's rows, which never
+	// include a staff-only field, keep exactly the keys they had.
+	StaffOnly bool `json:"staff_only,omitempty"`
+	// LockedOnceResolved is who may change a value after the ticket has first been
+	// resolved (#603): staff until then, administrators only from then on, audited
+	// as every edit is. It narrows who may change a value and hides nothing. The
+	// field's rule, not the place's. Sent to staff and administrators only when
+	// true, never to anyone else (formFieldOf strips it): it is the
+	// administrator's business.
+	LockedOnceResolved bool `json:"locked_once_resolved,omitempty"`
 }
 
 // EffectiveMaxLength is the longest value the API accepts for the field: the
@@ -115,6 +129,12 @@ type Assignment struct {
 	RequiredOnNew bool      `json:"required_on_new"`
 	// VisibleToGuests offers the field on the guest form. See GuestFields.
 	VisibleToGuests bool `json:"visible_to_guests"`
+	// RequiredToResolve holds a ticket filed under this place back from being
+	// resolved while the field holds no value (#603; see MissingToResolve). The
+	// place's setting, as RequiredOnNew is, and independent of the form: a field not
+	// shown on the new-ticket form can still be required to resolve. Sent on the
+	// admin routes; a form row carries it for staff only (FormField).
+	RequiredToResolve bool `json:"required_to_resolve"`
 }
 
 // PlaceNode is one level of a Placement's path.
@@ -132,6 +152,19 @@ type Placement struct {
 	Category PlaceNode  `json:"category"`
 	Type     *PlaceNode `json:"type"`
 	Item     *PlaceNode `json:"item"`
+}
+
+// path is where the placement is, as the page names it: "Hardware", "Hardware ›
+// Laptop", "Hardware › Laptop › Dell".
+func (p Placement) path() string {
+	out := p.Category.Name
+	if p.Type != nil {
+		out += " › " + p.Type.Name
+	}
+	if p.Item != nil {
+		out += " › " + p.Item.Name
+	}
+	return out
 }
 
 // ValueCount is how many tickets hold one value of a select field.
@@ -187,9 +220,15 @@ type TicketFieldValue struct {
 	RetiredOptions []string `json:"retired_options,omitempty"`
 	// MaxLength is the field's own limit, when it has one (FieldDef.MaxLength),
 	// so a form can set maxlength on the edit box. Sent as effective_max_length.
-	MaxLength *int      `json:"-"`
-	Value     string    `json:"value"`
-	UpdatedAt time.Time `json:"updated_at"`
+	MaxLength *int `json:"-"`
+	// StaffOnly is the field's flag, so ValuesFor can judge a held value whose
+	// field is no longer attached. Not sent as it is: ValueView carries it for staff.
+	StaffOnly bool `json:"-"`
+	// LockedOnceResolved is the field's flag, for the same reason. Not sent as it
+	// is: ValueView carries it for staff.
+	LockedOnceResolved bool      `json:"-"`
+	Value              string    `json:"value"`
+	UpdatedAt          time.Time `json:"updated_at"`
 }
 
 var (

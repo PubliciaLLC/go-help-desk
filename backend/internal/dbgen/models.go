@@ -87,26 +87,29 @@ type Category struct {
 }
 
 type CustomFieldAssignment struct {
-	ID              uuid.UUID `json:"id"`
-	FieldDefID      uuid.UUID `json:"field_def_id"`
-	ScopeType       string    `json:"scope_type"`
-	ScopeID         uuid.UUID `json:"scope_id"`
-	SortOrder       int32     `json:"sort_order"`
-	VisibleOnNew    bool      `json:"visible_on_new"`
-	RequiredOnNew   bool      `json:"required_on_new"`
-	VisibleToGuests bool      `json:"visible_to_guests"`
+	ID                uuid.UUID `json:"id"`
+	FieldDefID        uuid.UUID `json:"field_def_id"`
+	ScopeType         string    `json:"scope_type"`
+	ScopeID           uuid.UUID `json:"scope_id"`
+	SortOrder         int32     `json:"sort_order"`
+	VisibleOnNew      bool      `json:"visible_on_new"`
+	RequiredOnNew     bool      `json:"required_on_new"`
+	VisibleToGuests   bool      `json:"visible_to_guests"`
+	RequiredToResolve bool      `json:"required_to_resolve"`
 }
 
 type CustomFieldDef struct {
-	ID             uuid.UUID             `json:"id"`
-	Name           string                `json:"name"`
-	FieldType      string                `json:"field_type"`
-	Options        pqtype.NullRawMessage `json:"options"`
-	SortOrder      int32                 `json:"sort_order"`
-	Active         bool                  `json:"active"`
-	CreatedAt      time.Time             `json:"created_at"`
-	RetiredOptions pqtype.NullRawMessage `json:"retired_options"`
-	MaxLength      sql.NullInt32         `json:"max_length"`
+	ID                 uuid.UUID             `json:"id"`
+	Name               string                `json:"name"`
+	FieldType          string                `json:"field_type"`
+	Options            pqtype.NullRawMessage `json:"options"`
+	SortOrder          int32                 `json:"sort_order"`
+	Active             bool                  `json:"active"`
+	CreatedAt          time.Time             `json:"created_at"`
+	RetiredOptions     pqtype.NullRawMessage `json:"retired_options"`
+	MaxLength          sql.NullInt32         `json:"max_length"`
+	StaffOnly          bool                  `json:"staff_only"`
+	LockedOnceResolved bool                  `json:"locked_once_resolved"`
 }
 
 type EmailTemplateOverride struct {
@@ -145,6 +148,16 @@ type GuestAccessToken struct {
 	LastUsedAt sql.NullTime  `json:"last_used_at"`
 	CcID       uuid.NullUUID `json:"cc_id"`
 	RevokedAt  sql.NullTime  `json:"revoked_at"`
+}
+
+type IdempotencyKey struct {
+	UserID      uuid.UUID     `json:"user_id"`
+	Scope       string        `json:"scope"`
+	Key         string        `json:"key"`
+	RequestHash []byte        `json:"request_hash"`
+	TicketID    uuid.UUID     `json:"ticket_id"`
+	ReplyID     uuid.NullUUID `json:"reply_id"`
+	CreatedAt   time.Time     `json:"created_at"`
 }
 
 type InstanceSecret struct {
@@ -528,6 +541,7 @@ type WebhookConfig struct {
 	LastDeliveryError  string          `json:"last_delivery_error"`
 	TicketFilter       json.RawMessage `json:"ticket_filter"`
 	ApiKeyID           uuid.NullUUID   `json:"api_key_id"`
+	MessageLayouts     json.RawMessage `json:"message_layouts"`
 }
 
 type WebhookDelivery struct {

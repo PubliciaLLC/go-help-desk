@@ -379,6 +379,12 @@ type rpRun struct {
 // the handler (that is what is being held).
 func (r *rpRun) ask(c parityCaller, key string, edit func(*parityReq)) rpAnswer {
 	r.e.t.Helper()
+	// A key revokes itself whatever scopes it holds (S-14), and parityBuild sends
+	// a key caller's own id. The route's scope is asked of a key that names
+	// another's, so that is the request the scope rows send.
+	if key == paritySelfRevoke {
+		key += "#other_key"
+	}
 	pr := parityBuild(key, c, r.e.fx)
 	if own, ok := r.own[c.ID]; ok {
 		// The caller is its own account and reported its own ticket: the in-scope

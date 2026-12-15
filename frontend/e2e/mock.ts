@@ -715,10 +715,27 @@ export async function mockAdminApi(
     '/api/v1/admin/webhooks': [
       {
         id: 'wh-1', url: u, url_masked: 'https://x.example.com/…', events: ['ticket.created'], enabled: true, created_at: '2026-09-20T10:05:00Z',
-        payload_format: 'raw', filter: { category_ids: ['cat-1'], priorities: ['high'], group_ids: ['grp-1'], invert: false },
+        // A chat hook with a custom layout, so the page's message layout editor is on screen (#697).
+        payload_format: 'slack', filter: { category_ids: ['cat-1'], priorities: ['high'], group_ids: ['grp-1'], invert: false },
+        message_layouts: { 'ticket.created': { subject: true, lines: ['priority', 'classification'] } },
         last_delivery: { at: '2026-09-20T10:05:00Z', status: 500, error: 'http_status' },
       },
     ],
+    '/api/v1/admin/webhooks/message-fields': {
+      fields: [
+        { key: 'classification', label: 'Category, type and item' }, { key: 'holder', label: 'Group and assignee' },
+        { key: 'priority', label: 'Priority' }, { key: 'status', label: 'Status' },
+        { key: 'changes', label: 'Other changes' }, { key: 'reply', label: 'Reply text' },
+      ],
+      events: {
+        'ticket.created': {
+          offered: ['classification', 'holder', 'priority', 'changes'],
+          defaults: Object.fromEntries(['slack', 'teams', 'discord'].map((f) => [
+            f, { subject: true, lines: f === 'discord' ? ['changes'] : ['classification', 'holder', 'changes'] },
+          ])),
+        },
+      },
+    },
     '/api/v1/admin/sla/policies': [
       { id: 'sla-1', name: n, priority: 'high', response_target_min: 30, resolution_target_min: 240 },
     ],

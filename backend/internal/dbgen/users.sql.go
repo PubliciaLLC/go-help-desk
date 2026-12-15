@@ -54,7 +54,7 @@ func (q *Queries) AcceptTOTPStep(ctx context.Context, arg AcceptTOTPStepParams) 
 
 const adminSetPassword = `-- name: AdminSetPassword :one
 WITH upd AS (
-    UPDATE users SET password_hash = $2, session_epoch = session_epoch + 1, updated_at = now()
+    UPDATE users SET password_hash = $2, must_change_password = true, session_epoch = session_epoch + 1, updated_at = now()
     WHERE users.id = $1 AND users.deleted_at IS NULL
     RETURNING users.id
 ), ended AS (
@@ -82,6 +82,8 @@ type AdminSetPasswordRow struct {
 // Returns a row only when an account matched, for the same reason as ClearMFA
 // above: a nonexistent id reported success (204, no error) and still wrote an
 // audit entry. Ends the account's MCP connections in the same statement.
+// Sets must_change_password: a password an administrator chose is known to the
+// administrator, so the account must change it at its next sign-in.
 func (q *Queries) AdminSetPassword(ctx context.Context, arg AdminSetPasswordParams) (AdminSetPasswordRow, error) {
 	row := q.db.QueryRowContext(ctx, adminSetPassword, arg.ID, arg.PasswordHash)
 	var i AdminSetPasswordRow
@@ -231,7 +233,7 @@ WITH gone AS (
     DELETE FROM sessions WHERE sessions.user_id = $1 RETURNING sessions.id
 ), cleared AS (
     UPDATE users
-    SET mfa_secret = '', mfa_fp = '', mfa_enabled = false, totp_last_step = NULL, session_epoch = session_epoch + 1, updated_at = now()
+    SET mfa_secret = '', mfa_fp = '', mfa_enabled = false, totp_last_step = NULL, mfa_failed_attempts = 0, mfa_locked_until = NULL, session_epoch = session_epoch + 1, updated_at = now()
     WHERE id = $1
     RETURNING id
 ), connections AS (
@@ -274,6 +276,10 @@ type ClearFactorsRow struct {
 // Sessions are ended here and not only by the caller for the reason the
 // reset-factors command spells out: a surviving session carries MFAPassed=true
 // from the factor just cleared, and could register a factor of its own.
+//
+// Clears the TOTP failure count and lock too: they guard guesses against the
+// secret this statement removes, and a kept lock refuses the re-enrolment the
+// reset exists for (S-34).
 //
 // Works on a disabled or deleted account, like ClearMFA before it.
 func (q *Queries) ClearFactors(ctx context.Context, userID uuid.UUID) (ClearFactorsRow, error) {

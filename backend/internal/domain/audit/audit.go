@@ -329,6 +329,12 @@ var shownKeys = map[string]bool{
 	"visibletoguests": true,
 	// A field's own limit on a value, in characters (#627): a number.
 	"maxlength": true,
+	// Whether a field is for staff only (#603): a flag.
+	"staffonly": true,
+	// Whether a field is locked to administrators once its ticket is resolved (#603): a flag.
+	"lockedonceresolved": true,
+	// Whether a place holds back the resolving of a ticket until the field has a value (#603): a flag.
+	"requiredtoresolve": true,
 	// Then free text: the field's name, an option's text and the path of the
 	// category, type or item a field is attached to ("Hardware › Laptop"). An
 	// administrator wrote all three and none of them can hold ticket content;
@@ -358,6 +364,10 @@ var shownKeys = map[string]bool{
 	// secret because "secret" in a key name is redacted, and a flag is the point.
 	"serviceuserid": true, "events": true, "enabled": true, "payloadformat": true,
 	"signed": true, "signaturechanged": true, "urlchanged": true, "filter": true,
+	// A webhook's chat message layouts (#697), one text of event and field names
+	// ("ticket.created=subject|priority,holder"): enum words an administrator
+	// picked from a fixed list, never ticket content.
+	"messagelayouts": true,
 	// A re-approved webhook: whether it was still tied to the API key that made
 	// or last re-pointed it (the link is cleared by the approval).
 	"keylinked": true,

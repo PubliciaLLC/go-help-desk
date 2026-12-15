@@ -93,6 +93,12 @@ type Service struct {
 	// customfield; the server wires it. Nil copies nothing.
 	copyValues FollowUpValueCopier
 
+	// resolveGate refuses a person's move out of an open status into Resolved or
+	// Closed while a custom field the ticket's place requires holds no value
+	// (#603). A function because this package does not import customfield; the
+	// server wires it. Nil gates nothing.
+	resolveGate ResolveGate
+
 	// cc is what adding and removing copy recipients reads and spends. Set by
 	// SetCCDeps; the zero value means no limits and no lookups.
 	cc CCDeps
@@ -104,6 +110,15 @@ type Service struct {
 // It returns nothing: the follow-up is already committed, so a failure cannot
 // undo it, and the implementation logs it at the boundary.
 type FollowUpValueCopier func(ctx context.Context, from, to Ticket, requester bool)
+
+// ResolveGate is asked, before the status changes, whether the ticket may be
+// resolved: it returns nil, or the refusal the caller is given as it is (a 400 that
+// names the fields). It is given the ticket as stored, to find its place by.
+type ResolveGate func(ctx context.Context, t Ticket) error
+
+// SetResolveGate wires the gate. Called once at start-up, before the service
+// takes requests.
+func (s *Service) SetResolveGate(g ResolveGate) { s.resolveGate = g }
 
 // SetFollowUpValueCopier wires the copy. Called once at start-up, before the
 // service takes requests.
@@ -339,6 +354,12 @@ type CreateInput struct {
 	// transaction, so the ticket is announced once, as created and assigned.
 	// Empty leaves it unassigned. Guest and MCP creates pass none.
 	AutoAssign []Assignment
+
+	// Claim is the Idempotency-Key of the request, nil for none. It is written as
+	// the first statement of the create's transaction (ErrIdempotencyKeyTaken
+	// when the key is already there), so it commits with the ticket or not at
+	// all. The door sets it after it has looked the key up.
+	Claim *IdempotencyClaim
 }
 
 // Assignment is who a ticket is given to. Both nil is nobody.
@@ -928,6 +949,12 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 			return err
 		}
 		ccAdded = nil
+		// The Idempotency-Key is the first write: a key that is already taken
+		// refuses the create before it plans a copy, draws a tracking number or
+		// takes a lock, and a create that does not commit takes the key with it.
+		if err := claim(ctx, st, in.Claim, t.ID, nil); err != nil {
+			return err
+		}
 		// A requester's follow-up is decided again on the locked original: it
 		// is still Closed, and no follow-up appeared since the check before the
 		// tracking number was taken (two clicks, two requests).
@@ -1223,6 +1250,9 @@ func (s *Service) UpdateStatus(ctx context.Context, ticketID, newStatusID uuid.U
 	if err != nil {
 		return Ticket{}, err
 	}
+	if err := s.gateResolve(ctx, ticketID, newStatus.ID); err != nil {
+		return Ticket{}, err
+	}
 
 	var t Ticket
 	var now time.Time
@@ -1251,6 +1281,33 @@ func (s *Service) statusFor(ctx context.Context, newStatusID uuid.UUID, actor Ac
 		return Status{}, fmt.Errorf("status transition not allowed: %w", err)
 	}
 	return newStatus, nil
+}
+
+// gateResolve asks the resolve gate about a person's move of a ticket out of an
+// open status into Resolved or Closed, and about nothing else (#603): not a move
+// between open statuses, not Resolved to Closed (the ticket was resolved), not a
+// reopen, and not a ticket sent the status it holds. It is called before the
+// transaction, as the creation check is before a ticket is made, so a refusal
+// writes and announces nothing; a value cleared between the check and the move
+// lets one ticket through, which is accepted.
+//
+// Close, AutoClose and ResolveAsDuplicate do not call it: the scheduler has no
+// actor and authorisation belongs to the caller of Close (CLAUDE.md), and a
+// duplicate's work lives on the other ticket. CloseAs, an administrator's close,
+// calls it and then Close. The role rule comes first at every
+// call site, so a requester is refused as ever and never told which field it is.
+func (s *Service) gateResolve(ctx context.Context, ticketID, newStatusID uuid.UUID) error {
+	if s.resolveGate == nil || (newStatusID != s.sys.resolvedID && newStatusID != s.sys.closedID) {
+		return nil
+	}
+	t, err := s.store.GetByID(ctx, ticketID)
+	if err != nil {
+		return err
+	}
+	if s.isFinished(t.StatusID) {
+		return nil
+	}
+	return s.resolveGate(ctx, t)
 }
 
 // recordResolvedAfterStatus is what a status change into Resolved or Closed
@@ -1501,6 +1558,9 @@ func (s *Service) Update(ctx context.Context, ticketID uuid.UUID, p Patch, actor
 	if p.StatusID != nil {
 		var err error
 		if newStatus, err = s.statusFor(ctx, *p.StatusID, actor); err != nil {
+			return Ticket{}, err
+		}
+		if err = s.gateResolve(ctx, ticketID, newStatus.ID); err != nil {
 			return Ticket{}, err
 		}
 	}
@@ -1987,7 +2047,16 @@ func (s *Service) rematchSLA(ctx context.Context, st Store, t Ticket, reopen boo
 // reporter. It is forced false for internal notes. reporterEmail is the
 // recipient address; callers are responsible for looking it up.
 func (s *Service) AddReply(ctx context.Context, ticketID uuid.UUID, body string, format TextFormat, internal bool, notifyCustomer bool, reporterEmail string, actor Actor, reopenWindowDays int, reopenTargetStatusID uuid.UUID) (Reply, error) {
-	return s.addReply(ctx, ticketID, body, format, internal, notifyCustomer, reporterEmail, actor, reopenWindowDays, reopenTargetStatusID, nil)
+	return s.addReply(ctx, ticketID, body, format, internal, notifyCustomer, reporterEmail, actor, reopenWindowDays, reopenTargetStatusID, nil, nil)
+}
+
+// AddReplyClaimed is AddReply with an Idempotency-Key: the claim is written as
+// the first statement of the reply's transaction, so it commits with the reply
+// or not at all. A key that is already taken refuses the reply with
+// ErrIdempotencyKeyTaken, before the closed re-check, the reply and the reopen.
+// A nil claim is AddReply.
+func (s *Service) AddReplyClaimed(ctx context.Context, c *IdempotencyClaim, ticketID uuid.UUID, body string, format TextFormat, internal bool, notifyCustomer bool, reporterEmail string, actor Actor, reopenWindowDays int, reopenTargetStatusID uuid.UUID) (Reply, error) {
+	return s.addReply(ctx, ticketID, body, format, internal, notifyCustomer, reporterEmail, actor, reopenWindowDays, reopenTargetStatusID, nil, c)
 }
 
 // AddGuestReply appends a reply from a guest, who has no account.
@@ -2009,7 +2078,7 @@ func (s *Service) AddGuestReply(ctx context.Context, ticketID uuid.UUID, body st
 	return s.addReply(ctx, ticketID, body, format, false, false, "", guest, reopenWindowDays, reopenTargetStatusID,
 		func(t Ticket, status Status) error {
 			return CanGuestUpdate(t, status, reopenWindowDays)
-		})
+		}, nil)
 }
 
 // AddCopyReplyByLink appends a reply from a copy recipient that came by its own
@@ -2038,7 +2107,7 @@ func (s *Service) AddCopyReplyByLink(ctx context.Context, ticketID, ccID uuid.UU
 		return Reply{}, err
 	}
 	return s.addReply(ctx, ticketID, body, format, false, true, s.ReplyRecipient(ctx, t, actor), actor,
-		reopenWindowDays, reopenTargetStatusID, nil)
+		reopenWindowDays, reopenTargetStatusID, nil, nil)
 }
 
 // CheckReplyText is the body and format rule every reply door shares: what a
@@ -2137,7 +2206,7 @@ func (s *Service) ticketAndStatus(ctx context.Context, ticketID uuid.UUID) (Tick
 // addReply is the one reply path. authorize replaces the default ownership
 // check when non-nil; everything after it — the reopen, the write, the audit,
 // the dispatch — is shared, so a guest reply cannot drift from a user's.
-func (s *Service) addReply(ctx context.Context, ticketID uuid.UUID, body string, format TextFormat, internal bool, notifyCustomer bool, reporterEmail string, actor Actor, reopenWindowDays int, reopenTargetStatusID uuid.UUID, authorize func(Ticket, Status) error) (Reply, error) {
+func (s *Service) addReply(ctx context.Context, ticketID uuid.UUID, body string, format TextFormat, internal bool, notifyCustomer bool, reporterEmail string, actor Actor, reopenWindowDays int, reopenTargetStatusID uuid.UUID, authorize func(Ticket, Status) error, c *IdempotencyClaim) (Reply, error) {
 	// A reply says something, for every door: ShapeReply asks it first for the
 	// ones that come through it, and this is the one for those that do not (the
 	// guest link) and for a door that forgets.
@@ -2242,6 +2311,12 @@ func (s *Service) addReply(ctx context.Context, ticketID uuid.UUID, body string,
 
 	if err := s.atomic.InTx(ctx, func(st Store, au audit.Store, ch *notification.Changes) error {
 		t, reopened, guestLink = t0, reopened0, false
+		// The Idempotency-Key is the first write: a key that is already taken
+		// refuses the reply before the closed re-check and the reopen, and a reply
+		// that does not commit takes the key with it.
+		if err := claim(ctx, st, c, ticketID, &reply.ID); err != nil {
+			return err
+		}
 		// A requester's reply is decided AGAIN here, on the locked row (#349).
 		// The check above read the ticket without a lock, and the insert below
 		// takes none unless the reply reopens, so a close that committed in
@@ -2604,6 +2679,9 @@ func (s *Service) Resolve(ctx context.Context, ticketID uuid.UUID, notes string,
 	if err := CheckFreeText("notes", notes); err != nil {
 		return Ticket{}, err
 	}
+	if err := s.gateResolve(ctx, ticketID, s.sys.resolvedID); err != nil {
+		return Ticket{}, err
+	}
 	var t Ticket
 	var alreadyResolved bool
 	now := time.Now()
@@ -2817,6 +2895,18 @@ func (s *Service) ResolveAsDuplicate(ctx context.Context, v viewer.Viewer, sourc
 func (s *Service) Close(ctx context.Context, ticketID uuid.UUID, actor Actor) error {
 	_, err := s.close(ctx, ticketID, actor, nil)
 	return err
+}
+
+// CloseAs is a person's close: Close, after the resolve gate (#603). A ticket
+// that is still open is not closed while a field required to resolve is empty,
+// as a PATCH into Closed is not; one already Resolved or Closed is closed as
+// Close does. It is for a caller with an actor (handleCloseTicket); the
+// scheduler calls AutoClose, and Close itself stays ungated.
+func (s *Service) CloseAs(ctx context.Context, ticketID uuid.UUID, actor Actor) error {
+	if err := s.gateResolve(ctx, ticketID, s.sys.closedID); err != nil {
+		return err
+	}
+	return s.Close(ctx, ticketID, actor)
 }
 
 // AutoClose closes every ticket whose Resolved state has outlived the reopen

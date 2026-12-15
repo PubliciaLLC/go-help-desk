@@ -51,7 +51,12 @@ info:
       sent), unless the response had already begun.
       A write whose commit outcome is unknown answers `500 outcome_unknown` ("the
       change may have been saved; check before trying again"): look before
-      repeating it.
+      repeating it. On `POST /tickets` and `POST /tickets/{id}/replies`, send an
+      `Idempotency-Key` instead, and a retry with the same key is safe: it
+      returns what the first request made, or makes it once. A ticket that a
+      retry returns after `outcome_unknown` may lack the custom field values and
+      the SLA clock the first request would have added after saving it: check it
+      (see the parameter).
     - An unknown path is 404 no_such_route ("no such route"; not_found is
       reserved for a thing that was named and is not there), and a known path
       with the wrong method is 405 method_not_allowed, but only for a caller
@@ -751,8 +756,10 @@ paths:
         (POST /auth/local/mfa/verify), passkey_needed means a passkey is owed
         (POST /auth/local/passkey/start), and mfa_enrollment_needed means the
         role must enrol a second factor before it is fully signed in.
-        password_change_required means the account was unlocked from the server
-        console (/app/server unlock) and still holds the password it was handed:
+        password_change_required means the account still holds a password someone
+        else chose, because it was unlocked from the server console
+        (/app/server unlock) or an administrator reset its password
+        (POST /admin/users/{id}/password):
         the session may only change the password (PATCH /me/password) and every
         other route answers 403 password_change_required until it has. Until the
         second-factor step is done the session is only half signed in, and it expires: after
@@ -2260,7 +2267,7 @@ paths:
                     description: |
                       Whether the guest form shows a Type under Category (#711). The
                       effective value: true only while guest submission is also on,
-                      false by default and after an upgrade. Public, and it reveals only
+                      false on a fresh install and true after an upgrade from 1.2. Public, and it reveals only
                       what opening /submit shows anyone; the type list it unlocks is
                       public in that state.
                   guests_show_items:
@@ -2268,7 +2275,8 @@ paths:
                     description: |
                       Whether the guest form shows an Item under Type (#711). The
                       effective value: true only while guests_show_types is too (an
-                      item hangs under a type), false by default and after an upgrade.
+                      item hangs under a type), false on a fresh install and true after an
+                      upgrade from 1.2.
                   guest_attachment_max_bytes:
                     type: integer
                     format: int64
@@ -3559,7 +3567,9 @@ paths:
         ASCII address without a display name (400 otherwise). guest_name is required. guest_phone is optional. Priority is always
         medium and cannot be set by a guest. type_id is read only while guests are shown types, and item_id only
         while they are shown items as well (guests_show_types and guests_show_items, #711); a level that is not
-        shown is ignored, as it always was. The fields a guest is offered stay the category's own.
+        shown is ignored, as it always was. An upgraded install has both switches on, so a type_id or item_id
+        that 1.2 ignored is now read: a malformed id, an item_id without its type_id, a type of another
+        category and an archived type or item are 400 bad_request. The fields a guest is offered stay the category's own.
         custom_fields takes only the fields GET /guest/fields lists for the category. Anything else (a field
         offered only to staff, one on a type, a deactivated one, an id that names nothing, a key that is not an
         id, an empty value for one of those) is 400 bad_request, as is a value the field does not accept and a
@@ -5810,8 +5820,9 @@ paths:
             Requesters only. mine (also the default when absent) is the tickets they reported; cc is the
             tickets they are a copy on; all is both. Staff and administrators get 400 bad_request
             ("relation applies to requesters only") for any value. A value other than these is 400
-            bad_request ("invalid relation"). With copy recipients off every valid value answers the
-            caller's own tickets. A machine credential may send only mine: cc or all is 403
+            bad_request ("invalid relation"). With copy recipients off, or the guest position Off, every valid value
+            answers the caller's own tickets. A guest's tickets are left out of cc and all unless the
+            position is Guest submission. A machine credential may send only mine: cc or all is 403
             session_required.
           schema:
             type: string
@@ -5917,7 +5928,7 @@ paths:
           required: false
           description: >-
             Only tickets of this item. 403 forbidden (`item_id is not available to this account`) for a
-            reporting user while users_show_items is off (the default, #711), which is also when their tickets
+            reporting user while users_show_items is off (#711; off on a fresh install), which is also when their tickets
             carry no item_id. Staff and administrators always may.
           schema:
             $ref: '#/components/schemas/Uuid'
@@ -6114,9 +6125,9 @@ paths:
           active type when type_id is sent. A `priority` other than medium is not
           applied (the ticket is filed at medium) and is listed in `warnings`
           with the reason `not_offered`; so is a `type_id` while an administrator
-          has Types hidden from requesters, and an `item_id` unless an
-          administrator has turned on users_show_items (#711, off by default,
-          upgrades included). A priority of medium is not a warning. With
+          has Types hidden from requesters, and an `item_id` unless
+          users_show_items is on (#711; off on a fresh
+          install, on after an upgrade). A priority of medium is not a warning. With
           users_show_items on, item_id is validated like staff's (400 bad_request
           unless it belongs to type_id, which must be sent, and is active). The
           answer carries item_id for a requester only in that state.
@@ -6236,6 +6247,19 @@ paths:
         deployment shares it. Its window is fixed, not sliding, and opens at
         that user's first count: Retry-After is the time left in it. If the
         count cannot be written the answer is 500 and nothing is created.
+
+        Idempotency-Key (optional, see the parameter). A request that carries one
+        is answered, when the same account already made a ticket with that key
+        and the same request, with that ticket as it is now and as the caller may
+        read it: 201, the header `Idempotent-Replayed: true`, no `warnings`, and
+        nothing is written, announced or mailed and no address or copy unit is
+        spent. It answers 404 not_found instead when the caller can no longer open
+        that ticket or it is gone. The same key with another request is 422
+        idempotency_key_reused. A key that is malformed is 400
+        invalid_idempotency_key, before the body is read. A request that carries
+        copy recipients (`cc`) is refused, as any such request is, while copy
+        recipients are off, whether or not its key was used before: that check
+        runs before the key is read.
       tags: ['Tickets']
       x-ghd-handler: handleCreateTicket
       security:
@@ -6244,6 +6268,8 @@ paths:
         - oauthClient: ['tickets:write']
       x-ghd-roles: [admin, staff, user]
       x-ghd-mfa: true
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -6310,7 +6336,10 @@ paths:
                   description: Staff and administrators only, the "Can reply" box for every copy on the new ticket. Sent by anyone else, it is 400 bad_request ("cc_can_reply is set by staff only") and nothing is written. A machine credential is refused (403 session_required).
       responses:
         '201':
-          description: The ticket as created and routed, as the caller may read it (a requester's has no assignee keys), with `warnings` when anything the caller sent was not applied.
+          description: The ticket as created and routed, as the caller may read it (a requester's has no assignee keys), with `warnings` when anything the caller sent was not applied. For a replay of an Idempotency-Key, the ticket that key made, as it is now, with no `warnings` and the `Idempotent-Replayed` header.
+          headers:
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
           content:
             application/json:
               schema:
@@ -6325,6 +6354,9 @@ paths:
                           $ref: '#/components/schemas/CustomFieldWarning'
         '400':
           description: |
+            `invalid_idempotency_key` when the Idempotency-Key header is empty, longer than 128
+            characters, holds a character that is not visible ASCII, or is sent twice; it is judged
+            before the body is read, and nothing is written.
             `invalid_format` when format is present and is not exactly plain or markdown
             (an empty string, "Markdown", "html", a number and `null` are all refused; nothing is
             written). `bad_request`, with a message naming the field. Covers invalid JSON,
@@ -6372,7 +6404,9 @@ paths:
                 $ref: '#/components/schemas/Error'
         '422':
           description: |
-            `cc_address_unavailable` (the neutral answer, the same for a service account, an address that
+            `idempotency_key_reused` when the Idempotency-Key was already used by this account for a
+            different request ("this Idempotency-Key was already used for a different request"); nothing
+            is written. `cc_address_unavailable` (the neutral answer, the same for a service account, an address that
             opted out of this ticket, or a refusal the help desk makes; it does not say which) and
             `cc_needs_account` when copies to addresses without an account are off and no live account
             holds the address. Nothing is created.
@@ -6409,8 +6443,14 @@ paths:
         reporting user gets only what the form offers them: assignments marked
         visible on the new-ticket form, on an active field, at the levels of the
         catalogue they are shown (types and items are subject to the #711
-        switches), and nothing when the category, type or item is archived; each
+        switches), and nothing when the category, type or item is archived, and
+        never a staff-only field (#603); each
         row has the same shape as staff's less visible_to_guests and sort_order.
+        Staff get field_def.staff_only: true on a staff-only field and
+        field_def.locked_once_resolved: true on a field locked once resolved
+        (#603); a reporting user or guest never gets the second key.
+        Staff also get required_to_resolve on every row (#603); a reporting user or
+        guest never gets it.
         category_id is required. type_id and item_id are optional, and each must be a UUID when
         it is sent. Answers an empty array when no field applies.
         One entry per field: a field attached at more than one of the three levels
@@ -6554,6 +6594,12 @@ paths:
           entry, no SLA change.
         - Only an administrator may set the status to Closed (403 forbidden for
           anyone else).
+        - A status change from an open status into Resolved or Closed is refused
+          400 bad_request while a custom field required to resolve (an assignment
+          with required_to_resolve, #603) holds no value, naming each field, and
+          nothing in the request is saved. A move between open statuses, Resolved to
+          Closed and a reopen are not held to it. The role rule comes first, so a
+          reporting user is refused 403 as ever.
         - Leaving Closed needs closed_reopen_policy to allow the caller's role.
           Otherwise the answer is 409 ticket_closed.
         - A status_id that moves a Resolved or Closed ticket to an open status
@@ -7206,6 +7252,10 @@ paths:
         Ticket. Closing a ticket that is already Closed succeeds and writes
         nothing. A closed ticket is read-only to its reporter, and a reporter's
         follow-up is the way forward (see the follow-up route).
+        A ticket that is not yet Resolved or Closed is closed only while every
+        custom field required to resolve (an assignment with required_to_resolve,
+        #603) holds a value; otherwise 400 bad_request names each field and the
+        ticket is unchanged. A Resolved ticket closes as ever.
         Anyone who is not an administrator is refused with 403 forbidden, "only
         admins can close tickets", on a ticket they can see. An OAuth client acts as its service user
         (staff or user, never admin), so it is refused with that 403 forbidden. The path id is a UUID or a tracking number.
@@ -7230,6 +7280,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Ticket'
+        '400':
+          description: "`bad_request`: a custom field required to resolve holds no value on a ticket that is not yet Resolved or Closed (the message names each field)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -7260,8 +7316,13 @@ paths:
         field kept off the new-ticket form is still shown to the requester when
         it holds a value (not being on the form has never meant "internal"), and
         a value on a field only a level the requester is not shown supplies is
-        left out. A reporting user never gets ticket_id, options, retired_options,
-        effective_max_length or updated_at.
+        left out, and so is every value on a staff-only field (#603), whether the
+        field is attached, detached or deactivated. A person copied on the ticket
+        reads what the requester reads. A reporting user never gets ticket_id,
+        options, retired_options, effective_max_length, updated_at or staff_only.
+        Staff and administrators get staff_only: true on the rows of a staff-only
+        field, and locked_once_resolved: true on the rows of a field locked once
+        resolved (#603); a reporting user is never sent that key either.
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
@@ -7328,6 +7389,11 @@ paths:
         web never offered). Every change of a value is audited
         (custom_field_changed, the field's id and name and whether it holds a
         value, never the value).
+        A field locked once resolved (#603) is changed by staff until the ticket is
+        first resolved (Resolved or Closed now, or reopened since), and by
+        administrators only from then on: staff get 403 forbidden ("field "<name>"
+        is locked: its ticket has been resolved, and only an administrator can
+        change it now") and the whole request is refused, nothing written.
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
@@ -7885,6 +7951,17 @@ paths:
         visible but the action is refused. The 403s from the auth
         middleware are decided before the ticket is looked up and say nothing
         about it.
+
+        Idempotency-Key (optional, see the parameter). When the same account
+        already posted this reply to this ticket with that key, the answer is that
+        reply as it is now and as the caller may read it: 201, the header
+        `Idempotent-Replayed: true`, no `warnings`, and nothing is written, mailed
+        or reopened and no copy reply unit is spent. It answers 404 not_found
+        instead when the caller may no longer read that reply (an internal note,
+        for someone who is no longer staff) or the reply is gone. The same key
+        with another body, or on another ticket, is 422 idempotency_key_reused. A
+        key that is malformed is 400 invalid_idempotency_key, before the body is
+        read.
       tags: ['Tickets']
       x-ghd-handler: handleAddReply
       security:
@@ -7893,6 +7970,8 @@ paths:
         - oauthClient: ['tickets:write']
       x-ghd-roles: [admin, staff, user]
       x-ghd-mfa: true
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -7915,7 +7994,10 @@ paths:
                   $ref: '#/components/schemas/TextFormatRequest'
       responses:
         '201':
-          description: The reply that was posted, as the caller may read it, with `warnings` when something was not applied.
+          description: The reply that was posted, as the caller may read it, with `warnings` when something was not applied. For a replay of an Idempotency-Key, the reply that key made, as it is now, with no `warnings` and the `Idempotent-Replayed` header.
+          headers:
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
           content:
             application/json:
               schema:
@@ -7930,6 +8012,8 @@ paths:
                           $ref: '#/components/schemas/CustomFieldWarning'
         '400':
           description: |
+            `invalid_idempotency_key`: the Idempotency-Key header is empty, longer than 128 characters,
+            holds a character that is not visible ASCII, or is sent twice; judged before the body is read.
             `bad_request`: invalid JSON; body is required; or no valid reopen target status is configured
             (on the reopen path). `body_too_long`: body is over 50,000 bytes (the description's limit); nothing
             is written. `invalid_format`: format is present and is not exactly plain or markdown;
@@ -7982,6 +8066,15 @@ paths:
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          description: |
+            `idempotency_key_reused`: the Idempotency-Key was already used by this account for a different
+            request, a different body or another ticket ("this Idempotency-Key was already used for a
+            different request"). Nothing is written.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/tickets/{id}/resolve:
     parameters:
       - $ref: '#/components/parameters/TicketRef'
@@ -7996,7 +8089,10 @@ paths:
         present but not valid JSON is refused with 400 bad_request and the ticket
         is left as it was. Resolving a Closed ticket is a way out
         of Closed, so it answers 409 ticket_closed unless closed_reopen_policy
-        allows the caller's role. The path id is a UUID or a tracking number. An OAuth client
+        allows the caller's role. A ticket that is still open cannot be resolved while
+        a custom field required to resolve (an assignment with required_to_resolve,
+        #603) holds no value: 400 bad_request, naming each field, and the ticket is left
+        as it was. The path id is a UUID or a tracking number. An OAuth client
         acts as its service user.
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
@@ -8030,7 +8126,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Ticket'
         '400':
-          description: "`bad_request`: the body is present but is not valid JSON, or `notes` holds a NUL character."
+          description: "`bad_request`: the body is present but is not valid JSON, `notes` holds a NUL character, or a custom field required to resolve holds no value (the message names each field)."
           content:
             application/json:
               schema:
@@ -8872,7 +8968,8 @@ paths:
           removed, an unchanged list), and mfa_enabled does not matter;
           available_queue_roles an array of admin and staff only (an empty array is
           accepted; user or any other value is 400 bad_request);
-          reopen_target_status_name a string. null or any other type is refused
+          reopen_target_status_name a string; Resolved and Closed are refused with
+          400 invalid_reopen_target. null or any other type is refused
           (bad_request) and nothing is written. site_logo_url is not a setting a request may
           write: it is kept by the server, set by POST /admin/settings/logo, and PATCH
           answers 400 readonly_setting, as it does for password_rehash_started_at and
@@ -8982,7 +9079,7 @@ paths:
             invalid_mismatch_handling, invalid_reputation_refresh,
             invalid_ticket_prefix, invalid_scanner_address, invalid_allowed_types,
             invalid_reputation_config, invalid_staff_email_override,
-            invalid_site_short_name, invalid_saml_mfa_profile, invalid_oidc_mfa_profile.
+            invalid_site_short_name, invalid_reopen_target, invalid_saml_mfa_profile, invalid_oidc_mfa_profile.
             Also refused with 400 bad_request for a value holding a NUL in any string, a list element or an object key included, or a string that is not UTF-8 or holds a lone surrogate escape (nothing is written).
           content:
             application/json:
@@ -10286,12 +10383,17 @@ paths:
         An administrator signed in through the browser deletes any key, whoever owns
         it. An API key can delete only itself; any other id, its owner's other keys
         included, answers 404 not_found, the same as an id that does not exist.
+        An administrator's key needs no scope to delete itself; for any other id it
+        needs credentials:write, and without that scope answers 403
+        insufficient_scope. A staff member's key cannot call this route at all.
         Either way the deleted key stops working on the next request. Before 1.3 an
         API key could delete another administrator's key if it knew the id. Revoking
         is audited (entity_type api_key, action api_key_revoked); on_behalf says the
         key was someone else's.
       tags: ['Admin: Credentials']
       x-ghd-handler: handleDeleteAPIKey
+      # credentials:write is what a key needs for an id that is not its own. An
+      # administrator's key revokes itself with no scope (see the description).
       security:
         - sessionCookie: []
         - apiKey: ['credentials:write']
@@ -11744,8 +11846,8 @@ paths:
         or mfa_reset): the person approved an assistant for the access they had, and re-enabling the
         account restores nothing.
         Applies the fields that are sent, in this order: disabled (disabling also
-        ends the account's sessions), reset_mfa (clears the authenticator and every
-        passkey, and ends sessions), role (ends sessions), then display_name and
+        ends the account's sessions), reset_mfa (clears the authenticator, its failure count
+        and lock, and every passkey, and ends sessions), role (ends sessions), then display_name and
         email. Absent fields are unchanged. Every field is checked before the first
         one is written, in this order: the body (an invalid role, an invalid email
         or a blank display name answers 400), then the
@@ -11789,7 +11891,7 @@ paths:
                   description: true disables the account and ends its sessions. false re-enables it. Omit to leave it as it is.
                 reset_mfa:
                   type: boolean
-                  description: true clears the TOTP secret and every passkey, and ends the account's sessions. Absent means false.
+                  description: true clears the TOTP secret, its failure count and lock, and every passkey, and ends the account's sessions. Absent means false.
       responses:
         '200':
           description: The account after the changes, in the detail shape.
@@ -12151,7 +12253,9 @@ paths:
         (an OAuth client by the role check, 403 forbidden), whatever the account and
         whatever the body. Sets a new local password without asking for the old one,
         and ends all of the account's sessions, since a reset usually answers a
-        compromise. The sessions and every MCP connection the account holds end in the same
+        compromise. The password is temporary: it sets must_change_password, so the
+        account must change it at its next password sign-in (login answers
+        password_change_required, as after a console unlock). The sessions and every MCP connection the account holds end in the same
         statement as the new password (audited in the same transaction, connections_revoked,
         connection_reason password_reset), so nothing can be connected from one of those sessions
         afterwards. The body and the password are checked first (400), then the
@@ -12666,6 +12770,14 @@ paths:
                   anyOf:
                     - $ref: '#/components/schemas/WebhookFilter'
                     - type: 'null'
+                message_layouts:
+                  description: >-
+                    Optional. Absent, null or {} means every event is sent as its format's
+                    default message. Stored whatever the format; only slack, teams and
+                    discord read it.
+                  anyOf:
+                    - $ref: '#/components/schemas/WebhookMessageLayouts'
+                    - type: 'null'
       responses:
         '201':
           description: The created subscription. last_delivery is null, and the secret is not returned.
@@ -12687,7 +12799,11 @@ paths:
             (inactive ones are accepted) or no group; unknown_filter_type or unknown_filter_item
             likewise. contradictory_filter for a type outside the ticked categories or an item
             outside the ticked types or categories. empty_inverted_filter when invert is true
-            with no condition, which would match no ticket. secret_too_short when secret is
+            with no condition, which would match no ticket. invalid_message_layout when
+            message_layouts is not an object of event name to {subject, lines}, a key is not
+            a webhook event, a layout has a key other than subject and lines, a line is not
+            offered for its event (see GET /admin/webhooks/message-fields) or is listed
+            twice; the message names the event and the field. secret_too_short when secret is
             set and shorter than 16 characters (counted as characters, not bytes).
           content:
             application/json:
@@ -12712,6 +12828,38 @@ paths:
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
+  /api/v1/admin/webhooks/message-fields:
+    get:
+      operationId: listWebhookMessageFields
+      summary: What a webhook message layout may hold, and each format's defaults.
+      description: >-
+        Administrators only (second factor required).
+        Answers what a message layout (#697) may contain, so a client keeps no second
+        copy: fields is every line a layout can name, in the order it is offered, with
+        the label the admin page shows; events has, for each webhook event, the fields it
+        offers (offered) and the layout a Slack, Teams and Discord hook sends for it when
+        no layout is stored (defaults). The offered fields are the ceiling: no address,
+        note text, ticket description, attachment, custom field value, guest link or
+        person's name other than the assignee can be chosen. The same for every caller
+        and every request; it reads nothing from the database.
+      tags: ['Admin: Webhooks']
+      x-ghd-handler: handleListMessageFields
+      security:
+        - sessionCookie: []
+        - apiKey: ['webhooks:read']
+      x-ghd-roles: [admin]
+      x-ghd-mfa: true
+      responses:
+        '200':
+          description: The catalogue.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookMessageFields'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/admin/webhooks/{id}:
     parameters:
       - name: id
@@ -12796,6 +12944,16 @@ paths:
                   anyOf:
                     - $ref: '#/components/schemas/WebhookFilter'
                     - type: 'null'
+                message_layouts:
+                  description: >-
+                    Replaces the whole map: an event the object leaves out returns to its
+                    default. null or {} removes every layout. Omit to keep the current ones.
+                    Validated only when sent. Changing a layout never asks for a fresh proof
+                    of identity: it opens no new destination. A session only, like every
+                    edit.
+                  anyOf:
+                    - $ref: '#/components/schemas/WebhookMessageLayouts'
+                    - type: 'null'
       responses:
         '200':
           description: >-
@@ -12811,7 +12969,8 @@ paths:
             ID" for a path id that is not a UUID, or "invalid JSON" for a body that does not
             decode. missing_events, invalid_event_name, invalid_url and
             invalid_payload_format and secret_too_short are as for create, and apply only when
-            the field is sent. The filter codes, as for create, apply only when filter is sent.
+            the field is sent. The filter codes, as for create, apply only when filter is sent,
+            and invalid_message_layout only when message_layouts is sent.
           content:
             application/json:
               schema:
@@ -13374,7 +13533,7 @@ paths:
         database column defaults to false to match (migration 000040).
         visible_to_guests, also off when omitted, offers the field on the public guest form
         (see GET /guest/fields); it is accepted on a category only, and a type or an item answers
-        400 bad_request. The field cannot be assigned here if it is already attached at one of
+        400 bad_request, as does a staff-only field (#603: guests are never offered one). The field cannot be assigned here if it is already attached at one of
         this category's types or items (409 conflict, naming where).
       tags: ['Admin: Catalogue']
       x-ghd-handler: handleCreateAssignment
@@ -13403,6 +13562,9 @@ paths:
                 required_on_new:
                   type: boolean
                   description: Whether the field must be filled in on the new-ticket form. Defaults to false when omitted.
+                required_to_resolve:
+                  type: boolean
+                  description: Whether a ticket filed under this place cannot be resolved until the field has a value (#603). Defaults to false when omitted.
                 visible_to_guests:
                   type: boolean
                   description: Whether the public guest form offers the field. Defaults to false when omitted.
@@ -13450,7 +13612,8 @@ paths:
       description: >-
         Administrators only (second factor required).
         Changes the sort order and the visible_on_new, required_on_new and visible_to_guests flags of one
-        assignment, identified by assignmentId. The field and the scope of an
+        assignment, identified by assignmentId. visible_to_guests cannot be turned on for a staff-only
+        field (400 bad_request, #603). The field and the scope of an
         assignment cannot be changed here. The ids in the path must name a real chain
         and the assignment must belong to the scope the path ends at; an unknown
         assignment, or one attached to a different scope, is 404 not_found.
@@ -13478,6 +13641,9 @@ paths:
                 required_on_new:
                   type: boolean
                   description: Absent leaves it unchanged.
+                required_to_resolve:
+                  type: boolean
+                  description: Holds back resolving a ticket filed under this place until the field has a value (#603). Absent leaves it unchanged.
                 visible_to_guests:
                   type: boolean
                   description: Offers the field on the public guest form. Absent leaves it unchanged.
@@ -13836,6 +14002,9 @@ paths:
                 required_on_new:
                   type: boolean
                   description: Whether the field must be filled in on the new-ticket form. Defaults to false when omitted.
+                required_to_resolve:
+                  type: boolean
+                  description: Whether a ticket filed under this place cannot be resolved until the field has a value (#603). Defaults to false when omitted.
       responses:
         '201':
           description: The created assignment. It has no field_def.
@@ -13914,6 +14083,9 @@ paths:
                 required_on_new:
                   type: boolean
                   description: Absent leaves it unchanged.
+                required_to_resolve:
+                  type: boolean
+                  description: Holds back resolving a ticket filed under this place until the field has a value (#603). Absent leaves it unchanged.
       responses:
         '200':
           description: The assignment as stored after the update. It has no field_def.
@@ -14290,6 +14462,9 @@ paths:
                 required_on_new:
                   type: boolean
                   description: Whether the field must be filled in on the new-ticket form. Defaults to false when omitted.
+                required_to_resolve:
+                  type: boolean
+                  description: Whether a ticket filed under this place cannot be resolved until the field has a value (#603). Defaults to false when omitted.
       responses:
         '201':
           description: The created assignment. It has no field_def.
@@ -14374,6 +14549,9 @@ paths:
                 required_on_new:
                   type: boolean
                   description: Absent leaves it unchanged.
+                required_to_resolve:
+                  type: boolean
+                  description: Holds back resolving a ticket filed under this place until the field has a value (#603). Absent leaves it unchanged.
       responses:
         '200':
           description: The assignment as stored after the update. It has no field_def.
@@ -14501,6 +14679,16 @@ paths:
                     (255 for text, 10,000 for textarea). A whole number from 1 to one below that cap; at or above it,
                     zero, negative or not a whole number is 400 bad_request, as is any value for a number or select
                     field. Absent or null is none: the type's cap applies.
+                staff_only:
+                  type: boolean
+                  description: >-
+                    Keeps the field and every value it holds from everyone but staff and administrators (#603).
+                    Absent is false: a new field is for the requester and staff, as it always was.
+                locked_once_resolved:
+                  type: boolean
+                  description: >-
+                    Staff change the value of the field until its ticket is first resolved, and administrators
+                    only from then on (#603). Absent is false: a new field is not locked, as it always was.
       responses:
         '201':
           description: The created definition, active.
@@ -14620,6 +14808,21 @@ paths:
                     checked against the field's resulting type, so a change to number or select needs it
                     cleared. Lowering it never touches values tickets already hold, and is audited
                     (custom_field_max_length_changed, with the limit that applied before and after).
+                staff_only:
+                  type: boolean
+                  description: >-
+                    Who sees the field (#603). true keeps it, and every value it holds, from requesters, people
+                    copied and guests; false shows every value it holds to the requesters of those tickets, so a
+                    caller that widens it should know how many tickets that is (GET /admin/custom-fields/{id}/usage).
+                    Absent leaves it unchanged. Refused with 400 bad_request while any place offers the field
+                    to guests (the message names the place). Audited (custom_field_visibility_changed, with
+                    staff_only on each side).
+                locked_once_resolved:
+                  type: boolean
+                  description: >-
+                    Whether staff may still change the value of the field once its ticket has been resolved:
+                    true means only an administrator may then (#603). Absent leaves it unchanged. Audited
+                    (custom_field_lock_changed, with locked_once_resolved on each side).
       responses:
         '200':
           description: >-
@@ -15310,7 +15513,43 @@ components:
         type: integer
         default: 0
         minimum: 0
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: >-
+        Makes a retry of this create or reply safe. A value you choose (a random
+        UUID is the intended use), 1 to 128 visible ASCII characters; one header
+        only. A second request from the same account with the same key and the
+        same request, within 24 hours (at least; keys older than that are removed
+        hourly), is answered with what the first one made (201, header
+        Idempotent-Replayed: true) and writes, mails and announces nothing; it
+        waits for a first request that is still running. The same key with a
+        different request is 422 idempotency_key_reused. A request that was
+        refused or failed leaves no key, so a corrected request may reuse it,
+        and after a 500 outcome_unknown the same request with the same key either
+        returns what was saved or saves it once. What was saved is the ticket or
+        reply and nothing that is written after the save: the custom field values
+        and the SLA clock of a ticket are, so a ticket returned by such a retry
+        (or by one after a connection was lost between the two) can lack them,
+        and the answer does not say so; open the ticket and check. A malformed key is 400
+        invalid_idempotency_key, before the body is read. The key belongs to the
+        account the request acts as and to this route: another account, or the
+        other route, never sees it. A replay still counts against the per-account
+        write budget.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+        pattern: '^[\x21-\x7E]{1,128}$'
   headers:
+    IdempotentReplayed:
+      description: >-
+        "true" on an answer that replays an earlier request with the same
+        Idempotency-Key. Absent on the answer that made the ticket or reply.
+      schema:
+        type: string
+        enum: ['true']
     RetryAfter:
       description: >-
         Seconds to wait before trying again. On a 429 rate_limited from a
@@ -15618,7 +15857,7 @@ components:
               description: >-
                 Whether the new-ticket page offers this account an Item selector (#711): always true for staff
                 and administrators, and for a requester whether Items is visible to them (the users_show_items
-                setting, off by default). Always present on GET /me. Not on the public GET /site.
+                setting; off on a fresh install, on after an upgrade). Always present on GET /me. Not on the public GET /site.
             can_use_available_queue:
               type: boolean
               description: >-
@@ -15636,7 +15875,7 @@ components:
         role: {$ref: '#/components/schemas/Role'}
         mfa_enabled: {type: boolean}
         disabled: {type: boolean}
-        must_change_password: {type: boolean, description: "Set by /app/server unlock on the server console; cleared when the account holder changes the password."}
+        must_change_password: {type: boolean, description: "Set by /app/server unlock on the server console and by an administrator's password reset (POST /admin/users/{id}/password); cleared when the account holder changes the password."}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
         email_notify_assigned: {type: boolean, description: 'Email me when a ticket is assigned to me. Staff email switch, on by default.'}
@@ -15785,7 +16024,7 @@ components:
         only these keys: id, tracking_number, subject, description, description_format, status_id,
         priority, category_id, type_id, item_id, created_at, resolved_at
         and resolution_notes, except that item_id is sent only
-        while users_show_items is on (#711; off by default, so by default a
+        while users_show_items is on (#711; off on a fresh install, on after an upgrade from 1.2; while off a
         reporting user receives no item_id, in a ticket, a list, the dashboard,
         the answer to creating or following up, or over MCP). Everything else here
         (assignee_user_id and assignee_group_id, which say who holds the ticket and which a
@@ -16940,21 +17179,23 @@ components:
           description: |
             Whether registered requesters are shown the Item (#711): the Item
             selector on the new-ticket page, and item_id on their tickets, in
-            lists, in filters and over MCP. Off by default and after an upgrade
-            (an absent row reads off). Staff and administrators always see items.
+            lists, in filters and over MCP. Off on a fresh install (an absent row
+            reads off); on after an upgrade from 1.2 (migration 000082). Staff and administrators always see items.
            
         guests_show_types:
           type: boolean
           description: |
-            Whether guests are shown the Type on the guest form (#711). Off by
-            default and after an upgrade (an absent row reads off). Only takes
+            Whether guests are shown the Type on the guest form (#711). Off on a
+            fresh install (an absent row reads off); on after an upgrade from 1.2
+            (migration 000082). Only takes
             effect while guest_submission_enabled is on. Turning it on makes every
             active type name and description public.
         guests_show_items:
           type: boolean
           description: |
-            Whether guests are shown the Item under the Type (#711). Off by default
-            and after an upgrade (an absent row reads off). Only takes effect while
+            Whether guests are shown the Item under the Type (#711). Off on a fresh
+            install (an absent row reads off); on after an upgrade from 1.2
+            (migration 000082). Only takes effect while
             guest_submission_enabled and guests_show_types are on. Turning it on
             makes every active item name and description public.
         mcp_enabled:
@@ -17098,7 +17339,7 @@ components:
           description: Days after resolution during which a reporter may still reply to a Resolved ticket.
         reopen_target_status_name:
           type: string
-          description: Name of the status a reopened ticket is moved to. If that status is inactive, reopened tickets go to New instead and GET /admin/security-warnings says so.
+          description: Name of the status a reopened ticket is moved to. If that status is inactive, reopened tickets go to New instead and GET /admin/security-warnings says so. Resolved and Closed are refused with 400 invalid_reopen_target, and a value stored before that refusal reopens into New.
         closed_reopen_policy:
           type: string
           enum: [off, admin, staff_admin]
@@ -17555,7 +17796,9 @@ components:
         Item) and who holds it (Group, Assignee, or Unassigned when nobody holds it),
         whatever events the hook lists. These are read when the message is built
         (a Redeliver names the ticket's current holder) and are not part of any
-        request or response schema. An omitted or empty payload_format is stored as
+        request or response schema. That is the default message: a message_layouts entry
+        for an event chooses the lines of a slack, teams or discord message for it (see
+        WebhookMessageLayouts). An omitted or empty payload_format is stored as
         raw.
       type: string
       enum: [raw, slack, teams, discord, jira]
@@ -17605,12 +17848,80 @@ components:
           items: {$ref: '#/components/schemas/Uuid'}
         invert:
           type: boolean
+    WebhookMessageLayout:
+      description: >-
+        What one event's Slack, Teams or Discord message carries besides its fixed first
+        line (the tracking number and the event's headline) and its closing link to the
+        ticket. subject puts the ticket subject on the first line (in its own block in
+        Teams). lines are shown in this order, one line each; a line with nothing to say
+        for this ticket (a status on a hook that subscribes to no status kind, a holder on a
+        row from before ticket state was kept) is left out, not blank.
+      type: object
+      additionalProperties: false
+      required: [subject, lines]
+      properties:
+        subject: {type: boolean}
+        lines:
+          type: array
+          items: {$ref: '#/components/schemas/WebhookMessageField'}
+    WebhookMessageField:
+      description: >-
+        One line a message may carry. classification is "Category > Type > Item" and
+        holder is "Group: G · Assignee: A" or "Unassigned" (both read by name when the
+        message is sent); priority is "Priority: High"; status is "Status: In Progress"
+        and is offered on ticket.status_changed, ticket.resolved, ticket.closed and
+        ticket.reopened only; changes is "Also: assigned, priority changed"; reply is the
+        public reply text, quoted, and is offered where a reply can be announced (never
+        on ticket.created), never for an internal note.
+      type: string
+      enum: [classification, holder, priority, status, changes, reply]
+    WebhookMessageLayouts:
+      description: >-
+        A layout per webhook event, for a Slack, Teams or Discord hook (#697). An event
+        with no entry is sent as its format's default, which is the message as it was
+        before layouts existed, byte for byte. Layouts are read from the hook at every
+        delivery attempt, like the format and the events. The raw format stays ids only and
+        the jira format keeps its fixed keys: a layout stored on a hook of either is kept
+        and has no effect.
+      type: object
+      propertyNames: {$ref: '#/components/schemas/WebhookEvent'}
+      additionalProperties: {$ref: '#/components/schemas/WebhookMessageLayout'}
+    WebhookMessageFields:
+      description: The catalogue of what a webhook message layout may hold.
+      type: object
+      required: [fields, events]
+      properties:
+        fields:
+          type: array
+          items:
+            type: object
+            required: [key, label]
+            properties:
+              key: {$ref: '#/components/schemas/WebhookMessageField'}
+              label: {type: string}
+        events:
+          type: object
+          propertyNames: {$ref: '#/components/schemas/WebhookEvent'}
+          additionalProperties:
+            type: object
+            required: [offered, defaults]
+            properties:
+              offered:
+                type: array
+                items: {$ref: '#/components/schemas/WebhookMessageField'}
+              defaults:
+                type: object
+                required: [slack, teams, discord]
+                properties:
+                  slack: {$ref: '#/components/schemas/WebhookMessageLayout'}
+                  teams: {$ref: '#/components/schemas/WebhookMessageLayout'}
+                  discord: {$ref: '#/components/schemas/WebhookMessageLayout'}
     Webhook:
       description: >-
         An outbound webhook subscription. The secret is write-only and is never
         returned.
       type: object
-      required: [id, url_masked, events, enabled, created_at, payload_format, last_delivery, paused, filter]
+      required: [id, url_masked, events, enabled, created_at, payload_format, last_delivery, paused, filter, message_layouts]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         url:
@@ -17653,6 +17964,7 @@ components:
           type: string
           description: Why it is paused. Present only when paused is true.
         filter: {$ref: '#/components/schemas/WebhookFilter'}
+        message_layouts: {$ref: '#/components/schemas/WebhookMessageLayouts'}
     WebhookDelivery:
       description: >-
         The result of one delivery attempt. No message or response body is stored. Error text goes to the server log only, because a
@@ -17874,6 +18186,18 @@ components:
           type: boolean
           description: False once the definition is deactivated.
         created_at: {type: string, format: date-time}
+        staff_only:
+          type: boolean
+          description: >-
+            Present, and true, when the field is staff only (#603): only staff and administrators are
+            sent the field or any value it holds. Absent otherwise. Never sent to a reporting user or a
+            guest, who are not given a staff-only field at all.
+        locked_once_resolved:
+          type: boolean
+          description: >-
+            Present, and true, when staff may change a value of the field only until its ticket is first
+            resolved, and administrators only from then on (#603). Absent otherwise. Sent to staff and
+            administrators only: a reporting user, a person copied and a guest are sent the field without it.
     CustomFieldWarning:
       description: |
         A part of a request that was not applied, said so rather than dropped. Used by the
@@ -17918,6 +18242,7 @@ components:
         visible_on_new: {type: boolean}
         required_on_new: {type: boolean}
         visible_to_guests: {type: boolean, description: Offered on the public guest form. Category attachments only.}
+        required_to_resolve: {type: boolean, description: "A ticket filed under this place cannot be moved by a person into Resolved or Closed while the field holds no value (#603)."}
         category: {$ref: '#/components/schemas/CustomFieldPlaceNode'}
         type:
           oneOf:
@@ -17966,6 +18291,13 @@ components:
           description: >-
             Whether the public guest form offers the field (see GET /guest/fields). Off unless an
             administrator turns it on, and only a category's own attachment can be on.
+        required_to_resolve:
+          type: boolean
+          description: >-
+            Whether a ticket filed under this place can be moved by a person into Resolved or Closed
+            only once the field holds a value (#603). Off unless an administrator turns it on. Sent
+            on the admin routes, and to staff and administrators on the rows of GET /tickets/fields; a
+            requester, a person copied and a guest are never sent it.
     SlaPolicy:
       description: >-
         An SLA policy. priority and category_id are absent when the

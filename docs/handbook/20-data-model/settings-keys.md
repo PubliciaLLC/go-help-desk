@@ -28,7 +28,7 @@ The table itself is in [[data-instance-and-misc#settings]]. This note is the cat
 feature notes state the behaviour that uses each key.
 
 **Spec:** `DESIGN.md`, section "Settings: one table (C-04, DE-9, C-20)". That section and the code
-agree on the counts below (78 keys: 29 step-up, 3 server, 46 session; the seven copy-recipient keys of 1.3.0 are session keys). DESIGN.md wins on conflict.
+agree on the counts below (77 keys: 28 step-up, 3 server, 46 session; the seven copy-recipient keys of 1.3.0 are session keys). DESIGN.md wins on conflict.
 
 ## Scope
 
@@ -49,7 +49,7 @@ from each table.
   session must have proved identity in the last 15 minutes. `server` means only the server writes it.
 - **Dump class**: what `GET /admin/settings` returns for the key. `shown` returns the value. `flag`
   returns only `<key>_set` (true or false) for a write-only secret. `hidden` returns nothing.
-- **Session-only read** (`SettingPolicy.SessionRead`): a mark on the twelve SAML and OIDC rows. A
+- **Session-only read** (`SettingPolicy.SessionRead`): a mark on the eleven SAML and OIDC rows. A
   machine credential (an administrator's API key that may read settings) is not shown these rows
   in the dump, and not their `<key>_set` flags either. A session sees them as their dump class says.
 - **Absent**: no row in the table. Each reader says what an absent key means, and that is the
@@ -83,32 +83,32 @@ until an administrator saves it or the setup wizard writes it (see [[setup-and-f
 
 ## Counts
 
-The 78 keys split three ways by writer. The split is the same in the code and in DESIGN.md.
+The 77 keys split three ways by writer. The split is the same in the code and in DESIGN.md.
 
 | Writer | Keys | What the class means |
 |---|---|---|
-| step-up | 29 | A session must have proved identity within `auth.RecentAuthWindow`, 15 minutes. These keys decide who may sign in, what the instance accepts or keeps, or where data or a credential may go. |
+| step-up | 28 | A session must have proved identity within `auth.RecentAuthWindow`, 15 minutes. These keys decide who may sign in, what the instance accepts or keeps, or where data or a credential may go. |
 | server | 3 | Only the server writes them. PATCH refuses them with `readonly_setting`, and the dump hides them. |
 | session | 46 | Any administrator session may write them, with no fresh proof. |
 
 The dump class is a second, separate split. Five keys are write-only secrets (dump `flag`), three
-server keys are `hidden`, and the other 70 are `shown`.
+server keys are `hidden`, and the other 69 are `shown`.
 
 | Writer and dump | Keys | Note |
 |---|---|---|
-| step-up, shown | 27 | |
+| step-up, shown | 26 | |
 | step-up, flag | 2 | `saml_key_pem`, `oidc_client_secret` |
 | server, hidden | 3 | `password_rehash_started_at`, `update_check_result`, `site_logo_url` |
 | session, shown | 43 | includes the seven copy-recipient keys added in 1.3.0 (below) |
 | session, flag | 3 | `attachment_reputation_virustotal_key`, `attachment_reputation_metadefender_key`, `attachment_reputation_polyswarm_key` |
 
-A third mark, session-only read, sits on twelve rows, all of them step-up. They are every key whose
-name starts `saml_` or `oidc_`: ten shown keys (`saml_enabled`, `saml_metadata_url`,
+A third mark, session-only read, sits on eleven rows, all of them step-up. They are every key whose
+name starts `saml_` or `oidc_`: nine shown keys (`saml_enabled`, `saml_metadata_url`,
 `saml_metadata_xml`, `saml_cert_pem`, `saml_mfa_profile`, `oidc_enabled`, `oidc_issuer_url`, `oidc_client_id`,
-`oidc_redirect_url`, `oidc_mfa_profile`) and the two step-up secrets (`saml_key_pem`, `oidc_client_secret`). No
+`oidc_redirect_url`) and the two step-up secrets (`saml_key_pem`, `oidc_client_secret`). No
 other row carries it. (src: backend/internal/domain/admin/settings.go#SettingPolicy.SessionRead) (test: backend/internal/domain/admin/settings_policy_test.go#TestSettingPolicy_SSOKeysAreSessionReadOnly)
 
-Counted in the code at the pinned commit: `KnownKeys()` returns 78, `StepUpKeys()` 29, `ServerKeptKeys()` 3 and `SecretKeys()` 5. (src: backend/internal/domain/admin/settings.go#KnownKeys) (src: backend/internal/domain/admin/settings.go#StepUpKeys) (src: backend/internal/domain/admin/settings.go#ServerKeptKeys) (src: backend/internal/domain/admin/settings.go#SecretKeys) (test: backend/internal/domain/admin/settings_policy_test.go#TestSettingPolicy_EveryKeyConstantIsARow)
+Counted in the code at the pinned commit: `KnownKeys()` returns 76, `StepUpKeys()` 27, `ServerKeptKeys()` 3 and `SecretKeys()` 5. (src: backend/internal/domain/admin/settings.go#KnownKeys) (src: backend/internal/domain/admin/settings.go#StepUpKeys) (src: backend/internal/domain/admin/settings.go#ServerKeptKeys) (src: backend/internal/domain/admin/settings.go#SecretKeys) (test: backend/internal/domain/admin/settings_policy_test.go#TestSettingPolicy_EveryKeyConstantIsARow)
 
 ### Copy-recipient keys (1.3.0, #696)
 
@@ -134,7 +134,7 @@ The routes that read and write settings are administrator-only. `GET /api/v1/adm
 ## Rules
 
 1. A key is a setting only if it has a row in the policy table. (src: backend/internal/domain/admin/settings.go#settingPolicy) (test: backend/internal/domain/admin/settings_policy_test.go#TestSettingPolicy_EveryKeyConstantIsARow)
-2. Every row gives exactly one writer and one dump class, and says whether the key is session-only read (true on the twelve SAML and OIDC rows, false on every other). (src: backend/internal/domain/admin/settings.go#SettingPolicy.SessionRead) (src: backend/internal/domain/admin/settings.go#SettingPolicy) (src: backend/internal/domain/admin/settings.go#Writer) (src: backend/internal/domain/admin/settings.go#Dump) (spec: DESIGN.md, section "Settings: one table (C-04, DE-9, C-20)")
+2. Every row gives exactly one writer and one dump class, and says whether the key is session-only read (true on the eleven SAML and OIDC rows, false on every other). (src: backend/internal/domain/admin/settings.go#SettingPolicy.SessionRead) (src: backend/internal/domain/admin/settings.go#SettingPolicy) (src: backend/internal/domain/admin/settings.go#Writer) (src: backend/internal/domain/admin/settings.go#Dump) (spec: DESIGN.md, section "Settings: one table (C-04, DE-9, C-20)")
 3. PATCH refuses a body that names any key the table does not know, with `400 unknown_setting`, and stores none of it. The refusal names the first unknown key in sorted order. The read-only check (rule 4) runs first, so a body with both an unknown key and a server-kept key is refused for the server-kept one. (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (test: backend/internal/server/handler_admin_settings_unknown_test.go#TestUpdateSettings_UnknownKeyRefusesTheWholeBody)
 4. PATCH refuses a server-kept key with `400 readonly_setting`, and refuses any key ending in `_set` the same way, because that suffix belongs to the dump's presence flags. (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (src: backend/internal/domain/admin/settings.go#IsServerKeptKey) (test: backend/internal/server/handler_admin_secret_flag_test.go#TestSettings_RefuseAWriteToASecretPresenceFlag)
 5. PATCH asks for a fresh proof of identity when the body names any step-up key, after the unknown-key and read-only checks and before any value is read or validated. A session whose proof of identity is older than 15 minutes, or that has none, gets `403 reauth_required`. (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (src: backend/internal/middleware/reauth.go#RecentAuthOrRefuse) (src: backend/internal/domain/auth/session.go#RecentAuthWindow) (spec: DESIGN.md, section "Settings: one table (C-04, DE-9, C-20)") (test: backend/internal/server/handler_admin_settings_policy_test.go#TestSettingsPatch_StepUpKeysAsk)
@@ -181,7 +181,7 @@ The routes that read and write settings are administrator-only. `GET /api/v1/adm
 
 Each table row is one key. "Absent reads as" is what its reader returns when there is no row. Each
 group cites the policy table, which holds the writer and dump class of every key in it, and
-the session-only read mark of the twelve SAML and OIDC keys.
+the session-only read mark of the ten SAML and OIDC keys.
 Groups follow the feature that owns them. A key with two owners is listed once, under the first.
 
 ### Sign-in and identity (18 keys)
@@ -196,7 +196,6 @@ Policy: (src: backend/internal/domain/admin/settings.go#settingPolicy). Validati
 | `saml_cert_pem` | string; a null or a wrong type is refused (`bad_request`). The SSO guard also runs (see below). Written with `saml_key_pem` by `Store.SetSAMLSPPair` | `""` | step-up, shown, session-only read | `Service.GetSAMLConfig`, `Service.SAMLSettings` | [[saml]] |
 | `saml_key_pem` | string, write-only secret; a null or a wrong type is refused (`bad_request`) by the SSO guard (see below) | not set | step-up, flag, session-only read | `Service.GetSAMLConfig`, `Service.SAMLSettings` | [[saml]] |
 | `saml_mfa_profile` | `none`, `standard`, `entra` or `entra-pki-only`; null, a wrong type, an empty string and any other value are refused `invalid_saml_mfa_profile` (#538) | `none` (an unset row, or a stored value that is not one of the four, reads as `none`: the profile that recognises least) | step-up, shown, session-only read | `Service.SAMLMFAProfile`, `auth.SAMLAuthnContextMFA` | [[saml]] |
-| `oidc_mfa_profile` | `none`, `standard` or `factors`; null, a wrong type, an empty string and any other value (a SAML profile name included) are refused `invalid_oidc_mfa_profile` (stage 4) | `none` (an unset row, or a stored value that is not one of the three, reads as `none`: the profile that recognises least) | step-up, shown, session-only read | `Service.OIDCMFAProfile`, `OIDCClaims.AssertedMFAUnder` | [[oidc]] |
 | `oidc_enabled` | boolean; a null or a wrong type is refused (`bad_request`). Also refused by the SSO guard when OIDC would be on with a blank issuer, client id or secret, or when no administrator would be able to sign in (see below) | `false` (seeded `false`) | step-up, shown, session-only read | `Service.GetOIDCConfig` | [[oidc]] |
 | `oidc_issuer_url` | string; a null or a wrong type is refused (`bad_request`). The SSO guard also runs (see below) | `""` (seeded) | step-up, shown, session-only read | `Service.GetOIDCConfig` | [[oidc]] |
 | `oidc_client_id` | string; a null or a wrong type is refused (`bad_request`). The SSO guard also runs (see below) | `""` (seeded) | step-up, shown, session-only read | `Service.GetOIDCConfig` | [[oidc]] |
@@ -508,10 +507,6 @@ Writer step-up, dump flag, session-only read. Owner [[saml]]. Catalogue: see the
 
 Writer step-up, dump shown, session-only read. Owner [[saml]]. Catalogue: see the table in its group above.
 
-### oidc_mfa_profile
-
-Writer step-up, dump shown, session-only read. Owner [[oidc]]. Catalogue: see the table in its group above.
-
 ### saml_metadata_url
 
 Writer step-up, dump shown, session-only read. Owner [[saml]]. Catalogue: see the table in its group above.
@@ -680,7 +675,7 @@ Caption: the order of checks in `PATCH /admin/settings`, and where each refusal 
 27. `attachment_infected_handling`: `invalid_infected_handling`.
 28. `attachment_mismatch_handling`: `invalid_mismatch_handling`.
 29. The reputation toggles and keys (`attachment_reputation_virustotal_enabled` and its key, then metadefender, polyswarm and circl, in that order): `invalid_reputation_config` for a wrong type, a null, or a provider that is on with no key, checked only for the providers the body names.
-30. `attachment_reputation_refresh`: `invalid_reputation_refresh`. `saml_mfa_profile`: `invalid_saml_mfa_profile`, for null, a wrong type, an empty string and an unlisted value alike (#538). `oidc_mfa_profile`: `invalid_oidc_mfa_profile`, the same (stage 4).
+30. `attachment_reputation_refresh`: `invalid_reputation_refresh`. `saml_mfa_profile`: `invalid_saml_mfa_profile`, for null, a wrong type, an empty string and an unlisted value alike (#538).
 31. The four staff email overrides (`staff_email_assigned_override`, `staff_email_activity_override`, `staff_email_group_override`, `staff_email_sla_override`): `invalid_staff_email_override`.
 32. `attachment_allowed_types`: a null or a non-array is `bad_request`; an entry that is a string but fails the pattern is `invalid_allowed_types`; a non-string entry is `bad_request`.
 33. `allowed_email_domains`: when the value is an array of strings, a non-ASCII entry is `invalid_allowed_email_domains`. Any other JSON is not checked.
@@ -748,10 +743,10 @@ Environment variables that feed a setting: `SLA_ENABLED` pre-enables `sla_enable
 ## Security notes
 
 - **Secrets are sealed at rest.** The admin store seals each of the five secret keys (`SecretKeys()`) on every write, as an envelope under the at-rest key; an empty JSON string is stored as it is, and a write with no key to seal with is refused (`admin.ErrSecretKeyMissing`). The start-up seal reads each stored secret and writes a plaintext one left from before back as an envelope. The keys are write-only over the API and redacted in audit diffs. (src: backend/internal/database/adminstore/adminstore.go#Store.seal) (src: backend/internal/database/adminstore/adminstore.go#Store.Set) (src: backend/internal/database/atreststore/open.go#settingsLocations) (src: backend/internal/database/atreststore/open.go#Open) See [[secrets-and-crypto]].
-- **The SSO configuration is read in a session only.** A machine credential is not shown the twelve SAML and OIDC rows of the dump, nor the `saml_key_pem_set` and `oidc_client_secret_set` flags (rule 7), so the dump is no wider for a key than the dedicated SSO routes, which refuse a key. (src: backend/internal/domain/admin/settings.go#SettingPolicy.SessionRead) (spec: DESIGN.md, section "REST API") (test: backend/internal/server/handler_me_machine_test.go#TestMachineCredential_CannotSetLoginProvidersByAnyRoute)
-- **Step-up on sign-in and data-moving keys.** The 29 step-up keys include every key that decides who may sign in, the scanner address, the attachment acceptance rules, the MCP connection switch and its redirect allow-list, and audit retention (spec: DESIGN.md, section "Settings: one table (C-04, DE-9, C-20)"). The reasons are stated in the DESIGN section and the policy comments.
+- **The SSO configuration is read in a session only.** A machine credential is not shown the eleven SAML and OIDC rows of the dump, nor the `saml_key_pem_set` and `oidc_client_secret_set` flags (rule 7), so the dump is no wider for a key than the dedicated SSO routes, which refuse a key. (src: backend/internal/domain/admin/settings.go#SettingPolicy.SessionRead) (spec: DESIGN.md, section "REST API") (test: backend/internal/server/handler_me_machine_test.go#TestMachineCredential_CannotSetLoginProvidersByAnyRoute)
+- **Step-up on sign-in and data-moving keys.** The 28 step-up keys include every key that decides who may sign in, the scanner address, the attachment acceptance rules, the MCP connection switch and its redirect allow-list, and audit retention (spec: DESIGN.md, section "Settings: one table (C-04, DE-9, C-20)"). The reasons are stated in the DESIGN section and the policy comments.
 - **Machine credentials cannot write any key.** The handler refuses them before reading the body, and the route refuses them too, with its own codes for the callers it turns away first (see Interfaces). A test sends a machine every key (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (test: backend/internal/server/handler_admin_settings_policy_test.go#TestSettingsPatch_MachineRefusedEveryKey).
-- **Fail closed on damaged values.** A damaged `ticket_scope_enforced` reads as on; a damaged `attachment_infected_handling` reads as refuse; a damaged `attachment_reputation_refresh` reads as biweekly and never as `never`; a damaged `audit_mask_requester_names` reads as `everywhere`; a damaged `saml_mfa_profile` or `oidc_mfa_profile` reads as `none` and the dump reports it as `none`.
+- **Fail closed on damaged values.** A damaged `ticket_scope_enforced` reads as on; a damaged `attachment_infected_handling` reads as refuse; a damaged `attachment_reputation_refresh` reads as biweekly and never as `never`; a damaged `audit_mask_requester_names` reads as `everywhere`; a damaged `saml_mfa_profile` reads as `none` and the dump reports it as `none`.
 - **Fail closed on a read fault.** The readers that answer an error rather than a default are listed in rule 20. Two of them are named here as well: `SAMLSettings`, which reads the four SAML configuration keys (`saml_metadata_url`, `saml_metadata_xml`, `saml_cert_pem`, `saml_key_pem`) and returns an error on a read fault, so a reload keeps the SAML that is running; and the viewer snapshot, which reads the eight keys of `viewerSettings` (`server/viewer.go`), where a read fault fails the viewer build and `BuildViewer` answers `500 internal_error`. (src: backend/internal/domain/admin/service.go#Service.SAMLSettings) (src: backend/internal/server/viewer.go#viewerSettings) (src: backend/internal/middleware/viewer.go#BuildViewer)
 - **Retired keys.** The four keys retired inside the 1.3.0 beta (rule 17) are gone: migration 000080 deletes their rows, and PATCH refuses them.
 
@@ -784,7 +779,7 @@ Environment variables that feed a setting: `SLA_ENABLED` pre-enables `sla_enable
 - [x] C9 Related ADR: [[adr-0019-settings-one-table]]
 - [x] C10 Open questions flagged below
 - [x] C11 Every fact a rebuilder needs is stated in the tables and rules, not only cited
-- [x] Feature-specific: each of the 78 keys has a row in the catalogue or the copy-recipient table; the counts above match the code
+- [x] Feature-specific: each of the 77 keys has a row in the catalogue or the copy-recipient table; the counts above match the code
 
 ## Open questions
 

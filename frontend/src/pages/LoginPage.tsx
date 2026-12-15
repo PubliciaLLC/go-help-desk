@@ -105,8 +105,8 @@ export function LoginPage() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [mfaCode, setMfaCode] = useState('')
-  // The unlock command's password has to be replaced before the rest of the
-  // sign-in (#497). What the sign-in answered is kept so it can carry on.
+  // A password the unlock command or an administrator set has to be replaced
+  // before the rest of the sign-in (#497). What the sign-in answered is kept so it can carry on.
   const [afterPasswordChange, setAfterPasswordChange] = useState<LoginResponse | null>(null)
   // True from a sign-in that owes a password change until the change is made:
   // an account that holds a factor proves it first (see handleLogin), and the

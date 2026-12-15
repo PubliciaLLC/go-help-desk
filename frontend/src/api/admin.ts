@@ -1,7 +1,7 @@
 import axios from 'axios'
 import { api, extractErrorCode } from './client'
 import { seg } from './seg'
-import type { User, AdminUser, Group, Category, TicketType, TicketItem, Status, APIKey, WebhookConfig, WebhookDeliveryRecord, WebhookFilter, WebhookPayloadFormat, Tag, CannedResponse, FieldDef, FieldPlacement, FieldUsage, Assignment, ScopeType, SLAPolicy, ScopeInfo, OAuthClient, AdminAuditListResponse } from './types'
+import type { User, AdminUser, Group, Category, TicketType, TicketItem, Status, APIKey, WebhookConfig, WebhookDeliveryRecord, WebhookFilter, WebhookMessageFields, WebhookMessageLayouts, WebhookPayloadFormat, Tag, CannedResponse, FieldDef, FieldPlacement, FieldUsage, Assignment, ScopeType, SLAPolicy, ScopeInfo, OAuthClient, AdminAuditListResponse } from './types'
 import type { Role } from './types'
 import type { Passkey } from './passkeys'
 
@@ -609,6 +609,12 @@ export async function listWebhooks(): Promise<WebhookConfig[]> {
   return res.data
 }
 
+// What a message layout may hold and each chat format's defaults (#697).
+export async function getWebhookMessageFields(): Promise<WebhookMessageFields> {
+  const res = await api.get<WebhookMessageFields>('/admin/webhooks/message-fields')
+  return res.data
+}
+
 export async function createWebhook(input: {
   url: string
   events?: string[]
@@ -616,6 +622,7 @@ export async function createWebhook(input: {
   payload_format?: WebhookPayloadFormat
   enabled?: boolean
   filter?: WebhookFilter
+  message_layouts?: WebhookMessageLayouts
 }): Promise<WebhookConfig> {
   const res = await api.post<WebhookConfig>('/admin/webhooks', input)
   return res.data
@@ -623,7 +630,7 @@ export async function createWebhook(input: {
 
 export async function updateWebhook(
   id: string,
-  patch: Partial<Pick<WebhookConfig, 'url' | 'events' | 'enabled' | 'payload_format' | 'filter'>> & {
+  patch: Partial<Pick<WebhookConfig, 'url' | 'events' | 'enabled' | 'payload_format' | 'filter' | 'message_layouts'>> & {
     // Write-only: sent to replace the stored secret, never returned.
     secret?: string
   }
@@ -665,6 +672,10 @@ export async function createFieldDef(input: {
   sort_order?: number
   // A limit on a value below the type's (text and text area only).
   max_length?: number
+  // Keep the field from everyone but staff (#603). Sent only when chosen.
+  staff_only?: boolean
+  // Staff edit it until the ticket is first resolved, administrators only after (#603). Sent only when chosen.
+  locked_once_resolved?: boolean
 }): Promise<FieldDef> {
   const res = await api.post<FieldDef>('/admin/custom-fields', input)
   return res.data
@@ -672,7 +683,7 @@ export async function createFieldDef(input: {
 
 export async function updateFieldDef(
   id: string,
-  patch: Partial<Pick<FieldDef, 'name' | 'field_type' | 'options' | 'retired_options' | 'sort_order' | 'active'>> & {
+  patch: Partial<Pick<FieldDef, 'name' | 'field_type' | 'options' | 'retired_options' | 'sort_order' | 'active' | 'staff_only' | 'locked_once_resolved'>> & {
     // A number sets the field's own limit, null removes it.
     max_length?: number | null
   }
@@ -759,7 +770,7 @@ export async function updateCategoryAssignment(
   assignmentId: string,
   // visible_to_guests is for a category's own attachment only: the server
   // refuses it on a type or an item (#627).
-  patch: { sort_order?: number; visible_on_new?: boolean; required_on_new?: boolean; visible_to_guests?: boolean }
+  patch: { sort_order?: number; visible_on_new?: boolean; required_on_new?: boolean; visible_to_guests?: boolean; required_to_resolve?: boolean }
 ): Promise<Assignment> {
   const res = await api.patch<Assignment>(`/admin/categories/${seg(categoryId)}/fields/${seg(assignmentId)}`, patch)
   return res.data
@@ -769,7 +780,7 @@ export async function updateTypeAssignment(
   categoryId: string,
   typeId: string,
   assignmentId: string,
-  patch: { sort_order?: number; visible_on_new?: boolean; required_on_new?: boolean }
+  patch: { sort_order?: number; visible_on_new?: boolean; required_on_new?: boolean; required_to_resolve?: boolean }
 ): Promise<Assignment> {
   const res = await api.patch<Assignment>(`/admin/categories/${seg(categoryId)}/types/${seg(typeId)}/fields/${seg(assignmentId)}`, patch)
   return res.data
@@ -780,7 +791,7 @@ export async function updateItemAssignment(
   typeId: string,
   itemId: string,
   assignmentId: string,
-  patch: { sort_order?: number; visible_on_new?: boolean; required_on_new?: boolean }
+  patch: { sort_order?: number; visible_on_new?: boolean; required_on_new?: boolean; required_to_resolve?: boolean }
 ): Promise<Assignment> {
   const res = await api.patch<Assignment>(`/admin/categories/${seg(categoryId)}/types/${seg(typeId)}/items/${seg(itemId)}/fields/${seg(assignmentId)}`, patch)
   return res.data

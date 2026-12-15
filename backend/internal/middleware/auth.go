@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/gorilla/sessions"
 	"github.com/publiciallc/go-help-desk/backend/internal/apierr"
@@ -50,8 +51,9 @@ type Actor struct {
 	FactorVerified bool
 	// PasskeyOwed and PasskeyHeld: see auth.SessionData.
 	PasskeyOwed, PasskeyHeld bool
-	// MustChangePassword: the account was unlocked from the server console
-	// and still holds the password it was handed (#497). Set only from a
+	// MustChangePassword: the account still holds a password someone else
+	// chose, handed out by the server console's unlock or set by an
+	// administrator's reset (#497). Set only from a
 	// session; a machine credential is not signed in with a password.
 	MustChangePassword bool
 	// PasswordChangeNeedsNoFactor: see auth.SessionData.
@@ -404,6 +406,32 @@ func RequireResource(resource string) func(http.Handler) http.Handler {
 				return
 			}
 			writeH.ServeHTTP(w, r)
+		})
+	}
+}
+
+// RequireResourceUnlessOwnKey is RequireResource, except that an API key whose
+// own id is the URL parameter param needs no scope, so a leaked key can be
+// switched off with nothing but the key (S-14). It does not decide who may
+// reach the route: the role check in front of it has already refused a staff
+// member's key, so in practice this exempts an administrator's key only. Any
+// other id, and every OAuth client (which has no key id), is asked for the
+// scope as RequireResource asks it.
+func RequireResourceUnlessOwnKey(resource, param string) func(http.Handler) http.Handler {
+	scoped := RequireResource(resource)
+	return func(next http.Handler) http.Handler {
+		checked := scoped(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			a := GetActor(r)
+			// Parsed, not compared as text, so the id is read as the handler
+			// reads it: a key's own id in upper case is still its own.
+			if a != nil && a.Machine && a.APIKeyID != uuid.Nil {
+				if id, err := uuid.Parse(chi.URLParam(r, param)); err == nil && id == a.APIKeyID {
+					next.ServeHTTP(w, r)
+					return
+				}
+			}
+			checked.ServeHTTP(w, r)
 		})
 	}
 }

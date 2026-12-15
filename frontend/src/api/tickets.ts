@@ -114,10 +114,16 @@ export async function searchTickets(params: TicketListParams): Promise<TicketSea
   }
 }
 
-export async function createTicket(input: CreateTicketInput): Promise<Ticket> {
+// The Idempotency-Key header (docs/DESIGN.md, Idempotency-Key). With no key
+// there is no third argument at all: the request is what it always was.
+function keyed(key?: string) {
+  return key ? [{ headers: { 'Idempotency-Key': key } }] as const : ([] as const)
+}
+
+export async function createTicket(input: CreateTicketInput, idempotencyKey?: string): Promise<Ticket> {
   // The description comes from the Markdown editor (or its textarea fallback),
   // so it is Markdown. A REST client that says nothing gets plain; this one says.
-  const res = await api.post<Ticket>('/tickets', { ...input, format: 'markdown' })
+  const res = await api.post<Ticket>('/tickets', { ...input, format: 'markdown' }, ...keyed(idempotencyKey))
   return res.data
 }
 
@@ -242,7 +248,8 @@ export async function addReply(
   ticketId: string,
   body: string,
   internal = false,
-  notifyCustomer = true
+  notifyCustomer = true,
+  idempotencyKey?: string
 ): Promise<Reply> {
   const res = await api.post<Reply>(`/tickets/${seg(ticketId)}/replies`, {
     body,
@@ -250,7 +257,7 @@ export async function addReply(
     notify_customer: notifyCustomer,
     // Written in the Markdown editor; see createTicket.
     format: 'markdown',
-  })
+  }, ...keyed(idempotencyKey))
   return res.data
 }
 

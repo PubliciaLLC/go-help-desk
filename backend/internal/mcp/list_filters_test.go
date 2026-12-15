@@ -284,6 +284,7 @@ type doorSpy struct {
 	calls     int
 	created   int
 	createReq ticket.CreateRequest
+	replayed  bool // CreateTicket answers as a replay
 }
 
 func (d *doorSpy) ListTickets(_ context.Context, v viewer.Viewer, q url.Values, def ticket.Scope) (ticket.Listing, error) {

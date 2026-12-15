@@ -86,6 +86,43 @@ describe('createTicket', () => {
   })
 })
 
+// B2 (Idempotency-Key): the web app sends the key it is given as a header, and
+// sends nothing extra when it is given none, so every older call is unchanged.
+describe('the Idempotency-Key header', () => {
+  it('createTicket sends the Idempotency-Key it is given', async () => {
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: {} })
+    await createTicket({ subject: 's', description: 'd', category_id: 'c' }, 'key-create-1')
+    expect(post).toHaveBeenCalledWith('/tickets', expect.anything(), {
+      headers: { 'Idempotency-Key': 'key-create-1' },
+    })
+  })
+
+  it('addReply sends the Idempotency-Key it is given', async () => {
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: {} })
+    await addReply('t-1', 'x', false, true, 'key-reply-1')
+    expect(post).toHaveBeenCalledWith('/tickets/t-1/replies', expect.anything(), {
+      headers: { 'Idempotency-Key': 'key-reply-1' },
+    })
+  })
+
+  it('the key is a header, never part of the body the server hashes', async () => {
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: {} })
+    await createTicket({ subject: 's', description: 'd', category_id: 'c' }, 'k')
+    await addReply('t-1', 'x', false, true, 'k')
+    for (const call of post.mock.calls) {
+      expect(JSON.stringify(call[1])).not.toContain('idempotency')
+    }
+  })
+
+  it('sends no third argument when there is no key', async () => {
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: {} })
+    await createTicket({ subject: 's', description: 'd', category_id: 'c' })
+    await addReply('t-1', 'x')
+    expect(post.mock.calls[0]).toHaveLength(2)
+    expect(post.mock.calls[1]).toHaveLength(2)
+  })
+})
+
 describe('updateTicket', () => {
   // type_id and item_id are `string | null`, and an explicit null must survive
   // serialisation so a field can be cleared. If the client dropped nulls,

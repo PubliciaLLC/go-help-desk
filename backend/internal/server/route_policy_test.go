@@ -53,6 +53,12 @@ type routeRule struct {
 	stepUp      stepUp
 }
 
+// A key's scopes are what it needs for an id that is not its own. The one
+// exception is DELETE /api/v1/admin/api-keys/{id}: an administrator's key
+// revokes itself with no scope at all (S-14, RequireResourceUnlessOwnKey), so
+// its credentials:write below is the answer for another key's id. The parity
+// harness asks the scope question of "#other_key" for that reason
+// (paritySelfRevoke).
 var routePolicy = map[string]routeRule{
 	"GET /api/v1/admin/api-keys":                                                               {class: classMachine, keyScopes: []string{"credentials:read"}},
 	"POST /api/v1/admin/api-keys":                                                              {class: classSession, stepUp: stepUpAlways},
@@ -163,6 +169,7 @@ var routePolicy = map[string]routeRule{
 	"DELETE /api/v1/admin/users/{id}/sso-binding":                                              {class: classSession, stepUp: stepUpAlways},
 	"POST /api/v1/admin/users/{id}/password":                                                   {class: classSession, stepUp: stepUpAlways},
 	"GET /api/v1/admin/webhooks":                                                               {class: classMachine, keyScopes: []string{"webhooks:read"}},
+	"GET /api/v1/admin/webhooks/message-fields":                                                {class: classMachine, keyScopes: []string{"webhooks:read"}},
 	"POST /api/v1/admin/webhooks":                                                              {class: classSession, stepUp: stepUpAlways},
 	"DELETE /api/v1/admin/webhooks/{id}":                                                       {class: classMachine, keyScopes: []string{"webhooks:write"}},
 	"PATCH /api/v1/admin/webhooks/{id}":                                                        {class: classSession, stepUp: stepUpConditional},

@@ -1834,3 +1834,70 @@ func TestOpenAPISpec_SettingsDumpRequiresOnlyWhatAKeyIsSent(t *testing.T) {
 		}
 	}
 }
+
+// TestOpenAPISpec_IdempotencyKeyOnTheKeyedRoutesOnly pins where the
+// Idempotency-Key header is documented: the two routes that read it, through
+// one shared parameter, with the replay header on their 201 and the two codes it
+// adds. No other operation lists it, because no other route reads it.
+func TestOpenAPISpec_IdempotencyKeyOnTheKeyedRoutesOnly(t *testing.T) {
+	doc := loadSpec(t)
+	comps, _ := doc.root["components"].(map[string]any)
+	params, _ := comps["parameters"].(map[string]any)
+	headers, _ := comps["headers"].(map[string]any)
+
+	p, _ := params["IdempotencyKey"].(map[string]any)
+	if p == nil {
+		t.Fatalf("%s: components.parameters.IdempotencyKey is not documented", specFile)
+	}
+	if p["name"] != "Idempotency-Key" || p["in"] != "header" || p["required"] != false {
+		t.Errorf("%s: IdempotencyKey is %v, want an optional header named Idempotency-Key", specFile, p)
+	}
+	schema, _ := p["schema"].(map[string]any)
+	if schema["maxLength"] != 128 || schema["pattern"] != `^[\x21-\x7E]{1,128}$` {
+		t.Errorf("%s: IdempotencyKey schema is %v, want maxLength 128 and the visible ASCII pattern", specFile, schema)
+	}
+	if headers["IdempotentReplayed"] == nil {
+		t.Errorf("%s: components.headers.IdempotentReplayed is not documented", specFile)
+	}
+
+	keyed := map[string]bool{"POST /api/v1/tickets": true, "POST /api/v1/tickets/{id}/replies": true}
+	const ref = "#/components/parameters/IdempotencyKey"
+	for name, o := range doc.ops {
+		uses := false
+		for _, raw := range anySlice(o.op["parameters"]) {
+			if m, _ := raw.(map[string]any); m["$ref"] == ref {
+				uses = true
+			}
+		}
+		if uses != keyed[name] {
+			t.Errorf("%s: %s lists the Idempotency-Key parameter = %v, want %v", specFile, name, uses, keyed[name])
+		}
+	}
+	for name := range keyed {
+		o, ok := doc.ops[name]
+		if !ok {
+			t.Errorf("%s: %s is not in the spec", specFile, name)
+			continue
+		}
+		resp, _ := o.op["responses"].(map[string]any)
+		created, _ := resp["201"].(map[string]any)
+		hdrs, _ := created["headers"].(map[string]any)
+		replayed, _ := hdrs["Idempotent-Replayed"].(map[string]any)
+		if replayed["$ref"] != "#/components/headers/IdempotentReplayed" {
+			t.Errorf("%s: %s 201 does not carry the Idempotent-Replayed header", specFile, name)
+		}
+		bad, _ := resp["400"].(map[string]any)
+		if d, _ := bad["description"].(string); !strings.Contains(d, "invalid_idempotency_key") {
+			t.Errorf("%s: %s 400 does not name invalid_idempotency_key", specFile, name)
+		}
+		reused, _ := resp["422"].(map[string]any)
+		if d, _ := reused["description"].(string); !strings.Contains(d, "idempotency_key_reused") {
+			t.Errorf("%s: %s 422 does not name idempotency_key_reused", specFile, name)
+		}
+	}
+}
+
+func anySlice(v any) []any {
+	s, _ := v.([]any)
+	return s
+}

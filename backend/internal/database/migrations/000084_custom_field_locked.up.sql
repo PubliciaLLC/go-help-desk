@@ -1,0 +1,12 @@
+-- Custom fields locked once resolved (#603, B2).
+--
+-- A field flagged locked_once_resolved is changed by staff until its ticket is
+-- first resolved, and by administrators only from then on (audited, as every
+-- edit is). It is the field's rule and not the place's, so it holds wherever the
+-- field is attached. It narrows who may change a value and hides nothing from
+-- anyone: a requester never edits a value after filing, with or without it.
+--
+-- Off for every field that exists: every field stays editable by staff as it was,
+-- so an upgrade changes nothing until an administrator sets it. A constant
+-- default, so Postgres adds the column without rewriting the table.
+ALTER TABLE custom_field_defs ADD COLUMN locked_once_resolved BOOLEAN NOT NULL DEFAULT FALSE;

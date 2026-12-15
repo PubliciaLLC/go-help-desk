@@ -208,6 +208,19 @@ func TestLeakCanaries_WhoMayRead(t *testing.T) {
 		{"form-hidden field name", "req", "users_items", false},
 		{"form-hidden field name", "guest", "guests_types_items", false},
 
+		// A staff-only field (#603): its name and its value are staff's and an administrator's alone.
+		{"staff-only field name", "staff", "base", true},
+		{"staff-only field name", "admin", "base", true},
+		{"staff-only field name", "req", "users_items", false},
+		{"staff-only field name", "cc", "cc_on", false},
+		{"staff-only field name", "guest", "guests_types_items", false},
+		{"staff-only field name", "anon", "guests_types_items", false},
+		{"staff-only field value", "staff", "base", true},
+		{"staff-only field value", "admin", "base", true},
+		{"staff-only field value", "req", "users_items", false},
+		{"staff-only field value", "cc", "cc_on", false},
+		{"staff-only field value", "oauth_user_role", "users_items", false},
+
 		// The copy recipients (DESIGN §5): a copy's address is the requester's, staff's and an
 		// administrator's, and a read-only link's own; a copy's account is staff's and an
 		// administrator's alone.
@@ -229,8 +242,9 @@ func TestLeakCanaries_WhoMayRead(t *testing.T) {
 		require.True(t, ok, tc.canary)
 		require.Equal(t, tc.may, c.May(row(tc.caller, tc.profile)), "%s / %s / %s", tc.canary, tc.caller, tc.profile)
 	}
-	// H5.4's six, the two archived entries, the two field names and the two copy canaries.
-	require.Len(t, byName, 12)
+	// H5.4's six, the two archived entries, the two field names, the two copy canaries and a
+	// staff-only field's name and value.
+	require.Len(t, byName, 14)
 }
 
 func TestLeakEcho_AnErrorThatGivesBackTheCallersOwnPath(t *testing.T) {

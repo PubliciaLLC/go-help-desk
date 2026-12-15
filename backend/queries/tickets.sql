@@ -203,6 +203,17 @@ LEFT JOIN users u ON u.id = r.author_id
 WHERE r.ticket_id = $1
 ORDER BY r.created_at ASC;
 
+-- name: GetReplyByID :one
+-- One reply with what ListReplies carries beside it (the author's name, whether
+-- the author is the ticket's reporter, the copy row's address), for an
+-- Idempotency-Key replay, which answers with the reply as it is now.
+SELECT r.*, u.display_name AS author_display_name,
+       CAST(COALESCE(r.author_id = t.reporter_user_id, false) AS boolean) AS author_is_requester
+FROM ticket_replies r
+JOIN tickets t ON t.id = r.ticket_id
+LEFT JOIN users u ON u.id = r.author_id
+WHERE r.id = $1;
+
 -- name: CreateAttachment :exec
 -- A copy recipient's upload names its copy row (cc_id) and carries that row's
 -- address for staff (cc_email), read from the row in the same statement (WP-20).

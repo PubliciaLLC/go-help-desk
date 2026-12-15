@@ -1161,9 +1161,10 @@ func (s *Store) filterParams(ctx context.Context, f ticket.Filter, now time.Time
 		p.RequesterPattern = sql.NullString{String: "%" + likeEscaper.Replace(r) + "%", Valid: true}
 	}
 	// The copied tickets are read only for a requester whose request takes them
-	// (relation cc or all, with copies on). Everything else binds an empty array.
+	// (relation cc or all, with a copy reach), and a guest's tickets only where a
+	// copy reaches them. Everything else binds an empty array.
 	if f.Visibility == ticket.VisibilityReporter && f.TakesCopied() {
-		ids, err := s.q.ListCopiedTicketIDs(ctx, f.ActorID)
+		ids, err := s.q.ListCopiedTicketIDs(ctx, dbgen.ListCopiedTicketIDsParams{UserID: f.ActorID, GuestTickets: f.Copies.Reaches(true)})
 		if err != nil {
 			return p, fmt.Errorf("listing the caller's copied tickets: %w", err)
 		}

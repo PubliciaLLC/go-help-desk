@@ -34,6 +34,7 @@ var errNotFound = errors.New("not found")
 
 type fakeStore struct {
 	forUpdateReads    int
+	sweepCutoffs      []time.Time // cutoffs passed to DeleteExpiredIdempotencyKeys
 	lockOrder         []uuid.UUID // ids passed to GetByIDForUpdate, in order
 	attachmentCreates int
 
@@ -108,6 +109,14 @@ type fakeStore struct {
 	// addresses that removed themselves from a ticket, keyed by ticket.
 	ccs     map[uuid.UUID][]ticket.CCRecord
 	optOuts map[uuid.UUID]map[string]bool
+
+	// idem are the Idempotency-Key claims, by account, door and key.
+	idem map[idemKey]ticket.IdempotencyRecord
+}
+
+type idemKey struct {
+	user       uuid.UUID
+	scope, key string
 }
 
 func newFakeStore() *fakeStore {
@@ -118,7 +127,43 @@ func newFakeStore() *fakeStore {
 		ccLinks: make(map[ccLinkKey]ticket.LinkedCC),
 		ccs:     make(map[uuid.UUID][]ticket.CCRecord),
 		optOuts: make(map[uuid.UUID]map[string]bool),
+		idem:    make(map[idemKey]ticket.IdempotencyRecord),
 	}
+}
+
+// ClaimIdempotencyKey is the real store's ON CONFLICT DO NOTHING: false when the
+// key is already there.
+func (f *fakeStore) ClaimIdempotencyKey(_ context.Context, c ticket.IdempotencyClaim, ticketID uuid.UUID, replyID *uuid.UUID) (bool, error) {
+	if f.idem == nil {
+		f.idem = map[idemKey]ticket.IdempotencyRecord{}
+	}
+	k := idemKey{c.UserID, c.Scope, c.Key}
+	if _, taken := f.idem[k]; taken {
+		return false, nil
+	}
+	f.idem[k] = ticket.IdempotencyRecord{Hash: c.Hash, TicketID: ticketID, ReplyID: replyID}
+	return true, nil
+}
+
+func (f *fakeStore) GetIdempotencyKey(_ context.Context, userID uuid.UUID, scope, key string) (ticket.IdempotencyRecord, bool, error) {
+	rec, ok := f.idem[idemKey{userID, scope, key}]
+	return rec, ok, nil
+}
+
+func (f *fakeStore) GetReplyByID(_ context.Context, id uuid.UUID) (ticket.Reply, error) {
+	for _, rs := range f.replies {
+		for _, r := range rs {
+			if r.ID == id {
+				return r, nil
+			}
+		}
+	}
+	return ticket.Reply{}, errNotFound
+}
+
+func (f *fakeStore) DeleteExpiredIdempotencyKeys(_ context.Context, cutoff time.Time) (int64, error) {
+	f.sweepCutoffs = append(f.sweepCutoffs, cutoff)
+	return 0, nil
 }
 
 func (f *fakeStore) seed(t ticket.Ticket) { f.tickets[t.ID] = t }
@@ -931,8 +976,14 @@ func (a *fakeAtomic) attempt(ctx context.Context, fn func(ticket.Store, audit.St
 		}
 	}
 
+	idem := make(map[idemKey]ticket.IdempotencyRecord, len(a.store.idem))
+	for k, v := range a.store.idem {
+		idem[k] = v
+	}
+
 	changes := &notification.Changes{}
 	if err := fn(a.store, a.audit, changes); err != nil {
+		a.store.idem = idem
 		a.store.slaRecords = slaRecords
 		a.store.tickets = tickets
 		a.store.replies = replies

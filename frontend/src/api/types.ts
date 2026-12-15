@@ -758,6 +758,31 @@ export interface WebhookDeliveryRecord {
 
 export type WebhookDropReason = 'disabled' | 'unsubscribed' | 'url_changed' | 'filter' | 'paused' | 'unbuildable'
 
+// A line a Slack, Teams or Discord message may carry (#697). The server owns the
+// list (GET /admin/webhooks/message-fields); this only names the strings.
+export type WebhookMessageField = 'classification' | 'holder' | 'priority' | 'status' | 'changes' | 'reply'
+
+// What one event's message carries besides its fixed first line and link:
+// whether the subject sits on the first line, and the other lines in order.
+export interface WebhookMessageLayout {
+  subject: boolean
+  lines: WebhookMessageField[]
+}
+
+// An event name to its layout. An event with no entry is sent as the format's
+// default, so absent is the default and there is no stored copy of one.
+export type WebhookMessageLayouts = Partial<Record<string, WebhookMessageLayout>>
+
+// The catalogue: every line a layout may name, and for each webhook event the
+// lines it offers and the layout each chat format sends for it by default.
+export interface WebhookMessageFields {
+  fields: { key: WebhookMessageField; label: string }[]
+  events: Record<string, {
+    offered: WebhookMessageField[]
+    defaults: Record<'slack' | 'teams' | 'discord', WebhookMessageLayout>
+  }>
+}
+
 export interface WebhookConfig {
   id: string
   /** The address, for a signed-in session only: for Slack, Teams and Discord it
@@ -769,6 +794,9 @@ export interface WebhookConfig {
   // Optional only because fixtures written before #413 omit it; the server
   // always sends it.
   filter?: WebhookFilter
+  // Per-event message layouts (#697). Optional only because fixtures written
+  // before it omit it; the server always sends it ({} for none).
+  message_layouts?: WebhookMessageLayouts
   // No `secret`: it is write-only. The API accepts one on create and update
   // and never returns it, so a client has nothing to show or prefill.
   enabled: boolean
@@ -812,6 +840,13 @@ export interface FieldDef {
   // area). Every route that returns a definition sends it, so a form can set
   // maxlength.
   effective_max_length?: number
+  // The field and every value it holds are kept from everyone but staff and
+  // administrators (#603). Sent only when true, and never to a requester, who is
+  // not given a staff-only field at all.
+  staff_only?: boolean
+  // Staff change a value until its ticket is first resolved, administrators only
+  // from then on (#603). Staff and administrators only; sent only when true.
+  locked_once_resolved?: boolean
   // How many places the field is attached to. GET /admin/custom-fields only:
   // a POST or PATCH response does not carry it.
   place_count?: number
@@ -839,6 +874,9 @@ export interface FieldPlacement {
   // Offered on the public guest form (#627). Meaningful on a category's own
   // attachment only.
   visible_to_guests?: boolean
+  // A ticket filed under this place cannot be resolved while the field holds no
+  // value (#603). The place's own setting.
+  required_to_resolve?: boolean
   category: PlacementNode
   type: PlacementNode | null
   item: PlacementNode | null
@@ -862,6 +900,9 @@ export interface Assignment {
   // Offered on the public guest form (#627). Off unless an administrator turns
   // it on, and only a category's own attachment can be.
   visible_to_guests?: boolean
+  // A ticket filed under this place cannot be resolved while the field holds no
+  // value (#603). Sent to staff and administrators, never to a requester.
+  required_to_resolve?: boolean
 }
 
 // A custom field as the public guest form is told about it, from
@@ -891,6 +932,11 @@ export interface TicketFieldValue {
   retired_options?: string[]
   // The longest value the server accepts for the field, in characters.
   effective_max_length?: number
+  // The value's field is staff only (#603). Staff and administrators only; true
+  // or absent.
+  staff_only?: boolean
+  // The value's field is locked once resolved (#603). Staff and administrators only.
+  locked_once_resolved?: boolean
   updated_at?: string
 }
 

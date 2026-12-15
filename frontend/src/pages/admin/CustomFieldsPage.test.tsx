@@ -991,7 +991,7 @@ describe('Where it appears', () => {
   it('toggling Required patches the node route for a type', async () => {
     const { server, row } = await openDept()
     const line = within(row).getByText('Network › VPN').closest('li') as HTMLElement
-    await userEvent.click(within(line).getByRole('checkbox', { name: /Required/ }))
+    await userEvent.click(within(line).getByRole('checkbox', { name: /^Required at / }))
     await waitFor(() =>
       expect(server.patch).toHaveBeenCalledWith('/admin/categories/c-2/types/t-2/fields/a-2', { required_on_new: true }),
     )
@@ -1033,7 +1033,7 @@ describe('Where it appears', () => {
     renderWithQuery(<CustomFieldsPage />)
     await userEvent.click(await rowButton('Asset Tag'))
     const line = (await screen.findByText('Hardware')).closest('li') as HTMLElement
-    expect((within(line).getByRole('checkbox', { name: /Required/ }) as HTMLInputElement).disabled).toBe(true)
+    expect((within(line).getByRole('checkbox', { name: /^Required at / }) as HTMLInputElement).disabled).toBe(true)
     expect((within(line).getByRole('checkbox', { name: /Show on new-ticket form/ }) as HTMLInputElement).checked).toBe(false)
   })
 

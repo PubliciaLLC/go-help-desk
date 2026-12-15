@@ -3,7 +3,7 @@ title: Dashboard
 type: chapter
 area: features
 owner_area: backend
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
@@ -30,6 +30,10 @@ migrations: ["000068"]
 openapi_tags: [Tickets]
 aliases: [dashboard, queue strip, needs attention, volume trend, health card]
 ---
+
+
+> [!warning] Stale: `Filter.CopiesOn` was replaced by `Filter.Copies` and `ListCopiedTicketIDs` takes a `guest_tickets` argument; rules 21 and the settings bullet name the old field. Change: the copy-access-honours-guest-position fix (branch fix/copy-access-honours-guest-cc-off). Re-check against the code before relying on it.
+
 # Dashboard
 
 The dashboard is the page a signed-in person lands on (`/dashboard`). Above the status cards it shows a **queue strip** of counts. For staff and administrators it adds a **needs-attention list** of up to five tickets and a **30-day volume trend**. For administrators it adds a **health card**. The strip, the list and the trend come from one endpoint, `GET /api/v1/dashboard`. Every count and every attention row is computed through the same visibility, queue and SQL `WHERE` as `GET /tickets`; the trend runs its own query, which carries a copy of the list's visibility block. So the dashboard has no second definition of who may see what. The health card is frontend only. A requester's dashboard counts only the tickets they reported: a ticket they are copied on is never in it (see [[copy-recipients]]).

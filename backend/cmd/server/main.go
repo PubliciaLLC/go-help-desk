@@ -639,6 +639,9 @@ func run() error {
 				} else if n > 0 {
 					slog.InfoContext(sweepCtx, "swept expired guest tokens", "count", n)
 				}
+				// Also before the session sweep, for the same reason: its failure
+				// continues the loop.
+				sweepIdempotencyKeys(sweepCtx, slog.Default(), ticketSvc.SweepExpiredIdempotencyKeys)
 				n, err := sessionStore.DeleteExpired(sweepCtx)
 				if err != nil {
 					slog.WarnContext(sweepCtx, "sweeping expired sessions failed", "error", err)

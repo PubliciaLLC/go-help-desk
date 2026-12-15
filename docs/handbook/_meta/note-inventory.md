@@ -52,8 +52,8 @@ Review records are not kept in the repository; the pull request body holds them 
 | moc-rebuild | 99-rebuild | home | A1; L1 | Opus | moc | draft |
 | glossary |  | moc-overview | A4 | Haiku | glossary | draft |
 | product-and-scope | 00-overview | moc-overview | B3 | Opus | note | draft |
-| personas-and-roles | 00-overview | moc-overview | B3 | Opus | note | draft |
-| system-context | 10-architecture | moc-architecture | B1 | Opus | note | draft |
+| personas-and-roles | 00-overview | moc-overview | B3 | Opus | note | stale |
+| system-context | 10-architecture | moc-architecture | B1 | Opus | note | stale |
 | runtime-and-processes | 10-architecture | moc-architecture | B1 | Opus | note | draft |
 | request-lifecycle | 10-architecture | moc-architecture | B1 | Opus | note | draft |
 | layering-and-dependencies | 10-architecture | moc-architecture | B1 | Opus | note | draft |
@@ -73,7 +73,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | data-custom-fields | 20-data-model | moc-data-model | C5 | Haiku | table-group | draft |
 | data-attachments | 20-data-model | moc-data-model | C5 | Haiku | table-group | draft |
 | data-sla | 20-data-model | moc-data-model | C6 | Haiku | table-group | draft |
-| data-notifications | 20-data-model | moc-data-model | C6 | Haiku | table-group | draft |
+| data-notifications | 20-data-model | moc-data-model | C6 | Haiku | table-group | stale |
 | data-audit | 20-data-model | moc-data-model | C7 | Haiku | table-group | draft |
 | data-instance-and-misc | 20-data-model | moc-data-model | C7 | Haiku | table-group | draft |
 | settings-keys | 20-data-model | moc-data-model | C8 | Haiku | note | draft |
@@ -81,12 +81,12 @@ Review records are not kept in the repository; the pull request body holds them 
 | cti-classification | 30-features/tickets | moc-features | D1 | Haiku | chapter | reviewed |
 | cti-linked-groups | 30-features/catalogue | moc-features | D2 | Haiku | chapter | draft |
 | groups-and-scope | 30-features/catalogue | moc-features | D2 | Haiku | chapter | draft |
-| ticket-model-and-statuses | 30-features/tickets | moc-features | D3 | Haiku | chapter | reviewed |
-| ticket-lifecycle | 30-features/tickets | moc-features | D4 | Haiku (Opus outline) | chapter | draft |
-| follow-ups-and-linked-tickets | 30-features/tickets | moc-features | D5 | Haiku | chapter | draft |
-| requester-view-and-visibility | 30-features/tickets | moc-features | D6 | Haiku | chapter | draft |
-| ticket-submission-by-role | 30-features/tickets | moc-features | D7 | Haiku | chapter | draft |
-| copy-recipients | 30-features/tickets | moc-features | WP3 | Haiku | chapter | draft |
+| ticket-model-and-statuses | 30-features/tickets | moc-features | D3 | Haiku | chapter | stale |
+| ticket-lifecycle | 30-features/tickets | moc-features | D4 | Haiku (Opus outline) | chapter | stale |
+| follow-ups-and-linked-tickets | 30-features/tickets | moc-features | D5 | Haiku | chapter | stale |
+| requester-view-and-visibility | 30-features/tickets | moc-features | D6 | Haiku | chapter | stale |
+| ticket-submission-by-role | 30-features/tickets | moc-features | D7 | Haiku | chapter | stale |
+| copy-recipients | 30-features/tickets | moc-features | WP3 | Haiku | chapter | stale |
 | text-formatting | 30-features/tickets | moc-features | D7 | Haiku | chapter | reviewed |
 | followers-and-activity | 30-features/tickets | moc-features | D8 | Haiku | chapter | draft |
 | tags | 30-features/tickets | moc-features | D8 | Haiku | chapter | draft |
@@ -96,7 +96,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | sla-tracking | 30-features/sla | moc-features | D11 | Haiku | chapter | draft |
 | notifications-and-email | 30-features/messaging | moc-features | D12 | Haiku | chapter | draft |
 | email-templates | 30-features/messaging | moc-features | D12 | Haiku | chapter | draft |
-| webhooks | 30-features/messaging | moc-features | D13 | Haiku | chapter | draft |
+| webhooks | 30-features/messaging | moc-features | D13 | Haiku | chapter | stale |
 | canned-responses | 30-features/messaging | moc-features | D14 | Haiku | chapter | draft |
 | plugins-stub | 30-features/platform | moc-features | D14 | Haiku | chapter | draft |
 | attachment-upload-and-storage | 30-features/attachments | moc-features | D15 | Haiku | chapter | draft |
@@ -115,11 +115,11 @@ Review records are not kept in the repository; the pull request body holds them 
 | users-and-user-management | 30-features/identity | moc-features | D20 | Haiku | chapter | draft |
 | api-keys | 30-features/machine | moc-features | D21 | Haiku | chapter | draft |
 | oauth-clients-and-service-users | 30-features/machine | moc-features | D21 | Haiku | chapter | draft |
-| mcp-server | 30-features/machine | moc-features | D22 | Haiku | chapter | draft |
+| mcp-server | 30-features/machine | moc-features | D22 | Haiku | chapter | stale |
 | mcp-connections | 30-features/machine | moc-features | D23 | Haiku (Opus outline) | chapter | draft |
-| viewer-layer | 30-features/authz | moc-features | D24 | Opus | chapter | draft |
-| capability-table | 30-features/authz | moc-features | D24 | Opus | chapter | draft |
-| parity-matrix | 30-features/authz | moc-features | D25 | Haiku | chapter | draft |
+| viewer-layer | 30-features/authz | moc-features | D24 | Opus | chapter | stale |
+| capability-table | 30-features/authz | moc-features | D24 | Opus | chapter | stale |
+| parity-matrix | 30-features/authz | moc-features | D25 | Haiku | chapter | stale |
 | rate-limits | 30-features/platform | moc-features | D25 | Haiku | chapter | draft |
 | audit | 30-features/platform | moc-features | D26 | Haiku | chapter | draft |
 | settings | 30-features/platform | moc-features | D27 | Haiku | chapter | draft |
@@ -128,10 +128,10 @@ Review records are not kept in the repository; the pull request body holds them 
 | update-check | 30-features/platform | moc-features | D27 | Haiku | chapter | draft |
 | branding-and-site-icon | 30-features/platform | moc-features | D28 | Haiku | chapter | draft |
 | appearance-dark-mode | 30-features/platform | moc-features | D28 | Haiku | chapter | draft |
-| dashboard | 30-features/insight | moc-features | D29 | Haiku | chapter | draft |
+| dashboard | 30-features/insight | moc-features | D29 | Haiku | chapter | stale |
 | kpi-reports | 30-features/insight | moc-features | D29 | Haiku | chapter | draft |
-| guest-access | 30-features/guest | moc-features | D30 | Haiku | chapter | draft |
-| threat-model | 40-security | moc-security | B3 | Opus | note | draft |
+| guest-access | 30-features/guest | moc-features | D30 | Haiku | chapter | stale |
+| threat-model | 40-security | moc-security | B3 | Opus | note | stale |
 | authn-overview | 40-security | moc-security | B3 | Opus | note | draft |
 | accepted-risks | 40-security | moc-security | B3; E3 | Opus; Haiku | note | draft |
 | request-policy | 40-security | moc-security | E1 | Haiku | note | draft |
@@ -142,9 +142,9 @@ Review records are not kept in the repository; the pull request body holds them 
 | ssrf-and-outbound | 40-security | moc-security | E2 | Haiku | note | draft |
 | secrets-and-crypto | 40-security | moc-security | E3 | Haiku (Opus review) | note | draft |
 | api-conventions | 50-api | moc-api | F1 | Haiku | note | draft |
-| error-codes | 50-api | moc-api | F1 | Haiku | note | draft |
-| auth-methods-and-scopes | 50-api | moc-api | F2 | Haiku | note | draft |
-| route-map | 50-api | moc-api | F2 | Haiku | note | draft |
+| error-codes | 50-api | moc-api | F1 | Haiku | note | stale |
+| auth-methods-and-scopes | 50-api | moc-api | F2 | Haiku | note | stale |
+| route-map | 50-api | moc-api | F2 | Haiku | note | stale |
 | mcp-tools | 50-api | moc-api | F3 | Haiku | note | draft |
 | oauth-and-well-known | 50-api | moc-api | F3 | Haiku | note | draft |
 | webhook-payloads | 50-api | moc-api | F3 | Haiku | note | draft |
@@ -154,7 +154,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | state-stores | 60-frontend | moc-frontend | G1 | Haiku | note | draft |
 | theme-and-no-flash | 60-frontend | moc-frontend | G2 | Haiku | note | draft |
 | markdown-pipeline | 60-frontend | moc-frontend | G2 | Haiku | note | draft |
-| settings-shell-and-drafts | 60-frontend | moc-frontend | G2 | Haiku | note | draft |
+| settings-shell-and-drafts | 60-frontend | moc-frontend | G2 | Haiku | note | stale |
 | ui-components | 60-frontend | moc-frontend | G3 | Haiku | note | draft |
 | small-screens | 60-frontend | moc-frontend | G3 | Haiku | note | draft |
 | accessibility | 60-frontend | moc-frontend | G3 | Haiku | note | draft |
@@ -168,7 +168,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | website-and-openapi-sync | 70-operations | moc-operations | H3 | Haiku | note | draft |
 | testing-strategy | 80-testing | moc-testing | I1 | Haiku | note | draft |
 | backend-integration-tests | 80-testing | moc-testing | I1 | Haiku | note | draft |
-| parity-harness | 80-testing | moc-testing | I1 | Haiku | note | draft |
+| parity-harness | 80-testing | moc-testing | I1 | Haiku | note | stale |
 | test-guards | 80-testing | moc-testing | I1 | Haiku | note | draft |
 | frontend-unit-tests | 80-testing | moc-testing | I2 | Haiku | note | draft |
 | end-to-end-and-csp-tests | 80-testing | moc-testing | I2 | Haiku | note | draft |
@@ -178,11 +178,11 @@ Review records are not kept in the repository; the pull request body holds them 
 | pkg-audit | 90-code-map/backend | moc-code-map | J1 | Haiku | package | draft |
 | pkg-auth | 90-code-map/backend | moc-code-map | J1 | Haiku | package | draft |
 | pkg-cannedresponse | 90-code-map/backend | moc-code-map | J1 | Haiku | package | draft |
-| pkg-capability | 90-code-map/backend | moc-code-map | J2 | Haiku | package | draft |
+| pkg-capability | 90-code-map/backend | moc-code-map | J2 | Haiku | package | stale |
 | pkg-catalogue | 90-code-map/backend | moc-code-map | J2 | Haiku | package | draft |
 | pkg-category | 90-code-map/backend | moc-code-map | J2 | Haiku | package | draft |
 | pkg-connection | 90-code-map/backend | moc-code-map | J2 | Haiku | package | draft |
-| pkg-customfield | 90-code-map/backend | moc-code-map | J2 | Haiku | package | draft |
+| pkg-customfield | 90-code-map/backend | moc-code-map | J2 | Haiku | package | stale |
 | pkg-dashboard | 90-code-map/backend | moc-code-map | J3 | Haiku | package | draft |
 | pkg-emailtemplate | 90-code-map/backend | moc-code-map | J3 | Haiku | package | draft |
 | pkg-group | 90-code-map/backend | moc-code-map | J3 | Haiku | package | draft |
@@ -194,9 +194,9 @@ Review records are not kept in the repository; the pull request body holds them 
 | pkg-siteicon | 90-code-map/backend | moc-code-map | J4 | Haiku | package | draft |
 | pkg-sla | 90-code-map/backend | moc-code-map | J4 | Haiku | package | draft |
 | pkg-tag | 90-code-map/backend | moc-code-map | J5 | Haiku | package | draft |
-| pkg-ticket | 90-code-map/backend | moc-code-map | J5 | Haiku | package | draft |
+| pkg-ticket | 90-code-map/backend | moc-code-map | J5 | Haiku | package | stale |
 | pkg-user | 90-code-map/backend | moc-code-map | J5 | Haiku | package | draft |
-| pkg-viewer | 90-code-map/backend | moc-code-map | J5 | Haiku | package | draft |
+| pkg-viewer | 90-code-map/backend | moc-code-map | J5 | Haiku | package | stale |
 | pkg-webauthn | 90-code-map/backend | moc-code-map | J5 | Haiku | package | draft |
 | pkg-antivirus | 90-code-map/backend | moc-code-map | J6 | Haiku | package | draft |
 | pkg-apierr | 90-code-map/backend | moc-code-map | J6 | Haiku | package | draft |
@@ -210,7 +210,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | pkg-ratelimit | 90-code-map/backend | moc-code-map | J7 | Haiku | package | draft |
 | pkg-reputation | 90-code-map/backend | moc-code-map | J7 | Haiku | package | draft |
 | pkg-safehttp | 90-code-map/backend | moc-code-map | J7 | Haiku | package | draft |
-| pkg-server | 90-code-map/backend | moc-code-map | J8 | Haiku | package | draft |
+| pkg-server | 90-code-map/backend | moc-code-map | J8 | Haiku | package | stale |
 | pkg-notify | 90-code-map/backend | moc-code-map | J8 | Haiku | package | draft |
 | pkg-testutil | 90-code-map/backend | moc-code-map | J8 | Haiku | package | draft |
 | pkg-ui | 90-code-map/backend | moc-code-map | J8 | Haiku | package | draft |
@@ -238,7 +238,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | adr-0014-fail-closed-defaults | 95-decisions | moc-decisions | K2 | Haiku | adr | draft |
 | adr-0015-capability-table | 95-decisions | moc-decisions | K2 | Haiku | adr | draft |
 | adr-0016-parity-matrix-contract | 95-decisions | moc-decisions | K2 | Haiku | adr | draft |
-| adr-0017-route-policy-table | 95-decisions | moc-decisions | K2 | Haiku | adr | draft |
+| adr-0017-route-policy-table | 95-decisions | moc-decisions | K2 | Haiku | adr | stale |
 | adr-0018-one-request-policy | 95-decisions | moc-decisions | K2 | Haiku | adr | draft |
 | adr-0019-settings-one-table | 95-decisions | moc-decisions | K2 | Haiku | adr | draft |
 | adr-0020-mcp-mirrors-the-person | 95-decisions | moc-decisions | K2 | Haiku | adr | draft |

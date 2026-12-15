@@ -3,7 +3,7 @@ title: Capability table
 type: chapter
 area: features
 owner_area: security
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
@@ -17,6 +17,9 @@ migrations: []
 openapi_tags: []
 aliases: [capability table, persona by capability, capabilities]
 ---
+
+> [!warning] Stale: the `RouteCaps` and `routePolicy` route counts predate the new route `GET /api/v1/admin/webhooks/message-fields` (`webhooks:read`; now 220 routes, 273 keys). Change: the webhook message layouts feature (#697), branch feat/697-layout-ui. Re-check against the code before relying on it.
+
 # Capability table
 
 The capability table is the one statement of what each kind of caller may do. It is Go data in

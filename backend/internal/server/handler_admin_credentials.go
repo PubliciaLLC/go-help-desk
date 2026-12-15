@@ -892,6 +892,76 @@ func (s *Server) checkFilter(w http.ResponseWriter, ctx context.Context, raw jso
 	return f, true
 }
 
+// checkMessageLayouts decodes and validates a hook's message layouts (#697). It
+// writes the refusal and returns false when they are not acceptable. null and {}
+// give nil, which clears them. Strict like the filter: a key the server does not
+// know would otherwise be ignored and the administrator would think it worked.
+func checkMessageLayouts(w http.ResponseWriter, raw json.RawMessage) (notification.MessageLayouts, bool) {
+	refuse := func(msg string) (notification.MessageLayouts, bool) {
+		Error(w, http.StatusBadRequest, "invalid_message_layout", msg)
+		return nil, false
+	}
+	var perEvent map[notification.EventType]json.RawMessage
+	if err := json.Unmarshal(raw, &perEvent); err != nil {
+		return refuse(`message_layouts must be an object that maps an event name to {"subject": true or false, "lines": [...]}`)
+	}
+	out := make(notification.MessageLayouts, len(perEvent))
+	for e, v := range perEvent {
+		var l notification.MessageLayout
+		dec := json.NewDecoder(bytes.NewReader(v))
+		dec.DisallowUnknownFields()
+		if string(v) == "null" || dec.Decode(&l) != nil {
+			return refuse(fmt.Sprintf(`message layout for %q must be {"subject": true or false, "lines": ["classification", ...]}`, e))
+		}
+		out[e] = l
+	}
+	if err := out.Validate(); err != nil {
+		return refuse(err.Error())
+	}
+	if len(out) == 0 {
+		return nil, true
+	}
+	return out, true
+}
+
+// messageFieldLabels are the names the admin page shows for each field.
+var messageFieldLabels = map[notification.MessageField]string{
+	notification.FieldClassification: "Category, type and item",
+	notification.FieldHolder:         "Group and assignee",
+	notification.FieldPriority:       "Priority",
+	notification.FieldStatus:         "Status",
+	notification.FieldChanges:        "Other changes",
+	notification.FieldReply:          "Reply text",
+}
+
+// handleListMessageFields answers what a message layout may hold, so the page
+// keeps no second copy: the fields in catalogue order, and for each webhook
+// event the fields it offers and each chat format's default layout. Static, and
+// readable by whoever may list webhooks.
+func (s *Server) handleListMessageFields(w http.ResponseWriter, r *http.Request) {
+	type field struct {
+		Key   notification.MessageField `json:"key"`
+		Label string                    `json:"label"`
+	}
+	type eventView struct {
+		Offered  []notification.MessageField                  `json:"offered"`
+		Defaults map[notify.Format]notification.MessageLayout `json:"defaults"`
+	}
+	fields := make([]field, 0, len(notification.CatalogueFields()))
+	for _, f := range notification.CatalogueFields() {
+		fields = append(fields, field{Key: f, Label: messageFieldLabels[f]})
+	}
+	events := make(map[notification.EventType]eventView, len(notification.WebhookEvents))
+	for _, e := range notification.WebhookEvents {
+		v := eventView{Offered: notification.OfferedFields(e), Defaults: map[notify.Format]notification.MessageLayout{}}
+		for _, f := range []notify.Format{notify.FormatSlack, notify.FormatTeams, notify.FormatDiscord} {
+			v.Defaults[f] = notify.DefaultLayout(f, e)
+		}
+		events[e] = v
+	}
+	JSON(w, http.StatusOK, map[string]any{"fields": fields, "events": events})
+}
+
 func (s *Server) handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 	// A hook is a standing channel that sends ticket data out and outlives the
 	// session or key that made it, so only a person makes one, and one who has
@@ -909,6 +979,8 @@ func (s *Server) handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 		PayloadFormat string          `json:"payload_format"`
 		Enabled       *bool           `json:"enabled"`
 		Filter        json.RawMessage `json:"filter"`
+		// MessageLayouts: absent, null and {} all mean the format's defaults.
+		MessageLayouts json.RawMessage `json:"message_layouts"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -946,6 +1018,14 @@ func (s *Server) handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 		}
 		filter = f
 	}
+	var layouts notification.MessageLayouts
+	if len(body.MessageLayouts) > 0 {
+		l, ok := checkMessageLayouts(w, body.MessageLayouts)
+		if !ok {
+			return
+		}
+		layouts = l
+	}
 	// Omitted means enabled, which is what create always did. An explicit
 	// false lets an operator save a hook before its receiver is ready.
 	enabled := true
@@ -955,14 +1035,15 @@ func (s *Server) handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 	wh := authstore.WebhookConfig{
 		// No APIKeyID: only a session reaches here, and a hook made in a
 		// session is tied to no key.
-		ID:            uuid.New(),
-		URL:           body.URL,
-		Events:        body.Events,
-		Secret:        body.Secret,
-		Enabled:       enabled,
-		CreatedAt:     time.Now(),
-		PayloadFormat: payloadFormat,
-		Filter:        filter,
+		ID:             uuid.New(),
+		URL:            body.URL,
+		Events:         body.Events,
+		Secret:         body.Secret,
+		Enabled:        enabled,
+		CreatedAt:      time.Now(),
+		PayloadFormat:  payloadFormat,
+		Filter:         filter,
+		MessageLayouts: layouts,
 	}
 	if err := s.authStore.CreateWebhookAudited(r.Context(), wh, webhookCreatedEntry(authmw.GetActor(r).UserID, wh)); err != nil {
 		handleError(w, err)
@@ -981,6 +1062,8 @@ type webhookPatch struct {
 	enabled       *bool
 	payloadFormat *string
 	filter        *notification.WebhookFilter
+	// messageLayouts replaces the whole map; a pointer to nil clears it.
+	messageLayouts *notification.MessageLayouts
 }
 
 // errNeedsProof is what applyTo answers when the edit would change the address
@@ -1044,6 +1127,11 @@ func (p webhookPatch) applyTo(before authstore.WebhookConfig, fresh bool) (auths
 	if p.filter != nil {
 		after.Filter = *p.filter
 	}
+	// No proof for a layout, whatever it says: it opens no destination.
+	if p.messageLayouts != nil {
+		after.MessageLayouts = *p.messageLayouts
+		after.LayoutsUnreadable = false
+	}
 	return after, nil
 }
 
@@ -1090,6 +1178,8 @@ func (s *Server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 		Enabled       *bool           `json:"enabled"`
 		PayloadFormat *string         `json:"payload_format"`
 		Filter        json.RawMessage `json:"filter"`
+		// MessageLayouts: absent keeps, null or {} clears, an object replaces.
+		MessageLayouts json.RawMessage `json:"message_layouts"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -1152,6 +1242,15 @@ func (s *Server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		patch.filter = &f
+	}
+	if len(body.MessageLayouts) > 0 {
+		// Validated only when sent, like the filter. An object replaces the
+		// whole map, so an event it leaves out returns to its default.
+		l, ok := checkMessageLayouts(w, body.MessageLayouts)
+		if !ok {
+			return
+		}
+		patch.messageLayouts = &l
 	}
 	actor := authmw.GetActor(r)
 	fresh := authmw.RecentAuth(actor, time.Now())

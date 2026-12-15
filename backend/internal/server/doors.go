@@ -30,7 +30,11 @@ import (
 //
 //  1. ticket.ShapeCreate: may this caller file, what of the request may be
 //     applied, how it arrived;
-//  2. a user behind the credential (the answer says who filed the ticket);
+//  2. a user behind the credential (the answer says who filed the ticket), and
+//     then the Idempotency-Key, when the request carries one: a key that was
+//     used for this request answers with the ticket it made (a replay, which
+//     spends nothing below), a key used for another request is refused, and a
+//     new one is claimed in the create's own transaction;
 //  3. the classification (category, type, item) and then the custom field
 //     check, so a refusal spends no tracking number and no unit of an
 //     on-behalf budget, and the first never depends on the second;
@@ -56,6 +60,21 @@ func (s *Server) CreateTicket(ctx context.Context, v viewer.Viewer, req ticket.C
 	}
 	r := shaped.Request
 
+	// The lookup comes before everything that spends a budget or reads a setting:
+	// a replay is a request that makes nothing, so it takes no on-behalf unit and
+	// no copy unit.
+	var claim *ticket.IdempotencyClaim
+	if r.Key != nil {
+		rec, found, err := s.lookupKey(ctx, v.UserID, *r.Key)
+		if err != nil {
+			return ticket.CreatedTicket{}, err
+		}
+		if found {
+			return s.replayCreate(ctx, v, rec)
+		}
+		claim = &ticket.IdempotencyClaim{UserID: v.UserID, RequestKey: *r.Key}
+	}
+
 	in := ticket.CreateInput{
 		Subject:           r.Subject,
 		Description:       r.Description,
@@ -70,6 +89,7 @@ func (s *Server) CreateTicket(ctx context.Context, v viewer.Viewer, req ticket.C
 		CCStaff:           v.IsStaff(),
 		CCs:               r.CCs,
 		CCCanReply:        r.CCCanReply != nil && *r.CCCanReply,
+		Claim:             claim,
 	}
 	if in.Priority == "" {
 		in.Priority = ticket.PriorityMedium
@@ -104,6 +124,18 @@ func (s *Server) CreateTicket(ctx context.Context, v viewer.Viewer, req ticket.C
 
 	t, err := s.tickets.Create(ctx, in)
 	if err != nil {
+		// Another request took the key between the lookup and the claim (or was
+		// still running when this one claimed): what it made is the answer, or
+		// the key was its for another request.
+		if errors.Is(err, ticket.ErrIdempotencyKeyTaken) {
+			rec, found, lerr := s.lookupKey(ctx, v.UserID, *r.Key)
+			if lerr != nil {
+				return ticket.CreatedTicket{}, lerr
+			}
+			if found {
+				return s.replayCreate(ctx, v, rec)
+			}
+		}
 		return ticket.CreatedTicket{}, err
 	}
 
@@ -145,7 +177,10 @@ var _ ticket.CreateDoor = (*Server)(nil).CreateTicket
 //     copy cannot write as staff whichever surface handed the door the viewer.
 //     A no-op for every other persona;
 //  3. ticket.ShapeReply: may this caller reply, say it internally or silently,
-//     and has it said anything;
+//     and has it said anything, and then the Idempotency-Key, when the request
+//     carries one, as the create door treats it (a replay, a refusal or a claim
+//     in the reply's transaction); it comes before the copy row's hourly charge,
+//     so a replay spends none;
 //  4. for a signed-in copy recipient (not staff): the body rules
 //     (ticket.CheckReplyText), then the copy row's hourly charge (cc-reply). A
 //     refused body or a read-only copy spends nothing, and nothing is stored;
@@ -171,6 +206,19 @@ func (s *Server) AddReply(ctx context.Context, v viewer.Viewer, t ticket.Ticket,
 	shaped, err := ticket.ShapeReply(v, req)
 	if err != nil {
 		return ticket.ReplyResult{}, err
+	}
+	// A credential with no user behind it is refused below, with the answer it
+	// always had; the key is looked at only for a caller with an account.
+	var claim *ticket.IdempotencyClaim
+	if k := shaped.Request.Key; k != nil && v.UserID != uuid.Nil {
+		rec, found, err := s.lookupKey(ctx, v.UserID, *k)
+		if err != nil {
+			return ticket.ReplyResult{}, err
+		}
+		if found {
+			return s.replayReply(ctx, v, t, rec)
+		}
+		claim = &ticket.IdempotencyClaim{UserID: v.UserID, RequestKey: *k}
 	}
 	// A signed-in copy's reply is charged the copy row's hour as its link's is
 	// (S1). It is charged after ShapeReply and the body rules, so a refused body
@@ -212,8 +260,19 @@ func (s *Server) AddReply(ctx context.Context, v viewer.Viewer, t ticket.Ticket,
 	if err != nil {
 		return ticket.ReplyResult{}, err
 	}
-	reply, err := s.tickets.AddReply(ctx, t.ID, r.Body, r.Format, r.Internal, shaped.Notify, reporterEmail, actor, reopenDays, reopenStatusID)
+	reply, err := s.tickets.AddReplyClaimed(ctx, claim, t.ID, r.Body, r.Format, r.Internal, shaped.Notify, reporterEmail, actor, reopenDays, reopenStatusID)
 	if err != nil {
+		// As in the create door: what the request that holds the key made is the
+		// answer.
+		if errors.Is(err, ticket.ErrIdempotencyKeyTaken) {
+			rec, found, lerr := s.lookupKey(ctx, v.UserID, *r.Key)
+			if lerr != nil {
+				return ticket.ReplyResult{}, lerr
+			}
+			if found {
+				return s.replayReply(ctx, v, t, rec)
+			}
+		}
 		return ticket.ReplyResult{}, err
 	}
 	// The list names the author; so does the reply it was just created as. A
@@ -227,6 +286,99 @@ func (s *Server) AddReply(ctx context.Context, v viewer.Viewer, t ticket.Ticket,
 
 // The door's guarantee as a surface takes it.
 var _ ticket.ReplyDoor = (*Server)(nil).AddReply
+
+// idempotentReplayedHeader is set, to "true", on the answer of a request that
+// the Idempotency-Key replayed. A first answer carries no such header.
+const idempotentReplayedHeader = "Idempotent-Replayed"
+
+// readIdempotencyKey reads the Idempotency-Key header of a create or a reply:
+// absent is "" with ok; exactly one value of 1 to 128 visible ASCII characters
+// is that value; anything else (empty, longer, another character, the header
+// sent twice) is answered 400 invalid_idempotency_key and ok is false. It runs
+// before the body is read.
+func readIdempotencyKey(w http.ResponseWriter, r *http.Request) (key string, ok bool) {
+	values := r.Header.Values("Idempotency-Key")
+	switch {
+	case len(values) == 0:
+		return "", true
+	case len(values) > 1 || !ticket.ValidIdempotencyKey(values[0]):
+		Error(w, http.StatusBadRequest, "invalid_idempotency_key", ticket.ErrInvalidIdempotencyKey.Error())
+		return "", false
+	}
+	return values[0], true
+}
+
+// idempotencyRequestKey is the RequestKey of a request that carried key, nil
+// when it carried none. request is what the handler decoded, hashed as JSON, so
+// the order and spacing the client wrote do not count.
+func idempotencyRequestKey(scope, key string, ticketID uuid.UUID, request any) (*ticket.RequestKey, error) {
+	if key == "" {
+		return nil, nil
+	}
+	rk, err := ticket.NewRequestKey(scope, key, ticketID, request)
+	if err != nil {
+		return nil, err
+	}
+	return &rk, nil
+}
+
+// lookupKey reads the claim of a request's Idempotency-Key for the account it
+// acts as. found with a nil error: an earlier request with this key made this
+// request's thing (the hash matches). found with ticket.ErrIdempotencyKeyReused:
+// the key was used for another request. Not found: the key is new.
+func (s *Server) lookupKey(ctx context.Context, account uuid.UUID, k ticket.RequestKey) (ticket.IdempotencyRecord, bool, error) {
+	rec, found, err := s.tickets.GetIdempotencyKey(ctx, account, k.Scope, k.Key)
+	if err != nil {
+		return ticket.IdempotencyRecord{}, false, fmt.Errorf("reading the idempotency key: %w", err)
+	}
+	if found && rec.Hash != k.Hash {
+		return ticket.IdempotencyRecord{}, true, ticket.ErrIdempotencyKeyReused
+	}
+	return rec, found, nil
+}
+
+// replayCreate answers a create with the ticket an earlier request with the same
+// key made, as it is now and shaped for the caller now. It writes, audits,
+// announces and mails nothing, and carries no warnings (they were the first
+// answer's). The caller must still be able to open the ticket: a replay does not
+// hand back what a GET would refuse, and a ticket that is gone is as not found.
+func (s *Server) replayCreate(ctx context.Context, v viewer.Viewer, rec ticket.IdempotencyRecord) (ticket.CreatedTicket, error) {
+	t, err := s.tickets.GetByID(ctx, rec.TicketID)
+	if err != nil {
+		return ticket.CreatedTicket{}, err
+	}
+	acc, err := s.tickets.Access(ctx, v, t)
+	if err != nil {
+		return ticket.CreatedTicket{}, err
+	}
+	if !acc.Open {
+		return ticket.CreatedTicket{}, ticketstore.TicketNotFoundError(t.ID.String())
+	}
+	shaped, err := ticket.FilterForViewer(v, t)
+	if err != nil {
+		return ticket.CreatedTicket{}, fmt.Errorf("shaping the replayed ticket: %w", err)
+	}
+	return ticket.CreatedTicket{Ticket: shaped, Replayed: true}, nil
+}
+
+// replayReply is replayCreate for a reply: the reply an earlier request with the
+// same key wrote, as it is now, shaped for the viewer (which is the one the
+// reply door shaped, a copy's included). A reply the viewer cannot hold (an
+// internal note, for somebody who may no longer read the notes) is not found.
+func (s *Server) replayReply(ctx context.Context, v viewer.Viewer, t ticket.Ticket, rec ticket.IdempotencyRecord) (ticket.ReplyResult, error) {
+	if rec.ReplyID == nil {
+		return ticket.ReplyResult{}, fmt.Errorf("the idempotency key of ticket %s holds no reply", rec.TicketID)
+	}
+	reply, err := s.tickets.GetReplyByID(ctx, *rec.ReplyID)
+	if err != nil {
+		return ticket.ReplyResult{}, err
+	}
+	out := ticket.ReplyFor(v, reply)
+	if reply.TicketID != t.ID || out == nil {
+		return ticket.ReplyResult{}, ticketstore.TicketNotFoundError(t.ID.String())
+	}
+	return ticket.ReplyResult{Reply: out, Replayed: true}, nil
+}
 
 // CreateFollowUp is the follow-up door: the way forward from the Closed ticket
 // orig, a new ticket that starts open and links back to the closed one (#349).
@@ -464,9 +616,11 @@ func (s *Server) ListTickets(ctx context.Context, v viewer.Viewer, q url.Values,
 	}
 
 	f.Visibility = ticket.TicketVisibility(v)
-	// The picker's copied arm is a requester's (design 2.8): with copies off, or
+	// The picker's copied arm is a requester's (design 2.8): with no reach, or
 	// for anybody else, relation answers the caller's own tickets.
-	f.CopiesOn = f.Visibility == ticket.VisibilityReporter && v.TicketCCEnabled
+	if f.Visibility == ticket.VisibilityReporter {
+		f.Copies = v.CopyReach
+	}
 	scope, err := ticket.ParseScope(q.Get("scope"), def)
 	if err != nil {
 		return ticket.Listing{}, err
@@ -632,6 +786,10 @@ func writeDoorError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, ErrNoUserIdentity):
 		Error(w, http.StatusForbidden, "user_identity_required", noUserIdentityMessage)
+	case errors.Is(err, ticket.ErrInvalidIdempotencyKey):
+		Error(w, http.StatusBadRequest, "invalid_idempotency_key", err.Error())
+	case errors.Is(err, ticket.ErrIdempotencyKeyReused):
+		Error(w, http.StatusUnprocessableEntity, "idempotency_key_reused", err.Error())
 	case errors.As(err, &onBehalf) && onBehalf.Status == http.StatusTooManyRequests:
 		tooManyAttempts(w, onBehalf.RetryAfter)
 	case errors.As(err, &onBehalf):

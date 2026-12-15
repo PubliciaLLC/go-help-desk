@@ -3,7 +3,7 @@ title: Webhooks
 type: chapter
 area: features
 owner_area: backend
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
@@ -19,6 +19,8 @@ code_sources:
   - backend/internal/domain/notification/codec.go
   - backend/internal/domain/notification/channels.go
   - backend/internal/domain/notification/webhook_filter.go
+  - backend/internal/domain/notification/message_layout.go
+  - backend/internal/server/notify/layout.go
   - backend/internal/database/authstore/authstore.go
   - backend/queries/auth.sql
   - backend/queries/webhook_deliveries.sql
@@ -32,15 +34,17 @@ design_sections:
   - "A credential's life follows its owner's (C-03, F5)"
   - "Credential Scopes"
   - "Secrets at rest (1.3.0)"
-migrations: ["000001", "000026", "000034", "000037", "000038", "000050", "000051"]
+migrations: ["000001", "000026", "000034", "000037", "000038", "000050", "000051", "000088"]
 openapi_tags: ["Admin: Webhooks"]
 aliases: [webhook, outgoing webhooks]
 ---
 # Webhooks
 
+> [!warning] Stale: the message layouts migration is now 000088 (first written as 000082, then 000088; 000088 is left unused), so any `000082` reference is out of date. Rule 68 also needs the F3 wording from the #697 review (the next save of the hook, not the next save that sends `message_layouts`) and the error-code catalogue misses `invalid_message_layout`.
+
 Webhooks send ticket events to an address the administrator chooses. An administrator creates a
 hook with a URL, a list of event names, an optional signing secret, a payload format and an
-optional ticket filter. Each change to a ticket that a hook subscribes to becomes one queued,
+optional ticket filter, and, for a Slack, Teams or Discord hook, a message layout for each event. Each change to a ticket that a hook subscribes to becomes one queued,
 retried delivery to that hook. The administrator sees each hook's recent deliveries and can send
 a past delivery again. The specification is in `docs/DESIGN.md`, sections "Notifications (v1)" and
 "Webhooks (C-08, DE-7, C-15)". This note states what the code does. DESIGN wins on conflict.
@@ -192,6 +196,12 @@ The signing secret at rest, the order of a PATCH, and the unqueued path:
 
     > [!question] No test pins this.
 
+64. A Slack, Teams or Discord hook may carry `message_layouts`: for each event, which lines its message has and in what order (rules 65 to 68). It is a field picker. The administrator writes no text, so the only untrusted input is the values, which are escaped as before. The first line (`[tracking number] headline`) and the closing ticket link are fixed. An event with no entry is sent as the format's default, which is the message as it was before layouts existed, byte for byte; the default is data (`DefaultLayout`), and a stored layout goes through the same renderer. Raw stays ids only and JIRA keeps its fixed keys: a layout stored on a hook of either is kept and does nothing. Pinned by `TestRender_StoredDefaultEqualsAbsent`, `TestWebhook_RawAndJiraIgnoreLayouts`, `TestChatGolden_EveryFormatEveryEvent`. (src: backend/internal/server/notify/format.go#bodyFor) (spec: DESIGN.md, section "Notifications (v1)")
+65. A layout is `{subject, lines}`. `subject` puts the subject on the first line (its own block in Teams). `lines` are drawn from `classification`, `holder`, `priority`, `status`, `changes` and `reply`, in the order given. `OfferedFields` is the ceiling: `status` only on `ticket.status_changed`, `ticket.resolved`, `ticket.closed` and `ticket.reopened`; `reply` only where a public reply can be announced and never on `ticket.created`; the rest on every webhook event. A line with nothing to say (no ticket state, no status kind among the hook's kinds, an internal note) is left out, not blank. No address, note text, description, attachment, custom field value, guest link or person's name other than the assignee has a field. Pinned by `TestOfferedFields_Matrix`, `TestOfferedFields_NeverOffersForbidden`, `TestRender_ReplyFieldNeverCarriesNote`, `TestRender_StatusLineKeepsTheStatusKindRule`. (src: backend/internal/server/notify/format.go#summarize) (spec: DESIGN.md, section "Notifications (v1)")
+66. `message_layouts` is checked only when sent. On create, absent, `null` and `{}` mean the defaults. On PATCH, absent keeps the stored layouts, `null` or `{}` clears them, and an object replaces the whole map, so an event it leaves out returns to its default. A key must be a webhook event, an entry may hold only `subject` and `lines`, a line must be offered for its event and may appear once. Anything else is `400 invalid_message_layout`, with a message naming the event and the field, and stores nothing. A layout for an event the hook does not list is accepted. Changing a layout never asks for a fresh proof, because it opens no destination; create and PATCH are still a signed-in person's only. Pinned by `TestAdminWebhook_PatchMessageLayouts_AbsentKeepsNullClearsObjectReplaces`, `TestAdminWebhook_InvalidMessageLayout400`, `TestAdminWebhook_MessageLayoutChangeNeedsNoProof`, `TestAdminWebhook_MachineCannotSetMessageLayouts`. (src: backend/internal/server/handler_admin_credentials.go#Server.handleUpdateWebhook) (spec: DESIGN.md, section "Notifications (v1)")
+67. The layout is read from the hook at every attempt, like the format, the events and the filter. Nothing a layout shows is stored in a row: `rowFor` does not depend on it. The classification and holder lines are made from the ids the row holds, and their names are read when the message is sent, and only when the layout in force for that event has one of those two lines (`needsNames`). A name read that fails sends the message without those lines and logs it. A redelivery rebuilds the message from the ticket as it is now and applies the layout in force when it is sent. Each attempt is signed over the bytes it sends. Pinned by `TestWebhook_LayoutReadAtEachAttempt`, `TestWebhook_NamesReadOnlyWhenLayoutNeedsThem`, `TestWebhook_NamesReadFailureSendsWithoutLines`, `TestRedeliver_AppliesLayoutAtReplaySend`, `TestWebhookSignatureV2_SignsRenderedLayoutBody`, `TestWebhookRow_LayoutAddsNothingToRow`. (src: backend/internal/server/notify/webhook.go#WebhookDispatcher.withPlacement) (spec: DESIGN.md, section "Notifications (v1)")
+68. A stored value that does not decode as layouts reads as none: the hook sends its default messages and each attempt logs a warning. The next save that sends `message_layouts` replaces it. Pinned by `TestAuthstore_UndecodableLayoutsReadAsDefault`. (src: backend/internal/database/authstore/authstore.go#Store.webhookFromRow) (spec: DESIGN.md, section "Notifications (v1)")
+
 ## Edge cases
 
 1. A 15-character secret made of two-byte characters (30 bytes) is refused, and a 16-character one is accepted. (test: backend/internal/server/handler_webhook_session_only_test.go#TestWebhook_SecretMinimum)
@@ -311,6 +321,7 @@ All paths are under `/api/v1`. Every operation is in the `Admin: Webhooks` tag.
 | Method | Path | OpenAPI operationId | Who may call (capability row and cell) |
 |---|---|---|---|
 | GET | `/admin/webhooks` | listWebhooks | Administrator session. An API key owned by an administrator with `webhooks:read` (sees `url_masked` only). (src: docs/api/openapi.yaml#listWebhooks) |
+| GET | `/admin/webhooks/message-fields` | listWebhookMessageFields | Administrator session, or an API key owned by an administrator with `webhooks:read`. What a layout may hold and each chat format's defaults; the same answer for every caller. |
 | POST | `/admin/webhooks` | createWebhook | Administrator session with a fresh proof. Keys refused (`session_required`). (src: docs/api/openapi.yaml#createWebhook) |
 | PATCH | `/admin/webhooks/{id}` | updateWebhook | Administrator session. A change of address or turning a hook on needs a fresh proof. Keys refused. (src: docs/api/openapi.yaml#updateWebhook) |
 | DELETE | `/admin/webhooks/{id}` | deleteWebhook | Administrator session, or an API key owned by an administrator with `webhooks:write`. (src: docs/api/openapi.yaml#deleteWebhook) |
@@ -323,10 +334,10 @@ An OAuth client reaches none of these routes: its service user is never an admin
 Responses and their codes (from the handlers):
 
 - Create answers `201` with the hook. Update answers `200` with the saved hook, re-read after the write. Delete and re-approve answer `204`. Redeliver answers `202`. The list of deliveries answers `200` with a JSON array, `[]` when there are none, newest first, and `404` for an unknown hook.
-- Refusals that the handler writes: `400` for `invalid_url`, `secret_too_short`, `missing_events`, `invalid_event_name`, `invalid_payload_format`, `invalid_filter`, `invalid_filter_priority`, `unknown_filter_category`, `unknown_filter_group`, `unknown_filter_type`, `unknown_filter_item`, `contradictory_filter`, `empty_inverted_filter` and `bad_request` (a malformed id). `403` for `session_required` and `reauth_required`. `404` for `not_found`. `409` for `webhook_secret_unreadable` and for the redelivery codes `webhook_disabled`, `webhook_paused`, `webhook_not_subscribed`, `webhook_filter_excludes` and `webhook_filter_unverifiable`. `500` for `internal_error` on a fault. `503` for `unavailable`.
+- Refusals that the handler writes: `400` for `invalid_url`, `secret_too_short`, `missing_events`, `invalid_event_name`, `invalid_payload_format`, `invalid_filter`, `invalid_filter_priority`, `unknown_filter_category`, `unknown_filter_group`, `unknown_filter_type`, `unknown_filter_item`, `contradictory_filter`, `empty_inverted_filter`, `invalid_message_layout` and `bad_request` (a malformed id). `403` for `session_required` and `reauth_required`. `404` for `not_found`. `409` for `webhook_secret_unreadable` and for the redelivery codes `webhook_disabled`, `webhook_paused`, `webhook_not_subscribed`, `webhook_filter_excludes` and `webhook_filter_unverifiable`. `500` for `internal_error` on a fault. `503` for `unavailable`.
 - The shared decoder adds `413`, `415` and `400 unknown_field` (see [[error-codes]]).
 
-Fields of a hook in a response: `id`, `url` (signed-in session only), `url_masked`, `events`, `enabled`, `created_at`, `payload_format`, `last_delivery` (null, or an object with `at`, `status` and `error`), `paused` (always present) and `paused_reason` (omitted when empty), and `filter`. The `filter` object always has `category_ids`, `priorities` and `group_ids`, each an array (`[]` when empty), and `invert`; it has `type_ids` and `item_ids` only when they are non-empty. The secret and the key link are never returned. (src: backend/internal/database/authstore/authstore.go#WebhookConfig) (src: backend/internal/domain/notification/webhook_filter.go#WebhookFilter.MarshalJSON)
+Fields of a hook in a response: `id`, `url` (signed-in session only), `url_masked`, `events`, `enabled`, `created_at`, `payload_format`, `last_delivery` (null, or an object with `at`, `status` and `error`), `paused` (always present) and `paused_reason` (omitted when empty), `filter` and `message_layouts` (always present, `{}` when none). The `filter` object always has `category_ids`, `priorities` and `group_ids`, each an array (`[]` when empty), and `invert`; it has `type_ids` and `item_ids` only when they are non-empty. The secret and the key link are never returned. (src: backend/internal/database/authstore/authstore.go#WebhookConfig) (src: backend/internal/domain/notification/webhook_filter.go#WebhookFilter.MarshalJSON)
 
 `url_masked` is `scheme://host[:port]`, followed by `/…` when the address has a path other than `/`, a query or a fragment. Userinfo is dropped. An address that does not parse into a scheme and a host gives `""`. (src: backend/internal/server/handler_admin_credentials.go#maskWebhookURL) (test: backend/internal/server/handler_webhook_mask_unit_test.go#TestMaskWebhookURL)
 
@@ -338,7 +349,7 @@ No MCP tool twins this feature: no file under `backend/internal/mcp` and no `mcp
 
 ### UI
 
-- `frontend/src/pages/admin/WebhooksPage.tsx`: Admin, Webhooks. Lists hooks with their last result, shows the paused badge with its reason and a Re-approve button for any paused hook, an Enable or Disable button, an Edit form, a Delete button and the delivery history with redeliver. The edit form sends the stored address, the format, the events, the filter when there is one to send, and a `secret` only when one is typed (a blank box leaves the stored secret as it is; the page cannot clear a secret, the API can, rule 14). The Disable and Enable button sends only `enabled`. Its data calls are in `frontend/src/api/admin.ts`.
+- `frontend/src/pages/admin/WebhooksPage.tsx`: Admin, Webhooks. Lists hooks with their last result, shows the paused badge with its reason and a Re-approve button for any paused hook, an Enable or Disable button, an Edit form, a Delete button and the delivery history with redeliver. For a Slack, Teams or Discord hook the form has a Message layout fieldset (`WebhookLayoutFields.tsx`): a row for each event the hook gets, Default until Customise copies the format's default from `GET /admin/webhooks/message-fields`, then a Subject switch and a checkbox with Move up and Move down for each offered line, and Reset to default; the list shows the count of custom layouts. Raw and Jira show one line saying layouts do not apply. The edit form sends the stored address, the format, the events, the filter when there is one to send, `message_layouts` (the whole map) when there is one to send or the edit has reset the last, and a `secret` only when one is typed (a blank box leaves the stored secret as it is; the page cannot clear a secret, the API can, rule 14). The Disable and Enable button sends only `enabled`. Its data calls are in `frontend/src/api/admin.ts`.
 
 ![Webhooks page: the new webhook form with URL, payload format, secret and event filters, above a list of three hooks and their last delivery](../../assets/screenshots/18-admin-webhooks.png)
 
@@ -366,7 +377,7 @@ Audit entries (entity `webhook`, written in the same transaction as the change; 
 
 (src: backend/internal/server/credentials_audit.go#webhookCreatedEntry) (src: backend/internal/server/credentials_audit.go#webhookUpdatedEntry) (src: backend/internal/server/credentials_audit.go#webhookDeletedEntry) (src: backend/internal/server/credentials_audit.go#webhookReapprovedEntry)
 
-The entry's state holds `url_host` (the host without port), `events` (the names joined with commas into one string), `enabled`, `payload_format`, `filter` (one string, `""` when there is no filter and it is not inverted) and `signed`. The re-approval entry adds `key_linked`: true when a key was tied to the hook before, false after. It is written whether or not the hook was made with a key. (src: backend/internal/server/credentials_audit.go#webhookState) (src: backend/internal/server/credentials_audit.go#webhookReapprovedEntry)
+The entry's state holds `url_host` (the host without port), `events` (the names joined with commas into one string), `enabled`, `payload_format`, `filter` (one string, `""` when there is no filter and it is not inverted), `message_layouts` (one string of event and field names, `ticket.created=subject|priority,holder;...`, present only while the hook has layouts and `""` on the side that has none when the other does) and `signed`. The re-approval entry adds `key_linked`: true when a key was tied to the hook before, false after. It is written whether or not the hook was made with a key. (src: backend/internal/server/credentials_audit.go#webhookState) (src: backend/internal/server/credentials_audit.go#webhookReapprovedEntry)
 
 Redelivery and delivery attempts write no audit entry. Delivery history is in `webhook_deliveries`.
 
@@ -386,6 +397,9 @@ Redelivery and delivery attempts write no audit entry. Delivery history is in `w
 - `backend/internal/server/handler_webhook_session_only_test.go#TestWebhook_CreateAsksForFreshProof`: a stale session cannot create; a fresh one can.
 - `backend/internal/server/handler_webhook_session_only_test.go#TestWebhook_URLChangeAsksForFreshProof`: which PATCHes need proof.
 - `backend/internal/server/handler_webhook_session_only_test.go#TestWebhook_SecretMinimum`: the 16-character floor, counted in characters, and clearing.
+- `backend/internal/server/handler_admin_webhook_layout_test.go#TestMessageFieldsCatalogue_ShapeAndCapability`: the catalogue's shape, its capability and its callers.
+- `backend/internal/server/handler_admin_webhook_layout_test.go#TestAdminWebhook_MessageLayoutChangeAudited`: the layout text in the audit entry.
+- `backend/internal/server/notify/layout_custom_test.go#TestRender_HostileValuesStayInert`: no value adds a line, a block, a mention or a link, in any layout.
 - `backend/internal/server/route_policy_test.go#TestRoutePolicy_EveryMachineRouteIsListed`: the scopes and step-up mark of every webhook route.
 - `backend/internal/server/handler_webhook_machine_direct_test.go#TestWebhookHandlers_RefuseAMachineWithoutTheRouter`: the handlers refuse a machine credential themselves.
 - `backend/internal/server/handler_webhook_key_pause_test.go#TestWebhookKeyPause_FailsClosedWhateverEndsTheKey`: revoked, expired, deleted and disabled owners all pause a hook.
@@ -419,7 +433,7 @@ No test pins the 10-second timeout value, and none pins the worker's settings in
 - [ ] C2 every route listed with operationId and capability cell (see REST).
 - [ ] C3 no MCP twin (stated).
 - [ ] C4 `BASE_URL`, `SESSION_SECRET` and `sla_alerts_enabled` linked.
-- [ ] C5 rules 1 to 63 and edge cases 1 to 40 numbered and cited.
+- [ ] C5 rules 1 to 68 and edge cases 1 to 40 numbered and cited.
 - [ ] C6 audit actions listed; no webhook events of its own.
 - [ ] C7 UI page named.
 - [ ] C8 pinning tests named.
