@@ -77,7 +77,7 @@ describe('posting a reply', () => {
     await user.click(screen.getByRole('button', { name: 'Save entry' }))
 
     await waitFor(() => expect(add).toHaveBeenCalled())
-    expect(add).toHaveBeenCalledWith('tkt-1', 'Swapped the switch', false, true)
+    expect(add).toHaveBeenCalledWith('tkt-1', 'Swapped the switch', false, true, expect.any(String))
   })
 
   it('surfaces a server error and keeps the draft', async () => {
@@ -118,7 +118,7 @@ describe('internal notes', () => {
     await user.click(screen.getByRole('button', { name: 'Save entry' }))
 
     await waitFor(() => expect(add).toHaveBeenCalled())
-    expect(add).toHaveBeenCalledWith('tkt-1', 'internal only', true, false)
+    expect(add).toHaveBeenCalledWith('tkt-1', 'internal only', true, false, expect.any(String))
   })
 
   it('restores the customer email when Internal is unticked', async () => {

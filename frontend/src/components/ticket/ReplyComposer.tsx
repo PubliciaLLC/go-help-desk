@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { addReply, uploadAttachment, listTicketCannedResponses } from '@/api/tickets'
 import { getMe } from '@/api/auth'
 import { extractError } from '@/api/client'
+import { saveError, useIdempotencyKey } from '@/lib/idempotencyKey'
 import { useAuthStore } from '@/store/auth'
 import { AttachmentUpload, type UploadState } from '@/components/AttachmentUpload'
 import { Button } from '@/components/ui/button'
@@ -130,9 +131,14 @@ export function ReplyComposer({ ticketId, isStaffOrAdmin, copyCount = 0, canAtta
   // The per-file limit is the instance's, which only /me carries (#673).
   const { data: me } = useQuery({ queryKey: ['me'], queryFn: getMe, retry: false })
 
+  // One key per reply: a resubmit of the same reply is a retry and the server
+  // returns what the first one made; a changed reply gets a new key.
+  const idem = useIdempotencyKey()
+
   const mutation = useMutation({
-    mutationFn: () => addReply(ticketId, body, internal, notify),
+    mutationFn: () => addReply(ticketId, body, internal, notify, idem.keyFor([ticketId, body, internal, notify])),
     onSuccess: async () => {
+      idem.renew()
       setBody('')
       setError('')
       qc.invalidateQueries({ queryKey: ['replies', ticketId] })
@@ -167,7 +173,7 @@ export function ReplyComposer({ ticketId, isStaffOrAdmin, copyCount = 0, canAtta
         }, 1500)
       }
     },
-    onError: (err) => setError(extractError(err)),
+    onError: (err) => setError(saveError(err)),
   })
 
   // At the caret, as the textarea always did; the editor decides how (see
