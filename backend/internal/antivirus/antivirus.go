@@ -21,6 +21,8 @@ import (
 	"net"
 	"strings"
 	"time"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/attachment"
 )
 
 // Verdict is what the scanner concluded. The third case is the point of the
@@ -48,33 +50,18 @@ type Result struct {
 	Reason  error
 }
 
-// Policy decides what an Unavailable verdict means for an upload.
-type Policy string
+// Policy decides what an Unavailable verdict means for an upload. It is a domain decision,
+// defined in internal/domain/attachment so the settings reader needs no scanner.
+type Policy = attachment.ScanPolicy
 
 const (
-	// PolicyOff does not scan at all. Honest about it: the admin UI says so,
-	// rather than an operator inferring it from an unset variable.
-	PolicyOff Policy = "off"
-
-	// PolicyRequired refuses what it cannot scan. The default wherever a
-	// scanner address is configured, because configuring a scanner and then
-	// accepting unscanned files is not a position anyone holds deliberately.
-	PolicyRequired Policy = "required"
-
-	// PolicyPermissive accepts what it cannot scan — the old behaviour, named
-	// so that choosing it is a choice rather than a default nobody saw.
-	PolicyPermissive Policy = "permissive"
+	PolicyOff        = attachment.ScanPolicyOff
+	PolicyRequired   = attachment.ScanPolicyRequired
+	PolicyPermissive = attachment.ScanPolicyPermissive
 )
 
-// ValidPolicy reports whether s names a policy, so a settings write can be
-// refused rather than silently falling back.
-func ValidPolicy(s string) bool {
-	switch Policy(s) {
-	case PolicyOff, PolicyRequired, PolicyPermissive:
-		return true
-	}
-	return false
-}
+// ValidPolicy reports whether s names a policy (attachment.ValidScanPolicy).
+func ValidPolicy(s string) bool { return attachment.ValidScanPolicy(s) }
 
 // ErrNotConfigured is the reason when no scanner address is set.
 var ErrNotConfigured = errors.New("no scanner is configured")

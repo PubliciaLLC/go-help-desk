@@ -496,7 +496,7 @@ const (
 // Used by the settings endpoint to refuse a write, not by the reader: the
 // reader falls back to "refuse", so an unrecognised value is safe but
 // baffling. Refusing it at save time says what is wrong instead. Same shape,
-// and the same reasoning, as antivirus.ValidPolicy.
+// and the same reasoning, as attachment.ValidScanPolicy.
 func ValidInfectedHandling(v string) bool {
 	return v == InfectedHandlingRefuse || v == InfectedHandlingQuarantine
 }
