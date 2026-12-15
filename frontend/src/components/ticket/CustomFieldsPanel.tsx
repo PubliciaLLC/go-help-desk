@@ -17,6 +17,14 @@ interface CustomFieldsPanelProps {
   typeId?: string
   itemId?: string
   isStaffOrAdmin: boolean
+  // Fields locked once resolved (#603) are closed to this viewer now: the ticket
+  // has been resolved and they are not an administrator. The page works it out from
+  // the ticket; the server decides in any case and its refusal is shown.
+  lockedClosed?: boolean
+  // The ticket is open, so a field its place requires to resolve and that holds
+  // nothing is marked as needed (#603). The server decides in any case and names
+  // the fields when it refuses a resolve.
+  resolveOpen?: boolean
 }
 
 // One line of the card. `editable` is the whole rule for what edit mode offers
@@ -31,6 +39,14 @@ interface Row {
   value: string
   editable: boolean
   inactive: boolean
+  // The field is for staff only (#603): the server sends it to no requester, and
+  // staff are told so, so nobody types a note thinking the requester will read it.
+  staffOnly: boolean
+  // The field is locked once resolved (#603). Staff and administrators only.
+  locked: boolean
+  // The place requires a value before the ticket is resolved, and there is none
+  // (#603). Staff and administrators only.
+  neededToResolve: boolean
 }
 
 export function CustomFieldsPanel({
@@ -39,6 +55,8 @@ export function CustomFieldsPanel({
   typeId,
   itemId,
   isStaffOrAdmin,
+  lockedClosed = false,
+  resolveOpen = false,
 }: CustomFieldsPanelProps) {
   const qc = useQueryClient()
   const { data: values, isLoading: valuesLoading, isError: valuesFailed } = useQuery<TicketFieldValue[]>({
@@ -106,6 +124,7 @@ export function CustomFieldsPanel({
     const v = held.get(a.field_def_id)
     const def = a.field_def
     const active = def ? def.active : true
+    const locked = isStaffOrAdmin && (def?.locked_once_resolved ?? v?.locked_once_resolved ?? false)
     const value = v?.value ?? ''
     // Requesters see what holds a value. Staff also see active fields that are
     // empty, because that is the only way to fill them in; an inactive field
@@ -119,8 +138,11 @@ export function CustomFieldsPanel({
       options: def?.options ?? v?.options,
       maxLength: def?.effective_max_length ?? v?.effective_max_length,
       value,
-      editable: isStaffOrAdmin && active,
+      editable: isStaffOrAdmin && active && !(locked && lockedClosed),
       inactive: !active,
+      staffOnly: isStaffOrAdmin && (def?.staff_only ?? v?.staff_only ?? false),
+      locked,
+      neededToResolve: isStaffOrAdmin && resolveOpen && active && !!a.required_to_resolve && !value.trim(),
     })
   }
   // A value the ticket's classification no longer attaches comes last, in the
@@ -139,6 +161,10 @@ export function CustomFieldsPanel({
       value: v.value,
       editable: false,
       inactive: false,
+      staffOnly: isStaffOrAdmin && (v.staff_only ?? false),
+      locked: isStaffOrAdmin && (v.locked_once_resolved ?? false),
+      // A field the ticket's classification no longer attaches gates nothing.
+      neededToResolve: false,
     })
   }
 
@@ -272,6 +298,18 @@ export function CustomFieldsPanel({
             </Label>
             {r.inactive && isStaffOrAdmin && (
               <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs text-fg-muted">Inactive</span>
+            )}
+            {r.staffOnly && (
+              <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs text-fg-muted">Staff only</span>
+            )}
+            {r.locked && (
+              <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs text-fg-muted">Locked once resolved</span>
+            )}
+            {r.neededToResolve && (
+              <span className="ml-2 rounded bg-warning-soft px-1.5 py-0.5 text-xs text-warning-fg">Needed to resolve</span>
+            )}
+            {r.locked && lockedClosed && (
+              <p className="text-xs text-fg-faint">Only an administrator can change it now.</p>
             )}
             {r.editable && editValues ? (
               renderInput(r)

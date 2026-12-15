@@ -280,6 +280,18 @@ func (s *Service) SetSAMLSPPair(ctx context.Context, certPEM, keyPEM string, ifA
 	return w.SetSAMLSPPair(ctx, certPEM, keyPEM, ifAbsent, e)
 }
 
+// SAMLMFAProfile is the profile that decides which AuthnContextClassRef values
+// count as the person having used two factors (#538). Unset reads as none, and
+// so does anything that is not one of the four, which is the direction that
+// recognises less: a damaged row must not widen who is counted.
+func (s *Service) SAMLMFAProfile(ctx context.Context) auth.SAMLMFAProfile {
+	v, _ := s.GetString(ctx, KeySAMLMFAProfile)
+	if auth.ValidSAMLMFAProfile(v) {
+		return auth.SAMLMFAProfile(v)
+	}
+	return auth.SAMLMFAProfileNone
+}
+
 // GetSAMLMetadataXML returns the pasted IdP metadata, or "" when the metadata
 // is given by URL or not at all.
 func (s *Service) GetSAMLMetadataXML(ctx context.Context) string {

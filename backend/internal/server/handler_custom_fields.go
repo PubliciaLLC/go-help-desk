@@ -49,6 +49,12 @@ func (s *Server) handleCreateFieldDef(w http.ResponseWriter, r *http.Request) {
 		// The administrator's own limit on a value, lower than the type's.
 		// Absent or null is none.
 		MaxLength json.RawMessage `json:"max_length"`
+		// Keeps the field and its values from everyone but staff (#603). Off
+		// unless sent: a new field is for the requester and staff.
+		StaffOnly bool `json:"staff_only"`
+		// Staff edit it until the ticket is first resolved, administrators only
+		// from then on (#603). Off unless sent.
+		LockedOnceResolved bool `json:"locked_once_resolved"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -58,7 +64,10 @@ func (s *Server) handleCreateFieldDef(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	def, err := s.customFields.CreateFieldDefLimited(r.Context(), body.Name, body.FieldType, body.Options, body.SortOrder, maxLength, actorIDOf(r))
+	def, err := s.customFields.CreateFieldDefWith(r.Context(), customfield.NewFieldDef{
+		Name: body.Name, FieldType: body.FieldType, Options: body.Options, SortOrder: body.SortOrder,
+		MaxLength: maxLength, StaffOnly: body.StaffOnly, LockedOnceResolved: body.LockedOnceResolved,
+	}, actorIDOf(r))
 	if err != nil {
 		handleError(w, err)
 		return
@@ -84,6 +93,10 @@ func (s *Server) handleUpdateFieldDef(w http.ResponseWriter, r *http.Request) {
 		Active         *bool    `json:"active"`
 		// Absent leaves the limit as it is, null removes it, a number sets it.
 		MaxLength json.RawMessage `json:"max_length"`
+		// Who sees the field (#603). Absent leaves it as it is.
+		StaffOnly *bool `json:"staff_only"`
+		// Who may change a value once the ticket is resolved (#603). Absent leaves it as it is.
+		LockedOnceResolved *bool `json:"locked_once_resolved"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -99,6 +112,7 @@ func (s *Server) handleUpdateFieldDef(w http.ResponseWriter, r *http.Request) {
 	saved, err := s.customFields.PatchFieldDef(r.Context(), id, customfield.FieldDefPatch{
 		Name: body.Name, FieldType: body.FieldType, Options: body.Options, RetiredOptions: body.RetiredOptions,
 		SortOrder: body.SortOrder, Active: body.Active, MaxLength: maxLength, ClearMaxLength: clearMaxLength,
+		StaffOnly: body.StaffOnly, LockedOnceResolved: body.LockedOnceResolved,
 	}, actorIDOf(r))
 	if err != nil {
 		handleFieldDefNotFound(w, err)
@@ -211,6 +225,9 @@ func (s *Server) handleCreateAssignment(w http.ResponseWriter, r *http.Request) 
 		// Offers the field on the public guest form. Off unless sent, and
 		// refused on anything but a category (#627).
 		VisibleToGuests bool `json:"visible_to_guests"`
+		// Holds back the resolving of a ticket filed here until the field has a
+		// value (#603). Off unless sent.
+		RequiredToResolve bool `json:"required_to_resolve"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -226,6 +243,7 @@ func (s *Server) handleCreateAssignment(w http.ResponseWriter, r *http.Request) 
 	a, err := s.customFields.Attach(r.Context(), customfield.Assignment{
 		FieldDefID: body.FieldDefID, ScopeType: scopeType, ScopeID: scopeID, SortOrder: body.SortOrder,
 		VisibleOnNew: visibleOnNew, RequiredOnNew: body.RequiredOnNew, VisibleToGuests: body.VisibleToGuests,
+		RequiredToResolve: body.RequiredToResolve,
 	}, actorIDOf(r))
 	if err != nil {
 		handleError(w, err)
@@ -240,10 +258,11 @@ func (s *Server) handleUpdateAssignment(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var body struct {
-		SortOrder       *int  `json:"sort_order"`
-		VisibleOnNew    *bool `json:"visible_on_new"`
-		RequiredOnNew   *bool `json:"required_on_new"`
-		VisibleToGuests *bool `json:"visible_to_guests"`
+		SortOrder         *int  `json:"sort_order"`
+		VisibleOnNew      *bool `json:"visible_on_new"`
+		RequiredOnNew     *bool `json:"required_on_new"`
+		VisibleToGuests   *bool `json:"visible_to_guests"`
+		RequiredToResolve *bool `json:"required_to_resolve"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -259,6 +278,9 @@ func (s *Server) handleUpdateAssignment(w http.ResponseWriter, r *http.Request) 
 	}
 	if body.VisibleToGuests != nil {
 		existing.VisibleToGuests = *body.VisibleToGuests
+	}
+	if body.RequiredToResolve != nil {
+		existing.RequiredToResolve = *body.RequiredToResolve
 	}
 	if err := s.customFields.UpdateAssignment(r.Context(), existing, actorIDOf(r)); err != nil {
 		handleError(w, err)
@@ -344,7 +366,7 @@ func (s *Server) guestFormViewer(ctx context.Context, _ *authmw.Actor) (viewer.V
 
 // factsOf is the ticket the field rules judge, from the ticket the route has.
 func factsOf(t ticket.Ticket) customfield.Facts {
-	return customfield.Facts{TicketID: t.ID, CategoryID: t.CategoryID, TypeID: t.TypeID, ItemID: t.ItemID}
+	return customfield.Facts{TicketID: t.ID, CategoryID: t.CategoryID, TypeID: t.TypeID, ItemID: t.ItemID, Resolved: t.EverResolved()}
 }
 
 // handleListTicketCustomFields reads the ticket the route's gate already

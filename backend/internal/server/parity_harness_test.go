@@ -58,6 +58,10 @@ const (
 	// new-ticket form does not show is named for the staff who may list it.
 	canaryItemField  = "CANARY-ITEMFIELD-3e1"
 	canaryFormHidden = "CANARY-FORMHIDDEN-8b4"
+	// A staff-only field (#603, B1): its name and the value it holds on the in-scope ticket.
+	// Staff and administrators read both; a requester, a copy and a guest read neither.
+	canaryStaffOnlyName  = "CANARY-STAFFONLY-NAME-4f9"
+	canaryStaffOnlyValue = "CANARY-STAFFONLY-VALUE-1d2"
 )
 
 // ---- The callers ------------------------------------------------------------

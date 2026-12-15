@@ -743,8 +743,10 @@ paths:
         (POST /auth/local/mfa/verify), passkey_needed means a passkey is owed
         (POST /auth/local/passkey/start), and mfa_enrollment_needed means the
         role must enrol a second factor before it is fully signed in.
-        password_change_required means the account was unlocked from the server
-        console (/app/server unlock) and still holds the password it was handed:
+        password_change_required means the account still holds a password someone
+        else chose, because it was unlocked from the server console
+        (/app/server unlock) or an administrator reset its password
+        (POST /admin/users/{id}/password):
         the session may only change the password (PATCH /me/password) and every
         other route answers 403 password_change_required until it has. Until the
         second-factor step is done the session is only half signed in, and it expires: after
@@ -6412,8 +6414,14 @@ paths:
         reporting user gets only what the form offers them: assignments marked
         visible on the new-ticket form, on an active field, at the levels of the
         catalogue they are shown (types and items are subject to the #711
-        switches), and nothing when the category, type or item is archived; each
+        switches), and nothing when the category, type or item is archived, and
+        never a staff-only field (#603); each
         row has the same shape as staff's less visible_to_guests and sort_order.
+        Staff get field_def.staff_only: true on a staff-only field and
+        field_def.locked_once_resolved: true on a field locked once resolved
+        (#603); a reporting user or guest never gets the second key.
+        Staff also get required_to_resolve on every row (#603); a reporting user or
+        guest never gets it.
         category_id is required. type_id and item_id are optional, and each must be a UUID when
         it is sent. Answers an empty array when no field applies.
         One entry per field: a field attached at more than one of the three levels
@@ -6557,6 +6565,12 @@ paths:
           entry, no SLA change.
         - Only an administrator may set the status to Closed (403 forbidden for
           anyone else).
+        - A status change from an open status into Resolved or Closed is refused
+          400 bad_request while a custom field required to resolve (an assignment
+          with required_to_resolve, #603) holds no value, naming each field, and
+          nothing in the request is saved. A move between open statuses, Resolved to
+          Closed and a reopen are not held to it. The role rule comes first, so a
+          reporting user is refused 403 as ever.
         - Leaving Closed needs closed_reopen_policy to allow the caller's role.
           Otherwise the answer is 409 ticket_closed.
         - A status_id that moves a Resolved or Closed ticket to an open status
@@ -7209,6 +7223,10 @@ paths:
         Ticket. Closing a ticket that is already Closed succeeds and writes
         nothing. A closed ticket is read-only to its reporter, and a reporter's
         follow-up is the way forward (see the follow-up route).
+        A ticket that is not yet Resolved or Closed is closed only while every
+        custom field required to resolve (an assignment with required_to_resolve,
+        #603) holds a value; otherwise 400 bad_request names each field and the
+        ticket is unchanged. A Resolved ticket closes as ever.
         Anyone who is not an administrator is refused with 403 forbidden, "only
         admins can close tickets", on a ticket they can see. An OAuth client acts as its service user
         (staff or user, never admin), so it is refused with that 403 forbidden. The path id is a UUID or a tracking number.
@@ -7233,6 +7251,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Ticket'
+        '400':
+          description: "`bad_request`: a custom field required to resolve holds no value on a ticket that is not yet Resolved or Closed (the message names each field)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -7263,8 +7287,13 @@ paths:
         field kept off the new-ticket form is still shown to the requester when
         it holds a value (not being on the form has never meant "internal"), and
         a value on a field only a level the requester is not shown supplies is
-        left out. A reporting user never gets ticket_id, options, retired_options,
-        effective_max_length or updated_at.
+        left out, and so is every value on a staff-only field (#603), whether the
+        field is attached, detached or deactivated. A person copied on the ticket
+        reads what the requester reads. A reporting user never gets ticket_id,
+        options, retired_options, effective_max_length, updated_at or staff_only.
+        Staff and administrators get staff_only: true on the rows of a staff-only
+        field, and locked_once_resolved: true on the rows of a field locked once
+        resolved (#603); a reporting user is never sent that key either.
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
@@ -7331,6 +7360,11 @@ paths:
         web never offered). Every change of a value is audited
         (custom_field_changed, the field's id and name and whether it holds a
         value, never the value).
+        A field locked once resolved (#603) is changed by staff until the ticket is
+        first resolved (Resolved or Closed now, or reopened since), and by
+        administrators only from then on: staff get 403 forbidden ("field "<name>"
+        is locked: its ticket has been resolved, and only an administrator can
+        change it now") and the whole request is refused, nothing written.
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
@@ -8026,7 +8060,10 @@ paths:
         present but not valid JSON is refused with 400 bad_request and the ticket
         is left as it was. Resolving a Closed ticket is a way out
         of Closed, so it answers 409 ticket_closed unless closed_reopen_policy
-        allows the caller's role. The path id is a UUID or a tracking number. An OAuth client
+        allows the caller's role. A ticket that is still open cannot be resolved while
+        a custom field required to resolve (an assignment with required_to_resolve,
+        #603) holds no value: 400 bad_request, naming each field, and the ticket is left
+        as it was. The path id is a UUID or a tracking number. An OAuth client
         acts as its service user.
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
@@ -8060,7 +8097,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Ticket'
         '400':
-          description: "`bad_request`: the body is present but is not valid JSON, or `notes` holds a NUL character."
+          description: "`bad_request`: the body is present but is not valid JSON, `notes` holds a NUL character, or a custom field required to resolve holds no value (the message names each field)."
           content:
             application/json:
               schema:
@@ -8776,6 +8813,10 @@ paths:
           invalid_infected_handling, invalid_mismatch_handling,
           invalid_reputation_refresh). Before v1.3.0, null and a non-string were
           refused with bad_request for some of these.
+        - saml_mfa_profile takes none, standard, entra or entra-pki-only, and
+          nothing else: null, a non-string, an empty string and any other string are
+          refused with invalid_saml_mfa_profile. It is a step-up key, and a machine
+          credential can neither write nor read it.
         - staff_email_assigned_override, staff_email_activity_override,
           staff_email_group_override and staff_email_sla_override take user, on or off; a string outside the list
           is refused with invalid_staff_email_override, as are null and a non-string.
@@ -8868,7 +8909,8 @@ paths:
           removed, an unchanged list), and mfa_enabled does not matter;
           available_queue_roles an array of admin and staff only (an empty array is
           accepted; user or any other value is 400 bad_request);
-          reopen_target_status_name a string. null or any other type is refused
+          reopen_target_status_name a string; Resolved and Closed are refused with
+          400 invalid_reopen_target. null or any other type is refused
           (bad_request) and nothing is written. site_logo_url is not a setting a request may
           write: it is kept by the server, set by POST /admin/settings/logo, and PATCH
           answers 400 readonly_setting, as it does for password_rehash_started_at and
@@ -8911,6 +8953,7 @@ paths:
           SAML configuration while saml_enabled is on says so too.
         The step-up keys (decide who may sign in or how, what the instance accepts and keeps, or
         send data to a place the caller chooses): saml_enabled, saml_metadata_url, saml_metadata_xml, saml_cert_pem, saml_key_pem,
+        saml_mfa_profile,
         oidc_enabled, oidc_issuer_url, oidc_client_id, oidc_client_secret,
         oidc_redirect_url, mfa_enabled, mfa_enforced_roles, passkey_required_roles,
         allowed_email_domains, self_signup_enabled, open_registration_enabled,
@@ -8967,7 +9010,7 @@ paths:
             invalid_mismatch_handling, invalid_reputation_refresh,
             invalid_ticket_prefix, invalid_scanner_address, invalid_allowed_types,
             invalid_reputation_config, invalid_staff_email_override,
-            invalid_site_short_name.
+            invalid_site_short_name, invalid_reopen_target, invalid_saml_mfa_profile.
             Also refused with 400 bad_request for a value holding a NUL in any string, a list element or an object key included, or a string that is not UTF-8 or holds a lone surrogate escape (nothing is written).
           content:
             application/json:
@@ -10271,12 +10314,17 @@ paths:
         An administrator signed in through the browser deletes any key, whoever owns
         it. An API key can delete only itself; any other id, its owner's other keys
         included, answers 404 not_found, the same as an id that does not exist.
+        An administrator's key needs no scope to delete itself; for any other id it
+        needs credentials:write, and without that scope answers 403
+        insufficient_scope. A staff member's key cannot call this route at all.
         Either way the deleted key stops working on the next request. Before 1.3 an
         API key could delete another administrator's key if it knew the id. Revoking
         is audited (entity_type api_key, action api_key_revoked); on_behalf says the
         key was someone else's.
       tags: ['Admin: Credentials']
       x-ghd-handler: handleDeleteAPIKey
+      # credentials:write is what a key needs for an id that is not its own. An
+      # administrator's key revokes itself with no scope (see the description).
       security:
         - sessionCookie: []
         - apiKey: ['credentials:write']
@@ -12064,7 +12112,9 @@ paths:
         (an OAuth client by the role check, 403 forbidden), whatever the account and
         whatever the body. Sets a new local password without asking for the old one,
         and ends all of the account's sessions, since a reset usually answers a
-        compromise. The sessions and every MCP connection the account holds end in the same
+        compromise. The password is temporary: it sets must_change_password, so the
+        account must change it at its next password sign-in (login answers
+        password_change_required, as after a console unlock). The sessions and every MCP connection the account holds end in the same
         statement as the new password (audited in the same transaction, connections_revoked,
         connection_reason password_reset), so nothing can be connected from one of those sessions
         afterwards. The body and the password are checked first (400), then the
@@ -13287,7 +13337,7 @@ paths:
         database column defaults to false to match (migration 000040).
         visible_to_guests, also off when omitted, offers the field on the public guest form
         (see GET /guest/fields); it is accepted on a category only, and a type or an item answers
-        400 bad_request. The field cannot be assigned here if it is already attached at one of
+        400 bad_request, as does a staff-only field (#603: guests are never offered one). The field cannot be assigned here if it is already attached at one of
         this category's types or items (409 conflict, naming where).
       tags: ['Admin: Catalogue']
       x-ghd-handler: handleCreateAssignment
@@ -13316,6 +13366,9 @@ paths:
                 required_on_new:
                   type: boolean
                   description: Whether the field must be filled in on the new-ticket form. Defaults to false when omitted.
+                required_to_resolve:
+                  type: boolean
+                  description: Whether a ticket filed under this place cannot be resolved until the field has a value (#603). Defaults to false when omitted.
                 visible_to_guests:
                   type: boolean
                   description: Whether the public guest form offers the field. Defaults to false when omitted.
@@ -13363,7 +13416,8 @@ paths:
       description: >-
         Administrators only (second factor required).
         Changes the sort order and the visible_on_new, required_on_new and visible_to_guests flags of one
-        assignment, identified by assignmentId. The field and the scope of an
+        assignment, identified by assignmentId. visible_to_guests cannot be turned on for a staff-only
+        field (400 bad_request, #603). The field and the scope of an
         assignment cannot be changed here. The ids in the path must name a real chain
         and the assignment must belong to the scope the path ends at; an unknown
         assignment, or one attached to a different scope, is 404 not_found.
@@ -13391,6 +13445,9 @@ paths:
                 required_on_new:
                   type: boolean
                   description: Absent leaves it unchanged.
+                required_to_resolve:
+                  type: boolean
+                  description: Holds back resolving a ticket filed under this place until the field has a value (#603). Absent leaves it unchanged.
                 visible_to_guests:
                   type: boolean
                   description: Offers the field on the public guest form. Absent leaves it unchanged.
@@ -13749,6 +13806,9 @@ paths:
                 required_on_new:
                   type: boolean
                   description: Whether the field must be filled in on the new-ticket form. Defaults to false when omitted.
+                required_to_resolve:
+                  type: boolean
+                  description: Whether a ticket filed under this place cannot be resolved until the field has a value (#603). Defaults to false when omitted.
       responses:
         '201':
           description: The created assignment. It has no field_def.
@@ -13827,6 +13887,9 @@ paths:
                 required_on_new:
                   type: boolean
                   description: Absent leaves it unchanged.
+                required_to_resolve:
+                  type: boolean
+                  description: Holds back resolving a ticket filed under this place until the field has a value (#603). Absent leaves it unchanged.
       responses:
         '200':
           description: The assignment as stored after the update. It has no field_def.
@@ -14203,6 +14266,9 @@ paths:
                 required_on_new:
                   type: boolean
                   description: Whether the field must be filled in on the new-ticket form. Defaults to false when omitted.
+                required_to_resolve:
+                  type: boolean
+                  description: Whether a ticket filed under this place cannot be resolved until the field has a value (#603). Defaults to false when omitted.
       responses:
         '201':
           description: The created assignment. It has no field_def.
@@ -14287,6 +14353,9 @@ paths:
                 required_on_new:
                   type: boolean
                   description: Absent leaves it unchanged.
+                required_to_resolve:
+                  type: boolean
+                  description: Holds back resolving a ticket filed under this place until the field has a value (#603). Absent leaves it unchanged.
       responses:
         '200':
           description: The assignment as stored after the update. It has no field_def.
@@ -14414,6 +14483,16 @@ paths:
                     (255 for text, 10,000 for textarea). A whole number from 1 to one below that cap; at or above it,
                     zero, negative or not a whole number is 400 bad_request, as is any value for a number or select
                     field. Absent or null is none: the type's cap applies.
+                staff_only:
+                  type: boolean
+                  description: >-
+                    Keeps the field and every value it holds from everyone but staff and administrators (#603).
+                    Absent is false: a new field is for the requester and staff, as it always was.
+                locked_once_resolved:
+                  type: boolean
+                  description: >-
+                    Staff change the value of the field until its ticket is first resolved, and administrators
+                    only from then on (#603). Absent is false: a new field is not locked, as it always was.
       responses:
         '201':
           description: The created definition, active.
@@ -14533,6 +14612,21 @@ paths:
                     checked against the field's resulting type, so a change to number or select needs it
                     cleared. Lowering it never touches values tickets already hold, and is audited
                     (custom_field_max_length_changed, with the limit that applied before and after).
+                staff_only:
+                  type: boolean
+                  description: >-
+                    Who sees the field (#603). true keeps it, and every value it holds, from requesters, people
+                    copied and guests; false shows every value it holds to the requesters of those tickets, so a
+                    caller that widens it should know how many tickets that is (GET /admin/custom-fields/{id}/usage).
+                    Absent leaves it unchanged. Refused with 400 bad_request while any place offers the field
+                    to guests (the message names the place). Audited (custom_field_visibility_changed, with
+                    staff_only on each side).
+                locked_once_resolved:
+                  type: boolean
+                  description: >-
+                    Whether staff may still change the value of the field once its ticket has been resolved:
+                    true means only an administrator may then (#603). Absent leaves it unchanged. Audited
+                    (custom_field_lock_changed, with locked_once_resolved on each side).
       responses:
         '200':
           description: >-
@@ -15585,7 +15679,7 @@ components:
         role: {$ref: '#/components/schemas/Role'}
         mfa_enabled: {type: boolean}
         disabled: {type: boolean}
-        must_change_password: {type: boolean, description: "Set by /app/server unlock on the server console; cleared when the account holder changes the password."}
+        must_change_password: {type: boolean, description: "Set by /app/server unlock on the server console and by an administrator's password reset (POST /admin/users/{id}/password); cleared when the account holder changes the password."}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
         email_notify_assigned: {type: boolean, description: 'Email me when a ticket is assigned to me. Staff email switch, on by default.'}
@@ -16822,6 +16916,20 @@ components:
           type: string
           writeOnly: true
           description: SAML private key, PEM. Write-only.
+        saml_mfa_profile:
+          type: string
+          enum: [none, standard, entra, entra-pki-only]
+          description: >-
+            Which SAML AuthnContextClassRef values count as the person having used two
+            factors. none (the default, and what an unset or damaged value reads as)
+            reads no class. standard counts MobileTwoFactorContract,
+            MobileTwoFactorUnregistered, https://refeds.org/profile/mfa and
+            http://schemas.microsoft.com/claims/multipleauthn; entra adds TimeSyncToken
+            and SmartcardPKI; entra-pki-only adds SmartcardPKI alone. A class counts
+            only when every authentication statement carries a listed one. Microsoft
+            Entra ID's authnmethodsreferences attribute counts whatever this says, and a
+            class never makes a sign-in count as a passkey. Absent from the dump until
+            first saved; a session sees it, a machine credential does not.
         oidc_enabled:
           type: boolean
           description: Whether OIDC sign-in is offered.
@@ -17021,7 +17129,7 @@ components:
           description: Days after resolution during which a reporter may still reply to a Resolved ticket.
         reopen_target_status_name:
           type: string
-          description: Name of the status a reopened ticket is moved to. If that status is inactive, reopened tickets go to New instead and GET /admin/security-warnings says so.
+          description: Name of the status a reopened ticket is moved to. If that status is inactive, reopened tickets go to New instead and GET /admin/security-warnings says so. Resolved and Closed are refused with 400 invalid_reopen_target, and a value stored before that refusal reopens into New.
         closed_reopen_policy:
           type: string
           enum: [off, admin, staff_admin]
@@ -17797,6 +17905,18 @@ components:
           type: boolean
           description: False once the definition is deactivated.
         created_at: {type: string, format: date-time}
+        staff_only:
+          type: boolean
+          description: >-
+            Present, and true, when the field is staff only (#603): only staff and administrators are
+            sent the field or any value it holds. Absent otherwise. Never sent to a reporting user or a
+            guest, who are not given a staff-only field at all.
+        locked_once_resolved:
+          type: boolean
+          description: >-
+            Present, and true, when staff may change a value of the field only until its ticket is first
+            resolved, and administrators only from then on (#603). Absent otherwise. Sent to staff and
+            administrators only: a reporting user, a person copied and a guest are sent the field without it.
     CustomFieldWarning:
       description: |
         A part of a request that was not applied, said so rather than dropped. Used by the
@@ -17841,6 +17961,7 @@ components:
         visible_on_new: {type: boolean}
         required_on_new: {type: boolean}
         visible_to_guests: {type: boolean, description: Offered on the public guest form. Category attachments only.}
+        required_to_resolve: {type: boolean, description: "A ticket filed under this place cannot be moved by a person into Resolved or Closed while the field holds no value (#603)."}
         category: {$ref: '#/components/schemas/CustomFieldPlaceNode'}
         type:
           oneOf:
@@ -17889,6 +18010,13 @@ components:
           description: >-
             Whether the public guest form offers the field (see GET /guest/fields). Off unless an
             administrator turns it on, and only a category's own attachment can be on.
+        required_to_resolve:
+          type: boolean
+          description: >-
+            Whether a ticket filed under this place can be moved by a person into Resolved or Closed
+            only once the field holds a value (#603). Off unless an administrator turns it on. Sent
+            on the admin routes, and to staff and administrators on the rows of GET /tickets/fields; a
+            requester, a person copied and a guest are never sent it.
     SlaPolicy:
       description: >-
         An SLA policy. priority and category_id are absent when the

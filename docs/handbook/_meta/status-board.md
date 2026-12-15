@@ -67,7 +67,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[kpi-reports]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[api-keys]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[mcp-connections]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[mcp-server]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[mcp-server]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[oauth-clients-and-service-users]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[canned-responses]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[email-templates]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
@@ -91,11 +91,11 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[requester-view-and-visibility]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[tags]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[text-formatting]] | reviewed | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[ticket-lifecycle]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[ticket-lifecycle]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[ticket-list-views-and-filters]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[ticket-model-and-statuses]] | reviewed | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[ticket-model-and-statuses]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[ticket-search]] | reviewed | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[ticket-submission-by-role]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[ticket-submission-by-role]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[accepted-risks]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[authn-overview]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[credential-lifecycle]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
@@ -109,11 +109,11 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[xss-and-content]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[api-conventions]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[auth-methods-and-scopes]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[error-codes]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[error-codes]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[mcp-tools]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[moc-api]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[oauth-and-well-known]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[route-map]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[route-map]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[webhook-payloads]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[accessibility]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[api-client-and-data]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
@@ -156,7 +156,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[pkg-cmd-server]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[pkg-config]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[pkg-connection]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[pkg-customfield]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[pkg-customfield]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[pkg-dashboard]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[pkg-database-stores]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[pkg-database]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |

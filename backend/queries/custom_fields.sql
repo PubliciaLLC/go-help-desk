@@ -1,8 +1,8 @@
 -- ── Field definitions ─────────────────────────────────────────────────────────
 
 -- name: CreateCustomFieldDef :one
-INSERT INTO custom_field_defs (id, name, field_type, options, retired_options, sort_order, active, max_length)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO custom_field_defs (id, name, field_type, options, retired_options, sort_order, active, max_length, staff_only, locked_once_resolved)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 RETURNING *;
 
 -- name: ListCustomFieldDefs :many
@@ -60,7 +60,7 @@ SELECT * FROM custom_field_defs ORDER BY id FOR UPDATE;
 
 -- name: UpdateCustomFieldDef :exec
 UPDATE custom_field_defs
-SET name = $2, field_type = $3, options = $4, retired_options = $5, sort_order = $6, active = $7, max_length = $8
+SET name = $2, field_type = $3, options = $4, retired_options = $5, sort_order = $6, active = $7, max_length = $8, staff_only = $9, locked_once_resolved = $10
 WHERE id = $1;
 
 -- name: ReorderCustomFieldDefs :exec
@@ -97,8 +97,8 @@ GROUP BY value;
 -- ── Assignments ───────────────────────────────────────────────────────────────
 
 -- name: CreateCustomFieldAssignment :one
-INSERT INTO custom_field_assignments (id, field_def_id, scope_type, scope_id, sort_order, visible_on_new, required_on_new, visible_to_guests)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO custom_field_assignments (id, field_def_id, scope_type, scope_id, sort_order, visible_on_new, required_on_new, visible_to_guests, required_to_resolve)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 RETURNING *;
 
 -- name: ListAssignmentsForScope :many
@@ -111,11 +111,14 @@ SELECT
     a.visible_on_new,
     a.required_on_new,
     a.visible_to_guests,
+    a.required_to_resolve,
     d.name       AS field_name,
     d.field_type AS field_type,
     d.options    AS field_options,
     d.retired_options AS field_retired_options,
     d.max_length AS field_max_length,
+    d.staff_only AS field_staff_only,
+    d.locked_once_resolved AS field_locked_once_resolved,
     d.sort_order AS field_sort_order,
     d.active     AS field_active
 FROM custom_field_assignments a
@@ -138,6 +141,7 @@ SELECT
     a.visible_on_new,
     a.required_on_new,
     a.visible_to_guests,
+    a.required_to_resolve,
     c.id     AS category_id,
     c.name   AS category_name,
     c.active AS category_active,
@@ -189,7 +193,7 @@ SELECT * FROM custom_field_assignments WHERE id = $1 FOR UPDATE;
 
 -- name: UpdateCustomFieldAssignment :exec
 UPDATE custom_field_assignments
-SET sort_order = $2, visible_on_new = $3, required_on_new = $4, visible_to_guests = $5
+SET sort_order = $2, visible_on_new = $3, required_on_new = $4, visible_to_guests = $5, required_to_resolve = $6
 WHERE id = $1;
 
 -- name: DeleteCustomFieldAssignment :execrows
@@ -216,6 +220,8 @@ SELECT
     d.options    AS field_options,
     d.retired_options AS field_retired_options,
     d.max_length AS field_max_length,
+    d.staff_only AS field_staff_only,
+    d.locked_once_resolved AS field_locked_once_resolved,
     v.value,
     v.updated_at
 FROM ticket_custom_field_values v

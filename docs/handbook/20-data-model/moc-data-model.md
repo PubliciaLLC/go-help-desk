@@ -22,7 +22,7 @@ Start with the three spine notes, then the group notes in any order.
 
 - [[schema-conventions]]: Naming, uuid keys, timestamps, enumerations as CHECKs, archive and soft delete, JSONB and arrays, hashes, sqlc and how stores map to tables.
 - [[erd-overview]]: Six relation diagrams by area, all 62 foreign keys with ON DELETE, and the references the schema does not enforce.
-- [[migration-history]]: Migrations 000001-000086 in order with their effect and down behaviour, the gap at 000048, the destructive ones, the runner and the test checksum guard.
+- [[migration-history]]: Migrations 000001-000087 in order with their effect and down behaviour, the gap at 000048, the destructive ones, the runner and the test checksum guard.
 - [[data-identity-and-sessions]]: People and how they sign in: `users`, `sessions`, `webauthn_credentials`, `pending_registrations`, `password_reset_tokens`, `spent_saml_handovers`.
 - [[data-credentials]]: Machine credentials an administrator or user issues: `api_keys`, `oauth_clients`.
 - [[data-mcp-connections]]: MCP connections (OAuth authorization code with PKCE): `oauth_public_clients`, `oauth_authorization_requests`, `oauth_grants`, `oauth_tokens`.

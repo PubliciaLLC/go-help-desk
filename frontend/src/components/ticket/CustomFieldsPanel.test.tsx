@@ -400,3 +400,161 @@ describe('CustomFieldsPanel, query cache', () => {
     expect(labels()).toEqual(['Tier', 'Region'])
   })
 })
+
+// Staff-only fields (#603, B1): staff are told which fields a requester will
+// never read, so nobody types a note thinking the requester will see it, or the
+// reverse. The server sends a requester no such field, so they see no marker.
+describe('CustomFieldsPanel, staff-only fields', () => {
+  it('marks a staff-only field for staff, on a field the ticket has and one it only holds', async () => {
+    const cause = def('f1', 'Region', { staff_only: true })
+    const orphan = def('f2', 'Owner', { staff_only: true })
+    setup({
+      fields: [assignment(cause, 'category'), assignment(def('f3', 'Tier'), 'category')],
+      values: [held(cause, 'bad cable'), { ...held(orphan, 'kept'), staff_only: true }],
+      staff: true,
+    })
+
+    expect(await screen.findByText('Region')).toBeTruthy()
+    expect(screen.getAllByText('Staff only')).toHaveLength(2)
+    const region = screen.getByText('Region').closest('div') as HTMLElement
+    expect(region.textContent).toContain('Staff only')
+    const tier = screen.getByText('Tier').closest('div') as HTMLElement
+    expect(tier.textContent).not.toContain('Staff only')
+  })
+
+  it('shows a requester no marker', async () => {
+    const plain = def('f1', 'Region')
+    setup({ fields: [], values: [heldNarrow(plain, 'EMEA')], staff: false })
+    expect(await screen.findByText('Region')).toBeTruthy()
+    expect(screen.queryByText('Staff only')).toBeNull()
+  })
+})
+
+// Locked once resolved (#603, B2): staff edit such a field until its ticket is
+// first resolved, administrators only from then on. The page works out which it
+// is (the ticket's own resolved_at, closed_at and reopen_count) and says so with
+// `lockedClosed`; the server decides in any case and its words are shown on a
+// refusal. A requester is never told a field is locked.
+function setupLocked(opts: { staff: boolean; lockedClosed: boolean; values?: TicketFieldValue[] }) {
+  const serial = def('f1', 'Region', { locked_once_resolved: true })
+  const tier = def('f2', 'Tier')
+  vi.spyOn(ticketsApi, 'resolveFieldsForCTI').mockResolvedValue([assignment(serial, 'category'), assignment(tier, 'category')])
+  vi.spyOn(ticketsApi, 'listTicketCustomFields').mockResolvedValue(opts.values ?? [held(serial, 'SN-1')])
+  return renderWithQuery(
+    <CustomFieldsPanel ticketId="t1" categoryId="c1" typeId="ty1" itemId="i1" isStaffOrAdmin={opts.staff} lockedClosed={opts.lockedClosed} />
+  )
+}
+
+describe('CustomFieldsPanel, fields locked once resolved', () => {
+  it('lets staff edit a locked field until the ticket is first resolved, and marks it', async () => {
+    const put = vi.spyOn(ticketsApi, 'putTicketCustomFields').mockResolvedValue()
+    setupLocked({ staff: true, lockedClosed: false })
+
+    expect(await screen.findByText('Locked once resolved')).toBeTruthy()
+    expect(screen.queryByText(/Only an administrator can change/)).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    const input = screen.getByLabelText('Region')
+    await userEvent.clear(input)
+    await userEvent.type(input, 'SN-2')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(put).toHaveBeenCalledWith('t1', { f1: 'SN-2' }))
+  })
+
+  it('makes a locked field read-only for staff once the ticket has been resolved, and says who can change it', async () => {
+    const put = vi.spyOn(ticketsApi, 'putTicketCustomFields').mockResolvedValue()
+    setupLocked({ staff: true, lockedClosed: true })
+
+    expect(await screen.findByText('Locked once resolved')).toBeTruthy()
+    expect(screen.getByText('Only an administrator can change it now.')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    expect(screen.queryByLabelText('Region')).toBeNull()
+    await userEvent.type(screen.getByLabelText('Tier'), 'Gold')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(put).toHaveBeenCalledWith('t1', { f2: 'Gold' }))
+  })
+
+  it('offers no Edit at all when every field the ticket has is locked and closed to the viewer', async () => {
+    const serial = def('f1', 'Region', { locked_once_resolved: true })
+    vi.spyOn(ticketsApi, 'resolveFieldsForCTI').mockResolvedValue([assignment(serial, 'category')])
+    vi.spyOn(ticketsApi, 'listTicketCustomFields').mockResolvedValue([held(serial, 'SN-1')])
+    renderWithQuery(<CustomFieldsPanel ticketId="t1" categoryId="c1" isStaffOrAdmin lockedClosed />)
+    expect(await screen.findByText('Region')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
+  })
+
+  it('keeps a locked field editable for an administrator on a resolved ticket', async () => {
+    // The page passes lockedClosed false for an administrator.
+    setupLocked({ staff: true, lockedClosed: false })
+    await screen.findByText('Region')
+    await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    expect(screen.getByLabelText('Region')).toBeTruthy()
+  })
+
+  it('marks a locked field held on a ticket that no longer attaches it', async () => {
+    const orphan = def('f9', 'Owner', { locked_once_resolved: true })
+    vi.spyOn(ticketsApi, 'resolveFieldsForCTI').mockResolvedValue([])
+    vi.spyOn(ticketsApi, 'listTicketCustomFields').mockResolvedValue([{ ...held(orphan, 'kept'), locked_once_resolved: true }])
+    renderWithQuery(<CustomFieldsPanel ticketId="t1" categoryId="c1" isStaffOrAdmin />)
+    expect(await screen.findByText('Locked once resolved')).toBeTruthy()
+  })
+
+  it('shows a requester no marker, and the value as ever', async () => {
+    const serial = def('f1', 'Region')
+    setup({ fields: [], values: [heldNarrow(serial, 'SN-1')], staff: false })
+    expect(await screen.findByText('SN-1')).toBeTruthy()
+    expect(screen.queryByText('Locked once resolved')).toBeNull()
+    expect(screen.queryByText(/administrator/)).toBeNull()
+  })
+})
+
+// Required to resolve (#603, B3): a field the ticket's place requires before it is
+// resolved, and that holds nothing, is marked for staff while the ticket is open,
+// so they know what the server will ask for. The server decides in any case. A
+// requester is never sent the setting, so never sees the marker.
+function setupGate(opts: { staff: boolean; open?: boolean; values?: TicketFieldValue[]; requiredToResolve?: boolean }) {
+  const cause = def('f1', 'Region')
+  const tier = def('f2', 'Tier')
+  const rows = [
+    { ...assignment(cause, 'category'), required_to_resolve: opts.requiredToResolve ?? true },
+    assignment(tier, 'category'),
+  ]
+  vi.spyOn(ticketsApi, 'resolveFieldsForCTI').mockResolvedValue(rows)
+  vi.spyOn(ticketsApi, 'listTicketCustomFields').mockResolvedValue(opts.values ?? [])
+  return renderWithQuery(
+    <CustomFieldsPanel ticketId="t1" categoryId="c1" isStaffOrAdmin={opts.staff} resolveOpen={opts.open ?? true} />
+  )
+}
+
+describe('CustomFieldsPanel, fields required to resolve', () => {
+  it('marks an empty one for staff while the ticket is open, and no other', async () => {
+    setupGate({ staff: true })
+    expect(await screen.findAllByText('Needed to resolve')).toHaveLength(1)
+    const label = screen.getByText('Region')
+    expect(label.parentElement?.textContent).toContain('Needed to resolve')
+    expect(screen.getByText('Tier').parentElement?.textContent).not.toContain('Needed to resolve')
+  })
+
+  it('stops marking it once it holds a value', async () => {
+    setupGate({ staff: true, values: [held(def('f1', 'Region'), 'EMEA')] })
+    await screen.findByText('Region')
+    expect(screen.queryByText('Needed to resolve')).toBeNull()
+  })
+
+  it('does not mark a field whose place does not require it', async () => {
+    setupGate({ staff: true, requiredToResolve: false })
+    await screen.findByText('Region')
+    expect(screen.queryByText('Needed to resolve')).toBeNull()
+  })
+
+  it('does not mark anything once the ticket is resolved: nothing is left to resolve', async () => {
+    setupGate({ staff: true, open: false })
+    await screen.findByText('Region')
+    expect(screen.queryByText('Needed to resolve')).toBeNull()
+  })
+
+  it('marks nothing for a requester, who is never sent the setting', async () => {
+    setupGate({ staff: false, values: [heldNarrow(def('f2', 'Tier'), 'Gold')] })
+    await screen.findByText('Tier')
+    expect(screen.queryByText('Needed to resolve')).toBeNull()
+  })
+})

@@ -38,6 +38,8 @@ aliases: [requester view, ticket visibility]
 
 # Requester view and visibility
 
+> [!warning] Stale: the custom field rules change (#603) makes this note out of date: a requester never receives a staff-only field, its name, id or any value it holds, on any route or tool, and never receives `locked_once_resolved` or `required_to_resolve` (custom field rules, #603); rule 14 does not say so yet. Re-read the note against the code and the specification, then set the status back to draft.
+
 This chapter says what each kind of caller sees of one ticket and which tickets a caller may open at all. A requester is a signed-in account that is not staff or an administrator, including a role the code does not recognise ([[glossary#Requester]]). A guest holds a link, not an account ([[glossary#Guest]]). Staff and administrators see the ticket as the database holds it, subject to the scope rules in [[groups-and-scope]].
 
 A copy recipient is a third way in. A signed-in account that is copied on a ticket reaches that one ticket with the requester's shape (Rule 35). A copy that holds its own link reaches it as a guest does, with the guest shape (Rules 11 and 27). Both need the copy switch on. The copy rules and the copy tiers are in [[copy-recipients]]; this chapter says only what a copy sees of the ticket and how it reaches it (Rules 1, 20 and 35).

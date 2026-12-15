@@ -40,6 +40,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Select } from '@/components/ui/select'
 import { api } from '@/api/client'
 import type { Group, SourceChannel, StatusHistoryEntry } from '@/api/types'
+import { everResolved } from '@/lib/everResolved'
 import { priorityVariant } from '@/lib/format'
 import { ReopenedBadge } from '@/components/ticket/ReopenedBadge'
 import { SLAIndicator } from '@/components/ticket/SLAIndicator'
@@ -763,6 +764,8 @@ export function TicketDetailPage() {
               typeId={ticket.type_id}
               itemId={ticket.item_id}
               isStaffOrAdmin={isStaffOrAdmin}
+              lockedClosed={!isAdmin && everResolved(ticket)}
+              resolveOpen={canResolve}
             />
 
             <Card>

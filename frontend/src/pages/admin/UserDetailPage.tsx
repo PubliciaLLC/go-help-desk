@@ -463,6 +463,10 @@ export function UserDetailPage() {
               {user.has_password && !isService && (
                 <div className="space-y-2 border-t pt-3">
                   <p className="text-sm font-medium text-fg-soft">Reset password</p>
+                  <p className="text-sm text-fg-muted">
+                    The password you set is temporary: the person must change it at their next
+                    sign-in with a password. Tell them to expect the prompt.
+                  </p>
                   <div className="flex gap-2">
                     <Input
                       type="password"
@@ -490,7 +494,7 @@ export function UserDetailPage() {
                     Also revoke this person&apos;s API keys
                   </label>
                   {passwordError && <p role="alert" className="text-sm text-danger-fg">{passwordError}</p>}
-                  {passwordSaved && <p className="text-sm text-success-fg">Password updated.</p>}
+                  {passwordSaved && <p className="text-sm text-success-fg">Password updated. The person must change it at their next sign-in.</p>}
                 </div>
               )}
             </div>

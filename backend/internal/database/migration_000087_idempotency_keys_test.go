@@ -11,11 +11,11 @@ import (
 )
 
 const (
-	migration086Up   = "migrations/000086_idempotency_keys.up.sql"
-	migration086Down = "migrations/000086_idempotency_keys.down.sql"
+	migration087Up   = "migrations/000087_idempotency_keys.up.sql"
+	migration087Down = "migrations/000087_idempotency_keys.down.sql"
 )
 
-// Migration 000086 adds the Idempotency-Key table. Down then up, verbatim, in a
+// Migration 000087 adds the Idempotency-Key table. Down then up, verbatim, in a
 // transaction that is rolled back, on a database of its own (the down's DROP
 // TABLE takes a lock on the table; see 000063's test for why that is not run on
 // the shared database).
@@ -43,9 +43,9 @@ func TestMigration086_IdempotencyKeys(t *testing.T) {
 	}
 	require.True(t, exists(), "the migration has run in the test database")
 
-	execMigrationFile(t, ctx, tx, migration086Down, nil)
+	execMigrationFile(t, ctx, tx, migration087Down, nil)
 	require.False(t, exists(), "down drops the table")
-	execMigrationFile(t, ctx, tx, migration086Up, nil)
+	execMigrationFile(t, ctx, tx, migration087Up, nil)
 	require.True(t, exists())
 
 	var n int

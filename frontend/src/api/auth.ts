@@ -19,9 +19,10 @@ export interface LoginResponse {
    */
   passkey_enrollment_needed?: boolean
   /**
-   * The account was unlocked from the server console and still holds the
-   * password it was handed (#497). The session may only change the password;
-   * every other route answers 403 password_change_required until it has.
+   * The account still holds a password someone else chose: it was unlocked
+   * from the server console or an administrator reset it (#497). The session
+   * may only change the password; every other route answers 403
+   * password_change_required until it has.
    */
   password_change_required?: boolean
 }

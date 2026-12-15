@@ -3,7 +3,7 @@ title: MCP server
 type: chapter
 area: features
 owner_area: backend
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
@@ -33,6 +33,8 @@ openapi_tags: []
 aliases: [MCP, MCP endpoint, mcp, AI assistant endpoint, /mcp]
 ---
 # MCP server
+
+> [!warning] Stale: the custom field rules change (#603) makes this note out of date: `update_ticket_status` into Resolved or Closed now answers `400 bad_request` when a field the ticket's place requires to resolve is empty (custom field rules, #603). Re-read the note against the code and the specification, then set the status back to draft.
 
 The MCP server exposes a fixed set of ticket operations to an AI assistant over the Model Context Protocol. It is one JSON-RPC endpoint at `/mcp`, with an older HTTP+SSE pair beside it. Every call is authenticated by the same credentials the REST API takes (a browser session, an API key, an OAuth client token), plus one MCP-only credential, the connection token, which is described in [[mcp-connections]]. A call acts as the person behind the credential, through the same domain rules and the same doors that REST uses. A tool can do no more than its credential's role and scopes allow.
 

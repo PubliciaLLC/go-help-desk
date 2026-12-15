@@ -249,6 +249,15 @@ type Ticket struct {
 	PausedSecondsAtLastReopen int64      `json:"-"`
 }
 
+// EverResolved is whether the ticket has been resolved at least once: it is
+// resolved or closed now, or was and has been reopened since (#603). Reopening
+// clears ResolvedAt and ClosedAt but never ReopenCount, and every door that moves
+// a ticket out of Resolved or Closed counts the reopen, so the three facts the
+// row holds are the whole answer and nothing more is stored.
+func (t Ticket) EverResolved() bool {
+	return t.ResolvedAt != nil || t.ClosedAt != nil || t.ReopenCount > 0
+}
+
 // Reply is a message on a ticket thread, from either a staff member or the
 // original reporter. Internal replies are visible to staff only.
 // NotifyCustomer controls whether a ticket-update email is sent to the reporter;
