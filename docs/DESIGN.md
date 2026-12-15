@@ -7857,7 +7857,10 @@ whether it was saved. A key makes the retry safe.
   by tracking number). A replay of a create answers only while the caller may still
   open the ticket, and a replay of a reply only while the caller may still read the
   reply; otherwise, or when the ticket or reply is gone, `404 not_found`, as a GET
-  would answer.
+  would answer. On REST, a create that carries copy recipients (`cc`) is refused
+  while copy recipients are off before the key is read, as any such request is, so
+  a retry after the switch was turned off is that refusal and not a replay (MCP
+  reads no switch ahead of the door and replays).
 - **Same key, different request.** `422 idempotency_key_reused`, and nothing is
   written.
 - **Two at once.** A request whose key is still in use by a request that has not
@@ -7871,7 +7874,19 @@ whether it was saved. A key makes the retry safe.
   the same request with the same key either returns what was saved or saves it
   once. A create whose custom field values failed after the commit (`500` naming the
   tracking number) did commit: its retry replays `201` with the ticket as it is,
-  and the missing values show on it.
+  and the missing values show on the ticket page (the `201` body carries no custom
+  field members, so the answer itself does not show them).
+- **After `outcome_unknown` a replayed ticket can be incomplete.** What the key
+  makes is the ticket or the reply. A ticket's custom field values and SLA clock
+  are written after the commit, so a first request that committed but never got to
+  them (the commit's outcome was unknown, or the connection or the process was lost
+  in between) leaves a ticket without them, and its retry replays `201` for that
+  ticket, required values included. This is the same case as the failed values
+  above and is accepted on the same ground: a replay answers with the ticket as
+  it is now (owner ruling), it does not repair or re-check it, and the key's
+  purpose is that nothing is made twice. The answer says nothing of it; the
+  `outcome_unknown` wording already tells the person to check. The documents of
+  the route (OpenAPI, the upgrade notes) say so.
 - **For how long.** At least 24 hours from first use; the hourly housekeeping
   removes keys older than that, after which the same key makes a new ticket or
   reply. A constant (`ticket.IdempotencyKeyTTL`), not a setting. Lookups do not

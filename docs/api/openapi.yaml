@@ -53,7 +53,10 @@ info:
       change may have been saved; check before trying again"): look before
       repeating it. On `POST /tickets` and `POST /tickets/{id}/replies`, send an
       `Idempotency-Key` instead, and a retry with the same key is safe: it
-      returns what the first request made, or makes it once.
+      returns what the first request made, or makes it once. A ticket that a
+      retry returns after `outcome_unknown` may lack the custom field values and
+      the SLA clock the first request would have added after saving it: check it
+      (see the parameter).
     - An unknown path is 404 no_such_route ("no such route"; not_found is
       reserved for a thing that was named and is not there), and a known path
       with the wrong method is 405 method_not_allowed, but only for a caller
@@ -6221,7 +6224,10 @@ paths:
         spent. It answers 404 not_found instead when the caller can no longer open
         that ticket or it is gone. The same key with another request is 422
         idempotency_key_reused. A key that is malformed is 400
-        invalid_idempotency_key, before the body is read.
+        invalid_idempotency_key, before the body is read. A request that carries
+        copy recipients (`cc`) is refused, as any such request is, while copy
+        recipients are off, whether or not its key was used before: that check
+        runs before the key is read.
       tags: ['Tickets']
       x-ghd-handler: handleCreateTicket
       security:
@@ -7886,9 +7892,12 @@ paths:
         already posted this reply to this ticket with that key, the answer is that
         reply as it is now and as the caller may read it: 201, the header
         `Idempotent-Replayed: true`, no `warnings`, and nothing is written, mailed
-        or reopened and no copy reply unit is spent. The same key with another
-        body, or on another ticket, is 422 idempotency_key_reused. A key that is
-        malformed is 400 invalid_idempotency_key, before the body is read.
+        or reopened and no copy reply unit is spent. It answers 404 not_found
+        instead when the caller may no longer read that reply (an internal note,
+        for someone who is no longer staff) or the reply is gone. The same key
+        with another body, or on another ticket, is 422 idempotency_key_reused. A
+        key that is malformed is 400 invalid_idempotency_key, before the body is
+        read.
       tags: ['Tickets']
       x-ghd-handler: handleAddReply
       security:
@@ -15228,7 +15237,11 @@ components:
         different request is 422 idempotency_key_reused. A request that was
         refused or failed leaves no key, so a corrected request may reuse it,
         and after a 500 outcome_unknown the same request with the same key either
-        returns what was saved or saves it once. A malformed key is 400
+        returns what was saved or saves it once. What was saved is the ticket or
+        reply and nothing that is written after the save: the custom field values
+        and the SLA clock of a ticket are, so a ticket returned by such a retry
+        (or by one after a connection was lost between the two) can lack them,
+        and the answer does not say so; open the ticket and check. A malformed key is 400
         invalid_idempotency_key, before the body is read. The key belongs to the
         account the request acts as and to this route: another account, or the
         other route, never sees it. A replay still counts against the per-account
