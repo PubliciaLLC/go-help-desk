@@ -245,12 +245,13 @@ describe('what is open', () => {
     const { rerender } = renderAt('/admin/users')
     await user.click(heading('Admin'))
     expect(adminOpen()).toBe(false)
-    expect(screen.queryByRole('link', { name: 'Users' })).toBeNull()
+    // In the sidebar: the page's own hub tab bar (#594) has a Users link too.
+    expect(within(panelOf('Admin')).queryByRole('link', { name: 'Users' })).toBeNull()
 
     router.pathname = '/admin/roles'
     rerender(<Layout>content</Layout>)
     expect(adminOpen()).toBe(true)
-    expect(screen.getByRole('link', { name: 'Roles' })).toBeTruthy()
+    expect(within(panelOf('Admin')).getByRole('link', { name: 'Roles' })).toBeTruthy()
   })
 
   it('lets the visitor close the current section, and leaves it closed until the next navigation', async () => {

@@ -256,13 +256,15 @@ test.describe('the Categories page and this one edit the same places', () => {
 
     // Through the sidebar, not page.goto: a reload throws the query cache away,
     // and the cache (30 s fresh) is exactly what could show the old places.
-    await page.getByRole('link', { name: 'Categories', exact: true }).click()
+    // Scoped to the sidebar: the Tickets tab bar (#594) has a link of each name too.
+    const sidebar = page.locator('aside nav')
+    await sidebar.getByRole('link', { name: 'Categories', exact: true }).click()
     await page.getByRole('button', { name: 'Expand' }).first().click()
     await expect(page.getByRole('link', { name: 'Asset Tag' })).toBeVisible()
     await page.getByTitle('Remove assignment').last().click()
     await expect(page.getByRole('link', { name: 'Asset Tag' })).toHaveCount(0)
 
-    await page.getByRole('link', { name: 'Custom Fields', exact: true }).click()
+    await sidebar.getByRole('link', { name: 'Custom Fields', exact: true }).click()
     const row = page.getByRole('group', { name: 'Asset Tag', exact: true })
     await expect(row.getByText('Not on any form yet')).toBeVisible()
     await rowToggle(page, 'Asset Tag').click()

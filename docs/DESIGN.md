@@ -3730,7 +3730,7 @@ into view inside the bar.
 
 The rules in *Small screens → Admin pages (#522)* apply unchanged. In the drawer the hub links are full
 height on a coarse pointer and close the drawer when followed. The tab bar scrolls sideways inside its own
-row; the page does not. A tab is at least 44 px tall on a coarse pointer. With Routing open at 320 px, the
+row; the page does not. A tab is at least 44 px tall and 44 px wide on a coarse pointer. With Routing open at 320 px, the
 Routing tab is in view.
 
 #### Docs, screenshots and tests

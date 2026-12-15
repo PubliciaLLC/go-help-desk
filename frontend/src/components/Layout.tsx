@@ -13,10 +13,9 @@ import { VIEW_NAME, type View } from '@/lib/ticketSearch'
 import { BrandLogo } from '@/components/BrandLogo'
 import { Button } from '@/components/ui/button'
 import { ThemeSwitch } from '@/components/theme/ThemeSwitch'
-import { TicketIcon, UsersIcon, SettingsIcon, LogOutIcon, HomeIcon, FolderIcon, CircleDotIcon, ShieldIcon, UsersRoundIcon, TagIcon, SlidersIcon, KeyIcon, MessageSquareTextIcon, PlugIcon, WebhookIcon, RouteIcon, MenuIcon,
-  UserIcon, HistoryIcon, MailIcon, ChevronDownIcon, WrenchIcon, ChartColumnIcon,
-  ToggleRightIcon, PaletteIcon, PaperclipIcon, DoorOpenIcon, LockIcon, EyeOffIcon,
-} from 'lucide-react'
+import { TicketIcon, LogOutIcon, HomeIcon, MenuIcon, UserIcon, ChevronDownIcon, WrenchIcon, ChartColumnIcon } from 'lucide-react'
+import { ADMIN_SECTIONS, hubOfPath, pathMatches } from '@/lib/adminNav'
+import { LinkTabs } from '@/components/LinkTabs'
 import { cn } from '@/lib/utils'
 import type { User } from '@/api/types'
 
@@ -60,55 +59,6 @@ function NavItem({ to, icon, label, onNavigate, dense }: NavItemProps) {
     </Link>
   )
 }
-
-// The admin pages, grouped. Order is the order on screen. Everything here is
-// administrators only, Audit Log included: staff read the history on a ticket,
-// not the whole log.
-const ADMIN_SECTIONS = [
-  {
-    id: 'people', label: 'People',
-    items: [
-      { to: '/admin/users', label: 'Users', icon: <UsersIcon className="h-4 w-4" /> },
-      { to: '/admin/groups', label: 'Groups', icon: <UsersRoundIcon className="h-4 w-4" /> },
-      { to: '/admin/roles', label: 'Roles', icon: <ShieldIcon className="h-4 w-4" /> },
-    ],
-  },
-  {
-    id: 'tickets', label: 'Tickets',
-    items: [
-      { to: '/admin/categories', label: 'Categories', icon: <FolderIcon className="h-4 w-4" /> },
-      { to: '/admin/statuses', label: 'Statuses', icon: <CircleDotIcon className="h-4 w-4" /> },
-      { to: '/admin/tags', label: 'Tags', icon: <TagIcon className="h-4 w-4" /> },
-      { to: '/admin/custom-fields', label: 'Custom Fields', icon: <SlidersIcon className="h-4 w-4" /> },
-      { to: '/admin/canned-responses', label: 'Canned Responses', icon: <MessageSquareTextIcon className="h-4 w-4" /> },
-      { to: '/admin/routing', label: 'Routing', icon: <RouteIcon className="h-4 w-4" /> },
-    ],
-  },
-  {
-    id: 'integrations', label: 'Integrations',
-    items: [
-      { to: '/admin/api-keys', label: 'API Keys', icon: <KeyIcon className="h-4 w-4" /> },
-      { to: '/admin/oauth-clients', label: 'OAuth Clients', icon: <PlugIcon className="h-4 w-4" /> },
-      { to: '/admin/webhooks', label: 'Webhooks', icon: <WebhookIcon className="h-4 w-4" /> },
-    ],
-  },
-  // Email Templates is on the Email settings page now (#674), a tab beside
-  // Notifications, so it has no link of its own here.
-  {
-    id: 'system', label: 'System',
-    items: [
-      { to: '/admin/settings/general', label: 'General', icon: <SettingsIcon className="h-4 w-4" /> },
-      { to: '/admin/settings/features', label: 'Features', icon: <ToggleRightIcon className="h-4 w-4" /> },
-      { to: '/admin/settings/branding', label: 'Branding', icon: <PaletteIcon className="h-4 w-4" /> },
-      { to: '/admin/settings/email', label: 'Email', icon: <MailIcon className="h-4 w-4" /> },
-      { to: '/admin/settings/attachments', label: 'File Attachments', icon: <PaperclipIcon className="h-4 w-4" /> },
-      { to: '/admin/settings/guest-access', label: 'Guest Access', icon: <DoorOpenIcon className="h-4 w-4" /> },
-      { to: '/admin/settings/authentication', label: 'Authentication', icon: <LockIcon className="h-4 w-4" /> },
-      { to: '/admin/settings/privacy', label: 'Privacy', icon: <EyeOffIcon className="h-4 w-4" /> },
-      { to: '/admin/audit', label: 'Audit Log', icon: <HistoryIcon className="h-4 w-4" /> },
-    ],
-  },
-]
 
 const ADMIN_NAV_KEY = 'ghd.admin-nav-open'
 
@@ -154,7 +104,7 @@ function writeRemembered(r: NavState) {
 }
 
 function sectionOfPath(pathname: string): string | null {
-  const hit = ADMIN_SECTIONS.find((s) => s.items.some((i) => pathname === i.to || pathname.startsWith(i.to + '/')))
+  const hit = ADMIN_SECTIONS.find((s) => s.pages.some((p) => pathMatches(pathname, p.to)))
   return hit?.id ?? null
 }
 
@@ -252,7 +202,7 @@ function AdminSections({ nav, onNavigate }: { nav: AdminNav; onNavigate?: () => 
                 <ChevronDownIcon className={cn('h-4 w-4 transition-transform', !open && '-rotate-90')} />
               </button>
               <div id={panelId} role="group" aria-labelledby={headingId} hidden={!open} className="ml-1">
-                {s.items.map((i) => (
+                {s.pages.map((i) => (
                   <NavItem key={i.to} to={i.to} icon={i.icon} label={i.label} onNavigate={onNavigate} dense />
                 ))}
               </div>
@@ -404,7 +354,11 @@ interface LayoutProps {
 
 export function Layout({ children }: LayoutProps) {
   const { user, clear } = useAuthStore()
-  const adminNav = useAdminNav(useRouterState().location.pathname)
+  const pathname = useRouterState().location.pathname
+  const adminNav = useAdminNav(pathname)
+  // A page of a hub gets its hub's tabs above it (#594), here rather than in
+  // each page, so the bar is also there while the page shows its spinner.
+  const hub = hubOfPath(pathname)
 
   const { name: siteName, logoURL, version } = useSiteBranding()
 
@@ -504,7 +458,14 @@ export function Layout({ children }: LayoutProps) {
             (sr-only is position: absolute) has no positioned ancestor, escapes
             this overflow and stretches the document past the footer. */}
         <main className="relative flex-1 overflow-auto">
-          <div className="mx-auto max-w-5xl p-4 md:p-6">{children}</div>
+          <div className="mx-auto max-w-5xl p-4 md:p-6">
+            {hub && (
+              <div className="mb-6">
+                <LinkTabs label={`${hub.label} pages`} tabs={hub.pages} match="prefix" />
+              </div>
+            )}
+            {children}
+          </div>
         </main>
       </div>
 

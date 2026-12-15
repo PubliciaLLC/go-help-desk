@@ -18,6 +18,9 @@ const HUBS = [
   { name: 'Integrations', tabs: [['API Keys', '/admin/api-keys'], ['OAuth Clients', '/admin/oauth-clients'], ['Webhooks', '/admin/webhooks']] },
 ] as const
 
+// Safari on macOS skips links with a bare Tab unless full keyboard access is on.
+const tabKey = (browserName: string) => (browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab')
+
 const bar = (page: Page, hub: string) => page.getByRole('navigation', { name: `${hub} pages` })
 const tab = (page: Page, hub: string, label: string) => bar(page, hub).getByRole('link', { name: label, exact: true })
 
@@ -58,11 +61,11 @@ test.describe('every hub page shows its tabs and every tab opens its page', () =
 })
 
 test.describe('the keyboard', () => {
-  test('following a tab with Enter keeps focus on the tab bar, and Tab reaches the next tab', async ({ page }) => {
+  test('following a tab with Enter keeps focus on the tab bar, and Tab reaches the next tab', async ({ page, browserName }) => {
     await mockAdminApi(page, { short: true })
     await page.goto('/admin/users')
     await tab(page, 'People', 'Users').focus()
-    await page.keyboard.press('Tab')
+    await page.keyboard.press(tabKey(browserName))
     await expect(tab(page, 'People', 'Groups')).toBeFocused()
 
     await page.keyboard.press('Enter')
@@ -71,7 +74,7 @@ test.describe('the keyboard', () => {
     await expect(tab(page, 'People', 'Groups')).toHaveAttribute('aria-current', 'page')
     await expect(tab(page, 'People', 'Groups')).toBeFocused()
 
-    await page.keyboard.press('Tab')
+    await page.keyboard.press(tabKey(browserName))
     await expect(tab(page, 'People', 'Roles')).toBeFocused()
   })
 
@@ -142,6 +145,7 @@ test.describe('on a phone at 320 px', () => {
     for (const [label] of HUBS[1].tabs) {
       const box = (await tab(page, 'Tickets', label).boundingBox())!
       expect(box.height, `${label} is shorter than 44 px`).toBeGreaterThanOrEqual(44)
+      expect(box.width, `${label} is narrower than 44 px`).toBeGreaterThanOrEqual(44)
     }
   })
 })
