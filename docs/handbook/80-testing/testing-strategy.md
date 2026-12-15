@@ -221,9 +221,9 @@ Counted at verified_at (8e0829e97b23) by script, with the method in each line. T
 - Go test functions: 6,031 matches of `grep -rhE '^func Test[A-Z0-9_]' --include='*_test.go' backend | wc -l`. One of those matches is `TestMain` (in `backend/internal/database/sessionstore/sessionstore_test.go`; `TestMainRefusesAStrayArgument` in `backend/cmd/server/args_test.go` is an ordinary test), so 6,030 are `func Test...` test functions. Fuzz functions: 3. Benchmark and Example functions: 0.
 - Top-level `Test`, `Fuzz` and `Example` functions in the files directly in `backend/internal/server`: 2,755, from `grep -hE '^func (Test|Fuzz|Example)' backend/internal/server/*_test.go | wc -l`. These are matches of a line regex, not the list that `go test -list` returns.
 - Go test files that import `github.com/stretchr/testify`: 1,059 of 1,168, from `grep -rl 'github.com/stretchr/testify' --include='*_test.go' backend`.
-- Vitest files under `frontend/src`: 349 (277 `.tsx`, 72 `.ts`), from `find frontend/src -name '*.test.ts*' | wc -l`.
-- Playwright spec files: 30 under `frontend/e2e`, and 4 under `frontend/e2e-csp`.
-- Playwright and Vitest call sites: 221 `test(` call sites that open a line after indentation (`^\s*test\(`) (226 anywhere on a line) and 86 `test.describe(` call sites across the 34 Playwright files that call `test(`, and 3,207 `it(`/`test(` call sites across the Vitest files (line pattern `^\s*(it|test)(\.\w+)?\(`), all counted by a line regex. A call inside a loop or an `.each` counts once here, so these are not test runs.
+- Vitest files under `frontend/src`: 352 (279 `.tsx`, 73 `.ts`), from `find frontend/src -name '*.test.ts*' | wc -l`.
+- Playwright spec files: 31 under `frontend/e2e`, and 4 under `frontend/e2e-csp`.
+- Playwright and Vitest call sites: 230 `test(` call sites that open a line after indentation (`^\s*test\(`) (235 anywhere on a line) and 90 `test.describe(` call sites across the 35 Playwright files that call `test(`, and 3,229 `it(`/`test(` call sites across the Vitest files (line pattern `^\s*(it|test)(\.\w+)?\(`), all counted by a line regex. A call inside a loop or an `.each` counts once here, so these are not test runs.
 
 ## Rebuild checklist
 

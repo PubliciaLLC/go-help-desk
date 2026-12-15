@@ -26,7 +26,7 @@ function renderAt(path: string, match?: 'exact' | 'prefix', tabs = TABS) {
       component: () => <LinkTabs label="People pages" tabs={tabs} match={match} />,
     })
   const router = createRouter({
-    routeTree: root.addChildren([page('/admin/users'), page('/admin/users/$id'), page('/admin/groups')]),
+    routeTree: root.addChildren([page('/admin/users'), page('/admin/users/$id'), page('/admin/users-archive'), page('/admin/groups')]),
     history: createMemoryHistory({ initialEntries: [path] }),
   })
   render(<RouterProvider router={router} />)
@@ -78,7 +78,7 @@ describe('LinkTabs', () => {
   })
 
   it('does not take /admin/users-archive for Users in prefix mode', async () => {
-    renderAt('/admin/groups', 'prefix', [{ label: 'Users', to: '/admin/users' }, { label: 'Groups', to: '/admin/groups' }])
+    renderAt('/admin/users-archive', 'prefix')
     await screen.findByRole('link', { name: 'Users' })
     expect(screen.getByRole('link', { name: 'Users' }).getAttribute('aria-current')).toBeNull()
   })
