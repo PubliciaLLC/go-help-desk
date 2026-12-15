@@ -78,6 +78,14 @@ func TestAuditNames_GroupNamesFollowGroupsRead(t *testing.T) {
 	asKey := func(tok string) func(*testing.T, string, string, any) *http.Response {
 		return func(t *testing.T, m, p string, b any) *http.Response { return withKey(t, h, tok, m, p, b) }
 	}
+	// A real cookie session, which h.do and h.doAsAdmin are not: they send an
+	// API key holding every scope. The session exemption in mayReadGroups is
+	// pinned only by these.
+	asSession := func(w who) func(*testing.T, string, string, any) *http.Response {
+		return func(t *testing.T, m, p string, b any) *http.Response {
+			return h.doSession(t, h.session(t, w), m, p, b)
+		}
+	}
 	cases := []struct {
 		name  string
 		view  string
@@ -86,7 +94,9 @@ func TestAuditNames_GroupNamesFollowGroupsRead(t *testing.T) {
 	}{
 		{"staff key tickets:read only", "ticket", asKey(h.keyWithScopes(t, h.staffID, "tickets:read")), false},
 		{"staff key tickets:read and groups:read", "ticket", asKey(h.keyWithScopes(t, h.staffID, "tickets:read", "groups:read")), true},
-		{"staff session", "ticket", h.do, true},
+		{"staff browser session", "ticket", asSession(asStaff), true},
+		{"admin browser session, ticket feed", "ticket", asSession(asAdmin), true},
+		{"admin browser session, admin log", "admin", asSession(asAdmin), true},
 		{"admin key audit:read only", "admin", asKey(mintKey(t, h, []string{"audit:read"})), false},
 		{"admin key audit:read and groups:read", "admin", asKey(mintKey(t, h, []string{"audit:read", "groups:read"})), true},
 	}
