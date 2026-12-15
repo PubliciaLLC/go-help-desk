@@ -612,6 +612,82 @@ func TestEmailTemplates_TestSendReturnsTheSMTPError(t *testing.T) {
 	require.Contains(t, string(b), "dialing SMTP server")
 }
 
+// A saved header or footer that no longer renders is the stored text's fault,
+// not the draft's: the test send answers 409 template_broken and the preview
+// answers valid with a preview_error, whatever the draft says. Before, the
+// stored shell's error was reported as the draft body's, as a 400 or valid:false.
+func TestEmailTemplates_ABrokenSavedShellIsNotBlamedOnTheDraft(t *testing.T) {
+	draft := map[string]any{"subject": "Try {{.TrackingNumber}}", "body": "Open {{.TicketURL}}"}
+	cases := []struct {
+		name       string
+		seedName   string
+		path       string
+		wantLabel  string
+		testSend   bool
+		wantStatus int
+	}{
+		{"test send, broken header", "_header", tmplPath + "/ticket_created/test", "Header", true, http.StatusConflict},
+		{"test send, broken footer", "_footer", tmplPath + "/ticket_created/test", "Footer", true, http.StatusConflict},
+		{"preview, broken header", "_header", tmplPath + "/ticket_created/preview", "Header", false, http.StatusOK},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, smtp, cleanup := harnessWithSMTP(t)
+			defer cleanup()
+			h.seedStale(t, tc.seedName, "", "{{.TicketURL}}")
+			res := h.doAsAdminSession(t, http.MethodPost, tc.path, draft)
+			b := readAll(t, res)
+			require.Equal(t, tc.wantStatus, res.StatusCode, string(b))
+			if tc.testSend {
+				require.Equal(t, "template_broken", errCode(t, b))
+				require.Contains(t, string(b), tc.wantLabel)
+				_, data := smtp.snapshot()
+				require.Empty(t, data, "nothing is sent")
+				return
+			}
+			var p struct {
+				Valid        bool   `json:"valid"`
+				Errors       []any  `json:"errors"`
+				PreviewError string `json:"preview_error"`
+			}
+			require.NoError(t, json.Unmarshal(b, &p))
+			require.True(t, p.Valid, "the draft is fine: %s", b)
+			require.Empty(t, p.Errors)
+			require.Contains(t, p.PreviewError, tc.wantLabel)
+		})
+	}
+}
+
+// A failed read of the stored overrides is the database having a bad moment,
+// not a saved template that cannot render: it is a 500 on both routes, never
+// the 409 template_broken that belongs to a broken saved header or footer.
+func TestEmailTemplates_AFailedReadOfTheOverridesIsA500(t *testing.T) {
+	// All three fields given, so the handler reads nothing of the saved text
+	// itself and the only read that fails is the dispatcher's.
+	draft := map[string]any{"subject": "Try {{.TrackingNumber}}", "body": "Open {{.TicketURL}}", "html": ""}
+	cases := []struct {
+		name string
+		path string
+	}{
+		{"test send", tmplPath + "/ticket_created/test"},
+		{"preview", tmplPath + "/ticket_created/preview"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, smtp, cleanup := harnessWithSMTP(t)
+			defer cleanup()
+			_, err := h.tx.Exec(`ALTER TABLE email_template_overrides RENAME TO email_template_overrides_gone`)
+			require.NoError(t, err)
+			res := h.doAsAdminSession(t, http.MethodPost, tc.path, draft)
+			b := readAll(t, res)
+			require.Equal(t, http.StatusInternalServerError, res.StatusCode, string(b))
+			require.Equal(t, "internal_error", errCode(t, b))
+			_, data := smtp.snapshot()
+			require.Empty(t, data, "nothing is sent")
+		})
+	}
+}
+
 // ── the broken-template notice ───────────────────────────────────────────────
 
 type tmplWarningsBody struct {

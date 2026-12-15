@@ -733,6 +733,8 @@ func (s *Server) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request
 	}
 	used, err := s.passkeys.FinishLogin(r.Context(), acct, staged, r)
 	if errors.Is(err, webauthn.ErrCloneSuspected) {
+		slog.WarnContext(r.Context(), "passkey signature counter did not advance; refusing the sign-in",
+			"user_id", a.UserID, "passkey_id", used.ID, "stored", used.SignCount)
 		s.refuseSuspectedClone(w, r, a.UserID, used.ID)
 		return
 	}

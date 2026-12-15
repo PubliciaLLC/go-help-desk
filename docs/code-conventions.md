@@ -25,6 +25,7 @@ The `domain` packages are the heart of the system. They must not import `databas
 - Always return errors. Never silently swallow them.
 - Wrap errors with context: `fmt.Errorf("creating ticket: %w", err)`.
 - Log only at the boundary (HTTP handler or `main`). Domain code returns errors — it does not log them.
+  - One recorded exception: a best-effort side effect whose failure the domain swallows on purpose has no error to return, so the domain reports it through an injected `*slog.Logger` (never the global `log/slog` functions). Today that is the account audit writes (`user.Service.writeAuditEntry`, `passwordreset.Service.writeAudit`) and the bcrypt rehash at sign-in (`user.Service.rehashIfBelowTarget`; DESIGN "Local Auth": "a failure is logged and the sign-in still succeeds"). Anything the domain returns as an error is logged by the caller, as the passkey clone refusal is (`handlePasskeyLoginFinish`).
 - Map known domain errors to HTTP status codes in the handler or `server/respond.go`. Unknown errors become 500.
 
 ## No global state

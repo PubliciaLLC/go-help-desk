@@ -68,9 +68,10 @@ func TestSaveSAMLConfig_AnHTTPSURLThatRedirectsToHTTPIsNotFollowed(t *testing.T)
 	h.srv.SetSAMLMetadataClientForTest(tlsIdP.Client())
 
 	res, body := putSAML(t, sess, map[string]any{"metadata_url": tlsIdP.URL})
-	require.Less(t, res.StatusCode, 500, "body: %s", body)
+	require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
 	require.Equal(t, int64(0), hits.Load(), "the http redirect target was requested by a save")
 	require.Equal(t, false, adminGet(t, sess, samlPath)["live"], "a redirected save must not go live")
+	require.Equal(t, "", adminGet(t, sess, samlPath)["metadata_url"], "and the URL is not stored")
 }
 
 // TestRefreshSAML_ARetryWithNothingLoadedRefusesARedirectToHTTP: an IdP that is

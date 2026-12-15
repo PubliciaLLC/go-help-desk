@@ -889,6 +889,60 @@ func TestGrants_ListAndDelete(t *testing.T) {
 	})
 }
 
+// DeleteGrantsForUser removes every request the person approved, whether its
+// code was spent or not: a spent request outlives its grant (grant_id is set
+// NULL, not cascaded), so only this statement removes it. This pins that, so
+// nobody reads "unspent" into the SQL and adds a code_used_at filter.
+func TestDeleteGrantsForUser_DeletesEveryApprovedRequestSpentOrNot(t *testing.T) {
+	cases := []struct {
+		name  string
+		spend bool
+	}{
+		{"an unspent code", false},
+		{"a spent code", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFx(t)
+			c := f.client("A")
+			u1 := f.user("user")
+			u2 := f.user("user")
+			g1 := f.grant(u1, c.ID)
+			g2 := f.grant(u2, c.ID)
+			for _, a := range []struct {
+				handle, code string
+				user, grant  uuid.UUID
+			}{
+				{"h1", "code1", u1, g1},
+				{"h2", "code2", u2, g2},
+			} {
+				_, err := f.s.InsertRequest(f.ctx, newReq(c.ID, a.handle), roomy)
+				require.NoError(t, err)
+				ok, err := f.s.ApproveRequest(f.ctx, connection.Approval{
+					HandleHash: hs(a.handle), BindingHash: hs("bind-" + a.handle), UserID: a.user, GrantID: a.grant,
+					Scopes: []string{"tickets:read"}, CodeHash: hs(a.code), CodeTTL: time.Minute,
+				})
+				require.NoError(t, err)
+				require.True(t, ok)
+			}
+			if tc.spend {
+				_, found, err := f.s.SpendCode(f.ctx, hs("code1"))
+				require.NoError(t, err)
+				require.True(t, found)
+			}
+
+			_, err := f.s.DeleteGrantsForUser(f.ctx, u1)
+			require.NoError(t, err)
+
+			var mine, theirs int
+			require.NoError(t, f.tx.QueryRowContext(f.ctx, `SELECT count(*) FROM oauth_authorization_requests WHERE code_hash = $1`, hs("code1")).Scan(&mine))
+			require.NoError(t, f.tx.QueryRowContext(f.ctx, `SELECT count(*) FROM oauth_authorization_requests WHERE code_hash = $1`, hs("code2")).Scan(&theirs))
+			require.Zero(t, mine, "the person's approved request goes, spent or not")
+			require.Equal(t, 1, theirs, "somebody else's request stays")
+		})
+	}
+}
+
 // The cleanup statements, one test each, with rows on both sides of every
 // boundary they apply: expiry, a spent code, a used refresh token, an unused
 // app's age.
