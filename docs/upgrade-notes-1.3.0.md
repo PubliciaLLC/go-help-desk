@@ -1682,7 +1682,7 @@ New accounts, sign-ins that create or link an account, and password resets refus
 - **Existing SAML accounts reconnect at their next sign-in, by email address.** When the NameID is one no account knows but a live account that SAML created holds the address in the assertion, that account is relinked to the new NameID and signed in. Its role, groups and tickets are untouched. This repairs every account created before 1.3.0 without any step from you, and it keeps an identity provider that still sends a different NameID each time working. A disabled account is still refused (`account_disabled`) and is not relinked.
 - **A local administrator, a service account and an account tied to OIDC are never taken over.** ("Local" means one SAML did not create or link: an administrator that SAML created or linked, or that was linked and promoted later, is reconnected by address like any SAML account; see *Trust* below.) An address held by one of them still refuses the SAML sign-in with `email_taken`. (A live, enabled local staff or user account is linked at its first SAML sign-in instead: see *SAML: the first sign-in links an existing local account* under Breaking changes.) The login page now says an account with that address already exists and was not created by single sign-on (or is held by a removed account), and to ask an administrator.
 - **A deleted SAML account is gone.** If someone whose SAML-created account was deleted signs in through SAML again, they get a new account (role User). The old row stays, with its id, tickets and audit history; its address becomes `deleted-<id>@invalid` and its SAML subject is cleared, in the same transaction that creates the new account. Both rows get an audit entry (`email_released`, `replaced_deleted_user`; ids only). A deleted *local* account still blocks its address.
-- **An administrator can create an account over a deleted one.** `POST /admin/users` (Admin → Users → New user) with an address that only deleted accounts hold, of any kind, releases the address the same way (the old row also gives up its SAML and OIDC subjects) and creates the account in one step; before, it answered `409 email_taken` with no way forward in the web interface. **To bring a deleted SAML user back, they sign in through SAML.** The New user form makes a *local* account; a non-administrator made that way is linked at their first SAML sign-in (see *SAML: the first sign-in links an existing local account*). An address held by a live account still answers `409 email_taken`, and its message is now "an account with that email address already exists". Self-signup, guest submission and OIDC still treat a deleted account's address as taken.
+- **An administrator can create an account over a deleted one.** `POST /admin/users` (Admin → Users → New user) with an address that only deleted accounts hold, of any kind, releases the address the same way (the old row also gives up its SAML and OIDC subjects) and creates the account in one step; before, it answered `409 email_taken` with no way forward in the web interface. **To bring a deleted SAML or OIDC user back, they sign in through the same provider.** The New user form makes a *local* account; a non-administrator made that way is linked at their first SAML sign-in (see *SAML: the first sign-in links an existing local account*). An address held by a live account still answers `409 email_taken`, and its message is now "an account with that email address already exists". Self-signup and guest submission still treat a deleted account's address as taken.
 - **Two first sign-ins of one person at once** (a double click, two tabs) now end with one account and no error.
 - **Addresses are matched ignoring case.** Accounts written before 1.2.0 can have a mixed-case address; a SAML sign-in and the New user form find, relink or release them like any other, and do not make a second account beside one. Other doors (signup, OIDC, editing an address) still compare exactly. If an address exists twice in different capitals (legacy data only), the sign-in uses the live one whose address is exactly lower-case, then one SAML did not create, then the oldest; check `SELECT lower(email), count(*) FROM users GROUP BY 1 HAVING count(*) > 1;`. A sign-in does not rewrite an address whose only difference is case, so a legacy `Name@x` keeps its spelling; a deleted local twin in other capitals does not block a deleted SAML-created account that holds the lower-case address.
 - **After a retirement, search by the old address stops finding that row.** The retired row shows `deleted-<id>@invalid`, so the audit log and ticket search by the old address no longer reach it. Its history is reached by the row's id.
@@ -1737,8 +1737,8 @@ help desk does not know and an account already holds their address. What changes
   sign-in whose address belongs to an **administrator** or to an account **bound to OIDC** used to
   answer `/login?error=email_taken`; it now answers `account_link_refused`, as OIDC always did. A
   script or a support page that matched `email_taken` for those two cases needs the new code. A
-  **service account** and a **deleted** account still answer `email_taken` on both providers: their
-  address is not available.
+  **service account** and a **deleted** local account still answer `email_taken` on both providers: their
+  address is not available (a deleted account a provider created is that provider's to recreate: see the entry below).
 - **OIDC matches the address ignoring case, as SAML does.** A local account stored in mixed case (rows
   from before 1.2 can be) is now linked at its owner's first OIDC sign-in. It used to be missed, and a
   second account was made for the same person. If you have such twins already, find them with
@@ -1761,6 +1761,16 @@ help desk does not know and an account already holds their address. What changes
   for a fresh proof (`403 reauth_required`), and is recorded as `sso_binding_cleared`. It signs nobody
   out and changes nothing else. An administrator with no password is refused (`400`): the binding is
   their only way in, and an administrator is never linked.
+
+### OIDC: a deleted person's next sign-in makes a new account, as SAML always did
+
+A person whose OIDC account was deleted used to be answered `email_taken` until an administrator
+recreated the account by hand. Their next OIDC sign-in now creates a new account (role `User`) when a
+first sign-in would be allowed: a verified address on `allowed_email_domains`. The old row keeps its
+id, its tickets and its history, gives up its address (it becomes `deleted-<id>@invalid`) and its
+subjects, and is audited as `email_released` and `replaced_deleted_user`, exactly as for SAML. A deleted
+local account, a deleted account only the other provider created, and a service account still answer
+`email_taken`. If you rely on a deleted person staying locked out of OIDC, disable the account instead.
 
 ### OIDC: an https issuer, a save that must load, an hourly retry, and the redirect URL
 

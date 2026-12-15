@@ -1224,6 +1224,10 @@ paths:
         expired client secret, or an endpoint that is down) is a fault, not a
         refusal: one ERROR line with the provider's error code and the HTTP
         status, and internal_error.
+        email_taken means the address is held by a live account, a service
+        account, a deleted local account or a deleted account only SAML created.
+        A deleted account OIDC created is not that: its person signs in as a new
+        account (the old row gives up its address and subject), as with SAML.
         The only JSON answer, apart from a rare internal error when the session
         cannot be read or saved, is 503 when OIDC is not configured.
         When saml_enabled ("Require SAML for staff and users") is on, only an
@@ -1442,7 +1446,10 @@ paths:
         account that is enabled, not an administrator, not a service account and
         not bound to OIDC links that account to the NameID instead of refusing it
         (an administrator, an account bound to OIDC and a disabled account are refused; the
-        first two with account_link_refused, the same code OIDC gives). A fault of the
+        first two with account_link_refused, the same code OIDC gives; a service
+        account, a deleted local account and a deleted account only OIDC created
+        are refused with email_taken, while a deleted account SAML created is
+        recreated as a new account). A fault of the
         server's own (the database, an unreadable sign-in policy) is a redirect to
         /login?error=internal_error, not a JSON 500. Answers 503 when SAML
         is not configured. An identity
