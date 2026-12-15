@@ -42,9 +42,9 @@ info:
       mfa_required / password_change_required / insufficient_scope /
       session_required / mfa_cleanup_required) and the router's (404 no_such_route, 405
       method_not_allowed). A JSON-RPC error inside an MCP tool result is MCP's
-      own shape and is not this. Five answers are plain text and say so on their
-      operations: the SAML assertion consumer's 403, the SAML hand-over and
-      login-request failures, and the 404 for a missing logo or site icon file.
+      own shape and is not this. Four answers are plain text and say so on their
+      operations: the SAML hand-over and login-request failures, and the 404 for
+      a missing logo or site icon file.
     - Any operation may answer 500 internal_error ("an internal error
       occurred"); it is listed only where a handler has a 5xx of its own. A
       handler that panics is answered the same way (the panic is logged, never
@@ -104,7 +104,7 @@ info:
       message names both origins ("This request came from X, but this help desk is
       configured as Y"): when Y is not the address in the browser, the administrator
       must set BASE_URL. A request with neither header (curl, a script, an SDK) is not
-      affected. The identity provider's POST to /auth/saml/acs is outside the check.
+      affected. The identity provider's POSTs to /auth/saml/acs and /auth/saml/slo are outside the check.
     - Every write (any method but GET, HEAD and OPTIONS) by a signed-in caller counts
       against one of two budgets per account: user:<id>:session for a browser session
       and user:<id>:machine for every API key, OAuth client and MCP connection of the account
@@ -1336,12 +1336,14 @@ paths:
         provider posts the signed SAMLResponse and the RelayState it was given. On
         success the server sets a short-lived hand-over cookie and redirects to
         the URL the sign-in began at, normally /api/v1/auth/saml/complete, which
-        turns the hand-over into a session. A response that does not verify, an
-        IdP-initiated response (this server does not accept one) and any other
-        refusal are answered 403 with the plain body Forbidden, with one
-        exception: a status error of InvalidNameIDPolicy (the provider cannot
-        issue the persistent NameID this server asks for) is a 303 redirect to
-        /login?error=saml_nameid_format. Answers 503 when SAML is not configured.
+        turns the hand-over into a session. Every refusal (a response that does
+        not verify, an IdP-initiated response, a missing tracking cookie, a
+        replayed assertion) is a 303 redirect to /login?error=saml_refused; a
+        status error of InvalidNameIDPolicy (the provider cannot issue the
+        persistent NameID this server asks for) is a 303 to
+        /login?error=saml_nameid_format. A body over 256 KiB is refused like any
+        other failure. The reason is in the server log, never in the answer.
+        Answers 503 when SAML is not configured.
       tags: ['Single sign-on']
       x-ghd-handler: handleSAMLACS
       security: []
@@ -1368,16 +1370,10 @@ paths:
               schema:
                 type: string
         '303':
-          description: The identity provider answered with InvalidNameIDPolicy (it cannot issue a persistent NameID). Redirects to /login?error=saml_nameid_format.
+          description: The response was refused. Redirects to /login?error=saml_nameid_format when the identity provider answered with InvalidNameIDPolicy (it cannot issue a persistent NameID), otherwise to /login?error=saml_refused.
           headers:
             Location:
-              description: /login?error=saml_nameid_format.
-              schema:
-                type: string
-        '403':
-          description: The assertion did not verify, or the sign-in was not started by this server. Plain text body Forbidden.
-          content:
-            text/plain:
+              description: /login?error=saml_nameid_format or /login?error=saml_refused.
               schema:
                 type: string
         '503':
@@ -1497,8 +1493,9 @@ paths:
       summary: Fetch this server's SAML service provider metadata.
       description: >-
         The XML an identity provider needs to trust this server. An administrator
-        gives this URL to the identity provider. Answers 503 when SAML is not
-        configured.
+        gives this URL to the identity provider. It advertises one assertion
+        consumer service (HTTP-POST) and no single logout service. Answers 503
+        when SAML is not configured.
       tags: ['Single sign-on']
       x-ghd-handler: handleSAMLMetadata
       security: []
@@ -1514,6 +1511,27 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/auth/saml/slo:
+    post:
+      operationId: samlSlo
+      summary: Landing for a single-logout request.
+      description: >-
+        Single logout is not supported and the SP metadata does not advertise it.
+        An identity provider registered from older metadata may still post a
+        LogoutRequest here; it is not read, no session is ended, and the browser
+        is redirected to /login?error=saml_logout_unsupported. Outside the origin
+        check, like the ACS.
+      tags: ['Single sign-on']
+      x-ghd-handler: handleSAMLSLO
+      security: []
+      responses:
+        '303':
+          description: Redirects to /login?error=saml_logout_unsupported.
+          headers:
+            Location:
+              description: /login?error=saml_logout_unsupported.
+              schema:
+                type: string
   /api/v1/auth/signup:
     post:
       operationId: signup
@@ -3783,6 +3801,11 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+        '500':
+          description: The key-lifetime limit (api_key_max_lifetime_years) could not be read. No key was made.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
@@ -5070,6 +5093,11 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         '404':
           $ref: '#/components/responses/NotFound'
+        '500':
+          description: A setting the change depends on (saml_enabled) could not be read. Nothing was changed; try again.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /api/v1/me/reauth:
     post:
       operationId: reauthenticate
@@ -5575,9 +5603,9 @@ paths:
         offset; has_more says whether another page exists.
         The field-level before and after diff is returned on every entry. It is
         redacted by the same rule as the per-ticket feed.
-        With the diff comes names, which gives the current name of each status
-        and assignee id in it (see AuditNames); before and after still hold the
-        ids exactly as stored.
+        With the diff comes names, which gives the current name of each id in
+        it that AuditNames resolves (status, user, catalogue entry, group);
+        before and after still hold the ids exactly as stored.
         total counts the matching entries, up to 10,000.
         When more match, total_capped is true and total is 10000, which means
         at least that many.
@@ -6654,8 +6682,8 @@ paths:
         - before and after (the field-level diff, redacted) go only to
           administrators, and to staff when the staff change-history setting is
           on. Everyone else gets neither.
-        - names, sent with the diff, gives the name of each status and
-          assignee id in it (see AuditNames). Where requester-name masking
+        - names, sent with the diff, gives the current name of each id in it
+          that AuditNames resolves (status, user, catalogue entry, group). Where requester-name masking
           applies, a requester is the label Requester there too.
         - Where requester-name masking applies, actor_name is the label
           Requester and actor_masked is true.
@@ -7887,10 +7915,12 @@ paths:
           $ref: '#/components/responses/TicketNotFound'
         '429':
           description: |
-            A signed-in copy recipient only: the copy row has made its 20 replies this hour, whether by its
-            link or signed in (one budget, shared). `rate_limited`, with Retry-After. Nothing is written. A
-            reply refused for its body (400) or by a read-only copy (403) is not counted against it; staff and
-            the requester are never charged it.
+            Two budgets, each `rate_limited` with Retry-After; nothing is written. A signed-in
+            copy recipient: the copy row has made its 20 replies this hour, whether by its link
+            or signed in (one budget, shared). The ticket's requester: 20 replies an hour on the
+            ticket, REST and MCP together (`requester-reply`). Staff are never charged either.
+            A reply refused for its body (400), its shape or a read-only copy (403) is not
+            counted.
           headers:
             Retry-After:
               schema: {type: string}
@@ -9376,7 +9406,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '500':
-          description: The upload could not be read, stored on disk, or recorded (read_error, storage_error, db_error).
+          description: The upload could not be read, stored on disk, or recorded (read_error, storage_error, db_error), or the scanner address or policy setting (attachment_scan_address, attachment_scan_policy) could not be read (internal_error); nothing is stored.
           content:
             application/json:
               schema:
@@ -9569,7 +9599,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '500':
-          description: The upload could not be read, stored on disk, or recorded (read_error, storage_error, db_error).
+          description: The upload could not be read, stored on disk, or recorded (read_error, storage_error, db_error), or the scanner address or policy setting (attachment_scan_address, attachment_scan_policy) could not be read (internal_error); nothing is stored.
           content:
             application/json:
               schema:
@@ -10130,6 +10160,11 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '500':
+          description: The key-lifetime limit (api_key_max_lifetime_years) could not be read. No key was made.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '409':
           description: >-
             too_many_keys: the account already holds 25 keys, expired ones included; revoke
@@ -12946,6 +12981,7 @@ paths:
                     500 characters is refused with 400.
                 sort_order:
                   type: integer
+                  format: int32
                   description: Display order among categories. Defaults to 0.
       responses:
         '201':
@@ -13043,6 +13079,7 @@ paths:
                     More than 500 characters is refused with 400.
                 sort_order:
                   type: integer
+                  format: int32
                   description: New display order. Absent leaves it unchanged.
                 active:
                   type: boolean
@@ -13194,6 +13231,7 @@ paths:
                   $ref: '#/components/schemas/Uuid'
                 sort_order:
                   type: integer
+                  format: int32
                   description: Display order within this category. Defaults to 0.
                 visible_on_new:
                   type: boolean
@@ -13268,6 +13306,7 @@ paths:
               properties:
                 sort_order:
                   type: integer
+                  format: int32
                   description: New display order. Absent leaves it unchanged.
                 visible_on_new:
                   type: boolean
@@ -13396,6 +13435,7 @@ paths:
                     500 characters is refused with 400.
                 sort_order:
                   type: integer
+                  format: int32
                   description: Display order among this category's types. Defaults to 0.
       responses:
         '201':
@@ -13475,6 +13515,7 @@ paths:
                     More than 500 characters is refused with 400.
                 sort_order:
                   type: integer
+                  format: int32
                   description: New display order. Absent leaves it unchanged.
                 active:
                   type: boolean
@@ -13623,6 +13664,7 @@ paths:
                   $ref: '#/components/schemas/Uuid'
                 sort_order:
                   type: integer
+                  format: int32
                   description: Display order within this type. Defaults to 0.
                 visible_on_new:
                   type: boolean
@@ -13700,6 +13742,7 @@ paths:
               properties:
                 sort_order:
                   type: integer
+                  format: int32
                   description: New display order. Absent leaves it unchanged.
                 visible_on_new:
                   type: boolean
@@ -13834,6 +13877,7 @@ paths:
                     500 characters is refused with 400.
                 sort_order:
                   type: integer
+                  format: int32
                   description: Display order among this type's items. Defaults to 0.
       responses:
         '201':
@@ -13919,6 +13963,7 @@ paths:
                     More than 500 characters is refused with 400.
                 sort_order:
                   type: integer
+                  format: int32
                   description: New display order. Absent leaves it unchanged.
                 active:
                   type: boolean
@@ -14073,6 +14118,7 @@ paths:
                   $ref: '#/components/schemas/Uuid'
                 sort_order:
                   type: integer
+                  format: int32
                   description: Display order within this item. Defaults to 0.
                 visible_on_new:
                   type: boolean
@@ -14156,6 +14202,7 @@ paths:
               properties:
                 sort_order:
                   type: integer
+                  format: int32
                   description: New display order. Absent leaves it unchanged.
                 visible_on_new:
                   type: boolean
@@ -14281,6 +14328,7 @@ paths:
                     trimming) or a value listed twice is 400 bad_request, and so is an option over 255 characters.
                 sort_order:
                   type: integer
+                  format: int32
                   description: Display order. Defaults to 0.
                 max_length:
                   type: [integer, 'null']
@@ -14395,6 +14443,7 @@ paths:
                   description: Replacement list of retired options. Absent leaves the list unchanged; an empty list clears it, which deletes the retired options no ticket holds. Like options, it is stored as sent for any field type and only select fields use it; the rules about retiring apply to select fields only.
                 sort_order:
                   type: integer
+                  format: int32
                   description: New display order. Absent leaves it unchanged.
                 active:
                   type: boolean
@@ -14845,6 +14894,7 @@ paths:
                   description: Status name, trimmed. Must be non-empty and unique.
                 sort_order:
                   type: integer
+                  format: int32
                   description: Display order. Defaults to 0.
                 color:
                   type: string
@@ -14923,6 +14973,7 @@ paths:
                   description: New name, trimmed. Absent leaves it unchanged. Refused for a system status unless it is the current name.
                 sort_order:
                   type: integer
+                  format: int32
                   description: New display order. Absent leaves it unchanged.
                 color:
                   type: string
@@ -16260,11 +16311,16 @@ components:
     AuditNames:
       description: |
         What the ids in an entry's before and after name now, keyed by the id
-        exactly as it appears there. Only the fields status_id (a status) and
-        assignee_user_id (a user) are resolved. Resolved when the entry is
+        exactly as it appears there. The fields status_id (a status),
+        assignee_user_id and follower_user_id (users), category_id, type_id and
+        item_id (the catalogue) and assignee_group_id (a group) are resolved.
+        assignee_group_id is resolved only for a session or a credential
+        holding groups:read; a group that no longer exists is not in this
+        object. Resolved when the entry is
         viewed; the stored entry keeps the ids and is not changed.
         An id that is missing from this object no longer resolves (a deleted
-        status or account): show the id. Present only when the caller is shown
+        status, group or catalogue entry): show the id. A deleted account is
+        named Deleted account. Present only when the caller is shown
         the diff, and only for ids in that shown diff, so the staff
         change-history setting, the diff allow-list and staff ticket scope
         apply to it as they do to before and after. A user the viewer may not

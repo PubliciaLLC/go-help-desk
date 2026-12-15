@@ -48,6 +48,7 @@ func refusalMessage(t *testing.T, rec *httptest.ResponseRecorder) string {
 // DESIGN -> One request policy -> 1: the rule, case by case.
 func TestOriginGuard_Allows(t *testing.T) {
 	const acs = "/api/v1/auth/saml/acs"
+	const slo = "/api/v1/auth/saml/slo"
 	cases := []struct {
 		name   string
 		method string
@@ -78,6 +79,9 @@ func TestOriginGuard_Allows(t *testing.T) {
 		{"SAML ACS POST with a foreign Origin", "POST", acs, map[string]string{"Origin": "https://idp.example"}, 204},
 		{"SAML ACS POST with Origin null (a redirect chain)", "POST", acs, map[string]string{"Origin": "null"}, 204},
 		{"SAML ACS POST cross-site, no Origin", "POST", acs, map[string]string{"Sec-Fetch-Site": "cross-site"}, 204},
+		{"SAML SLO POST with a foreign Origin", "POST", slo, map[string]string{"Origin": "https://idp.example"}, 204},
+		{"SAML SLO POST with Origin null", "POST", slo, map[string]string{"Origin": "null"}, 204},
+		{"the SLO exemption is POST only", "GET", slo, map[string]string{"Origin": "https://idp.example"}, 403},
 		{"the exemption is that one method and path", "GET", acs, map[string]string{"Origin": "https://idp.example"}, 403},
 		{"not a prefix match", "POST", acs + "/x", map[string]string{"Origin": "https://idp.example"}, 403},
 		{"not a sibling route", "POST", "/api/v1/auth/saml/login", map[string]string{"Origin": "https://idp.example"}, 403},

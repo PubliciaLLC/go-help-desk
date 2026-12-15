@@ -27,7 +27,7 @@ import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
-import { TOUCH_SIZE, ROW_BTN } from '@/components/admin/touchTargets'
+import { TOUCH_SIZE, ROW_BTN, DRAG_HANDLE } from '@/components/admin/touchTargets'
 import { DescriptionField } from '@/components/admin/DescriptionField'
 import { FieldFormHint } from '@/pages/admin/FieldFormHint'
 import { isDescriptionTooLong, trimDescription } from '@/lib/ctiDescription'
@@ -328,7 +328,7 @@ function GroupsSubsection({
             <span className="min-w-0 wrap-anywhere">{g.active ? g.name : `${g.name} (archived)`}</span>
             <button
               onClick={() => removeMutation.mutate(g.id)}
-              className="shrink-0 text-link hover:text-selected-fg"
+              className={`shrink-0 text-link hover:text-selected-fg ${TOUCH_SIZE}`}
               title="Remove group"
             >
               <XIcon className="h-3 w-3" />
@@ -557,7 +557,7 @@ function FieldsSubsection({ scope }: { scope: FieldsScope }) {
             )}
             <button
               onClick={() => removeMutation.mutate(a.id)}
-              className="opacity-0 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 text-fg-faint hover:text-danger-fg"
+              className={`${ROW_BTN} hover:text-danger-fg`}
               title="Remove assignment"
             >
               <XIcon className="h-3.5 w-3.5" />
@@ -645,7 +645,7 @@ function SortableItemRow({
         <button
           {...attributes}
           {...listeners}
-          className="cursor-grab text-fg-faint hover:text-fg-faint active:cursor-grabbing"
+          className={DRAG_HANDLE}
           title="Drag to reorder"
         >
           <GripVerticalIcon className="h-3.5 w-3.5" />
@@ -781,7 +781,7 @@ function SortableTypeRow({
         <button
           {...attributes}
           {...listeners}
-          className="cursor-grab text-fg-faint hover:text-fg-faint active:cursor-grabbing"
+          className={DRAG_HANDLE}
           title="Drag to reorder"
         >
           <GripVerticalIcon className="h-3.5 w-3.5" />
@@ -952,7 +952,7 @@ function SortableCategoryRow({ cat }: { cat: Category }) {
         <button
           {...attributes}
           {...listeners}
-          className="cursor-grab text-fg-faint hover:text-fg-faint active:cursor-grabbing"
+          className={DRAG_HANDLE}
           title="Drag to reorder"
         >
           <GripVerticalIcon className="h-4 w-4" />

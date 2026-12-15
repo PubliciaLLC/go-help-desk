@@ -3,6 +3,8 @@ package ticket_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -1543,4 +1545,46 @@ func TestStatus_NULInNameOrColourIsErrValidation(t *testing.T) {
 			require.ErrorIs(t, call(), ticket.ErrValidation)
 		})
 	}
+}
+
+// A status sort order the int32 column cannot hold is ErrValidation on add and
+// on save; the bounds themselves are accepted (#581).
+func TestStatus_SortOrderOutOfRangeIsErrValidation(t *testing.T) {
+	ctx := context.Background()
+	for _, bad := range []int{math.MaxInt32 + 1, math.MinInt32 - 1} {
+		h := newHarness(t)
+		st := seedStatus(h)
+		t.Run("add", func(t *testing.T) {
+			_, err := h.svc.AddStatus(ctx, ticket.Status{ID: uuid.New(), Name: "B", Kind: ticket.StatusKindCustom, SortOrder: bad})
+			require.ErrorIs(t, err, ticket.ErrValidation)
+		})
+		t.Run("save", func(t *testing.T) {
+			x := st
+			x.SortOrder = bad
+			_, err := h.svc.SaveStatus(ctx, x)
+			require.ErrorIs(t, err, ticket.ErrValidation)
+			require.Equal(t, 0, h.statuses.updates, "a refused save must never reach the store")
+		})
+	}
+}
+
+func TestStatus_SortOrderAtTheInt32BoundsIsAccepted(t *testing.T) {
+	ctx := context.Background()
+	for i, ok := range []int{math.MaxInt32, math.MinInt32} {
+		h := newHarness(t)
+		st := seedStatus(h)
+		_, err := h.svc.AddStatus(ctx, ticket.Status{ID: uuid.New(), Name: fmt.Sprintf("B%d", i), Kind: ticket.StatusKindCustom, SortOrder: ok})
+		require.NoError(t, err)
+		x := st
+		x.SortOrder = ok
+		_, err = h.svc.SaveStatus(ctx, x)
+		require.NoError(t, err)
+	}
+}
+
+// seedStatus puts a custom status in the fake store, which SaveStatus looks up.
+func seedStatus(h *harness) ticket.Status {
+	st := ticket.Status{ID: uuid.New(), Name: "Escalated", Kind: ticket.StatusKindCustom, SortOrder: 20, Active: true}
+	h.statuses.byName[st.Name] = st
+	return st
 }

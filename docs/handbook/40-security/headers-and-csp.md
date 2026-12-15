@@ -77,8 +77,9 @@ Not applicable: headers read and write no table.
    no `child-src`, no `blob:` and no `unsafe-eval`. (src: backend/internal/server/security_headers.go#defaultCSP) (test: backend/internal/server/security_headers_worker_test.go#TestDefaultCSP_AllowsTheSameOriginMarkdownWorker)
 3. `'unsafe-inline'` is allowed for styles only, because Radix, dnd-kit and the status
    colours set inline style attributes; `data:` images are allowed because the TOTP QR
-   code is a `data:` URL. Scripts stay `'self'`: the built frontend has one external
-   module script, no inline script and no eval. (src: backend/internal/server/security_headers.go#securityHeaders) (test: backend/internal/server/security_headers_test.go#TestSecurityHeaders_AreSet)
+   code is a `data:` URL. Scripts stay `'self'`: the frontend's `index.html` loads one external
+   module script and the classic script `/theme-init.js` (rule 10), both from the same
+   origin, and has no inline script and no eval. (src: backend/internal/server/security_headers.go#securityHeaders) (test: backend/internal/server/security_headers_test.go#TestSecurityHeaders_AreSet)
 4. The constructor is installed on all four stacks of the root mux: the `/api/` router
    (so `/health` too), the `/mcp` chain, the OAuth router (`/oauth/`, `/.well-known/`)
    and the SPA handler. A response refused by an outer layer, such as a `401` on
