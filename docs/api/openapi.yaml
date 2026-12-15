@@ -1198,7 +1198,12 @@ paths:
         account_link_refused, email_not_verified, invalid_email, email_taken and
         saml_required (saml_enabled is on and the account is not an administrator:
         see below). Each refusal is one WARN line in the server log with its code
-        and a reason cut to 200 bytes; the answer carries neither.
+        and a reason, with the identity provider's error and error_description
+        each cut to 200 bytes; the answer carries neither. A token endpoint
+        that refuses the code for any reason but invalid_grant (a wrong or
+        expired client secret, or an endpoint that is down) is a fault, not a
+        refusal: one ERROR line with the provider's error code and the HTTP
+        status, and internal_error.
         The only JSON answer, apart from a rare internal error when the session
         cannot be read or saved, is 503 when OIDC is not configured.
         When saml_enabled ("Require SAML for staff and users") is on, only an

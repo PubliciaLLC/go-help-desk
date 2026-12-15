@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -106,13 +107,14 @@ func TestOIDCCallback_RefusalLogIsBounded(t *testing.T) {
 		name  string
 		query func(state string) url.Values
 		idp   func(idp *fakeOIDC)
+		level string
 	}{
 		{"a huge error_description", func(state string) url.Values {
 			return url.Values{"state": {state}, "error": {"access_denied"}, "error_description": {huge}}
-		}, nil},
+		}, nil, "level=WARN"},
 		{"a huge error", func(state string) url.Values {
 			return url.Values{"state": {state}, "error": {huge}}
-		}, nil},
+		}, nil, "level=WARN"},
 		{"a refused code with a huge body", func(state string) url.Values {
 			return url.Values{"state": {state}, "code": {"junk"}}
 		}, func(idp *fakeOIDC) {
@@ -121,7 +123,7 @@ func TestOIDCCallback_RefusalLogIsBounded(t *testing.T) {
 				w.WriteHeader(http.StatusBadRequest)
 				_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_client", "error_description": huge[:100<<10]})
 			}
-		}},
+		}, "level=ERROR"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -141,7 +143,7 @@ func TestOIDCCallback_RefusalLogIsBounded(t *testing.T) {
 				require.Less(t, len(line), 1024, "every log line is bounded")
 			}
 			require.NotContains(t, out, strings.Repeat("A", logReasonMax+1), "what the IdP wrote is cut at %d bytes", logReasonMax)
-			require.Contains(t, out, "level=WARN", "a refusal by the provider is a warning")
+			require.Contains(t, out, tc.level)
 		})
 	}
 }
@@ -217,20 +219,45 @@ func TestOIDCCallback_InvalidGrantHasItsOwnCode(t *testing.T) {
 	require.NotContains(t, logs.String(), "level=ERROR", "a rejected code is not a server fault")
 }
 
-// Any other refusal at the token endpoint stays internal_error: the operator
-// has to look (a wrong client secret is invalid_client).
-func TestOIDCCallback_OtherTokenRefusalsStayInternalError(t *testing.T) {
-	oh, cleanup := newOIDCHarness(t)
-	defer cleanup()
-	oh.idp.tokenOverride = func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = w.Write([]byte(`{"error":"invalid_client"}`))
+// Any other refusal at the token endpoint is a fault an operator must see: a
+// wrong or expired client secret (invalid_client) or a token endpoint that is
+// down stops every OIDC sign-in, and nobody outside can cause it. One ERROR
+// line, no WARN, the provider's error code and the HTTP status but not the body.
+func TestOIDCCallback_OtherTokenRefusalsAreOneErrorLine(t *testing.T) {
+	cases := []struct {
+		name     string
+		status   int
+		body     string
+		wantText string
+	}{
+		{"a wrong client secret", http.StatusUnauthorized, `{"error":"invalid_client","error_description":"SECRET-BODY-TEXT"}`, "invalid_client"},
+		{"an unauthorised client", http.StatusBadRequest, `{"error":"unauthorized_client","error_description":"SECRET-BODY-TEXT"}`, "unauthorized_client"},
+		{"a token endpoint that is down", http.StatusBadGateway, `SECRET-BODY-TEXT`, "502"},
 	}
-	state, _, cookies := oh.startOIDCLoginFull(t, nil)
-	res := oh.callback(t, url.Values{"state": {state}, "code": {"x"}}, cookies)
-	res.Body.Close()
-	requireLoginRefused(t, oh.harness, res, "internal_error")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			oh, cleanup := newOIDCHarness(t)
+			defer cleanup()
+			oh.idp.tokenOverride = func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}
+			logs := captureLogs(t)
+			state, _, cookies := oh.startOIDCLoginFull(t, nil)
+			res := oh.callback(t, url.Values{"state": {state}, "code": {"x"}}, cookies)
+			res.Body.Close()
+			requireLoginRefused(t, oh.harness, res, "internal_error")
+
+			out := logs.String()
+			require.Equal(t, 1, strings.Count(out, "level=ERROR"), "one ERROR line; log:\n%s", out)
+			require.NotContains(t, out, "level=WARN", "a fault is not also a refusal")
+			require.Contains(t, out, "OIDC sign-in failed")
+			require.Contains(t, out, tc.wantText)
+			require.Contains(t, out, "status="+strconv.Itoa(tc.status))
+			require.NotContains(t, out, "SECRET-BODY-TEXT", "the body of the answer is not logged")
+		})
+	}
 }
 
 // F8: Cognito and others send email_verified as a string. Anything that is not

@@ -186,22 +186,24 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	)
 
 	if err != nil {
-		// The token endpoint answered with a refusal. Its own error code is the
-		// only part of the answer that is logged, cut: the error's text holds the
-		// whole response body. A code it will not exchange (tampered, used, or
-		// another client's) is the provider refusing, not a fault, and the person
-		// is told so; anything else (a wrong client secret) is for an operator.
+		// The token endpoint answered with an error status. A code it will not
+		// exchange (tampered, used, or another client's) is the provider
+		// refusing, and anyone can cause it: a refusal, at WARN, and the person
+		// is told so. Anything else (a wrong or expired client secret, a token
+		// endpoint that is down) stops every sign-in and nobody outside can
+		// cause it: one ERROR line for an operator. Only the provider's error
+		// code (cut) and the HTTP status are logged: the error's text holds the
+		// whole response body.
 		var refusal *oauth2.RetrieveError
 		if errors.As(err, &refusal) {
-			shown := "internal_error"
 			if refusal.ErrorCode == "invalid_grant" {
-				shown = "code_rejected"
+				fail("code_rejected", "reason", "the token endpoint refused the code: invalid_grant")
+				return
 			}
-			reason := "the token endpoint refused the code"
-			if refusal.ErrorCode != "" {
-				reason += ": " + capLogText(refusal.ErrorCode)
-			}
-			fail(shown, "reason", reason)
+			slog.Error("OIDC sign-in failed",
+				"error", "the token endpoint refused the code: "+capLogText(refusal.ErrorCode),
+				"status", refusal.Response.StatusCode)
+			end("internal_error")
 			return
 		}
 		failInternal(err)

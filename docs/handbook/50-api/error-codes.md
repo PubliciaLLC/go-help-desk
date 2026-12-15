@@ -243,8 +243,6 @@ The table lists every envelope code: the status or statuses it is written under,
 | `saml_metadata_conflict` | `400` | give the IdP metadata as a URL or as XML, not both; send the other as an empty string | (src: backend/internal/server/handler_admin_sso_guard.go#samlSettings.metadataRefusal) |
 | `saml_metadata_too_large` | `400` | (composed at run time: the parser's error) | (src: backend/internal/server/handler_admin_sso_guard.go#samlSettings.metadataRefusal) |
 | `saml_not_configured` | `503` | SAML is not configured | 4 functions in 1 files, for example (src: backend/internal/server/handler_auth.go#Server.handleSAMLLogin) |
-| `saml_session_invalid` | `500` | unexpected SAML session type | (src: backend/internal/server/handler_auth.go#Server.handleSAMLSession) |
-| `saml_session_missing` | `401` | no SAML session | (src: backend/internal/server/handler_auth.go#Server.handleSAMLSession) |
 | `scanner_unavailable` | `503` | attachments cannot be accepted right now because the virus scanner is unavailable; please try again shortly | (src: backend/internal/server/handler_attachments.go#Server.scanUpload) |
 | `scopes_required` | `400` | scopes is required: a credential with no scopes is refused on every route. See GET /api/v1/admin/scopes for the available scopes. | (src: backend/internal/server/handler_admin_credentials.go#checkKeyScopes) |
 | `secret_too_short` | `400` | (composed at run time) | (src: backend/internal/server/handler_admin_credentials.go#checkWebhookSecret) |

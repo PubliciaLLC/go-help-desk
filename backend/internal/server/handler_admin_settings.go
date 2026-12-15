@@ -963,8 +963,9 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// "Require SAML" stops OIDC for staff and users too, and nothing on the
-	// switch says so. Said when this save turns it on while OIDC is loaded: that
-	// is when somebody who signs in that way is about to be refused.
+	// switch says so. Said when this save sends it on while OIDC is loaded, also when
+	// it was already on (the SPA sends only the keys that changed): that is when
+	// somebody who signs in that way is about to be refused.
 	if raw, ok := body[admin.KeySAMLEnabled]; ok {
 		var on bool
 		if json.Unmarshal(raw, &on) == nil && on && s.oidcReachableNow() {
