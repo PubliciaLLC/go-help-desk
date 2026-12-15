@@ -11673,8 +11673,8 @@ paths:
         or mfa_reset): the person approved an assistant for the access they had, and re-enabling the
         account restores nothing.
         Applies the fields that are sent, in this order: disabled (disabling also
-        ends the account's sessions), reset_mfa (clears the authenticator and every
-        passkey, and ends sessions), role (ends sessions), then display_name and
+        ends the account's sessions), reset_mfa (clears the authenticator, its failure count
+        and lock, and every passkey, and ends sessions), role (ends sessions), then display_name and
         email. Absent fields are unchanged. Every field is checked before the first
         one is written, in this order: the body (an invalid role, an invalid email
         or a blank display name answers 400), then the
@@ -11718,7 +11718,7 @@ paths:
                   description: true disables the account and ends its sessions. false re-enables it. Omit to leave it as it is.
                 reset_mfa:
                   type: boolean
-                  description: true clears the TOTP secret and every passkey, and ends the account's sessions. Absent means false.
+                  description: true clears the TOTP secret, its failure count and lock, and every passkey, and ends the account's sessions. Absent means false.
       responses:
         '200':
           description: The account after the changes, in the detail shape.
