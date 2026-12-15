@@ -843,7 +843,7 @@ What to check: an API key that files tickets does not need `users:read` to use `
 
 - A key belongs to the account the request acts as and to the route or tool, so a browser session, an API key and an OAuth client of one account share it, and REST and MCP do not.
 - Requests without the header are unchanged. The guest form and the guest link take no key.
-- A replay counts against the account's write budget like any write, and spends no on-behalf or copy unit. The web app sends a key on the new-ticket form and the reply box.
+- A replay counts against the account's write budget like any write, and spends no on-behalf or copy unit. The web app sends a key on the new-ticket form and the reply box, so a double click or a retry after "We could not confirm this was saved" does not file twice; the guest form and the guest link page send none.
 - Migration 000082 adds the `idempotency_keys` table; keys older than 24 hours are removed hourly.
 
 ### Tickets Record How They Arrived (#130)

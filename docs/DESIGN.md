@@ -7864,8 +7864,14 @@ whether it was saved. A key makes the retry safe.
   exists. The claim is `INSERT ... ON CONFLICT DO NOTHING`, so a duplicate is a
   plain "taken" and not an aborted transaction, and Postgres's own unique-index
   wait is the rule for two at once.
-- **The web app** sends a key on the new-ticket form and the reply box, kept
-  across a resubmit and renewed after a success.
+- **The web app** sends a random key (a UUID) on the new-ticket form and the reply
+  box. The key follows the request: the same form sent again after a failure
+  or a double click carries the key it had, a form whose content changed gets a
+  new one (so the page never meets `422 idempotency_key_reused`), and a success
+  renews it, so the same words sent later are a new ticket or reply. After
+  `500 outcome_unknown` the page says "We could not confirm this was saved. Try
+  again: it will not be sent twice." The guest form and the guest link page send
+  no key.
 
 #### Fresh proof for actions that make credentials (C-02)
 
