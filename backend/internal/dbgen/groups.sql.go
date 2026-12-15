@@ -9,6 +9,7 @@ import (
 	"context"
 
 	uuid "github.com/google/uuid"
+	"github.com/lib/pq"
 )
 
 const addGroupMember = `-- name: AddGroupMember :exec
@@ -112,6 +113,41 @@ func (q *Queries) GetGroupForUpdate(ctx context.Context, id uuid.UUID) (Group, e
 		&i.Active,
 	)
 	return i, err
+}
+
+const getGroupNamesByIDs = `-- name: GetGroupNamesByIDs :many
+SELECT id, name FROM groups WHERE id = ANY($1::uuid[])
+`
+
+type GetGroupNamesByIDsRow struct {
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
+}
+
+// The audit view's name lookup (#598): one statement for every group id on a
+// page. Archived groups included (no filter on active); an id with no row (a
+// group deleted when no ticket held it) is absent from the result.
+func (q *Queries) GetGroupNamesByIDs(ctx context.Context, ids []uuid.UUID) ([]GetGroupNamesByIDsRow, error) {
+	rows, err := q.db.QueryContext(ctx, getGroupNamesByIDs, pq.Array(ids))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetGroupNamesByIDsRow
+	for rows.Next() {
+		var i GetGroupNamesByIDsRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listGroupMembers = `-- name: ListGroupMembers :many

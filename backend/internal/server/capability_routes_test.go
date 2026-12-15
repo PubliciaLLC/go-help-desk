@@ -37,7 +37,7 @@ func TestCapability_EveryRouteHasACap(t *testing.T) {
 	}
 }
 
-// DESIGN's first table has no row for 28 of the router's routes. They are named
+// DESIGN's first table has no row for 29 of the router's routes. They are named
 // here by capability, with the counts the contract gives, so a route that moves
 // from one row to another is a decision and not a slip.
 func TestCapability_RoutesWithNoRowGetTheirs(t *testing.T) {
@@ -45,7 +45,7 @@ func TestCapability_RoutesWithNoRowGetTheirs(t *testing.T) {
 		capability.PublicSite:       5,
 		capability.SetupStatus:      1,
 		capability.SetupRun:         1,
-		capability.AuthSignIn:       13,
+		capability.AuthSignIn:       14,
 		capability.AuthSignUp:       1, // POST /auth/signup: gated on self_signup_enabled, with its own refusal code
 		capability.AuthSignOut:      1,
 		capability.AuthSecondFactor: 3,
@@ -69,8 +69,8 @@ func TestCapability_RoutesWithNoRowGetTheirs(t *testing.T) {
 			t.Errorf("%s: %d routes, want %d", c, got[c], n)
 		}
 	}
-	if total != 28 {
-		t.Errorf("%d routes with no row in DESIGN's first table, want 28", total)
+	if total != 29 {
+		t.Errorf("%d routes with no row in DESIGN's first table, want 29", total)
 	}
 }
 
