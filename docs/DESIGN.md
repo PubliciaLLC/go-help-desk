@@ -470,7 +470,7 @@ Admins manage accounts from **Admin → Users**. The list is paged, 50 to a page
 - **MFA reset** — clears every second factor the user holds (the authenticator and all registered passkeys) and ends all of their sessions, so the user re-enrols on next login. Only shown when the user holds any second factor, and not on your own account (refused with `409 own_account`; see Passkeys, Losing a key).
 - **Passkeys** — the user's registered passkeys, each with **Remove**: one key goes and the user is signed out everywhere (`GET` and `DELETE /admin/users/{id}/passkeys[/{credId}]`, session only, audited). Not offered on your own account.
 - **Enable / Disable** — disabled accounts cannot log in. Tickets and history are preserved. Re-enable at any time. Disabling deletes the account's API keys in the same statement, and re-enabling does not bring them back (1.3.0 hardening; a role change deletes the keys the new role could not hold, and deleting an account deletes them all; see API hardening → A credential's life follows its owner's). Re-enabling, changing a role or an email address, resetting MFA and removing one of the person's passkeys ask the administrator for a proof of identity from the last 15 minutes; disabling never does. The Disable confirmation names how many API keys go with it and that webhooks made with them stop until re-approved.
-- **Password reset** — set a new password directly (shown only for accounts with a local password). No email link required for admin-initiated resets. The account holder can also reset their own by email (Authentication → Forgot password, #451); the administrator's route is unchanged and is the way back when email is off.
+- **Password reset** — set a new password directly (shown only for accounts with a local password). No email link required for admin-initiated resets. **The password an administrator sets is temporary:** it sets `must_change_password`, so the account must choose its own at its next password sign-in, as after the console unlock (#497); it ends the account's sessions and MCP connections as before. The account holder can also reset their own by email (Authentication → Forgot password, #451); the administrator's route is the way back when email is off.
 - **Groups** — view current group membership, add to groups, or remove from groups.
 - **One edit, one outcome.** A single save from the detail page can change several fields (disabled, MFA reset, role, name, email). Every field is validated, the account is confirmed to exist, and the two refusals the database would otherwise give mid-save (a change that would remove the last active administrator, and an email address another account holds) are checked, all before the first write, so a refused save changes nothing. The writes themselves stay guarded statements, so a request that loses a race with another administrator is still refused by them, possibly after earlier steps have been applied. A deleted account answers `404` to every edit and to a password reset, and the checks run in the same order for a session and an API key.
 - **Last administrator.** Disabling, deleting or demoting the last active administrator is refused (`400`): setup does not reopen, so an instance with none is orphaned for good. The count and the write are one statement that locks every active administrator row, so two parallel requests (even one administrator removing both another and themselves) cannot both pass. Removing an administrator's *ability to authenticate* is a different door the guard does not watch; see the identity provider guard and the end of Passkeys.
@@ -4090,7 +4090,10 @@ own within a minute, and only delays a login, never refuses the right password).
 It refuses an OAuth client's service account (#490), which has no password to unlock, naming the client.
 
 **The password it prints must be changed at the next sign-in.** It sets
-`users.must_change_password` (migration 000045). While the flag is set the
+`users.must_change_password` (migration 000045), and so does an administrator's
+password reset (`POST /admin/users/{id}/password`, S-29: a password an
+administrator chose is known to the administrator; an administrator resetting
+their own account is flagged too). While the flag is set the
 session a correct password opens may do exactly one thing, change the password
 (`PATCH /me/password`, which asks for the current password as ever); the
 login answer carries `password_change_required`. The login page shows the
@@ -7261,7 +7264,9 @@ itself: not its owner's other keys, and not anyone else's (any other id answers
 so a leaked key held by an administrator cannot revoke the owner's other keys,
 which are what would let the owner recover.
 Before 1.3, revoking ignored the owner while listing did not, so any admin
-credential that knew a key id could revoke another administrator's key.
+credential that knew a key id could revoke another administrator's key. The one scope-free act is the key revoking
+itself: `DELETE /admin/api-keys/{id}` with the key's own id needs no
+`credentials` scope, for an administrator's key only.
 
 **Who can create API keys** ([#450](https://github.com/PubliciaLLC/go-help-desk/issues/450)).
 A key is a long-lived bearer credential that acts as its owner, so who may make
@@ -7310,7 +7315,14 @@ one is a permission decision with one switch and no per-user exceptions.
   API key gets `403 session_required` on both; an OAuth client is a staff
   identity, so on the admin route the role check refuses it first (`403
   forbidden`). Listing and revoking stay open to a key on the admin routes (a key
-  lists and revokes only itself, #466). This also makes the "a machine
+  lists and revokes only itself, #466): listing needs `credentials:read`, but an
+  administrator's key can always revoke itself on `DELETE /admin/api-keys/{its
+  own id}`, whatever scopes it holds, so a leaked key can be switched off with
+  nothing but the key. Any other id still asks for `credentials:write` (a key
+  without it answers `403 insufficient_scope` and so learns nothing about other
+  ids; a key with it answers `404`). A staff key cannot revoke itself through
+  the API: the admin routes refuse its role and `/me/api-keys` refuses every
+  machine credential; a person revokes it. This also makes the "a machine
   credential naming another user" and "broader than itself" cases unreachable,
   so those checks are gone rather than left as dead code.
   **OAuth clients are covered by the same rule** ("API keys cannot create oauth",

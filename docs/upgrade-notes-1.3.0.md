@@ -640,6 +640,8 @@ Later in 1.3.0 the payload gained ids, and new events gained their own (all addi
 
 - **API keys list and revoke only themselves.** See *API key delete is scoped to its owner* under Security.
 - **The reopen target cannot be Resolved or Closed.** `PATCH /admin/settings` with `reopen_target_status_name` set to either now answers `400 invalid_reopen_target` and writes nothing; before, it was stored, and a requester's reply then closed the ticket or left it Resolved. An instance that already stores one of them reopens into New; pick another target under Ticket lifecycle.
+- **An administrator's password reset is temporary.** `POST /admin/users/{id}/password` now sets `must_change_password`: the account signs in with the password the administrator chose, and may then do only one thing, change it (`password_change_required`, as after a console unlock). Before, the reset left the flag as it was and the account kept the administrator's password indefinitely. Tell the person to expect the prompt; an administrator who resets their own account is prompted too. An account that signs in by single sign-on is not affected.
+- **An administrator's API key can always revoke itself.** `DELETE /admin/api-keys/{its own id}` needs no `credentials` scope from an administrator's key; before, it needed `credentials:write`. Any other id still needs `credentials:write` (without it `403 insufficient_scope`, with it `404`), listing still needs `credentials:read`, and a staff member's key still cannot revoke itself through the API.
 
 ### Guests Can No Longer Upload Until You Turn It On (#445)
 

@@ -10194,6 +10194,9 @@ paths:
         An administrator signed in through the browser deletes any key, whoever owns
         it. An API key can delete only itself; any other id, its owner's other keys
         included, answers 404 not_found, the same as an id that does not exist.
+        An administrator's key needs no scope to delete itself; for any other id it
+        needs credentials:write, and without that scope answers 403
+        insufficient_scope. A staff member's key cannot call this route at all.
         Either way the deleted key stops working on the next request. Before 1.3 an
         API key could delete another administrator's key if it knew the id. Revoking
         is audited (entity_type api_key, action api_key_revoked); on_behalf says the
@@ -11987,7 +11990,9 @@ paths:
         (an OAuth client by the role check, 403 forbidden), whatever the account and
         whatever the body. Sets a new local password without asking for the old one,
         and ends all of the account's sessions, since a reset usually answers a
-        compromise. The sessions and every MCP connection the account holds end in the same
+        compromise. The password is temporary: it sets must_change_password, so the
+        account must choose its own at its next sign-in (login answers
+        password_change_required, as after a console unlock). The sessions and every MCP connection the account holds end in the same
         statement as the new password (audited in the same transaction, connections_revoked,
         connection_reason password_reset), so nothing can be connected from one of those sessions
         afterwards. The body and the password are checked first (400), then the
