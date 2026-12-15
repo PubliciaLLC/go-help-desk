@@ -394,8 +394,8 @@ export function SAMLSettingsSection({ draft }: { draft: SettingsDraft }) {
             >
               <option value="none">Do not read the authentication context</option>
               <option value="standard">Standard: the four contexts that say two factors</option>
-              <option value="entra">Microsoft Entra ID: all MFA methods</option>
-              <option value="entra-pki-only">Microsoft Entra ID: passkeys, keys and certificates only</option>
+              <option value="entra">Microsoft Entra ID: standard, plus one-time codes and hardware-bound keys</option>
+              <option value="entra-pki-only">Microsoft Entra ID: standard, plus hardware-bound keys (no one-time codes)</option>
             </Select>
           </SettingRow>
           <div className="px-5 pb-4">
