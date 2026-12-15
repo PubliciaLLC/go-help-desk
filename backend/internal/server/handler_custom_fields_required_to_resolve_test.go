@@ -82,6 +82,16 @@ func TestRequiredToResolve_REST(t *testing.T) {
 		require.Contains(t, string(b), "GATE-NAME-4c2")
 	})
 
+	t.Run("POST close by an administrator is held to it too, and nothing changes", func(t *testing.T) {
+		res := h.doAsAdmin(t, http.MethodPost, tkPath+"/close", nil)
+		b := readAll(t, res)
+		require.Equal(t, http.StatusBadRequest, res.StatusCode, string(b))
+		require.Equal(t, "bad_request", errCode(t, b))
+		require.Contains(t, string(b), "GATE-NAME-4c2")
+		require.Contains(t, string(b), "GATE-NAME-9d0")
+		require.Equal(t, ticket.StatusNameNew, statusNow())
+	})
+
 	t.Run("a move between open statuses is not held to it", func(t *testing.T) {
 		res := h.do(t, http.MethodPatch, tkPath, map[string]any{"status_id": inProgress})
 		require.Equal(t, http.StatusOK, res.StatusCode, string(readAll(t, res)))
@@ -110,6 +120,20 @@ func TestRequiredToResolve_REST(t *testing.T) {
 		res := h.doAsAdmin(t, http.MethodPatch, tkPath, map[string]any{"status_id": closed})
 		require.Equal(t, http.StatusOK, res.StatusCode, string(readAll(t, res)))
 	})
+}
+
+func TestRequiredToResolve_CloseOfAResolvedTicketIsNotHeldToIt(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	g := newResolveFixture(t, h)
+	g.fill(t, h, g.cause, "Bad firmware")
+	g.fill(t, h, g.fix, "Replaced the dock")
+	res := h.do(t, http.MethodPost, "/api/v1/tickets/"+g.tk.ID.String()+"/resolve", map[string]any{"notes": "done"})
+	require.Equal(t, http.StatusOK, res.StatusCode, string(readAll(t, res)))
+	g.fill(t, h, g.cause, "")
+	res = h.doAsAdmin(t, http.MethodPost, "/api/v1/tickets/"+g.tk.ID.String()+"/close", nil)
+	require.Equal(t, http.StatusOK, res.StatusCode, string(readAll(t, res)))
+	require.Equal(t, ticket.StatusNameClosed, statusOf(t, h, g.tk.ID))
 }
 
 func TestRequiredToResolve_AsADuplicateIsNotHeldToIt(t *testing.T) {

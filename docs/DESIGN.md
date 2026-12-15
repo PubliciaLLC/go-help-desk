@@ -12656,7 +12656,9 @@ form: a place need not show the field on the new-ticket form.
 - **What it holds back.** A *person's* move of a ticket from an open status into
   **Resolved** or **Closed** while an active field whose place says so holds no
   value (empty or spaces): `PATCH /tickets/{id}` (a status, alone or with other
-  changes), `POST /tickets/{id}/resolve` and MCP `update_ticket_status` answer
+  changes), `POST /tickets/{id}/resolve`, an administrator's
+  `POST /tickets/{id}/close` of a ticket that is not yet Resolved or Closed, and
+  MCP `update_ticket_status` answer
   `400 bad_request`, naming each field in the order the form lists them
   (`custom field "Root cause" is required to resolve this ticket`, or `custom
   fields are required to resolve this ticket: "Fix", "Root cause"`), and change
@@ -12665,8 +12667,10 @@ form: a place need not show the field on the new-ticket form.
   required before; no other status is.
 - **What it does not.** A move between open statuses; Resolved to Closed (the
   ticket was resolved), which is also every auto-close; the auto-close scheduler
-  and `Close`, which have no actor and whose authorisation is the caller's
-  (recorded in CLAUDE.md, and pinned by a test); a reopen; resolving as a
+  and the domain method `Close`, which have no actor and whose authorisation is
+  the caller's (recorded in CLAUDE.md, and pinned by a test); the HTTP door has
+  an actor, so `handleCloseTicket` calls `CloseAs`, which asks the gate and then
+  `Close`; a reopen; resolving as a
   duplicate (the work lives on the other ticket); a follow-up; a resolve of a
   ticket that is already Resolved with new notes. **Resolve all children** is one
   ordinary resolve per child, so each child is held to its own place and a refused
@@ -12680,7 +12684,7 @@ form: a place need not show the field on the new-ticket form.
 - **How it is made.** `customfield.Service.MissingToResolve` names the fields and
   `CheckToResolve` makes them the 400; `ticket.Service.SetResolveGate` is the one
   narrow function across the package boundary (this package does not import
-  `customfield`), wired once in the server. `UpdateStatus`, `Update` and `Resolve`
+  `customfield`), wired once in the server. `UpdateStatus`, `Update`, `Resolve` and `CloseAs`
   ask it before their transaction, only when the target is Resolved or Closed and
   the ticket is not already finished. The check and the move are not one
   transaction: a value cleared between the two lets one ticket through, as for

@@ -1278,7 +1278,8 @@ func (s *Service) statusFor(ctx context.Context, newStatusID uuid.UUID, actor Ac
 //
 // Close, AutoClose and ResolveAsDuplicate do not call it: the scheduler has no
 // actor and authorisation belongs to the caller of Close (CLAUDE.md), and a
-// duplicate's work lives on the other ticket. The role rule comes first at every
+// duplicate's work lives on the other ticket. CloseAs, an administrator's close,
+// calls it and then Close. The role rule comes first at every
 // call site, so a requester is refused as ever and never told which field it is.
 func (s *Service) gateResolve(ctx context.Context, ticketID, newStatusID uuid.UUID) error {
 	if s.resolveGate == nil || (newStatusID != s.sys.resolvedID && newStatusID != s.sys.closedID) {
@@ -2864,6 +2865,18 @@ func (s *Service) ResolveAsDuplicate(ctx context.Context, v viewer.Viewer, sourc
 func (s *Service) Close(ctx context.Context, ticketID uuid.UUID, actor Actor) error {
 	_, err := s.close(ctx, ticketID, actor, nil)
 	return err
+}
+
+// CloseAs is a person's close: Close, after the resolve gate (#603). A ticket
+// that is still open is not closed while a field required to resolve is empty,
+// as a PATCH into Closed is not; one already Resolved or Closed is closed as
+// Close does. It is for a caller with an actor (handleCloseTicket); the
+// scheduler calls AutoClose, and Close itself stays ungated.
+func (s *Service) CloseAs(ctx context.Context, ticketID uuid.UUID, actor Actor) error {
+	if err := s.gateResolve(ctx, ticketID, s.sys.closedID); err != nil {
+		return err
+	}
+	return s.Close(ctx, ticketID, actor)
 }
 
 // AutoClose closes every ticket whose Resolved state has outlived the reopen

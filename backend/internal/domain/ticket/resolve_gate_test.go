@@ -241,7 +241,8 @@ func TestResolveGate_ResolveAsDuplicateIsNotGated(t *testing.T) {
 }
 
 // Pins CLAUDE.md: the auto-close scheduler has no actor and Close does not
-// consult the transition rules. It does not consult this gate either.
+// consult the transition rules. It does not consult this gate either; CloseAs,
+// a person's close, does (TestResolveGate_CloseAs).
 func TestResolveGate_CloseAndAutoCloseAreNotGated(t *testing.T) {
 	ctx := context.Background()
 	t.Run("Close from an open status", func(t *testing.T) {
@@ -258,6 +259,48 @@ func TestResolveGate_CloseAndAutoCloseAreNotGated(t *testing.T) {
 		n, err := h.svc.AutoClose(ctx, 0, 10)
 		require.NoError(t, err)
 		require.Equal(t, 1, n)
+		require.Empty(t, *asked)
+	})
+}
+
+// A person's close is a person's move out of an open status (#603): CloseAs asks
+// the gate, as UpdateStatus into Closed does, and a refusal writes nothing.
+func TestResolveGate_CloseAs(t *testing.T) {
+	ctx := context.Background()
+	t.Run("an open ticket is refused and does not move", func(t *testing.T) {
+		h := newHarness(t)
+		asked := gate(h, true)
+		tk := h.seedOpen()
+		h.store.updates, h.auditStore.entries = 0, nil
+
+		err := h.svc.CloseAs(ctx, tk.ID, adminActor())
+
+		require.ErrorIs(t, err, errGate)
+		require.Len(t, *asked, 1)
+		stored, _ := h.store.GetByID(ctx, tk.ID)
+		require.Equal(t, tk.StatusID, stored.StatusID)
+		require.Zero(t, h.store.updates)
+		require.Empty(t, h.auditStore.entries)
+		require.Empty(t, h.dispatcher.types())
+	})
+	t.Run("an open ticket closes when nothing is missing", func(t *testing.T) {
+		h := newHarness(t)
+		asked := gate(h, false)
+		tk := h.seedOpen()
+
+		require.NoError(t, h.svc.CloseAs(ctx, tk.ID, adminActor()))
+
+		require.Len(t, *asked, 1)
+		stored, _ := h.store.GetByID(ctx, tk.ID)
+		require.Equal(t, h.closedStatus.ID, stored.StatusID)
+	})
+	t.Run("a resolved ticket is not asked: it was resolved", func(t *testing.T) {
+		h := newHarness(t)
+		asked := gate(h, true)
+		tk := h.seedResolved(uuid.New())
+
+		require.NoError(t, h.svc.CloseAs(ctx, tk.ID, adminActor()))
+
 		require.Empty(t, *asked)
 	})
 }

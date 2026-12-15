@@ -7158,6 +7158,10 @@ paths:
         Ticket. Closing a ticket that is already Closed succeeds and writes
         nothing. A closed ticket is read-only to its reporter, and a reporter's
         follow-up is the way forward (see the follow-up route).
+        A ticket that is not yet Resolved or Closed is closed only while every
+        custom field required to resolve (an assignment with required_to_resolve,
+        #603) holds a value; otherwise 400 bad_request names each field and the
+        ticket is unchanged. A Resolved ticket closes as ever.
         Anyone who is not an administrator is refused with 403 forbidden, "only
         admins can close tickets", on a ticket they can see. An OAuth client acts as its service user
         (staff or user, never admin), so it is refused with that 403 forbidden. The path id is a UUID or a tracking number.
@@ -7182,6 +7186,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Ticket'
+        '400':
+          description: "`bad_request`: a custom field required to resolve holds no value on a ticket that is not yet Resolved or Closed (the message names each field)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
