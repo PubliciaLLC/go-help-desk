@@ -362,6 +362,51 @@ func TestNewSAMLMiddleware_TrackingCookieHasNoSameSiteOverHTTP(t *testing.T) {
 	require.NotContains(t, tracking, "SameSite")
 }
 
+// The tracking cookie is set host-only. The library's deletion names the ACS
+// host as a Domain, which is a different cookie to the browser, so on a real
+// host the original outlived the sign-in. The deletion has to name the cookie
+// the way it was set.
+func TestNewSAMLMiddleware_TrackingCookieDeletionMatchesTheCookieSet(t *testing.T) {
+	for _, base := range []string{"https://helpdesk.example.com", "http://localhost:8080"} {
+		t.Run(base, func(t *testing.T) {
+			certPEM, keyPEM := selfSignedSP(t)
+			mw, err := auth.NewSAMLMiddleware(context.Background(), auth.SAMLConfig{
+				BaseURL: base, MetadataXML: []byte(samlIDPMetadataXML), CertPEM: certPEM, KeyPEM: keyPEM,
+			})
+			require.NoError(t, err)
+
+			rec := httptest.NewRecorder()
+			mw.HandleStartAuthFlow(rec, httptest.NewRequest(http.MethodGet, "/api/v1/auth/saml/complete", nil))
+			var issued *http.Cookie
+			for _, line := range rec.Header().Values("Set-Cookie") {
+				c, err := http.ParseSetCookie(line)
+				require.NoError(t, err)
+				if strings.HasPrefix(c.Name, "saml_") {
+					issued = c
+				}
+			}
+			require.NotNil(t, issued, "starting a sign-in sets the tracking cookie")
+
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/saml/acs", nil)
+			req.AddCookie(&http.Cookie{Name: issued.Name, Value: issued.Value})
+			rec = httptest.NewRecorder()
+			require.NoError(t, mw.RequestTracker.StopTrackingRequest(rec, req, strings.TrimPrefix(issued.Name, "saml_")))
+
+			lines := rec.Header().Values("Set-Cookie")
+			require.Len(t, lines, 1)
+			gone, err := http.ParseSetCookie(lines[0])
+			require.NoError(t, err)
+			require.Equal(t, issued.Name, gone.Name)
+			require.Equal(t, issued.Domain, gone.Domain, "a Domain makes it a different cookie from the host-only one")
+			require.Equal(t, issued.Path, gone.Path)
+			require.Empty(t, gone.Value)
+			require.Less(t, gone.MaxAge, 0)
+			require.Equal(t, issued.Secure, gone.Secure)
+			require.Equal(t, issued.SameSite, gone.SameSite)
+		})
+	}
+}
+
 // "token" is read only on the top-level GET the ACS redirects to: Lax, never
 // None, over either scheme.
 func TestNewSAMLMiddleware_HandoverCookieIsSameSiteLax(t *testing.T) {

@@ -259,7 +259,14 @@ func (s *Server) checkKeyExpiry(w http.ResponseWriter, ctx context.Context, expi
 	// and with a cap the expiry is required. Checked here, when the key is
 	// made, and never when it is used: lowering the limit does not break a key
 	// that exists.
-	years := s.adminSvc.APIKeyMaxLifetimeYears(ctx)
+	// Read with the erroring reader: a fault answers 500 and makes no key. The
+	// default is longer than some limits an administrator can set, so a read
+	// that failed is never taken as the default.
+	years, err := s.adminSvc.ReadAPIKeyMaxLifetimeYears(ctx)
+	if err != nil {
+		handleError(w, err)
+		return nil, false
+	}
 	if expiresAt == nil || strings.TrimSpace(*expiresAt) == "" {
 		if years != admin.APIKeyNoLimit {
 			Error(w, http.StatusBadRequest, "expires_at_required",

@@ -256,3 +256,46 @@ func TestAPIKeyLifetime_TheStringMinusOneIsNotAnExpiry(t *testing.T) {
 		}
 	}
 }
+
+// A key-lifetime limit that cannot be read makes no key: 500, logged, and the
+// key is not there afterwards. The default (2 years) can be longer than the
+// limit an administrator set, so a fault must not fall back to it.
+func TestAPIKeyLifetime_AnUnreadableLimitIs500AndMakesNoKey(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	h.setMaxYears(t, 1)
+	creators := h.creators(t)
+	for name, create := range creators {
+		t.Run("healthy "+name, func(t *testing.T) {
+			code, b := create(map[string]any{"expires_at": inYears(1.5)})
+			require.Equal(t, http.StatusBadRequest, code, "the limit bites while readable: %s", b)
+			require.Equal(t, "expires_at_too_far", errCode(t, b))
+		})
+	}
+
+	logs := captureLog(t)
+	failRead(t, h, admin.KeyAPIKeyMaxLifetimeYears)
+	for name, create := range creators {
+		t.Run("unreadable "+name, func(t *testing.T) {
+			code, b := create(map[string]any{"expires_at": inYears(1.5)})
+			require.Equal(t, http.StatusInternalServerError, code, "body: %s", b)
+			require.Equal(t, "internal_error", errCode(t, b))
+			require.NotContains(t, string(b), "10.0.0.5")
+			require.Contains(t, logs.String(), admin.KeyAPIKeyMaxLifetimeYears)
+		})
+	}
+
+	h.srv.SetAdminServiceForTest(h.adminSvc)
+	admin := h.session(t, asAdmin)
+	listKeys := func() string {
+		res := h.doSession(t, admin, http.MethodGet, adminKeys, nil)
+		return string(readAll(t, res))
+	}
+	require.NotContains(t, listKeys(), `"name":"k"`, "a refused key is not made")
+
+	// Positive control: healed, a key within the limit is made and listed, so
+	// the list shows a made key under this name.
+	code, b := creators["admin, own (admin)"](map[string]any{"expires_at": inYears(0.5)})
+	require.Equal(t, http.StatusCreated, code, "body: %s", b)
+	require.Contains(t, listKeys(), `"name":"k"`)
+}
