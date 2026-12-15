@@ -5,7 +5,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   getUser, updateUser, adminResetPassword, deleteUser,
   listGroups, addGroupMember, removeGroupMember,
-  listUserPasskeys, removeUserPasskey, listAPIKeys,
+  listUserPasskeys, removeUserPasskey, clearSSOBinding, listAPIKeys,
 } from '@/api/admin'
 import type { Passkey } from '@/api/passkeys'
 import { useAuthStore } from '@/store/auth'
@@ -89,6 +89,7 @@ export function UserDetailPage() {
   // ── Delete confirm ──────────────────────────────────────────────────────────
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [confirmDisable, setConfirmDisable] = useState(false)
+  const [confirmClearSSO, setConfirmClearSSO] = useState(false)
 
   // ── Passkey removal ─────────────────────────────────────────────────────────
   const [pendingKey, setPendingKey] = useState<Passkey | null>(null)
@@ -181,6 +182,13 @@ export function UserDetailPage() {
     onError: (err) => setActionError(extractError(err)),
   })
 
+  // ── Clear the single sign-on binding ────────────────────────────────────────
+  const clearSSOMutation = useMutation({
+    mutationFn: () => clearSSOBinding(id),
+    onSuccess: () => { setActionError(''); setConfirmClearSSO(false); invalidate() },
+    onError: (err) => { setConfirmClearSSO(false); setActionError(extractError(err)) },
+  })
+
   // ── Remove one passkey ──────────────────────────────────────────────────────
   const removeKeyMutation = useMutation({
     mutationFn: (credId: string) => removeUserPasskey(id, credId),
@@ -238,6 +246,11 @@ export function UserDetailPage() {
   // mfa_enabled is the TOTP flag alone; a passkey is a second factor too.
   const isService = !!user.service_account
   const hasSecondFactor = !isService && (user.mfa_enabled || (user.passkey_count ?? 0) > 0)
+
+  // The server derives auth_type from what the account holds: a "+"-joined list
+  // of local, saml and oidc, and "both" for local plus SAML.
+  const ssoProviders = isService ? [] : user.auth_type === 'both' ? ['SAML'] : user.auth_type
+    .split('+').filter((p) => p === 'saml' || p === 'oidc').map((p) => p.toUpperCase())
 
   const memberGroupIds = new Set(user.groups.map((g) => g.id))
   const availableGroups = allGroups.filter((g) => !memberGroupIds.has(g.id))
@@ -417,6 +430,24 @@ export function UserDetailPage() {
                     disabled={resetMFAMutation.isPending}
                   >
                     {resetMFAMutation.isPending ? 'Resetting…' : 'Reset MFA'}
+                  </Button>
+                </div>
+              )}
+
+              {/* Single sign-on binding */}
+              {ssoProviders.length > 0 && (
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-sm font-medium text-fg-soft">Single sign-on binding</p>
+                    <p className="text-xs text-fg-faint">Tied to {ssoProviders.join(' and ')}. An account that is bound to one provider is refused when it signs in through the other. Clearing the binding lets the next sign-in link it again.</p>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setConfirmClearSSO(true)}
+                    disabled={clearSSOMutation.isPending}
+                  >
+                    Clear binding
                   </Button>
                 </div>
               )}
@@ -606,6 +637,15 @@ export function UserDetailPage() {
         confirmLabel="Disable"
         isPending={toggleDisabledMutation.isPending || keyList.isPending}
         onConfirm={() => toggleDisabledMutation.mutate(true)}
+      />
+      <ConfirmDialog
+        open={confirmClearSSO}
+        onOpenChange={setConfirmClearSSO}
+        title={`Clear the single sign-on binding of "${user?.display_name ?? 'this account'}"?`}
+        description="Their password, authenticator, role and tickets are not touched, and nobody is signed out. The next time they sign in through single sign-on, the account is linked to that sign-in again, by its email address."
+        confirmLabel="Clear"
+        isPending={clearSSOMutation.isPending}
+        onConfirm={() => clearSSOMutation.mutate()}
       />
       <ConfirmDialog
         open={confirmDelete}

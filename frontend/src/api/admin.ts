@@ -167,6 +167,16 @@ export async function removeUserPasskey(id: string, credId: string): Promise<voi
   await api.delete(`/admin/users/${seg(id)}/passkeys/${seg(credId)}`)
 }
 
+/**
+ * Clears the account's SAML and OIDC subjects, so its next single sign-on links
+ * it by address again. Nothing else about the account changes and nobody is
+ * signed out. Asks for a fresh proof of identity; refused (400) for an
+ * administrator with no password, whose binding is their only way in.
+ */
+export async function clearSSOBinding(id: string): Promise<void> {
+  await api.delete(`/admin/users/${seg(id)}/sso-binding`)
+}
+
 export async function deleteUser(id: string): Promise<void> {
   await api.delete(`/admin/users/${seg(id)}`)
 }
