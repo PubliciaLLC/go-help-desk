@@ -56,7 +56,7 @@ Out: the numbered start-up steps and every goroutine ([[runtime-and-processes]],
 
 | Store | Role here | Data note |
 |---|---|---|
-| PostgreSQL database (all 49 tables, created by 80 up migrations numbered `000001` to `000081`; `000048` does not exist) | every piece of durable state, including sessions, rate-limit counters, the notification outbox and settings | [[erd-overview]] |
+| PostgreSQL database (all 49 tables, created by 81 up migrations numbered `000001` to `000082`; `000048` does not exist) | every piece of durable state, including sessions, rate-limit counters, the notification outbox and settings | [[erd-overview]] |
 | Attachment directory (`ATTACHMENT_DIR`, default `/data/attachments`) | uploaded file bytes; the rows that describe them are in the database | [[data-attachments]] |
 | Files embedded in the binary | the SQL migrations (`migrations/*.sql`, 160 files: 80 up and 80 down), the built SPA (`dist`) and the email templates (`templates/*.tmpl`, 27 files); read only | [[runtime-and-processes]] |
 

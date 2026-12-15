@@ -12,6 +12,7 @@ code_sources:
   - backend/internal/database/migrations/000034_webhook_last_delivery.up.sql
   - backend/internal/database/migrations/000037_webhook_deliveries.up.sql
   - backend/internal/database/migrations/000038_webhook_ticket_filter.up.sql
+  - backend/internal/database/migrations/000082_webhook_message_layouts.up.sql
   - backend/internal/database/migrations/000050_api_keys_created_by.up.sql
   - backend/internal/database/migrations/000051_webhook_delivery_dropped.up.sql
   - backend/internal/database/migrations/000057_email_template_overrides.up.sql
@@ -208,11 +209,12 @@ One row is one webhook target: a URL, the events it subscribes to, its signing s
 | `last_delivery_error` | `text` | no | `''` | CHECK one of `''`, `http_status`, `timeout`, `dns`, `tls`, `blocked_address`, `connection`, `other` | 000034 |
 | `ticket_filter` | `jsonb` | no | `'{}'` | CHECK `jsonb_typeof(...) = 'object'`; `{}` means no filter. Its keys and ids are checked by the handler ([[webhooks]]) | 000038 |
 | `api_key_id` | `uuid` | yes | none | no foreign key, on purpose | 000050 |
+| `message_layouts` | `jsonb` | no | `'{}'` | CHECK `jsonb_typeof(...) = 'object'`; `{}` means every event is sent as its format's default. The keys are event names and the values are `{subject, lines}`, checked by the handler ([[webhooks]]). Read only by the Slack, Teams and Discord renderers; a layout on a raw or JIRA hook is kept and does nothing | 000082 |
 
 - **Primary key**: `webhook_configs_pkey` on `id`. (src: backend/internal/database/migrations/000001_init.up.sql:250)
 - **Indexes**: the primary key only.
 - **Foreign keys**: None on this table. `webhook_deliveries.webhook_id` refers to it, ON DELETE CASCADE.
-- **CHECK constraints**: `webhook_configs_payload_format_check` (000026), `webhook_configs_last_delivery_status_check` and `webhook_configs_last_delivery_error_check` (000034), `webhook_configs_ticket_filter_check` (000038). (src: backend/internal/database/migrations/000026_webhook_payload_format.up.sql:11) (src: backend/internal/database/migrations/000034_webhook_last_delivery.up.sql:13) (src: backend/internal/database/migrations/000038_webhook_ticket_filter.up.sql:7)
+- **CHECK constraints**: `webhook_configs_payload_format_check` (000026), `webhook_configs_last_delivery_status_check` and `webhook_configs_last_delivery_error_check` (000034), `webhook_configs_ticket_filter_check` (000038), `webhook_configs_message_layouts_check` (000082). (src: backend/internal/database/migrations/000026_webhook_payload_format.up.sql:11) (src: backend/internal/database/migrations/000034_webhook_last_delivery.up.sql:13) (src: backend/internal/database/migrations/000038_webhook_ticket_filter.up.sql:7)
 - **Triggers**: None.
 - **Data-repair migrations**: None.
 - **Migrations**: `000001` creates the table. `000026` adds the payload format. `000034` adds the last-delivery columns. `000038` adds the ticket filter. `000050` adds `api_key_id` with no foreign key, and its comment says deleting the key must not clear the link. `000078` changes no column of this table, but its `down` refuses to run while any `secret` is stored sealed (a value starting `enc:v1:`), with the message "stored secrets are sealed: run `server unseal-secrets --confirm` with this release first". (src: backend/internal/database/migrations/000050_api_keys_created_by.up.sql:25) (src: backend/internal/database/migrations/000078_secrets_at_rest.down.sql:8)
@@ -337,7 +339,8 @@ Invariants the database enforces, numbered and cited.
 8. A hook's `api_key_id` has no foreign key, so deleting the key does not clear the link and the hook pauses. (src: backend/internal/database/migrations/000050_api_keys_created_by.up.sql:25) (src: backend/queries/auth.sql:198)
 9. A template override has a non-empty name, and one row per name. (src: backend/internal/database/migrations/000057_email_template_overrides.up.sql:16)
 10. Deleting a user sets `email_template_overrides.updated_by` to NULL and keeps the override. (src: backend/internal/database/migrations/000057_email_template_overrides.up.sql:20)
-11. The database does not enforce the outbox channel list, the event shape, the attempt cap, the hook URL, the event list, the secret length, the history cap or the template size. The application enforces them; see the application-only lists. (src: backend/internal/server/handler_admin_credentials.go#checkEvents) (src: backend/internal/server/notify/templates.go#MaxBodyBytes)
+11. A hook's `message_layouts` is a JSON object. Pinned by `TestMigration_MessageLayouts_CheckRefusesNonObject`, `TestMigration_MessageLayouts_DefaultEmptyObject`. (spec: DESIGN.md, section "Notifications (v1)")
+12. The database does not enforce the outbox channel list, the event shape, the attempt cap, the hook URL, the event list, the secret length, the history cap or the template size. The application enforces them; see the application-only lists. (src: backend/internal/server/handler_admin_credentials.go#checkEvents) (src: backend/internal/server/notify/templates.go#MaxBodyBytes)
 
 ## Edge cases
 

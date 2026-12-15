@@ -1126,6 +1126,14 @@ Every Slack and Teams hook that gets the message gets both lines, whatever event
 
 The names are read when the message is sent, from the ids the ticket was filed with, so a category, group or person renamed in between is named as it is then. The raw JSON body, its fields and the OpenAPI schemas are unchanged, there is no migration, and nothing new is stored. If the names cannot be read the message goes without the lines and the reason is logged.
 
+### Webhooks: choose what each Slack, Teams or Discord message says (#697)
+
+On Admin, Webhooks, a Slack, Teams or Discord hook has a **Message layout** for each event it receives. You choose which lines appear and in what order: subject, category path, group and assignee, priority, status, other changes, and reply text. The first line (the tracking number and what happened) and the link to the ticket are always there, and you write no text of your own. **Nothing changes until you customise an event**: every existing hook sends exactly the messages it sent before, byte for byte. The raw and Jira formats are not affected. The list of lines is the ceiling: no address, note text, ticket description, attachment, custom field value or guest link, and no person's name other than the assignee, can be chosen.
+
+A layout is read at every delivery attempt, like the format and the filter, so an edit while a delivery is retrying changes the message of its next attempt (under the same `X-GHD-Delivery`, signed again). The category path and the group and assignee are names read from the ticket's ids when the message is sent, and only for a layout that has one of those lines. Changing a layout does not ask you to confirm it's you, because it opens no new destination, and the change is audited as event and field names.
+
+API (additive): every webhook response carries `message_layouts` (`{}` when none); `POST` and `PATCH /api/v1/admin/webhooks` accept it (`400 invalid_message_layout`); a new `GET /api/v1/admin/webhooks/message-fields` lists what each event offers and each format's defaults. The audit entries for a webhook gain a `message_layouts` text while it has layouts. **Migration 000082** adds the `webhook_configs.message_layouts` column with a default of `{}`; no data is rewritten.
+
 ### Webhooks: a ticket filter (#413)
 
 A hook can now be limited to tickets in chosen categories, priorities or assigned groups (Admin, Webhooks, Ticket filter), or inverted to send for every ticket that does not match. A hook with no filter, which is every hook after the upgrade, behaves exactly as before. The raw payload is not changed by a filter.
@@ -1748,7 +1756,7 @@ Each `down` migration undoes its `up`. These are dropped or deleted, and cannot 
 - **Nothing from secrets at rest (000078).** Once unsealed, every secret is plaintext again. The down drops `secret_key_check` and `users.mfa_fp`, which hold no data a 1.2.0 install uses.
 - **Passkeys** (`webauthn_credentials`, 000029) and **guest links** (`guest_access_tokens`, 000022). People re-register their passkeys; a guest needs a new link.
 - **The notification queue** (`notification_outbox`, 000031): any mail or webhook delivery still waiting is gone.
-- **Webhook delivery history** (000037), each hook's **payload format** (Slack, Teams, Discord, Jira, 000026), its **ticket filter** (000038) and its last-delivery status (000034). Hooks go back to plain JSON.
+- **Webhook delivery history** (000037), each hook's **payload format** (Slack, Teams, Discord, Jira, 000026), its **ticket filter** (000038), its **message layouts** (000082: hooks send the default messages) and its last-delivery status (000034). Hooks go back to plain JSON.
 - **Attachment scan results** (hash, detected type, virus name, quarantine flags, 000023) and the **reputation cache** (000024).
 - **SLA**: pause bookkeeping (000025), the frozen elapsed times (000027), and every superseded SLA record (000043), the history a reopen kept.
 - **SLA alert stamps and switches** (000067): `sla_records.response_at_risk_at` and `resolution_at_risk_at` are dropped, so the record of which targets were already announced at risk is forgotten (after you upgrade again, a target still at risk is announced only if the sweep finds it fresh, as for any new crossing), and every person's **SLA alerts** switch (`users.email_notify_sla`) is lost. The breach stamps are kept.
