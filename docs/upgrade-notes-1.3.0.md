@@ -1924,7 +1924,7 @@ cd docker
 2. **Unseal the stored secrets, with every replica stopped.** Only needed if any secret is sealed; an install that never stored a secret has none, and the down runs without it. The command refuses while any server is connected to the database, so it comes after the stop in step 1. Run it in a one-off container of the 1.3.0 image (the Compose file you checked out is 1.3.0's; `--no-deps` keeps `db` as it is and does not start the app), with `SESSION_SECRET` set to the value in use, which Compose reads from `docker/.env`:
 
    ```sh
-   docker compose run --rm --no-deps app /app/server unseal-secrets --confirm
+   docker compose run --rm --no-deps app unseal-secrets --confirm
    ```
 
    It writes every secret back as plaintext and deletes the check row. It refuses, and lists the values, if any cannot be opened: unsealing part of them would leave a rollback running with silently broken secrets. Without this step the 000078 down refuses, and says so. **Do not start the app between this step and step 5 (which starts 1.2.0).** With no check row, every start writes the canary and seals all the plaintext again, and the down chain then rolls back as far as 000079 before the 000078 down refuses, leaving only the backup. `rollback.sh` checks for sealed values before it runs anything and stops with a message if there are any; run this step again if it does.
