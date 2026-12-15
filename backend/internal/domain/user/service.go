@@ -1150,7 +1150,7 @@ func (s *Service) linkLocalAccount(ctx context.Context, holder User, samlSubject
 	if err := linkRefusal(holder, idpSAML, samlSubject); err != nil {
 		return User{}, err
 	}
-	if !IsEmailDomainAllowed(holder.Email, allowedDomains) {
+	if !AdmitsDomain(holder, holder.Email, allowedDomains) {
 		return User{}, ErrDomainNotAllowed
 	}
 	linked, ok, err := s.store.LinkSAMLSubject(ctx, holder.ID, holder.Email, samlSubject, displayName)
@@ -1213,7 +1213,7 @@ func (s *Service) upsertSAMLOnce(ctx context.Context, samlSubject, email, displa
 				if holder.Disabled {
 					return User{}, ErrUserDisabled
 				}
-				if !IsEmailDomainAllowed(addr, allowedDomains) {
+				if !AdmitsDomain(holder, addr, allowedDomains) {
 					return User{}, ErrDomainNotAllowed
 				}
 				relinked, ok, err := s.store.RelinkSAMLSubject(ctx, holder.ID, samlSubject, displayName)
@@ -1247,7 +1247,7 @@ func (s *Service) upsertSAMLOnce(ctx context.Context, samlSubject, email, displa
 	if err != nil {
 		return User{}, err
 	}
-	if !IsEmailDomainAllowed(u.Email, allowedDomains) {
+	if !AdmitsDomain(u, u.Email, allowedDomains) {
 		return User{}, ErrDomainNotAllowed
 	}
 	released, err := s.store.CreateReleasingDeleted(ctx, u, idpSAML.releaseScope())

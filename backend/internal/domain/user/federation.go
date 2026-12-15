@@ -149,6 +149,20 @@ func retryLostRace(exhausted error, pass func() (User, error)) (User, error) {
 	return User{}, exhausted
 }
 
+// ExemptFromDomainList is an administrator that an administrator has exempted
+// from the allowed-domain list (SetDomainExemption). The role test repeats the
+// database CHECK, so a stale row or an in-memory fake cannot disagree with it.
+func (u User) ExemptFromDomainList() bool { return u.DomainExempt && u.Role == RoleAdmin }
+
+// AdmitsDomain is the allowed-domain decision for an SSO sign-in of account u
+// (the zero User for a subject nobody holds) arriving with address addr: the
+// list admits the address, or u is exempt from the list. It skips the domain
+// comparison and nothing else. Signup and copy conversion keep asking
+// IsEmailDomainAllowed: the exemption does not widen them.
+func AdmitsDomain(u User, addr string, allowed []string) bool {
+	return u.ExemptFromDomainList() || IsEmailDomainAllowed(addr, allowed)
+}
+
 // syncKnownIdentity is what a sign-in of a subject the account already holds
 // updates, the same for both providers: refuse an inactive account; take the
 // address the provider now sends when it parses and is more than a change of
@@ -188,7 +202,7 @@ func (s *Service) syncKnownIdentity(ctx context.Context, u User, email, displayN
 			u.Email = addr
 		}
 	}
-	if !IsEmailDomainAllowed(u.Email, allowedDomains) {
+	if !AdmitsDomain(u, u.Email, allowedDomains) {
 		return User{}, ErrDomainNotAllowed
 	}
 	if displayName != "" {
