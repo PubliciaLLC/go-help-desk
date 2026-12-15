@@ -1232,7 +1232,7 @@ they attempt answers `403` (owner default, R0 Q1).
   the mail they were sent. The choice is in the address (`?relation=mine` or
   `?relation=cc`; no parameter is `mine`), so it survives a reload and a shared link; the
   dashboard's "Your tickets" opens `?relation=mine`, the count it shows. The
-  picker shows only for a requester while `ticket_cc_enabled` is on; staff
+  picker shows only for a requester where a copy can reach a ticket (`ticket_cc_enabled` on and the guest position not Off; in Off the server answers the caller's own tickets for every `relation`); staff
   lists are not affected. It is one list filter, `relation=all|mine|cc` on
   `GET /tickets`, and **one predicate**: the visibility block shared by every
   list and count query (the eleven blocks and the two reply-search arms that
@@ -1387,8 +1387,10 @@ they attempt answers `403` (owner default, R0 Q1).
   no settings row for it (no data step), and a stored value is always kept. The post-upgrade wizard (1.3.0) gains a step for it. **The guest position (owner, O6, D3).** Guests have three positions:
 "Guest submission" (`guest_submission_enabled`), "Copy recipients only" and
 "Off". "Copy recipients only" writes `guest_submission_enabled` false and
-`guest_cc_enabled` true. Submission implies CC links; a CC's link on a guest's
-ticket needs submission, and a CC's link on an account's ticket needs neither.
+`guest_cc_enabled` true. Submission implies CC links. A CC, by its link or signed
+in, reaches a guest's ticket only in Guest submission, and an account's ticket in
+Copy recipients only or Guest submission; in Off it reaches no ticket
+(`viewer.CopyReach`, one rule for links, sessions, lists and mail).
 `guest_cc_enabled` is validated like `guest_submission_enabled`, is in the
 viewer snapshot (`server/viewer.go`), and is in `/site`. `ticket_cc_attachments_enabled`
 (S8) is validated the same way and is in the viewer snapshot and `/site` too; the
@@ -1404,7 +1406,7 @@ submission and do not move to the position. Off:
   guest copies, only staff copy). Staff can still add a copy that holds an
   account in this position, and an address with no account is `422
   cc_needs_account` for them. No CC mail
-  is queued and queued CC mail is dropped at send, CC access and CC links are
+  is sent (to a linked or an email-only CC): the row is queued as in any position and settled unsent at send, and CC access, signed in or by link, and CC links are
   **suspended** (a CC is a stranger to the ticket again), and the rows are
   **kept**; staff can still list and remove them, and the requester's and CC's
   card is hidden. `GET /site` carries `ticket_cc_enabled` and
@@ -1549,7 +1551,7 @@ A `q` or `requester` that is not valid UTF-8 or holds a NUL is `400 bad_request`
 | `sla` | `breached` or `at_risk`, the same buckets the list's indicator shows. `400` while SLA tracking is off, so an empty list is never mistaken for "nothing is breached" | staff and admin |
 | `held_by` | who personally holds the ticket, relative to the caller: `nobody` (no assignee user), `me` (the caller is the assignee user) or `others` (an assignee user who is not the caller). One value. Applies on every queue; it is how the three filters of **My Group's Tickets** are sent (see **Ticket list views**) | staff and admin |
 | `awaiting_reply` | `true` or `false` (absent and `false` are the same): the ticket is not Resolved or Closed and the newest public message is the requester's side, so it is waiting for the help desk. It reads the current role of the newest public reply's author, which a requester is never sent, so a requester sending it is `403` (see **Awaiting reply: the new list filter** under **Dashboard**, #675) | staff and admin |
-| `relation` | `all`, `mine` or `cc` (absent means `mine`): the tickets the caller is the requester of, a linked CC of, or both (#696, see Ticket CC recipients → Where a signed-in CC finds the ticket). Any other value is `400`. `cc` and `all` add CC tickets only while `ticket_cc_enabled` is on | requesters in a signed-in session; `400` from staff and administrators for any value, `403 session_required` for `all` or `cc` from an API key or OAuth client |
+| `relation` | `all`, `mine` or `cc` (absent means `mine`): the tickets the caller is the requester of, a linked CC of, or both (#696, see Ticket CC recipients → Where a signed-in CC finds the ticket). Any other value is `400`. `cc` and `all` add only the CC tickets the caller's copy reaches (`ticket_cc_enabled` on, not in Off, and a guest's ticket only in Guest submission); where no copy reaches (the switch off, or Off), every value answers the caller's own tickets | requesters in a signed-in session; `400` from staff and administrators for any value, `403 session_required` for `all` or `cc` from an API key or OAuth client |
 
 **A requester may filter or sort only on what they are sent.** A requester's tickets go through the allowed list (see **What a requester sees of a ticket**). Filtering or sorting on a field they are never sent would read it: narrowing `updated_after` step by step would show the minute staff last touched a ticket. So a filter outside the list above's "everyone" rows is `403 forbidden` ("<param> is not available to requesters"), and a test holds each rule to the allowed list.
 
@@ -3686,7 +3688,7 @@ Each can be overturned in one line.
 - Available for all roles by default. With `saml_enabled` on, only administrators keep it (see SAML below).
 - **MFA** (admin setting **Require a second step**, key `mfa_enabled`): a person who sets up a second factor is always asked for it at a password sign-in, whatever the setting says; the setting makes the ticked roles set one up. A second factor is **either** a TOTP authenticator app (Google Authenticator, Authy, etc., enrolled by QR code) **or** a registered passkey (below). Admin can enforce MFA for specific roles (`mfa_enforced_roles`) or all users, and can require a passkey, instead of TOTP being enough, for specific roles (`passkey_required_roles`, an auth-critical setting; see "Passkey required for roles (#616 part c)"; a listed role is MFA-enforced as well, and the settings page shows its MFA box checked and disabled); an enforced user with no factor is sent to enrolment at sign-in, and right after verifying a self-service signup.
 - **A half-signed-in session expires** (#452). After the password is accepted but before the second factor is done, the session is good for **5 minutes** when a code from an existing factor is owed (TOTP or passkey) and **15 minutes** for first-time enrolment, which takes longer (installing an app, scanning a code). The limit is chosen when the session is created (`auth.PendingDeadline`) and stored as `SessionData.PendingUntil`; saving a staged enrolment secret does not extend it. Past it, `SessionAuth` deletes the session row and the request carries no actor, so the route answers its usual 401 and the person signs in with their password again; a refused code is never checked, so it does not use up an MFA attempt. The cookie and row are also given that lifetime so an abandoned sign-in clears itself. A pending session with no `PendingUntil` (saved before this existed) counts as expired, so anyone mid-sign-in at upgrade signs in once more. A fully signed-in session is not affected. Enrolment stays outside `RequireMFA`, so the password is still a way in: the sole administrator can always sign in again and recover (`TestSoleAdministrator_CanSelfRecoverWithNoSecondFactor`).
-- **A TOTP code is accepted once (S-21).** `users.totp_last_step` (migration 000077) holds the time step of the last code the account accepted: the step the code matched (now, or one either side, as `pquerna/otp` allows), not the server's clock. `POST /auth/local/mfa/verify` (sign-in, the restricted-session verify, the passkey-required code step and the step-up confirm all use it) refuses a code whose step is at or before it with `401 invalid_mfa_code` and the message "That code has already been used. Wait for your authenticator app to show a new code, then enter it." The refusal spends an attempt. The step is written by the statement that accepts the code (`AcceptTOTPStep`), together with clearing the attempt count, and only while the account still holds the secret the code was checked against. So two requests carrying one code cannot both pass, and a reset that lands mid-request wins. Enrolment confirm (`/me/mfa/enroll/confirm`) records the step of the code that confirmed the new secret, in the statement that adopts it, and does not compare it with the old secret's step. Reset MFA (and reset-factors and unlock, through `ClearFactors`) sets the column to NULL. Visible effect: the same code cannot be used twice, for example to sign in on two browsers or to confirm again right after signing in. The person waits for the next code.
+- **A TOTP code is accepted once (S-21).** `users.totp_last_step` (migration 000077) holds the time step of the last code the account accepted: the step the code matched (now, or one either side, as `pquerna/otp` allows), not the server's clock. `POST /auth/local/mfa/verify` (sign-in, the restricted-session verify, the passkey-required code step and the step-up confirm all use it) refuses a code whose step is at or before it with `401 invalid_mfa_code` and the message "That code has already been used. Wait for your authenticator app to show a new code, then enter it." The refusal spends an attempt. The step is written by the statement that accepts the code (`AcceptTOTPStep`), together with clearing the attempt count, and only while the account still holds the secret the code was checked against. So two requests carrying one code cannot both pass, and a reset that lands mid-request wins. Enrolment confirm (`/me/mfa/enroll/confirm`) records the step of the code that confirmed the new secret, in the statement that adopts it, and does not compare it with the old secret's step. Reset MFA (and reset-factors and unlock, through `ClearFactors`) sets the column to NULL and clears the attempt count and lock. Visible effect: the same code cannot be used twice, for example to sign in on two browsers or to confirm again right after signing in. The person waits for the next code.
 
 ### Forgot password (#451)
 
@@ -3707,7 +3709,7 @@ Every rate limit counts in the database, in one table, `rate_limit_counters` (mi
 
 | Limiter | Key | Budget |
 |---|---|---|
-| sign-in, and a wrong current password (the Account page's change form and the step-up re-authentication share it) | `auth:login:<email>`, `auth:change-password:<user id>` | `AUTH_RATE_LIMIT_PER_MINUTE` a minute, failures only |
+| sign-in, and a wrong current password (the Account page's change form and the step-up re-authentication share it) | `auth:login:<sha256 hex of the trimmed, lower-cased email>`, `auth:change-password:<user id>` | `AUTH_RATE_LIMIT_PER_MINUTE` a minute, failures only |
 | signup, guest form, guest form field lookup (`GET /guest/fields`), guest resend form, forgot-password request, reset-password, verify-email (`GET` and `POST`) | `auth:<route>:<client address>` | the same figure, per address (an IPv6 address counts as its `/64`; the client address is the connecting address, or with `TRUSTED_PROXIES` the forwarded one; API hardening → Rate limits) |
 | authenticated writes and MCP calls, fully signed-in callers only | `actor:user:<user id>:session` (a browser session) and `actor:user:<user id>:machine` (every API key and OAuth connection of the account together) | `ACTOR_RATE_LIMIT_PER_MINUTE` a minute each (default 300, `0` off) |
 | `reporter_email`, and a staff follow-up of a guest ticket | `on-behalf:<staff user id>` | 40 an hour; a refused attempt is counted too, so the row reads 41 for the first refusal |
@@ -4064,7 +4066,9 @@ a second factor required up front:
 /app/server reset-factors <email>
 ```
 
-It clears the account's TOTP enrolment, removes its registered passkeys and ends
+It clears the account's TOTP enrolment and its TOTP failure count and lock (the
+lock guards guesses against a secret the reset has removed, and a kept lock would
+refuse the re-enrolment the reset exists for, S-34), removes its registered passkeys and ends
 its sessions and its MCP connections (one statement), so the next sign-in reaches enrolment and the
 person starts again. It is the answer for every cause of lockout, and for the
 sole administrator the only one, since the web path must keep refusing (a
@@ -4084,8 +4088,7 @@ worth stealing, the property passkeys exist to remove) would.
 (In the published image the binary is `/app/server`:
 `docker compose exec app /app/server unlock <email>`.) In ONE transaction it
 does what `reset-factors` does (`ClearFactors`: every second factor, every
-session and every MCP connection), and also re-enables the account if it was disabled, clears the TOTP
-failure count and lock, and sets a **new random password** (24 characters from
+session and every MCP connection), and also re-enables the account if it was disabled and sets a **new random password** (24 characters from
 `crypto/rand`, hashed at the current bcrypt cost) that it prints **once** to
 standard output after the commit, never to the log and never into the audit
 entry. It refuses an unknown or deleted address, and if any step fails
@@ -4914,7 +4917,7 @@ settings tables.
 **The complete way back is `/app/server unlock <email>`** (#497, #300's option
 4), so a locked-out federated administrator has more than a warning that would
 have stopped them getting here: it sets a password. See Passkeys, "The way back
-in", for what it does. `reset-factors` remains and clears factors only.
+in", for what it does. `reset-factors` remains and clears factors (and the TOTP failure lock) only.
 
 ---
 
@@ -10677,16 +10680,16 @@ and `/demoted`: a requester's with each scope, a staff member's, an administrato
 changed, which deleted the connection), and the four copy recipients: `cc`, a signed-in account copied on the
 requester's ticket (tier 1); `cc_link` and `cc_link_ro`, a copy's own link on that ticket (tier 1, and tier 3
 read-only, added by staff); and `staff@cc`, the out-of-scope staff member copied by staff on the out-of-scope
-ticket (tier 2). It runs in **twenty-two profiles** on REST (the base, `sso_on` and twenty settings profiles):
+ticket (tier 2). It runs in **twenty-three profiles** on REST (the base, `sso_on` and twenty-one settings profiles):
 `base`, `scope_on`, `available_staff`, `guests_on`, `guests_attach`,
 `guests_types_items`, `users_items`, `sla_on`, `reopen_staff`, `reopen_admin`,
 `history_on`, `follow_audit_on`, `staff_keys_on`, `audit_mask_admin_log`,
-`audit_mask_ticket_log`, `signup_on`, `connections_on` (the switch for connections on), the four copy profiles
+`audit_mask_ticket_log`, `signup_on`, `connections_on` (the switch for connections on), the five copy profiles
 `cc_on` (copies on, with guest submission, guest attachments and copy uploads), `cc_guest_only` (copies on, with the guest copy switch
-alone), `cc_uploads_off` (copies and guest uploads on, copy uploads off) and `cc_scope_on` (copies on, with scope enforced), and `sso_on`, a
+alone), `cc_uploads_off` (copies and guest uploads on, copy uploads off), `cc_scope_on` (copies on in Copy recipients only, with scope enforced) and `cc_off_position` (copies on in the position Off: a copy reaches no ticket), and `sso_on`, a
 server state with an identity provider wired, run on its own environment. MCP
-runs the twenty-one profiles other than `sso_on` (the base and twenty settings profiles) and `mcp_off`, which only it
-has: 22 in all. A connection token is
+runs the twenty-two profiles other than `sso_on` (the base and twenty-one settings profiles) and `mcp_off`, which only it
+has: 23 in all. A connection token is
 served only in `connections_on`: the REST rows of the five connection callers are the base's (1,300) and `sso_on`'s
 for the six single sign-on routes that run only there (30), because no REST route accepts the token.
 `audit_mask_requester_names` has two profiles, one for each view the mask leaves
@@ -10695,8 +10698,8 @@ sign-in, which the matrix does not do (its sessions are minted), and
 `TestParityProfiles_MFAAndPasskeyRolesChangeNothingTheMatrixSees` holds that.
 Each profile flips the settings a gate names. The class of
 each answer and the **keys** of its body are compared with two checked-in files,
-`backend/internal/server/testdata/parity/rest.golden` (32,962 rows over 266 route
-keys) and `mcp.golden` (5,378 rows over 33 tool keys; where copy recipients are on, the signed-in copies are sent every tool that names a ticket). **The cross product is committed, with no
+`backend/internal/server/testdata/parity/rest.golden` (33,768 rows over 267 route
+keys) and `mcp.golden` (5,473 rows over 33 tool keys; where copy recipients are on, the signed-in copies are sent every tool that names a ticket). **The cross product is committed, with no
 sampling.** A class is the status class with the error code where the code says
 which answer it is: `2xx`, `3xx` (the single-sign-on login routes and
 `GET /auth/verify-email` redirect), `401:<code>` (`unauthorized`,
@@ -10723,7 +10726,7 @@ reads it:
   lists (`TestParityMatrix_KeyAllowLists`), and a body capability is read from its
   canary (`TestParityMatrix_BodyCaps`);
 - the fixture holds **canary values** (a hidden field's value, an internal note,
-  an out-of-scope ticket's id, another requester's name, a reputation verdict),
+  an out-of-scope ticket's id, another requester's name, and the rest listed in `leakCanaries`),
   and no body a caller may not see a canary in carries it
   (`TestParityMatrix_NoCanaryInForbiddenBody`);
 - each MCP tool is paired with its REST twin and the two must answer the same
@@ -10740,8 +10743,11 @@ before the role, so a user-role machine caller without the method's scope reads
 malformed list reads `403 forbidden` on the rows the router does not admit staff
 to. Twenty-two session rows cannot answer `403 session_required` to any credential
 the product can mint (seven under `users:write`, fifteen under `settings:write`);
-they are logged, not failed. Every answer is the error envelope or a redirect; no
-known row remains (`parityKnownRESTRows` is empty).
+the count is pinned at exactly 22
+(`TestParity_RoutePolicyAgreesWithMatrix/dynamic/session_rows_first_refusal` fails
+if it changes), because a twenty-third is a route behind a scope no key can hold.
+Every answer is the error envelope or a redirect; no known row remains
+(`parityKnownRESTRows` is empty).
 
 **The harness.** Each row runs in a savepoint inside the test's transaction, so
 nothing a route writes survives it; the rate limits count in the database, inside

@@ -3,7 +3,7 @@ title: Parity matrix
 type: chapter
 area: features
 owner_area: security
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
@@ -16,6 +16,9 @@ migrations: []
 openapi_tags: []
 aliases: [parity matrix, parity tests, golden files]
 ---
+
+> [!warning] Stale: The profile and golden counts are one profile and several hundred rows out of date (22 profiles in `capability.Profiles`, `cc_off_position` added), and `staff@cc` is a copy only where the position reaches the ticket (`cc_scope_on` now sets Copy recipients only). Change: the copy-access-honours-guest-position fix (branch fix/copy-access-honours-guest-cc-off). Re-check against the code before relying on it.
+
 # Parity matrix
 
 The parity matrix is the test contract for who may call what. A harness in `backend/internal/server`
@@ -223,14 +226,8 @@ Not applicable: rows may write audit entries and outbox rows, and every one is r
 - With no database, at the pin: `TestParityCallers_AreWhoTheTableDeclares`, `TestParityMatrix_RESTGoldenIsComplete`, `TestParityMatrix_RESTPlanShape`, `TestParityMatrix_MCPGoldenIsComplete`, `TestParityMCPCells_CopiesAreSentEveryTicketToolWhereCopiesAreOn`, `TestParityGuard`, `TestParityJudge_*`, `TestMCPGuard`, `TestLeakCanaries_WhoMayRead`, `TestParityBodyFault`, `TestParityHalfAnswer`, `TestParityCopyCallers_*`, `TestParityGolden_*`, `TestParityClassify`, `TestParityKeys`, `TestParityKnownRESTRow_ExplainsOnlyItsOwnAnswer` and `TestMCPRefusalClass*` passed. No database-backed test was run for this note.
 - DESIGN.md gives run times (45 seconds plain, 120 under `-race -shuffle=on`, 19 and 98 measured, about 165 seconds for the package). They were not measured for this note. The comment on `parityRunLimit` says one run of the plan takes "About 6 s plain and 25 s under -race on an idle machine".
 
-> [!question] DESIGN.md says: "Twenty-two session rows cannot answer `403 session_required` to any credential the product can mint (seven under `users:write`, fifteen under `settings:write`); they are logged, not failed." The code pins the number: `rpRun.sessionRows` ends with `require.Len(t, unreachable, 22, ...)`, so a twenty-third such row fails the test.
-
-> [!question] DESIGN.md says: "the fixture holds **canary values** (a hidden field's value, an internal note, an out-of-scope ticket's id, another requester's name, a reputation verdict), and no body a caller may not see a canary in carries it (`TestParityMatrix_NoCanaryInForbiddenBody`);". `leakCanaries` holds twelve values (rule 22), and none is a reputation verdict.
-
 > [!question] DESIGN.md says: "every row agrees with the capability table, door by door (`TestParityMatrix_GoldenAgreesWithCapabilityTable`): a refused cell may answer only `401`, `403` or `404`, a session-only cell only `403 session_required` to a machine credential, an out-of-scope ticket only `404`, a gated cell closed is `403 forbidden` unless an Exception declares otherwise and holds in that run; a cell that lets the caller through never answers `401` or `403 forbidden`;". `parityJudge` also accepts `403:forbidden`, `403:insufficient_scope` and a 401 from a session-only cell to a machine credential, and on an open cell refuses a 401 only when its code is `unauthorized` (rule 19).
 
 > [!question] DESIGN.md says: "`Exceptions` (63) declare each departure with its reason and the condition it holds in: a refusal cell whose door answers `2xx` with a warning (a requester's `priority`, `item_id` and silent reply); a gated cell whose door answers `409` (reopening with the policy closed for the caller); an input refusal where the cell says yes (`POST /tickets` as phone from a machine credential is `400`); the guest routes' `404` while submission is off; the catalogue's `401` while it is not public; a machine credential deleting a key that is another person's, which is `404`." `len(capability.Exceptions)` is 94 at the pin.
-
-> [!question] Test comments that disagree with the code, quoted in full. The comment above `newParityEnv`: "newParityEnv builds the harness, the fixture and the 49 credentials. It is the one place the matrix pays for setup." The comment above `TestParityHarness_ReadingChecks`: "The checks above that only read, or work inside a savepoint, share one environment: a fixture, 44 credentials and a transaction cost about a second each under -race, and what these do to it is put back by the savepoint that holds it. The tests that need a pristine one (a profile put back, a row that escapes the savepoint, the disk, a normal run leaving every table as it was) build their own." The comment in `TestParityProfiles_MFAAndPasskeyRolesChangeNothingTheMatrixSees`: "One caller of each kind that could react: no credential, a requester, a staff member by session, an administrator, and a session that owes its second factor. The others are the same credentials with other scopes (the matrix sends all forty-four; this is the race budget)." The comment in `TestParityTwins_ToolAndRESTTwinAgree`: "The three that look at a few rows each run on this environment: each was a test of its own and so built its own (the harness, the fixture and 44 credentials: a second of a race run apiece, to send a handful of requests). None leaves anything behind: they send inside savepoints, and the profiles above are put back." The comment on the field `parityCaller.Kind`: "Kind says how the credential is made (parityMint): none, guest, session, stale_session, half_session, key, oauth, disabled_key, demoted_key, connection, demoted_connection." The code mints 53 credentials (`parityCallers`, pinned at 53) and `parityEnv.mint` knows fifteen kinds (rule 2).
 
 > [!question] The comment on `parityOptionalBody` reads: "parityOptionalBody is the routes whose body is optional (decodeOptionalJSON, respond.go: "and only those three")." The comment on `decodeOptionalJSON` in `respond.go` reads: "decodeOptionalJSON is decodeJSON for the routes where no body means {}: PATCH /tickets/{id}, POST /tickets/{id}/resolve, POST /guest/resend and POST /me/sessions/revoke (its "Also disconnect connected apps" box), and only those four. An empty body (or white space alone, whatever its Content-Type) returns true and leaves dst untouched; a body is held to every rule above." The code calls `decodeOptionalJSON` from five handlers: `handleUpdateTicket`, `handleResolveTicket`, `handleGuestResend`, `handleRevokeMySessions` and `handleEndUnverifiedSessions`; `parityOptionalBody` lists three keys.

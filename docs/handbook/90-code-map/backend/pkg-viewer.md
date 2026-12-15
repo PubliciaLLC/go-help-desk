@@ -2,7 +2,7 @@
 title: "Package viewer"
 type: package
 area: code-map
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 owner_area: backend
@@ -14,6 +14,10 @@ migrations: []
 openapi_tags: []
 aliases: [viewer type, viewer layer types]
 ---
+
+
+> [!warning] Stale: `Viewer.TicketCCEnabled` was replaced by `Viewer.CopyReach` (type `viewer.CopyReach`). Change: the copy-access-honours-guest-position fix (branch fix/copy-access-honours-guest-cc-off). Re-check against the code before relying on it.
+
 # Package viewer
 
 `backend/internal/domain/viewer`

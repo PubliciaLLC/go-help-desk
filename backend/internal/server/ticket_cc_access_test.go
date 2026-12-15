@@ -23,12 +23,14 @@ import (
 )
 
 // copyStaffOn makes the seeded staff member a copy recipient of a ticket, with
-// the requester's reply tier, and turns the copy switch on. A copy row is
+// the requester's reply tier, and turns the copy switch on, in the position
+// Copy recipients only, where a copy reaches an account's ticket. A copy row is
 // written through the store because the add door is not built yet (WP-8).
 func copyStaffOn(t *testing.T, h *harness, ticketID uuid.UUID) {
 	t.Helper()
 	ctx := context.Background()
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyTicketCCEnabled, true))
+	setGuestPosition(t, h, posCopyOnly)
 	_, err := h.ticketStore.InsertCC(ctx, ticketstore.CC{
 		ID:       uuid.New(),
 		TicketID: ticketID,
@@ -416,6 +418,7 @@ func TestMCP_StaffCopyGetsTheCopyView(t *testing.T) {
 
 			enableScope(t, h)
 			require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyTicketCCEnabled, true))
+			setGuestPosition(t, h, posCopyOnly)
 			addedBy := "requester"
 			if grant {
 				addedBy = "staff"
@@ -473,6 +476,7 @@ func TestCCPersona_StaffCopyGetsTheCopyViewAndNoPower(t *testing.T) {
 
 			enableScope(t, h)
 			require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyTicketCCEnabled, true))
+			setGuestPosition(t, h, posCopyOnly)
 			addedBy := "requester"
 			if grant {
 				addedBy = "staff"

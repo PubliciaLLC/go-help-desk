@@ -3,7 +3,7 @@ title: Personas and roles
 type: note
 area: overview
 owner_area: security
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
@@ -32,6 +32,9 @@ migrations: ["000041", "000072", "000079"]
 openapi_tags: []
 aliases: [personas, roles, viewer kinds]
 ---
+
+> [!warning] Stale: The viewer no longer carries `TicketCCEnabled`; a copy's reach is `viewer.CopyReach`, set from the guest position and the copy switch. Change: the copy-access-honours-guest-position fix (branch fix/copy-access-honours-guest-cc-off). Re-check against the code before relying on it.
+
 # Personas and roles
 
 Every request to Go Help Desk is answered for one caller. This note names the kinds of caller

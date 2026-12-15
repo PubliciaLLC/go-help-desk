@@ -217,9 +217,10 @@ type Filter struct {
 	// only mine. "" is not filtered, which for a requester is mine. Staff get a
 	// 400 for any value (AllowedForViewer).
 	Relation Relation
-	// CopiesOn is the ticket_cc_enabled switch as the viewer was built. server:
-	// with it off, relation answers the caller's own tickets whatever it says.
-	CopiesOn bool
+	// Copies is how far the caller's copy rows reach (viewer.CopyReach). server:
+	// the zero value takes no copies, and relation then answers the caller's own
+	// tickets whatever it says.
+	Copies viewer.CopyReach
 
 	// AwaitingReply is `awaiting_reply=true` (#675): the ticket is not
 	// Resolved or Closed and the newest public message is the requester's
@@ -567,16 +568,17 @@ var requesterRules = []struct {
 }
 
 // TakesReported says whether a listing takes the tickets the caller reported.
-// With copies on, relation=cc takes only the copied ones; everything else
-// (absent, mine, all, or copies off) takes the reported ones.
+// With copies reaching, relation=cc takes only the copied ones; everything else
+// (absent, mine, all, or no reach) takes the reported ones.
 func (f Filter) TakesReported() bool {
-	return !f.CopiesOn || f.Relation != RelationCC
+	return f.Copies == viewer.CopyReachNone || f.Relation != RelationCC
 }
 
 // TakesCopied says whether a listing takes the tickets the caller is linked to
-// as a copy recipient: only with copies on, and only for cc and all.
+// as a copy recipient: only when they reach, and only for cc and all. Which of
+// them a guest's tickets are among is the store's question (Copies.Reaches).
 func (f Filter) TakesCopied() bool {
-	return f.CopiesOn && (f.Relation == RelationCC || f.Relation == RelationAll)
+	return f.Copies != viewer.CopyReachNone && (f.Relation == RelationCC || f.Relation == RelationAll)
 }
 
 // AllowedForViewer checks the filter against who is asking. It is the one check

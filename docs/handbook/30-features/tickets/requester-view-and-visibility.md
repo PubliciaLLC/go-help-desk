@@ -32,6 +32,10 @@ migrations: ["000056", "000064", "000079"]
 openapi_tags: [Tickets, Guest]
 aliases: [requester view, ticket visibility]
 ---
+
+
+> [!warning] Stale: A copy row reaches a ticket only as far as `viewer.CopyReach` says (the switch, the guest position and the ticket's kind), not by the switch alone; the `ticket_cc_enabled` bullet and the copy rules describe the earlier rule. Change: the copy-access-honours-guest-position fix (branch fix/copy-access-honours-guest-cc-off). Re-check against the code before relying on it.
+
 # Requester view and visibility
 
 > [!warning] Stale: the custom field rules change (#603) makes this note out of date: a requester never receives a staff-only field, its name, id or any value it holds, on any route or tool, and never receives `locked_once_resolved` or `required_to_resolve` (custom field rules, #603); rule 14 does not say so yet. Re-read the note against the code and the specification, then set the status back to draft.

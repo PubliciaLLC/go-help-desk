@@ -20,6 +20,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 )
 
 // Service provides typed access to the settings table.
@@ -544,6 +545,17 @@ func PositionOf(submission, guestCC bool) GuestPosition {
 	}
 }
 
+// CopyReachOf is how far a copy reaches under the copy switch and the position.
+func CopyReachOf(ticketCC bool, pos GuestPosition) viewer.CopyReach {
+	switch {
+	case !ticketCC || pos == GuestPositionOff:
+		return viewer.CopyReachNone
+	case pos == GuestPositionCopyOnly:
+		return viewer.CopyReachAccountTickets
+	}
+	return viewer.CopyReachAll
+}
+
 // TicketPrefix returns the configured tracking-number prefix, falling back to
 // the default when unset or invalid.
 func (s *Service) TicketPrefix(ctx context.Context) string {
@@ -628,6 +640,13 @@ func (n Snapshot) GuestsShowTypes(ctx context.Context) bool { return n.bool(ctx,
 func (n Snapshot) GuestsShowItems(ctx context.Context) bool { return n.bool(ctx, KeyGuestsShowItems) }
 func (n Snapshot) UsersShowItems(ctx context.Context) bool  { return n.bool(ctx, KeyUsersShowItems) }
 func (n Snapshot) TicketCCEnabled(ctx context.Context) bool { return n.bool(ctx, KeyTicketCCEnabled) }
+
+// CopyReach is CopyReachOf from the snapshot.
+func (n Snapshot) CopyReach(ctx context.Context) viewer.CopyReach {
+	return CopyReachOf(n.TicketCCEnabled(ctx),
+		PositionOf(n.GuestSubmissionEnabled(ctx), n.bool(ctx, KeyGuestCCEnabled)))
+}
+
 func (n Snapshot) TicketCCAttachmentsEnabled(ctx context.Context) bool {
 	return n.bool(ctx, KeyTicketCCAttachmentsEnabled)
 }

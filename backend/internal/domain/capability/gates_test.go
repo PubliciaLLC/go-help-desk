@@ -317,11 +317,15 @@ func TestProfiles_CopyProfilesOpenTheirSwitches(t *testing.T) {
 		{"cc_uploads_off", "ticket_cc_enabled", capability.CC, true},
 		{"cc_scope_on", "ticket_cc_enabled", capability.Staff, true},
 		{"cc_scope_on", "ticket_scope_enforced", capability.Staff, true},
+		{"cc_scope_on", "guest_cc_enabled", capability.Guest, true},
 		{"cc_scope_on", "guest_submission_enabled", capability.Guest, false},
+		{"cc_off_position", "ticket_cc_enabled", capability.CC, true},
+		{"cc_off_position", "guest_cc_enabled", capability.Guest, false},
+		{"cc_off_position", "guest_submission_enabled", capability.Guest, false},
 		{capability.BaseProfile, "ticket_cc_enabled", capability.Staff, false},
 	}
 	for _, tc := range cases {
 		require.Equal(t, tc.want, capability.GateOpen(tc.profile, tc.gate, tc.p), "%s %s %s", tc.profile, tc.gate, tc.p)
 	}
-	require.Len(t, capability.Profiles, 21, "15 settings profiles, 4 copy profiles (cc_on, cc_guest_only, cc_uploads_off, cc_scope_on), connections_on and signup_on")
+	require.Len(t, capability.Profiles, 22, "15 settings profiles, 5 copy profiles (cc_on, cc_guest_only, cc_uploads_off, cc_scope_on, cc_off_position), connections_on and signup_on")
 }
