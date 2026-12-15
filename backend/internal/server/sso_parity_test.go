@@ -44,6 +44,13 @@ import (
 //	S3    one fetch policy and the OIDC configuration rules
 //	MISC  the small OIDC fixes (pre-login 401, string email_verified, iss/azp, invalid_grant)
 //	ADMIN the administrator action that clears an SSO binding
+//
+// Deliberately not here: the address re-check on adoption (S2, rule C). It
+// guards AdoptUserByOIDCSubject against an account whose address changed between
+// the read and the write, which no HTTP sign-in can arrange, and at the store
+// level it needs the new email parameter, so a test written today would not
+// compile. S2 writes it first (TestLinkWritesAskTheSameRules): the store refuses
+// the adoption when the address no longer matches.
 const pendingEnv = "SSO_PARITY_PENDING"
 
 func pendingSSO(t *testing.T, stage, why string) {
@@ -241,6 +248,15 @@ type ssoWant struct {
 	// for a row whose answer is already right and whose side effects are not.
 	check        func(t *testing.T, e *ssoEnv)
 	checkPending string
+	// abortsTx marks a refusal that fails a unique-index write inside the
+	// harness's one transaction, which aborts it: every later statement fails
+	// (SQLSTATE 25P02). In production the failed statement aborts nothing. The
+	// driver checks the transaction after the sign-in and fails when it does not
+	// agree with this flag, so a row cannot carry it by habit or miss it. Such a
+	// row cannot say anything about the session or the rows it left behind, and
+	// the handler's own "clearing spent OIDC state" ERROR is the harness's
+	// doing, so those three checks are skipped for it.
+	abortsTx bool
 }
 
 type ssoRow struct {
@@ -383,8 +399,8 @@ func ssoRows() []ssoRow {
 			person: func(e *ssoEnv) ssoPerson {
 				return ssoPerson{Subject: "sub-collide", Email: "occupied@test.local", Name: "Mover"}
 			},
-			saml: ssoWant{code: codeEmailTaken},
-			oidc: ssoWant{code: codeEmailTaken},
+			saml: ssoWant{code: codeEmailTaken, abortsTx: true},
+			oidc: ssoWant{code: codeEmailTaken, abortsTx: true},
 		},
 		{
 			name: "a known subject on a disabled account is refused",
@@ -504,7 +520,7 @@ func ssoRows() []ssoRow {
 				return ssoPerson{Subject: "a-new-subject", Email: "deleted-sso@test.local", Name: "Come Back"}
 			},
 			saml: ssoWant{},
-			oidc: ssoWant{code: codeEmailTaken},
+			oidc: ssoWant{code: codeEmailTaken, abortsTx: true},
 			why:  "SAML releases the address of a deleted SAML-created account (DESIGN: SAML step 3); OIDC has no such rule",
 		},
 		{
@@ -514,7 +530,7 @@ func ssoRows() []ssoRow {
 				require.NoError(t, e.h.userSvc.SoftDelete(context.Background(), e.held.ID, nil))
 			},
 			saml: ssoWant{code: codeEmailTaken},
-			oidc: ssoWant{code: codeEmailTaken},
+			oidc: ssoWant{code: codeEmailTaken, abortsTx: true},
 		},
 		{
 			// A service account is not a person. Both answer email_taken today and
@@ -527,12 +543,11 @@ func ssoRows() []ssoRow {
 				require.NoError(t, err)
 				e.held = u
 			},
-			// No check afterwards: OIDC's create hits the unique address, and a
-			// failed insert aborts the harness's one transaction, so nothing can be
-			// read back. The database refuses an SSO identity on a service account
-			// (users CHECK), so there is nothing to find anyway.
+			// No check afterwards: OIDC's create hits the unique address (abortsTx),
+			// so nothing can be read back. The database refuses an SSO identity on a
+			// service account (users CHECK), so there is nothing to find anyway.
 			saml: ssoWant{code: codeEmailTaken},
-			oidc: ssoWant{code: codeEmailTaken},
+			oidc: ssoWant{code: codeEmailTaken, abortsTx: true},
 		},
 
 		// ── Allowed-domain scope (owner decision 5: every login, both providers) ──
@@ -766,6 +781,18 @@ func runSSORow(t *testing.T, row ssoRow, d ssoDriver, want ssoWant) {
 	e.logs = captureLogs(t)
 	e.res = e.idp.signIn(t, e.who)
 
+	// The harness runs in one transaction: a refusal that fails a write leaves it
+	// aborted, and what is read afterwards says nothing about the handler.
+	_, txErr := h.tx.ExecContext(context.Background(), `SELECT 1`)
+	t.Run("transaction", func(t *testing.T) {
+		if want.abortsTx {
+			require.Error(t, txErr, "the row says the sign-in aborts the harness transaction; it does not, so drop abortsTx")
+		} else {
+			require.NoError(t, txErr, "the sign-in aborted the harness transaction; the checks below would pass or fail by accident. Mark the row abortsTx")
+		}
+	})
+	aborted := txErr != nil
+
 	t.Run("outcome", func(t *testing.T) {
 		if want.pending != "" {
 			pendingSSO(t, want.pending, row.name)
@@ -791,6 +818,9 @@ func runSSORow(t *testing.T, row ssoRow, d ssoDriver, want ssoWant) {
 			if want.pending != "" {
 				pendingSSO(t, want.pending, row.name)
 			}
+			if aborted {
+				t.Skip("the harness transaction is aborted, so the session lookup fails whatever the handler did")
+			}
 			if d.name == "oidc" {
 				pendingSSO(t, "MISC", "a pre-login OIDC session answers 403, not 401")
 			}
@@ -800,6 +830,9 @@ func runSSORow(t *testing.T, row ssoRow, d ssoDriver, want ssoWant) {
 
 	if want.check != nil {
 		t.Run("after", func(t *testing.T) {
+			if aborted {
+				t.Skip("the harness transaction is aborted, so nothing can be read back")
+			}
 			if want.pending != "" {
 				pendingSSO(t, want.pending, row.name)
 			}
@@ -815,6 +848,11 @@ func runSSORow(t *testing.T, row ssoRow, d ssoDriver, want ssoWant) {
 		for _, secret := range []string{e.who.Email, e.who.Subject, e.who.Name} {
 			require.NotContains(t, out, secret, "the log never holds the person's address, subject or name")
 		}
+		// Both checks above and below are true today and run whatever is pending.
+		// The handler's own ERROR after an aborted transaction is the harness's.
+		if !aborted {
+			require.NotContains(t, out, "level=ERROR", "a refusal is not a server fault")
+		}
 		if want.code != "" && d.logsRefusals {
 			pendingSSO(t, "S1", "OIDC logs no line for an application refusal")
 			var found bool
@@ -826,6 +864,5 @@ func runSSORow(t *testing.T, row ssoRow, d ssoDriver, want ssoWant) {
 			}
 			require.True(t, found, "a WARN line names the code %q; log:\n%s", want.code, out)
 		}
-		require.NotContains(t, out, "level=ERROR", "a refusal is not a server fault")
 	})
 }

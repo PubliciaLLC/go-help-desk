@@ -150,7 +150,7 @@ If `TEST_DATABASE_URL` is not set, integration tests are skipped (not failed), e
 A part of a row that is not true yet carries a `pending` stage, and the test skips with that stage in its reason. The stage that fixes it deletes the `pending` field in the same commit. To run the table as it will be once every stage has landed, and watch the pending parts fail:
 
 ```sh
-SSO_PARITY_PENDING=1 ./scripts/test-db.sh test ./internal/server/ -run 'TestSSOParity|TestOIDC|TestSaveOIDC'
+SSO_PARITY_PENDING=1 ./scripts/test-db.sh test ./internal/server/ -run 'TestSSOParity|TestOIDC|TestSaveOIDC|TestGetOIDCConfig|TestSecurityWarnings_AStoredRedirectURL|TestPatchSettings_RequireSAML|TestAdminClearsAnSSOBinding'
 ```
 
 ### The parity matrix (routes, tools, and who may call them)

@@ -147,6 +147,58 @@ func TestOIDCCallback_RefusalLogIsBounded(t *testing.T) {
 	}
 }
 
+// Owner decision 6: every callback refusal is logged with its code, not only the
+// account-level ones the parity table covers. The state, token and claim
+// refusals are the ones an operator reads first (audit F5).
+func TestOIDCCallback_EveryRefusalLogsItsCode(t *testing.T) {
+	cases := []struct {
+		name string
+		want string
+		run  func(t *testing.T, oh *oidcHarness) *http.Response
+	}{
+		{"a state that is not the session's", "invalid_state", func(t *testing.T, oh *oidcHarness) *http.Response {
+			_, cookies := oh.startOIDCLogin(t, nil)
+			return oh.callback(t, url.Values{"state": {"not-the-state"}, "code": {"c"}}, cookies)
+		}},
+		{"no session at all", "invalid_session", func(t *testing.T, oh *oidcHarness) *http.Response {
+			return oh.callback(t, url.Values{"state": {"whatever"}, "code": {"c"}}, nil)
+		}},
+		{"a missing code", "missing_code", func(t *testing.T, oh *oidcHarness) *http.Response {
+			state, cookies := oh.startOIDCLogin(t, nil)
+			return oh.callback(t, url.Values{"state": {state}}, cookies)
+		}},
+		{"an ID token for another nonce", "invalid_id_token", func(t *testing.T, oh *oidcHarness) *http.Response {
+			state, _, cookies := oh.startOIDCLoginFull(t, nil)
+			oh.idp.staged = oh.idp.mint(t, fakeOIDCClaims{
+				Subject: "nonce-sub", Email: "nonce@test.local", EmailVerified: true, Nonce: "some-other-login",
+			})
+			return oh.callback(t, url.Values{"state": {state}, "code": {"the-code"}}, cookies)
+		}},
+		{"an address the provider did not verify", "email_not_verified", func(t *testing.T, oh *oidcHarness) *http.Response {
+			return oh.login(t, fakeOIDCClaims{Subject: "unv-sub", Email: "unv@test.local", EmailVerified: false})
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pendingSSO(t, "S1", "OIDC logs no line, or no code, for this refusal")
+			oh, cleanup := newOIDCHarness(t)
+			defer cleanup()
+			logs := captureLogs(t)
+			res := tc.run(t, oh)
+			res.Body.Close()
+			requireLoginRefused(t, oh.harness, res, tc.want)
+
+			var found bool
+			for _, line := range strings.Split(logs.String(), "\n") {
+				if strings.Contains(line, "level=WARN") && strings.Contains(line, "code="+tc.want) {
+					found = true
+				}
+			}
+			require.True(t, found, "a WARN line names the code %q; log:\n%s", tc.want, logs.String())
+		})
+	}
+}
+
 // F14: a code the provider will not exchange is the provider refusing, not an
 // internal error. WARN, its own code, and the code in the log line.
 func TestOIDCCallback_InvalidGrantHasItsOwnCode(t *testing.T) {
@@ -201,7 +253,11 @@ func TestOIDCCallback_EmailVerifiedAsAString(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, plain := tc.raw.(bool); !plain {
+			// A boolean is true today, and so is null (an absent claim is false);
+			// only a value of another type is an internal_error.
+			_, plain := tc.raw.(bool)
+			_, null := tc.raw.(json.RawMessage)
+			if !plain && !null {
 				pendingSSO(t, "MISC", "a string email_verified is an internal_error")
 			}
 			oh, cleanup := newOIDCHarness(t)
@@ -410,7 +466,6 @@ func TestSaveOIDCConfig_DoesNotFollowAnHTTPSToHTTPRedirect(t *testing.T) {
 // nothing is stored, so the stored settings are never ones that cannot load at
 // the next restart.
 func TestSaveOIDCConfig_RefusesAnIssuerThatCannotBeLoaded(t *testing.T) {
-	pendingSSO(t, "S3", "a failed discovery is stored with a 200 warning")
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	sess := adminSession(t, h)
@@ -420,6 +475,7 @@ func TestSaveOIDCConfig_RefusesAnIssuerThatCannotBeLoaded(t *testing.T) {
 	broken.down.Store(true)
 
 	t.Run("PUT", func(t *testing.T) {
+		pendingSSO(t, "S3", "a failed discovery is stored with a 200 warning")
 		res, body := putOIDC(t, sess, broken.issuer(), true)
 		require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
 		require.Equal(t, codeInvalidOIDCConfig, errorCodeOf(t, body))
@@ -431,6 +487,7 @@ func TestSaveOIDCConfig_RefusesAnIssuerThatCannotBeLoaded(t *testing.T) {
 	})
 
 	t.Run("PATCH is atomic", func(t *testing.T) {
+		pendingSSO(t, "S3", "a failed discovery is stored with a 200 warning")
 		res, body := sess.send(t, http.MethodPatch, "/api/v1/admin/settings",
 			map[string]any{"site_name": "Written", "oidc_issuer_url": broken.issuer()})
 		require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
@@ -440,6 +497,7 @@ func TestSaveOIDCConfig_RefusesAnIssuerThatCannotBeLoaded(t *testing.T) {
 		require.NotEqual(t, "Written", name, "nothing else in the body was written")
 	})
 
+	// True today and to stay true: no pending marker.
 	t.Run("switching it off needs no discovery", func(t *testing.T) {
 		res, body := putOIDC(t, sess, broken.issuer(), false)
 		require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
@@ -547,13 +605,13 @@ func TestSecurityWarnings_AStoredRedirectURLThatIsNotBaseURLs(t *testing.T) {
 // says SAML is not loaded says nothing about that, and a switch that is turned
 // on with both providers loaded warns of nothing.
 func TestPatchSettings_RequireSAMLWarnsThatOIDCStopsForNonAdministrators(t *testing.T) {
-	pendingSSO(t, "MISC", "Require SAML warns only when SAML is not loaded")
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
 	sess := adminSession(t, h)
 	loadSAML(t, h, sess)
 
+	// True today and to stay true: no pending marker.
 	t.Run("OIDC is not configured: nothing to add", func(t *testing.T) {
 		res, body := sess.send(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{"saml_enabled": true})
 		require.Empty(t, warningOf(t, res.StatusCode, body))
@@ -562,6 +620,7 @@ func TestPatchSettings_RequireSAMLWarnsThatOIDCStopsForNonAdministrators(t *test
 	})
 
 	t.Run("OIDC is live: the warning says so", func(t *testing.T) {
+		pendingSSO(t, "MISC", "Require SAML warns only when SAML is not loaded")
 		idp := tlsIdP(t)
 		require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
 			Enabled: true, IssuerURL: idp.issuer(), ClientID: idp.clientID, ClientSecret: idp.clientSecret,
@@ -586,6 +645,14 @@ const ssoBindingPath = "/api/v1/users/%s/sso-binding"
 // refused. The way out is an administrator: DELETE /users/{id}/sso-binding
 // clears the account's SSO subjects (audited, administrators only, session
 // only, with a fresh sign-in), after which the next sign-in links it.
+//
+// Not pinned here, because the owner has not decided it (review of stage 0,
+// OWNER QUESTION 3): step-up (the "fresh sign-in" above is not tested), clearing
+// the binding of an administrator or of the caller's own account, the stranding
+// guard (clearing the only way an OIDC-only administrator signs in), whether it
+// moves the security epoch and ends the account's sessions, and the OAuth and
+// MCP credentials (the parity golden covers the route once it exists). The
+// ADMIN stage writes each of these as a test before the route, or asks.
 func TestAdminClearsAnSSOBinding(t *testing.T) {
 	pendingSSO(t, "ADMIN", "there is no such route")
 	h, cleanup := newHarness(t)
@@ -652,5 +719,8 @@ func TestAdminClearsAnSSOBinding(t *testing.T) {
 		sess := adminSession(t, h)
 		res, body := sess.send(t, http.MethodDelete, strings.Replace(ssoBindingPath, "%s", "00000000-0000-0000-0000-000000000001", 1), nil)
 		require.Equal(t, http.StatusNotFound, res.StatusCode, "body: %s", body)
+		// Without the route the router answers 404 too; the handler's answer is
+		// the named not_found.
+		require.Equal(t, "not_found", errorCodeOf(t, body), "the account is unknown, not the route")
 	})
 }
