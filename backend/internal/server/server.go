@@ -14,7 +14,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/crewjam/saml"
 	"github.com/crewjam/saml/samlsp"
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
@@ -1361,29 +1360,16 @@ func (s *Server) buildSAMLMiddleware(ctx context.Context, c samlSettings, load s
 	if buildErr != nil {
 		return false, nil, false, buildErr
 	}
+	// The domain handler redirects every refusal and logs nothing; the boundary
+	// logs each one once, with a short reason and never the response, which
+	// holds the person's details (F10).
+	mw.OnError = logSAMLRefusals(mw.OnError)
 	// Single-use assertions (#618). s.sessions is read at call time, not
 	// captured, so the handler follows whatever store the server holds.
 	mw.AssertionHandler = samlAssertionSpender{spend: func(ctx context.Context, key string) (bool, error) {
 		return s.sessions.SpendSAMLHandover(ctx, key)
 	}}
-	// The domain handler redirects every refusal and logs nothing; the boundary
-	// logs the reason, never the response (which holds the person's details).
-	redirect := mw.OnError
-	mw.OnError = func(w http.ResponseWriter, r *http.Request, err error) {
-		slog.Warn("SAML response refused", "reason", samlRefusalReason(err))
-		redirect(w, r, err)
-	}
 	return true, mw, true, nil
-}
-
-// samlRefusalReason is why the library refused a response, without the
-// response: an InvalidResponseError carries the whole XML.
-func samlRefusalReason(err error) string {
-	var invalid *saml.InvalidResponseError
-	if errors.As(err, &invalid) && invalid.PrivateErr != nil {
-		return invalid.PrivateErr.Error()
-	}
-	return err.Error()
 }
 
 // commitSAMLMiddleware installs mw as the live SAML handler, built from c. mw is

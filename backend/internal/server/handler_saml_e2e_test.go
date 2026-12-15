@@ -1,8 +1,10 @@
 package server_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
@@ -349,10 +351,141 @@ func TestSAMLACS_RefusalLogsTheReasonNotTheResponse(t *testing.T) {
 
 	out := logs.String()
 	require.Contains(t, out, "level=WARN")
-	require.Contains(t, out, "SAML response refused")
+	require.Equal(t, 1, strings.Count(out, "SAML sign-in refused"), "one line per refusal")
+	require.NotContains(t, out, "SAML response refused")
 	require.Contains(t, out, "InResponseTo", "the reason")
 	require.NotContains(t, out, "sso@test.local")
 	require.NotContains(t, out, "<samlp:Response")
 	require.NotContains(t, out, "SAMLResponse")
 	require.NotContains(t, out, "level=ERROR")
+}
+
+// A refused response is logged as one short WARN line. The library's own
+// handler logged the whole response, at INFO, and the person's email and name
+// are in it when the assertion is not encrypted. The ACS is unauthenticated, so
+// the body it reads is capped as well; a 3 MB body is refused like any other
+// failure.
+func TestSAMLACS_RefusalLogCarriesNoResponse(t *testing.T) {
+	const canary = "leak-canary@test.local"
+	cases := []struct {
+		name string
+		// post sends the request under test and returns its response. The
+		// capture starts after setup, so the log holds that request alone.
+		post func(t *testing.T, h *harness, idp *fakeIdP, start func()) *http.Response
+	}{
+		{"signed response, no tracking cookie", func(t *testing.T, h *harness, idp *fakeIdP, start func()) *http.Response {
+			res := h.rawGet(t, "/api/v1/auth/saml/login", nil)
+			res.Body.Close()
+			form := idp.sign(t, res.Header.Get("Location"), canary)
+			start()
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/saml/acs", strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			rr := httptest.NewRecorder()
+			h.srv.ServeHTTP(rr, req)
+			return rr.Result()
+		}},
+		{"replayed assertion", func(t *testing.T, h *harness, idp *fakeIdP, start func()) *http.Response {
+			res := h.rawGet(t, "/api/v1/auth/saml/login", nil)
+			res.Body.Close()
+			var tracking *http.Cookie
+			for _, c := range res.Cookies() {
+				if strings.HasPrefix(c.Name, "saml_") {
+					tracking = c
+				}
+			}
+			require.NotNil(t, tracking)
+			form := idp.sign(t, res.Header.Get("Location"), canary)
+			require.Equal(t, http.StatusFound, acsPost(t, h, form, tracking).StatusCode)
+			start()
+			return acsPost(t, h, form, tracking)
+		}},
+		{"3 MB body", func(t *testing.T, h *harness, idp *fakeIdP, start func()) *http.Response {
+			big := "<samlp:Response>" + canary + strings.Repeat("A", 3<<20) + "</samlp:Response>"
+			form := url.Values{"SAMLResponse": {base64.StdEncoding.EncodeToString([]byte(big))}}
+			start()
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/saml/acs", strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			rr := httptest.NewRecorder()
+			h.srv.ServeHTTP(rr, req)
+			return rr.Result()
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, cleanup := newHarness(t)
+			defer cleanup()
+			ctx := context.Background()
+			idp := newFakeIdP(t, h.cfgBaseURL()+"/api/v1/auth/saml/acs")
+			require.NoError(t, h.adminSvc.SetSAMLConfig(ctx, idp.srv.URL, validSAMLCert, validSAMLKey))
+			h.srv.InitSAML(ctx)
+
+			var buf *bytes.Buffer
+			res := tc.post(t, h, idp, func() { buf = captureSignInLog(t) })
+			res.Body.Close()
+
+			require.Equal(t, http.StatusSeeOther, res.StatusCode)
+			require.Equal(t, "/login?error=saml_refused", res.Header.Get("Location"))
+			for _, c := range res.Cookies() {
+				require.NotEqual(t, "token", c.Name)
+			}
+			log := buf.String()
+			require.NotContains(t, log, canary)
+			require.NotContains(t, log, "samlp:Response")
+			require.NotContains(t, log, "received invalid saml response")
+			for _, l := range strings.Split(log, "\n") {
+				require.Less(t, len(l), 1024, "a log line this long carries the response")
+			}
+			require.Equal(t, 1, strings.Count(log, "SAML sign-in refused"), "one line per refusal")
+			require.NotContains(t, log, "SAML response refused")
+			require.NotContains(t, log, "level=ERROR")
+		})
+	}
+}
+
+// The other unauthenticated SAML routes write nothing the sender chose to the
+// log: the login start, the metadata, the single-logout landing (whose body is
+// never read) and the hand-over landing, whose error path is the shared
+// refusal logger.
+func TestSAMLRoutes_LogNothingTheSenderChose(t *testing.T) {
+	const canary = "leak-canary-token"
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	idp := newFakeIdP(t, h.cfgBaseURL()+"/api/v1/auth/saml/acs")
+	require.NoError(t, h.adminSvc.SetSAMLConfig(ctx, idp.srv.URL, validSAMLCert, validSAMLKey))
+	h.srv.InitSAML(ctx)
+
+	cases := []struct {
+		name string
+		do   func() *http.Response
+	}{
+		{"login", func() *http.Response {
+			return h.rawGet(t, "/api/v1/auth/saml/login?x="+canary, nil)
+		}},
+		{"metadata", func() *http.Response {
+			return h.rawGet(t, "/api/v1/auth/saml/metadata?x="+canary, nil)
+		}},
+		{"complete with a cookie that does not parse", func() *http.Response {
+			return h.rawGet(t, "/api/v1/auth/saml/complete", []*http.Cookie{{Name: "token", Value: canary + "." + canary + "." + canary}})
+		}},
+		{"slo with a body", func() *http.Response {
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/saml/slo", strings.NewReader("SAMLRequest="+canary))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			rr := httptest.NewRecorder()
+			h.srv.ServeHTTP(rr, req)
+			return rr.Result()
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := captureSignInLog(t)
+			tc.do().Body.Close()
+			log := buf.String()
+			require.NotContains(t, log, canary)
+			require.LessOrEqual(t, strings.Count(log, "SAML sign-in refused"), 1)
+			for _, l := range strings.Split(log, "\n") {
+				require.Less(t, len(l), 1024)
+			}
+		})
+	}
 }

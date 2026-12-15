@@ -271,7 +271,7 @@ Other webhook changes:
 - **A signup link is a 256-bit token, stored only as a hash** (migration 000073). It is made when the mail is sent, and asking for a new link (or a worker retry) stops the older one at once. A script that read `pending_registrations.token` reads `NULL` for every signup made after the upgrade; the token exists only in the mail. **Links mailed before the upgrade keep working for their 24 hours**, through a fallback that is removed after 2027-01-31.
 - **`GET` and `POST /auth/verify-email` are limited per address** (above).
 - **Password reset.** A made-up reset link is refused before the password is hashed. No change for a real link.
-- **SAML.** Identity-provider metadata fetched from a URL is refused over **4 MiB**, with an error naming the limit.
+- **SAML.** Identity-provider metadata fetched from a URL is refused over **4 MiB**, with an error naming the limit. A POST to the ACS over **256 KiB** is refused like any other failed response (a `303` to `/login?error=saml_refused`). A refused response is logged as one WARN line with its reason (at most 200 bytes), no longer as the whole response at INFO; a log alert that matched `received invalid saml response` must match `SAML sign-in refused`.
 - **OIDC.** A discovery document or key set over **1 MiB** is refused; the provider is not loaded (or a sign-in fails) and the server log names the limit.
 
 #### Headers (From 1.2)
@@ -1565,7 +1565,7 @@ SELECT id, email, deleted_at FROM users WHERE email LIKE 'deleted-%@invalid' ORD
 
 ### SAML and sign-in settings (#618, #619)
 
-- **(From 1.2.) A refused SAML response is no longer a bare "Forbidden" page.** `POST /api/v1/auth/saml/acs` answers every refusal with `303` to `/login?error=saml_refused`, and the login page says the answer could not be accepted. The reason is logged at WARN (`SAML response refused`, `reason=...`), and the response XML is no longer logged.
+- **(From 1.2.) A refused SAML response is no longer a bare "Forbidden" page.** `POST /api/v1/auth/saml/acs` answers every refusal with `303` to `/login?error=saml_refused`, and the login page says the answer could not be accepted. The reason is logged once, at WARN (`SAML sign-in refused`, with `path` and `reason`, at most 200 bytes), and the response XML is no longer logged.
 - **(From 1.2.) The SP metadata no longer advertises single logout or the HTTP-Artifact binding**, neither of which the help desk supports. If your identity provider was registered from older metadata, clear its single logout URL for this application (Keycloak: "Logout Service POST Binding URL"; also its artifact binding URL). Until then, a sign-out at the identity provider lands on `/login?error=saml_logout_unsupported` and **does not sign the person out of the help desk**. New route: `POST /api/v1/auth/saml/slo`.
 - **(From 1.2.) On https, the SAML request-tracking cookie is now actually deleted** after a successful sign-in (it was left to expire after 90 seconds).
 - **A SAML assertion can be used once.** The library accepted the same signed response again for about 90 seconds; it is now refused (a redirect to `/login?error=saml_refused`) on its second use, on every replica. An identity provider that reuses assertion IDs breaks the SAML specification and will be refused from its second sign-in. If the database cannot record the assertion, sign-in fails rather than going ahead.
