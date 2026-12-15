@@ -101,6 +101,8 @@ describe('SAML section', () => {
     const hint = screen.getByText(/Save SAML config/, { selector: 'div' })
     expect(hint.textContent).toMatch(/administrators keep both/i)
     expect(hint.textContent).toMatch(/password and OIDC sign-in for staff and users/i)
+    expect(hint.textContent).toMatch(/linked to their account, by email address, the first time/i)
+    expect(hint.textContent).toMatch(/administrators are never linked/i)
   })
 
   it('shows the Entity ID and the ACS URL before SAML is configured, and copies them', async () => {

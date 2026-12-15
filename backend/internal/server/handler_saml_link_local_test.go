@@ -47,6 +47,48 @@ func TestSAMLSignIn_RequireSAML_LocalStaffIsLinkedAtFirstSignIn(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, staff.ID, got.ID)
 	require.NotEmpty(t, got.SAMLSubject)
+	var n int
+	require.NoError(t, h.tx.QueryRowContext(ctx, `SELECT count(*) FROM users WHERE lower(email) = $1`, "staff-link@test.local").Scan(&n))
+	require.Equal(t, 1, n, "exactly one account holds the address")
+}
+
+// A local account that cannot be linked is refused with the reason that fits
+// it, and nothing is written.
+func TestSAMLSignIn_LocalAccountsThatCannotBeLinkedAreRefusedByReason(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, h *harness, u user.User)
+		want  string
+	}{
+		{"disabled", func(t *testing.T, h *harness, u user.User) {
+			require.NoError(t, h.userSvc.Disable(context.Background(), u.ID, nil))
+		}, "/login?error=account_disabled"},
+		{"domain not allowed", func(t *testing.T, h *harness, u user.User) {
+			require.NoError(t, h.adminSvc.SetRaw(context.Background(), admin.KeyAllowedEmailDomains, []byte(`["elsewhere.example"]`)))
+		}, "/login?error=domain_not_allowed"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, cleanup := newHarness(t)
+			defer cleanup()
+			ctx := context.Background()
+			idp := samlIdPFor(t, h)
+			staff, err := h.userSvc.Create(ctx, user.CreateUserInput{
+				Email: "staff-nolink@test.local", DisplayName: "Staff", Role: user.RoleStaff, Password: "password",
+			})
+			require.NoError(t, err)
+			tc.setup(t, h, staff)
+
+			res := samlComplete(t, h, idp, "staff-nolink@test.local", nil)
+			require.Equal(t, http.StatusSeeOther, res.StatusCode)
+			require.Equal(t, tc.want, res.Header.Get("Location"))
+			require.Empty(t, appCookies(res))
+
+			got, err := h.userSvc.GetByIDAdmin(ctx, staff.ID)
+			require.NoError(t, err)
+			require.Empty(t, got.SAMLSubject, "nothing is written")
+		})
+	}
 }
 
 func TestSAMLSignIn_RequireSAML_AdministratorIsNotLinkedAndKeepsPassword(t *testing.T) {

@@ -19,7 +19,7 @@ import (
 // adopts an administrator's account by email address, so the account-takeover
 // defect that shipped in OIDC cannot happen here. A live non-administrator
 // local account is linked (DESIGN step 5), tested against Postgres in
-// internal/database/userstore/saml_signin_test.go. But four of the defects #59 fixed in
+// internal/database/userstore/saml_link_local_test.go. But four of the defects #59 fixed in
 // OIDC are present in SAML, unchanged, and were simply never looked for.
 //
 // Tests below that fail are defects, named in each case.
@@ -142,7 +142,7 @@ func TestUpsertSAMLUser_NewUserGetsRoleUser(t *testing.T) {
 // have, and the reason #59 was right to treat it as the safer path. An unknown
 // subject must not attach itself to an administrator's account that happens to
 // share the address. (A live non-administrator local account is linked, see
-// saml_signin_test.go in userstore.)
+// saml_link_local_test.go in userstore.)
 func TestUpsertSAMLUser_NeverAdoptsAnAccountByEmail(t *testing.T) {
 	admin := seedUser("admin@example.com", "The Admin", user.RoleAdmin)
 
