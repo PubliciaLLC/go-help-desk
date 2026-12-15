@@ -12,6 +12,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
@@ -26,9 +27,6 @@ import (
 
 // ccsOffWords is a signed-in caller's answer while copy recipients are off.
 const ccsOffWords = "copy recipients are turned off on this help desk"
-
-// ccsMayNotAddWords is a copy's answer to an add: it never adds.
-const ccsMayNotAddWords = "copy recipients cannot add others"
 
 // ccDeps is what the ticket service reads and spends to add copies: the copy
 // limits in the settings, the three budgets, the account behind an address, the
@@ -156,8 +154,8 @@ func (s *Server) handleAddCCs(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	t := ticketFrom(r)
 	v := authmw.GetViewer(r)
-	if v.CC != nil {
-		Error(w, http.StatusForbidden, "forbidden", ccsMayNotAddWords)
+	if err := capability.Require(v, capability.TicketCCsAdd); err != nil {
+		handleError(w, err)
 		return
 	}
 	sw, err := s.adminSvc.ReadGuestSwitches(ctx)
