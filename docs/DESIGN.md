@@ -10721,7 +10721,7 @@ reads it:
   lists (`TestParityMatrix_KeyAllowLists`), and a body capability is read from its
   canary (`TestParityMatrix_BodyCaps`);
 - the fixture holds **canary values** (a hidden field's value, an internal note,
-  an out-of-scope ticket's id, another requester's name, a reputation verdict),
+  an out-of-scope ticket's id, another requester's name, and the rest listed in `leakCanaries`),
   and no body a caller may not see a canary in carries it
   (`TestParityMatrix_NoCanaryInForbiddenBody`);
 - each MCP tool is paired with its REST twin and the two must answer the same
@@ -10738,8 +10738,11 @@ before the role, so a user-role machine caller without the method's scope reads
 malformed list reads `403 forbidden` on the rows the router does not admit staff
 to. Twenty-two session rows cannot answer `403 session_required` to any credential
 the product can mint (seven under `users:write`, fifteen under `settings:write`);
-they are logged, not failed. Every answer is the error envelope or a redirect; no
-known row remains (`parityKnownRESTRows` is empty).
+the count is pinned at exactly 22
+(`TestParity_RoutePolicyAgreesWithMatrix/dynamic/session_rows_first_refusal` fails
+if it changes), because a twenty-third is a route behind a scope no key can hold.
+Every answer is the error envelope or a redirect; no known row remains
+(`parityKnownRESTRows` is empty).
 
 **The harness.** Each row runs in a savepoint inside the test's transaction, so
 nothing a route writes survives it; the rate limits count in the database, inside

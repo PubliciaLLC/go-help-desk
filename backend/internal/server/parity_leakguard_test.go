@@ -736,9 +736,9 @@ func leakIsReporter(r leakResult) bool {
 	return r.C.ID == "req" || strings.HasPrefix(r.C.ID, "req_oauth")
 }
 
-// leakCanaries are the six of H5.4, the two archived entries of the catalogue
-// (catalogue.archived is a body cap, and the canary is how the matrix sees it) and the
-// names of two custom fields.
+// leakCanaries are the six of H5.4, the names of two custom fields, the two copy
+// recipients' values (address and account) and the two archived entries of the
+// catalogue (catalogue.archived is a body cap, and the canary is how the matrix sees it).
 func leakCanaries() []leakCanary {
 	staffOrAdmin := func(r leakResult) bool { return leakPersonaIs(r, capability.Staff, capability.Admin) }
 	// Outside the staff member's scope while scope is enforced: only an
