@@ -4,7 +4,7 @@ type: adr
 area: decisions
 owner_area: backend
 status: draft
-verified_at: e732b69b64130313d8a4959069e1ff855a217956
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/ticket/store.go
@@ -13,6 +13,8 @@ code_sources:
   - backend/internal/domain/notification/changes.go
   - backend/internal/database/outboxstore/outboxstore.go
   - backend/internal/server/notify/outbox.go
+  - backend/internal/server/notify/split.go
+  - backend/internal/server/notify/webhook.go
 design_sections:
   - "Ticket Events: One Change, One Event"
   - "1. One event per ticket per committed transaction"
@@ -40,7 +42,9 @@ A transaction that changes a ticket raises one `notification.Event` for that tic
 
 The callback that `ticket.Atomic.InTx` passes to a change receives a collector as its third argument. The change raises its event into that collector. The transaction runner writes the event's outbox rows inside the same transaction, just before the commit. A rollback leaves no row, and a commit cannot leave a change unannounced. The collector is created again for each attempt, so a retried transaction announces only the attempt that committed. (src: backend/internal/domain/ticket/store.go#Atomic) (src: backend/internal/database/txrunner/txrunner.go#Runner.InTx) (src: backend/internal/database/txrunner/txrunner.go#Runner.runOnce)
 
-Staff fan-out happens later, in the worker. The split of the parent row into one row per recipient is one transaction, and it deletes the parent first, so only the call that deletes it queues anything. (src: backend/internal/database/outboxstore/outboxstore.go#Store.Split) (spec: DESIGN.md, section "3. The outbox write is inside the change's transaction")
+Fan-out happens later, in the worker, and it takes two forms. The email splitter turns the change's row into the requester's mail, one mail per staff member and one per copy recipient. The webhook dispatcher turns it into one row per enabled hook that subscribes to a kind of the change. Either way the split of the parent row into its children is one transaction, and it deletes the parent first, so only the call that deletes it queues anything. A fan-out that fails part way queues nothing and is tried again whole; one that committed is never run again, because a repeat finds the parent gone (the webhook half joined the email half in #740). (src: backend/internal/database/outboxstore/outboxstore.go#Store.Split) (src: backend/internal/server/notify/split.go#queueChildren) (src: backend/internal/server/notify/webhook.go#WebhookDispatcher.fanOut) (spec: DESIGN.md, section "3. The outbox write is inside the change's transaction")
+
+A copy recipient (#737) does not add an event or a channel. The event carries the copy rows' ids, the id of the copy who wrote the change and three flags, never an address; the splitter builds one copy mail per copy row from them, and the address is read when the mail is sent. `Changes.Raise` merges those ids as a set when a change raises more than once for a ticket, and the copy who wrote the change is left out of its own mail. (src: backend/internal/domain/notification/notification.go#Event) (src: backend/internal/domain/notification/changes.go#Changes.Raise) (src: backend/internal/server/notify/split.go#copyMails)
 
 ## Alternatives rejected
 
@@ -51,6 +55,8 @@ Staff fan-out happens later, in the worker. The split of the parent row into one
 ## Consequences
 
 - A rollback announces nothing, so a failed change never produces a webhook or an email.
+- A commit that fails after the change succeeded comes back wrapped in `ticket.ErrCommitUnknown`: the commit may have gone through, so the change and its outbox rows may both exist. A caller must not give back anything it reserved for the attempt, and REST answers `500 outcome_unknown` so the client looks before repeating (#740). (src: backend/internal/database/txrunner/txrunner.go#Runner.runOnce) (src: backend/internal/domain/ticket/store.go#ErrCommitUnknown)
+- A deadlock or serialization abort of the transaction is retried from the start, with a fresh collector. (src: backend/internal/database/txrunner/txrunner.go#Runner.InTx)
 - An event may be large, because it carries the whole change. Each reader decides from it what it is told.
 - A failed lookup holds back every mail of the change, the requester's included. DESIGN accepts this. The row is tried eight times over about an hour and then marked failed, and the log says "staff email: could not work out who to notify". (spec: DESIGN.md, section "3. The outbox write is inside the change's transaction")
 - A change to two tickets is two events. (spec: DESIGN.md, section "10. Rulings") (ruling 8)

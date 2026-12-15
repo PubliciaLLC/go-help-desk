@@ -44,6 +44,7 @@ Every note below is listed in [[note-inventory]], which gives each note's status
 - [[pkg-webauthn]]: backend/internal/domain/webauthn
 - [[pkg-antivirus]]: backend/internal/antivirus
 - [[pkg-apierr]]: backend/internal/apierr
+- [[pkg-atrest]]: backend/internal/atrest, the cipher for secrets at rest (keys from SESSION_SECRET, sealed envelopes).
 - [[pkg-config]]: backend/internal/config
 - [[pkg-cmd-server]]: backend/cmd/server, the binary's main package and its operator subcommands.
 - [[pkg-database]]: backend/internal/database (core: migrate, tx, txrunner, dbretry, secretstore)

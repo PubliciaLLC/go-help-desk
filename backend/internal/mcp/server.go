@@ -828,7 +828,7 @@ func (s *Server) registerTools() {
 
 	s.addTool(newTool(
 		"create_ticket",
-		mcpgo.WithDescription("Open a new help desk ticket. A requester files for themselves, and anything their form does not offer (a priority other than medium, a type or item they are not shown) is left out and listed under warnings. Who may call it: any signed-in user. Who is mailed: nobody when you file your own ticket; the person you file it for is mailed a receipt (a guest is mailed a link to the ticket)."),
+		mcpgo.WithDescription("Open a new help desk ticket. A requester files for themselves, and anything their form does not offer (a priority other than medium, a type or item they are not shown) is left out and listed under warnings. Who may call it: any signed-in user. Who is mailed: you are sent no receipt when you file your own ticket; the person you file it for is mailed a receipt (a guest is mailed a link to the ticket); and when routing assigns the new ticket, the group or person it goes to is mailed under the usual notification rules."),
 		mcpgo.WithString("subject", mcpgo.Required(), mcpgo.Description("Short summary")),
 		mcpgo.WithString("description", mcpgo.Description("Full description. Rendered as Markdown (CommonMark plus GitHub tables, strikethrough and autolinks; no images, no raw HTML). Escape characters you mean literally (\\*, \\#, \\_). Pass format: \"plain\" to store plain text instead.")),
 		mcpgo.WithString("format", mcpgo.Description("How description is shown: markdown (default) or plain"), mcpgo.Enum("plain", "markdown")),

@@ -4,7 +4,7 @@ type: chapter
 area: features
 owner_area: backend
 status: draft
-verified_at: e732b69b64130313d8a4959069e1ff855a217956
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/ticket/filter.go
@@ -19,6 +19,7 @@ code_sources:
   - backend/internal/mcp/server.go
   - frontend/src/lib/ticketSearch.ts
   - frontend/src/pages/TicketListPage.tsx
+  - frontend/src/components/ticket/RelationPicker.tsx
 design_sections:
   - "Ticket Search"
   - "Ticket list views"
@@ -95,6 +96,8 @@ Out: the text search (`q`, `search_replies`) and its indexes, which are in [[tic
 32. `awaiting_reply=true` is staff and administrator only. A requester sending it is `403` "awaiting_reply is not available to requesters". For staff it matches a ticket when all three hold: its status is neither the system Closed status nor the system Resolved status; it has no public reply, or its newest public reply has no author (a guest's reply) or an author whose role is not staff or administrator (a requester's reply); and the role is read whether or not the author's account is soft-deleted. Internal notes are never read, so a ticket whose only replies are internal notes matches. (src: backend/internal/domain/ticket/filter.go#requesterRules) (src: backend/queries/tickets.sql:476) (test: backend/internal/domain/ticket/filter_test.go#TestAllowedForViewer_AwaitingReply) (test: backend/internal/domain/ticket/filter_test.go#TestRequesterRules_AwaitingReplyIsStaffOnly) (test: backend/internal/database/ticketstore_awaiting_test.go#TestListFiltered_AwaitingReply)
 33. `GET /me` tells the web page which views to offer. For a person it carries `can_use_available_queue` (true for an administrator, and for staff while `available_queue_roles` lists `staff`), and `sla_enabled` for staff and administrators only. (src: backend/internal/server/handler_me.go#Server.meView) (test: backend/internal/server/handler_tickets_views_test.go#TestMe_CanUseAvailableQueue)
 
+34. `relation` chooses which of a requester's tickets the list takes: `mine` (the default, their own tickets), `cc` (only the tickets they are copied on) or `all` (both). For a requester in a browser session it is read only with `ticket_cc_enabled` on; with the switch off, every value answers the caller's own tickets. A machine credential that asks for `cc` or `all` is refused with 403 `session_required` (`FilterSessionRequired`) whatever the switch says, and nothing is read; `mine` is allowed. Staff and administrators are refused the parameter: it applies to requesters only (400, "relation applies to requesters only"). An unknown value is `400 invalid relation` (code `bad_request`). MCP `list_tickets` takes no `relation`. (src: backend/internal/domain/ticket/filter.go#ParseListFilter) (src: backend/internal/domain/ticket/filter.go#Filter.TakesCopied) (src: backend/internal/domain/ticket/filter.go#Filter.AllowedForViewer) (src: backend/internal/server/doors.go#Server.ListTickets) (src: backend/internal/database/ticketstore/ticketstore.go#Store.filterParams)
+
 ## Edge cases
 
 1. A request names a staff-only filter and the paging is also invalid. The filter refusal is first, because the door checks the filter before it reads the page. (src: backend/internal/server/doors.go#Server.ListTickets) Tests pin parts of the order: a malformed filter is `400` for a requester too, so the parse comes before the viewer check, and an unknown `sla` value is `400 invalid sla` while tracking is off (test: backend/internal/server/handler_tickets_filters_params_test.go#TestListTickets_Validation); the viewer check comes before the SLA setting (test: backend/internal/server/handler_patch_list_doors_test.go#TestListDoor_SLAOffOnce). > [!question] No test pins that a filter or scope refusal comes before a paging refusal.
@@ -116,7 +119,7 @@ flowchart TD
     A[GET /tickets or MCP list_tickets] --> B[ParseListFilter]
     B -->|bad value| X1[400 bad_request]
     B --> C[AllowedForViewer]
-    C -->|staff-only or not sent to requester| X2[403 forbidden or insufficient_scope]
+    C -->|staff-only or not sent to requester| X2[403 forbidden, insufficient_scope or session_required, 400 relation applies to requesters only]
     C --> D{SLA used?}
     D -->|yes, tracking off| X3[400 SLA tracking is off]
     D -->|no SLA, or tracking on| E[TicketVisibility]
@@ -142,9 +145,9 @@ Caption: the order the list door checks a request, from `Server.ListTickets` and
 |---|---|---|---|
 | GET | `/api/v1/tickets` | `listTickets` | Admin, staff and requester, in a session with the second factor. A key or client needs `tickets:read`. |
 
-Parameters (`docs/api/openapi.yaml#listTickets`): `q`, `search_replies`, `scope`, `reporter_id`, `requester`, `created_after`, `created_before`, `updated_after`, `updated_before`, `priority`, `category_id`, `type_id`, `item_id`, `assignee_user_id`, `assignee_group_id`, `held_by`, `awaiting_reply`, `status_id`, `include_closed`, `source_channel`, `sla`, `sort`, `order`, `limit`, `offset`. The OpenAPI `scope` parameter has no enum, so the server's `400` names the problem.
+Parameters (`docs/api/openapi.yaml#listTickets`): `q`, `search_replies`, `scope`, `relation`, `reporter_id`, `requester`, `created_after`, `created_before`, `updated_after`, `updated_before`, `priority`, `category_id`, `type_id`, `item_id`, `assignee_user_id`, `assignee_group_id`, `held_by`, `awaiting_reply`, `status_id`, `include_closed`, `source_channel`, `sla`, `sort`, `order`, `limit`, `offset`. The OpenAPI `scope` parameter has no enum, so the server's `400` names the problem.
 
-Answers: `200` with a bare JSON array of tickets; `400` (`bad_request`, `invalid_limit`, `invalid_offset`); `401`; `403` (`forbidden`, `insufficient_scope`); reply-search headers `X-Replies-Searched` and `X-Reply-Index` are set only when `search_replies` was asked for ([[ticket-search]]).
+Answers: `200` with a bare JSON array of tickets; `400` (`bad_request`, `invalid_limit`, `invalid_offset`); `401`; `403` (`forbidden`, `insufficient_scope`, `session_required`); reply-search headers `X-Replies-Searched` and `X-Reply-Index` are set only when `search_replies` was asked for ([[ticket-search]]).
 
 ### MCP tools
 
@@ -161,6 +164,7 @@ An argument of the wrong JSON type (a `scope` that is not a string, a boolean fi
 - `frontend/src/pages/TicketListPage.tsx` is the list page. It keeps the search and the filters in the address and writes the view into it.
 - `frontend/src/lib/ticketSearch.ts` holds the views, the address translation (`translateAddress`) and the request builder (`toApiParams`). Its request always carries `scope` for staff: `assigned_to_me`, `my_groups`, `unassigned` or `visible`, by view. A requester's request has no view and no `held_by`, and carries `scope=mine`.
 - The sidebar views are Assigned to Me, My Group's Tickets (with `held_by` choices All, Group queue, Assigned to me, Assigned to others), Available, and Search. An administrator always sees Available; a staff member sees it while `/me` says `can_use_available_queue` is true. (spec: DESIGN.md, section "Ticket list views")
+- `frontend/src/components/ticket/RelationPicker.tsx` is the picker for the `relation` filter (rule 34). Its capability row is `ListRelation` (`list.relation`), ungated in [[capability-table]] (src: backend/internal/domain/capability/caps.go#ListRelation).
 - By default the page hides the Closed status: it sends `include_closed=false` unless "Include closed" is on. The API default is the opposite (rule 8). (src: frontend/src/lib/ticketSearch.ts#toApiParams)
 
 ![Staff search list of tickets with subject, status, priority and created and updated dates, one ticket marked Quarantined file](../../assets/screenshots/09-staff-ticket-list.png)

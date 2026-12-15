@@ -4,7 +4,7 @@ type: table-group
 area: data-model
 owner_area: data
 status: draft
-verified_at: e732b69b64130313d8a4959069e1ff855a217956
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/database/migrations/000001_init.up.sql
@@ -96,10 +96,8 @@ Lifecycle:
 
 - A policy is created, updated in place or deleted. There is no history table and no version column.
 - An update changes the targets that every open record of the policy is judged against. The breach sweep
-  reads the policy again on each pass. (src: backend/internal/domain/sla/sweep.go#Service.sweepTicket)
-  > [!question] Targets are read from the live policy, not copied into the record. A change to a policy
-  > moves the deadline of every open record under it. The code does this; the intent is not stated in the
-  > handbook sources. Is that intended?
+  reads the policy again on each pass, and the record does not copy the targets, so a change to a policy
+  moves the deadline of every open record under it. (src: backend/internal/domain/sla/sweep.go#Service.sweepTicket)
 - A delete is refused while any record references the policy, current or superseded. The store counts
   first and returns `ErrPolicyInUse` with the number of tickets. A foreign-key violation from a race is
   mapped to the same error. (src: backend/internal/database/slastore/slastore.go#isPolicyInUseViolation)
@@ -108,15 +106,12 @@ Lifecycle:
 
 Invariants enforced only by the application:
 
-- The name is not empty. The targets are more than 0 and no more than `math.MaxInt32` minutes. A larger
-  target would truncate on the way into the `integer` column. (src: backend/internal/domain/sla/service.go#validatePolicy) (test: backend/internal/domain/sla/service_test.go#TestSLAService_PolicyValidation_NameAndTargets) (test: backend/internal/domain/sla/service_test.go#TestSLAService_PolicyValidation_AcceptsInt32Boundary)
+- The name is not empty. The name holds no NUL character: a NUL is refused with `ErrValidation` on create and on update, because Postgres cannot store it. The targets are more than 0 and no more than `math.MaxInt32` minutes. A larger target would truncate on the way into the `integer` column. (src: backend/internal/domain/sla/service.go#validatePolicy) (test: backend/internal/domain/sla/service_test.go#TestSLAService_PolicyValidation_NameAndTargets) (test: backend/internal/domain/sla/service_test.go#TestSLAService_PolicyValidation_AcceptsInt32Boundary) (test: backend/internal/domain/sla/nul_text_test.go#TestSLAService_PolicyNameWithANULIsErrValidation)
 - The priority is one of the four values or absent. The service checks this before the CHECK runs. (src: backend/internal/domain/sla/service.go#validatePolicy) (test: backend/internal/domain/sla/service_test.go#TestSLAService_PolicyPriorityValidation)
 - A category that does not exist is refused, and the foreign-key error is mapped to `ErrUnknownCategory`. (src: backend/internal/database/slastore/slastore.go#isUnknownCategoryViolation)
 - Two policies may have the same tier and the same priority and category. Nothing refuses a duplicate.
   `FindSLAPolicy` orders only by tier and takes `LIMIT 1`, so among equal-tier policies the result is not
   defined by the query. (src: backend/queries/sla.sql:38)
-  > [!question] No unique key or check stops two policies of one tier from matching the same ticket, and
-  > the match has no tie-break. Is a duplicate policy meant to be refused?
 
 ## sla_records
 
@@ -153,7 +148,7 @@ A superseded row is history and is never read as the ticket's SLA.
   - `ticketstore.Store.SupersedeSLARecord` (`SupersedeSLARecord`) and `StartSLARecord` (`InsertSLARecord`) write a re-match. `InsertSLARecord` takes its own id, `started_at` (NULL reads as creation) and `paused_seconds_at_start`. A staff re-match also carries the old record's facts (`first_response_at`, `resolved_at`), its breach stamps, its frozen elapsed numbers and its at-risk stamps onto the new row; a restart passes no facts. The re-match logic is `ticket.Service.rematchSLA`. (src: backend/internal/database/ticketstore/sla_rematch.go#Store.StartSLARecord) (src: backend/internal/domain/ticket/service.go#Service.rematchSLA)
   - `ticketstore.Store.StampSLACrossings` (`StampSLACrossings`) is the breach sweep's one write. It sets only the stamp columns it was asked for and reports which it newly set. (src: backend/internal/database/ticketstore/sla_rematch.go#Store.StampSLACrossings)
   - `slastore.Store.StampBreaches` (`StampSLABreaches`) and `slastore.Store.UpdateRecord` (`UpdateSLARecord`) are deprecated. The query file says no production code calls them. (src: backend/queries/sla.sql:71) (src: backend/queries/sla.sql:255)
-- **Readers**: `GetRecord` (`GetSLARecord`), `ListRecordsByTicketIDs` (the status embedded in ticket reads), `ListRecordsForTicket` (history: newest clock first, with the current record first on a tie), `ListBreachCandidates` (the sweep's prefilter). (src: backend/queries/sla.sql:197)
+- **Readers**: `GetRecord` (`GetSLARecord`), `ListRecordsByTicketIDs` (the status embedded in ticket reads), `ListRecordsForTicket` (history: newest clock first, with the current record first on a tie), `ListBreachCandidates` (the sweep's prefilter), and the two reads of a re-match in `ticketstore`: `GetCurrentSLARecordForUpdate` (the current record, locked until the transaction ends) and `GetLatestSupersededSLARecord` (the record the ticket most recently stopped having). (src: backend/queries/sla.sql:197) (src: backend/queries/sla.sql:353) (src: backend/queries/sla.sql:357)
 - **Used by**: [[sla-tracking]], [[data-tickets]] (the status embedded in ticket reads), [[data-notifications]] (the breach and at-risk events the sweep raises).
 
 Lifecycle:
@@ -205,7 +200,7 @@ Invariants the database enforces, numbered and cited.
 4. A record's `paused_seconds_at_start` is never negative. (src: backend/internal/database/migrations/000043_sla_record_rematch.up.sql:21)
 5. A policy's `priority` is one of `critical`, `high`, `medium`, `low`, or NULL for any priority. (src: backend/internal/database/migrations/000001_init.up.sql:196) (src: backend/internal/database/migrations/000019_sla_policy_tiers.up.sql:11)
 6. A policy's `category_id` is an existing category, or NULL for any category. Deleting a category deletes its policies. (src: backend/internal/database/migrations/000001_init.up.sql:197)
-7. The database does not enforce positive targets, a non-empty name, one stamp per target, or the rule that a superseded record is unchanged. The application enforces them; see the application-only lists under `sla_policies` and `sla_records`. (src: backend/internal/domain/sla/service.go#validatePolicy) (src: backend/queries/sla.sql:277)
+7. The database does not enforce positive targets, a non-empty name, a name with no NUL character, one stamp per target, or the rule that a superseded record is unchanged. The application enforces them; see the application-only lists under `sla_policies` and `sla_records`. (src: backend/internal/domain/sla/service.go#validatePolicy) (src: backend/queries/sla.sql:277)
 
 ## Edge cases
 
@@ -247,8 +242,7 @@ Not applicable: the admin SLA page is in [[sla-tracking]].
 ## Events and audit
 
 - The sweep raises one `sla.breached` or `sla.at_risk` event per ticket per pass. It is written to the outbox in the sweep's transaction. (src: backend/internal/domain/sla/sweep.go#slaEvent) See [[data-notifications]].
-- Policy create, update and delete write no audit entry at this commit. The SLA handlers and the SLA service make no audit call, and the policy routes add no audit middleware. (src: backend/internal/server/handler_sla.go#Server.handleCreateSLAPolicy) (src: backend/internal/server/routes.go#Server.adminRouter)
-  > [!question] Webhook changes write audit entries through `CreateWebhookAudited` and its siblings. The audit log is described in [[data-audit]]. Is the missing SLA policy audit an oversight?
+- Policy create, update and delete write no audit entry at this commit. The SLA handlers and the SLA service make no audit call, and the policy routes add no audit middleware. The audit log is described in [[data-audit]]. (src: backend/internal/server/handler_sla.go#Server.handleCreateSLAPolicy) (src: backend/internal/server/routes.go#Server.adminRouter)
 
 ## Security notes
 
@@ -274,8 +268,8 @@ Not applicable: these tables hold no credential and no personal data beyond a ti
 
 ## Open questions
 
-> [!question] Live targets. A policy edit moves the deadline of every open record. Is that the intent, or should a record copy its targets at creation?
+Three points are open for the owner. None is a DESIGN-versus-code disagreement, so none is a callout here. The facts:
 
-> [!question] Duplicate policies. Two policies of one tier can both match a ticket, and the match has no tie-break. Should a duplicate be refused?
-
-> [!question] `sla_policies.category_id` and `sla_records.policy_id` have no index. The `ON DELETE RESTRICT` check on `policy_id` and the category count both scan `sla_records`. Is that acceptable at the expected volume?
+- A policy edit moves the deadline of every open record (Lifecycle). A record does not copy its targets at creation.
+- Two policies of one tier can both match a ticket, and the match has no tie-break (Invariants enforced only by the application).
+- `sla_policies.category_id` and `sla_records.policy_id` have no index. The indexes on `sla_records` are the primary key, `sla_records_current_idx` and `sla_records_ticket_idx`.
