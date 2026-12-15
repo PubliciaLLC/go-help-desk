@@ -3,7 +3,7 @@ title: Route map
 type: note
 area: api
 owner_area: backend
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
@@ -26,6 +26,8 @@ openapi_tags: ["Health", "Site", "Setup", "Authentication", "Single sign-on", "S
 aliases: [routes, route table, route policy]
 ---
 # Route map
+
+> [!warning] Stale: the custom field rules change (#603) makes this note out of date: the custom field assignment routes take `required_to_resolve`, the field routes take `staff_only` and `locked_once_resolved`, and the ticket routes can answer the new 400 and 403 (custom field rules, #603). Re-read the note against the code and the specification, then set the status back to draft.
 
 Every HTTP route the server answers, where it is mounted, and for each REST route: its OpenAPI
 operation, who the router lets in (class, roles, scopes), whether it asks for a fresh proof, and

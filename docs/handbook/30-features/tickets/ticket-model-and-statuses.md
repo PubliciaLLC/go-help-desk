@@ -3,7 +3,7 @@ title: Ticket model and statuses
 type: chapter
 area: features
 owner_area: backend
-status: reviewed
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: opus
 code_sources:
@@ -37,6 +37,8 @@ openapi_tags:
 aliases: [ticket fields, statuses, tracking number, priority, source channel, replies]
 ---
 # Ticket model and statuses
+
+> [!warning] Stale: the custom field rules change (#603) makes this note out of date: resolving or closing by a person can now be refused `400` by the required-to-resolve gate, and `Ticket.EverResolved` is new (custom field rules, #603). Re-read the note against the code and the specification, then set the status back to draft.
 
 A ticket is one request for help. This chapter covers what a ticket holds, how it is numbered,
 how its validation works, the status list an administrator edits, priority, the channel a ticket

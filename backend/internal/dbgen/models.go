@@ -87,26 +87,29 @@ type Category struct {
 }
 
 type CustomFieldAssignment struct {
-	ID              uuid.UUID `json:"id"`
-	FieldDefID      uuid.UUID `json:"field_def_id"`
-	ScopeType       string    `json:"scope_type"`
-	ScopeID         uuid.UUID `json:"scope_id"`
-	SortOrder       int32     `json:"sort_order"`
-	VisibleOnNew    bool      `json:"visible_on_new"`
-	RequiredOnNew   bool      `json:"required_on_new"`
-	VisibleToGuests bool      `json:"visible_to_guests"`
+	ID                uuid.UUID `json:"id"`
+	FieldDefID        uuid.UUID `json:"field_def_id"`
+	ScopeType         string    `json:"scope_type"`
+	ScopeID           uuid.UUID `json:"scope_id"`
+	SortOrder         int32     `json:"sort_order"`
+	VisibleOnNew      bool      `json:"visible_on_new"`
+	RequiredOnNew     bool      `json:"required_on_new"`
+	VisibleToGuests   bool      `json:"visible_to_guests"`
+	RequiredToResolve bool      `json:"required_to_resolve"`
 }
 
 type CustomFieldDef struct {
-	ID             uuid.UUID             `json:"id"`
-	Name           string                `json:"name"`
-	FieldType      string                `json:"field_type"`
-	Options        pqtype.NullRawMessage `json:"options"`
-	SortOrder      int32                 `json:"sort_order"`
-	Active         bool                  `json:"active"`
-	CreatedAt      time.Time             `json:"created_at"`
-	RetiredOptions pqtype.NullRawMessage `json:"retired_options"`
-	MaxLength      sql.NullInt32         `json:"max_length"`
+	ID                 uuid.UUID             `json:"id"`
+	Name               string                `json:"name"`
+	FieldType          string                `json:"field_type"`
+	Options            pqtype.NullRawMessage `json:"options"`
+	SortOrder          int32                 `json:"sort_order"`
+	Active             bool                  `json:"active"`
+	CreatedAt          time.Time             `json:"created_at"`
+	RetiredOptions     pqtype.NullRawMessage `json:"retired_options"`
+	MaxLength          sql.NullInt32         `json:"max_length"`
+	StaffOnly          bool                  `json:"staff_only"`
+	LockedOnceResolved bool                  `json:"locked_once_resolved"`
 }
 
 type EmailTemplateOverride struct {

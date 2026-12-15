@@ -960,6 +960,7 @@ type parityExtras struct {
 	tkOutClosed                                         uuid.UUID            // a Closed ticket out of scope, for staff@out's reopen and follow-up
 	outAttach, svcAttach                                uuid.UUID            // an attachment on tkOut and on the requester-role client's own ticket
 	formHidden                                          customfield.FieldDef // a field the new-ticket form does not show, named for the staff who may list it (canaryFormHidden)
+	staffOnly                                           customfield.FieldDef // a staff-only field on the in-scope ticket's category, named canaryStaffOnlyName, holding canaryStaffOnlyValue on it (#603)
 	fieldOrder                                          []uuid.UUID
 	tplSubject, tplBody                                 string
 }
@@ -1069,6 +1070,18 @@ func parityAddExtras(e *parityEnv) {
 	x.formHidden = h.mkField(t, canaryFormHidden, customfield.FieldTypeText, nil, 6)
 	_, err = h.customFieldSvc.CreateAssignment(ctx, x.formHidden.ID, customfield.CategoryScope, fx.tree.cat, 8, false, false, nil)
 	require.NoError(t, err)
+
+	// A staff-only field (#603, B1), on the new-ticket form and holding a value on the
+	// in-scope ticket: neither its name nor its value may reach a requester, a copy or a
+	// guest on any route or tool. It is attached under the category, so it is on every
+	// form the requester's own ticket has.
+	x.staffOnly = h.mkField(t, canaryStaffOnlyName, customfield.FieldTypeText, nil, 7)
+	_, err = h.customFieldSvc.CreateAssignment(ctx, x.staffOnly.ID, customfield.CategoryScope, fx.tree.cat, 9, true, false, nil)
+	require.NoError(t, err)
+	yes := true
+	_, err = h.customFieldSvc.PatchFieldDef(ctx, x.staffOnly.ID, customfield.FieldDefPatch{StaffOnly: &yes}, nil)
+	require.NoError(t, err)
+	require.NoError(t, h.customFieldSvc.WriteValues(ctx, fx.tkIn, map[uuid.UUID]string{x.staffOnly.ID: canaryStaffOnlyValue}))
 
 	defs, err := h.customFieldSvc.ListFieldDefs(ctx)
 	require.NoError(t, err)

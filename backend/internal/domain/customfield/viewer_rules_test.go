@@ -373,7 +373,7 @@ func TestCanEditValue(t *testing.T) {
 		{"a requester is refused before the field is looked at", reqV, inactive, customfield.ErrForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := customfield.CanEditValue(tc.v, tc.def)
+			err := customfield.CanEditValue(tc.v, tc.def, customfield.Facts{})
 			if tc.want == nil {
 				require.NoError(t, err)
 				return
@@ -381,7 +381,7 @@ func TestCanEditValue(t *testing.T) {
 			require.ErrorIs(t, err, tc.want)
 		})
 	}
-	err := customfield.CanEditValue(reqV, active)
+	err := customfield.CanEditValue(reqV, active, customfield.Facts{})
 	require.EqualError(t, err, "only staff can edit custom fields", "the words DESIGN gives the 403")
 }
 

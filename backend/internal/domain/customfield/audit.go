@@ -56,6 +56,12 @@ func entriesForCreated(actor *uuid.UUID, d FieldDef) []audit.Entry {
 	if d.MaxLength != nil {
 		created["max_length"] = d.EffectiveMaxLength()
 	}
+	if d.StaffOnly {
+		created["staff_only"] = true
+	}
+	if d.LockedOnceResolved {
+		created["locked_once_resolved"] = true
+	}
 	out := []audit.Entry{newEntry(actor, d.ID, "custom_field_created", nil, created)}
 	for i, o := range d.Options {
 		out = append(out, newEntry(actor, d.ID, "custom_field_option_added", nil, optionKeys(d.Name, o, i+1)))
@@ -100,6 +106,23 @@ func entriesForChange(actor *uuid.UUID, before, after FieldDef) []audit.Entry {
 		add("custom_field_reordered",
 			map[string]any{"field_name": n, "sort_order": before.SortOrder},
 			map[string]any{"field_name": n, "sort_order": after.SortOrder})
+	}
+
+	// Who sees the field, on both sides: showing requesters what staff wrote is the
+	// one change here someone will later want to find.
+	if before.StaffOnly != after.StaffOnly {
+		add("custom_field_visibility_changed",
+			map[string]any{"field_name": n, "staff_only": before.StaffOnly},
+			map[string]any{"field_name": n, "staff_only": after.StaffOnly})
+	}
+
+	// Who may change a value after the ticket is first resolved, on both sides: an
+	// administrator taking that from staff, or giving it back, is a change someone
+	// will later want to find.
+	if before.LockedOnceResolved != after.LockedOnceResolved {
+		add("custom_field_lock_changed",
+			map[string]any{"field_name": n, "locked_once_resolved": before.LockedOnceResolved},
+			map[string]any{"field_name": n, "locked_once_resolved": after.LockedOnceResolved})
 	}
 
 	// The limit that applies, before and after, so clearing one reads as the
@@ -193,6 +216,12 @@ func withGuests(keys map[string]any, a Assignment) map[string]any {
 	if a.VisibleToGuests {
 		keys["visible_to_guests"] = true
 	}
+	if a.RequiredToResolve {
+		// Same shape and the same reason (#603): only where it is true, so every
+		// entry for a place that does not gate a resolve, and every one recorded
+		// before the setting existed, reads as it did.
+		keys["required_to_resolve"] = true
+	}
 	return keys
 }
 
@@ -202,12 +231,16 @@ func entryAttached(actor *uuid.UUID, info AssignmentInfo, a Assignment) audit.En
 
 func entriesForAttachmentChange(actor *uuid.UUID, info AssignmentInfo, before, after Assignment) []audit.Entry {
 	if before.VisibleOnNew == after.VisibleOnNew && before.RequiredOnNew == after.RequiredOnNew &&
-		before.SortOrder == after.SortOrder && before.VisibleToGuests == after.VisibleToGuests {
+		before.SortOrder == after.SortOrder && before.VisibleToGuests == after.VisibleToGuests &&
+		before.RequiredToResolve == after.RequiredToResolve {
 		return nil
 	}
 	b, a := withGuests(attachmentKeys(info, before), before), withGuests(attachmentKeys(info, after), after)
 	if before.VisibleToGuests != after.VisibleToGuests {
 		b["visible_to_guests"], a["visible_to_guests"] = before.VisibleToGuests, after.VisibleToGuests
+	}
+	if before.RequiredToResolve != after.RequiredToResolve {
+		b["required_to_resolve"], a["required_to_resolve"] = before.RequiredToResolve, after.RequiredToResolve
 	}
 	b["sort_order"], a["sort_order"] = before.SortOrder, after.SortOrder
 	return []audit.Entry{newEntry(actor, after.FieldDefID, "custom_field_attachment_changed", b, a)}

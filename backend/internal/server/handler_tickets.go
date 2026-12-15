@@ -682,7 +682,7 @@ func (s *Server) handleCloseTicket(w http.ResponseWriter, r *http.Request) {
 	if !s.requireUserIdentity(w, r) {
 		return
 	}
-	if err := s.tickets.Close(r.Context(), id, ticket.Actor{UserID: &a.UserID, Role: a.Role}); err != nil {
+	if err := s.tickets.CloseAs(r.Context(), id, ticket.Actor{UserID: &a.UserID, Role: a.Role}); err != nil {
 		handleError(w, err)
 		return
 	}
