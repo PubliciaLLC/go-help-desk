@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -1086,7 +1087,9 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 		// The copies ride on the create's own event: one transaction, one event
 		// (design §2.5). The requester is told when someone else filed for them.
 		created.CCAdded = ccAdded
-		created.CCNotifyRequester = len(ccAdded) > 0 && copyAddNotifiesRequester(t, actor)
+		if len(ccAdded) > 0 {
+			created.CCNotifyRequester, created.CCRequesterGuest = requesterCopyNotice(t, actor)
+		}
 		ch.Raise(created)
 		if routed != nil {
 			assigned := raiseOn(t, actor, now)
@@ -3419,6 +3422,15 @@ func (s *Service) ListStatuses(ctx context.Context) ([]Status, error) {
 	return s.statuses.ListStatuses(ctx)
 }
 
+// checkStatusSortOrder refuses a sort order the int32 column cannot hold, so it
+// is a 400 rather than a silent wraparound (#581).
+func checkStatusSortOrder(n int) error {
+	if n < math.MinInt32 || n > math.MaxInt32 {
+		return fmt.Errorf("sort_order: must be between %d and %d: %w", math.MinInt32, math.MaxInt32, ErrValidation)
+	}
+	return nil
+}
+
 // checkStatusText refuses a NUL in a status's name or colour: Postgres cannot
 // store the character.
 func checkStatusText(st Status) error {
@@ -3449,6 +3461,9 @@ func (s *Service) AddStatus(ctx context.Context, st Status) (Status, error) {
 	if err := checkStatusText(st); err != nil {
 		return Status{}, err
 	}
+	if err := checkStatusSortOrder(st.SortOrder); err != nil {
+		return Status{}, err
+	}
 	st.Active = true
 	if err := s.statuses.CreateStatus(ctx, st); err != nil {
 		return Status{}, err
@@ -3477,6 +3492,9 @@ func (s *Service) SaveStatus(ctx context.Context, st Status) (Status, error) {
 		return Status{}, ErrInvalidStatusName
 	}
 	if err := checkStatusText(st); err != nil {
+		return Status{}, err
+	}
+	if err := checkStatusSortOrder(st.SortOrder); err != nil {
 		return Status{}, err
 	}
 	current, err := s.getStatusByID(ctx, st.ID)

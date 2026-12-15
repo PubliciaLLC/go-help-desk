@@ -545,7 +545,8 @@ func TestSAMLSignIn_PastedMetadataRefusesAnotherKey(t *testing.T) {
 	configurePastedIdP(t, h, md)
 
 	acs, complete := samlSignInWithClaims(t, h, idp, "intruder-sub", map[string]string{"email": "intruder@test.local"})
-	require.Equal(t, http.StatusForbidden, acs.Code, "ACS body: %s", acs.Body.String())
+	require.Equal(t, http.StatusSeeOther, acs.Code, "ACS body: %s", acs.Body.String())
+	require.Equal(t, "/login?error=saml_refused", acs.Header().Get("Location"))
 	require.Nil(t, complete)
 	for _, c := range acs.Result().Cookies() {
 		require.NotEqual(t, "token", c.Name, "no hand-over token for an assertion signed by another key")

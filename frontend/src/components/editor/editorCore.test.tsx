@@ -301,6 +301,77 @@ describe('inserting at the caret (a canned response)', () => {
   })
 })
 
+// #586: a link in pasted HTML went through the stock parseDOM, which keeps any
+// href. What is saved is Markdown and the renderer refuses such a link, so
+// nobody else was exposed, but the author's own editor held a live
+// javascript: href. The link mark now parses an <a> only when its href passes
+// the same rule as the renderer and the link button (safeUrl).
+describe('pasted links follow the link rule', () => {
+  const linkMarks = (doc: { descendants: (f: (n: { isText: boolean; text?: string | null; marks: readonly { type: { name: string }; attrs: Record<string, unknown> }[] }) => void) => void }) => {
+    const out: { text: string; href: unknown }[] = []
+    doc.descendants((n) => {
+      const m = n.marks.find((x) => x.type.name === 'link')
+      if (n.isText && m) out.push({ text: n.text ?? '', href: m.attrs.href })
+    })
+    return out
+  }
+  const parse = (view: ReturnType<typeof viewOf>, html: string) => {
+    const holder = document.createElement('div')
+    holder.innerHTML = html
+    return PMDOMParser.fromSchema(view.state.schema).parse(holder)
+  }
+
+  const refused: [string, string][] = [
+    ['javascript:', 'javascript:alert(1)'],
+    ['mixed-case javascript:', 'JaVaScRiPt:alert(1)'],
+    ['javascript: after a space', ' javascript:alert(1)'],
+    ['javascript: split by a tab and a newline', 'java\tscr\nipt:alert(1)'],
+    ['data:', 'data:text/html,<script>alert(1)</script>'],
+    ['mixed-case data:', 'DaTa:text/html;base64,PHNjcmlwdD4='],
+    ['vbscript:', 'vbscript:msgbox(1)'],
+    ['a relative address', '/admin/users'],
+    ['a protocol-relative address', '//evil.example/x'],
+    ['a mailto: with a query', 'mailto:a@example.com?bcc=x@evil.example'],
+  ]
+  it.each(refused)('drops the link mark for %s and keeps the text', async (_name, href) => {
+    const view = await start()
+    const doc = parse(view, `<p>see <a href="${href.replace(/"/g, '&quot;')}">the link</a> now</p>`)
+    expect(linkMarks(doc)).toEqual([])
+    expect(doc.textContent).toBe('see the link now')
+  })
+
+  const kept: [string, string][] = [
+    ['https:', 'https://example.com/a?b=1#c'],
+    ['http:', 'http://example.com/'],
+    ['mailto:', 'mailto:a@example.com'],
+  ]
+  it.each(kept)('keeps a %s link, with its address and title', async (_name, href) => {
+    const view = await start()
+    const doc = parse(view, `<p>see <a href="${href}" title="t">the link</a> now</p>`)
+    expect(linkMarks(doc)).toEqual([{ text: 'the link', href }])
+    let title: unknown
+    doc.descendants((n) => {
+      const m = n.marks.find((x) => x.type.name === 'link')
+      if (m) title = m.attrs.title
+    })
+    expect(title).toBe('t')
+  })
+
+  it('a real paste of mixed links keeps only the allowed ones, and saves Markdown without the others', async () => {
+    const view = await start()
+    // jsdom has no ClipboardEvent, which pasteHTML makes when it is given none.
+    view.pasteHTML(
+      '<p><a href="javascript:alert(1)">bad</a> <a href="https://example.com/ok">good</a> <a href="data:text/html,x">worse</a></p>',
+      new Event('paste') as ClipboardEvent,
+    )
+    expect(linkMarks(view.state.doc)).toEqual([{ text: 'good', href: 'https://example.com/ok' }])
+    expect(root.querySelector('a[href^="javascript"], a[href^="data"]')).toBeNull()
+    const md = markdownOf(editor!)
+    expect(md).toContain('[good](https://example.com/ok)')
+    expect(md).not.toMatch(/javascript|data:/i)
+  })
+})
+
 // The Link button with and without a selection. The caret must end up outside
 // the link: otherwise the toolbar shows Link as active when nothing is selected
 // (seen on an iPhone), and the next word typed would join the link.
