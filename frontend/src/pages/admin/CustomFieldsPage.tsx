@@ -173,7 +173,7 @@ function optionErrors(draft: OptionsDraft, retired: string[], attempted: boolean
 }
 
 // What makes two copies of a definition the same, for the parts the Details form edits.
-const definitionKey = (d: FieldDef) => JSON.stringify([d.name, d.field_type, d.options, d.retired_options, d.max_length ?? null])
+const definitionKey = (d: FieldDef) => JSON.stringify([d.name, d.field_type, d.options, d.retired_options, d.max_length ?? null, d.staff_only ?? false])
 
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((v, i) => v === b[i])
 
@@ -322,6 +322,47 @@ function MaxLengthField({
   )
 }
 
+// Who sees it (#603): the field's own rule, not the place's. Staff only keeps the
+// field and every value it holds from requesters, people copied and guests, on
+// the page, the API and an assistant. It cannot be chosen while a place offers
+// the field to guests: the server refuses it, and the page says so first.
+function WhoSeesField({
+  staffOnly, onChange, offeredToGuestsAt,
+}: {
+  staffOnly: boolean
+  onChange: (staffOnly: boolean) => void
+  // The places that offer the field to guests, by name.
+  offeredToGuestsAt: string[]
+}) {
+  const id = useId()
+  const blocked = !staffOnly && offeredToGuestsAt.length > 0
+  const choice = (value: boolean, label: string) => (
+    <label className={`${CHECK_LABEL} pointer-coarse:justify-start`}>
+      <input
+        type="radio"
+        name={`${id}-who`}
+        checked={staffOnly === value}
+        disabled={value && blocked}
+        aria-describedby={value ? `${id}-hint` : undefined}
+        onChange={() => onChange(value)}
+      />
+      {label}
+    </label>
+  )
+  return (
+    <div role="radiogroup" aria-labelledby={`${id}-label`} className="space-y-1">
+      <span id={`${id}-label`} className={LABEL}>Who sees it</span>
+      {choice(false, 'Requester and staff')}
+      {choice(true, 'Staff only')}
+      <p id={`${id}-hint`} className="text-xs text-fg-faint">
+        Requesters and people copied never see a staff-only field or its value, on the page, the API or an assistant.
+        Guests are never offered it.
+      </p>
+      {blocked && <p className="text-xs text-warning-fg">{`Turn off Offer to guests at ${offeredToGuestsAt.join(', ')} first.`}</p>}
+    </div>
+  )
+}
+
 // ── Details ───────────────────────────────────────────────────────────────────
 
 function FieldDetails({
@@ -345,12 +386,17 @@ function FieldDetails({
   const draft = useOptionsDraft(def.options ?? [], def.retired_options ?? [])
   const initialMax = def.max_length != null ? String(def.max_length) : ''
   const [maxText, setMaxText] = useState(initialMax)
+  const [staffOnly, setStaffOnly] = useState(def.staff_only ?? false)
+  const [confirmWiden, setConfirmWiden] = useState(false)
   const [attempted, setAttempted] = useState(false)
   const [error, setError] = useState('')
 
   const usageQuery = useQuery({ queryKey: usageKey(def.id), queryFn: () => getFieldUsage(def.id) })
   const usage = usageQuery.data
   const inUse = (usage?.tickets_with_value ?? 0) > 0
+  // The places the field is attached to, which the section below lists too (one call).
+  const placesQuery = useQuery({ queryKey: placesKey(def.id), queryFn: () => listFieldPlacements(def.id) })
+  const offeredToGuestsAt = (placesQuery.data ?? []).filter((p) => p.visible_to_guests).map(pathOf)
 
   const { options, retired } = optionLists(draft, usage)
 
@@ -373,7 +419,10 @@ function FieldDetails({
   } else if (maxParsed.ok && maxChanged) {
     patch.max_length = maxParsed.value
   }
+  if (staffOnly !== (def.staff_only ?? false)) patch.staff_only = staffOnly
   const dirty = Object.keys(patch).length > 0 || (maxChanged && !maxParsed.ok)
+  // Showing requesters what staff wrote asks first, with how many tickets it covers.
+  const widening = def.staff_only === true && !staffOnly && (usage?.tickets_with_value ?? 0) > 0
 
   // The row holds off rebuilding this form while it has unsaved edits.
   useEffect(() => {
@@ -413,6 +462,10 @@ function FieldDetails({
     if (type === 'select') {
       if (draft.rows.length === 0) return
       if (Object.keys(optionErrors(draft, retired, true)).length > 0) return
+    }
+    if (widening) {
+      setConfirmWiden(true)
+      return
     }
     saveMutation.mutate()
   }
@@ -466,6 +519,8 @@ function FieldDetails({
 
       {type === 'select' && <OptionsEditor draft={draft} usage={usage} attempted={attempted} persisted showRetired={showRetired} onShowRetired={onShowRetired} />}
 
+      <WhoSeesField staffOnly={staffOnly} onChange={setStaffOnly} offeredToGuestsAt={offeredToGuestsAt} />
+
       {attempted && !name.trim() && <p role="alert" className="text-sm text-danger-fg">A field needs a name.</p>}
       {error && <p role="alert" className="text-sm text-danger-fg wrap-anywhere">{error}</p>}
       {changedElsewhere && (
@@ -477,6 +532,16 @@ function FieldDetails({
           {saveMutation.isPending ? 'Saving…' : 'Save'}
         </Button>
       </div>
+      <ConfirmDialog
+        open={confirmWiden}
+        onOpenChange={setConfirmWiden}
+        title={`Show ${def.name} to requesters?`}
+        description={`${plural(usage?.tickets_with_value ?? 0, 'ticket holds', 'tickets hold')} a value for ${def.name}. Their requesters, and anyone copied, will see these values.`}
+        confirmLabel="Show them"
+        destructive={false}
+        isPending={saveMutation.isPending}
+        onConfirm={() => { setConfirmWiden(false); saveMutation.mutate() }}
+      />
     </div>
   )
 }
@@ -617,8 +682,8 @@ function PlacesSection({ def, autoFocusAdd }: { def: FieldDef; autoFocusAdd: boo
                           aria-label={`Offer to guests at ${path}`}
                           checked={p.visible_to_guests ?? false}
                           // Offered only while shown on the form; one already on stays
-                          // enabled so it can be turned off.
-                          disabled={!p.visible_on_new && !p.visible_to_guests}
+                          // enabled so it can be turned off. Never for a staff-only field.
+                          disabled={def.staff_only ? !p.visible_to_guests : !p.visible_on_new && !p.visible_to_guests}
                           onChange={(e) => toggleMutation.mutate({ p, patch: { visible_to_guests: e.target.checked } })}
                         />
                         Offer to guests
@@ -644,6 +709,9 @@ function PlacesSection({ def, autoFocusAdd }: { def: FieldDef; autoFocusAdd: boo
             })}
           </ul>
           <FieldFormHint id={hintId} />
+          {def.staff_only && places.some((p) => p.scope_type === 'category') && (
+            <p className="text-xs text-fg-faint">Guests are never offered a staff-only field.</p>
+          )}
           <p className="text-sm text-fg-muted wrap-anywhere">{describePlaces(places)}</p>
           {places.some((p) => p.scope_type === 'item' && p.visible_on_new) && (
             <p className="text-sm text-fg-muted">Requesters don't pick items, so only staff will see this.</p>
@@ -907,7 +975,10 @@ function FieldRow({
             ? <ChevronDownIcon aria-hidden="true" className="h-4 w-4 shrink-0 text-fg-faint" />
             : <ChevronRightIcon aria-hidden="true" className="h-4 w-4 shrink-0 text-fg-faint" />}
           <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:gap-4">
-            <span className={`min-w-0 text-sm font-medium wrap-anywhere sm:flex-1 ${def.active ? 'text-fg' : 'text-fg-faint'}`}>{def.name}</span>
+            <span className={`min-w-0 text-sm font-medium wrap-anywhere sm:flex-1 ${def.active ? 'text-fg' : 'text-fg-faint'}`}>
+              {def.name}
+              {def.staff_only && <Badge variant="secondary" className="ml-2">Staff only</Badge>}
+            </span>
             <span className="flex flex-wrap items-center gap-x-1 text-xs text-fg-faint sm:gap-x-4">
               <span className="sm:w-20">{typeLabel(def.field_type)}</span>
               <span aria-hidden="true" className="sm:hidden">·</span>
@@ -1006,6 +1077,7 @@ function CreateForm({
   const [type, setType] = useState<FieldType>('text')
   const draft = useOptionsDraft([], [])
   const [maxText, setMaxText] = useState('')
+  const [staffOnly, setStaffOnly] = useState(false)
   const [attempted, setAttempted] = useState(false)
 
   const maxParsed = parseMaxLength(maxText, type)
@@ -1020,6 +1092,8 @@ function CreateForm({
       ...(type === 'select' ? { options } : {}),
       // Only a text or text area field has a limit of its own.
       ...(hasOwnLimit(type) && maxParsed.ok && maxParsed.value !== null ? { max_length: maxParsed.value } : {}),
+      // Only when chosen: a new field is for the requester and staff.
+      ...(staffOnly ? { staff_only: true } : {}),
       sort_order: defs.reduce((max, d) => Math.max(max, d.sort_order), 0) + 1,
     }),
     onSuccess: onCreated,
@@ -1068,6 +1142,7 @@ function CreateForm({
       </div>
       <MaxLengthField type={type} text={maxText} onChange={setMaxText} attempted={attempted} />
       {type === 'select' && <OptionsEditor draft={draft} usage={undefined} attempted={attempted} persisted={false} />}
+      <WhoSeesField staffOnly={staffOnly} onChange={setStaffOnly} offeredToGuestsAt={[]} />
       {createMutation.isError && <p role="alert" className="text-sm text-danger-fg">{extractError(createMutation.error)}</p>}
       <div className="flex gap-2">
         <Button className={BTN_TOUCH} onClick={submit} disabled={!name.trim() || createMutation.isPending}>

@@ -107,6 +107,7 @@ type CustomFieldDef struct {
 	CreatedAt      time.Time             `json:"created_at"`
 	RetiredOptions pqtype.NullRawMessage `json:"retired_options"`
 	MaxLength      sql.NullInt32         `json:"max_length"`
+	StaffOnly      bool                  `json:"staff_only"`
 }
 
 type EmailTemplateOverride struct {

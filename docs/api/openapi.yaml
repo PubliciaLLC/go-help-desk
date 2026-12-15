@@ -6349,8 +6349,10 @@ paths:
         reporting user gets only what the form offers them: assignments marked
         visible on the new-ticket form, on an active field, at the levels of the
         catalogue they are shown (types and items are subject to the #711
-        switches), and nothing when the category, type or item is archived; each
+        switches), and nothing when the category, type or item is archived, and
+        never a staff-only field (#603); each
         row has the same shape as staff's less visible_to_guests and sort_order.
+        Staff get field_def.staff_only: true on a staff-only field.
         category_id is required. type_id and item_id are optional, and each must be a UUID when
         it is sent. Answers an empty array when no field applies.
         One entry per field: a field attached at more than one of the three levels
@@ -7200,8 +7202,12 @@ paths:
         field kept off the new-ticket form is still shown to the requester when
         it holds a value (not being on the form has never meant "internal"), and
         a value on a field only a level the requester is not shown supplies is
-        left out. A reporting user never gets ticket_id, options, retired_options,
-        effective_max_length or updated_at.
+        left out, and so is every value on a staff-only field (#603), whether the
+        field is attached, detached or deactivated. A person copied on the ticket
+        reads what the requester reads. A reporting user never gets ticket_id,
+        options, retired_options, effective_max_length, updated_at or staff_only.
+        Staff and administrators get staff_only: true on the rows of a staff-only
+        field.
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
         probed. A 403 from the handler (application/json) means the ticket is
@@ -13187,7 +13193,7 @@ paths:
         database column defaults to false to match (migration 000040).
         visible_to_guests, also off when omitted, offers the field on the public guest form
         (see GET /guest/fields); it is accepted on a category only, and a type or an item answers
-        400 bad_request. The field cannot be assigned here if it is already attached at one of
+        400 bad_request, as does a staff-only field (#603: guests are never offered one). The field cannot be assigned here if it is already attached at one of
         this category's types or items (409 conflict, naming where).
       tags: ['Admin: Catalogue']
       x-ghd-handler: handleCreateAssignment
@@ -13262,7 +13268,8 @@ paths:
       description: >-
         Administrators only (second factor required).
         Changes the sort order and the visible_on_new, required_on_new and visible_to_guests flags of one
-        assignment, identified by assignmentId. The field and the scope of an
+        assignment, identified by assignmentId. visible_to_guests cannot be turned on for a staff-only
+        field (400 bad_request, #603). The field and the scope of an
         assignment cannot be changed here. The ids in the path must name a real chain
         and the assignment must belong to the scope the path ends at; an unknown
         assignment, or one attached to a different scope, is 404 not_found.
@@ -14303,6 +14310,11 @@ paths:
                     (255 for text, 10,000 for textarea). A whole number from 1 to one below that cap; at or above it,
                     zero, negative or not a whole number is 400 bad_request, as is any value for a number or select
                     field. Absent or null is none: the type's cap applies.
+                staff_only:
+                  type: boolean
+                  description: >-
+                    Keeps the field and every value it holds from everyone but staff and administrators (#603).
+                    Absent is false: a new field is for the requester and staff, as it always was.
       responses:
         '201':
           description: The created definition, active.
@@ -14421,6 +14433,15 @@ paths:
                     checked against the field's resulting type, so a change to number or select needs it
                     cleared. Lowering it never touches values tickets already hold, and is audited
                     (custom_field_max_length_changed, with the limit that applied before and after).
+                staff_only:
+                  type: boolean
+                  description: >-
+                    Who sees the field (#603). true keeps it, and every value it holds, from requesters, people
+                    copied and guests; false shows every value it holds to the requesters of those tickets, so a
+                    caller that widens it should know how many tickets that is (GET /admin/custom-fields/{id}/usage).
+                    Absent leaves it unchanged. Refused with 400 bad_request while any place offers the field
+                    to guests (the message names the place). Audited (custom_field_visibility_changed, with
+                    staff_only on each side).
       responses:
         '200':
           description: >-
@@ -17640,6 +17661,12 @@ components:
           type: boolean
           description: False once the definition is deactivated.
         created_at: {type: string, format: date-time}
+        staff_only:
+          type: boolean
+          description: >-
+            Present, and true, when the field is staff only (#603): only staff and administrators are
+            sent the field or any value it holds. Absent otherwise. Never sent to a reporting user or a
+            guest, who are not given a staff-only field at all.
     CustomFieldWarning:
       description: |
         A part of a request that was not applied, said so rather than dropped. Used by the

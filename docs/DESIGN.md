@@ -6858,12 +6858,12 @@ Exposes help desk operations as an MCP server for AI tool integration, over two 
 
 | Tool | Who may call it | Notes |
 |------|-----------------|-------|
-| `get_ticket` | any signed-in user | By UUID or tracking number (any case). Built by the same assembler as `GET /tickets/{id}` (1.3.0), so it carries what that route carries for the caller (staff: `requester`, `sla`, `can_reopen`, `follow_up`, `has_quarantined_attachment`), plus the reply thread (`RepliesFor`), linked tickets (`LinksFor`: staff and administrators only, and only links whose other end they may see) and `custom_fields` (`ValuesFor`). `include_replies` (default `true`): `false` returns the ticket alone, without replies or links, and does not touch `custom_fields` (the values are not the thread). A requester's answer has `follow_up`, `sla: null`, `can_reopen: false`, no `links` and no `requester` line. Staff and administrators get every value (field id, ticket id, name, type, options, retired options, the longest value it takes, value, when it was set), left out when there is none (#627); a reporting user gets the values that hold something, read-only, four keys each (`field_def_id`, `field_name`, `field_type`, `value`), as REST gives them (until 1.3.0 they were given none here). Text people wrote is wrapped as `untrusted_text` (see MCP hardening). |
+| `get_ticket` | any signed-in user | By UUID or tracking number (any case). Built by the same assembler as `GET /tickets/{id}` (1.3.0), so it carries what that route carries for the caller (staff: `requester`, `sla`, `can_reopen`, `follow_up`, `has_quarantined_attachment`), plus the reply thread (`RepliesFor`), linked tickets (`LinksFor`: staff and administrators only, and only links whose other end they may see) and `custom_fields` (`ValuesFor`). `include_replies` (default `true`): `false` returns the ticket alone, without replies or links, and does not touch `custom_fields` (the values are not the thread). A requester's answer has `follow_up`, `sla: null`, `can_reopen: false`, no `links` and no `requester` line. Staff and administrators get every value (field id, ticket id, name, type, options, retired options, the longest value it takes, value, when it was set), left out when there is none (#627); a reporting user gets the values that hold something, read-only, four keys each (`field_def_id`, `field_name`, `field_type`, `value`), never one on a staff-only field, as REST gives them (until 1.3.0 they were given none here). Text people wrote is wrapped as `untrusted_text` (see MCP hardening). |
 | `list_tickets` | any signed-in user | The filters of `GET /api/v1/tickets` (see **List filters**), through the same parser and the same check, so the same values are accepted and the same callers are refused, in the same words (a requester who sends `assignee_group_id` is told "assignee_group_id is not available to requesters" on both surfaces): `q`, `search_replies`, `reporter_id`, `requester`, `created_after`, `created_before`, `updated_after`, `updated_before`, `priority`, `category_id`, `type_id`, `item_id`, `assignee_user_id`, `assignee_group_id`, `status_id`, `status_ids`, `include_closed`, `awaiting_reply`, `source_channel`, `sla`, `held_by`, `sort` and `order`, plus `scope` (#676: absent means `visible`, what this tool has always listed; the other values and their refusals are REST's, through the same `ticket.ResolveQueue`; a `scope` that is not a string, or is empty, is "invalid scope" (owner decision, 2026-11-12), and one that is none of the six is "unknown scope", as on REST; see **Ticket list views**). Lists are JSON arrays (`status_ids`, `source_channel`, and `priority`, which is still accepted as a single string), at most 20 values each (a longer list is refused before any work is done on it), ORed. `status_id` (one) is kept for existing callers and may be combined with `status_ids`. `awaiting_reply` is a JSON boolean (`true` or `false`; absent is `false`; a string, number or object is refused with "invalid awaiting_reply"), staff and administrators only: a requester sending `true` is refused "awaiting_reply is not available to requesters". A requester is refused the filters and sorts outside their allowed list ("<param> is not available to requesters"), and `requester` free text from an API key or OAuth client needs `requester_search:read` ("this credential does not carry the requester_search:read scope"); a session needs no scope. `sla`, and `sort` by `sla`, are refused while SLA tracking is off. An argument of the wrong JSON type (`limit` and `offset` included), an unknown value, or an unknown `sort` or `order` is refused with a message, never skipped (owner decision, 2026-11-12), and is not logged as a server error. Whether a reply search may match internal notes comes from the caller's role; there is no argument for it. With no `scope` the listing is every ticket the caller may see, as it has always been here (REST's `scope=visible`), not REST's default queue of tickets assigned to the caller, and `assignee_group_id` from a staff member outside the group while scope enforcement is on is refused in REST's words ("you are not a member of that group"), by `ResolveQueue` for both surfaces; it used to answer `[]`. Each ticket is a summary without `description` unless `include_description: true` (a boolean; a wrong type is "invalid include_description"). `limit` defaults to 20 and is clamped to 100, and a `limit` that is not a whole number or is below 1, or an `offset` that is not a whole number or is below 0, is refused in REST's words ("limit must be a whole number from 1", "offset must be a whole number from 0"; a wrong JSON type is "invalid limit"); `offset` pages the full result set. A filter on `item_id` (or `type_id`) is refused to a caller who is not shown that level, `item_id is not available to this account`, and `item_id` is left out of the tickets a requester gets unless Items is visible to them: the one policy, `catalogue.VisibleLevels` (#711, see Which levels of the tree a caller sees). |
 | `list_attachments` | any signed-in user | `ticket_id` is a UUID or tracking number; a ticket the caller may not see answers the same "not found" as one that does not exist. Metadata for each file: `id`, `filename`, `mime_type`, `size_bytes`, `created_at`, `detected_mime`, `sha256`, `virus_name`, `mismatch`, `reputation_url` and `quarantined` (`virus_name` is set), and for staff and administrators also `ticket_id` and `reputation` (always `null` here). `mismatch` is `null` for a file that predates the inspection, which is not the same as `false`. **No file content** (attachments are download-only) and **no reputation lookup**: that spends the operator's provider allowance, so it stays in the web interface. |
 | `list_categories` | any signed-in user | The Category/Type/Item tree, nested, for filling in CTI. Every entry carries its `description` (plain text, `""` when none; 1.3.0). Active entries only; `include_inactive: true` adds retired ones, for staff and administrators only, as on the REST catalogue; for anyone else the flag is ignored and they get active entries (no error). Only the levels the caller may see (#711): a requester gets categories and types, and items only while registered users are shown them (`users_show_items`); staff get all. |
 | `list_statuses` | any signed-in user | The statuses this instance defines, each with `ticket_count` counted for the caller exactly as `GET /statuses` counts it (`ticket.Service.StatusesWithCounts`; before 1.3.0 it was always `0`). |
-| `list_ticket_fields` | any signed-in user | `category_id` required; `type_id` and `item_id` optional. The custom fields the new-ticket form would show there (#627): shown on the form and active, at their most specific attachment, in the form's order. Each is `id`, `name`, `field_type`, `options` (select, in use only), `required`, `max_length` (the longest value, in characters) and `level`. These are the ids and options `create_ticket`'s `custom_fields` takes. A field hidden from the form, deactivated, or attached at a level not asked for is not listed. A level the caller may not see is not resolved, so a requester who is not shown items gets no item-level fields whatever `item_id` they send (#711). |
+| `list_ticket_fields` | any signed-in user | `category_id` required; `type_id` and `item_id` optional. The custom fields the new-ticket form would show there (#627): shown on the form and active, at their most specific attachment, in the form's order. Each is `id`, `name`, `field_type`, `options` (select, in use only), `required`, `max_length` (the longest value, in characters) and `level`. These are the ids and options `create_ticket`'s `custom_fields` takes. A field hidden from the form, deactivated, or attached at a level not asked for is not listed, and a staff-only field is not listed to a reporting user (#603). A level the caller may not see is not resolved, so a requester who is not shown items gets no item-level fields whatever `item_id` they send (#711). |
 | `create_ticket` | any signed-in user (requesters since 1.3.0) | Through the same door as `POST /tickets` (`Server.CreateTicket`), so a requester is held to exactly the REST requester rules: category and type, the item only while Items is shown to them, the form's custom fields; `priority` other than medium, a type while Types is hidden and an item while Items is hidden are filed without and reported under `warnings` (`not_offered`, with `field` naming the member); `reporter_user_id` and `reporter_email` are refused ("only staff can file a ticket for someone else"). For staff and administrators: Category required; Type and Item optional. `reporter_user_id` or `reporter_email` (with `guest_name`, always required with the address) names the subject of the ticket; both are absent by default and the caller is the subject. `description` is Markdown unless `format: "plain"` is passed (#443); an invalid `format` is a tool error. The ticket is recorded as `mcp` (#130), including one filed for someone else; a `source_channel` argument is refused as any undeclared argument is (`unknown argument: "source_channel"`) and nothing is written. The classification words are REST's for every caller ("type_id does not belong to category_id"; "validation failed: category_id is not an active category"), and `reporter_user_id` is held to the requester picker's rule (an account it would not offer is "reporter_user_id is not an account a ticket can be filed for"; your own id is accepted). `custom_fields` (an object of field id to string, #627) is held to the REST rules from the same code: a field the classification requires must have a usable value or the call is a tool error and nothing is created (#626); any other value that cannot be written is dropped and returned under `warnings`, as on REST. A value that is not a string, or a `custom_fields` that is not an object, is a tool error. |
 | `add_reply` | any signed-in user (requesters since 1.3.0), on a ticket they may see | `ticket_id` is a UUID or tracking number. Through the same door as `POST /tickets/{id}/replies` (`Server.AddReply`): an empty or blank `body` is refused, a requester may not post `internal` (refused) and their reply on a Resolved ticket reopens it within the window exactly as on the web. A public reply emails the requester exactly as the REST reply does (#442): the guest's address (with a guest link) or the reporting account's, through one shared rule, `ticket.Service.ReplyRecipient`. No mail is sent when the requester has no address on record or the account is gone, or when the requester is a staff member or administrator writing the reply on a ticket they filed (they are not mailed a copy of their own reply, over REST or MCP; an ordinary requester replying on their own ticket still is); the reply is still saved. `internal: true` posts a staff-only note and never notifies the requester. There is no `notify_customer` option over MCP: a public reply always notifies. `body` is Markdown unless `format: "plain"` is passed (#443). |
 | `assign_ticket` | staff, admin | `ticket_id` is a UUID or tracking number. To a user (`assignee_user_id`) or a group (`assignee_group_id`); a user alone keeps the ticket's group when that group is archived (it is cleared when it is active, as before). To take the ticket off whoever has it, pass `clear_assignee: true` (the audit entry is `unassigned`); it cannot be combined with an assignee id, and omitting everything is refused rather than read as unassigning, because that silently took tickets off the people working them. |
@@ -10208,8 +10208,8 @@ what the API happened to send:
 |---|---|---|
 | Reply | `id`, `body`, `body_format`, `created_at`, `author_name` (never empty: "Unknown user" when there is no name to give) | `author_id`, `ticket_id`, `internal`, `notify_customer` |
 | Attachment | `id`, `filename`, `mime_type`, `size_bytes`, `created_at`, `detected_mime`, `sha256`, `virus_name`, `mismatch`, `reputation_url`, `quarantined` | `ticket_id`, `reputation` (the paid verdict, staff only) |
-| Custom field value | `field_def_id`, `field_name`, `field_type`, `value`; values that are not empty only, in the page's display order | `ticket_id`, `options`, `retired_options`, `effective_max_length`, `updated_at` |
-| Form field (`/tickets/fields`) | the rows the form shows (`visible_on_new`, field active, levels per #711, and nothing under an archived category, type or item), in the shape staff get, less `visible_to_guests` and `sort_order` | the rows the form does not show |
+| Custom field value | `field_def_id`, `field_name`, `field_type`, `value`; values that are not empty only, in the page's display order; never a value on a staff-only field | `ticket_id`, `options`, `retired_options`, `effective_max_length`, `updated_at`, `staff_only` |
+| Form field (`/tickets/fields`) | the rows the form shows (`visible_on_new`, field active, not staff only, levels per #711, and nothing under an archived category, type or item), in the shape staff get, less `visible_to_guests` and `sort_order` | the rows the form does not show, every staff-only field, and `staff_only` |
 
 A guest's replies come from the same function: `id`, `body`, `body_format`,
 `created_at`, `from_you`. `quarantined` (whether `virus_name` is set) is new on
@@ -10228,18 +10228,18 @@ themselves (`ErrForbidden`) so no second caller gets round the route, and
 `CanViewTicket`; the Linked tickets panel and **Resolve all children** count
 only the children they are sent.
 
-**Custom fields: the UI is the rule** (owner, 1.3.0; no new flag). A requester
-sees field **definitions** only for fields on the new-ticket form
-(`visible_on_new` and active, at the levels they see) and for fields that hold
-a value on a ticket they can see; **values** that are not empty, read-only, on
-their own ticket, except a value on a field only a level they do not see
-supplies (#711). When CC recipients (#696) exist, a CC will read exactly what the requester reads. **The value
-of a field kept off the form is still shown to the requester when it holds one**
-(owner, 1.3.0): "not on the new-ticket form" has
-never meant "internal", and there is no staff-only field. The field editor says
+**Custom fields: who sees what** (owner, 1.3.0; staff-only fields #603). A
+requester sees field **definitions** only for fields on the new-ticket form
+(`visible_on_new` and active, at the levels they see) that are not **staff
+only**, and **values** that are not empty, read-only, on their own ticket,
+except a value on a staff-only field and a value on a field only a level they do
+not see supplies (#711). A CC reads exactly what the requester reads, at every
+tier. **The value of a field kept off the form is still shown to the requester
+when it holds one** (owner, 1.3.0): "not on the new-ticket form" has never meant
+"internal"; **Staff only** does (see *Who sees a field*). The field editor says
 so under **Show on new-ticket form**: "Not showing a field on the form does not
-hide it: a value staff enter is shown to the requester on their ticket. Do not
-use custom fields for notes about the requester." **A requester never writes a
+hide it: a value staff enter is shown to the requester on their ticket. To keep
+a field from requesters, set Who sees it to Staff only." **A requester never writes a
 custom field value after creation, through any surface**:
 `customfield.CanEditValue` answers no for every kind but staff and
 administrators, and `PUT /tickets/{id}/custom-fields` answers a requester `403
@@ -10248,7 +10248,9 @@ Before 1.3.0 the API let them edit any field on their own ticket until it
 closed, which the page never offered; that is a breaking change, in the upgrade
 notes. At creation a requester may set the fields the form offers them; a value
 for a field the form does not show them is not written and is a warning with the
-new reason `not_offered`. **Every change of a value after creation is
+new reason `not_offered`; a value for a staff-only field is dropped as
+`not_on_ticket`, the answer for an id that names no field, so the reason does
+not say the id is one. **Every change of a value after creation is
 audited**: entity `ticket`, action `custom_field_changed`, one entry per field
 changed, written in the same transaction as the values, carrying
 `field_def_id`, `field_name` and `value_set` (whether the field holds a value)
@@ -12322,6 +12324,7 @@ Defined globally under **Admin → Custom Fields**. Each definition has:
   pick up, arrow keys to move, Space to drop). See
   *Display order*.
 - **Active flag**: field defs are never hard-deleted — only deactivated.
+- **Staff only** (`staff_only`, #603): see *Who sees a field*.
 
 Every change an administrator makes to a definition, its options or its
 attachments is written to the audit log in the same transaction as the change.
@@ -12426,8 +12429,9 @@ rule above still resolves them. The Custom Fields page lists any that exist with
 a note saying which settings apply.
 
 On the ticket page, staff see every active field the ticket has, empty or not,
-and every inactive field that holds a value. Requesters see fields that hold a
-value, read-only, and the API gives them exactly that and no more (1.3.0):
+and every inactive field that holds a value, a staff-only one marked **Staff
+only**. Requesters see fields that hold a value, read-only, never a staff-only
+one, and the API gives them exactly that and no more (1.3.0):
 `GET /tickets/{id}/custom-fields` sends a requester the values that hold
 something, in display order, as `field_def_id`, `field_name`, `field_type` and
 `value`, and `GET /tickets/fields` sends a requester only the rows their
@@ -12527,6 +12531,60 @@ form, some of them internal, to anyone on the internet.
   view of their ticket carries no custom fields.
 - **Audit.** A change to the switch is recorded on both sides of the entry
   (`visible_to_guests`), and its text is shown on the Audit Log.
+
+### Who sees a field
+
+(#603, 1.3.0.) A field has one rule about who sees it, and it belongs to the
+field, not to a place it is attached to. It is off for every field that existed
+before, so an upgrade changes nothing, and a new field is for the requester and
+staff unless `staff_only` is sent (`POST /admin/custom-fields`; no API change for
+a caller that does not send it).
+
+**Staff only** (`custom_field_defs.staff_only`). Staff and administrators see
+and edit the field as any other, and are told it is staff only (the Custom Fields
+list and the ticket card carry a **Staff only** mark; `staff_only: true` is sent
+to them, and only when true). For everyone else the field does not exist: a
+requester, and a CC at any tier, are sent neither its definition nor its name
+nor its id nor a value it holds, on any route or tool (`GET /tickets/fields`,
+`GET /tickets/{id}/custom-fields`, MCP `list_ticket_fields` and `get_ticket`), and
+that includes a value the ticket still holds on a field that is deactivated or
+no longer attached to it. The rule is the field's, so it goes with every value:
+reclassifying a ticket never shows a requester what staff wrote.
+`customfield.Readable` is the rule, asked before every other, and
+`FormFieldsFor`, `ValuesFor`, `creationFields` and `CopyValues` ask it.
+
+- A **guest** is never offered it. `GuestFields` leaves it out, the service
+  refuses `visible_to_guests` on any place of a staff-only field (`400
+  bad_request`, "field is staff only and is never offered to guests"), and
+  refuses to make a field staff only while any place offers it to guests (`400
+  bad_request`, naming the place). The Custom Fields page disables both
+  controls and says which place to turn off, so the server's refusal is not how
+  an administrator finds out.
+- `visible_on_new` and `required_on_new` keep their meaning on the form staff fill
+  in; a requester is neither offered nor held to a staff-only field
+  (`CheckCreation` judges what they are offered), and a value they send for one
+  is not written and is a warning with the reason `not_on_ticket`.
+- A requester's follow-up does not carry a staff-only value; a staff member's
+  does.
+- **Widening.** Making a staff-only field visible to requesters again shows them
+  every value it holds on every ticket. The page asks first, with the number of
+  tickets (`GET /admin/custom-fields/{id}/usage`): "12 tickets hold a value for
+  Root cause. Their requesters, and anyone copied, will see these values." Making
+  a field staff only needs no question.
+- **Audit.** Changing it is entity `custom_field`, action
+  `custom_field_visibility_changed`, `field_name` and `staff_only` on each side;
+  a field created staff only says `staff_only: true` in its `custom_field_created`
+  entry, and any other field's entry reads exactly as before.
+- **Rollback.** The down migration of 000082 refuses while any field is staff
+  only (`custom fields are marked staff only; rolling back would show their
+  values to requesters. Clear Who sees it on each of them (Admin > Custom
+  Fields) first, or delete their values`), because the older release has no such
+  rule and would show those values to requesters. Clearing the flag on each
+  field shows its values, on purpose and by an administrator's own hand.
+- **A new reader of `ticket_custom_field_values`** must go through
+  `ValuesFor`, which is the one place the rule is applied to a held value. The
+  parity matrix plants a staff-only field's name and value as canaries and fails
+  if any body sent to a requester, a CC or a guest carries either.
 
 ### Display order
 
@@ -12645,7 +12703,7 @@ touches stored data**, and a value over a lowered limit stays and shows. **A wri
 that bypasses the API** (an import, a migration, a direct store call) **is held
 only to the fixed cap**, so it can store a value the API would refuse.
 
-Guests are offered the fields an administrator chose for them, through their own endpoints, and see no custom fields on a ticket after (see *Guests*). The public form offers exactly the fields `GET /guest/fields` returns for the category, and holds the visitor to the required ones; the server judges what is sent. The authenticated field endpoints filter by viewer since 1.3.0 (`FormFieldsFor`, `ValuesFor`, `CanEditValue`; see *Where a field appears* and *Values*): staff and administrators get every field and value the ticket has and may write any active one; a reporting user gets the form's fields and the values that hold something, and writes none after creation. At creation a reporting user may set the fields their form offers; a value for any other field is not written and comes back under `warnings` as `not_offered`.
+Guests are offered the fields an administrator chose for them, through their own endpoints, and see no custom fields on a ticket after (see *Guests*). The public form offers exactly the fields `GET /guest/fields` returns for the category, and holds the visitor to the required ones; the server judges what is sent. The authenticated field endpoints filter by viewer since 1.3.0 (`FormFieldsFor`, `ValuesFor`, `CanEditValue`; see *Where a field appears* and *Values*): staff and administrators get every field and value the ticket has and may write any active one; a reporting user gets the form's fields and the values that hold something, never a staff-only field or its value (see *Who sees a field*), and writes none after creation. At creation a reporting user may set the fields their form offers; a value for any other field is not written and comes back under `warnings` as `not_offered`, and one for a staff-only field is dropped as `not_on_ticket`.
 
 ---
 

@@ -25,7 +25,24 @@ func (s *Service) CreateFieldDef(ctx context.Context, name string, fieldType Fie
 // CreateFieldDefLimited is CreateFieldDef with the field's own limit on a value
 // (see FieldDef.MaxLength).
 func (s *Service) CreateFieldDefLimited(ctx context.Context, name string, fieldType FieldType, options []string, sortOrder int, maxLength *int, actorID *uuid.UUID) (FieldDef, error) {
-	name = strings.TrimSpace(name)
+	return s.CreateFieldDefWith(ctx, NewFieldDef{Name: name, FieldType: fieldType, Options: options, SortOrder: sortOrder, MaxLength: maxLength}, actorID)
+}
+
+// NewFieldDef is what a new definition is made from. StaffOnly is false unless
+// asked for: a new field is for the requester and staff, as it always was.
+type NewFieldDef struct {
+	Name      string
+	FieldType FieldType
+	Options   []string
+	SortOrder int
+	// MaxLength is the field's own limit on a value (see FieldDef.MaxLength).
+	MaxLength *int
+	StaffOnly bool
+}
+
+// CreateFieldDefWith is CreateFieldDefLimited with every setting of the field.
+func (s *Service) CreateFieldDefWith(ctx context.Context, n NewFieldDef, actorID *uuid.UUID) (FieldDef, error) {
+	name, fieldType, options, sortOrder, maxLength := strings.TrimSpace(n.Name), n.FieldType, n.Options, n.SortOrder, n.MaxLength
 	if name == "" {
 		return FieldDef{}, Invalid("field name is required")
 	}
@@ -60,6 +77,7 @@ func (s *Service) CreateFieldDefLimited(ctx context.Context, name string, fieldT
 		SortOrder: sortOrder,
 		Active:    true,
 		MaxLength: maxLength,
+		StaffOnly: n.StaffOnly,
 	}
 	return s.store.CreateFieldDef(ctx, def, entriesForCreated(actorID, def))
 }
@@ -89,6 +107,9 @@ type FieldDefPatch struct {
 	RetiredOptions []string
 	SortOrder      *int
 	Active         *bool
+	// StaffOnly sets who sees the field (#603). A field offered to guests at any
+	// place cannot be made staff only.
+	StaffOnly *bool
 }
 
 // PatchFieldDef applies p to the definition and audits what changed, in one
@@ -116,6 +137,9 @@ func (s *Service) PatchFieldDef(ctx context.Context, id uuid.UUID, p FieldDefPat
 		if p.Active != nil {
 			cur.Active = *p.Active
 		}
+		if p.StaffOnly != nil {
+			cur.StaffOnly = *p.StaffOnly
+		}
 		if p.ClearMaxLength {
 			cur.MaxLength = nil
 		} else if p.MaxLength != nil {
@@ -131,6 +155,11 @@ func (s *Service) change(ctx context.Context, id uuid.UUID, actor *uuid.UUID, ap
 		next.Name = strings.TrimSpace(next.Name)
 		if err := checkChange(cur, next, held); err != nil {
 			return FieldDef{}, nil, err
+		}
+		if next.StaffOnly && !cur.StaffOnly {
+			if err := s.checkNotOfferedToGuests(ctx, next); err != nil {
+				return FieldDef{}, nil, err
+			}
 		}
 		return next, entriesForChange(actor, cur, next), nil
 	})
@@ -376,11 +405,49 @@ func (s *Service) CreateAssignment(ctx context.Context, fieldDefID uuid.UUID, sc
 
 // Attach attaches a field to a node. The id is assigned here.
 func (s *Service) Attach(ctx context.Context, a Assignment, actor *uuid.UUID) (Assignment, error) {
-	if err := checkGuestScope(a); err != nil {
+	if err := s.checkGuestOffer(ctx, a); err != nil {
 		return Assignment{}, err
 	}
 	a.ID = uuid.New()
 	return s.store.CreateAssignment(ctx, a, func(info AssignmentInfo) audit.Entry { return entryAttached(actor, info, a) })
+}
+
+// checkNotOfferedToGuests refuses to make a field staff only while a place offers
+// it to guests, naming the place: the administrator turns that off first, so what
+// the page says (nobody outside staff is offered it) is true the moment it saves.
+// GuestFields leaves a staff-only field out whatever its attachments say, so a
+// place that is switched on between this check and the commit exposes nothing.
+func (s *Service) checkNotOfferedToGuests(ctx context.Context, def FieldDef) error {
+	places, err := s.store.ListPlacements(ctx, def.ID)
+	if err != nil {
+		return fmt.Errorf("listing where field %s is attached: %w", def.ID, err)
+	}
+	for _, p := range places {
+		if p.VisibleToGuests {
+			return Invalid(fmt.Sprintf("field %q is offered to guests at %s: turn off Offer to guests there before making it staff only", def.Name, p.path()))
+		}
+	}
+	return nil
+}
+
+// checkGuestOffer is the rule for the guest switch of an attachment: only a
+// category's own attachment can be offered (checkGuestScope), and never one of a
+// staff-only field.
+func (s *Service) checkGuestOffer(ctx context.Context, a Assignment) error {
+	if err := checkGuestScope(a); err != nil {
+		return err
+	}
+	if !a.VisibleToGuests {
+		return nil
+	}
+	def, err := s.store.GetFieldDef(ctx, a.FieldDefID)
+	if err != nil {
+		return err
+	}
+	if def.StaffOnly {
+		return Invalid(fmt.Sprintf("field %q is staff only and is never offered to guests", def.Name))
+	}
+	return nil
 }
 
 // checkGuestScope: the fields a guest is offered are the category's own, whatever
@@ -403,7 +470,7 @@ func (s *Service) GetAssignment(ctx context.Context, id uuid.UUID) (Assignment, 
 }
 
 func (s *Service) UpdateAssignment(ctx context.Context, a Assignment, actor *uuid.UUID) error {
-	if err := checkGuestScope(a); err != nil {
+	if err := s.checkGuestOffer(ctx, a); err != nil {
 		return err
 	}
 	return s.store.UpdateAssignment(ctx, a, func(before Assignment, info AssignmentInfo) []audit.Entry {
@@ -972,7 +1039,9 @@ func (s *Service) GuestFields(ctx context.Context, categoryID uuid.UUID) ([]Assi
 	}
 	var out []Assignment
 	for _, a := range all {
-		if a.VisibleToGuests && a.VisibleOnNew && a.FieldDef != nil && a.FieldDef.Active {
+		// Not staff only (#603), whatever the attachment says: the switch cannot be
+		// turned on for such a field, and this keeps one that was there first out.
+		if a.VisibleToGuests && a.VisibleOnNew && a.FieldDef != nil && a.FieldDef.Active && !a.FieldDef.StaffOnly {
 			out = append(out, a)
 		}
 	}
@@ -1051,7 +1120,8 @@ func (s *Service) CopyValues(ctx context.Context, from, to, categoryID uuid.UUID
 		}
 		shown := make([]Assignment, 0, len(fields))
 		for _, a := range fields {
-			if a.VisibleOnNew {
+			// Not a staff-only field (#603): staff's follow-up carries it, a requester's does not.
+			if a.VisibleOnNew && !(a.FieldDef != nil && a.FieldDef.StaffOnly) {
 				shown = append(shown, a)
 			}
 		}

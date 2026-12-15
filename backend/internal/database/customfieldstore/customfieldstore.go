@@ -85,6 +85,7 @@ func (s *Store) CreateFieldDef(ctx context.Context, def customfield.FieldDef, en
 			SortOrder:      int32(def.SortOrder),
 			Active:         def.Active,
 			MaxLength:      maxLengthToNull(def.MaxLength),
+			StaffOnly:      def.StaffOnly,
 		})
 		if err != nil {
 			return mapWriteError("creating field def", err, nameTaken, "")
@@ -108,6 +109,7 @@ func (s *Store) ListFieldDefs(ctx context.Context) ([]customfield.FieldDef, erro
 		out[i] = defFromRow(dbgen.CustomFieldDef{
 			ID: r.ID, Name: r.Name, FieldType: r.FieldType, Options: r.Options, SortOrder: r.SortOrder,
 			Active: r.Active, CreatedAt: r.CreatedAt, RetiredOptions: r.RetiredOptions, MaxLength: r.MaxLength,
+			StaffOnly: r.StaffOnly,
 		})
 		places := int(r.PlaceCount)
 		out[i].PlaceCount = &places
@@ -153,6 +155,7 @@ func (s *Store) UpdateFieldDef(ctx context.Context, id uuid.UUID, decide func(cu
 			SortOrder:      int32(next.SortOrder),
 			Active:         next.Active,
 			MaxLength:      maxLengthToNull(next.MaxLength),
+			StaffOnly:      next.StaffOnly,
 		})
 		if err := mapWriteError("updating field def", err, nameTaken, ""); err != nil {
 			return err
@@ -356,6 +359,7 @@ func (s *Store) ListAssignments(ctx context.Context, scopeType customfield.Scope
 			SortOrder:      int(r.FieldSortOrder),
 			Active:         r.FieldActive,
 			MaxLength:      maxLengthFromNull(r.FieldMaxLength),
+			StaffOnly:      r.FieldStaffOnly,
 		}
 		out[i] = customfield.Assignment{
 			ID:              r.ID,
@@ -520,6 +524,7 @@ func (s *Store) ListValuesForTicket(ctx context.Context, ticketID uuid.UUID) ([]
 			Options:        optionsFromNullRaw(r.FieldOptions),
 			RetiredOptions: optionsFromNullRaw(r.FieldRetiredOptions),
 			MaxLength:      maxLengthFromNull(r.FieldMaxLength),
+			StaffOnly:      r.FieldStaffOnly,
 			Value:          r.Value,
 			UpdatedAt:      r.UpdatedAt,
 		}
@@ -663,6 +668,7 @@ func defFromRow(r dbgen.CustomFieldDef) customfield.FieldDef {
 		Active:         r.Active,
 		CreatedAt:      r.CreatedAt,
 		MaxLength:      maxLengthFromNull(r.MaxLength),
+		StaffOnly:      r.StaffOnly,
 	}
 }
 

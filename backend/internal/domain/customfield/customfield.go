@@ -68,6 +68,13 @@ type FieldDef struct {
 	// (checkValue) and the forms, and by nothing below them: the store and the
 	// database know only the type's limit.
 	MaxLength *int `json:"max_length,omitempty"`
+	// StaffOnly keeps the field and every value it holds from everyone but staff
+	// and administrators (#603): a requester, a CC and a guest are sent neither
+	// its definition nor its name, id or values, on any route or tool. It is the
+	// field's rule and not the place's, so it goes with every value, attached or
+	// not. Sent only when true (omitempty), so a requester's rows, which never
+	// include a staff-only field, keep exactly the keys they had.
+	StaffOnly bool `json:"staff_only,omitempty"`
 }
 
 // EffectiveMaxLength is the longest value the API accepts for the field: the
@@ -134,6 +141,19 @@ type Placement struct {
 	Item     *PlaceNode `json:"item"`
 }
 
+// path is where the placement is, as the page names it: "Hardware", "Hardware ›
+// Laptop", "Hardware › Laptop › Dell".
+func (p Placement) path() string {
+	out := p.Category.Name
+	if p.Type != nil {
+		out += " › " + p.Type.Name
+	}
+	if p.Item != nil {
+		out += " › " + p.Item.Name
+	}
+	return out
+}
+
 // ValueCount is how many tickets hold one value of a select field.
 type ValueCount struct {
 	Value   string `json:"value"`
@@ -187,7 +207,10 @@ type TicketFieldValue struct {
 	RetiredOptions []string `json:"retired_options,omitempty"`
 	// MaxLength is the field's own limit, when it has one (FieldDef.MaxLength),
 	// so a form can set maxlength on the edit box. Sent as effective_max_length.
-	MaxLength *int      `json:"-"`
+	MaxLength *int `json:"-"`
+	// StaffOnly is the field's flag, so ValuesFor can judge a held value whose
+	// field is no longer attached. Not sent as it is: ValueView carries it for staff.
+	StaffOnly bool      `json:"-"`
 	Value     string    `json:"value"`
 	UpdatedAt time.Time `json:"updated_at"`
 }

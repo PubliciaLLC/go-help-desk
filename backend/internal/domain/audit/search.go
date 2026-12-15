@@ -24,7 +24,7 @@ var searchSpellings = []string{
 	"passkey_id", "passkeys_removed", "payload_format", "position", "previous_sla_record_id", "previous_user_id", "priority",
 	"priority_change_reason", "redirect_host", "redirect_kind", "replaced_by_user_id", "reply_id", "requester_name_mask", "required_on_new", "retired",
 	"saml_subject_changed", "scope_id", "scope_path", "scope_type", "scopes", "service_user_id", "sessions_revoked",
-	"signature_changed", "signed", "sla_outcome", "sla_policy_id", "sla_record_id", "sort_order", "source",
+	"signature_changed", "signed", "sla_outcome", "sla_policy_id", "sla_record_id", "sort_order", "source", "staff_only",
 	"status_id", "template_body", "template_html", "template_name", "template_subject", "totp_cleared",
 	"type_id", "url_changed", "url_host", "visible_on_new", "visible_to_guests", "window_seconds",
 	"field_def_id", "value_set",

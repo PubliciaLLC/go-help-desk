@@ -49,6 +49,9 @@ func (s *Server) handleCreateFieldDef(w http.ResponseWriter, r *http.Request) {
 		// The administrator's own limit on a value, lower than the type's.
 		// Absent or null is none.
 		MaxLength json.RawMessage `json:"max_length"`
+		// Keeps the field and its values from everyone but staff (#603). Off
+		// unless sent: a new field is for the requester and staff.
+		StaffOnly bool `json:"staff_only"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -58,7 +61,10 @@ func (s *Server) handleCreateFieldDef(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	def, err := s.customFields.CreateFieldDefLimited(r.Context(), body.Name, body.FieldType, body.Options, body.SortOrder, maxLength, actorIDOf(r))
+	def, err := s.customFields.CreateFieldDefWith(r.Context(), customfield.NewFieldDef{
+		Name: body.Name, FieldType: body.FieldType, Options: body.Options, SortOrder: body.SortOrder,
+		MaxLength: maxLength, StaffOnly: body.StaffOnly,
+	}, actorIDOf(r))
 	if err != nil {
 		handleError(w, err)
 		return
@@ -84,6 +90,8 @@ func (s *Server) handleUpdateFieldDef(w http.ResponseWriter, r *http.Request) {
 		Active         *bool    `json:"active"`
 		// Absent leaves the limit as it is, null removes it, a number sets it.
 		MaxLength json.RawMessage `json:"max_length"`
+		// Who sees the field (#603). Absent leaves it as it is.
+		StaffOnly *bool `json:"staff_only"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -99,6 +107,7 @@ func (s *Server) handleUpdateFieldDef(w http.ResponseWriter, r *http.Request) {
 	saved, err := s.customFields.PatchFieldDef(r.Context(), id, customfield.FieldDefPatch{
 		Name: body.Name, FieldType: body.FieldType, Options: body.Options, RetiredOptions: body.RetiredOptions,
 		SortOrder: body.SortOrder, Active: body.Active, MaxLength: maxLength, ClearMaxLength: clearMaxLength,
+		StaffOnly: body.StaffOnly,
 	}, actorIDOf(r))
 	if err != nil {
 		handleFieldDefNotFound(w, err)

@@ -56,6 +56,9 @@ func entriesForCreated(actor *uuid.UUID, d FieldDef) []audit.Entry {
 	if d.MaxLength != nil {
 		created["max_length"] = d.EffectiveMaxLength()
 	}
+	if d.StaffOnly {
+		created["staff_only"] = true
+	}
 	out := []audit.Entry{newEntry(actor, d.ID, "custom_field_created", nil, created)}
 	for i, o := range d.Options {
 		out = append(out, newEntry(actor, d.ID, "custom_field_option_added", nil, optionKeys(d.Name, o, i+1)))
@@ -100,6 +103,14 @@ func entriesForChange(actor *uuid.UUID, before, after FieldDef) []audit.Entry {
 		add("custom_field_reordered",
 			map[string]any{"field_name": n, "sort_order": before.SortOrder},
 			map[string]any{"field_name": n, "sort_order": after.SortOrder})
+	}
+
+	// Who sees the field, on both sides: showing requesters what staff wrote is the
+	// one change here someone will later want to find.
+	if before.StaffOnly != after.StaffOnly {
+		add("custom_field_visibility_changed",
+			map[string]any{"field_name": n, "staff_only": before.StaffOnly},
+			map[string]any{"field_name": n, "staff_only": after.StaffOnly})
 	}
 
 	// The limit that applies, before and after, so clearing one reads as the

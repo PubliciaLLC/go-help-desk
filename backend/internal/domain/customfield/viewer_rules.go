@@ -78,12 +78,20 @@ func formFieldOf(a Assignment, staff bool) FormField {
 	return f
 }
 
-// shownOnForm is the fields a person filling in the form is offered: shown on the
-// new-ticket form and active.
+// Readable is whether the viewer may know the field exists: its definition, its
+// name, its id and any value it holds (#603). Staff and administrators read every
+// field; anyone else, a CC included (whose viewer is a requester whatever their
+// account's role), reads no staff-only field. It is asked before every other
+// rule, so a field that is not readable is not shown whatever the form, the
+// levels or the guest switch say.
+func Readable(v viewer.Viewer, staffOnly bool) bool { return v.IsStaff() || !staffOnly }
+
+// shownOnForm is the fields a person who is not staff filling in the form is
+// offered: shown on the new-ticket form, active, and not staff only.
 func shownOnForm(all []Assignment) []Assignment {
 	out := make([]Assignment, 0, len(all))
 	for _, a := range all {
-		if a.VisibleOnNew && a.FieldDef != nil && a.FieldDef.Active {
+		if a.VisibleOnNew && a.FieldDef != nil && a.FieldDef.Active && !a.FieldDef.StaffOnly {
 			out = append(out, a)
 		}
 	}
@@ -96,9 +104,9 @@ func shownOnForm(all []Assignment) []Assignment {
 //
 //	Staff, admin  every resolved assignment: the editor and the staff form read
 //	              the hidden and the deactivated too.
-//	Requester     the rows with visible_on_new on an active field, at the levels
-//	              they see (v.Levels), and nothing when archived, with no
-//	              visible_to_guests and no sort_order.
+//	Requester     the rows with visible_on_new on an active field that is not
+//	              staff only, at the levels they see (v.Levels), and nothing
+//	              when archived, with no visible_to_guests and no sort_order.
 //	Guest         the fields offered to guests, the category's own (GuestFields),
 //	              and nothing when archived.
 //	Anonymous     ErrForbidden.
@@ -153,8 +161,11 @@ type ValueView struct {
 	Options            []string   `json:"options,omitempty"`
 	RetiredOptions     []string   `json:"retired_options,omitempty"`
 	EffectiveMaxLength *int       `json:"effective_max_length,omitempty"`
-	Value              string     `json:"value"`
-	UpdatedAt          *time.Time `json:"updated_at,omitempty"`
+	// StaffOnly is sent to staff only, and only when true: a requester is never
+	// given a staff-only value (ValuesFor).
+	StaffOnly bool       `json:"staff_only,omitempty"`
+	Value     string     `json:"value"`
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
 }
 
 func valueViewOf(v TicketFieldValue, staff bool) ValueView {
@@ -163,6 +174,7 @@ func valueViewOf(v TicketFieldValue, staff bool) ValueView {
 		max := effectiveMax(v.FieldType, v.MaxLength)
 		out.TicketID, out.Options, out.RetiredOptions = &v.TicketID, v.Options, v.RetiredOptions
 		out.EffectiveMaxLength, out.UpdatedAt = &max, &v.UpdatedAt
+		out.StaffOnly = v.StaffOnly
 	}
 	return out
 }
@@ -177,7 +189,9 @@ func valueViewOf(v TicketFieldValue, staff bool) ValueView {
 // display order: the category's fields, the type's, the item's, then a field the
 // ticket holds but is no longer attached to. A field kept off the new-ticket
 // form is still shown when it holds a value (owner, 1.3.0, declining DE-1b): not
-// being on the form has never meant "internal", and the editor says so. A guest
+// being on the form has never meant "internal", and the editor says so. What
+// does is Staff only (#603): a value on a staff-only field is not shown to a
+// requester or a CC, whether the field is attached, detached or deactivated. A guest
 // and an anonymous caller see none, and are refused.
 //
 // The caller has checked that the viewer may see the ticket at all.
@@ -252,7 +266,9 @@ func (s *Service) ValuesFor(ctx context.Context, v viewer.Viewer, t Facts) ([]Va
 
 	rows := make([]TicketFieldValue, 0, len(held))
 	for _, h := range held {
-		if hidden[h.FieldDefID] || (!staff && h.Value == "") {
+		// Readable first (#603): a staff-only value is not shown to a requester or a
+		// CC whether its field is attached, detached or deactivated.
+		if !Readable(v, h.StaffOnly) || hidden[h.FieldDefID] || (!staff && h.Value == "") {
 			continue
 		}
 		rows = append(rows, h)
@@ -428,11 +444,19 @@ func (s *Service) creationFields(ctx context.Context, v viewer.Viewer, categoryI
 	if v.IsStaff() {
 		return resolved, resolved, nil
 	}
+	// A staff-only field is not one this viewer's ticket has, as far as they can tell
+	// (#603): a value they send for it is not_on_ticket, the answer for an id that
+	// names no field, so the reason does not say the id is one.
+	readable := make([]Assignment, 0, len(resolved))
 	offered = make([]Assignment, 0, len(resolved))
 	for _, a := range resolved {
+		if a.FieldDef != nil && !Readable(v, a.FieldDef.StaffOnly) {
+			continue
+		}
+		readable = append(readable, a)
 		if a.VisibleOnNew {
 			offered = append(offered, a)
 		}
 	}
-	return resolved, offered, nil
+	return readable, offered, nil
 }

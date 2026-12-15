@@ -12,6 +12,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
+	mcpserver "github.com/publiciallc/go-help-desk/backend/internal/mcp"
 )
 
 // Staff-only custom fields (#603, B1) over HTTP and MCP. The parity matrix plants
@@ -36,7 +37,7 @@ func newStaffOnlyFixture(t *testing.T, h *harness) staffOnlyFixture {
 	require.NoError(t, err)
 	code, body := h.patchField(t, f.secret.ID, map[string]any{"staff_only": true})
 	require.Equal(t, http.StatusOK, code, string(body))
-	require.NoError(t, h.customFieldSvc.WriteValues(context.Background(), f.tk.ID, map[uuid.UUID]string{f.secret.ID: staffOnlyValue}))
+	require.NoError(t, h.customFieldSvc.WriteValues(context.Background(), f.tk.ID, map[uuid.UUID]string{f.secret.ID: staffOnlyValue, f.shown.ID: "SN-9"}))
 	return f
 }
 
@@ -91,14 +92,14 @@ func TestStaffOnly_RequesterNeverSeesIt(t *testing.T) {
 	})
 
 	t.Run("MCP: list_ticket_fields and get_ticket", func(t *testing.T) {
-		c := mcpTransports[0].open(t, h, h.asRequester)
-		text, isErr := mcpToolText(t, c.call(t, "list_ticket_fields", map[string]any{"category_id": f.tree.cat.String()}))
-		require.False(t, isErr, text)
-		requireNoSecret(t, f, "list_ticket_fields", []byte(text))
-		text, isErr = mcpToolText(t, c.call(t, "get_ticket", map[string]any{"ticket_id": f.tk.ID.String()}))
-		require.False(t, isErr, text)
-		requireNoSecret(t, f, "get_ticket", []byte(text))
-		require.Contains(t, text, "A shown", "the tool still answers: only the field is missing")
+		m := openMCPOn(t, h, h.asRequester, mcpserver.New(h.ticketSvc, h.srv, h.categorySvc).WithCustomFields(h.customFieldSvc))
+		defer m.closeBody()
+		list := mcpText(t, m.call(t, "list_ticket_fields", map[string]any{"category_id": f.tree.cat.String()}))
+		requireNoSecret(t, f, "list_ticket_fields", []byte(list))
+		require.Contains(t, list, "A shown", "the tool still answers: only the field is missing")
+		got := mcpText(t, m.call(t, "get_ticket", map[string]any{"id": f.tk.ID.String()}))
+		requireNoSecret(t, f, "get_ticket", []byte(got))
+		require.Contains(t, got, "SN-9", "the tool still answers, and the requester still reads the other value")
 	})
 
 	t.Run("a requester's value for it is dropped as if the field were not there", func(t *testing.T) {
@@ -197,13 +198,15 @@ func TestAdminFieldDefs_StaffOnly(t *testing.T) {
 		require.Equal(t, http.StatusOK, code)
 		var defs []map[string]any
 		require.NoError(t, json.Unmarshal(body, &defs))
-		var staffOnly int
+		var staffOnly []any
 		for _, d := range defs {
 			if d["staff_only"] == true {
-				staffOnly++
+				staffOnly = append(staffOnly, d["name"])
+			} else {
+				require.NotContains(t, d, "staff_only", "left out when false")
 			}
 		}
-		require.Equal(t, 1, staffOnly, "only Cause, created above")
+		require.ElementsMatch(t, []any{"Cause", "Audited"}, staffOnly)
 	})
 }
 

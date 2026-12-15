@@ -548,11 +548,12 @@ function FieldsSubsection({ scope }: { scope: FieldsScope }) {
                   // Guests are offered a field only while it is on the form, so it
                   // cannot be switched on for one that is not. A box already on
                   // stays enabled, so it can still be turned off.
-                  disabled={!a.visible_on_new && !a.visible_to_guests}
+                  disabled={a.field_def?.staff_only ? !a.visible_to_guests : !a.visible_on_new && !a.visible_to_guests}
                   onChange={(e) => toggleMutation.mutate({ id: a.id, patch: { visible_to_guests: e.target.checked } })}
                   className="h-3 w-3"
                 />
                 Offer to guests
+                {a.field_def?.staff_only && <span className="text-fg-faint">Staff only: never offered to guests.</span>}
               </label>
             )}
             <button

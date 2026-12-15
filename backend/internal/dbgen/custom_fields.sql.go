@@ -119,9 +119,9 @@ func (q *Queries) CreateCustomFieldAssignment(ctx context.Context, arg CreateCus
 
 const createCustomFieldDef = `-- name: CreateCustomFieldDef :one
 
-INSERT INTO custom_field_defs (id, name, field_type, options, retired_options, sort_order, active, max_length)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-RETURNING id, name, field_type, options, sort_order, active, created_at, retired_options, max_length
+INSERT INTO custom_field_defs (id, name, field_type, options, retired_options, sort_order, active, max_length, staff_only)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+RETURNING id, name, field_type, options, sort_order, active, created_at, retired_options, max_length, staff_only
 `
 
 type CreateCustomFieldDefParams struct {
@@ -133,6 +133,7 @@ type CreateCustomFieldDefParams struct {
 	SortOrder      int32                 `json:"sort_order"`
 	Active         bool                  `json:"active"`
 	MaxLength      sql.NullInt32         `json:"max_length"`
+	StaffOnly      bool                  `json:"staff_only"`
 }
 
 // ── Field definitions ─────────────────────────────────────────────────────────
@@ -146,6 +147,7 @@ func (q *Queries) CreateCustomFieldDef(ctx context.Context, arg CreateCustomFiel
 		arg.SortOrder,
 		arg.Active,
 		arg.MaxLength,
+		arg.StaffOnly,
 	)
 	var i CustomFieldDef
 	err := row.Scan(
@@ -158,6 +160,7 @@ func (q *Queries) CreateCustomFieldDef(ctx context.Context, arg CreateCustomFiel
 		&i.CreatedAt,
 		&i.RetiredOptions,
 		&i.MaxLength,
+		&i.StaffOnly,
 	)
 	return i, err
 }
@@ -282,7 +285,7 @@ func (q *Queries) GetCustomFieldAssignmentForUpdate(ctx context.Context, id uuid
 }
 
 const getCustomFieldDef = `-- name: GetCustomFieldDef :one
-SELECT id, name, field_type, options, sort_order, active, created_at, retired_options, max_length FROM custom_field_defs WHERE id = $1
+SELECT id, name, field_type, options, sort_order, active, created_at, retired_options, max_length, staff_only FROM custom_field_defs WHERE id = $1
 `
 
 func (q *Queries) GetCustomFieldDef(ctx context.Context, id uuid.UUID) (CustomFieldDef, error) {
@@ -298,6 +301,7 @@ func (q *Queries) GetCustomFieldDef(ctx context.Context, id uuid.UUID) (CustomFi
 		&i.CreatedAt,
 		&i.RetiredOptions,
 		&i.MaxLength,
+		&i.StaffOnly,
 	)
 	return i, err
 }
@@ -441,6 +445,7 @@ SELECT
     d.options    AS field_options,
     d.retired_options AS field_retired_options,
     d.max_length AS field_max_length,
+    d.staff_only AS field_staff_only,
     d.sort_order AS field_sort_order,
     d.active     AS field_active
 FROM custom_field_assignments a
@@ -468,6 +473,7 @@ type ListAssignmentsForScopeRow struct {
 	FieldOptions        pqtype.NullRawMessage `json:"field_options"`
 	FieldRetiredOptions pqtype.NullRawMessage `json:"field_retired_options"`
 	FieldMaxLength      sql.NullInt32         `json:"field_max_length"`
+	FieldStaffOnly      bool                  `json:"field_staff_only"`
 	FieldSortOrder      int32                 `json:"field_sort_order"`
 	FieldActive         bool                  `json:"field_active"`
 }
@@ -495,6 +501,7 @@ func (q *Queries) ListAssignmentsForScope(ctx context.Context, arg ListAssignmen
 			&i.FieldOptions,
 			&i.FieldRetiredOptions,
 			&i.FieldMaxLength,
+			&i.FieldStaffOnly,
 			&i.FieldSortOrder,
 			&i.FieldActive,
 		); err != nil {
@@ -520,7 +527,7 @@ WITH placed AS (
     JOIN categories c ON c.id = CASE a.scope_type WHEN 'category' THEN a.scope_id ELSE t.category_id END
     GROUP BY a.field_def_id
 )
-SELECT d.id, d.name, d.field_type, d.options, d.sort_order, d.active, d.created_at, d.retired_options, d.max_length, COALESCE(p.places, 0)::int AS place_count
+SELECT d.id, d.name, d.field_type, d.options, d.sort_order, d.active, d.created_at, d.retired_options, d.max_length, d.staff_only, COALESCE(p.places, 0)::int AS place_count
 FROM custom_field_defs d
 LEFT JOIN placed p ON p.field_def_id = d.id
 ORDER BY d.sort_order, d.name
@@ -536,6 +543,7 @@ type ListCustomFieldDefsRow struct {
 	CreatedAt      time.Time             `json:"created_at"`
 	RetiredOptions pqtype.NullRawMessage `json:"retired_options"`
 	MaxLength      sql.NullInt32         `json:"max_length"`
+	StaffOnly      bool                  `json:"staff_only"`
 	PlaceCount     int32                 `json:"place_count"`
 }
 
@@ -562,6 +570,7 @@ func (q *Queries) ListCustomFieldDefs(ctx context.Context) ([]ListCustomFieldDef
 			&i.CreatedAt,
 			&i.RetiredOptions,
 			&i.MaxLength,
+			&i.StaffOnly,
 			&i.PlaceCount,
 		); err != nil {
 			return nil, err
@@ -586,6 +595,7 @@ SELECT
     d.options    AS field_options,
     d.retired_options AS field_retired_options,
     d.max_length AS field_max_length,
+    d.staff_only AS field_staff_only,
     v.value,
     v.updated_at
 FROM ticket_custom_field_values v
@@ -602,6 +612,7 @@ type ListCustomFieldValuesForTicketRow struct {
 	FieldOptions        pqtype.NullRawMessage `json:"field_options"`
 	FieldRetiredOptions pqtype.NullRawMessage `json:"field_retired_options"`
 	FieldMaxLength      sql.NullInt32         `json:"field_max_length"`
+	FieldStaffOnly      bool                  `json:"field_staff_only"`
 	Value               string                `json:"value"`
 	UpdatedAt           time.Time             `json:"updated_at"`
 }
@@ -623,6 +634,7 @@ func (q *Queries) ListCustomFieldValuesForTicket(ctx context.Context, ticketID u
 			&i.FieldOptions,
 			&i.FieldRetiredOptions,
 			&i.FieldMaxLength,
+			&i.FieldStaffOnly,
 			&i.Value,
 			&i.UpdatedAt,
 		); err != nil {
@@ -640,7 +652,7 @@ func (q *Queries) ListCustomFieldValuesForTicket(ctx context.Context, ticketID u
 }
 
 const lockAllCustomFieldDefsForUpdate = `-- name: LockAllCustomFieldDefsForUpdate :many
-SELECT id, name, field_type, options, sort_order, active, created_at, retired_options, max_length FROM custom_field_defs ORDER BY id FOR UPDATE
+SELECT id, name, field_type, options, sort_order, active, created_at, retired_options, max_length, staff_only FROM custom_field_defs ORDER BY id FOR UPDATE
 `
 
 // Every definition, locked, in id order (the order LockCustomFieldDefsForShare
@@ -664,6 +676,7 @@ func (q *Queries) LockAllCustomFieldDefsForUpdate(ctx context.Context) ([]Custom
 			&i.CreatedAt,
 			&i.RetiredOptions,
 			&i.MaxLength,
+			&i.StaffOnly,
 		); err != nil {
 			return nil, err
 		}
@@ -679,7 +692,7 @@ func (q *Queries) LockAllCustomFieldDefsForUpdate(ctx context.Context) ([]Custom
 }
 
 const lockCustomFieldDefForUpdate = `-- name: LockCustomFieldDefForUpdate :one
-SELECT id, name, field_type, options, sort_order, active, created_at, retired_options, max_length FROM custom_field_defs WHERE id = $1 FOR UPDATE
+SELECT id, name, field_type, options, sort_order, active, created_at, retired_options, max_length, staff_only FROM custom_field_defs WHERE id = $1 FOR UPDATE
 `
 
 // The exclusive side of the lock above. An admin change takes the definition
@@ -700,12 +713,13 @@ func (q *Queries) LockCustomFieldDefForUpdate(ctx context.Context, id uuid.UUID)
 		&i.CreatedAt,
 		&i.RetiredOptions,
 		&i.MaxLength,
+		&i.StaffOnly,
 	)
 	return i, err
 }
 
 const lockCustomFieldDefsForShare = `-- name: LockCustomFieldDefsForShare :many
-SELECT id, name, field_type, options, sort_order, active, created_at, retired_options, max_length FROM custom_field_defs
+SELECT id, name, field_type, options, sort_order, active, created_at, retired_options, max_length, staff_only FROM custom_field_defs
 WHERE id = ANY($1::uuid[])
 ORDER BY id
 FOR SHARE
@@ -735,6 +749,7 @@ func (q *Queries) LockCustomFieldDefsForShare(ctx context.Context, ids []uuid.UU
 			&i.CreatedAt,
 			&i.RetiredOptions,
 			&i.MaxLength,
+			&i.StaffOnly,
 		); err != nil {
 			return nil, err
 		}
@@ -805,7 +820,7 @@ func (q *Queries) UpdateCustomFieldAssignment(ctx context.Context, arg UpdateCus
 
 const updateCustomFieldDef = `-- name: UpdateCustomFieldDef :exec
 UPDATE custom_field_defs
-SET name = $2, field_type = $3, options = $4, retired_options = $5, sort_order = $6, active = $7, max_length = $8
+SET name = $2, field_type = $3, options = $4, retired_options = $5, sort_order = $6, active = $7, max_length = $8, staff_only = $9
 WHERE id = $1
 `
 
@@ -818,6 +833,7 @@ type UpdateCustomFieldDefParams struct {
 	SortOrder      int32                 `json:"sort_order"`
 	Active         bool                  `json:"active"`
 	MaxLength      sql.NullInt32         `json:"max_length"`
+	StaffOnly      bool                  `json:"staff_only"`
 }
 
 func (q *Queries) UpdateCustomFieldDef(ctx context.Context, arg UpdateCustomFieldDefParams) error {
@@ -830,6 +846,7 @@ func (q *Queries) UpdateCustomFieldDef(ctx context.Context, arg UpdateCustomFiel
 		arg.SortOrder,
 		arg.Active,
 		arg.MaxLength,
+		arg.StaffOnly,
 	)
 	return err
 }

@@ -31,6 +31,9 @@ interface Row {
   value: string
   editable: boolean
   inactive: boolean
+  // The field is for staff only (#603): the server sends it to no requester, and
+  // staff are told so, so nobody types a note thinking the requester will read it.
+  staffOnly: boolean
 }
 
 export function CustomFieldsPanel({
@@ -121,6 +124,7 @@ export function CustomFieldsPanel({
       value,
       editable: isStaffOrAdmin && active,
       inactive: !active,
+      staffOnly: isStaffOrAdmin && (def?.staff_only ?? v?.staff_only ?? false),
     })
   }
   // A value the ticket's classification no longer attaches comes last, in the
@@ -139,6 +143,7 @@ export function CustomFieldsPanel({
       value: v.value,
       editable: false,
       inactive: false,
+      staffOnly: isStaffOrAdmin && (v.staff_only ?? false),
     })
   }
 
@@ -272,6 +277,9 @@ export function CustomFieldsPanel({
             </Label>
             {r.inactive && isStaffOrAdmin && (
               <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs text-fg-muted">Inactive</span>
+            )}
+            {r.staffOnly && (
+              <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs text-fg-muted">Staff only</span>
             )}
             {r.editable && editValues ? (
               renderInput(r)
