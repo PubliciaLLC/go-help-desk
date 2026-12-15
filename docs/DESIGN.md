@@ -3686,7 +3686,7 @@ Each can be overturned in one line.
 - Available for all roles by default. With `saml_enabled` on, only administrators keep it (see SAML below).
 - **MFA** (admin setting **Require a second step**, key `mfa_enabled`): a person who sets up a second factor is always asked for it at a password sign-in, whatever the setting says; the setting makes the ticked roles set one up. A second factor is **either** a TOTP authenticator app (Google Authenticator, Authy, etc., enrolled by QR code) **or** a registered passkey (below). Admin can enforce MFA for specific roles (`mfa_enforced_roles`) or all users, and can require a passkey, instead of TOTP being enough, for specific roles (`passkey_required_roles`, an auth-critical setting; see "Passkey required for roles (#616 part c)"; a listed role is MFA-enforced as well, and the settings page shows its MFA box checked and disabled); an enforced user with no factor is sent to enrolment at sign-in, and right after verifying a self-service signup.
 - **A half-signed-in session expires** (#452). After the password is accepted but before the second factor is done, the session is good for **5 minutes** when a code from an existing factor is owed (TOTP or passkey) and **15 minutes** for first-time enrolment, which takes longer (installing an app, scanning a code). The limit is chosen when the session is created (`auth.PendingDeadline`) and stored as `SessionData.PendingUntil`; saving a staged enrolment secret does not extend it. Past it, `SessionAuth` deletes the session row and the request carries no actor, so the route answers its usual 401 and the person signs in with their password again; a refused code is never checked, so it does not use up an MFA attempt. The cookie and row are also given that lifetime so an abandoned sign-in clears itself. A pending session with no `PendingUntil` (saved before this existed) counts as expired, so anyone mid-sign-in at upgrade signs in once more. A fully signed-in session is not affected. Enrolment stays outside `RequireMFA`, so the password is still a way in: the sole administrator can always sign in again and recover (`TestSoleAdministrator_CanSelfRecoverWithNoSecondFactor`).
-- **A TOTP code is accepted once (S-21).** `users.totp_last_step` (migration 000077) holds the time step of the last code the account accepted: the step the code matched (now, or one either side, as `pquerna/otp` allows), not the server's clock. `POST /auth/local/mfa/verify` (sign-in, the restricted-session verify, the passkey-required code step and the step-up confirm all use it) refuses a code whose step is at or before it with `401 invalid_mfa_code` and the message "That code has already been used. Wait for your authenticator app to show a new code, then enter it." The refusal spends an attempt. The step is written by the statement that accepts the code (`AcceptTOTPStep`), together with clearing the attempt count, and only while the account still holds the secret the code was checked against. So two requests carrying one code cannot both pass, and a reset that lands mid-request wins. Enrolment confirm (`/me/mfa/enroll/confirm`) records the step of the code that confirmed the new secret, in the statement that adopts it, and does not compare it with the old secret's step. Reset MFA (and reset-factors and unlock, through `ClearFactors`) sets the column to NULL. Visible effect: the same code cannot be used twice, for example to sign in on two browsers or to confirm again right after signing in. The person waits for the next code.
+- **A TOTP code is accepted once (S-21).** `users.totp_last_step` (migration 000077) holds the time step of the last code the account accepted: the step the code matched (now, or one either side, as `pquerna/otp` allows), not the server's clock. `POST /auth/local/mfa/verify` (sign-in, the restricted-session verify, the passkey-required code step and the step-up confirm all use it) refuses a code whose step is at or before it with `401 invalid_mfa_code` and the message "That code has already been used. Wait for your authenticator app to show a new code, then enter it." The refusal spends an attempt. The step is written by the statement that accepts the code (`AcceptTOTPStep`), together with clearing the attempt count, and only while the account still holds the secret the code was checked against. So two requests carrying one code cannot both pass, and a reset that lands mid-request wins. Enrolment confirm (`/me/mfa/enroll/confirm`) records the step of the code that confirmed the new secret, in the statement that adopts it, and does not compare it with the old secret's step. Reset MFA (and reset-factors and unlock, through `ClearFactors`) sets the column to NULL and clears the attempt count and lock. Visible effect: the same code cannot be used twice, for example to sign in on two browsers or to confirm again right after signing in. The person waits for the next code.
 
 ### Forgot password (#451)
 
@@ -4064,7 +4064,9 @@ a second factor required up front:
 /app/server reset-factors <email>
 ```
 
-It clears the account's TOTP enrolment, removes its registered passkeys and ends
+It clears the account's TOTP enrolment and its TOTP failure count and lock (the
+lock guards guesses against a secret the reset has removed, and a kept lock would
+refuse the re-enrolment the reset exists for, S-34), removes its registered passkeys and ends
 its sessions and its MCP connections (one statement), so the next sign-in reaches enrolment and the
 person starts again. It is the answer for every cause of lockout, and for the
 sole administrator the only one, since the web path must keep refusing (a
@@ -4084,8 +4086,7 @@ worth stealing, the property passkeys exist to remove) would.
 (In the published image the binary is `/app/server`:
 `docker compose exec app /app/server unlock <email>`.) In ONE transaction it
 does what `reset-factors` does (`ClearFactors`: every second factor, every
-session and every MCP connection), and also re-enables the account if it was disabled, clears the TOTP
-failure count and lock, and sets a **new random password** (24 characters from
+session and every MCP connection), and also re-enables the account if it was disabled and sets a **new random password** (24 characters from
 `crypto/rand`, hashed at the current bcrypt cost) that it prints **once** to
 standard output after the commit, never to the log and never into the audit
 entry. It refuses an unknown or deleted address, and if any step fails
@@ -4914,7 +4915,7 @@ settings tables.
 **The complete way back is `/app/server unlock <email>`** (#497, #300's option
 4), so a locked-out federated administrator has more than a warning that would
 have stopped them getting here: it sets a password. See Passkeys, "The way back
-in", for what it does. `reset-factors` remains and clears factors only.
+in", for what it does. `reset-factors` remains and clears factors (and the TOTP failure lock) only.
 
 ---
 

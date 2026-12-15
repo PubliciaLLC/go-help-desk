@@ -289,7 +289,9 @@ func TestUnlock_AFailureLeavesTheAccountAsItWasAndPrintsNothing(t *testing.T) {
 	require.EqualValues(t, 5, attempts)
 }
 
-// reset-factors stays exactly what it was: factors and sessions, nothing else.
+// reset-factors: factors, sessions and the TOTP lock; not the password or the
+// disabled flag. The lock goes with the secret it guarded (S-34, owner-approved):
+// a kept lock refused the re-enrolment the reset exists for.
 func TestResetFactors_StillLeavesThePasswordAndTheFlagAlone(t *testing.T) {
 	f := newUnlockFixture(t)
 	ctx := context.Background()
@@ -302,7 +304,8 @@ func TestResetFactors_StillLeavesThePasswordAndTheFlagAlone(t *testing.T) {
 	require.Equal(t, "$2a$10$oldhash", after.PasswordHash)
 	require.False(t, after.MustChangePassword)
 	require.True(t, after.Disabled, "reset-factors re-enabled the account; that is unlock's job")
-	attempts, _, err := f.users.GetMFALock(ctx, u.ID)
+	attempts, lockedUntil, err := f.users.GetMFALock(ctx, u.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 5, attempts, "reset-factors cleared the MFA lock; that is unlock's job")
+	require.Zero(t, attempts, "reset-factors kept the lock on a secret it removed (S-34)")
+	require.Nil(t, lockedUntil)
 }

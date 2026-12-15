@@ -175,6 +175,10 @@ type Querier interface {
 	// reset-factors command spells out: a surviving session carries MFAPassed=true
 	// from the factor just cleared, and could register a factor of its own.
 	//
+	// Clears the TOTP failure count and lock too: they guard guesses against the
+	// secret this statement removes, and a kept lock refuses the re-enrolment the
+	// reset exists for (S-34).
+	//
 	// Works on a disabled or deleted account, like ClearMFA before it.
 	ClearFactors(ctx context.Context, userID uuid.UUID) (ClearFactorsRow, error)
 	// :execrows, not :exec: an UPDATE matching zero rows still reports no error,

@@ -218,7 +218,7 @@ WITH gone AS (
     DELETE FROM sessions WHERE sessions.user_id = $1 RETURNING sessions.id
 ), cleared AS (
     UPDATE users
-    SET mfa_secret = '', mfa_fp = '', mfa_enabled = false, totp_last_step = NULL, session_epoch = session_epoch + 1, updated_at = now()
+    SET mfa_secret = '', mfa_fp = '', mfa_enabled = false, totp_last_step = NULL, mfa_failed_attempts = 0, mfa_locked_until = NULL, session_epoch = session_epoch + 1, updated_at = now()
     WHERE id = $1
     RETURNING id
 ), connections AS (
@@ -261,6 +261,10 @@ type ClearFactorsRow struct {
 // Sessions are ended here and not only by the caller for the reason the
 // reset-factors command spells out: a surviving session carries MFAPassed=true
 // from the factor just cleared, and could register a factor of its own.
+//
+// Clears the TOTP failure count and lock too: they guard guesses against the
+// secret this statement removes, and a kept lock refuses the re-enrolment the
+// reset exists for (S-34).
 //
 // Works on a disabled or deleted account, like ClearMFA before it.
 func (q *Queries) ClearFactors(ctx context.Context, userID uuid.UUID) (ClearFactorsRow, error) {
