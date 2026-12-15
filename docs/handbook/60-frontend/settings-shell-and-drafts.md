@@ -3,7 +3,7 @@ title: Settings shell, drafts and the leave guard
 type: note
 area: frontend
 owner_area: frontend
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
@@ -45,6 +45,9 @@ migrations: []
 openapi_tags: []
 aliases: [settings draft, leave guard, PATCH admin settings]
 ---
+
+> [!warning] Stale: Rules 44 and 46 quote the earlier Off description and Tickets switch text; the settings texts now say a copy reaches nothing in Off and a guest's ticket only in Guest submission. Change: the copy-access-honours-guest-position fix (branch fix/copy-access-honours-guest-cc-off). Re-check against the code before relying on it.
+
 # Settings shell, drafts and the leave guard
 
 The System settings are split across nine pages, each at its own address. Eight of them read the one settings dump, keep one draft of the edits, and save with one `PATCH /admin/settings`; the ninth (Email Templates) has no draft. The shell draws the layout and the save warning. A leave guard asks before a page with unsaved edits is left. This note covers the shell, the draft's layers and rules, the patch that is sent, the write-only secrets, the step-up lock, the leave guard, the guest position radio group and the copy-recipient controls these pages hold, and the switch-off dialog on the Authentication page. The server side of the settings table is in [[settings-keys]] and [[adr-0019-settings-one-table]]. What copy recipients are, and what the server does with the switches, is in [[copy-recipients]].

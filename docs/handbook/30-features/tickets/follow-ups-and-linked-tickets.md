@@ -3,7 +3,7 @@ title: Follow-ups and linked tickets
 type: chapter
 area: features
 owner_area: backend
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
@@ -31,6 +31,10 @@ openapi_tags:
   - Guest
 aliases: [follow-up, linked tickets, ticket links, parent child, duplicate of]
 ---
+
+
+> [!warning] Stale: `Viewer.TicketCCEnabled` was replaced by `Viewer.CopyReach`; the copy-switch wording describes the earlier field. Change: the copy-access-honours-guest-position fix (branch fix/copy-access-honours-guest-cc-off). Re-check against the code before relying on it.
+
 # Follow-ups and linked tickets
 
 A **follow-up** is the way forward from a Closed ticket: a new ticket, opened from the closed

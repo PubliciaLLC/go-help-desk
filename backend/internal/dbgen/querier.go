@@ -177,6 +177,10 @@ type Querier interface {
 	// reset-factors command spells out: a surviving session carries MFAPassed=true
 	// from the factor just cleared, and could register a factor of its own.
 	//
+	// Clears the TOTP failure count and lock too: they guard guesses against the
+	// secret this statement removes, and a kept lock refuses the re-enrolment the
+	// reset exists for (S-34).
+	//
 	// Works on a disabled or deleted account, like ClearMFA before it.
 	ClearFactors(ctx context.Context, userID uuid.UUID) (ClearFactorsRow, error)
 	// :execrows, not :exec: an UPDATE matching zero rows still reports no error,
@@ -1070,6 +1074,16 @@ type Querier interface {
 	// TestSQL_DashboardQueriesShareTheListRule; the three filters are the list's,
 	// on the ticket's current values.
 	KPIPeriod(ctx context.Context, arg KPIPeriodParams) (KPIPeriodRow, error)
+	// Binds a SAML subject to a live local account at its owner's first SAML
+	// sign-in (DESIGN: SAML -> First sign-in provisioning and account matching,
+	// step 5). The rules are asked at the write, not only by the caller: the
+	// account still holds this address (ignoring case), is live, enabled, not an
+	// administrator, not a service account, and has neither a SAML nor an OIDC
+	// subject. A row that changed in between is not linked on the strength of the
+	// older read. Writes the subject and the name and nothing else: password, MFA,
+	// passkeys, role and the session epoch are untouched. An empty display name
+	// leaves the stored one alone.
+	LinkLocalUserToSAMLSubject(ctx context.Context, arg LinkLocalUserToSAMLSubjectParams) (User, error)
 	// Converts an email-only row to an account. Returns 0 when the row is no longer
 	// email-only, so a second conversion of the same row changes nothing.
 	LinkTicketCC(ctx context.Context, arg LinkTicketCCParams) (int64, error)
@@ -1129,8 +1143,10 @@ type Querier interface {
 	// The tickets a signed-in account is linked to as a copy recipient: the picker's
 	// copied arm (relation=cc, design 2.8). Linked rows only: an email-only row is
 	// not the account's, and a deleted or disabled account signs in no more. The
-	// visibility rule of the list still applies to each ticket.
-	ListCopiedTicketIDs(ctx context.Context, dollar_1 uuid.UUID) ([]uuid.UUID, error)
+	// visibility rule of the list still applies to each ticket. guest_tickets false
+	// leaves out a guest's tickets: in Copy recipients only a copy does not reach
+	// them (DESIGN, Ticket CC recipients).
+	ListCopiedTicketIDs(ctx context.Context, arg ListCopiedTicketIDsParams) ([]uuid.UUID, error)
 	// place_count is how many places the field is attached to, counted in this one
 	// query so the admin list does not ask once per field. It counts exactly what
 	// ListAssignmentsForFieldDef returns: an attachment whose category, type or item

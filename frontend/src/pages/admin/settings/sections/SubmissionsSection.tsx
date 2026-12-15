@@ -59,7 +59,7 @@ export function SubmissionsSection({ draft }: { draft: SettingsDraft }) {
           are kept while a toggle is unavailable. */}
       <SettingRow
         label="Show Types to guests"
-        description="Show guests a Type selector under Category on the guest form, with the same descriptions. Off by default: guests choose a Category only. It only takes effect while guest submission is on, and it makes the names and descriptions of every active type public to anyone who can open the form."
+        description="Show guests a Type selector under Category on the guest form, with the same descriptions. Off on a new installation, and on after an upgrade from 1.2, whose API served every type to anyone. While off, guests choose a Category only. It only takes effect while guest submission is on, and it makes the names and descriptions of every active type public to anyone who can open the form."
       >
         <Toggle
           label="Show Types to guests"
@@ -74,7 +74,7 @@ export function SubmissionsSection({ draft }: { draft: SettingsDraft }) {
       )}
       <SettingRow
         label="Show Items to guests"
-        description="Show guests an Item selector under Type on the guest form. Needs guest submission on and Show Types to guests, and makes the names and descriptions of every active item public too. This is separate from Show Items to registered users: with this on and that off, a registered user can sign out and read the item list."
+        description="Show guests an Item selector under Type on the guest form. Off on a new installation, and on after an upgrade from 1.2. Needs guest submission on and Show Types to guests, and makes the names and descriptions of every active item public too. This is separate from Show Items to registered users: with this on and that off, a registered user can sign out and read the item list."
       >
         <Toggle
           label="Show Items to guests"

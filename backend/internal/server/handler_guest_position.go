@@ -20,18 +20,13 @@ import (
 // Public routes that take no token (the form and its fields) are decided by the
 // position alone, in their handlers: there is no principal to decide by.
 
-// ccLinkMayReach is the position rule for a CC's own link on a ticket. The
-// switch that turns copy recipients off ends every CC link. A guest's ticket
-// needs guest submission, because a copy must not outlive the original (§2.2);
-// an account's ticket needs copy recipients only or guest submission.
+// ccLinkMayReach is the position rule for a copy on a ticket, by its own link
+// or signed in (viewer.CopyReach is the same rule for a viewer). The switch that
+// turns copy recipients off ends every copy. A guest's ticket needs guest
+// submission, because a copy must not outlive the original (§2.2); an account's
+// ticket needs copy recipients only or guest submission.
 func ccLinkMayReach(ccOn bool, pos admin.GuestPosition, guestTicket bool) bool {
-	if !ccOn || pos == admin.GuestPositionOff {
-		return false
-	}
-	if guestTicket {
-		return pos == admin.GuestPositionSubmission
-	}
-	return true
+	return admin.CopyReachOf(ccOn, pos).Reaches(guestTicket)
 }
 
 // guestTicket says whether a ticket was submitted by a guest, rather than

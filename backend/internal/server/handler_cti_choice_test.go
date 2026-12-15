@@ -115,10 +115,10 @@ func idp(id uuid.UUID) *uuid.UUID { return &id }
 
 var showKeys = []string{usersItemKey, guestsTypesKey, guestsItemsKey}
 
-// Off by default, on an upgraded install as on a fresh one: none of the rows
-// exists after the migrations have run, an absent row reads false, and nobody
-// but staff sees anything below the category. There is no migration to
-// renumber and nothing for an upgrade to get wrong.
+// Off on a fresh install: none of the rows exists after the migrations have
+// run on an empty database (000082 writes them only where a person existed at
+// migration), an absent row reads false, and nobody but staff sees anything
+// below the category.
 func TestCTIChoice_AbsentMeansOff(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
@@ -128,7 +128,7 @@ func TestCTIChoice_AbsentMeansOff(t *testing.T) {
 	all, err := h.adminSvc.ListAll(ctx)
 	require.NoError(t, err)
 	for _, k := range showKeys {
-		require.NotContains(t, all, k, "no migration seeds it: absent is the default")
+		require.NotContains(t, all, k, "a fresh install has no rows: absent reads off (000082 seeds them only when a person exists)")
 	}
 
 	require.Equal(t, catalogue.Levels{Types: true}, levels(t, h, catalogue.Requester), "types always, items off")

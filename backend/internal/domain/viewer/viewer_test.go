@@ -70,3 +70,31 @@ func TestKind_String(t *testing.T) {
 		require.Equal(t, want, k.String())
 	}
 }
+
+func TestCopyReach_Reaches(t *testing.T) {
+	cases := []struct {
+		name        string
+		reach       viewer.CopyReach
+		guestTicket bool
+		want        bool
+	}{
+		{"none, account ticket", viewer.CopyReachNone, false, false},
+		{"none, guest ticket", viewer.CopyReachNone, true, false},
+		{"account tickets, account ticket", viewer.CopyReachAccountTickets, false, true},
+		{"account tickets, guest ticket", viewer.CopyReachAccountTickets, true, false},
+		{"all, account ticket", viewer.CopyReachAll, false, true},
+		{"all, guest ticket", viewer.CopyReachAll, true, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, tc.reach.Reaches(tc.guestTicket))
+		})
+	}
+}
+
+func TestCopyReach_ZeroValueReachesNothing(t *testing.T) {
+	var v viewer.Viewer
+	require.Equal(t, viewer.CopyReachNone, v.CopyReach)
+	require.False(t, v.CopyReach.Reaches(false))
+	require.False(t, v.CopyReach.Reaches(true))
+}

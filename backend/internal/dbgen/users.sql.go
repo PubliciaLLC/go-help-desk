@@ -220,7 +220,7 @@ WITH gone AS (
     DELETE FROM sessions WHERE sessions.user_id = $1 RETURNING sessions.id
 ), cleared AS (
     UPDATE users
-    SET mfa_secret = '', mfa_fp = '', mfa_enabled = false, totp_last_step = NULL, session_epoch = session_epoch + 1, updated_at = now()
+    SET mfa_secret = '', mfa_fp = '', mfa_enabled = false, totp_last_step = NULL, mfa_failed_attempts = 0, mfa_locked_until = NULL, session_epoch = session_epoch + 1, updated_at = now()
     WHERE id = $1
     RETURNING id
 ), connections AS (
@@ -263,6 +263,10 @@ type ClearFactorsRow struct {
 // Sessions are ended here and not only by the caller for the reason the
 // reset-factors command spells out: a surviving session carries MFAPassed=true
 // from the factor just cleared, and could register a factor of its own.
+//
+// Clears the TOTP failure count and lock too: they guard guesses against the
+// secret this statement removes, and a kept lock refuses the re-enrolment the
+// reset exists for (S-34).
 //
 // Works on a disabled or deleted account, like ClearMFA before it.
 func (q *Queries) ClearFactors(ctx context.Context, userID uuid.UUID) (ClearFactorsRow, error) {
@@ -1095,6 +1099,76 @@ func (q *Queries) GetUsersByIDs(ctx context.Context, dollar_1 []uuid.UUID) ([]Us
 		return nil, err
 	}
 	return items, nil
+}
+
+const linkLocalUserToSAMLSubject = `-- name: LinkLocalUserToSAMLSubject :one
+UPDATE users
+SET saml_subject = $1,
+    display_name = COALESCE($2, display_name),
+    updated_at   = now()
+WHERE id = $3
+  AND lower(email) = lower($4)
+  AND saml_subject = ''
+  AND oidc_subject = ''
+  AND deleted_at IS NULL
+  AND disabled = FALSE
+  AND role <> 'admin'
+  AND NOT service_account
+RETURNING id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp
+`
+
+type LinkLocalUserToSAMLSubjectParams struct {
+	SamlSubject string         `json:"saml_subject"`
+	DisplayName sql.NullString `json:"display_name"`
+	ID          uuid.UUID      `json:"id"`
+	Email       string         `json:"email"`
+}
+
+// Binds a SAML subject to a live local account at its owner's first SAML
+// sign-in (DESIGN: SAML -> First sign-in provisioning and account matching,
+// step 5). The rules are asked at the write, not only by the caller: the
+// account still holds this address (ignoring case), is live, enabled, not an
+// administrator, not a service account, and has neither a SAML nor an OIDC
+// subject. A row that changed in between is not linked on the strength of the
+// older read. Writes the subject and the name and nothing else: password, MFA,
+// passkeys, role and the session epoch are untouched. An empty display name
+// leaves the stored one alone.
+func (q *Queries) LinkLocalUserToSAMLSubject(ctx context.Context, arg LinkLocalUserToSAMLSubjectParams) (User, error) {
+	row := q.db.QueryRowContext(ctx, linkLocalUserToSAMLSubject,
+		arg.SamlSubject,
+		arg.DisplayName,
+		arg.ID,
+		arg.Email,
+	)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.DisplayName,
+		&i.Role,
+		&i.PasswordHash,
+		&i.MfaSecret,
+		&i.MfaEnabled,
+		&i.SamlSubject,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+		&i.Disabled,
+		&i.OidcSubject,
+		&i.MfaFailedAttempts,
+		&i.MfaLockedUntil,
+		&i.ServiceAccount,
+		&i.EmailNotifyAssigned,
+		&i.EmailNotifyActivity,
+		&i.EmailNotifyGroup,
+		&i.MustChangePassword,
+		&i.EmailNotifySla,
+		&i.Theme,
+		&i.SessionEpoch,
+		&i.TotpLastStep,
+		&i.MfaFp,
+	)
+	return i, err
 }
 
 const listActiveAdmins = `-- name: ListActiveAdmins :many

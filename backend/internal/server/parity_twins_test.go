@@ -661,7 +661,7 @@ func TestParityTwins_ToolAndRESTTwinAgree(t *testing.T) {
 	}
 
 	// The three that look at a few rows each run on this environment: each was a test
-	// of its own and so built its own (the harness, the fixture and 44 credentials: a
+	// of its own and so built its own (the harness, the fixture and 53 credentials: a
 	// second of a race run apiece, to send a handful of requests). None leaves anything
 	// behind: they send inside savepoints, and the profiles above are put back.
 	t.Run("TheNarrowingsAreThere", func(t *testing.T) { twinNarrowingsAreThere(t, e) })

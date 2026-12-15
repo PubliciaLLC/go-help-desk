@@ -23,10 +23,10 @@ export function TicketsSection({ draft }: { draft: SettingsDraft }) {
           aria-label="Tracking number prefix"
         />
       </SettingRow>
-      {/* Off unless saved (#711): an absent row reads off, here and on the server. */}
+      {/* Absent reads off (a fresh install), here and on the server; an upgrade from 1.2 stores on (000082). (#711) */}
       <SettingRow
         label="Show Items to registered users"
-        description="Show signed-in requesters the Item under each Type: an Item selector on the new-ticket page and the Item on their tickets, with the same description and custom fields staff get. Off by default: requesters see Category and Type only, and neither the Item nor the values of fields only an Item supplies are sent to them (not on their tickets, not in lists or filters, not over MCP), and staff assign it afterwards."
+        description="Show signed-in requesters the Item under each Type: an Item selector on the new-ticket page and the Item on their tickets, with the same description and custom fields staff get. Off on a new installation, and on after an upgrade from 1.2, which showed requesters the Item. While off, requesters see Category and Type only, and neither the Item nor the values of fields only an Item supplies are sent to them (not on their tickets, not in lists or filters, not over MCP), and staff assign it afterwards."
       >
         <Toggle
           label="Show Items to registered users"
@@ -36,7 +36,7 @@ export function TicketsSection({ draft }: { draft: SettingsDraft }) {
       </SettingRow>
       <SettingRow
         label="Allow copy recipients on tickets"
-        description="Let people copy others on a ticket. Copied people are emailed each reply. A copied person without an account can read and reply from a link in their email. Off by default. Turning it on needs email to be set up. Where the guest position is Off, only staff can copy. Requesters get the copy field in the other two positions (System, Guest Access)."
+        description="Let people copy others on a ticket. Copied people are emailed each reply. A copied person without an account can read and reply from a link in their email. Off by default. Turning it on needs email to be set up. Where the guest position is Off, copies are paused: staff can add them, but a copy reaches no ticket and is emailed nothing. Requesters get the copy field in the other two positions (System, Guest Access)."
       >
         <Toggle
           label="Allow copy recipients on tickets"

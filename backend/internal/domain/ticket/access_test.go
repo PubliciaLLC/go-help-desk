@@ -25,12 +25,15 @@ type accessFixture struct {
 	// the role rule makes its row reads internal notes for staff, not for it.
 	granted    uuid.UUID
 	grantedRow uuid.UUID
+	// readOnly is a staff-granted row that may not reply: the read tier.
+	readOnly    uuid.UUID
+	readOnlyRow uuid.UUID
 }
 
 func newAccessFixture(t *testing.T) accessFixture {
 	t.Helper()
 	h := newHarness(t)
-	f := accessFixture{h: h, reporter: uuid.New(), copied: uuid.New(), rowID: uuid.New(), granted: uuid.New(), grantedRow: uuid.New()}
+	f := accessFixture{h: h, reporter: uuid.New(), copied: uuid.New(), rowID: uuid.New(), granted: uuid.New(), grantedRow: uuid.New(), readOnly: uuid.New(), readOnlyRow: uuid.New()}
 	reporter := f.reporter
 	f.t = ticket.Ticket{
 		ID:             uuid.New(),
@@ -46,6 +49,10 @@ func newAccessFixture(t *testing.T) accessFixture {
 		ID:  f.grantedRow,
 		Row: ticket.CCRow{Linked: true, AddedBy: ticket.AddedByStaff, CanReply: true, StaffGrant: true},
 	}
+	h.store.ccLinks[ccLinkKey{f.t.ID, f.readOnly}] = ticket.LinkedCC{
+		ID:  f.readOnlyRow,
+		Row: ticket.CCRow{Linked: true, AddedBy: ticket.AddedByStaff, CanReply: false, StaffGrant: true},
+	}
 	return f
 }
 
@@ -53,17 +60,17 @@ func newAccessFixture(t *testing.T) accessFixture {
 // fixture: they reach it only as a copy, if at all.
 func outOfScope(id uuid.UUID) viewer.Viewer {
 	return viewer.Viewer{
-		Kind:            viewer.Staff,
-		UserID:          id,
-		Scope:           viewer.Scope{Enforced: true},
-		TicketCCEnabled: true,
-		Via:             viewer.ViaWeb,
+		Kind:      viewer.Staff,
+		UserID:    id,
+		Scope:     viewer.Scope{Enforced: true},
+		CopyReach: viewer.CopyReachAll,
+		Via:       viewer.ViaWeb,
 	}
 }
 
 func TestAccess_Table(t *testing.T) {
 	f := newAccessFixture(t)
-	ccOff := func(v viewer.Viewer) viewer.Viewer { v.TicketCCEnabled = false; return v }
+	ccOff := func(v viewer.Viewer) viewer.Viewer { v.CopyReach = viewer.CopyReachNone; return v }
 
 	cases := []struct {
 		name      string
@@ -111,7 +118,7 @@ func TestAccess_Table(t *testing.T) {
 		},
 		{
 			name:      "requester on a staff-granted row reads as a requester: reply, not notes",
-			v:         viewer.Viewer{Kind: viewer.Requester, UserID: f.granted, TicketCCEnabled: true},
+			v:         viewer.Viewer{Kind: viewer.Requester, UserID: f.granted, CopyReach: viewer.CopyReachAll},
 			wantOpen:  true,
 			wantPers:  capability.CC,
 			wantParty: capability.PartyCC,
@@ -125,12 +132,12 @@ func TestAccess_Table(t *testing.T) {
 		},
 		{
 			name:     "requester who reported it is the requester",
-			v:        viewer.Viewer{Kind: viewer.Requester, UserID: f.reporter, TicketCCEnabled: true},
+			v:        viewer.Viewer{Kind: viewer.Requester, UserID: f.reporter, CopyReach: viewer.CopyReachAll},
 			wantOpen: true, wantPers: capability.Requester,
 		},
 		{
 			name:      "requester copied on it is the CC persona",
-			v:         viewer.Viewer{Kind: viewer.Requester, UserID: f.copied, TicketCCEnabled: true},
+			v:         viewer.Viewer{Kind: viewer.Requester, UserID: f.copied, CopyReach: viewer.CopyReachAll},
 			wantOpen:  true,
 			wantPers:  capability.CC,
 			wantParty: capability.PartyCC,
@@ -144,12 +151,12 @@ func TestAccess_Table(t *testing.T) {
 		},
 		{
 			name:     "requester with no copy row is out of reach",
-			v:        viewer.Viewer{Kind: viewer.Requester, UserID: uuid.New(), TicketCCEnabled: true},
+			v:        viewer.Viewer{Kind: viewer.Requester, UserID: uuid.New(), CopyReach: viewer.CopyReachAll},
 			wantOpen: false,
 		},
 		{
 			name:     "guest sees nothing here",
-			v:        viewer.Viewer{Kind: viewer.Guest, GuestTicketID: f.t.ID, TicketCCEnabled: true},
+			v:        viewer.Viewer{Kind: viewer.Guest, GuestTicketID: f.t.ID, CopyReach: viewer.CopyReachAll},
 			wantOpen: false,
 		},
 		{
@@ -186,11 +193,11 @@ func TestAccess_NoCCQueryForReporterOrStaffInScope(t *testing.T) {
 		name string
 		v    viewer.Viewer
 	}{
-		{"reporter", viewer.Viewer{Kind: viewer.Requester, UserID: f.reporter, TicketCCEnabled: true}},
+		{"reporter", viewer.Viewer{Kind: viewer.Requester, UserID: f.reporter, CopyReach: viewer.CopyReachAll}},
 		{"staff in scope", viewer.Viewer{Kind: viewer.Staff, UserID: uuid.New(),
-			Scope: viewer.Scope{Enforced: true, Scopes: []viewer.ScopeRule{{CategoryID: f.t.CategoryID}}}, TicketCCEnabled: true}},
-		{"staff, scope not enforced", viewer.Viewer{Kind: viewer.Staff, UserID: uuid.New(), TicketCCEnabled: true}},
-		{"admin", viewer.Viewer{Kind: viewer.Admin, UserID: uuid.New(), TicketCCEnabled: true}},
+			Scope: viewer.Scope{Enforced: true, Scopes: []viewer.ScopeRule{{CategoryID: f.t.CategoryID}}}, CopyReach: viewer.CopyReachAll}},
+		{"staff, scope not enforced", viewer.Viewer{Kind: viewer.Staff, UserID: uuid.New(), CopyReach: viewer.CopyReachAll}},
+		{"admin", viewer.Viewer{Kind: viewer.Admin, UserID: uuid.New(), CopyReach: viewer.CopyReachAll}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -254,4 +261,79 @@ func TestCopyViewer_CarriesTheRequesterLevels(t *testing.T) {
 	require.NoError(t, err)
 	admin := viewer.Viewer{Kind: viewer.Admin, Levels: staffLevels}
 	require.Equal(t, staffLevels, f.h.svc.CopyViewer(context.Background(), admin, own).Levels)
+}
+
+// TestAccess_CopyFollowsReach: a linked copy reaches a ticket only as far as
+// the viewer's CopyReach says, at every tier: nothing with none, an account's
+// ticket with AccountTickets, every ticket with All. The reporter is not a
+// copy: CanView answers first and reach does not touch them.
+func TestAccess_CopyFollowsReach(t *testing.T) {
+	f := newAccessFixture(t)
+	g := "g@example.test"
+	guest := ticket.Ticket{ID: uuid.New(), CategoryID: f.t.CategoryID, GuestEmail: &g}
+	f.h.store.seed(guest)
+	guestRows := map[uuid.UUID]uuid.UUID{f.copied: uuid.New(), f.granted: uuid.New(), f.readOnly: uuid.New()}
+	f.h.store.ccLinks[ccLinkKey{guest.ID, f.copied}] = ticket.LinkedCC{ID: guestRows[f.copied],
+		Row: ticket.CCRow{Linked: true, AddedBy: ticket.AddedByRequester, CanReply: true}}
+	f.h.store.ccLinks[ccLinkKey{guest.ID, f.granted}] = ticket.LinkedCC{ID: guestRows[f.granted],
+		Row: ticket.CCRow{Linked: true, AddedBy: ticket.AddedByStaff, CanReply: true, StaffGrant: true}}
+	f.h.store.ccLinks[ccLinkKey{guest.ID, f.readOnly}] = ticket.LinkedCC{ID: guestRows[f.readOnly],
+		Row: ticket.CCRow{Linked: true, AddedBy: ticket.AddedByStaff, CanReply: false, StaffGrant: true}}
+	accountRows := map[uuid.UUID]uuid.UUID{f.copied: f.rowID, f.granted: f.grantedRow, f.readOnly: f.readOnlyRow}
+
+	copies := []struct {
+		name     string
+		account  uuid.UUID
+		viewer   func(reach viewer.CopyReach) viewer.Viewer
+		wantTier ticket.CCTier
+	}{
+		{"reply", f.copied, func(r viewer.CopyReach) viewer.Viewer {
+			return viewer.Viewer{Kind: viewer.Requester, UserID: f.copied, CopyReach: r}
+		}, ticket.CCReply},
+		{"read", f.readOnly, func(r viewer.CopyReach) viewer.Viewer {
+			return viewer.Viewer{Kind: viewer.Requester, UserID: f.readOnly, CopyReach: r}
+		}, ticket.CCRead},
+		{"reply_notes", f.granted, func(r viewer.CopyReach) viewer.Viewer {
+			v := outOfScope(f.granted)
+			v.CopyReach = r
+			return v
+		}, ticket.CCReplyNotes},
+	}
+	tickets := []struct {
+		name  string
+		t     ticket.Ticket
+		guest bool
+		rows  map[uuid.UUID]uuid.UUID
+	}{{"account ticket", f.t, false, accountRows}, {"guest ticket", guest, true, guestRows}}
+	reaches := []struct {
+		name  string
+		reach viewer.CopyReach
+	}{{"none", viewer.CopyReachNone}, {"account tickets", viewer.CopyReachAccountTickets}, {"all", viewer.CopyReachAll}}
+
+	for _, r := range reaches {
+		for _, tk := range tickets {
+			for _, c := range copies {
+				t.Run(r.name+"/"+tk.name+"/"+c.name, func(t *testing.T) {
+					got, err := f.h.svc.Access(context.Background(), c.viewer(r.reach), tk.t)
+					require.NoError(t, err)
+					require.Equal(t, r.reach.Reaches(tk.guest), got.Open, "open")
+					if !got.Open {
+						return
+					}
+					require.Equal(t, capability.CC, got.Persona, "persona")
+					require.Equal(t, capability.PartyCC, got.Party, "party")
+					require.Equal(t, tk.rows[c.account], got.CCRowID, "copy row")
+					require.Equal(t, c.wantTier, got.CCAccess, "copy tier")
+				})
+			}
+		}
+	}
+
+	t.Run("the reporter is not a copy", func(t *testing.T) {
+		v := viewer.Viewer{Kind: viewer.Requester, UserID: f.reporter, CopyReach: viewer.CopyReachNone}
+		got, err := f.h.svc.Access(context.Background(), v, f.t)
+		require.NoError(t, err)
+		require.True(t, got.Open)
+		require.Equal(t, capability.Requester, got.Persona)
+	})
 }

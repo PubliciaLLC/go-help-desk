@@ -464,9 +464,11 @@ func (s *Server) ListTickets(ctx context.Context, v viewer.Viewer, q url.Values,
 	}
 
 	f.Visibility = ticket.TicketVisibility(v)
-	// The picker's copied arm is a requester's (design 2.8): with copies off, or
+	// The picker's copied arm is a requester's (design 2.8): with no reach, or
 	// for anybody else, relation answers the caller's own tickets.
-	f.CopiesOn = f.Visibility == ticket.VisibilityReporter && v.TicketCCEnabled
+	if f.Visibility == ticket.VisibilityReporter {
+		f.Copies = v.CopyReach
+	}
 	scope, err := ticket.ParseScope(q.Get("scope"), def)
 	if err != nil {
 		return ticket.Listing{}, err
