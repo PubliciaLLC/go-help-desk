@@ -3,7 +3,7 @@ title: Route map
 type: note
 area: api
 owner_area: backend
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
@@ -25,6 +25,9 @@ migrations: []
 openapi_tags: ["Health", "Site", "Setup", "Authentication", "Single sign-on", "Signup", "Account", "Catalogue", "Reference data", "Tickets", "Attachments", "Guest", "Audit", "Admin: Users", "Admin: Groups", "Admin: Catalogue", "Admin: SLA", "Admin: Statuses", "Admin: Settings", "Admin: Single sign-on", "Admin: Plugins", "Admin: Credentials", "Admin: Email templates", "Admin: Webhooks", "Admin: Tags", "Admin: Canned responses", "MCP connections", "Admin: MCP connections"]
 aliases: [routes, route table, route policy]
 ---
+
+> [!warning] Stale: route, key and operation counts and the webhooks route count (7) predate the new route `GET /api/v1/admin/webhooks/message-fields` (now 220 routes, 107 `machine`, one more `RouteCaps` key, one more OpenAPI operation). Change: the webhook message layouts feature (#697), branch feat/697-layout-ui. Re-check against the code before relying on it.
+
 # Route map
 
 Every HTTP route the server answers, where it is mounted, and for each REST route: its OpenAPI

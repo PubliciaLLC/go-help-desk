@@ -3,7 +3,7 @@ title: "ADR-0017: Every route has a recorded class, held by a test and not by th
 type: adr
 area: decisions
 owner_area: security
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
@@ -17,6 +17,9 @@ migrations: []
 openapi_tags: []
 aliases: [ADR-0017, route policy table]
 ---
+
+> [!warning] Stale: the `routePolicy` row counts predate the new `machine` route `GET /api/v1/admin/webhooks/message-fields` (now 220 rows, 107 `machine`). Change: the webhook message layouts feature (#697), branch feat/697-layout-ui. Re-check against the code before relying on it.
+
 # ADR-0017: Every route has a recorded class, held by a test and not by the router
 
 - **Decision status:** Proposed

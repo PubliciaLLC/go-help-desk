@@ -3,7 +3,7 @@ title: Error codes
 type: note
 area: api
 owner_area: backend
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
@@ -20,6 +20,8 @@ migrations: []
 openapi_tags: []
 aliases: [error code list, codes]
 ---
+
+> [!warning] Stale: the catalogue of every error code misses the new `invalid_message_layout` (400, written by `checkMessageLayouts`). Change: the webhook message layouts feature (#697), branch feat/697-layout-ui. Re-check against the code before relying on it.
 
 # Error codes
 

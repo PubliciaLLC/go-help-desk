@@ -8401,8 +8401,8 @@ each operation's `security` to the router; it now also requires
 `x-ghd-step-up` to match the table's mark. The full table is `routePolicy` in
 `internal/server/route_policy_test.go`; at the beta it was 189 routes, 117 of them
 machine-reachable; with the rulings below and the routes merged since (the icon
-and branding routes, `PATCH /me/appearance`) it is 218 routes (the eleven of MCP connections and the seven copy-recipient
-routes included), 106 of them machine-reachable (the `machine` class). A route that fails the walk for having
+and branding routes, `PATCH /me/appearance`) it is 220 routes (the eleven of MCP connections and the seven copy-recipient
+routes included), 107 of them machine-reachable (the `machine` class). A route that fails the walk for having
 no row prints the line to paste, as the router measures it. The counts of
 `always` (21) and `conditional` (3) rows stay pinned in
 `TestRoutePolicy_StepUpCounts`; the class totals are not, because every row's
@@ -10727,7 +10727,7 @@ status history and the admin log, open to staff and administrators where
 it masks every view. `ticket.create.phone`
 is session only for staff and administrators.
 
-**Routes and tools.** `RouteCaps` maps every route `routePolicy` lists (218) and
+**Routes and tools.** `RouteCaps` maps every route `routePolicy` lists (220) and
 53 variants (a route called a particular way: `PATCH /tickets/{id}` with a
 status, an assignee, a priority or a classification; a create with a priority,
 an item or an on-behalf reporter; `GET /tickets?scope=visible`; the guest
@@ -11460,12 +11460,14 @@ on the existing webhook feature instead of as plugins.
   is the values, and they are not cleaned alike. Each category, type, item,
   group and assignee name, the status and the priority is one line of at most
   100 characters (any run of whitespace, Unicode line separators included,
-  becomes one space; a longer name is cut and ends in `…`). The classification
+  becomes one space; a longer name is cut at 100 characters and then ends in
+  `…`). The classification
   and holder lines are made of several such names, so a line can be longer than
   100 characters. The subject is not shortened and has only CR and LF replaced
   by a space (`sanitizeSubject`), exactly as before layouts existed, so it can
   still carry other Unicode line separators and is sent at its full length; the
-  golden files pin this. The reply keeps its lines, is quoted, and is cut at
+  golden files pin this. The reply keeps its lines, is quoted in Slack and
+  Discord (Teams sends it as its own text block, not quoted), and is cut at
   1000 characters. Slack escapes `&`,
   `<` and `>`. Teams and Discord backslash-escape Markdown. Discord sends no
   mentions. Every body is built as JSON by the server, so no value can leave

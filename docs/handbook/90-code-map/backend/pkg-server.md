@@ -3,7 +3,7 @@ title: "Code map: backend/internal/server"
 type: package
 area: code-map
 owner_area: backend
-status: draft
+status: stale
 verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
@@ -17,6 +17,9 @@ migrations: []
 openapi_tags: []
 aliases: [server package, HTTP layer code map, handlers]
 ---
+
+> [!warning] Stale: the router and OpenAPI operation counts (218 routes, 226 operations) and the route list predate the new route `GET /api/v1/admin/webhooks/message-fields`. Change: the webhook message layouts feature (#697), branch feat/697-layout-ui. Re-check against the code before relying on it.
+
 # Code map: backend/internal/server
 
 `backend/internal/server` (and its subpackage `server/notify`, which has its own note: [[pkg-notify]])
