@@ -599,6 +599,124 @@ func TestIdempotencyKey_ConcurrentDuplicatesMakeOneTicket(t *testing.T) {
 	require.Equal(t, 2*perCreate, outboxRows(), "the ten announced one create between them")
 }
 
+// The reply door's twin of the test above, on real connections: ten identical
+// replies with one key at once make one reply, and nine answers that are its
+// replay (the loser of the race waits for the winner's transaction, then
+// replays; without the taken-key branch in the door it would answer 500). Then
+// ten different replies with one key: one is made, the other nine are 422.
+func TestIdempotencyKey_ConcurrentDuplicateRepliesMakeOneReply(t *testing.T) {
+	var h *harness
+	h, cleanup := newHarnessMode(t, testutil.NewIsolatedDB, 0, "", nil, true, true, func(ticket.Atomic) ticket.Atomic {
+		return lazyRunner{get: func() ticket.Atomic { return txrunner.New(h.sqlDB, []string{"webhook"}, nil) }}
+	})
+	defer cleanup()
+	tk := answerOf(t, h.keyed(t, h.asKey(h.apiKey), http.MethodPost, idemCreatePath, nil, h.newTicketBody(nil)))
+	require.Equal(t, http.StatusCreated, tk.status, tk.body)
+
+	// race sends the bodies at once, all with key, and returns the answers.
+	race := func(key string, bodies []string) []idemAnswer {
+		answers := make([]idemAnswer, len(bodies))
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		for i := range bodies {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				req := httptest.NewRequest(http.MethodPost, replyPath(tk.id), strings.NewReader(bodies[i]))
+				req.Header.Set("Authorization", "ApiKey "+h.apiKey)
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Idempotency-Key", key)
+				rr := httptest.NewRecorder()
+				h.srv.ServeHTTP(rr, req)
+				res := rr.Result()
+				defer res.Body.Close()
+				answers[i] = idemAnswer{status: res.StatusCode, replayed: res.Header.Get(idemReplayed)}
+				var out struct {
+					ID string `json:"id"`
+				}
+				_ = json.NewDecoder(res.Body).Decode(&out)
+				answers[i].id = out.ID
+			}()
+		}
+		close(start)
+		wg.Wait()
+		return answers
+	}
+	replyRows := func() int {
+		var n int
+		require.NoError(t, h.sqlDB.QueryRow(`SELECT count(*) FROM ticket_replies WHERE ticket_id = $1`, tk.id).Scan(&n))
+		return n
+	}
+
+	const n = 10
+	same := make([]string, n)
+	for i := range same {
+		same[i] = `{"body":"the same reply"}`
+	}
+	replays := 0
+	answers := race("same-body", same)
+	for i, a := range answers {
+		require.Equal(t, http.StatusCreated, a.status, "request %d", i)
+		require.NotEmpty(t, a.id)
+		require.Equal(t, answers[0].id, a.id, "request %d answered another reply", i)
+		if a.replayed == "true" {
+			replays++
+		}
+	}
+	require.Equal(t, n-1, replays, "exactly one request made the reply")
+	require.Equal(t, 1, replyRows())
+
+	different := make([]string, n)
+	for i := range different {
+		different[i] = fmt.Sprintf(`{"body":"reply number %d"}`, i)
+	}
+	made, refused := 0, 0
+	for i, a := range race("other-bodies", different) {
+		switch a.status {
+		case http.StatusCreated:
+			made++
+		case http.StatusUnprocessableEntity:
+			refused++
+		default:
+			t.Errorf("request %d: %d, want 201 or 422", i, a.status)
+		}
+	}
+	require.Equal(t, 1, made, "one body won the key")
+	require.Equal(t, n-1, refused, "the others used it for another request")
+	require.Equal(t, 2, replyRows(), "the first race's reply and the one the second made")
+}
+
+// On REST the copies-off refusal runs in the handler, before the door reads the
+// key (as every refusal of the create door comes before anything is looked up).
+// So a create that carried copy recipients, retried after the switch was turned
+// off, is refused like any such request, and not replayed. The ticket it made
+// is still there. MCP checks no switch ahead of the door, so its replay answers.
+func TestIdempotencyKey_CreateReplayWithCopiesIsRefusedWhileCopiesAreOff(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	setTicketCC(t, h, true)
+	staff := asCookie(h.session(t, asStaff)) // copies are a browser session's to set
+	_, err := h.userSvc.Create(context.Background(), user.CreateUserInput{Email: "idem-cc2@test.local", DisplayName: "Copy", Role: user.RoleUser, Password: "password"})
+	require.NoError(t, err)
+	body := h.newTicketBody(map[string]any{"cc": []string{"idem-cc2@test.local"}})
+
+	first := answerOf(t, h.keyed(t, staff, http.MethodPost, idemCreatePath, []string{"cc-key"}, body))
+	require.Equal(t, http.StatusCreated, first.status, first.body)
+
+	setTicketCC(t, h, false)
+	again := answerOf(t, h.keyed(t, staff, http.MethodPost, idemCreatePath, []string{"cc-key"}, body))
+	require.Equal(t, http.StatusForbidden, again.status, again.body)
+	require.Contains(t, again.body, "copy recipients are turned off")
+	require.Empty(t, again.replayed)
+
+	setTicketCC(t, h, true)
+	back := answerOf(t, h.keyed(t, staff, http.MethodPost, idemCreatePath, []string{"cc-key"}, body))
+	require.Equal(t, http.StatusCreated, back.status, back.body)
+	require.Equal(t, first.id, back.id)
+	require.Equal(t, "true", back.replayed, "with copies on again the same key replays")
+}
+
 // Only the two routes read the header: anywhere else it is an unknown header.
 func TestIdempotencyKey_IgnoredOnOtherRoutes(t *testing.T) {
 	h, cleanup := newHarness(t)

@@ -165,6 +165,30 @@ func TestAddReplyClaimed_ATakenKeyWritesNothingOnRealRows(t *testing.T) {
 	require.Equal(t, actions, f.actions(t))
 }
 
+// The reply twin of the create test above: the claim is in the reply's own
+// transaction, so a reply that fails after it takes the claim with it and the
+// same key may be sent again. A claim written outside the transaction would
+// survive the failure and the retry would be answered with a reply that was
+// never made.
+func TestAddReplyClaimed_AFailureAfterTheClaimTakesTheClaimWithIt(t *testing.T) {
+	errStep := errors.New("injected failure")
+	f := newChangePriorityFx(t)
+	claim := f.claim(ticket.ScopeReply, "k-1")
+
+	_, err := f.service(t, failingStepAtomic{db: f.db.SQL, step: "audit", err: errStep}).
+		AddReplyClaimed(f.ctx, claim, f.tk.ID, "hello", ticket.TextFormatPlain, false, false, "", f.staff, 7, f.newStatusID(t))
+	require.ErrorIs(t, err, errStep)
+	require.Zero(t, f.keyRows(t), "the claim of a reply that rolled back survived it")
+	replies, err := f.ts.ListReplies(f.ctx, f.tk.ID)
+	require.NoError(t, err)
+	require.Empty(t, replies, "the reply survived its own rollback")
+
+	_, err = f.service(t, nil).
+		AddReplyClaimed(f.ctx, claim, f.tk.ID, "hello", ticket.TextFormatPlain, false, false, "", f.staff, 7, f.newStatusID(t))
+	require.NoError(t, err, "the key is free again")
+	require.Equal(t, 1, f.keyRows(t))
+}
+
 // Positive control: with no claim nothing is written to the table.
 func TestCreateAndReply_WithoutAClaimWriteNoKey(t *testing.T) {
 	f := newChangePriorityFx(t)

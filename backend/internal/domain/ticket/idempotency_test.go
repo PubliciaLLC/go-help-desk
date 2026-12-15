@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -236,4 +237,23 @@ func TestNewRequestKey_HashCoversDoorTicketAndRequest(t *testing.T) {
 		require.NoError(t, err, name)
 		assert.NotEqual(t, base.Hash, got.Hash, name)
 	}
+}
+
+// The sweep deletes what is older than IdempotencyKeyTTL, so the cutoff it hands
+// the store is a day in the past, not now and not tomorrow. A cutoff on the wrong
+// side of now would empty the table every hour and the feature would stop
+// working after the first sweep.
+func TestSweepExpiredIdempotencyKeys_TheCutoffIsTheTTLAgo(t *testing.T) {
+	h := newHarness(t)
+	require.Equal(t, 24*time.Hour, ticket.IdempotencyKeyTTL, "a key is kept 24 hours (owner ruling)")
+
+	before := time.Now()
+	_, err := h.svc.SweepExpiredIdempotencyKeys(context.Background())
+	after := time.Now()
+	require.NoError(t, err)
+
+	require.Len(t, h.store.sweepCutoffs, 1)
+	cutoff := h.store.sweepCutoffs[0]
+	assert.False(t, cutoff.Before(before.Add(-ticket.IdempotencyKeyTTL)), "cutoff %s is more than 24 hours ago", cutoff)
+	assert.False(t, cutoff.After(after.Add(-ticket.IdempotencyKeyTTL)), "cutoff %s is less than 24 hours ago", cutoff)
 }

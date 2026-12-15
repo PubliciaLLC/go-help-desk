@@ -34,6 +34,7 @@ var errNotFound = errors.New("not found")
 
 type fakeStore struct {
 	forUpdateReads    int
+	sweepCutoffs      []time.Time // cutoffs passed to DeleteExpiredIdempotencyKeys
 	lockOrder         []uuid.UUID // ids passed to GetByIDForUpdate, in order
 	attachmentCreates int
 
@@ -160,7 +161,8 @@ func (f *fakeStore) GetReplyByID(_ context.Context, id uuid.UUID) (ticket.Reply,
 	return ticket.Reply{}, errNotFound
 }
 
-func (f *fakeStore) DeleteExpiredIdempotencyKeys(context.Context, time.Time) (int64, error) {
+func (f *fakeStore) DeleteExpiredIdempotencyKeys(_ context.Context, cutoff time.Time) (int64, error) {
+	f.sweepCutoffs = append(f.sweepCutoffs, cutoff)
 	return 0, nil
 }
 
