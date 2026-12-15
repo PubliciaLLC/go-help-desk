@@ -422,7 +422,7 @@ Core fields (all editions):
 - **Replies/thread** (staff and user messages). **Append-only by design.** A reply cannot be edited or deleted, by anyone; a correction is a new reply. Decided on #468 (2026-10-13).
 - **Linked tickets** (related, parent/child, caused-by, duplicate-of — can link to any ticket including Closed)
 - **Tracking number** (quoted in notification email, and one half of a guest link re-request). Shaped `PREFIX-YEAR-SEQUENCE`, e.g. `GHD-2026-000001`. The prefix is the `ticket_prefix` setting (**Admin → System → General → Tickets**): one to eight uppercase letters or digits, `GHD` by default, validated when saved (`400 invalid_ticket_prefix`) and applied only to tickets created afterwards, because issued numbers are already in customers' inboxes and replies and are never rewritten
-- **Resolution notes** (summary of what resolved the ticket, captured at resolution)
+- **Resolution notes** (summary of what resolved the ticket, captured at resolution; a reopen keeps the last note, and it is replaced when the ticket is resolved again through Resolve)
 - **Source channel** (`tickets.source_channel`, #130): how the ticket arrived, one of `web`, `api`, `mcp`, `guest`, `phone` (a CHECK constraint; `email` is reserved for inbound mail and is a migration away). **Derived by the server from the entry point, never asserted by a caller**, because a caller-chosen channel is a column no report can trust:
 
   | Entry point | Channel |
@@ -1557,7 +1557,7 @@ A `q` or `requester` that is not valid UTF-8 or holds a NUL is `400 bad_request`
 
 **Knowing whether SLA tracking is on.** `GET /api/v1/me` carries `sla_enabled` (boolean) for staff and administrators, so the ticket list can offer the SLA filter, column and sort only while they work. A requester's `/me` has no such key, because a requester is never shown anything about SLA, and the public `GET /site` does not carry it either: whether an instance tracks SLA is not something an unauthenticated visitor needs, and the page already loads `/me`. If the setting cannot be read the key is absent, which a client must treat as unknown rather than off.
 
-**Reply-search signals.** The response stays a bare array. When the request asked for reply search (`search_replies=true`), two response headers say what the server could not do: `X-Replies-Searched: false` (replies were not fully searched, because of the time cap or because the index is not ready, so the results match ticket text only) and `X-Reply-Index: building` (the reply index is not ready yet). Each is sent only when the server has something to say, and neither is sent for a request that did not ask for reply search. The app is same-origin and the API sets no CORS headers, so a browser page reads them directly; a future cross-origin policy must list both in `Access-Control-Expose-Headers`.
+**Reply-search signals.** The response stays a bare array. When the request asked for reply search (`search_replies=true`), two response headers say what the server did: `X-Replies-Searched: true` when the reply search ran to the end, `X-Replies-Searched: false` (replies were not fully searched, because of the time cap or because the index is not ready, so the results match ticket text only) and `X-Reply-Index: building` (the reply index is not ready yet). Each is sent only when the server has something to say, and neither is sent for a request that did not ask for reply search. The app is same-origin and the API sets no CORS headers, so a browser page reads them directly; a future cross-origin policy must list both in `Access-Control-Expose-Headers`.
 
 **Queue (`scope`).** The handler turns `scope` into a queue and ANDs it with everything else:
 
@@ -1567,7 +1567,7 @@ A `q` or `requester` that is not valid UTF-8 or holds a NUL is `400 bad_request`
 - `scope=unassigned` (no assignee user or group; the **Available** view): administrators, and staff while `available_queue_roles` lists `staff` (`403` "only admins can use this scope" otherwise, the same answer as before; see **Ticket list views**). Admin only before #676.
 - `scope=all` is **admin only** (`403` otherwise).
 - `scope=visible`: every ticket the caller can see. This is what the ticket list's Search view sends.
-- Any other value is `mine`.
+- Any other value is `400` "unknown scope" (case-sensitive; before 1.3.0 it was read as `mine`). Absent or empty is `mine`.
 - `reporter_id`, `requester` and `assignee_group_id` name which tickets, so for `mine`, `unassigned`, `all` and `visible` the queue is "any" and `scope` is not consulted (and its refusals do not apply). Before 1.3.0 the first of `reporter_id`, `assignee_group_id` and `scope` present won and the rest were ignored; now they all apply, so `reporter_id` together with `assignee_group_id` is both, where the group used to be dropped. `assigned_to_me` and `my_groups` are always applied and ANDed with those three like any other filter.
 
 The exact rules for the two new values, the Available queue under scope enforcement, and MCP are in **Ticket list views**, next.
