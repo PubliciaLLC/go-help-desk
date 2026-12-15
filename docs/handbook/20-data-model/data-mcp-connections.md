@@ -154,16 +154,16 @@ spent, and an error request is never sent anywhere automatically.
 | `code_used_at` | `timestamptz` | yes | none | none | 000076 | Set when the code is spent. |
 
 - **Primary key**: `id` (`oauth_authorization_requests_pkey`).
-- **Indexes**: UNIQUE on `handle_hash` and on `code_hash`; `oauth_requests_created_idx` on `created_at`;
+- **Indexes**: UNIQUE on `handle_hash` (`oauth_authorization_requests_handle_hash_key`) and on `code_hash` (`oauth_authorization_requests_code_hash_key`); `oauth_requests_created_idx` on `created_at`;
   `oauth_requests_live_idx` on `(client_id, expires_at)`; `oauth_requests_origin_idx` on
   `(origin_key, client_id, expires_at)`; `oauth_requests_expires_idx` on `expires_at`;
   `oauth_requests_user_idx` on `user_id` WHERE NOT NULL; `oauth_requests_grant_idx` on `grant_id`
   WHERE NOT NULL. The origin index serves the per-origin caps
   (src: backend/internal/database/migrations/000076_mcp_connections.up.sql:79).
-- **Foreign keys**: `client_id` -> `oauth_public_clients(id)` CASCADE; `user_id` -> `users(id)` CASCADE;
-  `grant_id` -> `oauth_grants(id)` SET NULL. The SET NULL is what makes a replayed code find no
+- **Foreign keys**: `client_id` -> `oauth_public_clients(id)` CASCADE (`oauth_authorization_requests_client_id_fkey`); `user_id` -> `users(id)` CASCADE
+  (`oauth_authorization_requests_user_id_fkey`); `grant_id` -> `oauth_grants(id)` SET NULL (`oauth_authorization_requests_grant_id_fkey`). The SET NULL is what makes a replayed code find no
   connection after the connection was deleted (src: backend/internal/database/migrations/000076_mcp_connections.up.sql:68).
-- **CHECK constraints**, by name:
+- **CHECK constraints**: ten. Seven are the column CHECKs in the table above, each named `oauth_authorization_requests_<column>_check` (`handle_hash`, `binding_hash`, `origin_key`, `state`, `error_code`, `code_challenge`, `code_hash`). The three table CHECKs, by name:
   - `oauth_requests_pending_or_error`: either a pending request (no error code, with a challenge,
     scopes and resource) or an error request (an error code, and no `user_id`).
   - `oauth_requests_code_set_together`: `code_hash`, `code_expires_at` and `user_id` are all NULL or
@@ -237,7 +237,7 @@ connection list and the audit entries show.
 | `client_id` | `uuid` | no | none | FK `oauth_public_clients(id)` ON DELETE CASCADE | 000076 | The app. |
 | `scopes` | `text[]` | no | none | CHECK at least one scope, and every scope is `tickets:read` or `tickets:write` | 000076 | The scopes the person granted. |
 | `resource` | `text` | no | none | none | 000076 | The stored audience, issuer plus `/mcp`. |
-| `redirect_uri` | `text` | no | none | CHECK at most 2,000 octets and `^https?://`, then a host whose first character is not `/`, `?`, `#`, `@`, `:` or whitespace | 000076 | Where the code was sent at approval. |
+| `redirect_uri` | `text` | no | none | CHECK (`oauth_grants_redirect_uri_check`): at most 2,000 octets, and a case-insensitive match (`~*`) of `^https?://[^/?#@:[:space:]][^/?#@[:space:]]*([/?]\|$)`. So the authority starts with a character that is not `/`, `?`, `#`, `@`, `:` or whitespace, holds no `/`, `?`, `#`, `@` or whitespace anywhere (which refuses userinfo), and is followed by `/`, `?` or the end of the text (which refuses a fragment straight after the host) | 000076 | Where the code was sent at approval. |
 | `created_at` | `timestamptz` | no | `now()` | none | 000076 | Approval time. |
 | `expires_at` | `timestamptz` | no | none | none | 000076 | Approval plus 90 days. No default: the insert sets it from the database clock. |
 | `last_used_at` | `timestamptz` | yes | none | none | 000076 | Last use. A code exchange writes it; an authenticated `/mcp` request writes it at most once every five minutes. A refresh does not write it. |
@@ -418,7 +418,7 @@ Invariants the schema enforces (not the application), numbered and cited.
 2. One registration, one client: `metadata_hash` is unique. (src: backend/internal/database/migrations/000076_mcp_connections.up.sql:10)
 3. A registered client has between 1 and 10 redirect URIs. (src: backend/internal/database/migrations/000076_mcp_connections.up.sql:12)
 4. A connection holds at least one scope and only `tickets:read` and `tickets:write`. (src: backend/internal/database/migrations/000076_mcp_connections.up.sql:29)
-5. A connection's redirect URI is at most 2,000 octets, and it is an `http` or `https` URI with a host that does not start with a delimiter, `@` or `:`. (src: backend/internal/database/migrations/000076_mcp_connections.up.sql:36)
+5. A connection's redirect URI is at most 2,000 octets, and it is an `http` or `https` URI (in either case) whose authority does not start with a delimiter, `@` or `:`, holds no `@` (no userinfo), and ends at `/`, `?` or the end of the text; the full expression is in the column table. (src: backend/internal/database/migrations/000076_mcp_connections.up.sql:36) The migration test refuses userinfo, a missing host, a port with no host and a redirect over 2,000 bytes, and accepts a bare host. (test: backend/internal/database/migration_000076_mcp_connections_test.go#TestMigration076_MCPConnections)
 6. A connection's `expires_at` is required; no default exists, so the insert must set it. (src: backend/internal/database/migrations/000076_mcp_connections.up.sql:39)
 7. A request is either pending (with challenge, scopes and resource) or an error request (with an error code and no person). (src: backend/internal/database/migrations/000076_mcp_connections.up.sql:72)
 8. A request's code columns are set together, and a code exists only with a person. (src: backend/internal/database/migrations/000076_mcp_connections.up.sql:75)
