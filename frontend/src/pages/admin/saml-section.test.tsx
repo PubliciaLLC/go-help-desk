@@ -103,6 +103,9 @@ describe('SAML section', () => {
     expect(hint.textContent).toMatch(/password and OIDC sign-in for staff and users/i)
     expect(hint.textContent).toMatch(/linked to their account, by email address, the first time/i)
     expect(hint.textContent).toMatch(/administrators are never linked/i)
+    expect(hint.textContent).toMatch(
+      /not if the account is disabled, is tied to OIDC, or has an address off the allowed-domains list/i,
+    )
   })
 
   it('shows the Entity ID and the ACS URL before SAML is configured, and copies them', async () => {
