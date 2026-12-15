@@ -1540,7 +1540,7 @@ The rest of the #421 changes to scripts and integrations change what an answer s
 - **A NUL character in free text is `400`, not `500`.** A NUL (or invalid UTF-8) in a ticket's `subject`, `description`, `guest_name` or `guest_phone`, or in a reply `body`, reached Postgres, which refuses it: a `500`, and for a create a tracking number already taken, so a gap in the numbering. It is now `400 bad_request` naming the field, before anything is written. Nothing else changed: every other character (tabs, newlines, escape codes) is accepted and stored as given, as before.
 - **A NUL (or invalid UTF-8) in a value that is looked up, filtered or written gets the route's usual answer, not a `500` with an error in the log.** A value Postgres cannot store names nothing, so a lookup is a miss, and a filter, a name or a field value is refused; nothing is queued. Outside `PATCH /admin/settings` (below), in a JSON request body a value that is not UTF-8 is stored with U+FFFD in place of its bytes, as the route always did (a value in a query string, such as a passkey name, is refused instead), and a lone surrogate escape gets the same answer: a probe of each admin write with a raw invalid byte or a lone surrogate answered `201` (category, group, custom field, SLA policy, status, canned response) or `200` (`PUT /admin/oidc`). Per route: `POST /auth/oauth/token` with a `client_id` that holds one is `401 invalid_client` (Beta only: 1.2 answered any lookup error that way already); a ticket id or tracking number in `/tickets/{id}` and its subroutes, and in MCP, is `404` or the MCP not-found answer (From 1.2 for the lookup; the MCP wording is Beta only); `q` on `GET /tickets` and MCP `list_tickets` is `400 bad_request` (From 1.2), and `requester` on them is `400` (Beta only); `q` on `GET /tags` is `400 bad_request` (From 1.2; a `q` that is not UTF-8 is still `200`, as before); `display_name` on setup is `400 bad_request` (From 1.2), and on verify-email it is `400` (Beta only); the same display-name check refuses with a `400` `POST /admin/users` and `PATCH /admin/users/{id}` (From 1.2: 1.2 faulted on a NUL there too), and an OIDC sign-in whose `sub` claim or name claim holds a NUL is sent back to the sign-in page with `invalid_id_token`, whether it would create, adopt or refresh an account, before any other check of the sign-in (From 1.2, where it was a `500` `internal_error`; in the Beta every path but a new account with a NUL name answered `/login?error=internal_error`), and so is a re-authentication (Beta only); the first category's name on setup is `400` (Beta only); `notes` on resolve and a tag `name` are `400` (From 1.2); `resolution_notes` on a duplicate link is `400` (Beta only); a guest form's custom field value is `400` and nothing is filed (guest custom fields are 1.3.0 features); a staff create with a NUL in a custom field value is `400` and files nothing, where 1.2 filed the ticket and dropped the value silently (From 1.2); MCP `create_ticket` with one is a tool error and files nothing (Beta only: MCP had no custom fields in 1.2); a value that is not UTF-8 cannot arrive, since the JSON decoder replaces its bytes with U+FFFD and the value is stored with that character, so it is never reported as `not_saved`; `PUT /tickets/{id}/custom-fields` is `400` for a NUL (From 1.2: 1.2 answered `400` with the database's error text); an administrator's write of a category, type, item, group, custom field, SLA policy, status or canned response with a NUL in a name, description, option, colour or body is `400 bad_request` (From 1.2); `PATCH /admin/settings` with a NUL, or a string that is not UTF-8 or holds a lone surrogate escape, in any string of any value is `400 bad_request` and writes nothing, where 1.2 answered `500` and could already have written the keys before it (From 1.2; a secret key such as `oidc_client_secret` was stored in the Beta, and is now refused); `PUT /admin/oidc` with one in `issuer_url`, `client_id` or `client_secret` is `400` and saves nothing (From 1.2; the secret was saved in the Beta); a passkey `name` with a NUL or bytes that are not UTF-8 is `400` before the challenge is taken, so the same answer finishes with a good name (Beta only: passkeys are new in 1.3.0); `POST /guest/resend` stays `202`, and no longer logs an error or queues anything (Beta only).
 - **`GET /api/v1/auth/providers`** is served as `application/json` (it had no content type). `oidc` and `saml` now mean "loaded and working", not "switched on": an identity provider that did not answer shows `false`, and SAML shows `true` whenever it is loaded, whatever `saml_enabled` says. `local` is still always `true`; the new `local_admin_only` is `true` when `saml_enabled` limits password sign-in to administrators.
-- **`GET /api/v1/admin/oidc` and `/admin/saml`** gain `live`. `configured: true, live: false` means "saved, not working". `configured` is unchanged.
+- **`GET /api/v1/admin/oidc` and `/admin/saml`** gain `live`. `configured: true, live: false` means "saved, not working". `configured` is unchanged. (For OIDC, `live` also needs the loaded provider to have been built from the saved settings: see *OIDC: an https issuer, a save that must load, an hourly retry, and the redirect URL*.)
 - **`GET /api/v1/auth/signup/status`**: `open_registration` is now what is in force, so it reads `false` when an allowed-domains list limits signup, even with the open-registration setting on. The new `restricted_by_domain_list` says why. Who can sign up is unchanged.
 - **`Retry-After` on a `429`** from the sixty-second login, signup and guest limits is now the seconds left in the refused key's own window (1 to 60) instead of always 60. The 15-minute MFA lock still says 900.
 - **A server crash inside a request** answers the JSON `500 internal_error` body instead of an empty body.
@@ -1658,6 +1658,46 @@ help desk does not know and an account already holds their address. What changes
   for a fresh proof (`403 reauth_required`), and is recorded as `sso_binding_cleared`. It signs nobody
   out and changes nothing else. An administrator with no password is refused (`400`): the binding is
   their only way in, and an administrator is never linked.
+
+### OIDC: an https issuer, a save that must load, an hourly retry, and the redirect URL
+
+OIDC now follows the rules SAML's metadata URL already had, and both providers fetch through one
+client. **Check these before you upgrade if you run OIDC.**
+
+- **A new OIDC issuer URL must be `https`, with no exception for `localhost`.** `PUT /admin/oidc` and
+  `PATCH /admin/settings` refuse another scheme, or none, with `400 invalid_url` before anything is
+  fetched. **An issuer already stored over `http` keeps working**, and saving the same issuer again
+  (to change the client id, say) is not refused. Administrators see a banner, "The OIDC issuer URL is
+  not https" (`oidc_issuer_http` in `GET /admin/security-warnings`), because the discovery document,
+  the client secret and the sign-in code travel in the clear. If you test against a local provider over
+  `http`, put it behind `https` (a self-signed certificate works if the server trusts it: see below).
+- **An https issuer whose discovery document names an endpoint that is not `https` is refused**
+  (`authorization_endpoint`, `token_endpoint`, `jwks_uri`), at start-up and on every save. Some
+  providers behind a proxy publish `http://` endpoints when the proxy does not pass the original
+  scheme (Keycloak: set the hostname and "proxy headers" so it knows it is served over https). A
+  stored `http` issuer is not held to this.
+- **An https issuer never follows a redirect to `http`**, in discovery, the key set or the token
+  exchange. The client secret and the code are never sent in the clear after a redirect.
+- **A save whose provider cannot be loaded is refused and stores nothing** (`400 invalid_oidc_config`,
+  on `PUT /admin/oidc` and on `PATCH /admin/settings`, when the body leaves OIDC enabled and sets
+  `oidc_enabled`, the issuer, the client id or the client secret). Before, the save was stored with
+  a 200 "could not be reached" warning, and a restart then left OIDC off. A script that sent a save
+  while the provider was down now gets the `400`, and the running provider is untouched. Switching OIDC
+  off needs no discovery. A private CA is trusted by the server, not by this form: add the CA to the
+  server's trust store (for example `SSL_CERT_FILE`), as the message says.
+- **`live` on `GET /admin/oidc` means the loaded provider was built from the saved settings.** A saved
+  issuer that is not what is running (another replica saved since, or the provider has not loaded the
+  save yet) is `live: false`. `redirect_url` is now always the one in use.
+- **An issuer that was down comes back by itself.** The hourly tick that refreshes SAML metadata also
+  loads the saved OIDC settings while OIDC is enabled and not live. After a failed try it waits 1
+  tick, then 3, then 7 before the next (so about every eight hours at most). Nothing is fetched when OIDC is off or
+  already loaded.
+- **The default redirect URL is no longer stored.** It is `BASE_URL` plus `/api/v1/auth/oidc/callback`,
+  computed when the provider is built, so moving the instance moves it. A redirect URL already stored
+  (by you, or by the first save of an earlier release, which stored the default) is used as it is:
+  after you change `BASE_URL`, administrators see a banner ("The OIDC redirect URL is not this
+  instance's address", `oidc_redirect_url_differs`) naming both. Register the new address at your
+  provider; to clear the stored one, set `oidc_redirect_url` to an empty string in the settings.
 
 ### SAML and sign-in settings (#618, #619)
 

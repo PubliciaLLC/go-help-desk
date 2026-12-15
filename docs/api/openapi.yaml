@@ -247,9 +247,10 @@ paths:
                   redirect_url:
                     type: string
                     description: >-
-                      The stored callback URL. The empty string until the configuration is first
-                      saved; the callback then used is the server's base URL followed by
-                      /api/v1/auth/oidc/callback.
+                      The callback URL in use, which is the one to register at the identity
+                      provider: the stored one when there is one (an administrator's, or a 1.3 beta's),
+                      otherwise the server's base URL followed by /api/v1/auth/oidc/callback,
+                      computed when the provider is built and never stored.
                   configured:
                     type: boolean
                     description: >-
@@ -259,9 +260,12 @@ paths:
                   live:
                     type: boolean
                     description: >-
-                      True when the OIDC provider is loaded in the running server, so a sign-in
-                      can start now. False when nothing is saved, OIDC is off, or the identity
-                      provider did not answer when the settings were last loaded or saved.
+                      True when an OIDC provider is loaded in the running server and was built
+                      from the settings that are saved now, so a sign-in can start now. False
+                      when nothing is saved, OIDC is off, the identity provider did not answer
+                      when the settings were last loaded, or the loaded provider was built from
+                      other settings (for instance another replica saved since). The hourly
+                      sweep loads saved settings that are not live while OIDC is enabled.
                       "configured" true with "live" false is "saved, not working".
         '401':
           $ref: '#/components/responses/Unauthorized'
@@ -273,18 +277,24 @@ paths:
       description: >-
         Administrators only, in a signed-in session (second factor required).
         Saves the OIDC settings. A blank client_secret keeps the stored secret.
-        redirect_url is not accepted from the body: the stored value is kept, or
-        the callback URL is derived from the server's base URL. Enabling OIDC
+        redirect_url is not accepted from the body: the stored value is kept as
+        it is, and when there is none the callback URL is derived from the server's
+        base URL each time the provider is built, never stored. An issuer URL this
+        save sets must be https (no exception for loopback); another scheme, or none,
+        is refused with 400 invalid_url before anything is fetched. An issuer that
+        is blank, or is the one already stored, is not judged, so a 1.2 install's
+        http issuer keeps working (the security warnings name it). Enabling OIDC
         requires an issuer URL, a client ID and a client secret; otherwise the
         request is refused with 400 bad_request. Before anything is saved, the
-        server contacts the identity provider using the candidate settings, once.
-        If no active administrator could sign in afterwards (an unreachable
-        provider counts as unusable), the save is refused with 400 bad_request. If
-        only some administrators would be stranded, the save goes ahead and the
-        response names them in a warning. If the identity provider could not be
-        reached and the save is not refused, the settings are still saved, the
-        provider already in use is left as it was, and the response carries a
-        warning.
+        server loads the provider from the candidate settings (OIDC discovery), once,
+        and commits that provider. An enabled configuration that does not load
+        (the identity provider did not answer, its discovery document is invalid, or
+        it names an authorization, token or key endpoint that is not https) is
+        refused with 400 invalid_oidc_config, nothing is saved, and the provider
+        already in use is left as it was. If no active administrator could sign in
+        afterwards, the save is refused with 400 bad_request. If only some
+        administrators would be stranded, the save goes ahead and the response names
+        them in a warning. Switching OIDC off needs no discovery.
         Requires a session that has passed MFA. API keys and OAuth clients cannot
         call this operation.
         Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
@@ -319,9 +329,8 @@ paths:
       responses:
         '200':
           description: >-
-            Saved. The body is {ok: true} when nothing needs reporting, {ok: true,
-            warning} when saving would strand some administrators, or {warning}
-            alone when the identity provider could not be reached after the save. The warning never includes the error; the reason is in the server log.
+            Saved. The body is {ok: true} when nothing needs reporting, or {ok: true,
+            warning} when saving would strand some administrators.
           content:
             application/json:
               schema:
@@ -340,6 +349,10 @@ paths:
             issuer URL, client ID and client secret, or the save would leave no
             active administrator able to sign in. The message says which.
             Also refused with 400 bad_request for `issuer_url`, `client_id` or `client_secret` holding a NUL (nothing is saved).
+            invalid_url: the issuer URL this save sets is not https. invalid_oidc_config:
+            the enabled configuration could not be loaded as an OpenID Connect provider
+            (the message is fixed; the reason is in the server log). Nothing is saved in
+            either case.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -8339,6 +8352,32 @@ paths:
                         format: date-time
                       expired:
                         type: boolean
+                  oidc_issuer_http:
+                    type: object
+                    required: [problem]
+                    description: |
+                      Present only while OIDC is enabled and its stored issuer URL is
+                      not https (only an issuer saved by an earlier version can be). It
+                      keeps loading, but the discovery document, the client secret and
+                      the sign-in code travel in the clear. Save the https address.
+                    properties:
+                      problem:
+                        type: string
+                        enum: [http_url]
+                  oidc_redirect_url_differs:
+                    type: object
+                    required: [stored, expected]
+                    description: |
+                      Present only while OIDC is enabled and a stored redirect URL is
+                      not the one the server's base URL gives, so sign-in sends people
+                      back to the old address. Both are the administrator's own values;
+                      show them as text. Absent when no redirect URL is stored (the
+                      default follows the base URL) or it matches.
+                    properties:
+                      stored:
+                        type: string
+                      expected:
+                        type: string
                   saml_metadata_refresh:
                     type: object
                     required: [problem]
@@ -8846,6 +8885,15 @@ paths:
         - saml_metadata_url, when sent and not empty, is fetched and must load as
           SAML metadata (the same rules as every load), otherwise 400 bad_request
           with a fixed message, and nothing is written.
+        - oidc_issuer_url, when sent and not empty and not the one already stored,
+          must be an https URL (no exception for loopback); otherwise 400 invalid_url,
+          and nothing is written.
+        - A body that names oidc_enabled, oidc_issuer_url, oidc_client_id or
+          oidc_client_secret, and leaves OIDC enabled, builds the OIDC provider from the
+          merged settings before anything is written (a PUT /admin/oidc does the same).
+          One that does not load (unreachable, an invalid discovery document, or an
+          endpoint that is not https) is refused with 400 invalid_oidc_config, with a
+          fixed message, and nothing is written. Switching OIDC off needs no discovery.
         - A body that names saml_metadata_url, saml_metadata_xml, saml_cert_pem or
           saml_key_pem loads the saved SAML configuration into the running server,
           and one that names oidc_enabled, oidc_issuer_url, oidc_client_id,
@@ -8855,7 +8903,8 @@ paths:
           the answer is 200 with a warning that does not carry the error text. For
           SAML this applies to a body that does not set saml_metadata_url, or whose
           URL loaded for the check and failed the reload a moment later; a body that
-          sets a URL that does not load is refused above.
+          sets a URL that does not load is refused above. For OIDC it applies to a
+          provider that answered the check and not the reload that followed.
         - If the write leaves some administrators unable to sign in by any method,
           it is applied and the answer is 200 with a warning that names them. If it
           would leave no administrator able to sign in, it is refused with 400.
