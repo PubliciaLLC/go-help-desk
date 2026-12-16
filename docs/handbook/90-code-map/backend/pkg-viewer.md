@@ -2,8 +2,8 @@
 title: "Package viewer"
 type: package
 area: code-map
-status: stale
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+status: draft
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 owner_area: backend
 code_sources:
@@ -15,8 +15,6 @@ openapi_tags: []
 aliases: [viewer type, viewer layer types]
 ---
 
-
-> [!warning] Stale: `Viewer.TicketCCEnabled` was replaced by `Viewer.CopyReach` (type `viewer.CopyReach`). Change: the copy-access-honours-guest-position fix (branch fix/copy-access-honours-guest-cc-off). Re-check against the code before relying on it.
 
 # Package viewer
 
@@ -44,10 +42,11 @@ The package defines the `Viewer`: the one value that describes who is making a r
 | `CredentialKind` | type | `""` (none), `session`, `api_key`, `oauth_client`, `oauth_token`. (src: backend/internal/domain/viewer/viewer.go#CredentialKind) |
 | `ScopeRule` | type | A category and an optional type: a group's scope entry. A nil type is a category-level scope. (src: backend/internal/domain/viewer/viewer.go#ScopeRule) |
 | `Scope` | type | Whether staff scope is enforced, the group IDs, and the scope rules. (src: backend/internal/domain/viewer/viewer.go#Scope) |
-| `Viewer` | type | One request's caller: kind, user ID, guest ticket (`GuestTicketID`), the copy row a copy's own link belongs to (`GuestCCID`, `uuid.Nil` for the guest's own link; set only with `GuestTicketID`), levels, scope, channel, credential kind, credential ID, machine flag, scopes, and the three copy fields below. (src: backend/internal/domain/viewer/viewer.go#Viewer) |
+| `Viewer` | type | One request's caller: kind, user ID, guest ticket (`GuestTicketID`), the copy row a copy's own link belongs to (`GuestCCID`, `uuid.Nil` for the guest's own link; set only with `GuestTicketID`), levels, scope, channel, credential kind, credential ID, machine flag, scopes, and the three copy fields below (`CC`, `CopyReach`, `TicketCCAttachmentsEnabled`). (src: backend/internal/domain/viewer/viewer.go#Viewer) |
 | `CCAccess`, `CCRead`, `CCReply`, `CCReplyNotes`, `CCAccess.String` | type, consts, method | What a copy recipient may do on one ticket, as an ordered `int`: read the public replies (`read`), reply and attach as the requester's side does (`reply`), and also read the internal notes (`reply_notes`). It lives here because the viewer carries it, and the ticket package aliases it, so the two cannot drift. (src: backend/internal/domain/viewer/viewer.go#CCAccess) (src: backend/internal/domain/viewer/viewer.go#CCAccess.String) |
 | `CCParty` | type | Set on a viewer that reaches a ticket as a copy: `RowID` is the `ticket_ccs` row and `Access` the tier that row gives on that ticket. The viewer is a requester whatever role the account holds. (src: backend/internal/domain/viewer/viewer.go#CCParty) |
-| `Viewer.CC`, `Viewer.TicketCCEnabled`, `Viewer.TicketCCAttachmentsEnabled` | fields | The copy party (nil unless the request reaches its ticket as a copy), and the `ticket_cc_enabled` and `ticket_cc_attachments_enabled` switches as the viewer was built: a copy row reaches nothing while the first is off, and a copy's upload is refused while the second is off. (src: backend/internal/domain/viewer/viewer.go#Viewer) |
+| `CopyReach`, `CopyReachNone`, `CopyReachAccountTickets`, `CopyReachAll`, `CopyReach.Reaches` | type, consts, method | How far a copy row reaches its ticket, an `int` enum whose zero value reaches nothing: `CopyReachNone` (`ticket_cc_enabled` off, or the guest position Off), `CopyReachAccountTickets` (the position "Copy recipients only": tickets of accounts, not guest tickets) and `CopyReachAll` (the position "Guest submission": guest tickets too). `Reaches(guestTicket)` is true for `CopyReachAll`, and for `CopyReachAccountTickets` when the ticket is not a guest ticket. (src: backend/internal/domain/viewer/viewer.go#CopyReach) (src: backend/internal/domain/viewer/viewer.go#CopyReach.Reaches) |
+| `Viewer.CC`, `Viewer.CopyReach`, `Viewer.TicketCCAttachmentsEnabled` | fields | The copy party (nil unless the request reaches its ticket as a copy); the copy reach as the viewer was built from `ticket_cc_enabled` and the guest position (the field replaced the bare `TicketCCEnabled` switch, so a copy on a guest's ticket honours the position); and the `ticket_cc_attachments_enabled` switch as the viewer was built: a copy row reaches nothing while the reach is none, and a copy's upload is refused while the attachments switch is off. (src: backend/internal/domain/viewer/viewer.go#Viewer) |
 | `Viewer.IsStaff` | method | True for `Staff` and `Admin`. (src: backend/internal/domain/viewer/viewer.go#Viewer.IsStaff) |
 | `Viewer.Who` | method | Maps the kind to a `catalogue.Who`. (src: backend/internal/domain/viewer/viewer.go#Viewer.Who) |
 | `KindOfRole` | func | Maps a role and a fully-signed-in flag to a kind. (src: backend/internal/domain/viewer/viewer.go#KindOfRole) |
@@ -70,12 +69,15 @@ The package defines the `Viewer`: the one value that describes who is making a r
 7. `Scope.Enforced` is false when the instance does not limit staff to their groups. The field comment says staff then see every ticket and the group and scope lists are not loaded. (src: backend/internal/domain/viewer/viewer.go#Scope)
 8. `Viewer.Machine` is documented as true for a request that acts through a key, an OAuth client or a token rather than a web session. The package does not set it. The middleware sets `Actor.Machine` for an API key (`APIKeyAuth`), an OAuth client token (`BearerAuth`) and an MCP connection token (`ConnectionAuth`), and `Server.buildViewer` copies it to the viewer. (src: backend/internal/domain/viewer/viewer.go#Viewer) (src: backend/internal/middleware/auth.go#APIKeyAuth) (src: backend/internal/middleware/auth.go#BearerAuth) (src: backend/internal/middleware/connection.go#ConnectionAuth) (src: backend/internal/server/viewer.go#Server.buildViewer)
 9. `CCAccess` is ordered: `CCRead` is zero, then `CCReply`, then `CCReplyNotes`, so a higher tier does everything a lower one does and the zero tier is the least. `String` gives `read`, `reply` and `reply_notes`, and `CCTier(n)` for a value nobody defined. (src: backend/internal/domain/viewer/viewer.go#CCAccess) (src: backend/internal/domain/viewer/viewer.go#CCAccess.String) (test: backend/internal/domain/ticket/cc_test.go#TestCCTier_String)
-10. A viewer is a copy only when `CC` is non-nil, and `CC` is set by the ticket package for one ticket: it is set when a signed-in requester or staff member has no other access to the ticket and holds a live copy row while the copy switch is on. It is never set by this package. (src: backend/internal/domain/viewer/viewer.go#CCParty) (src: backend/internal/domain/ticket/visibility.go#Service.Access) (test: backend/internal/domain/ticket/access_test.go#TestAsCopy_IsRequesterShaped) (src: backend/internal/domain/ticket/visibility.go#Access.AsCopy)
+10. A viewer is a copy only when `CC` is non-nil, and `CC` is set by the ticket package for one ticket: it is set when a signed-in requester or staff member has no other access to the ticket and holds a live copy row on a ticket the viewer's `CopyReach` reaches (rule 11). It is never set by this package. (src: backend/internal/domain/viewer/viewer.go#CCParty) (src: backend/internal/domain/ticket/visibility.go#Service.Access) (test: backend/internal/domain/ticket/access_test.go#TestAsCopy_IsRequesterShaped) (src: backend/internal/domain/ticket/visibility.go#Access.AsCopy)
+11. `CopyReach` is built once per request, in `Server.finish`, from the one settings snapshot: `admin.CopyReachOf(ticket_cc_enabled, guest position)` is `CopyReachNone` when the switch is off or the position is Off, `CopyReachAccountTickets` for the position "Copy recipients only", and `CopyReachAll` otherwise. The zero `Viewer` reaches nothing, so a viewer built by hand (a test, a surface that forgot) fails closed. The ticket package asks `CopyReach.Reaches(ticket has a guest address)` for the CC persona and for the list filter's `Copies`. (src: backend/internal/server/viewer.go#Server.finish) (src: backend/internal/domain/admin/service.go#CopyReachOf) (src: backend/internal/domain/ticket/visibility.go#Service.Access) (test: backend/internal/domain/viewer/viewer_test.go#TestCopyReach_Reaches) (test: backend/internal/domain/viewer/viewer_test.go#TestCopyReach_ZeroValueReachesNothing) (test: backend/internal/domain/ticket/access_test.go#TestAccess_CopyFollowsReach)
 
 ## Edge cases
 
 1. A zero `Viewer`: `Anonymous`, `Who` returns `catalogue.Unknown`. (test: backend/internal/domain/viewer/viewer_test.go#TestViewer_ZeroValueIsAnonymous)
 2. An admin whose session has not finished MFA: `Requester`, not `Admin`. Pinned by `TestKindOfRole`, whose table has "half-signed-in admin is a requester" and the same case for staff. (src: backend/internal/domain/viewer/viewer.go#KindOfRole) (test: backend/internal/domain/viewer/viewer_test.go#TestKindOfRole)
+3. A copy on a guest's ticket under the position "Copy recipients only": `Reaches(true)` is false, so the viewer is not a copy for it. (test: backend/internal/domain/viewer/viewer_test.go#TestCopyReach_Reaches)
+4. `CopyReachNone` for every ticket kind. (test: backend/internal/domain/viewer/viewer_test.go#TestCopyReach_Reaches)
 
 ## Flows
 
@@ -114,6 +116,7 @@ Not applicable: the package writes no events or audit entries.
 - `backend/internal/domain/viewer/viewer_test.go#TestViewer_ZeroValueIsAnonymous`: the zero value.
 - `backend/internal/domain/viewer/viewer_test.go#TestViewer_IsStaffAndWho`: `IsStaff` and `Who` (name only).
 - `backend/internal/domain/viewer/viewer_test.go#TestKind_String`: the names of the kinds (name only).
+- `backend/internal/domain/viewer/viewer_test.go#TestCopyReach_Reaches` and `#TestCopyReach_ZeroValueReachesNothing`: the six reach rows and the zero value.
 - The copy tier and party are pinned in the ticket package: `backend/internal/domain/ticket/cc_test.go` (`TestCCTier_String`, `TestEffectiveCCAccess_Matrix`) and `access_test.go` (`TestAsCopy_IsRequesterShaped`, `TestAsCopy_CarriesTheTier`).
 
 ## Rebuild checklist
@@ -129,7 +132,7 @@ Not applicable: the package writes no events or audit entries.
 - [ ] C9 related ADRs: [[adr-0013-viewer-layer]]
 - [ ] C10 open questions flagged
 - [ ] C11 the kinds, the channels, the credential kinds, the copy tier and party, and the role mapping are stated here
-- [ ] A rebuild has the same five kinds in the same order, the same zero value, and the same role mapping.
+- [ ] A rebuild has the same five kinds in the same order, the same zero value, the same role mapping, and a copy reach whose zero value reaches nothing.
 
 ## Open questions
 
