@@ -148,7 +148,7 @@ One row is one staff group, a named pool of people who can be assigned tickets a
 | `active` | `boolean` | no | `true` | none | 000081 | `false` archives the group: it keeps its tickets, members and scopes and cannot be newly picked. |
 
 - **Indexes**: `groups_pkey` (unique, `id`); `groups_name_key` (unique, `name`). (src: backend/internal/database/migrations/000001_init.up.sql:58)
-- **Foreign keys**: none of its own. Referenced by `group_members.group_id` (CASCADE), `group_scopes.group_id` (CASCADE) and `tickets.assignee_group_id` (RESTRICT from 000081; SET NULL before). (src: backend/internal/database/migrations/000001_init.up.sql:120)
+- **Foreign keys**: none of its own. Referenced by `group_members.group_id` (CASCADE), `group_scopes.group_id` (CASCADE) and `tickets.assignee_group_id` (RESTRICT from 000081; SET NULL before). (src: backend/internal/database/migrations/000001_init.up.sql:120) (src: backend/internal/database/migrations/000081_group_archive.up.sql:9)
 - **CHECK constraints**: none.
 - **Triggers**: None.
 - **Data-repair migrations**: None.
@@ -212,7 +212,7 @@ Rules the schema enforces. Each one holds whatever the application does.
 8. A user holds at most one membership in each group. (src: backend/internal/database/migrations/000001_init.up.sql:67)
 9. A group holds at most one scope row for each (category, type) pair. The unique index also covers the whole-category row: the NULL type counts as one value, so the database refuses a second row with no type for the same group and category. The application's add turns that refusal into a silent no-op: `AddScope` inserts with `ON CONFLICT DO NOTHING`, and a repeat writes nothing and reports no error. That no-op is application behaviour, not schema. (src: backend/internal/database/migrations/000001_init.up.sql:79) (src: backend/internal/database/migrations/000001_init.up.sql:80) (src: backend/queries/groups.sql:57) (src: backend/internal/database/groupstore/groupstore.go#Store.AddScope)
 10. A group scope names a category and optionally a type. It cannot name an item, because the table has no item column. (src: backend/internal/database/migrations/000001_init.up.sql:73)
-11. Deleting a group deletes its memberships and its scopes, and only a group no ticket holds can be deleted: `tickets.assignee_group_id` is `ON DELETE RESTRICT` from migration 000081 (it was `SET NULL` in 000001, which is why a delete used to unassign every ticket). (src: backend/internal/database/migrations/000001_init.up.sql:120)
+11. Deleting a group deletes its memberships and its scopes, and only a group no ticket holds can be deleted: `tickets.assignee_group_id` is `ON DELETE RESTRICT` from migration 000081 (it was `SET NULL` in 000001, which is why a delete used to unassign every ticket). (src: backend/internal/database/migrations/000001_init.up.sql:120) (src: backend/internal/database/migrations/000081_group_archive.up.sql:9)
 12. Archiving a node does not change any child row. `active` is a plain boolean with no constraint that ties a child to an active parent. (src: backend/internal/database/migrations/000001_init.up.sql:35) (src: backend/internal/database/migrations/000001_init.up.sql:43) (src: backend/internal/database/migrations/000001_init.up.sql:51)
 
 ### Enforced only by the application

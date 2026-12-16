@@ -258,7 +258,7 @@ This table is the audit trail, so it does not audit itself. The sweep writes the
 - When a pass deletes rows: `purged expired audit entries`, with the count and the retention days.
 - When a purge fails: the warning `purging expired audit entries failed`, with the count so far. (src: backend/cmd/server/auditretention.go#runAuditRetention)
 
-Entries written by migrations (`unassigned` by `000053`, `api_keys_revoked` by `000072`) are described under the table above.
+Entries written by migrations (`unassigned` by `000053`, `api_keys_revoked` by `000072`, `email_released` by `000090`) are described under the table above.
 
 The 1.3.0 copy, account, group and category work writes the entries below. Except the link, relink, prompt and binding-clear entries (best effort, as the bullet says), each is written in the same transaction as its change, through the audit store the change was handed.
 
@@ -315,7 +315,7 @@ The 1.3.0 copy, account, group and category work writes the entries below. Excep
 - [x] `audit_log` is an H2 in this note
 - [x] Every column: type, null, default, constraint, introducing migration
 - [x] Every index, the foreign key with ON DELETE, and all three CHECKs listed
-- [x] Data-repair writes (`000053`, `000072`) explained
+- [x] Data-repair writes (`000053`, `000072`, `000090`) explained
 - [x] Query file and store package named
 - [x] The in-transaction writers and the best-effort writers told apart
 - [x] Feature chapters that use the table linked

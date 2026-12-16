@@ -645,7 +645,7 @@ flowchart TD
     E -- no --> G
     G -- a check fails --> R5["400: the refusal code of that key"]
     G -- all pass --> SSO{"SSO guard refuses?"}
-    SSO -- yes --> R6["400 bad_request"]
+    SSO -- yes --> R6["400 bad_request, invalid_url or invalid_oidc_config"]
     SSO -- no --> H["Write each key with SetRaw, in map order; audit the mask change"]
     H --> I["Reload SAML and OIDC if their keys changed, collect warnings"]
     I --> J{"Warnings?"}
@@ -692,7 +692,7 @@ Caption: the order of checks in `PATCH /admin/settings`, and where each refusal 
 33. `allowed_email_domains`: when the value is an array of strings, a non-ASCII entry is `invalid_allowed_email_domains`. Any other JSON is not checked.
 34. `auto_assign_group_id` and `auto_assign_user_ids`: `invalid_auto_assign` (see their rows).
 35. Any key whose value holds a NUL, invalid UTF-8 or a lone surrogate is `bad_request`, checked over the keys in sorted order (`refuseUnstorableSettings`).
-36. The SSO guard (after the per-key checks; see The SSO guard above): `bad_request`.
+36. The SSO guard (after the per-key checks; see The SSO guard above): `bad_request`, or `invalid_url` / `invalid_oidc_config` for the OIDC refusals.
 37. The scope-enforcement warning: no refusal; the save carries a warning.
 
 Every refusal in this list happens before the first write, so a refused body writes nothing. The writes are not one transaction. Each key is written by its own `SetRaw` call in map order, so a store fault part way through leaves the keys already written in place.
