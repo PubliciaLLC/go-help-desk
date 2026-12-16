@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, Link } from '@tanstack/react-router'
-import { login, logout, verifyMFA, getMe, changePassword, getSignupStatus, getAuthProviders } from '@/api/auth'
+import { login, logout, verifyMFA, getMe, changePassword, confirmSAMLRelink, getSignupStatus, getAuthProviders } from '@/api/auth'
 import type { LoginResponse } from '@/api/auth'
 import { getSiteConfig } from '@/api/admin'
 import { useAuthStore } from '@/store/auth'
-import { extractError } from '@/api/client'
+import { extractError, extractErrorCode } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -55,6 +55,15 @@ const SSO_ERRORS = new Map<string, string>([
 // The two refusals above leave the session they were asked from untouched, so
 // the page offers the way back to what the person was doing.
 const REAUTH_ERRORS = new Set(['reauth_not_proved', 'reauth_wrong_account'])
+// What the page says when the server would not link the parked identity after a
+// finished local sign-in (SAML, step 2), by the code it answered with. Fixed text
+// keyed by code, like SSO_ERRORS: the server's own words are never shown.
+const RELINK_ERRORS = new Map<string, string>([
+  ['saml_relink_not_pending', 'The new single sign-on identity was not linked: the request expired or changed. Sign in with single sign-on again to retry.'],
+  ['saml_relink_wrong_account', 'You signed in as a different account from the one your identity provider named, so nothing was linked.'],
+  ['domain_not_allowed', SSO_ERRORS.get('domain_not_allowed') ?? ''],
+])
+const RELINK_FALLBACK = 'The new single sign-on identity was not linked. Sign in with single sign-on again to retry.'
 const SSO_ERROR_FALLBACK = 'Single sign-on did not finish. Please try again, or ask an administrator.'
 
 // A pending session's next step, named in the address: /login?sso_step=<code>.
@@ -65,12 +74,15 @@ const SSO_ERROR_FALLBACK = 'Single sign-on did not finish. Please try again, or 
 // show; the server enforces the step whatever it says. `thenPasskeyEnrol` is
 // true when an authenticator code comes first and a key is registered after
 // it. `enrolNow` puts ENROL_NOW_LINE above the enrolment form.
-const SSO_STEPS = new Map<string, { step: Step; thenPasskeyEnrol: boolean; enrolNow?: boolean }>([
+const SSO_STEPS = new Map<string, { step: Step; thenPasskeyEnrol: boolean; enrolNow?: boolean; relink?: boolean }>([
   ['passkey', { step: 'passkey', thenPasskeyEnrol: false }],
   ['passkey_enroll', { step: 'passkey-enroll', thenPasskeyEnrol: false }],
   ['verify_then_passkey_enroll', { step: 'verify', thenPasskeyEnrol: true }],
   ['enrol_now', { step: 'enroll', thenPasskeyEnrol: false, enrolNow: true }],
   ['enrol_now_passkey', { step: 'passkey-enroll', thenPasskeyEnrol: false, enrolNow: true }],
+  // A new single sign-on identity waits for an administrator's password. The
+  // ordinary form, with a line saying why; the sign-in's end links it.
+  ['saml_relink', { step: 'credentials', thenPasskeyEnrol: false, relink: true }],
 ])
 
 function ssoStep(search: string) {
@@ -102,6 +114,10 @@ export function LoginPage() {
   // needs a live pending session; with none (a bookmark, an expired window)
   // it cannot succeed, so it carries a way back to the ordinary form.
   const [viaSSOStep, setViaSSOStep] = useState(sso !== undefined)
+  // True while a parked single sign-on identity waits for this sign-in to link it.
+  const [relink, setRelink] = useState(sso?.relink ?? false)
+  // Set when the server would not link it: the fixed text to show, with Continue.
+  const [relinkRefusal, setRelinkRefusal] = useState<string | null>(null)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [mfaCode, setMfaCode] = useState('')
@@ -169,16 +185,31 @@ export function LoginPage() {
 
   // Where a finished sign-in goes: back to what was interrupted (the consent
   // page), when a safe path was kept, else the dashboard.
-  function landAfterSignIn() {
+  function finishSignIn() {
     const back = takeReturnTo()
     if (back) navigate({ href: back })
     else navigate({ to: '/dashboard' })
   }
 
+  // Every finished sign-in ends here. When a single sign-on identity is parked
+  // (SAML relink), the server is asked to link it first; a refusal stays on the
+  // page with its fixed text and a way on, because the person is signed in.
+  async function landAfterSignIn() {
+    if (relink) {
+      try {
+        await confirmSAMLRelink()
+      } catch (err) {
+        setRelinkRefusal(RELINK_ERRORS.get(extractErrorCode(err)) ?? RELINK_FALLBACK)
+        return
+      }
+    }
+    finishSignIn()
+  }
+
   async function completeLogin() {
     const user = await getMe()
     setUser(user)
-    landAfterSignIn()
+    await landAfterSignIn()
   }
 
   async function handleLogin(e: React.FormEvent) {
@@ -226,7 +257,7 @@ export function LoginPage() {
       setStep('passkey')
     } else {
       setUser(user)
-      landAfterSignIn()
+      void landAfterSignIn()
     }
   }
 
@@ -242,6 +273,7 @@ export function LoginPage() {
       {}, '', window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash,
     )
     setViaSSOStep(false)
+    setRelink(false)
     setPasskeyEnrolAfterVerify(false)
     setMfaCode('')
     setError('')
@@ -328,6 +360,24 @@ export function LoginPage() {
     : step === 'passkey-enroll' ? 'Register a passkey'
     : `Sign in to ${siteName}`
 
+  if (relinkRefusal !== null) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-canvas">
+        <Card className="w-full max-w-sm">
+          <CardHeader>
+            <CardTitle className="text-xl wrap-anywhere">Single sign-on not linked</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <p role="alert" className="text-sm text-danger-fg">{relinkRefusal}</p>
+            <Button type="button" className="w-full" onClick={finishSignIn}>
+              Continue
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
+    )
+  }
+
   return (
     <div className="flex min-h-screen items-center justify-center bg-canvas">
       <Card className="w-full max-w-sm">
@@ -337,6 +387,19 @@ export function LoginPage() {
         <CardContent>
           {step === 'credentials' && (
             <>
+              {relink && (
+                <div className="mb-4 space-y-1">
+                  <p className="text-sm font-medium">
+                    Confirm it is you with your help desk password to link your new single sign-on identity.
+                  </p>
+                  <p className="text-sm text-fg-muted">
+                    Your identity provider signed you in with an identity this help desk has not seen for your
+                    account. Because your account is an administrator with a help desk password, sign in with that
+                    password (and your second step, if you have one) once to link it. If you did not just sign in
+                    with single sign-on, choose Start over.
+                  </p>
+                </div>
+              )}
               <form onSubmit={handleLogin} className="space-y-4">
               <div className="space-y-1">
                 <Label htmlFor="email">Email</Label>
@@ -401,7 +464,7 @@ export function LoginPage() {
               )}
 
             </form>
-	    {providers.oidc && (
+	    {providers.oidc && !relink && (
               <Button
                 type="button"
                 className="w-full mt-3 bg-success text-success-foreground hover:bg-success-hover"
@@ -413,7 +476,7 @@ export function LoginPage() {
             {/* A plain link, not a button with an onClick: a full-page
                 navigation the router leaves alone (#393). Classes match the
                 OIDC button; Button has no asChild. */}
-            {providers.saml && (
+            {providers.saml && !relink && (
               <a
                 href="/api/v1/auth/saml/login"
                 className="mt-3 inline-flex h-10 w-full items-center justify-center rounded-md bg-success px-4 py-2 text-sm font-medium text-success-foreground transition-colors hover:bg-success-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
@@ -502,7 +565,7 @@ export function LoginPage() {
 
           {step === 'passkey-enroll' && <PasskeyEnrollForm onEnrolled={completeLogin} />}
 
-          {viaSSOStep && step !== 'credentials' && (
+          {viaSSOStep && (step !== 'credentials' || relink) && (
             <Button type="button" variant="link" className="mt-3 w-full" onClick={startOver}>
               Start over
             </Button>
