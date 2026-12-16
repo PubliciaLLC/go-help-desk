@@ -23,6 +23,8 @@ This folder holds the pure helpers and the small hooks that pages and components
 
 Four modules are hooks that read the server or the stores: `useFilterLookups`, `useRequesterById`, `useMyConnections` and `useMediaQuery` (the last reads only the browser). `useFactorChangeNotice` holds state and refreshes the connections query, and `useIdempotencyKey` (in `idempotencyKey.ts`) holds a ref and reads nothing. Everything else is a plain function or constant.
 
+See also [[admin-hubs]] for the admin hub links and tab bar; [[idempotency-key]] for the Idempotency-Key header on ticket create and reply.
+
 ## Counts
 
 At the code commit `075d1109ff3de6c45ec3cac99f62bed492af42ca` the folder is flat (no sub-folder) and holds 102 files: 58 that are not tests and 44 `.test.ts` or `.test.tsx` files. Counted with `git ls-tree -r --name-only` on that commit, a file counting as a test when its name matches `.test.ts` or `.test.tsx`. The 44 test files hold 391 `it`, `test`, `it.each` and `test.each` call sites (counted on lines that start with one of them, followed by `(` or `<`; each `.each` call site, 64 of them, runs several cases; one is written `it.each<...>(`). The counts are not used in any rule.

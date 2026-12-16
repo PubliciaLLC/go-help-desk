@@ -63,6 +63,8 @@ keys ([[api-keys]]); OAuth clients and service users ([[oauth-clients-and-servic
 epoch as it applies to credentials ([[credential-lifecycle]]); which sessions an owner's own factor
 change ends ([[mfa-totp]], [[passkeys]]).
 
+See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID; [[sso-mfa-profiles]] for how single sign-on authentication claims are read as a second factor; [[login-error-codes]] for the codes carried on the login page address.
+
 ## Concepts
 
 - **Session**: one row in `sessions`, named by `sessions.id`, which the cookie carries. See [[glossary#Session epoch]] for the epoch it records.

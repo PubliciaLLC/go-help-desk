@@ -55,6 +55,8 @@ and how they are sealed at start ([[secrets-and-crypto]]), which the three secre
 the upgrade and rollback steps that call these commands ([[upgrade-and-rollback]]); the code map of
 the package ([[pkg-cmd-server]]).
 
+See also [[email-case]] for how email addresses are stored and compared ignoring case.
+
 ## Concepts
 
 - **Console command**: a subcommand run on the server with access to its database and environment. It is audited with the provenance `cli`, so the audit log records that it came from the server and not a session. The provenance values are in [[data-audit]].

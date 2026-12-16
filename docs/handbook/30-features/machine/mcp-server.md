@@ -46,6 +46,8 @@ In: the two transports and their routes; the order of the request chain; the ori
 
 Out: the connection flow and the connection token ([[mcp-connections]]); the capability table and the viewer ([[capability-table]], [[viewer-layer]]); the ticket rules behind each tool ([[ticket-lifecycle]], [[requester-view-and-visibility]]); the audit provenance columns ([[data-audit]]); the per-account budget itself ([[rate-limits]]).
 
+See also [[idempotency-key]] for the Idempotency-Key header on ticket create and reply; [[custom-field-rules]] for the staff-only, locked-once-resolved and required-to-resolve field rules.
+
 ## Concepts
 
 - **Tool**: one named operation in the MCP surface. Eleven exist. See [[mcp-tools]] for the catalogue as a reader sees it.

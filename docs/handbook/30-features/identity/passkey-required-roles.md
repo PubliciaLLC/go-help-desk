@@ -50,6 +50,8 @@ Out: the TOTP factor and its lock ([[mfa-totp]]); passkey registration, sign-in 
 ([[passkeys]]); the SSO sign-in steps ([[oidc]], [[saml]]); the step-up rule for the settings
 route ([[fresh-proof-reauth]]); the settings page ([[settings]]).
 
+See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID; [[sso-mfa-profiles]] for how single sign-on authentication claims are read as a second factor; [[login-error-codes]] for the codes carried on the login page address.
+
 ## Concepts
 
 - **Listed role**: a role named in `passkey_required_roles`.

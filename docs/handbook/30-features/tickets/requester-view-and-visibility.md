@@ -48,6 +48,8 @@ In: the allowed list of ticket keys a requester receives, the never list, the wr
 
 Out: the viewer that says who is asking and what they may do ([[viewer-layer]]); the capability cells for each route ([[capability-table]]); who may file a ticket and on whose behalf ([[ticket-submission-by-role]]); the ticket states ([[ticket-lifecycle]]); the audit feed's contents and retention ([[audit]]); guest link issue and expiry ([[guest-access]]); attachment storage and download ([[attachment-download-only]]); the copy list itself, its tiers and its mail ([[copy-recipients]]).
 
+See also [[copy-reach]] for what a copy recipient sees at each copy reach; [[custom-field-rules]] for the staff-only, locked-once-resolved and required-to-resolve field rules.
+
 ## Concepts
 
 - **Allowed list.** The keys a requester may receive, applied to the response on its way out. A new field is hidden until someone adds it to the list (Rules 2 and 4).

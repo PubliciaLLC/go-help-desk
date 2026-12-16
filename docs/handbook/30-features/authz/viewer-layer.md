@@ -81,6 +81,8 @@ never lists for a requester ([[requester-view-and-visibility]]); groups and thei
 and tool list ([[mcp-server]]); who may file what ([[ticket-submission-by-role]]); the copy recipients
 themselves, their rows and their links ([[copy-recipients]]).
 
+See also [[idempotency-key]] for the Idempotency-Key header on ticket create and reply; [[copy-reach]] for what a copy recipient sees at each copy reach.
+
 ## Concepts
 
 - **Viewer**: the caller of one request ([[glossary#Viewer]]).

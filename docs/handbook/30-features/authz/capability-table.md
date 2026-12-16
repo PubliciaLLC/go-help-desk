@@ -43,6 +43,8 @@ Out: how a request's caller is built ([[viewer-layer]]); the harness, its caller
 its guards in detail ([[parity-matrix]]); what each role is ([[personas-and-roles]]); the route list with
 OpenAPI ids ([[route-map]]); the MCP tools themselves ([[mcp-tools]]).
 
+See also [[copy-reach]] for what a copy recipient sees at each copy reach; [[custom-field-rules]] for the staff-only, locked-once-resolved and required-to-resolve field rules.
+
 ## Concepts
 
 - **Capability**: one thing a caller may be able to do, named by a lower-case dotted string (`ticket.reply.internal`).

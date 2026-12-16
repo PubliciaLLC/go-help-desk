@@ -24,6 +24,8 @@ Every note below is listed in [[note-inventory]], which gives each note's status
 - [[requester-view-and-visibility]]: What a requester sees of a ticket; ticket access.
 - [[ticket-submission-by-role]]: Create rules by persona; filing for a requester.
 - [[copy-recipients]]: Copy recipients (CCs) on a ticket: who may add and remove them, what a copy sees, mail and notice, copy links, conversion on proof.
+- [[copy-reach]]: Copy reach: `viewer.CopyReach` (None, AccountTickets, All) derived from the copy switch and the guest position, every door that reads it, what a copy sees at each reach, the `cc_off_position` parity profile and the requester's `requester-reply` hourly budget (#558).
+- [[idempotency-key]]: Idempotency-Key on ticket create and reply (REST header, MCP argument, web form): scopes, 1 to 128 visible ASCII, replay with `Idempotent-Replayed`, 422 `idempotency_key_reused`, 400 `invalid_idempotency_key`, one-transaction claim, 24 hour life and hourly sweep, `outcome_unknown` caveat.
 - [[text-formatting]]: Markdown against plain text; size limits.
 - [[followers-and-activity]]: Followers and the ticket activity feed.
 - [[tags]]: Tags.
@@ -38,6 +40,7 @@ Every note below is listed in [[note-inventory]], which gives each note's status
 ### Fields
 
 - [[custom-fields]]: Definitions, assignments, values, required, guest-visible, retired options, order, audit.
+- [[custom-field-rules]]: Custom field rules (#603): Staff only (hidden from requesters, copies and guests), Locked once resolved (administrators only after the first resolve), Required to resolve (the resolve gate), migrations 000083 to 000085.
 
 ### Sla
 
@@ -48,6 +51,7 @@ Every note below is listed in [[note-inventory]], which gives each note's status
 - [[notifications-and-email]]: Who is emailed when; SMTP; staff email preferences; outbox delivery.
 - [[email-templates]]: Template overrides, HTML, preview.
 - [[webhooks]]: Configs, formats, filters, signature V2, deliveries, retries, redelivery.
+- [[webhook-message-layouts]]: How a Slack, Teams or Discord webhook chooses, per event, which lines its message carries and in what order: the six-field catalogue, the offered matrix, defaults as data, per-format rendering, validation, the message-fields route, the editor and the golden files.
 - [[canned-responses]]: Definitions, storage, composer use, permissions.
 
 ### Attachments
@@ -65,9 +69,13 @@ Every note below is listed in [[note-inventory]], which gives each note's status
 - [[passkeys]]: WebAuthn registration and sign-in, counter rule, admin removal, rpID rules.
 - [[passkey-required-roles]]: Passkey required for roles.
 - [[saml]]: SAML service provider, assertions, spent handovers, reloads.
+- [[saml-admin-relink]]: A new SAML NameID for an administrator with a password is parked until the person signs in locally and confirms it with POST /auth/saml/relink; SAML-only administrators keep the trust.
+- [[sso-shared-signin]]: The one account-link and recreate rule both SAML and OIDC use, the shared refusal codes and re-authentication check, the one IdP fetch client, the OIDC live flag, sweep and computed redirect URL, and the administrator action that clears an SSO binding.
+- [[sso-mfa-profiles]]: The saml_mfa_profile and oidc_mfa_profile settings, how authentication-context, amr and acr claims and Entra's namespaced passkey values are read, and what a recognised factor does and does not buy.
 - [[oidc]]: OIDC sign-in, subject binding.
 - [[self-service-signup]]: Pending registrations, email verification.
 - [[idp-lockout-guard]]: Identity provider lockout guard.
+- [[allowed-email-domains]]: The allowed-email-domain list asked of every SAML and OIDC sign-in, the per-administrator exemption users.domain_exempt (migration 000089), its route, the save guard and the screens.
 - [[users-and-user-management]]: Roles, admin user operations, disable, delete side effects.
 
 ### Machine

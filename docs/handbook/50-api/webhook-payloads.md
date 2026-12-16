@@ -50,6 +50,8 @@ Out: hook configuration, the `message_layouts` field's validation and admin rout
 retries, history and redelivery ([[webhooks]], rules 64 to 68); the outbox
 and the event model ([[events-and-outbox]]); outbound address checks ([[ssrf-and-outbound]]).
 
+See also [[webhook-message-layouts]] for the per-event message layouts of Slack, Teams and Discord webhooks.
+
 ## Concepts
 
 - **Kind**: one thing a change did (`ticket.assigned`, `ticket.reopened`). One change can carry several. (src: backend/internal/domain/notification/notification.go#EventType)

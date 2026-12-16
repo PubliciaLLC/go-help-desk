@@ -41,6 +41,8 @@ The ticket list is one query. `GET /api/v1/tickets` and the MCP tool `list_ticke
 In: the parameters of `GET /api/v1/tickets` and MCP `list_tickets`; the role rules for each; the queue and scope rules; the held-by filter; the sort; the paging; the requester's allowed list; the web list page and its address state.
 Out: the text search (`q`, `search_replies`) and its indexes, which are in [[ticket-search]] and [[search-and-indexes]]. The dashboard's own counts, which are in [[dashboard]]. Ticket visibility per role, which is in [[requester-view-and-visibility]] and [[viewer-layer]]. Group scope, which is in [[groups-and-scope]].
 
+See also [[copy-reach]] for what a copy recipient sees at each copy reach.
+
 ## Concepts
 
 - **Visibility**: what the caller may see at all. Three values: all (admin, or staff with scope enforcement off), scoped (staff with `ticket_scope_enforced` on), and reporter (anyone else, who sees the tickets they reported). Visibility comes from the viewer, never from a parameter. (src: backend/internal/domain/ticket/visibility.go#TicketVisibility)

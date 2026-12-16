@@ -36,6 +36,8 @@ An administrator configures webhook targets, and the server then makes outbound 
 
 The identity-provider URLs (SAML metadata and the OIDC issuer) are also outbound fetches. A self-hosted identity provider on a private network is a normal setup, so an address check would break it. DESIGN decides these URLs are restricted by who may set them instead. (spec: DESIGN.md, section "Other protections")
 
+See also [[idp-outbound-fetch]] for the outbound fetch of identity-provider documents.
+
 ## Decision
 
 Outbound webhook requests use `safehttp.Client`, built with a 10-second timeout. (src: backend/internal/server/notify/webhook.go#NewWebhookDispatcher) Its dialer resolves the host, checks every resolved address against the refused ranges, and dials the first checked address by IP, not by name. This refuses an internal hostname, a redirect to an internal address and DNS rebinding. The client returns a redirect's 3xx to the caller and does not follow it, and it has no proxy, so `HTTP_PROXY` and similar variables are ignored. (src: backend/internal/safehttp/safehttp.go#Client) (src: backend/internal/safehttp/safehttp.go#newClient) (src: backend/internal/safehttp/safehttp.go#guard.guardedDial) (test: backend/internal/safehttp/safehttp_ranges_test.go#TestClient_IgnoresProxyEnvironment)

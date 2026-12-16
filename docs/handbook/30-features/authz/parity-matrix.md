@@ -41,6 +41,8 @@ how a request's caller is built ([[viewer-layer]]); the route policy table ([[ad
 how the test suites are run in general ([[parity-harness]], [[backend-integration-tests]]); what a copy
 recipient may do ([[copy-recipients]]).
 
+See also [[copy-reach]] for what a copy recipient sees at each copy reach; [[custom-field-rules]] for the staff-only, locked-once-resolved and required-to-resolve field rules.
+
 ## Concepts
 
 - **Caller**: one column of the matrix: a credential of a given kind, persona and scope set. [[glossary#Persona]]

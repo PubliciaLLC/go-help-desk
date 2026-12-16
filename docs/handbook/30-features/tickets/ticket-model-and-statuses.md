@@ -64,6 +64,8 @@ Out:
 - Category, type and item: [[cti-classification]]. Reply and description text formats: [[text-formatting]].
 - SLA fields and pause: [[sla-tracking]]. Attachments: [[attachment-upload-and-storage]] and [[attachment-download-only]].
 
+See also [[custom-field-rules]] for the staff-only, locked-once-resolved and required-to-resolve field rules.
+
 ## Concepts
 
 - **Ticket**: the record, see [[glossary#Ticket]].

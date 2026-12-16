@@ -71,6 +71,8 @@ API keys ([[api-keys]]); OAuth clients ([[oauth-clients-and-service-users]]); MC
 revocation when an owner changes ([[credential-lifecycle]]); scopes on the API
 ([[auth-methods-and-scopes]]).
 
+See also [[sso-shared-signin]] for the account-link rule, refusal codes and re-authentication check that SAML and OIDC share; [[saml-admin-relink]] for the administrator relink of a new SAML NameID; [[sso-mfa-profiles]] for how single sign-on authentication claims are read as a second factor.
+
 ## Concepts
 
 - **Session**: a row in Postgres named by an opaque id in an HttpOnly cookie.

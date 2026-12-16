@@ -24,6 +24,8 @@ This folder holds the React components that more than one page uses, and the tic
 
 A component that needs data reads or writes the server through the functions of `frontend/src/api` ([[fe-api]]) and keeps its own view state (a draft, an open panel). `ReauthDialog` is mounted once at the root and is driven by a module-level object, `reauth`, not by props: it answers the API client's step-up question (rules 14 and 15).
 
+See also [[admin-hubs]] for the admin hub links and tab bar; [[custom-field-rules]] for the staff-only, locked-once-resolved and required-to-resolve field rules.
+
 ## Counts
 
 At the code commit `075d1109ff3de6c45ec3cac99f62bed492af42ca` the folder has 196 files: 91 that are not tests and 105 `.test.ts` or `.test.tsx` files. Counted with `git ls-tree -r --name-only` on that commit, a file counting as a test when its name matches `.test.ts` or `.test.tsx`.

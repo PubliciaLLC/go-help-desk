@@ -60,6 +60,8 @@ the password step ([[local-auth-and-passwords]]); the session the factor step ru
 restricted session, the cleanup gate and `POST /me/sessions/end-unverified` ([[sessions-and-jwt]]);
 the fresh-proof window that enrolment asks for ([[fresh-proof-reauth]]).
 
+See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID; [[sso-mfa-profiles]] for how single sign-on authentication claims are read as a second factor.
+
 ## Concepts
 
 - **Second factor**: a TOTP authenticator or a registered passkey. Either one passes the factor step, except for a role that must use a passkey ([[passkey-required-roles]]).

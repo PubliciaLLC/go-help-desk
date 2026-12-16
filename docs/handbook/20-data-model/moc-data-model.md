@@ -36,6 +36,7 @@ Start with the three spine notes, then the group notes in any order.
 - [[data-instance-and-misc]]: Instance-wide tables and small per-feature tables: `settings`, `instance_secrets`, `site_icon`, `site_icon_files`, `rate_limit_counters`, `plugins`, `canned_responses`, `guest_access_tokens`, `secret_key_check`.
 - [[settings-keys]]: Every key in the `settings` table: type, default, who may set it, which page, which chapter.
 - [[search-and-indexes]]: Full-text search columns, the reply search index, filter indexes, and the map from sqlc query file to tables.
+- [[email-case]]: Every address is stored lower case and unique ignoring case over every account; migration 000090, the live-twin refusal before the migrator, `server email-twins`, and every door that takes an address.
 
 ## Table-to-group assignment
 
