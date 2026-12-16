@@ -293,4 +293,8 @@ Keys by row count in `rest.golden`: 61 keys have exactly 137 rows (all `GET`) an
 
 > [!question] DESIGN.md says `Exceptions` has 63 entries. The code's `Exceptions` has 94 (Counts; see also the same question in [[capability-table]]). This note states the code's figure. (spec: DESIGN.md, section "The capability table and the parity matrix (1.3.0)") (src: backend/internal/domain/capability/exceptions.go#Exceptions)
 
-The caller count (53), the credential kinds (15) and the canaries (14, none a reputation verdict, Rule 17) agree between DESIGN.md, the test comments and the code.
+> [!question] DESIGN.md says: "`rest.golden` (33,768 rows over 267 route keys)". The golden at `075d1109ff3de6c45ec3cac99f62bed492af42ca` has 34,064 rows over 271 route keys (Counts). This note states the code's figure. (spec: DESIGN.md, section "The capability table and the parity matrix (1.3.0)") (src: backend/internal/server/testdata/parity/rest.golden)
+
+> [!question] DESIGN.md says: "the REST rows of the five connection callers are the base's (1,300)". The golden has 1,325 such rows in the base profile (Counts; the 30 `sso_on` rows agree with DESIGN). This note states the code's figure. (spec: DESIGN.md, section "The capability table and the parity matrix (1.3.0)") (src: backend/internal/server/testdata/parity/rest.golden)
+
+The caller count (53) agrees between DESIGN.md, the test comment and the code. DESIGN.md does not count the credential kinds or the canaries; the code has 15 kinds and 14 canaries, none a reputation verdict (Rule 17).
