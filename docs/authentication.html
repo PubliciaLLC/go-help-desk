@@ -185,7 +185,7 @@
 <img src="../screenshots/21-verify-email.png" alt="The Finish creating your account page: the email address is shown, with Display name, Password and Confirm password fields for the new account" width="2880" height="1800" loading="lazy" style="width:100%;height:auto;border:1px solid var(--border);border-radius:8px;" />
 
 <h3>Password requirements</h3>
-<p>A password must be at least 8 characters and at most 72 bytes. There is no other complexity rule. Users change their own password on the <em>Your account</em> page, which asks for the current password first; a wrong one is shown inline and the person stays signed in. Through the API, <code>PATCH /api/v1/me/password</code> needs <code>current_password</code> and <code>new_password</code> (the old field name <code>password</code> is still read for the new one) and refuses a missing or wrong current password with <code>400 invalid_current_password</code> (a new password that is itself invalid is checked first, with <code>400 bad_request</code>). An administrator can set a new password for a user under <em>Admin → People → Users → [user] → Reset password</em>, which is shown only for accounts that have a password.</p>
+<p>A password must be 8 to 72 bytes long (8 to 72 characters when they are plain ASCII). There is no other complexity rule. Users change their own password on the <em>Your account</em> page, which asks for the current password first; a wrong one is shown inline and the person stays signed in. Through the API, <code>PATCH /api/v1/me/password</code> needs <code>current_password</code> and <code>new_password</code> (the old field name <code>password</code> is still read for the new one) and refuses a missing or wrong current password with <code>400 invalid_current_password</code> (a new password that is itself invalid is checked first, with <code>400 bad_request</code>). An administrator can set a new password for a user under <em>Admin → People → Users → [user] → Reset password</em>, which is shown only for accounts that have a password.</p>
 
 <p>Repeated wrong passwords for one address are throttled: after <code>AUTH_RATE_LIMIT_PER_MINUTE</code> failures in a minute (10 by default), further attempts get <code>429</code>. Wrong current-password guesses on the change-password route are throttled the same way, per account, against a separate counter; the correct password always works.</p>
 
@@ -468,7 +468,7 @@
   <div class="details-body">
     <p>Sign-in was tested against Keycloak 26.8.2. Importing this help desk's SP metadata into Keycloak (<em>Import client</em>) did not give a working client on its own: two settings had to be changed in Keycloak, and the person needs attribute mappers. Keycloak's labels can differ between versions.</p>
     <ol>
-      <li>Register the client from <code>&lt;BASE_URL&gt;/api/v1/auth/saml/metadata</code> with <em>Import client</em>, or by hand with the Entity ID and ACS URL shown on the page.</li>
+      <li>Register the client from <code>&lt;BASE_URL&gt;/api/v1/auth/saml/metadata</code> with <em>Import client</em>, or by hand with the Entity ID and ACS URL shown on the page. The address serves metadata only after the first <em>Save SAML config</em>; before that it answers <code>503 saml_not_configured</code>.</li>
       <li>Turn off <em>Client signature required</em>. The import turns it on although the SP metadata says requests are not signed, and every sign-in then stops at Keycloak's "Invalid requester" page.</li>
       <li>Turn off <em>Encrypt assertions</em>, or change the client's encryption to the block cipher AES-256-CBC (<code>AES_256_CBC</code>), the key algorithm RSA-OAEP-MGF1P and the digest SHA-1. Keycloak 26 encrypts with AES-GCM by default, which the help desk cannot decrypt: the sign-in is then refused. See <a href="#auth-saml-limits">What works, and what does not</a>.</li>
       <li>Add three mappers of the type <em>User Property</em>: the user property <code>email</code> to the SAML attribute <code>email</code>, <code>firstName</code> to <code>givenName</code> and <code>lastName</code> to <code>sn</code>. Keycloak sends none of them by default. Without them the first sign-in is refused (<code>invalid_email</code>), because the persistent NameID Keycloak sends is not an address. The <code>Role</code> list mapper that is on by default is harmless.</li>
@@ -623,7 +623,7 @@
 <p>A person copied on a ticket who has no account gets a link of their own. It is the same kind of credential as a guest link: stored as a hash, and its email carries no ticket text. What differs:</p>
 <ul>
   <li><strong>It is per person.</strong> A mail to the guest never replaces a copy's link, and the other way round. A copy's link lasts at most 30 days and is replaced each time that copy is mailed while the ticket is open.</li>
-  <li><strong>It can read the ticket and reply</strong> (20 replies an hour for each copy). It can attach files only while <em>Allow file uploads from copy recipients</em> (<em>Admin → System → General → Tickets</em>) is on; that is a separate switch from <em>Guests may attach files</em>, and it is off by default.</li>
+  <li><strong>It can read the ticket, and usually reply</strong> (20 replies an hour for each copy). A copy that staff added without ticking <em>Can reply</em> is <em>Read only</em>: it can read, and can neither reply nor attach. A copy that can reply can attach files only while <em>Allow file uploads from copy recipients</em> (<em>Admin → System → General → Tickets</em>) is on; that is a separate switch from <em>Guests may attach files</em>, and it is off by default. A copy's link cannot list or download attachments.</li>
   <li><strong>It can do less than a guest's link.</strong> It cannot add copies, remove anyone but its own holder (<em>Remove me</em>) or open a follow-up.</li>
   <li><strong>It stops working</strong> when the copy is removed, when the copy's address becomes an account, and while <em>Allow copy recipients on tickets</em> is off. A copy is linked to an account only when that account proves the address: a verified signup, a completed password reset, or a SAML or OIDC sign-in.</li>
   <li>A copy who lost the link asks for a new one on <code>/track</code> with the tracking number and their own address.</li>
@@ -711,7 +711,7 @@
   <tbody>
     <tr><td>Who has one</td><td>Administrators, and staff when allowed. Copied by hand, shown once</td><td>Created by an administrator</td><td>Any person, for themselves, approved in the browser</td></tr>
     <tr><td>Acts as</td><td>Its owner</td><td>A service user</td><td>The person who approved it</td></tr>
-    <tr><td>Lifetime</td><td>Up to the limit you set</td><td>Short-lived tokens</td><td>90 days; the token lasts 1 hour and is refreshed</td></tr>
+    <tr><td>Lifetime</td><td>Up to the limit you set</td><td>Short-lived tokens</td><td>90 days at most; the token lasts 1 hour and is refreshed; a connection not used for 30 days ends</td></tr>
     <tr><td>Works on</td><td>REST and MCP</td><td>REST and MCP</td><td>MCP only</td></tr>
   </tbody>
 </table>
