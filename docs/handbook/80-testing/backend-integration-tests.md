@@ -97,7 +97,7 @@ How a test finds its database:
    `internal/database/outboxstore/split_retry_test.go`; `internal/server/reporter_limits_test.go` and
    `internal/server/handler_ccs_refusals_test.go` (the copy-recipient refusal table, see [[copy-recipients]]);
    `cmd/server/resetfactors_test.go`, `cmd/server/secrets_key_test.go` and `cmd/server/emailtwins_test.go` (the `email-twins` command, see [[pkg-cmd-server]]); and `internal/testutil/migrationcheck_test.go`.
-   `cmd/server/emailtwins_fix_test.go` (the `rename` and `retire` subcommands) does not call `dbenv.URL(t)` itself: it builds its database with `emailTwinsFixture`, defined in `emailtwins_test.go`, at schema 21 and at schema 89.
+   `cmd/server/emailtwins_fix_test.go` (the `rename` and `retire` subcommands) does not call `dbenv.URL(t)` itself: it builds its database with `emailTwinsFixture`, defined in `emailtwins_test.go`, at schema 21 and at schema 89 (and `TestEmailTwinsFix_RefuseEverythingAt90` at schema 90).
    `TestCCAdd_RefusalsOverHTTP` calls `dbenv.URL(t)` and discards the value before it builds its table of rows.
    (src: backend/internal/testutil/dbenv/dbenv.go#URL) (test: backend/internal/server/handler_ccs_refusals_test.go#TestCCAdd_RefusalsOverHTTP)
 

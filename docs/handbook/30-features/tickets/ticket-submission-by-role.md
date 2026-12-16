@@ -196,7 +196,7 @@ A guest create follows a different path. It does not call the create door. It ch
 | POST | `/api/v1/guest/tickets` | `guestCreateTicket` | Capability `ticket.create`, guest cell: open only while guest submission is on. Otherwise 404. |
 | GET | `/api/v1/tickets/fields` | `resolveFieldsForCTI` | Capability `FieldsForm` for each role, as Rule 18 says what each role is offered. |
 | GET | `/api/v1/guest/fields` | `guestListFields` | Guest form only; 404 while guest submission is off. |
-| GET | `/api/v1/users/lookup` | `lookupUsers` | Staff and administrators in a signed-in session only. A key is refused with `session_required` (src: backend/internal/middleware/auth.go#DenyMachineCredentials). Needs at least two characters in `q`; at most ten results. |
+| GET | `/api/v1/users/lookup` | `lookupUsers` | Staff and administrators in a signed-in session only. A key is refused with `session_required`, and so is an OAuth client whose service user is staff; an OAuth client whose service user is a `user` gets `forbidden`, because the role check runs first (src: backend/internal/middleware/auth.go#DenyMachineCredentials). Needs at least two characters in `q`; at most ten results. |
 
 ### MCP tools
 

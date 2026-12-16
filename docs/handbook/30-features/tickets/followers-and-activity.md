@@ -59,7 +59,7 @@ Out: the audit log's own schema, retention and admin-wide view, which are in [[a
 
 ## Rules
 
-1. Only a person may follow, unfollow, add a follower or remove one: the four write routes sit behind `DenyMachineCredentials`, so an API key, an administrator's API key and an OAuth client get `403 session_required`. (src: backend/internal/server/routes.go#Server.ticketRouter) (spec: DESIGN.md, section "Ticket Followers") (test: backend/internal/server/handler_followers_test.go#TestFollow_PeopleOnly)
+1. Only a person may follow, unfollow, add a follower or remove one: the four write routes sit behind `DenyMachineCredentials`, so an API key that holds `tickets:write` (a key without it gets `403 insufficient_scope` from the group's scope check first) and an OAuth client whose service user is staff get `403 session_required`. The role check `RequireRole(admin, staff)` runs before `DenyMachineCredentials`, so an OAuth client whose service user is a `user` gets `403 forbidden`. The test pins `session_required` for the key and a bare `403` for the administrator's key and the client. (src: backend/internal/server/routes.go#Server.ticketRouter) (spec: DESIGN.md, section "Ticket Followers") (test: backend/internal/server/handler_followers_test.go#TestFollow_PeopleOnly)
 2. The domain refuses a non-person too. `Service.setFollowing` returns `ErrForbidden` for a nil actor, and for a follow (or a change of someone else's follow) whose actor is not an active, non-service staff or admin account. (src: backend/internal/domain/ticket/followers.go#Service.setFollowing) (src: backend/internal/database/ticketstore/ticketstore.go#Store.IsAssignableUser) (test: backend/internal/domain/ticket/followers_test.go#TestFollow_PeopleOnly) (test: backend/internal/server/handler_followers_test.go#TestFollow_PeopleOnly)
 3. A requester has no follower routes. The follower routes sit in a group that requires the role admin or staff, so a requester gets `403 forbidden` on follow, unfollow and the list. (src: backend/internal/server/routes.go#Server.ticketRouter) (test: backend/internal/server/handler_followers_test.go#TestFollow_ARequesterCannotFollowOrSeeTheFollowers)
 4. A follow of the caller's own ticket is `PUT /follow`, and an unfollow is `DELETE /follow`. Both answer `204`, and both are idempotent. (src: backend/internal/server/handler_followers.go#Server.handleFollowTicket) (src: backend/internal/server/handler_followers.go#Server.handleUnfollowTicket) (test: backend/internal/server/handler_followers_test.go#TestFollow_StaffAndAdminCanFollowAndUnfollow)
@@ -140,7 +140,7 @@ Caption: an add of another person's follow, in the order the handler and the dom
 
 | Method | Path | OpenAPI operationId | Who may call (capability row and cell) |
 |---|---|---|---|
-| PUT | `/api/v1/tickets/{id}/follow` | `followTicket` | Staff and administrator, in a session. Machine credentials get `403 session_required`. |
+| PUT | `/api/v1/tickets/{id}/follow` | `followTicket` | Staff and administrator, in a session. A machine credential that passes the scope check gets `403 session_required`; an OAuth client whose service user is a `user` gets `403 forbidden`. |
 | DELETE | `/api/v1/tickets/{id}/follow` | `unfollowTicket` | Same as PUT. |
 | GET | `/api/v1/tickets/{id}/followers` | `listTicketFollowers` | Staff and administrator. A machine credential with `tickets:read` may call it. A requester gets `403`. |
 | PUT | `/api/v1/tickets/{id}/followers/{userId}` | `addTicketFollower` | Staff and administrator, in a session. |
@@ -153,7 +153,7 @@ Answers and codes, from the handlers and the OpenAPI operations:
 - `200` with a JSON array on the list and the feed.
 - `400 bad_request` when `userId` is not a UUID (`followerUserID`).
 - `403 forbidden` for a requester, and for a domain refusal (`ticket.ErrForbidden`).
-- `403 session_required` for a machine credential on a write.
+- `403 session_required` for a machine credential on a write (`403 insufficient_scope` for a key without `tickets:write`, `403 forbidden` for an OAuth client whose service user is a `user`).
 - `404 not_found` for a ticket the caller cannot see, from `requireTicketAccess`.
 - `422 follower_not_eligible` (`ticket.ErrFollowerNotEligible`, mapped in `handleError`).
 - `422 follower_cannot_view_ticket` (written by the handler).
