@@ -228,7 +228,7 @@
 </ul>
 
 <h3 id="auth-own-factor-changes">Replacing or removing your own second step</h3>
-<p>Changing or removing a factor you already hold ends the sessions that relied on it, so that a session which only knew the old factor cannot carry on. These changes are made on <em>Your account</em> in a signed-in browser. An API key, an OAuth client or a connected app is refused (<code>403 session_required</code>).</p>
+<p>Changing or removing a factor you already hold ends the sessions that relied on it, so that a session which only knew the old factor cannot carry on. These changes are made on <em>Your account</em> in a signed-in browser. An API key or an OAuth client is refused (<code>403 session_required</code>, whatever its scopes). A connected app's token is accepted on the MCP routes only, so on these routes it counts as no credential (<code>401 unauthorized</code>).</p>
 <ul>
   <li><strong>Replace authenticator app.</strong> Scan the new code, enter the six-digit code and click <em>Finish replacing</em>. The page says "The new app replaces this one. Sessions that signed in with your old app are signed out." Those sessions end, and so does every other session that no longer proves a factor the account holds. Single sign-on sessions stay, and the session you replace it from keeps its access. The form also offers <em>Sign out my other sessions</em>, unticked: ticked, it ends every other session, including those that used only a password.</li>
   <li><strong>Remove a passkey.</strong> The <em>Remove this passkey?</em> dialog says that other sessions that signed in with it are signed out. Those sessions end, and so does every other session that no longer proves a factor the account holds. Single sign-on sessions stay. The dialog has the same unticked <em>Sign out my other sessions</em> box and, while you hold connected apps, <em>Also disconnect connected apps</em>.</li>
@@ -314,7 +314,7 @@
 </ul>
 
 <h3>Second factors in the API</h3>
-<p>For a programmatic sign-in, submit the code to <code>POST /api/v1/auth/local/mfa/verify</code> after a successful password sign-in, or complete a passkey with <code>POST /api/v1/auth/local/passkey/start</code> and <code>/finish</code>. API keys and OAuth clients are refused on these routes. See the <a href="api-reference.html">API Reference</a>.</p>
+<p>For a programmatic sign-in, submit the code to <code>POST /api/v1/auth/local/mfa/verify</code> after a successful password sign-in, or complete a passkey with <code>POST /api/v1/auth/local/passkey/start</code> and <code>/finish</code>. These routes are session only: an API key or OAuth client is refused with <code>403 session_required</code>, whatever its scopes. See the <a href="api-reference.html">API Reference</a>.</p>
 
 
 <h2 id="auth-reauth">Confirm it's you</h2>
@@ -338,7 +338,7 @@
 <ul>
   <li><strong>Scripts that sign in with a cookie jar and run longer than 15 minutes</strong> call <code>POST /api/v1/me/reauth</code> with <code>{"password": "…"}</code> first. It answers <code>204</code> and refreshes the proof. A wrong password is <code>400 invalid_current_password</code> and counts against the same budget as a wrong password on the change-password route. An account with no password gets <code>409 no_password</code>; one that may not sign in with a password gets <code>403 password_not_allowed</code>. A script that uses an API key is never asked: a key cannot reach these routes at all.</li>
   <li><strong>Single sign-on accounts.</strong> Confirming through the identity provider needs the provider to report when it last authenticated the person (<code>auth_time</code> for OIDC, <code>AuthnInstant</code> for SAML) and to honour a request to ask again (<code>prompt=login</code>, <code>ForceAuthn</code>). An OIDC sign-in whose ID token has no <code>auth_time</code> carries no proof at all: add the claim at your provider, or have administrators add an authenticator app or a passkey. Keycloak honoured the SAML request to ask again in testing. Whether Microsoft Entra ID and Google send <code>auth_time</code> and honour <code>prompt=login</code> has not been verified: check your provider before relying on single sign-on for these actions. An account that signs in only through a provider has no non-interactive way to confirm, so use a local administrator account for scripted administration.</li>
-  <li><strong>If nobody can confirm,</strong> another administrator can act, or the person who runs the server runs <code>docker compose exec app /app/server unlock &lt;email&gt;</code>, which gives the account a one-time password that signs in and proves it.</li>
+  <li><strong>If nobody can confirm,</strong> another administrator can act, or the person who runs the server runs <code>docker compose exec app /app/server unlock &lt;email&gt;</code>, which gives the account a temporary password that signs in and proves it.</li>
 </ul>
 <p>Sessions that were open before the upgrade to 1.3.0 carry no proof, so they are asked once, the first time they reach one of these actions.</p>
 
@@ -649,7 +649,7 @@
 <p>Guest notification email carries no ticket content, only the tracking number and the link.</p>
 
 <div class="callout callout-note">
-  <p><strong>Choosing a guest position needs a signed-in administrator.</strong> Like the MFA, SSO and registration settings, <code>guest_submission_enabled</code> cannot be changed by an API key or OAuth client: they get <code>403</code> (<code>insufficient_scope</code>, because <code>settings:write</code> is no longer offered; a credential that still holds that scope gets <code>session_required</code>). A value that is not a boolean is refused.</p>
+  <p><strong>Choosing a guest position needs a signed-in administrator.</strong> Like the MFA, SSO and registration settings, <code>guest_submission_enabled</code> cannot be changed by an API key or OAuth client. No key can be issued <code>settings:write</code>, so every API key gets <code>403 insufficient_scope</code> (an administrator's key) or <code>403 forbidden</code> (a staff member's key), and an OAuth client gets <code>403 forbidden</code>. Neither is a way in. A value that is not a boolean is refused.</p>
 </div>
 
 

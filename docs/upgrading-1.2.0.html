@@ -182,7 +182,7 @@
 
 <h2 id="settings">Changing authentication settings now requires a signed-in administrator</h2>
 
-<p>SAML, OIDC, MFA and signup settings can no longer be changed by an API key or OAuth client, whatever scopes it holds. The response is <code>403 session_required</code>.</p>
+<p>SAML, OIDC, MFA and signup settings can no longer be changed by an API key or OAuth client, whatever scopes it holds. In 1.2.0 the response is <code>403 session_required</code>. From 1.3.0 an administrator's key gets <code>403 insufficient_scope</code>, because no key can be issued <code>settings:write</code>, and an OAuth client or a staff member's key gets <code>403 forbidden</code>.</p>
 
 <p>The reason is that each of those settings is a route to a session: repoint the identity provider, or switch on open registration, and an attacker signs in as somebody. A machine credential should not be able to do that, and until 1.2.0 it could.</p>
 

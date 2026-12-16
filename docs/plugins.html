@@ -143,7 +143,7 @@
     <tr>
       <td><code>POST /api/v1/admin/plugins</code></td>
       <td>501</td>
-      <td><code>not_implemented</code>, with the message "WASM plugin upload not yet implemented". Installing is for a signed-in administrator only. An API key or an OAuth client cannot install a plugin: a key that carries <code>plugins:write</code> is answered <code>403 session_required</code> instead of reaching the 501.</td>
+      <td><code>not_implemented</code>, with the message "WASM plugin upload not yet implemented". Installing is for a signed-in administrator only. An API key or an OAuth client cannot install a plugin: an administrator's key that carries <code>plugins:write</code> is answered <code>403 session_required</code> instead of reaching the 501, one without it <code>403 insufficient_scope</code>, and a staff member's key or an OAuth client <code>403 forbidden</code>.</td>
     </tr>
     <tr>
       <td><code>PATCH /api/v1/admin/plugins/{id}</code></td>
