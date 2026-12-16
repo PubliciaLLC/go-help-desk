@@ -39,7 +39,7 @@ This note also describes the layering guard that keeps the arrangement honest: `
 | `ratelimit.Taken` | type alias | `type Taken = attempt.Taken`. The limiter returns the very type the domain reads, so no conversion is written anywhere. (src: backend/internal/ratelimit/ratelimit.go#Taken) |
 | `ticket.CCBudget` | interface | The two calls the copy-recipient writes make on a budget: `TakeWithLimit(ctx, key, limit) (attempt.Taken, error)` and `Refund(ctx, key, window time.Time) error`. A `*ratelimit.Limiter` satisfies it. (src: backend/internal/domain/ticket/cc_service.go#CCBudget) |
 | `ticket.CCDeps` | struct | Holds four `CCBudget` fields (`Hourly`, `Daily`, `Staff`, `GuestDay`). The server fills them with limiters; a budget left unset is a nil interface, which means "no budget". (src: backend/internal/domain/ticket/cc_service.go#CCDeps) |
-| `takeCCUnit`, `refundCCUnit` | funcs | Spend one unit of a budget (a nil budget allows everything) and give one back. They are the only domain code that reads an `attempt.Taken`. (src: backend/internal/domain/ticket/cc_service.go#takeCCUnit) (src: backend/internal/domain/ticket/cc_service.go#refundCCUnit) |
+| `takeCCUnit`, `refundCCUnit` | funcs | Spend one unit of a budget (a nil budget allows everything) and give one back. They and their callers in `cc_service.go` (`takeCCUnits`, `Service.planCopies`) are the only domain code that reads an `attempt.Taken`. (src: backend/internal/domain/ticket/cc_service.go#takeCCUnit) (src: backend/internal/domain/ticket/cc_service.go#refundCCUnit) |
 
 ### Behaviour the code states
 
@@ -91,4 +91,4 @@ This note also describes the layering guard that keeps the arrangement honest: `
 
 ## Open questions
 
-> [!question] [[layering-and-dependencies]] (rules 14 and 18, written at an earlier commit) says `domain/ticket` imports `internal/ratelimit` and `domain/admin` imports `internal/antivirus`. At the pinned commit neither is true and the guard test pins that. That note and [[pkg-ratelimit]] still describe the earlier state; they are listed for update in the consolidation step. (test: backend/internal/domain/layering_test.go#TestLayering_DomainImportsNothingOutward)
+None.
