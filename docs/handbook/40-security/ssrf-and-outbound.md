@@ -113,7 +113,7 @@ See also [[sso-shared-signin]] for the account-link rule, refusal codes and re-a
    fails or does not finish within 10 seconds, or any resolved address that is internal
    (by rule 3). It dials nothing. Unlike the dialer, it accepts a name that resolves to
    no address. `ValidateURLContext` is the same check with the lookup tied to the
-   caller's context; no non-test code calls it. (src: backend/internal/safehttp/safehttp.go#ValidateURL) (src: backend/internal/safehttp/safehttp.go#ValidateURLContext) (src: backend/internal/safehttp/safehttp.go#validateLookupTimeout) (test: backend/internal/safehttp/safehttp_test.go#TestValidateURL) (test: backend/internal/safehttp/safehttp_ranges_test.go#TestValidateURL_RefusesLiteralSpellings) (test: backend/internal/safehttp/safehttp_test.go#TestValidateURLContext_ALookupFollowsTheContext)
+   caller's context; `ValidateURL` is its only non-test caller. (src: backend/internal/safehttp/safehttp.go#ValidateURL) (src: backend/internal/safehttp/safehttp.go#ValidateURLContext) (src: backend/internal/safehttp/safehttp.go#validateLookupTimeout) (test: backend/internal/safehttp/safehttp_test.go#TestValidateURL) (test: backend/internal/safehttp/safehttp_ranges_test.go#TestValidateURL_RefusesLiteralSpellings) (test: backend/internal/safehttp/safehttp_test.go#TestValidateURLContext_ALookupFollowsTheContext)
 6. Outbound ports are not restricted by the guard or by `ValidateURL`. (src: backend/internal/safehttp/safehttp.go#ValidateURLContext) (spec: DESIGN.md, section "Other protections")
 
 ### Webhooks: the guarded caller
