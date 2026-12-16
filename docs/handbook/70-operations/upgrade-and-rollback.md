@@ -186,7 +186,7 @@ sequenceDiagram
     participant App as server start (run)
     participant Mig as MigrateReport
     participant DB as Postgres
-    Op->>App: docker compose up -d (1.3.0 image)
+    Op->>App: docker compose up -d (the 1.3.0 image, tag 1.3.0-beta until GA)
     App->>App: derive at-rest key from SESSION_SECRET
     alt SESSION_SECRET under 32 bytes
         App-->>Op: refuse, database untouched

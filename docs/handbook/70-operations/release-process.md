@@ -16,6 +16,7 @@ code_sources:
   - docker/docker-compose.yml
   - docker/docker-compose.build.yml
   - docker/.env.example
+  - backend/internal/config/compose_env_test.go
 design_sections: []
 migrations: []
 openapi_tags: []
@@ -79,9 +80,10 @@ Not applicable: a release writes no database rows.
 19. `ci.yml` fetches the release tags with `git fetch --no-tags --depth=1 origin "+refs/tags/v*:refs/tags/v*"` in the `backend` job and in the `coverage` job, because `actions/checkout` fetches no tags and the test would skip. (src: .github/workflows/ci.yml:142) (src: .github/workflows/ci.yml:341)
 20. `TestVersion_IsNotAPlaceholder` fails when `version.Version` contains `dev` or equals `0.0.0`. (test: backend/internal/version/version_test.go#TestVersion_IsNotAPlaceholder)
 21. A new version number appears as a literal in four more files, and nothing derives them from `version.Version`. `docs/api/openapi.yaml` has `info.version`, and `TestOpenAPISpec_FrameMatchesCode` fails when it differs from `version.Version`. (test: backend/internal/server/openapi_spec_test.go#TestOpenAPISpec_FrameMatchesCode)
-22. The other three files are `docker/docker-compose.yml`, `docker/docker-compose.build.yml` and `docker/.env.example`. The default `${GHD_VERSION:-1.3.0}` is on two lines of `docker/docker-compose.yml` (the `attachments-init` and `app` services) and one line of `docker/docker-compose.build.yml`, and `docker/.env.example` names `1.3.0` in a comment and in the commented line `#GHD_VERSION=1.3.0`. No test compares the Compose default tag, or the `.env.example` text, with `version.Version`; `compose_env_test.go` lists `GHD_VERSION` among the Compose-only variables and checks nothing about its value. (src: docker/docker-compose.yml:88) (src: docker/docker-compose.yml:128) (src: docker/docker-compose.build.yml:19) (src: docker/.env.example#"#GHD_VERSION=1.3.0")
+22. The other three files are `docker/docker-compose.yml`, `docker/docker-compose.build.yml` and `docker/.env.example`. The default `${GHD_VERSION:-1.3.0-beta}` is on two lines of `docker/docker-compose.yml` (the `attachments-init` and `app` services) and one line of `docker/docker-compose.build.yml`, and `docker/.env.example` names the default in a comment and in the commented line `#GHD_VERSION=1.3.0-beta`. The default is the beta tag while 1.3.0 is a pre-release, because the workflow publishes only `1.3.0-beta` for a beta tag. No test compares it with `version.Version`, which already reads `1.3.0`; `TestComposeDefaultImageTag` pins the literal on all three lines and in `.env.example`, so it fails until they agree. (in `backend/internal/config/compose_env_test.go`, added after this note's `verified_at`) (src: docker/docker-compose.yml:88) (src: docker/docker-compose.yml:128) (src: docker/docker-compose.build.yml:19) (src: docker/.env.example#"Not for running an instance on")
+23. GA checklist, before tagging `v1.3.0`: flip the Compose default to the GA tag. Change `${GHD_VERSION:-1.3.0-beta}` to `${GHD_VERSION:-1.3.0}` on the three lines, the `#GHD_VERSION=` example and its comment in `docker/.env.example`, and `composeDefaultTag` in `compose_env_test.go`, in the same change. Nothing automatic does this, and a default left on the beta tag keeps new installs on the beta after the release. (in `backend/internal/config/compose_env_test.go`, added after this note's `verified_at`) (src: docker/docker-compose.yml:88) (src: docker/docker-compose.yml:128) (src: docker/docker-compose.build.yml:19)
 
-> [!question] No test pins this.
+> [!question] No test pins the flip itself: a default left on `1.3.0-beta` after GA passes `TestComposeDefaultImageTag` as long as the constant is left alone too.
 
 ## Edge cases
 
