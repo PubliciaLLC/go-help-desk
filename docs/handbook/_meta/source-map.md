@@ -203,12 +203,12 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/domain/auth/ssofactor.go` | [[oidc]], [[saml]] |
 | `backend/internal/domain/cannedresponse/**` | [[canned-responses]], [[data-instance-and-misc]], [[pkg-cannedresponse]] |
 | `backend/internal/domain/capability/**` | [[adr-0015-capability-table]], [[capability-table]], [[pkg-capability]] |
-| `backend/internal/domain/capability/capability.go` | [[adr-0014-fail-closed-defaults]], [[parity-harness]], [[personas-and-roles]], [[threat-model]], [[viewer-layer]] |
+| `backend/internal/domain/capability/capability.go` | [[adr-0014-fail-closed-defaults]], [[copy-recipients]], [[parity-harness]], [[personas-and-roles]], [[threat-model]], [[viewer-layer]] |
 | `backend/internal/domain/capability/caps.go` | [[copy-recipients]], [[follow-ups-and-linked-tickets]], [[parity-harness]], [[ticket-model-and-statuses]], [[ticket-submission-by-role]] |
 | `backend/internal/domain/capability/exceptions.go` | [[copy-recipients]], [[parity-harness]] |
 | `backend/internal/domain/capability/gates.go` | [[copy-recipients]], [[parity-harness]] |
 | `backend/internal/domain/capability/routes.go` | [[copy-recipients]], [[parity-harness]], [[route-map]] |
-| `backend/internal/domain/capability/table.go` | [[mcp-server]], [[mcp-tools]], [[parity-harness]], [[ticket-submission-by-role]] |
+| `backend/internal/domain/capability/table.go` | [[copy-recipients]], [[mcp-server]], [[mcp-tools]], [[parity-harness]], [[ticket-submission-by-role]] |
 | `backend/internal/domain/capability/tools.go` | [[adr-0020-mcp-mirrors-the-person]], [[auth-methods-and-scopes]], [[follow-ups-and-linked-tickets]], [[mcp-server]], [[mcp-tools]], [[parity-harness]], [[product-and-scope]], [[ticket-model-and-statuses]] |
 | `backend/internal/domain/capability/twins.go` | [[mcp-server]], [[mcp-tools]], [[parity-harness]] |
 | `backend/internal/domain/catalogue/**` | [[cti-classification]], [[pkg-catalogue]] |
@@ -285,7 +285,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/domain/user/totp.go` | [[mfa-totp]], [[secrets-and-crypto]] |
 | `backend/internal/domain/user/user.go` | [[adr-0007-security-epoch]], [[appearance-dark-mode]], [[local-auth-and-passwords]], [[notifications-and-email]], [[oauth-clients-and-service-users]], [[personas-and-roles]], [[ticket-submission-by-role]], [[users-and-user-management]] |
 | `backend/internal/domain/viewer/**` | [[groups-and-scope]], [[pkg-viewer]] |
-| `backend/internal/domain/viewer/viewer.go` | [[adr-0013-viewer-layer]], [[adr-0014-fail-closed-defaults]], [[personas-and-roles]], [[requester-view-and-visibility]], [[threat-model]], [[viewer-layer]] |
+| `backend/internal/domain/viewer/viewer.go` | [[adr-0013-viewer-layer]], [[adr-0014-fail-closed-defaults]], [[copy-recipients]], [[personas-and-roles]], [[requester-view-and-visibility]], [[threat-model]], [[viewer-layer]] |
 | `backend/internal/domain/webauthn/**` | [[passkeys]], [[pkg-webauthn]] |
 | `backend/internal/domain/webauthn/service.go` | [[layering-and-dependencies]] |
 | `backend/internal/mcp/**` | [[pkg-mcp]] |
