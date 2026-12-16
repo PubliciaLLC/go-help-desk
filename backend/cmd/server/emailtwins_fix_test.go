@@ -13,8 +13,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/sessionstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/ticketstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/txrunner"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 )
 
 // The schemas the fix commands are tested at. 22 is what a 1.2 install holds
@@ -90,7 +96,7 @@ func seedGrant(t *testing.T, db *sql.DB, user uuid.UUID) {
 func seedTickets(t *testing.T, db *sql.DB, assignee, reporter uuid.UUID) (open, resolved uuid.UUID) {
 	t.Helper()
 	cat := uuid.New()
-	_, err := db.Exec(`INSERT INTO categories (id, name) VALUES ($1, 'c')`, cat)
+	_, err := db.Exec(`INSERT INTO categories (id, name) VALUES ($1, $2)`, cat, cat.String())
 	require.NoError(t, err)
 	// A later schema holds more not-null columns, none with a default; the
 	// application always writes them.
@@ -108,6 +114,51 @@ func seedTickets(t *testing.T, db *sql.DB, assignee, reporter uuid.UUID) (open, 
 		return id
 	}
 	return mk(false), mk(true)
+}
+
+// seedFollower makes user follow ticket, on a schema that has followers (an
+// assignee follows the ticket they were given).
+func seedFollower(t *testing.T, db *sql.DB, ticket, user uuid.UUID) {
+	t.Helper()
+	if !hasTable(t, db, "ticket_followers") {
+		return
+	}
+	_, err := db.Exec(`INSERT INTO ticket_followers (ticket_id, user_id) VALUES ($1, $2)`, ticket, user)
+	require.NoError(t, err)
+}
+
+// seedRequest makes a connection approval the account has in hand (a code issued
+// and not yet used), on a schema that has them.
+func seedRequest(t *testing.T, db *sql.DB, user uuid.UUID) {
+	t.Helper()
+	if !hasTable(t, db, "oauth_authorization_requests") {
+		return
+	}
+	client := uuid.New()
+	_, err := db.Exec(`INSERT INTO oauth_public_clients (id, client_id, metadata_hash, redirect_uris)
+		VALUES ($1, 'ghd_pc_' || replace(gen_random_uuid()::text, '-', ''), repeat('a', 32) || replace(gen_random_uuid()::text, '-', ''), ARRAY['https://app.example/cb'])`, client)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO oauth_authorization_requests
+		(handle_hash, binding_hash, client_id, origin_key, redirect_uri, redirect_sent, code_challenge, scopes, resource,
+		 expires_at, user_id, code_hash, code_expires_at)
+		VALUES (replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''), repeat('b', 64), $1, '', 'https://app.example/cb', true, repeat('c', 43),
+		        ARRAY['tickets:read'], 'https://help.example/mcp', now() + interval '1 day', $2,
+		        replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''), now() + interval '1 day')`, client, user)
+	require.NoError(t, err)
+}
+
+func hasTable(t *testing.T, db *sql.DB, table string) bool {
+	t.Helper()
+	return count(t, db, `SELECT count(*) FROM information_schema.tables
+		WHERE table_schema = current_schema() AND table_name = $1`, table) > 0
+}
+
+// actionsOn is the actions audited on one entity, sorted, as one string.
+func actionsOn(t *testing.T, db *sql.DB, id uuid.UUID) string {
+	t.Helper()
+	var s string
+	require.NoError(t, db.QueryRow(`SELECT coalesce(string_agg(action, ',' ORDER BY action), '') FROM audit_log WHERE entity_id = $1`, id).Scan(&s))
+	return s
 }
 
 func hasColumn(t *testing.T, db *sql.DB, table, column string) bool {
@@ -338,7 +389,17 @@ func TestEmailTwinsRetire_DryRunThenConfirm(t *testing.T) {
 			seedKey(t, db, twin)
 			seedSession(t, db, bystander)
 			seedKey(t, db, bystander)
+			if hasTable(t, db, "oauth_grants") {
+				seedGrant(t, db, twin)
+				seedGrant(t, db, bystander)
+			}
+			seedRequest(t, db, twin)
+			seedRequest(t, db, bystander)
 			assigned, resolved := seedTickets(t, db, twin, bystander)
+			// The assignee follows what they were given, and so does the reporter.
+			seedFollower(t, db, assigned, twin)
+			seedFollower(t, db, assigned, bystander)
+			seedFollower(t, db, resolved, twin)
 			before := world(t, db)
 			adminBefore, byBefore := userRow(t, db, admin), userRow(t, db, bystander)
 
@@ -383,45 +444,130 @@ func TestEmailTwinsRetire_DryRunThenConfirm(t *testing.T) {
 				require.NotContains(t, strings.ToLower(e.after), "example.com", "ids only: no address in the entry")
 			}
 			require.Contains(t, actions["account_deleted"].after, `"source": "cli"`)
-			require.Equal(t, 1, len(entriesFor(t, db, assigned)), "the ticket's return to the queue is audited")
+
+			// What the web delete does to the follow of a ticket it takes the
+			// account off (dropAssigneeFollow): the follow goes and says so. A
+			// ticket the account keeps keeps its follow, and so does the bystander's.
+			if hasTable(t, db, "ticket_followers") {
+				require.Zero(t, count(t, db, `SELECT count(*) FROM ticket_followers WHERE ticket_id = $1 AND user_id = $2`, assigned, twin),
+					"the follow of a ticket returned to the queue goes with it")
+				require.Equal(t, 1, count(t, db, `SELECT count(*) FROM ticket_followers WHERE ticket_id = $1 AND user_id = $2`, assigned, bystander))
+				require.Equal(t, 1, count(t, db, `SELECT count(*) FROM ticket_followers WHERE ticket_id = $1 AND user_id = $2`, resolved, twin),
+					"a resolved ticket keeps who handled it, and who followed it")
+				require.Equal(t, "unassigned,unfollowed", actionsOn(t, db, assigned))
+				require.Zero(t, count(t, db, `SELECT count(*) FROM audit_log WHERE entity_id = $1 AND action = 'unfollowed'
+					AND actor_id IS NOT NULL`, assigned), "no actor")
+			} else {
+				require.Equal(t, "unassigned", actionsOn(t, db, assigned), "the ticket's return to the queue is audited")
+			}
+			require.Zero(t, count(t, db, `SELECT count(*) FROM audit_log WHERE entity_id = $1`, resolved))
+
+			// What the account held in the way of MCP connections goes with it,
+			// and the bystander's stays.
+			for _, table := range []string{"oauth_grants", "oauth_authorization_requests"} {
+				if !hasTable(t, db, table) {
+					continue
+				}
+				require.Zero(t, count(t, db, `SELECT count(*) FROM `+table+` WHERE user_id = $1`, twin), table)
+				require.Equal(t, 1, count(t, db, `SELECT count(*) FROM `+table+` WHERE user_id = $1`, bystander), table)
+			}
+			if hasTable(t, db, "oauth_grants") {
+				require.Contains(t, actions, "connections_revoked")
+				require.Contains(t, actions["account_deleted"].after, `"connections_revoked": 1`)
+			}
+
+			// Every entry the command wrote, on every entity, names ids only: no
+			// address, and no actor.
+			require.Zero(t, count(t, db, `SELECT count(*) FROM audit_log
+				WHERE coalesce(before::text, '') || coalesce(after::text, '') ~* '@|example\.com'`), "no address in any entry")
+			require.Zero(t, count(t, db, `SELECT count(*) FROM audit_log WHERE actor_id IS NOT NULL`), "no actor on any entry")
 		})
 	}
 }
 
-// The console delete leaves the account in the state the web delete does. The
-// two run on two accounts of one database at the current schema and the rows
-// they leave are compared, so a column or a table the web path learns about
-// and this one does not is caught here.
+// The console delete leaves the database in the state the web delete does. The
+// two run on two accounts of one database at the current schema and what they
+// leave is compared: the account row, what it held (sessions, keys, grants,
+// pending approvals), its open and its resolved tickets, who follows them, and
+// the actions audited on the account and on each ticket. The web side is what
+// handleDeleteUser runs: SoftDelete, the session sweep, then UnassignForUser. So
+// a column, a table or a step the web path learns about and this one does not is
+// caught here.
 func TestEmailTwinsRetire_LeavesWhatTheWebDeleteLeaves(t *testing.T) {
 	db := emailTwinsFixture(t, 89)
-	insertTwin(t, db, "root@example.com", "admin", "", false, 90)
+	root := insertTwin(t, db, "root@example.com", "admin", "", false, 90)
 	web := insertTwin(t, db, "web@example.com", "staff", "", false, 10)
 	cli := insertTwin(t, db, "cli@example.com", "staff", "", false, 10)
+	other := insertTwin(t, db, "other@example.com", "staff", "", false, 10)
+	type held struct{ open, resolved []uuid.UUID }
+	tickets := map[uuid.UUID]held{}
 	for _, id := range []uuid.UUID{web, cli} {
 		seedSession(t, db, id)
 		seedKey(t, db, id)
 		seedGrant(t, db, id)
+		seedRequest(t, db, id)
+		// Two open tickets and a resolved one, each followed by the assignee, and
+		// one followed by somebody else as well.
+		o1, r1 := seedTickets(t, db, id, other)
+		o2, _ := seedTickets(t, db, id, other)
+		for _, tk := range []uuid.UUID{o1, o2, r1} {
+			seedFollower(t, db, tk, id)
+		}
+		seedFollower(t, db, o1, other)
+		tickets[id] = held{open: []uuid.UUID{o1, o2}, resolved: []uuid.UUID{r1}}
 	}
 
+	ctx := context.Background()
 	users := userstore.NewWithDB(dbgen.New(db), db)
-	ok, _, err := users.SoftDeleteUnlessLastAdmin(context.Background(), web, nil)
+	ok, _, err := users.SoftDeleteUnlessLastAdmin(ctx, web, &root)
 	require.NoError(t, err)
 	require.True(t, ok)
+	key := []byte("0123456789abcdef0123456789abcdef")
+	require.NoError(t, sessionstore.New(dbgen.New(db), key, key, nil).DeleteForUser(ctx, web))
+	ts := ticketstore.NewWithDB(dbgen.New(db), db)
+	svc := ticket.NewService(ts, ts, notification.Noop{}, auditstore.New(dbgen.New(db)), txrunner.New(db, nil, nil), nil)
+	moved, err := svc.UnassignForUser(ctx, root, web)
+	require.NoError(t, err)
+	require.Equal(t, 2, moved)
 
 	_, _, err = runTwins(t, "retire", cli.String(), "--confirm")
 	require.NoError(t, err)
 
-	shape := func(id uuid.UUID) string {
+	// What an account looks like afterwards, and what it left on its tickets.
+	account := func(id uuid.UUID) string {
 		var s string
-		require.NoError(t, db.QueryRow(`SELECT format('%s|%s|%s|%s|%s|%s|%s|%s', deleted_at IS NOT NULL, session_epoch, disabled, role, service_account,
+		require.NoError(t, db.QueryRow(`SELECT format('%s|%s|%s|%s|%s|%s|%s|%s|%s', deleted_at IS NOT NULL, session_epoch, disabled, role, service_account,
 			(SELECT count(*) FROM sessions WHERE user_id = $1),
 			(SELECT count(*) FROM api_keys WHERE user_id = $1),
-			(SELECT count(*) FROM oauth_grants WHERE user_id = $1))
+			(SELECT count(*) FROM oauth_grants WHERE user_id = $1),
+			(SELECT count(*) FROM oauth_authorization_requests WHERE user_id = $1))
 			FROM users WHERE id = $1`, id).Scan(&s))
-		return s
+		// The console writes one entry of its own, "account_deleted": who was at
+		// the console and what it ended, which the web delete has no entry for
+		// (it names the actor on the entries below instead). Everything else is
+		// compared.
+		return s + "|" + strings.TrimPrefix(actionsOn(t, db, id), "account_deleted,")
 	}
-	require.Equal(t, shape(web), shape(cli))
-	require.Equal(t, "t|1|f|staff|f|0|0|0", shape(cli))
+	ticketsOf := func(id uuid.UUID) string {
+		h := tickets[id]
+		var out []string
+		for _, tk := range append(append([]uuid.UUID{}, h.open...), h.resolved...) {
+			out = append(out, fmt.Sprintf("assigned=%d followers=%d own_follow=%d audit=%s",
+				count(t, db, `SELECT count(*) FROM tickets WHERE id = $1 AND assignee_user_id IS NOT NULL`, tk),
+				count(t, db, `SELECT count(*) FROM ticket_followers WHERE ticket_id = $1`, tk),
+				count(t, db, `SELECT count(*) FROM ticket_followers WHERE ticket_id = $1 AND user_id = $2`, tk, id),
+				actionsOn(t, db, tk)))
+		}
+		return strings.Join(out, "\n")
+	}
+	require.Equal(t, account(web), account(cli))
+	require.Equal(t, ticketsOf(web), ticketsOf(cli))
+
+	// And the common result is what it should be, so two empty halves do not agree.
+	require.Equal(t, "t|1|f|staff|f|0|0|0|0|api_keys_revoked,connections_revoked", account(cli))
+	require.Equal(t, "assigned=0 followers=1 own_follow=0 audit=unassigned,unfollowed\n"+
+		"assigned=0 followers=0 own_follow=0 audit=unassigned,unfollowed\n"+
+		"assigned=1 followers=1 own_follow=1 audit=", ticketsOf(cli))
 }
 
 // ---- the listing -----------------------------------------------------------

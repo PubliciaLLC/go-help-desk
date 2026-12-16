@@ -65,7 +65,7 @@ func (s shape) column(t, c, absent string) string {
 func readShape(ctx context.Context, tx *sql.Tx) (shape, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT table_name, column_name FROM information_schema.columns
 		WHERE table_schema = current_schema()
-		  AND table_name IN ('users', 'audit_log', 'sessions', 'api_keys', 'oauth_grants', 'oauth_authorization_requests', 'tickets')`)
+		  AND table_name IN ('users', 'audit_log', 'sessions', 'api_keys', 'oauth_grants', 'oauth_authorization_requests', 'tickets', 'ticket_followers')`)
 	if err != nil {
 		return nil, fmt.Errorf("reading the schema: %w", err)
 	}
@@ -255,7 +255,7 @@ func renameTwin(ctx context.Context, db *sql.DB, id uuid.UUID, address string, c
 		}
 		var holder uuid.UUID
 		var holderDeleted bool
-		err = tx.QueryRowContext(ctx, `SELECT id, deleted_at IS NOT NULL FROM users WHERE lower(email) = $1 LIMIT 1`, addr).
+		err = tx.QueryRowContext(ctx, `SELECT id, deleted_at IS NOT NULL FROM users WHERE lower(email) = lower($1) LIMIT 1`, addr).
 			Scan(&holder, &holderDeleted)
 		if err == nil {
 			state := "live"
@@ -296,9 +296,14 @@ func renameTwin(ctx context.Context, db *sql.DB, id uuid.UUID, address string, c
 // then the session sweep, then UnassignForUser): lock the administrators, refuse
 // unless another live administrator remains, mark the row deleted and move its
 // session epoch, delete its sessions, API keys, MCP connections and pending
-// connection approvals, and put its open tickets back in the queue. What the
-// schema does not have is skipped. Webhooks and staff mail for the unassigned
-// tickets are not sent: no server is running to send them.
+// connection approvals, put its open tickets back in the queue and drop its
+// follow of each (audited as unfollowed). What the schema does not have is
+// skipped. This is a second implementation of those steps, not the web code: the
+// web code is written against the current schema (its statements name columns
+// and tables a 1.2 database does not have), and this has to run on that
+// database. TestEmailTwinsRetire_LeavesWhatTheWebDeleteLeaves runs both on one
+// current database and compares everything they leave. Webhooks and staff mail
+// for the unassigned tickets are not sent: no server is running to send them.
 func retireTwin(ctx context.Context, db *sql.DB, id uuid.UUID, confirm bool, out io.Writer) error {
 	return inPlan(ctx, db, confirm, out, func(tx *sql.Tx, s shape) ([]string, error) {
 		// The administrators first, in id order, as the web statement locks them,
@@ -417,12 +422,33 @@ func retireTwin(ctx context.Context, db *sql.DB, id uuid.UUID, confirm bool, out
 			c := connection.UserRevokedEntry(time.Now(), nil, id, conns, user.ConnReasonDeleted)
 			entries = append(entries, c)
 		}
+		// Taken off a ticket, the account stops following it (dropAssigneeFollow):
+		// a follow row, if there is one, goes and is audited as unfollowed. The
+		// follows of tickets the account keeps stay, as on the web.
+		follows := 0
 		for _, t := range tickets {
 			entries = append(entries, audit.Entry{
 				EntityType: "ticket", EntityID: t, Action: "unassigned",
 				Before: map[string]any{"assignee_user_id": id.String()},
 				After:  consolePayload(map[string]any{"assignee_user_id": nil}),
 			})
+			if !s.hasTable("ticket_followers") {
+				continue
+			}
+			res, err := tx.ExecContext(ctx, `DELETE FROM ticket_followers WHERE ticket_id = $1 AND user_id = $2`, t, id)
+			if err != nil {
+				return nil, fmt.Errorf("dropping the follow of a ticket returned to the queue: %w", err)
+			}
+			if n, err := res.RowsAffected(); err != nil {
+				return nil, fmt.Errorf("dropping the follow of a ticket returned to the queue: %w", err)
+			} else if n > 0 {
+				follows++
+				entries = append(entries, audit.Entry{
+					EntityType: "ticket", EntityID: t, Action: "unfollowed",
+					Before: map[string]any{"following": true, "assignee_user_id": id.String()},
+					After:  consolePayload(map[string]any{"following": false, "assignee_user_id": nil}),
+				})
+			}
 		}
 		for _, e := range entries {
 			if err := writeEntry(ctx, tx, s, e); err != nil {
@@ -432,7 +458,7 @@ func retireTwin(ctx context.Context, db *sql.DB, id uuid.UUID, confirm bool, out
 		return []string{
 			fmt.Sprintf("delete account %s (the row, its tickets and its history stay)", id),
 			fmt.Sprintf("end %d session(s), delete %d API key(s) and %d MCP connection(s)", sessions, keys, conns),
-			fmt.Sprintf("return %d open ticket(s) to the queue", len(tickets)),
+			fmt.Sprintf("return %d open ticket(s) to the queue and drop its follow of %d of them", len(tickets), follows),
 			"migration 000090 then retires its address",
 		}, nil
 	})
