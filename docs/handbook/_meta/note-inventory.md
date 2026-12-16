@@ -168,7 +168,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | website-and-openapi-sync | 70-operations | moc-operations | H3 | Haiku | note | draft |
 | testing-strategy | 80-testing | moc-testing | I1 | Haiku | note | draft |
 | backend-integration-tests | 80-testing | moc-testing | I1 | Haiku | note | draft |
-| parity-harness | 80-testing | moc-testing | I1 | Haiku | note | stale |
+| parity-harness | 80-testing | moc-testing | I1 | Haiku | note | draft |
 | test-guards | 80-testing | moc-testing | I1 | Haiku | note | draft |
 | frontend-unit-tests | 80-testing | moc-testing | I2 | Haiku | note | draft |
 | end-to-end-and-csp-tests | 80-testing | moc-testing | I2 | Haiku | note | draft |
