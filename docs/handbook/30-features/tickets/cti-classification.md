@@ -239,7 +239,7 @@ Settings keys this part reads (see [[settings-keys]]). All three are booleans. A
 - `guests_show_types`: a guest sees and chooses the type level, while guest submission is on. Off by default. (src: backend/internal/domain/admin/settings.go#KeyGuestsShowTypes)
 - `guests_show_items`: a guest sees and chooses the item level. It needs `guests_show_types` and guest submission on. The effective value is computed by `VisibleLevels`, so a stored `true` with types off reads as off. (src: backend/internal/domain/catalogue/catalogue.go#VisibleLevels) (test: backend/internal/server/handler_cti_choice_test.go#TestCTIChoice_GuestLevelsAreDependent)
 
-The three are session-only: an API key or an OAuth client that sends one is refused with `403 session_required`. (src: backend/internal/domain/admin/settings.go#settingPolicy) (test: backend/internal/server/handler_visibility_settings_test.go#TestVisibilitySettings_AreSessionOnly)
+The three are session-only: an administrator's API key that holds `settings:write` (a scope no key minted today holds) and sends one is refused with `403 session_required`, any other administrator's key with `403 insufficient_scope`, and a staff member's key or an OAuth client with `403 forbidden`, because `PATCH /admin/settings` checks the administrator role first and its service user is never an administrator. (src: backend/internal/domain/admin/settings.go#settingPolicy) (test: backend/internal/server/handler_visibility_settings_test.go#TestVisibilitySettings_AreSessionOnly)
 
 Environment variables: none. This part reads no `GHD_` setting.
 

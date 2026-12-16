@@ -4,13 +4,15 @@ type: note
 area: data-model
 owner_area: data
 status: draft
-verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
+verified_at: 8d561888dc32bf10a1a280f5a60c26cc151889e2
 reviewed_by: ""
 code_sources:
   - backend/internal/database/migrations/000090_email_lower_case.up.sql
   - backend/internal/database/migrations/000090_email_lower_case.down.sql
   - backend/internal/database/migrate.go
   - backend/cmd/server/emailtwins.go
+  - backend/cmd/server/emailtwins_fix.go
+  - backend/internal/domain/audit/audit.go
   - backend/cmd/server/main.go
   - backend/cmd/server/args.go
   - backend/internal/domain/user/user.go
@@ -60,14 +62,14 @@ Out: the account-link rule that decides what happens to an address a subject arr
 
 | Table | Role here (reads, writes, which columns) | Data note |
 |---|---|---|
-| `users` | `email TEXT NOT NULL UNIQUE` (constraint `users_email_key`, migration 000001), plus the CHECK `users_email_lower`: `email = lower(email)` (migration 000090). Deleted rows hold an address like any other | [[data-identity-and-sessions#users]] |
+| `users` | `email TEXT NOT NULL UNIQUE` (constraint `users_email_key`, migration 000001), plus the CHECK `users_email_lower`: `email = lower(email)` (migration 000090). Deleted rows hold an address like any other. `email-twins rename` sets `email` and `updated_at` of one row; `email-twins retire` marks one row deleted (rules 35 and 36) | [[data-identity-and-sessions#users]] |
 | `ticket_ccs` | `email` carries `CHECK (email = lower(email) AND octet_length(email) <= 254)`; the partial index `ticket_ccs_email_only` serves email-only rows (migration 000079) | [[data-tickets#ticket_ccs]] |
 | `ticket_cc_optouts` | `email` carries `CHECK (email = lower(email))` (migration 000079) | [[data-tickets]] |
 | `pending_registrations` | unique index `pending_registrations_email_idx` on `lower(email)` (migration 000011), so a repeat signup in other capitals is the same row | [[data-identity-and-sessions#pending_registrations]] |
 | `tickets` | `guest_email` has no case rule in the schema: a ticket created before 1.3.0 may hold the capitals a guest typed; new guest addresses are stored lower case. Every comparison of it ignores case | [[data-tickets]] |
-| `audit_log` | migration 000090 writes `email_released` entries, one per retired deleted twin | [[data-audit]] |
+| `audit_log` | migration 000090 writes `email_released` entries, one per retired deleted twin; `email-twins rename` and `retire` write the entries of rule 37 | [[data-audit]] |
 
-(src: backend/internal/database/migrations/000001_init.up.sql:12) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:8) (src: backend/internal/database/migrations/000011_pending_registrations.up.sql:11)
+(src: backend/internal/database/migrations/000001_init.up.sql:12) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:8) (src: backend/internal/database/migrations/000011_pending_registrations.up.sql:11) (src: backend/cmd/server/emailtwins_fix.go#renameTwin) (src: backend/cmd/server/emailtwins_fix.go#retireTwin)
 
 ## Rules
 
@@ -114,11 +116,17 @@ Out: the account-link rule that decides what happens to an address a subject arr
 
 ### `server email-twins`
 
-28. `email-twins` is one of the server's console subcommands. It is read-only, never migrates, and reads only columns that exist at every schema version, so the new image runs it against the old database before the upgrade. (src: backend/cmd/server/emailtwins.go#emailTwins) (src: backend/cmd/server/args.go#serverSubcommands) (test: backend/cmd/server/emailtwins_test.go#TestServerArgs_EmailTwinsIsACommand)
+28. `email-twins` is one of the server's console subcommands. With no argument it is the listing of rules 29 to 31: read-only, it never migrates, and reads only columns that exist at every schema version, so the new image runs it against the old database before the upgrade. (src: backend/cmd/server/emailtwins.go#emailTwins) (src: backend/cmd/server/args.go#serverSubcommands) (src: backend/cmd/server/emailtwins_fix.go#emailTwinsCommand) (test: backend/cmd/server/emailtwins_test.go#TestServerArgs_EmailTwinsIsACommand)
 29. It lists every row whose address is shared, ignoring case, with another row (live or deleted), ordered by the lower-cased address and then by the migration's own rank. For each group it prints a blank line and the lower-cased address, then one line per row: the id, the stored address (padded to 30), `live` or `deleted`, the role (padded to 8), `created YYYY-MM-DD`, `SAML-created: yes|no`, and `-> keep`, `-> retire` or `-> BLOCKS UPGRADE`. A deleted row ranked first in a group with no live row is `keep`; any other deleted row is `retire`; a live row in a group with more than one live row is `BLOCKS UPGRADE`; any other live row is `keep`. (src: backend/cmd/server/emailtwins.go#twinRows) (src: backend/cmd/server/emailtwins.go#emailTwins) (test: backend/cmd/server/emailtwins_test.go#TestEmailTwinsCommand_ListsGroupsAndWhatTheMigrationWillDo) (test: backend/cmd/server/emailtwins_test.go#TestEmailTwinsCommand_DeletedTwinsDoNotBlock)
-30. The output starts with an explanation line ("Accounts that hold one address in different capitals. Migration 000090 keeps the first row of each group, retires the deleted rows after it ..."), then the groups, then "N groups, M blocks the upgrade." When a group blocks it adds the instruction to rename one account of each blocking group, or delete the one not wanted, and run it again. With no twins it prints one line that starts "no twins:" (a database already at 90 prints it too, because the schema refuses twins). It ends with a line counting addresses that contain characters outside ASCII, when there are any, because Postgres `lower()` follows the database locale and Go's does not. (src: backend/cmd/server/emailtwins.go#emailTwins) (test: backend/cmd/server/emailtwins_test.go#TestEmailTwinsCommand_NoneExitsZero)
+30. The output starts with an explanation line ("Accounts that hold one address in different capitals. Migration 000090 keeps the first row of each group, retires the deleted rows after it ..."), then the groups, then "N groups, M blocks the upgrade." Under each blocking row it prints the two commands for that id, `email-twins rename <id> <new-address>` and `email-twins retire <id>`, and when a group blocks it prints the instruction to give one account of each blocking group another address, or delete the one not wanted, and run it again. With no twins it prints one line that starts "no twins:" (a database already at 90 prints it too, because the schema refuses twins). Last, when there are any, it prints a line counting addresses that contain characters outside ASCII, because Postgres `lower()` follows the database locale and Go's does not. (src: backend/cmd/server/emailtwins.go#emailTwins) (test: backend/cmd/server/emailtwins_test.go#TestEmailTwinsCommand_NoneExitsZero) (test: backend/cmd/server/emailtwins_fix_test.go#TestEmailTwinsList_NamesTheCommandsForEachBlockingAccount)
 31. The exit status is `1` while any group holds more than one live account (the upgrade would be refused), `0` otherwise, and `2` when the command itself fails (it logs an `email-twins` error line). A script can gate the upgrade on it. (src: backend/cmd/server/main.go#main) (src: backend/cmd/server/emailtwins.go#emailTwins) (test: backend/cmd/server/emailtwins_test.go#TestEmailTwinsCommand_ListsGroupsAndWhatTheMigrationWillDo)
-32. The operator resolves a blocking pair with the web UI of the version that is running: rename one account, or delete the one not wanted (it then becomes a deleted twin, which the migration retires). Nothing merges or deletes a live account for them. (src: backend/cmd/server/emailtwins.go#emailTwins) (doc: docs/upgrade-notes-1.3.0.md, section "Email addresses ignore case (From 1.2)")
+32. The operator resolves a blocking pair with `email-twins rename` or `email-twins retire` (rules 33 to 38), or with the web UI of the version that is running: rename one account, or delete the one not wanted (it then becomes a deleted twin, which the migration retires). Nothing merges or deletes a live account for them, and no option picks "the older" or "the lower-case" account. (src: backend/cmd/server/emailtwins_fix.go#emailTwinsCommand) (doc: docs/upgrade-notes-1.3.0.md, section "Email addresses ignore case (From 1.2)")
+33. `email-twins rename <user-id> <new-address> [--confirm]` and `email-twins retire <user-id> [--confirm]` each act on the one account whose id is named, in one transaction. Each is a dry run unless `--confirm` is given: the work is done and rolled back, so what the dry run reports, counts included, is what `--confirm` does. Each exits 0 on success or a dry run and 2 on a usage mistake, a refusal or a failure, never 1. (src: backend/cmd/server/emailtwins_fix.go#emailTwinsCommand) (src: backend/cmd/server/emailtwins_fix.go#inPlan) (test: backend/cmd/server/emailtwins_fix_test.go#TestEmailTwinsRename_DryRunThenConfirm) (test: backend/cmd/server/emailtwins_fix_test.go#TestEmailTwinsRetire_DryRunThenConfirm)
+34. Each refuses an account that is not one of a pair, meaning a live account and another live account holding the same address ignoring case: "account <id> is not one of a pair that blocks the upgrade; nothing to do". A deleted account is refused earlier, with its own message ("is deleted" for `rename`, "is already deleted" for `retire`). The pair check runs in the same transaction as the write and locks the live holders of the address, so a rename or delete of the twin that has not committed yet is waited for. They are therefore no general rename or delete, a pair that is already resolved is refused, and on a database already at 000090, where the schema refuses a pair, every live account is refused and nothing changes. (src: backend/cmd/server/emailtwins_fix.go#requireTwin) (test: backend/cmd/server/emailtwins_fix_test.go#TestEmailTwinsFix_RefuseEverythingAt90) (test: backend/cmd/server/emailtwins_fix_test.go#TestEmailTwinsFix_TheTwinIsLockedNotJustRead)
+35. `rename` validates the new address with `ValidateEmail` (so it is stored lower case), refuses an address that any account holds in any capitals, deleted accounts and the account itself included, and refuses a deleted account. It changes `email` and `updated_at` of that row only: sessions, keys, credentials and tickets stay, and the other account of the pair is not touched. (src: backend/cmd/server/emailtwins_fix.go#renameTwin) (test: backend/cmd/server/emailtwins_fix_test.go#TestEmailTwinsRename_Refusals) (test: backend/cmd/server/emailtwins_fix_test.go#TestEmailTwinsRename_DryRunThenConfirm)
+36. `retire` deletes the account as the administrator's Delete does: the row, its tickets and its history stay, it stops authenticating, its sessions, API keys, MCP connections and pending approvals are deleted, its open tickets return to the queue and it stops following them, and the last administrator and a service account are refused. It is a second implementation of the web delete, written in SQL that also runs on a 1.2 schema (000021), and `TestEmailTwinsRetire_LeavesWhatTheWebDeleteLeaves` runs the web delete on one account and `retire` on another at schema 89 and compares what they leave (selected columns of the account row, the counts of what it held, the state of its tickets and follows, and the actions audited on the account and its tickets, leaving out the console's own `account_deleted` entry), so a step the web learns and `retire` does not is caught. Both commands are tested at schemas 21 and 89. No webhook or staff mail goes out for the returned tickets, because no server is running. (src: backend/cmd/server/emailtwins_fix.go#retireTwin) (test: backend/cmd/server/emailtwins_fix_test.go#TestEmailTwinsRetire_LeavesWhatTheWebDeleteLeaves) (test: backend/cmd/server/emailtwins_fix_test.go#TestEmailTwinsRetire_DryRunThenConfirm)
+37. Their audit entries have no actor, the door `cli`, and never hold an account's address or display name. Besides ids, counts and flags, the `email_changed`, `account_deleted`, `unassigned` and `unfollowed` entries carry the console's fixed fields (`actor` `server console`, `source` `cli`, `os_user` and `host`), and the revocation entries carry the fixed reason `deleted`: `rename` writes `email_changed` (with the flag `email_changed`); `retire` writes `account_deleted` (counts of sessions ended, keys and connections revoked and tickets returned to the queue), `api_keys_revoked` and `connections_revoked` when there were any, and `unassigned` and `unfollowed` entries on the tickets. The admin audit view shows the keys `email_changed` and `tickets_unassigned`. (src: backend/cmd/server/emailtwins_fix.go#writeEntry) (src: backend/internal/domain/audit/audit.go#shownKeys) (test: backend/cmd/server/emailtwins_fix_test.go#TestEmailTwinsRetire_DryRunThenConfirm) (test: backend/internal/domain/audit/audit_console_delete_test.go#TestRedact_ConsoleAccountChangeKeysAreShown)
+38. Text read from the database (an address, a display name) is printed escaped, so a name with a newline or an escape sequence can neither move the operator's cursor nor forge a line of the report. (src: backend/cmd/server/emailtwins.go#escaped) (test: backend/cmd/server/emailtwins_fix_test.go#TestEmailTwins_StoredTextCannotMoveTheTerminal)
 
 ## Edge cases
 
@@ -156,13 +164,13 @@ sequenceDiagram
   C->>D: read users (columns present at every version)
   C-->>O: groups, keep, retire, BLOCKS UPGRADE
   alt exit 1
-    O->>O: rename or delete one account of each blocking group, run again
+    O->>O: email-twins rename or retire one account of each blocking group (a dry run, then --confirm), run again
   else exit 0
     O->>O: upgrade
   end
 ```
 
-Caption: The pre-upgrade check. (src: backend/cmd/server/emailtwins.go#emailTwins)
+Caption: The pre-upgrade check and its resolution. (src: backend/cmd/server/emailtwins.go#emailTwins) (src: backend/cmd/server/emailtwins_fix.go#emailTwinsCommand)
 
 ## Interfaces
 
@@ -180,11 +188,13 @@ Admin → Users: the New user form and the edit form show the lower-case address
 
 ## Configuration
 
-No setting and no environment variable. The command is `server email-twins` (in the published image `/app/server email-twins`), run as `docker compose run --rm app email-twins`. ([[cli-subcommands]])
+No setting and no environment variable. The command is `server email-twins` (in the published image `/app/server email-twins`), run as `docker compose run --rm --no-deps app email-twins`, and `email-twins rename <user-id> <new-address>` and `email-twins retire <user-id>` the same way (a dry run until `--confirm` is added). ([[cli-subcommands]])
 
 ## Events and audit
 
 `email_released` (entity type `user`) is written by migration 000090 with `email_release_reason: upgrade_case_twin`, and by the create paths that retire a deleted address, with `replaced_by_user_id` and an actor ([[sso-shared-signin]]). No outbox event. (src: backend/internal/database/migrations/000090_email_lower_case.up.sql:49)
+
+`email-twins rename` and `email-twins retire` write `email_changed`, `account_deleted` and the other entries of rule 37, with no actor and the door `cli`. (src: backend/cmd/server/emailtwins_fix.go#writeEntry)
 
 ## Security notes
 
@@ -196,6 +206,8 @@ No setting and no environment variable. The command is `server email-twins` (in 
 
 - `backend/internal/database/migration_000090_email_lower_case_test.go`, `migration_000090_n1_test.go`, `migrate_twins_test.go`: the migration and the Go check.
 - `backend/cmd/server/emailtwins_test.go`: the command's output and exit status.
+- `backend/cmd/server/emailtwins_fix_test.go`: `rename` and `retire`: the dry run, the refusals (also at 000090), the parity of `retire` with the web delete at schema 89, the audit entries, the escaping, and the resolution before the upgrade at schemas 21 and 89.
+- `backend/internal/domain/audit/audit_console_delete_test.go`: the audit view shows `email_changed` and `tickets_unassigned`.
 - `backend/internal/database/userstore/email_case_test.go`: every store lookup lower-cases and uses the index.
 - `backend/internal/server/handler_email_case_test.go`: the HTTP doors.
 - `backend/internal/database/userstore/saml_signin_test.go`, `oidc_signin_test.go`: the SSO doors.
@@ -207,7 +219,7 @@ No setting and no environment variable. The command is `server email-twins` (in 
 - [ ] C3 MCP twin: `create_ticket` listed
 - [ ] C4 no settings or environment variables
 - [ ] C5 rules and edge cases numbered and cited
-- [ ] C6 audit action `email_released` listed
+- [ ] C6 audit actions `email_released`, `email_changed`, `account_deleted` listed
 - [ ] C7 UI: stated
 - [ ] C8 pinning tests named
 - [ ] C9 related ADRs: none specific
@@ -217,6 +229,7 @@ No setting and no environment variable. The command is `server email-twins` (in 
 - [ ] The CHECK is added last, after the twin check, the retirement and the lower-casing
 - [ ] The Go twin check runs before the migrator writes a version
 - [ ] `email-twins` exits 1 only when a live pair blocks
+- [ ] `email-twins rename` and `retire` are a dry run unless `--confirm`, refuse any account that is not one of a live pair, and write audit entries that hold no account's address or display name
 
 ## Open questions
 

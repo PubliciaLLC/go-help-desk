@@ -221,8 +221,9 @@ loop calls `saveAuditMask` for that key and `SetRaw` for the rest), a key the wi
   email overrides off, connections off, copy recipients off (an absent value reads as off), guest
   uploads off ([[adr-0014-fail-closed-defaults]]).
 - **A machine cannot dismiss it.** `post_upgrade_130_seen` is a session write, and the handler
-  refuses every machine credential before it reads the body: an API key gets
-  `403 session_required` ([[settings-keys]]). (test: backend/internal/server/handler_admin_settings_policy_test.go#TestSettingsPatch_MachineRefusedEveryKey)
+  refuses every machine credential before it reads the body: a key stored with the
+  legacy `settings:write` scope gets `403 session_required`, any other administrator's key gets
+  `403 insufficient_scope`, and a staff member's key or an OAuth client gets `403 forbidden` ([[settings-keys]]). (test: backend/internal/server/handler_admin_settings_policy_test.go#TestSettingsPatch_MachineRefusedEveryKey)
 - **The count is for administrators.** `GET /admin/post-upgrade` sits behind the settings
   resource and the administrator role; a requester gets `403`. An API key holding `settings:read`
   may read it. (test: backend/internal/server/update_check_test.go#TestPostUpgrade_CountsAccountsThatWouldNeedAReset)

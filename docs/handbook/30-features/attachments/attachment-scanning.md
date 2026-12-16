@@ -150,7 +150,7 @@ after the scan. (src: backend/internal/server/handler_attachments.go#Server.stor
 | Method | Path | OpenAPI operationId | Who may call (capability row and cell) |
 |---|---|---|---|
 | GET | `/api/v1/admin/security-warnings` | `getSecurityWarnings` | Administrator (the admin router requires the settings resource). Returns `attachment_scanning` and `attachment_storage`. |
-| PATCH | `/api/v1/admin/settings` | `updateSettings` | Session only; a machine credential is denied (`DenyMachineCredentials`). `attachment_scan_policy`, `attachment_infected_handling` and `attachment_scan_address` need a step-up session (a session that proved itself in the last 15 minutes). See [[settings]]. |
+| PATCH | `/api/v1/admin/settings` | `updateSettings` | Session only; a machine credential is refused (an administrator's key `403 insufficient_scope`, a staff member's key or an OAuth client `403 forbidden`). `attachment_scan_policy`, `attachment_infected_handling` and `attachment_scan_address` need a step-up session (a session that proved itself in the last 15 minutes). See [[settings]]. |
 
 `attachment_scanning` carries `policy`, `configured`, `reachable` (a live ping, Rule 9),
 `effect` (one sentence), `policy_explicit` and `stale_off`

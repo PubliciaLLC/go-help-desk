@@ -175,7 +175,7 @@ Caption: where the lockout guard runs in each SSO write, and what it can answer.
 | PUT | `/api/v1/admin/oidc` | saveOIDCConfig | an administrator's session behind a fresh proof (`AdminSSOWrite`) |
 | PUT | `/api/v1/admin/saml` | saveSAMLConfig | an administrator's session behind a fresh proof (`AdminSSOWrite`) |
 | PATCH | `/api/v1/admin/settings` | updateSettings | an administrator's session; a fresh proof when the body names a step-up key, and every SSO key is one (`AdminSettingsWrite`) |
-| PUT | `/api/v1/admin/users/{id}/domain-exemption` | adminSetDomainExemption | an administrator's session behind a fresh proof (`AdminUsersWrite`); a machine credential is refused by `DenyMachineCredentials` |
+| PUT | `/api/v1/admin/users/{id}/domain-exemption` | adminSetDomainExemption | an administrator's session behind a fresh proof (`AdminUsersWrite`); a machine credential is refused first: an administrator's key with `403 insufficient_scope` (no key the product mints holds `users:write`), a staff member's key or an OAuth client with `403 forbidden` |
 
 The guard has no route of its own. Capability rows: `AdminSSOWrite`, `AdminSettingsWrite` and `AdminUsersWrite` in `backend/internal/domain/capability/table.go`; the mapping is `RouteCaps` in `backend/internal/domain/capability/routes.go`. An API key or OAuth client is refused on all four routes. (src: backend/internal/server/routes.go#Server.adminRouter)
 

@@ -230,7 +230,7 @@ Lifecycle:
 
 - Create: a person makes the hook in a session with a recent sign-in proof. The route refuses a machine
   credential (`DenyMachineCredentials`), and the handler refuses one again with `403 session_required`
-  (`RecentAuthOrRefuse`). The handler sets no `api_key_id`, so the row is written with NULL. (src: backend/internal/server/handler_admin_credentials.go#Server.handleCreateWebhook) (src: backend/internal/server/routes.go#Server.adminRouter)
+  (`RecentAuthOrRefuse`); an OAuth client never gets that far, because the administrator role check refuses it `403 forbidden` first. The handler sets no `api_key_id`, so the row is written with NULL. (src: backend/internal/server/handler_admin_credentials.go#Server.handleCreateWebhook) (src: backend/internal/server/routes.go#Server.adminRouter)
 - Update: the handler lays a patch on the locked row. A new URL clears `api_key_id`; an edit that keeps
   the URL writes back the stored value. The query clears the last-delivery result when the URL changes,
   and the store deletes the delivery history when it changes. (src: backend/internal/server/handler_admin_credentials.go#webhookPatch.applyTo) (src: backend/queries/auth.sql:183) (src: backend/internal/database/authstore/authstore.go#Store.UpdateWebhook)

@@ -222,7 +222,7 @@ The retention sweep's flow is drawn in [[data-audit#Flows]].
 
 Admin view query parameters: `limit`, `offset`, `entity_type`, `action`, `exclude_action` (repeatable), `q`, `actor_id`, `via`, `credential_id`, `from`, `to`. Response: `entries` (each `id`, `entity_type`, `entity_id`, `action`, `actor_id`, `actor_name`, `actor_masked` only when true, `created_at`, `before`, `after`, `names`, `via`, `credential_kind`, `credential_id`; `before`, `after`, `names` and the provenance fields are omitted when empty), `total`, `total_capped`, `details_searched`, `details_skipped_reason` (omitted when empty), `has_more`. (src: backend/internal/server/handler_admin_audit.go#adminAuditListResponse)
 
-Error codes in `handleListAdminAudit`: `400 invalid_limit`, `400 invalid_offset`, `400 date_range_too_long`, `400 invalid_date_range`, `400 bad_request`; a store error goes to `handleError`. The root chain's origin guard adds `403 origin_not_allowed` for a request carrying an `Origin` the policy does not allow (a GET included), before authentication. The router adds `401`/`403` (`insufficient_scope` for a key without `audit:read`). See [[error-codes]].
+Error codes in `handleListAdminAudit`: `400 invalid_limit`, `400 invalid_offset`, `400 date_range_too_long`, `400 invalid_date_range`, `400 bad_request`; a store error goes to `handleError`. The root chain's origin guard adds `403 origin_not_allowed` for a request carrying an `Origin` the policy does not allow (a GET included), before authentication. The router adds `401`/`403` (`insufficient_scope` for an administrator's key without `audit:read`; `forbidden` for a staff member's key and for an OAuth client, because the role check runs first). See [[error-codes]].
 
 ### MCP tools
 

@@ -116,9 +116,10 @@ key for `plugins:read` on `GET` and `HEAD` and `plugins:write` on every other me
    not_found` with the message `plugin "<id>": not found`. Success is `204` with no body.
    Because the body is read first, an unknown id with a bad body answers `400`, not `404`. (src: backend/internal/server/handler_admin_plugins.go#Server.handleUpdatePlugin) (src: backend/internal/server/respond.go#decodeJSON) (src: backend/internal/server/respond.go#handleError) (test: backend/internal/server/respond_decode_test.go#TestDecodeJSON_Refusals) The decoder's refusals are pinned in general (`TestDecodeJSON_Refusals`); the order of the body read and the lookup on this route is not, and no test pins that a `null` `enabled` is accepted.
 
-9. `POST /admin/plugins` refuses a key with `403 session_required`, whatever its scopes: the
-   group's scope check lets a key with `plugins:write` through, and `DenyMachineCredentials`
-   then refuses it. (src: backend/internal/server/routes.go#Server.adminRouter) (src: backend/internal/middleware/auth.go#DenyMachineCredentials) (test: backend/internal/server/route_rules_test.go#TestRoutes_SessionOnlyRefuseAKeyHoldingEveryScope)
+9. `POST /admin/plugins` refuses every key: the group's scope check lets an administrator's key with
+   `plugins:write` through, and `DenyMachineCredentials` then refuses it with `403 session_required`;
+   an administrator's key without `plugins:write` gets `403 insufficient_scope` first, and a staff member's key or an OAuth client
+   `403 forbidden` from the administrator role check, which runs before both. (src: backend/internal/server/routes.go#Server.adminRouter) (src: backend/internal/middleware/auth.go#DenyMachineCredentials) (test: backend/internal/server/route_rules_test.go#TestRoutes_SessionOnlyRefuseAKeyHoldingEveryScope)
 10. Install and uninstall always answer `501 not_implemented`. `POST /admin/plugins` says "WASM
     plugin upload not yet implemented" and `DELETE /admin/plugins/{id}` says "plugin uninstall
     not yet implemented"; the delete does not read the id. Only an administrator's signed-in
@@ -188,7 +189,7 @@ registry is asked, and the registry holds nothing in 1.x.
 | Method | Path | OpenAPI operationId | Who may call |
 |---|---|---|---|
 | GET | `/admin/plugins` | listPlugins | Administrator session, or a key with `plugins:read` (`plugins:write` also passes). Answers `200` with `[]` in 1.x. OAuth clients get `403 forbidden`. (src: docs/api/openapi.yaml#listPlugins) |
-| POST | `/admin/plugins` | installPlugin | Administrator session only. A key with `plugins:write` gets `403 session_required`; a key without it gets `403 insufficient_scope`; an OAuth client gets `403 forbidden`. Otherwise `501 not_implemented`. (src: docs/api/openapi.yaml#installPlugin) |
+| POST | `/admin/plugins` | installPlugin | Administrator session only. An administrator's key with `plugins:write` gets `403 session_required`; an administrator's key without it gets `403 insufficient_scope`; a staff member's key or an OAuth client gets `403 forbidden`. Otherwise `501 not_implemented`. (src: docs/api/openapi.yaml#installPlugin) |
 | PATCH | `/admin/plugins/{id}` | updatePlugin | Administrator session, or a key with `plugins:write`. Answers `204`, or `404` for an unknown id (every id in 1.x). (src: docs/api/openapi.yaml#updatePlugin) |
 | DELETE | `/admin/plugins/{id}` | uninstallPlugin | Administrator session, or a key with `plugins:write`. Otherwise `501 not_implemented`. (src: docs/api/openapi.yaml#uninstallPlugin) |
 

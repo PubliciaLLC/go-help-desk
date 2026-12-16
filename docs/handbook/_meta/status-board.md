@@ -22,7 +22,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[layering-and-dependencies]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[moc-architecture]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[request-lifecycle]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
-| [[runtime-and-processes]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
+| [[runtime-and-processes]] | draft | 8d561888dc32bf10a1a280f5a60c26cc151889e2 |
 | [[system-context]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[transactions-and-atomic]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[data-attachments]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
@@ -36,7 +36,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[data-notifications]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[data-sla]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[data-tickets]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
-| [[email-case]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
+| [[email-case]] | draft | 8d561888dc32bf10a1a280f5a60c26cc151889e2 |
 | [[erd-overview]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[migration-history]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[moc-data-model]] | draft | 7a18811f2aaa8bf45d89f06aa33a0b9e4108cc9f |
@@ -139,13 +139,13 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[theme-and-no-flash]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[ui-components]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[ci-pipelines]] | draft | 7a18811f2aaa8bf45d89f06aa33a0b9e4108cc9f |
-| [[cli-subcommands]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
+| [[cli-subcommands]] | draft | 8d561888dc32bf10a1a280f5a60c26cc151889e2 |
 | [[docker-and-compose]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[env-vars]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[moc-operations]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[release-process]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[schema-changes]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
-| [[upgrade-and-rollback]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
+| [[upgrade-and-rollback]] | draft | 8d561888dc32bf10a1a280f5a60c26cc151889e2 |
 | [[website-and-openapi-sync]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[backend-integration-tests]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[end-to-end-and-csp-tests]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
@@ -166,7 +166,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[pkg-capability]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[pkg-catalogue]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[pkg-category]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
-| [[pkg-cmd-server]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
+| [[pkg-cmd-server]] | draft | 8d561888dc32bf10a1a280f5a60c26cc151889e2 |
 | [[pkg-config]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[pkg-connection]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[pkg-customfield]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |

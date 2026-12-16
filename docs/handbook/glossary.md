@@ -165,8 +165,8 @@ See [[custom-fields]], [[data-custom-fields]], [[follow-ups-and-linked-tickets]]
 
 ### DenyMachineCredentials
 
-Route middleware that refuses a request made with a machine credential (an API key, an OAuth client or a
-connection token). It guards the routes where a credential could take over the person's account, such as
+Route middleware that refuses a request made with a machine credential (an API key or an OAuth client; a
+connection token is accepted on no `/api` route, so there it counts as no credential and gets `401`). It guards the routes where a credential could take over the person's account, such as
 changing the password or re-enrolling MFA. Scopes do not replace it, because even the narrowest key belongs to
 its owner.
 Code: (src: backend/internal/middleware/auth.go#DenyMachineCredentials).
