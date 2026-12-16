@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
@@ -38,13 +39,14 @@ ORDER BY lower(email), rn`
 // the rows where the two could disagree about a spelling.
 const nonASCIIRows = `SELECT count(*) FROM users WHERE email ~ '[^[:ascii:]]'`
 
-// emailTwins is "server email-twins": it lists the accounts that hold one
+// emailTwins is "server email-twins" with no argument: it lists the accounts that hold one
 // address in different capitals and says what migration 000090 does with each
 // row (keep, retire, or BLOCKS UPGRADE). It writes nothing. The exit status is
 // 1 while a group has more than one live account, which is what stops the
 // upgrade, and 0 otherwise, so a script can gate the upgrade on it. The operator
-// resolves a live pair by renaming one account or deleting the unwanted one,
-// with the running 1.2 or beta web UI; nothing here chooses for them.
+// resolves a live pair with "email-twins rename" or "email-twins retire"
+// (emailtwins_fix.go), or in the running 1.2 or beta web UI; nothing here
+// chooses for them.
 func emailTwins(ctx context.Context, out io.Writer) (int, error) {
 	cfg, err := config.Load()
 	if err != nil {
@@ -88,7 +90,7 @@ func emailTwins(ctx context.Context, out io.Writer) (int, error) {
 			if live > 1 {
 				blocked++
 			}
-			fmt.Fprintf(&listed, "\n%s\n", group)
+			fmt.Fprintf(&listed, "\n%s\n", escaped(group))
 		}
 		state, action := "live", "keep"
 		switch {
@@ -104,7 +106,14 @@ func emailTwins(ctx context.Context, out io.Writer) (int, error) {
 			samlText = "yes"
 		}
 		fmt.Fprintf(&listed, "  %s  %-30s  %-7s  %-8s  created %s  SAML-created: %s  -> %s\n",
-			id, email, state, role, created.UTC().Format("2006-01-02"), samlText, action)
+			id, escaped(email), state, role, created.UTC().Format("2006-01-02"), samlText, action)
+		if action == "BLOCKS UPGRADE" {
+			// The two ways out for this account, by its id, as typed after
+			// "docker compose run --rm --no-deps app". Neither is run for the
+			// operator and nothing says which of the pair to pick.
+			fmt.Fprintf(&listed, "      to give it another address:  email-twins rename %s <new-address>\n", id)
+			fmt.Fprintf(&listed, "      to delete it:                email-twins retire %s\n", id)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return 0, fmt.Errorf("listing addresses: %w", err)
@@ -122,7 +131,7 @@ func emailTwins(ctx context.Context, out io.Writer) (int, error) {
 		fmt.Fprint(out, listed.String())
 		fmt.Fprintf(out, "\n%d groups, %d blocks the upgrade.\n", groups, blocked)
 		if blocked > 0 {
-			fmt.Fprintln(out, "Rename one account of each blocking group, or delete the one you do not want (it then becomes a deleted twin, which the migration retires). Then run this again.")
+			fmt.Fprintln(out, "For each blocking group, give one account another address (rename) or delete the one you do not want (retire; it then becomes a deleted twin, which the migration retires). Each command is a dry run until you add --confirm, and acts on the one account whose id you name. Then run this again.")
 		}
 	}
 	if nonASCII > 0 {
@@ -132,4 +141,13 @@ func emailTwins(ctx context.Context, out io.Writer) (int, error) {
 		return 1, nil
 	}
 	return 0, nil
+}
+
+// escaped is stored text made safe to print on an operator's terminal: control
+// characters (newline, escape, carriage return, bidirectional overrides) come
+// out as backslash escapes, so the text can neither move the cursor nor start a
+// line of its own. A name or address is set by the account holder.
+func escaped(s string) string {
+	q := strconv.Quote(s)
+	return q[1 : len(q)-1]
 }
