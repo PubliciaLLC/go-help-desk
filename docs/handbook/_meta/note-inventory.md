@@ -142,9 +142,9 @@ Review records are not kept in the repository; the pull request body holds them 
 | ssrf-and-outbound | 40-security | moc-security | E2 | Haiku | note | draft |
 | secrets-and-crypto | 40-security | moc-security | E3 | Haiku (Opus review) | note | draft |
 | api-conventions | 50-api | moc-api | F1 | Haiku | note | draft |
-| error-codes | 50-api | moc-api | F1 | Haiku | note | stale |
-| auth-methods-and-scopes | 50-api | moc-api | F2 | Haiku | note | stale |
-| route-map | 50-api | moc-api | F2 | Haiku | note | stale |
+| error-codes | 50-api | moc-api | F1 | Haiku | note | draft |
+| auth-methods-and-scopes | 50-api | moc-api | F2 | Haiku | note | draft |
+| route-map | 50-api | moc-api | F2 | Haiku | note | draft |
 | mcp-tools | 50-api | moc-api | F3 | Haiku | note | draft |
 | oauth-and-well-known | 50-api | moc-api | F3 | Haiku | note | draft |
 | webhook-payloads | 50-api | moc-api | F3 | Haiku | note | draft |
@@ -154,7 +154,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | state-stores | 60-frontend | moc-frontend | G1 | Haiku | note | draft |
 | theme-and-no-flash | 60-frontend | moc-frontend | G2 | Haiku | note | draft |
 | markdown-pipeline | 60-frontend | moc-frontend | G2 | Haiku | note | draft |
-| settings-shell-and-drafts | 60-frontend | moc-frontend | G2 | Haiku | note | stale |
+| settings-shell-and-drafts | 60-frontend | moc-frontend | G2 | Haiku | note | draft |
 | ui-components | 60-frontend | moc-frontend | G3 | Haiku | note | draft |
 | small-screens | 60-frontend | moc-frontend | G3 | Haiku | note | draft |
 | accessibility | 60-frontend | moc-frontend | G3 | Haiku | note | draft |
