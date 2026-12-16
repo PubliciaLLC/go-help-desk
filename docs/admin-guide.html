@@ -190,6 +190,7 @@
     <li><a href="#admin-webhook-chat">Slack and Teams new-ticket messages</a> name the category, type and item, and who holds the ticket.</li>
     <li><a href="tickets.html#tickets-follow">Followers</a>: staff and administrators can add another staff member or administrator as a follower, and remove any follower. <a href="#admin-settings-audit">Follow history</a> records who did it.</li>
     <li><a href="#admin-unlock"><code>unlock</code></a> from the server, and a <a href="#admin-password-age">reset window for old passwords</a>.</li>
+    <li><a href="#admin-console-commands">The seven console commands</a>, and <a href="#admin-email-twins"><code>email-twins</code></a>, which lists accounts that differ only in capitals and now resolves a pair with <code>rename</code> or <code>retire</code> before you upgrade.</li>
     <li>Administration is designed for a desk, but every admin page fits a phone: nothing scrolls sideways at 320 pixels. A wide table scrolls inside its own box with every column and button reachable, and long names, descriptions and URLs wrap. Staff triage and reporting work on a phone.</li>
   </ul>
 </div>
@@ -384,7 +385,7 @@ Facilities
 </ul>
 <p><strong>Adding a passkey.</strong> A person opens <em>Your account</em> and presses <em>Add a passkey</em>. If their last proof of identity is more than 15 minutes old, a <em>Confirm it's you</em> dialog comes first. After it, they press a second button, <em>Verified, add the passkey</em>, to finish. Adding an authenticator app also asks for a fresh proof. <strong>If someone loses a passkey</strong>, remove it from their user page (above) or use <em>Reset MFA</em>.</p>
 
-<h3>Locked out of every second factor</h3>
+<h3 id="admin-reset-factors">Locked out of every second factor</h3>
 <p>An administrator who loses every second factor, with no other administrator to reset it, can be recovered from the server. Run this where the server runs, while the <code>app</code> container is up:</p>
 <pre><code>docker compose exec app /app/server reset-factors user@example.com</code></pre>
 <p>The command clears the authenticator and every passkey for that account, and ends its sessions. It does not change the password. It writes an audit entry recording the operating-system user and host that ran it, with <code>source</code> set to <code>cli</code>. The user then signs in with their password and enrols a factor again. Anyone who can run the command already holds the server and database credentials, which is why no web route does the same.</p>
@@ -395,6 +396,38 @@ Facilities
 <p>In one step, it clears every second factor, switches the account back on, clears the second-factor lockout, ends all of the account's sessions, and sets a new random password, which it prints once. Copy it then; it is not shown again, and the audit entry does not contain it. The person must choose a new password at their next sign-in. It writes an audit entry recording the operating-system user and host that ran it. It refuses an address that belongs to no account, and the address of an OAuth client's service user (it names the client instead). If the account cannot use a password to sign in on this instance, for example because single sign-on is required, the command says so after it has finished, because the new password would not help them.</p>
 
 <p><strong>Which commands the server takes.</strong> The server binary takes no arguments except these commands: <code>reset-factors</code>, <code>unlock</code>, <code>prepare-reply-search</code>, <code>rotate-secrets</code>, <code>adopt-secrets-key</code>, <code>unseal-secrets</code> and <code>email-twins</code>. Any other argument makes it print the list and exit with status <code>2</code> without starting, so remove a leftover <code>command:</code> or flag from your container definition. The image's entrypoint is already the server binary: in a one-off container leave <code>/app/server</code> out (<code>docker compose run --rm --no-deps app &lt;command&gt;</code>), and in the running container use <code>docker compose exec app /app/server &lt;command&gt;</code> as above.</p>
+
+<h3 id="admin-console-commands">The seven console commands</h3>
+<p>These are all of them. Each runs instead of the server, does its one job and exits, so none of them starts a server or migrates the database.</p>
+<table>
+  <thead><tr><th>Command</th><th>What it does</th><th>More</th></tr></thead>
+  <tbody>
+    <tr><td><code>reset-factors &lt;email&gt;</code></td><td>Clears an account's authenticator and every passkey, and ends its sessions.</td><td><a href="#admin-reset-factors">Locked out of every second factor</a></td></tr>
+    <tr><td><code>unlock &lt;email&gt;</code></td><td>Clears second factors and the second-factor lockout, switches the account on, ends its sessions and prints a one-time password.</td><td><a href="#admin-unlock">Unlocking an account from the server</a></td></tr>
+    <tr><td><code>prepare-reply-search</code></td><td>Gets reply search ready on a very large 1.2 database before 1.3.0 starts. It needs only <code>DATABASE_URL</code>, is safe to interrupt, and does not record the migration.</td><td><a href="upgrading-1.3.0.html#reply-search-prepare">Upgrading to 1.3.0</a></td></tr>
+    <tr><td><code>rotate-secrets</code></td><td>Re-seals every stored secret from <code>SESSION_SECRET_PREVIOUS</code> to <code>SESSION_SECRET</code>. A dry run unless you add <code>--confirm</code>.</td><td><a href="#admin-secrets">Secrets at rest</a></td></tr>
+    <tr><td><code>adopt-secrets-key</code></td><td>Clears the stored secrets that the current <code>SESSION_SECRET</code> cannot open, for when the old value is lost. A dry run unless you add <code>--confirm</code>.</td><td><a href="#admin-secrets">Secrets at rest</a></td></tr>
+    <tr><td><code>unseal-secrets</code></td><td>Writes every sealed secret back as plaintext, for rolling back to 1.2.0. A dry run unless you add <code>--confirm</code>.</td><td><a href="upgrading-1.3.0.html#rollback">Rolling back to 1.2.0</a></td></tr>
+    <tr><td><code>email-twins</code></td><td>With no argument, lists accounts that hold one address in different capitals and changes nothing. With <code>rename</code> or <code>retire</code>, resolves one such pair.</td><td><a href="#admin-email-twins">Accounts that differ only in capitals</a></td></tr>
+  </tbody>
+</table>
+
+<h3 id="admin-email-twins">Accounts that differ only in capitals: <code>email-twins</code></h3>
+<p>Addresses ignore case in 1.3.0, and the upgrade refuses to start while two live accounts hold one address in different capitals. <code>email-twins</code> runs on the 1.3.0 image against the database you have now, before you upgrade. With no argument it lists every such group, says what the migration will do with each row (<code>keep</code>, <code>retire</code> or <code>BLOCKS UPGRADE</code>), and changes nothing. It exits <code>1</code> while any live pair would stop the upgrade, and <code>0</code> otherwise, so a script can gate on it.</p>
+<pre><code>docker compose run --rm --no-deps app email-twins</code></pre>
+<p>Under each account marked <code>BLOCKS UPGRADE</code> it prints the two commands that resolve it. You name the account, and nothing chooses between the two for you:</p>
+<pre><code>docker compose run --rm --no-deps app email-twins rename &lt;user-id&gt; &lt;new-address&gt;             # a dry run: says what it would do
+docker compose run --rm --no-deps app email-twins rename &lt;user-id&gt; &lt;new-address&gt; --confirm   # does it
+docker compose run --rm --no-deps app email-twins retire &lt;user-id&gt;                           # or delete the one you do not want: a dry run, prints its address and name
+docker compose run --rm --no-deps app email-twins retire &lt;user-id&gt; --confirm                 # does it</code></pre>
+<ul>
+  <li><strong>Dry run unless <code>--confirm</code>.</strong> Without it the command does its work in a transaction, reports it and rolls it back. With it, the change, what it revokes and its audit entries commit together or not at all.</li>
+  <li><strong><code>rename</code></strong> gives the one account you name another address. It refuses an address any account holds in any capitals (deleted accounts included) and an invalid one. Its sessions, keys and tickets stay.</li>
+  <li><strong><code>retire</code></strong> deletes the one account you name as an administrator's Delete does: the row, its tickets and its history stay, the account stops signing in, its sessions, API keys, MCP connections and pending connection approvals are revoked, and its open tickets return to the queue. It refuses the last administrator and a service account. No webhook and no staff mail goes out for the returned tickets, because no server is running.</li>
+  <li><strong>Both refuse any account that is not live and one of a pair</strong> where another live account holds the same address in any capitals. They are no general rename or delete, and on a database already upgraded, where no pair can exist, they refuse every account and change nothing. The exit status is <code>2</code> for a mistake or a refusal.</li>
+  <li><strong>Audit.</strong> Each writes entries with no actor and no address: ids, counts, flags, and the operating-system user and host that ran it.</li>
+</ul>
+<p>Run <code>email-twins</code> again afterwards until it ends <code>no twins</code>. The full procedure, and the web app alternative, are in <a href="upgrading-1.3.0.html#email-case">Upgrading to 1.3.0: Email addresses ignore case</a>.</p>
 
 <h3 id="admin-password-age">Old password hashes</h3>
 <p>Releases before 1.3.0 stored passwords in a weaker form. 1.3.0 upgrades an account's stored password automatically the next time its owner signs in. People who do not sign in for a long time keep the old form, so after a deadline they are refused: a correct password on an old hash is rejected with <code>403 password_reset_required</code> and the message <em>Your password was saved in an older, weaker form and must be reset before you can sign in.</em></p>
