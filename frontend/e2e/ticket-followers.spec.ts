@@ -176,6 +176,26 @@ test.describe('followers panel on a touch screen', () => {
   })
 })
 
+// On a phone the panel is as wide as the screen, and the remove button used to
+// sit at the far edge, a hand's width from the name it removes (shot 53). It
+// follows the name, on the same line.
+test.describe('followers panel on a touch screen: the remove button', () => {
+  test.use({ viewport: { width: 320, height: 900 }, hasTouch: true, isMobile: true })
+
+  test('sits next to the name it removes', async ({ page }) => {
+    await mockApi(page)
+    await mockFollowers(page)
+    await page.goto(`/tickets/${T}`)
+    const button = page.getByRole('button', { name: 'Remove Alex Admin as a follower' })
+    await button.scrollIntoViewIfNeeded()
+    const name = page.locator('li', { has: button }).getByText('Alex Admin', { exact: true })
+    const b = (await button.boundingBox())!
+    const n = (await name.boundingBox())!
+    expect(b.x - (n.x + n.width), 'the button is far from the name').toBeLessThanOrEqual(24)
+    expect(Math.abs((b.y + b.height / 2) - (n.y + n.height / 2)), 'the button is not on the name line').toBeLessThanOrEqual(4)
+  })
+})
+
 test('a requester never sees the panel', async ({ page }) => {
   await mockApi(page, { me: ME_REPORTER })
   await mockFollowers(page)
