@@ -131,7 +131,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | dashboard | 30-features/insight | moc-features | D29 | Haiku | chapter | draft |
 | kpi-reports | 30-features/insight | moc-features | D29 | Haiku | chapter | draft |
 | guest-access | 30-features/guest | moc-features | D30 | Haiku | chapter | draft |
-| threat-model | 40-security | moc-security | B3 | Opus | note | stale |
+| threat-model | 40-security | moc-security | B3 | Opus | note | draft |
 | authn-overview | 40-security | moc-security | B3 | Opus | note | draft |
 | accepted-risks | 40-security | moc-security | B3; E3 | Opus; Haiku | note | draft |
 | request-policy | 40-security | moc-security | E1 | Haiku | note | draft |
