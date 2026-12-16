@@ -86,7 +86,7 @@ How a `PATCH` is handled:
 - `backend/internal/domain/admin/settings_policy_test.go#TestSettingPolicy_SecretLookingKeysAreFlaggedOrExempt`: a key whose name looks like a secret is a write-only flag, or is on the short exempt list.
 - `backend/internal/domain/admin/settings_policy_test.go#TestSettingPolicy_AuthKeysAreStepUp`: the keys that decide sign-in need a fresh proof to change.
 - `backend/internal/domain/admin/settings_policy_test.go#TestSettingPolicy_TheDecisions`: the three lists of decisions are pinned by name, so a key that moves between them shows in a test.
-- `backend/internal/domain/admin/settings_policy_test.go#TestSettingPolicy_SSOKeysAreSessionReadOnly`: the ten SSO rows carry `SessionRead`.
+- `backend/internal/domain/admin/settings_policy_test.go#TestSettingPolicy_SSOKeysAreSessionReadOnly`: every `saml_*` and `oidc_*` row (twelve at this commit) carries `SessionRead`, and no other row does.
 
 ## Do not "fix"
 

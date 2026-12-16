@@ -11,6 +11,7 @@ code_sources:
   - backend/internal/middleware/auth.go
   - backend/internal/server/server.go
   - backend/internal/server/routes.go
+  - backend/internal/server/handler_admin_credentials.go
 design_sections:
   - "Routes: one table of who may call what"
 migrations: []
@@ -47,7 +48,7 @@ The table lives in a `_test.go` file, and no runtime code reads it. The router i
 
 **Since then (1.3.0 beta).** Five rows joined the table. `GET /api/v1/admin/webhooks/message-fields` (the fields a webhook message layout may hold, #697) is `machine` with `webhooks:read`. `POST /api/v1/auth/saml/slo` is `public`. `POST /api/v1/auth/saml/relink` (the confirmation of a parked SAML identity) is `session`, with `DenyMachineCredentials` and `RequireMFA` on its router entry. `DELETE /api/v1/admin/users/{id}/sso-binding` and `PUT /api/v1/admin/users/{id}/domain-exemption` are `session` with step-up `always`. (src: backend/internal/server/route_policy_test.go#routePolicy) (src: backend/internal/server/routes.go#Server.authRouter) (src: backend/internal/server/routes.go#Server.adminRouter)
 
-**A key revokes itself (S-14).** `DELETE /api/v1/admin/api-keys/{id}` stays a `machine` row with `credentials:write`, which is what a key needs for another key's id. The route's middleware is `RequireResourceUnlessOwnKey`, which lets an API key whose own id is the URL parameter through with no scope, so a leaked key can be switched off without the scope an administrator may have withheld. The id is parsed as a UUID before the comparison, an OAuth client has no key id and is asked for the scope, and the role check in front still refuses a staff key. The walk measures the scope question with another key's id, so the row says `credentials:write`. (src: backend/internal/middleware/auth.go#RequireResourceUnlessOwnKey) (src: backend/internal/server/routes.go#Server.adminRouter) (test: backend/internal/middleware/require_resource_own_key_test.go#TestRequireResourceUnlessOwnKey)
+**A key revokes itself (S-14).** `DELETE /api/v1/admin/api-keys/{id}` stays a `machine` row with `credentials:write`, which is the scope the middleware asks for another key's id. The route's middleware is `RequireResourceUnlessOwnKey`, which lets an API key whose own id is the URL parameter through with no scope, so a leaked key can be switched off without the scope an administrator may have withheld. The id is parsed as a UUID before the comparison, an OAuth client has no key id and is asked for the scope, and the role check in front still refuses a staff key. The walk measures the scope question with another key's id, so the row says `credentials:write`. The scope is not enough on its own: the handler answers `404 not_found` to any machine credential whose own key id is not the URL's, so no API key or OAuth client revokes another key; only a session does. (src: backend/internal/server/handler_admin_credentials.go#Server.handleDeleteAPIKey) (src: backend/internal/middleware/auth.go#RequireResourceUnlessOwnKey) (src: backend/internal/server/routes.go#Server.adminRouter) (test: backend/internal/middleware/require_resource_own_key_test.go#TestRequireResourceUnlessOwnKey)
 
 ## Consequences
 

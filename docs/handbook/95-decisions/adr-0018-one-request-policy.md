@@ -56,7 +56,7 @@ A target that is a map takes any key, so the unknown-member rule does not apply 
 
 **3. The error shape.** Every refusal is written by one function, which writes one envelope with a code and a message. (src: backend/internal/server/respond.go#Error) That function is a thin name for `apierr.Write`, which the middleware calls directly, so a refusal from the router and one from a handler have the same shape. (src: backend/internal/apierr/apierr.go#Write) `handleError` also maps the domain's refusals to their codes, for example `409 own_account` when an administrator changes their own domain exemption and `400 bad_request` when the exemption is set on an account that is not an administrator. A fault is in the same envelope: `handleError` answers an error it does not recognise as `500 internal_error`, and a commit whose outcome is unknown as `500 outcome_unknown` (so a client does not retry it blindly). (src: backend/internal/server/respond.go#handleError) (src: backend/internal/domain/user/sso_guard.go#ErrExemptNeedsAdmin)
 
-Concurrency is not part of this. There is no `ETag` or `If-Match` on `PATCH`, on purpose. (spec: DESIGN.md, section "One request policy")
+Concurrency is not part of this. There is no `ETag` or `If-Match` on `PATCH`, on purpose. A retry that must not file twice is the `Idempotency-Key` header on ticket create and reply, which is a separate mechanism (see ADR-0024 and ADR-0022). (spec: DESIGN.md, section "One request policy") (spec: DESIGN.md, section "Idempotency-Key (1.3.0)")
 
 ## Consequences
 
@@ -69,7 +69,7 @@ Concurrency is not part of this. There is no `ETag` or `If-Match` on `PATCH`, on
 ## Alternatives rejected
 
 - **Requiring `Origin` or `Sec-Fetch-Site` on every unsafe request.** That would refuse only clients that cannot be made to send a forged request in the first place. (spec: DESIGN.md, section "One request policy")
-- **A pattern-based exemption list.** The one exemption is a single constant comparison, held by a test. (spec: DESIGN.md, section "One request policy")
+- **A pattern-based exemption list.** The two exemptions are each a single constant comparison, each held by its own test. (spec: DESIGN.md, section "One request policy")
 - **`ETag` and `If-Match` on `PATCH`.** The specification records this as "not done, deliberately". (spec: DESIGN.md, section "One request policy")
 
 ## Code that enforces it
