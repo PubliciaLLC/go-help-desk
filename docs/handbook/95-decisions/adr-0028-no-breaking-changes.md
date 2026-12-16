@@ -4,7 +4,7 @@ type: adr
 area: decisions
 owner_area: backend
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/internal/server/ticket_access.go
@@ -46,6 +46,19 @@ The rule as the code and DESIGN apply it:
 #738 shortened the deprecation window once. Four settings keys (`attachment_vt_lookup`, `attachment_vt_api_key`, `attachment_reputation_provider`, `attachment_reputation_api_key`) were marked `Deprecated: unused`, with a comment saying they would be removed in the release after. They were added and retired inside the unreleased 1.3.0 beta, so #738 removed the constants and the table rows in the same release, after the commits that deprecated them, and migration 000080 deletes any row a beta database still holds. Nothing that shipped lost behaviour, which is why this is not a break. A key that had shipped would have to wait a release, as the rule says. (src: backend/internal/database/migrations/000080_retired_beta_keys.up.sql:1)
 
 The 404 change is the example DESIGN names for item 3; the helper that answers "not found" for a ticket the caller may not see is its reference. It is not the only one: the 1.3.0 "Breaking changes" section lists other security changes made in code, such as the origin guard and the routes that became session only. (src: backend/internal/server/origin_guard.go#originGuard.wrap) (src: backend/internal/server/ticket_access.go#ticketNotFound)
+
+## Since then
+
+The 1.3.0 upgrade notes grew after the last pin, and the changes show the practice item 3 describes. This ADR does not sort them into security fixes and others. Each is a change to a published answer that is listed under "Breaking changes (read first)" or in the notes' "Changed behaviour", and each is labelled in the notes "From 1.2" (a break for an install that runs 1.2 now) or "Beta only" (a break only for an install that ran a 1.3.0 beta). (doc: docs/upgrade-notes-1.3.0.md, section "Breaking changes (read first)")
+
+- Email addresses ignore case. Migration 000090 lower-cases every address, adds the CHECK `users_email_lower` and **refuses to run** while two live accounts hold one address in different capitals, before it changes anything, so the database stays at the version it was at. The server's `email-twins` command runs the same check read-only with the new image against the old database before the upgrade, and exits 1 while any live pair would stop the upgrade. (src: backend/cmd/server/main.go#main) (src: backend/internal/database/migrations/000090_email_lower_case.up.sql:49)
+- The reopen target cannot be Resolved or Closed, and a stored value of either reopens into New (see [[adr-0023-closed-is-terminal]]). (test: backend/internal/server/handler_reopen_target_terminal_test.go#TestUpdateSettings_ReopenTargetRefusesTerminalStatuses)
+- A signed-in requester may reply 20 times an hour per ticket over REST and MCP together, where 1.2 had no limit; the 21st is `429 rate_limited`. Staff and copy recipients are not charged it. (src: backend/internal/server/server.go#Server.requesterReplyLimiter)
+- Three new settings turn the Item and Type levels on for an upgraded install (migration 000082), because 1.2 served them; a fresh install stores nothing, so they read off. This is the opposite of a new setting that keeps the old behaviour when absent, and it is done in a migration so that the old behaviour is kept for an upgrade. (src: backend/internal/domain/admin/settings.go#KeyUsersShowItems)
+- A settings read that fails is no longer taken as "off" or as a default for five decisions: a password change, a password-reset mail, the API key lifetime, the scan policy and the scan address. Each now answers `500` or is retried, and the notes list them. The old answer was a silent wrong decision, so the change is a fix that changes an answer. (src: backend/internal/domain/admin/service.go#Service.ReadAPIKeyMaxLifetimeYears)
+- An administrator's password reset sets `must_change_password`, so the account signs in with the password the administrator chose and may then do one thing, change it; 1.2 left the flag as it was and the account kept that password indefinitely. (src: backend/queries/users.sql:816)
+
+The rule that a removal is deprecated first, then removed in its own commit, was not exercised again in this range.
 
 ## Alternatives rejected
 
