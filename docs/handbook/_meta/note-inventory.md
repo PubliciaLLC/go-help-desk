@@ -178,7 +178,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | pkg-audit | 90-code-map/backend | moc-code-map | J1 | Haiku | package | draft |
 | pkg-auth | 90-code-map/backend | moc-code-map | J1 | Haiku | package | draft |
 | pkg-cannedresponse | 90-code-map/backend | moc-code-map | J1 | Haiku | package | draft |
-| pkg-capability | 90-code-map/backend | moc-code-map | J2 | Haiku | package | stale |
+| pkg-capability | 90-code-map/backend | moc-code-map | J2 | Haiku | package | draft |
 | pkg-catalogue | 90-code-map/backend | moc-code-map | J2 | Haiku | package | draft |
 | pkg-category | 90-code-map/backend | moc-code-map | J2 | Haiku | package | draft |
 | pkg-connection | 90-code-map/backend | moc-code-map | J2 | Haiku | package | draft |
