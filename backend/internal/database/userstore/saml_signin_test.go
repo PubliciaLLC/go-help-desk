@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -529,6 +530,91 @@ func uniq(ids []uuid.UUID) map[uuid.UUID]bool {
 		m[id] = true
 	}
 	return m
+}
+
+// An address in other capitals is the same address: the account is found, not
+// duplicated. Replaces TestSAMLSignIn_LegacyMixedCaseRows, whose rows were
+// stored in mixed case (the schema refuses that since migration 000090;
+// TestMigration090_LowerCasesLegacyAddresses holds the legacy data), and
+// TestSAMLSignIn_LegacyTwins, whose pairs cannot exist now (the holder choice
+// is pinned by TestMigration090_RetiresDeletedTwinsAndAuditsEach).
+func TestSAMLSignIn_AddressInOtherCapitalsIsTheSameAddress(t *testing.T) {
+	t.Run("a live SAML-created row is relinked, not duplicated", func(t *testing.T) {
+		e := newSAMLEnv(t)
+		id := uuid.New()
+		e.exec(t, `INSERT INTO users (id, email, display_name, role, saml_subject) VALUES ($1, 'legacy@example.com', 'Legacy', 'staff', 'dead-transient')`, id)
+
+		got, err := e.signIn("persistent-legacy", "Legacy@Example.COM", "Legacy")
+		require.NoError(t, err)
+		require.Equal(t, id, got.ID)
+		require.Equal(t, user.RoleStaff, got.Role)
+		require.Equal(t, 1, e.count(t, `SELECT count(*) FROM users WHERE email = 'legacy@example.com'`))
+		require.Equal(t, "persistent-legacy", e.row(t, id).SAMLSubject)
+	})
+
+	t.Run("a deleted SAML-created row gives up its address", func(t *testing.T) {
+		e := newSAMLEnv(t)
+		id := uuid.New()
+		e.exec(t, `INSERT INTO users (id, email, display_name, role, saml_subject, deleted_at) VALUES ($1, 'legacy2@example.com', 'Legacy', 'user', 'old', now())`, id)
+
+		got, err := e.signIn("persistent-legacy2", "LEGACY2@example.com", "Legacy")
+		require.NoError(t, err)
+		require.NotEqual(t, id, got.ID)
+		require.Equal(t, "deleted-"+id.String()+"@invalid", e.row(t, id).Email)
+		require.Equal(t, 1, e.count(t, `SELECT count(*) FROM users WHERE email = 'legacy2@example.com'`))
+	})
+
+	t.Run("a local row is still refused", func(t *testing.T) {
+		e := newSAMLEnv(t)
+		e.exec(t, `INSERT INTO users (id, email, display_name, role) VALUES ($1, 'locallegacy@example.com', 'Local', 'admin')`, uuid.New())
+
+		_, err := e.signIn("some-subject", "LocalLegacy@Example.com", "Impostor")
+		require.ErrorIs(t, err, user.ErrAccountLinkRefused)
+		require.Equal(t, 1, e.count(t, `SELECT count(*) FROM users WHERE email = 'locallegacy@example.com'`))
+	})
+
+	t.Run("a deleted local account keeps blocking a sign-in in other capitals", func(t *testing.T) {
+		e := newSAMLEnv(t)
+		local := uuid.New()
+		e.exec(t, `INSERT INTO users (id, email, display_name, role, deleted_at) VALUES ($1, 'dlocal@example.com', 'Twin', 'user', now())`, local)
+
+		_, err := e.signIn("persistent-dlocal", "DLocal@Example.com", "Twin")
+		require.ErrorIs(t, err, user.ErrEmailTaken)
+		require.Equal(t, "dlocal@example.com", e.row(t, local).Email, "nothing was released")
+	})
+}
+
+// A known subject whose provider now sends another account's address, in other
+// capitals, is email_taken and nothing is written (the Fable N1 finding): the
+// unique index sees one address, so the sync collides where it used to make a
+// second live row. The migration half, from legacy data, is
+// TestMigration090_N1FromLegacyData. Replaces
+// TestSAMLSignIn_RefreshDoesNotRewriteTheCaseOfTheAddress, which pinned that a
+// row keeps its mixed-case spelling: there is no other spelling now.
+func TestSAMLSignIn_KnownSubjectOntoAnotherAccountsAddressInOtherCapitals(t *testing.T) {
+	e := newSAMLEnv(t)
+	mover := e.localWithRole(t, uniqueAddr("mover"), user.RoleUser)
+	e.exec(t, `UPDATE users SET saml_subject = 'persistent-mover' WHERE id = $1`, mover.ID)
+	held := uniqueAddr("held")
+	e.localWithRole(t, held, user.RoleAdmin)
+
+	_, err := e.signIn("persistent-mover", strings.ToUpper(held), "Mover")
+	require.ErrorIs(t, err, user.ErrEmailTaken)
+	require.Equal(t, mover.Email, e.row(t, mover.ID).Email, "nothing was written")
+	require.Equal(t, 1, e.count(t, `SELECT count(*) FROM users WHERE email = $1`, held))
+}
+
+// A known subject whose address comes back in other capitals changes nothing.
+func TestSAMLSignIn_KnownSubjectAddressInOtherCapitalsIsNoChange(t *testing.T) {
+	e := newCommittedSAMLEnv(t)
+	live := uuid.New()
+	e.exec(t, `INSERT INTO users (id, email, display_name, role, saml_subject) VALUES ($1, 'pm@example.com', 'Pm', 'user', 'dead-transient')`, live)
+	for i := range 3 {
+		got, err := e.signIn("persistent-pm", "Pm@Example.com", "Pm")
+		require.NoError(t, err, "sign-in %d", i+1)
+		require.Equal(t, live, got.ID)
+	}
+	require.Equal(t, "pm@example.com", e.row(t, live).Email)
 }
 
 // Rows written before addresses were lower-cased (v1.2.0) can hold mixed case,

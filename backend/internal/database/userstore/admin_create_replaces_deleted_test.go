@@ -214,6 +214,42 @@ func TestAdminCreate_OverADeletedSAMLAccountMakesALocalAccountSAMLLinks(t *testi
 	require.Equal(t, "p-1", e.row(t, created.ID).SAMLSubject)
 }
 
+// An address is one address in any capitals (owner ruling, 2026-12). The form
+// lower-cases what it is given, so a create in other capitals meets the row
+// that holds the address: a deleted one is released, a live one refuses it.
+// Replaces TestAdminCreate_LegacyMixedCaseRows, whose rows were stored in mixed
+// case: the schema refuses those now (migration 000090, and
+// TestMigration090_LowerCasesLegacyAddresses holds the legacy data).
+func TestAdminCreate_AddressInOtherCapitalsIsTheSameAddress(t *testing.T) {
+	t.Run("a deleted row is released", func(t *testing.T) {
+		e := newSAMLEnv(t)
+		id := uuid.New()
+		e.exec(t, `INSERT INTO users (id, email, display_name, role, deleted_at) VALUES ($1, 'legacy3@example.com', 'Old', 'user', now())`, id)
+
+		got, err := e.adminCreate("Legacy3@Example.COM", "New", nil)
+		require.NoError(t, err)
+		require.NotEqual(t, id, got.ID)
+		require.Equal(t, "deleted-"+id.String()+"@invalid", e.row(t, id).Email)
+		require.Equal(t, "legacy3@example.com", e.row(t, got.ID).Email)
+	})
+
+	t.Run("a live row is not duplicated", func(t *testing.T) {
+		e := newSAMLEnv(t)
+		e.exec(t, `INSERT INTO users (id, email, display_name, role) VALUES ($1, 'legacy4@example.com', 'Live', 'user')`, uuid.New())
+
+		_, err := e.adminCreate("LEGACY4@example.com", "Second", nil)
+		require.ErrorIs(t, err, user.ErrEmailTaken)
+		require.Equal(t, 1, e.count(t, `SELECT count(*) FROM users WHERE email = 'legacy4@example.com'`))
+	})
+
+	t.Run("the unique index refuses a twin written past the service", func(t *testing.T) {
+		e := newSAMLEnv(t)
+		e.exec(t, `INSERT INTO users (id, email, display_name, role) VALUES ($1, 'legacy5@example.com', 'Live', 'user')`, uuid.New())
+		_, err := e.db.ExecContext(e.ctx, `INSERT INTO users (id, email, display_name, role) VALUES ($1, 'LEGACY5@example.com', 'Twin', 'user')`, uuid.New())
+		require.Error(t, err, "the check refuses any other spelling")
+	})
+}
+
 // Rows written before addresses were lower-cased (v1.2.0) can hold mixed case.
 // The unique index is case-sensitive, so it does not stop the form from making
 // a second live account beside one: the create looks for that itself.

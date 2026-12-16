@@ -1,6 +1,7 @@
 package userstore_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -23,38 +24,31 @@ func (e *samlEnv) signInOIDC(subject, email, name string) (user.User, error) {
 func TestOIDCSignIn_FirstSignInLinksALocalAccount(t *testing.T) {
 	cases := []struct {
 		name   string
-		legacy bool // stored in mixed case, as rows from before v1.2.0 can be
+		sentAs func(addr string) string
 	}{
-		{"an account stored in lower case", false},
-		{"a legacy mixed-case stored row", true},
+		{"an account stored in lower case", func(a string) string { return a }},
+		// Was "a legacy mixed-case stored row" (the schema refuses one since
+		// migration 000090): the provider's capitals are the other spelling now.
+		{"an address sent in other capitals", strings.ToUpper},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newSAMLEnv(t)
 			addr := uniqueAddr("oidc-link")
-			var local user.User
-			if tc.legacy {
-				id := uuid.New()
-				stored := "Legacy-" + uuid.NewString()[:8] + "@Example.com"
-				e.exec(t, `INSERT INTO users (id, email, display_name, role, password_hash) VALUES ($1, $2, 'Legacy', 'staff', 'x')`, id, stored)
-				local = e.row(t, id)
-				addr = "legacy-" + stored[len("Legacy-"):]
-			} else {
-				local = e.localWithRole(t, addr, user.RoleStaff)
-			}
+			local := e.localWithRole(t, addr, user.RoleStaff)
 			ep := e.epoch(t, local.ID)
 			subject := "oidc-subject-" + uuid.NewString()
 
-			got, err := e.signInOIDC(subject, addr, "Name From The IdP")
+			got, err := e.signInOIDC(subject, tc.sentAs(addr), "Name From The IdP")
 			require.NoError(t, err)
 			require.Equal(t, local.ID, got.ID, "the same account, not a twin of it")
 
 			row := e.row(t, local.ID)
 			require.Equal(t, subject, row.OIDCSubject)
-			require.Equal(t, local.Email, row.Email, "the stored spelling of the address stays")
+			require.Equal(t, local.Email, row.Email, "the stored address stays")
 			require.Equal(t, local.PasswordHash, row.PasswordHash)
 			require.Equal(t, ep, e.epoch(t, local.ID), "linking ends no session")
-			require.Equal(t, 1, e.count(t, `SELECT count(*) FROM users WHERE lower(email) = lower($1)`, addr))
+			require.Equal(t, 1, e.count(t, `SELECT count(*) FROM users WHERE email = $1`, addr))
 		})
 	}
 }
@@ -77,20 +71,36 @@ func TestOIDCSignIn_LinkIsAudited(t *testing.T) {
 	requireNoSecrets(t, linked, "oidc-link-audit-subject", addr)
 }
 
-// The address the provider sends differs from the stored one only in case: not a
-// change. The stored spelling stays (owner decision 4), as it does for SAML.
-func TestOIDCSignIn_KnownSubjectKeepsTheStoredSpelling(t *testing.T) {
+// The address the provider sends differs from the stored one only in case: not
+// a change, and not a collision with the row's own address. Every address is
+// lower case now (migration 000090), so there is no other spelling to keep.
+func TestOIDCSignIn_KnownSubjectAddressInOtherCapitalsIsNoChange(t *testing.T) {
 	e := newSAMLEnv(t)
 	id := uuid.New()
-	stored := "Case-" + uuid.NewString()[:8] + "@Example.com"
+	stored := "case-" + uuid.NewString()[:8] + "@example.com"
 	e.exec(t, `INSERT INTO users (id, email, display_name, role, oidc_subject) VALUES ($1, $2, 'Case', 'user', 'known-oidc')`, id, stored)
 
-	_, err := e.signInOIDC("known-oidc", "case-"+stored[len("Case-"):], "Case Renamed")
+	_, err := e.signInOIDC("known-oidc", strings.ToUpper(stored), "Case Renamed")
 	require.NoError(t, err)
 
 	row := e.row(t, id)
 	require.Equal(t, stored, row.Email)
 	require.Equal(t, "Case Renamed", row.DisplayName)
+}
+
+// A known subject whose provider now sends another account's address in other
+// capitals is email_taken and nothing is written (the Fable N1 finding).
+func TestOIDCSignIn_KnownSubjectOntoAnotherAccountsAddressInOtherCapitals(t *testing.T) {
+	e := newSAMLEnv(t)
+	mover := e.localWithRole(t, uniqueAddr("oidc-mover"), user.RoleUser)
+	e.exec(t, `UPDATE users SET oidc_subject = 'known-mover' WHERE id = $1`, mover.ID)
+	held := uniqueAddr("oidc-held")
+	e.localWithRole(t, held, user.RoleAdmin)
+
+	_, err := e.signInOIDC("known-mover", strings.ToUpper(held), "Mover")
+	require.ErrorIs(t, err, user.ErrEmailTaken)
+	require.Equal(t, mover.Email, e.row(t, mover.ID).Email, "nothing was written")
+	require.Equal(t, 1, e.count(t, `SELECT count(*) FROM users WHERE email = $1`, held))
 }
 
 func TestOIDCSignIn_LocalAccountsThatAreNotLinked(t *testing.T) {

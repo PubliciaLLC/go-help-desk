@@ -68,12 +68,6 @@ func TestLinkWritesAskTheSameRules(t *testing.T) {
 			return e.localWithRole(t, addr, user.RoleUser).ID
 		}, nil, true},
 		{"the address asked for in other capitals", seedLinkableStaff, strings.ToUpper, true},
-		{"a legacy mixed-case stored address", func(t *testing.T, e *samlEnv, w ssoLinkWrite, addr string) uuid.UUID {
-			id := uuid.New()
-			e.exec(t, `INSERT INTO users (id, email, display_name, role, password_hash) VALUES ($1, $2, 'Legacy', 'staff', 'x')`,
-				id, "Mixed-"+addr)
-			return id
-		}, func(addr string) string { return "mixed-" + addr }, true},
 		{"an administrator", func(t *testing.T, e *samlEnv, w ssoLinkWrite, addr string) uuid.UUID {
 			return e.localWithRole(t, addr, user.RoleAdmin).ID
 		}, nil, false},

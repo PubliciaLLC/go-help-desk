@@ -186,6 +186,26 @@ func TestLookupRequesterByEmail_ExcludesWhatTheSearchExcludes(t *testing.T) {
 	}
 }
 
+// A typed address is one address in any capitals: the store lower-cases what it
+// is given, and the row is stored lower case (migration 000090), so one row
+// answers. Replaces TestLookupRequesterByEmail_LegacyMixedCase, whose twins the
+// schema now refuses.
+func TestLookupRequesterByEmail_AnyCaseOfTheInput(t *testing.T) {
+	db, closeDB := freshDatabase(t)
+	defer closeDB()
+	ctx := context.Background()
+	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
+
+	id := uuid.New()
+	_, err := db.SQL.ExecContext(ctx, `INSERT INTO users (id, email, display_name, role) VALUES ($1, 'solo@test.local', 'Solo', 'user')`, id)
+	require.NoError(t, err)
+	for _, typed := range []string{"solo@test.local", "Solo@Test.Local", "SOLO@TEST.LOCAL"} {
+		got, err := store.LookupRequesterByEmail(ctx, typed)
+		require.NoError(t, err, typed)
+		require.Equal(t, id, got.ID, typed)
+	}
+}
+
 // Legacy data can hold 'A@x' and 'a@x' side by side (every write lower-cases the
 // address now, an older one did not). The lookup is still compared ignoring
 // case, so a legacy mixed-case row alone is found by the lower-cased address a
