@@ -77,7 +77,7 @@ Not applicable: no database tables. The holders below are browser-side only.
 6. Another tab clears the storage (the event has key `null`): the controller does not change the theme. (src: frontend/src/components/theme/ThemeController.tsx#ThemeController)
 7. A saved theme and an unrelated change to the same user: the theme another tab chose is kept. (test: frontend/src/store/theme.test.tsx#"does not undo a theme another tab chose")
 8. Two saves overlap and the first to answer is the older one: the auth store takes the newer answer. (test: frontend/src/store/theme.test.tsx#"leaves the auth store with the newest saved theme when the answers arrive out of order")
-9. A remembered admin menu state from a build that stored several sections is not guessed at: nothing is open. (src: frontend/src/components/Layout.tsx#readRemembered)
+9. A remembered admin menu list from a build that stored the old section ids (`people`, `tickets`, `integrations`) keeps what is still an id (`admin`, `system`) and ignores the rest. (src: frontend/src/components/Layout.tsx#readRemembered)
 10. A dismissed notice is shown again when its signature changes. (src: frontend/src/lib/noticeDismissal.ts#noticeKey) No test pins a changed signature; the key is pinned only by the storage test.
 
 ## Flows
