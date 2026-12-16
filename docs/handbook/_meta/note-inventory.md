@@ -52,8 +52,8 @@ Review records are not kept in the repository; the pull request body holds them 
 | moc-rebuild | 99-rebuild | home | A1; L1 | Opus | moc | draft |
 | glossary |  | moc-overview | A4 | Haiku | glossary | draft |
 | product-and-scope | 00-overview | moc-overview | B3 | Opus | note | draft |
-| personas-and-roles | 00-overview | moc-overview | B3 | Opus | note | stale |
-| system-context | 10-architecture | moc-architecture | B1 | Opus | note | stale |
+| personas-and-roles | 00-overview | moc-overview | B3 | Opus | note | draft |
+| system-context | 10-architecture | moc-architecture | B1 | Opus | note | draft |
 | runtime-and-processes | 10-architecture | moc-architecture | B1 | Opus | note | draft |
 | request-lifecycle | 10-architecture | moc-architecture | B1 | Opus | note | draft |
 | layering-and-dependencies | 10-architecture | moc-architecture | B1 | Opus | note | draft |
