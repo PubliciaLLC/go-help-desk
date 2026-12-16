@@ -129,6 +129,8 @@ The rules these keys govern are in [[copy-recipients]]. Seven keys, all **sessio
 
 An unreadable or out-of-range limit reads as its default, never as a permissive value. `guest_cc_enabled` is in the viewer snapshot (`server/viewer.go`) and in `/site`. Setup writes the two position and copies switches on only when email is configured (`setupstore.go`); it does not write `ticket_cc_attachments_enabled`.
 
+**Copy reach.** The copy switch and the guest position together decide how far a copy row reaches its ticket (`admin.CopyReachOf`, carried on the viewer as `viewer.CopyReach`): `none` when `ticket_cc_enabled` is off or the position is Off (neither `guest_submission_enabled` nor `guest_cc_enabled`); `account tickets` when the position is "Copy recipients only" (`guest_cc_enabled` on, `guest_submission_enabled` off), where a copy reaches the tickets of accounts and not a guest's ticket; `all` when guest submission is on. A copy reaches a guest's ticket only under `all`. (src: backend/internal/domain/admin/service.go#CopyReachOf) (src: backend/internal/domain/viewer/viewer.go#CopyReach.Reaches) (test: backend/internal/domain/admin/guest_switches_test.go#TestCopyReachOf) (test: backend/internal/domain/viewer/viewer_test.go#TestCopyReach_Reaches)
+
 ## Who may write, and the route
 
 The routes that read and write settings are administrator-only. `GET /api/v1/admin/settings` needs
