@@ -30,9 +30,9 @@ aliases: [subcommands, cli, reset-factors, unlock, prepare-reply-search, rotate-
 ---
 # Server subcommands
 
-The server binary has six subcommands that run on the server's own command line and then exit:
-`reset-factors`, `unlock` and `prepare-reply-search`, and three commands for the secrets at rest,
-`rotate-secrets`, `adopt-secrets-key` and `unseal-secrets`. Each one is a recovery, preparation or
+The server binary has seven subcommands that run on the server's own command line and then exit:
+`reset-factors`, `unlock`, `prepare-reply-search` and `email-twins`, and three commands for the secrets at rest,
+`rotate-secrets`, `adopt-secrets-key` and `unseal-secrets`. Each one is a recovery, preparation, pre-upgrade check or
 secrets tool for an operator who has shell access. None of them is reachable over the network. Any
 other first argument stops the binary before it starts a server.
 
