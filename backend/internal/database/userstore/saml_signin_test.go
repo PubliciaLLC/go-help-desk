@@ -3,7 +3,6 @@ package userstore_test
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -592,7 +591,7 @@ func TestSAMLSignIn_AddressInOtherCapitalsIsTheSameAddress(t *testing.T) {
 // TestSAMLSignIn_RefreshDoesNotRewriteTheCaseOfTheAddress, which pinned that a
 // row keeps its mixed-case spelling: there is no other spelling now.
 func TestSAMLSignIn_KnownSubjectOntoAnotherAccountsAddressInOtherCapitals(t *testing.T) {
-	e := newSAMLEnv(t)
+	e := newCommittedSAMLEnv(t) // a unique violation aborts a rolled-back transaction
 	mover := e.localWithRole(t, uniqueAddr("mover"), user.RoleUser)
 	e.exec(t, `UPDATE users SET saml_subject = 'persistent-mover' WHERE id = $1`, mover.ID)
 	held := uniqueAddr("held")
@@ -615,47 +614,6 @@ func TestSAMLSignIn_KnownSubjectAddressInOtherCapitalsIsNoChange(t *testing.T) {
 		require.Equal(t, live, got.ID)
 	}
 	require.Equal(t, "pm@example.com", e.row(t, live).Email)
-}
-
-// Rows written before addresses were lower-cased (v1.2.0) can hold mixed case,
-// and the unique index is case-sensitive, so "Legacy@Example.com" and
-// "legacy@example.com" are different to it. The sign-in must still find them:
-// a second account for the same person is the failure this branch exists to
-// stop.
-func TestSAMLSignIn_LegacyMixedCaseRows(t *testing.T) {
-	t.Run("a live SAML-created row is relinked, not duplicated", func(t *testing.T) {
-		e := newSAMLEnv(t)
-		id := uuid.New()
-		e.exec(t, `INSERT INTO users (id, email, display_name, role, saml_subject) VALUES ($1, 'Legacy@Example.com', 'Legacy', 'staff', 'dead-transient')`, id)
-
-		got, err := e.signIn("persistent-legacy", "legacy@example.com", "Legacy")
-		require.NoError(t, err)
-		require.Equal(t, id, got.ID)
-		require.Equal(t, user.RoleStaff, got.Role)
-		require.Equal(t, 1, e.count(t, `SELECT count(*) FROM users WHERE lower(email) = 'legacy@example.com'`))
-		require.Equal(t, "persistent-legacy", e.row(t, id).SAMLSubject)
-	})
-
-	t.Run("a deleted SAML-created row gives up its address", func(t *testing.T) {
-		e := newSAMLEnv(t)
-		id := uuid.New()
-		e.exec(t, `INSERT INTO users (id, email, display_name, role, saml_subject, deleted_at) VALUES ($1, 'Legacy2@Example.com', 'Legacy', 'user', 'old', now())`, id)
-
-		got, err := e.signIn("persistent-legacy2", "legacy2@example.com", "Legacy")
-		require.NoError(t, err)
-		require.NotEqual(t, id, got.ID)
-		require.Equal(t, "deleted-"+id.String()+"@invalid", e.row(t, id).Email)
-		require.Equal(t, 1, e.count(t, `SELECT count(*) FROM users WHERE lower(email) = 'legacy2@example.com'`))
-	})
-
-	t.Run("a local row is still refused", func(t *testing.T) {
-		e := newSAMLEnv(t)
-		e.exec(t, `INSERT INTO users (id, email, display_name, role) VALUES ($1, 'LocalLegacy@Example.com', 'Local', 'admin')`, uuid.New())
-
-		_, err := e.signIn("some-subject", "locallegacy@example.com", "Impostor")
-		require.ErrorIs(t, err, user.ErrAccountLinkRefused)
-		require.Equal(t, 1, e.count(t, `SELECT count(*) FROM users WHERE lower(email) = 'locallegacy@example.com'`))
-	})
 }
 
 // The address is checked before the domain allowlist. An IdP that used to send
@@ -683,113 +641,6 @@ func TestSAMLSignIn_AddressIsValidatedBeforeTheAllowlist(t *testing.T) {
 				return
 			}
 			require.ErrorIs(t, err, tc.want)
-		})
-	}
-}
-
-// Before addresses were lower-cased (v1.2.0) a person could end up with two
-// rows whose addresses differ only in case; the unique index is case-sensitive
-// and let both in. Nothing writes such a pair now: every write lower-cases, so
-// the only twins are legacy data. Which of them a sign-in meets must not depend
-// on which is older. The exact (lower-case) row is the one the unique index
-// treats as holding the address, so it decides.
-func TestSAMLSignIn_LegacyTwins(t *testing.T) {
-	insert := func(t *testing.T, e *samlEnv, addr, role, subject string, age time.Duration, deleted bool) uuid.UUID {
-		t.Helper()
-		id := uuid.New()
-		e.exec(t, `INSERT INTO users (id, email, display_name, role, saml_subject, created_at, deleted_at)
-			VALUES ($1, $2, 'Twin', $3, $4, now() - $5::interval, CASE WHEN $6 THEN now() END)`,
-			id, addr, role, subject, fmt.Sprintf("%d seconds", int(age.Seconds())), deleted)
-		return id
-	}
-
-	t.Run("an older live local row with other capitals does not hide the exact SAML row", func(t *testing.T) {
-		e := newSAMLEnv(t)
-		insert(t, e, "Twin@Example.com", "admin", "", 48*time.Hour, false)
-		saml := insert(t, e, "twin@example.com", "user", "dead-transient", time.Hour, false)
-
-		got, err := e.signIn("persistent-twin", "twin@example.com", "Twin")
-		require.NoError(t, err)
-		require.Equal(t, saml, got.ID)
-		require.Equal(t, "persistent-twin", e.row(t, saml).SAMLSubject)
-	})
-
-	t.Run("an exact local row is not taken over because an older SAML row has other capitals", func(t *testing.T) {
-		e := newSAMLEnv(t)
-		insert(t, e, "Twin2@Example.com", "user", "dead-transient", 48*time.Hour, false)
-		local := insert(t, e, "twin2@example.com", "admin", "", time.Hour, false)
-
-		_, err := e.signIn("persistent-twin2", "twin2@example.com", "Twin")
-		require.ErrorIs(t, err, user.ErrAccountLinkRefused)
-		require.Empty(t, e.row(t, local).SAMLSubject)
-	})
-
-	t.Run("a deleted local twin in other capitals does not block the exact deleted SAML row", func(t *testing.T) {
-		for _, localOlder := range []bool{true, false} {
-			t.Run(fmt.Sprintf("local older: %v", localOlder), func(t *testing.T) {
-				e := newSAMLEnv(t)
-				localAge, samlAge := 48*time.Hour, time.Hour
-				if !localOlder {
-					localAge, samlAge = samlAge, localAge
-				}
-				local := insert(t, e, "M57@Example.com", "user", "", localAge, true)
-				samlRow := insert(t, e, "m57@example.com", "user", "old", samlAge, true)
-
-				got, err := e.signIn("persistent-m57", "m57@example.com", "Twin")
-				require.NoError(t, err)
-				require.Equal(t, "deleted-"+samlRow.String()+"@invalid", e.row(t, samlRow).Email, "the exact SAML row was released")
-				require.NotContains(t, []uuid.UUID{local, samlRow}, got.ID)
-				require.Equal(t, "M57@Example.com", e.row(t, local).Email, "the local twin is never written")
-			})
-		}
-	})
-
-	t.Run("two deleted twins: a deleted local row keeps blocking whichever is older", func(t *testing.T) {
-		for _, localOlder := range []bool{true, false} {
-			t.Run(fmt.Sprintf("local older: %v", localOlder), func(t *testing.T) {
-				e := newSAMLEnv(t)
-				localAge, samlAge := 48*time.Hour, time.Hour
-				if !localOlder {
-					localAge, samlAge = samlAge, localAge
-				}
-				insert(t, e, "DTwin@Example.com", "user", "", localAge, true)
-				samlRow := insert(t, e, "dTwin@Example.com", "user", "old", samlAge, true)
-
-				_, err := e.signIn("persistent-dtwin", "dtwin@example.com", "Twin")
-				require.ErrorIs(t, err, user.ErrEmailTaken, "local row older: %v", localOlder)
-				require.Equal(t, "dTwin@Example.com", e.row(t, samlRow).Email, "nothing was released")
-			})
-		}
-	})
-}
-
-// The known-subject refresh must not write an address whose only change is
-// case. A live SAML row 'Pm@Example.com' beside a deleted row holding exactly
-// 'pm@example.com' (legacy data): the first sign-in relinks the live row, and
-// every later one finds it by subject. Writing the lower-cased address then
-// collided with the deleted row on the unique index, and the person got
-// email_taken for good after one working sign-in.
-func TestSAMLSignIn_RefreshDoesNotRewriteTheCaseOfTheAddress(t *testing.T) {
-	for _, tc := range []struct {
-		name        string
-		deletedSAML bool
-	}{{"deleted local twin", false}, {"deleted SAML twin", true}} {
-		t.Run(tc.name, func(t *testing.T) {
-			e := newCommittedSAMLEnv(t)
-			live, dead := uuid.New(), uuid.New()
-			subject := ""
-			if tc.deletedSAML {
-				subject = "old"
-			}
-			e.exec(t, `INSERT INTO users (id, email, display_name, role, saml_subject) VALUES ($1, 'Pm@Example.com', 'Pm', 'user', 'dead-transient')`, live)
-			e.exec(t, `INSERT INTO users (id, email, display_name, role, saml_subject, deleted_at) VALUES ($1, 'pm@example.com', 'Old', 'user', $2, now())`, dead, subject)
-
-			for i := range 3 {
-				got, err := e.signIn("persistent-pm", "pm@example.com", "Pm")
-				require.NoError(t, err, "sign-in %d", i+1)
-				require.Equal(t, live, got.ID)
-			}
-			require.Equal(t, "Pm@Example.com", e.row(t, live).Email, "the stored spelling is kept")
 		})
 	}
 }

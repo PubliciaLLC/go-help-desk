@@ -120,18 +120,6 @@ func TestAdminCreate_OverLiveRowIsStillRefused(t *testing.T) {
 	}
 }
 
-// The unique constraint is on users.email as written, so two rows cannot hold
-// one address, deleted or not. This is why "over two deleted rows" has no case:
-// the database refuses to make one.
-func TestUsersEmail_TwoRowsCannotHoldTheSameAddress(t *testing.T) {
-	e := newCommittedSAMLEnv(t)
-	addr := uniqueAddr("dup")
-	a := e.seedDeleted(t, "local", addr)
-	_ = a
-	_, err := e.db.ExecContext(e.ctx, `INSERT INTO users (id, email, display_name, role, deleted_at) VALUES ($1, $2, 'Dup', 'user', now())`, uuid.New(), addr)
-	require.Error(t, err, "a second row with the same address, even a deleted one, must be refused")
-}
-
 // An administrator creating the same address twice at once, and an
 // administrator racing a first SSO sign-in: one live account either way, and
 // the loser is told "taken" (409), never a 500.
@@ -219,7 +207,11 @@ func TestAdminCreate_OverADeletedSAMLAccountMakesALocalAccountSAMLLinks(t *testi
 // that holds the address: a deleted one is released, a live one refuses it.
 // Replaces TestAdminCreate_LegacyMixedCaseRows, whose rows were stored in mixed
 // case: the schema refuses those now (migration 000090, and
-// TestMigration090_LowerCasesLegacyAddresses holds the legacy data).
+// TestMigration090_LowerCasesLegacyAddresses holds the legacy data), and of
+// TestAdminCreate_ReleasesEveryDeletedTwinAndAuditsEach and
+// TestUsersEmail_TwoRowsCannotHoldTheSameAddress (the twin release is
+// TestMigration090_RetiresDeletedTwinsAndAuditsEach, the unique index
+// TestMigration090_UniqueIgnoringCaseOverDeletedRows).
 func TestAdminCreate_AddressInOtherCapitalsIsTheSameAddress(t *testing.T) {
 	t.Run("a deleted row is released", func(t *testing.T) {
 		e := newSAMLEnv(t)
@@ -241,64 +233,4 @@ func TestAdminCreate_AddressInOtherCapitalsIsTheSameAddress(t *testing.T) {
 		require.ErrorIs(t, err, user.ErrEmailTaken)
 		require.Equal(t, 1, e.count(t, `SELECT count(*) FROM users WHERE email = 'legacy4@example.com'`))
 	})
-
-	t.Run("the unique index refuses a twin written past the service", func(t *testing.T) {
-		e := newSAMLEnv(t)
-		e.exec(t, `INSERT INTO users (id, email, display_name, role) VALUES ($1, 'legacy5@example.com', 'Live', 'user')`, uuid.New())
-		_, err := e.db.ExecContext(e.ctx, `INSERT INTO users (id, email, display_name, role) VALUES ($1, 'LEGACY5@example.com', 'Twin', 'user')`, uuid.New())
-		require.Error(t, err, "the check refuses any other spelling")
-	})
-}
-
-// Rows written before addresses were lower-cased (v1.2.0) can hold mixed case.
-// The unique index is case-sensitive, so it does not stop the form from making
-// a second live account beside one: the create looks for that itself.
-func TestAdminCreate_LegacyMixedCaseRows(t *testing.T) {
-	t.Run("a deleted mixed-case row is released", func(t *testing.T) {
-		e := newSAMLEnv(t)
-		id := uuid.New()
-		e.exec(t, `INSERT INTO users (id, email, display_name, role, deleted_at) VALUES ($1, 'Legacy3@Example.com', 'Old', 'user', now())`, id)
-
-		got, err := e.adminCreate("legacy3@example.com", "New", nil)
-		require.NoError(t, err)
-		require.NotEqual(t, id, got.ID)
-		require.Equal(t, "deleted-"+id.String()+"@invalid", e.row(t, id).Email)
-	})
-
-	t.Run("a live mixed-case row is not duplicated", func(t *testing.T) {
-		e := newSAMLEnv(t)
-		e.exec(t, `INSERT INTO users (id, email, display_name, role) VALUES ($1, 'Legacy4@Example.com', 'Live', 'user')`, uuid.New())
-
-		_, err := e.adminCreate("legacy4@example.com", "Second", nil)
-		require.ErrorIs(t, err, user.ErrEmailTaken)
-		require.Equal(t, 1, e.count(t, `SELECT count(*) FROM users WHERE lower(email) = 'legacy4@example.com'`))
-	})
-}
-
-// Two deleted rows that differ only in case (legacy data) are both released by
-// one create, and each gets its own audit entry.
-func TestAdminCreate_ReleasesEveryDeletedTwinAndAuditsEach(t *testing.T) {
-	e := newSAMLEnv(t)
-	a, b := uuid.New(), uuid.New()
-	e.exec(t, `INSERT INTO users (id, email, display_name, role, deleted_at) VALUES ($1, 'Dt@Example.com', 'A', 'user', now()), ($2, 'dT@Example.com', 'B', 'user', now())`, a, b)
-
-	got, err := e.adminCreate("dt@example.com", "New", nil)
-	require.NoError(t, err)
-	for _, id := range []uuid.UUID{a, b} {
-		require.Equal(t, "deleted-"+id.String()+"@invalid", e.row(t, id).Email)
-		entries, err := e.audit.ListByEntity(e.ctx, "user", id, 10, 0)
-		require.NoError(t, err)
-		released := findAction(entries, "email_released")
-		require.NotNil(t, released, "every released row is audited")
-		require.Equal(t, got.ID.String(), released.After["replaced_by_user_id"])
-	}
-	newEntries, err := e.audit.ListByEntity(e.ctx, "user", got.ID, 10, 0)
-	require.NoError(t, err)
-	var previous []any
-	for _, en := range newEntries {
-		if en.Action == "replaced_deleted_user" {
-			previous = append(previous, en.After["previous_user_id"])
-		}
-	}
-	require.ElementsMatch(t, []any{a.String(), b.String()}, previous, "the new row names each row it replaced")
 }

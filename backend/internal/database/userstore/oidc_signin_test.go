@@ -91,7 +91,7 @@ func TestOIDCSignIn_KnownSubjectAddressInOtherCapitalsIsNoChange(t *testing.T) {
 // A known subject whose provider now sends another account's address in other
 // capitals is email_taken and nothing is written (the Fable N1 finding).
 func TestOIDCSignIn_KnownSubjectOntoAnotherAccountsAddressInOtherCapitals(t *testing.T) {
-	e := newSAMLEnv(t)
+	e := newCommittedSAMLEnv(t) // a unique violation aborts a rolled-back transaction
 	mover := e.localWithRole(t, uniqueAddr("oidc-mover"), user.RoleUser)
 	e.exec(t, `UPDATE users SET oidc_subject = 'known-mover' WHERE id = $1`, mover.ID)
 	held := uniqueAddr("oidc-held")
