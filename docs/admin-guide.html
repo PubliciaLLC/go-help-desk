@@ -481,7 +481,7 @@ Facilities
 <ol>
   <li>Go to <em>Admin → People → Groups</em>. In the <em>New group</em> card, give the group a name (e.g. "Tier 1 Support", "Networking") and, if you like, a description, then click <em>Create group</em>.</li>
   <li>On the group's row, click <em>Members</em>. Choose a person under <em>Add a staff member…</em> and click <em>Add</em>. Repeat for each member. The <em>Remove member</em> button takes one out.</li>
-  <li>Give the group its scope from the other side. Go to <em>Admin → Tickets → Categories</em> and expand a Category or a Type. In its <em>Groups</em> subsection, choose the group under <em>Select group…</em> and click <em>Add group</em>. The group's scope then covers that Category, or that Category and Type pair. The <em>Remove group</em> button takes it out. Both pages change the same scope.</li>
+  <li>Give the group its scope from the other side. Go to <em>Admin → Tickets → Categories</em> and expand a Category or a Type. In its <em>Groups</em> subsection, choose the group under <em>Select group…</em> and click <em>Add group</em>. The group's scope then covers that Category, or that Category and Type pair. The <em>Remove group</em> button takes it out. Scope is set only here: the Groups page has no scope control.</li>
 </ol>
 <p>An archived group is not offered for a new scope entry (see <a href="#admin-groups-archive">Archiving a group</a>).</p>
 
@@ -540,7 +540,7 @@ Facilities
 <p>When a ticket is created, Go Help Desk can automatically assign it without any manual intervention. Assignment follows a three-tier priority chain:</p>
 
 <ol>
-  <li><strong>CTI-scoped group</strong> — if the ticket's category or type matches a group's scope, the ticket is assigned to that group. This is the preferred path: configure group scopes under <em>Admin → People → Groups</em> and routing happens automatically based on what the ticket is about.</li>
+  <li><strong>CTI-scoped group</strong> — if the ticket's category or type matches a group's scope, the ticket is assigned to that group. This is the preferred path: give each group its scope under <em>Admin → Tickets → Categories</em> (the <em>Groups</em> subsection of a category or type) and routing happens automatically based on what the ticket is about.</li>
   <li><strong>Global group fallback</strong>: if no scoped group matches, the ticket is assigned to the catch-all group chosen on the <em>Admin → Tickets → Routing</em> page (stored as <code>auto_assign_group_id</code>). Useful for a single catch-all team.</li>
   <li><strong>Round-robin users</strong>: if no group fallback is configured, the ticket is assigned to the next person in the round-robin list on the same page (stored as <code>auto_assign_user_ids</code>). The system cycles through the list in the order the people were ticked.</li>
   <li><strong>Unassigned</strong> — if none of the above apply, the ticket is left with no group and no person. It is listed in the <a href="#admin-available-queue">Available</a> view, which administrators always see and staff see only when you tick Staff, and anyone who can see it finds it through Search.</li>
@@ -1167,9 +1167,9 @@ X-GHD-Event: ticket.status_changed
 
 {
   "Type":       "ticket.status_changed",
-  "TicketID":   "01JQABC...",
-  "ActorID":    "01JQDEF...",
-  "Payload":    { "new_status_id": "01JQGHI..." },
+  "TicketID":   "c5d1a190-8ed1-…",
+  "ActorID":    "3148461a-317e-…",
+  "Payload":    { "new_status_id": "711bc17b-8605-…" },
   "OccurredAt": "2026-04-05T14:32:00Z"
 }</code></pre>
 
@@ -1248,7 +1248,7 @@ function verifyV2(secret, body, headers, maxAge = 300) {
 <p>The list keeps only the latest result per hook, as a class, never as the error text or the response body, because a webhook URL can carry a secret. A hook that has never been delivered to shows <em>No deliveries yet</em>.</p>
 
 <h3 id="admin-webhook-paused">Webhooks made by an API key</h3>
-<p><strong>Only a signed-in administrator can create a webhook or change one.</strong> <code>POST</code> and <code>PATCH /api/v1/admin/webhooks</code> are session only for every API key and OAuth client: a key that tries gets <code>403 session_required</code>, and an OAuth client gets <code>403 forbidden</code>. A key can still list hooks, read delivery history, redeliver and delete. A key reads a hook's address masked (<code>url_masked</code>); the full address goes to a signed-in session only. To set one up for a script, an administrator creates the hook once on the Webhooks page.</p>
+<p><strong>Only a signed-in administrator can create a webhook or change one.</strong> <code>POST</code> and <code>PATCH /api/v1/admin/webhooks</code> are session only for every API key and OAuth client: a key that holds <code>webhooks:write</code> and tries gets <code>403 session_required</code>, a key without it gets <code>403 insufficient_scope</code>, and an OAuth client gets <code>403 forbidden</code>. A key can still list hooks, read delivery history, redeliver and delete. A key reads a hook's address masked (<code>url_masked</code>); the full address goes to a signed-in session only. To set one up for a script, an administrator creates the hook once on the Webhooks page.</p>
 <p>A webhook that an API key created before the upgrade stays tied to that key. When the key is revoked or expires, or its owner is disabled or deleted, or their role changes so that the key goes, the hook is <strong>paused</strong>: the list shows a <em>Paused</em> badge with the reason (&ldquo;Its API key, or that key's owner, is no longer active&rdquo;), and it receives nothing, including deliveries already queued. A key cannot lift the pause: a key that edits the hook gets <code>403 session_required</code>, and <em>Redeliver</em> on a paused hook answers <code>409 webhook_paused</code>. A signed-in administrator clicks <em>Re-approve</em> (which asks you to <a href="#admin-confirm">confirm it is you</a>), or changes the hook's URL (a URL edited in a session counts as approving the new address). Hooks made in the web UI are not tied to a key.</p>
 
 <h3 id="admin-webhook-history">History and Redeliver</h3>
@@ -1295,7 +1295,7 @@ function verifyV2(secret, body, headers, maxAge = 300) {
 
 <h2 id="admin-api-keys">API keys</h2>
 
-<p>API keys are for scripts and integrations. Administrators manage them under <em>Admin → Integrations → API Keys</em>. Staff can manage their own under <em>Account → API keys</em> when you allow it.</p>
+<p>API keys are for scripts and integrations. Administrators manage them under <em>Admin → Integrations → API Keys</em>. Staff can manage their own under <em>Your account → API keys</em> when you allow it.</p>
 
 <img src="../screenshots/36-account-api-keys.png" width="2016" height="1996" alt="The API keys section of the Your account page: a green notice, API key created, copy it now, with the one-time token and a Copy button; below it the new-key form with Tickets read and write and Groups read permissions, a required expiry date and a Create key button; and a list holding Nightly ticket export with tickets:read and a Revoke button" loading="lazy" style="width:100%;height:auto;border:1px solid var(--border);border-radius:8px;" />
 <p style="margin:0.4rem 0 1.25rem;font-size:0.85rem;color:var(--muted);">A staff member's own API keys on Your account: the token is shown once, and a key needs at least one permission and an expiry date.</p>
@@ -1304,7 +1304,7 @@ function verifyV2(secret, body, headers, maxAge = 300) {
 <table class="param-table">
   <thead><tr><th>Setting</th><th>Default</th><th>What it does</th></tr></thead>
   <tbody>
-    <tr><td><em>Staff may create their own API keys</em> (<code>staff_can_create_api_keys</code>)</td><td>off</td><td>Lets staff create keys for themselves under Account. Turning it off stops new keys only: existing keys keep working, and staff can still list and revoke their own.</td></tr>
+    <tr><td><em>Staff may create their own API keys</em> (<code>staff_can_create_api_keys</code>)</td><td>off</td><td>Lets staff create keys for themselves under <em>Your account</em>. Turning it off stops new keys only: existing keys keep working, and staff can still list and revoke their own.</td></tr>
     <tr><td><em>Longest an API key may live</em> (<code>api_key_max_lifetime_years</code>)</td><td>2 years</td><td>A slider with stops of 1 to 5 years and Never. The page shows a red warning above 2 years. Every new key must expire, no later than this; only at Never may the date be left out. The limit is checked when a key is created, so lowering it does not break existing keys. A key with no expiry, or one past the limit, shows "No expiry (longer than the current limit)" so you can rotate it.</td></tr>
   </tbody>
 </table>
