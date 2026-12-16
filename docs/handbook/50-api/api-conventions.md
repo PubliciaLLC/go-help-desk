@@ -50,6 +50,8 @@ ticket list filters and sorting ([[ticket-list-views-and-filters]]); the securit
 CSP as controls ([[headers-and-csp]]); the copy fields `cc` and `cc_can_reply` on a create and
 the copy routes ([[copy-recipients]]); the OAuth endpoints ([[oauth-and-well-known]]).
 
+See also [[idempotency-key]] for the Idempotency-Key header on ticket create and reply.
+
 ## Concepts
 
 - **Bare array**: a list answer that is a JSON array with no wrapper object.

@@ -29,6 +29,8 @@ The package owns the ticket: its model, its statuses and the rules for moving be
 
 **Spec:** `DESIGN.md`, sections "Tickets (v1)", "Ticket Lifecycle" (with "Closed is terminal and read-only"), "Ticket Classification (Remedy-style Cascading)" and "Ticket CC recipients". DESIGN.md wins on conflict. The chapters are [[ticket-lifecycle]], [[ticket-model-and-statuses]], [[cti-classification]] and [[ticket-list-views-and-filters]]. (spec: DESIGN.md, section "Ticket Lifecycle") (spec: DESIGN.md, section "Ticket CC recipients")
 
+See also [[pkg-attempt]] for the attempt package that holds the counted-attempt outcome type; [[idempotency-key]] for the Idempotency-Key header on ticket create and reply; [[copy-reach]] for what a copy recipient sees at each copy reach; [[custom-field-rules]] for the staff-only, locked-once-resolved and required-to-resolve field rules.
+
 ## Imports
 
 - Allowed (per [[layering-and-dependencies]] rule 13): `internal/domain/attempt` (`cc_service.go` only), `audit`, `auth` (`cc_link.go`, `filter.go`, `guesttoken.go`), `capability`, `catalogue`, `notification`, `user` and `viewer`; plus `github.com/google/uuid`, and `regexp`, `unicode/utf8`, `math`, `crypto/sha256`, `encoding/json` and the standard library.

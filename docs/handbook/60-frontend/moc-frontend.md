@@ -24,6 +24,7 @@ Every note below is listed in [[note-inventory]], which gives each note's status
 - [[settings-shell-and-drafts]]: Settings page shell, drafts, leave guard.
 - [[ui-components]]: shadcn/ui, shared components, charts.
 - [[small-screens]]: Small-screen layouts.
+- [[admin-hubs]]: The People, Tickets and Integrations hubs of the admin sidebar: one data module read by the sidebar and the tab bar, the hub link and tab rules (aria-current, focus, remembered state), the addresses that did not change, the phone layout and the tests.
 - [[accessibility]]: Automated accessibility checks, keyboard, contrast.
 
 ## Related DESIGN.md sections

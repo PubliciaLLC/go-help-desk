@@ -38,6 +38,8 @@ The router maps each address to one page component and, for most addresses, one 
 In: the route table, the three guard helpers, the index and setup redirects, the public address list and the appearance switch on public pages, the return-to memory (its keys, writers, readers and checks), the guest page's place outside the guards, and the redirect allow-list helper.
 Out: how the page loads its data ([[api-client-and-data]]); the stores the guards read ([[state-stores]]); the settings pages behind `/admin/settings/*` ([[settings-shell-and-drafts]]); the wizard's steps ([[post-upgrade-wizard]]); the cleanup screen's own two choices and the server side of a restricted session ([[sessions-and-jwt]]); the guest page's content and the copy-link server rules ([[guest-access]], [[copy-recipients]]); the connect page's own sign-in handling (`/connect`, see [[fe-pages]]).
 
+See also [[admin-hubs]] for the admin hub links and tab bar.
+
 ## Concepts
 
 - **Guard**: the `beforeLoad` function of a route. It runs before the page renders and may throw a redirect. See [[glossary]].

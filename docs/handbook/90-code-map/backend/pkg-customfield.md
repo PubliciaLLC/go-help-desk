@@ -24,6 +24,8 @@ aliases: [customfield package, custom fields package]
 
 The package owns custom fields: the field definitions an administrator makes, where each field is attached in the category tree, and the values a ticket holds for each field. It checks every value a door offers before it is stored, decides which fields a viewer sees and may fill in (including the staff-only and locked-once-resolved rules of #603), says which fields a ticket still needs before a person may resolve it, and records the audit entries for definition and value changes. It does not decide who the viewer is (that is the `viewer` and `capability` packages), and it does not render a form.
 
+See also [[custom-field-rules]] for the staff-only, locked-once-resolved and required-to-resolve field rules.
+
 ## Imports
 
 - Allowed: the standard library, `github.com/google/uuid`, and three domain packages: `audit` (entries), `capability` (the answer for the values write, via `RequireWrite`) and `viewer` (the viewer type and the level rules). The allowed domain-to-domain edges are listed in [[layering-and-dependencies]].

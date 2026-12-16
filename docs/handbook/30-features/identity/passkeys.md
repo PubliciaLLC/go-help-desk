@@ -52,6 +52,8 @@ availability rule; the counts that decide whether an account holds a key.
 Out: TOTP ([[mfa-totp]]); the role policy ([[passkey-required-roles]]); the password step ([[local-auth-and-passwords]]);
 the session row, the restricted session and the cleanup gate ([[sessions-and-jwt]]); the fresh-proof window ([[fresh-proof-reauth]]); the users page ([[users-and-user-management]]).
 
+See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID; [[sso-mfa-profiles]] for how single sign-on authentication claims are read as a second factor.
+
 ## Concepts
 
 - **Credential**: one registered passkey, a row in `webauthn_credentials`. An account may hold several. See [[glossary#Passkey]].

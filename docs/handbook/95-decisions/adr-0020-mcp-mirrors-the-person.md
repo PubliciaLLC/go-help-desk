@@ -27,6 +27,8 @@ aliases: [ADR-0020, MCP mirrors the person]
 
 MCP lets an assistant act for a person. An assistant that could do more than the person would be a way around the web's rules. Ticket text is written by people, and a model may follow what it reads. (src: backend/internal/mcp/untrusted.go#untrustedKey)
 
+See also [[idempotency-key]] for the Idempotency-Key header on ticket create and reply.
+
 ## Decision
 
 Two parts.

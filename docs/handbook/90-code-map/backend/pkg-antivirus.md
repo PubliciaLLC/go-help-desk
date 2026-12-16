@@ -25,6 +25,8 @@ The package sends an uploaded file to a ClamAV `clamd` daemon and returns one of
 
 **Spec:** `DESIGN.md`, section "Attachment scanning". This note maps the spec to the package. DESIGN.md wins on conflict.
 
+See also [[pkg-attempt]] for the attempt package that holds the counted-attempt outcome type.
+
 ## Imports
 
 - Allowed: the standard library (`bufio`, `context`, `encoding/binary`, `errors`, `fmt`, `net`, `strings`, `time`) and one package of the module, `internal/domain/attachment`, for the scan-policy type and its three constants (see `Policy` below). The package is no longer a leaf: since the policy moved into the attachment domain, the dependency points from the scanner to the domain, and `internal/domain/admin` no longer imports `internal/antivirus`. (src: backend/internal/domain/attachment/scanpolicy.go#ScanPolicy)

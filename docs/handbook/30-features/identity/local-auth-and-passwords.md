@@ -59,6 +59,8 @@ the session row, cookie and lifetimes ([[sessions-and-jwt]]); SAML and OIDC sign
 account lifecycle and admin password reset ([[users-and-user-management]]); the console reset of
 factors ([[mfa-totp]]); the limiter store ([[rate-limits]]).
 
+See also [[sso-shared-signin]] for the account-link rule, refusal codes and re-authentication check that SAML and OIDC share; [[saml-admin-relink]] for the administrator relink of a new SAML NameID; [[email-case]] for how email addresses are stored and compared ignoring case.
+
 ## Concepts
 
 - **Password hash**: a bcrypt hash of the password, stored in `users.password_hash`. An empty hash

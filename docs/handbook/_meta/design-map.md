@@ -39,12 +39,12 @@ How to read the table:
 | H3 | Ticket Classification (Remedy-style Cascading) | Ticket Classification (Remedy-style Cascading) | 43 | [[cti-classification]] |  |
 | H3 | Tickets (v1) | Tickets (v1) | 402 | [[ticket-model-and-statuses]] | [[data-tickets]] |
 | H3 | Users & Roles | Users & Roles | 443 | [[personas-and-roles]] | [[users-and-user-management]] |
-| H3 | User Management (Admin) | User Management (Admin) | 457 | [[users-and-user-management]] |  |
+| H3 | User Management (Admin) | User Management (Admin) | 457 | [[users-and-user-management]] | [[email-case]] |
 | H3 | Ticket Lifecycle | Ticket Lifecycle | 473 | [[ticket-lifecycle]] |  |
 | H4 | Closed is terminal and read-only | Closed is terminal and read-only | 524 | [[ticket-lifecycle]] |  |
 | H3 | What a requester sees of a ticket | What a requester sees of a ticket | 823 | [[requester-view-and-visibility]] |  |
 | H3 | Ticket Followers | Ticket Followers | 845 | [[followers-and-activity]] |  |
-| H3 | Ticket CC recipients | Ticket CC recipients | 859 | [[copy-recipients]] | [[data-tickets]] |
+| H3 | Ticket CC recipients | Ticket CC recipients | 859 | [[copy-recipients]] | [[data-tickets]], [[copy-reach]] |
 | H3 | Ticket Activity Feed | Ticket Activity Feed | 1447 | [[followers-and-activity]] | [[audit]] |
 | H3 | Admin-Wide Audit View | Admin-Wide Audit View | 1459 | [[audit]] |  |
 | H3 | Tags | Tags | 1486 | [[tags]] |  |
@@ -80,25 +80,26 @@ How to read the table:
 | H4 | Phone layout | Phone layout | 3408 | [[small-screens]] | [[settings]] |
 | H4 | Docs, screenshots and tests | Docs, screenshots and tests | 3425 | [[settings]] | [[frontend-unit-tests]] |
 | H4 | Decisions taken without the owner | Decisions taken without the owner | 3579 | [[settings]] |  |
-| H3 | Admin hubs (#594) | Admin hubs (#594) | 3666 | [[fe-components]] | [[small-screens]] |
-| H4 | Addresses | Addresses | 3683 | [[fe-components]] |  |
-| H4 | Who sees the hubs | Who sees the hubs | 3692 | [[fe-components]] |  |
-| H4 | Hub links in the sidebar | Hub links in the sidebar | 3699 | [[fe-components]] |  |
-| H4 | The tab bar | The tab bar | 3712 | [[fe-components]] | [[accessibility]] |
-| H4 | Hub phone layout | Hub phone layout | 3729 | [[small-screens]] |  |
+| H3 | Admin hubs (#594) | Admin hubs (#594) | 3666 | [[admin-hubs]] | [[fe-components]], [[small-screens]] |
+| H4 | Addresses | Addresses | 3683 | [[admin-hubs]] | [[fe-components]] |
+| H4 | Who sees the hubs | Who sees the hubs | 3692 | [[admin-hubs]] | [[fe-components]] |
+| H4 | Hub links in the sidebar | Hub links in the sidebar | 3699 | [[admin-hubs]] | [[fe-components]] |
+| H4 | The tab bar | The tab bar | 3712 | [[admin-hubs]] | [[fe-components]], [[accessibility]] |
+| H4 | Hub phone layout | Hub phone layout | 3729 | [[small-screens]] | [[admin-hubs]] |
 | H4 | Hub docs, screenshots and tests | Hub docs, screenshots and tests | 3736 | [[frontend-unit-tests]] | [[end-to-end-and-csp-tests]] |
-| H4 | Decisions | Decisions | 3747 | [[fe-components]] |  |
+| H4 | Decisions | Decisions | 3747 | [[admin-hubs]] | [[fe-components]] |
 | H2 | Authentication | Authentication | 3667 | [[authn-overview]] |  |
 | H3 | Local Auth (Default) | Local Auth (Default) | 3669 | [[local-auth-and-passwords]] |  |
 | H3 | Forgot password (#451) | Forgot password (#451) | 3678 | [[local-auth-and-passwords]] |  |
-| H3 | Rate limits (#621) | Rate limits (#621) | 3691 | [[rate-limits]] |  |
-| H3 | Passkeys (WebAuthn) | Passkeys (WebAuthn) | 3730 | [[passkeys]] |  |
+| H3 | Rate limits (#621) | Rate limits (#621) | 3691 | [[rate-limits]] | [[copy-reach]], [[pkg-attempt]] |
+| H3 | Passkeys (WebAuthn) | Passkeys (WebAuthn) | 3730 | [[passkeys]] | [[sso-mfa-profiles]] |
 | H3 | Restricted sessions and own factor changes | Restricted sessions and own factor changes | 4216 | [[sessions-and-jwt]] | [[mfa-totp]] |
-| H3 | Passkey required for roles (#616 part c) | Passkey required for roles (#616 part c) | 4549 | [[passkey-required-roles]] |  |
-| H3 | SAML (Optional, Off by Default) | SAML (Optional, Off by Default) | 4673 | [[saml]] |  |
-| H3 | OIDC (Optional, Off by Default) | OIDC (Optional, Off by Default) | 4783 | [[oidc]] |  |
-| H3 | Self-Service Signup (Optional, Off by Default) | Self-Service Signup (Optional, Off by Default) | 4799 | [[self-service-signup]] |  |
-| H3 | Identity provider lockout guard (#300) | Identity provider lockout guard (#300) | 4809 | [[idp-lockout-guard]] |  |
+| H3 | Passkey required for roles (#616 part c) | Passkey required for roles (#616 part c) | 4549 | [[passkey-required-roles]] | [[sso-mfa-profiles]] |
+| H3 | SAML (Optional, Off by Default) | SAML (Optional, Off by Default) | 4673 | [[saml]] | [[sso-shared-signin]], [[saml-admin-relink]], [[sso-mfa-profiles]], [[idp-outbound-fetch]], [[login-error-codes]] |
+| H3 | OIDC (Optional, Off by Default) | OIDC (Optional, Off by Default) | 4783 | [[oidc]] | [[sso-shared-signin]], [[sso-mfa-profiles]], [[allowed-email-domains]], [[idp-outbound-fetch]], [[login-error-codes]] |
+| H3 | Who may be linked to a single sign-on identity | Who may be linked to a single sign-on identity | 4986 | [[sso-shared-signin]] | [[allowed-email-domains]], [[email-case]] |
+| H3 | Self-Service Signup (Optional, Off by Default) | Self-Service Signup (Optional, Off by Default) | 4799 | [[self-service-signup]] | [[allowed-email-domains]] |
+| H3 | Identity provider lockout guard (#300) | Identity provider lockout guard (#300) | 4809 | [[idp-lockout-guard]] | [[allowed-email-domains]] |
 | H2 | Submission, Attachments and Small Screens | Submission, Attachments and Small Screens | 4904 | [[moc-features]] |  |
 | H3 | Guest Submission (Optional, Off by Default) | Guest Submission (Optional, Off by Default) | 4906 | [[guest-access]] |  |
 | H3 | Small screens | Small screens | 5096 | [[small-screens]] |  |
@@ -115,9 +116,10 @@ How to read the table:
 | H3 | Authentication Methods | Authentication Methods | 6912 | [[auth-methods-and-scopes]] |  |
 | H4 | Secrets at rest (1.3.0) | Secrets at rest (1.3.0) | 6969 | [[secrets-and-crypto]] | [[pkg-atrest]] |
 | H3 | Credential Scopes | Credential Scopes | 7076 | [[auth-methods-and-scopes]] | [[api-keys]] |
-| H3 | Other protections | Other protections | 7499 | [[threat-model]] | [[rate-limits]] |
+| H3 | Other protections | Other protections | 7499 | [[threat-model]] | [[rate-limits]], [[webhook-message-layouts]], [[idp-outbound-fetch]] |
 | H3 | API hardening (1.3.0): request policy and credential lifecycle | API hardening (1.3.0): request policy and credential lifecycle | 7588 | [[request-policy]] | [[credential-lifecycle]] |
 | H4 | One request policy | One request policy | 7599 | [[request-policy]] |  |
+| H4 | Idempotency-Key (1.3.0) | Idempotency-Key (1.3.0) | 8032 | [[idempotency-key]] | [[errors-and-envelope]] |
 | H4 | Fresh proof for actions that make credentials (C-02) | Fresh proof for actions that make credentials (C-02) | 7805 | [[fresh-proof-reauth]] |  |
 | H4 | A credential's life follows its owner's (C-03, F5) | A credential's life follows its owner's (C-03, F5) | 7974 | [[credential-lifecycle]] |  |
 | H4 | Settings: one table (C-04, DE-9, C-20) | Settings: one table (C-04, DE-9, C-20) | 8102 | [[settings-keys]] | [[request-policy]] |
@@ -126,7 +128,7 @@ How to read the table:
 | H4 | OAuth token endpoint (C-09) | OAuth token endpoint (C-09) | 8369 | [[oauth-and-well-known]] |  |
 | H4 | Rate limits and client addresses (C-05) | Rate limits and client addresses (C-05) | 8421 | [[rate-limits]] | [[request-policy]] |
 | H4 | First-run setup and signup links (C-16, C-17) | First-run setup and signup links (C-16, C-17) | 8471 | [[setup-and-first-run]] | [[self-service-signup]] |
-| H4 | Small items | Small items | 8504 | [[request-policy]] |  |
+| H4 | Small items | Small items | 8504 | [[request-policy]] | [[idp-outbound-fetch]] |
 | H4 | What an existing install or script sees | What an existing install or script sees | 8515 | [[upgrade-and-rollback]] |  |
 | H3 | MCP connections: OAuth authorization code with PKCE (1.3.0) | MCP connections: OAuth authorization code with PKCE (1.3.0) | 8543 | [[mcp-connections]] |  |
 | H4 | Why this shape | Why this shape | 8573 | [[mcp-connections]] |  |
@@ -155,7 +157,7 @@ How to read the table:
 | H3 | Theming | Theming | 10751 | [[plugins-stub]] | [[appearance-dark-mode]] |
 | H3 | Trust Model | Trust Model | 10757 | [[plugins-stub]] |  |
 | H3 | Distribution | Distribution | 10762 | [[plugins-stub]] |  |
-| H2 | Notifications (v1) | Notifications (v1) | 10771 | [[notifications-and-email]] | [[email-templates]] |
+| H2 | Notifications (v1) | Notifications (v1) | 10771 | [[notifications-and-email]] | [[email-templates]], [[webhook-message-layouts]] |
 | H2 | Ticket Events: One Change, One Event | Ticket Events: One Change, One Event | 11454 | [[events-and-outbox]] |  |
 | H3 | How it works | How it works | 11469 | [[events-and-outbox]] |  |
 | H4 | The bus | The bus | 11471 | [[events-and-outbox]] |  |
@@ -178,11 +180,12 @@ How to read the table:
 | H3 | Field Definitions | Field Definitions | 12287 | [[custom-fields]] |  |
 | H3 | Deactivating a field | Deactivating a field | 12332 | [[custom-fields]] |  |
 | H3 | Options: retiring and deleting | Options: retiring and deleting | 12348 | [[custom-fields]] |  |
-| H3 | Where a field appears | Where a field appears | 12378 | [[custom-fields]] |  |
+| H3 | Where a field appears | Where a field appears | 12378 | [[custom-fields]] | [[custom-field-rules]] |
 | H3 | Required fields | Required fields | 12433 | [[custom-fields]] |  |
 | H3 | Guests | Guests | 12470 | [[custom-fields]] | [[guest-access]] |
+| H3 | Who sees a field | Who sees a field | 12929 | [[custom-field-rules]] | [[custom-fields]] |
 | H3 | Display order | Display order | 12523 | [[custom-fields]] |  |
-| H3 | Audit | Custom Fields > Audit | 12541 | [[custom-fields]] | [[audit]] |
+| H3 | Audit | Custom Fields > Audit | 12541 | [[custom-fields]] | [[audit]], [[custom-field-rules]] |
 | H3 | Values | Values | 12558 | [[custom-fields]] | [[data-custom-fields]] |
 | H2 | CTI-Linked Group Management | CTI-Linked Group Management | 12644 | [[cti-linked-groups]] |  |
 | H2 | Canned Responses | Canned Responses | 12659 | [[canned-responses]] |  |
@@ -214,9 +217,9 @@ Judgement calls a reviewer may want to change (each still maps to a planned note
 
 ## Counts
 
-- Headings in DESIGN.md (real markdown headings outside fenced code): **169**.
-- Rows in the table above: **169**. Rows equal headings.
-- Mapped to a planned note: **169**. UNMAPPED: **0**.
+- Headings in DESIGN.md (real markdown headings outside fenced code): **172**.
+- Rows in the table above: **172**. Rows equal headings.
+- Mapped to a planned note: **172**. UNMAPPED: **0**.
 - Every wikilink target above is a note name in [[note-inventory]].
 
 Per-target count (Primary = rows whose target is this note; Also = rows where it is the second note):
@@ -225,6 +228,8 @@ Per-target count (Primary = rows whose target is this note; Also = rows where it
 |---|---|---|
 | [[api-conventions]] | 1 | 0 |
 | [[accessibility]] | 0 | 1 |
+| [[admin-hubs]] | 6 | 1 |
+| [[allowed-email-domains]] | 0 | 4 |
 | [[api-keys]] | 0 | 1 |
 | [[appearance-dark-mode]] | 9 | 1 |
 | [[attachment-reputation]] | 1 | 0 |
@@ -237,30 +242,37 @@ Per-target count (Primary = rows whose target is this note; Also = rows where it
 | [[branding-and-site-icon]] | 2 | 0 |
 | [[canned-responses]] | 6 | 0 |
 | [[capability-table]] | 1 | 1 |
+| [[copy-reach]] | 0 | 2 |
 | [[copy-recipients]] | 1 | 0 |
 | [[credential-lifecycle]] | 1 | 1 |
 | [[cti-classification]] | 1 | 0 |
 | [[cti-linked-groups]] | 1 | 0 |
-| [[custom-fields]] | 10 | 0 |
+| [[custom-field-rules]] | 1 | 2 |
+| [[custom-fields]] | 10 | 1 |
 | [[dashboard]] | 1 | 0 |
 | [[data-custom-fields]] | 0 | 1 |
 | [[data-mcp-connections]] | 1 | 0 |
 | [[data-sla]] | 0 | 1 |
 | [[data-tickets]] | 0 | 2 |
+| [[email-case]] | 0 | 2 |
 | [[email-templates]] | 0 | 1 |
+| [[errors-and-envelope]] | 0 | 1 |
 | [[events-and-outbox]] | 15 | 1 |
 | [[follow-ups-and-linked-tickets]] | 1 | 0 |
 | [[followers-and-activity]] | 2 | 0 |
 | [[fresh-proof-reauth]] | 1 | 0 |
 | [[end-to-end-and-csp-tests]] | 0 | 1 |
-| [[fe-components]] | 6 | 0 |
+| [[fe-components]] | 0 | 6 |
 | [[frontend-unit-tests]] | 1 | 1 |
 | [[groups-and-scope]] | 1 | 0 |
 | [[guest-access]] | 1 | 1 |
 | [[home]] | 1 | 0 |
+| [[idempotency-key]] | 1 | 0 |
 | [[idp-lockout-guard]] | 1 | 0 |
+| [[idp-outbound-fetch]] | 0 | 4 |
 | [[kpi-reports]] | 1 | 0 |
 | [[local-auth-and-passwords]] | 2 | 0 |
+| [[login-error-codes]] | 0 | 2 |
 | [[markdown-pipeline]] | 0 | 1 |
 | [[mcp-connections]] | 15 | 2 |
 | [[mcp-server]] | 2 | 0 |
@@ -277,6 +289,7 @@ Per-target count (Primary = rows whose target is this note; Also = rows where it
 | [[passkeys]] | 1 | 0 |
 | [[personas-and-roles]] | 1 | 0 |
 | [[pkg-atrest]] | 0 | 1 |
+| [[pkg-attempt]] | 0 | 1 |
 | [[plugins-stub]] | 5 | 0 |
 | [[post-upgrade-wizard]] | 1 | 0 |
 | [[product-and-scope]] | 2 | 0 |
@@ -285,6 +298,7 @@ Per-target count (Primary = rows whose target is this note; Also = rows where it
 | [[requester-view-and-visibility]] | 1 | 0 |
 | [[route-map]] | 1 | 0 |
 | [[saml]] | 1 | 0 |
+| [[saml-admin-relink]] | 0 | 1 |
 | [[secrets-and-crypto]] | 1 | 0 |
 | [[self-service-signup]] | 1 | 1 |
 | [[sessions-and-jwt]] | 1 | 0 |
@@ -294,6 +308,8 @@ Per-target count (Primary = rows whose target is this note; Also = rows where it
 | [[setup-and-first-run]] | 1 | 0 |
 | [[sla-tracking]] | 9 | 0 |
 | [[small-screens]] | 3 | 1 |
+| [[sso-mfa-profiles]] | 0 | 4 |
+| [[sso-shared-signin]] | 1 | 2 |
 | [[system-context]] | 1 | 0 |
 | [[tags]] | 1 | 0 |
 | [[testing-strategy]] | 0 | 1 |
@@ -311,5 +327,6 @@ Per-target count (Primary = rows whose target is this note; Also = rows where it
 | [[upgrade-and-rollback]] | 1 | 0 |
 | [[users-and-user-management]] | 1 | 1 |
 | [[viewer-layer]] | 1 | 2 |
+| [[webhook-message-layouts]] | 0 | 2 |
 | [[webhook-payloads]] | 1 | 2 |
 | [[webhooks]] | 2 | 1 |

@@ -111,6 +111,8 @@ Out, with the note that holds the detail:
 - The rate-limit rows: [[rate-limits]].
 - The settings keys and the environment variables: [[settings-keys]], [[env-vars]].
 
+See also [[allowed-email-domains]] for the allowed email domain list and the administrator exemption; [[email-case]] for how email addresses are stored and compared ignoring case; [[pkg-attempt]] for the attempt package that holds the counted-attempt outcome type; [[idempotency-key]] for the Idempotency-Key header on ticket create and reply; [[copy-reach]] for what a copy recipient sees at each copy reach.
+
 ## Concepts
 
 - **Requester**: the person a ticket is for, the reporting account or the guest. See [[glossary]].

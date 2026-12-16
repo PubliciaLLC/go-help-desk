@@ -47,6 +47,8 @@ The backend is one Go module, `github.com/publiciallc/go-help-desk/backend`, wit
 In: the package layers, the allowed import directions, the measured import graph, the interfaces that cross layer boundaries, how `cmd/server` breaks the cycles the graph cannot hold, the departures from the rule, how to check the rule.
 Out: each package's responsibilities ([[moc-code-map]] and its `pkg-*` notes); the order in which the process starts ([[runtime-and-processes]]); transactions ([[transactions-and-atomic]]); why `server.Server` holds concrete service pointers ([[adr-0001-concrete-service-pointers]]).
 
+See also [[pkg-attempt]] for the attempt package that holds the counted-attempt outcome type.
+
 ## Concepts
 
 - Domain package: a package under `backend/internal/domain/`. It holds types, rules and services; persistence is reached through interfaces it declares.

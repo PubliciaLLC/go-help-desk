@@ -70,6 +70,8 @@ Out: each table's columns ([[moc-data-model]] names the group note), the relatio
 ([[erd-overview]]), the order of changes ([[migration-history]]), search columns and
 indexes in detail ([[search-and-indexes]]), the settings keys ([[settings-keys]]).
 
+See also [[email-case]] for how email addresses are stored and compared ignoring case.
+
 ## Concepts
 
 - [[glossary#sqlc]]: the generator that turns `backend/queries/*.sql` into typed Go in

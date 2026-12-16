@@ -41,6 +41,8 @@ Out: the dedicated SAML and OIDC endpoints (`PUT` routes), which write the SSO k
 own validation ([[saml]], [[oidc]]). The per-key feature rules are in the feature notes linked
 from each table.
 
+See also [[allowed-email-domains]] for the allowed email domain list and the administrator exemption; [[sso-mfa-profiles]] for how single sign-on authentication claims are read as a second factor; [[idp-outbound-fetch]] for the outbound fetch of identity-provider documents; [[copy-reach]] for what a copy recipient sees at each copy reach.
+
 ## Concepts
 
 - **Setting key**: a row in `settings` (`key` text, `value` JSONB), read and written only through

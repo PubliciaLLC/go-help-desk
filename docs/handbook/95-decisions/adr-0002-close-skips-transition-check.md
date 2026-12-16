@@ -35,6 +35,8 @@ The other doors into Closed do ask the rule. `Service.UpdateStatus` and `Service
 
 The code comment says the reason is that "the scheduler has no actor, and for Close the authorisation decision belongs to the caller". That reason is weaker than it reads, see Consequences.
 
+See also [[custom-field-rules]] for the staff-only, locked-once-resolved and required-to-resolve field rules.
+
 ## Decision
 
 `ticket.Service.Close` does not call `CanTransitionStatus`. Authorisation for a close belongs to the caller. The actor argument is for attribution only (status history and audit entry), and never for authorisation. (src: backend/internal/domain/ticket/service.go#Service.Close)

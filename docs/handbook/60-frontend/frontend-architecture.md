@@ -47,6 +47,8 @@ The frontend is a React single-page application. It is built with Vite, embedded
 In: the entry files, the root providers, the build and dev server, the embed in the Go binary, the Go handler that serves the embedded files (the app shell, the theme script, the refused paths), the static files under `frontend/public/`, and the stack.
 Out: the router and its guards ([[routing-and-guards]]); the API client ([[api-client-and-data]]); the stores ([[state-stores]]); the icon and manifest the server renders into the shell ([[branding-and-site-icon]]); the security headers ([[headers-and-csp]]); the Go package `ui` ([[pkg-ui]]); the per-folder code map ([[fe-pages]], [[fe-components]], [[fe-lib]], [[fe-store]], [[fe-api]], [[fe-pages-admin]]); the tests and their commands ([[frontend-unit-tests]], [[end-to-end-and-csp-tests]]). The copy-recipient screens (copies, the opt-out link page) are described in [[copy-recipients]] and [[api-client-and-data]]; they add no bootstrap, build or embed rule.
 
+See also [[admin-hubs]] for the admin hub links and tab bar.
+
 ## Concepts
 
 - **SPA**: one HTML page (`index.html`) that loads one module script; every other address is a route the script draws. See [[glossary]].

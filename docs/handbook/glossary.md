@@ -646,4 +646,4 @@ An outbound HTTP request that sends an event to a URL an administrator configure
 Code: (src: backend/internal/domain/notification/webhook_filter.go#WebhookFilter),
 (src: backend/internal/domain/notification/channels.go#WebhookEvents).
 Specified in (spec: DESIGN.md, section "Webhooks (C-08, DE-7, C-15)").
-See [[webhooks]], [[webhook-payloads]], [[events-and-outbox]], [[ssrf-and-outbound]].
+See [[webhooks]], [[webhook-payloads]], [[webhook-message-layouts]], [[events-and-outbox]], [[ssrf-and-outbound]].

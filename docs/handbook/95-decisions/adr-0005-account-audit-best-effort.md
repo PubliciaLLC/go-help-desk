@@ -33,6 +33,8 @@ The recorded answer is no. The entry is "visibility, not control": whoever can c
 
 The caller's own context is a second risk. Pgx reports `context canceled` after an autocommit write has already landed, so a caller who hangs up could both suppress the entry and receive a `500` for a change that happened. The code therefore detaches the write from the request. That reasoning is written in the comment on `Service.ResetMFA`, and `Service.AdminResetPassword` follows the same shape. (src: backend/internal/domain/user/service.go#Service.ResetMFA)
 
+See also [[sso-shared-signin]] for the account-link rule, refusal codes and re-authentication check that SAML and OIDC share; [[saml-admin-relink]] for the administrator relink of a new SAML NameID.
+
 ## Decision
 
 An account-recovery change commits first. Its audit entry is then written in a separate step, on a context detached from the request with `context.WithoutCancel`. If that write fails, the failure is logged and the change stands. The change is not rolled back and not retried. The owner's own factor changes (passkey self-removal, TOTP replacement, the first-factor and cleanup session endings) write their entries in the change's own transaction (see below). (src: backend/internal/domain/user/service.go#Service.writeAuditEntry)
