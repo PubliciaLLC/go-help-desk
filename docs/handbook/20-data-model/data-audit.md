@@ -4,7 +4,7 @@ type: table-group
 area: data-model
 owner_area: data
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/internal/database/migrations/000001_init.up.sql
@@ -12,6 +12,7 @@ code_sources:
   - backend/internal/database/migrations/000053_unassign_deleted_assignees.up.sql
   - backend/internal/database/migrations/000072_api_keys_owner_cleanup.up.sql
   - backend/internal/database/migrations/000075_audit_provenance.up.sql
+  - backend/internal/database/migrations/000090_email_lower_case.up.sql
   - backend/queries/audit.sql
   - backend/queries/audit_feed.sql
   - backend/internal/database/auditstore/**
@@ -21,11 +22,12 @@ code_sources:
   - backend/internal/domain/ticket/cc_convert.go
   - backend/internal/domain/group/audit.go
   - backend/internal/domain/category/audit.go
+  - backend/internal/domain/user/federation.go
   - backend/cmd/server/auditretention.go
 design_sections:
   - "Admin-Wide Audit View"
   - "Ticket Classification (Remedy-style Cascading)"
-migrations: ["000001", "000030", "000053", "000072", "000075"]
+migrations: ["000001", "000030", "000053", "000072", "000075", "000090"]
 openapi_tags: []
 aliases: [audit table, audit_log]
 ---
@@ -72,14 +74,14 @@ opt-in retention sweep (see Rules). (src: backend/queries/audit.sql:1)
 
 | Column | Type | Null | Default | Constraints | Since migration |
 |---|---|---|---|---|---|
-| `id` | `uuid` | no | `gen_random_uuid()` | primary key. The Go writers set it themselves with `uuid.New()`, and the store passes it as given. The three inline inserts in `categories.sql` call `gen_random_uuid()`; the two data-repair migrations take the default. | 000001 |
+| `id` | `uuid` | no | `gen_random_uuid()` | primary key. The Go writers set it themselves with `uuid.New()`, and the store passes it as given. The three inline inserts in `categories.sql` call `gen_random_uuid()`; the three data-repair migrations (`000053`, `000072`, `000090`) take the default. | 000001 |
 | `actor_id` | `uuid` | yes | none | foreign key to `users(id)`, `ON DELETE SET NULL` | 000001 |
 | `entity_type` | `text` | no | none | no CHECK. Values are whatever the writer passes: for example `setting`, `oauth_grant`, `oauth_connections`, `secrets`, `ticket`, `user`. | 000001 |
 | `entity_id` | `uuid` | no | none | no foreign key (it names a row of whatever `entity_type` says). An entity with no row gets a stand-in: a setting's entries use a UUID derived from the key, `uuid.NewSHA1(uuid.NameSpaceOID, []byte("setting:"+key))`; the at-rest `secrets` entries and the "every connection of every person" entry (`oauth_connections`) use the zero UUID. | 000001 |
 | `action` | `text` | no | none | no CHECK. Action names are chosen by each writer. | 000001 |
 | `before` | `jsonb` | yes | none | the state before the change, a JSON object. Written as NULL when the writer gives no map. | 000001 |
 | `after` | `jsonb` | yes | none | the state after the change, a JSON object. Written as NULL when the writer gives no map. | 000001 |
-| `created_at` | `timestamptz` | no | `now()` | The Go store always passes its own `time.Now()` and ignores the entry's `CreatedAt`. The inline inserts in `categories.sql` pass `clock_timestamp()`. Only the two data-repair migrations take the default. | 000001 |
+| `created_at` | `timestamptz` | no | `now()` | The Go store always passes its own `time.Now()` and ignores the entry's `CreatedAt`. The inline inserts in `categories.sql` pass `clock_timestamp()`. Only the three data-repair migrations (`000053`, `000072`, `000090`) take the default. | 000001 |
 | `via` | `text` | yes | none | CHECK `audit_log_via_check` (six doors, or NULL) | 000075 |
 | `credential_kind` | `text` | yes | none | CHECK `audit_log_credential_kind_check` (three kinds, or NULL) | 000075 |
 | `credential_id` | `uuid` | yes | none | no foreign key. For kind `api_key` it is `api_keys.id`; for `oauth_client` it is `oauth_clients.id`; for `oauth_token` it is `oauth_grants.id`, the MCP connection, never an `oauth_tokens` row. The migration comment says the same: "api_keys.id, oauth_clients.id, or the id of an MCP connection". | 000075 |
@@ -101,10 +103,11 @@ opt-in retention sweep (see Rules). (src: backend/queries/audit.sql:1)
   - `audit_log_credential_pair_check`: `(credential_kind IS NULL) = (credential_id IS NULL)`. The kind and the id are set together or not at all. (src: backend/internal/database/migrations/000075_audit_provenance.up.sql:21)
   - The schema has no CHECK on `entity_type`, `action`, or the shape of `before` and `after`.
 - **Triggers**: None.
-- **Data-repair migrations that wrote to this table**:
+- **Data-repair migrations that wrote to this table** (three):
   - `000053` inserts one `unassigned` entry for each open ticket (no `resolved_at`, no `closed_at`) whose assignee it cleared because the assignee's account was deleted. The entry has no actor and the entity type `ticket`. Its `before` holds the old `assignee_user_id`, and its `after` holds `assignee_user_id` set to null. (src: backend/internal/database/migrations/000053_unassign_deleted_assignees.up.sql:35)
   - `000072` inserts one `api_keys_revoked` entry for each account whose keys it deleted (an account that is deleted, disabled or has the role `user`). The entry has entity type `user`, no actor, and `after` holding `keys_revoked` (the number of keys deleted) and `key_revocation_reason` (the value `upgrade`). Its `before` is NULL. (src: backend/internal/database/migrations/000072_api_keys_owner_cleanup.up.sql:26)
-  - Neither migration sets `via` or `credential_kind`, so both entries carry NULL provenance.
+  - `000090` (addresses ignore case) inserts one `email_released` entry for each deleted account that shared an address with another row and so gave the address up. The entry has entity type `user`, no actor, a NULL `before`, and `after` holding `replaced_by_user_id` (the id of the row that kept the address, as text) and `email_release_reason` (the value `upgrade_case_twin`). It writes no entry for a row it only lower-cases. (src: backend/internal/database/migrations/000090_email_lower_case.up.sql:49)
+  - None of the three migrations sets `via` or `credential_kind`, so their entries carry NULL provenance.
 - **Queries**: `backend/queries/audit.sql` (`CreateAuditEntry`, `ListAuditByEntity`, `SearchAuditLog`, `SearchAuditLogText`, `CountAuditLog`, `DeleteAuditLogBatch`) and `backend/queries/audit_feed.sql` (`ListAuditByEntityActions`). Three more statements insert into `audit_log` directly, outside the audit store: the `INSERT ... SELECT` inside `DeleteCategory`, `DeleteType` and `DeleteItem` in `backend/queries/categories.sql` (lines 39, 86 and 131). Each writes one `custom_field_detached` entry per custom-field assignment it removes, with entity type `custom_field`, the assignment in `before` (with `node_deleted` true) and a NULL `after`. Its provenance (`via`, `credential_kind`, `credential_id`) is statement arguments that `categorystore` fills from the request context through `auditstore.ProvenanceFromContext`. The store is `backend/internal/database/auditstore` (`Store.Create`, `Store.Search`, `Store.ListByEntity`, `Store.ListByEntityActions`, `Store.DeleteOlderThan`). The domain interface is `backend/internal/domain/audit/audit.go#Store`. (src: backend/internal/database/auditstore/auditstore.go#ProvenanceFromContext)
 - **Written in the change's own transaction**: these writers create the entry with `auditstore.New(q).Create` (or the `audit.Store` they are handed) on the transaction that makes the change. A failed audit write rolls the change back.
   - `ticket.Atomic`, the ticket runner (see [[adr-0003-atomic-takes-audit-store]]). (src: backend/internal/database/txrunner/txrunner.go#Runner.runOnce)
@@ -115,6 +118,7 @@ opt-in retention sweep (see Rules). (src: backend/queries/audit.sql:1)
   - `authstore`'s `writeEntry`, called by the OAuth client create, delete and secret rotation, and by the webhook create, update, delete and re-approval. (src: backend/internal/database/authstore/authstore.go#writeEntry)
   - `userstore`:
     - `lifecycleWrite` writes `api_keys_revoked` and `connections_revoked` when its steps deleted keys or connections. It serves the disable, soft delete, role change, factor clear, admin password set, owner password change, unlock and passkey removal paths. (src: backend/internal/database/userstore/userstore.go#Store.lifecycleWrite)
+    - `Store.SetDomainExemption` writes `user.domain_exemption_changed`. (src: backend/internal/database/userstore/userstore.go#Store.SetDomainExemption)
     - `writeRoleChanged` writes `user.role_changed`. (src: backend/internal/database/userstore/userstore.go#Store.writeRoleChanged)
     - In `factor_change.go`, `writeAudit` writes `sessions_revoked_by_owner`, `passkey_removed` and `mfa_replaced`. `disconnectApps` writes `connections_revoked` with reason `owner_factor_change` when at least one connection ends. (src: backend/internal/database/userstore/factor_change.go#writeAudit) (src: backend/internal/database/userstore/factor_change.go#disconnectApps)
   - `passwordresetstore`'s `Store.Redeem`, which writes `connections_revoked`. (src: backend/internal/database/passwordresetstore/passwordresetstore.go#Store.Redeem)
@@ -157,7 +161,7 @@ enforced only by the application; the database accepts any row that satisfies it
 14. The sweep deletes in batches of 5,000 rows, oldest first, skipping rows another transaction has locked (`FOR UPDATE SKIP LOCKED` in a `MATERIALIZED` CTE). It stops at the first short batch. It also checks its context before each batch and stops when the context is cancelled. Each batch is its own statement, so the batches already done stay deleted. (src: backend/queries/audit.sql:174) (src: backend/internal/database/auditstore/auditstore.go#Store.DeleteOlderThan)
 15. The settings-type entries use `entity_type` `setting` and an `entity_id` derived from a key, so each such setting has a stable id without a row. The writers that do this are the requester-mask change (`audit_mask_requester_names`), the SAML service-provider pair (`saml_cert_pem`) and the site icon (`site_icon`). (src: backend/internal/server/handler_admin_audit.go#settingEntityID) (src: backend/internal/server/handler_admin_audit.go#Server.auditMaskChange)
 16. The store ignores the error from encoding `before` and `after`: a map that cannot be encoded is stored as NULL, and the entry is still written. (src: backend/internal/database/auditstore/auditstore.go#Store.Create) (src: backend/internal/database/auditstore/auditstore.go#marshalMap)
-17. Every scheduled job runs on a context stamped with the door `system`. So the entries a job writes through the context carry `via` `system` and no credential. The eleven jobs are the outbox worker, the update check, the reply index, the expired-session sweep, the guest-token sweep, the SLA sweep, the auto-close sweep, the SAML metadata refresh, the rate-limit counter sweep, the connection cleanup and the audit retention sweep. (src: backend/cmd/server/main.go#schedulerContext) (test: backend/cmd/server/scheduler_wiring_test.go#TestAuditProvenance_SchedulerJobsRunOnTheSchedulerRoot)
+17. Every scheduled job runs on a context stamped with the door `system`. So the entries a job writes through the context carry `via` `system` and no credential. The twelve jobs are the outbox worker, the update check, the reply index, the expired-session sweep, the guest-token sweep, the idempotency-key sweep, the SLA sweep, the auto-close sweep, the single sign-on metadata refresh (`RefreshSSO`: the SAML metadata refresh, and the OIDC provider retry while its provider is not loaded), the rate-limit counter sweep, the connection cleanup and the audit retention sweep. The guest-token sweep, the idempotency-key sweep, the metadata refresh and the expired-session sweep are four steps of one hourly goroutine. (src: backend/cmd/server/main.go#schedulerContext) (test: backend/cmd/server/scheduler_wiring_test.go#TestAuditProvenance_SchedulerJobsRunOnTheSchedulerRoot)
 
 ## Edge cases
 
@@ -237,7 +241,7 @@ Not applicable. The retention field is on the admin settings page; see [[setting
     - an administrator's API key with `settings:write` gets `403 session_required`, from `DenyMachineCredentials` on the route and again from the handler;
     - an MCP connection token gets `401 unauthorized`, as on every REST route.
 
-    (src: backend/internal/server/routes.go#Server.adminRouter) (src: backend/queries/users.sql:500) (src: backend/internal/domain/auth/scope.go#KeyCeiling) (src: backend/internal/middleware/auth.go#DenyMachineCredentials) (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (test: backend/internal/server/parity_rest_test.go#TestParityMatrix_REST) (test: backend/internal/server/handler_admin_audit_hardening_test.go#TestAuditSettings_RefusedToAMachineCredential) (test: backend/internal/server/handler_admin_settings_policy_test.go#TestSettingsPatch_MachineRefusedEveryKey)
+    (src: backend/internal/server/routes.go#Server.adminRouter) (src: backend/queries/users.sql:507) (src: backend/internal/domain/auth/scope.go#KeyCeiling) (src: backend/internal/middleware/auth.go#DenyMachineCredentials) (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (test: backend/internal/server/parity_rest_test.go#TestParityMatrix_REST) (test: backend/internal/server/handler_admin_audit_hardening_test.go#TestAuditSettings_RefusedToAMachineCredential) (test: backend/internal/server/handler_admin_settings_policy_test.go#TestSettingsPatch_MachineRefusedEveryKey)
   - **Step-up.** It is a step-up setting: a session must have proved itself in the last 15 minutes (`auth.RecentAuthWindow`), or the whole body is refused with `403 reauth_required`. Unknown and read-only keys are answered first. (src: backend/internal/domain/admin/settings.go#settingPolicy) (src: backend/internal/middleware/reauth.go#RecentAuthOrRefuse) (src: backend/internal/domain/auth/session.go#RecentAuthWindow) (test: backend/internal/server/handler_admin_settings_policy_test.go#TestSettingsPatch_StepUpKeysAsk)
   - **Values refused.** A null value is `400 bad_request` ("invalid input: audit_retention_days must not be null"). A value that is not an integer, such as a string or `90.5`, is `400 bad_request` ("invalid input: audit_retention_days has the wrong type"). A value above 36,525 is `400 bad_request` ("audit retention must be at most 36525 days (about a century); 0 or less keeps entries forever"). Zero, negative values and 36,525 itself are accepted. (src: backend/internal/server/handler_admin_settings.go#unmarshalSetting) (src: backend/internal/server/handler_admin_settings.go#refuseNullSetting) (test: backend/internal/server/handler_admin_audit_hardening_test.go#TestAuditSettings_Validation)
 
@@ -254,9 +258,9 @@ This table is the audit trail, so it does not audit itself. The sweep writes the
 - When a pass deletes rows: `purged expired audit entries`, with the count and the retention days.
 - When a purge fails: the warning `purging expired audit entries failed`, with the count so far. (src: backend/cmd/server/auditretention.go#runAuditRetention)
 
-Entries written by migrations (`unassigned` by `000053`, `api_keys_revoked` by `000072`) are described under the table above.
+Entries written by migrations (`unassigned` by `000053`, `api_keys_revoked` by `000072`, `email_released` by `000090`) are described under the table above.
 
-The 1.3.0 copy, group and category work writes the entries below. Each is written in the same transaction as its change, through the audit store the change was handed.
+The 1.3.0 copy, account, group and category work writes the entries below. Except the link, relink, prompt and binding-clear entries (best effort, as the bullet says), each is written in the same transaction as its change, through the audit store the change was handed.
 
 - **Copy recipients** ([[copy-recipients]]), on entity type `ticket`, with the ticket as `entity_id`. `Service.auditCC` writes the copy entries, except `cc_linked`, which the conversion writes directly. None of them holds a copy recipient's address: the values are ids and fixed values. (src: backend/internal/domain/ticket/cc_service.go#Service.auditCC) (src: backend/internal/domain/ticket/cc_service.go#ccAuditFields) (test: backend/internal/domain/ticket/cc_service_test.go#TestAudit_CCFieldsHoldNoAddress) (spec: DESIGN.md, section "Ticket CC recipients")
   - The actor is the acting account. It is NULL when the actor has no account, such as a copy acting through its own link.
@@ -268,6 +272,14 @@ The 1.3.0 copy, group and category work writes the entries below. Each is writte
     - Its `after` holds `cc_id`, `cc_user_id`, `merged` and `cc_linked_via` (`signup`, `password_reset`, `oidc` or `saml`). `merged` is true when the row was deleted: it was the requester's own row, or the account already had a copy row on the ticket.
     - When the account may not convert, no row converts and no entry is written. The account must be live, not a service account, have the role `user`, hold the address now, and have an address on the allowed domains when those are set. (src: backend/internal/domain/ticket/cc_convert.go#Service.ConvertEmailOnlyCCs) (src: backend/internal/domain/ticket/cc_convert.go#convertCC)
 - **Role change**, on entity type `user`: `user.role_changed`, written only when the role really changes. `before` holds `role`. `after` holds `role`, `cc_grants_widened` and `cc_grants_narrowed`: the number of the account's copy rows with a staff grant that changed tier with it. A move across the staff line counts them; a move between staff and administrator counts none. (src: backend/internal/database/userstore/userstore.go#Store.writeRoleChanged) (test: backend/internal/database/userstore/role_changed_audit_test.go#TestRoleChange_CountsWidenedAndNarrowed) (test: backend/internal/database/userstore/role_changed_audit_test.go#TestRoleChange_SameRoleWritesNoEntry)
+- **Accounts, single sign-on and the domain exemption**, on entity type `user`. Each entry holds flags and ids only: neither the subject nor the address is written.
+  - `user.domain_exemption_changed` when an administrator sets or ends another administrator's exemption from the allowed-domain list. The actor is the administrator who asked. `before` holds `domain_exempt` as it was and `after` holds the new value. The store writes it in the same transaction as the flag. A request for the value the account already holds writes nothing. (src: backend/internal/database/userstore/userstore.go#Store.SetDomainExemption)
+  - `user.role_changed` carries `domain_exempt` as well when the change dropped an exemption (a demotion clears it): `before.domain_exempt` is true and `after.domain_exempt` is false, so a demotion needs no second entry. (src: backend/internal/database/userstore/userstore.go#Store.writeRoleChanged)
+  - `saml_linked` or `oidc_linked`, and `saml_relinked` or `oidc_relinked` when the account's subject was replaced: the actor is the account that signed in, and `after` holds `saml_subject_changed` or `oidc_subject_changed` as true. (src: backend/internal/domain/user/federation.go#Service.writeLinkAudit)
+  - `saml_relinked` with `after` holding `saml_subject_changed` and `local_proof` (both true) when a SAML-bound administrator who has a password confirmed a new NameID with that password. (src: backend/internal/domain/user/federation.go#Service.ConfirmSAMLRelink)
+  - `saml_relink_prompted` when such an administrator was asked to confirm: no actor, and an empty `after`. (src: backend/internal/domain/user/federation.go#Service.writeRelinkPromptAudit)
+  - `sso_binding_cleared` when an administrator clears an account's SAML and OIDC subjects: the actor is that administrator, and `after` holds `saml_subject_changed` and `oidc_subject_changed` only for the providers that were bound. Nothing is written when neither was bound. (src: backend/internal/domain/user/federation.go#Service.ClearSSOBinding)
+  - The link, relink, prompt and binding-clear entries are written apart from the change, best effort ([[adr-0005-account-audit-best-effort]]), through `user.Service.writeAuditEntry`. `audit.Redact` shows the keys `domain_exempt`, `oidc_subject_changed`, `local_proof` and `email_release_reason` (the allow-list is spelled without separators and matched ignoring case and separators), and they are in the searchable spellings. (src: backend/internal/domain/audit/audit.go#shownKeys) (src: backend/internal/domain/audit/search.go#searchSpellings) (test: backend/internal/domain/audit/audit_role_changed_test.go#TestDomainExemption_KeyIsShown) (test: backend/internal/domain/audit/audit_redact_test.go#TestRedact_LocalProofIsShown)
 - **Groups**, on entity type `group`:
   - `group_archived` or `group_restored` when the active flag changes, with `group_name` and `active` in both `before` and `after`;
   - `group_deleted` on a delete, with `group_name` and `active` in `before` and a NULL `after`.
@@ -303,7 +315,7 @@ The 1.3.0 copy, group and category work writes the entries below. Each is writte
 - [x] `audit_log` is an H2 in this note
 - [x] Every column: type, null, default, constraint, introducing migration
 - [x] Every index, the foreign key with ON DELETE, and all three CHECKs listed
-- [x] Data-repair writes (`000053`, `000072`) explained
+- [x] Data-repair writes (`000053`, `000072`, `000090`) explained
 - [x] Query file and store package named
 - [x] The in-transaction writers and the best-effort writers told apart
 - [x] Feature chapters that use the table linked

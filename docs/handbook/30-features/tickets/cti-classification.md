@@ -3,9 +3,9 @@ title: "Ticket classification (category, type and item)"
 type: chapter
 area: features
 owner_area: backend
-status: reviewed
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
-reviewed_by: opus
+status: draft
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
+reviewed_by: ""
 code_sources:
   - backend/internal/domain/category/**
   - backend/internal/domain/catalogue/**
@@ -23,13 +23,13 @@ code_sources:
   - frontend/src/lib/ctiDescription.ts
 design_sections:
   - Ticket Classification (Remedy-style Cascading)
-migrations: ["000001", "000013", "000069"]
+migrations: ["000001", "000013", "000021", "000061", "000069", "000082"]
 openapi_tags: ["Admin: Catalogue", "Catalogue", "Tickets"]
 aliases: [CTI, cascading classification, categories types items, archive category]
 ---
 # Ticket classification (category, type and item)
 
-Every ticket is filed under a three-level tree: a category, optionally a type inside it, and optionally an item inside the type. Staff and administrators keep the tree in **Admin → Categories**. Requesters, guests and staff choose a path through it on the ticket forms. This chapter states the rules for the tree, for the choice a person makes, for reclassifying a ticket, and for deleting and archiving a node. Who may manage which groups under a node is in [[cti-linked-groups]]. Who may see which tickets is in [[groups-and-scope]].
+Every ticket is filed under a three-level tree: a category, optionally a type inside it, and optionally an item inside the type. Administrators keep the tree in **Admin → Tickets → Categories**. The Tickets hub holds Categories, Statuses, Tags, Custom Fields, Canned Responses and Routing as tabs. (src: frontend/src/lib/adminNav.tsx#ADMIN_HUBS) Requesters, guests and staff choose a path through it on the ticket forms. This chapter states the rules for the tree, for the choice a person makes, for reclassifying a ticket, and for deleting and archiving a node. Who may manage which groups under a node is in [[cti-linked-groups]]. Who may see which tickets is in [[groups-and-scope]].
 
 **Spec:** `DESIGN.md`, section "Ticket Classification (Remedy-style Cascading)", with its "Descriptions (1.3.0)", "Which levels of the tree a caller sees (1.3.0, #711)" and "Audit" paragraphs. This note maps the spec to the code and states what a rebuilder needs. DESIGN.md wins on conflict.
 
@@ -76,7 +76,7 @@ Each rule names what the code does. Where the spec states the same rule, it is c
 1. The tree has three levels. A type belongs to one category and an item belongs to one type. A ticket carries a category, and a type and an item only when chosen. The category is required. (src: backend/internal/domain/ticket/create_rules.go#ShapeCreate) (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)")
 2. A category is required on every new ticket. A request without `category_id` is refused with "category_id is required". (src: backend/internal/domain/ticket/create_rules.go#ShapeCreate)
 3. Setup creates the first category when none exists, and never a second one on a retry. (src: backend/internal/database/setupstore/setupstore.go#Store.Run) (test: backend/internal/server/setup_first_category_test.go#TestSetup_DoesNotAddASecondCategoryOnRetry)
-4. A category, type or item name is trimmed, and a blank name is refused as a validation error (400 `bad_request`). (src: backend/internal/domain/category/service.go#Service.CreateCategoryWithDescription) (src: backend/internal/domain/category/service.go#Service.UpdateType) (test: backend/internal/server/handler_admin_clienterrors_cti_test.go#TestAdminCTI_ClientErrors)
+4. A category, type or item name is trimmed, and a blank name, or one containing a NUL character, is refused as a validation error (400 `bad_request`). (src: backend/internal/domain/category/service.go#Service.CreateCategoryWithDescription) (src: backend/internal/domain/category/service.go#Service.UpdateType) (test: backend/internal/server/handler_admin_clienterrors_cti_test.go#TestAdminCTI_ClientErrors)
 5. Creating a type or an item checks that its parent exists first. A missing parent is `404 not_found`, not a foreign-key error. (src: backend/internal/domain/category/service.go#Service.CreateTypeWithDescription) (src: backend/internal/database/categorystore/categorystore.go#Store.CreateType) (test: backend/internal/database/fkmapping_test.go#TestCategoryStore_CreateUnderMissingParent_IsErrNotFound)
 6. The admin routes check the whole path. `/categories/{id}/types/{typeId}/items/{itemId}` answers 404 unless each id exists and belongs to the one before it. (src: backend/internal/server/handler_admin_cti.go#Server.resolveCTIPath) (src: backend/internal/server/handler_admin_cti.go#Server.verifyCTIPath)
 7. The admin update of a type ignores a `category_id` in its body, and the update of an item ignores a `type_id`. A node never moves to another parent through these routes. (src: backend/internal/server/handler_admin_cti.go#Server.handleUpdateType) (src: backend/internal/server/handler_admin_cti.go#Server.handleUpdateItem)
@@ -101,13 +101,14 @@ Each rule names what the code does. Where the spec states the same rule, it is c
 25. A reclassification that changes something writes one `classified` audit entry and raises `ticket.classified`, in the same transaction. A reclassification that changes nothing writes nothing. (src: backend/internal/domain/ticket/service.go#Service.classifyInTx) (test: backend/internal/server/handler_tickets_reclassify_audit_test.go#TestUpdateTicket_Reclassify_IsAuditedHTTP) (test: backend/internal/server/handler_audit_names_classified_test.go#TestAuditNames_ClassifiedEntryNamesCategoryTypeAndItem)
 26. A reclassification that changes the category re-matches the ticket's SLA policy in the same transaction. A change of type or item alone does not. (src: backend/internal/domain/ticket/service.go#Service.classifyInTx) (test: backend/internal/database/reclassify_sla_test.go#TestReclassify_RematchesAndAuditsAgainstRealRows)
 27. Deleting a category, type or item is refused with `409` and the code `category_in_use`, `type_in_use` or `item_in_use` when tickets name it. The message says how many tickets. A category is also refused while an SLA record names one of its policies. The store counts first, and a foreign-key violation from a ticket filed in the gap maps to the same answer. (src: backend/internal/database/categorystore/categorystore.go#Store.DeleteCategory) (src: backend/internal/database/categorystore/categorystore.go#Store.DeleteType) (src: backend/internal/database/categorystore/categorystore.go#Store.DeleteItem) (test: backend/internal/server/handler_admin_clienterrors_cti_test.go#TestAdminCTI_ClientErrors) (test: backend/internal/server/handler_admin_clienterrors_cti_test.go#TestAdminCTI_DeleteCategory_BlockedBySLARecord)
-28. Deleting a category removes its types, their items, its group scopes, its canned responses and its SLA policies, and the custom field assignments on all of them, in one statement. Deleting a type removes its items and their assignments the same way. The assignments are removed and audited in SQL, one `custom_field_detached` entry each. (src: backend/queries/categories.sql:10) (src: backend/queries/categories.sql:68) (src: backend/queries/categories.sql:112) (test: backend/internal/server/handler_custom_field_audit_test.go#TestDeleteCTINode_AuditsEachRemovedAttachment) (test: backend/internal/database/categorystore/provenance_test.go#TestAuditProvenance_CategoryNodeDeleteRecordsIt)
+28. Deleting a category removes its types, their items, its group scopes, its canned responses and its SLA policies, and the custom field assignments on all of them, in one statement. Deleting a type removes its items and their assignments the same way. The assignments are removed and audited in SQL, one `custom_field_detached` entry each. (src: backend/queries/categories.sql:15) (src: backend/queries/categories.sql:76) (src: backend/queries/categories.sql:123) (test: backend/internal/server/handler_custom_field_audit_test.go#TestDeleteCTINode_AuditsEachRemovedAttachment) (test: backend/internal/database/categorystore/provenance_test.go#TestAuditProvenance_CategoryNodeDeleteRecordsIt)
 29. A description is optional. It is trimmed of white space and of the byte order mark, counted in characters (not bytes), and refused above 500 characters with a validation error. A NUL character is refused. The database CHECK is the backstop. (src: backend/internal/domain/category/service.go#cleanDescription) (src: backend/internal/domain/category/service.go#MaxDescription) (test: backend/internal/domain/category/description_test.go#TestService_Description) (test: backend/internal/database/cti_description_test.go#TestCategoryStore_DescriptionCheckRefusesTooLong) (test: backend/internal/database/migration_000069_cti_description_test.go#TestMigration069_CTIDescription)
 30. A description is plain text. It is never parsed as HTML or Markdown; the chooser shows it as a text node beneath the selector. (src: frontend/src/components/ticket/CtiDescription.tsx#CtiDescription) (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)")
 31. The chooser shows one description: the most specific chosen level that has one (item, then type, then category). The rule is one pure function. (src: frontend/src/lib/ctiDescription.ts#mostSpecificDescription) (test: frontend/src/lib/ctiDescription.test.ts#"shows nothing before a category is chosen")
 32. A description is served with its row to any caller who may list the row's level. The catalogue, the admin routes and MCP `list_categories` all carry the `description` field. (src: backend/internal/domain/catalogue/tree.go#TreeFor) (test: backend/internal/server/handler_cti_description_test.go#TestCatalogue_ListsCarryDescription) (test: backend/internal/server/handler_cti_description_test.go#TestMCP_ListCategoriesCarriesDescription)
-33. Archiving, restoring and deleting a category, type or item writes one entry each (`<entity>_archived`, `<entity>_restored`, `<entity>_deleted`, with `cti_path` and `active`), in the same transaction as the change and under the row lock. An archive or restore writes only on a change of `active`; a refused delete writes nothing. Creating, renaming, and editing a description or sort order write no audit entry. (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)") (1.3.0, from the owner's audit ruling; the entries are named in prose here because the code is on the 1.3.0 branch until merged).
+33. Archiving, restoring and deleting a category, type or item writes one entry each (`<entity>_archived`, `<entity>_restored`, `<entity>_deleted`, with `cti_path` and `active`), in the same transaction as the change and under the row lock. An archive or restore writes only on a change of `active`; a refused delete writes nothing. Creating, renaming, and editing a description or sort order write no audit entry. (src: backend/internal/domain/category/audit.go#ActiveChangeEntry) (src: backend/internal/domain/category/audit.go#DeletedEntry) (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)") (test: backend/internal/domain/category/audit_test.go#TestActiveChangeEntry) (test: backend/internal/domain/category/audit_test.go#TestDeletedEntry)
 34. A restricted session (a sign-in that finished its first step, on an account that holds a second factor, where the session did not prove the factor the account holds now: it verified none, or the TOTP or passkey it used has since been replaced or removed; an SSO sign-in and a sign-in still owing its second step are never restricted, `auth.Restricted`) is refused every signed-in route in the REST table below, and every MCP tool, with `403 mfa_cleanup_required` before the checks in rules 1 to 33 run. The cleanup gate sits ahead of routing in `Server.buildRouter`, and ahead of the MCP tools in `Server.ProtectMCP`. The guest route `POST /api/v1/guest/tickets` is on the cleanup allow list: the gate admits it, and the handler answers it as the anonymous guest form (only while guest submission is on) without acting on the session. No other route in the table is on the list. `GET /api/v1/categories` and its children are listed in the table as open to a guest, but they are not on the list, so a restricted session is refused them while its guest create is admitted. (src: backend/internal/middleware/cleanup_gate.go#CleanupOnlyGate) (src: backend/internal/server/cleanup_gate.go#cleanupOnlyAllow) (src: backend/internal/server/server.go#Server.buildRouter) (src: backend/internal/server/server.go#Server.ProtectMCP) (test: backend/internal/server/cleanup_gate_routes_test.go#TestCleanupOnlyGate_EveryRouteOutsideTheAllowListIsRefused) (test: backend/internal/server/cleanup_gate_test.go#TestCleanupGate_MCPChainRefusesARestrictedSession)
+35. A category, type or item `sort_order` must fit a signed 32-bit integer (-2147483648 to 2147483647), because the column is `integer`. A value outside it is refused with a validation error (400 `bad_request`) on create and on update of each level, where it would otherwise wrap round silently (#581). (src: backend/internal/domain/category/service.go#checkSortOrder) (test: backend/internal/domain/category/validation_test.go#TestService_SortOrderOutOfRangeIsErrValidation)
 
 ## Edge cases
 
@@ -159,6 +160,7 @@ sequenceDiagram
     C->>D: create (category, type, item)
     D->>V: shape by viewer levels
     V-->>D: item dropped and warned for a requester whose Items is off
+    D->>D: Idempotency-Key lookup (a replay answers here)
     D->>T: ValidateClassification
     T->>T: doorPick (requester: active category and type)
     T->>DB: CategoryExists, CTIIsCoherent
@@ -169,7 +171,7 @@ sequenceDiagram
     D->>T: Create (validates again, then takes the number)
 ```
 
-Caption: the create door's order for a classification. (src: backend/internal/server/doors.go#Server.CreateTicket) (src: backend/internal/domain/ticket/service.go#Service.validateClassification)
+Caption: the create door's order for a classification. The Idempotency-Key lookup sits after the shape and before the classification, so a replay writes and spends nothing (see [[ticket-lifecycle]]). (src: backend/internal/server/doors.go#Server.CreateTicket) (src: backend/internal/domain/ticket/service.go#Service.validateClassification)
 
 ## Interfaces
 
@@ -208,7 +210,7 @@ No MCP tool reclassifies a ticket. The capability table says so. (src: backend/i
 
 ### UI
 
-- `/admin/categories`: the Admin → Categories editor, `frontend/src/pages/admin/CategoriesPage.tsx#CategoriesPage`. Create, edit, archive and restore, delete, the description field, and the group subsections (see [[cti-linked-groups]]). The route requires an administrator. (src: frontend/src/router.tsx#adminCategoriesRoute)
+- `/admin/categories`: the Admin → Tickets → Categories editor, `frontend/src/pages/admin/CategoriesPage.tsx#CategoriesPage`. Create, edit, archive and restore, delete, the description field, the group subsections (see [[cti-linked-groups]]) and the custom field subsections, where each assignment has four boxes: "Show on new-ticket form", "Required" (disabled while the field is not shown on the new-ticket form), "Required to resolve" and, on a category only, "Offer to guests" (disabled until the field is shown on the new-ticket form, and for a staff-only field; a box already on can still be turned off) (see [[custom-fields]]). The drag handles and the remove-group and remove-assignment buttons take their size from `frontend/src/components/admin/touchTargets.ts` (`DRAG_HANDLE`, `TOUCH_SIZE`, `ROW_BTN`). The route requires an administrator. (src: frontend/src/router.tsx#adminCategoriesRoute)
 - `/tickets/new`: the Category, Type and Item selectors and the description text, `frontend/src/pages/NewTicketPage.tsx`. The Item selector shows only when the server says the caller may choose one.
 - The reclassify card on a ticket: `frontend/src/components/ticket/ClassificationPanel.tsx#ClassificationPanel`. Shown in edit mode to staff and administrators only. A change of category clears the type and item.
 - The description under a selector: `frontend/src/components/ticket/CtiDescription.tsx#CtiDescription`, using `frontend/src/lib/ctiDescription.ts#mostSpecificDescription`.
@@ -231,7 +233,7 @@ No MCP tool reclassifies a ticket. The capability table says so. (src: backend/i
 
 ## Configuration
 
-Settings keys this part reads (see [[settings-keys]]). All three are booleans. An absent row is `false`. A request that builds a viewer reads them in one `admin.Snapshot`, where a failed read answers 500. The paths that call `levelsOf` (the guest follow-up and a few others) read them with `admin.Service.GetBool`, where a failed read is `false`. (src: backend/internal/server/viewer.go#Server.finish) (src: backend/internal/server/server.go#Server.levelsOf) (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)")
+Settings keys this part reads (see [[settings-keys]]). All three are booleans. An absent row is `false`, except on an upgraded install: migration `000082_cti_levels_on_upgrade` stores `true` for all three when a person (a non-service account) already exists, so an install upgraded from 1.2 keeps the levels 1.2 served, and a fresh install, which migrates with no users, starts with all three off. A value already stored wins (`ON CONFLICT DO NOTHING`), and the down step is a no-op. A request that builds a viewer, a guest's included (`guestLevels`), reads them in one `admin.Snapshot`, where a failed read answers 500. Only `GET /site` and the signed-in profile (`meView`) call `levelsOf`, which reads them with `admin.Service.GetBool`, where a failed read is `false`. (src: backend/internal/database/migrations/000082_cti_levels_on_upgrade.up.sql:18) (src: backend/internal/server/viewer.go#Server.guestLevels) (test: backend/internal/database/migration_000082_cti_levels_test.go#TestMigration082_ShowLevelsOnUpgrade) (src: backend/internal/server/viewer.go#Server.finish) (src: backend/internal/server/server.go#Server.levelsOf) (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)")
 
 - `users_show_items`: a registered requester may see and choose the item level. Off by default. (src: backend/internal/domain/admin/settings.go#KeyUsersShowItems)
 - `guests_show_types`: a guest sees and chooses the type level, while guest submission is on. Off by default. (src: backend/internal/domain/admin/settings.go#KeyGuestsShowTypes)
@@ -245,9 +247,9 @@ Environment variables: none. This part reads no `GHD_` setting.
 
 - Event `ticket.classified` is raised by a reclassification that changes something. (src: backend/internal/domain/notification/notification.go#EventTicketClassified) (see [[events-and-outbox]])
 - Audit action `classified` on entity `ticket`, written by a reclassification, with the ids before and after. (src: backend/internal/domain/ticket/service.go#Service.classifyInTx) (see [[audit]])
-- Audit action `custom_field_detached` on entity `custom_field`, one per custom field assignment removed when a category, type or item is deleted. (src: backend/queries/categories.sql:112) (test: backend/internal/server/handler_custom_field_audit_test.go#TestDeleteCTINode_AuditsEachRemovedAttachment)
-- Creating, editing, archiving and deleting a node writes no other audit entry. (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)") No test pins the absence.
-- Settings writes for the three level switches are not audited, like the other plain settings. (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)")
+- Audit action `custom_field_detached` on entity `custom_field`, one per custom field assignment removed when a category, type or item is deleted. (src: backend/queries/categories.sql:123) (test: backend/internal/server/handler_custom_field_audit_test.go#TestDeleteCTINode_AuditsEachRemovedAttachment)
+- Audit actions `category_archived`, `category_restored`, `category_deleted` (and the `type_` and `item_` forms), on entity `category`, `type` or `item`, with `cti_path` and `active`, written by the store in the change's transaction (rule 33). A failed audit write fails the change with 500. Creating, renaming and editing a description or sort order write none. (src: backend/internal/domain/category/audit.go#ActiveChangeEntry) (src: backend/internal/domain/category/audit.go#DeletedEntry) (src: backend/internal/database/categorystore/audit.go#Store.inTx) (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)") (test: backend/internal/domain/category/audit_test.go#TestActiveChangeEntry)
+- Settings writes for the three level switches are not audited, like the other plain settings. (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)")
 
 ## Security notes
 
@@ -298,8 +300,8 @@ Environment variables: none. This part reads no `GHD_` setting.
 
 > [!question] Items have no index on `type_id`, and the cascade from a type reads `items` without one. Is that acceptable at the expected size? (src: backend/internal/database/migrations/000001_init.up.sql:48)
 
-> [!question] CTI node creates and edits are not audited (archives, restores and deletes are, rule 33), although the spec says so on purpose and the tree decides what every ticket may be filed under. The spec calls adding such an audit "a separate decision". Is the gap accepted for 1.3.0? (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)")
+> [!question] CTI node creates and edits are not audited (archives, restores and deletes are, rule 33), although the tree decides what every ticket may be filed under. The spec says so on purpose: creating, renaming and editing a description or sort order are not audited. Is the gap accepted for 1.3.0? (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)")
 
 > [!question] An administrator-owned API key with `categories:write` can rename, archive and delete nodes, and it is not refused the way membership and scope writes are. The spec's scope table says `categories` covers types, items and field assignments. Is a machine write to the tree intended? (spec: DESIGN.md, section "Credential Scopes")
 
-> [!question] Rule 33 and Edge case 13 are the same kind of question: a retired parent does not refuse a new child. Should creating a type or item under an archived parent be refused?
+> [!question] Edge case 13: a retired parent does not refuse a new child. Should creating a type or item under an archived parent be refused?

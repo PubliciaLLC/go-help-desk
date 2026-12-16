@@ -4,7 +4,7 @@ type: table-group
 area: data-model
 owner_area: data
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/internal/database/migrations/000076_mcp_connections.up.sql
@@ -211,7 +211,7 @@ spent, and an error request is never sent anywhere automatically.
 - **Removed with its person**: the lifecycle statements in `users.sql` delete every request that names
   the account (`user_id`) in the same statement that ends its connections, approved or spent as well as
   unspent, so an approval whose code is unspent cannot become a token later
-  (src: backend/queries/users.sql:406) (src: backend/queries/users.sql:443) (src: backend/queries/users.sql:517).
+  (src: backend/queries/users.sql:410) (src: backend/queries/users.sql:447) (src: backend/queries/users.sql:524).
 
 ### oauth_authorization_requests: security notes
 
@@ -321,8 +321,8 @@ connection list and the audit entries show.
       `disabled`, `deleted`, `password_reset`, `mfa_reset`, `unlocked`, `owner_password` (the owner's own
       password change), and `passkey_removed_by_admin` (an administrator removing another person's passkey).
       The account statements in `users.sql` do this in the same statement as the change
-      (src: backend/queries/users.sql:406) (src: backend/queries/users.sql:443) (src: backend/queries/users.sql:517)
-      (src: backend/queries/users.sql:802).
+      (src: backend/queries/users.sql:410) (src: backend/queries/users.sql:447) (src: backend/queries/users.sql:524)
+      (src: backend/queries/users.sql:826).
   13. `CleanupGrants` (see below) deletes connections without an audit entry.
 - **Cleanup.** `CleanupGrants` deletes a connection that has passed its `expires_at`, or that is more
   than one hour old and has no live (unspent, unexpired) refresh token. The hour lets a fresh
@@ -510,4 +510,4 @@ These are constants in code, not settings. Whether connections exist at all is t
 
 DESIGN.md, the section "A request with a connection token becomes a viewer", says: "The connection's `last_used_at` is written at most every 5 minutes, as for keys, and the code exchange also sets it, so the first write from `/mcp` may come up to five minutes after connecting." The code does the same, and a refresh does not write it (see `oauth_grants: lifecycle`, Use).
 
-> [!question] The comment on `DeleteGrantsForUser` reads: "Every connection of one person and their approvals whose code is unspent. Only after LockUserForConnectionEnd in the same transaction (the store runs both): an approval holding the account's row has an insert this statement cannot see, so it waits for the row first, and its snapshot then has it." The statement deletes every request that names the person (`DELETE FROM oauth_authorization_requests r WHERE r.user_id = $1`), spent or unspent (src: backend/queries/oauth_connections.sql:220).
+The comment on `DeleteGrantsForUser` now says "Every connection of one person and every request they approved, spent or not." It agrees with the statement, which deletes every request that names the person (`DELETE FROM oauth_authorization_requests r WHERE r.user_id = $1`), spent or unspent, in the same statement as the connections (src: backend/queries/oauth_connections.sql:220) (src: backend/internal/database/connectionstore/store.go#Store.DeleteGrantsForUser).
