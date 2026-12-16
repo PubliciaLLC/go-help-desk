@@ -235,7 +235,7 @@ https://help.example.com/tickets/…</code></pre>
 
 <p>The last one also refuses an edit to an account whose <em>stored</em> address does not pass. An account created before 1.2.0 may hold one. Send a corrected <code>email</code> in the same request. Only <code>display_name</code>, <code>email</code> and <code>role</code> go through that check. Disabling an account and resetting its MFA still work regardless, so a bad stored address never stops you locking someone out.</p>
 
-<p>1.3.0 makes the rule stricter: an address that needs quotation marks, and an address with a character outside plain ASCII, are refused as well, and addresses are compared without regard to case. See <a href="upgrading-1.3.0.html#quoted-email">Quoted email addresses are refused</a>, <a href="upgrading-1.3.0.html#ascii-email">Email addresses must be ASCII</a> and <a href="upgrading-1.3.0.html#email-case">Email addresses ignore case</a>.</p>
+<p>1.3.0 makes the rule for a new address stricter: an address that needs quotation marks, and an address with a character outside plain ASCII, are refused as well, and addresses are compared without regard to case. It also relaxes the check above: an edit that leaves the address alone no longer checks the stored address, so such an account can be renamed or have its role changed without a corrected <code>email</code>. See <a href="upgrading-1.3.0.html#quoted-email">Quoted email addresses are refused</a>, <a href="upgrading-1.3.0.html#ascii-email">Email addresses must be ASCII</a> and <a href="upgrading-1.3.0.html#email-case">Email addresses ignore case</a>.</p>
 
 <h2 id="tracking-prefix">New tickets get a different tracking-number prefix</h2>
 
