@@ -266,7 +266,7 @@ Not applicable: no MCP tool mirrors the reports. (src: backend/internal/domain/c
 
 ![Reports page for the last 30 days with time to resolve, first response, SLA attainment, reopen rate, volume, backlog and workload panels](../../assets/screenshots/48-reports.png)
 
-*Screen: reports, signed in as Alex Rivera (admin), extras seed. Shot 48-reports.png, captured at 886631b18f9b.*
+*Screen: reports, signed in as Alex Rivera (admin), extras seed. Shot 48-reports.png, captured at 7ca7e671078d.*
 
 ## Configuration
 

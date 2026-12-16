@@ -258,7 +258,7 @@ does not upload (src: backend/internal/domain/capability/tools.go#ToolCaps). No 
 
 ![File size section of File Attachments with the limit set to 50 MB and a note that the virus scanner must accept files that large](../../assets/screenshots/50-system-file-size.png)
 
-*Screen: system settings, file size, signed in as Alex Rivera (admin), extras seed. Shot 50-system-file-size.png, captured at 886631b18f9b.*
+*Screen: system settings, file size, signed in as Alex Rivera (admin), extras seed. Shot 50-system-file-size.png, captured at 7ca7e671078d.*
 
 ## Configuration
 

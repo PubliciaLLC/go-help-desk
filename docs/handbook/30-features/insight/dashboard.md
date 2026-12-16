@@ -266,7 +266,7 @@ Not applicable: no MCP tool mirrors the dashboard; a machine caller counts with 
 
 ![Admin dashboard with an SLA notice, the queue counts, the Needs attention list, a 30-day volume chart and the By Client cards](../../assets/screenshots/02-dashboard.png)
 
-*Screen: dashboard, signed in as Alex Rivera (admin), extras seed. Shot 02-dashboard.png, captured at 886631b18f9b.*
+*Screen: dashboard, signed in as Alex Rivera (admin), extras seed. Shot 02-dashboard.png, captured at 7ca7e671078d.*
 
 ## Configuration
 

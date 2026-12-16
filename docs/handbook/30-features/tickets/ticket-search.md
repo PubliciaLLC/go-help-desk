@@ -156,15 +156,15 @@ DESIGN.md names both values; a test pins `true` (rule 19). (spec: DESIGN.md, sec
 
 ![Search results for fuser, with a reply that matches shown as a snippet beside its ticket](../../assets/screenshots/43-ticket-list-reply-match.png)
 
-*Screen: ticket search with a reply match, signed in as Jordan Blake (staff), extras seed. Shot 43-ticket-list-reply-match.png, captured at 886631b18f9b.*
+*Screen: ticket search with a reply match, signed in as Jordan Blake (staff), extras seed. Shot 43-ticket-list-reply-match.png, captured at 7ca7e671078d.*
 
 ![Search results for printer under a yellow warning that replies were not fully searched](../../assets/screenshots/44-ticket-list-replies-not-searched.png)
 
-*Screen: ticket search with replies not searched, signed in as Jordan Blake (staff), extras seed. Shot 44-ticket-list-replies-not-searched.png, captured at 886631b18f9b.*
+*Screen: ticket search with replies not searched, signed in as Jordan Blake (staff), extras seed. Shot 44-ticket-list-replies-not-searched.png, captured at 7ca7e671078d.*
 
 ![Search results for printer under a yellow notice that reply search is still being prepared](../../assets/screenshots/45-ticket-list-reply-index-preparing.png)
 
-*Screen: ticket search while the reply index is preparing, signed in as Jordan Blake (staff), extras seed. Shot 45-ticket-list-reply-index-preparing.png, captured at 886631b18f9b.*
+*Screen: ticket search while the reply index is preparing, signed in as Jordan Blake (staff), extras seed. Shot 45-ticket-list-reply-index-preparing.png, captured at 7ca7e671078d.*
 
 ## Configuration
 

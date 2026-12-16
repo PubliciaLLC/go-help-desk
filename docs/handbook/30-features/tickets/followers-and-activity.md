@@ -184,11 +184,11 @@ No MCP tool follows, lists or changes followers. The feed is not an MCP tool eit
 
 ![Activity card on a ticket listing the filed, assigned, status changed, reply and internal note events](../../assets/screenshots/17-ticket-activity-feed.png)
 
-*Screen: ticket activity feed, signed in as Jordan Blake (staff), main seed. Shot 17-ticket-activity-feed.png, captured at 886631b18f9b.*
+*Screen: ticket activity feed, signed in as Jordan Blake (staff), main seed. Shot 17-ticket-activity-feed.png, captured at 7ca7e671078d.*
 
 ![Followers box on a ticket listing Jordan Blake and Alex Rivera, with an Unfollow button and a picker for adding a follower](../../assets/screenshots/53-ticket-followers.png)
 
-*Screen: ticket followers, signed in as Jordan Blake (staff), extras seed. Shot 53-ticket-followers.png, captured at 886631b18f9b.*
+*Screen: ticket followers, signed in as Jordan Blake (staff), extras seed. Shot 53-ticket-followers.png, captured at 7ca7e671078d.*
 
 ## Configuration
 

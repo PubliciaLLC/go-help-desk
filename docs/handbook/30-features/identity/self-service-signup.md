@@ -139,11 +139,11 @@ None.
 
 ![Create an account form with a single email field and a Create account button](../../assets/screenshots/20-signup.png)
 
-*Screen: self sign-up, email step, signed out, main seed. Shot 20-signup.png, captured at 886631b18f9b.*
+*Screen: self sign-up, email step, signed out, main seed. Shot 20-signup.png, captured at 7ca7e671078d.*
 
 ![Finish creating your account form with email, display name, password and confirm password fields](../../assets/screenshots/21-verify-email.png)
 
-*Screen: self sign-up, finish account, signed out, main seed. Shot 21-verify-email.png, captured at 886631b18f9b.*
+*Screen: self sign-up, finish account, signed out, main seed. Shot 21-verify-email.png, captured at 7ca7e671078d.*
 
 ## Configuration
 

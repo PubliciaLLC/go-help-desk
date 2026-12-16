@@ -245,11 +245,11 @@ Every admin route in this table sits under `adminRouter`, which requires the adm
 
 ![Privacy settings: limit staff to their group scope, the Available queue, audit log visibility and the requester name mask](../../assets/screenshots/19-admin-settings-privacy.png)
 
-*Screen: system settings, privacy, signed in as Alex Rivera (admin), main seed. Shot 19-admin-settings-privacy.png, captured at 886631b18f9b.*
+*Screen: system settings, privacy, signed in as Alex Rivera (admin), main seed. Shot 19-admin-settings-privacy.png, captured at 7ca7e671078d.*
 
 ![My Group's Tickets list with its view tabs above a table of group tickets with status, priority and SLA columns](../../assets/screenshots/49-ticket-views-groups.png)
 
-*Screen: my group's tickets, signed in as Jordan Blake (staff), extras seed. Shot 49-ticket-views-groups.png, captured at 886631b18f9b.*
+*Screen: my group's tickets, signed in as Jordan Blake (staff), extras seed. Shot 49-ticket-views-groups.png, captured at 7ca7e671078d.*
 
 ## Configuration
 

@@ -237,7 +237,7 @@ None. No MCP tool reads the audit log; the capability table records "no MCP tool
 
 ![Audit log table with filter fields above rows of ticket and account changes, each with its actor and time](../../assets/screenshots/16-admin-audit-log.png)
 
-*Screen: audit log, signed in as Alex Rivera (admin), main seed. Shot 16-admin-audit-log.png, captured at 886631b18f9b.*
+*Screen: audit log, signed in as Alex Rivera (admin), main seed. Shot 16-admin-audit-log.png, captured at 7ca7e671078d.*
 
 ## Configuration
 

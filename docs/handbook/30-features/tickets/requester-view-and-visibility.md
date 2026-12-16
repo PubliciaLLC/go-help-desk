@@ -206,7 +206,7 @@ See [[fe-pages]] for the page list.
 
 ![Closed ticket as the requester sees it: a read-only notice pointing to Create follow-up, the description and the timeline](../../assets/screenshots/27-closed-ticket-requester.png)
 
-*Screen: closed ticket, requester view, signed in as Taylor Brooks (user), main seed. Shot 27-closed-ticket-requester.png, captured at 886631b18f9b.*
+*Screen: closed ticket, requester view, signed in as Taylor Brooks (user), main seed. Shot 27-closed-ticket-requester.png, captured at 7ca7e671078d.*
 
 ## Configuration
 

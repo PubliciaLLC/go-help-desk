@@ -274,7 +274,7 @@ None. Mail is not an MCP surface.
 
 ![Email notifications settings: four staff email switches set to each person's choice and the SLA alerts switch off](../../assets/screenshots/52-system-email-notifications.png)
 
-*Screen: system settings, email notifications, signed in as Alex Rivera (admin), extras seed. Shot 52-system-email-notifications.png, captured at 886631b18f9b.*
+*Screen: system settings, email notifications, signed in as Alex Rivera (admin), extras seed. Shot 52-system-email-notifications.png, captured at 7ca7e671078d.*
 
 ## Configuration
 

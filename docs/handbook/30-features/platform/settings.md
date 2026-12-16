@@ -242,7 +242,7 @@ shared API client, which asks the person to confirm it is them and retries once
 
 ![System General settings: the tracking number prefix, showing items to registered users, the reopen window and reopening closed tickets](../../assets/screenshots/08-admin-settings.png)
 
-*Screen: system settings, general, signed in as Alex Rivera (admin), main seed. Shot 08-admin-settings.png, captured at 886631b18f9b.*
+*Screen: system settings, general, signed in as Alex Rivera (admin), main seed. Shot 08-admin-settings.png, captured at 7ca7e671078d.*
 
 The capture predates the copy-recipient controls that now follow Show Items to registered users in the Tickets section.
 

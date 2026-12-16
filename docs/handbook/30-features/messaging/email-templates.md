@@ -363,11 +363,11 @@ None.
 
 ![Email template editor for Ticket received, with subject, body and HTML fields, the variables, and the rendered preview](../../assets/screenshots/31-email-template-html.png)
 
-*Screen: email template, HTML, signed in as Alex Rivera (admin), extras seed. Shot 31-email-template-html.png, captured at 886631b18f9b.*
+*Screen: email template, HTML, signed in as Alex Rivera (admin), extras seed. Shot 31-email-template-html.png, captured at 7ca7e671078d.*
 
 ![Email template editor with a red error under the HTML field, because the template uses a variable that is not available](../../assets/screenshots/32-email-template-refused.png)
 
-*Screen: email template, refused, signed in as Alex Rivera (admin), extras seed. Shot 32-email-template-refused.png, captured at 886631b18f9b.*
+*Screen: email template, refused, signed in as Alex Rivera (admin), extras seed. Shot 32-email-template-refused.png, captured at 7ca7e671078d.*
 
 ## Configuration
 
