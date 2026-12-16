@@ -23,7 +23,7 @@ code_sources:
   - frontend/src/lib/ctiDescription.ts
 design_sections:
   - Ticket Classification (Remedy-style Cascading)
-migrations: ["000001", "000013", "000069", "000082"]
+migrations: ["000001", "000013", "000021", "000061", "000069", "000082"]
 openapi_tags: ["Admin: Catalogue", "Catalogue", "Tickets"]
 aliases: [CTI, cascading classification, categories types items, archive category]
 ---
@@ -76,7 +76,7 @@ Each rule names what the code does. Where the spec states the same rule, it is c
 1. The tree has three levels. A type belongs to one category and an item belongs to one type. A ticket carries a category, and a type and an item only when chosen. The category is required. (src: backend/internal/domain/ticket/create_rules.go#ShapeCreate) (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)")
 2. A category is required on every new ticket. A request without `category_id` is refused with "category_id is required". (src: backend/internal/domain/ticket/create_rules.go#ShapeCreate)
 3. Setup creates the first category when none exists, and never a second one on a retry. (src: backend/internal/database/setupstore/setupstore.go#Store.Run) (test: backend/internal/server/setup_first_category_test.go#TestSetup_DoesNotAddASecondCategoryOnRetry)
-4. A category, type or item name is trimmed, and a blank name is refused as a validation error (400 `bad_request`). (src: backend/internal/domain/category/service.go#Service.CreateCategoryWithDescription) (src: backend/internal/domain/category/service.go#Service.UpdateType) (test: backend/internal/server/handler_admin_clienterrors_cti_test.go#TestAdminCTI_ClientErrors)
+4. A category, type or item name is trimmed, and a blank name, or one containing a NUL character, is refused as a validation error (400 `bad_request`). (src: backend/internal/domain/category/service.go#Service.CreateCategoryWithDescription) (src: backend/internal/domain/category/service.go#Service.UpdateType) (test: backend/internal/server/handler_admin_clienterrors_cti_test.go#TestAdminCTI_ClientErrors)
 5. Creating a type or an item checks that its parent exists first. A missing parent is `404 not_found`, not a foreign-key error. (src: backend/internal/domain/category/service.go#Service.CreateTypeWithDescription) (src: backend/internal/database/categorystore/categorystore.go#Store.CreateType) (test: backend/internal/database/fkmapping_test.go#TestCategoryStore_CreateUnderMissingParent_IsErrNotFound)
 6. The admin routes check the whole path. `/categories/{id}/types/{typeId}/items/{itemId}` answers 404 unless each id exists and belongs to the one before it. (src: backend/internal/server/handler_admin_cti.go#Server.resolveCTIPath) (src: backend/internal/server/handler_admin_cti.go#Server.verifyCTIPath)
 7. The admin update of a type ignores a `category_id` in its body, and the update of an item ignores a `type_id`. A node never moves to another parent through these routes. (src: backend/internal/server/handler_admin_cti.go#Server.handleUpdateType) (src: backend/internal/server/handler_admin_cti.go#Server.handleUpdateItem)
@@ -248,8 +248,8 @@ Environment variables: none. This part reads no `GHD_` setting.
 - Event `ticket.classified` is raised by a reclassification that changes something. (src: backend/internal/domain/notification/notification.go#EventTicketClassified) (see [[events-and-outbox]])
 - Audit action `classified` on entity `ticket`, written by a reclassification, with the ids before and after. (src: backend/internal/domain/ticket/service.go#Service.classifyInTx) (see [[audit]])
 - Audit action `custom_field_detached` on entity `custom_field`, one per custom field assignment removed when a category, type or item is deleted. (src: backend/queries/categories.sql:123) (test: backend/internal/server/handler_custom_field_audit_test.go#TestDeleteCTINode_AuditsEachRemovedAttachment)
-- Creating, editing, archiving and deleting a node writes no other audit entry. (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)") No test pins the absence.
-- Settings writes for the three level switches are not audited, like the other plain settings. (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)")
+- Audit actions `category_archived`, `category_restored`, `category_deleted` (and the `type_` and `item_` forms), on entity `category`, `type` or `item`, with `cti_path` and `active`, written by the store in the change's transaction (rule 33). A failed audit write fails the change with 500. Creating, renaming and editing a description or sort order write none. (src: backend/internal/domain/category/audit.go#ActiveChangeEntry) (src: backend/internal/domain/category/audit.go#DeletedEntry) (src: backend/internal/database/categorystore/audit.go#Store.inTx) (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)") (test: backend/internal/domain/category/audit_test.go#TestActiveChangeEntry)
+- Settings writes for the three level switches are not audited, like the other plain settings. (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)")
 
 ## Security notes
 
@@ -300,8 +300,8 @@ Environment variables: none. This part reads no `GHD_` setting.
 
 > [!question] Items have no index on `type_id`, and the cascade from a type reads `items` without one. Is that acceptable at the expected size? (src: backend/internal/database/migrations/000001_init.up.sql:48)
 
-> [!question] CTI node creates and edits are not audited (archives, restores and deletes are, rule 33), although the spec says so on purpose and the tree decides what every ticket may be filed under. The spec calls adding such an audit "a separate decision". Is the gap accepted for 1.3.0? (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)")
+> [!question] CTI node creates and edits are not audited (archives, restores and deletes are, rule 33), although the tree decides what every ticket may be filed under. The spec says so on purpose: creating, renaming and editing a description or sort order are not audited. Is the gap accepted for 1.3.0? (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)")
 
 > [!question] An administrator-owned API key with `categories:write` can rename, archive and delete nodes, and it is not refused the way membership and scope writes are. The spec's scope table says `categories` covers types, items and field assignments. Is a machine write to the tree intended? (spec: DESIGN.md, section "Credential Scopes")
 
-> [!question] Rule 33 and Edge case 13 are the same kind of question: a retired parent does not refuse a new child. Should creating a type or item under an archived parent be refused?
+> [!question] Edge case 13: a retired parent does not refuse a new child. Should creating a type or item under an archived parent be refused?
