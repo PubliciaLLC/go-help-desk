@@ -17,6 +17,8 @@ code_sources:
   - backend/internal/server/connections.go
   - backend/internal/server/handler_auth.go
   - backend/internal/server/handler_guest.go
+  - backend/internal/server/doors.go
+  - backend/internal/server/cc_mail.go
   - backend/internal/server/oauth_register.go
   - backend/internal/domain/ticket/cc_service.go
   - backend/internal/config/config.go

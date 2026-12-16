@@ -19,6 +19,8 @@ code_sources:
   - backend/internal/domain/user/user.go
   - backend/internal/domain/ticket/guesttoken.go
   - backend/internal/server/cc_mail.go
+  - backend/internal/domain/ticket/idempotency.go
+  - backend/internal/domain/passwordreset/service.go
   - backend/internal/config/config.go
   - backend/cmd/server/outbox_wiring.go
   - backend/queries/outbox.sql
