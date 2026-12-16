@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 
@@ -172,6 +173,8 @@ func TestSAMLComplete_AdminWithPasswordIsPromptedNotSignedIn(t *testing.T) {
 	e, cleanup := newRelinkEnv(t)
 	defer cleanup()
 	h := e.h
+	before, err := h.userSvc.GetByIDAdmin(context.Background(), h.adminID)
+	require.NoError(t, err)
 
 	// The browser already holds somebody's session: it is replaced, as a
 	// successful SAML sign-in replaces it.
@@ -197,6 +200,10 @@ func TestSAMLComplete_AdminWithPasswordIsPromptedNotSignedIn(t *testing.T) {
 
 	// Nothing was written to the account, and the prompt is the one entry.
 	require.Equal(t, relinkOldSubject, samlSubjectOf(t, h, h.adminID))
+	after, err := h.userSvc.GetByIDAdmin(context.Background(), h.adminID)
+	require.NoError(t, err)
+	require.Equal(t, before.DisplayName, after.DisplayName, "the IdP's name is not written")
+	require.True(t, before.UpdatedAt.Equal(after.UpdatedAt), "the row is untouched")
 	require.Empty(t, e.entries(t, h.adminID, "saml_relinked"))
 	prompted := e.entries(t, h.adminID, "saml_relink_prompted")
 	require.Len(t, prompted, 1)
@@ -428,6 +435,52 @@ func TestSAMLRelink_SSOSessionIsNotAProof(t *testing.T) {
 	require.Equal(t, who.SAMLSubject, samlSubjectOf(t, h, who.ID))
 	_, ok = pendingRelink(t, h, s.jar)
 	require.False(t, ok, "spent whatever the outcome")
+}
+
+// A parked value does not survive any single sign-on sign-in in the same
+// browser. If it did, an account that also holds an OIDC subject could finish
+// the relink with a passkey step an OIDC sign-in owed, which rewrites
+// ProvedWith to "passkey:..." and so would pass as a local proof, without the
+// password ever being typed.
+func TestSAMLRelink_OIDCSignInThenPasskeyIsNotAProof(t *testing.T) {
+	e, cleanup := newRelinkEnv(t)
+	defer cleanup()
+	h := e.h
+	key := addKey(t, h, h.adminID)
+	requirePasskeysFor(t, h, "admin")
+	const oidcSub = "admin-oidc-sub"
+	_, err := h.tx.ExecContext(context.Background(), `UPDATE users SET oidc_subject = $2 WHERE id = $1`, h.adminID, oidcSub)
+	require.NoError(t, err)
+	oh := newOIDCHarnessOn(t, h)
+
+	s := e.prompted(t)
+	_, ok := pendingRelink(t, h, s.jar)
+	require.True(t, ok)
+
+	// The same browser now signs in through OIDC, which owes the passkey step.
+	state, nonce, started := oh.startOIDCLoginFull(t, s.jar)
+	s.jar = append(s.jar, started...)
+	keepLastCookies(s)
+	oh.idp.staged = oh.idp.mint(t, fakeOIDCClaims{
+		Subject: oidcSub, Email: relinkAdminMail, EmailVerified: true, Name: "Admin", Nonce: nonce,
+	})
+	res := oh.callback(t, url.Values{"state": {state}, "code": {"the-code"}}, s.jar)
+	res.Body.Close()
+	require.Equal(t, "/login?sso_step=passkey", res.Header.Get("Location"))
+	s.jar = append(s.jar, appCookies(res)...)
+	keepLastCookies(s)
+	_, ok = pendingRelink(t, h, s.jar)
+	require.False(t, ok, "an SSO sign-in drops the parked identity")
+
+	// Finishing the step it owed makes the session passkey-proved, not
+	// password-proved; with nothing parked there is nothing to confirm.
+	pres, body := adminSignInWithKey(t, h, s, key, 1)
+	require.Equal(t, http.StatusNoContent, pres.StatusCode, "body: %s", body)
+	keepLastCookies(s)
+	code, errCode := confirmRelink(t, s)
+	require.Equal(t, http.StatusConflict, code)
+	require.Equal(t, "saml_relink_not_pending", errCode)
+	require.Equal(t, relinkOldSubject, samlSubjectOf(t, h, h.adminID))
 }
 
 func TestSAMLRelink_Doors(t *testing.T) {

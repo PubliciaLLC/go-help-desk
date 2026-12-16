@@ -793,9 +793,6 @@ func (s *Server) handleSAMLSession(w http.ResponseWriter, r *http.Request) {
 	// no email and no subject; DEBUG because it runs on every sign-in.
 	slog.DebugContext(r.Context(), "SAML sign-in authentication context",
 		"classes", auth.SAMLAuthnContextClasses(claims.Attributes), "factor_proved", factorProved)
-	// A sign-in that went through drops any older prompt this browser held.
-	held, _ := s.sessions.Get(r, auth.SessionName)
-	delete(held.Values, samlRelinkKey)
 	to, err := s.signInSSO(w, r, u, factorProved, auth.SAMLAssertedPasskey(claims.Attributes), authnAt)
 	if err != nil {
 		ssoFault(w, r, "SAML", err)
@@ -822,6 +819,13 @@ func (s *Server) handleSAMLSession(w http.ResponseWriter, r *http.Request) {
 // auth_time, the SAML AuthnInstant), zero if it did not say: it becomes
 // ProvedAt, never later than now (C-02).
 func (s *Server) signInSSO(w http.ResponseWriter, r *http.Request, u user.User, factorProved, passkeyGrade bool, asserted time.Time) (string, error) {
+	// A single sign-on sign-in, SAML or OIDC, drops any SAML relink this
+	// browser had parked. Otherwise a second step that sign-in owes (a
+	// passkey) would rewrite ProvedWith and pass as the local proof the parked
+	// value waits for, without the password ever being typed.
+	held, _ := s.sessions.Get(r, auth.SessionName)
+	delete(held.Values, samlRelinkKey)
+
 	now := time.Now()
 	sd := auth.SessionData{
 		UserID:         u.ID,

@@ -72,7 +72,7 @@ func (s *Server) handleSAMLRelink(w http.ResponseWriter, r *http.Request) {
 	// Stated where the write happens: only a sign-in made with this help desk's
 	// own credentials confirms a new identity, so a later change to the session
 	// lifecycle cannot quietly turn a single sign-on session into a proof.
-	if a == nil || a.CleanupOnly || !auth.ProvedLocally(sd) {
+	if a == nil || !auth.ProvedLocally(sd) {
 		Error(w, http.StatusForbidden, "saml_relink_needs_password", "confirm with your help desk password to link a single sign-on identity")
 		return
 	}
