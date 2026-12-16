@@ -11771,7 +11771,7 @@ paths:
         password is optional. When present it must be 8 to 72 bytes. An account
         created without a password has no local sign-in until one is set with
         POST /api/v1/admin/users/{id}/password. The email address is trimmed and
-        lowercased. An address that a live account holds answers 409 email_taken.
+        lowercased, and addresses ignore case: an address that a live account holds, in any capitals, answers 409 email_taken.
         An address held only by deleted accounts is released and the account is
         created: the deleted account keeps its id, tickets and history, its
         address becomes deleted-<id>@invalid and any SAML subject is cleared, in
@@ -11956,7 +11956,7 @@ paths:
                   description: New display name. Blank is refused. Omit to keep the current one.
                 email:
                   type: string
-                  description: New address, trimmed and lowercased. Refused when empty or malformed. Omit to keep the current one.
+                  description: New address, trimmed and lowercased. Addresses ignore case, so another account's address in any capitals is refused with 409 email_taken. Refused when empty or malformed. Omit to keep the current one.
                 role:
                   $ref: '#/components/schemas/Role'
                 disabled:
