@@ -226,7 +226,7 @@ func TestAdminCreate_AddressInOtherCapitalsIsTheSameAddress(t *testing.T) {
 	})
 
 	t.Run("a live row is not duplicated", func(t *testing.T) {
-		e := newSAMLEnv(t)
+		e := newCommittedSAMLEnv(t) // the unique violation aborts a rolled-back transaction
 		e.exec(t, `INSERT INTO users (id, email, display_name, role) VALUES ($1, 'legacy4@example.com', 'Live', 'user')`, uuid.New())
 
 		_, err := e.adminCreate("LEGACY4@example.com", "Second", nil)

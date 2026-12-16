@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -169,12 +168,6 @@ func AdmitsDomain(u User, addr string, allowed []string) bool {
 // case; refuse an address the allowed-domain list does not admit; take the name
 // when one was sent; write the address and the name and nothing else.
 //
-// The stored spelling stays when the provider's differs only in case. Rows from
-// before addresses were lower-cased can be mixed case, and writing the
-// lower-cased form could collide on the (case-sensitive) unique index with a
-// deleted row that holds exactly that spelling, which would turn every later
-// sign-in into email_taken.
-//
 // An address that does not parse leaves the stored one alone: an IdP now
 // sending one that cannot be mailed must not lock out or overwrite an existing
 // account (#389). The parsed form is stored, not the input: ValidateEmail strips
@@ -198,7 +191,7 @@ func (s *Service) syncKnownIdentity(ctx context.Context, u User, email, displayN
 		return User{}, ErrUserDisabled
 	}
 	if email != "" {
-		if addr, err := ValidateEmail(email); err == nil && !strings.EqualFold(addr, u.Email) {
+		if addr, err := ValidateEmail(email); err == nil && addr != u.Email {
 			u.Email = addr
 		}
 	}
