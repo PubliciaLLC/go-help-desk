@@ -130,7 +130,7 @@
 <div class="callout callout-note">
   <p><strong>New in 1.3.0.</strong></p>
   <ul>
-    <li>Release images are built for amd64 and arm64, and the Compose file pulls <code>ghcr.io/publiciallc/go-help-desk:1.3.0</code>. <strong>That image is not published yet</strong>, so until it is, build from source. See <a href="#quick-start">Quick start</a>.</li>
+    <li>Release images are built for amd64 and arm64. This is the 1.3.0 beta, and the Compose file pulls <code>ghcr.io/publiciallc/go-help-desk:1.3.0-beta</code>. The <code>1.3.0</code> release image is not published yet. See <a href="#quick-start">Quick start</a>.</li>
     <li><code>BASE_URL</code> must be exactly the address people type in the browser, or every browser write, sign-in included, is refused. See <a href="#config-required">Required</a>.</li>
     <li>Stored secrets (webhook signing secrets, the SAML key, the OIDC client secret, reputation keys and authenticator-app secrets) are sealed under <code>SESSION_SECRET</code>. Back it up apart from the database, and do not change it without the rotate command. See <a href="#secrets-at-rest">Secrets at rest</a>.</li>
     <li>Virus scanning is opt-in in Docker Compose. See <a href="#virus-scanning">Virus scanning</a>.</li>
@@ -149,14 +149,14 @@
   <li><strong>Frontend</strong>: compiled at build time and embedded in the binary via <code>go:embed</code>. No Node.js in production.</li>
   <li><strong>Database</strong>: PostgreSQL. Schema migrations run automatically on every startup before accepting traffic.</li>
   <li><strong>Plugins</strong>: the plugin system does not run anything in 1.3.0. No plugin is loaded, installing one answers <code>501</code>, and the admin plugin list is always empty. It is planned for v2.</li>
-  <li><strong>Image</strong>: the release workflow builds <code>ghcr.io/publiciallc/go-help-desk</code> for amd64 and arm64. The <code>1.3.0</code> tag is not published yet, so build from source for now.</li>
+  <li><strong>Image</strong>: the release workflow builds <code>ghcr.io/publiciallc/go-help-desk</code> for amd64 and arm64. The beta is published as <code>1.3.0-beta</code>. The <code>1.3.0</code> tag is not published yet.</li>
 </ul>
 
 
 <h2 id="quick-start">Quick start</h2>
 
 <div class="callout callout-warn">
-  <p><strong>The 1.3.0 image is not published yet.</strong> <code>docker/docker-compose.yml</code> names <code>ghcr.io/publiciallc/go-help-desk:1.3.0</code>, so <code>docker compose up -d</code> has nothing to pull until that image exists. Until then, build the image from source with the command in step 3. The pull command is the one to use once the image is published.</p>
+  <p><strong>This is the 1.3.0 beta.</strong> <code>docker/docker-compose.yml</code> pulls <code>ghcr.io/publiciallc/go-help-desk:1.3.0-beta</code>, so <code>docker compose up -d</code> works as written. The <code>1.3.0</code> release image does not exist yet; it is published when 1.3.0 is released. To run another published version, set <code>GHD_VERSION</code> (see <a href="#pin-version">Pinning a version</a>). The <code>edge</code> tag is a moving build for testers: it is overwritten on every push to the beta branch, so do not run an instance on it. To run what you built yourself instead, see <a href="#build-from-source">Building from source</a>.</p>
 </div>
 
 <p><strong>What was tested:</strong> CI builds the image on amd64 and arm64 runners and runs it with <code>docker run</code> against a PostgreSQL container, and starts its test database with <code>docker compose</code> (<code>docker/docker-compose.test.yml</code>). CI runs the command of the Compose file's <code>attachments-init</code> service against the image, but it does not start <code>docker/docker-compose.yml</code> itself. The build-from-source command in step 3 was run on arm64 while this release was prepared. The commands on this page use <code>docker compose</code>, not the old <code>docker-compose</code> binary.</p>
@@ -187,10 +187,10 @@ SESSION_SECRET=&lt;at-least-32-random-chars&gt;</code></pre>
   <div class="step-num">3</div>
   <div class="step-body">
     <h4>Start the stack</h4>
-    <p>From the <code>docker</code> directory, build the image from the source you cloned and start the stack. This is the command that works today, from the checkout in step 1:</p>
-    <pre><code>docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build</code></pre>
-    <p>It needs Docker Buildx; see <a href="#build-from-source">Building from source</a>. Once the <code>1.3.0</code> image is published, this pulls it instead and compiles nothing on your machine:</p>
+    <p>From the <code>docker</code> directory, pull the beta image and start the stack. This compiles nothing on your machine:</p>
     <pre><code>docker compose up -d</code></pre>
+    <p>To build the image from the source you cloned instead, add the build file. This needs Docker Buildx; see <a href="#build-from-source">Building from source</a>:</p>
+    <pre><code>docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build</code></pre>
     <p>One image name covers both Intel and ARM, including Apple Silicon, because the Docker client picks the right architecture for you. Either way Docker also starts PostgreSQL, and migrations run automatically before the app begins serving traffic. <span class="badge-new">New in 1.3.0</span> A short <code>attachments-init</code> container runs first. It creates <code>docker/data/attachments</code> if it is missing and gives it to uid 100 and gid 101, the user the app runs as, but only when it is not already theirs. It then exits. <code>docker compose ps -a</code> shows it as <em>Exited (0)</em>, which is normal. Wait until the health check answers:</p>
     <pre><code>curl http://localhost:8080/health
 # → {"status":"ok"}</code></pre>
@@ -237,7 +237,7 @@ COMPOSE_PROFILES=antivirus</code></pre>
 
 <pre><code>docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build</code></pre>
 
-<p>The built image is tagged <code>ghcr.io/publiciallc/go-help-desk:${GHD_VERSION:-1.3.0}</code>, the same name the Compose file uses, so the build replaces the pull. This is the path to use while the <code>1.3.0</code> image is unpublished. To rebuild after an update, run the same command again.</p>
+<p>The built image is tagged <code>ghcr.io/publiciallc/go-help-desk:${GHD_VERSION:-1.3.0-beta}</code>, the same name the Compose file uses, so the build replaces the pull. To rebuild after an update, run the same command again.</p>
 
 <p><strong>This path requires Docker Buildx.</strong> It cross-compiles for your host's real architecture rather than emulating it, and that needs the <code>docker buildx</code> CLI plugin. Without it, Compose falls back to the classic builder, which does not set <code>$BUILDPLATFORM</code>, and the Dockerfile then has no correct platform to build for (see <a href="https://github.com/PubliciaLLC/go-help-desk/issues/297">#297</a> and <a href="https://github.com/PubliciaLLC/go-help-desk/pull/301">#301</a>). Docker Desktop ships Buildx. Colima and some Linux installations do not. If <code>docker buildx version</code> fails, install it. On macOS with Homebrew, including Colima:</p>
 
@@ -250,14 +250,14 @@ ln -sfn "$(brew --prefix)/opt/docker-buildx/bin/docker-buildx" ~/.docker/cli-plu
 
 <h2 id="pin-version">Pinning a version</h2>
 
-<p><code>docker compose up -d</code> runs the version pinned in <code>docker-compose.yml</code>, which is <code>1.3.0</code>. To run a different one, set <code>GHD_VERSION</code> in <code>docker/.env</code>. When you build from source, <code>GHD_VERSION</code> is only the name the built image gets.</p>
+<p><code>docker compose up -d</code> runs the version pinned in <code>docker-compose.yml</code>, which is <code>1.3.0-beta</code> in this beta. To run a different one, set <code>GHD_VERSION</code> in <code>docker/.env</code>. When you build from source, <code>GHD_VERSION</code> is only the name the built image gets.</p>
 
-<pre><code>GHD_VERSION=1.3.0</code></pre>
-<p>Set it to a version that has been published. The <code>1.3.0</code> tag is not published yet.</p>
+<pre><code>GHD_VERSION=1.3.0-beta</code></pre>
+<p>Set it to a version that has been published. The <code>1.3.0</code> tag is not published yet, so <code>GHD_VERSION=1.3.0</code> has nothing to pull until 1.3.0 is released.</p>
 
-<p>Released versions are published as <code>1.3.0</code> and <code>1.3</code>, and the newest stable release is also <code>latest</code>. A prerelease is published under its exact name only, such as <code>1.4.0-beta</code>, and never moves <code>latest</code>, so following <code>latest</code> will not put you on a beta. Images live at <a href="https://github.com/PubliciaLLC/go-help-desk/pkgs/container/go-help-desk">ghcr.io/publiciallc/go-help-desk</a>.</p>
+<p>A release is published as <code>1.3.0</code> and <code>1.3</code>, and the newest stable release is also <code>latest</code>. A prerelease is published under its exact name only, such as <code>1.3.0-beta</code>, with no <code>1.3</code> tag, and never moves <code>latest</code>, so following <code>latest</code> will not put you on a beta. The images are multi-architecture (amd64 and arm64) and the package is public, so pulling needs no login. Images live at <a href="https://github.com/PubliciaLLC/go-help-desk/pkgs/container/go-help-desk">ghcr.io/publiciallc/go-help-desk</a>.</p>
 
-<p>Do not run <code>edge</code>. It is published only from the beta branch (never from the main branch), rebuilt on every push there and overwritten in place, so two machines pulling it on the same day can be running different code.</p>
+<p>Do not run <code>edge</code>. It is a moving build for testers, not a version to run an instance on. It is published only from the beta branch (never from the main branch), rebuilt on every push there and overwritten in place, so two machines pulling it on the same day can be running different code.</p>
 
 
 <h2 id="configuration">Configuration reference</h2>
@@ -490,7 +490,19 @@ docker compose exec -T db psql -U helpdesk -d helpdesk -v ON_ERROR_STOP=1 &lt; /
   <li>Read <a href="upgrading-1.3.0.html">Upgrading to 1.3.0</a> against your scripts and integrations.</li>
 </ol>
 
-<p>If you build from source, which is the only option until the <code>1.3.0</code> image is published, update your checkout and run the build command from <a href="#build-from-source">Building from source</a> from the <code>docker</code> directory:</p>
+<p>To pull the published beta image, update your checkout so that the Compose file names the version you want, then pull and restart from the <code>docker</code> directory:</p>
+
+<pre><code>cd go-help-desk
+git fetch --tags
+git checkout v1.3.0-beta
+git pull
+cd docker
+docker compose pull
+docker compose run --rm --no-deps app email-twins
+docker compose up -d</code></pre>
+<p>The <code>run</code> line is the <code>email-twins</code> check from the list above. Its entrypoint is already the server, so the command name stands alone, and <code>--no-deps</code> leaves the running database as it is. <code>git pull</code> is only needed while you follow the <code>v1.3.0-beta</code> branch. Once the <code>v1.3.0</code> tag exists, run <code>git checkout v1.3.0</code> instead and leave out <code>git pull</code>. Do not run <code>git checkout main</code> for this: <code>main</code> can be behind the release.</p>
+
+<p>If you build from source instead, run the build command from <a href="#build-from-source">Building from source</a> from the <code>docker</code> directory:</p>
 
 <pre><code>cd go-help-desk
 git fetch --tags
@@ -500,19 +512,8 @@ cd docker
 docker compose -f docker-compose.yml -f docker-compose.build.yml build app
 docker compose -f docker-compose.yml -f docker-compose.build.yml run --rm --no-deps app email-twins
 docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build</code></pre>
-<p>The <code>run</code> line is the <code>email-twins</code> check from the list above. Its entrypoint is already the server, so the command name stands alone, and <code>--no-deps</code> leaves the running database as it is. <code>git pull</code> is only needed while you follow the <code>v1.3.0-beta</code> branch. Once the <code>v1.3.0</code> tag exists, run <code>git checkout v1.3.0</code> instead and leave out <code>git pull</code>. Do not run <code>git checkout main</code> for this: <code>main</code> can be behind the release.</p>
 
-<p>If you pull the published image, once it exists:</p>
-
-<pre><code>cd go-help-desk
-git fetch --tags
-git checkout v1.3.0
-cd docker
-docker compose pull
-docker compose run --rm --no-deps app email-twins
-docker compose up -d</code></pre>
-
-<p>Do not run the commands of the second block on a source build: <code>docker compose pull</code> has nothing to fetch while the image is unpublished.</p>
+<p>A source build does not need <code>docker compose pull</code>: the image is built from your checkout.</p>
 
 <div class="callout callout-warn">
   <p><strong>Upgrading from 1.2.x?</strong> Read <a href="upgrading-1.3.0.html">Upgrading to 1.3.0</a> first. Compose installs that scan attachments with the bundled ClamAV must add two lines to <code>.env</code>. See <a href="upgrading-1.3.0.html#clamav">ClamAV is opt-in</a>.</p>
