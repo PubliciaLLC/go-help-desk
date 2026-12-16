@@ -237,15 +237,22 @@ async function requireSAMLWithoutSAML(ctx) {
 // The rows of System, General that make up the copy-recipients block (shot 60): the
 // master switch's row, and the row of the four limits below the upload switch.
 // Sets settings for one shot and puts back exactly the values it found, whatever
-// the seed left them at. Use the pair as the shot's before() and after(), or call
+// the seed left them at. GET /api/v1/admin/settings lists only keys that have a
+// stored row, so a key nothing has written yet takes its documented default from
+// `defaults` (writing that value back reads the same as having no row). A key with
+// neither is an error. Use the pair as the shot's before() and after(), or call
 // them from inside longer ones.
-function withSettings(values) {
+function withSettings(values, defaults) {
   let old = null
   return {
     async before(ctx) {
       const st = await apiGet(ctx, '/api/v1/admin/settings')
-      old = Object.fromEntries(Object.keys(values).map((k) => [k, st[k]]))
-      for (const [k, v] of Object.entries(old)) if (v === undefined) throw new Error(`settings: ${k} is not in GET /api/v1/admin/settings`)
+      old = {}
+      for (const k of Object.keys(values)) {
+        const v = k in st ? st[k] : defaults[k]
+        if (v === undefined) throw new Error(`settings: ${k} is not in GET /api/v1/admin/settings and has no default`)
+        old[k] = v
+      }
       await sendJSON(ctx, 'PATCH', '/api/v1/admin/settings', values)
     },
     async after(ctx) {
@@ -256,8 +263,11 @@ function withSettings(values) {
     },
   }
 }
-const copySwitch = withSettings({ ticket_cc_enabled: true })
-const guestOff = withSettings({ guest_submission_enabled: false, guest_cc_enabled: false })
+// Defaults from backend/internal/domain/admin/settings.go: copies are off until setup
+// (with email configured) or an administrator turns them on; guest submission is
+// stored by the seed.
+const copySwitch = withSettings({ ticket_cc_enabled: true }, { ticket_cc_enabled: false })
+const guestOff = withSettings({ guest_submission_enabled: false, guest_cc_enabled: false }, { guest_submission_enabled: false, guest_cc_enabled: false })
 
 const settingRowOf = (page, label) =>
   page.getByText(label, { exact: true }).first().locator('xpath=ancestor::div[contains(concat(" ", normalize-space(@class), " "), " px-5 ")][1]')
@@ -1108,7 +1118,7 @@ const SHOTS = [
     file: '63-admin-user-domain-exempt.png', phase: 'extras', role: 'admin', path: (s) => `/admin/users/${s.newShots.exemptAdminId}`, vp: DESK,
     before: async (ctx, s) => {
       const email = 'avery.quinn@example.com'
-      const users = await apiGet(ctx, `/api/v1/admin/users?q=${encodeURIComponent(email)}`)
+      const users = await apiGet(ctx, `/api/v1/admin/users?page=1&q=${encodeURIComponent(email)}`)
       let found = (users.users ?? users).find((u) => u.email === email)
       if (!found) {
         const r = await ctx.request.post('/api/v1/admin/users', { data: { email, display_name: 'Avery Quinn', role: 'admin', password: PASSWORD } })
