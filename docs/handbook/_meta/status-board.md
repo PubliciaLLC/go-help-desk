@@ -108,8 +108,8 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[threat-model]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[xss-and-content]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[api-conventions]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
-| [[auth-methods-and-scopes]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[error-codes]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[auth-methods-and-scopes]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
+| [[error-codes]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[mcp-tools]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[moc-api]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[oauth-and-well-known]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |

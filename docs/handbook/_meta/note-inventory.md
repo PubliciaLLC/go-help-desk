@@ -142,8 +142,8 @@ Review records are not kept in the repository; the pull request body holds them 
 | ssrf-and-outbound | 40-security | moc-security | E2 | Haiku | note | draft |
 | secrets-and-crypto | 40-security | moc-security | E3 | Haiku (Opus review) | note | draft |
 | api-conventions | 50-api | moc-api | F1 | Haiku | note | draft |
-| error-codes | 50-api | moc-api | F1 | Haiku | note | stale |
-| auth-methods-and-scopes | 50-api | moc-api | F2 | Haiku | note | stale |
+| error-codes | 50-api | moc-api | F1 | Haiku | note | draft |
+| auth-methods-and-scopes | 50-api | moc-api | F2 | Haiku | note | draft |
 | route-map | 50-api | moc-api | F2 | Haiku | note | stale |
 | mcp-tools | 50-api | moc-api | F3 | Haiku | note | draft |
 | oauth-and-well-known | 50-api | moc-api | F3 | Haiku | note | draft |
