@@ -3,8 +3,8 @@ title: Dashboard
 type: chapter
 area: features
 owner_area: backend
-status: stale
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+status: draft
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/dashboard/**
@@ -12,6 +12,7 @@ code_sources:
   - backend/internal/server/tz.go
   - backend/internal/database/ticketstore/ticketstore.go
   - backend/queries/tickets.sql
+  - backend/queries/ticket_ccs.sql
   - backend/internal/database/migrations/000068_tickets_done_at_index.up.sql
   - frontend/src/pages/DashboardPage.tsx
   - frontend/src/components/dashboard/**
@@ -30,9 +31,6 @@ migrations: ["000068"]
 openapi_tags: [Tickets]
 aliases: [dashboard, queue strip, needs attention, volume trend, health card]
 ---
-
-
-> [!warning] Stale: `Filter.CopiesOn` was replaced by `Filter.Copies` and `ListCopiedTicketIDs` takes a `guest_tickets` argument; rules 21 and the settings bullet name the old field. Change: the copy-access-honours-guest-position fix (branch fix/copy-access-honours-guest-cc-off). Re-check against the code before relying on it.
 
 # Dashboard
 
@@ -62,7 +60,7 @@ Out: the `awaiting_reply` and `held_by` list filters and the list views, which a
 | `statuses` | reads: the list of statuses, to build the "open" set for attention rows, and the Closed and Resolved system statuses in SQL | [[data-tickets#statuses]] |
 | `ticket_replies` | reads (through the list query) for `awaiting_reply`: the newest public reply that is not a copy recipient's (`internal` false, `by_cc` false), ordered by `created_at` then `id` descending, and its author | [[data-tickets#ticket_replies]] |
 | `users` | reads (through the list query) the role of a reply's author | [[data-identity-and-sessions#users]] |
-| `ticket_ccs` | not read: the store reads a caller's copied ticket ids (`ListCopiedTicketIDs`) only for a request that takes copies (rule 21), which the dashboard never makes | [[data-tickets#ticket_ccs]] |
+| `ticket_ccs` | not read: the store reads a caller's copied ticket ids (`ListCopiedTicketIDs`, which takes the user id and a `guest_tickets` flag) only for a request that takes copies (rule 21), which the dashboard never makes | [[data-tickets#ticket_ccs]] |
 | `sla_records`, `sla_policies` | reads (through the list query's SLA lateral) for the `sla_*` cells and the SLA reasons | [[data-sla#sla_records]], [[data-sla#sla_policies]] |
 | `group_members`, `group_scopes` | reads the caller's groups (for `my_groups` and for scoped visibility) and what they cover (scoped visibility only), through `filterParams` | [[data-catalogue-and-groups#group_members]], [[data-catalogue-and-groups#group_scopes]] |
 | `settings` | reads `sla_enabled` and `available_queue_roles` | [[settings-keys]] |
@@ -107,7 +105,7 @@ The dashboard writes nothing. Migration `000068` adds one index, `tickets_done_a
 18. `CountTicketsFiltered` is `ListTicketsFiltered` with the select list replaced by `count(*)` and everything from `ORDER BY` to the end removed. `TestSQL_DashboardQueriesShareTheListRule` reads `queries/tickets.sql`, drops comments, collapses whitespace and fails unless that holds and unless every `visibility` block in the file is identical to the list query's one block. It needs no database. (src: backend/queries/tickets.sql:651) (test: backend/internal/database/ticketstore/dashboard_sql_test.go#TestSQL_DashboardQueriesShareTheListRule)
 19. `tickets.sql` holds 11 visibility blocks at the pinned commit: one each in `ListTicketsFiltered`, `CountTicketsFiltered`, `KPICreatedByCategory`, `KPICreatedByPriority`, `KPIOpenByAge`, `KPIOpenByAssignee` and `KPIOpenByGroup`, and two each in `TicketVolumeByDay` and `KPIPeriod`. Each block carries the copy clause of rule 21. The scoped predicate also appears, unmarked, in the `reply_hits` arm of `ListTicketsFiltered` and of `CountTicketsFiltered`, so it occurs 13 times in these nine queries; see [[viewer-layer]] rule 38. (src: backend/queries/tickets.sql:416) (test: backend/internal/database/ticketstore/dashboard_sql_test.go#TestSQL_DashboardQueriesShareTheListRule)
 20. The response's `queues` is never `null`; it holds one object `{key, count}` per cell, in `Cells` order. (src: backend/internal/server/handler_dashboard.go#Server.handleGetDashboard) (test: backend/internal/server/handler_dashboard_test.go#TestDashboard_KeysAndNullsPerRole)
-21. The dashboard never counts a ticket the caller is only copied on. No cell, attention filter or trend filter sets `Relation` or `CopiesOn`, so `filterParams` binds `exclude_reported` false and an empty `copied_ticket_ids`, and the requester arm of the visibility block reduces to the caller's own reported tickets. The store reads the caller's copied ticket ids only when `Filter.TakesCopied` holds, which needs copies on and `relation` of `cc` or `all`. Staff and administrators do not use either parameter. (src: backend/internal/database/ticketstore/ticketstore.go#Store.filterParams) (src: backend/internal/domain/ticket/filter.go#Filter.TakesCopied) (src: backend/internal/domain/ticket/filter.go#Filter.TakesReported) (src: backend/queries/tickets.sql:416) (spec: DESIGN.md, section "Ticket CC recipients")
+21. The dashboard never counts a ticket the caller is only copied on. No cell, attention filter or trend filter sets `Relation` or `Copies`, so `filterParams` binds `exclude_reported` false and an empty `copied_ticket_ids`, and the requester arm of the visibility block reduces to the caller's own reported tickets. The store reads the caller's copied ticket ids only when `Filter.TakesCopied` holds, which needs `Filter.Copies` (the viewer's `CopyReach`, set only by the list door for a requester) to reach something and `relation` of `cc` or `all`; the read (`ListCopiedTicketIDs`) leaves out a guest's tickets unless the reach is every ticket. Staff and administrators do not use either parameter. (src: backend/internal/database/ticketstore/ticketstore.go#Store.filterParams) (src: backend/internal/domain/ticket/filter.go#Filter.TakesCopied) (src: backend/internal/domain/ticket/filter.go#Filter.TakesReported) (src: backend/queries/ticket_ccs.sql#ListCopiedTicketIDs) (src: backend/queries/tickets.sql:416) (spec: DESIGN.md, section "Ticket CC recipients")
 
     > [!question] No test pins this.
 22. The `awaiting_my_reply` cell reads the newest public reply that is not a copy recipient's (`NOT r.by_cc`), so a copy's reply neither answers for the help desk nor leaves it to answer. The clause is in both the list query and the count query, which the drift test holds equal. (src: backend/queries/tickets.sql:511) (test: backend/internal/database/ticketstore_cc_reply_test.go#TestListFiltered_AwaitingReply_CopyRepliesDoNotCount) (test: backend/internal/database/ticketstore/dashboard_sql_test.go#TestSQL_DashboardQueriesShareTheListRule)
@@ -194,7 +192,7 @@ The dashboard writes nothing. Migration `000068` adds one index, `tickets_done_a
 14. The server sends a queue key the page does not know: the cell is not drawn. (test: frontend/src/lib/dashboard.test.ts#"ignores a key it does not know")
 15. Statuses not yet loaded on a reopened attention row: the Reopened badge still shows. (test: frontend/src/components/dashboard/NeedsAttention.test.tsx#"shows the reopened badge even before the statuses have loaded")
 16. A requester's dashboard: the strip of one cell and nothing else new. (test: frontend/src/pages/dashboard.test.tsx#"shows a requester the strip of one cell and nothing else new")
-17. A requester who is copied on someone else's ticket: the `my_tickets` count does not include it, though `GET /tickets?relation=cc` lists it while copies are on. (src: backend/internal/database/ticketstore/ticketstore.go#Store.filterParams)
+17. A requester who is copied on someone else's ticket: the `my_tickets` count does not include it, though `GET /tickets?relation=cc` lists it while a copy reaches that ticket (the copy switch is on and the guest position admits it). (src: backend/internal/database/ticketstore/ticketstore.go#Store.filterParams)
 
     > [!question] No test pins this.
 18. A copy recipient who replies last on a ticket the requester wrote last: the ticket still counts as awaiting the help desk. (test: backend/internal/database/ticketstore_cc_reply_test.go#TestListFiltered_AwaitingReply_CopyRepliesDoNotCount)
@@ -275,7 +273,7 @@ Not applicable: no MCP tool mirrors the dashboard; a machine caller counts with 
 - [[settings-keys#ticket_scope_enforced]]: on narrows a staff member's counts, rows and trend to their scope (through the viewer).
 - [[settings-keys#sla_alerts_enabled]]: read by the health card from the settings dump.
 
-- [[settings-keys#ticket_cc_enabled]]: loaded into the viewer with the other snapshot switches, and not used by the dashboard. Its filters never set `CopiesOn`, so copies stay out of every count whatever the switch says (rule 21).
+- [[settings-keys#ticket_cc_enabled]]: loaded into the viewer with the guest position as `CopyReach` (`admin.CopyReachOf`), and not used by the dashboard. Its filters never set `Copies`, so copies stay out of every count whatever the switch says (rule 21).
 
 The attention limit (5) and the reopened window (7 days) are constants, not settings. No environment variable is read. (src: backend/internal/domain/dashboard/attention.go#AttentionLimit)
 
