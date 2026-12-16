@@ -1224,6 +1224,10 @@ paths:
         expired client secret, or an endpoint that is down) is a fault, not a
         refusal: one ERROR line with the provider's error code and the HTTP
         status, and internal_error.
+        email_taken means the address is held by a live account, a service
+        account, a deleted local account or a deleted account only SAML created.
+        A deleted account OIDC created is not that: its person signs in as a new
+        account (the old row gives up its address and subject), as with SAML.
         The only JSON answer, apart from a rare internal error when the session
         cannot be read or saved, is 503 when OIDC is not configured.
         When saml_enabled ("Require SAML for staff and users") is on, only an
@@ -1263,11 +1267,12 @@ paths:
         '303':
           description: >-
             Signed in, Location is /. Or a passkey step is owed, Location is
-            /login?sso_step=<code>. Or refused, Location is /login?error=<code>
+            /login?sso_step=<code>. Or an administrator with a password must
+            confirm a new NameID, Location is /login?sso_step=saml_relink. Or refused, Location is /login?error=<code>
             with one of the codes listed in the description.
           headers:
             Location:
-              description: / on success, /login?sso_step=<code> when a passkey step is owed, or /login?error=<code> on refusal.
+              description: / on success, /login?sso_step=<code> when a passkey step is owed or an administrator's new NameID waits for their password (saml_relink), or /login?error=<code> on refusal.
               schema:
                 type: string
         '503':
@@ -1433,7 +1438,12 @@ paths:
         (#616) whose assertion is not passkey-grade (authnmethodsreferences with
         fido or hwk together with the Entra multipleauthn value), to
         /login?sso_step=passkey, passkey_enroll or verify_then_passkey_enroll with a
-        half-signed-in session. If the hand-over cookie is missing, expired or does not
+        half-signed-in session. A new NameID that arrives with the address of a
+        SAML-bound administrator who has a help desk password signs nobody in: the
+        browser's session is replaced by a pre-login session holding the new NameID,
+        and the redirect is to /login?sso_step=saml_relink (see POST
+        /auth/saml/relink); an administrator with no password is relinked directly,
+        as before. If the hand-over cookie is missing, expired or does not
         verify, the request starts a fresh SAML sign-in instead. A hand-over that was already spent is refused with a redirect to
         /login?error=sso_session_used. Account refusals redirect to
         /login?error=<code>, with the codes domain_not_allowed, account_disabled,
@@ -1442,7 +1452,10 @@ paths:
         account that is enabled, not an administrator, not a service account and
         not bound to OIDC links that account to the NameID instead of refusing it
         (an administrator, an account bound to OIDC and a disabled account are refused; the
-        first two with account_link_refused, the same code OIDC gives). A fault of the
+        first two with account_link_refused, the same code OIDC gives; a service
+        account, a deleted local account and a deleted account only OIDC created
+        are refused with email_taken, while a deleted account SAML created is
+        recreated as a new account). A fault of the
         server's own (the database, an unreadable sign-in policy) is a redirect to
         /login?error=internal_error, not a JSON 500. Answers 503 when SAML
         is not configured. An identity
@@ -1556,6 +1569,66 @@ paths:
                 type: string
         '503':
           description: SAML is not configured (saml_not_configured). Sent as application/json.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/auth/saml/relink:
+    post:
+      operationId: samlRelink
+      summary: Confirm a new SAML identity with a local sign-in.
+      description: >-
+        The last step of a SAML relink that an administrator with a help desk
+        password confirms with it. When a SAML sign-in arrives under a NameID the
+        account does not know and the address belongs to a SAML-bound administrator
+        who has a password, nothing is written and nobody is signed in: the browser
+        gets a pre-login session that holds the new NameID, and is sent to
+        /login?sso_step=saml_relink. The person signs in with the ordinary form
+        (POST /auth/local/login and, when owed, the second step: a code, a passkey,
+        an enrolment, a new password), with the same per-address budget, tarpit and
+        authenticator-code budget as any password sign-in. This route takes no
+        password, so there is no second place to guess one. Called once the session
+        is fully signed in as that account, it replaces the account's NameID with the
+        parked one, only if the account still holds the NameID it held when the
+        prompt was made and is still live, enabled and not a service account. No
+        session ends and the security epoch does not move. The parked value is spent
+        by the call, whatever the outcome, except that a session that still owes a
+        step is refused 403 mfa_required before it is read. It lives for 25 minutes
+        (the pre-login window plus the enrolment window). Audited as saml_relinked
+        with saml_subject_changed and local_proof, actor the account; the prompt
+        itself is audited as saml_relink_prompted. Reachable with a session only
+        (403 session_required for an API key or OAuth client). Takes no body.
+      tags: ['Single sign-on']
+      x-ghd-handler: handleSAMLRelink
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin, staff, user]
+      x-ghd-mfa: true
+      responses:
+        '204':
+          $ref: '#/components/responses/NoContent'
+        '401':
+          description: Not signed in (unauthorized, from the middleware).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '403':
+          description: >-
+            session_required for a machine credential; mfa_required while the
+            sign-in still owes a step (the parked value is not spent);
+            password_change_required while a new password is owed;
+            saml_relink_wrong_account when the session is signed in as an account
+            other than the one the address matched; saml_relink_needs_password when
+            the session did not prove itself with the password, a code or a passkey;
+            domain_not_allowed when the allowed-domain list no longer admits the
+            address.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '409':
+          description: >-
+            saml_relink_not_pending: nothing is parked in this session, or it has
+            expired, or the account changed since (it holds another NameID, was
+            disabled or deleted, or another account holds the new NameID).
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -11698,7 +11771,7 @@ paths:
         password is optional. When present it must be 8 to 72 bytes. An account
         created without a password has no local sign-in until one is set with
         POST /api/v1/admin/users/{id}/password. The email address is trimmed and
-        lowercased. An address that a live account holds answers 409 email_taken.
+        lowercased, and addresses ignore case: an address that a live account holds, in any capitals, answers 409 email_taken.
         An address held only by deleted accounts is released and the account is
         created: the deleted account keeps its id, tickets and history, its
         address becomes deleted-<id>@invalid and any SAML subject is cleared, in
@@ -11883,7 +11956,7 @@ paths:
                   description: New display name. Blank is refused. Omit to keep the current one.
                 email:
                   type: string
-                  description: New address, trimmed and lowercased. Refused when empty or malformed. Omit to keep the current one.
+                  description: New address, trimmed and lowercased. Addresses ignore case, so another account's address in any capitals is refused with 409 email_taken. Refused when empty or malformed. Omit to keep the current one.
                 role:
                   $ref: '#/components/schemas/Role'
                 disabled:
@@ -12235,6 +12308,123 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/admin/users/{id}/domain-exemption:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The user's UUID.
+        schema:
+          type: string
+          format: uuid
+    put:
+      operationId: adminSetDomainExemption
+      summary: Exempt an administrator from the allowed-domain list, or end the exemption.
+      description: >-
+        Administrators only, in a signed-in session (second factor required). An API key
+        is refused with 403 insufficient_scope (no key can hold the scope the route asks
+        for), an OAuth client with 403 forbidden. The allowed-domain list applies to every
+        SAML and OIDC sign-in; an exempt administrator signs in through either with an
+        address that is not on it, so a break-glass account whose address is outside the
+        organisation's domains is not locked out. The exemption skips the comparison with
+        the list and nothing else: a disabled account, the takeover rule, Require SAML,
+        passkey-required roles and the second factor apply as before, and it does not widen
+        which copies a sign-in converts or who may sign up. Only an administrator can hold
+        it: any other account is refused with 400 bad_request, in either direction. The body
+        is {"exempt": true|false}; exempt is required and no other key is allowed. Never on
+        your own account: 409 own_account ("Another administrator must change this on your
+        account."), checked before the guard below. A deleted or unknown account is 404; a
+        disabled administrator may be changed. Setting it needs no guard. Clearing it runs
+        the stranding guard with the list: 400 bad_request when no active administrator
+        would be left able to sign in, 200 {warning} naming the account when it would lose
+        single sign-on (and saying so when it has no password and so no way in at all), and
+        204 otherwise. The value the account already holds is 204 and writes nothing. No
+        session ends. The flag and its audit entry are one transaction: user.domain_exemption_changed
+        on the account, the administrator as the actor, with before and after domain_exempt
+        (and no address). Asks for a fresh proof of identity (x-ghd-step-up: always): a
+        session whose last proof is more than 15 minutes old, or that has none, is refused
+        with 403 reauth_required before anything is read or changed. POST /me/reauth, or
+        signing in again, gives it a new one. Every administrator that exists when this
+        feature arrives (an upgrade) is exempt; a new install, a new or promoted
+        administrator is not. Demotion clears it.
+      tags: ['Admin: Users']
+      x-ghd-handler: handleAdminSetDomainExemption
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin]
+      x-ghd-mfa: true
+      x-ghd-step-up: always
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [exempt]
+              additionalProperties: false
+              properties:
+                exempt:
+                  type: boolean
+                  description: True exempts the administrator from the allowed-domain list; false ends it.
+      responses:
+        '204':
+          $ref: '#/components/responses/NoContent'
+        '200':
+          description: >-
+            Cleared, with a warning. The body is {warning}: the account is excluded by the
+            allowed-domain list now that its exemption is gone, so it can no longer sign
+            in through single sign-on.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [warning]
+                properties:
+                  warning:
+                    type: string
+                    description: A plain-language warning about the change.
+        '400':
+          description: >-
+            bad_request: "invalid user ID" when the path id is not a UUID, a body that is
+            not JSON or has a value of the wrong type, an unknown key or no exempt; the
+            account is not an administrator; or clearing it would leave no active
+            administrator able to sign in (nothing is written).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: >-
+            The authentication middleware refuses with the JSON envelope: forbidden (role),
+            mfa_required (second factor not passed). A machine credential is refused before
+            the handler: an API key insufficient_scope, an OAuth client forbidden.
+            reauth_required: the session's last proof of identity is more than 15 minutes
+            old ("Confirm it's you to continue."); prove it again with POST /me/reauth and
+            repeat the request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: >-
+            not_found, when no live account has this id (a deleted account answers the same).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: >-
+            own_account: the administrator asked about their own account.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/admin/users/{id}/password:
     parameters:
       - name: id
@@ -18079,7 +18269,7 @@ components:
         An account as the administrator list shows it. Password hash, MFA
         secret, SSO subjects and deletion time are never returned.
       type: object
-      required: [id, email, display_name, role, disabled, auth_type, service_account, mfa_enabled, created_at, updated_at]
+      required: [id, email, display_name, role, disabled, auth_type, service_account, mfa_enabled, domain_exempt, created_at, updated_at]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         email: {type: string}
@@ -18111,6 +18301,12 @@ components:
         mfa_enabled:
           type: boolean
           description: The TOTP flag only. A passkey-only account reads false here.
+        domain_exempt:
+          type: boolean
+          description: >-
+            True for an administrator exempted from the allowed-domain list (set with
+            PUT /admin/users/{id}/domain-exemption); false for every other account. Only the
+            administrator's views carry it: GET /me, the staff views and MCP do not.
         created_at:
           type: string
           format: date-time
