@@ -4,7 +4,7 @@ type: note
 area: operations
 owner_area: ops
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/internal/config/**
@@ -81,7 +81,7 @@ Not applicable: environment variables are not stored. The database setting one o
 
 1. `Load` fills `Config` from the process environment with `envconfig.Process("", &cfg)`, with the library's default of no prefix, and there is no configuration file. (src: backend/internal/config/config.go#Load)
 2. `Config` declares 21 fields with an `envconfig` tag, and `Load` reads one more name directly with `os.Getenv`, `GHD_ALLOW_ZERO_AUTH_THROTTLE`, so `Load` reads 22 names. (src: backend/internal/config/config.go#Config) (src: backend/internal/config/config.go#Load)
-3. `Load` is called by the server (`run`) and by the console commands `reset-factors`, `unlock`, `rotate-secrets`, `adopt-secrets-key` and `unseal-secrets`, so each of those five needs `DATABASE_URL`, `BASE_URL` and `SESSION_SECRET` and passes the same checks. `prepare-reply-search` does not call `Load`; it reads only `DATABASE_URL`. (src: backend/cmd/server/main.go#run) (src: backend/cmd/server/resetfactors.go#resetFactors) (src: backend/cmd/server/unlock.go#unlock) (src: backend/cmd/server/secrets.go#secretsCommand) (src: backend/cmd/server/prepare_reply_search.go#prepareReplySearchCommand) (test: backend/cmd/server/prepare_reply_search_test.go#TestPrepareReplySearchCommand_NeedsOnlyDATABASE_URL)
+3. `Load` is called by the server (`run`) and by the console commands `reset-factors`, `unlock`, `email-twins`, `rotate-secrets`, `adopt-secrets-key` and `unseal-secrets`, so each of those six needs `DATABASE_URL`, `BASE_URL` and `SESSION_SECRET` and passes the same checks. `prepare-reply-search` does not call `Load`; it reads only `DATABASE_URL`. (src: backend/cmd/server/main.go#run) (src: backend/cmd/server/resetfactors.go#resetFactors) (src: backend/cmd/server/unlock.go#unlock) (src: backend/cmd/server/secrets.go#secretsCommand) (src: backend/cmd/server/emailtwins.go#emailTwins) (src: backend/cmd/server/prepare_reply_search.go#prepareReplySearchCommand) (test: backend/cmd/server/prepare_reply_search_test.go#TestPrepareReplySearchCommand_NeedsOnlyDATABASE_URL)
 4. A `Load` error stops the server: `run` returns `loading config: ...` and `main` logs `fatal` at ERROR and exits with status 1. (src: backend/cmd/server/main.go#run) (src: backend/cmd/server/main.go#main)
 5. `AUTH_THROTTLE_DELAY` of zero or less is refused unless `GHD_ALLOW_ZERO_AUTH_THROTTLE` is exactly `1`; the refusal text does not name that switch. (src: backend/internal/config/config.go#Load) (test: backend/internal/config/config_test.go#TestLoad_AuthThrottleDelay)
 6. A negative `AUTH_RATE_LIMIT_PER_MINUTE`, `ACTOR_RATE_LIMIT_PER_MINUTE` or `OAUTH_RATE_LIMIT_PER_MINUTE` is refused, and `0` is the documented off. `Load` tests them in that order, after `AUTH_THROTTLE_DELAY` and, for `OAUTH_RATE_LIMIT_PER_MINUTE`, after `SETUP_TOKEN`. (src: backend/internal/config/config.go#Load) (test: backend/internal/config/config_test.go#TestLoad_AuthRateLimitPerMinuteRefusesNegative) (test: backend/internal/config/trusted_proxies_test.go#TestLoad_NegativeActorRateLimitIsRefused) (test: backend/internal/config/config_test.go#TestLoad_OAuthRateLimitPerMinuteRefusesNegative) (spec: DESIGN.md, section "Rate limits and client addresses (C-05)")
@@ -367,8 +367,8 @@ The test above covers the setting alone, not the variable.
 ### CLAMAV_ADDR
 
 - Type string, `tcp://host:port` or `unix:///path/to/socket`. Default empty. Compose default empty. (src: backend/internal/config/config.go#Config) (src: docker/docker-compose.yml:179) (src: backend/internal/antivirus/antivirus.go#New)
-- Used when the `attachment_scan_address` setting is empty; the setting wins when set. (src: backend/internal/server/server.go#Server.scanner)
-- With an address from either source, the scan policy defaults to `required` unless an administrator saved one, and `required` refuses what the scanner cannot scan; with no address it defaults to `off`. (src: backend/internal/domain/admin/service.go#Service.AttachmentScanPolicy) (src: backend/internal/antivirus/antivirus.go#PolicyRequired)
+- Used when the `attachment_scan_address` setting is empty or has no row; the setting wins when set. A saved address that cannot be read is an error, not "empty": the upload is refused `500 internal_error` instead of being stored unscanned. (src: backend/internal/server/server.go#Server.scanner) (src: backend/internal/server/server.go#Server.scannerAt) (src: backend/internal/domain/admin/service.go#Service.ReadAttachmentScanAddress)
+- With an address from either source, the scan policy defaults to `required` unless an administrator saved one, and `required` refuses what the scanner cannot scan; with no address it defaults to `off`. (src: backend/internal/domain/admin/service.go#Service.AttachmentScanPolicy) (src: backend/internal/domain/attachment/scanpolicy.go#ScanPolicyRequired)
 - At start, when neither is set, a WARN says attachment scanning is off and names `CLAMAV_ADDR` only. On arm64 the line adds a note about emulation. (src: backend/cmd/server/main.go#emitScanWarning) (test: backend/cmd/server/scanwarning_test.go#TestScanningOffWarning)
 - Setting it needs `COMPOSE_PROFILES=antivirus` for the `clamav` service to run. (src: docker/docker-compose.yml:39)
 
