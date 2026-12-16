@@ -13,6 +13,10 @@ code_sources:
   - backend/internal/database/migrations/000059_custom_field_retired_options.up.sql
   - backend/internal/database/migrations/000065_custom_field_guest_visible.up.sql
   - backend/internal/database/migrations/000065_custom_field_guest_visible.down.sql
+  - backend/internal/database/migrations/000083_custom_field_staff_only.up.sql
+  - backend/internal/database/migrations/000083_custom_field_staff_only.down.sql
+  - backend/internal/database/migrations/000084_custom_field_locked.up.sql
+  - backend/internal/database/migrations/000085_custom_field_required_to_resolve.up.sql
   - backend/queries/custom_fields.sql
   - backend/queries/categories.sql
   - backend/internal/database/customfieldstore/**
@@ -21,6 +25,7 @@ code_sources:
   - backend/internal/domain/customfield/service.go
   - backend/internal/domain/customfield/store.go
   - backend/internal/domain/customfield/audit.go
+  - backend/internal/domain/customfield/viewer_rules.go
 design_sections:
   - Custom Fields
   - Field Definitions
