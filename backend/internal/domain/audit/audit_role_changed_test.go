@@ -19,3 +19,11 @@ func TestRoleChanged_KeysAreShown(t *testing.T) {
 	assert.Contains(t, after, "cc_grants_widened")
 	assert.Contains(t, after, "cc_grants_narrowed")
 }
+
+// The domain exemption is a boolean and is shown, on its own entry and on the
+// role change that drops it.
+func TestDomainExemption_KeyIsShown(t *testing.T) {
+	before, after := Redact(map[string]any{"domain_exempt": false}, map[string]any{"domain_exempt": true})
+	assert.Equal(t, false, before["domain_exempt"])
+	assert.Equal(t, true, after["domain_exempt"])
+}

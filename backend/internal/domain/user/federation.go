@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -15,9 +14,10 @@ import (
 // What an OIDC sign-in and a SAML sign-in must decide the same way is decided
 // here, once: who may be bound to a new subject (linkRefusal), what a known
 // subject's sign-in updates (syncKnownIdentity) and what a link leaves in the
-// audit trail (writeLinkAudit). The protocols stay apart where they differ
-// (SAML relinks a changed NameID and retires a deleted account's address; an
-// OIDC subject is stable): those flows are UpsertOIDCUser and UpsertSAMLUser.
+// audit trail (writeLinkAudit), and whether a deleted account's person may sign
+// in as a new one (recreatesAfterDelete). The protocols stay apart where they
+// differ (SAML relinks a changed NameID; an OIDC subject is stable): those flows
+// are UpsertOIDCUser and UpsertSAMLUser.
 // A rule added to one provider and not the other is how the two drifted before
 // this file existed.
 
@@ -34,6 +34,14 @@ func (p idp) String() string {
 		return "saml"
 	}
 	return "oidc"
+}
+
+// other is the provider that is not p.
+func (p idp) other() idp {
+	if p == idpSAML {
+		return idpOIDC
+	}
+	return idpSAML
 }
 
 // subjectOf is the subject p has bound to u, and otherSubjectOf the one the
@@ -91,6 +99,33 @@ func linkRefusal(holder User, p idp, subject string) error {
 	return nil
 }
 
+// recreatesAfterDelete says whether a sign-in of p that arrives with the
+// address a deleted account holds may make a new account in its place: holder
+// is a person p itself created (a subject of p is bound to it), and not a
+// service account. It is the one place the recreate rule lives (DESIGN: SSO, a
+// deleted account), for both providers.
+//
+// Deleting someone means they are gone, so their next sign-in is a new person:
+// the caller creates the account with CreateReleasingDeleted scoped to p, which
+// retires the old row's address and subjects in the same transaction and leaves
+// the row, and what points at it, where it was. A deleted local account, a
+// deleted account only the other provider created, and a service account keep
+// their address: linkRefusal's ErrEmailTaken. Whether the new account may be
+// made at all (the allowed-domain list, a verified address) is asked of it as of
+// any first sign-in, not here.
+func recreatesAfterDelete(holder User, p idp) bool {
+	return holder.DeletedAt != nil && !holder.ServiceAccount && p.subjectOf(holder) != ""
+}
+
+// releaseScope is what a create by a sign-in of p may free of the deleted rows
+// that hold its address: the ones p created.
+func (p idp) releaseScope() ReleaseScope {
+	if p == idpSAML {
+		return ReleaseSAMLCreated
+	}
+	return ReleaseOIDCCreated
+}
+
 // errLostRace is what one pass of a sign-in returns when something changed under
 // it (another request created or retired the row it was about to write), so the
 // sign-in is decided again from the start. Never leaves the package.
@@ -113,17 +148,25 @@ func retryLostRace(exhausted error, pass func() (User, error)) (User, error) {
 	return User{}, exhausted
 }
 
+// ExemptFromDomainList is an administrator that an administrator has exempted
+// from the allowed-domain list (SetDomainExemption). The role test repeats the
+// database CHECK, so a stale row or an in-memory fake cannot disagree with it.
+func (u User) ExemptFromDomainList() bool { return u.DomainExempt && u.Role == RoleAdmin }
+
+// AdmitsDomain is the allowed-domain decision for an SSO sign-in of account u
+// (the zero User for a subject nobody holds) arriving with address addr: the
+// list admits the address, or u is exempt from the list. It skips the domain
+// comparison and nothing else. Signup and copy conversion keep asking
+// IsEmailDomainAllowed: the exemption does not widen them.
+func AdmitsDomain(u User, addr string, allowed []string) bool {
+	return u.ExemptFromDomainList() || IsEmailDomainAllowed(addr, allowed)
+}
+
 // syncKnownIdentity is what a sign-in of a subject the account already holds
 // updates, the same for both providers: refuse an inactive account; take the
 // address the provider now sends when it parses and is more than a change of
 // case; refuse an address the allowed-domain list does not admit; take the name
 // when one was sent; write the address and the name and nothing else.
-//
-// The stored spelling stays when the provider's differs only in case. Rows from
-// before addresses were lower-cased can be mixed case, and writing the
-// lower-cased form could collide on the (case-sensitive) unique index with a
-// deleted row that holds exactly that spelling, which would turn every later
-// sign-in into email_taken.
 //
 // An address that does not parse leaves the stored one alone: an IdP now
 // sending one that cannot be mailed must not lock out or overwrite an existing
@@ -148,11 +191,11 @@ func (s *Service) syncKnownIdentity(ctx context.Context, u User, email, displayN
 		return User{}, ErrUserDisabled
 	}
 	if email != "" {
-		if addr, err := ValidateEmail(email); err == nil && !strings.EqualFold(addr, u.Email) {
+		if addr, err := ValidateEmail(email); err == nil && addr != u.Email {
 			u.Email = addr
 		}
 	}
-	if !IsEmailDomainAllowed(u.Email, allowedDomains) {
+	if !AdmitsDomain(u, u.Email, allowedDomains) {
 		return User{}, ErrDomainNotAllowed
 	}
 	if displayName != "" {
@@ -179,6 +222,138 @@ func (s *Service) writeLinkAudit(ctx context.Context, p idp, u User, relinked bo
 		ActorID: &u.ID, EntityType: "user", EntityID: u.ID, Action: action,
 		After: map[string]any{p.String() + "_subject_changed": true},
 	})
+}
+
+// PendingSAMLRelink is a new NameID for a SAML-bound administrator who has a
+// password, waiting for that administrator to sign in locally once. It lives in
+// the browser's session and nowhere else; nothing is written to the account
+// until ConfirmSAMLRelink. The server stores it opaquely, as it does a staged
+// passkey ceremony.
+type PendingSAMLRelink struct {
+	UserID      uuid.UUID `json:"user_id"`      // the administrator the address matched
+	OldSubject  string    `json:"old_subject"`  // the subject the account held when the prompt was made
+	NewSubject  string    `json:"new_subject"`  // the NameID that arrived
+	DisplayName string    `json:"display_name"` // from the assertion, as RelinkSAMLSubject writes it
+	Until       time.Time `json:"until"`        // the prompt dies here
+}
+
+// Expired is whether the prompt has run out of time at now.
+func (p PendingSAMLRelink) Expired(now time.Time) bool { return !now.Before(p.Until) }
+
+var (
+	// ErrSAMLRelinkNeedsProof is what UpsertSAMLUser answers, with the account
+	// it matched, when the NameID is new and the account is an administrator
+	// with a password: nothing was written, and nobody is signed in.
+	ErrSAMLRelinkNeedsProof = errors.New("the administrator must confirm the new SAML identity with their password")
+	// ErrSAMLRelinkStale is the one refusal for a prompt that is expired, or
+	// whose account changed under it (another subject, disabled, deleted, the
+	// NameID taken).
+	ErrSAMLRelinkStale = errors.New("the SAML identity to link has expired or changed")
+	// ErrSAMLRelinkWrongAccount is a confirmation by a session signed in as an
+	// account other than the one the address matched.
+	ErrSAMLRelinkWrongAccount = errors.New("signed in as a different account from the one the SAML identity matched")
+)
+
+// relinkNeedsLocalProof: an administrator with a password must prove it before
+// an identity provider may move their account to a new NameID. A SAML-only
+// administrator (no password) has no local proof to give and keeps the
+// documented trust (DESIGN: SAML, step 2).
+func relinkNeedsLocalProof(u User) bool { return u.Role == RoleAdmin && u.PasswordHash != "" }
+
+// ConfirmSAMLRelink binds p.NewSubject to the account, for a session that has
+// just signed in locally as that account: signedIn is the session's user. It is
+// the only door that completes a relink UpsertSAMLUser stopped at
+// ErrSAMLRelinkNeedsProof.
+//
+// ErrSAMLRelinkStale for an expired prompt, and for an account that is no
+// longer live, enabled and bound to the subject it held when the prompt was
+// made, or whose new subject another account holds now.
+// ErrSAMLRelinkWrongAccount when signedIn is not the account the prompt names.
+// ErrDomainNotAllowed when the allowed-domain list, asked again because the
+// setting can change inside the window, no longer admits the address. The role
+// is not asked again: an account demoted meanwhile would have relinked without
+// proof, so requiring it only makes this stricter.
+//
+// Audited as saml_relinked with local_proof; no session ends and the security
+// epoch does not move, as for every link.
+func (s *Service) ConfirmSAMLRelink(ctx context.Context, p PendingSAMLRelink, signedIn uuid.UUID, now time.Time, allowedDomains []string) (User, error) {
+	switch {
+	case p.Expired(now):
+		return User{}, ErrSAMLRelinkStale
+	case signedIn != p.UserID:
+		return User{}, ErrSAMLRelinkWrongAccount
+	}
+	u, err := s.store.GetByIDAdmin(ctx, p.UserID)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return User{}, ErrSAMLRelinkStale
+	case err != nil:
+		return User{}, fmt.Errorf("reading the account to relink: %w", err)
+	case u.DeletedAt != nil, u.Disabled, u.ServiceAccount:
+		return User{}, ErrSAMLRelinkStale
+	case !AdmitsDomain(u, u.Email, allowedDomains):
+		return User{}, ErrDomainNotAllowed
+	}
+	relinked, ok, err := s.store.RelinkSAMLSubjectFrom(ctx, p.UserID, p.OldSubject, p.NewSubject, p.DisplayName)
+	if err != nil {
+		return User{}, err
+	}
+	if !ok {
+		return User{}, ErrSAMLRelinkStale
+	}
+	s.writeAuditEntry(context.WithoutCancel(ctx), audit.Entry{
+		ActorID: &relinked.ID, EntityType: "user", EntityID: relinked.ID, Action: "saml_relinked",
+		After: map[string]any{"saml_subject_changed": true, "local_proof": true},
+	})
+	return relinked, nil
+}
+
+// writeRelinkPromptAudit records that an administrator with a password was
+// asked to confirm a new NameID: someone at the identity provider asserted
+// their address. No actor (nobody here is signed in), no flags, and neither the
+// NameID nor the address. Detached and best effort (ADR-0005).
+func (s *Service) writeRelinkPromptAudit(ctx context.Context, u User) {
+	s.writeAuditEntry(context.WithoutCancel(ctx), audit.Entry{
+		EntityType: "user", EntityID: u.ID, Action: "saml_relink_prompted", After: map[string]any{},
+	})
+}
+
+// SetDomainExemption exempts an administrator from the allowed-domain list, or
+// ends the exemption (SSO, Domain exemption). actorID is the administrator who
+// asked: never the account itself (ErrOwnAccount), and the store writes the
+// user.domain_exemption_changed entry in the same transaction as the flag.
+//
+// ErrNotFound for an account that does not exist or is deleted. A validation
+// error for an account that is not an administrator, in either direction: the
+// database would refuse the flag on any other role. A value the account already
+// holds changes nothing and writes no entry. A disabled administrator may be
+// changed (a re-enabled one comes back as it was). No session ends: the list is
+// asked at sign-in.
+//
+// The stranding guard on clearing is the caller's (it knows what is reachable).
+func (s *Service) SetDomainExemption(ctx context.Context, id uuid.UUID, exempt bool, actorID uuid.UUID) error {
+	if id == actorID {
+		return ErrOwnAccount
+	}
+	ctx = context.WithoutCancel(ctx)
+	applied, err := s.store.SetDomainExemption(ctx, id, exempt, &actorID)
+	if err != nil {
+		return err
+	}
+	if applied {
+		return nil
+	}
+	u, err := s.store.GetByIDAdmin(ctx, id)
+	if err != nil {
+		return err
+	}
+	switch {
+	case u.DeletedAt != nil:
+		return fmt.Errorf("setting the domain exemption of user %s: %w", id, ErrNotFound)
+	case u.Role != RoleAdmin:
+		return ErrExemptNeedsAdmin
+	}
+	return nil // already the value asked for
 }
 
 // ClearedBinding is which providers' subjects ClearSSOBinding took off an account.

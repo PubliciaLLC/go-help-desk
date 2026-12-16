@@ -67,7 +67,7 @@ func TestPlacement_ATicketCreatedThroughTheServiceIsDeliveredWithItsPlacement(t 
 	grp := group.Group{ID: uuid.New(), Name: "IT Support " + suffix}
 	require.NoError(t, groupstore.New(q).Create(ctx, grp))
 	mk := func(role user.Role, name string) user.User {
-		u := user.User{ID: uuid.New(), Email: name + "-" + suffix + "@test.local", DisplayName: name + " " + suffix,
+		u := user.User{ID: uuid.New(), Email: strings.ToLower(name + "-" + suffix + "@test.local"), DisplayName: name + " " + suffix,
 			Role: role, CreatedAt: now, UpdatedAt: now}
 		require.NoError(t, userstore.New(q).Create(ctx, u))
 		return u

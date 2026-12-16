@@ -99,8 +99,10 @@ type Store interface {
 	// applied. The takeover rule lives in the statement, so an account promoted,
 	// disabled or re-addressed between the lookup and the write is not adopted on
 	// the strength of the older read. It means what LinkSAMLSubject means: one
-	// table of rows is run against both.
-	AdoptOIDCSubject(ctx context.Context, id uuid.UUID, email, subject, displayName string) (bool, error)
+	// table of rows is run against both. A deleted account that holds the
+	// subject is retired in the same transaction (as CreateReleasingDeleted
+	// does) and its id returned; a live holder is ErrAccountLinkRefused.
+	AdoptOIDCSubject(ctx context.Context, id uuid.UUID, email, subject, displayName string) (applied bool, released []uuid.UUID, err error)
 	// ClearSSOBinding clears the SAML and OIDC subjects of a live account and
 	// says which were there. False means it did not apply: no such live account,
 	// or an administrator with no password, whose binding is their only way in.
@@ -130,6 +132,10 @@ type Store interface {
 	DisableUnlessLastAdmin(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) (applied bool, keysRevoked int64, err error)
 	SoftDeleteUnlessLastAdmin(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) (applied bool, keysRevoked int64, err error)
 	SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role string, keepScopes []string, actorID *uuid.UUID) (applied bool, keysRevoked int64, err error)
+	// SetDomainExemption sets the allowed-domain exemption of a live
+	// administrator and writes its audit entry in the same transaction. False
+	// means nothing applied: not a live administrator, or already that value.
+	SetDomainExemption(ctx context.Context, id uuid.UUID, exempt bool, actorID *uuid.UUID) (applied bool, err error)
 
 	// GetByEmailAnyState is the row holding this address, ignoring case, live
 	// or deleted, person or service account (ErrNotFound when none does). When
@@ -142,6 +148,11 @@ type Store interface {
 	// that rule (deleted, disabled or changed meanwhile). An empty displayName
 	// leaves the stored name alone.
 	RelinkSAMLSubject(ctx context.Context, id uuid.UUID, subject, displayName string) (User, bool, error)
+	// RelinkSAMLSubjectFrom is RelinkSAMLSubject that also requires the account
+	// to hold oldSubject now, and no other account to hold subject: the write
+	// an administrator's confirmed relink makes. False means a row no longer
+	// meets that rule; nothing was written.
+	RelinkSAMLSubjectFrom(ctx context.Context, id uuid.UUID, oldSubject, subject, displayName string) (User, bool, error)
 	// LinkSAMLSubject binds a SAML subject to a live, enabled local account that
 	// still holds email (ignoring case), is not an administrator or a service
 	// account and has no SAML or OIDC subject, and returns it. False means the
@@ -151,12 +162,15 @@ type Store interface {
 	// CreateReleasingDeleted creates u after freeing u's address from a
 	// deleted row that holds it, in one transaction: the old row's address
 	// becomes deleted-<id>@invalid and its SAML and OIDC subjects are cleared, so the row,
-	// and whatever points at it, stays. samlCreatedOnly limits what may be
-	// freed to a row SAML created. It returns the ids of the rows it freed, none
-	// when there were none, and a unique-violation error or
-	// ErrEmailTaken when a live row holds the address (or another create got
-	// there first).
-	CreateReleasingDeleted(ctx context.Context, u User, samlCreatedOnly bool) (released []uuid.UUID, err error)
+	// and whatever points at it, stays. scope limits what may be freed by
+	// address to the rows one provider created. A deleted row that holds u's
+	// OIDC subject is freed too, whatever its address: the subject is unique
+	// across every row, deleted ones included, so a person whose address
+	// changed since they were deleted would otherwise never sign in again. It
+	// returns the ids of the rows it freed, none when there were none, and a
+	// unique-violation error or ErrEmailTaken when a live row holds the address
+	// (or another create got there first).
+	CreateReleasingDeleted(ctx context.Context, u User, scope ReleaseScope) (released []uuid.UUID, err error)
 
 	Create(ctx context.Context, u User) error
 	GetByID(ctx context.Context, id uuid.UUID) (User, error)
@@ -237,3 +251,17 @@ type Store interface {
 	// when apps is set and the caller's own session is restricted.
 	EndRestrictedSessions(ctx context.Context, userID uuid.UUID, callerSession string, apps bool) (EndUnverifiedResult, error)
 }
+
+// ReleaseScope is which deleted rows holding an address a create may free.
+type ReleaseScope string
+
+const (
+	// ReleaseAnyDeleted frees any deleted row: an administrator creating an
+	// account, which cannot bring the old one back.
+	ReleaseAnyDeleted ReleaseScope = ""
+	// ReleaseSAMLCreated frees a deleted row that has a SAML subject: the
+	// SAML sign-in of the person who was deleted.
+	ReleaseSAMLCreated ReleaseScope = "saml"
+	// ReleaseOIDCCreated frees a deleted row that has an OIDC subject.
+	ReleaseOIDCCreated ReleaseScope = "oidc"
+)

@@ -42,6 +42,7 @@ import (
 //	S2    one takeover rule in the domain: link/adopt/refuse, one code, case folding,
 //	      the audit entry, the address re-check, the allowed-domain scope on every login
 //	S3    one fetch policy and the OIDC configuration rules
+//	S5    OIDC recreates a deleted account's person, as SAML does
 //	MISC  the small OIDC fixes (pre-login 401, string email_verified, iss/azp, invalid_grant)
 //	ADMIN the administrator action that clears an SSO binding
 //
@@ -300,14 +301,6 @@ func (e *ssoEnv) reloadHeld(t *testing.T) user.User {
 	return u
 }
 
-// setEmail rewrites an address behind the service's back: rows from before
-// addresses were lower-cased can be mixed case, and nothing writes one now.
-func (e *ssoEnv) setEmail(t *testing.T, id uuid.UUID, email string) {
-	t.Helper()
-	_, err := e.h.tx.ExecContext(context.Background(), `UPDATE users SET email = $1 WHERE id = $2`, email, id)
-	require.NoError(t, err)
-}
-
 func (e *ssoEnv) accountsAt(t *testing.T, email string) int {
 	t.Helper()
 	var n int
@@ -338,6 +331,29 @@ func seedLocal(email string, role user.Role) func(t *testing.T, e *ssoEnv) {
 	return func(t *testing.T, e *ssoEnv) { e.held = e.newLocal(t, email, role, nil) }
 }
 
+// seedFederatedAdmin creates an account that only this protocol's subject can
+// sign in to, promotes it, and sets or leaves its domain exemption.
+func seedFederatedAdmin(email, subject string, exempt bool) func(t *testing.T, e *ssoEnv) {
+	return func(t *testing.T, e *ssoEnv) {
+		t.Helper()
+		e.held = e.newFederated(t, email, subject)
+		require.NoError(t, e.h.userSvc.SetRole(context.Background(), e.held.ID, user.RoleAdmin, nil))
+		if exempt {
+			_, err := e.h.tx.ExecContext(context.Background(), `UPDATE users SET domain_exempt = TRUE WHERE id = $1`, e.held.ID)
+			require.NoError(t, err)
+		}
+	}
+}
+
+// signedInStored: the account that was there is signed in, holding this address.
+func signedInStored(email string) func(t *testing.T, e *ssoEnv) {
+	return func(t *testing.T, e *ssoEnv) {
+		t.Helper()
+		require.Equal(t, email, e.reloadHeld(t).Email)
+		signedInAs(t, e, e.held.ID.String())
+	}
+}
+
 func domainsOff(t *testing.T, h *harness) {
 	t.Helper()
 	require.NoError(t, h.adminSvc.SetRaw(context.Background(), admin.KeyAllowedEmailDomains, []byte(`["elsewhere.example"]`)))
@@ -366,19 +382,18 @@ func ssoRows() []ssoRow {
 			oidc: ssoWant{check: nameRefreshed},
 		},
 		{
-			// Owner decision 4. A row from before addresses were lower-cased can be
-			// mixed case, and writing the lower-cased form back can collide with a
-			// deleted row that holds exactly that spelling.
-			name: "a known subject whose address differs only in case keeps the stored spelling",
+			// Addresses ignore case (owner ruling, migration 000090): every address
+			// is stored in lower case, so the provider's capitals are no change and
+			// nothing is written.
+			name: "a known subject whose address differs only in case changes nothing",
 			seed: func(t *testing.T, e *ssoEnv) {
 				e.held = e.newFederated(t, "case-known@test.local", "sub-case-known")
-				e.setEmail(t, e.held.ID, "Case-Known@test.local")
 			},
 			person: func(e *ssoEnv) ssoPerson {
-				return ssoPerson{Subject: "sub-case-known", Email: "case-known@test.local", Name: "Case Known"}
+				return ssoPerson{Subject: "sub-case-known", Email: "Case-Known@test.local", Name: "Case Known"}
 			},
-			saml: ssoWant{check: storedEmailIs("Case-Known@test.local")},
-			oidc: ssoWant{check: storedEmailIs("Case-Known@test.local")},
+			saml: ssoWant{check: storedEmailIs("case-known@test.local")},
+			oidc: ssoWant{check: storedEmailIs("case-known@test.local")},
 		},
 		{
 			name: "a known subject whose address changed at the provider gets the new one",
@@ -397,6 +412,21 @@ func ssoRows() []ssoRow {
 			},
 			person: func(e *ssoEnv) ssoPerson {
 				return ssoPerson{Subject: "sub-collide", Email: "occupied@test.local", Name: "Mover"}
+			},
+			saml: ssoWant{code: codeEmailTaken, abortsTx: true},
+			oidc: ssoWant{code: codeEmailTaken, abortsTx: true},
+		},
+		{
+			// The Fable N1 finding. The other account's address in other capitals is
+			// the same address: the unique index refuses it, so the sync answers
+			// email_taken instead of writing a second live row on one address.
+			name: "a known subject whose new address is another account's in other capitals is email_taken",
+			seed: func(t *testing.T, e *ssoEnv) {
+				e.held = e.newFederated(t, "mover-n1@test.local", "sub-collide-n1")
+				e.newLocal(t, "occupied-n1@test.local", user.RoleAdmin, nil)
+			},
+			person: func(e *ssoEnv) ssoPerson {
+				return ssoPerson{Subject: "sub-collide-n1", Email: "OCCUPIED-N1@test.local", Name: "Mover"}
 			},
 			saml: ssoWant{code: codeEmailTaken, abortsTx: true},
 			oidc: ssoWant{code: codeEmailTaken, abortsTx: true},
@@ -445,16 +475,14 @@ func ssoRows() []ssoRow {
 			oidc: ssoWant{check: linkLeavesSessions},
 		},
 		{
-			// Rules C and D, owner decision (case-insensitive match). A legacy row
-			// with a mixed-case address is the same person. Today OIDC misses it and
-			// makes a second account for the address.
-			name: "a legacy mixed-case local account is linked, not twinned",
+			// Rules C and D, owner decision (case-insensitive match). The provider's
+			// capitals are the same person: the account is linked, not twinned.
+			name: "an address in other capitals links the local account, not a twin",
 			seed: func(t *testing.T, e *ssoEnv) {
 				e.held = e.newLocal(t, "legacy-case@test.local", user.RoleStaff, nil)
-				e.setEmail(t, e.held.ID, "Legacy-Case@test.local")
 			},
 			person: func(e *ssoEnv) ssoPerson {
-				return ssoPerson{Subject: "sub-legacy-case", Email: "legacy-case@test.local", Name: "Legacy Case"}
+				return ssoPerson{Subject: "sub-legacy-case", Email: "Legacy-Case@test.local", Name: "Legacy Case"}
 			},
 			saml: ssoWant{check: linkedWithoutATwin},
 			oidc: ssoWant{check: linkedWithoutATwin},
@@ -507,10 +535,10 @@ func ssoRows() []ssoRow {
 			why:  "SAML relinks a changed NameID (DESIGN: SAML step 3); an OIDC subject is stable",
 		},
 		{
-			// Intended difference (reuse design rule G). SAML retires the address of a
-			// deleted account its own sign-in created, and creates a new one. OIDC has
-			// no such rule: a deleted account keeps its address.
-			name: "a deleted account this provider created",
+			// Both providers recreate the account of a person who was deleted (owner
+			// ruling, stage 5): the old row's address is retired, a fresh row is made,
+			// and the old row keeps its id and so its tickets.
+			name: "a deleted account this provider created is recreated",
 			seed: func(t *testing.T, e *ssoEnv) {
 				e.held = e.newFederated(t, "deleted-sso@test.local", "the-deleted-subject")
 				require.NoError(t, e.h.userSvc.SoftDelete(context.Background(), e.held.ID, nil))
@@ -518,17 +546,12 @@ func ssoRows() []ssoRow {
 			person: func(e *ssoEnv) ssoPerson {
 				return ssoPerson{Subject: "a-new-subject", Email: "deleted-sso@test.local", Name: "Come Back"}
 			},
-			saml: ssoWant{},
-			oidc: ssoWant{code: codeEmailTaken},
-			why:  "SAML releases the address of a deleted SAML-created account (DESIGN: SAML step 3); OIDC has no such rule",
+			saml: ssoWant{check: recreatedAfterDelete},
+			oidc: ssoWant{check: recreatedAfterDelete},
 		},
 		{
 			// The same person, the same subject, the same address: a deleted account
-			// holds all three. OIDC answers email_taken at once, not after three
-			// passes and as "this account cannot be linked" (the store test
-			// TestOIDCSignIn_ADeletedOIDCAccountComesBack also covers a new address,
-			// which ends in a unique violation this harness's one transaction cannot
-			// survive).
+			// holds all three. The retired row gives up the subject with the address.
 			name: "a deleted account comes back with its own subject and address",
 			seed: func(t *testing.T, e *ssoEnv) {
 				e.held = e.newFederated(t, "deleted-same@test.local", "the-deleted-same-subject")
@@ -537,9 +560,34 @@ func ssoRows() []ssoRow {
 			person: func(e *ssoEnv) ssoPerson {
 				return ssoPerson{Subject: "the-deleted-same-subject", Email: "deleted-same@test.local", Name: "Come Back"}
 			},
-			saml: ssoWant{},
-			oidc: ssoWant{code: codeEmailTaken},
-			why:  "SAML releases the address of a deleted SAML-created account (DESIGN: SAML step 3); OIDC has no such rule",
+			saml: ssoWant{check: recreatedAfterDelete},
+			oidc: ssoWant{check: recreatedAfterDelete},
+		},
+		{
+			// The recreate is a first sign-in and asks what a first sign-in asks: the
+			// allowed-domain list. Refused, the deleted row is as it was.
+			name:  "a deleted account off the allowed-domain list is not recreated",
+			setup: domainsOff,
+			seed: func(t *testing.T, e *ssoEnv) {
+				e.held = e.newFederated(t, "deleted-domain@test.local", "the-deleted-domain-subject")
+				require.NoError(t, e.h.userSvc.SoftDelete(context.Background(), e.held.ID, nil))
+			},
+			saml: ssoWant{code: codeDomain, check: deletedRowUntouched},
+			oidc: ssoWant{code: codeDomain, check: deletedRowUntouched},
+		},
+		{
+			// What the other provider created is not this provider's to recreate: the
+			// address stays taken, as it was.
+			name: "a deleted account the other provider created keeps its address",
+			seed: func(t *testing.T, e *ssoEnv) {
+				e.held = e.newLocal(t, "deleted-other@test.local", user.RoleUser, func(in *user.CreateUserInput) {
+					in.Password = ""
+					e.d.bindOther(in, "the-other-deleted-subject")
+				})
+				require.NoError(t, e.h.userSvc.SoftDelete(context.Background(), e.held.ID, nil))
+			},
+			saml: ssoWant{code: codeEmailTaken, check: deletedRowUntouched},
+			oidc: ssoWant{code: codeEmailTaken, check: deletedRowUntouched},
 		},
 		{
 			name: "a deleted local account keeps its address",
@@ -623,6 +671,43 @@ func ssoRows() []ssoRow {
 			},
 			saml: ssoWant{code: codeDomain},
 			oidc: ssoWant{code: codeDomain},
+		},
+
+		// ── Domain exemption (administrators only; migration 000089) ─────────
+		{
+			// The exemption skips the comparison with the list, on both providers:
+			// a break-glass administrator whose address is off the list signs in.
+			name:  "an exempt administrator off the allowed-domain list signs in",
+			setup: domainsOff,
+			seed:  seedFederatedAdmin("exempt-admin@test.local", "sub-exempt-admin", true),
+			person: func(e *ssoEnv) ssoPerson {
+				return ssoPerson{Subject: "sub-exempt-admin", Email: "exempt-admin@test.local", Name: "Exempt Admin"}
+			},
+			saml: ssoWant{check: signedInStored("exempt-admin@test.local")},
+			oidc: ssoWant{check: signedInStored("exempt-admin@test.local")},
+		},
+		{
+			name:  "a non-exempt administrator off the allowed-domain list is refused",
+			setup: domainsOff,
+			seed:  seedFederatedAdmin("plain-admin@test.local", "sub-plain-admin", false),
+			person: func(e *ssoEnv) ssoPerson {
+				return ssoPerson{Subject: "sub-plain-admin", Email: "plain-admin@test.local", Name: "Plain Admin"}
+			},
+			saml: ssoWant{code: codeDomain},
+			oidc: ssoWant{code: codeDomain},
+		},
+		{
+			// Pins the OIDC callback's pre-check: it judged the token's address
+			// before it knew who the subject was, so an exempt administrator whose
+			// provider sends another off-list address was refused there.
+			name:  "an exempt administrator whose provider sends an off-list address signs in and the address is stored",
+			setup: domainsOff,
+			seed:  seedFederatedAdmin("exempt-moved@test.local", "sub-exempt-moved", true),
+			person: func(e *ssoEnv) ssoPerson {
+				return ssoPerson{Subject: "sub-exempt-moved", Email: "exempt-moved-new@test.local", Name: "Exempt Moved"}
+			},
+			saml: ssoWant{check: signedInStored("exempt-moved-new@test.local")},
+			oidc: ssoWant{check: signedInStored("exempt-moved-new@test.local")},
 		},
 
 		// ── Require SAML ("saml_enabled") ─────────────────────────────────────
@@ -746,6 +831,56 @@ func linkedWithoutATwin(t *testing.T, e *ssoEnv) {
 	require.Equal(t, 1, e.accountsAt(t, e.who.Email), "one account holds the address, not a twin of it")
 	signedInAs(t, e, e.held.ID.String())
 	require.Equal(t, e.who.Subject, e.d.own(e.reloadHeld(t)))
+}
+
+// recreatedAfterDelete: the person is signed in as a new account that holds the
+// address and the subject; the deleted row stays, with its id, under a retired
+// address and no subject; both rows' audit entries say so, and neither holds the
+// address or a subject.
+func recreatedAfterDelete(t *testing.T, e *ssoEnv) {
+	t.Helper()
+	fresh, ok := findUser(t, e.h, e.who.Email)
+	require.True(t, ok)
+	require.NotEqual(t, e.held.ID, fresh.ID, "a fresh row, not the deleted one brought back")
+	require.Nil(t, fresh.DeletedAt)
+	require.Equal(t, user.RoleUser, fresh.Role)
+	require.Equal(t, e.who.Subject, e.d.own(fresh))
+	require.Empty(t, e.d.other(fresh))
+	require.Equal(t, e.who.Name, fresh.DisplayName)
+	signedInAs(t, e, fresh.ID.String())
+
+	old := e.reloadHeld(t)
+	require.NotNil(t, old.DeletedAt, "the old row stays deleted")
+	require.Equal(t, "deleted-"+e.held.ID.String()+"@invalid", old.Email, "the old row's address is retired")
+	require.Empty(t, old.OIDCSubject)
+	require.Empty(t, old.SAMLSubject)
+	require.Equal(t, e.held.DisplayName, old.DisplayName, "the old row keeps its name")
+
+	require.Contains(t, e.auditActions(t), "email_released")
+	var replaced bool
+	for _, en := range e.h.entriesFor(t, "user", fresh.ID) {
+		if en.Action == "replaced_deleted_user" {
+			replaced = true
+			require.Equal(t, e.held.ID.String(), en.After["previous_user_id"])
+		}
+	}
+	require.True(t, replaced, "the new row says which deleted row it replaced")
+	for _, id := range []uuid.UUID{e.held.ID, fresh.ID} {
+		raw := e.h.rawAudit(t, id)
+		require.NotContains(t, raw, e.who.Subject, "the audit trail never holds the subject")
+		require.NotContains(t, raw, e.who.Email, "the audit trail never holds the address")
+	}
+}
+
+// deletedRowUntouched: a refused sign-in leaves the deleted row as it was.
+func deletedRowUntouched(t *testing.T, e *ssoEnv) {
+	t.Helper()
+	got := e.reloadHeld(t)
+	require.NotNil(t, got.DeletedAt)
+	require.Equal(t, e.held.Email, got.Email, "the address is not retired")
+	require.Equal(t, e.d.own(e.held), e.d.own(got))
+	require.Equal(t, e.d.other(e.held), e.d.other(got))
+	require.Equal(t, 1, e.accountsAt(t, e.held.Email))
 }
 
 func nothingBound(t *testing.T, e *ssoEnv) {

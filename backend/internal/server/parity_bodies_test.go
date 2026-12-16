@@ -416,6 +416,9 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 	"PATCH /api/v1/admin/users/{id}": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{"display_name": "Renamed person"}}
 	},
+	"PUT /api/v1/admin/users/{id}/domain-exemption": func(fx *parityFixture) parityBody {
+		return parityBody{Body: map[string]any{"exempt": true}}
+	},
 	"POST /api/v1/admin/users/{id}/password": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{"new_password": "a-different-password-2"}}
 	},
@@ -584,6 +587,10 @@ func parityParam(prev, name, route, variant string, c parityCaller, fx *parityFi
 		return parityID(x.spareGroup)
 	case "DELETE /api/v1/admin/sla/policies/{id}":
 		return parityID(x.spareSLA)
+	case "PUT /api/v1/admin/users/{id}/domain-exemption":
+		// An administrator who is not the caller: the exemption is an
+		// administrator's to hold, and not the caller's own to change.
+		return parityID(x.spareAdmin)
 	case "DELETE /api/v1/me/api-keys/{id}":
 		return parityID(x.ownKey[parityAccountOf(c, fx)])
 	case "DELETE /api/v1/me/connections/{id}":
@@ -746,6 +753,13 @@ var parityDeclaredAnswers = map[string][]parityDeclared{
 		Why: "credential_id is not an id (R.12): the variant exists to show the filter is refused, with 400, not ignored"}},
 	"PUT /api/v1/tickets/{id}/custom-fields#non_field": {{Class: "400:bad_request",
 		Why: "the variant writes a field that is not on the ticket's form: ValuesFor/CanEditValue refuse it, which is what the variant is for (R.15)"}},
+
+	// ---- The confirmation of a parked SAML identity (SAML, step 2). The matrix's
+	// sessions are minted from session data with nothing parked in them, which is the
+	// state the route answers 409 to, for every signed-in caller. The parked state, the
+	// refusals and the 204 are TestSAMLRelink_*'s.
+	"POST /api/v1/auth/saml/relink": {{Class: "409:saml_relink_not_pending",
+		Why: "no SAML identity is parked in a session the matrix minted: the route answers 409 saml_relink_not_pending to every signed-in caller, the parked state being made only by a SAML sign-in the matrix does not run"}},
 
 	// ---- Requests that name a ticket in the state a write is refused in (R.21, S4): the
 	// rows exist to show the refusal, so it is the answer, and the cell is the requester's
@@ -937,6 +951,7 @@ func parityBodyFault(c parityCaller, key, profile, class string) []string {
 //     own key is the only one that route can revoke);
 //   - a passkey of Canary Otherperson (nobody signs in as them), for
 //     DELETE /admin/users/{id}/passkeys/{credId};
+//   - an administrator nobody is signed in as, for PUT /admin/users/{id}/domain-exemption;
 //   - a delivery of the fixture's webhook, for the redeliver route;
 //   - a field assigned to General, so that the ticket staff@out is sent to (it is
 //     in General) has a field to write;
@@ -955,6 +970,7 @@ type parityExtras struct {
 	ownKey                                              map[uuid.UUID]uuid.UUID // account -> a key it owns
 	callerKey                                           map[string]uuid.UUID    // key caller -> the key it is (a machine credential may revoke only itself)
 	passkey, delivery                                   uuid.UUID
+	spareAdmin                                          uuid.UUID               // an administrator that is nobody's caller (PUT /admin/users/{id}/domain-exemption)
 	connGrant                                           map[uuid.UUID]uuid.UUID // account -> a connection it holds (parity_connections_test.go)
 	outField                                            customfield.FieldDef
 	tkOutClosed                                         uuid.UUID            // a Closed ticket out of scope, for staff@out's reopen and follow-up
@@ -1039,6 +1055,12 @@ func parityAddExtras(e *parityEnv) {
 	require.NoError(t, err)
 	require.Len(t, creds, 1)
 	x.passkey = creds[0].ID
+
+	spare, err := h.userSvc.Create(ctx, user.CreateUserInput{
+		Email: "spare-admin@test.local", DisplayName: "Spare Administrator", Role: user.RoleAdmin, Password: "password",
+	})
+	require.NoError(t, err)
+	x.spareAdmin = spare.ID
 
 	x.delivery = uuid.New()
 	require.NoError(t, h.authStore.RecordWebhookAttempt(ctx, authstore.WebhookAttempt{

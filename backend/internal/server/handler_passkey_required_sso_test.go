@@ -146,6 +146,13 @@ func samlAttrs(values ...string) []saml.Attribute {
 // and returns the response of the final hand-over (/saml/complete).
 func samlComplete(t *testing.T, h *harness, idp *fakeIdP, email string, attrs []saml.Attribute) *http.Response {
 	t.Helper()
+	return samlCompleteWith(t, h, idp, email, attrs, nil)
+}
+
+// samlCompleteWith is samlComplete from a browser that already holds cookies
+// (an app session): they ride on the final hand-over, as a browser's would.
+func samlCompleteWith(t *testing.T, h *harness, idp *fakeIdP, email string, attrs []saml.Attribute, held []*http.Cookie) *http.Response {
+	t.Helper()
 	res := h.rawGet(t, "/api/v1/auth/saml/login", nil)
 	res.Body.Close()
 	require.Equal(t, http.StatusFound, res.StatusCode)
@@ -174,7 +181,7 @@ func samlComplete(t *testing.T, h *harness, idp *fakeIdP, email string, attrs []
 	}
 	require.NotNil(t, token)
 
-	res = h.rawGet(t, "/api/v1/auth/saml/complete", []*http.Cookie{token})
+	res = h.rawGet(t, "/api/v1/auth/saml/complete", append([]*http.Cookie{token}, held...))
 	res.Body.Close()
 	return res
 }

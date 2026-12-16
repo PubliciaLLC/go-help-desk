@@ -252,7 +252,7 @@ func (s *Service) CreateByAdmin(ctx context.Context, in CreateUserInput, actorID
 	if err != nil {
 		return User{}, err
 	}
-	released, err := s.store.CreateReleasingDeleted(ctx, u, false)
+	released, err := s.store.CreateReleasingDeleted(ctx, u, ReleaseAnyDeleted)
 	if err != nil {
 		if addressTaken(err) {
 			return User{}, ErrEmailTaken
@@ -988,6 +988,9 @@ func (s *Service) GetByOIDCSubject(ctx context.Context, subject string) (User, e
 // provider. Email is only a secondary lookup key, used to link an account that
 // already exists locally the first time its owner logs in through the IdP, and
 // only when that account may be linked (see linkRefusal, the rule SAML asks too).
+// An address a deleted OIDC-created account holds is a new person's
+// (recreatesAfterDelete, also SAML's rule): the old row's address and subject
+// are retired and a fresh account is created.
 //
 // Callers must pass an empty email when the IdP has not verified it: an
 // unverified address is not evidence of who owns it. An empty email is never
@@ -1055,6 +1058,10 @@ func (s *Service) upsertOIDCOnce(ctx context.Context, oidcSubject, email, displa
 	// a deleted account keeps its address. The lookup SAML uses.
 	holder, err := s.store.GetByEmailAnyState(ctx, addr)
 	switch {
+	case err == nil && recreatesAfterDelete(holder, idpOIDC):
+		// A deleted account OIDC created: it is gone, and this is a new person.
+		// Create below retires the old row's address and subject (the rule SAML
+		// asks too).
 	case err == nil:
 		if holder.OIDCSubject == oidcSubject && holder.DeletedAt == nil {
 			// The subject lookup above missed and the account has it now: this
@@ -1076,7 +1083,11 @@ func (s *Service) upsertOIDCOnce(ctx context.Context, oidcSubject, email, displa
 		// the one account type adoption never takes. The statement asks it again at
 		// the write, with the address too; linkRefusal stays because it is what
 		// says which rule refused.
-		applied, err := s.store.AdoptOIDCSubject(ctx, holder.ID, holder.Email, oidcSubject, displayName)
+		//
+		// A deleted account that holds the subject (the same person, deleted and
+		// back with an address a live local account holds) is retired in the same
+		// write, as the create path retires it, and audited the same way below.
+		applied, released, err := s.store.AdoptOIDCSubject(ctx, holder.ID, holder.Email, oidcSubject, displayName)
 		if err != nil {
 			return User{}, fmt.Errorf("linking OIDC subject to user: %w", err)
 		}
@@ -1089,22 +1100,34 @@ func (s *Service) upsertOIDCOnce(ctx context.Context, oidcSubject, email, displa
 		}
 		holder.UpdatedAt = time.Now()
 		s.writeLinkAudit(ctx, idpOIDC, holder, false)
+		s.releaseAudit(ctx, released, holder.ID, &holder.ID)
 		return holder, nil
 	case !errors.Is(err, ErrNotFound):
 		return User{}, fmt.Errorf("looking up user by email: %w", err)
 	}
-	created, err := s.Create(ctx, CreateUserInput{
+	// The domain list was asked of this address by the callback, which is what
+	// covers a subject that is new (see above); a deleted account's address is
+	// retired in the same transaction that creates the new one.
+	u, err = s.newUser(CreateUserInput{
 		Email:       addr,
 		DisplayName: displayName,
 		Role:        RoleUser,
 		OIDCSubject: oidcSubject,
 	})
-	if err != nil && addressTaken(err) {
-		// Someone took the address between the lookup and the insert; most often
-		// the same person's other request.
-		return User{}, errLostRace
+	if err != nil {
+		return User{}, err
 	}
-	return created, err
+	released, err := s.store.CreateReleasingDeleted(ctx, u, idpOIDC.releaseScope())
+	if err != nil {
+		if addressTaken(err) {
+			// Someone took the address between the lookup and the insert; most
+			// often the same person's other request.
+			return User{}, errLostRace
+		}
+		return User{}, fmt.Errorf("creating user: %w", err)
+	}
+	s.releaseAudit(ctx, released, u.ID, &u.ID)
+	return u, nil
 }
 
 // UpsertSAMLUser finds or provisions the account for a SAML assertion. The
@@ -1132,7 +1155,7 @@ func (s *Service) linkLocalAccount(ctx context.Context, holder User, samlSubject
 	if err := linkRefusal(holder, idpSAML, samlSubject); err != nil {
 		return User{}, err
 	}
-	if !IsEmailDomainAllowed(holder.Email, allowedDomains) {
+	if !AdmitsDomain(holder, holder.Email, allowedDomains) {
 		return User{}, ErrDomainNotAllowed
 	}
 	linked, ok, err := s.store.LinkSAMLSubject(ctx, holder.ID, holder.Email, samlSubject, displayName)
@@ -1179,6 +1202,10 @@ func (s *Service) upsertSAMLOnce(ctx context.Context, samlSubject, email, displa
 		switch {
 		case err == nil:
 			switch {
+			case recreatesAfterDelete(holder, idpSAML):
+				// A deleted account SAML created: it is gone. Fall through to
+				// create the new one, which retires the old row's address (the
+				// rule OIDC asks too).
 			case holder.SAMLSubject == "":
 				// A local account: linkRefusal says whether its owner's first SAML
 				// sign-in may take it (step 5). A service account and a deleted
@@ -1191,8 +1218,15 @@ func (s *Service) upsertSAMLOnce(ctx context.Context, samlSubject, email, displa
 				if holder.Disabled {
 					return User{}, ErrUserDisabled
 				}
-				if !IsEmailDomainAllowed(addr, allowedDomains) {
+				if !AdmitsDomain(holder, addr, allowedDomains) {
 					return User{}, ErrDomainNotAllowed
+				}
+				if relinkNeedsLocalProof(holder) {
+					// Nothing is written and nobody is signed in: the server parks
+					// the new NameID and the administrator confirms it with their
+					// password (ConfirmSAMLRelink). Only the prompt is audited.
+					s.writeRelinkPromptAudit(ctx, holder)
+					return holder, ErrSAMLRelinkNeedsProof
 				}
 				relinked, ok, err := s.store.RelinkSAMLSubject(ctx, holder.ID, samlSubject, displayName)
 				if err != nil {
@@ -1203,9 +1237,10 @@ func (s *Service) upsertSAMLOnce(ctx context.Context, samlSubject, email, displa
 				}
 				s.writeLinkAudit(ctx, idpSAML, relinked, true)
 				return relinked, nil
+			default:
+				// A deleted service account: not a person, and keeps its address.
+				return User{}, ErrEmailTaken
 			}
-			// A deleted account SAML created: it is gone. Fall through to
-			// create the new one, which retires the old row's address.
 		case !errors.Is(err, ErrNotFound):
 			return User{}, fmt.Errorf("looking up user by email: %w", err)
 		}
@@ -1224,10 +1259,10 @@ func (s *Service) upsertSAMLOnce(ctx context.Context, samlSubject, email, displa
 	if err != nil {
 		return User{}, err
 	}
-	if !IsEmailDomainAllowed(u.Email, allowedDomains) {
+	if !AdmitsDomain(u, u.Email, allowedDomains) {
 		return User{}, ErrDomainNotAllowed
 	}
-	released, err := s.store.CreateReleasingDeleted(ctx, u, true)
+	released, err := s.store.CreateReleasingDeleted(ctx, u, idpSAML.releaseScope())
 	if err != nil {
 		if addressTaken(err) {
 			// Someone took the address between the lookup and the insert;

@@ -114,6 +114,9 @@ export interface AdminUser {
   service_account?: boolean
   has_password: boolean
   mfa_enabled: boolean
+  // An administrator exempted from the allowed-domain list (always false for
+  // anyone else). Optional so older fixtures read as not exempt.
+  domain_exempt?: boolean
   // Registered passkeys. Sent on the detail response only; mfa_enabled is the
   // TOTP flag alone, so a passkey-only account is told apart by this.
   passkey_count?: number

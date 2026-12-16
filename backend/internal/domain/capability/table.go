@@ -267,6 +267,8 @@ func buildTable() map[Cap][6]Rule {
 			y, y, y, y, y, y),
 		AuthSecondFactor: row("", "the second-factor step belongs to the half-signed-in session (its viewer is a requester) and is a person's act, so a machine credential is refused; no MCP tool",
 			no, no, sess, sess, sess, sess),
+		AuthSAMLRelink: row("", "confirming a new single sign-on identity is a person's act on the session that has just signed in locally with a password, so a machine credential is refused; a caller with nothing parked is answered 409 saml_relink_not_pending; no MCP tool",
+			no, no, sess, sess, sess, sess),
 		AuthOAuthToken: row("", "the OAuth client authenticates in the body of the token request; the route reads no other credential; no MCP tool",
 			y, y, y, y, y, y),
 		GroupsList: row("", "the assignee picker's list of groups (groups:read for a machine credential); a staff web screen, no MCP tool",

@@ -291,6 +291,10 @@ var shownKeys = map[string]bool{
 	// vocabulary, and how many copy rows on tickets changed their tier with it
 	// (counts only; no address is written).
 	"role": true, "ccgrantswidened": true, "ccgrantsnarrowed": true,
+	// Whether an administrator is exempt from the allowed-domain list
+	// (user.domain_exemption_changed, and user.role_changed when a demotion
+	// dropped it): a boolean, no address.
+	"domainexempt": true,
 	// The priority change and SLA re-match (#443b): why the priority changed
 	// and what happened to the SLA (fixed enums), and the policy and record
 	// ids before and after.
@@ -397,6 +401,13 @@ var shownKeys = map[string]bool{
 	// (oidc_linked, and sso_binding_cleared for either provider) is the same fact
 	// and holds the same: that a subject changed, never what it was.
 	"replacedbyuserid": true, "previoususerid": true, "samlsubjectchanged": true, "oidcsubjectchanged": true,
+	// The migration that made addresses lower case (000090) writes the same
+	// entry for a deleted account that shared an address with another row, with
+	// the reason in a fixed vocabulary (upgrade_case_twin).
+	"emailreleasereason": true,
+	// A relink an administrator confirmed with their help desk password
+	// (saml_relinked): the flag, so the entry says which way it was made.
+	"localproof": true,
 	// The site icon being uploaded, recoloured or removed (#708): the SHA-256
 	// of the uploaded file, the side of the square it was, the home screen
 	// background colour and the version digest of the generated files. A

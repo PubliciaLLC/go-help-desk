@@ -233,6 +233,16 @@ func handleError(w http.ResponseWriter, err error) {
 		Error(w, http.StatusUnauthorized, "session_ended", "Your session has ended. Sign in again.")
 		return
 	}
+	// The domain exemption is an administrator's to hold and another
+	// administrator's to change: the two refusals the route names.
+	if errors.Is(err, user.ErrOwnAccount) {
+		Error(w, http.StatusConflict, "own_account", "Another administrator must change this on your account.")
+		return
+	}
+	if errors.Is(err, user.ErrExemptNeedsAdmin) {
+		Error(w, http.StatusBadRequest, "bad_request", "Only an administrator can be exempt from the allowed-domain list.")
+		return
+	}
 	// 409: the account's nature refuses the change, whoever asks. A service
 	// account (an OAuth client's identity) has no password, no second factor
 	// and no admin role, ever (#420).

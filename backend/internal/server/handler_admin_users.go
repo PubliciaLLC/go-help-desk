@@ -42,10 +42,14 @@ type adminUserSummary struct {
 	// No appearance choice (#709) is shown here: it is the person's own, no
 	// administrator route writes it, and an administrator has no use for it
 	// (B-01, TestAdminUserView_HasNoTheme). GET /me carries it.
-	ServiceAccount bool      `json:"service_account"`
-	MFAEnabled     bool      `json:"mfa_enabled"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	ServiceAccount bool `json:"service_account"`
+	MFAEnabled     bool `json:"mfa_enabled"`
+	// DomainExempt: an administrator exempted from the allowed-domain list
+	// (false for every other account). Only the administrator's views carry it:
+	// the account's own view, the staff views and MCP do not.
+	DomainExempt bool      `json:"domain_exempt"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 // adminUserDetail extends the summary with group memberships.
@@ -100,6 +104,7 @@ func toAdminSummary(u user.User) adminUserSummary {
 		AuthType:       authTypeOf(u),
 		ServiceAccount: u.ServiceAccount,
 		MFAEnabled:     u.MFAEnabled,
+		DomainExempt:   u.ExemptFromDomainList(),
 		CreatedAt:      u.CreatedAt,
 		UpdatedAt:      u.UpdatedAt,
 	}

@@ -38,7 +38,8 @@ An install whose `BASE_URL` is not what people type in the address bar is **lock
 4. **Run the key query** (below) to see whose API keys the upgrade deletes, and move those scripts to an account that keeps its keys.
 5. **Stop every 1.2 replica before the first 1.3.0 one migrates** (migration 000073, below). Two versions must not serve at once across it.
 6. **List your own reverse proxies** in `TRUSTED_PROXIES` if you want per-address limits to see real clients (below), and set `SETUP_TOKEN` if the install is not yet configured and reachable.
-7. Read the rest of this section against your scripts and receivers.
+7. **Run `email-twins` with the new image against the current database, before you upgrade** (*Email addresses ignore case*, below): `docker compose run --rm app email-twins`. It writes nothing and runs on the old schema. **Exit status 1 means the upgrade will not start** until each pair it lists as `BLOCKS UPGRADE` is resolved. Without the image: `SELECT lower(email), count(*) FROM users WHERE deleted_at IS NULL GROUP BY 1 HAVING count(*) > 1;` (no rows is good).
+8. Read the rest of this section against your scripts and receivers.
 
 #### What an existing install or script sees (From 1.2 unless marked)
 
@@ -80,11 +81,12 @@ Reading with the right scope is unchanged for every route in this list. Where a 
 
 A session lasts seven days, so a borrowed one could mint an API key that outlives it by years. These actions now ask for a proof of identity from the **last 15 minutes**, a password, an authenticator code, a passkey, or a fresh sign-in through the identity provider, otherwise `403 reauth_required` ("Confirm it's you to continue."). The web app shows a "Confirm it's you" dialog and sends the action again by itself (after single sign-on, the person returns to the page and presses the button again). Actions that only take access away from someone else (revoking a key, disabling an account) never ask.
 
-**Twenty-one routes always ask:**
+**Twenty-three routes always ask:**
 
 - `POST /me/api-keys`, `POST /admin/api-keys` (create a key);
 - `POST /admin/oauth-clients`, `POST /admin/oauth-clients/{id}/rotate-secret`;
 - `POST /admin/users`, `POST /admin/users/{id}/password`, `DELETE /admin/users/{id}/passkeys/{credId}`;
+- `DELETE /admin/users/{id}/sso-binding` (clear an account's single sign-on binding), `PUT /admin/users/{id}/domain-exemption` (exempt an administrator from the allowed-domain list, or end it);
 - `PUT /admin/saml`, `PUT /admin/oidc`, `PUT /admin/email-templates/{name}`;
 - `POST /admin/webhooks`, `POST /admin/webhooks/{id}/reapprove`;
 - `POST /me/mfa/enroll`, `POST /me/mfa/enroll/confirm` (authenticator app, start and confirm);
@@ -297,7 +299,7 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - An empty body is `400 bad_request` ("a JSON body is required") except on three routes that read it as `{}`: `PATCH /tickets/{id}`, `POST /tickets/{id}/resolve` and `POST /guest/resend`. Duplicate keys are not detected (the last wins), and keys match declared fields without regard to case; the settings and custom-field-values maps keep their keys exact.
 - **Not done, deliberately:** no `ETag`/`If-Match` on `PATCH`. The idempotency key on creates is done for ticket create and reply: see *Safe retries*, below.
 
-#### Migrations in this release (000072 to 000088)
+#### Migrations in this release (000072 to 000090)
 
 - **000072 `api_keys_owner_cleanup`**: deletes keys of deleted, disabled and requester owners and writes the audit rows (above). **Irreversible**; the `down` does nothing.
 - **000073 `pending_registration_token_hash`**: signup links are hashed. The up adds `token_hash` and relaxes the old `token` column. **The down deletes every pending signup made since the upgrade** (the old column cannot hold them), so those people sign up again; accounts already verified are not affected. **Stop every 1.2 replica before migrating:** a 1.2 process cannot read a pending signup written by 1.3.0 (its `token` is NULL) and its links do not open 1.3.0 rows.
@@ -325,8 +327,10 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 
 - **000087 `idempotency_keys`**: one new table, `idempotency_keys` (account, route or tool, key, a SHA-256 of the request, the ticket and the reply), for *Safe retries*, below. It is empty until a client sends an `Idempotency-Key`, has no foreign keys, and takes no lock on an existing table. The down drops it, which forgets every key: a retry of a request sent before that is no longer recognised, and makes a second ticket or reply.
 - **000088 `webhook_message_layouts`**: adds `webhook_configs.message_layouts` (`jsonb`, default `{}`, CHECK that it is an object). A constant default, so no row is rewritten and every hook keeps sending its default messages. The down drops the column, so the layouts are lost and every hook sends its default messages (*Webhooks: choose what each Slack, Teams or Discord message says*).
+- **000089 `admin_domain_exemption`**: adds `users.domain_exempt` (`boolean`, default `false`, with a CHECK that only an administrator can hold it) and sets it for **every administrator that exists when it runs**, disabled and deleted rows included, so an upgrade keeps single sign-on working for an administrator whose address is off `allowed_email_domains` (see *Administrators that exist when you upgrade are exempt from the allowed-domain list*, below). A new install migrates with no people, so its first administrator, and every administrator created or promoted later, is not exempt. A constant default, so no table rewrite. The down drops the constraint and the column: every choice is lost and the list applies to every administrator again.
+- **000090 `email_lower_case`**: lower-cases every address in `users.email` and adds the CHECK `users_email_lower` (`email = lower(email)`), so the existing unique index makes an address unique ignoring case. **It refuses to run while two live accounts hold one address in different capitals**, before anything is changed (see *Email addresses ignore case*, below). It also retires **deleted** twins, with an audit entry each. The up locks `users` briefly while the check is added. The down drops the check only.
 
-**The newest migration in 1.3.0 is 000088** (the startup log says `database migrated from 21 to 88`). 000086 is intentionally unused: the webhook message layouts migration was first numbered 000086 and was renumbered to 000088 when the idempotency keys migration took 000087 first (as 000048 is absent for the same kind of reason). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
+**The newest migration in 1.3.0 is 000090** (the startup log says `database migrated from 21 to 90`). 000086 is intentionally unused: the webhook message layouts migration was first numbered 000086 and was renumbered to 000088 when the idempotency keys migration took 000087 first (as 000048 is absent for the same kind of reason). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
 
 ### One set of rules for the web, the API and MCP
 
@@ -487,6 +491,7 @@ These must be released together, in this order, and never apart: migration 00007
 
 #### New routes and screens
 
+- `POST /api/v1/auth/saml/relink` (session only, no body: links the single sign-on identity a SAML sign-in parked for an administrator who has a help desk password, once they have signed in locally) and the login page's `/login?sso_step=saml_relink`.
 - **Account → Connected apps** lists each connection (app, where it returns, Read only or Read and write, last used, expiry) with **Disconnect** and **Disconnect all apps**, the MCP address to give an assistant, and the line "Never paste your browser session into a tool".
 - **Admin → Users → a person → Connected apps**, and **Authentication → Connected apps across the help desk** (grouped by app, with **Disconnect everyone from this app**). Deletes are step-up and audited.
 - `GET /me` gains `connections_enabled` and `mcp_url` (sessions only). `GET /admin/security-warnings` gains `mcp_connections_need_https` and `trusted_proxies_unset`. `GET /admin/settings/policy` gains `connections_base_url`.
@@ -773,13 +778,7 @@ A domain off the list now answers `domain_not_allowed` instead of `email_taken`.
 **Check before upgrading:** the identity provider's email attribute decides which account a
 person gets. Make sure users cannot edit it at the provider.
 
-**Legacy accounts that differ only in case.** If one address exists twice in different capitals
-(old data only; nothing writes such pairs now), the sign-in picks the live account whose
-address is exactly lower-case. When that one is a local account and the other is a
-SAML-created account with a mixed-case address, a new NameID links the local account where it
-used to be refused, and the person then holds two SAML-bound accounts. Find such pairs with
-`SELECT lower(email), count(*) FROM users GROUP BY 1 HAVING count(*) > 1;` and delete or merge
-the extra row before the first sign-in.
+**Legacy accounts that differ only in case.** Addresses ignore case everywhere from this release, and the upgrade refuses to start while two live accounts differ only in case: see *Email addresses ignore case*.
 
 ### SAML: a metadata URL that cannot be loaded is not saved (From 1.2)
 
@@ -799,6 +798,23 @@ the extra row before the first sign-in.
   happens in the rare case that a URL loads for the check and fails the second fetch a moment later.
 - **Private CA:** the help desk can only load a URL whose certificate its own trust store accepts.
   Paste the metadata XML, or mount your CA certificate and set `SSL_CERT_FILE`.
+
+### Email addresses ignore case (From 1.2)
+
+`Boss@Example.com` and `boss@example.com` are one address (owner ruling). From this release every address is stored in lower case, the schema refuses any other spelling, and the unique index on `users.email` therefore makes an address unique ignoring case, over every account, deleted ones included. Sign-in, password change and reset, signup, the New user form, an address edit, SAML, OIDC, filing a ticket for someone by `reporter_email` (REST and MCP), copies, `unlock` and `reset-factors` all lower-case what they are given and look it up the same way. An address held by another account in any capitals is `email_taken` (`409` on the forms).
+
+**What migration 000090 does**, in one transaction:
+
+1. **It refuses if two live accounts hold one address in different capitals** (a disabled account counts as live). Nothing is merged, renamed or deleted: you choose which account stays. The refusal comes **before** the migrator marks anything, so the database stays at the version it was at (an upgrade from 1.2 is left at 21 with nothing applied) and is **not** dirty, the server exits, and the log says `migration 000090: N email address(es) are held by more than one live account ... Nothing was changed.` Fix the pairs and start again. (A database migrated by another tool, not by the server, meets the same check as an SQL error and the usual *dirty* recipe applies, with version 89.)
+2. **It retires deleted twins.** A deleted account that shares an address, ignoring case, with another account gives the address up, as a create over a deleted address already does: the address becomes `deleted-<its id>@invalid` and its SAML and OIDC subjects are cleared. The row keeps its id, so its tickets and history stay. The account that keeps the address is the live one; otherwise the one stored exactly in lower case; otherwise one SAML did not create; otherwise the oldest. Each retired row gets one audit entry, `email_released`, with no actor and `after` holding `replaced_by_user_id` and `email_release_reason: upgrade_case_twin` (ids only). Searching the audit log or tickets by the old address no longer finds a retired row, as for any retired address.
+3. **It lower-cases every other address.** An account written before 1.2.0 with `Boss@Example.com` shows `boss@example.com` afterwards. Nothing else about it changes, and no audit entry is written. List them first with `SELECT id, email FROM users WHERE email <> lower(email);`. Tickets keep the address a guest typed (`guest_email`); every comparison of it already ignored case.
+4. **It adds the rule** `users_email_lower`.
+
+**What changes for an account written before 1.2.0.** On 1.2 such an account could not sign in with its password, reset it or be unlocked, because those lookups compared exactly and the address was lower-cased on the way in. After this migration it can.
+
+**Before you upgrade:** run `email-twins` (step 7 of *Before you upgrade*). It lists every group of accounts that differ only in case, says what the migration will do with each row (`keep`, `retire`, or `BLOCKS UPGRADE`), changes nothing, and exits 1 while any live pair would stop the upgrade, so a script can gate on it. To resolve a pair, with the version you are running now: rename one account (Admin, Users, edit the address), or delete the one you do not want (it then becomes a deleted twin, which the migration retires). The next run of `email-twins` should end `no twins`. It also counts addresses with non-ASCII characters: Postgres `lower()` follows the database locale, so those are the rows to look at yourself.
+
+**Rollback.** The down migration drops the check and nothing else. Addresses stay lower case and the original spellings are kept nowhere; 1.2 handles lower-case rows, because it lower-cases every input. Deleted twins stay retired (their `email_released` entries say so). Restoring the pre-upgrade backup is the only way to get the old spellings back.
 
 ### Also breaking, described elsewhere
 
@@ -1680,18 +1696,19 @@ New accounts, sign-ins that create or link an account, and password resets refus
 
 - **The sign-in request now asks for a persistent NameID** (`urn:oasis:names:tc:SAML:2.0:nameid-format:persistent`), and the SP metadata says so. Entra then sends a stable identifier for each user and application. The format in the request overrides the setting in the Entra application, so there is nothing to change there. Download the SP metadata again only if your identity provider keeps a copy of it.
 - **Existing SAML accounts reconnect at their next sign-in, by email address.** When the NameID is one no account knows but a live account that SAML created holds the address in the assertion, that account is relinked to the new NameID and signed in. Its role, groups and tickets are untouched. This repairs every account created before 1.3.0 without any step from you, and it keeps an identity provider that still sends a different NameID each time working. A disabled account is still refused (`account_disabled`) and is not relinked.
+- **An administrator who has a help desk password confirms a new SAML identity with it (Beta only; new for 1.2 installs).** If a SAML sign-in arrives under a NameID the account does not know, and the account is an administrator with a password, the administrator is no longer signed in on the identity provider's word. The login page asks them to sign in once with their help desk email and password (and their authenticator or passkey if they have one), and then links the new identity. An administrator with no help desk password is relinked as before, and nothing changes for other accounts. Expect this once for every such administrator whose account was created before 1.3.0 (its stored NameID was a transient one), and at every SAML sign-in if your identity provider still issues transient NameIDs. If an administrator sees the prompt without having just signed in with SAML, they should choose **Start over** and tell you: someone at your identity provider is asserting their address. The audit log records each prompt as `saml_relink_prompted` on the account (no actor) and the link as `saml_relinked` with `local_proof`. No migration. Rolling back leaves nothing behind: a 1.3.0 binary ignores the extra session value.
 - **A local administrator, a service account and an account tied to OIDC are never taken over.** ("Local" means one SAML did not create or link: an administrator that SAML created or linked, or that was linked and promoted later, is reconnected by address like any SAML account; see *Trust* below.) An address held by one of them still refuses the SAML sign-in with `email_taken`. (A live, enabled local staff or user account is linked at its first SAML sign-in instead: see *SAML: the first sign-in links an existing local account* under Breaking changes.) The login page now says an account with that address already exists and was not created by single sign-on (or is held by a removed account), and to ask an administrator.
 - **A deleted SAML account is gone.** If someone whose SAML-created account was deleted signs in through SAML again, they get a new account (role User). The old row stays, with its id, tickets and audit history; its address becomes `deleted-<id>@invalid` and its SAML subject is cleared, in the same transaction that creates the new account. Both rows get an audit entry (`email_released`, `replaced_deleted_user`; ids only). A deleted *local* account still blocks its address.
-- **An administrator can create an account over a deleted one.** `POST /admin/users` (Admin → Users → New user) with an address that only deleted accounts hold, of any kind, releases the address the same way (the old row also gives up its SAML and OIDC subjects) and creates the account in one step; before, it answered `409 email_taken` with no way forward in the web interface. **To bring a deleted SAML user back, they sign in through SAML.** The New user form makes a *local* account; a non-administrator made that way is linked at their first SAML sign-in (see *SAML: the first sign-in links an existing local account*). An address held by a live account still answers `409 email_taken`, and its message is now "an account with that email address already exists". Self-signup, guest submission and OIDC still treat a deleted account's address as taken.
+- **An administrator can create an account over a deleted one.** `POST /admin/users` (Admin → Users → New user) with an address that only deleted accounts hold, of any kind, releases the address the same way (the old row also gives up its SAML and OIDC subjects) and creates the account in one step; before, it answered `409 email_taken` with no way forward in the web interface. **To bring a deleted SAML or OIDC user back, they sign in through the same provider.** The New user form makes a *local* account; a non-administrator made that way is linked at their first SAML sign-in (see *SAML: the first sign-in links an existing local account*). An address held by a live account still answers `409 email_taken`, and its message is now "an account with that email address already exists". Self-signup and guest submission still treat a deleted account's address as taken.
 - **Two first sign-ins of one person at once** (a double click, two tabs) now end with one account and no error.
-- **Addresses are matched ignoring case.** Accounts written before 1.2.0 can have a mixed-case address; a SAML sign-in and the New user form find, relink or release them like any other, and do not make a second account beside one. Other doors (signup, OIDC, editing an address) still compare exactly. If an address exists twice in different capitals (legacy data only), the sign-in uses the live one whose address is exactly lower-case, then one SAML did not create, then the oldest; check `SELECT lower(email), count(*) FROM users GROUP BY 1 HAVING count(*) > 1;`. A sign-in does not rewrite an address whose only difference is case, so a legacy `Name@x` keeps its spelling; a deleted local twin in other capitals does not block a deleted SAML-created account that holds the lower-case address.
+- **Addresses are matched ignoring case, on every door.** Accounts written before 1.2.0 can have a mixed-case address; this release lower-cases them and stops a second account being made beside one. See *Email addresses ignore case*.
 - **After a retirement, search by the old address stops finding that row.** The retired row shows `deleted-<id>@invalid`, so the audit log and ticket search by the old address no longer reach it. Its history is reached by the row's id.
 
 **An identity provider that refuses persistent.** It answers the request with a SAML status error (`InvalidNameIDPolicy`). The sign-in then lands on the login page with "Your identity provider cannot issue the persistent identifier this help desk asks for. Ask an administrator to check the single sign-on setup." Allow persistent identifiers for the application at the provider. Any other failed response is a `303` to `/login?error=saml_refused`.
 
 **What your identity provider must send.** A NameID (opaque is fine) and the person's address as an attribute (`email`, `mail`, the LDAP `mail` OID or Entra's `…/claims/emailaddress`). Without the address an opaque NameID cannot name a mailbox, and a first sign-in is refused with `invalid_email` (also when an allowed-domains list is set).
 
-**Trust.** Reconnecting by address makes the identity provider's address attribute the identity for every SAML-created account. Anyone who can make the provider assert an address can sign in as the SAML-created account that holds it, a promoted administrator and an account later given a password or MFA included. Check which attribute is mapped to the address and that users cannot edit it at the provider. The first sign-in link (see *SAML: the first sign-in links an existing local account*) rests on the same attribute. A local administrator (one SAML did not create or link), a service account and an account tied to OIDC are never taken over by address.
+**Trust.** Reconnecting by address makes the identity provider's address attribute the identity for every SAML-created account. Anyone who can make the provider assert an address can sign in as the SAML-created account that holds it, a promoted administrator who has no help desk password and an account later given a password or MFA (other than an administrator) included; an administrator who has a password confirms a new identity with it first (see above). Check which attribute is mapped to the address and that users cannot edit it at the provider. The first sign-in link (see *SAML: the first sign-in links an existing local account*) rests on the same attribute. A local administrator (one SAML did not create or link), a service account and an account tied to OIDC are never taken over by address.
 
 **Not verified here:** sign-in against a real Microsoft Entra ID tenant. The persistent request, the matching and the race are tested against Postgres and the library, not against Entra.
 
@@ -1702,7 +1719,7 @@ New accounts, sign-ins that create or link an account, and password resets refus
 SELECT id, email, role, disabled, deleted_at, left(saml_subject, 12) AS subject_start, created_at
 FROM users WHERE saml_subject <> '' ORDER BY created_at;
 
--- addresses stored with capitals (written before 1.2.0): matched ignoring case, listed so you know
+-- addresses stored with capitals (written before 1.2.0): migration 000090 lower-cases them
 SELECT id, email, deleted_at FROM users WHERE email <> lower(email);
 
 -- one person, whatever state the row is in
@@ -1737,14 +1754,9 @@ help desk does not know and an account already holds their address. What changes
   sign-in whose address belongs to an **administrator** or to an account **bound to OIDC** used to
   answer `/login?error=email_taken`; it now answers `account_link_refused`, as OIDC always did. A
   script or a support page that matched `email_taken` for those two cases needs the new code. A
-  **service account** and a **deleted** account still answer `email_taken` on both providers: their
-  address is not available.
-- **OIDC matches the address ignoring case, as SAML does.** A local account stored in mixed case (rows
-  from before 1.2 can be) is now linked at its owner's first OIDC sign-in. It used to be missed, and a
-  second account was made for the same person. If you have such twins already, find them with
-  `SELECT lower(email), count(*) FROM users GROUP BY 1 HAVING count(*) > 1;` before upgrading.
-- **OIDC keeps the stored spelling of an address that differs only in case**, as SAML does, instead of
-  rewriting it.
+  **service account** and a **deleted** local account still answer `email_taken` on both providers: their
+  address is not available (a deleted account a provider created is that provider's to recreate: see the entry below).
+- **OIDC matches the address ignoring case, as SAML does.** Every stored address is lower case from this release (see *Email addresses ignore case*), so a local account whose address the provider sends in other capitals is linked at its owner's first OIDC sign-in. A known subject whose provider now sends another account's address, in any capitals, is refused `email_taken` and nothing is written.
 - **An OIDC link is audited**: `oidc_linked` on the account (actor: the account; `oidc_subject_changed:
   true`; never the subject or the address), as `saml_linked` already was.
 - **The link is refused if the account's address changed while it was being linked.** The guarded write
@@ -1754,6 +1766,23 @@ help desk does not know and an account already holds their address. What changes
   now SAML asked it only of a new account and of a link. **After the upgrade a person who already signs
   in by SAML, and whose address is not on a non-empty list, is refused `domain_not_allowed`.** Check the
   list under Settings before you upgrade. An empty list is unrestricted, as before.
+- **Administrators that exist when you upgrade are exempt from the allowed-domain list.** Since this
+  release the list is asked of every SAML and OIDC sign-in. So that an administrator who signs in only
+  through single sign-on, with an address outside the list, is not locked out, every administrator account
+  present at upgrade is marked **Exempt from the allowed-domain list** (Admin → Users → the account;
+  migration 000089). Administrators you create or promote afterwards are not exempt, and neither is the
+  first administrator of a new install. **The case to check:** an administrator who has no password,
+  signs in through SAML or OIDC, and whose address is not on your list. They keep signing in because of the
+  exemption. If you end it, they are refused `domain_not_allowed` and have no way in until another
+  administrator exempts them again or you run `server unlock <email>` on the server. Saving a list that
+  excludes a non-exempt administrator with a single sign-on identity now answers with a warning that names
+  them (and says which have no password), and a save that would leave no administrator able to sign in is
+  refused (`400`). Ending an exemption is guarded the same way. Review the exemptions after upgrading: one
+  you do not need is a door the list does not close. Demoting an administrator clears the exemption. New
+  route `PUT /api/v1/admin/users/{id}/domain-exemption` (`{"exempt": true|false}`; administrators only,
+  session only, asks for a fresh proof, never on your own account), audited as
+  `user.domain_exemption_changed`. The admin user views gain `domain_exempt`; **Domain exempt** badges the
+  users list.
 - **New: clear an account's binding.** An account bound to one provider that signs in through the other
   is still refused. An administrator clears the binding on the user page (**Clear binding**), or with
   `DELETE /api/v1/admin/users/{id}/sso-binding`. The next sign-in through either provider then links the
@@ -1761,6 +1790,23 @@ help desk does not know and an account already holds their address. What changes
   for a fresh proof (`403 reauth_required`), and is recorded as `sso_binding_cleared`. It signs nobody
   out and changes nothing else. An administrator with no password is refused (`400`): the binding is
   their only way in, and an administrator is never linked.
+
+### OIDC: a deleted person's next sign-in makes a new account, as SAML always did
+
+A person whose OIDC account was deleted used to be answered `email_taken` until an administrator
+recreated the account by hand. Their next OIDC sign-in now creates a new account (role `User`) when a
+first sign-in would be allowed: a verified address on `allowed_email_domains`. The old row keeps its
+id, its tickets and its history, gives up its address (it becomes `deleted-<id>@invalid`) and its
+subjects, and is audited as `email_released` and `replaced_deleted_user`, exactly as for SAML. A deleted
+local account, a deleted account only the other provider created, and a service account still answer
+`email_taken`. If you rely on a deleted person staying locked out of OIDC, disable the account instead.
+
+The same person may come back with an address that a live local account holds. Their sign-in then adopts
+that account (the usual rules: enabled, not an administrator, no subject yet), and the deleted row that
+still holds their OIDC subject is retired in the same transaction: its address becomes
+`deleted-<id>@invalid`, its subjects are cleared, its tickets and history stay on it, and it is audited
+as `email_released` and `replaced_deleted_user` as above. Before, the unique index on the subject refused
+this sign-in as `account_link_refused` every time. A live account that holds the subject still refuses.
 
 ### OIDC: an https issuer, a save that must load, an hourly retry, and the redirect URL
 
@@ -1942,8 +1988,8 @@ Changing a ticket's category (`PATCH /tickets/{id}` with `category_id`, or the c
 
 The server now says what it did to the schema, once, at startup, before it opens the port:
 
-- `database migrated from 21 to 88`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
-- `database schema at 88, no migrations needed`: an ordinary restart.
+- `database migrated from 21 to 90`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
+- `database schema at 90, no migrations needed`: an ordinary restart.
 
 The line carries `from` and `to` fields as well. Use it to check that an upgrade ran before you look anywhere else. Migrations still run on their own, before the server accepts traffic, and a failed one still stops the start with `running migrations: ...`.
 
@@ -1980,6 +2026,10 @@ The ones these notes describe: 000038 (webhook ticket filter column), 000039 (re
 **Migration 000082 `cti_levels_on_upgrade`** stores the three #711 switches as on for an upgraded install; its down does nothing.
 
 **Migration 000087 `idempotency_keys`** adds the table of Idempotency-Keys (*Safe retries*). The down drops it: the keys are forgotten, so a client that retries a request sent before the downgrade gets a second ticket or reply, as under 1.2.0, which has no keys.
+
+**Migration 000090 `email_lower_case`** drops the check `users_email_lower` and nothing else: addresses stay lower case, retired deleted twins stay retired, and the original spellings are lost (restore the backup to get them). See *Email addresses ignore case*.
+
+**Migration 000089 `admin_domain_exemption`** adds `users.domain_exempt` and its CHECK. The down drops both: every administrator's choice is lost, so the allowed-domain list applies to every administrator again, and an administrator who signs in only through single sign-on with an address off the list is refused `domain_not_allowed`. Rolling the binary back to a build without this feature has the same effect. The way back in is `server unlock <email>`, or clearing or extending the list.
 
 **Migration 000088 `webhook_message_layouts`** adds `webhook_configs.message_layouts`. The down drops the column: every hook's layouts are lost and every hook sends its default messages. 000086 is not used (the migration was renumbered from it), so a database at 88 has no version 86 to go back to.
 
@@ -2033,6 +2083,8 @@ Each `down` migration undoes its `up`. These are dropped or deleted, and cannot 
 - **Audit provenance** (000075): `audit_log.via`, `credential_kind` and `credential_id`, their three constraints and `audit_log_credential_idx` are dropped. **Every entry's door and credential is lost for good**, those written under 1.3.0 included: the Audit Log shows no "via" chip and no Door filter result, and re-upgrading does not bring them back (the entries carry nothing to rebuild them from). The entries themselves, their actors and their diffs stay.
 - **MCP connections** (000076): `oauth_public_clients`, `oauth_grants`, `oauth_authorization_requests` and `oauth_tokens` are dropped, and so are `users.session_epoch` and `sessions.account_epoch`. Before the columns go, every session whose epoch is not its account's is deleted: those are sessions a recovery ended (a password or MFA reset, a disable, sign out everywhere) that only the epoch kept dead, and 1.2.0, which has no epoch, would load them again. **Every connection ends** (each assistant answers `401` and must be connected again from its app, after you upgrade again), every app that registered itself is forgotten, and every pending approval is lost. The two settings rows stay, and 1.2.0 never reads them. Audit entries about connections stay in `audit_log`.
 - **Group archive state** (000081): `groups.active` is dropped, so every archived group is active again and can be given tickets and routed to, and the database again sets a group to empty on a ticket when the group is deleted (`ON DELETE SET NULL`). Group audit entries stay in `audit_log`.
+- **Email addresses** (000090): the rule `users_email_lower` is dropped. Every address stays lower case (1.2.0 lower-cases every input, so it expects lower-case rows), the deleted accounts the migration retired stay retired, and the original capitals are not recoverable except from the pre-upgrade backup.
+- **Domain exemptions** (000089): `users.domain_exempt` is dropped, so the allowed-domain list applies to every administrator again, and 1.2.0 has no exemption to keep one off it. An administrator who signs in only through single sign-on with an address off a non-empty list is refused; `server unlock <email>` or clearing the list is the way back.
 - **Idempotency keys** (000087): the table `idempotency_keys` is dropped, so every key is forgotten. Nothing else is stored in it, and 1.2.0 has no keys; after you upgrade again clients start with none.
 - **Used SAML hand-over cookies** (000035): the table `spent_saml_handovers` is dropped. It holds only short-lived replay-protection rows, and 1.2.0 does not make those cookies single-use.
 - **Rate-limit counters** (000063): the table `rate_limit_counters` is dropped, so every limit starts again with a full budget. Nothing else is stored in it, and 1.2.0 counts in memory.
@@ -2149,4 +2201,4 @@ cd docker
 
 6. **Check it.** Sign in as an administrator, open a few tickets, and download an attachment. `SELECT version, dirty FROM schema_migrations` should say `21 | f`. `docker compose port db 5432` should say `127.0.0.1:5432`.
 
-To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 4, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 88`).
+To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 4, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 90`).

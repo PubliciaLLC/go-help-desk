@@ -287,7 +287,20 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		failInternal(err)
 		return
 	}
-	if email != "" && !user.IsEmailDomainAllowed(email, domains) {
+	// The account the subject is bound to, if any: an administrator exempted from
+	// the list passes it (user.AdmitsDomain), and the Require SAML check below
+	// reuses the same read. No account is the zero User, and is judged like a
+	// new person. A blank subject finds nothing and is reported below.
+	known, err := s.users.GetByOIDCSubject(r.Context(), claims.Subject)
+	switch {
+	case err == nil:
+	case errors.Is(err, user.ErrNotFound):
+		known = user.User{}
+	default:
+		failInternal(err)
+		return
+	}
+	if email != "" && !user.AdmitsDomain(known, email, domains) {
 		fail("domain_not_allowed")
 		return
 	}
@@ -325,11 +338,8 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	if samlOn {
 		role := user.RoleUser
-		if known, err := s.users.GetByOIDCSubject(r.Context(), claims.Subject); err == nil {
+		if known.ID != uuid.Nil {
 			role = known.Role
-		} else if !errors.Is(err, user.ErrNotFound) {
-			failInternal(err)
-			return
 		}
 		if !user.MaySignInWithoutSAML(role, samlOn) {
 			samlRequiredRefused(fail, claims.Subject, role)

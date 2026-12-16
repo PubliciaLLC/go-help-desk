@@ -106,6 +106,16 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "email-twins" {
+		// Read-only, and it never migrates: it runs on the new image against the
+		// old database, before the upgrade. Exit 1 means an upgrade would be refused.
+		exit, err := emailTwins(context.Background(), os.Stdout)
+		if err != nil {
+			slog.Error("email-twins", "error", err)
+			os.Exit(2)
+		}
+		os.Exit(exit)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "unlock" {
 		var email string
 		if len(os.Args) > 2 {

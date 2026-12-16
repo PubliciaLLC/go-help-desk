@@ -32,6 +32,17 @@ export async function login(email: string, password: string): Promise<LoginRespo
   return res.data
 }
 
+/**
+ * Links the single sign-on identity a SAML sign-in parked in this browser's
+ * session, once the person has signed in locally as the account it belongs to
+ * (SAML, step 2: an administrator who has a password confirms a new NameID with
+ * it). 204 when linked; a refusal is an API error whose code the login page maps
+ * to its own fixed text.
+ */
+export async function confirmSAMLRelink(): Promise<void> {
+  await api.post('/auth/saml/relink')
+}
+
 export async function logout(): Promise<void> {
   await api.post('/auth/local/logout')
 }

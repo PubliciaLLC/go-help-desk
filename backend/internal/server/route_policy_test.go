@@ -167,6 +167,7 @@ var routePolicy = map[string]routeRule{
 	"GET /api/v1/admin/users/{id}/passkeys":                                                    {class: classSession},
 	"DELETE /api/v1/admin/users/{id}/passkeys/{credId}":                                        {class: classSession, stepUp: stepUpAlways},
 	"DELETE /api/v1/admin/users/{id}/sso-binding":                                              {class: classSession, stepUp: stepUpAlways},
+	"PUT /api/v1/admin/users/{id}/domain-exemption":                                            {class: classSession, stepUp: stepUpAlways},
 	"POST /api/v1/admin/users/{id}/password":                                                   {class: classSession, stepUp: stepUpAlways},
 	"GET /api/v1/admin/webhooks":                                                               {class: classMachine, keyScopes: []string{"webhooks:read"}},
 	"GET /api/v1/admin/webhooks/message-fields":                                                {class: classMachine, keyScopes: []string{"webhooks:read"}},
@@ -187,6 +188,7 @@ var routePolicy = map[string]routeRule{
 	"GET /api/v1/auth/oidc/login":                                                              {class: classPublic},
 	"GET /api/v1/auth/providers":                                                               {class: classPublic},
 	"POST /api/v1/auth/reset-password":                                                         {class: classPublic},
+	"POST /api/v1/auth/saml/relink":                                                            {class: classSession},
 	"POST /api/v1/auth/saml/slo":                                                               {class: classPublic},
 	"POST /api/v1/auth/saml/acs":                                                               {class: classPublic},
 	"GET /api/v1/auth/saml/complete":                                                           {class: classPublic},
@@ -442,12 +444,12 @@ func TestRoutePolicy_StepUpCounts(t *testing.T) {
 	for _, rule := range routePolicy {
 		steps[rule.stepUp]++
 	}
-	// DESIGN, Fresh proof: twenty-two routes always ask, three ask for some bodies
+	// DESIGN, Fresh proof: twenty-three routes always ask, three ask for some bodies
 	// (seventeen, four more: approving a connection and the administrator's
-	// three deletes of connections, and one more: clearing an account's SSO
-	// binding).
-	if steps[stepUpAlways] != 22 || steps[stepUpConditional] != 3 {
-		t.Errorf("step-up rows: %d always, %d conditional; want 22 and 3. Update these numbers (and DESIGN) when a route that asks is added by decision", steps[stepUpAlways], steps[stepUpConditional])
+	// three deletes of connections, one more: clearing an account's SSO
+	// binding, and one more: an account's exemption from the allowed-domain list).
+	if steps[stepUpAlways] != 23 || steps[stepUpConditional] != 3 {
+		t.Errorf("step-up rows: %d always, %d conditional; want 23 and 3. Update these numbers (and DESIGN) when a route that asks is added by decision", steps[stepUpAlways], steps[stepUpConditional])
 	}
 }
 

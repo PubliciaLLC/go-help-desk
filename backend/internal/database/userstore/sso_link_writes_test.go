@@ -68,12 +68,6 @@ func TestLinkWritesAskTheSameRules(t *testing.T) {
 			return e.localWithRole(t, addr, user.RoleUser).ID
 		}, nil, true},
 		{"the address asked for in other capitals", seedLinkableStaff, strings.ToUpper, true},
-		{"a legacy mixed-case stored address", func(t *testing.T, e *samlEnv, w ssoLinkWrite, addr string) uuid.UUID {
-			id := uuid.New()
-			e.exec(t, `INSERT INTO users (id, email, display_name, role, password_hash) VALUES ($1, $2, 'Legacy', 'staff', 'x')`,
-				id, "Mixed-"+addr)
-			return id
-		}, func(addr string) string { return "mixed-" + addr }, true},
 		{"an administrator", func(t *testing.T, e *samlEnv, w ssoLinkWrite, addr string) uuid.UUID {
 			return e.localWithRole(t, addr, user.RoleAdmin).ID
 		}, nil, false},
@@ -153,5 +147,6 @@ func seedLinkableStaff(t *testing.T, e *samlEnv, _ ssoLinkWrite, addr string) uu
 // adoptOIDC is the one place the OIDC write is called, so its signature is
 // written once in this file.
 func adoptOIDC(e *samlEnv, id uuid.UUID, email, subject, displayName string) (bool, error) {
-	return e.store.AdoptOIDCSubject(e.ctx, id, email, subject, displayName)
+	applied, _, err := e.store.AdoptOIDCSubject(e.ctx, id, email, subject, displayName)
+	return applied, err
 }

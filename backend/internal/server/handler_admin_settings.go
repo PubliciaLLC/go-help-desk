@@ -1203,8 +1203,33 @@ func (s *Server) ssoSettingsWarning(ctx context.Context, body map[string]json.Ra
 			touchesOIDC = true
 		}
 	}
+
+	// The allowed-domain list applies to every SSO sign-in, so a save of it is
+	// guarded here too: the list the body carries, or the stored one.
+	domains, err := s.adminSvc.ReadAllowedEmailDomains(ctx)
+	if err != nil {
+		return "", err
+	}
+	savesDomains := false
+	if raw, ok := body[admin.KeyAllowedEmailDomains]; ok {
+		var candidate []string
+		if json.Unmarshal(raw, &candidate) == nil {
+			domains, savesDomains = candidate, true
+		}
+	}
+
 	if !touchesSAML(body) && !touchesOIDC {
-		return "", nil
+		if !savesDomains || len(domains) == 0 {
+			return "", nil
+		}
+		// Reachability is the live one: nothing else changes. Only this save's own
+		// answer is wanted here, so the stranding refusal and the exclusion warning
+		// come from one place.
+		admins, err := s.users.ListActiveAdmins(ctx)
+		if err != nil {
+			return "", fmt.Errorf("listing active admins: %w", err)
+		}
+		return domainListGuard(admins, s.samlReachableNow(), s.oidcReachableNow(), domains)
 	}
 
 	c := s.storedSAMLSettings(ctx)
@@ -1283,9 +1308,16 @@ func (s *Server) ssoSettingsWarning(ctx context.Context, body map[string]json.Ra
 		}
 	}
 
-	warning, err := s.refuseIfOrphaning(ctx, samlFieldsLookConfigured(c), oidcFieldsLookConfigured(cfg))
+	warning, err := s.refuseIfOrphaning(ctx, samlFieldsLookConfigured(c), oidcFieldsLookConfigured(cfg), domains)
 	if err != nil {
 		return "", err
+	}
+	if savesDomains && len(domains) > 0 {
+		admins, err := s.users.ListActiveAdmins(ctx)
+		if err != nil {
+			return "", fmt.Errorf("listing active admins: %w", err)
+		}
+		warning = joinWarnings(warning, domainExclusionWarning(user.DomainExcludedAdmins(admins, domains)))
 	}
 	// A metadata URL the body sets must load, as on PUT /admin/saml. Checked
 	// whether or not the merged pair is complete: this route never generates

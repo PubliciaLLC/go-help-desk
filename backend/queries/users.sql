@@ -25,7 +25,7 @@ SELECT * FROM users WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL;
 -- Only for go-help-desk unlock (#497), which must say WHY it refuses a service
 -- account rather than report "no such account" (GetUserByEmail below hides
 -- them on purpose). Returns the display name, which is the OAuth client's.
-SELECT display_name FROM users WHERE email = $1 AND deleted_at IS NULL AND service_account;
+SELECT display_name FROM users WHERE email = lower($1) AND deleted_at IS NULL AND service_account;
 
 -- name: GetUserByEmail :one
 -- This is the lookup behind password login, OIDC adoption by address and
@@ -35,7 +35,11 @@ SELECT display_name FROM users WHERE email = $1 AND deleted_at IS NULL AND servi
 -- tell it from an unknown address. The two subject lookups below carry the
 -- same filter; the database already refuses a service account a subject, so
 -- that one is belt and braces.
-SELECT * FROM users WHERE email = $1 AND deleted_at IS NULL AND NOT service_account;
+--
+-- Addresses ignore case (migration 000090): every row holds its address in lower
+-- case, so the parameter is lowered here and the unique index on users.email
+-- serves the lookup, whatever the caller passes.
+SELECT * FROM users WHERE email = lower($1) AND deleted_at IS NULL AND NOT service_account;
 
 -- name: EmailIsTaken :one
 -- Whether any row holds this address, INCLUDING a deleted one.
@@ -46,7 +50,7 @@ SELECT * FROM users WHERE email = $1 AND deleted_at IS NULL AND NOT service_acco
 -- deleted account's address was accepted, a verification email went out, and
 -- the link failed at the end with "invalid or already used token" — which is
 -- exactly the dead end that check was added to prevent.
-SELECT EXISTS (SELECT 1 FROM users WHERE email = $1);
+SELECT EXISTS (SELECT 1 FROM users WHERE email = lower($1));
 
 -- name: GetUserBySAMLSubject :one
 SELECT * FROM users WHERE saml_subject = $1 AND saml_subject != '' AND deleted_at IS NULL AND NOT service_account;
@@ -480,7 +484,10 @@ WITH admins AS (
     FOR UPDATE
 ), upd AS (
     UPDATE users AS t
-    SET role = sqlc.arg(role), session_epoch = t.session_epoch + 1, updated_at = now()
+    -- domain_exempt = FALSE: only an administrator can be exempt from the
+    -- allowed-domain list (users_domain_exempt_admin_only), and a later
+    -- promotion starts without it. Without this the CHECK would refuse a demotion.
+    SET role = sqlc.arg(role), domain_exempt = FALSE, session_epoch = t.session_epoch + 1, updated_at = now()
     WHERE t.id = sqlc.arg(id)
       AND t.deleted_at IS NULL
       -- Only a change. Here and not only in the handler's earlier read: a
@@ -520,7 +527,7 @@ WITH admins AS (
     -- takes no lock, so the lock order above is unchanged. The statement's
     -- snapshot is what it is, so two role changes racing on one account can
     -- leave this one behind; the entry records what this statement saw.
-    SELECT u.role AS role FROM users u WHERE u.id = sqlc.arg(id)
+    SELECT u.role AS role, u.domain_exempt AS domain_exempt FROM users u WHERE u.id = sqlc.arg(id)
 ), granted AS (
     -- The copy rows that name the account and hold a staff grant: the rows a
     -- crossing of the staff line moves (T4). Counts only.
@@ -531,8 +538,23 @@ SELECT target.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked,
        (SELECT count(*) FROM connections)::bigint AS connections_revoked,
        EXISTS (SELECT 1 FROM upd) AS role_changed,
        (SELECT role FROM prior) AS role_before,
+       (SELECT domain_exempt FROM prior) AS exempt_before,
        (SELECT n FROM granted) AS granted_rows
 FROM target;
+
+-- name: SetDomainExemption :one
+-- Sets the allowed-domain exemption of a live administrator. No row when the
+-- account is not a live administrator or already holds the value: the service
+-- reads the account to say which. No session ends and the epoch does not move:
+-- the list is asked at sign-in. The role test duplicates the CHECK so the
+-- answer is "no row", not a constraint error.
+UPDATE users
+SET domain_exempt = sqlc.arg(exempt), updated_at = now()
+WHERE id = sqlc.arg(id)
+  AND deleted_at IS NULL
+  AND role = 'admin'
+  AND domain_exempt IS DISTINCT FROM sqlc.arg(exempt)
+RETURNING id;
 
 -- name: RevokeAPIKeysOutsideScopes :execrows
 -- Step 2 of SetUserRoleUnlessLastAdmin: the keys of the account that hold a
@@ -643,15 +665,11 @@ WHERE id = $1
 -- disabled or service account is not an account to file for, so the address is
 -- filed as a guest's.
 --
--- Compared ignoring case, as GetUserByEmailAnyState is: only legacy data can
--- hold 'A@x' and 'a@x' side by side, and an older row can be mixed-case, which
--- an exact match would miss (a guest ticket for a person with an account). So
--- more than one row can match, and the order says which: the row whose address
--- is exactly the lower-cased input, then the oldest.
+-- Addresses ignore case: the column is lower case (migration 000090) and the
+-- unique index sees one address, so at most one row matches and nothing needs
+-- to choose between rows.
 SELECT * FROM users
-WHERE lower(email) = lower(sqlc.arg(email)) AND deleted_at IS NULL AND disabled = FALSE AND NOT service_account
-ORDER BY (email = lower(sqlc.arg(email))) DESC, created_at, id
-LIMIT 1;
+WHERE email = lower(sqlc.arg(email)) AND deleted_at IS NULL AND disabled = FALSE AND NOT service_account;
 
 -- name: RestoreUser :exec
 UPDATE users SET deleted_at = NULL, updated_at = now() WHERE id = $1;
@@ -937,7 +955,8 @@ SELECT mfa_failed_attempts, mfa_locked_until FROM users WHERE id = $1;
 --
 -- The conditions are the takeover rule (user.linkRefusal), asked at the write
 -- rather than by the caller, and the same ones LinkLocalUserToSAMLSubject asks:
--- the account still holds this address (ignoring case), is live and enabled,
+-- the account still holds this address (lowered, as every address is stored),
+-- is live and enabled,
 -- is not an administrator or a service account, and holds no subject of either
 -- provider. Adoption hands an account to whoever the identity provider says
 -- owns that address, so every one of them matters. A test runs one table of
@@ -960,7 +979,7 @@ SET oidc_subject = sqlc.arg('oidc_subject'),
     display_name = COALESCE(sqlc.narg('display_name'), display_name),
     updated_at   = now()
 WHERE id = sqlc.arg('id')
-  AND lower(email) = lower(sqlc.arg('email'))
+  AND email = lower(sqlc.arg('email'))
   AND saml_subject = ''
   AND oidc_subject = ''
   AND deleted_at IS NULL
@@ -975,25 +994,10 @@ RETURNING id;
 -- and service accounts; the SAML sign-in has to see them, because which of
 -- the two holds the address decides what happens.
 --
--- Compared ignoring case. The unique index on users.email is case-sensitive,
--- and every write has lower-cased the address only since v1.2.0, so an older
--- row can be 'Legacy@Example.com' and an exact match would miss it and let a
--- second account be made for the same person. Nothing in the schema stops
--- 'A@x' and 'a@x' both existing (only legacy data can: every write
--- lower-cases now), so more than one row can match. The order is the answer
--- to "which one is the holder": a live row over a deleted one; then the row
--- whose address is exactly the lower-cased input, which is the one the unique
--- index sees as holding it; then a row SAML did not create over one it did, so
--- a deleted local account keeps blocking; then the oldest.
-SELECT * FROM users WHERE lower(email) = lower($1)
-ORDER BY (deleted_at IS NULL) DESC, (email = lower($1)) DESC, (saml_subject = '') DESC, created_at, id
-LIMIT 1;
-
--- name: LiveUserHoldsEmail :one
--- Whether a live account holds this address, ignoring case. The unique index
--- only refuses an exact match, so a legacy mixed-case live row would not stop
--- a second live account being made beside it.
-SELECT EXISTS (SELECT 1 FROM users WHERE lower(email) = lower($1) AND deleted_at IS NULL);
+-- Addresses ignore case: every row holds its address in lower case (migration
+-- 000090) and the unique index on users.email covers every row, so at most one
+-- row matches and the lookup uses the index.
+SELECT * FROM users WHERE email = lower($1);
 
 -- name: RelinkSAMLSubject :one
 -- Replaces the SAML subject of an account that was created by SAML, when the
@@ -1014,11 +1018,34 @@ WHERE id = sqlc.arg('id')
   AND NOT service_account
 RETURNING *;
 
+-- name: RelinkSAMLSubjectFrom :one
+-- The relink an administrator with a password confirms with that password
+-- (DESIGN: SAML, step 2). RelinkSAMLSubject with a compare-and-swap on the
+-- subject the account held when the prompt was made, so a prompt that went
+-- stale (the binding was cleared, another browser confirmed first, the account
+-- was disabled or deleted) writes nothing. No other account may hold the new
+-- subject: saml_subject has no unique index, so the statement is what keeps one
+-- NameID to one account. Writes the subject and the name and nothing else.
+UPDATE users
+SET saml_subject = sqlc.arg('saml_subject'),
+    display_name = COALESCE(sqlc.narg('display_name'), display_name),
+    updated_at   = now()
+WHERE users.id = sqlc.arg('id')
+  AND users.saml_subject = sqlc.arg('old_subject')
+  AND saml_subject <> ''
+  AND deleted_at IS NULL
+  AND disabled = FALSE
+  AND NOT service_account
+  AND NOT EXISTS (
+        SELECT 1 FROM users o
+        WHERE o.saml_subject = sqlc.arg('saml_subject') AND o.id <> sqlc.arg('id'))
+RETURNING *;
+
 -- name: LinkLocalUserToSAMLSubject :one
 -- Binds a SAML subject to a live local account at its owner's first SAML
 -- sign-in (DESIGN: SAML -> First sign-in provisioning and account matching,
 -- step 5). The rules are asked at the write, not only by the caller: the
--- account still holds this address (ignoring case), is live, enabled, not an
+-- account still holds this address (lowered, as every address is stored), is live, enabled, not an
 -- administrator, not a service account, and has neither a SAML nor an OIDC
 -- subject. A row that changed in between is not linked on the strength of the
 -- older read. Writes the subject and the name and nothing else: password, MFA,
@@ -1029,7 +1056,7 @@ SET saml_subject = sqlc.arg('saml_subject'),
     display_name = COALESCE(sqlc.narg('display_name'), display_name),
     updated_at   = now()
 WHERE id = sqlc.arg('id')
-  AND lower(email) = lower(sqlc.arg('email'))
+  AND email = lower(sqlc.arg('email'))
   AND saml_subject = ''
   AND oidc_subject = ''
   AND deleted_at IS NULL
@@ -1066,19 +1093,46 @@ RETURNING (old.saml_subject <> '')::boolean AS had_saml, (old.oidc_subject <> ''
 -- included, so a retired row that kept it would stop the person ever signing
 -- in with OIDC again. The row keeps its id, so the tickets, replies and audit
 -- entries that point at it stay on it. Only a deleted row is ever touched.
--- saml_created_only narrows it to rows SAML created (a SAML sign-in recreates
--- those and leaves a deleted local account blocking); an administrator
--- creating an account passes false. Matched ignoring case, like
--- GetUserByEmailAnyState, so legacy rows that differ only in case are all
--- released by one call, and every id comes back so each can be audited.
+-- created_by narrows what an address releases to the rows one provider created
+-- ('saml': a row with a SAML subject, 'oidc': one with an OIDC subject; a SAML
+-- or OIDC sign-in recreates those and leaves a deleted local account
+-- blocking); empty is an administrator creating an account, which frees any.
+-- A deleted row that holds oidc_subject is freed whatever its address is, which
+-- is what makes the same person's sign-in work after their address changed
+-- (an empty subject frees none). The address is lowered, as every stored address
+-- is, and every id comes back so each can be audited.
 UPDATE users
 SET email = 'deleted-' || id::text || '@invalid',
     saml_subject = '',
     oidc_subject = '',
     updated_at = now()
-WHERE lower(email) = lower(sqlc.arg('email'))
-  AND deleted_at IS NOT NULL
-  AND (NOT sqlc.arg('saml_created_only')::boolean OR saml_subject <> '')
+WHERE deleted_at IS NOT NULL
+  AND (
+    (email = lower(sqlc.arg('email'))
+      AND (sqlc.arg('created_by')::text = ''
+        OR (sqlc.arg('created_by')::text = 'saml' AND saml_subject <> '')
+        OR (sqlc.arg('created_by')::text = 'oidc' AND oidc_subject <> '')))
+    OR (sqlc.arg('oidc_subject')::text <> '' AND oidc_subject = sqlc.arg('oidc_subject')::text)
+  )
+RETURNING id;
+
+-- name: ReleaseDeletedOIDCSubject :many
+-- Retires the deleted account that holds an OIDC subject, exactly as
+-- ReleaseDeletedUserEmail retires one found by that subject (address to
+-- 'deleted-<id>@invalid', both subjects cleared), so a live account can take
+-- it: oidc_subject is unique across every row, deleted included, and a person
+-- who signs in again with an address a live local account holds is adopted
+-- into that account rather than recreated. The row keeps its id, so what
+-- points at it stays. Only a deleted row is ever touched; an empty subject
+-- frees none, and every id comes back so each can be audited.
+UPDATE users
+SET email = 'deleted-' || id::text || '@invalid',
+    saml_subject = '',
+    oidc_subject = '',
+    updated_at = now()
+WHERE deleted_at IS NOT NULL
+  AND sqlc.arg('oidc_subject')::text <> ''
+  AND oidc_subject = sqlc.arg('oidc_subject')::text
 RETURNING id;
 
 -- name: EnableMFAIfStillEnrolled :one

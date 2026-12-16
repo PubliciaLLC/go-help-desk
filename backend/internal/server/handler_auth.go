@@ -747,6 +747,12 @@ func (s *Server) handleSAMLSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := s.users.UpsertSAMLUser(r.Context(), nameID, email, displayName, allowedDomains)
+	if errors.Is(err, user.ErrSAMLRelinkNeedsProof) {
+		// An administrator with a password does not move to a new NameID on the
+		// provider's word: nothing was written, and nobody is signed in.
+		s.promptSAMLRelink(w, r, u, nameID, displayName)
+		return
+	}
 	if err != nil {
 		// Every refusal the upsert can make, not just one: a disabled user, a
 		// provider that sent no subject or no email, and the rest answered 500
@@ -813,6 +819,13 @@ func (s *Server) handleSAMLSession(w http.ResponseWriter, r *http.Request) {
 // auth_time, the SAML AuthnInstant), zero if it did not say: it becomes
 // ProvedAt, never later than now (C-02).
 func (s *Server) signInSSO(w http.ResponseWriter, r *http.Request, u user.User, factorProved, passkeyGrade bool, asserted time.Time) (string, error) {
+	// A single sign-on sign-in, SAML or OIDC, drops any SAML relink this
+	// browser had parked. Otherwise a second step that sign-in owes (a
+	// passkey) would rewrite ProvedWith and pass as the local proof the parked
+	// value waits for, without the password ever being typed.
+	held, _ := s.sessions.Get(r, auth.SessionName)
+	delete(held.Values, samlRelinkKey)
+
 	now := time.Now()
 	sd := auth.SessionData{
 		UserID:         u.ID,

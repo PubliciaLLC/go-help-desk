@@ -53,6 +53,7 @@ var RouteCaps = map[string][]Cap{
 	"POST /api/v1/auth/local/mfa/verify":         {AuthSecondFactor},
 	"POST /api/v1/auth/local/passkey/start":      {AuthSecondFactor},
 	"POST /api/v1/auth/local/passkey/finish":     {AuthSecondFactor},
+	"POST /api/v1/auth/saml/relink":              {AuthSAMLRelink},
 	"POST /api/v1/auth/oauth/token":              {AuthOAuthToken},
 	"POST /api/v1/auth/oauth/token#wrong_secret": {AuthOAuthToken},
 
@@ -304,6 +305,7 @@ var RouteCaps = map[string][]Cap{
 	"GET /api/v1/admin/users/{id}/passkeys":                                                    {AdminOtherSession},
 	"DELETE /api/v1/admin/users/{id}/passkeys/{credId}":                                        {AdminUsersWrite},
 	"DELETE /api/v1/admin/users/{id}/sso-binding":                                              {AdminUsersWrite},
+	"PUT /api/v1/admin/users/{id}/domain-exemption":                                            {AdminUsersWrite},
 	"POST /api/v1/admin/users/{id}/password":                                                   {AdminUsersWrite},
 	"GET /api/v1/admin/webhooks":                                                               {AdminWebhooksRead},
 	"GET /api/v1/admin/webhooks/message-fields":                                                {AdminWebhooksRead},

@@ -12,6 +12,8 @@ import (
 	"github.com/golang-migrate/migrate/v4"
 	_ "github.com/golang-migrate/migrate/v4/database/pgx/v5"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 //go:embed migrations/*.sql
@@ -87,6 +89,11 @@ func migrateReport(ctx context.Context, files fs.FS, databaseURL string) (Migrat
 	if from > latest {
 		return Migration{}, fmt.Errorf("database is at schema %d, newer than the %d this build knows: refusing to start on a schema from a newer release", from, latest)
 	}
+	if from < emailLowerCaseVersion && latest >= emailLowerCaseVersion {
+		if err := refuseLiveEmailTwins(ctx, databaseURL); err != nil {
+			return Migration{}, err
+		}
+	}
 	upErr := m.Up()
 	noChange := errors.Is(upErr, migrate.ErrNoChange)
 	if upErr != nil && !noChange {
@@ -105,6 +112,46 @@ func migrateReport(ctx context.Context, files fs.FS, databaseURL string) (Migrat
 		from = to
 	}
 	return Migration{From: from, To: to}, nil
+}
+
+// emailLowerCaseVersion is the migration that makes addresses lower case and
+// unique ignoring case (000090).
+const emailLowerCaseVersion = 90
+
+// liveEmailTwinGroups counts the addresses held by more than one live account
+// (disabled counts as live) in different capitals. It reads only users.email
+// and users.deleted_at, which exist at every schema version. Migration 000090
+// asks the same question in SQL; this runs first so that a refusal leaves the
+// schema at its old version and not dirty.
+const liveEmailTwinGroups = `SELECT count(*) FROM (
+	SELECT 1 FROM users WHERE deleted_at IS NULL
+	GROUP BY lower(email) HAVING count(*) > 1) g`
+
+// refuseLiveEmailTwins stops an upgrade across 000090 when two live accounts
+// hold one address in other capitals, before golang-migrate marks anything:
+// the SQL refusal inside the migration would leave the database dirty, and the
+// operator would have to edit schema_migrations by hand for a problem that is
+// theirs to fix in minutes. Nothing is changed.
+func refuseLiveEmailTwins(ctx context.Context, databaseURL string) error {
+	dsn := strings.Replace(databaseURL, "pgx5://", "postgres://", 1)
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		return fmt.Errorf("checking addresses before migration %d: %w", emailLowerCaseVersion, err)
+	}
+	defer conn.Close(ctx)
+	var n int
+	if err := conn.QueryRow(ctx, liveEmailTwinGroups).Scan(&n); err != nil {
+		// A database with no users table is empty: nothing can be twinned.
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "42P01" {
+			return nil
+		}
+		return fmt.Errorf("checking addresses before migration %d: %w", emailLowerCaseVersion, err)
+	}
+	if n > 0 {
+		return fmt.Errorf("migration 000090: %d email address(es) are held by more than one live account, differing only in capitals. Run \"server email-twins\" to list them, and see \"Email addresses ignore case\" in the 1.3.0 upgrade notes. Nothing was changed.", n)
+	}
+	return nil
 }
 
 // schemaVersion is the version the database is at, 0 when it has none yet.

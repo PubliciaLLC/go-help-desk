@@ -35,29 +35,21 @@ func TestSAMLSignIn_FirstSignInLinksALocalAccount(t *testing.T) {
 	cases := []struct {
 		name   string
 		role   user.Role
-		legacy bool // stored in mixed case, as rows from before v1.2.0 can be
 		sentAs func(addr string) string
 	}{
-		{"staff", user.RoleStaff, false, func(a string) string { return a }},
-		{"user", user.RoleUser, false, func(a string) string { return a }},
-		{"address sent in other capitals and spaces", user.RoleStaff, false,
+		{"staff", user.RoleStaff, func(a string) string { return a }},
+		{"user", user.RoleUser, func(a string) string { return a }},
+		// Covers what "legacy mixed-case stored row" did: the schema refuses a
+		// mixed-case row since migration 000090, so the other capitals are the
+		// provider's.
+		{"address sent in other capitals and spaces", user.RoleStaff,
 			func(a string) string { return "  " + strings.ToUpper(a) + " " }},
-		{"legacy mixed-case stored row", user.RoleStaff, true, func(a string) string { return a }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newSAMLEnv(t)
 			addr := uniqueAddr("link")
-			var local user.User
-			if tc.legacy {
-				id := uuid.New()
-				stored := "Legacy-" + uuid.NewString()[:8] + "@Example.com"
-				e.exec(t, `INSERT INTO users (id, email, display_name, role, password_hash) VALUES ($1, $2, 'Legacy', 'staff', 'x')`, id, stored)
-				local = e.row(t, id)
-				addr = strings.ToLower(stored)
-			} else {
-				local = e.localWithRole(t, addr, tc.role)
-			}
+			local := e.localWithRole(t, addr, tc.role)
 			e.exec(t, `UPDATE users SET mfa_enabled = true WHERE id = $1`, local.ID)
 			before := e.row(t, local.ID)
 			ep := e.epoch(t, local.ID)
@@ -73,9 +65,9 @@ func TestSAMLSignIn_FirstSignInLinksALocalAccount(t *testing.T) {
 			require.Equal(t, before.Role, row.Role)
 			require.Equal(t, before.PasswordHash, row.PasswordHash, "the password stays")
 			require.True(t, row.MFAEnabled, "the authenticator stays")
-			require.Equal(t, before.Email, row.Email, "the stored spelling of the address stays")
+			require.Equal(t, before.Email, row.Email, "the stored address stays")
 			require.Equal(t, ep, e.epoch(t, local.ID), "linking ends no session")
-			require.Equal(t, 1, e.count(t, `SELECT count(*) FROM users WHERE lower(email) = lower($1)`, addr))
+			require.Equal(t, 1, e.count(t, `SELECT count(*) FROM users WHERE email = $1`, addr))
 
 			again, err := e.signIn(subject, tc.sentAs(addr), "Name From The IdP")
 			require.NoError(t, err)
@@ -135,7 +127,7 @@ func TestSAMLSignIn_LocalAccountsThatAreNotLinked(t *testing.T) {
 			require.ErrorIs(t, err, tc.want)
 
 			require.Equal(t, before, e.row(t, id), "a refusal writes nothing")
-			require.Equal(t, 1, e.count(t, `SELECT count(*) FROM users WHERE lower(email) = lower($1)`, addr))
+			require.Equal(t, 1, e.count(t, `SELECT count(*) FROM users WHERE email = $1`, addr))
 			entries, err := e.audit.ListByEntity(e.ctx, "user", id, 50, 0)
 			require.NoError(t, err)
 			require.Nil(t, findAction(entries, "saml_linked"))

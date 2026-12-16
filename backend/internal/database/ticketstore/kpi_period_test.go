@@ -3,6 +3,7 @@ package ticketstore_test
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"testing"
 	"time"
 
@@ -53,7 +54,7 @@ func newKPIFx(t *testing.T) *kpiFx {
 
 	us := userstore.New(q)
 	mkUser := func(name string, role user.Role) user.User {
-		u := user.User{ID: uuid.New(), Email: name + "-" + uuid.NewString()[:8] + "@example.com", DisplayName: name, Role: role,
+		u := user.User{ID: uuid.New(), Email: strings.ToLower(name + "-" + uuid.NewString()[:8] + "@example.com"), DisplayName: name, Role: role,
 			CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
 		require.NoError(t, us.Create(ctx, u))
 		return u

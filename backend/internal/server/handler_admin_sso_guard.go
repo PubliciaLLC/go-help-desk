@@ -56,12 +56,17 @@ import (
 // were driven — see DisableUnlessLastAdmin's own comment — and closing it
 // would need a transaction spanning the users and settings tables, which
 // nothing else in this codebase does today. Revisit if that changes.
-func (s *Server) refuseIfOrphaning(ctx context.Context, samlReachable, oidcReachable bool) (warning string, err error) {
+//
+// domains is the allowed-domain list the decision is made under: a subject is a
+// way in only while the list admits the account (user.StrandedAdmins). The two
+// dedicated PUT endpoints pass the stored list; the PATCH passes the one its body
+// carries, when it carries one.
+func (s *Server) refuseIfOrphaning(ctx context.Context, samlReachable, oidcReachable bool, domains []string) (warning string, err error) {
 	admins, err := s.users.ListActiveAdmins(ctx)
 	if err != nil {
 		return "", fmt.Errorf("listing active admins: %w", err)
 	}
-	stranded := user.StrandedAdmins(admins, samlReachable, oidcReachable)
+	stranded := user.StrandedAdmins(admins, samlReachable, oidcReachable, domains)
 	if len(stranded) == 0 {
 		return "", nil
 	}
@@ -76,6 +81,54 @@ func (s *Server) refuseIfOrphaning(ctx context.Context, samlReachable, oidcReach
 		"This removes the only way to sign in for: %s. Their accounts are untouched, but they will not be able to authenticate until this is reversed or their access is restored another way.",
 		strings.Join(names, ", "),
 	), nil
+}
+
+// domainListGuard is the guard for a non-empty allowed-domain list, at the two
+// doors that can make one bite: saving it, and clearing an administrator's
+// exemption from it (admins is the active administrators as they will be
+// afterwards). The list applies to every SSO sign-in, so it can take single
+// sign-on from a non-exempt administrator.
+//
+// It refuses (user.ErrWouldOrphanInstance, 400) only when no active
+// administrator would be able to sign in afterwards, and otherwise answers a
+// warning naming the administrators the list excludes. An empty list is
+// unrestricted, answers nothing and is never refused. Not atomic with the write,
+// as refuseIfOrphaning is not: the race is accepted for the same reasons, and the
+// way back is `server unlock`.
+func domainListGuard(admins []user.User, samlReachable, oidcReachable bool, domains []string) (string, error) {
+	if len(domains) == 0 {
+		return "", nil
+	}
+	if len(admins) > 0 && len(user.StrandedAdmins(admins, samlReachable, oidcReachable, domains)) == len(admins) {
+		return "", user.ErrWouldOrphanInstance
+	}
+	return domainExclusionWarning(user.DomainExcludedAdmins(admins, domains)), nil
+}
+
+// domainExclusionWarning names the administrators a list takes single sign-on
+// from, and says which of them have no password and so no way in at all. Empty
+// for none.
+func domainExclusionWarning(excluded []user.User) string {
+	if len(excluded) == 0 {
+		return ""
+	}
+	var all, locked []string
+	for _, u := range excluded {
+		all = append(all, u.Email)
+		if u.PasswordHash == "" {
+			locked = append(locked, u.Email)
+		}
+	}
+	msg := "These administrators will no longer be able to sign in through single sign-on, because their address is not on the allowed-domain list and they are not exempt from it: " +
+		strings.Join(all, ", ") + "."
+	switch len(locked) {
+	case 0:
+	case 1:
+		msg += " " + locked[0] + " has no password and will have no way to sign in."
+	default:
+		msg += " " + strings.Join(locked, ", ") + " have no password and will have no way to sign in."
+	}
+	return msg + " Exempt them on their user page (Admin \u2192 Users), or add their domain."
 }
 
 // samlReachableNow reports SAML's live reachability, unaffected by whatever

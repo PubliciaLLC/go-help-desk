@@ -17,7 +17,7 @@ import "slices"
 var searchSpellings = []string{
 	"active", "assignee_group_id", "assignee_user_id", "assignment_id",
 	"category_id", "cert_fingerprint", "cti_path", "cert_not_after", "client_name", "closed_reopen_policy", "connection_reason", "connections_revoked", "credential_replaced",
-	"enabled", "events", "expires_at",
+	"email_release_reason", "enabled", "events", "expires_at",
 	"field_name", "field_type", "filter", "follow_up_of", "follower_user_id", "forced_reopen", "group_name",
 	"host", "icon_background", "icon_sha256", "icon_source_size", "icon_version", "id", "internal", "item_id", "max_length", "message_layouts",
 	"key_linked", "key_revocation_reason", "keys_revoked", "locked_once_resolved", "node_deleted", "on_behalf", "option_value", "os_user", "owner_user_id",
@@ -30,7 +30,7 @@ var searchSpellings = []string{
 	"field_def_id", "value_set",
 	"sessions_ended", "caller_restricted", "caller_ended", "scope", "count", "enrolment_required",
 	"cc_id", "cc_user_id", "cc_added_by", "cc_can_reply", "cc_staff_grant", "cc_access", "cc_user_role", "cc_outside_scope", "cc_removed_by", "merged", "cc_linked_via",
-	"role", "cc_grants_widened", "cc_grants_narrowed",
+	"role", "cc_grants_widened", "cc_grants_narrowed", "domain_exempt", "local_proof",
 }
 
 // SearchableKeys is every Before/After key a free-text search may look inside,
