@@ -110,11 +110,11 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[api-conventions]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[auth-methods-and-scopes]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[error-codes]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
-| [[mcp-tools]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[mcp-tools]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[moc-api]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[oauth-and-well-known]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[route-map]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[webhook-payloads]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[route-map]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
+| [[webhook-payloads]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[accessibility]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[api-client-and-data]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[frontend-architecture]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |

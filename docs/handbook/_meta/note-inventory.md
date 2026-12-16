@@ -144,7 +144,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | api-conventions | 50-api | moc-api | F1 | Haiku | note | draft |
 | error-codes | 50-api | moc-api | F1 | Haiku | note | draft |
 | auth-methods-and-scopes | 50-api | moc-api | F2 | Haiku | note | draft |
-| route-map | 50-api | moc-api | F2 | Haiku | note | stale |
+| route-map | 50-api | moc-api | F2 | Haiku | note | draft |
 | mcp-tools | 50-api | moc-api | F3 | Haiku | note | draft |
 | oauth-and-well-known | 50-api | moc-api | F3 | Haiku | note | draft |
 | webhook-payloads | 50-api | moc-api | F3 | Haiku | note | draft |
