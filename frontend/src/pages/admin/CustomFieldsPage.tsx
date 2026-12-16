@@ -352,8 +352,10 @@ function WhoSeesField({
   return (
     <div role="radiogroup" aria-labelledby={`${id}-label`} className="space-y-1">
       <span id={`${id}-label`} className={LABEL}>Who sees it</span>
-      {choice(false, 'Requester and staff')}
-      {choice(true, 'Staff only')}
+      <div className="flex flex-wrap gap-x-6 gap-y-1">
+        {choice(false, 'Requester and staff')}
+        {choice(true, 'Staff only')}
+      </div>
       <p id={`${id}-hint`} className="text-xs text-fg-faint">
         Requesters and people copied never see a staff-only field or its value, on the page, the API or an assistant.
         Guests are never offered it.
