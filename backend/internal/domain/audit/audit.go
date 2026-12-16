@@ -287,6 +287,11 @@ var shownKeys = map[string]bool{
 	"sessionsended": true, "callerrestricted": true,
 	"callerended": true, "scope": true, "count": true, "enrolmentrequired": true,
 	"osuser": true, "host": true, "source": true,
+	// What the console's email-twins commands write (rename, retire): that an
+	// address changed (a flag; the address itself is never written) and how many
+	// open tickets went back to the queue (a count). Its "actor" key is a fixed
+	// phrase, not an id, a count or a flag, and stays hidden.
+	"emailchanged": true, "ticketsunassigned": true,
 	// A role change (user.role_changed): the role before and after, a fixed
 	// vocabulary, and how many copy rows on tickets changed their tier with it
 	// (counts only; no address is written).
