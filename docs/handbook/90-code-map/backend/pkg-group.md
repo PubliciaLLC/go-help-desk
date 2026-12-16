@@ -99,7 +99,8 @@ The package owns staff groups: a named set of members, the category and type sco
 - `backend/internal/domain/group/validation_test.go`: `TestGroupService_BlankNameIsErrValidation`, `TestGroupService_NULInNameOrDescriptionIsErrValidation`.
 - `backend/internal/domain/group/audit_test.go`: `TestGroupActiveChangeEntry`, `TestGroupDeletedEntry`.
 - `backend/internal/domain/group/staff_scope_test.go`: `TestService_StaffScope_FallsBackToPerGroupReads`, `TestService_StaffScope_UsesTheStoreWhenItCanAnswerInOneStatement`, `TestService_StaffScope_AFaultIsAnError`.
-- `backend/internal/database/groupstore/mailable_members_test.go`: `TestListMailableMembers_LeavesOutWhoCannotBeMailed` (Postgres). `groupstore_names_test.go`: `TestGroupStore_GroupNames`. `groupstore_active_test.go`: `TestGroupStore_EveryReadCarriesActive`. `handler_admin_clienterrors_groups_test.go`: `TestAdminGroups_ClientErrors` (duplicate name, through the handler).
+- `backend/internal/database/groupstore/mailable_members_test.go`: `TestListMailableMembers_LeavesOutWhoCannotBeMailed` (Postgres). `groupstore_names_test.go`: `TestGroupStore_GroupNames`. `groupstore_active_test.go`: `TestGroupStore_EveryReadCarriesActive`.
+- `backend/internal/server/handler_admin_clienterrors_groups_test.go`: `TestAdminGroups_ClientErrors` (duplicate name, through the handler).
 - `backend/internal/database/group_archive_test.go`, `group_delete_test.go` and `group_archived_pick_test.go` (Postgres): the archive, delete and routing rules (Rules 4, 10 and 11).
 - `backend/internal/database/fkmapping_test.go`: `TestGroupStore_ForeignKeyViolations` (Postgres).
 
