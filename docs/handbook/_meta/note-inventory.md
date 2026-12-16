@@ -194,9 +194,9 @@ Review records are not kept in the repository; the pull request body holds them 
 | pkg-siteicon | 90-code-map/backend | moc-code-map | J4 | Haiku | package | draft |
 | pkg-sla | 90-code-map/backend | moc-code-map | J4 | Haiku | package | draft |
 | pkg-tag | 90-code-map/backend | moc-code-map | J5 | Haiku | package | draft |
-| pkg-ticket | 90-code-map/backend | moc-code-map | J5 | Haiku | package | stale |
+| pkg-ticket | 90-code-map/backend | moc-code-map | J5 | Haiku | package | draft |
 | pkg-user | 90-code-map/backend | moc-code-map | J5 | Haiku | package | draft |
-| pkg-viewer | 90-code-map/backend | moc-code-map | J5 | Haiku | package | stale |
+| pkg-viewer | 90-code-map/backend | moc-code-map | J5 | Haiku | package | draft |
 | pkg-webauthn | 90-code-map/backend | moc-code-map | J5 | Haiku | package | draft |
 | pkg-antivirus | 90-code-map/backend | moc-code-map | J6 | Haiku | package | draft |
 | pkg-apierr | 90-code-map/backend | moc-code-map | J6 | Haiku | package | draft |
