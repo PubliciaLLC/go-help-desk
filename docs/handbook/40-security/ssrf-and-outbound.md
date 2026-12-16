@@ -4,13 +4,15 @@ type: note
 area: security
 owner_area: security
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/internal/safehttp/**
   - backend/internal/server/notify/webhook.go
   - backend/internal/reputation/client.go
   - backend/internal/domain/auth/saml.go
+  - backend/internal/domain/auth/idpfetch.go
+  - backend/internal/server/handler_admin_sso_guard.go
   - backend/internal/domain/auth/oidc.go
   - backend/internal/updatecheck/updatecheck.go
   - backend/internal/antivirus/antivirus.go
@@ -132,14 +134,28 @@ connections ([[secrets-and-crypto]]).
 
 ### Outbound clients that are not address-guarded
 
-10. The SAML metadata fetch is not address-guarded, by decision: a self-hosted
-    identity provider on a private network is normal. When metadata XML is stored
-    (`saml_metadata_xml`), the URL is ignored and nothing is fetched. A fetch is bounded
-    by a 15-second timeout and a 4 MiB body cap (4,194,304 bytes; one byte more fails the
-    load), treats an answer of `400` or above as a failure, and the save routes tell
-    the administrator only "SAML config saved, but the identity provider metadata could
-    not be loaded. Check the metadata URL and the server log.", never the fetch error.
-    (src: backend/internal/domain/auth/saml.go#NewSAMLMiddleware) (src: backend/internal/domain/auth/saml.go#fetchIdPMetadata) (src: backend/internal/domain/auth/saml.go#metadataFetchTimeout) (src: backend/internal/domain/auth/saml.go#maxMetadataBytes) (src: backend/internal/server/handler_admin_sso.go#Server.handleSaveSAMLConfig) (src: backend/internal/server/handler_admin_sso.go#Server.reloadSSOAfterSettings) (spec: DESIGN.md, section "Other protections") (spec: DESIGN.md, section "Small items") (test: backend/internal/server/handler_admin_saml_spcert_test.go#TestSaveSAMLConfig_MetadataFailureIsNotEchoed)
+10. Every document the server fetches from an identity provider (SAML metadata, OIDC
+    discovery, the OIDC key set and the OIDC token exchange) goes through one client
+    (`idpClient`), and none of them is address-guarded, by decision: a self-hosted
+    identity provider on a private network is normal. The client uses the caller's TLS
+    roots, applies a timeout, caps every response body, and never lets an `https` start
+    URL redirect to anything but `https` (rule 11). The exposure is bounded by the
+    timeout, the cap, and by not echoing a fetch error back to the caller: the handlers
+    answer with fixed sentences. When metadata XML is stored (`saml_metadata_xml`), the
+    URL is ignored and nothing is fetched. The SAML fetch is bounded by a 15-second
+    timeout and a 4 MiB body cap (4,194,304 bytes; one byte more fails the load), treats
+    an answer of `400` or above as a failure, and checks the signing certificates of what
+    it parsed. A metadata URL a save sets must load: `PUT /api/v1/admin/saml` answers
+    `400 invalid_saml_metadata` and `PATCH /api/v1/admin/settings` answers `400
+    bad_request`, both with the fixed sentence "metadata_url could not be loaded as
+    identity provider metadata, so nothing was saved. Check the URL and the server log.
+    For an identity provider whose certificate comes from a private CA, paste the
+    metadata XML instead." (the field name is `saml_metadata_url` on the settings door),
+    before anything is stored or generated; the fetch error goes to the log only. A save
+    that does not set the URL, and the hourly refresh, can still find the stored
+    metadata unloadable: the save then answers `200` with only the warning "SAML config
+    saved, but the identity provider metadata could not be loaded. Check the metadata URL
+    and the server log.", never the fetch error. (src: backend/internal/domain/auth/idpfetch.go#idpClient) (src: backend/internal/domain/auth/saml.go#NewSAMLMiddleware) (src: backend/internal/domain/auth/saml.go#LoadIdPMetadataURL) (src: backend/internal/domain/auth/saml.go#fetchIdPMetadata) (src: backend/internal/domain/auth/saml.go#metadataFetchTimeout) (src: backend/internal/domain/auth/saml.go#maxMetadataBytes) (src: backend/internal/server/handler_admin_sso_guard.go#Server.metadataURLLoadRefusal) (src: backend/internal/server/handler_admin_sso.go#Server.handleSaveSAMLConfig) (src: backend/internal/server/handler_admin_sso.go#Server.reloadSSOAfterSettings) (spec: DESIGN.md, section "Other protections") (spec: DESIGN.md, section "Small items") (test: backend/internal/server/handler_admin_saml_spcert_test.go#TestSaveSAMLConfig_MetadataFailureIsNotEchoed) (test: backend/internal/server/handler_admin_saml_load_refusal_test.go#TestSaveSAMLConfig_RefusesAMetadataURLThatCannotBeLoaded)
 11. A metadata URL that a request sets must be `https`: `PUT /api/v1/admin/saml` refuses
     any other `metadata_url` with `400 invalid_url`, and `PATCH /api/v1/admin/settings`
     refuses any other `saml_metadata_url` with `400 bad_request`, both before anything is
@@ -150,21 +166,37 @@ connections ([[secrets-and-crypto]]).
     settings differ from the ones the running middleware was built from; those loads
     follow its redirects with Go's default policy, and the `http_url` security warning
     asks for `https`. On every load, an `https` URL refuses a redirect away from `https`
-    or past 10 redirects, so an `https` URL that redirects to `http` is not loaded. A
+    or past 10 redirects (`idpClient`), so an `https` URL that redirects to `http` is not loaded. A
     load that fails commits nothing: at start-up, and whenever no SAML middleware is
     running, SAML stays off until an administrator changes the URL; a server that
     already runs a SAML middleware keeps the one it has, built from the earlier
     settings (`buildSAMLMiddleware` returns `commit` false, and the save, the settings
     `PATCH` and `RefreshSAML` leave the running middleware alone). The unattended re-read of
     unchanged settings (the other branch of `RefreshSAML`) refuses an `http` URL without
-    fetching it. (src: backend/internal/server/handler_admin_sso_guard.go#metadataURLRefusal) (src: backend/internal/server/handler_admin_settings.go#Server.ssoSettingsWarning) (src: backend/internal/domain/auth/saml.go#SAMLConfig.HTTPSOnly) (src: backend/internal/domain/auth/saml.go#fetchIdPMetadata) (src: backend/internal/server/server.go#Server.InitSAML) (src: backend/internal/server/server.go#Server.RefreshSAML) (src: backend/internal/server/server.go#Server.reloadSAMLLocked) (src: backend/internal/server/server.go#Server.buildSAMLMiddleware) (spec: DESIGN.md, section "Other protections") (doc: docs/upgrade-notes-1.3.0.md, section "SAML: the identity provider's metadata URL must be https (From 1.2)") (test: backend/internal/server/handler_admin_saml_https_test.go#TestSaveSAMLConfig_RefusesAMetadataURLThatIsNotHTTPS) (test: backend/internal/server/handler_admin_saml_https_test.go#TestPatchSettings_RefusesASAMLMetadataURLThatIsNotHTTPS) (test: backend/internal/server/handler_admin_saml_https_test.go#TestSAMLSave_AStoredHTTPURLIsNotJudgedAgain) (test: backend/internal/server/handler_admin_saml_redirect_test.go#TestInitSAML_AStoredHTTPSURLThatRedirectsToHTTPIsRefused) (test: backend/internal/server/handler_admin_saml_redirect_test.go#TestSaveSAMLConfig_AnHTTPSURLThatRedirectsToHTTPIsNotFollowed) (test: backend/internal/server/handler_admin_saml_redirect_test.go#TestRefreshSAML_ARetryWithNothingLoadedRefusesARedirectToHTTP) (test: backend/internal/server/handler_saml_refresh_rules_test.go#TestRefreshSAML_DoesNothingForAnHTTPURLAndSaysWhy)
-12. OIDC discovery, the key set fetch and the token exchange are not address-guarded,
-    for the same reason, and each is bounded by 15 seconds. Discovery and the key set
-    read at most 1 MiB (1,048,576 bytes; one byte more is the error "OIDC response is
-    larger than 1 MiB"); the token exchange's response is read by `golang.org/x/oauth2`,
-    which stops at 1 MiB. The save routes tell the administrator only "OIDC config
-    saved, but the identity provider could not be reached. Check the issuer URL and the
-    server log.", never the error. (src: backend/internal/domain/auth/oidc.go#NewOIDCProvider) (src: backend/internal/domain/auth/oidc.go#OIDCProvider.Exchange) (src: backend/internal/domain/auth/oidc.go#oidcFetchTimeout) (src: backend/internal/domain/auth/oidc.go#oidcMaxResponseBytes) (src: backend/internal/server/handler_admin_sso.go#Server.handleSaveOIDCConfig) (spec: DESIGN.md, section "Small items") (test: backend/internal/domain/auth/oidc_test.go#TestNewOIDCProvider_RefusesAnOversizeDiscoveryDocument) (test: backend/internal/domain/auth/oidc_test.go#TestVerifyIDToken_RefusesAnOversizeKeySet) (test: backend/internal/domain/auth/oidc_exchange_timeout_test.go#TestExchange_DefaultsToTheDocumentedTimeout) (test: backend/internal/server/handler_admin_sso_guard_test.go#TestSaveOIDCConfig_DiscoveryFailureIsNotEchoed)
+    fetching it. (src: backend/internal/server/handler_admin_sso_guard.go#metadataURLRefusal) (src: backend/internal/domain/auth/idpfetch.go#idpClient) (src: backend/internal/server/handler_admin_settings.go#Server.ssoSettingsWarning) (src: backend/internal/domain/auth/saml.go#SAMLConfig.HTTPSOnly) (src: backend/internal/domain/auth/saml.go#fetchIdPMetadata) (src: backend/internal/server/server.go#Server.InitSAML) (src: backend/internal/server/server.go#Server.RefreshSAML) (src: backend/internal/server/server.go#Server.reloadSAMLLocked) (src: backend/internal/server/server.go#Server.buildSAMLMiddleware) (spec: DESIGN.md, section "Other protections") (doc: docs/upgrade-notes-1.3.0.md, section "SAML: the identity provider's metadata URL must be https (From 1.2)") (test: backend/internal/server/handler_admin_saml_https_test.go#TestSaveSAMLConfig_RefusesAMetadataURLThatIsNotHTTPS) (test: backend/internal/server/handler_admin_saml_https_test.go#TestPatchSettings_RefusesASAMLMetadataURLThatIsNotHTTPS) (test: backend/internal/server/handler_admin_saml_https_test.go#TestSAMLSave_AStoredHTTPURLIsNotJudgedAgain) (test: backend/internal/server/handler_admin_saml_redirect_test.go#TestInitSAML_AStoredHTTPSURLThatRedirectsToHTTPIsRefused) (test: backend/internal/server/handler_admin_saml_redirect_test.go#TestSaveSAMLConfig_AnHTTPSURLThatRedirectsToHTTPIsNotFollowed) (test: backend/internal/server/handler_admin_saml_redirect_test.go#TestRefreshSAML_ARetryWithNothingLoadedRefusesARedirectToHTTP) (test: backend/internal/server/handler_saml_refresh_rules_test.go#TestRefreshSAML_DoesNothingForAnHTTPURLAndSaysWhy)
+12. OIDC discovery, the key set fetch and the token exchange use the same client
+    (rule 10) and are each bounded by 15 seconds. Each response is read up to 1 MiB
+    (1,048,576 bytes; one byte more is the error "the response is larger than 1 MiB");
+    the token exchange's own library also stops at 1 MiB. An `https` issuer is never
+    redirected to `http` by any of the three, and when its discovery document names an
+    `authorization_endpoint`, `token_endpoint` or `jwks_uri` that is not `https`, the
+    provider is not loaded (the client secret and the sign-in code go only to an `https`
+    token endpoint). An issuer that is not `https` is a stored 1.2 value: it keeps loading
+    with the endpoints its own document names, and the security warnings say so. An
+    issuer a save sets must be `https` (no loopback exception): `400 invalid_url` from
+    `PUT /api/v1/admin/oidc`, and the same code from `PATCH /api/v1/admin/settings`;
+    blank (switching it off) and the issuer already stored are not judged. An enabled
+    configuration that does not load is refused, `400 invalid_oidc_config` on both
+    doors, with the fixed sentence "issuer_url could not be loaded as an OpenID Connect
+    provider, so nothing was saved. Check the issuer URL, that its discovery document
+    names https endpoints, and the server log. For a provider whose certificate comes
+    from a private CA, add that CA to the server's trust store (SSL_CERT_FILE)." (the
+    field name is `oidc_issuer_url` on the settings door); nothing is stored and the
+    running provider is left alone, and the fetch error goes to the log only. Switching
+    OIDC off needs no discovery. When OIDC is enabled and complete but the provider
+    loaded is not the saved one (it was down at start, or another replica saved), the
+    hourly sweep loads the saved settings, backing off 0, 1, 3, then 7 sweeps after
+    each failure. (src: backend/internal/domain/auth/idpfetch.go#idpClient) (src: backend/internal/domain/auth/oidc.go#NewOIDCProvider) (src: backend/internal/domain/auth/oidc.go#OIDCProvider.Exchange) (src: backend/internal/domain/auth/oidc.go#oidcFetchTimeout) (src: backend/internal/domain/auth/oidc.go#oidcMaxResponseBytes) (src: backend/internal/server/handler_admin_sso_guard.go#oidcIssuerRefusal) (src: backend/internal/server/handler_admin_sso_guard.go#oidcLoadRefusalMessage) (src: backend/internal/server/handler_admin_sso.go#Server.handleSaveOIDCConfig) (src: backend/internal/server/server.go#Server.RefreshOIDC) (spec: DESIGN.md, section "Small items") (test: backend/internal/domain/auth/oidc_test.go#TestNewOIDCProvider_RefusesAnOversizeDiscoveryDocument) (test: backend/internal/domain/auth/oidc_fetch_test.go#TestNewOIDCProvider_RefusesEndpointsThatAreNotHTTPSOnAnHTTPSIssuer) (test: backend/internal/domain/auth/oidc_fetch_test.go#TestNewOIDCProvider_DoesNotFollowAnHTTPSToHTTPRedirect) (test: backend/internal/domain/auth/oidc_test.go#TestVerifyIDToken_RefusesAnOversizeKeySet) (test: backend/internal/domain/auth/oidc_exchange_timeout_test.go#TestExchange_DefaultsToTheDocumentedTimeout) (test: backend/internal/server/handler_admin_sso_guard_test.go#TestSaveOIDCConfig_DiscoveryFailureIsNotEchoed)
 13. Reputation lookups go only to each provider's fixed `https` base URL (VirusTotal,
     MetaDefender, PolySwarm, CIRCL hashlookup); the override `WithBaseURL` is for tests
     and no production caller passes it. The client has a 15-second timeout (3 seconds
@@ -173,16 +205,18 @@ connections ([[secrets-and-crypto]]).
     no credential header), and reads at most 1 MiB. (src: backend/internal/reputation/client.go#newClient) (src: backend/internal/reputation/client.go#WithBaseURL) (src: backend/internal/reputation/client.go#maxBody) (src: backend/internal/reputation/circl.go#clTimeout) (test: backend/internal/reputation/redirect_test.go#TestProviders_DoNotFollowARedirect)
 14. The update check, when an administrator turns it on, calls one fixed GitHub URL
     with a 10-second timeout and reads at most 1 MiB. It follows redirects with Go's
-    default policy. (The OIDC clients and the SAML client for an `http` URL also follow
-    redirects with that policy; the webhook and reputation clients refuse them.)
+    default policy. (The SAML and OIDC clients follow redirects only for a stored `http` URL, with that
+    policy; an `https` one refuses a redirect to `http`, and the webhook and reputation
+    clients refuse every redirect.)
     (src: backend/internal/updatecheck/updatecheck.go#ReleasesURL) (src: backend/internal/updatecheck/updatecheck.go#DefaultTimeout) (src: backend/internal/updatecheck/updatecheck.go#New)
 15. The virus scanner is dialled at `unix://<path>` or `tcp://<host>:<port>` from the
     `attachment_scan_address` setting, or `CLAMAV_ADDR` when the setting is empty; the
     save checks only the address's shape (`400 invalid_scanner_address`), not where it
-    points. The setting is a step-up key. The dialer treats any address that does not start
+    points. A saved address that cannot be read is an error, not "no address": the upload is
+    refused `500 internal_error` instead of being stored unscanned. The setting is a step-up key. The dialer treats any address that does not start
     `unix://` as TCP, which matters for a `CLAMAV_ADDR` that the save-time shape check
     never saw. The dial has a 5-second timeout, a ping a 5-second deadline, and a scan a
-    deadline of one minute per 25 MiB, never less than one minute. (src: backend/internal/server/server.go#Server.scanner) (src: backend/internal/server/handler_admin_settings.go#validScannerAddr) (src: backend/internal/antivirus/antivirus.go#Scanner.dial) (src: backend/internal/antivirus/antivirus.go#New) (src: backend/internal/antivirus/antivirus.go#scanTimeoutFor) (test: backend/internal/server/handler_attachments_scan_test.go#TestSettings_RefuseAnInvalidScanPolicyAndAddress) (test: backend/internal/server/handler_attachments_scan_test.go#TestUpload_TheSavedAddressWinsOverTheEnvironment)
+    deadline of one minute per 25 MiB, never less than one minute. (src: backend/internal/server/server.go#Server.scanner) (src: backend/internal/domain/admin/service.go#Service.ReadAttachmentScanAddress) (src: backend/internal/server/handler_admin_settings.go#validScannerAddr) (src: backend/internal/antivirus/antivirus.go#Scanner.dial) (src: backend/internal/antivirus/antivirus.go#New) (src: backend/internal/antivirus/antivirus.go#scanTimeoutFor) (test: backend/internal/server/handler_attachments_scan_test.go#TestSettings_RefuseAnInvalidScanPolicyAndAddress) (test: backend/internal/server/handler_attachments_scan_test.go#TestUpload_TheSavedAddressWinsOverTheEnvironment)
     The reply is read up to clamd's NUL terminator. A reply cut off before the terminator,
     or a read that fails after some of it arrived, is `Unavailable` and never `Clean`, and
     a ping is alive only on a terminated `PONG`; the attachment policy decides what
@@ -238,6 +272,10 @@ connections ([[secrets-and-crypto]]).
    configuration unchanged. (test: backend/internal/server/handler_admin_saml_https_test.go#TestSaveSAMLConfig_RefusesAMetadataURLThatIsNotHTTPS)
 8. A webhook `url` of `http://localhost:9200/hook` on `PATCH`: `400 invalid_url`, the
    stored URL unchanged. (test: backend/internal/server/handler_webhook_url_test.go#TestWebhookUpdate_ChecksTheTargetAddressAsCreateDoes)
+9. A SAML or OIDC save whose provider cannot be loaded: `400` with a fixed sentence, nothing stored, the running provider left alone (rules 10 and 12). (test: backend/internal/server/handler_admin_saml_load_refusal_test.go#TestSaveSAMLConfig_RefusesAMetadataURLThatCannotBeLoaded) (test: backend/internal/server/sso_oidc_fetch_test.go#TestPatchSettings_RefusesAnOIDCSaveThatCannotBeLoaded)
+10. A 1.2 install with an `http` OIDC issuer: it keeps loading, and a save that does not set the issuer is accepted; a save that sets another `http` issuer, enabled or not, is `400 invalid_url`. (test: backend/internal/server/sso_oidc_fetch_test.go#TestSaveOIDCConfig_AStoredHTTPIssuerIsNotJudgedAgain)
+11. An `https` OIDC issuer that redirects to `http`: the redirect is not followed and the provider does not load. (test: backend/internal/server/sso_oidc_fetch_test.go#TestInitOIDC_DoesNotFollowAnHTTPSToHTTPRedirect)
+12. An OIDC provider that stays down: the sweep backs off between tries instead of fetching every hour, and a successful load forgets the backoff. (test: backend/internal/server/sso_oidc_fetch_test.go#TestOIDCSweep_BacksOffWhileTheProviderStaysDown) (test: backend/internal/server/sso_oidc_fetch_test.go#TestOIDCSweep_ASuccessfulLoadForgetsTheBackoff)
 
 ## Flows
 
