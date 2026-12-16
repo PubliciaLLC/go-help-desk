@@ -144,3 +144,54 @@ func TestComposeEnvDefaults(t *testing.T) {
 			tc.varName, tc.expectedValue, value.(string))
 	}
 }
+
+// composeDefaultTag is the image tag Compose pulls when GHD_VERSION is unset.
+//
+// It is the beta tag, not the GA tag, on purpose: while 1.3.0 is a pre-release
+// the release workflow publishes only ghcr.io/publiciallc/go-help-desk:1.3.0-beta
+// (a pre-release tag never moves :latest and publishes no major.minor tag), so
+// a default of 1.3.0 would make a clean `docker compose up -d` fail to pull.
+//
+// GA FLIP: when v1.3.0 is tagged, change this constant, the three
+// ${GHD_VERSION:-...} defaults in docker/docker-compose.yml and
+// docker/docker-compose.build.yml, and the GHD_VERSION example in
+// docker/.env.example to the GA tag together. This test then fails until all
+// of them agree, which is the point.
+const composeDefaultTag = "1.3.0-beta"
+
+// TestComposeDefaultImageTag pins the GHD_VERSION default on every line that
+// restates it, and checks that .env.example's example agrees.
+func TestComposeDefaultImageTag(t *testing.T) {
+	const prefix = "ghcr.io/publiciallc/go-help-desk:${GHD_VERSION:-"
+	want := prefix + composeDefaultTag + "}"
+
+	cases := []struct {
+		file  string
+		lines int
+	}{
+		{"../../../docker/docker-compose.yml", 2},
+		{"../../../docker/docker-compose.build.yml", 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.file, func(t *testing.T) {
+			b, err := os.ReadFile(tc.file)
+			require.NoError(t, err)
+			found := 0
+			for _, line := range strings.Split(string(b), "\n") {
+				if !strings.Contains(line, prefix) {
+					continue
+				}
+				found++
+				require.Contains(t, line, want,
+					"%s: the GHD_VERSION default is not %q. If v1.3.0 is being tagged this is the GA flip: "+
+						"change composeDefaultTag and every default together.", tc.file, composeDefaultTag)
+			}
+			require.Equal(t, tc.lines, found, "%s: expected %d image lines using the GHD_VERSION default", tc.file, tc.lines)
+		})
+	}
+
+	b, err := os.ReadFile("../../../docker/.env.example")
+	require.NoError(t, err)
+	require.Contains(t, string(b), "\n#GHD_VERSION="+composeDefaultTag+"\n",
+		"docker/.env.example must show the same default as the Compose files")
+}

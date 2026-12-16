@@ -85,7 +85,7 @@ services:
     # Children are changed before the directory itself, so a run that is
     # interrupted is not mistaken for a finished one on the next start. `-h`
     # changes a symlink itself, never what it points at.
-    image: ghcr.io/publiciallc/go-help-desk:${GHD_VERSION:-1.3.0}
+    image: ghcr.io/publiciallc/go-help-desk:${GHD_VERSION:-1.3.0-beta}
     user: root
     entrypoint:
       - sh
@@ -125,7 +125,7 @@ services:
     #     docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
     #
     # That needs Docker's buildx plugin. See docker-compose.build.yml.
-    image: ghcr.io/publiciallc/go-help-desk:${GHD_VERSION:-1.3.0}
+    image: ghcr.io/publiciallc/go-help-desk:${GHD_VERSION:-1.3.0-beta}
     restart: unless-stopped
     depends_on:
       db:
