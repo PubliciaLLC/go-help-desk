@@ -261,7 +261,7 @@ fails: the password sign-in (`saml_enabled` before the password check, then the 
 requirements), the SSO sign-ins (`allowed_email_domains` and the role's passkey requirement; the OIDC callback
 also `saml_enabled`), the signup request (`allowed_email_domains`), signup verification (the MFA and passkey
 requirements of the `user` role), the TOTP cleanup step (the passkey requirement), removing your own passkey
-(the MFA and passkey requirements) and `POST /me/reauth` (`saml_enabled`). A read that fails (a store error)
+(the MFA and passkey requirements) `POST /me/reauth` and your own `PATCH /me/password` (`saml_enabled`). A read that fails (a store error)
 refuses the decision: these answer `500 internal_error`, the OIDC callback redirects to
 `/login?error=internal_error` instead, and the reads come before any session is written. A failed
 `saml_enabled` read before the password check is not counted as a failed sign-in. The error names the
@@ -273,13 +273,13 @@ value that does not parse reads as it always has: a switch reads off (`readFlag`
 (`readList`). An empty `allowed_email_domains` is no domain restriction on an SSO sign-in, and on the signup
 request it leaves the decision to `open_registration_enabled`. (src: backend/internal/domain/admin/service.go#Service.readFlag) (src: backend/internal/domain/admin/service.go#Service.readList) (src: backend/internal/server/handler_auth.go#Server.handleLocalLogin) (src: backend/internal/server/handler_auth.go#Server.handleSAMLSession) (src: backend/internal/server/handler_auth.go#Server.signInSSO) (src: backend/internal/server/handler_oidc.go#Server.handleOIDCCallback) (src: backend/internal/server/handler_signup.go#Server.handleSignup) (src: backend/internal/server/handler_signup.go#Server.handleVerifyEmail) (src: backend/internal/server/handler_reauth.go#Server.handleReauth) (src: backend/internal/server/handler_proof_convert.go#Server.convertCopies) (src: backend/internal/domain/registration/service.go#isEmailDomainAllowed) (spec: DESIGN.md, section "Other protections")
 
-Other readers read a failure as off or empty. Those that only display a setting: the providers list, the
+Other readers read a failure as off or empty. Those only display a setting: the providers list, the
 signup status, the security warnings and the methods `GET /me` offers for re-authentication
-(`SAMLEnabled`, `AllowedEmailDomains`). Two decide something, each in the narrower direction or the
-older one: the signup request reads `open_registration_enabled` with `OpenRegistrationEnabled`, so a failed
-read is "closed"; and the own password change (`PATCH /me/password`) decides whether the password it just
-checked counts as a fresh proof with `SAMLEnabled`, so a failed read treats SAML as off and counts it.
-(src: backend/internal/domain/admin/service.go#Service.SAMLEnabled) (src: backend/internal/domain/admin/service.go#Service.OpenRegistrationEnabled) (src: backend/internal/server/handler_me.go#Server.handleChangePassword)
+(`SAMLEnabled`, `AllowedEmailDomains`). One decides something, in the narrower direction: the signup
+request reads `open_registration_enabled` with `OpenRegistrationEnabled`, so a failed read is "closed".
+The own password change (`PATCH /me/password`) reads `saml_enabled` with `ReadSAMLEnabled`, before the current
+password is checked, to decide whether the password it just checked counts as a fresh proof: a failed read is
+`500 internal_error` and changes nothing. (src: backend/internal/domain/admin/service.go#Service.SAMLEnabled) (src: backend/internal/domain/admin/service.go#Service.OpenRegistrationEnabled) (src: backend/internal/server/handler_me.go#Server.handleChangePassword) (test: backend/internal/server/signin_policy_fault_test.go#TestChangePassword_AnUnreadableSAMLSwitchIs500AndChangesNothing)
 
 Environment: `BASE_URL` (origin, cookie `Secure`, every link), `SESSION_SECRET`, `JWT_SECRET`
 (if unset, shorter than 32 bytes, or one of the published example values, which the server discards with a
