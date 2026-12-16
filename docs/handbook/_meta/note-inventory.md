@@ -117,9 +117,9 @@ Review records are not kept in the repository; the pull request body holds them 
 | oauth-clients-and-service-users | 30-features/machine | moc-features | D21 | Haiku | chapter | draft |
 | mcp-server | 30-features/machine | moc-features | D22 | Haiku | chapter | stale |
 | mcp-connections | 30-features/machine | moc-features | D23 | Haiku (Opus outline) | chapter | draft |
-| viewer-layer | 30-features/authz | moc-features | D24 | Opus | chapter | stale |
-| capability-table | 30-features/authz | moc-features | D24 | Opus | chapter | stale |
-| parity-matrix | 30-features/authz | moc-features | D25 | Haiku | chapter | stale |
+| viewer-layer | 30-features/authz | moc-features | D24 | Opus | chapter | draft |
+| capability-table | 30-features/authz | moc-features | D24 | Opus | chapter | draft |
+| parity-matrix | 30-features/authz | moc-features | D25 | Haiku | chapter | draft |
 | rate-limits | 30-features/platform | moc-features | D25 | Haiku | chapter | draft |
 | audit | 30-features/platform | moc-features | D26 | Haiku | chapter | draft |
 | settings | 30-features/platform | moc-features | D27 | Haiku | chapter | draft |
