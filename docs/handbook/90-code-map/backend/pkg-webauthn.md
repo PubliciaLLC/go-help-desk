@@ -156,7 +156,7 @@ The package writes no audit entries and no log lines. The refused sign-in is log
 - [ ] C9 related ADRs: [[adr-0010-fresh-proof-for-credentials]]
 - [ ] C10 open questions flagged
 - [ ] C11 the ceremony rules, the expiry, and the clone refusal are stated here
-- [ ] A rebuild uses a WebAuthn library, binds to the base URL, refuses a counter that did not advance, and never returns a usable credential with a clone error.
+- [ ] A rebuild uses a WebAuthn library, binds to the base URL, refuses a counter that did not advance, and never uses the credential returned with a clone error.
 
 ## Open questions
 
