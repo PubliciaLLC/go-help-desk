@@ -281,7 +281,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/domain/notification/staff.go` | [[followers-and-activity]] |
 | `backend/internal/domain/notification/webhook_filter.go` | [[webhooks]] |
 | `backend/internal/domain/passwordreset/**` | [[local-auth-and-passwords]], [[pkg-passwordreset]] |
-| `backend/internal/domain/passwordreset/service.go` | [[adr-0005-account-audit-best-effort]], [[adr-0008-secrets-stored-as-hashes]], [[data-identity-and-sessions]], [[layering-and-dependencies]], [[transactions-and-atomic]] |
+| `backend/internal/domain/passwordreset/service.go` | [[adr-0005-account-audit-best-effort]], [[adr-0008-secrets-stored-as-hashes]], [[data-identity-and-sessions]], [[layering-and-dependencies]], [[notifications-and-email]], [[transactions-and-atomic]] |
 | `backend/internal/domain/plugin/**` | [[data-instance-and-misc]], [[pkg-plugin]], [[plugins-stub]], [[product-and-scope]] |
 | `backend/internal/domain/registration/**` | [[pkg-registration]], [[self-service-signup]] |
 | `backend/internal/domain/registration/service.go` | [[adr-0008-secrets-stored-as-hashes]], [[data-identity-and-sessions]] |
@@ -306,7 +306,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/domain/ticket/followers.go` | [[data-tickets]], [[followers-and-activity]] |
 | `backend/internal/domain/ticket/followers_test.go` | [[followers-and-activity]] |
 | `backend/internal/domain/ticket/guesttoken.go` | [[adr-0008-secrets-stored-as-hashes]], [[copy-recipients]], [[data-instance-and-misc]], [[guest-access]], [[notifications-and-email]], [[ticket-lifecycle]] |
-| `backend/internal/domain/ticket/idempotency.go` | [[data-tickets]], [[mcp-server]], [[ticket-lifecycle]], [[ticket-submission-by-role]], [[viewer-layer]] |
+| `backend/internal/domain/ticket/idempotency.go` | [[data-tickets]], [[mcp-server]], [[notifications-and-email]], [[ticket-lifecycle]], [[ticket-submission-by-role]], [[viewer-layer]] |
 | `backend/internal/domain/ticket/list_result.go` | [[ticket-list-views-and-filters]], [[ticket-search]] |
 | `backend/internal/domain/ticket/reply_match.go` | [[ticket-search]] |
 | `backend/internal/domain/ticket/reply_rules.go` | [[adr-0013-viewer-layer]], [[copy-recipients]], [[ticket-model-and-statuses]], [[viewer-layer]] |
@@ -360,11 +360,11 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/server/*.go` | [[pkg-server]] |
 | `backend/internal/server/attachment_storage.go` | [[attachment-upload-and-storage]] |
 | `backend/internal/server/audit_names.go` | [[audit]], [[followers-and-activity]], [[groups-and-scope]] |
-| `backend/internal/server/cc_mail.go` | [[copy-recipients]], [[notifications-and-email]] |
+| `backend/internal/server/cc_mail.go` | [[copy-recipients]], [[notifications-and-email]], [[rate-limits]] |
 | `backend/internal/server/cleanup_gate.go` | [[accepted-risks]], [[authn-overview]], [[copy-recipients]], [[request-lifecycle]], [[sessions-and-jwt]], [[threat-model]] |
 | `backend/internal/server/connections.go` | [[error-codes]], [[errors-and-envelope]], [[mcp-connections]], [[oauth-and-well-known]], [[rate-limits]], [[setup-and-first-run]] |
 | `backend/internal/server/credentials_audit.go` | [[audit]], [[data-credentials]], [[data-notifications]], [[oauth-clients-and-service-users]], [[webhooks]] |
-| `backend/internal/server/doors.go` | [[adr-0013-viewer-layer]], [[copy-recipients]], [[cti-classification]], [[cti-linked-groups]], [[errors-and-envelope]], [[follow-ups-and-linked-tickets]], [[groups-and-scope]], [[mcp-server]], [[requester-view-and-visibility]], [[threat-model]], [[ticket-lifecycle]], [[ticket-list-views-and-filters]], [[ticket-submission-by-role]], [[viewer-layer]] |
+| `backend/internal/server/doors.go` | [[adr-0013-viewer-layer]], [[copy-recipients]], [[cti-classification]], [[cti-linked-groups]], [[errors-and-envelope]], [[follow-ups-and-linked-tickets]], [[groups-and-scope]], [[mcp-server]], [[rate-limits]], [[requester-view-and-visibility]], [[threat-model]], [[ticket-lifecycle]], [[ticket-list-views-and-filters]], [[ticket-submission-by-role]], [[viewer-layer]] |
 | `backend/internal/server/error_shape_test.go` | [[route-map]] |
 | `backend/internal/server/handler_*.go` | [[error-codes]] |
 | `backend/internal/server/handler_admin_audit.go` | [[api-conventions]], [[audit]], [[requester-view-and-visibility]], [[transactions-and-atomic]] |
