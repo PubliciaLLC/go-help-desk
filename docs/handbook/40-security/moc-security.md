@@ -24,6 +24,7 @@ Every note below is listed in [[note-inventory]], which gives each note's status
 - [[headers-and-csp]]: Security headers, CSP, and the CSP end-to-end proof.
 - [[xss-and-content]]: Markdown sanitising, download-only attachments, untrusted MCP text.
 - [[ssrf-and-outbound]]: safehttp, webhook targets, reputation and IdP fetches.
+- [[idp-outbound-fetch]]: The one client for SAML metadata, OIDC discovery, the key set and the token response: 15 seconds, 4 MiB and 1 MiB caps, no https-to-http redirect, https at save with no loopback exception, a save that does not load is refused, the hourly retry and the OIDC backoff, the SAMLart refusal and what stays unbounded.
 - [[secrets-and-crypto]]: JWT_SECRET, SESSION_SECRET, instance secrets, bcrypt cost and rehash, token hashing.
 
 ## Related DESIGN.md sections

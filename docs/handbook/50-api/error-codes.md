@@ -38,6 +38,8 @@ In: every code written by the `Error` helper (src: backend/internal/server/respo
 
 Out: the envelope, the status conventions, the decoder's refusals and the plain-text exceptions ([[errors-and-envelope]]); MCP tool errors, which are sentences inside a `200` and carry no code ([[mcp-server]]); webhook delivery error classes, which are history values and not answers ([[webhooks]]); the `/login?error=` codes that the SAML and OIDC callbacks redirect with (for example `saml_required`, `domain_not_allowed` and `account_link_refused`), which are redirect query values and not envelope codes, written by `loginRefused` and described in [[saml]] and [[oidc]] (src: backend/internal/server/handler_oidc.go#Server.handleOIDCCallback) (src: backend/internal/server/sso_signin.go#ssoRefusalCode) (src: backend/internal/server/sso_signin.go#loginRefused).
 
+See also [[sso-shared-signin]] for the account-link rule, refusal codes and re-authentication check that SAML and OIDC share; [[saml-admin-relink]] for the administrator relink of a new SAML NameID; [[allowed-email-domains]] for the allowed email domain list and the administrator exemption; [[sso-mfa-profiles]] for how single sign-on authentication claims are read as a second factor; [[webhook-message-layouts]] for the per-event message layouts of Slack, Teams and Discord webhooks; [[idp-outbound-fetch]] for the outbound fetch of identity-provider documents; [[login-error-codes]] for the codes carried on the login page address; [[idempotency-key]] for the Idempotency-Key header on ticket create and reply.
+
 ## Concepts
 
 - **Envelope code**: the `code` of `{"error":{"code","message"}}`. Stable; a client may branch on it. (src: backend/internal/apierr/apierr.go#Write)

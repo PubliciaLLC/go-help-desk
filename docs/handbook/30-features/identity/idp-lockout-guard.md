@@ -35,6 +35,8 @@ In: the stranding rule and its three outcomes (refuse, warn, say nothing); the f
 
 Out: the SSO protocols ([[saml]], [[oidc]]); the statements that change a user ([[users-and-user-management]]); the console command `unlock`, which is the way back in for a locked-out administrator ([[local-auth-and-passwords]]); fresh proof ([[fresh-proof-reauth]]). The passkey self-lockout check for `passkey_required_roles` lives in the same file as the settings guard and is covered briefly here (rule 26); [[passkey-required-roles]] owns it.
 
+See also [[sso-shared-signin]] for the account-link rule, refusal codes and re-authentication check that SAML and OIDC share; [[allowed-email-domains]] for the allowed email domain list and the administrator exemption; [[idp-outbound-fetch]] for the outbound fetch of identity-provider documents.
+
 ## Concepts
 
 - **Stranded administrator**: an active administrator (role `admin`, not disabled, not deleted) who would have no way to sign in once the SSO reachability changes. See [[glossary#SSO]].

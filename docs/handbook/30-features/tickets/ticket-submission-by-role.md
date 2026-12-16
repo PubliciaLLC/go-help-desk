@@ -47,6 +47,8 @@ In: the create routes (REST, guest, MCP), the create door and its rules, the fie
 
 Out: how a ticket moves after creation ([[ticket-lifecycle]]); follow-up tickets from a closed one ([[follow-ups-and-linked-tickets]]); the text format of replies ([[text-formatting]]); uploading attachments after creation ([[attachment-upload-and-storage]]); guest link issue and the track page ([[guest-access]]); what each person may see afterwards ([[requester-view-and-visibility]]); the capability cells ([[capability-table]]).
 
+See also [[email-case]] for how email addresses are stored and compared ignoring case; [[idempotency-key]] for the Idempotency-Key header on ticket create and reply.
+
 ## Concepts
 
 - **Create door.** The one function that files a ticket for REST and MCP. It is `Server.CreateTicket`, which calls `ticket.ShapeCreate` first (src: backend/internal/server/doors.go#Server.CreateTicket).

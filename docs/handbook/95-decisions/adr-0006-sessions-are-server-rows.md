@@ -31,6 +31,8 @@ A browser signs in to the help desk and then sends a cookie on every request. Th
 
 The first commit that makes sessions stored rows is f80295b1 (#106). The database table is created in migration `000020` (`000020_sessions.up.sql`). (src: backend/internal/database/migrations/000020_sessions.up.sql:1)
 
+See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID.
+
 ## Decision
 
 The browser holds an HttpOnly cookie whose value is a signed, opaque session id. The session itself is a row in the `sessions` table. The database computes the expiry from the lifetime the server sends, so the expiry does not depend on the application host's clock. (src: backend/internal/database/sessionstore/sessionstore.go#Store.Save)

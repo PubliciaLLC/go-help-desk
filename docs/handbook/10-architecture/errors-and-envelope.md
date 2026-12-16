@@ -59,6 +59,8 @@ what ([[capability-table]], [[parity-matrix]]); rate-limit budgets ([[rate-limit
 transaction reports its commit ([[transactions-and-atomic]]); the copy-recipient rules behind
 the copy refusals ([[copy-recipients]]); the order of the middleware ([[request-lifecycle]]).
 
+See also [[idempotency-key]] for the Idempotency-Key header on ticket create and reply; [[copy-reach]] for what a copy recipient sees at each copy reach; [[custom-field-rules]] for the staff-only, locked-once-resolved and required-to-resolve field rules.
+
 ## Concepts
 
 - **Envelope**: `{"error":{"code":"...","message":"..."}}` served as `application/json`.

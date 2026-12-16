@@ -57,6 +57,8 @@ operator commands are in [[runtime-and-processes]] and [[cli-subcommands]]. The
 transaction runner that the SLA sweep and auto-close write through is in
 [[transactions-and-atomic]].
 
+See also [[idp-outbound-fetch]] for the outbound fetch of identity-provider documents; [[idempotency-key]] for the Idempotency-Key header on ticket create and reply; [[custom-field-rules]] for the staff-only, locked-once-resolved and required-to-resolve field rules.
+
 ## Concepts
 
 - **Scheduler context** (`sweepCtx`): the context every job runs under. It is the process's

@@ -50,6 +50,8 @@ Out: webhook delivery, signing, retries and payloads ([[webhooks]],
 ([[update-check]]); mail ([[notifications-and-email]]); secrets used on these
 connections ([[secrets-and-crypto]]).
 
+See also [[sso-shared-signin]] for the account-link rule, refusal codes and re-authentication check that SAML and OIDC share; [[idp-outbound-fetch]] for the outbound fetch of identity-provider documents.
+
 ## Concepts
 
 - [[glossary#SSRF guard]]: the dialer in `safehttp` that refuses internal addresses.

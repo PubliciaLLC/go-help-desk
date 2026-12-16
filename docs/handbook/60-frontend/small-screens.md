@@ -50,6 +50,8 @@ The help desk is built to be used on a phone by two people: a staff member triag
 In: the breakpoint, the drawer and the top bar, the touch-target classes, the ticket list and detail layouts below the breakpoint, the server warnings bar at phone width, the after-upgrade wizard and the guest ticket page at phone width, the 320-pixel and 390-pixel checks, and the phone screenshots.
 Out: the sidebar's contents and the Admin menu's remembered state ([[fe-components]]); the settings pages' own phone layout beyond the rules in "Phone layout" ([[settings-shell-and-drafts]]); the ticket list's filters and views ([[ticket-list-views-and-filters]]); the accessibility checks ([[accessibility]]); what copy recipients are and may do ([[copy-recipients]]); the theme switch's behaviour ([[theme-and-no-flash]]).
 
+See also [[admin-hubs]] for the admin hub links and tab bar.
+
 ## Concepts
 
 - **Medium breakpoint (`md`)**: the width at which the permanent sidebar appears. The CSS uses Tailwind's `md:` variant, which is `48rem`: 768 px when the browser's default font size is 16 px. Two places read the width in script, and they write it differently: the shell as `(min-width: 48rem)` and the ticket list as `(min-width: 768px)`. See [[glossary]].

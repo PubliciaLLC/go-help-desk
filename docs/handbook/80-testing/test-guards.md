@@ -46,6 +46,8 @@ is in [[ci-pipelines]].
 In: the PR test guard workflow and its script; the self-test of the guard; the gofmt job; the `go mod tidy` step; the database guard `dbenv` and the CI steps that set `TEST_DATABASE_OPTIONAL`; the shard check and its self-test; the tag-fetch step that lets the version test run; the release-time checks (`scripts/image-tags-test.sh`, the advisory placeholder step).
 Out: the test suites themselves ([[testing-strategy]], [[backend-integration-tests]], [[parity-harness]], [[frontend-unit-tests]], [[end-to-end-and-csp-tests]]); the full CI job list and the other self-tests ([[ci-pipelines]]); the tag scheme and the publish steps ([[release-process]]); the site workflow ([[website-and-openapi-sync]]).
 
+See also [[pkg-attempt]] for the attempt package that holds the counted-attempt outcome type.
+
 ## Concepts
 
 - Blocking finding: a guard result that fails the job. A warning prints and does not fail it.

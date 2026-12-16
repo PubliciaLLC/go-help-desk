@@ -23,6 +23,8 @@ This folder holds the administrator's pages: users and their detail pages, group
 
 The router (`frontend/src/router.tsx`) and the route guards are described in [[fe-pages]] and [[routing-and-guards]]. The settings draft, the shell and the leave guard are described in full in [[settings-shell-and-drafts]]. This note is the map of what is in the folder, and it is the one place that lists each settings section and the keys it edits.
 
+See also [[webhook-message-layouts]] for the per-event message layouts of Slack, Teams and Discord webhooks; [[admin-hubs]] for the admin hub links and tab bar; [[custom-field-rules]] for the staff-only, locked-once-resolved and required-to-resolve field rules.
+
 ## Counts
 
 Recomputed with `find` and `grep` at the pinned sha. Nothing was run.

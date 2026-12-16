@@ -25,6 +25,8 @@ This package is a fixed-window attempt counter. A `Limiter` permits a number of 
 
 It does not own the database. The `Store` is an interface, and the implementation is `internal/database/ratelimitstore`, which is wired in `cmd/server` (`cmd/server/main.go`, `ratelimitstore.New(q)`).
 
+See also [[pkg-attempt]] for the attempt package that holds the counted-attempt outcome type.
+
 ## Imports
 
 - Used: the standard library (`context`, `fmt`, `sync`, `time`) and one internal package, `internal/domain/attempt`, which declares the type `Taken` (the outcome of an attempt). The domain names what it reads and the limiter fills it, so the domain does not import this package. (src: backend/internal/ratelimit/ratelimit.go#Taken) (src: backend/internal/domain/attempt/attempt.go#Taken)

@@ -81,6 +81,8 @@ Out: which event a change raises and how the worker splits or fans out rows ([[e
 webhook body formats ([[webhook-payloads]]); the mail wording ([[email-templates]]); the settings that
 turn mail on ([[settings-keys]]).
 
+See also [[webhook-message-layouts]] for the per-event message layouts of Slack, Teams and Discord webhooks.
+
 ## Concepts
 
 - **Channel**: a named consumer of outbox rows. The channels are `email`, `webhook` and `verification`.

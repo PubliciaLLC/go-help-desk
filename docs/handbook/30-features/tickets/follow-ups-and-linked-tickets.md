@@ -59,6 +59,8 @@ Out:
 - The guest link and its tokens: [[guest-access]].
 - Event delivery: [[events-and-outbox]].
 
+See also [[copy-reach]] for what a copy recipient sees at each copy reach; [[custom-field-rules]] for the staff-only, locked-once-resolved and required-to-resolve field rules.
+
 ## Concepts
 
 - **Follow-up**: [[glossary#Follow-up]]. A new ticket linked as the child of a Closed ticket.

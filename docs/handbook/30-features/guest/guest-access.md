@@ -69,6 +69,8 @@ Out, with the note that holds the detail:
 - The viewer and the capability cells: [[viewer-layer]], [[capability-table]].
 - The rate-limit store itself: [[rate-limits]].
 
+See also [[email-case]] for how email addresses are stored and compared ignoring case; [[idempotency-key]] for the Idempotency-Key header on ticket create and reply; [[copy-reach]] for what a copy recipient sees at each copy reach.
+
 ## Concepts
 
 - **Guest**: a person with no account who holds a link to one ticket. See [[glossary#Guest]].

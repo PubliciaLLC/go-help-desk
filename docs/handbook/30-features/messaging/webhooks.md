@@ -68,6 +68,8 @@ address rules shared with SAML and OIDC ([[ssrf-and-outbound]]); the API keys th
 ([[notifications-and-email]]); copy recipients, whose mail never reaches a webhook
 ([[copy-recipients]]).
 
+See also [[webhook-message-layouts]] for the per-event message layouts of Slack, Teams and Discord webhooks.
+
 ## Concepts
 
 - **Hook**: one row of `webhook_configs`, one subscription. See [[glossary#Webhook]].

@@ -25,6 +25,8 @@ aliases: [ADR-0003, Atomic takes audit store]
 
 A composite ticket operation writes several tables: the ticket row, its status history and its audit entry. Before #86 those were independent statements. The history and audit writes discarded their errors, so a failure part way through left the database half-applied, and the audit trail could lose entries with no trace. (src: backend/internal/domain/ticket/store.go#Atomic)
 
+See also [[idempotency-key]] for the Idempotency-Key header on ticket create and reply.
+
 ## Decision
 
 The ticket domain runs each composite change in one transaction through `ticket.Atomic`. Its `InTx` callback receives a ticket `Store`, an `audit.Store` bound to the same transaction, and the change's notification collector. Atomicity has to span the ticket store and the audit store, because an audit entry committed apart from the change it describes is not an audit trail. (src: backend/internal/domain/ticket/store.go#Atomic)

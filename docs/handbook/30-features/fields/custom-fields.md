@@ -40,6 +40,8 @@ In: field definitions (type, options, retired options, order, active flag, own m
 
 Out: ticket creation as a whole ([[ticket-submission-by-role]]), the public guest form and the guest link ([[guest-access]]), the classification tree itself ([[cti-classification]]), the audit view ([[audit]]), the table layout ([[data-custom-fields]]) and the follow-up flow ([[follow-ups-and-linked-tickets]]). Copy recipients (the people copied on a ticket, [[copy-recipients]]) are covered only where a rule changes for them (Rules 46 and 54).
 
+See also [[custom-field-rules]] for the staff-only, locked-once-resolved and required-to-resolve field rules.
+
 ## Concepts
 
 - **Field definition**: one row in `custom_field_defs`, global, with a unique name. Never hard-deleted (Rule 12).
