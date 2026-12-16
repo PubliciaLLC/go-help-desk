@@ -191,7 +191,7 @@ one whose issuer was later deleted (src: backend/internal/database/migrations/00
      key (S-14) (src: backend/internal/middleware/auth.go#RequireResourceUnlessOwnKey)
      (src: backend/internal/server/routes.go#Server.adminRouter). The administrator router has already
      refused a staff member's key by role, so in practice only an administrator's key is exempt. An OAuth
-     client has no key id and is always asked for the scope. A machine credential may revoke only the key
+     client has no key id and is always asked for the scope, but the role check refuses it `403 forbidden` first. A machine credential may revoke only the key
      it authenticated with: with the scope, any other id answers `404 not_found`; without it, another id
      answers `403 insufficient_scope` and learns nothing about other keys. A session is not bound by
      either rule. The carve-out is the DELETE alone: listing keys still needs `credentials:read`. Audit

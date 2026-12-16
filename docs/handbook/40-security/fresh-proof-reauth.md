@@ -152,7 +152,7 @@ See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID
     `RequireResource` group, an administrator's key without that resource's scope gets
     `403 insufficient_scope`. On the other seven (`POST /connect/approve`, the five `/me` factor
     routes and `POST /me/api-keys`) an API key and an OAuth client token both get
-    `403 session_required`. A connection token reaches no `/api` route and gets the
+    `403 session_required`. A connection token is accepted on no `/api` route and gets the
     answer a request with no credential gets (`401`). The cited key test uses an
     administrator's key with every scope. (src: backend/internal/middleware/reauth.go#RequireRecentAuth) (src: backend/internal/server/routes.go#Server.adminRouter) (src: backend/internal/middleware/auth.go#RequireRole) (test: backend/internal/server/route_rules_test.go#TestRoutes_AlwaysAskRoutesTellAKeyItNeedsASession) (test: backend/internal/server/handler_apikey_keys_cannot_make_keys_test.go#TestAdminCreateAPIKey_NoMachineCredentialCanCreateAnyKey) (test: backend/internal/server/mcp_connection_test.go#TestConnectionToken_RefusedOnEveryAPIRoute)
 
@@ -409,7 +409,7 @@ their own entries; see [[audit]].
 - [ ] C9 [[adr-0010-fresh-proof-for-credentials]] linked
 - [ ] C10 open questions flagged
 - [ ] C11 windows, setters, routes and refusal codes stated here
-- [ ] A rebuild answers: a 16-minute-old proof gets `403 reauth_required`; an administrator's key gets `403 session_required`; enrolment does not refresh the proof; `?reauth=1` with a stale provider time is refused and the session kept
+- [ ] A rebuild answers: a 16-minute-old proof gets `403 reauth_required`; an administrator's key that holds the route's scope gets `403 session_required` (one without it gets `403 insufficient_scope`); enrolment does not refresh the proof; `?reauth=1` with a stale provider time is refused and the session kept
 
 ## Open questions
 

@@ -164,7 +164,7 @@ The package writes no events and no audit rows. The upload handler logs a warnin
 
 - The package keeps "could not scan" apart from "clean" in its type (`Verdict`), so a failed scan cannot read as a pass. (src: backend/internal/antivirus/antivirus.go#Verdict)
 - The refusal under `required` does not repeat the internal reason to the caller (Rule 15). (test: backend/internal/server/handler_attachments_scan_test.go#TestUpload_IsRefusedWhenItCannotBeScanned)
-- A PATCH of `attachment_scan_address` or `attachment_scan_policy` with an API key that still holds the legacy `settings:write` scope is refused with status 403 and code `session_required` (a key without it gets `insufficient_scope`, an OAuth client `forbidden`), so a machine credential cannot disable scanning or repoint it. (test: backend/internal/server/handler_attachments_scan_test.go#TestSettings_ScannerKeysRequireASession)
+- A PATCH of `attachment_scan_address` or `attachment_scan_policy` with an API key stored with the legacy `settings:write` scope is refused with status 403 and code `session_required` (an administrator's key without it gets `insufficient_scope`; a staff member's key and an OAuth client get `forbidden`), so a machine credential cannot disable scanning or repoint it. (test: backend/internal/server/handler_attachments_scan_test.go#TestSettings_ScannerKeysRequireASession)
 - The package reads the reply up to the NUL terminator, so a split reply cannot be taken for Clean, and a reply cut short by a read error is Unavailable (Rule 5).
 
 ## Tests that pin it

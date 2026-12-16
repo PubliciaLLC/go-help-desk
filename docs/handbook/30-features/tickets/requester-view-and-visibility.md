@@ -175,7 +175,7 @@ A list call takes a different route through the same rules. The list door parses
 
 | Method | Path | OpenAPI operationId | Who may call (capability row and cell) |
 |---|---|---|---|
-| GET | `/api/v1/tickets` | `listTickets` | Capability `list.own` for a requester, who gets their own tickets (Rules 18, 19, 26), and, as far as their copy reaches (Rule 35), the tickets they are copied on through `relation`, from a browser session only: an API key or OAuth client that sends `relation=cc` or `all` is refused 403 `session_required`. Queue capabilities (`list.queues`, `list.available`, `list.all`) are for staff. |
+| GET | `/api/v1/tickets` | `listTickets` | Capability `list.own` for a requester, who gets their own tickets (Rules 18, 19, 26), and, as far as their copy reaches (Rule 35), the tickets they are copied on through `relation`, from a browser session only: a requester's OAuth client (a requester owns no API key) that sends `relation=cc` or `all` is refused 403 `session_required`. Queue capabilities (`list.queues`, `list.available`, `list.all`) are for staff. |
 | GET | `/api/v1/tickets/{id}` | `getTicket` | Capability `ticket.read`, through the access gate. A requester gets own tickets and copied tickets; anything else is the 404 (Rule 23). |
 | GET | `/api/v1/tickets/{id}/replies` | `listReplies` | Behind the access gate; the `ticket.read` cell applies. A requester gets public replies only (Rule 11). |
 | GET | `/api/v1/tickets/{id}/attachments` | `listAttachments` | Capability `ticket.attachments.read`. A requester gets own or copied tickets, with the keys in Rule 13. |
