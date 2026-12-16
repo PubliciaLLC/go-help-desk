@@ -237,7 +237,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/domain/notification/changes.go` | [[adr-0024-one-event-transactional-outbox]], [[webhook-payloads]] |
 | `backend/internal/domain/notification/channels.go` | [[adr-0025-consumer-is-a-channel-row]], [[data-notifications]], [[webhook-payloads]], [[webhooks]] |
 | `backend/internal/domain/notification/codec.go` | [[data-notifications]], [[webhooks]] |
-| `backend/internal/domain/notification/message_layout.go` | [[webhooks]] |
+| `backend/internal/domain/notification/message_layout.go` | [[text-formatting]], [[webhooks]] |
 | `backend/internal/domain/notification/notification.go` | [[adr-0024-one-event-transactional-outbox]], [[copy-recipients]], [[webhook-payloads]] |
 | `backend/internal/domain/notification/staff.go` | [[followers-and-activity]] |
 | `backend/internal/domain/notification/webhook_filter.go` | [[webhooks]] |
@@ -318,7 +318,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/safehttp/safehttp.go` | [[accepted-risks]], [[adr-0027-outbound-address-checks]], [[system-context]], [[threat-model]], [[webhooks]] |
 | `backend/internal/server/*.go` | [[pkg-server]] |
 | `backend/internal/server/attachment_storage.go` | [[attachment-upload-and-storage]] |
-| `backend/internal/server/audit_names.go` | [[audit]] |
+| `backend/internal/server/audit_names.go` | [[audit]], [[followers-and-activity]] |
 | `backend/internal/server/cc_mail.go` | [[copy-recipients]], [[notifications-and-email]] |
 | `backend/internal/server/cleanup_gate.go` | [[accepted-risks]], [[authn-overview]], [[copy-recipients]], [[request-lifecycle]], [[sessions-and-jwt]], [[threat-model]] |
 | `backend/internal/server/connections.go` | [[error-codes]], [[errors-and-envelope]], [[mcp-connections]], [[oauth-and-well-known]], [[rate-limits]], [[setup-and-first-run]] |
@@ -383,12 +383,12 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/server/notify/format.go` | [[text-formatting]], [[webhook-payloads]], [[webhooks]], [[xss-and-content]] |
 | `backend/internal/server/notify/format_discord.go` | [[text-formatting]], [[webhook-payloads]], [[xss-and-content]] |
 | `backend/internal/server/notify/format_jira.go` | [[webhook-payloads]] |
-| `backend/internal/server/notify/format_slack.go` | [[webhook-payloads]], [[xss-and-content]] |
+| `backend/internal/server/notify/format_slack.go` | [[text-formatting]], [[webhook-payloads]], [[xss-and-content]] |
 | `backend/internal/server/notify/format_teams.go` | [[text-formatting]], [[webhook-payloads]] |
 | `backend/internal/server/notify/golden_test.go` | [[rebuild-acceptance]] |
 | `backend/internal/server/notify/html_joined.go` | [[data-notifications]], [[email-templates]] |
 | `backend/internal/server/notify/html_validate.go` | [[data-notifications]], [[email-templates]] |
-| `backend/internal/server/notify/layout.go` | [[webhooks]] |
+| `backend/internal/server/notify/layout.go` | [[text-formatting]], [[webhooks]] |
 | `backend/internal/server/notify/outbox.go` | [[adr-0024-one-event-transactional-outbox]], [[background-jobs]], [[data-notifications]], [[events-and-outbox]], [[notifications-and-email]], [[runtime-and-processes]], [[self-service-signup]], [[webhooks]] |
 | `backend/internal/server/notify/split.go` | [[adr-0024-one-event-transactional-outbox]], [[copy-recipients]], [[data-notifications]], [[events-and-outbox]], [[notifications-and-email]] |
 | `backend/internal/server/notify/staff.go` | [[copy-recipients]], [[followers-and-activity]], [[notifications-and-email]] |

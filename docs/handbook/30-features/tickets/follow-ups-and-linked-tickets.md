@@ -3,8 +3,8 @@ title: Follow-ups and linked tickets
 type: chapter
 area: features
 owner_area: backend
-status: stale
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+status: draft
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/ticket/service.go
@@ -32,8 +32,6 @@ openapi_tags:
 aliases: [follow-up, linked tickets, ticket links, parent child, duplicate of]
 ---
 
-
-> [!warning] Stale: `Viewer.TicketCCEnabled` was replaced by `Viewer.CopyReach`; the copy-switch wording describes the earlier field. Change: the copy-access-honours-guest-position fix (branch fix/copy-access-honours-guest-cc-off). Re-check against the code before relying on it.
 
 # Follow-ups and linked tickets
 
@@ -105,7 +103,7 @@ The `ticket_links` table, with its unique key and its foreign keys, is described
 19. The original ticket is not written by a follow-up. It stays Closed, its replies and history are unchanged, and a guest's link tokens are not touched. (src: backend/internal/domain/ticket/service.go#Service.create) (test: backend/internal/domain/ticket/followup_test.go#TestCreateFollowUp_LeavesTheOriginalUntouched)
 20. The follow-up and its link are written in one transaction. A failed link write rolls back the new ticket. (src: backend/internal/domain/ticket/service.go#Service.create) (test: backend/internal/domain/ticket/followup_requester_test.go#TestRequesterFollowUp_AFailedLinkRollsTheTicketBack)
 21. A follow-up's custom field values are copied after the follow-up commits, by a hook the server wires. The copy runs on a context detached from the request, so a client that disconnects does not stop it. It is not atomic with the follow-up. A failed copy is logged and the follow-up stands without its values. (src: backend/internal/domain/ticket/service.go#Service.carryValues) (src: backend/internal/domain/ticket/service.go#Service.SetFollowUpValueCopier) (test: backend/internal/domain/ticket/followup_values_test.go#TestFollowUp_TheCopyOutlivesTheRequest)
-22. A requester's follow-up copies only the custom field values that the new-ticket form shows (`visible_on_new`). A staff follow-up copies every value whose field resolves on the new classification. The copy hook tells the custom field service which of the two applies. (src: backend/internal/domain/customfield/service.go#Service.CopyValues) (test: backend/internal/domain/customfield/service_copy_test.go#TestCopyValues_ARequesterCarriesOnlyWhatTheFormShows) (test: backend/internal/domain/customfield/service_copy_test.go#TestCopyValues_StaffCarryEveryFieldThatResolves) (test: backend/internal/domain/ticket/followup_values_test.go#TestFollowUp_RequesterFollowUpsAskAsARequester)
+22. A requester's follow-up copies only the custom field values that the new-ticket form shows (`visible_on_new`) and that are not on a staff-only field (#603): a staff-only value never reaches a requester's new ticket. A staff follow-up copies every value whose field resolves on the new classification, staff-only fields included. The copy hook tells the custom field service which of the two applies. (src: backend/internal/domain/customfield/service.go#Service.CopyValues) (test: backend/internal/domain/customfield/service_copy_test.go#TestCopyValues_ARequesterCarriesOnlyWhatTheFormShows) (test: backend/internal/domain/customfield/service_copy_test.go#TestCopyValues_StaffCarryEveryFieldThatResolves) (test: backend/internal/domain/customfield/service_staffonly_test.go#TestCopyValues_StaffOnly) (test: backend/internal/domain/ticket/followup_values_test.go#TestFollowUp_RequesterFollowUpsAskAsARequester)
 23. A refused follow-up copies no custom field values. (test: backend/internal/domain/ticket/followup_values_test.go#TestFollowUp_NoCopyWhenTheFollowUpIsRefused)
 24. The follow-up's created event carries a `FollowUp` flag. The flag selects the follow-up mail template. (src: backend/internal/domain/notification/notification.go#Event) (test: backend/internal/server/handler_followup_limits_test.go#TestGuestFollowUp_TheCreatedEventSaysItIsAFollowUp)
 25. A follow-up is available in each reopen policy mode: the unset value (read as `off`), `admin` and `staff_admin`. (test: backend/internal/domain/ticket/followup_requester_test.go#TestRequesterFollowUp_IsAvailableInEveryPolicyMode)
@@ -141,7 +139,7 @@ The `ticket_links` table, with its unique key and its foreign keys, is described
 46. A link written after the migration is `follow_up` false unless the follow-up action writes it. (test: backend/internal/database/followup_limits_test.go#TestMigration064_BackfillsOnlyLinksBetweenOneRequestersTickets)
 47. A restricted session (the account holds a second factor that the session has not proved, `auth.Restricted`) is refused every staff route in the REST table below, and every MCP tool, with `403 mfa_cleanup_required` before the checks in rules 1 to 46 run. The cleanup gate sits ahead of routing in `Server.buildRouter`, and ahead of the MCP tools in `Server.ProtectMCP`. The guest route `POST /api/v1/guest/follow-up` is on the cleanup allow list, so the gate admits it and the guest token decides. (src: backend/internal/middleware/cleanup_gate.go#CleanupOnlyGate) (src: backend/internal/server/cleanup_gate.go#cleanupOnlyAllow) (src: backend/internal/server/server.go#Server.buildRouter) (src: backend/internal/server/server.go#Server.ProtectMCP) (test: backend/internal/server/cleanup_gate_routes_test.go#TestCleanupOnlyGate_EveryRouteOutsideTheAllowListIsRefused) (test: backend/internal/server/cleanup_gate_test.go#TestCleanupGate_MCPChainRefusesARestrictedSession)
 
-48. A follow-up carries no copies. No follow-up door accepts `cc`, and the original's copies are not copied to the follow-up. A copy recipient may not open a follow-up: a signed-in copy is answered 404 by the door (`CanView`), and a copy's own link is refused by the guest gate (rule 11). (src: backend/internal/domain/ticket/service.go#Service.CreateFollowUp) (src: backend/internal/server/doors.go#Server.CreateFollowUp) (spec: DESIGN.md, section "Ticket CC recipients") (test: backend/internal/server/ticket_cc_access_test.go#TestMCP_ACopyIsToldAFollowUpIsNotFound) (test: backend/internal/server/handler_guest_cc_link_test.go#TestCCLink_FollowUpIs404)
+48. A follow-up carries no copies. No follow-up door accepts `cc`, and the original's copies are not copied to the follow-up. A copy recipient may not open a follow-up: the door asks `CanView` first, which answers a signed-in copy 404 (and the capability cell `ticket.follow_up` is Refused in the CC column, should a copy get past it), and a copy's own link is refused by the guest gate (rule 11). A signed-in copy reaches the ticket at all only while the copy reaches it (`viewer.CopyReach`, see [[copy-recipients]] rule 36). (src: backend/internal/domain/ticket/service.go#Service.CreateFollowUp) (src: backend/internal/server/doors.go#Server.CreateFollowUp) (spec: DESIGN.md, section "Ticket CC recipients") (test: backend/internal/server/ticket_cc_access_test.go#TestMCP_ACopyIsToldAFollowUpIsNotFound) (test: backend/internal/server/handler_guest_cc_link_test.go#TestCCLink_FollowUpIs404)
 
 ## Flows
 
@@ -162,8 +160,8 @@ sequenceDiagram
     participant S as ticket.Service
     participant DB as Postgres
     R->>D: POST /tickets/{id}/follow-up
+    D->>D: CanView: not visible gives 404 (a copy too)
     D->>D: capability TicketFollowUp (requester cell)
-    D->>D: CanView: not visible gives 404
     D->>D: ActorOf: no user identity gives 403
     D->>D: followUpKeep, Routing candidates
     D->>S: CreateRequesterFollowUpKeeping(keep levels, open hook, routing)

@@ -4,7 +4,7 @@ type: chapter
 area: features
 owner_area: backend
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/ticket/followers.go
@@ -13,6 +13,7 @@ code_sources:
   - backend/internal/server/handler_followers.go
   - backend/internal/server/handler_tickets.go
   - backend/internal/server/ticket_scope.go
+  - backend/internal/server/audit_names.go
   - backend/internal/server/notify/staff.go
   - backend/internal/domain/notification/staff.go
   - backend/queries/ticket_followers.sql
@@ -164,10 +165,10 @@ Response fields of one feed entry (`ticketAuditEntryView`). The feed is a bare a
 - `id`, `action`, `actor_id` (`null` when there is no actor), `created_at`.
 - `actor_name`, omitted when empty. A deleted account reads "Deleted account". A requester's name reads "Requester" where `audit_mask_requester_names` masks it for the ticket log (`ticket_log` or `everywhere`), and `actor_masked` is then `true`. Staff and administrators are always named.
 - `before` and `after`, omitted when empty. They are present only where the viewer may see the diff (rule 16), and always pass through `audit.Redact` (rule 17).
-- `names`, omitted when empty: for each id that appears in `before` or `after`, its current name and whether that name is a mask. An id that no longer resolves has no entry.
+- `names`, omitted when empty: for each id that appears in `before` or `after`, its current name and whether that name is a mask. The ids that resolve are the status, assignee user, follower user, category, type, item and, since #598, assignee group (`assignee_group_id`, by the group's current name, archived or not). A group id is named only for a viewer who may read groups (`mayReadGroups`: a person in a session, or a machine credential holding `groups:read`); for any other viewer, and for a group deleted since, the id has no entry and shows bare. An id that no longer resolves has no entry. (test: backend/internal/server/handler_audit_names_group_test.go#TestAuditNames_GroupAssigneeResolves) (test: backend/internal/server/handler_audit_names_group_test.go#TestAuditNames_GroupNamesFollowGroupsRead)
 - `via` and `credential_kind`, omitted when empty: the door the change came through and the kind of credential, never which credential.
 
-(src: backend/internal/server/handler_tickets.go#ticketAuditEntryView) (src: backend/internal/server/handler_tickets.go#Server.handleListTicketAudit) (src: backend/internal/server/audit_names.go#auditName)
+(src: backend/internal/server/handler_tickets.go#ticketAuditEntryView) (src: backend/internal/server/handler_tickets.go#Server.handleListTicketAudit) (src: backend/internal/server/audit_names.go#auditName) (src: backend/internal/server/audit_names.go#mayReadGroups)
 
 The capability table and the parity matrix record these routes in [[capability-table]] and [[parity-matrix]].
 

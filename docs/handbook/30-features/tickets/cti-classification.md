@@ -4,7 +4,7 @@ type: chapter
 area: features
 owner_area: backend
 status: reviewed
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: opus
 code_sources:
   - backend/internal/domain/category/**
@@ -23,7 +23,7 @@ code_sources:
   - frontend/src/lib/ctiDescription.ts
 design_sections:
   - Ticket Classification (Remedy-style Cascading)
-migrations: ["000001", "000013", "000069"]
+migrations: ["000001", "000013", "000069", "000082"]
 openapi_tags: ["Admin: Catalogue", "Catalogue", "Tickets"]
 aliases: [CTI, cascading classification, categories types items, archive category]
 ---
@@ -106,8 +106,9 @@ Each rule names what the code does. Where the spec states the same rule, it is c
 30. A description is plain text. It is never parsed as HTML or Markdown; the chooser shows it as a text node beneath the selector. (src: frontend/src/components/ticket/CtiDescription.tsx#CtiDescription) (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)")
 31. The chooser shows one description: the most specific chosen level that has one (item, then type, then category). The rule is one pure function. (src: frontend/src/lib/ctiDescription.ts#mostSpecificDescription) (test: frontend/src/lib/ctiDescription.test.ts#"shows nothing before a category is chosen")
 32. A description is served with its row to any caller who may list the row's level. The catalogue, the admin routes and MCP `list_categories` all carry the `description` field. (src: backend/internal/domain/catalogue/tree.go#TreeFor) (test: backend/internal/server/handler_cti_description_test.go#TestCatalogue_ListsCarryDescription) (test: backend/internal/server/handler_cti_description_test.go#TestMCP_ListCategoriesCarriesDescription)
-33. Archiving, restoring and deleting a category, type or item writes one entry each (`<entity>_archived`, `<entity>_restored`, `<entity>_deleted`, with `cti_path` and `active`), in the same transaction as the change and under the row lock. An archive or restore writes only on a change of `active`; a refused delete writes nothing. Creating, renaming, and editing a description or sort order write no audit entry. (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)") (1.3.0, from the owner's audit ruling; the entries are named in prose here because the code is on the 1.3.0 branch until merged).
+33. Archiving, restoring and deleting a category, type or item writes one entry each (`<entity>_archived`, `<entity>_restored`, `<entity>_deleted`, with `cti_path` and `active`), in the same transaction as the change and under the row lock. An archive or restore writes only on a change of `active`; a refused delete writes nothing. Creating, renaming, and editing a description or sort order write no audit entry. (src: backend/internal/domain/category/audit.go#ActiveChangeEntry) (src: backend/internal/domain/category/audit.go#DeletedEntry) (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)") (test: backend/internal/domain/category/audit_test.go#TestActiveChangeEntry) (test: backend/internal/domain/category/audit_test.go#TestDeletedEntry)
 34. A restricted session (a sign-in that finished its first step, on an account that holds a second factor, where the session did not prove the factor the account holds now: it verified none, or the TOTP or passkey it used has since been replaced or removed; an SSO sign-in and a sign-in still owing its second step are never restricted, `auth.Restricted`) is refused every signed-in route in the REST table below, and every MCP tool, with `403 mfa_cleanup_required` before the checks in rules 1 to 33 run. The cleanup gate sits ahead of routing in `Server.buildRouter`, and ahead of the MCP tools in `Server.ProtectMCP`. The guest route `POST /api/v1/guest/tickets` is on the cleanup allow list: the gate admits it, and the handler answers it as the anonymous guest form (only while guest submission is on) without acting on the session. No other route in the table is on the list. `GET /api/v1/categories` and its children are listed in the table as open to a guest, but they are not on the list, so a restricted session is refused them while its guest create is admitted. (src: backend/internal/middleware/cleanup_gate.go#CleanupOnlyGate) (src: backend/internal/server/cleanup_gate.go#cleanupOnlyAllow) (src: backend/internal/server/server.go#Server.buildRouter) (src: backend/internal/server/server.go#Server.ProtectMCP) (test: backend/internal/server/cleanup_gate_routes_test.go#TestCleanupOnlyGate_EveryRouteOutsideTheAllowListIsRefused) (test: backend/internal/server/cleanup_gate_test.go#TestCleanupGate_MCPChainRefusesARestrictedSession)
+35. A category, type or item `sort_order` must fit a signed 32-bit integer (-2147483648 to 2147483647), because the column is `integer`. A value outside it is refused with a validation error (400 `bad_request`) on create and on update of each level, where it would otherwise wrap round silently (#581). (src: backend/internal/domain/category/service.go#checkSortOrder) (test: backend/internal/domain/category/validation_test.go#TestService_SortOrderOutOfRangeIsErrValidation)
 
 ## Edge cases
 
@@ -159,6 +160,7 @@ sequenceDiagram
     C->>D: create (category, type, item)
     D->>V: shape by viewer levels
     V-->>D: item dropped and warned for a requester whose Items is off
+    D->>D: Idempotency-Key lookup (a replay answers here)
     D->>T: ValidateClassification
     T->>T: doorPick (requester: active category and type)
     T->>DB: CategoryExists, CTIIsCoherent
@@ -169,7 +171,7 @@ sequenceDiagram
     D->>T: Create (validates again, then takes the number)
 ```
 
-Caption: the create door's order for a classification. (src: backend/internal/server/doors.go#Server.CreateTicket) (src: backend/internal/domain/ticket/service.go#Service.validateClassification)
+Caption: the create door's order for a classification. The Idempotency-Key lookup sits after the shape and before the classification, so a replay writes and spends nothing (see [[ticket-lifecycle]]). (src: backend/internal/server/doors.go#Server.CreateTicket) (src: backend/internal/domain/ticket/service.go#Service.validateClassification)
 
 ## Interfaces
 
@@ -208,7 +210,7 @@ No MCP tool reclassifies a ticket. The capability table says so. (src: backend/i
 
 ### UI
 
-- `/admin/categories`: the Admin → Categories editor, `frontend/src/pages/admin/CategoriesPage.tsx#CategoriesPage`. Create, edit, archive and restore, delete, the description field, and the group subsections (see [[cti-linked-groups]]). The route requires an administrator. (src: frontend/src/router.tsx#adminCategoriesRoute)
+- `/admin/categories`: the Admin → Categories editor, `frontend/src/pages/admin/CategoriesPage.tsx#CategoriesPage`. Create, edit, archive and restore, delete, the description field, the group subsections (see [[cti-linked-groups]]) and the custom field subsections, where each assignment has the "Required" and "Required to resolve" boxes and, on a category, "Offer to guests" (see [[custom-fields]]). The drag handles and the remove-group and remove-assignment buttons take their size from `frontend/src/components/admin/touchTargets.ts` (`DRAG_HANDLE`, `TOUCH_SIZE`, `ROW_BTN`). The route requires an administrator. (src: frontend/src/router.tsx#adminCategoriesRoute)
 - `/tickets/new`: the Category, Type and Item selectors and the description text, `frontend/src/pages/NewTicketPage.tsx`. The Item selector shows only when the server says the caller may choose one.
 - The reclassify card on a ticket: `frontend/src/components/ticket/ClassificationPanel.tsx#ClassificationPanel`. Shown in edit mode to staff and administrators only. A change of category clears the type and item.
 - The description under a selector: `frontend/src/components/ticket/CtiDescription.tsx#CtiDescription`, using `frontend/src/lib/ctiDescription.ts#mostSpecificDescription`.
@@ -231,7 +233,7 @@ No MCP tool reclassifies a ticket. The capability table says so. (src: backend/i
 
 ## Configuration
 
-Settings keys this part reads (see [[settings-keys]]). All three are booleans. An absent row is `false`. A request that builds a viewer reads them in one `admin.Snapshot`, where a failed read answers 500. The paths that call `levelsOf` (the guest follow-up and a few others) read them with `admin.Service.GetBool`, where a failed read is `false`. (src: backend/internal/server/viewer.go#Server.finish) (src: backend/internal/server/server.go#Server.levelsOf) (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)")
+Settings keys this part reads (see [[settings-keys]]). All three are booleans. An absent row is `false`, except on an upgraded install: migration `000082_cti_levels_on_upgrade` stores `true` for all three when a person (a non-service account) already exists, so an install upgraded from 1.2 keeps the levels 1.2 served, and a fresh install, which migrates with no users, starts with all three off. A value already stored wins (`ON CONFLICT DO NOTHING`), and the down step is a no-op. A request that builds a viewer, a guest's included (`guestLevels`), reads them in one `admin.Snapshot`, where a failed read answers 500. Only `GET /site` and the signed-in profile (`meView`) call `levelsOf`, which reads them with `admin.Service.GetBool`, where a failed read is `false`. (src: backend/internal/database/migrations/000082_cti_levels_on_upgrade.up.sql:17) (src: backend/internal/server/viewer.go#Server.guestLevels) (test: backend/internal/database/migration_000082_cti_levels_test.go#TestMigration082_ShowLevelsOnUpgrade) (src: backend/internal/server/viewer.go#Server.finish) (src: backend/internal/server/server.go#Server.levelsOf) (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)")
 
 - `users_show_items`: a registered requester may see and choose the item level. Off by default. (src: backend/internal/domain/admin/settings.go#KeyUsersShowItems)
 - `guests_show_types`: a guest sees and chooses the type level, while guest submission is on. Off by default. (src: backend/internal/domain/admin/settings.go#KeyGuestsShowTypes)
