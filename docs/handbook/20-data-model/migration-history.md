@@ -254,7 +254,7 @@ running cannot insert tickets or replies once they have run: stop every old inst
 `reopen_target_status_name` `"New"`. `000002`: three `saml_*` strings `""`. `000003`:
 `site_name` `"Go Help Desk"`, `site_logo_url` `""`. `000016`: `oidc_enabled` false and four
 `oidc_*` strings `""`. `000044`: `password_rehash_started_at`. `000052`, `000066`, `000067`, `000082`:
-see the table above (`000082` stores the three level switches as on only when a person exists). `000080` deletes four retired keys (see the table). Every later seed (`000044`, `000052`, `000066`, `000067`, `000082`) uses `ON CONFLICT DO NOTHING` except `000016`, whose plain `INSERT` has no conflict clause (`000080` deletes rows and seeds none). Meaning of each key:
+see the table above (`000082` stores the three level switches as on only when a person exists). `000080` deletes four retired keys (see the table). Every seed after `000001` uses `ON CONFLICT DO NOTHING` (`000002`, `000003`, `000044`, `000052`, `000066`, `000067`, `000082`) except `000016`, whose plain `INSERT` has no conflict clause; `000001` is a plain `INSERT` into the tables it has just created (`000080` deletes rows and seeds none). Meaning of each key:
 [[settings-keys]]. (src: backend/internal/database/migrations/000001_init.up.sql:297)
 
 ## Flows
