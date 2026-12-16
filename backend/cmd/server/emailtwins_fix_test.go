@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -776,4 +777,118 @@ func schemaVersion(t *testing.T, db *sql.DB) uint {
 
 func TestServerArgs_EmailTwinsSubcommandsParse(t *testing.T) {
 	require.Empty(t, serverArgsProblem([]string{"email-twins", "rename", uuid.NewString(), "x@example.com"}))
+}
+
+// waitBlockedOrDone returns once a statement of this database waits on a row
+// lock, or the command has finished, whichever comes first. Without the lock on
+// the twin the command never waits, which is what the test then reports.
+func waitBlockedOrDone(t *testing.T, db *sql.DB, done <-chan struct{}) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		select {
+		case <-done:
+			return
+		default:
+		}
+		if count(t, db, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`) > 0 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// The twin check locks the twin. A write to the other account of the pair that
+// has not committed yet holds the command until it does, and the command then
+// sees the pair as it is: one that is no pair refuses, and changes nothing.
+func TestEmailTwinsFix_TheTwinIsLockedNotJustRead(t *testing.T) {
+	changes := []struct {
+		name  string
+		write string // run on the twin, in a transaction that is not committed yet
+	}{
+		{"the twin is renamed", `UPDATE users SET email = 'moved@example.com' WHERE id = $1`},
+		{"the twin is deleted", `UPDATE users SET deleted_at = now() WHERE id = $1`},
+	}
+	commands := []struct {
+		name string
+		run  func(id uuid.UUID) []string
+	}{
+		{"retire", func(id uuid.UUID) []string { return []string{"retire", id.String(), "--confirm"} }},
+		{"rename", func(id uuid.UUID) []string {
+			return []string{"rename", id.String(), "new@example.com", "--confirm"}
+		}},
+	}
+	for _, v := range fixSchemas {
+		for _, ch := range changes {
+			for _, cmd := range commands {
+				t.Run(fmt.Sprintf("schema %d, %s, %s", v, ch.name, cmd.name), func(t *testing.T) {
+					db := emailTwinsFixture(t, v)
+					insertTwin(t, db, "Root@Example.com", "admin", "", false, 40)
+					b := insertTwin(t, db, "Boss@Example.com", "staff", "", false, 30)
+					c := insertTwin(t, db, "boss@example.com", "staff", "", false, 10)
+
+					tx, err := db.Begin()
+					require.NoError(t, err)
+					defer tx.Rollback() //nolint:errcheck // a no-op once committed
+					_, err = tx.Exec(ch.write, c)
+					require.NoError(t, err)
+
+					type result struct {
+						out  string
+						exit int
+						err  error
+					}
+					res := make(chan result, 1)
+					done := make(chan struct{})
+					go func() {
+						out, exit, err := runTwins(t, cmd.run(b)...)
+						res <- result{out, exit, err}
+						close(done)
+					}()
+					waitBlockedOrDone(t, db, done)
+					require.NoError(t, tx.Commit())
+
+					select {
+					case r := <-res:
+						require.Error(t, r.err, "the pair was gone when the command acted; output: %s", r.out)
+						require.Contains(t, r.err.Error(), "not one of a pair that blocks the upgrade; nothing to do")
+						require.Equal(t, 2, r.exit)
+					case <-time.After(10 * time.Second):
+						t.Fatal("the command did not finish after the twin's write committed")
+					}
+					require.Equal(t, 0, count(t, db, `SELECT count(*) FROM users WHERE id = $1 AND deleted_at IS NOT NULL`, b), "b is still live")
+					require.Equal(t, 1, count(t, db, `SELECT count(*) FROM users WHERE id = $1 AND email = 'Boss@Example.com'`, b), "b keeps its address")
+					require.Equal(t, 0, count(t, db, `SELECT count(*) FROM audit_log WHERE entity_id = $1`, b), "nothing was audited")
+				})
+			}
+		}
+	}
+}
+
+// When the address a rename asks for is held by the pair's other account as well
+// as by this one, the refusal names the other account, not "this account itself".
+func TestEmailTwinsRename_NamesTheOtherHolderOverItself(t *testing.T) {
+	for _, v := range fixSchemas {
+		t.Run(fmt.Sprintf("schema %d", v), func(t *testing.T) {
+			db := emailTwinsFixture(t, v)
+			insertTwin(t, db, "Root@Example.com", "admin", "", false, 40)
+			// Several pairs, and each account asking: the ids are random, so
+			// an arbitrary pick of holder shows up as a failure in some run.
+			for first := 0; first < 6; first++ {
+				b := insertTwin(t, db, "Pair"+fmt.Sprint(first)+"@Example.com", "staff", "", false, 30)
+				c := insertTwin(t, db, "pair"+fmt.Sprint(first)+"@example.com", "staff", "", false, 10)
+				for _, id := range []uuid.UUID{b, c} {
+					other := c
+					if id == c {
+						other = b
+					}
+					_, _, err := runTwins(t, "rename", id.String(), "PAIR"+fmt.Sprint(first)+"@example.com")
+					require.Error(t, err)
+					require.Contains(t, err.Error(), other.String())
+					require.NotContains(t, err.Error(), "this account itself")
+				}
+			}
+		})
+	}
 }

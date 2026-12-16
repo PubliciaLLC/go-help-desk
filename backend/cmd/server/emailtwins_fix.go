@@ -69,19 +69,42 @@ func (s shape) column(t, c, absent string) string {
 
 // requireTwin refuses unless the account is live and another live account holds
 // its address ignoring case: the pair that blocks the upgrade. It runs in the
-// command's own transaction, after the account's row is locked, so the answer
-// is the one the write then acts on. This is what keeps the commands from being
-// a general rename or delete for ever after the upgrade, and from deleting an
-// unrelated account on a pasted id.
+// command's own transaction, after the account's row is locked, and it LOCKS the
+// live holders of the address rather than reading them: under READ COMMITTED a
+// plain read of the twin sees its last committed state, so a rename or delete of
+// the twin that has not committed yet would be missed, and both writes would
+// pass the check against a pair that, once both commit, is no pair. A lock waits
+// for that write, and Postgres then re-checks the address and the live state
+// against the newest version of the row, so a twin that moved or was deleted
+// drops out and the command refuses. Two commands that lock in opposite orders
+// are broken up by Postgres with nothing changed, which is a refusal too. This
+// is what keeps the commands from being a general rename or delete for ever
+// after the upgrade, and from deleting an unrelated account on a pasted id.
 func requireTwin(ctx context.Context, tx *sql.Tx, id uuid.UUID) error {
-	var twin bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS (
-		SELECT 1 FROM users u JOIN users o ON lower(o.email) = lower(u.email) AND o.id <> u.id
-		WHERE u.id = $1 AND u.deleted_at IS NULL AND o.deleted_at IS NULL)`, id).Scan(&twin)
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM users
+		WHERE lower(email) = lower((SELECT email FROM users WHERE id = $1))
+		  AND deleted_at IS NULL
+		ORDER BY id FOR UPDATE`, id)
 	if err != nil {
 		return fmt.Errorf("checking that the account is one of a pair: %w", err)
 	}
-	if !twin {
+	defer rows.Close()
+	var self, others int
+	for rows.Next() {
+		var holder uuid.UUID
+		if err := rows.Scan(&holder); err != nil {
+			return fmt.Errorf("checking that the account is one of a pair: %w", err)
+		}
+		if holder == id {
+			self++
+		} else {
+			others++
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("checking that the account is one of a pair: %w", err)
+	}
+	if self == 0 || others == 0 {
 		return fmt.Errorf("account %s is not one of a pair that blocks the upgrade; nothing to do", id)
 	}
 	return nil
@@ -283,7 +306,7 @@ func renameTwin(ctx context.Context, db *sql.DB, id uuid.UUID, address string, c
 		}
 		var holder uuid.UUID
 		var holderDeleted bool
-		err = tx.QueryRowContext(ctx, `SELECT id, deleted_at IS NOT NULL FROM users WHERE lower(email) = lower($1) LIMIT 1`, addr).
+		err = tx.QueryRowContext(ctx, `SELECT id, deleted_at IS NOT NULL FROM users WHERE lower(email) = lower($1) ORDER BY id = $2 LIMIT 1`, addr, id).
 			Scan(&holder, &holderDeleted)
 		if err == nil {
 			state := "live"

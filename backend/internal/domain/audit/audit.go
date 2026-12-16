@@ -253,8 +253,8 @@ const redactedPlaceholder = "[redacted]"
 // ticketMap and the ticket audit paths (including the priority change's
 // reason, SLA outcome and record ids), UnassignForUser,
 // user.ResetMFA, the API key audit paths in handler_admin_credentials.go and
-// cmd/server/resetfactors.go (whose os_user and host say who ran it, as
-// actor_name does for everyone else), and the OAuth client and webhook paths in
+// cmd/server/resetfactors.go and cmd/server/emailtwins_fix.go (whose os_user and
+// host say who ran it, as actor_name does for everyone else), and the OAuth client and webhook paths in
 // credentials_audit.go.
 //
 // An allow-list, not a deny-list, because of #362: the audit view is built
