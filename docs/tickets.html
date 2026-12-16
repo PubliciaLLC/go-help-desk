@@ -306,7 +306,7 @@
   <li>People copied on the ticket (see <a href="#tickets-cc">Copy recipients</a>), signed in or through their own link</li>
 </ul>
 <p><strong>Reply limit.</strong> A signed-in requester can post 20 replies an hour on one ticket, whether by the web app, REST or MCP, and whatever credential they use. The 21st is refused with <code>429 rate_limited</code> and a <code>Retry-After</code> header, and is not stored. A reply refused for its body does not count; a refused attempt over the limit does. Staff are not held to it. A guest link has its own limit of 20 an hour, and each copy recipient has one too (see <a href="#tickets-guest">Guest ticket submission</a> and <a href="#tickets-cc">Copy recipients</a>). A script that posts more than 20 replies an hour on one ticket as a requester will be refused.</p>
-<p>A requester with an account is emailed a "There is a new reply on…" notice when they post a reply themselves. They get no email for a status change, a resolution or a staff reopening: those three emails go to guests only, because an account holder sees them when signed in.</p>
+<p>A requester with an account is emailed a "There is a new reply on…" notice when they post a reply themselves. When that reply reopens a Resolved ticket, the notice reads "We have reopened…" instead, and the same is sent to the requester and the other copies when a copy's reply reopens it. They get no email for a status change, a resolution or a staff reopening: those three go to guests only, because an account holder sees them when signed in.</p>
 <p>When staff post a public reply with <em>Send ticket update email to customer</em> ticked, which is the default, the requester is emailed a notice with a link to the ticket. The email carries no reply text. Staff are not emailed about a staff reply or an internal note. They are emailed when the <em>requester</em> replies; see <a href="#tickets-staff-email">Email to staff</a>.</p>
 
 <h3>Internal notes</h3>
@@ -380,7 +380,7 @@
   <li><strong>When it is added</strong>, a copy is emailed a short notice that it has been copied on a ticket (the template <em>Copied on a ticket</em>). It carries the tracking number and a link, and no ticket content.</li>
   <li><strong>Never</strong> staff mail, SLA alerts, account mail, or anything about assignment, priority, tags, links or followers. A copy is not copied to a follow-up ticket.</li>
   <li>A copy with an account gets a link to the ticket behind sign-in. An email-only copy gets a link of its own, valid for at most 30 days and replaced each time that copy is mailed while the ticket is open. Like a guest link, it carries no ticket text. A copy who lost it asks for a new one on <code>/track</code> with the tracking number and their own address.</li>
-  <li>Every email to a copy ends with a fixed notice that says why they received it and how to stop ("Remove me").</li>
+  <li>The notice that a person was copied, and every update a copy is emailed, ends with a fixed notice that says why they received it and how to stop ("Remove me"). The mail that carries a new link asked for on <code>/track</code> does not have it.</li>
 </ul>
 
 <h3 id="tickets-cc-where">Where copies show</h3>
@@ -423,7 +423,7 @@
 </table>
 
 <h3>Adding a link</h3>
-<p>From the ticket detail view, click <em>Add link</em> in the Linked tickets section. Search for the target ticket by ID or by subject keywords. Select the link type and confirm.</p>
+<p>From the ticket detail view, click <em>Add link</em> in the Linked tickets section. Search for the target ticket by ID or by subject keywords. Select the link type and confirm. With the relation <em>Duplicate of</em>, the form offers <em>Also resolve this ticket as a duplicate</em> and a <em>Resolution notes</em> box: ticking it links the ticket and resolves it in one step.</p>
 
 <h3>Removing a link</h3>
 <p>Click the <em>×</em> next to any linked ticket. This removes the link in both directions. Staff and admin only — users cannot modify links.</p>
@@ -579,7 +579,7 @@
   <li><strong>Older long posts are collapsed.</strong> Before 1.3.0 a reply had no length limit, so some stored posts are longer than 50,000 characters. Such a post shows its first 5,000 characters, a note that this is only part of the post, and a <strong>Show full text (size)</strong> button that draws all of it in one block. Selecting and copying that block returns exactly the stored text (a browser drops a trailing newline when copying, for any post). Nothing is cut or rewritten. The forms show a counter from 90% of the size limit and will not send more.</li>
   <li>A code block or table wider than the screen scrolls inside its own box; the page never scrolls sideways.</li>
 </ul>
-<p>Webhooks, chat messages and email are unchanged: a webhook or chat message carries the Markdown source as text, and email carries no ticket text. Resolution notes, canned responses and settings stay plain text. A NUL character in text is refused with <code>400</code>.</p>
+<p>Formatting changes nothing outside the web app. A webhook in the Slack, Microsoft Teams, Discord or Jira Automation format carries the Markdown source of a public reply as text. A Raw JSON webhook carries ids only and no ticket text (see <a href="admin-guide.html#admin-webhook-formats">Payload formats</a>), and email carries no ticket text. Resolution notes, canned responses and settings stay plain text. A NUL character in text is refused with <code>400</code>.</p>
 
 <h2 id="tickets-custom-fields">Custom fields</h2>
 
@@ -633,7 +633,7 @@
   <tbody>
     <tr><td>Maximum file size</td><td>25 MB per file by default. An administrator can set it from 1 to 100 MB under <em>Admin → System → File Attachments → File size</em>. A file over the limit is refused with <code>413 too_large</code>, and the message names the limit. It applies to staff, requesters and guests. A guest is held to the lower of this and their own limit.</td></tr>
     <tr><td>Maximum filename length</td><td>255 bytes, valid UTF-8, no NUL, control or text-direction characters</td></tr>
-    <tr><td>Maximum image size</td><td>25 megapixels, and 100 MB once decoded — both worked out from the header before any decode</td></tr>
+    <tr><td>Maximum image size</td><td>25 megapixels (26,214,400 pixels), and 100 MB once decoded — both worked out from the header before any decode</td></tr>
     <tr><td>Total per ticket</td><td>No limit for staff and requesters. Uploads through a guest or copy-recipient link are held to the per-ticket and per-hour limits under <em>Admin → System → Guest Access → Submissions</em> (5 files per ticket and 3 uploads an hour per ticket by default).</td></tr>
   </tbody>
 </table>
