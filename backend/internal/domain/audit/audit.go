@@ -401,6 +401,10 @@ var shownKeys = map[string]bool{
 	// (oidc_linked, and sso_binding_cleared for either provider) is the same fact
 	// and holds the same: that a subject changed, never what it was.
 	"replacedbyuserid": true, "previoususerid": true, "samlsubjectchanged": true, "oidcsubjectchanged": true,
+	// The migration that made addresses lower case (000090) writes the same
+	// entry for a deleted account that shared an address with another row, with
+	// the reason in a fixed vocabulary (upgrade_case_twin).
+	"emailreleasereason": true,
 	// A relink an administrator confirmed with their help desk password
 	// (saml_relinked): the flag, so the entry says which way it was made.
 	"localproof": true,
