@@ -73,7 +73,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | data-custom-fields | 20-data-model | moc-data-model | C5 | Haiku | table-group | draft |
 | data-attachments | 20-data-model | moc-data-model | C5 | Haiku | table-group | draft |
 | data-sla | 20-data-model | moc-data-model | C6 | Haiku | table-group | draft |
-| data-notifications | 20-data-model | moc-data-model | C6 | Haiku | table-group | stale |
+| data-notifications | 20-data-model | moc-data-model | C6 | Haiku | table-group | draft |
 | data-audit | 20-data-model | moc-data-model | C7 | Haiku | table-group | draft |
 | data-instance-and-misc | 20-data-model | moc-data-model | C7 | Haiku | table-group | draft |
 | settings-keys | 20-data-model | moc-data-model | C8 | Haiku | note | draft |
