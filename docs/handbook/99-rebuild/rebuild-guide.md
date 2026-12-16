@@ -4,7 +4,7 @@ type: note
 area: rebuild
 owner_area: backend
 status: draft
-verified_at: 35d81b6a9055b94482a280c846fa433113b0535e
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/cmd/server/main.go
@@ -68,7 +68,7 @@ M5 to M11 import nothing from a later milestone.
 | `cmd/server` and `internal/server` (M1) | the domain packages and stores of M3 to M9 |
 | `internal/middleware` (M1; the authenticators are M3) | `domain/auth`, `domain/user`, `ratelimit` (M3); `domain/audit` (M4); `domain/catalogue` (M5); `domain/viewer` (M6); `domain/connection` (M9) |
 | `internal/testutil` (M2) | `domain/ticket`, `domain/audit`, `database/ticketstore`, `database/auditstore`, `database/replyindex` (M4); `domain/notification` (M7). Its file `testdb.go`, which holds `NewDB`, imports only `database` and `dbgen` |
-| `domain/admin` (setting policy in M2 item 7; code map M8) | the policy's file `settings.go` imports `domain/audit` (M4). The package as a whole also imports `domain/auth` (M3), `domain/ticket` (M4), `domain/notification` (M7) and `antivirus` (M8) |
+| `domain/admin` (setting policy in M2 item 7; code map M8) | the policy's file `settings.go` imports `domain/audit` (M4). The package as a whole also imports `domain/auth` (M3), `domain/ticket` (M4), `domain/viewer` (M6), `domain/notification` (M7) and `domain/attachment` (M8, for the scan policy type); it no longer imports `antivirus` |
 | `domain/user` (M3) | `domain/audit` (M4) |
 | `domain/registration` (M3) | `domain/notification` (M7) |
 | `domain/passwordreset` (M3) | `domain/audit` (M4); `domain/notification` (M7) |
@@ -77,7 +77,7 @@ M5 to M11 import nothing from a later milestone.
 | `database/atreststore` (M3, with the secrets at rest) | `database/auditstore`, `domain/audit` (M4); `domain/admin` (M8), of which it uses only the setting policy's secret keys and key constants in `settings.go` |
 | `database/setupstore` (M3) | `domain/admin` (M8) |
 | `domain/ticket` (M4) | `domain/catalogue` (M5); `domain/capability`, `domain/viewer` (M6); `domain/notification` (M7) |
-| `database/ticketstore` (M4) | `domain/group` (M5); `domain/notification` (M7); `domain/report` (M8) |
+| `database/ticketstore` (M4) | `domain/notification` (M7); `domain/report` (M8); its tests also import `domain/group` (M5) |
 | `database/txrunner` (M4) | `domain/notification` (M7) |
 
 A rebuilder handles each row in one of two ways: build the earlier package in part and add
@@ -117,13 +117,15 @@ Build:
    packages (`internal/server`, `internal/mcp`, `internal/middleware`, `internal/ui`), the
    infrastructure packages (`internal/database`, `internal/config` and the other leaves) and
    `internal/domain`. A domain package declares the persistence it needs as an interface and
-   does not import the database, server, middleware, MCP or config packages. The code has
-   departures from the layer rule (for example `domain/admin` imports `internal/antivirus`);
-   [[layering-and-dependencies]] lists them. (src: backend/internal/domain/ticket/store.go#Atomic) (src: backend/internal/domain/admin/service.go#Service.AttachmentScanPolicy)
+   does not import the database, server, middleware, MCP or config packages: no non-test file
+   of `internal/domain` imports a package of the module outside `internal/domain`, and a test
+   parses every one and fails on one that does (the scan policy type lives in
+   `domain/attachment` and the attempt outcome in `domain/attempt` for that reason).
+   [[layering-and-dependencies]] has the import graph. (src: backend/internal/domain/ticket/store.go#Atomic) (src: backend/internal/domain/attempt/attempt.go#Taken) (test: backend/internal/domain/layering_test.go#TestLayering_DomainImportsNothingOutward)
 2. One binary. With no argument it runs the server; the only accepted first arguments are
-   `reset-factors`, `unlock`, `prepare-reply-search` and the three secrets commands
-   `rotate-secrets`, `adopt-secrets-key` and `unseal-secrets`; any other argument exits with
-   code 2 before anything else runs. (src: backend/cmd/server/args.go#serverArgsProblem) (src: backend/cmd/server/args.go#serverSubcommands)
+   `reset-factors`, `unlock`, `prepare-reply-search`, the three secrets commands
+   `rotate-secrets`, `adopt-secrets-key` and `unseal-secrets`, and the read-only upgrade check
+   `email-twins`; any other argument exits with code 2 before anything else runs. (src: backend/cmd/server/args.go#serverArgsProblem) (src: backend/cmd/server/args.go#serverSubcommands)
 3. Configuration from the environment with `envconfig`. `DATABASE_URL`, `BASE_URL` and
    `SESSION_SECRET` are required. (src: backend/internal/config/config.go#Config) (src: backend/internal/config/config.go#Load)
 4. The root mux: `/mcp` and everything under it to the MCP chain, `/api/` and `/health` to the
@@ -156,10 +158,10 @@ Read: [[erd-overview]], [[schema-conventions]], [[migration-history]],
 Build:
 
 1. The migrations as numbered pairs of `.up.sql` and `.down.sql` files, embedded in the
-   binary. At the verified commit there are 77 up migrations, numbered `000001` to `000078`
-   with no `000048` (counted with `ls backend/internal/database/migrations | grep -c '\.up\.sql$'`
+   binary. At the verified commit there are 88 up migrations, numbered `000001` to `000090`
+   with no `000048` and no `000086` (counted with `ls backend/internal/database/migrations | grep -c '\.up\.sql$'`
    and a scan for gaps in the numbers). (src: backend/internal/database/migrate.go#MigrationFiles)
-2. The schema they build: 47 tables (counted as the distinct names in `CREATE TABLE`
+2. The schema they build: 50 tables (counted as the distinct names in `CREATE TABLE`
    statements across the up migrations; no up migration drops one of them; migration
    `000028` creates and drops one temporary table, which is not counted). Every table is
    described in exactly one `data-*` note listed above.
@@ -169,7 +171,10 @@ Build:
 4. Migrations run at start, before the pool opens, under golang-migrate's lock, and report
    "database migrated from N to M" or "database schema at N, no migrations needed". A database
    whose version is higher than the newest embedded migration is refused before anything is
-   touched, with an error that names both versions. (src: backend/internal/database/migrate.go#MigrateReport) (src: backend/internal/database/migrate.go#latestVersion) (src: backend/cmd/server/main.go#run) (test: backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceRefusesNewerSchema)
+   touched, with an error that names both versions. An upgrade across `000090` (addresses are
+   stored lower case and unique ignoring case) is refused, before golang-migrate marks anything,
+   while two live accounts hold one address that differs only in capitals; the error names
+   `email-twins`, the read-only command that lists them. (src: backend/internal/database/migrate.go#refuseLiveEmailTwins) (test: backend/internal/database/migrate_twins_test.go#TestMigrate_RefusesLiveCaseTwinsBeforeTouchingAnything) (src: backend/internal/database/migrate.go#MigrateReport) (src: backend/internal/database/migrate.go#latestVersion) (src: backend/cmd/server/main.go#run) (test: backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceRefusesNewerSchema)
 5. Query code generated by sqlc from `backend/queries/` with the migrations as the schema,
    into package `dbgen`, with an interface, JSON tags and pointers for nullable columns. (src: backend/sqlc.yaml:3) (src: backend/sqlc.yaml:8)
 6. One store package per domain area, each implementing the domain's interface. A store is
@@ -204,7 +209,7 @@ Build:
 
 1. Users and roles, and local sign-in. A password is 8 to 72 bytes, counted in bytes. (src: backend/internal/domain/user/service.go#ValidatePassword)
 2. Browser sessions as server-side rows behind a cookie. Two keys are derived from
-   `SESSION_SECRET` with HKDF; a secret shorter than 32 characters stops the start. (src: backend/internal/domain/auth/sessionkeys.go#DeriveSessionKeys)
+   `SESSION_SECRET` with HKDF; a secret shorter than 32 bytes stops the start. (src: backend/internal/domain/auth/sessionkeys.go#DeriveSessionKeys)
 3. The three authenticators in this order: `SessionAuth`, `APIKeyAuth`, `BearerAuth`. Each acts
    only when no earlier one attached an actor, and a credential that fails attaches nothing. (src: backend/internal/middleware/auth.go#SessionAuth) (src: backend/internal/middleware/auth.go#APIKeyAuth) (src: backend/internal/middleware/auth.go#BearerAuth)
 4. The route gates: `RequireRole` (401 with no actor, 403 for a role not listed) before
@@ -218,8 +223,13 @@ Build:
    minutes. (src: backend/internal/domain/auth/session.go#RecentAuthWindow) (src: backend/internal/middleware/reauth.go#RequireRecentAuth)
 7. SAML and OIDC sign-in, signup with email verification, password reset, first-run setup,
    API keys, OAuth client credentials with service users, and the credential lifecycle, each
-   from its chapter above.
-8. The rate limits, counted in Postgres and failing closed, and the client address taken
+   from its chapter above. Three account operations belong here with the sign-in rules: the administrator's confirmation
+   of a new single sign-on identity for an account, `POST /api/v1/auth/saml/relink`, made on the
+   session that has just signed in locally with a password ([[saml]]); the clearing of an
+   account's single sign-on binding, `DELETE /api/v1/admin/users/{id}/sso-binding`; and an
+   account's exemption from the allowed-domain list, `PUT /api/v1/admin/users/{id}/domain-exemption`
+   ([[users-and-user-management]]). The last two are under `users:write` in M6's table. (src: backend/internal/domain/capability/routes.go#RouteCaps)
+8. The rate limits, counted in Postgres and failing closed (the outcome of an attempt, `Taken`, is declared in the domain package `domain/attempt`, which `internal/ratelimit` aliases), and the client address taken
    from `X-Forwarded-For` only behind `TRUSTED_PROXIES`. (src: backend/internal/ratelimit/ratelimit.go#New) (src: backend/internal/middleware/ratelimit.go#ClientAddress) (src: backend/internal/middleware/actorlimit.go#ActorLimit)
 9. The cleanup gate after the three authenticators: a session the factor rules mark restricted
    (`Actor.CleanupOnly`, computed by the session store on each load) reaches only the routes in
@@ -264,6 +274,11 @@ Build:
    minutes, in pages of 500 tickets. (src: backend/internal/domain/ticket/service.go#Service.AutoClose) (src: backend/cmd/server/main.go#run) (src: backend/cmd/server/main.go#autoCloseBatch)
 6. Replies, follow-ups and links, followers, tags, list views and filters, full-text search,
    and the requester's view of a ticket, each from its chapter above.
+7. The `Idempotency-Key` of a ticket create and a reply (REST and MCP): a key is 1 to 128 visible
+   ASCII characters; the claim is written as the first statement of the change's own transaction
+   in the table `idempotency_keys` (migration `000087`, no foreign keys), so the key exists exactly
+   when the ticket or the reply does; a key is remembered for 24 hours and removed by the hourly
+   sweep. (src: backend/internal/domain/ticket/idempotency.go#ValidIdempotencyKey) (src: backend/internal/domain/ticket/idempotency.go#IdempotencyKeyTTL) (src: backend/cmd/server/idempotency_sweep.go#sweepIdempotencyKeys)
 
 A ticket needs a category: the type and category columns are tied by a composite foreign key
 (see [[data-tickets]]). Seed one category in the tests of this milestone; the catalogue's
@@ -311,7 +326,7 @@ Grow the route map, the route policy and the OpenAPI document with each route fr
 three tests walk the router and fail on a route that is missing from any of them (Rule 4).
 `TestCapability_EveryRouteHasACap` also fails on a `RouteCaps` entry with no served route, so
 add each entry with its route, not ahead of it. `TestRoutePolicy_StepUpCounts` wants exactly
-21 routes that always ask for a fresh proof and 3 that ask for some bodies, four of the 21
+23 routes that always ask for a fresh proof and 3 that ask for some bodies, four of the 23
 being connection routes, so it passes only when every route exists, at M9.
 The goldens cover every route, tool, caller and settings profile, so they match only when
 M9 is done; they are the final gate (Rule 9).
@@ -336,7 +351,9 @@ Build:
    that doubles from 30 seconds up to an hour. (src: backend/internal/server/notify/outbox.go#NewWorker) (src: backend/internal/server/notify/outbox.go#defaultBackoff) (src: backend/internal/server/notify/outbox.go#Worker.Run)
 4. Mail from 27 templates (counted with `ls backend/internal/server/notify/templates | wc -l`),
    the staff and requester fan-out, SMTP, template overrides, webhooks with their formats and
-   signature, and the outbound address guard.
+   signature, and the outbound address guard. A Slack, Teams or Discord hook also carries a
+   message layout for each event (which lines the message has and in what order, #697); it is
+   stored on the hook and read by the chat renderer, see [[webhooks]]. (src: backend/internal/server/notify/layout.go#layoutFor)
 
 Gate: [[rebuild-acceptance#M7 Notifications and outbox]].
 
@@ -353,7 +370,12 @@ Code map: [[pkg-sla]], [[pkg-attachment]], [[pkg-antivirus]], [[pkg-reputation]]
 [[pkg-admin]], [[pkg-siteicon]], [[pkg-updatecheck]], [[pkg-plugin]].
 
 Build each feature from its chapter. These features read the capability table (M6) and raise
-events (M7), so they come after both. Their HTTP contract is proven in this milestone; their
+events (M7), so they come after both. One feature reaches back into M4: a ticket cannot be
+resolved or closed by a person while a field its place requires "to resolve" is empty (#603).
+The ticket service (M4) holds a narrow function for this, `Service.SetResolveGate`, and
+`internal/domain/customfield` (this milestone) fills it: `server.New` wires it once, so the
+REST, MCP and `Resolve` doors share it. Until `customfield` exists the gate is nil and the ticket
+service resolves without it. See [[custom-fields]]. (src: backend/internal/domain/ticket/service.go#Service.SetResolveGate) (src: backend/internal/server/server.go#New) Their HTTP contract is proven in this milestone; their
 pages come in M10.
 
 Gate: [[rebuild-acceptance#M8 Features]].
@@ -414,7 +436,7 @@ Build:
    with `CGO_ENABLED=0`, and the runtime stage holds `/app/server` and runs as uid 100. (src: backend/Dockerfile:44) (src: backend/Dockerfile:59) (src: backend/Dockerfile:80) (src: backend/Dockerfile:134) (src: backend/Dockerfile:137)
 2. The compose files: `db`, `attachments-init` and `app`, with ClamAV (`clamav`) under the
    profile `antivirus`, and a separate test database (`testdb`). (src: docker/docker-compose.yml:8) (src: docker/docker-compose.yml:33) (src: docker/docker-compose.yml:39) (src: docker/docker-compose.yml:60) (src: docker/docker-compose.yml:113) (src: docker/docker-compose.test.yml:24)
-3. The six subcommands (the three secrets commands among them), the CI workflows, the release workflow and the OpenAPI document.
+3. The seven subcommands (the three secrets commands among them), the CI workflows, the release workflow and the OpenAPI document.
 
 Gate: [[rebuild-acceptance#M11 Operations]], then the final gate
 [[rebuild-acceptance#Final gate]].
@@ -437,7 +459,7 @@ M2.
 9. The REST golden must hold a row for every planned caller, key and profile and no other row, so it matches only once every route exists. (test: backend/internal/server/parity_rest_test.go#TestParityMatrix_RESTGoldenIsComplete)
 10. The numbered migration chain is part of the contract: a test migrates a database to version 21 by hand and expects the server to migrate the rest and report it. (test: backend/internal/database/migrate_report_test.go#TestMigrateReport_SaysWhatRan)
 11. The SPA is embedded into the binary from the frontend build, so the image builds the frontend before the server. (src: backend/internal/ui/ui.go#FS) (src: backend/Dockerfile:44)
-12. The secrets-at-rest check runs after the migrations (it reads the `secret_key_check` table of migration `000078`) and before any store is built, so a rebuilt start sequence is: migrations, pool, secrets-at-rest check, JWT key, stores. (src: backend/cmd/server/main.go#run) (src: backend/internal/database/atreststore/open.go#Open)
+12. The secrets-at-rest check runs after the migrations (it reads the `secret_key_check` table of migration `000078`) and before any store is built, so a rebuilt start sequence is: migrations, pool, secrets-at-rest check, JWT key, stores. The at-rest key itself is derived from `SESSION_SECRET` earlier still, before the migrations, because that touches no database: a secret too short for the key stops the start with the schema as it was. (src: backend/cmd/server/main.go#secretsKey) (test: backend/cmd/server/secrets_key_test.go#TestRun_ShortSessionSecretRefusesBeforeMigrating) (src: backend/cmd/server/main.go#run) (src: backend/internal/database/atreststore/open.go#Open)
 
 ## Edge cases
 

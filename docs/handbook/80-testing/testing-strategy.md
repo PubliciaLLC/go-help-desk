@@ -4,7 +4,7 @@ type: note
 area: testing
 owner_area: backend
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/internal/testutil/**
@@ -98,7 +98,7 @@ A test that writes through `testutil.TxQueries` or `testutil.TxQueriesTx` writes
 8. The test database is `postgres:17-alpine` from `docker/docker-compose.test.yml` (Compose project `ghd-test`, service `testdb`), with database `helpdesk_test`, user `helpdesk` and password `helpdesk`. It starts postgres with `fsync=off`, `synchronous_commit=off`, `full_page_writes=off` and `max_connections=200`, initialises with `--no-sync`, keeps its data directory on a `tmpfs`, and has a healthcheck of `pg_isready -U helpdesk -d helpdesk_test` every 1 s, 3 s timeout, 30 retries, after a 2 s start period. It has no restart policy. (src: docker/docker-compose.test.yml:21) (src: docker/docker-compose.test.yml:25) (src: docker/docker-compose.test.yml:27) (src: docker/docker-compose.test.yml:43) (src: docker/docker-compose.test.yml:51) (src: docker/docker-compose.test.yml:59)
 9. It publishes container port 5432 on host `127.0.0.1` only, at port `${GHD_TEST_PORT:-5433}`: port 5433 by default. The Compose file's comment gives the reason for 5433: "the dev stack may already hold 5432, and a test run must never silently connect to the development database." CI uses `postgres://helpdesk:helpdesk@127.0.0.1:5433/helpdesk_test?sslmode=disable`. (src: docker/docker-compose.test.yml:39) (src: .github/workflows/ci.yml:210)
 10. On a developer machine, `scripts/test-db.sh` has six commands: `up`, `down`, `test [args]`, `once [args]`, `url` and `psql`. `test` starts the database and runs `go test` in `backend/` (default argument `./...`) with `TEST_DATABASE_URL` exported and leaves the database running; `once` does the same and tears everything down at the end, even when the suite fails; `down` removes it. Setting `GHD_TEST_INSTANCE` (lower-case letters, digits and dashes, at most 41 characters, starting with a letter or digit) gives each name its own Compose project and its own free port, so worktrees do not tear down each other's database. The script refuses port 5432. (src: scripts/test-db.sh#"up|down|test|once|url|psql") (src: scripts/test-db.sh#"^[a-z0-9][a-z0-9-]{0,40}$") (src: scripts/test-db.sh#"GHD_TEST_PORT=5432 is the dev stack's port; pick another") (src: scripts/test-db.sh#"Tear down even if the suite fails or the run is interrupted")
-11. The suite refuses to share a test database between two source trees that disagree about a migration. See [[backend-integration-tests]] for the checksum check. (test: backend/internal/testutil/migrationcheck_test.go#TestMigrateAndVerify)
+11. The suite refuses to share a test database between two source trees that disagree about a migration, and it refuses a tree that has a migration numbered below the highest one another tree already recorded while the database is at or past that number, because golang-migrate would skip it for good (#545). See [[backend-integration-tests]] for the checksum check and that guard. (test: backend/internal/testutil/migrationcheck_test.go#TestMigrateAndVerify) (test: backend/internal/testutil/migrationcheck_test.go#TestMigrateAndVerify_PassedVersionIsNotRecorded)
 
 ### CI: frontend jobs
 
@@ -215,15 +215,15 @@ Not applicable: the tests write no events or audit rows of their own. Rows that 
 
 ## Counts
 
-Counted at verified_at (8e0829e97b23) by script, with the method in each line. These are counts of the files and functions, not of the tests that run.
+Counted at verified_at (075d1109ff3d) by script, with the method in each line. These are counts of the files and functions, not of the tests that run.
 
-- Go test files: 1,168, from `find backend -name '*_test.go' | wc -l`. Of these, 548 sit directly in `backend/internal/server` and 589 in it and its subdirectories.
-- Go test functions: 6,031 matches of `grep -rhE '^func Test[A-Z0-9_]' --include='*_test.go' backend | wc -l`. One of those matches is `TestMain` (in `backend/internal/database/sessionstore/sessionstore_test.go`; `TestMainRefusesAStrayArgument` in `backend/cmd/server/args_test.go` is an ordinary test), so 6,030 are `func Test...` test functions. Fuzz functions: 3. Benchmark and Example functions: 0.
-- Top-level `Test`, `Fuzz` and `Example` functions in the files directly in `backend/internal/server`: 2,755, from `grep -hE '^func (Test|Fuzz|Example)' backend/internal/server/*_test.go | wc -l`. These are matches of a line regex, not the list that `go test -list` returns.
-- Go test files that import `github.com/stretchr/testify`: 1,059 of 1,168, from `grep -rl 'github.com/stretchr/testify' --include='*_test.go' backend`.
-- Vitest files under `frontend/src`: 352 (279 `.tsx`, 73 `.ts`), from `find frontend/src -name '*.test.ts*' | wc -l`.
-- Playwright spec files: 31 under `frontend/e2e`, and 4 under `frontend/e2e-csp`.
-- Playwright and Vitest call sites: 232 `test(` call sites that open a line after indentation (`^\s*test\(`) (237 anywhere on a line) and 90 `test.describe(` call sites across the 35 Playwright files that call `test(`, and 3,240 `it(`/`test(` call sites across the Vitest files (line pattern `^\s*(it|test)(\.\w+)?\(`), all counted by a line regex. A call inside a loop or an `.each` counts once here, so these are not test runs.
+- Go test files: 1,258, from `find backend -name '*_test.go' | wc -l`. Of these, 580 sit directly in `backend/internal/server` and 626 in it and its subdirectories.
+- Go test functions: 6,471 matches of `grep -rhE '^func Test[A-Z0-9_]' --include='*_test.go' backend | wc -l`. One of those matches is `TestMain` (in `backend/internal/database/sessionstore/sessionstore_test.go`; `TestMainRefusesAStrayArgument` in `backend/cmd/server/args_test.go` is an ordinary test), so 6,470 are `func Test...` test functions. Fuzz functions: 4. Benchmark and Example functions: 0.
+- Top-level `Test`, `Fuzz` and `Example` functions in the files directly in `backend/internal/server`: 2,932, from `grep -hE '^func (Test|Fuzz|Example)' backend/internal/server/*_test.go | wc -l`. These are matches of a line regex, not the list that `go test -list` returns.
+- Go test files that import `github.com/stretchr/testify`: 1,139 of 1,258, from `grep -rl 'github.com/stretchr/testify' --include='*_test.go' backend`.
+- Vitest files under `frontend/src`: 370 (295 `.tsx`, 75 `.ts`), from `find frontend/src -name '*.test.ts*' | wc -l`.
+- Playwright spec files: 33 under `frontend/e2e`, and 4 under `frontend/e2e-csp`.
+- Playwright and Vitest call sites: 238 `test(` call sites that open a line after indentation (`^\s*test\(`) (243 anywhere on a line) and 91 `test.describe(` call sites across the 37 Playwright files that call `test(`, and 3,376 `it(`/`test(` call sites across the Vitest files (line pattern `^\s*(it|test)(\.\w+)?\(`), all counted by a line regex. A call inside a loop or an `.each` counts once here, so these are not test runs.
 
 ## Rebuild checklist
 
@@ -242,8 +242,8 @@ Counted at verified_at (8e0829e97b23) by script, with the method in each line. T
 
 ## Open questions
 
-- `.claude/CLAUDE.md` says: "Use Go's stdlib `testing` package and table-driven tests." (doc: .claude/CLAUDE.md, section "Test style"). At verified_at, 1,059 of 1,168 Go test files import `github.com/stretchr/testify`. Both are quoted; this note decides nothing.
-- `.claude/CLAUDE.md` says: "Integration tests (DB, HTTP) go in `internal/server/server_test.go` or `internal/database/database_test.go`." (doc: .claude/CLAUDE.md, section "Test location"). At verified_at, the pattern `newHarness|newIsolatedHarness|newCommittedHarness|newBareHarness|newSoleAdminHarness` matches 433 test files directly in `backend/internal/server`, and 154 test files under `backend/internal/database` (85 directly in it, 69 in store subpackages) match `testutil.NewDB|testutil.NewIsolatedDB|dbenv.URL`. Both are quoted; this note decides nothing.
+- `.claude/CLAUDE.md` says: "Use Go's stdlib `testing` package and table-driven tests." (doc: .claude/CLAUDE.md, section "Test style"). At verified_at, 1,139 of 1,258 Go test files import `github.com/stretchr/testify`. Both are quoted; this note decides nothing.
+- `.claude/CLAUDE.md` says: "Integration tests (DB, HTTP) go in `internal/server/server_test.go` or `internal/database/database_test.go`." (doc: .claude/CLAUDE.md, section "Test location"). At verified_at, the pattern `newHarness|newIsolatedHarness|newCommittedHarness|newBareHarness|newSoleAdminHarness` matches 459 test files directly in `backend/internal/server`, and 167 test files under `backend/internal/database` (93 directly in it, 74 in store subpackages) match `testutil.NewDB|testutil.NewIsolatedDB|dbenv.URL`. Both are quoted; this note decides nothing.
 - `.claude/CLAUDE.md` says: "Integration tests are skipped automatically when `TEST_DATABASE_URL` is unset." (doc: .claude/CLAUDE.md, section "Integration tests (require Postgres)"). The comment above `decide` in `backend/internal/testutil/dbenv/dbenv.go` says: "decide returns what a test that needs a database does. A non-empty URL runs it. With no URL, CI=true means the job was meant to have a database and the test fails, unless the job says it runs without one on purpose (TEST_DATABASE_OPTIONAL=1). Anywhere else the test is skipped." Both are quoted; this note decides nothing.
 
 > [!question] DESIGN.md, section "KPI reports", says: "*e2e*: Reports at 375 px and 1280 px for an administrator and a staff member, with a 120-character category name: no horizontal scroll, buttons at least 44 px on a touch profile; **Download image** for one card and for the board in Chromium yields a PNG (signature checked, and its width twice the card's or the board's on-screen width, so the image is the screen's layout) and **Download CSV** a file whose header row is as specified; the same image download under the production CSP (`e2e-csp`), so a CSP that blocks the `data:` image fails the build." `frontend/package.json` defines `test:e2e:csp` as "npm run build && playwright test -c playwright.csp.config.ts", the `frontend-lint-test` job runs `npm run test:e2e`, and no workflow file runs `test:e2e:csp`. Both are quoted; this note decides nothing. See [[end-to-end-and-csp-tests]].
