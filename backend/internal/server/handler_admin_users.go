@@ -287,8 +287,11 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	// followed by an email that does not parse — had already disabled the
 	// account and ended its sessions, and still answered 400.
 	//
-	// Before the machine check as well, so a session and an API key meet the
-	// same checks in the same order: a malformed body is a 400 to both.
+	// Only a signed-in administrator gets this far. The router refuses every
+	// machine credential first: 403 session_required for an administrator's API
+	// key (DenyMachineCredentials), 403 forbidden for an OAuth client (a staff
+	// identity, so the admin role check), insufficient_scope for a key without
+	// the users scope. A malformed body from one of them is never read.
 	if body.Role != nil && !user.Role(*body.Role).Valid() {
 		handleError(w, fmt.Errorf("%w: invalid role", user.ErrValidation))
 		return
