@@ -152,6 +152,7 @@ sequenceDiagram
     D->>G: NewWithSourceInstance (embedded migrations)
     D->>G: schemaVersion
     D->>D: refuse if the database is newer than the build's files
+    D->>D: refuseLiveEmailTwins (when 000090 is pending)
     D->>G: Up (advisory lock in driver)
     D->>G: schemaVersion
     alt ErrNoChange
