@@ -4,20 +4,57 @@ type: table-group
 area: data-model
 owner_area: data
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
-  - backend/internal/database/migrations/**
+  - backend/internal/database/migrations/000001_init.up.sql
+  - backend/internal/database/migrations/000004_tags.up.sql
+  - backend/internal/database/migrations/000005_guest_fields.up.sql
+  - backend/internal/database/migrations/000006_reply_notify_customer.up.sql
+  - backend/internal/database/migrations/000007_status_active.up.sql
+  - backend/internal/database/migrations/000008_ticket_status_history.up.sql
+  - backend/internal/database/migrations/000013_type_category_consistency.up.sql
+  - backend/internal/database/migrations/000014_ticket_search.up.sql
+  - backend/internal/database/migrations/000021_search_indexes.up.sql
+  - backend/internal/database/migrations/000022_guest_access_tokens.up.sql
+  - backend/internal/database/migrations/000025_sla_pause.up.sql
+  - backend/internal/database/migrations/000028_repair_resolved_status_invariant.up.sql
+  - backend/internal/database/migrations/000046_ticket_followers.up.sql
+  - backend/internal/database/migrations/000047_ticket_reopen_count.up.sql
+  - backend/internal/database/migrations/000053_unassign_deleted_assignees.up.sql
+  - backend/internal/database/migrations/000055_text_format.up.sql
+  - backend/internal/database/migrations/000056_ticket_source_channel.up.sql
+  - backend/internal/database/migrations/000060_ticket_filter_indexes.up.sql
+  - backend/internal/database/migrations/000061_ticket_type_index.up.sql
+  - backend/internal/database/migrations/000062_reply_search.up.sql
+  - backend/internal/database/migrations/000064_ticket_links_follow_up.up.sql
+  - backend/internal/database/migrations/000068_tickets_done_at_index.up.sql
+  - backend/internal/database/migrations/000079_ticket_ccs.up.sql
+  - backend/internal/database/migrations/000081_group_archive.up.sql
+  - backend/internal/database/migrations/000087_idempotency_keys.up.sql
   - backend/queries/tickets.sql
   - backend/queries/statuses.sql
   - backend/queries/status_history.sql
   - backend/queries/tags.sql
   - backend/queries/ticket_followers.sql
   - backend/queries/ticket_ccs.sql
-  - backend/internal/database/ticketstore/**
+  - backend/queries/idempotency_keys.sql
+  - backend/internal/database/ticketstore/ticketstore.go
+  - backend/internal/database/ticketstore/ccs.go
+  - backend/internal/database/ticketstore/cc_convert.go
+  - backend/internal/database/ticketstore/followers.go
+  - backend/internal/database/ticketstore/idempotency.go
   - backend/internal/database/tagstore/tagstore.go
   - backend/internal/database/replyindex/replyindex.go
-  - backend/internal/domain/ticket/**
+  - backend/internal/domain/ticket/service.go
+  - backend/internal/domain/ticket/ticket.go
+  - backend/internal/domain/ticket/actor.go
+  - backend/internal/domain/ticket/visibility.go
+  - backend/internal/domain/ticket/followers.go
+  - backend/internal/domain/ticket/cc.go
+  - backend/internal/domain/ticket/cc_service.go
+  - backend/internal/domain/ticket/cc_convert.go
+  - backend/internal/domain/ticket/idempotency.go
   - backend/internal/domain/tag/service.go
 design_sections:
   - Data Model
@@ -28,7 +65,7 @@ design_sections:
   - Linked Tickets
   - Timer Mechanics (pause / resume)
   - Ticket CC recipients
-migrations: ["000001", "000004", "000005", "000006", "000007", "000008", "000013", "000014", "000021", "000022", "000025", "000028", "000046", "000047", "000053", "000055", "000056", "000060", "000061", "000062", "000064", "000068", "000079", "000081"]
+migrations: ["000001", "000004", "000005", "000006", "000007", "000008", "000013", "000014", "000021", "000022", "000025", "000028", "000046", "000047", "000053", "000055", "000056", "000060", "000061", "000062", "000064", "000068", "000079", "000081", "000087"]
 openapi_tags: []
 aliases: [ticket tables, ticket schema]
 ---
@@ -275,6 +312,7 @@ A status row is one row per name. The migration seeds five: New (system, sort 1)
 - **Lifecycle**: `LoadSystemStatuses` reads New, Resolved and Closed by name at start-up and fails start-up if one is missing. It does not check the kind. (src: backend/internal/domain/ticket/service.go#Service.LoadSystemStatuses) Pending is matched by name in the SLA pause rule, so renaming it stops the pause. (src: backend/internal/domain/ticket/ticket.go#StatusNamePending) A retired (`active = false`) status takes no new ticket and no move into it; a ticket already in it may leave. (src: backend/internal/domain/ticket/service.go#Service.updateStatusInTx)
 - **Enforced by the database**: unique name; kind in its CHECK; the foreign keys that stop a status in use from being deleted.
 - **Enforced only by the application**: a system status is not renamed (`SaveStatus` refuses it), not deactivated (`Server.handleUpdateStatus` refuses it before `SaveStatus`) and not deleted (`RemoveStatus` refuses it; `DeleteStatus` filters on kind); a new status is created with kind `custom` (`Server.handleCreateStatus` sets it; `AddStatus` does not). A status name or colour that is not valid UTF-8, or holds a NUL byte, is refused (`checkStatusText`, `CheckFreeText`). (src: backend/internal/server/handler_admin_statuses.go#Server.handleUpdateStatus)  (src: backend/internal/domain/ticket/service.go#checkStatusText)
+- **Sort order range**: a status's `sort_order` outside the range of a 32-bit integer (below -2,147,483,648 or above 2,147,483,647) is refused on create and on update with a validation error (400 `bad_request`) instead of being wrapped by the `int32` cast; the value at either bound is accepted. (src: backend/internal/domain/ticket/service.go#checkStatusSortOrder) (test: backend/internal/domain/ticket/service_lifecycle_test.go#TestStatus_SortOrderOutOfRangeIsErrValidation) (test: backend/internal/domain/ticket/service_lifecycle_test.go#TestStatus_SortOrderAtTheInt32BoundsIsAccepted)
 - **Used by**: [[ticket-model-and-statuses]], [[ticket-lifecycle]], [[ticket-list-views-and-filters]], [[sla-tracking]].
 
 ## tickets
@@ -464,11 +502,11 @@ A tag name. Tags are shared across tickets; a tag is never removed, only soft-de
 - **Triggers**: none.
 - **Data-repair migrations**: none.
 - **Queries**: `backend/queries/tags.sql` (`ListActiveTags`, `ListAllTags`, `SearchActiveTags`, `GetTagByName`, `CreateTag`, `SoftDeleteTag`, `RestoreTag`). Store: `tagstore.Store.Create`, `SoftDelete`, `Restore`, `GetByName`. (src: backend/internal/database/tagstore/tagstore.go#Store.SoftDelete)
-- **Writers**: `tag.Service.Resolve` refuses a name with a NUL byte before the store is asked (`ErrValidation`), lower-cases and trims the name, then finds it or creates it. (src: backend/internal/domain/tag/service.go#Service.Resolve) A soft-deleted tag is refused with `ErrDeleted`; only an administrator restores it (`Server.handleAdminRestoreTag`). (src: backend/internal/domain/tag/service.go#Service.Resolve) (src: backend/internal/server/handler_tags.go#Server.handleAdminRestoreTag)
+- **Writers**: `tag.Service.Resolve` refuses a name with a NUL byte before the store is asked (`ErrValidation`), lower-cases and trims the name, then finds it or creates it: it creates only when `GetByName` answers `tag.ErrNotFound` (no row; any other lookup error is returned), and `CreateTag` is `INSERT ... ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name RETURNING *`, so two requests adding the same new name at once both get the one row and neither fails on `tags_name_key` (S-9). A deleted row, found or created, is `ErrDeleted`. (src: backend/internal/domain/tag/service.go#Service.Resolve) (src: backend/internal/database/tagstore/tagstore.go#Store.GetByName) (src: backend/queries/tags.sql:13) (test: backend/internal/database/tagstore/race_test.go#TestResolve_ConcurrentNewNameBothGetTheSameTag) (test: backend/internal/database/tagstore/tagstore_test.go#TestCreate_ExistingNameReturnsTheRow) (test: backend/internal/database/tagstore/tagstore_test.go#TestGetByName_UnknownIsErrNotFound) (test: backend/internal/domain/tag/service_test.go#TestResolve_LookupAndCreate) A soft-deleted tag is refused with `ErrDeleted`; only an administrator restores it (`Server.handleAdminRestoreTag`). (src: backend/internal/domain/tag/service.go#Service.Resolve) (src: backend/internal/server/handler_tags.go#Server.handleAdminRestoreTag)
 - **Lifecycle**: created live; soft-deleted (`deleted_at` set once, kept on a second delete); restored by clearing `deleted_at`. The row is never removed, so `ticket_tags` rows keep resolving.
 - **Enforced by the database**: unique name; the soft-delete column.
 - **Enforced only by the application**: lower case and trimming; the non-empty name; the refusal to use a deleted tag; the administrator-only restore.
-  > [!question] The probe inserted `MixedCase` into `tags` and the database accepted it. Nothing in this group's code tests what a concurrent `Resolve` of one new name returns when the second insert hits `tags_name_key`. No test pins it.
+  > [!question] The schema accepts a mixed-case tag name (`MixedCase` inserted directly is stored as written); only `Resolve` lower-cases. No test pins the database half.
 - **Used by**: [[tags]], [[pkg-tag]].
 
 ## ticket_tags
@@ -522,10 +560,10 @@ same migration. (src: backend/internal/database/migrations/000079_ticket_ccs.up.
 - **Triggers**: none.
 - **Data-repair migrations**: none. `000079` has no data step: no copy exists until someone adds one.
 - **Referenced by** (added by `000079` in the same migration): `guest_access_tokens (cc_id, ticket_id)` as a composite FK with CASCADE (see [[data-instance-and-misc]]), `ticket_replies.cc_id` with SET NULL (see the `ticket_replies` section above), and `attachments.cc_id` with SET NULL. (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:42) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:49) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:52)
-- **Queries**: `backend/queries/ticket_ccs.sql`: `InsertTicketCC` (line 1, `ON CONFLICT DO NOTHING`), `UpsertTicketCC` (line 12), `ListTicketCCs` (line 33), `CountTicketCCs` (line 39, read under the ticket row lock), `DeleteTicketCC` (line 45), `GetLinkedTicketCC` (line 62), `ListCopiedTicketIDs` (line 75), `EmailOnlyCCsForUpdate` (line 82), `LockCCUserID` (line 94), `LinkTicketCC` (line 101), and `GetRevokedCCLinkByTokenHash` (line 122), which reads a revoked copy link that has not expired and joins `ticket_ccs` for the row's account, so `POST /me/cc-link` can find the ticket. Store: `ticketstore.Store.InsertCC`, `UpsertCC`, `ListCCs`, `CountCCs`, `DeleteCC`, `LinkedCCFor` (in `ccs.go`) and `EmailOnlyCCsForUpdate`, `LockCCRow`, `LinkCC` (in `cc_convert.go`). (src: backend/internal/database/ticketstore/ccs.go#Store.InsertCC) (src: backend/internal/database/ticketstore/cc_convert.go#Store.EmailOnlyCCsForUpdate)
+- **Queries**: `backend/queries/ticket_ccs.sql`: `InsertTicketCC` (line 1, `ON CONFLICT DO NOTHING`), `UpsertTicketCC` (line 12), `ListTicketCCs` (line 33), `CountTicketCCs` (line 39, read under the ticket row lock), `DeleteTicketCC` (line 45), `GetLinkedTicketCC` (line 62), `ListCopiedTicketIDs` (line 75), `EmailOnlyCCsForUpdate` (line 88), `LockCCUserID` (line 100), `LinkTicketCC` (line 107), and `GetRevokedCCLinkByTokenHash` (line 128), which reads a revoked copy link that has not expired and joins `ticket_ccs` for the row's account, so `POST /me/cc-link` can find the ticket. Store: `ticketstore.Store.InsertCC`, `UpsertCC`, `ListCCs`, `CountCCs`, `DeleteCC`, `LinkedCCFor` (in `ccs.go`) and `EmailOnlyCCsForUpdate`, `LockCCRow`, `LinkCC` (in `cc_convert.go`). (src: backend/internal/database/ticketstore/ccs.go#Store.InsertCC) (src: backend/internal/database/ticketstore/cc_convert.go#Store.EmailOnlyCCsForUpdate)
 - **Writers**: `Service.AddCCs` (an add on an existing ticket) and `Service.create` (copies given with a new ticket, written in the create transaction) each plan every address (`planCopies`) and write it (`writeCopies`, which calls `writeCopy` for each address). `writeCopy` calls `InsertCC` for a requester's add, which never changes an existing row, and `UpsertCC` for a staff add, which raises `can_reply` or `staff_grant` on an existing row and never lowers them. `Service.RemoveCC` calls `DeleteCC`. `Service.ConvertEmailOnlyCCs` links an email-only row with `LinkCC` and revokes its guest links with `RevokeCCTokens`. It deletes the row instead (`deleteConvertedCC`) when the account is the requester, or when the account already has a copy on the ticket; in the second case the links move to that copy first. (src: backend/internal/domain/ticket/cc_service.go#Service.writeCopy) (src: backend/internal/domain/ticket/service.go#Service.create) (src: backend/internal/domain/ticket/cc_service.go#Service.RemoveCC) (src: backend/internal/domain/ticket/cc_convert.go#Service.ConvertEmailOnlyCCs)
-- **Readers**: `ListCCs` (the ticket views, the copy mail, the guest-token read and the access checks), `LinkedCCFor` (three callers: the access check for a signed-in account, `Service.Access` in `visibility.go`; `CCLinkTicket`, behind `POST /me/cc-link`; and `convertCC`, which finds the surviving row of a merge), `ListCopiedTicketIDs` (the "copied" arm of the ticket list), `CountCCs` (the cap on copies, read under the ticket lock). (src: backend/internal/domain/ticket/visibility.go#Service.Access) (src: backend/internal/database/ticketstore/ticketstore.go#Store.filterParams) (src: backend/queries/ticket_ccs.sql:75)
-- **Lifecycle**: a copy is inserted, possibly upgraded by a staff add, and linked to an account when its address converts. It is deleted by `RemoveCC`; by `deleteConvertedCC` when an email-only row converts for the requester (`convertCC`) or merges into the account's existing copy; by the cascade from its ticket; or by the cascade from its account (`user_id`, ON DELETE CASCADE). When a duplicate row is merged into the account's existing copy, `RepointCCGuestTokens` moves the merged row's guest links to the surviving row and revokes them. (src: backend/queries/ticket_ccs.sql:113)
+- **Readers**: `ListCCs` (the ticket views, the copy mail, the guest-token read and the access checks), `LinkedCCFor` (three callers: the access check for a signed-in account, `Service.Access` in `visibility.go`; `CCLinkTicket`, behind `POST /me/cc-link`; and `convertCC`, which finds the surviving row of a merge), `ListCopiedTicketIDs` (the "copied" arm of the ticket list; it takes a `guest_tickets` flag, and with it false leaves out the tickets that have a guest address, so a copy reaches a guest's ticket only where the instance's copy reach says it does: `Filter.Copies.Reaches(true)`, read by `Store.filterParams`), `CountCCs` (the cap on copies, read under the ticket lock). (src: backend/internal/domain/ticket/visibility.go#Service.Access) (src: backend/internal/database/ticketstore/ticketstore.go#Store.filterParams) (src: backend/queries/ticket_ccs.sql:75)
+- **Lifecycle**: a copy is inserted, possibly upgraded by a staff add, and linked to an account when its address converts. It is deleted by `RemoveCC`; by `deleteConvertedCC` when an email-only row converts for the requester (`convertCC`) or merges into the account's existing copy; by the cascade from its ticket; or by the cascade from its account (`user_id`, ON DELETE CASCADE). When a duplicate row is merged into the account's existing copy, `RepointCCGuestTokens` moves the merged row's guest links to the surviving row and revokes them. (src: backend/queries/ticket_ccs.sql:119)
 - **Enforced by the database**: one row per address per ticket; one row per account per ticket (partial unique index); the lower-case and length checks on `email`; the `added_by` values; the two flag CHECKs; the FKs and their actions.
 - **Enforced only by the application**: the address rules (`normaliseCCAddress`, `maxCCAddressOctets`); who may add or remove a copy (`CheckCCAdd`, `CCMayRemove`); the cap on copies per ticket (read under the ticket lock, `CountCCs`); a deleted, disabled or service account's copy is inert (`GetLinkedTicketCC` filters on all three, `ticket_ccs.sql` lines 71 to 73). (src: backend/internal/domain/ticket/cc.go#normaliseCCAddress) (src: backend/internal/domain/ticket/cc.go#CCMayRemove)
 - **Used by**: [[copy-recipients]] (planned), [[data-instance-and-misc]] (`guest_access_tokens`), [[data-audit]] (`cc_added`, `cc_removed`, `cc_access_changed`, `cc_linked` audit actions: see [[pkg-ticket]]).
@@ -577,8 +615,8 @@ what the row points at. Rows are kept at least 24 hours and swept hourly. Migrat
 - **Primary key**: `(user_id, scope, key)`.
 - **Indexes**: the primary key, and `idempotency_keys_created_at` on `created_at`, which the sweep reads.
 - **Foreign keys**: none, on purpose. A key to `users` would take a share lock on the account row at insert, which joins the lock cycle the last-administrator guards close; a key to `tickets` could not be satisfied, because the key is written before the ticket row.
-- **Writers**: `ticketstore.Store.ClaimIdempotencyKey` (`INSERT ... ON CONFLICT DO NOTHING`, from `Service.create` and `Service.addReply`); `Store.DeleteExpiredIdempotencyKeys` (the hourly sweep, batches of 5,000 with `SKIP LOCKED`).
-- **Readers**: `Store.GetIdempotencyKey`, from the create and reply doors (`Server.lookupKey`).
+- **Writers**: `ticketstore.Store.ClaimIdempotencyKey` (`INSERT ... ON CONFLICT DO NOTHING`, from `Service.create` and `Service.addReply`; a duplicate writes nothing and the change answers `ErrIdempotencyKeyTaken`, which rolls it back; a conflicting row owned by a transaction still running makes the claim wait for it, so a duplicate that arrives while the first is in flight comes to replay it); `Store.DeleteExpiredIdempotencyKeys` (the hourly sweep, `Service.SweepExpiredIdempotencyKeys`: keys created more than `IdempotencyKeyTTL` (24 hours) ago, oldest first, in batches of 5,000 with `FOR UPDATE SKIP LOCKED`, each batch its own statement). (src: backend/internal/database/ticketstore/idempotency.go#Store.ClaimIdempotencyKey) (src: backend/internal/domain/ticket/idempotency.go#claim) (src: backend/queries/idempotency_keys.sql:1) (src: backend/queries/idempotency_keys.sql:19) (src: backend/internal/database/ticketstore/idempotency.go#Store.DeleteExpiredIdempotencyKeys) (src: backend/internal/domain/ticket/idempotency.go#IdempotencyKeyTTL) (src: backend/cmd/server/idempotency_sweep.go#sweepIdempotencyKeys)
+- **Readers**: `Store.GetIdempotencyKey` (no filter on age: a key is remembered at least 24 hours), from the create and reply doors (`Server.lookupKey`), which compare the stored `request_hash` with the request's: a match replays what the row points at, a mismatch is `ErrIdempotencyKeyReused` ("this Idempotency-Key was already used for a different request"). The hash is the SHA-256 of the door, a NUL byte, the ticket in the path (the nil uuid for a create), a NUL byte and the decoded request as JSON, and not of the key. A key is 1 to 128 visible ASCII characters (0x21 to 0x7E), checked by the application; the table's CHECK counts characters only. (src: backend/internal/server/doors.go#Server.lookupKey) (src: backend/internal/domain/ticket/idempotency.go#NewRequestKey) (src: backend/internal/domain/ticket/idempotency.go#ValidIdempotencyKey) (test: backend/internal/domain/ticket/idempotency_test.go#TestValidIdempotencyKey)
 - **Lifecycle**: inserted with the ticket or reply, deleted by the hourly sweep once older than 24 hours.
 - **Enforced by the database**: one row per account, door and key; the length checks.
 - **Enforced only by the application**: that the row commits with the ticket or reply, that the same key with another request is refused, and the 24 hours.
