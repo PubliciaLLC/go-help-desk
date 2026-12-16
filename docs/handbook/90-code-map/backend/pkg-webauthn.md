@@ -3,7 +3,7 @@ title: "Package webauthn"
 type: package
 area: code-map
 status: draft
-verified_at: 886631b18f9ba3a9c5a949dc7a1539b284799d34
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 owner_area: backend
 code_sources:
@@ -27,7 +27,7 @@ The package runs the passkey (WebAuthn) ceremonies: the registration of a creden
 
 ## Imports
 
-- Allowed: `github.com/go-webauthn/webauthn` (the library), `net/http` (the sign-in request is read from it), `log/slog`, and `github.com/google/uuid`. The package is in L3 but imports `net/http`, the one domain package besides `auth` to do so ([[layering-and-dependencies]] rule 16).
+- Allowed: `github.com/go-webauthn/webauthn` (the library), `net/http` (the sign-in request is read from it), `encoding/json`, `net/url` and `github.com/google/uuid`. The package imports no logger: it returns errors and the handler logs them at the boundary. The package is in L3 but imports `net/http`, the one domain package besides `auth` to do so ([[layering-and-dependencies]] rule 16).
 - Forbidden: the database and the server. The store is the `Store` interface (`webauthnstore` implements it).
 
 ## Key types and functions
@@ -39,13 +39,14 @@ The package runs the passkey (WebAuthn) ceremonies: the registration of a creden
 | `Store` | interface | Persistence of credentials. `CreateFromSession` writes a credential only while the caller's session may still make the change, and returns how many other sessions the write ended: a first factor ends the other sessions that proved no factor, except single sign-on sessions, and any other write ends none (src: backend/internal/domain/webauthn/credential.go#Store) (src: backend/internal/domain/webauthn/credential.go#Store.CreateFromSession) |
 | `ErrCredentialExists`, `ErrAlreadyProtected`, `ErrSessionStale`, `ErrNotFound` | vars | Refusals: a duplicate credential, an account that already has a second factor, a session that an account change ended or restricted (or whose security epoch moved), and an unknown credential. (src: backend/internal/domain/webauthn/credential.go#ErrSessionStale) |
 | `challengeTTL` | const | Five minutes. (src: backend/internal/domain/webauthn/service.go#challengeTTL) |
-| `Service` | type | Holds the library instance and a logger. (src: backend/internal/domain/webauthn/service.go#Service) |
-| `NewService` | func | Builds the library instance from the base URL and site name. It refuses a base URL with no host. (src: backend/internal/domain/webauthn/service.go#NewService) |
+| `Service` | type | Holds the library instance and nothing else (the logger it once held is gone, rule 2). (src: backend/internal/domain/webauthn/service.go#Service) |
+| `NewService` | func | `NewService(baseURL, siteName)` builds the library instance from the base URL and site name. It refuses a base URL with no host. (src: backend/internal/domain/webauthn/service.go#NewService) |
 | `Account` | type | The user as the ceremony sees it: ID, email, display name, and its credentials. (src: backend/internal/domain/webauthn/service.go#Account) |
 | `Staged` | type | The ceremony state with its expiry. `Encode` and `DecodeStaged` turn it to and from a string. (src: backend/internal/domain/webauthn/service.go#Staged) |
 | `Service.BeginRegistration`, `Service.FinishRegistration` | methods | The two halves of registration. (src: backend/internal/domain/webauthn/service.go#Service.BeginRegistration) (src: backend/internal/domain/webauthn/service.go#Service.FinishRegistration) |
 | `Service.BeginLogin`, `Service.FinishLogin` | methods | The two halves of sign-in. (src: backend/internal/domain/webauthn/service.go#Service.BeginLogin) (src: backend/internal/domain/webauthn/service.go#Service.FinishLogin) |
 | `ErrCloneSuspected` | var | The assertion's counter did not advance. (src: backend/internal/domain/webauthn/service.go#ErrCloneSuspected) |
+| `ErrChallengeExpired`, `ErrNoCredentials`, `ErrNoChallenge`, `ErrRegistrationRefused`, `ErrAssertionRefused` | vars | An expired ceremony; an account with no passkey; a response to a challenge this session never issued (`DecodeStaged` of an empty or unreadable value); and the two library refusals, whose detail is in the message text only. (src: backend/internal/domain/webauthn/service.go#ErrChallengeExpired) (src: backend/internal/domain/webauthn/service.go#ErrNoChallenge) (src: backend/internal/domain/webauthn/service.go#ErrAssertionRefused) |
 | `libUser` | type | Adapts an `Account` to the library's user interface. (src: backend/internal/domain/webauthn/libuser.go#libUser) |
 
 ## Who calls it
@@ -58,19 +59,20 @@ The package runs the passkey (WebAuthn) ceremonies: the registration of a creden
 ## Rules
 
 1. `NewService` refuses a base URL that does not parse or has no host, with an error that quotes it. Otherwise the relying-party ID is the URL's host name without the port, the one accepted origin is scheme, host and port, and an empty site name becomes "Go Help Desk" (src: backend/internal/domain/webauthn/service.go#NewService). A refusal does not stop the server: `cmd/server` runs with passkeys off, shows the reason to administrators, and the passkey routes answer 503 (src: backend/cmd/server/passkeys.go#configurePasskeys). (src: backend/internal/domain/webauthn/service.go#NewService) (test: backend/internal/domain/webauthn/service_test.go#TestNewService_BindsToTheInstancesOwnOrigin)
-2. A nil logger is replaced by `slog.Default()`. (src: backend/internal/domain/webauthn/service.go#NewService)
+2. The package takes no logger and writes no log line; `NewService` has two parameters. The warning about a counter that did not advance, which the package once logged itself, is now logged by the passkey login handler when it sees `ErrCloneSuspected` (user id, passkey id and the stored count), in line with "domain code returns errors; it does not log". (src: backend/internal/domain/webauthn/service.go#NewService) (src: backend/internal/server/handler_passkeys.go#Server.handlePasskeyLoginFinish)
 3. A staged ceremony expires `challengeTTL` after it is created, and the expiry does not slide when it is decoded or used. (src: backend/internal/domain/webauthn/service.go#Staged.expired) (test: backend/internal/domain/webauthn/service_test.go#TestStagedChallenge_ExpiresAndDoesNotSlide)
 4. `FinishLogin` refuses an expired staged ceremony with `ErrChallengeExpired`. (src: backend/internal/domain/webauthn/service.go#Service.FinishLogin)
 5. `BeginLogin` and `FinishLogin` both refuse an account with no credentials with `ErrNoCredentials`. (src: backend/internal/domain/webauthn/service.go#Service.BeginLogin) (src: backend/internal/domain/webauthn/service.go#Service.FinishLogin) (test: backend/internal/domain/webauthn/service_test.go#TestBeginLogin_RefusesAnAccountWithNoCredentials), which pins `BeginLogin`; the `FinishLogin` check has no test of its own.
 6. A library refusal of the assertion is returned as `ErrAssertionRefused`. The library's own error is put in the message text only (`%s`), so a caller can match `ErrAssertionRefused` and cannot unwrap the library's error; the detail is for the log. (src: backend/internal/domain/webauthn/service.go#Service.FinishLogin)
-7. When the matching stored credential's counter did not advance (the library's `CloneWarning`), `FinishLogin` logs a warning and returns `ErrCloneSuspected` together with the credential. The comment says the check uses the library's verdict, not a comparison of the two counters. (src: backend/internal/domain/webauthn/service.go#Service.FinishLogin) (test: backend/internal/domain/webauthn/clone_test.go#TestFinishLogin_RefusesACounterThatDidNotAdvance)
+7. When the matching stored credential's counter did not advance (the library's `CloneWarning`), `FinishLogin` returns `ErrCloneSuspected` together with the credential and logs nothing. The library flags an asserted count at or below the stored one, except when both are zero (most authenticators report zero forever). The comment says the check uses the library's verdict, not a comparison of the two counters. (src: backend/internal/domain/webauthn/service.go#Service.FinishLogin) (test: backend/internal/domain/webauthn/clone_test.go#TestFinishLogin_RefusesACounterThatDidNotAdvance)
 8. On `ErrCloneSuspected` the function returns the credential as well as the error. The caller has to check the error before it uses the credential. (src: backend/internal/domain/webauthn/service.go#Service.FinishLogin)
 9. The library user's ID is the account ID and nothing else. (test: backend/internal/domain/webauthn/service_test.go#TestUserHandle_IsTheAccountIDAndNothingElse)
 10. The display name falls back to the email address when the account has no display name. (test: backend/internal/domain/webauthn/service_test.go#TestDisplayName_FallsBackToTheAddress)
+11. `FinishRegistration` refuses an expired staged ceremony with `ErrChallengeExpired`, and a library refusal of the attestation is `ErrRegistrationRefused` (library text in the message only). It persists nothing: the caller stores the returned credential, through `Store.CreateFromSession`. `DecodeStaged` of an empty or unreadable string is `ErrNoChallenge`. (src: backend/internal/domain/webauthn/service.go#Service.FinishRegistration) (src: backend/internal/domain/webauthn/service.go#DecodeStaged) (test: backend/internal/domain/webauthn/service_test.go#TestStagedChallenge_ExpiresAndDoesNotSlide)
 
 ## Edge cases
 
-1. A counter that did not advance: `ErrCloneSuspected`, and a warning is logged with the user ID and credential ID. (test: backend/internal/domain/webauthn/clone_test.go#TestFinishLogin_RefusesACounterThatDidNotAdvance)
+1. A counter that did not advance: `ErrCloneSuspected` with the credential, and no log line from this package. (test: backend/internal/domain/webauthn/clone_test.go#TestFinishLogin_RefusesACounterThatDidNotAdvance)
 2. An account with no passkey asking to sign in: `ErrNoCredentials`. (test: backend/internal/domain/webauthn/service_test.go#TestBeginLogin_RefusesAnAccountWithNoCredentials)
 3. An assertion whose credential ID is not among the account's credentials: the loop in `FinishLogin` does nothing and returns the credential with no error. No test pins this. (src: backend/internal/domain/webauthn/service.go#Service.FinishLogin)
 
@@ -124,7 +126,7 @@ Not applicable here; the sign-in and enrolment screens are in [[passkeys]].
 
 ## Events and audit
 
-The package writes no audit entries. The refused sign-in is logged through the logger (Rule 7).
+The package writes no audit entries and no log lines. The refused sign-in is logged, and audited, by the handler that receives `ErrCloneSuspected` (Rule 2).
 
 ## Security notes
 
@@ -148,7 +150,7 @@ The package writes no audit entries. The refused sign-in is logged through the l
 - [ ] C3 n/a: no MCP tools
 - [ ] C4 `BASE_URL` linked to [[pkg-config]]
 - [ ] C5 rules and edge cases numbered and cited
-- [ ] C6 n/a: no audit entries; the warning log is stated
+- [ ] C6 n/a: no audit entries and no log lines; the handler's warning is stated (rule 2)
 - [ ] C7 n/a: no pages here
 - [ ] C8 pinning tests named
 - [ ] C9 related ADRs: [[adr-0010-fresh-proof-for-credentials]]
