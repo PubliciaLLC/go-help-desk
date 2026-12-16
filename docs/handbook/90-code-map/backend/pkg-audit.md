@@ -4,7 +4,7 @@ type: package
 area: code-map
 owner_area: backend
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/audit/**
@@ -43,8 +43,8 @@ The package defines what an audit entry is, the store interface that writes and 
 | `TotalCap` | const | 10,000, the most matches a search counts (src: backend/internal/domain/audit/audit.go#TotalCap) |
 | `DetailsSearchMaxDays`, `DetailsSearchMaxSpan` | const | 90 days, and 90 days plus one hour as the span limit (src: backend/internal/domain/audit/audit.go#DetailsSearchMaxSpan) |
 | `Redact` | func | Returns copies of a before and after map that show only allow-listed keys, with secret-looking keys shown as a placeholder (src: backend/internal/domain/audit/audit.go#Redact) |
-| `shownKeys` | var | The allow-list: 103 normalised keys at the pinned commit, counted from the map. A key is added here by the change that writes it (src: backend/internal/domain/audit/audit.go#shownKeys) |
-| `SearchableKeys` | func | The keys a text search reads in the change details: the shown keys that do not look like secrets, by their exact spelling, sorted. 103 at the pinned commit, one spelling for each shown key (src: backend/internal/domain/audit/search.go#SearchableKeys) |
+| `shownKeys` | var | The allow-list: 111 normalised keys at 075d1109, counted from the map by a throwaway test. A key is added here by the change that writes it (src: backend/internal/domain/audit/audit.go#shownKeys) |
+| `SearchableKeys` | func | The keys a text search reads in the change details: the shown keys that do not look like secrets, by their exact spelling, sorted. 111 at 075d1109, one spelling for each shown key (src: backend/internal/domain/audit/search.go#SearchableKeys) |
 | `searchSpellings` | var | Each shown key spelled the way its writer writes it, because a direct key lookup in the database is about ten times cheaper than comparing normalised keys (src: backend/internal/domain/audit/search.go#searchSpellings) |
 | `Provenance` | type | The door (`Via`), the credential kind and the credential ID of a write (src: backend/internal/domain/audit/provenance.go#Provenance) |
 | `Vias`, `ValidVia`, `ViaWeb`, `ViaAPI`, `ViaMCP`, `ViaGuest`, `ViaSystem`, `ViaCLI` | func, const | The six doors: `ViaWeb` = `web` (a person's session), `ViaAPI` = `api` (an API key or OAuth client), `ViaMCP` = `mcp`, `ViaGuest` = `guest`, `ViaSystem` = `system` (scheduled work) and `ViaCLI` = `cli` (a command on the server). A test holds the set equal to migration 000075 (src: backend/internal/domain/audit/provenance.go#Vias) |
@@ -70,6 +70,9 @@ The package defines what an audit entry is, the store interface that writes and 
 15. A sign-in budget spent on an account (`login_throttled`) shows `count` and `window_seconds`. (src: backend/internal/domain/audit/audit.go#shownKeys) (test: backend/internal/domain/audit/audit_allowlist_internal_test.go#TestRedact_LoginThrottleKeysAreShown)
 16. `Store.Search` fetches one row more than the page and asks the count for `TotalCap + 1` matches, so "more than the cap" is told apart from "exactly the cap" without counting further. `HasMore` comes from the extra row, not from the total. (src: backend/internal/database/auditstore/auditstore.go#Store.Search) (test: backend/internal/database/auditstore_total_cap_test.go#TestAuditStore_Search_TotalIsCapped) (DB test)
 17. `Store.DeleteOlderThan` deletes in batches of 5,000 rows (`SKIP LOCKED`), stops when a batch is short or the context is cancelled, and returns the running total with an error because committed batches stay deleted. (src: backend/internal/database/auditstore/auditstore.go#Store.DeleteOlderThan) (test: backend/internal/database/auditstore/purge_test.go#TestDeleteOlderThan_DeletesInBatchesAndReportsTheTotal) (test: backend/internal/database/auditstore/purge_test.go#TestDeleteOlderThan_StopsBetweenBatchesWhenCancelled) (DB tests)
+18. The 1.3.0 custom-field rule entries (#603) show three flags, `staff_only`, `locked_once_resolved` and `required_to_resolve`: whether a field is for staff only, whether it is locked to administrators once its ticket is resolved, and whether a place (an assignment) holds back the resolving of a ticket until the field has a value. They are booleans, never ticket content. (src: backend/internal/domain/audit/audit.go#shownKeys) (src: backend/internal/domain/customfield/audit.go#entriesForCreated) (test: backend/internal/domain/audit/audit_searchable_test.go#TestSearchableKeys_EveryShownKeyHasASpelling)
+19. A webhook's chat message layouts (#697) are shown as `message_layouts`, one text of event and field names (for example `ticket.created=subject|priority,holder`), enum words an administrator picked from a fixed list. (src: backend/internal/domain/audit/audit.go#shownKeys) (src: backend/internal/server/credentials_audit.go#webhookState) (test: backend/internal/domain/audit/audit_allowlist_internal_test.go#TestRedact_CredentialKeysAreShown)
+20. The single-sign-on entries show only flags and ids, never an address or a subject: `saml_subject_changed` and `oidc_subject_changed` (a binding changed or was cleared), `local_proof` (a SAML administrator relink the administrator confirmed with their help desk password, entry `saml_relinked`), `domain_exempt` (whether an administrator is exempt from the allowed-domain list, on `user.domain_exemption_changed` and on the role change that drops it) and `email_release_reason` (a fixed word, `upgrade_case_twin`, written by migration 000090 for a deleted account that shared an address with another row). (src: backend/internal/domain/audit/audit.go#shownKeys) (src: backend/internal/domain/user/federation.go#Service.ClearSSOBinding) (src: backend/internal/database/userstore/userstore.go#Store.SetDomainExemption) (test: backend/internal/domain/audit/audit_redact_test.go#TestRedact_LocalProofIsShown) (test: backend/internal/domain/audit/audit_role_changed_test.go#TestDomainExemption_KeyIsShown) (test: backend/internal/domain/audit/audit_redact_test.go#TestRedact_AccountReplacementKeysAreShown)
 
 ## Edge cases
 
@@ -88,7 +91,7 @@ The package defines what an audit entry is, the store interface that writes and 
 
 ## Tests
 
-- `backend/internal/domain/audit/audit_redact_test.go`, `audit_allowlist_internal_test.go`, `audit_searchable_test.go`, `audit_connection_test.go`, `audit_custom_field_changed_test.go`, `audit_catalogue_test.go` and `audit_role_changed_test.go`: the allow-list and the search keys, including the group and CTI node keys and the role-change keys.
+- `backend/internal/domain/audit/audit_redact_test.go`, `audit_allowlist_internal_test.go`, `audit_searchable_test.go`, `audit_connection_test.go`, `audit_custom_field_changed_test.go`, `audit_catalogue_test.go` and `audit_role_changed_test.go`: the allow-list and the search keys, including the group and CTI node keys, the role-change keys, the domain-exemption flag (`TestDomainExemption_KeyIsShown`) and the relink proof flag (`TestRedact_LocalProofIsShown`).
 - `backend/internal/domain/audit/details_search_test.go`: the date-range rules.
 - `backend/internal/domain/audit/audit_json_test.go`: the JSON contract of an entry.
 - `backend/internal/domain/audit/provenance_test.go`: `TestProvenance_ContextRoundTrip`.
