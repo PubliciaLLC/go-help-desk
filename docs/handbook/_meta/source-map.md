@@ -43,6 +43,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/atrest/**` | [[pkg-atrest]] |
 | `backend/internal/atrest/atrest.go` | [[adr-0031-secrets-sealed-under-session-secret]], [[rebuild-guide]], [[secrets-and-crypto]], [[upgrade-and-rollback]] |
 | `backend/internal/config/**` | [[env-vars]], [[pkg-config]] |
+| `backend/internal/config/compose_env_test.go` | [[release-process]] |
 | `backend/internal/config/config.go` | [[adr-0011-rate-limits-in-database]], [[attachment-scanning]], [[attachment-upload-and-storage]], [[configuration-loading]], [[mcp-server]], [[notifications-and-email]], [[rate-limits]], [[secrets-and-crypto]], [[setup-and-first-run]], [[system-context]], [[upgrade-and-rollback]] |
 | `backend/internal/config/insecure.go` | [[adr-0012-jwt-key-stored-unencrypted]], [[configuration-loading]], [[secrets-and-crypto]] |
 | `backend/internal/database/*store/**` | [[pkg-database-stores]] |
