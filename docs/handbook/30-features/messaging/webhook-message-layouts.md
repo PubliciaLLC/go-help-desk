@@ -261,7 +261,7 @@ None. No settings key and no environment variable changes a layout, the catalogu
 
 ## Security notes
 
-- The catalogue is the ceiling, and a test fails if a field name contains a word naming something personal or free-form (email, address, note, description, attachment, custom field, requester, actor, follower, guest, link, url, token, body). (test: backend/internal/domain/notification/message_layout_test.go#TestOfferedFields_NeverOffersForbidden)
+- The catalogue is the ceiling, and a test fails if a field name contains a word naming something personal or free-form (email, address, recipient, note, description, attachment, custom field, requester, actor, follower, guest, link, url, token, body). (test: backend/internal/domain/notification/message_layout_test.go#TestOfferedFields_NeverOffersForbidden)
 - The only person's name a layout can show is the assignee's, and only in the `holder` line. Category, type, item and group names are written by administrators but end up in another service's message, so they are limited to one line of 100 characters. (src: backend/internal/server/notify/format.go#placementName)
 - No layout can add text of its own. A Slack message escapes `&`, `<` and `>`; Teams and Discord backslash-escape Markdown; Discord sends no mentions; every body is JSON. (src: backend/internal/server/notify/format_slack.go#slackEscape) (src: backend/internal/server/notify/format.go#escapeChatMarkdown) (test: backend/internal/server/notify/layout_custom_test.go#TestRender_HostileValuesStayInert)
 - An internal note's text never reaches any layout (rule 23). (test: backend/internal/server/notify/layout_custom_test.go#TestRender_ReplyFieldNeverCarriesNote)
