@@ -91,4 +91,4 @@ This note also describes the layering guard that keeps the arrangement honest: `
 
 ## Open questions
 
-> [!question] [[layering-and-dependencies]] (rules 14 and 18, written at an earlier commit) says `domain/ticket` imports `internal/ratelimit` and `domain/admin` imports `internal/antivirus`. At the pinned commit neither is true and the guard test pins that. That note and [[pkg-ratelimit]] still describe the earlier state; they are listed for update in the consolidation step. (test: backend/internal/domain/layering_test.go#TestLayering_DomainImportsNothingOutward)
+None.

@@ -166,7 +166,7 @@ Caption: a save checks the scheme, fetches through the one client, and is refuse
 | PUT | `/api/v1/admin/saml` | saveSAMLConfig | Administrator; the route policy is in [[route-map]]. (src: docs/api/openapi.yaml#saveSAMLConfig) |
 | PATCH | `/api/v1/admin/settings` | updateSettings | Administrator; this note covers only the `saml_*` and `oidc_*` keys. (src: docs/api/openapi.yaml#updateSettings) |
 | GET | `/api/v1/admin/security-warnings` | getSecurityWarnings | Administrator; the route policy is in [[route-map]]. (src: docs/api/openapi.yaml#getSecurityWarnings) |
-| POST | `/api/v1/auth/saml/acs` | n/a | Public (the identity provider's browser post); refuses `SAMLart`. |
+| POST | `/api/v1/auth/saml/acs` | samlAcs | Public (the identity provider's browser post); refuses `SAMLart`. (src: docs/api/openapi.yaml#samlAcs) |
 
 The routes are described in full in [[saml]], [[oidc]] and [[route-map]].
 
