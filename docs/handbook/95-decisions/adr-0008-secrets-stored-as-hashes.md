@@ -4,7 +4,7 @@ type: adr
 area: decisions
 owner_area: security
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/auth/apikey.go
@@ -20,7 +20,7 @@ design_sections:
   - First-run setup and signup links (C-16, C-17)
   - "MCP connections: OAuth authorization code with PKCE (1.3.0)"
   - Guest Submission (Optional, Off by Default)
-migrations: ["000001", "000022", "000049", "000073", "000079"]
+migrations: ["000001", "000022", "000049", "000073", "000079", "000087"]
 openapi_tags: []
 aliases: [ADR-0008, secrets stored as hashes]
 ---
@@ -56,6 +56,8 @@ Per secret:
 - Password-reset links: the token is made when the mail is sent, so the outbox row holds no token. Only the hash is stored. `Reset` hashes the presented link before it reads the row. (src: backend/internal/domain/passwordreset/service.go#Service.Send) (src: backend/internal/domain/passwordreset/service.go#Service.Reset)
 - Signup links: the token is made when the verification mail is sent, and only its hash is stored. `Lookup` resolves the presented token through `find`. A token that parses as a UUID is a link mailed before 1.3.0: it is looked up as sent, in the old `token` column, and only on a row that has no hash (the query's comment says it is deleted after 2027-01-31 with that column). Any other token is lower-cased and looked up by the SHA-256 of that text. (src: backend/internal/domain/registration/service.go#Service.SendVerification) (src: backend/internal/domain/registration/service.go#Service.find) (src: backend/internal/domain/registration/service.go#Service.Lookup)
 - MCP connection access and refresh tokens, authorisation codes, consent handles and bindings: `NewSecret`. The access and refresh tokens are made in `Service.Exchange` and again, rotated, in `Service.Refresh`; the authorisation code is made in `Service.Approve`; the handle and binding are made in `Service.Authorize`. The token is opaque and stored as its hash, because a stored hash makes revocation immediate. A self-contained JWT would stay valid after its owner lost authority. (spec: DESIGN.md, section "MCP connections: OAuth authorization code with PKCE (1.3.0)") (src: backend/internal/domain/connection/tokens.go#Service.Exchange) (src: backend/internal/domain/connection/tokens.go#Service.Refresh) (src: backend/internal/domain/connection/service.go#Service.Approve) (src: backend/internal/domain/connection/service.go#Service.Authorize)
+
+An `Idempotency-Key` (1.3.0) is not a bearer secret and is outside this rule. The client chooses it (1 to 128 visible ASCII characters), it carries no authority, and the server stores it as sent in `idempotency_keys.key`, in the primary key `(user_id, scope, key)`, beside a SHA-256 of the request (`request_hash`). A row is kept at least 24 hours (`IdempotencyKeyTTL`) and the hourly housekeeping deletes older ones. A reader of the table learns which keys an account used, and cannot act on them: a repeat of a key by the same account only replays what the first request made. (src: backend/internal/domain/ticket/idempotency.go#ValidIdempotencyKey) (src: backend/internal/domain/ticket/idempotency.go#NewRequestKey) (src: backend/internal/domain/ticket/idempotency.go#IdempotencyKeyTTL) (src: backend/internal/database/migrations/000087_idempotency_keys.up.sql:19) (test: backend/internal/domain/ticket/idempotency_test.go#TestNewRequestKey_HashCoversDoorTicketAndRequest)
 
 The guest link is the whole credential. It is stored as a hash. (spec: DESIGN.md, section "Guest Submission (Optional, Off by Default)")
 
