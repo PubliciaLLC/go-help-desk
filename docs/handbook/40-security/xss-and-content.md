@@ -4,7 +4,7 @@ type: note
 area: security
 owner_area: security
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - frontend/src/lib/markdownAllowList.ts
@@ -16,6 +16,7 @@ code_sources:
   - frontend/src/lib/markdown.worker.ts
   - frontend/src/lib/pageBudget.ts
   - frontend/src/components/TicketText.tsx
+  - frontend/src/components/editor/editorCore.ts
   - backend/internal/mcp/untrusted.go
   - backend/internal/server/handler_site_icon.go
   - backend/internal/server/handler_attachments.go
@@ -253,13 +254,14 @@ tools in general ([[mcp-server]]); webhook formats in full ([[webhooks]]).
 ### Text that reaches chat tools
 
 22. The Slack format escapes `&`, `<` and `>` (in that order) in the headline, the
-    subject, the placement lines, the "also" line and the reply body, and sends
+    subject and every line of the hook's message layout (the classification, the group
+    and assignee, the priority, the status, the "also" line and the reply body), and sends
     `"unfurl_links": false` and `"unfurl_media": false`. (src: backend/internal/server/notify/format_slack.go#slackEscape) (src: backend/internal/server/notify/format_slack.go#renderSlack) (spec: DESIGN.md, section "Other protections") (test: backend/internal/server/notify/format_test.go#TestRenderSlack_EscapesMrkdwnControlCharacters) (test: backend/internal/server/notify/format_test.go#TestRenderSlack_EscapesStatusNameInHeadline) (test: backend/internal/server/notify/format_test.go#TestRenderSlack)
 23. The Discord format sends `"allowed_mentions": {"parse": []}` and `"flags": 4`
-    (suppress embeds) on every message, and passes the headline, the subject, the
-    "also" line and the reply body through `escapeChatMarkdown`, which puts a backslash
+    (suppress embeds) on every message, and passes the headline, the subject and
+    every line of the hook's message layout through `escapeChatMarkdown`, which puts a backslash
     before `[`, `]`, `(`, `)`, `*`, `_`, `~`, `` ` ``, `|` and `#`, and before `>` at the
-    start of a line. The Teams format uses the same escaping. (src: backend/internal/server/notify/format_discord.go#renderDiscord) (src: backend/internal/server/notify/format.go#escapeChatMarkdown) (test: backend/internal/server/notify/format_test.go#TestRenderDiscord_AlwaysDisablesMentionParsing) (test: backend/internal/server/notify/format_test.go#TestRenderDiscord_EscapesMaskedLinkSyntax) (test: backend/internal/server/notify/format_test.go#TestRenderTeams_EscapesMaskedLinkSyntax)
+    start of a line. The Teams format uses the same escaping on its headline, subject and every layout line. (src: backend/internal/server/notify/format_discord.go#renderDiscord) (src: backend/internal/server/notify/format.go#escapeChatMarkdown) (test: backend/internal/server/notify/format_test.go#TestRenderDiscord_AlwaysDisablesMentionParsing) (test: backend/internal/server/notify/format_test.go#TestRenderDiscord_EscapesMaskedLinkSyntax) (test: backend/internal/server/notify/format_test.go#TestRenderTeams_EscapesMaskedLinkSyntax)
 24. The four chat and ITSM formats (Slack, Teams, Discord, JIRA) are built from one
     summary. It holds a reply body only when the event is not internal (a
     `ticket.note_added` event is always internal) and the event's kinds, cut down to the
@@ -267,6 +269,10 @@ tools in general ([[mcp-server]]); webhook formats in full ([[webhooks]]).
     so no chat or ITSM format carries an internal note's body; it cuts the body to
     1,000 runes; and it replaces CR and LF in the subject with a space, so a subject
     cannot forge an extra line. (src: backend/internal/server/notify/format.go#summarize) (src: backend/internal/server/notify/format.go#sanitizeSubject) (test: backend/internal/server/notify/format_test.go#TestRender_InternalNoteBodyNeverLeavesTheServer) (test: backend/internal/server/notify/format_test.go#TestRenderDiscord_SubjectNewlineDoesNotForgeLines)
+
+### The author's own editor
+
+25. The ticket editor's link mark parses a link in pasted HTML only when its `href` passes the same `safeUrl` rule the renderer and the Link button use (#586): a pasted `<a href="javascript:...">`, a `data:`, `vbscript:`, relative or protocol-relative address, or a `mailto:` with a query is not a link in the editor, its text stays, and an allowed link keeps its address and title. What is saved is Markdown and the renderer already refuses such a link, so this closes the one place a live script `href` sat in the author's own editor document. (src: frontend/src/components/editor/editorCore.ts#editorLinkSchema) (src: frontend/src/lib/markdownAllowList.ts#safeUrl) (test: frontend/src/components/editor/editorCore.test.tsx#"drops the link mark for %s and keeps the text") (test: frontend/src/components/editor/editorCore.test.tsx#"keeps a %s link, with its address and title")
 
 ## Edge cases
 
