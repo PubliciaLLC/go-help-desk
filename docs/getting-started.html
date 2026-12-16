@@ -4,17 +4,17 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Getting Started — Go Help Desk Docs</title>
-  <meta name="description" content="Install Go Help Desk with Docker Compose. Covers building from source, configuration, the secrets to back up, first-run setup, getting back in when locked out, and upgrading." />
+  <meta name="description" content="Install Go Help Desk with Docker Compose. Covers building from source, configuration, the secrets to back up, first-run setup, getting back in when locked out, backup and restore, and upgrading." />
   <link rel="canonical" href="https://gohelpdesk.org/docs/getting-started.html" />
   <meta property="og:site_name" content="Go Help Desk" />
   <meta property="og:type" content="article" />
   <meta property="og:url" content="https://gohelpdesk.org/docs/getting-started.html" />
   <meta property="og:title" content="Getting Started — Go Help Desk Docs" />
-  <meta property="og:description" content="Install Go Help Desk with Docker Compose. Covers building from source, configuration, the secrets to back up, first-run setup, getting back in when locked out, and upgrading." />
+  <meta property="og:description" content="Install Go Help Desk with Docker Compose. Covers building from source, configuration, the secrets to back up, first-run setup, getting back in when locked out, backup and restore, and upgrading." />
   <meta name="twitter:card" content="summary" />
   <meta name="twitter:site" content="@go_help_desk" />
   <meta name="twitter:title" content="Getting Started — Go Help Desk Docs" />
-  <meta name="twitter:description" content="Install Go Help Desk with Docker Compose. Covers building from source, configuration, the secrets to back up, first-run setup, getting back in when locked out, and upgrading." />
+  <meta name="twitter:description" content="Install Go Help Desk with Docker Compose. Covers building from source, configuration, the secrets to back up, first-run setup, getting back in when locked out, backup and restore, and upgrading." />
   <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
   <link rel="stylesheet" href="../style.css" />
   <script type="application/ld+json">
@@ -22,7 +22,7 @@
     "@context": "https://schema.org",
     "@type": "TechArticle",
     "headline": "Getting Started",
-    "description": "Install Go Help Desk with Docker Compose. Covers building from source, configuration, the secrets to back up, first-run setup, getting back in when locked out, and upgrading.",
+    "description": "Install Go Help Desk with Docker Compose. Covers building from source, configuration, the secrets to back up, first-run setup, getting back in when locked out, backup and restore, and upgrading.",
     "url": "https://gohelpdesk.org/docs/getting-started.html",
     "author": { "@type": "Organization", "name": "PubliciaLLC", "url": "https://github.com/PubliciaLLC" },
     "publisher": { "@type": "Organization", "name": "Go Help Desk", "url": "https://gohelpdesk.org" },
@@ -78,6 +78,7 @@
       <li><a href="#secrets-at-rest">Secrets at Rest</a></li>
       <li><a href="#first-run">First-Run Setup</a></li>
       <li><a href="#locked-out">Locked Out?</a></li>
+      <li><a href="#backup">Backup and Restore</a></li>
       <li><a href="#upgrading">Upgrading</a></li>
     </ul>
   </div>
@@ -205,7 +206,11 @@ SESSION_SECRET=&lt;at-least-32-random-chars&gt;</code></pre>
 </div>
 
 <div class="callout callout-note">
-  <p><strong>Data persistence.</strong> Postgres data is stored in <code>docker/data/postgres/</code> and file attachments in <code>docker/data/attachments/</code> (owned by uid 100 and gid 101, which Compose sets for you). When virus scanning is enabled, the ClamAV signature database is stored in <code>docker/data/clamav/</code>. These directories are gitignored and survive container restarts and rebuilds. A backup of <code>docker/data/postgres/</code> or a <code>pg_dump</code> holds stored secrets only as ciphertext; keep <code>SESSION_SECRET</code> separately (see <a href="#secrets-at-rest">Secrets at rest</a>).</p>
+  <p><strong>Data persistence.</strong> Postgres data is stored in <code>docker/data/postgres/</code> and file attachments in <code>docker/data/attachments/</code> (owned by uid 100 and gid 101, which Compose sets for you). When virus scanning is enabled, the ClamAV signature database is stored in <code>docker/data/clamav/</code>. These directories are gitignored and survive container restarts and rebuilds. A backup of <code>docker/data/postgres/</code> or a <code>pg_dump</code> holds stored secrets only as ciphertext; keep <code>SESSION_SECRET</code> separately (see <a href="#secrets-at-rest">Secrets at rest</a>). For what to copy and how to restore it, see <a href="#backup">Backup and restore</a>.</p>
+</div>
+
+<div class="callout callout-note">
+  <p><strong>The database in Compose.</strong> The <code>db</code> service runs <code>postgres:17-alpine</code>. The database name, user and password are all <code>helpdesk</code>, fixed in <code>docker-compose.yml</code>, and the app's <code>DATABASE_URL</code> is fixed there with them, so nothing in <code>.env</code> changes them. Compose publishes the database on <code>127.0.0.1:5432</code> only, so only programs on the Docker host can connect. A backup or reporting tool on another machine has to reach it through an SSH tunnel. <strong>Do not publish the port on other interfaces.</strong> The password is the one printed here, and Docker handles a published port before the host firewall sees it, so closing the port in <code>ufw</code> or <code>firewalld</code> would not protect it. Version 1.2.0 published the database on every interface; see <a href="upgrading-1.3.0.html#compose-database">Postgres listens on loopback only in Compose</a>.</p>
 </div>
 
 <div class="callout callout-note">
@@ -322,7 +327,7 @@ docker compose up -d</code></pre>
 </table>
 
 <h3 id="config-email">Email (SMTP)</h3>
-<p>Email is sent only when <strong>both</strong> <code>SMTP_HOST</code> and <code>SMTP_FROM</code> are set. Without email, self-service signup cannot complete, and guests receive no link, so an administrator cannot turn on <em>Allow self-service signup</em> or <em>Guest submission</em> while email is off. If either was already on, it stays on and the admin panel warns. Setting only one of the two variables leaves email off, and the server log says so at startup. These variables are read at startup, so restart the server after changing them.</p>
+<p>Email is sent only when <strong>both</strong> <code>SMTP_HOST</code> and <code>SMTP_FROM</code> are set. Without email, self-service signup cannot complete, guests receive no link and copied people hear nothing, so an administrator cannot turn on <em>Allow self-service signup</em>, <em>Allow copy recipients on tickets</em> or a <em>Guest Access</em> position that lets guests in (<em>Copy recipients only</em> or <em>Guest submission</em>) while email is off. The server refuses it with <code>400 email_required</code>. If signup or guest submission was already on, it stays on and the admin panel warns. Setting only one of the two variables leaves email off, and the server log says so at startup. These variables are read at startup, so restart the server after changing them.</p>
 <p>Mail is queued in a database outbox and sent by a background worker. A failed send is tried eight times over a little more than an hour: the waits are 30 seconds, then 1, 2, 4, 8, 16 and 32 minutes. Webhooks use the same schedule.</p>
 <p>Encryption depends on the port and on whether <code>SMTP_PASSWORD</code> is set. Port 465 uses TLS from the first byte, and on any other port the server upgrades the connection with STARTTLS whenever the SMTP server offers it. With a password set, TLS is required and the send fails if the server does not offer STARTTLS. Without a password, plain SMTP is allowed only to a loopback or private address (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, or IPv6 fc00::/7), and a public address needs TLS. If <code>SMTP_USER</code> is set, plain SMTP is refused even to a private address. If sends are failing, administrators see an <em>Email is not being delivered</em> banner with the latest error, and an <em>Email is not set up</em> banner while <code>SMTP_HOST</code> or <code>SMTP_FROM</code> is missing and signup or guest submission is switched on.</p>
 <table class="param-table">
@@ -352,7 +357,7 @@ docker compose up -d</code></pre>
     <tr><td><code>SLA_ENABLED</code></td><td><code>false</code></td><td>Turns SLA tracking on at every start. It never turns it off. The switch is under <em>Admin → System → Features → SLA</em>, so this variable only lets an instance start with SLA tracking on.</td></tr>
   </tbody>
 </table>
-<p>Feature switches are set on the pages under <em>Admin → System</em> and stored in the database. The second-step setting (<em>Require a second step</em>) and signup (<em>Allow self-service signup</em>) are under <em>Authentication</em>, and guest submission (see <a href="tickets.html#tickets-create">Guest ticket submission</a>) under <em>Guest Access</em>. No environment variable controls SAML or OIDC. Configure them under <em>Admin → System → Authentication</em>, in the SAML and OIDC sections. See <a href="authentication.html#auth-saml">Authentication: SAML 2.0</a>.</p>
+<p>Feature switches are set on the pages under <em>Admin → System</em> and stored in the database. The second-step setting (<em>Require a second step</em>) and signup (<em>Allow self-service signup</em>) are under <em>Authentication</em>, and guest submission (see <a href="tickets.html#tickets-create">Guest ticket submission</a>) under <em>Guest Access</em>. Copy recipients and the tracking number prefix are under <em>General</em>, in the <em>Tickets</em> section. No environment variable controls SAML or OIDC. Configure them under <em>Admin → System → Authentication</em>, in the SAML and OIDC sections. See <a href="authentication.html#auth-saml">Authentication: SAML 2.0</a>.</p>
 <p>The variables <code>MFA_ENABLED</code> and <code>GUEST_SUBMISSION_ENABLED</code> were removed in 1.3.0 because nothing read them. Setting them has no effect.</p>
 
 <h3 id="config-compose">With Docker Compose</h3>
@@ -391,10 +396,13 @@ docker compose up -d</code></pre>
     <strong>Review ticket statuses.</strong> The system creates five default statuses (New, In Progress, Pending, Resolved, Closed). Closed is terminal by default. If you need intermediate statuses (e.g. "Awaiting Vendor"), add them now under <em>Admin → Tickets → Statuses</em>. See <a href="admin-guide.html#admin-statuses">Admin Guide: Statuses</a> and <a href="admin-guide.html#admin-closed-reopen">Reopening closed tickets</a>.
   </li>
   <li>
-    <strong>Create groups and assign scope.</strong> Define which staff teams handle which categories. See <a href="admin-guide.html#admin-groups">Admin Guide: Groups &amp; scope</a>.
+    <strong>Create groups and assign scope.</strong> Define which staff teams handle which categories. A group is archived, not deleted, once tickets use it: deleting a group that any ticket holds is refused with <code>409 group_in_use</code>, and archiving keeps its tickets, members and scope while nobody can newly give it a ticket. See <a href="admin-guide.html#admin-groups">Admin Guide: Groups &amp; scope</a> and <a href="admin-guide.html#admin-groups-archive">Archiving a group</a>.
   </li>
   <li>
     <strong>Create or invite staff accounts.</strong> Create staff accounts from <em>Admin → People → Users</em>, or turn on <em>Allow self-service signup</em> (off by default, and it needs email) and promote the people who register. See <a href="admin-guide.html#admin-users">Admin Guide: Users &amp; roles</a>.
+  </li>
+  <li>
+    <strong>Choose the ticket settings.</strong> Under <em>Admin → System → General → Tickets</em>, <em>Tracking number prefix</em> is the <code>GHD</code> in <code>GHD-2026-000001</code>: one to eight uppercase letters or digits, and a change affects only tickets created afterwards (see <a href="admin-guide.html#admin-tracking-prefix">Tracking numbers</a>). <em>Allow copy recipients on tickets</em> lets people copy others on a ticket. On a new install it starts on, with the guest position at <em>Copy recipients only</em>, if email was set up when you ran <code>/setup</code>; otherwise it starts off, and turning it on needs email. Who may file without an account is the <em>Guest Access</em> page (<em>Off</em>, <em>Copy recipients only</em> or <em>Guest submission</em>). See <a href="admin-guide.html#admin-copy-recipients">Admin Guide: Copy recipients</a>.
   </li>
   <li>
     <strong>Decide who needs a second step.</strong> People who have set up an authenticator app or a passkey are always asked for it when they sign in with a password. Turning on <em>Require a second step</em> under <em>Admin → System → Authentication</em> makes the roles you tick under <em>Require MFA for roles</em> set one up, and <em>Require passkeys for roles</em> makes the roles you tick finish every sign-in with a passkey. Single sign-on is not affected by <em>Require a second step</em>, but a passkey role is: a single sign-on user in it must use a passkey unless the identity provider reports one (only the values Microsoft Entra ID documents are recognised: OIDC <code>amr</code> <code>fido</code> or <code>hwk</code>, and the matching SAML attribute). See <a href="authentication.html#auth-mfa">Authentication: second factor</a>.
@@ -409,13 +417,16 @@ docker compose up -d</code></pre>
     <strong>Configure SLA policies</strong> (optional). Turn on SLA tracking under <em>Admin → System → Features → SLA</em>, then set response and resolution targets in the policies that appear below the switch (they show only while SLA tracking is on). See <a href="admin-guide.html#admin-sla">Admin Guide: SLA policies</a>.
   </li>
   <li>
-    <strong>Set up SSO</strong> (optional). Configure SAML or OIDC under <em>Admin → System → Authentication</em>, in the SAML and OIDC sections. A SAML metadata URL and an OIDC issuer URL must be <code>https</code> and must not redirect to <code>http</code>, and a save whose metadata or discovery document cannot be loaded is refused. <em>Require SAML for staff and users</em> turns off password sign-in and OIDC sign-in for staff and users; administrators keep both. A person who already has a local account is linked by the first SAML sign-in only when the account is enabled, is not an administrator and has no OIDC identity. An administrator is never linked and is refused with <code>account_link_refused</code>, and an address held by a service account or a deleted local account is refused with <code>email_taken</code>. An administrator who signs in only through SSO should also add an authenticator app or a passkey, so that they can still confirm it's you if the identity provider cannot prove it. Read <a href="authentication.html#auth-saml">Authentication: SAML 2.0</a> before you turn it on.
+    <strong>Set up SSO</strong> (optional). Configure SAML or OIDC under <em>Admin → System → Authentication</em>, in the SAML and OIDC sections. A SAML metadata URL and an OIDC issuer URL must be <code>https</code> and must not redirect to <code>http</code>, and a save whose metadata or discovery document cannot be loaded is refused. <em>Require SAML for staff and users</em> turns off password sign-in and OIDC sign-in for staff and users; administrators keep both. A person who already has a local account is linked by the first SAML sign-in only when the account is enabled, is not an administrator and has no OIDC identity. An administrator is never linked and is refused with <code>account_link_refused</code>, and an address held by a service account or a deleted local account is refused with <code>email_taken</code>. An administrator who signs in only through SSO should also add an authenticator app or a passkey, so that they can still confirm it's you if the identity provider cannot prove it. SAML sign-in always starts at the help desk (<em>Sign in with SAML</em>): a sign-in that starts at the identity provider is refused, and logging out at the identity provider does not end the help desk session, because single logout is not supported. The identity provider must send the person's email address, as an attribute or as the NameID, or the sign-in is refused with <code>invalid_email</code>. Read <a href="authentication.html#auth-saml">Authentication: SAML 2.0</a>, which also lists the encryption algorithms the help desk can read, before you turn it on.
   </li>
   <li>
     <strong>Check the server warnings.</strong> Administrators see one slim bar above the page that opens (<em>Details</em>) to the notices (<a href="admin-guide.html#admin-server-warnings">Server warnings</a>). It shows a red notice while an example secret is in use, and another while attachment uploads are disabled because the attachment directory cannot be written. Replace the secret and restart before inviting users. Other notices say when email is not set up or not being delivered, when passkeys are unavailable because of <code>BASE_URL</code>, when requests from an address that is not <code>BASE_URL</code> were refused (<em>Requests from other addresses were refused</em>), when a stored secret cannot be read with the current <code>SESSION_SECRET</code> (<em>Stored secrets cannot be read</em>), and when an OAuth client sees no tickets.
   </li>
   <li>
     <strong>Decide audit retention.</strong> Choose whether the audit log is kept forever (the default) or pruned, and whether staff can see ticket change history. Both are under <em>Admin → System → Privacy → Audit log</em>. See <a href="admin-guide.html#admin-audit">Admin Guide: Audit log</a>.
+  </li>
+  <li>
+    <strong>Set up integrations</strong> (optional). Webhooks, API keys and OAuth clients are under <em>Admin → Integrations</em>. A webhook sends <em>Raw JSON</em>, <em>Slack</em>, <em>Microsoft Teams</em>, <em>Discord</em> or <em>Jira Automation</em> messages, and a hook with a secret signs every delivery with <code>X-GHD-Signature-V2</code> (see <a href="admin-guide.html#admin-webhooks">Admin Guide: Webhooks</a>). An API key cannot create keys or OAuth clients, or create or edit webhooks: a signed-in person does that. People can also connect their own AI assistant. On a new install that switch (<em>Let people connect AI assistants with their own account</em>, under <em>Admin → System → Authentication → AI assistants (MCP)</em>) starts on when <code>BASE_URL</code> is <code>https</code>, or <code>http</code> on a loopback host such as <code>localhost</code>, with no path; otherwise it is off. See <a href="admin-guide.html#admin-api-keys">API keys</a> and <a href="admin-guide.html#admin-connected-apps">Connected apps</a>.
   </li>
 </ol>
 
@@ -435,12 +446,43 @@ docker compose up -d</code></pre>
 <p>If SAML sign-in is required on the instance and the unlocked account is not an administrator, the command says so: only administrators can use a password then, so the new password will not get that person in.</p>
 <p><code>docker compose exec app /app/server reset-factors you@example.com</code> does only the first part: it clears the second factors and ends the sessions, and changes nothing else. Use it when the person still knows their password. See <a href="authentication.html#auth-mfa">Authentication: second factor</a>.</p>
 
+<h2 id="backup">Backup and restore</h2>
+
+<p>A complete backup is three things. Take the first two together, and keep the third somewhere else.</p>
+<ol>
+  <li>
+    <strong>The database.</strong> From the <code>docker</code> directory, run <code>pg_dump</code> inside the <code>db</code> container, so the tool matches the server:
+    <pre><code>docker compose exec -T db pg_dump -U helpdesk helpdesk &gt; /path/to/backups/helpdesk.sql</code></pre>
+    It holds the tickets, accounts, settings, audit log and the site icon. The stored secrets in it are ciphertext only (see <a href="#secrets-at-rest">Secrets at rest</a>). A generated JWT signing key is in it unencrypted (see <a href="#config-jwt">JWT signing key</a>), so protect the file.
+  </li>
+  <li>
+    <strong>The attachments directory,</strong> <code>docker/data/attachments/</code>. It holds the uploaded files and the logo, which is a file at <code>site/logo.png</code> in it. The site icon is not here: it is in the database. An attachment uploaded between the two copies can be in one and missing from the other.
+  </li>
+  <li>
+    <strong><code>SESSION_SECRET</code>,</strong> from <code>docker/.env</code>, stored apart from both. The <code>.env</code> file also holds any <code>JWT_SECRET</code> and <code>SMTP_PASSWORD</code> you set.
+  </li>
+</ol>
+<p><code>docker/data/clamav/</code> needs no backup: ClamAV downloads its signatures again.</p>
+
+<h3>Restoring</h3>
+<ol>
+  <li><strong>Use the same <code>SESSION_SECRET</code>.</strong> Once the dump holds any stored secret, a server started with a different value refuses to start and names the two key ids. If the old value is lost, see <code>adopt-secrets-key</code> under <a href="#secrets-at-rest">Secrets at rest</a>.</li>
+  <li><strong>Use the same version of the app, or a newer one.</strong> A newer one migrates the restored database forward when it starts. An older one refuses to start with <code>database is at schema N, newer than the M this build knows: refusing to start on a schema from a newer release</code>.</li>
+  <li><strong>Restore into an empty database.</strong> Put <code>docker/.env</code> and <code>docker/data/attachments/</code> back, then start only the database and load the dump:
+    <pre><code>docker compose up -d db
+docker compose exec -T db psql -U helpdesk -d helpdesk -v ON_ERROR_STOP=1 &lt; /path/to/backups/helpdesk.sql</code></pre>
+    A database that the app has already started against is not empty, and the load stops at the first table that exists. To start over, stop the stack, delete <code>docker/data/postgres/</code> (this destroys that database), and run the two commands again.
+  </li>
+  <li><strong>Start the app</strong> with the command you installed with (see <a href="#quick-start">Quick start</a>), and check <code>/health</code>. <code>attachments-init</code> sets the owner of the attachments directory to 100:101 if it is not already.</li>
+</ol>
+<p>Test a restore on a spare machine before you need one.</p>
+
 <h2 id="upgrading">Upgrading</h2>
 
 <p>Before you upgrade, in this order:</p>
 <ol>
   <li><strong>Check <code>BASE_URL</code>.</strong> It must be exactly the address people type in the browser, or every browser write, sign-in included, is refused the moment the upgrade starts (see <a href="#config-required">Required</a>).</li>
-  <li><strong>Take a database backup, and keep <code>SESSION_SECRET</code> safe apart from it</strong> (see <a href="#secrets-at-rest">Secrets at rest</a>).</li>
+  <li><strong>Take a database backup, and keep <code>SESSION_SECRET</code> safe apart from it</strong> (see <a href="#backup">Backup and restore</a> and <a href="#secrets-at-rest">Secrets at rest</a>).</li>
   <li><strong>Stop every old (1.2) container before the first 1.3.0 one starts.</strong> There is no rolling upgrade across 1.3.0 (see <a href="#replicas">Running more than one server</a>).</li>
   <li><strong>Check for accounts whose addresses differ only in capitals.</strong> Addresses ignore case in 1.3.0, and the upgrade refuses to start while two live accounts hold the same address in different capitals. Run <code>email-twins</code> with the new image against your current database, as in the commands below. It changes nothing, and it exits with status 1 while any pair <em>BLOCKS UPGRADE</em>. Rename one account of each pair, or delete the one you do not want, and run it again until it says <code>no twins</code>.</li>
   <li><strong>If you use SAML with a metadata URL,</strong> check that the URL does not redirect to <code>http</code>. An <code>https</code> URL that does stops loading at start-up, and SAML sign-in stays unavailable until an administrator fixes the URL. <strong>Have every administrator who signs in only through single sign-on add an authenticator app or a passkey first,</strong> before you upgrade. See <a href="upgrading-1.3.0.html#before">Before you upgrade</a>.</li>
