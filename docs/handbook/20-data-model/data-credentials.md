@@ -4,7 +4,7 @@ type: table-group
 area: data-model
 owner_area: data
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/internal/database/migrations/000001_init.up.sql
@@ -16,7 +16,7 @@ code_sources:
   - backend/queries/auth.sql
   - backend/queries/users.sql
   - backend/internal/database/authstore/**
-  - backend/internal/database/userstore/**
+  - backend/internal/database/userstore/userstore.go
   - backend/internal/domain/auth/apikey.go
   - backend/internal/domain/auth/oauth.go
   - backend/internal/middleware/auth.go
@@ -148,6 +148,8 @@ one whose issuer was later deleted (src: backend/internal/database/migrations/00
   (src: backend/internal/domain/admin/settings.go#ValidAPIKeyMaxLifetime).
   The check runs when the key is made and never when it is used, so lowering the cap does not break an existing key
   (test: backend/internal/server/handler_me_apikeys_test.go#TestMeAPIKeys_Expiry).
+  The cap is read with the erroring reader `ReadAPIKeyMaxLifetimeYears`: a missing row, an unparsable value or one out of range reads as the default of 2 years, but a read that fails answers `500 internal_error` and makes no key, because the default can be longer than the limit an administrator set
+  (src: backend/internal/domain/admin/service.go#Service.ReadAPIKeyMaxLifetimeYears) (test: backend/internal/server/handler_apikey_lifetime_test.go#TestAPIKeyLifetime_AnUnreadableLimitIs500AndMakesNoKey).
   A key whose `expires_at` is at or before now is dead: `APIKey.Expired` uses "not before", so the
   stored instant is already too late (src: backend/internal/domain/auth/apikey.go#APIKey.Expired).
 - **The insert is one statement.** `CreateAPIKey` writes the row only when the owner row, read
@@ -181,27 +183,37 @@ one whose issuer was later deleted (src: backend/internal/database/migrations/00
      nothing, so the answer is `404 not_found`, the same as for an unknown id
      (src: backend/internal/server/handler_me_apikeys.go#Server.handleDeleteMyAPIKey). A machine
      credential is refused on this route (`DenyMachineCredentials`).
-  2. A session revokes any key by id; a machine credential with `credentials:write` revokes only the key it authenticated with: `DELETE /api/v1/admin/api-keys/{id}`
-     calls `DeleteAPIKey` (src: backend/internal/server/handler_admin_credentials.go#Server.handleDeleteAPIKey).
-     The group is behind `RequireResource(credentials)`, which asks for write on a DELETE
-     (src: backend/internal/middleware/auth.go#RequireResource). A machine credential may revoke only
-     the key it authenticated with. Any other id answers `404 not_found`. Audit `api_key_revoked`.
+  2. A session revokes any key by id: `DELETE /api/v1/admin/api-keys/{id}` calls `DeleteAPIKey`
+     (src: backend/internal/server/handler_admin_credentials.go#Server.handleDeleteAPIKey).
+     The route is behind `RequireResourceUnlessOwnKey(credentials, "id")`, which asks for write on the
+     `credentials` resource (as `RequireResource` does on a DELETE), except that an API key whose own
+     id is the URL id needs no scope at all, so a leaked key can be switched off with nothing but the
+     key (S-14) (src: backend/internal/middleware/auth.go#RequireResourceUnlessOwnKey)
+     (src: backend/internal/server/routes.go#Server.adminRouter). The administrator router has already
+     refused a staff member's key by role, so in practice only an administrator's key is exempt. An OAuth
+     client has no key id and is always asked for the scope. A machine credential may revoke only the key
+     it authenticated with: with the scope, any other id answers `404 not_found`; without it, another id
+     answers `403 insufficient_scope` and learns nothing about other keys. A session is not bound by
+     either rule. The carve-out is the DELETE alone: listing keys still needs `credentials:read`. Audit
+     `api_key_revoked` (test: backend/internal/server/handler_apikey_keys_cannot_make_keys_test.go#TestAdminAPIKeys_AKeyWithNoCredentialsScopeCanRevokeItself)
+     (test: backend/internal/server/handler_apikey_keys_cannot_make_keys_test.go#TestAdminAPIKeys_AKeyCanStillListAndRevoke)
+     (test: backend/internal/middleware/require_resource_own_key_test.go#TestRequireResourceUnlessOwnKey).
   3. The owner is disabled or soft-deleted: `DisableUserUnlessLastAdmin` and `SoftDeleteUserUnlessLastAdmin`
-     delete every key of the account in their own statement (src: backend/queries/users.sql:394) (src: backend/queries/users.sql:431).
+     delete every key of the account in their own statement (src: backend/queries/users.sql:398) (src: backend/queries/users.sql:435).
      `userstore` then runs `DeleteAllAPIKeysForUser` in a second statement of the same transaction, so a key
      whose create was in flight when the change began is removed too
      (src: backend/internal/database/userstore/userstore.go#Store.DisableUnlessLastAdmin)
      (src: backend/internal/database/userstore/userstore.go#Store.SoftDeleteUnlessLastAdmin)
      (src: backend/internal/database/userstore/userstore.go#Store.lifecycleWrite).
   4. The owner's role changes: `SetUserRoleUnlessLastAdmin` deletes the account's keys in its own statement
-     (src: backend/queries/users.sql:500). With an empty keep-list (the requester role) it deletes every key.
+     (src: backend/queries/users.sql:507). With an empty keep-list (the requester role) it deletes every key.
      Otherwise it deletes each key that holds a scope outside `auth.KeyCeiling` of the new role
      (src: backend/internal/domain/auth/scope.go#KeyCeiling). A promotion deletes nothing of a key whose
      scopes are all in the vocabulary. A key whose scope string no ceiling lists goes on any role change,
      a promotion included. A key with no scopes stays, and every route refuses it. The statement also
-     runs when the role is already held (the `held` CTE), so an out-of-ceiling key still goes (src: backend/queries/users.sql:495)
-     (src: backend/queries/users.sql:537). `RevokeAPIKeysOutsideScopes` is the second step, in the
-     same transaction (src: backend/queries/users.sql:542)
+     runs when the role is already held (the `held` CTE), so an out-of-ceiling key still goes (src: backend/queries/users.sql:502)
+     (src: backend/queries/users.sql:559). `RevokeAPIKeysOutsideScopes` is the second step, in the
+     same transaction (src: backend/queries/users.sql:564)
      (src: backend/internal/database/userstore/userstore.go#Store.SetRoleUnlessLastAdmin).
   5. An administrator resets the password and sends `revoke_api_keys: true`: `AdminSetPassword` deletes
      every key the account owns in the same transaction (src: backend/internal/server/handler_admin_users.go#Server.handleAdminResetPassword)
@@ -370,7 +382,7 @@ shown once, and kept only as a SHA-256 hash.
   directly, so the tag matters (src: backend/internal/domain/auth/oauth.go#OAuthClient).
 - The secret is 256 bits of randomness, so a plain SHA-256 is adequate. It is not a password, and
   no work factor applies.
-- Each access token is a JWT signed with the server's JWT secret (HS256). Its claims are `cid`
+- Each access token is a JWT signed with the server's JWT secret (HS256), and the verifier accepts HS256 only: a token signed with any other algorithm, other HMAC ones such as HS384 and HS512 included, is refused (src: backend/internal/domain/auth/oauth.go#VerifyAccessToken) (test: backend/internal/domain/auth/oauth_signing_method_test.go#TestVerifyAccessToken_OnlyTheIssuedMethod). Its claims are `cid`
   (the public client id), `scopes`, `sv`, `sub` (the client row id), `iat` (the issue time)
   and `exp` (the issue time plus one hour, `accessTokenTTL`)
   (src: backend/internal/domain/auth/oauth.go#Claims) (src: backend/internal/domain/auth/oauth.go#IssueAccessToken) (src: backend/internal/domain/auth/oauth.go#accessTokenTTL). `sv` is the first 16 hex characters of
@@ -442,5 +454,5 @@ has no caller (src: backend/internal/database/authstore/authstore.go#Store.Delet
 
 > [!question] DESIGN.md, the "OAuth Clients and Service Users" table, says "Each issuance records `last_used_at`." DESIGN.md, the section "OAuth token endpoint (C-09)", says "`last_used_at` is written at most once a minute per client." The code writes it at most once a minute. The comment on `TouchOAuthClient` reads: "Stamps a client's use: a token was issued to it. Best effort at the caller; the column is only there so an administrator can find an integration nobody uses. clock_timestamp(), not now(): now() is the start of the transaction, and one clock decides (see IssuePasswordResetToken). Throttled to once a minute, so a client that polls for tokens is not a row lock a second; a minute is far finer than anyone reading "last used" needs. The first use always writes." (src: backend/queries/auth.sql:112) (src: backend/queries/auth.sql:121)
 
-DESIGN.md writes the service user's address as `oauth-<client id>@service-account.invalid` (the "OAuth Clients and Service Users" table) and as `oauth-<id>@service-account.invalid` (the section "Ticket CC recipients"; see [[copy-recipients]]). The code makes it from `oauth_clients.id`, the row's UUID, and not from the 16-character public `client_id` (src: backend/queries/auth.sql:105) (src: backend/internal/database/migrations/000041_oauth_client_service_users.up.sql:27). A test pins the form of the address for the `000041` backfill (test: backend/internal/database/service_account_migration_test.go#TestMigration000041_BackfillsAServiceUserPerClient); no test asserts the address that `CreateOAuthClient` writes.
+> [!question] DESIGN.md writes the service user's address as `oauth-<client id>@service-account.invalid` (the "OAuth Clients and Service Users" table) and as `oauth-<id>@service-account.invalid` (the section "Ticket CC recipients"; see [[copy-recipients]]). The code makes it from `oauth_clients.id`, the row's UUID, and not from the 16-character public `client_id` (src: backend/queries/auth.sql:105) (src: backend/internal/database/migrations/000041_oauth_client_service_users.up.sql:27). A test pins the form of the address for the `000041` backfill (test: backend/internal/database/service_account_migration_test.go#TestMigration000041_BackfillsAServiceUserPerClient); no test asserts the address that `CreateOAuthClient` writes.
 

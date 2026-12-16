@@ -4,21 +4,22 @@ type: note
 area: data-model
 owner_area: data
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/internal/database/migrations/**
   - backend/internal/database/migrate.go
+  - backend/cmd/server/emailtwins.go
   - backend/internal/testutil/migrationcheck.go
   - backend/internal/database/replyindex/replyindex.go
 design_sections: []
-migrations: ["000001", "000021", "000022", "000028", "000039", "000041", "000043", "000050", "000052", "000053", "000062", "000065", "000072", "000073", "000076", "000077", "000078", "000079", "000080", "000081", "000082", "000083", "000084", "000085", "000087", "000088"]
+migrations: ["000001", "000021", "000022", "000028", "000039", "000041", "000043", "000050", "000052", "000053", "000062", "000065", "000072", "000073", "000076", "000077", "000078", "000079", "000080", "000081", "000082", "000083", "000084", "000085", "000087", "000088", "000089", "000090"]
 openapi_tags: []
 aliases: [migrations, schema history]
 ---
 # Migration history
 
-Every schema migration from `000001` to `000088`, in the order the server applies them, with
+Every schema migration from `000001` to `000090` (88 files; `000048` and `000086` do not exist), in the order the server applies them, with
 what each one does, whether it can be undone, and how the runner and the test guard treat
 the files. Read this before adding a migration or before upgrading or rolling back a
 database. The final schema these migrations produce is described table by table in the
@@ -48,13 +49,13 @@ step by step ([[schema-changes]]), the upgrade procedure ([[upgrade-and-rollback
 
 ## Data
 
-Every one of the 49 tables is created by a migration listed below; no migration drops a
+Every one of the 50 tables is created by a migration listed below; no migration drops a
 table except a `down` file. `schema_migrations` belongs to golang-migrate and
-`testutil_migration_checksums` exists only in test databases; neither is part of the 49.
+`testutil_migration_checksums` exists only in test databases; neither is part of the 50.
 
 | Table | Role here | Data note |
 |---|---|---|
-| all 49 | created and altered by these migrations | the group note named in [[moc-data-model]] |
+| all 50 | created and altered by these migrations | the group note named in [[moc-data-model]] |
 
 ## Rules
 
@@ -66,10 +67,12 @@ table except a `down` file. `schema_migrations` belongs to golang-migrate and
 6. A failed migration leaves `schema_migrations.dirty = true`, and the server then refuses to start until an operator repairs the database (restore the backup). (test: backend/internal/database/migrate_report_test.go#TestMigrateReport_RefusesADirtyDatabase)
 7. The server logs one line saying where the schema started and ended, `database migrated from N to M` or `database schema at N, no migrations needed`. (src: backend/internal/database/migrate.go#Migration.String) (test: backend/internal/database/migrate_report_test.go#TestMigrateReport_SaysWhatRan)
 8. The runner never applies a version lower than the one a database is already at; a migration merged later under a lower number than one already applied is skipped for good. (src: backend/internal/database/migrations/000067_sla_alerts.up.sql:4) (doc: docs/upgrade-notes-1.3.0.md, section "Migrations")
-9. The test suite records a SHA-256 of every `up` file it applies in `testutil_migration_checksums (version BIGINT PRIMARY KEY, file TEXT NOT NULL, sha256 TEXT NOT NULL)` and stops, before migrating, when a recorded version has a different checksum from this tree's file. (src: backend/internal/testutil/migrationcheck.go#migrateAndVerify) (test: backend/internal/testutil/migrationcheck_test.go#TestMigrateAndVerify_MismatchLeavesDatabaseUntouched)
+9. The test suite records a SHA-256 of every `up` file it applies in `testutil_migration_checksums (version BIGINT PRIMARY KEY, file TEXT NOT NULL, sha256 TEXT NOT NULL)` and stops, before migrating, when a recorded version has a different checksum from this tree's file. It also stops (#545) when this tree has a version the table has never seen that sits below the highest recorded version while the database is already at or past it: a tree that lacked that file recorded the higher version, golang-migrate applies only versions above the one a database is at, so the file would be skipped for good. Such a file is refused and not recorded, and a version above the database's schema version still passes. (src: backend/internal/testutil/migrationcheck.go#migrateAndVerify) (test: backend/internal/testutil/migrationcheck_test.go#TestMigrateAndVerify_MismatchLeavesDatabaseUntouched) (src: backend/internal/testutil/migrationcheck.go#schemaAt) (test: backend/internal/testutil/migrationcheck_test.go#TestMigrateAndVerify_PassedVersionIsNotRecorded) (test: backend/internal/testutil/migrationcheck_test.go#TestMigrateAndVerify_AddingAMigrationPasses)
 10. The guard holds the advisory lock `hashtext('ghd testutil migrations')` across check, migrate and record, so parallel test packages never verify a half-recorded database. (src: backend/internal/testutil/migrationcheck.go#migrateAndVerify) (test: backend/internal/testutil/migrationcheck_test.go#TestMigrateAndVerify_ConcurrentFirstUse)
 11. Migration `000062` is also exposed as SQL (`ReplySearchSchemaSQL`) so the `prepare-reply-search` command can apply it to a 1.2 database ahead of the upgrade; every statement in it is idempotent. (src: backend/internal/database/migrate.go#ReplySearchSchemaSQL) (src: backend/internal/database/migrations/000062_reply_search.up.sql:34)
 12. Two reply-search indexes are not created by any migration: the server builds `ticket_replies_created_at_idx` (btree on `created_at DESC`) and `ticket_replies_body_tsv_idx` (GIN on `body_tsv`) with `CREATE INDEX CONCURRENTLY` after it has filled `body_tsv`, under advisory lock `0x47484452504C59`. (src: backend/internal/database/replyindex/replyindex.go#ContentIndex) (src: backend/internal/database/replyindex/replyindex.go#LockKey)
+13. A server whose newest migration is older than the database's schema version refuses to start, naming both versions and changing nothing ("refusing to start on a schema from a newer release"). (src: backend/internal/database/migrate.go#migrateReport)
+14. Before it runs `Up`, the runner checks an upgrade that crosses `000090` (the database is below 90 and this build has 90): when two live accounts (disabled ones count as live) hold one address in other capitals, it refuses with the migration's message, "Run \"server email-twins\" to list them", and changes nothing. The check runs before golang-migrate marks anything, so the refusal leaves the schema at its version and not dirty; the same test inside `000090` is the belt for a runner that skips it. A database with no `users` table passes. `server email-twins` lists the groups and says what the migration does with each row, writes nothing, and exits 1 while a group has more than one live account. (src: backend/internal/database/migrate.go#refuseLiveEmailTwins) (src: backend/cmd/server/emailtwins.go#emailTwins) (src: backend/internal/database/migrations/000090_email_lower_case.up.sql:29) (test: backend/cmd/server/emailtwins_test.go#TestEmailTwinsCommand_ListsGroupsAndWhatTheMigrationWillDo) (test: backend/internal/database/migration_000090_email_lower_case_test.go#TestMigration090_RefusesLiveTwins) (test: backend/internal/database/migrate_twins_test.go#TestMigrate_RefusesLiveCaseTwinsBeforeTouchingAnything) (test: backend/internal/database/migrate_twins_test.go#TestMigrate_DeletedTwinsDoNotBlock) (test: backend/internal/database/migrate_twins_test.go#TestMigrate_TwinCheckOnlyWhen090IsPending)
 
 ## Edge cases
 
@@ -177,6 +180,8 @@ everything from `000022` is 1.3.0 (`git ls-tree` of the release tags).
 | 000085 | `custom_field_assignments.required_to_resolve` (`boolean`, NOT NULL, default `false`; #603): a ticket filed under the place cannot be moved by a person into Resolved or Closed while the field holds no value | Drops the column and does not refuse: losing a gate exposes nothing; every place gates nothing again |
 | 000087 | Creates `idempotency_keys` (primary key `(user_id, scope, key)`, `request_hash` of 32 bytes, `ticket_id`, nullable `reply_id`, `created_at`, an index on `created_at` for the sweep); no foreign keys, so a key insert takes no lock on a user row | Drops the table: every key is forgotten |
 | 000088 | `webhook_configs.message_layouts` (`jsonb`, NOT NULL, default `'{}'`, CHECK object; #697): each chat hook's per-event message layouts. No data step | Drops the column: every hook sends its default messages |
+| 000089 | `users.domain_exempt` (`boolean`, NOT NULL, default `false`) and CHECK `users_domain_exempt_admin_only`; sets it true on every administrator row that exists at upgrade (deleted and disabled ones included), so a single-sign-on-only administrator whose address is off the allowed-domain list is not locked out | Drops the constraint and the column: the choices are lost and the list applies to every administrator again |
+| 000090 | Addresses ignore case: stops when two live accounts share an address in other capitals; retires deleted twins (address `deleted-<id>@invalid`, subjects cleared, one `email_released` audit entry each); lower-cases every other address; adds CHECK `users_email_lower` | Drops the CHECK only: addresses stay lower case, retired rows stay retired, and the old spellings return only from a backup |
 
 Sources: each row is the corresponding file in `backend/internal/database/migrations/`; the
 `down` column is the `.down.sql` file. (src: backend/internal/database/migrations/000001_init.up.sql:10)
@@ -194,6 +199,7 @@ These change or delete rows and cannot be undone by their `down` file. Take a ba
 | 000053 | Sets `assignee_user_id = NULL` on open tickets held by soft-deleted users | The audit entry records the old assignee |
 | 000072 | Deletes `api_keys` rows of deleted, disabled or `role = 'user'` owners | A key is stored only as its hash |
 | 000080 | Deletes the rows of the four retired `attachment_*` settings keys, sealed or plaintext | No inverse: a deleted value is not restored |
+| 000090 | Rewrites `users.email` to lower case on every row that held capitals, and gives up the address of each deleted row that shared one (`deleted-<id>@invalid`, subjects cleared) | The original spellings are kept nowhere; the down file drops only the CHECK. Restore the pre-upgrade backup to get them back |
 
 `000028` also holds `LOCK TABLE statuses IN SHARE MODE` for its whole transaction, so it
 waits for, and then blocks, any concurrent status rename.
@@ -204,7 +210,7 @@ running cannot insert tickets or replies once they have run: stop every old inst
 
 ## Numbering gotchas
 
-- **No `000086`.** The webhook message layouts migration (#697) was first written as `000086` and renamed to `000088` when the idempotency keys migration took `000087` first, so the order guard would not see a lower number landing after a higher one. The number is left unused, as `000048` is.
+- **No `000086`.** The webhook message layouts migration (#697) was first written as `000082`, then renumbered `000086`, and renamed to `000088` when the idempotency keys migration took `000087` first, so the order guard would not see a lower number landing after a higher one. The number is left unused, as `000048` is.
 - **No `000048`.** It was planned for the API-key issuer change (#450), but `000049` merged
   first; the number was retired so no pre-release database could skip a migration. The
   issuer change landed as `000050`.
@@ -221,7 +227,7 @@ running cannot insert tickets or replies once they have run: stop every old inst
   (doc: docs/upgrade-notes-1.3.0.md, section "Migrations"). The rule (CONTRIBUTING, "Schema changes" and the integration-test section): when two open
   branches add the same number, the second one to merge renumbers.
 - **A beta database that ran the TOTP file as 78 skips the real `000078` for good.** The runner
-  reads version 78 and next applies 79 to 81, so `000078_secrets_at_rest` never runs: no
+  reads version 78 and next applies 79 to 90, so `000078_secrets_at_rest` never runs: no
   `secret_key_check` table, no `users.mfa_fp` column and no `users_mfa_fp_matches_secret`
   check. The code at the frozen commit reads both (`atreststore/open.go`,
   `dbgen/secret_key_check.sql.go`, `dbgen/users.sql.go`). The repair the upgrade notes give is
@@ -245,8 +251,8 @@ running cannot insert tickets or replies once they have run: stop every old inst
 `mfa_enabled` false, `mfa_enforced_roles` `[]`, `reopen_window_days` 7,
 `reopen_target_status_name` `"New"`. `000002`: three `saml_*` strings `""`. `000003`:
 `site_name` `"Go Help Desk"`, `site_logo_url` `""`. `000016`: `oidc_enabled` false and four
-`oidc_*` strings `""`. `000044`: `password_rehash_started_at`. `000052`, `000066`, `000067`:
-see the table above. `000080` deletes four retired keys (see the table). Every later seed uses `ON CONFLICT DO NOTHING` except `000016`, whose plain `INSERT` has no conflict clause. Meaning of each key:
+`oidc_*` strings `""`. `000044`: `password_rehash_started_at`. `000052`, `000066`, `000067`, `000082`:
+see the table above (`000082` stores the three level switches as on only when a person exists). `000080` deletes four retired keys (see the table). Every later seed (`000044`, `000052`, `000066`, `000067`, `000082`) uses `ON CONFLICT DO NOTHING` except `000016`, whose plain `INSERT` has no conflict clause (`000080` deletes rows and seeds none). Meaning of each key:
 [[settings-keys]]. (src: backend/internal/database/migrations/000001_init.up.sql:297)
 
 ## Flows
@@ -274,8 +280,8 @@ is the one the test guard checks ([[backend-integration-tests]]).
 
 ## Events and audit
 
-`000053` writes `unassigned` audit entries on tickets and `000072` writes `api_keys_revoked`
-entries on users, both with no actor. (src: backend/internal/database/migrations/000072_api_keys_owner_cleanup.up.sql:26)
+`000053` writes `unassigned` audit entries on tickets, `000072` writes `api_keys_revoked`
+entries on users and `000090` writes `email_released` entries on users, all with no actor. (src: backend/internal/database/migrations/000072_api_keys_owner_cleanup.up.sql:26) (src: backend/internal/database/migrations/000090_email_lower_case.up.sql:49)
 
 ## Security notes
 
