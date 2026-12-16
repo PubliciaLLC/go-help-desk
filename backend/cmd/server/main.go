@@ -107,9 +107,11 @@ func main() {
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "email-twins" {
-		// Read-only, and it never migrates: it runs on the new image against the
-		// old database, before the upgrade. Exit 1 means an upgrade would be refused.
-		exit, err := emailTwins(context.Background(), os.Stdout)
+		// It never migrates: it runs on the new image against the old database,
+		// before the upgrade. With no argument it only lists, and exit 1 means an
+		// upgrade would be refused; rename and retire change one named account
+		// each, as a dry run unless --confirm is given.
+		exit, err := emailTwinsCommand(context.Background(), os.Args[2:], os.Stdout)
 		if err != nil {
 			slog.Error("email-twins", "error", err)
 			os.Exit(2)
