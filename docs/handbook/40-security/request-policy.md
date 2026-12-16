@@ -4,7 +4,7 @@ type: note
 area: security
 owner_area: security
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/internal/server/origin_guard.go
@@ -23,7 +23,7 @@ aliases: [origin guard, CSRF defence, decodeJSON, one request policy]
 # Request policy
 
 Every request that reaches the REST API or the MCP routes, except the SAML assertion
-post (rule 4), meets the same origin check before a handler acts on it, and every refusal it or the routing layer makes
+post and the single-logout landing (rule 4), meets the same origin check before a handler acts on it, and every refusal it or the routing layer makes
 uses one error envelope. A REST handler reads its JSON body through one reader with
 its own refusals; an MCP body is not read by that reader (it is capped at 1 MiB by
 `mcp.limitBody` and parsed by the MCP library; see [[mcp-server]]). This note states
@@ -39,7 +39,7 @@ DESIGN.md wins on conflict.
 
 ## Scope
 
-In: the origin guard (where it is mounted, its rule, its exemption, its refusal, its
+In: the origin guard (where it is mounted, its rule, its two exemptions, its refusal, its
 memory and log), the `decodeJSON` family and its refusals, the body readers that are
 not `decodeJSON`, the error envelope, the rule that an explicit machine credential
 beats the session cookie, the `GET` routes that write and what defends each, and the
@@ -86,10 +86,14 @@ the `GET` routes of rule 13a write belong to their own features.
 
 ### The rule
 
-4. `POST /api/v1/auth/saml/acs` is the one exemption: an exact comparison of method
-   `POST` and path `/api/v1/auth/saml/acs` (`samlACSPath`). A `GET` to that path, a
-   path below it and the sibling `/api/v1/auth/saml/login` are not exempt: the guard
-   checks them like any other request. (src: backend/internal/server/origin_guard.go#samlACSPath) (src: backend/internal/server/origin_guard.go#originGuard.refuses) (test: backend/internal/server/origin_guard_test.go#TestOriginGuard_Allows) (test: backend/internal/server/request_policy_test.go#TestOriginGuard_SAMLACSIsExempt)
+4. Two routes are exempt, each an exact comparison of method `POST` and path:
+   `POST /api/v1/auth/saml/acs` (`samlACSPath`), where the identity provider's sign-in
+   form posts the assertion from its own origin and the signed assertion, not a cookie,
+   authenticates it, and `POST /api/v1/auth/saml/slo` (`samlSLOPath`), a landing for
+   single-logout requests that reads no body and no cookie and answers a constant
+   redirect. A `GET` to either path, a path below it and the sibling
+   `/api/v1/auth/saml/login` are not exempt: the guard checks them like any other
+   request. (src: backend/internal/server/origin_guard.go#samlACSPath) (src: backend/internal/server/origin_guard.go#samlSLOPath) (src: backend/internal/server/origin_guard.go#originGuard.refuses) (test: backend/internal/server/origin_guard_test.go#TestOriginGuard_Allows) (test: backend/internal/server/request_policy_test.go#TestOriginGuard_SAMLACSIsExempt) (test: backend/internal/server/request_policy_test.go#TestOriginGuard_SAMLSLOIsExempt)
 5. When an `Origin` header is present, on any method, the request passes only if
    there is exactly one `Origin` line and it equals `BASE_URL`'s origin after both are
    put in canonical form; otherwise it is refused. (src: backend/internal/server/mcp_origin.go#originPolicy.allows) (spec: DESIGN.md, section "One request policy") (test: backend/internal/server/origin_guard_test.go#TestOriginGuard_RepeatedOriginIsRefused)
@@ -361,7 +365,7 @@ the `GET` routes of rule 13a write belong to their own features.
 
 ```mermaid
 flowchart TD
-    R["Request on /api/ or /mcp"] --> ACS{"POST /api/v1/auth/saml/acs?"}
+    R["Request on /api/ or /mcp"] --> ACS{"POST /api/v1/auth/saml/acs or /slo?"}
     ACS -->|yes| PASS["Pass to authenticators"]
     ACS -->|no| O{"Origin header present?"}
     O -->|yes| ONE{"One line, canonical form equals BASE_URL origin?"}
@@ -400,7 +404,7 @@ server wrote it (edge case 4). See [[local-auth-and-passwords]] and
 
 - `BASE_URL` (required): its origin is the accepted origin; https also turns on
   `Secure` cookies and HSTS. See [[env-vars]] and [[glossary#BASE_URL]].
-- No setting changes the origin rule, the 1 MiB cap or the exemption.
+- No setting changes the origin rule, the 1 MiB cap or the two exemptions.
 
 ## Events and audit
 
@@ -425,7 +429,7 @@ entry is written.
 ## Tests that pin it
 
 - `backend/internal/server/origin_guard_test.go#TestOriginGuard_Allows`: the rule,
-  case by case, including the exemption's exactness.
+  case by case, including the exactness of the two exemptions.
 - `backend/internal/server/origin_guard_test.go#TestOriginGuard_MessageNamesBothOrigins`:
   the message, truncation, control bytes and the default port.
 - `backend/internal/server/request_policy_test.go#TestOriginGuard_RegressionProbes`:
