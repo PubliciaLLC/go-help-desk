@@ -352,3 +352,24 @@ for (const width of [320, 375, 390]) {
     })
   })
 }
+
+// "Who sees it": the two choices were laid out inline with no space between them
+// ("Requester and staff○ Staff only"). Either they are stacked or there is a gap
+// wide enough to read them as two choices.
+test.describe('Who sees it', () => {
+  test('the two choices are not run together', async ({ page }) => {
+    await mockFields(page)
+    await page.goto('/admin/custom-fields')
+    await rowToggle(page, 'Department').click()
+    const box = async (name: string) => {
+      const b = await page.locator('label', { has: page.getByRole('radio', { name }) }).boundingBox()
+      expect(b, `the "${name}" choice is on the page`).not.toBeNull()
+      return b!
+    }
+    const first = await box('Requester and staff')
+    const second = await box('Staff only')
+    const stacked = second.y >= first.y + first.height - 1
+    const gap = second.x - (first.x + first.width)
+    expect(stacked || gap >= 12, `choices on one line with a ${Math.round(gap)}px gap`).toBe(true)
+  })
+})
