@@ -498,9 +498,11 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/e2e-csp/**` | [[end-to-end-and-csp-tests]], [[headers-and-csp]], [[testing-strategy]] |
 | `frontend/e2e-csp/worker-under-csp.spec.ts` | [[markdown-pipeline]] |
 | `frontend/e2e/**` | [[end-to-end-and-csp-tests]], [[testing-strategy]] |
+| `frontend/e2e/admin-hubs.spec.ts` | [[accessibility]], [[small-screens]] |
 | `frontend/e2e/admin-nav-sections.spec.ts` | [[small-screens]] |
 | `frontend/e2e/after-upgrade.spec.ts` | [[small-screens]] |
 | `frontend/e2e/axe-theme.spec.ts` | [[accessibility]], [[ui-components]] |
+| `frontend/e2e/categories-touch-targets.spec.ts` | [[small-screens]] |
 | `frontend/e2e/connect.spec.ts` | [[accessibility]] |
 | `frontend/e2e/connected-apps.spec.ts` | [[accessibility]] |
 | `frontend/e2e/copy-recipients.spec.ts` | [[accessibility]] |
@@ -579,7 +581,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/components/ticket/FilterDialog.tsx` | [[accessibility]], [[small-screens]] |
 | `frontend/src/components/ticket/FollowersPanel.tsx` | [[followers-and-activity]] |
 | `frontend/src/components/ticket/RelationPicker.tsx` | [[accessibility]], [[copy-recipients]], [[small-screens]], [[ticket-list-views-and-filters]] |
-| `frontend/src/components/ticket/ReplyComposer.tsx` | [[canned-responses]] |
+| `frontend/src/components/ticket/ReplyComposer.tsx` | [[api-client-and-data]], [[canned-responses]] |
 | `frontend/src/components/ticket/ReplyMatch.tsx` | [[text-formatting]] |
 | `frontend/src/components/ticket/StatusDot.tsx` | [[accessibility]] |
 | `frontend/src/components/ui/**` | [[ui-components]] |
@@ -594,17 +596,20 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/index.css` | [[accessibility]], [[appearance-dark-mode]], [[theme-and-no-flash]], [[ui-components]] |
 | `frontend/src/lib/**` | [[fe-lib]] |
 | `frontend/src/lib/adminHealth.ts` | [[dashboard]], [[update-check]] |
+| `frontend/src/lib/adminNav.tsx` | [[accessibility]], [[small-screens]] |
 | `frontend/src/lib/afterUpgrade.ts` | [[post-upgrade-wizard]], [[routing-and-guards]] |
 | `frontend/src/lib/attachmentLimit.ts` | [[settings-shell-and-drafts]] |
 | `frontend/src/lib/auditDoors.ts` | [[audit]] |
 | `frontend/src/lib/auditSearch.ts` | [[audit]] |
 | `frontend/src/lib/branding.ts` | [[accessibility]], [[branding-and-site-icon]] |
 | `frontend/src/lib/ccLink.ts` | [[copy-recipients]], [[end-to-end-and-csp-tests]], [[routing-and-guards]] |
+| `frontend/src/lib/copyPosition.ts` | [[api-client-and-data]], [[small-screens]] |
 | `frontend/src/lib/ctiDescription.ts` | [[cti-classification]] |
 | `frontend/src/lib/dashboard.ts` | [[dashboard]] |
 | `frontend/src/lib/enrolNow.ts` | [[routing-and-guards]] |
 | `frontend/src/lib/format.ts` | [[dashboard]], [[kpi-reports]] |
 | `frontend/src/lib/guestReplyLabel.ts` | [[copy-recipients]] |
+| `frontend/src/lib/idempotencyKey.ts` | [[api-client-and-data]] |
 | `frontend/src/lib/kpi.ts` | [[kpi-reports]] |
 | `frontend/src/lib/markdown*.ts` | [[markdown-pipeline]] |
 | `frontend/src/lib/markdown*.tsx` | [[markdown-pipeline]] |
@@ -647,7 +652,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/pages/GuestTicketPage.tsx` | [[guest-access]], [[ticket-submission-by-role]] |
 | `frontend/src/pages/GuestTicketViewPage.tsx` | [[accessibility]], [[copy-recipients]], [[guest-access]], [[small-screens]] |
 | `frontend/src/pages/GuestTrackPage.tsx` | [[guest-access]] |
-| `frontend/src/pages/NewTicketPage.tsx` | [[ticket-submission-by-role]] |
+| `frontend/src/pages/NewTicketPage.tsx` | [[api-client-and-data]], [[ticket-submission-by-role]] |
 | `frontend/src/pages/ReportsPage.tsx` | [[kpi-reports]] |
 | `frontend/src/pages/SetupPage.tsx` | [[setup-and-first-run]] |
 | `frontend/src/pages/TicketDetailPage.tsx` | [[api-client-and-data]], [[small-screens]], [[ticket-lifecycle]] |
@@ -660,6 +665,8 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/pages/admin/RolesPage.tsx` | [[personas-and-roles]] |
 | `frontend/src/pages/admin/RoutingPage.tsx` | [[cti-linked-groups]] |
 | `frontend/src/pages/admin/TagsPage.tsx` | [[tags]] |
+| `frontend/src/pages/admin/WebhookLayoutFields.tsx` | [[accessibility]], [[api-client-and-data]] |
+| `frontend/src/pages/admin/WebhooksPage.layout.test.tsx` | [[accessibility]] |
 | `frontend/src/pages/admin/WebhooksPage.tsx` | [[webhooks]] |
 | `frontend/src/pages/admin/settings/**` | [[settings]] |
 | `frontend/src/pages/admin/settings/AttachmentSettingsPage.tsx` | [[settings-shell-and-drafts]] |
@@ -685,7 +692,10 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/pages/admin/settings/sections/IdentitySection.tsx` | [[branding-and-site-icon]] |
 | `frontend/src/pages/admin/settings/sections/MCPConnectionsSection.tsx` | [[mcp-connections]] |
 | `frontend/src/pages/admin/settings/sections/MalwareScanningSection.tsx` | [[attachment-scanning]] |
+| `frontend/src/pages/admin/settings/sections/OIDCSettingsSection.tsx` | [[settings-shell-and-drafts]] |
 | `frontend/src/pages/admin/settings/sections/ReputationSection.tsx` | [[attachment-reputation]] |
+| `frontend/src/pages/admin/settings/sections/SAMLSettingsSection.tsx` | [[settings-shell-and-drafts]] |
+| `frontend/src/pages/admin/settings/sections/SSOMFAClaimWarning.tsx` | [[settings-shell-and-drafts]] |
 | `frontend/src/pages/admin/settings/sections/SubmissionsSection.tsx` | [[settings-shell-and-drafts]] |
 | `frontend/src/pages/admin/settings/sections/TicketLifecycleSection.tsx` | [[ticket-lifecycle]] |
 | `frontend/src/pages/admin/settings/sections/TicketVisibilitySection.tsx` | [[groups-and-scope]] |
