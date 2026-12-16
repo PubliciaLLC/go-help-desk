@@ -115,7 +115,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | users-and-user-management | 30-features/identity | moc-features | D20 | Haiku | chapter | draft |
 | api-keys | 30-features/machine | moc-features | D21 | Haiku | chapter | draft |
 | oauth-clients-and-service-users | 30-features/machine | moc-features | D21 | Haiku | chapter | draft |
-| mcp-server | 30-features/machine | moc-features | D22 | Haiku | chapter | stale |
+| mcp-server | 30-features/machine | moc-features | D22 | Haiku | chapter | draft |
 | mcp-connections | 30-features/machine | moc-features | D23 | Haiku (Opus outline) | chapter | draft |
 | viewer-layer | 30-features/authz | moc-features | D24 | Opus | chapter | stale |
 | capability-table | 30-features/authz | moc-features | D24 | Opus | chapter | stale |
@@ -128,7 +128,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | update-check | 30-features/platform | moc-features | D27 | Haiku | chapter | draft |
 | branding-and-site-icon | 30-features/platform | moc-features | D28 | Haiku | chapter | draft |
 | appearance-dark-mode | 30-features/platform | moc-features | D28 | Haiku | chapter | draft |
-| dashboard | 30-features/insight | moc-features | D29 | Haiku | chapter | stale |
+| dashboard | 30-features/insight | moc-features | D29 | Haiku | chapter | draft |
 | kpi-reports | 30-features/insight | moc-features | D29 | Haiku | chapter | draft |
 | guest-access | 30-features/guest | moc-features | D30 | Haiku | chapter | stale |
 | threat-model | 40-security | moc-security | B3 | Opus | note | stale |
