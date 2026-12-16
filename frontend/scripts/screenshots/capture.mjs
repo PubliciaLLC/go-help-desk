@@ -83,7 +83,8 @@ const args = process.argv.slice(2)
 // Each shot: file, phase, role (seed user key or null), path (string or fn of
 // seed), vp (viewport), mobile (bool), requires (seed.features flag, optional),
 // optional (bool), passkey (bool), before(ctx, seed) (optional: set up state
-// through the API, after sign-in and before the page opens), css (optional: a
+// through the API, after sign-in and before the page opens), after(ctx, seed)
+// (optional: undoes what before changed, run once the shot is taken or has failed), css (optional: a
 // style sheet added just before the capture), prepare(page, ctx, seed), target:
 //   'viewport' | {tall: cap, exact?: bool} | {element: fn, padTop?, padBottom?}
 //   | {union: fn} | {cutBetween: fn}  (crop height set to a gap between two cards)
@@ -232,6 +233,47 @@ async function requireSAMLWithoutSAML(ctx) {
   await clearSAML(ctx)
   await sendJSON(ctx, 'PATCH', '/api/v1/admin/settings', { saml_enabled: true })
 }
+
+// The rows of System, General that make up the copy-recipients block (shot 60): the
+// master switch's row, and the row of the four limits below the upload switch.
+// Sets settings for one shot and puts back exactly the values it found, whatever
+// the seed left them at. GET /api/v1/admin/settings lists only keys that have a
+// stored row, so a key nothing has written yet takes its documented default from
+// `defaults` (writing that value back reads the same as having no row). A key with
+// neither is an error. Use the pair as the shot's before() and after(), or call
+// them from inside longer ones.
+function withSettings(values, defaults) {
+  let old = null
+  return {
+    async before(ctx) {
+      const st = await apiGet(ctx, '/api/v1/admin/settings')
+      old = {}
+      for (const k of Object.keys(values)) {
+        const v = k in st ? st[k] : defaults[k]
+        if (v === undefined) throw new Error(`settings: ${k} is not in GET /api/v1/admin/settings and has no default`)
+        old[k] = v
+      }
+      await sendJSON(ctx, 'PATCH', '/api/v1/admin/settings', values)
+    },
+    async after(ctx) {
+      if (old === null) return
+      const was = old
+      old = null
+      await sendJSON(ctx, 'PATCH', '/api/v1/admin/settings', was)
+    },
+  }
+}
+// Defaults from backend/internal/domain/admin/settings.go: copies are off until setup
+// (with email configured) or an administrator turns them on; guest submission is
+// stored by the seed.
+const copySwitch = withSettings({ ticket_cc_enabled: true }, { ticket_cc_enabled: false })
+const guestOff = withSettings({ guest_submission_enabled: false, guest_cc_enabled: false }, { guest_submission_enabled: false, guest_cc_enabled: false })
+
+const settingRowOf = (page, label) =>
+  page.getByText(label, { exact: true }).first().locator('xpath=ancestor::div[contains(concat(" ", normalize-space(@class), " "), " px-5 ")][1]')
+const copyMasterRow = (page) => settingRowOf(page, 'Allow copy recipients on tickets')
+const copyLimitsRow = (page) =>
+  page.getByText('Copies guests may add per day', { exact: true }).first().locator('xpath=ancestor::div[contains(concat(" ", normalize-space(@class), " "), " border-t ")][1]')
 
 const SHOTS = [
   // ── Refreshed (same names) ──
@@ -1004,6 +1046,200 @@ const SHOTS = [
     },
   },
 
+  // ── Shots 59 and later (1.3.0 final): screens the first set did not have. Each one
+  // makes the state it needs through the API and, in an after() hook, puts back the
+  // values it found (63 leaves its account, see there), so it can be taken with --only
+  // on any seeded instance, and in a full run it comes after every shot that this
+  // state could change. ──
+  {
+    // The Integrations hub: the tab bar that groups API keys, OAuth clients and
+    // webhooks, under the page's own heading.
+    file: '59-admin-hub-integrations.png', phase: 'extras', role: 'admin', path: '/admin/api-keys', vp: DESK,
+    target: { union: (page) => [page.locator('main nav[aria-label]').first(), page.locator('main h1').first()], padTop: 24, padBottom: 24 },
+    async prepare(page) {
+      const tabs = page.locator('main nav[aria-label]').first()
+      for (const name of ['API Keys', 'OAuth Clients', 'Webhooks']) await waitVisible(tabs.getByRole('link', { name }), DATA_WAIT)
+    },
+  },
+
+  {
+    // System, General: the copy-recipients rows of the Tickets section. The master
+    // switch, the copies' upload switch it opens, and the four limits.
+    file: '60-system-general-copy-recipients.png', phase: 'extras', role: 'admin', path: '/admin/settings/general', vp: DESK,
+    before: (ctx) => copySwitch.before(ctx),
+    after: (ctx) => copySwitch.after(ctx),
+    target: { union: (page) => [copyMasterRow(page), copyLimitsRow(page)] },
+    async prepare(page, ctx) {
+      const st = await apiGet(ctx, '/api/v1/admin/settings')
+      if (st.ticket_cc_enabled !== true) throw new Error('copy recipients: the master switch is off')
+      await waitVisible(page.getByText('Allow file uploads from copy recipients', { exact: true }), DATA_WAIT)
+      await waitVisible(page.getByText('Copies guests may add per day', { exact: true }))
+    },
+  },
+  {
+    // System, Guest Access with the guest position Off: only people with an account
+    // file tickets, copies are paused, and the switches that need a guest link say so.
+    file: '61-system-guest-access-position-off.png', phase: 'extras', role: 'admin', path: '/admin/settings/guest-access', vp: DESK,
+    before: (ctx) => guestOff.before(ctx),
+    after: (ctx) => guestOff.after(ctx),
+    target: { element: (page) => sectionOf(page, 'Submissions') },
+    async prepare(page) {
+      const section = sectionOf(page, 'Submissions')
+      await waitVisible(section.getByRole('radio', { name: 'Off' }), DATA_WAIT)
+      if (!(await section.getByRole('radio', { name: 'Off' }).isChecked())) throw new Error('guest position: Off is not the chosen position')
+    },
+  },
+
+  {
+    // Webhooks, the Slack hook opened for editing, with the message layout of its
+    // first event customised: which lines the message carries, and in what order.
+    // Which events the hook has depends on the run (SHOTS_WEBHOOK_OK_URL narrows them
+    // to ticket.closed), so the first Customise button is the one pressed. Nothing
+    // is saved.
+    file: '62-admin-webhook-message-layout.png', phase: 'extras', role: 'admin', path: '/admin/webhooks', vp: DESK,
+    target: { element: (page) => page.getByRole('group', { name: 'Message layout' }) },
+    async prepare(page) {
+      const slack = page.getByRole('row').filter({ hasText: 'Slack' })
+      await slack.getByRole('button', { name: 'Edit' }).click()
+      const layout = page.getByRole('group', { name: 'Message layout' })
+      await waitVisible(layout, DATA_WAIT)
+      const first = layout.getByRole('button', { name: /^Customise / }).first()
+      await waitVisible(first, DATA_WAIT)
+      const event = (await first.getAttribute('aria-label')).replace(/^Customise /, '')
+      await first.click()
+      await waitVisible(layout.getByRole('group', { name: `Layout for ${event}` }))
+    },
+  },
+
+  {
+    // A second administrator, Avery Quinn, kept as a break-glass account that signs in
+    // through the identity provider with any address. Alex opens that page: the
+    // switch is Alex's to set, never one's own.
+    file: '63-admin-user-domain-exempt.png', phase: 'extras', role: 'admin', path: (s) => `/admin/users/${s.newShots.exemptAdminId}`, vp: DESK,
+    before: async (ctx, s) => {
+      const email = 'avery.quinn@example.com'
+      const users = await apiGet(ctx, `/api/v1/admin/users?page=1&q=${encodeURIComponent(email)}`)
+      let found = (users.users ?? users).find((u) => u.email === email)
+      if (!found) {
+        const r = await ctx.request.post('/api/v1/admin/users', { data: { email, display_name: 'Avery Quinn', role: 'admin', password: PASSWORD } })
+        if (!r.ok()) throw new Error(`create ${email}: HTTP ${r.status()} ${(await r.text()).slice(0, 200)}`)
+        found = await r.json()
+      }
+      await sendJSON(ctx, 'PUT', `/api/v1/admin/users/${found.id}/domain-exemption`, { exempt: true })
+      s.newShots = { ...s.newShots, exemptAdminId: found.id }
+    },
+    // The exemption goes back off. The account stays: it is a made-up administrator
+    // on an instance that is dropped when the run ends, and no shot after this one
+    // lists users.
+    after: (ctx, s) => sendJSON(ctx, 'PUT', `/api/v1/admin/users/${s.newShots.exemptAdminId}/domain-exemption`, { exempt: false }),
+    target: { element: (page) => page.locator('label[for="domain-exempt"]').locator('xpath=ancestor::div[contains(concat(" ", normalize-space(@class), " "), " justify-between ")][1]'), padTop: 8, padBottom: 8 },
+    async prepare(page) {
+      await waitVisible(page.getByText('Exempt from the allowed-domain list', { exact: true }), DATA_WAIT)
+      if (!(await page.locator('#domain-exempt').isChecked())) throw new Error('domain exemption: the switch is not on')
+      if (await page.locator('#domain-exempt').isDisabled()) throw new Error('domain exemption: the switch is disabled, it is the viewer\'s own account')
+    },
+  },
+
+  {
+    // A ticket with two people copied on it, as staff see it: an address that can
+    // reply and an address that can only read, each with who added it, and the add
+    // form with "Can reply" ticked for the next address (not submitted).
+    file: '64-ticket-copied-on.png', phase: 'extras', role: 'admin', path: ticketPath('T2'), vp: DESK,
+    // Copies are turned on for the shot, and the two it adds are taken off again.
+    before: async (ctx, s) => {
+      await copySwitch.before(ctx)
+      const id = s.tickets.T2.id
+      const have = new Set(((await apiGet(ctx, `/api/v1/tickets/${id}/ccs`)).ccs ?? []).map((c) => c.email))
+      const added = []
+      for (const [email, canReply] of [['pat.lee@example.com', true], ['facilities.desk@example.com', false]]) {
+        if (have.has(email)) continue
+        const r = await ctx.request.post(`/api/v1/tickets/${id}/ccs`, { data: { emails: [email], can_reply: canReply } })
+        if (!r.ok()) throw new Error(`copy ${email}: HTTP ${r.status()} ${(await r.text()).slice(0, 200)}`)
+        added.push(email)
+      }
+      s.newShots = { ...s.newShots, copiesAdded: added }
+    },
+    after: async (ctx, s) => {
+      try {
+        const id = s.tickets.T2.id
+        const mine = new Set(s.newShots?.copiesAdded ?? [])
+        for (const c of (await apiGet(ctx, `/api/v1/tickets/${id}/ccs`)).ccs ?? []) {
+          if (mine.has(c.email)) await sendJSON(ctx, 'DELETE', `/api/v1/tickets/${id}/ccs/${c.id}`)
+        }
+      } finally {
+        await copySwitch.after(ctx)
+      }
+    },
+    target: { element: (page) => cardOf(page, 'Copied on'), padTop: 12, padBottom: 12 },
+    async prepare(page) {
+      const card = cardOf(page, 'Copied on')
+      await waitVisible(card.getByText('pat.lee@example.com'), DATA_WAIT)
+      await waitVisible(card.getByText('facilities.desk@example.com'))
+      await waitVisible(card.getByText('Can reply', { exact: true }))
+      await waitVisible(card.getByText('Read only', { exact: true }))
+      await card.getByLabel('Add an email address').fill('dana.ortiz@example.com')
+      await card.getByRole('checkbox', { name: /Can reply/ }).check()
+    },
+  },
+
+  {
+    // Jordan's Account page with the one app Jordan connected (seed.mjs --extras
+    // connects "Claude Code" with tickets:read), as the Connected apps section lists it.
+    file: '65-account-connected-apps.png', phase: 'extras', role: 'jordan', path: '/account', vp: DESK,
+    target: { element: (page) => page.locator('section#connected-apps'), padTop: 12, padBottom: 12 },
+    async prepare(page) {
+      const sec = page.locator('section#connected-apps')
+      await waitVisible(sec.getByText('Claude Code', { exact: false }).first(), DATA_WAIT)
+      await waitVisible(sec.getByRole('button', { name: /Disconnect/ }).first())
+      // The address line prints the server's own address, localhost:<port> here.
+      // Shown as an example host; only the text of that one line changes.
+      await page.evaluate(() => {
+        for (const el of document.querySelectorAll('#connected-apps code')) {
+          if (el.textContent.startsWith(location.origin)) el.textContent = el.textContent.replace(location.origin, 'https://help.example.com')
+        }
+      })
+      const masked = await page.evaluate(() => [...document.querySelectorAll('#connected-apps code')].some((el) => el.textContent.startsWith('https://help.example.com')))
+      if (!masked) throw new Error('Connected apps: the address line does not start with https://help.example.com')
+      if (await page.evaluate(() => document.querySelector('#connected-apps').innerText.includes('localhost'))) throw new Error('"localhost" is still visible in Connected apps')
+    },
+  },
+  {
+    // The page an app sends a person to: the consent screen for a made-up app that
+    // asked for read and write. The app registers and starts the sign-in here, in
+    // the same browser context, so the binding cookie that /oauth/authorize sets
+    // is the one the page uses. Nothing is allowed or cancelled.
+    file: '66-oauth-approval-screen.png', phase: 'extras', role: 'jordan', vp: DESK,
+    path: (s) => `/connect?request=${s.newShots.connectHandle}`,
+    before: async (ctx, s) => {
+      const redirect = 'https://claude.ai/api/mcp/auth_callback'
+      const reg = await ctx.request.post('/oauth/register', {
+        data: {
+          client_name: 'Claude', redirect_uris: [redirect], grant_types: ['authorization_code', 'refresh_token'],
+          response_types: ['code'], token_endpoint_auth_method: 'none',
+        },
+      })
+      if (reg.status() !== 201) throw new Error(`/oauth/register: HTTP ${reg.status()}`)
+      const { client_id } = await reg.json()
+      const q = new URLSearchParams({
+        response_type: 'code', client_id, redirect_uri: redirect, state: 'shot',
+        code_challenge: 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM', code_challenge_method: 'S256',
+        scope: 'tickets:read tickets:write',
+      })
+      const res = await ctx.request.get(`/oauth/authorize?${q}`, { maxRedirects: 0 })
+      const handle = new URL(res.headers().location ?? '', 'http://x').searchParams.get('request')
+      if (res.status() !== 302 || !handle) throw new Error(`/oauth/authorize: HTTP ${res.status()}, no consent page`)
+      s.newShots = { ...s.newShots, connectHandle: handle }
+    },
+    target: { element: (page) => page.getByRole('heading', { name: /^Connect an app to/ }).locator('xpath=ancestor::div[contains(concat(" ", normalize-space(@class), " "), " max-w-md ")][1]'), padTop: 16, padBottom: 16 },
+    async prepare(page) {
+      await waitVisible(page.getByRole('heading', { name: /^Connect an app to/ }), DATA_WAIT)
+      await waitVisible(page.getByText('Signed in as', { exact: false }))
+      // Allow turns on once the page has been in view; wait for that so the shot
+      // shows the button as a person sees it a moment later.
+      await page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.textContent === 'Allow' && !b.disabled), null, { timeout: 15000 })
+    },
+  },
+
   // ── Last: these turn "Require SAML for staff and users" on, after which nobody
   // below staff signs in with a password (403 saml_required), and 56 turns it off
   // again. Keep 57 and 58 at the end, and 56 after them. ──
@@ -1229,6 +1465,7 @@ async function elementClip(page, locators, { top: padTop = PAD, bottom: padBotto
 
 async function captureShot(browser, shot, s) {
   const ctx = await newContext(browser, shot)
+  let failed = false
   try {
     if (shot.role) await login(ctx, s.users[shot.role])
     if (shot.before) await shot.before(ctx, s)
@@ -1282,8 +1519,20 @@ async function captureShot(browser, shot, s) {
     screenshotOpts.path = path.join(PNG_DIR, shot.file)
     const buf = await page.screenshot(screenshotOpts)
     return buf
+  } catch (err) {
+    failed = true
+    throw err
   } finally {
+    // The instance goes on to the next shot: whatever this one changed is put back.
+    // An after() that fails leaves the instance in a state the next shot did not
+    // expect, so it fails the shot too (the first error stays the one reported).
+    let afterErr = null
+    if (shot.after) await shot.after(ctx, s).catch((err) => { afterErr = err })
     await ctx.close()
+    if (afterErr) {
+      if (failed) console.error(`${shot.file}: after() failed too: ${afterErr.message}`)
+      else throw new Error(`after() failed, the instance is not as the next shot expects: ${afterErr.message}`)
+    }
   }
 }
 
