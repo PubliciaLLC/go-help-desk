@@ -4,7 +4,7 @@ type: adr
 area: decisions
 owner_area: backend
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/internal/server/parity_*_test.go
@@ -42,7 +42,7 @@ DESIGN and the comment above `harnessSkips` name the subtest `TestParityHarness_
 
 A new route, tool or caller is not done until the matrix covers it. (spec: DESIGN.md, section "The capability table and the parity matrix (1.3.0)")
 
-**Size today.** `rest.golden` holds 32,962 rows over 266 keys (213 routes, and 53 keys that are a route with a variant, `route#variant`), 53 callers and 22 profile names; `mcp.golden` holds 5,378 rows over 33 keys (each `tool#variant` is its own key, and `tools/list` is one of them), 53 callers and 22 profile names (counted from the files at this commit, one row to a line). The REST golden has `sso_on` and no `mcp_off`; the MCP golden has `mcp_off` and no `sso_on`. A row is five tab-separated fields: route or tool key, caller, profile, class, and the body keys.
+**Size today.** `rest.golden` holds 34,064 rows over 271 keys (218 routes, and 53 keys that are a route with a variant, `route#variant`), 53 callers and 23 profile names; `mcp.golden` holds 5,473 rows over 33 keys (each `tool#variant` is its own key, and `tools/list` is one of them), 53 callers and 23 profile names (counted from the files at this commit, one row to a line; the profile names include `base`). The REST golden has `sso_on` and no `mcp_off`; the MCP golden has `mcp_off` and no `sso_on`. `capability.Profiles` holds 22 profiles: 15 plain settings profiles (`mcp_off` among them), the five copy profiles (`cc_on`, `cc_guest_only`, `cc_uploads_off`, `cc_scope_on`, `cc_off_position`), `connections_on` and `signup_on`. (src: backend/internal/domain/capability/routes.go#Profiles) (test: backend/internal/domain/capability/gates_test.go#TestProfiles_CopyProfilesOpenTheirSwitches) A row is five tab-separated fields: route or tool key, caller, profile, class, and the body keys.
 
 **Since then.** The golden files changed with later pieces of work, and each change shows as a diff a reviewer reads:
 
@@ -52,6 +52,11 @@ A new route, tool or caller is not done until the matrix covers it. (spec: DESIG
 - **#738.** The retired settings keys `attachment_vt_api_key_set` and `attachment_reputation_api_key_set` left the settings rows of the golden, three rows changed.
 - **#739.** Every profile that enforces ticket scope now gets the scope coverage, not only `scope_on`: the harness asks `parityScopeEnforced`, which reads the gate `ticket_scope_enforced`, instead of a profile name. The MCP matrix sends the signed-in copies (`cc`, `staff@cc`) every ticket tool where copies are on. Both goldens grew with the `cc_scope_on` and `cc_uploads_off` rows. (src: backend/internal/server/parity_bodies_test.go#parityScopeEnforced) (test: backend/internal/server/parity_mcp_test.go#TestParityMCPCells_CopiesAreSentEveryTicketToolWhereCopiesAreOn)
 - **#748 (group archive).** `DELETE /api/v1/admin/groups/{id}` is sent a spare group that no ticket holds, because a group in use answers `409 group_in_use`, which is not the cell's business. The group list rows changed with the new `active` field. (src: backend/internal/server/parity_bodies_test.go#parityExtras)
+- **Since 8e0829e9 (the 1.3.0 beta).** The goldens changed again:
+  - **#812.** The profile `cc_off_position` joined the five copy profiles: the copy switch on in the guest position Off, where a copy reaches no ticket, signed in or by its link. `staff@cc` reads as a CC only where scope is enforced, copies are on and the position is not Off. One declared disagreement is kept for it, `cc | POST /api/v1/me/cc-link | cc_off_position`: the account's converted link opens nothing and the route answers the generic 404, which the judge cannot tell from a request the route does not accept. It is the one entry in `parityKnownDisagreements`, and it stays while that limit does. (src: backend/internal/server/parity_copies_test.go#parityCopyOutOfReach) (src: backend/internal/server/parity_leakguard_test.go#parityKnownDisagreements)
+  - **#603 (staff-only fields).** Two canaries joined `leakCanaries`, a staff-only field's name and its value on the in-scope ticket, so the walk of every route and tool shows neither to a requester, a copy or a guest. The canary set holds 14 entries. (src: backend/internal/server/parity_leakguard_test.go#leakCanaries) (test: backend/internal/server/parity_leakguard_rules_test.go#TestLeakCanaries_WhoMayRead)
+  - **S-14 (a key revokes itself).** `DELETE /api/v1/admin/api-keys/{id}` as a key caller's own key asks for no scope, so `parityScopesFor` returns none for that key; the variant `#other_key` still asks for `credentials:write`. (src: backend/internal/server/parity_leakguard_test.go#parityScopesFor)
+  - **#818 and #819 (single sign-on).** `PUT /api/v1/admin/users/{id}/domain-exemption` is sent an administrator who is nobody's caller (`spareAdmin`), and `POST /api/v1/auth/saml/relink` has the declared answer `409:saml_relink_not_pending` for every signed-in caller, because the matrix's sessions park no SAML identity. The known REST row for a refused SAML assertion (`403:?` on `POST /api/v1/auth/saml/acs`) is gone: a refused assertion is a redirect now, and `parityKnownRESTRows` is empty. (src: backend/internal/server/parity_bodies_test.go#parityDeclaredAnswers) (src: backend/internal/server/parity_rest_test.go#parityKnownRESTRows) (test: backend/internal/server/parity_rest_test.go#TestParityKnownRESTRow_ExplainsOnlyItsOwnAnswer)
 
 ## Consequences
 
