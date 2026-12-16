@@ -78,7 +78,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | data-instance-and-misc | 20-data-model | moc-data-model | C7 | Haiku | table-group | draft |
 | settings-keys | 20-data-model | moc-data-model | C8 | Haiku | note | draft |
 | search-and-indexes | 20-data-model | moc-data-model | C9 | Haiku | note | draft |
-| cti-classification | 30-features/tickets | moc-features | D1 | Haiku | chapter | reviewed |
+| cti-classification | 30-features/tickets | moc-features | D1 | Haiku | chapter | draft |
 | cti-linked-groups | 30-features/catalogue | moc-features | D2 | Haiku | chapter | draft |
 | groups-and-scope | 30-features/catalogue | moc-features | D2 | Haiku | chapter | draft |
 | ticket-model-and-statuses | 30-features/tickets | moc-features | D3 | Haiku | chapter | draft |
@@ -87,11 +87,11 @@ Review records are not kept in the repository; the pull request body holds them 
 | requester-view-and-visibility | 30-features/tickets | moc-features | D6 | Haiku | chapter | draft |
 | ticket-submission-by-role | 30-features/tickets | moc-features | D7 | Haiku | chapter | draft |
 | copy-recipients | 30-features/tickets | moc-features | WP3 | Haiku | chapter | draft |
-| text-formatting | 30-features/tickets | moc-features | D7 | Haiku | chapter | reviewed |
+| text-formatting | 30-features/tickets | moc-features | D7 | Haiku | chapter | draft |
 | followers-and-activity | 30-features/tickets | moc-features | D8 | Haiku | chapter | draft |
 | tags | 30-features/tickets | moc-features | D8 | Haiku | chapter | draft |
 | ticket-list-views-and-filters | 30-features/tickets | moc-features | D9 | Haiku | chapter | draft |
-| ticket-search | 30-features/tickets | moc-features | D9 | Haiku | chapter | reviewed |
+| ticket-search | 30-features/tickets | moc-features | D9 | Haiku | chapter | draft |
 | custom-fields | 30-features/fields | moc-features | D10 | Haiku | chapter | draft |
 | sla-tracking | 30-features/sla | moc-features | D11 | Haiku | chapter | draft |
 | notifications-and-email | 30-features/messaging | moc-features | D12 | Haiku | chapter | draft |

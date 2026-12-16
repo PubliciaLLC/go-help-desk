@@ -3,9 +3,9 @@ title: Ticket text formatting
 type: chapter
 area: features
 owner_area: frontend
-status: reviewed
+status: draft
 verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
-reviewed_by: opus
+reviewed_by: ""
 code_sources:
   - backend/internal/domain/ticket/ticket.go
   - backend/internal/domain/ticket/service.go

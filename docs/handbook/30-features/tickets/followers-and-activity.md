@@ -179,7 +179,7 @@ No MCP tool follows, lists or changes followers. The feed is not an MCP tool eit
 ### UI
 
 - `frontend/src/components/ticket/FollowersPanel.tsx` renders the followers panel. `frontend/src/pages/TicketDetailPage.tsx` shows it only to staff and administrators. A requester never sees it.
-- `frontend/src/components/ticket/AuditFeed.tsx` renders the feed. `frontend/src/pages/TicketDetailPage.tsx` shows it only to staff and administrators.
+- `frontend/src/components/ticket/AuditFeed.tsx` renders the feed. `frontend/src/pages/TicketDetailPage.tsx` shows it only to staff and administrators. A field-level diff is drawn by `frontend/src/components/AuditDiff.tsx` from the entry's `names`: an id with an entry shows its current name (title: the id), so an assignee group reads as the group's name for a viewer who may read groups, and any id without an entry (a deleted group, a viewer who may not read groups) shows as the bare id. (src: frontend/src/components/AuditDiff.tsx#AuditDiff)
 - For another person's follower entry, the panel changes the list only after the server answers, because the server can refuse on scope. The panel's own Follow toggle is applied at once and rolled back if the request fails. (src: frontend/src/components/ticket/FollowersPanel.tsx#FollowersPanel)
 
 ![Activity card on a ticket listing the filed, assigned, status changed, reply and internal note events](../../assets/screenshots/17-ticket-activity-feed.png)
