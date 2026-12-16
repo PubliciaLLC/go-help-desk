@@ -230,7 +230,7 @@ A field's default, where it has one, is in the `envconfig` tag of `Config`. Wher
 
 - Type int. Default `10`. Compose default `10`. `0` turns off, a negative value stops the start (rule 6). (src: backend/internal/config/config.go#Config.AuthRateLimitPerMinute) (src: docker/docker-compose.yml:168)
 - Built once by `New` into the `auth` limiter (`loginLimiter`) with a one-minute window. Every figure below is this limiter, and each key keeps its own count. (src: backend/internal/server/server.go#New)
-- The code paths that use it, with the keys they count under (the three client-address keys use the connecting or forwarded address, an IPv6 address counted by its `/64`, `ticket.ClientPrefix`):
+- The code paths that use it, with the keys they count under (the seven client-address keys use the connecting or forwarded address, an IPv6 address counted by its `/64`, `ticket.ClientPrefix`):
 
 | Budget | Key | Counted in |
 |---|---|---|
