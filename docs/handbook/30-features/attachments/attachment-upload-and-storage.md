@@ -81,7 +81,7 @@ Table definitions ([[data-attachments]]).
 
 | Table | Role here | Data note |
 |---|---|---|
-| `attachments` | One row is written per accepted upload. Columns written: `id`, `ticket_id`, `filename`, `mime_type`, `size_bytes`, `storage_path`, `created_at`, `detected_mime`, `sha256`, `virus_name`, `content_mismatch`, `uploaded_by_guest`, `cc_id` and `cc_email`. `cc_id` names the copy row for an upload through a copy's link or signed in as a copy; `cc_email` is read from that row in the same statement (src: backend/queries/tickets.sql:206). Nothing here updates or deletes a row. The copy columns are described in [[copy-recipients]]. | [[data-attachments#attachments]] |
+| `attachments` | One row is written per accepted upload. Columns written: `id`, `ticket_id`, `filename`, `mime_type`, `size_bytes`, `storage_path`, `created_at`, `detected_mime`, `sha256`, `virus_name`, `content_mismatch`, `uploaded_by_guest`, `cc_id` and `cc_email`. `cc_id` names the copy row for an upload through a copy's link or signed in as a copy; `cc_email` is read from that row in the same statement (src: backend/queries/tickets.sql:217). Nothing here updates or deletes a row. The copy columns are described in [[copy-recipients]]. | [[data-attachments#attachments]] |
 | `tickets` | Read, and locked with `SELECT ... FOR UPDATE` for a requester or guest insert (`GetByIDForUpdate`). The lock is what the close race in Rule 24 relies on. | [[data-tickets]] |
 | `settings` | Read per request for the settings in Configuration that the request's path reaches (for example, the guest keys only on the guest route, and `attachment_mismatch_handling` only in the mismatch arm). | [[settings-keys]] |
 
