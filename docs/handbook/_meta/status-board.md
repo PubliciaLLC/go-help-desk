@@ -39,7 +39,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[email-case]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[erd-overview]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[migration-history]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
-| [[moc-data-model]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[moc-data-model]] | draft | 7a18811f2aaa8bf45d89f06aa33a0b9e4108cc9f |
 | [[schema-conventions]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[search-and-indexes]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[settings-keys]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
