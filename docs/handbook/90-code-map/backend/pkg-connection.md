@@ -4,7 +4,7 @@ type: package
 area: code-map
 owner_area: security
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/connection/**
@@ -100,6 +100,7 @@ Not listed: the store's row and input types (`Approval`, `ConnectRequest`, `Dele
 30. An authorization request's `state` is kept only when it is valid UTF-8, at most 1,024 bytes and holds no NUL. A longer or invalid one is an app error (`invalid_request`). The origin key that groups waiting requests is stored as given when it is at most 100 bytes, valid UTF-8 and free of NUL, and as its SHA-256 otherwise. (src: backend/internal/domain/connection/service.go#validState) (src: backend/internal/domain/connection/service.go#originKey) (test: backend/internal/domain/connection/service_test.go#TestAuthorize_AppErrors) (test: backend/internal/database/connectionstore/service_test.go#TestService_TextThePostgresCannotTakeIsNotAFault)
 31. A connection's transaction runs through `connectionstore.Runner.InTx`, which tries the transaction at most three times in all (`dbretry.Attempts`), again only after a deadlock or serialisation failure, with a random pause of 10 to 50 ms between attempts, and returns a commit failure as an ordinary error (no `ErrCommitUnknown` exists in this package). (src: backend/internal/database/connectionstore/runner.go#Runner.InTx) (src: backend/internal/database/dbretry/dbretry.go#Do) (test: backend/internal/database/connectionstore/token_concurrency_test.go#TestRunner_RetriesADeadlockedTransaction) (DB test)
 32. A refresh or code exchange whose owner is disabled, deleted or a service account is refused (`Refused`), and `LookupToken` answers `ErrNotFound` for the same three states and for any string that does not start with `ghd_at_`. (src: backend/internal/domain/connection/service.go#Service.LookupToken) (src: backend/internal/domain/connection/tokens.go#Service.Exchange) (test: backend/internal/domain/connection/tokens_test.go#TestCode_InactiveOwnerRefused) (test: backend/internal/domain/connection/service_test.go#TestLookupToken)
+33. Ending all of one person's connections (`EndSessionsAndConnections`, `RevokeAllForUser`, `RevokeAllForFactorChange`) calls `Store.DeleteGrantsForUser`, which takes the account's row and then deletes the person's connections and every authorization request that person approved, whether its code was spent or not: a spent request outlives its connection (its `grant_id` is set NULL, not cascaded), so only this statement removes it. The audit count is the number of connections deleted, so a person with only spent requests and no connection gets no `connections_revoked` entry. (src: backend/internal/database/connectionstore/store.go#Store.DeleteGrantsForUser) (src: backend/internal/domain/connection/grants.go#Service.EndSessionsAndConnections) (test: backend/internal/database/connectionstore/store_test.go#TestDeleteGrantsForUser_DeletesEveryApprovedRequestSpentOrNot) (DB test)
 
 ## Edge cases
 

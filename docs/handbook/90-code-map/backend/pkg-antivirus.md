@@ -3,11 +3,12 @@ title: "Package antivirus"
 type: package
 area: code-map
 status: draft
-verified_at: 77ea943e4f5d8972c9df203dafea4d00cc39ee6a
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 owner_area: backend
 code_sources:
   - backend/internal/antivirus/**
+  - backend/internal/domain/attachment/scanpolicy.go
 design_sections:
   - Attachment scanning
 migrations: []
@@ -20,7 +21,7 @@ aliases: [antivirus package, clamd client]
 
 ## Responsibility
 
-The package sends an uploaded file to a ClamAV `clamd` daemon and returns one of three verdicts: Clean, Infected, or Unavailable. It also pings the daemon. It never decides what an Unavailable verdict means for an upload: that choice belongs to the scan policy in the admin domain and the upload handler (see Rules 13 to 15). The package does not store files, read settings, or write audit rows.
+The package sends an uploaded file to a ClamAV `clamd` daemon and returns one of three verdicts: Clean, Infected, or Unavailable. It also pings the daemon. It never decides what an Unavailable verdict means for an upload: that choice belongs to the scan policy (defined in the attachment domain, read by the admin domain) and the upload handler (see Rules 12 to 15). The package does not store files, read settings, or write audit rows.
 
 **Spec:** `DESIGN.md`, section "Attachment scanning". This note maps the spec to the package. DESIGN.md wins on conflict.
 
@@ -28,7 +29,7 @@ See also [[pkg-attempt]] for the attempt package that holds the counted-attempt 
 
 ## Imports
 
-- Allowed: the standard library only (`bufio`, `context`, `encoding/binary`, `errors`, `fmt`, `net`, `strings`, `time`). The package is an L2 leaf: it imports nothing else in the module (`[[layering-and-dependencies]]` rule 11).
+- Allowed: the standard library (`bufio`, `context`, `encoding/binary`, `errors`, `fmt`, `net`, `strings`, `time`) and one package of the module, `internal/domain/attachment`, for the scan-policy type and its three constants (see `Policy` below). The package is no longer a leaf: since the policy moved into the attachment domain, the dependency points from the scanner to the domain, and `internal/domain/admin` no longer imports `internal/antivirus`. (src: backend/internal/domain/attachment/scanpolicy.go#ScanPolicy)
 - Forbidden: the code forbids no import. The package reads no settings and no environment variables; the address is passed in by `New`, so the precedence between the saved setting and `CLAMAV_ADDR` stays in the server (Rule 14).
 
 ## Key types and functions
@@ -40,9 +41,9 @@ See also [[pkg-attempt]] for the attempt package that holds the counted-attempt 
 | `Infected` | const | The daemon named a virus. (src: backend/internal/antivirus/antivirus.go#Infected) |
 | `Unavailable` | const | No scan happened: no address, unreachable, a failed conversation, or an unparseable reply. (src: backend/internal/antivirus/antivirus.go#Unavailable) |
 | `Result` | type | The outcome of one scan: `Verdict`, `Virus` (the name, for Infected) and `Reason` (an error, for Unavailable and for operators). (src: backend/internal/antivirus/antivirus.go#Result) |
-| `Policy` | type | What an Unavailable verdict means for an upload: `off`, `required` or `permissive`. (src: backend/internal/antivirus/antivirus.go#Policy) |
-| `PolicyOff`, `PolicyRequired`, `PolicyPermissive` | const | The three policy values. (src: backend/internal/antivirus/antivirus.go#PolicyOff) (src: backend/internal/antivirus/antivirus.go#PolicyRequired) (src: backend/internal/antivirus/antivirus.go#PolicyPermissive) |
-| `ValidPolicy` | func | Reports whether a string is exactly one of the three policy values. (src: backend/internal/antivirus/antivirus.go#ValidPolicy) |
+| `Policy` | type | An alias of `attachment.ScanPolicy`: what an Unavailable verdict means for an upload (`off`, `required` or `permissive`). The type and its values are declared in the attachment domain so the settings reader needs no scanner. (src: backend/internal/antivirus/antivirus.go#Policy) (src: backend/internal/domain/attachment/scanpolicy.go#ScanPolicy) |
+| `PolicyOff`, `PolicyRequired`, `PolicyPermissive` | const | The three policy values, each an alias of `attachment.ScanPolicyOff`, `ScanPolicyRequired` and `ScanPolicyPermissive`. (src: backend/internal/antivirus/antivirus.go#PolicyOff) (src: backend/internal/antivirus/antivirus.go#PolicyRequired) (src: backend/internal/antivirus/antivirus.go#PolicyPermissive) |
+| `ValidPolicy` | func | Reports whether a string is exactly one of the three policy values; it calls `attachment.ValidScanPolicy`. (src: backend/internal/antivirus/antivirus.go#ValidPolicy) (src: backend/internal/domain/attachment/scanpolicy.go#ValidScanPolicy) |
 | `ErrNotConfigured` | var | The reason on every scan of an unconfigured scanner. (src: backend/internal/antivirus/antivirus.go#ErrNotConfigured) |
 | `Scanner` | type | A client for one daemon address. It holds the address and the dial timeout, and no connection. (src: backend/internal/antivirus/antivirus.go#Scanner) |
 | `New` | func | Returns a `*Scanner` for an address, including an empty one. It never returns nil. (src: backend/internal/antivirus/antivirus.go#New) |
@@ -54,10 +55,11 @@ See also [[pkg-attempt]] for the attempt package that holds the counted-attempt 
 
 ## Who calls it
 
-- `internal/server` (`Server.scanner`) builds a scanner per request from the saved address, else `CLAMAV_ADDR`. (src: backend/internal/server/server.go#Server.scanner)
+- `internal/server` (`Server.scanner`) builds a scanner per upload from the saved address, else `CLAMAV_ADDR`, and returns an error when the saved address cannot be read. (src: backend/internal/server/server.go#Server.scanner) (src: backend/internal/server/server.go#Server.scannerAt)
 - `internal/server` upload path (`Server.scanUpload`) calls `Scan` and branches on the verdict and the policy. (src: backend/internal/server/handler_attachments.go#Server.scanUpload)
 - `internal/server` (`Server.scanStatus`) calls `Ping` to report whether the configured scanner is reachable to the admin screens. (src: backend/internal/server/handler_admin_settings.go#Server.scanStatus)
-- `internal/domain/admin` imports the package for the `Policy` type, its constants and `ValidPolicy`, and for the policy default. This is the one domain import of an infrastructure package (`[[layering-and-dependencies]]` rule 14). (src: backend/internal/domain/admin/service.go#Service.AttachmentScanPolicy)
+- `internal/server` settings validation uses `ValidPolicy` for the `attachment_scan_policy` key. (src: backend/internal/server/handler_admin_settings.go#choiceSettings)
+- `internal/domain/admin` no longer imports this package. It reads the policy through the attachment domain's type and derives the default itself. (src: backend/internal/domain/admin/service.go#Service.ReadAttachmentScanPolicy)
 
 ## Rules
 
@@ -72,9 +74,9 @@ See also [[pkg-attempt]] for the attempt package that holds the counted-attempt 
 9. Cancelling the context closes the connection, so an abandoned upload does not hold a daemon worker until the deadline. A cancelled scan returns Unavailable. (src: backend/internal/antivirus/antivirus.go#Scanner.Scan) (test: backend/internal/antivirus/antivirus_test.go#TestScan_CancellingReleasesTheScan)
 10. `Ping` sends `zPING`, reads the reply up to its NUL terminator, trims trailing NUL and newline bytes from it, and succeeds only on an exact `PONG`. Any read error fails the ping, including a `PONG` cut before its terminator. Any other reply is an error that names the reply. (src: backend/internal/antivirus/antivirus.go#Scanner.Ping) (test: backend/internal/antivirus/antivirus_test.go#TestPing_RequiresAnActualPong) (test: backend/internal/antivirus/antivirus_test.go#TestPing_AnUnterminatedPongIsNotAlive)
 11. `ValidPolicy` is case-sensitive and accepts exactly `off`, `required` and `permissive`. (src: backend/internal/antivirus/antivirus.go#ValidPolicy) (test: backend/internal/antivirus/antivirus_test.go#TestValidPolicy)
-12. The package names no default policy. The default is chosen in the admin domain: a stored valid policy wins; otherwise `required` when a scanner address is configured, and `off` when none is. An invalid stored value falls back to the same default, so a typo does not disable scanning. (src: backend/internal/domain/admin/service.go#Service.AttachmentScanPolicy) (test: backend/internal/server/handler_attachments_scan_test.go#TestScanPolicy_DefaultsOnWhetherAScannerIsConfigured) (test: backend/internal/server/handler_attachments_scan_test.go#TestScanPolicy_AnUnrecognisedValueDoesNotDisableScanning)
-13. The upload handler, when the policy is `off`, accepts the upload without calling `Scan`. (src: backend/internal/server/handler_attachments.go#Server.scanUpload) (test: backend/internal/server/handler_attachments_scan_test.go#TestUpload_OffSkipsScanningEntirely)
-14. The scanner address is the saved `attachment_scan_address` setting when it is not empty, and the `CLAMAV_ADDR` environment value otherwise. The saved value wins. (src: backend/internal/server/server.go#Server.scanner) (test: backend/internal/server/handler_attachments_scan_test.go#TestUpload_TheSavedAddressWinsOverTheEnvironment)
+12. The package names no default policy. The default is chosen in the admin domain: a stored valid policy wins; otherwise `required` when a scanner address is configured, and `off` when none is. An invalid stored value falls back to the same default, so a typo does not disable scanning. A read of the setting that fails is an error, never the derived default: `Service.ReadAttachmentScanPolicy` returns it, and `Service.AttachmentScanPolicy` (used only for display) falls back to the derived default. (src: backend/internal/domain/admin/service.go#Service.ReadAttachmentScanPolicy) (src: backend/internal/domain/admin/service.go#Service.AttachmentScanPolicy) (test: backend/internal/server/handler_attachments_scan_test.go#TestScanPolicy_DefaultsOnWhetherAScannerIsConfigured) (test: backend/internal/server/handler_attachments_scan_test.go#TestScanPolicy_AnUnrecognisedValueDoesNotDisableScanning)
+13. The upload handler, when the policy is `off`, accepts the upload without calling `Scan`. When it cannot read the saved scanner address or the saved policy, it refuses the upload with the generic internal error (status 500, code `internal_error`), logs the key, and stores nothing, because with no address the derived policy is `off` and a read fault must not store a file unscanned. (src: backend/internal/server/handler_attachments.go#Server.scanUpload) (test: backend/internal/server/handler_attachments_scan_test.go#TestUpload_AnUnreadableScannerAddressIs500NotUnscanned) (test: backend/internal/server/handler_attachments_scan_test.go#TestUpload_AnUnreadableScanPolicyIs500NotUnscanned) (test: backend/internal/server/handler_attachments_scan_test.go#TestUpload_OffSkipsScanningEntirely)
+14. The scanner address is the saved `attachment_scan_address` setting (trimmed) when it is not empty, and the `CLAMAV_ADDR` environment value otherwise. The saved value wins. A saved value that is not a string reads as no address. (src: backend/internal/server/server.go#Server.scannerAt) (src: backend/internal/domain/admin/service.go#Service.ReadAttachmentScanAddress) (test: backend/internal/server/handler_attachments_scan_test.go#TestUpload_TheSavedAddressWinsOverTheEnvironment)
 15. For an Infected verdict the upload handler refuses the file with status 422 and code `infected`, unless the administrator chose quarantine; under quarantine the handler accepts the file and returns the virus name to its caller. For an Unavailable verdict the handler accepts the file only under `permissive`. Under `required` it refuses with status 503, code `scanner_unavailable` and `Retry-After: 60`, and the message does not name the internal reason. (src: backend/internal/server/handler_attachments.go#Server.scanUpload) (test: backend/internal/server/handler_attachments_scan_test.go#TestUpload_IsRefusedWhenItCannotBeScanned) (test: backend/internal/server/handler_attachments_scan_test.go#TestUpload_InfectedFileIsRefused) (test: backend/internal/server/handler_attachments_scan_test.go#TestUpload_PermissiveAcceptsWhatItCannotScan)
 
 ## Edge cases
@@ -177,7 +179,9 @@ The package writes no events and no audit rows. The upload handler logs a warnin
 - `backend/internal/antivirus/antivirus_test.go#TestPing_RequiresAnActualPong`: only `PONG` counts.
 - `backend/internal/antivirus/antivirus_test.go#TestPing_AnUnterminatedPongIsNotAlive`: a `PONG` without its NUL is not a live daemon.
 - `backend/internal/antivirus/antivirus_test.go#TestValidPolicy`: the accepted and refused policy strings.
+- `backend/internal/domain/attachment/scanpolicy_test.go#TestScanPolicy_AntivirusAliases`: the antivirus package's policy names are the attachment package's (an external test in `package attachment_test`), and `#TestValidScanPolicy` holds the accepted values.
 - `backend/internal/antivirus/scan_timeout_test.go#TestScanTimeoutFor`: the deadline at 0, 25, 50 and 100 MiB.
+- `backend/internal/server/handler_attachments_scan_test.go#TestUpload_AnUnreadableScannerAddressIs500NotUnscanned` and `#TestUpload_AnUnreadableScanPolicyIs500NotUnscanned`: a failed read of either setting refuses the upload with 500 and stores nothing (server tests need Postgres).
 - `backend/internal/server/handler_attachments_scan_test.go#TestUpload_UsesTheSavedScannerAddressNotOnlyTheEnvironment`: the saved address is used (server tests need Postgres; this note cites the body only).
 
 ## Rebuild checklist

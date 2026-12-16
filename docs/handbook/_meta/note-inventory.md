@@ -52,8 +52,8 @@ Review records are not kept in the repository; the pull request body holds them 
 | moc-rebuild | 99-rebuild | home | A1; L1 | Opus | moc | draft |
 | glossary |  | moc-overview | A4 | Haiku | glossary | draft |
 | product-and-scope | 00-overview | moc-overview | B3 | Opus | note | draft |
-| personas-and-roles | 00-overview | moc-overview | B3 | Opus | note | stale |
-| system-context | 10-architecture | moc-architecture | B1 | Opus | note | stale |
+| personas-and-roles | 00-overview | moc-overview | B3 | Opus | note | draft |
+| system-context | 10-architecture | moc-architecture | B1 | Opus | note | draft |
 | runtime-and-processes | 10-architecture | moc-architecture | B1 | Opus | note | draft |
 | request-lifecycle | 10-architecture | moc-architecture | B1 | Opus | note | draft |
 | layering-and-dependencies | 10-architecture | moc-architecture | B1 | Opus | note | draft |
@@ -131,7 +131,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | dashboard | 30-features/insight | moc-features | D29 | Haiku | chapter | draft |
 | kpi-reports | 30-features/insight | moc-features | D29 | Haiku | chapter | draft |
 | guest-access | 30-features/guest | moc-features | D30 | Haiku | chapter | draft |
-| threat-model | 40-security | moc-security | B3 | Opus | note | stale |
+| threat-model | 40-security | moc-security | B3 | Opus | note | draft |
 | authn-overview | 40-security | moc-security | B3 | Opus | note | draft |
 | accepted-risks | 40-security | moc-security | B3; E3 | Opus; Haiku | note | draft |
 | request-policy | 40-security | moc-security | E1 | Haiku | note | draft |
@@ -168,7 +168,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | website-and-openapi-sync | 70-operations | moc-operations | H3 | Haiku | note | draft |
 | testing-strategy | 80-testing | moc-testing | I1 | Haiku | note | draft |
 | backend-integration-tests | 80-testing | moc-testing | I1 | Haiku | note | draft |
-| parity-harness | 80-testing | moc-testing | I1 | Haiku | note | stale |
+| parity-harness | 80-testing | moc-testing | I1 | Haiku | note | draft |
 | test-guards | 80-testing | moc-testing | I1 | Haiku | note | draft |
 | frontend-unit-tests | 80-testing | moc-testing | I2 | Haiku | note | draft |
 | end-to-end-and-csp-tests | 80-testing | moc-testing | I2 | Haiku | note | draft |
@@ -178,11 +178,11 @@ Review records are not kept in the repository; the pull request body holds them 
 | pkg-audit | 90-code-map/backend | moc-code-map | J1 | Haiku | package | draft |
 | pkg-auth | 90-code-map/backend | moc-code-map | J1 | Haiku | package | draft |
 | pkg-cannedresponse | 90-code-map/backend | moc-code-map | J1 | Haiku | package | draft |
-| pkg-capability | 90-code-map/backend | moc-code-map | J2 | Haiku | package | stale |
+| pkg-capability | 90-code-map/backend | moc-code-map | J2 | Haiku | package | draft |
 | pkg-catalogue | 90-code-map/backend | moc-code-map | J2 | Haiku | package | draft |
 | pkg-category | 90-code-map/backend | moc-code-map | J2 | Haiku | package | draft |
 | pkg-connection | 90-code-map/backend | moc-code-map | J2 | Haiku | package | draft |
-| pkg-customfield | 90-code-map/backend | moc-code-map | J2 | Haiku | package | stale |
+| pkg-customfield | 90-code-map/backend | moc-code-map | J2 | Haiku | package | draft |
 | pkg-dashboard | 90-code-map/backend | moc-code-map | J3 | Haiku | package | draft |
 | pkg-emailtemplate | 90-code-map/backend | moc-code-map | J3 | Haiku | package | draft |
 | pkg-group | 90-code-map/backend | moc-code-map | J3 | Haiku | package | draft |

@@ -4,7 +4,7 @@ type: note
 area: testing
 owner_area: backend
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/internal/testutil/**
@@ -91,12 +91,12 @@ How a test finds its database:
    fails, naming `path:line`, on any line that matches `os.Getenv("TEST_DATABASE_URL")` or
    `os.LookupEnv("TEST_DATABASE_URL")`; it reads Go files only, so the script and the workflows are not covered by it.
    (test: backend/internal/testutil/dbenv/dbenv_test.go#TestOnlyDbenvReadsTheDatabaseURL) (src: backend/internal/testutil/dbenv/dbenv.go#URL)
-5. A test that needs the URL itself, not a pool, calls `dbenv.URL(t)` directly. Eleven test files do: the three
+5. A test that needs the URL itself, not a pool, calls `dbenv.URL(t)` directly. Twelve test files do: the three
    `internal/database` files `db_test.go`, `migrate_older_source_test.go` and `migrate_report_test.go`; the two
    `internal/database/userstore` files `narrow_writes_test.go` and `last_admin_race_test.go`;
    `internal/database/outboxstore/split_retry_test.go`; `internal/server/reporter_limits_test.go` and
    `internal/server/handler_ccs_refusals_test.go` (the copy-recipient refusal table, see [[copy-recipients]]);
-   `cmd/server/resetfactors_test.go` and `cmd/server/secrets_key_test.go`; and `internal/testutil/migrationcheck_test.go`.
+   `cmd/server/resetfactors_test.go`, `cmd/server/secrets_key_test.go` and `cmd/server/emailtwins_test.go` (the `email-twins` command, see [[pkg-cmd-server]]); and `internal/testutil/migrationcheck_test.go`.
    `TestCCAdd_RefusalsOverHTTP` calls `dbenv.URL(t)` and discards the value before it builds its table of rows.
    (src: backend/internal/testutil/dbenv/dbenv.go#URL) (test: backend/internal/server/handler_ccs_refusals_test.go#TestCCAdd_RefusalsOverHTTP)
 
@@ -117,8 +117,7 @@ The shared database and the checksum check:
    (src: backend/internal/testutil/migrationcheck.go#migrateAndVerify) (test: backend/internal/testutil/migrationcheck_test.go#TestMigrateAndVerify_ReleasesTheLock)
 9. Under the lock, `migrateAndVerify` creates `testutil_migration_checksums` if it does not exist, reads every row in
    one query, then compares each `*.up.sql` file of the tree (sorted by name; the version is the digits before the
-   first underscore) with the recorded SHA-256 of that version. A version with no row is queued for recording. A version
-   whose recorded hash differs is a mismatch.
+   first underscore) with the recorded SHA-256 of that version. A version with no row is queued for recording, except that a new version below the highest recorded one is also checked against the database's schema version (Rule 35). A version whose recorded hash differs is a mismatch.
    (src: backend/internal/testutil/migrationcheck.go#migrateAndVerify)
 10. When there is any mismatch, `migrateAndVerify` returns an error before it runs any migration. The error starts
     `the test database was migrated by different migration files than this tree's:`, lists one line per mismatch
@@ -221,12 +220,11 @@ The HTTP harness in `internal/server`:
     the harness transaction (`joiningConnectionTx`) so that one refused change does not poison the rest of the
     transaction; the committed harness uses the production `connectionstore.NewRunner` on the pool.
     (src: backend/internal/server/server_test.go#newHarnessMode) (src: backend/internal/server/server_test.go#sendTimeDispatcher) (src: backend/internal/server/server_test.go#joiningConnectionTx) (src: backend/internal/server/credential_lookup.go#APIKeyLookup)
-26. The passkey service is `webauthn.NewService("https://help.test.local", "Go Help Desk", nil)`; a harness built with
+26. The passkey service is `webauthn.NewService("https://help.test.local", "Go Help Desk")`; a harness built with
     passkeys off passes no passkey service and `server.WithPasskeysUnavailable`. The SAML metadata fetch gets a client
-    that trusts the certificate of an `httptest` TLS server (`SetSAMLMetadataClientForTest(testTLSClient())`), so a test
-    can serve metadata over https. (src: backend/internal/server/server_test.go#testPasskeys) (src: backend/internal/server/server_test.go#newHarnessMode) (src: backend/internal/server/export_test.go#Server.SetSAMLMetadataClientForTest)
+    that trusts the certificate of an `httptest` TLS server (`SetSAMLMetadataClientForTest(testTLSClient())`), and the OIDC provider fetches (discovery, key set, token exchange) get the same client (`SetOIDCHTTPClientForTest(testTLSClient())`), so a test can serve metadata or a fake provider over https. (src: backend/internal/server/server_test.go#testPasskeys) (src: backend/internal/server/server_test.go#newHarnessMode) (src: backend/internal/server/export_test.go#Server.SetSAMLMetadataClientForTest)
 27. Test hooks on `*server.Server` live in five files. Four are test files of package `server`, compiled only into
-    tests, and hold 40 methods whose names end in `ForTest`: `export_test.go` 28, `export_connections_test.go` 6,
+    tests, and hold 42 methods whose names end in `ForTest` (counted from their declarations): `export_test.go` 30, `export_connections_test.go` 6,
     `viewer_export_test.go` 5 and `export_audit_names_test.go` 1. `server.go` holds four more,
     `SetLoginThrottleDelayForTest` and the three `SetGuest...ClockForTest` methods, which are part of the production build.
     (src: backend/internal/server/export_test.go#Server.SetSAMLMetadataClientForTest) (src: backend/internal/server/export_connections_test.go#Server.SetConnectionsForTest) (src: backend/internal/server/server.go#Server.SetLoginThrottleDelayForTest)
@@ -272,6 +270,8 @@ The test database and CI:
     sets it too. No other workflow sets it. A CI integration step that loses its `env:` block therefore fails instead of
     skipping. The workflow files do not set `CI`; the step comment says "Under CI=true", which relies on the runner.
     (src: .github/workflows/ci.yml:183) (src: .github/workflows/site-openapi.yml:145) (test: backend/internal/testutil/dbenv/dbenv_test.go#TestDecide)
+35. The checksum check also refuses a migration that golang-migrate would skip for good (#545). While reading the recorded rows, `migrateAndVerify` keeps the highest recorded version. A version this tree has that the table has never seen, and that is below that highest version, is "passed": if the database's schema version (`schema_migrations`, 0 when it has none) is already at or past it, golang-migrate, which applies only versions above the one a database is at, will never apply it, and the schema the tests expect is not there. The check returns an error that names each version and file, says they are below the highest recorded version and from which file it was recorded, and ends with the same hint. A passed version is not recorded, so the next run refuses it again. A version above every recorded one is never passed: it is recorded on the next run. A database that the server migrated outside the suite, with no checksum rows, passes. (src: backend/internal/testutil/migrationcheck.go#migrateAndVerify) (src: backend/internal/testutil/migrationcheck.go#schemaAt) (test: backend/internal/testutil/migrationcheck_test.go#TestMigrateAndVerify) (test: backend/internal/testutil/migrationcheck_test.go#TestMigrateAndVerify_PassedVersionIsNotRecorded) (test: backend/internal/testutil/migrationcheck_test.go#TestMigrateAndVerify_MigratedOutsideTheSuitePasses) (test: backend/internal/testutil/migrationcheck_test.go#TestMigrateAndVerify_UnrecordedTopVersionsPass)
+36. Migrations are numbered 000001 to 000090 with 000048 and 000086 absent (88 `.up.sql` files, counted from the directory), and the tree's own `database.Migrate` refuses an upgrade across 000090 while two live accounts (disabled counts as live) hold one address that differs only in capitals: `refuseLiveEmailTwins` asks the database before golang-migrate marks anything, so a refusal leaves the schema at its old version and not dirty, and names the `email-twins` command. It runs only when the database is below 90 and the build is at 90 or above, and a database with no `users` table is empty and passes. A deleted twin does not block. (src: backend/internal/database/migrate.go#refuseLiveEmailTwins) (src: backend/internal/database/migrate.go#liveEmailTwinGroups) (test: backend/internal/database/migrate_twins_test.go#TestMigrate_RefusesLiveCaseTwinsBeforeTouchingAnything) (test: backend/internal/database/migrate_twins_test.go#TestMigrate_DeletedTwinsDoNotBlock) (test: backend/internal/database/migrate_twins_test.go#TestMigrate_TwinCheckOnlyWhen090IsPending)
 
 ## Edge cases
 
@@ -297,7 +297,9 @@ The test database and CI:
    test does. `TestSetup_IgnoresUsersCommittedToTheSharedDatabase` does this on purpose (its comment says so) with
    `NewDB`, then builds the bare harness, which sits on its own database, and shows `/setup` still answers 201.
    (test: backend/internal/server/setup_isolated_test.go#TestSetup_IgnoresUsersCommittedToTheSharedDatabase)
-9. `GHD_TEST_PORT` is set without `GHD_TEST_INSTANCE`. The script exits with an error and starts nothing.
+9. A tree that lacks a migration another tree already migrated past: the test database is at schema 78 or higher, a row for 000078 and above exists, and this tree has a 000077 nobody recorded. The check refuses it, naming `version 77` and its file, and the refusal repeats on every run because the version is never recorded. (test: backend/internal/testutil/migrationcheck_test.go#TestMigrateAndVerify_PassedVersionIsNotRecorded)
+10. A recorded 000048 that this tree lacks (000048 and 000086 are absent from the tree) is not a mismatch. (test: backend/internal/testutil/migrationcheck_test.go#TestMigrateAndVerify)
+11. `GHD_TEST_PORT` is set without `GHD_TEST_INSTANCE`. The script exits with an error and starts nothing.
    (src: scripts/test-db.sh#"GHD_TEST_PORT needs GHD_TEST_INSTANCE")
    > [!question] No test pins this.
 
@@ -357,7 +359,7 @@ sees them; [[env-vars]] lists them in its test section.
 
 | Name | Read by | Default | Effect |
 |---|---|---|---|
-| `TEST_DATABASE_URL` | `dbenv.URL`, and through it `testutil.NewDB`, `testutil.NewIsolatedDB` and the eleven test files in Rule 5; `scripts/test-db.sh` writes it | unset: integration tests skip; under `CI=true` they fail unless `TEST_DATABASE_OPTIONAL=1` | The server the suite migrates. Pointing it at the development database migrates that database. (src: backend/internal/testutil/dbenv/dbenv.go#URL) |
+| `TEST_DATABASE_URL` | `dbenv.URL`, and through it `testutil.NewDB`, `testutil.NewIsolatedDB` and the twelve test files in Rule 5; `scripts/test-db.sh` writes it | unset: integration tests skip; under `CI=true` they fail unless `TEST_DATABASE_OPTIONAL=1` | The server the suite migrates. Pointing it at the development database migrates that database. (src: backend/internal/testutil/dbenv/dbenv.go#URL) |
 | `CI` | `dbenv.URL` | unset | Exactly `true` makes a database test with no URL fail instead of skip. (src: backend/internal/testutil/dbenv/dbenv.go#decide) |
 | `TEST_DATABASE_OPTIONAL` | `dbenv.URL` | unset | Exactly `1` lets a database test skip under `CI=true`. Set only by the two workflow steps in Rule 34. (src: .github/workflows/ci.yml:183) (src: .github/workflows/site-openapi.yml:145) |
 | `GHD_UPDATE_GOLDEN` | `internal/server/notify/golden_test.go` | unset | Any non-empty value makes the golden test rewrite the `.eml` files instead of comparing. (test: backend/internal/server/notify/golden_test.go#TestGolden_EveryMailIsByteIdenticalWithNoOverride) |
@@ -398,6 +400,8 @@ Not applicable: the harness writes no event. Writes a test makes are rolled back
 - `backend/internal/testutil/txrunner_test.go#TestJoiningTxRunner_ASinkErrorFailsTheChange` and
   `#TestJoiningTxRunner_NoSinkAndNoEventsAreNotErrors`: a sink error fails the change; no sink and no events are not errors.
   Neither uses a database.
+- `backend/internal/testutil/migrationcheck_test.go#TestMigrateAndVerify_PassedVersionIsNotRecorded`, `#TestMigrateAndVerify_MigratedOutsideTheSuitePasses` and `#TestMigrateAndVerify_UnrecordedTopVersionsPass`: the #545 guard of Rule 35 refuses a skipped version without recording it, and passes a database the server migrated and versions above every recorded one.
+- `backend/internal/database/migrate_twins_test.go#TestMigrate_RefusesLiveCaseTwinsBeforeTouchingAnything`, `#TestMigrate_DeletedTwinsDoNotBlock` and `#TestMigrate_TwinCheckOnlyWhen090IsPending`: Rule 36.
 - `backend/internal/server/setup_isolated_test.go#TestSetup_IgnoresUsersCommittedToTheSharedDatabase`: edge case 8.
 - `backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceRefusesNewerSchema`: edge case 6.
 

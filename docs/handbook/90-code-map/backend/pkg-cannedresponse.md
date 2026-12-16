@@ -4,7 +4,7 @@ type: package
 area: code-map
 owner_area: backend
 status: draft
-verified_at: e732b69b64130313d8a4959069e1ff855a217956
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/cannedresponse/**
@@ -37,7 +37,8 @@ The package owns the canned response: a named reply template that staff insert i
 | `Store` | interface | List, Get, Create, Update, Delete over `CannedResponse` (src: backend/internal/domain/cannedresponse/store.go#Store) |
 | `Service` | type | Holds one `Store` (src: backend/internal/domain/cannedresponse/service.go#Service) |
 | `NewService` | func | Returns a `Service` for a `Store` (src: backend/internal/domain/cannedresponse/service.go#NewService) |
-| `Service.Create` | method | Trims name and body, rejects empty ones and a type without a category, rejects an out-of-range sort order, stores the row, and reloads it (src: backend/internal/domain/cannedresponse/service.go#Service.Create) |
+| `checkText` | func | Refuses a blank name or body, and a NUL character in either, with `ErrValidation`; Create and Update both call it (src: backend/internal/domain/cannedresponse/service.go#checkText) |
+| `Service.Create` | method | Trims name and body, rejects empty ones, a NUL in either, and a type without a category, rejects an out-of-range sort order, stores the row, and reloads it (src: backend/internal/domain/cannedresponse/service.go#Service.Create) |
 | `Service.Update` | method | The same checks as Create, then stores the change and reloads the row (src: backend/internal/domain/cannedresponse/service.go#Service.Update) |
 | `Service.Delete` | method | Calls the store's Delete. It does not check that the row exists first (src: backend/internal/domain/cannedresponse/service.go#Service.Delete) |
 | `Service.Get` | method | Returns one response from the store (src: backend/internal/domain/cannedresponse/service.go#Service.Get) |
@@ -49,12 +50,13 @@ The package owns the canned response: a named reply template that staff insert i
 
 ## Rules
 
-1. Create and Update trim leading and trailing whitespace from the name and the body, then reject an empty name or body with `ErrValidation`. (src: backend/internal/domain/cannedresponse/service.go#Service.Create) (test: backend/internal/domain/cannedresponse/service_test.go#TestService_Create) (test: backend/internal/domain/cannedresponse/service_test.go#TestService_Create_TrimsWhitespace)
+1. Create and Update trim leading and trailing whitespace from the name and the body, then reject an empty name or body with `ErrValidation`. The checks run in this order: name empty, body empty, NUL in name, NUL in body. (src: backend/internal/domain/cannedresponse/service.go#checkText) (src: backend/internal/domain/cannedresponse/service.go#Service.Create) (test: backend/internal/domain/cannedresponse/service_test.go#TestService_Create) (test: backend/internal/domain/cannedresponse/service_test.go#TestService_Create_TrimsWhitespace)
 2. A type scope without a category is refused with `ErrValidation`. (src: backend/internal/domain/cannedresponse/service.go#validateScope) (test: backend/internal/domain/cannedresponse/service_test.go#TestService_Update_Invalid)
 3. The sort order must fit in a 32-bit signed integer, the width of the database column. Anything outside that range is refused with `ErrValidation`. (src: backend/internal/domain/cannedresponse/service.go#validateSortOrder) (test: backend/internal/domain/cannedresponse/service_test.go#TestService_Create_SortOrderOutOfRange)
 4. The picker filter admits a global response for every ticket, a category response for tickets in its category, and a type response only for tickets in its category with the matching type. A ticket with no type never sees a type-scoped response. (src: backend/internal/domain/cannedresponse/cannedresponse.go#available) (test: backend/internal/domain/cannedresponse/service_test.go#TestService_Available)
 5. Available and List return responses sorted by sort order, then by name. (src: backend/internal/domain/cannedresponse/service.go#sortResponses) (test: backend/internal/domain/cannedresponse/service_test.go#TestService_Available_SortedByOrderThenName)
 6. Update writes the row, then reloads it. Because a SQL update that matches no row does not fail, the reload is how an unknown ID is reported: the store's Get returns `ErrNotFound`. (src: backend/internal/domain/cannedresponse/service.go#Service.Update) (test: backend/internal/domain/cannedresponse/service_test.go#TestService_Update_NotFound)
+7. A name or body that contains a NUL character is refused with `ErrValidation`, on create and on update, because Postgres cannot store the character; the handler answers 400 `bad_request`. (src: backend/internal/domain/cannedresponse/service.go#checkText) (test: backend/internal/domain/cannedresponse/nul_text_test.go#TestService_NULInNameOrBodyIsErrValidation)
 
 ## Edge cases
 
@@ -64,7 +66,7 @@ The package owns the canned response: a named reply template that staff insert i
 
 ## Who calls it
 
-- `backend/internal/server/handler_cannedresponses.go` answers 400 for `ErrValidation` and `ErrUnknownScope` on create and update. On delete, `ErrNotFound` goes to `handleError`, and any other error is 500 `delete_failed` (src: backend/internal/server/handler_cannedresponses.go#Server.handleAdminDeleteCannedResponse).
+- `backend/internal/server/handler_cannedresponses.go` answers 400 for `ErrValidation` and `ErrUnknownScope` on create and update. On delete, `ErrNotFound` goes to `handleError`, and any other error is 500 `delete_failed` with the generic message `an internal error occurred`; the list handlers answer 500 `list_failed` the same way, and the handlers log the real error instead of returning it (src: backend/internal/server/handler_cannedresponses.go#Server.handleAdminDeleteCannedResponse) (src: backend/internal/server/handler_cannedresponses.go#Server.handleAdminListCannedResponses).
 - `backend/internal/server/server.go` holds the service (`Server.cannedResponses`) and `backend/internal/server/respond.go#handleError` maps `ErrNotFound` (src: backend/internal/server/respond.go#handleError).
 - `backend/cmd/server/main.go` builds the service from `cannedresponsestore` and passes it to `server.New`.
 - `backend/internal/database/cannedresponsestore/cannedresponsestore.go` implements `Store`.
@@ -72,6 +74,7 @@ The package owns the canned response: a named reply template that staff insert i
 ## Tests
 
 - `backend/internal/domain/cannedresponse/service_test.go`: table-driven tests of create validation (`TestService_Create`), trimming, sort order, update validation, the picker filter and sort order. These are DB-free.
+- `backend/internal/domain/cannedresponse/nul_text_test.go`: `TestService_NULInNameOrBodyIsErrValidation` (NUL in the name or the body, on create and on update). DB-free.
 - `backend/internal/database/cannedresponsestore/cannedresponsestore_test.go`: `TestDelete_UnknownIDIsNotFound`, `TestDelete_RemovesTheRow` and `TestCreateAndUpdate_UnknownScopeIsErrUnknownScope`. These need Postgres.
 
 ## Chapters it serves

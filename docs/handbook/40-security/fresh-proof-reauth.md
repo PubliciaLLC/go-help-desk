@@ -4,7 +4,7 @@ type: note
 area: security
 owner_area: security
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/internal/middleware/reauth.go
@@ -62,7 +62,7 @@ See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID
 |---|---|---|
 | `sessions` | `ProvedAt` is a field of the session payload (`auth.SessionData`), so it needs no column | [[data-identity-and-sessions#sessions]] |
 | `rate_limit_counters` | `POST /me/reauth` spends the `auth:change-password:<user id>` budget on a wrong password | [[data-instance-and-misc]] |
-| `settings` | `PATCH /admin/settings` asks for a proof when the body names one of the 28 step-up keys; `POST /me/reauth` reads `saml_enabled` | [[settings-keys]] |
+| `settings` | `PATCH /admin/settings` asks for a proof when the body names one of the 29 step-up keys; `POST /me/reauth` and `PATCH /me/password` read `saml_enabled` | [[settings-keys]] |
 
 ## Rules
 
@@ -95,8 +95,10 @@ See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID
 6. `PATCH /me/password` sets `ProvedAt` to now only where sign-in would accept a
    password for the account (`user.IsLocalAuthAllowed`); otherwise the change still
    goes through and the session keeps the earlier value. The handler reads
-   `saml_enabled` for this with `admin.Service.SAMLEnabled`, which takes a failed read
-   as off (edge case 9). (src: backend/internal/server/handler_me.go#provedByPassword) (src: backend/internal/server/handler_me.go#Server.handleChangePassword) (spec: DESIGN.md, section "Fresh proof for actions that make credentials (C-02)") (test: backend/internal/server/stepup_reauth_test.go#TestChangePassword_ProvesOnlyWhereSignInAcceptsAPassword)
+   `saml_enabled` for this with `admin.Service.ReadSAMLEnabled` before it checks the
+   current password or writes anything, and a read that fails is `500 internal_error`
+   with the password, the sessions and `ProvedAt` unchanged: it is never taken as off.
+   (src: backend/internal/server/handler_me.go#provedByPassword) (src: backend/internal/domain/admin/service.go#Service.ReadSAMLEnabled) (src: backend/internal/server/handler_me.go#Server.handleChangePassword) (spec: DESIGN.md, section "Fresh proof for actions that make credentials (C-02)") (test: backend/internal/server/stepup_reauth_test.go#TestChangePassword_ProvesOnlyWhereSignInAcceptsAPassword)
 7. An SSO sign-in sets `ProvedAt` to the provider's own time (OIDC `auth_time`, SAML
    `AuthnInstant`), never later than now, and to zero when the provider gave no time;
    except that a sign-in that leaves the session pending for a second factor is
@@ -116,9 +118,10 @@ See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID
 
 ### Routes that always ask
 
-9. Twenty-one routes are wrapped in `RequireRecentAuth` in `routes.go`:
+9. Twenty-three routes are wrapped in `RequireRecentAuth` in `routes.go`:
    `POST /admin/users`, `POST /admin/users/{id}/password`,
-   `DELETE /admin/users/{id}/passkeys/{credId}`, `DELETE /admin/users/{id}/connections`,
+   `DELETE /admin/users/{id}/passkeys/{credId}`, `DELETE /admin/users/{id}/sso-binding`,
+   `PUT /admin/users/{id}/domain-exemption`, `DELETE /admin/users/{id}/connections`,
    `DELETE /admin/users/{id}/connections/{grantId}`, `DELETE /admin/connections`,
    `PUT /admin/saml`, `PUT /admin/oidc`, `POST /admin/api-keys`,
    `POST /admin/oauth-clients`, `POST /admin/oauth-clients/{id}/rotate-secret`,
@@ -126,14 +129,14 @@ See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID
    `PUT /admin/email-templates/{name}`, `POST /connect/approve`, `POST /me/mfa/enroll`,
    `POST /me/mfa/enroll/confirm`, `POST /me/passkeys/register/start`,
    `POST /me/passkeys/register/finish`, `DELETE /me/passkeys/{id}` and
-   `POST /me/api-keys` (all under `/api/v1`). Counted by grep of `RequireRecentAuth` on
-   route lines in `routes.go` (23 matches, two of them comments). `TestRoutes_AlwaysAskForAFreshProof`
-   probes seventeen of them with a stale session. The other four are `POST /connect/approve`
+   `POST /me/api-keys` (all under `/api/v1`). Counted by grep of `RequireRecentAuth` in
+   `routes.go` (25 matches, two of them comments). `TestRoutes_AlwaysAskForAFreshProof`
+   probes nineteen of them with a stale session. The other four are `POST /connect/approve`
    and the three administrator deletes of connections (`DELETE /admin/connections`,
    `DELETE /admin/users/{id}/connections`, `DELETE /admin/users/{id}/connections/{grantId}`),
    which `TestAdminConnections_DisconnectEveryoneFromApp`, `TestAdminConnections_DisconnectAll`
    and `TestAdminConnections_DisconnectAPersonAndOne` probe with a `reauth_required` answer. (src: backend/internal/server/routes.go#Server.adminRouter) (src: backend/internal/server/routes.go#Server.meRouter) (src: backend/internal/server/routes.go#Server.connectRouter) (spec: DESIGN.md, section "Fresh proof for actions that make credentials (C-02)") (test: backend/internal/server/route_rules_test.go#TestRoutes_AlwaysAskForAFreshProof) (test: backend/internal/server/handler_connect_test.go#TestConsent_StaleProofAsks) (test: backend/internal/server/handler_admin_connections_test.go#TestAdminConnections_DisconnectEveryoneFromApp) (test: backend/internal/server/handler_admin_connections_test.go#TestAdminConnections_DisconnectAll) (test: backend/internal/server/handler_admin_connections_test.go#TestAdminConnections_DisconnectAPersonAndOne)
-10. The route-policy table (`routePolicy` in `route_policy_test.go`) holds 21 `always` rows and 3
+10. The route-policy table (`routePolicy` in `route_policy_test.go`) holds 23 `always` rows and 3
     `conditional` rows, pinned by a count test. The router walk probes every route with
     a session whose proof is 30 minutes old (twice `RecentAuthWindow`); it fails an
     `always` row whose route does not refuse that session with `403 reauth_required`,
@@ -142,7 +145,7 @@ See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID
     `reauth_required`. Every one of them also carries `DenyMachineCredentials` (on the
     route line or on its group), and `RequireRecentAuth` refuses a machine credential by
     itself, so a route wrongly opened to keys still fails closed. Checks that run earlier
-    answer first. On the fourteen `/admin/...` always-ask routes the admin router's
+    answer first. On the sixteen `/admin/...` always-ask routes the admin router's
     `RequireRole(user.RoleAdmin)` is the router's first middleware, so an API key whose owner is
     not an administrator, and every OAuth client (it acts as a `staff` or `user` service
     user), get `403 forbidden` ("insufficient permissions"); where the route sits in a
@@ -166,13 +169,13 @@ See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID
 13. `PATCH /admin/webhooks/{id}` asks when the body sends a `url` different from the
     stored one, or `enabled: true` for a hook that is switched off. Switching a hook
     off, sending the address it already has, or `enabled: true` for a hook that is on
-    asks nothing. The handler asks early, after the `404` read and the body decode and
+    asks nothing, and neither does a body that sets only `message_layouts` (a layout opens no destination). The handler asks early, after the `404` read and the body decode and
     before the address is judged, then decides again on the locked row inside the
     write (`webhookPatch.applyTo` returns `errNeedsProof`), and refuses with
     `reauth_required`, writing nothing, if the hook moved in between. `POST
     /admin/webhooks` also calls the rule in the handler, besides the route. (src: backend/internal/server/handler_admin_credentials.go#Server.handleUpdateWebhook) (src: backend/internal/server/handler_admin_credentials.go#webhookPatch.applyTo) (src: backend/internal/server/handler_admin_credentials.go#Server.handleCreateWebhook) (spec: DESIGN.md, section "Webhooks (C-08, DE-7, C-15)") (test: backend/internal/server/handler_webhook_session_only_test.go#TestWebhook_URLChangeAsksForFreshProof) (test: backend/internal/server/handler_webhook_session_only_test.go#TestWebhook_EnablingADisabledHookAsksForFreshProof) (test: backend/internal/server/handler_webhook_session_only_test.go#TestWebhook_CreateAsksForFreshProof) (test: backend/internal/server/handler_webhook_race_test.go#TestWebhookUpdate_IsBuiltOnTheLockedRow)
 14. `PATCH /admin/settings` asks when the body names any key whose writer is step-up
-    (`admin.StepUpKeys`: 28 of the 77 keys, two of them the write-only secrets
+    (`admin.StepUpKeys`: 29 of the 78 keys, two of them the write-only secrets
     `saml_key_pem` and `oidc_client_secret`). It asks after the `unknown_setting` and
     `readonly_setting` refusals and before any value is read, so nothing in the body,
     session-only keys included, is validated or written for a stale session. (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (src: backend/internal/domain/admin/settings.go#StepUpKeys) (test: backend/internal/server/handler_admin_settings_policy_test.go#TestSettingsPatch_StepUpKeysAsk)
@@ -270,12 +273,9 @@ See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID
    enabled: asks nothing and writes nothing. (test: backend/internal/server/handler_admin_users_stepup_test.go#TestAdminUserPatch_DisabledFalseOnAnEnabledAccountWritesNothing)
 8. No session at `POST /me/reauth`: `401 unauthorized`. (test: backend/internal/server/stepup_reauth_test.go#TestReauth_RequiresASession)
 9. `PATCH /me/password` with the right current password while the `saml_enabled` read
-   fails: `SAMLEnabled` reads the failure as off, so a staff or requester account is
-   treated as one that may use a password even when "Require SAML for staff and users"
-   is on, and the change sets `ProvedAt` to now. `POST /me/reauth` answers the same
-   fault `500` (rule 15). (src: backend/internal/server/handler_me.go#Server.handleChangePassword) (src: backend/internal/domain/admin/service.go#Service.SAMLEnabled)
-
-   > [!question] No test pins this.
+   fails: `500 internal_error`, logged, and nothing changes: not the password, the
+   sessions or `ProvedAt`, and the wrong-password budget is not spent. `POST
+   /me/reauth` answers the same fault `500` (rule 15). (test: backend/internal/server/signin_policy_fault_test.go#TestChangePassword_AnUnreadableSAMLSwitchIs500AndChangesNothing) (src: backend/internal/server/handler_me.go#Server.handleChangePassword)
 
 10. `GET /me` while the `saml_enabled` read fails: the failure is read as off, so
     `reauth_methods` can list `password` for a staff or requester account under
@@ -328,7 +328,7 @@ presses the button again on return. (src: frontend/src/api/client.ts#api) (src: 
 The always-ask and conditional routes are listed in rules 9 and 12 to 14, with their
 capability cells in [[route-map]] and [[capability-table]]. (spec: DESIGN.md, section "Routes: one table of who may call what")
 
-The OpenAPI document carries 21 operation-level `x-ghd-step-up: always` marks and 3
+The OpenAPI document carries 23 operation-level `x-ghd-step-up: always` marks and 3
 `conditional` marks (counted at the operation's indent; the string also appears in
 descriptions). `TestOpenAPISpec_AuthMatchesRouter` requires `always` where the router
 refuses a stale session, `conditional` where the route-policy row says so, no mark
@@ -387,8 +387,8 @@ their own entries; see [[audit]].
 
 - `backend/internal/middleware/reauth_test.go#TestRecentAuth_Window`: the window's edges and the clock skew (DB-free).
 - `backend/internal/middleware/reauth_test.go#TestRequireRecentAuth_Refusals`: the three refusals, from the middleware and the function (DB-free).
-- `backend/internal/server/route_policy_test.go#TestRoutePolicy_StepUpCounts`: 21 always, 3 conditional (DB-free).
-- `backend/internal/server/route_rules_test.go#TestRoutes_AlwaysAskForAFreshProof`: seventeen of the twenty-one always-ask routes refuse a stale session; the other four have their own tests (rule 9).
+- `backend/internal/server/route_policy_test.go#TestRoutePolicy_StepUpCounts`: 23 always, 3 conditional (DB-free).
+- `backend/internal/server/route_rules_test.go#TestRoutes_AlwaysAskForAFreshProof`: nineteen of the twenty-three always-ask routes refuse a stale session; the other four have their own tests (rule 9).
 - `backend/internal/server/stepup_signin_test.go#TestProvedAt_EnrolmentNeverRefreshesIt`: enrolment is not a proof.
 - `backend/internal/server/stepup_sso_test.go#TestOIDCReauth_FreshAuthTimeProves`: a fresh provider time proves.
 - `backend/internal/server/signin_policy_fault_test.go#TestReauth_AnUnreadableSAMLSwitchIs500`: an unreadable `saml_enabled` at `POST /me/reauth` is `500 internal_error` and writes no session.
@@ -415,6 +415,5 @@ their own entries; see [[audit]].
 
 - Open: the DESIGN.md disagreement on the administrator's deletes of connections,
   recorded in Security notes.
-- Open: edge cases 9 and 10 (a failed `saml_enabled` read taken as off by
-  `PATCH /me/password` and `GET /me`, where `POST /me/reauth` answers `500`) are
-  pinned by no test.
+- Open: edge case 10 (a failed `saml_enabled` read taken as off by `GET /me`, where
+  `POST /me/reauth` and `PATCH /me/password` answer `500`) is pinned by no test.
