@@ -107,7 +107,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[ssrf-and-outbound]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[threat-model]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[xss-and-content]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[api-conventions]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[api-conventions]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[auth-methods-and-scopes]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[error-codes]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[mcp-tools]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
