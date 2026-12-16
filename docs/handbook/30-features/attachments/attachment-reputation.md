@@ -239,7 +239,7 @@ None. No MCP tool reads or re-checks a reputation (src: backend/internal/domain/
 
 ![Reputation panel for a quarantined file, with the CIRCL catalogue result and the VirusTotal lookup status](../../assets/screenshots/13-attachment-reputation.png)
 
-*Screen: attachment reputation panel, signed in as Jordan Blake (staff), main seed. Shot 13-attachment-reputation.png, captured at 886631b18f9b.*
+*Screen: attachment reputation panel, signed in as Jordan Blake (staff), main seed. Shot 13-attachment-reputation.png, captured at 7ca7e671078d.*
 
 ## Configuration
 

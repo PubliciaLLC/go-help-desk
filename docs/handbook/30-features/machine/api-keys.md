@@ -235,7 +235,7 @@ Not applicable: no MCP tool creates, lists or revokes a key. A key reaches MCP o
 
 ![API keys section of a staff account: the key created notice, permission checkboxes for tickets, groups and requester search, and an existing key](../../assets/screenshots/36-account-api-keys.png)
 
-*Screen: your account, API keys, signed in as Jordan Blake (staff), extras seed. Shot 36-account-api-keys.png, captured at 886631b18f9b.*
+*Screen: your account, API keys, signed in as Jordan Blake (staff), extras seed. Shot 36-account-api-keys.png, captured at 7ca7e671078d.*
 
 ## Configuration
 

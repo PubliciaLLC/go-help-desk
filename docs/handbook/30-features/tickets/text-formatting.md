@@ -187,11 +187,11 @@ See [[markdown-pipeline]] and [[ui-components]] for the code map.
 
 ![Work log composer with a reply in bold, inline code and a bullet list, and the internal note and send email options](../../assets/screenshots/29-reply-markdown-editor.png)
 
-*Screen: reply editor, signed in as Jordan Blake (staff), extras seed. Shot 29-reply-markdown-editor.png, captured at 886631b18f9b.*
+*Screen: reply editor, signed in as Jordan Blake (staff), extras seed. Shot 29-reply-markdown-editor.png, captured at 7ca7e671078d.*
 
 ![Ticket description and reply rendered with formatting, including bold text, inline code and a numbered list](../../assets/screenshots/30-ticket-show-formatted.png)
 
-*Screen: ticket with formatted text, signed in as Jordan Blake (staff), extras seed. Shot 30-ticket-show-formatted.png, captured at 886631b18f9b.*
+*Screen: ticket with formatted text, signed in as Jordan Blake (staff), extras seed. Shot 30-ticket-show-formatted.png, captured at 7ca7e671078d.*
 
 ## Configuration
 

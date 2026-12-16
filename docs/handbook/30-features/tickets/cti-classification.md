@@ -217,19 +217,19 @@ No MCP tool reclassifies a ticket. The capability table says so. (src: backend/i
 
 ![Categories page with Hardware expanded, showing its description, its IT Support group, its custom field slot and the Laptop, Printer and Monitor types](../../assets/screenshots/06-admin-categories.png)
 
-*Screen: categories, signed in as Alex Rivera (admin), main seed. Shot 06-admin-categories.png, captured at 886631b18f9b.*
+*Screen: categories, signed in as Alex Rivera (admin), main seed. Shot 06-admin-categories.png, captured at 7ca7e671078d.*
 
 ![Categories list with Desk phones marked Archived and the other top-level categories active](../../assets/screenshots/33-admin-categories-archive.png)
 
-*Screen: categories with an archived category, signed in as Alex Rivera (admin), extras seed. Shot 33-admin-categories-archive.png, captured at 886631b18f9b.*
+*Screen: categories with an archived category, signed in as Alex Rivera (admin), extras seed. Shot 33-admin-categories-archive.png, captured at 7ca7e671078d.*
 
 ![Category, type and item selectors on the new ticket form, with the Laptop type description shown beneath them](../../assets/screenshots/54-new-ticket-cti-description.png)
 
-*Screen: new ticket with a category description, signed in as Jordan Blake (staff), extras seed. Shot 54-new-ticket-cti-description.png, captured at 886631b18f9b.*
+*Screen: new ticket with a category description, signed in as Jordan Blake (staff), extras seed. Shot 54-new-ticket-cti-description.png, captured at 7ca7e671078d.*
 
 ![Category description editor for Laptop, with its text and a count of 108 of 500 characters](../../assets/screenshots/55-admin-category-description.png)
 
-*Screen: category description editor, signed in as Alex Rivera (admin), extras seed. Shot 55-admin-category-description.png, captured at 886631b18f9b.*
+*Screen: category description editor, signed in as Alex Rivera (admin), extras seed. Shot 55-admin-category-description.png, captured at 7ca7e671078d.*
 
 ## Configuration
 

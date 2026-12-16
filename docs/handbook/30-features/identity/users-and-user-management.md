@@ -189,7 +189,7 @@ None for users. The MCP connections an administrator may end are described in [[
 
 ![Users list with name, email, role, login method and joined date, one account marked Disabled](../../assets/screenshots/07-admin-users.png)
 
-*Screen: users, signed in as Alex Rivera (admin), main seed. Shot 07-admin-users.png, captured at 886631b18f9b.*
+*Screen: users, signed in as Alex Rivera (admin), main seed. Shot 07-admin-users.png, captured at 7ca7e671078d.*
 
 ## Configuration
 

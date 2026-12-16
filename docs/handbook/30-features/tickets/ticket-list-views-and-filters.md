@@ -172,15 +172,15 @@ An argument of the wrong JSON type (a `scope` that is not a string, a boolean fi
 
 ![Staff search list of tickets with subject, status, priority and created and updated dates, one ticket marked Quarantined file](../../assets/screenshots/09-staff-ticket-list.png)
 
-*Screen: ticket search list, signed in as Jordan Blake (staff), main seed. Shot 09-staff-ticket-list.png, captured at 886631b18f9b.*
+*Screen: ticket search list, signed in as Jordan Blake (staff), main seed. Shot 09-staff-ticket-list.png, captured at 7ca7e671078d.*
 
 ![Search page with the filter panel open and four active filter chips, listing matching high-priority printer tickets sorted by last update](../../assets/screenshots/42-ticket-list-filters-and-sort.png)
 
-*Screen: ticket search with filters, signed in as Jordan Blake (staff), extras seed. Shot 42-ticket-list-filters-and-sort.png, captured at 886631b18f9b.*
+*Screen: ticket search with filters, signed in as Jordan Blake (staff), extras seed. Shot 42-ticket-list-filters-and-sort.png, captured at 7ca7e671078d.*
 
 ![Search list for an administrator: ten tickets, the newest first, including one marked Quarantined file, with Search replies ticked and Include closed cleared](../../assets/screenshots/03-ticket-list.png)
 
-*Screen: ticket search list, signed in as Alex Rivera (admin), main seed. Shot 03-ticket-list.png, captured at 886631b18f9b.*
+*Screen: ticket search list, signed in as Alex Rivera (admin), main seed. Shot 03-ticket-list.png, captured at 7ca7e671078d.*
 
 ## Configuration
 

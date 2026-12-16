@@ -216,15 +216,15 @@ See [[fe-pages]] for the page list.
 
 ![New ticket form for a staff member: requester choice, subject, rich-text description and category, type and item selectors](../../assets/screenshots/04-new-ticket.png)
 
-*Screen: new ticket, signed in as Jordan Blake (staff), main seed. Shot 04-new-ticket.png, captured at 886631b18f9b.*
+*Screen: new ticket, signed in as Jordan Blake (staff), main seed. Shot 04-new-ticket.png, captured at 7ca7e671078d.*
 
 ![New ticket form with Another user chosen as requester, Casey Nguyen filed for, and Phone call chosen for how it reached the desk](../../assets/screenshots/34-staff-new-ticket-on-behalf.png)
 
-*Screen: new ticket filed on behalf of a requester, signed in as Jordan Blake (staff), extras seed. Shot 34-staff-new-ticket-on-behalf.png, captured at 886631b18f9b.*
+*Screen: new ticket filed on behalf of a requester, signed in as Jordan Blake (staff), extras seed. Shot 34-staff-new-ticket-on-behalf.png, captured at 7ca7e671078d.*
 
 ![Ticket header showing the tracking number, the time opened, via phone, the subject and the requester](../../assets/screenshots/35-ticket-via-phone.png)
 
-*Screen: ticket header for a ticket taken by phone, signed in as Jordan Blake (staff), extras seed. Shot 35-ticket-via-phone.png, captured at 886631b18f9b.*
+*Screen: ticket header for a ticket taken by phone, signed in as Jordan Blake (staff), extras seed. Shot 35-ticket-via-phone.png, captured at 7ca7e671078d.*
 
 ## Configuration
 

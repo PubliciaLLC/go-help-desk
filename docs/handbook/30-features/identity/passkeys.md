@@ -201,7 +201,7 @@ None. No MCP tool lists, registers, asserts or removes a passkey.
 
 ![Your account page for a staff member, with the appearance, email preference, password, passkey, authenticator app, sign out everywhere, API keys and connected apps sections](../../assets/screenshots/22-account-passkeys.png)
 
-*Screen: your account, signed in as Sam Okafor (staff), extras seed. Shot 22-account-passkeys.png, captured at 886631b18f9b.*
+*Screen: your account, signed in as Sam Okafor (staff), extras seed. Shot 22-account-passkeys.png, captured at 7ca7e671078d.*
 
 ## Configuration
 

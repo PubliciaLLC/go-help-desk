@@ -358,7 +358,7 @@ No MCP tool twins this feature: no file under `backend/internal/mcp` and no `mcp
 
 ![Webhooks page: the new webhook form with URL, payload format, secret and event filters, above a list of three hooks and their last delivery](../../assets/screenshots/18-admin-webhooks.png)
 
-*Screen: webhooks, signed in as Alex Rivera (admin), main seed. Shot 18-admin-webhooks.png, captured at 886631b18f9b.*
+*Screen: webhooks, signed in as Alex Rivera (admin), main seed. Shot 18-admin-webhooks.png, captured at 7ca7e671078d.*
 
 ## Configuration
 

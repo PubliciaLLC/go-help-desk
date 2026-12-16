@@ -182,7 +182,7 @@ Not applicable: the wizard is a browser page; no MCP tool reads the count or the
 
 ![After-upgrade wizard at step 1 of 6, asking whether to check for new releases, with Back, Skip and Next buttons](../../assets/screenshots/37-after-upgrade-wizard.png)
 
-*Screen: after-upgrade wizard, step 1, signed in as Alex Rivera (admin), extras seed. Shot 37-after-upgrade-wizard.png, captured at 886631b18f9b.*
+*Screen: after-upgrade wizard, step 1, signed in as Alex Rivera (admin), extras seed. Shot 37-after-upgrade-wizard.png, captured at 7ca7e671078d.*
 
 The shot reads "Step 1 of 6"; the page today counts six while no guest link is allowed and seven while one is.
 

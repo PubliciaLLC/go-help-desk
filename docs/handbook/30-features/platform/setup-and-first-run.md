@@ -188,7 +188,7 @@ Not applicable: no MCP tool; the capability rows say so.
 
 ![First-run setup form asking for the administrator's name, email, password and the name of the first category, with the unticked box for the weekly update check](../../assets/screenshots/15-setup.png)
 
-*Screen: first-run setup, signed out, empty instance. Shot 15-setup.png, captured at 886631b18f9b.*
+*Screen: first-run setup, signed out, empty instance. Shot 15-setup.png, captured at 7ca7e671078d.*
 
 ## Configuration
 

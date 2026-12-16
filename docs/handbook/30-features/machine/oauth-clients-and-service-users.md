@@ -191,11 +191,11 @@ Not applicable: no MCP tool manages clients. A client's token reaches MCP as its
 
 ![Collapsed warning banner reading An OAuth client sees no tickets, with a Details link](../../assets/screenshots/38-server-notice-collapsed.png)
 
-*Screen: server notice, collapsed, signed in as Alex Rivera (admin), extras seed. Shot 38-server-notice-collapsed.png, captured at 886631b18f9b.*
+*Screen: server notice, collapsed, signed in as Alex Rivera (admin), extras seed. Shot 38-server-notice-collapsed.png, captured at 7ca7e671078d.*
 
 ![Expanded warning banner explaining that the Reporting export OAuth client acts as a service user in no group, with a link to OAuth clients](../../assets/screenshots/39-server-notice-expanded.png)
 
-*Screen: server notice, expanded, signed in as Alex Rivera (admin), extras seed. Shot 39-server-notice-expanded.png, captured at 886631b18f9b.*
+*Screen: server notice, expanded, signed in as Alex Rivera (admin), extras seed. Shot 39-server-notice-expanded.png, captured at 7ca7e671078d.*
 
 ## Configuration
 

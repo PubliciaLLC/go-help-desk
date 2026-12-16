@@ -187,47 +187,47 @@ The phone screenshots below are the 11 files in `assets/screenshots/` whose name
 
 ![Navigation drawer on a phone, opened from the top bar, over the dashboard](../assets/screenshots/25-mobile-nav-drawer.png)
 
-*Screen: navigation drawer on a phone, signed in as Jordan Blake (staff), main seed. Shot 25-mobile-nav-drawer.png, captured at 886631b18f9b.*
+*Screen: navigation drawer on a phone, signed in as Jordan Blake (staff), main seed. Shot 25-mobile-nav-drawer.png, captured at 7ca7e671078d.*
 
 ![Ticket list on a phone, the search view, as one card per ticket](../assets/screenshots/23-mobile-ticket-list.png)
 
-*Screen: ticket list on a phone, search view, signed in as Jordan Blake (staff), main seed. Shot 23-mobile-ticket-list.png, captured at 886631b18f9b.*
+*Screen: ticket list on a phone, search view, signed in as Jordan Blake (staff), main seed. Shot 23-mobile-ticket-list.png, captured at 7ca7e671078d.*
 
 ![Ticket detail on a phone, the header with its action buttons on their own row](../assets/screenshots/24-mobile-ticket-detail.png)
 
-*Screen: ticket detail on a phone, signed in as Jordan Blake (staff), main seed. Shot 24-mobile-ticket-detail.png, captured at 886631b18f9b.*
+*Screen: ticket detail on a phone, signed in as Jordan Blake (staff), main seed. Shot 24-mobile-ticket-detail.png, captured at 7ca7e671078d.*
 
 ![Ticket filters on a phone, opened from the ticket list in the search view](../assets/screenshots/46-mobile-ticket-filters.png)
 
-*Screen: ticket filters on a phone, signed in as Jordan Blake (staff), extras seed. Shot 46-mobile-ticket-filters.png, captured at 886631b18f9b.*
+*Screen: ticket filters on a phone, signed in as Jordan Blake (staff), extras seed. Shot 46-mobile-ticket-filters.png, captured at 7ca7e671078d.*
 
 ![First-run setup on a phone: the administrator's full name and email filled in, the password fields, the first category and the Create admin account button](../assets/screenshots/15-setup-mobile.png)
 
-*Screen: first-run setup on a phone, signed out, empty instance. Shot 15-setup-mobile.png, captured at 886631b18f9b.*
+*Screen: first-run setup on a phone, signed out, empty instance. Shot 15-setup-mobile.png, captured at 7ca7e671078d.*
 
 ![Finish creating an account on a phone: the email and display name of the person signing up, the password fields and the Create account button](../assets/screenshots/21-verify-email-mobile.png)
 
-*Screen: finish creating an account on a phone, signed out, main seed. Shot 21-verify-email-mobile.png, captured at 886631b18f9b.*
+*Screen: finish creating an account on a phone, signed out, main seed. Shot 21-verify-email-mobile.png, captured at 7ca7e671078d.*
 
 ![New ticket form on a phone: subject, description editor, category, type, attachments and the submit and cancel buttons](../assets/screenshots/26-mobile-new-ticket.png)
 
-*Screen: new ticket on a phone, signed in as Morgan Diaz (user), main seed. Shot 26-mobile-new-ticket.png, captured at 886631b18f9b.*
+*Screen: new ticket on a phone, signed in as Morgan Diaz (user), main seed. Shot 26-mobile-new-ticket.png, captured at 7ca7e671078d.*
 
 ![Categories page on a phone: six categories, each with an edit, archive and delete control, and Desk phones marked Archived](../assets/screenshots/33-admin-categories-archive-mobile.png)
 
-*Screen: categories with an archived category on a phone, signed in as Alex Rivera (admin), extras seed. Shot 33-admin-categories-archive-mobile.png, captured at 886631b18f9b.*
+*Screen: categories with an archived category on a phone, signed in as Alex Rivera (admin), extras seed. Shot 33-admin-categories-archive-mobile.png, captured at 7ca7e671078d.*
 
 ![Ticket search on a phone for the word fuser: two reply matches shown as cards, with the word highlighted in each excerpt](../assets/screenshots/47-mobile-ticket-reply-match.png)
 
-*Screen: ticket search on a phone with reply matches, signed in as Jordan Blake (staff), extras seed. Shot 47-mobile-ticket-reply-match.png, captured at 886631b18f9b.*
+*Screen: ticket search on a phone with reply matches, signed in as Jordan Blake (staff), extras seed. Shot 47-mobile-ticket-reply-match.png, captured at 7ca7e671078d.*
 
 ![Dashboard on a phone: the queue counts, the counts by status and the Needs attention list](../assets/screenshots/51-mobile-dashboard.png)
 
-*Screen: dashboard on a phone, signed in as Jordan Blake (staff), extras seed. Shot 51-mobile-dashboard.png, captured at 886631b18f9b.*
+*Screen: dashboard on a phone, signed in as Jordan Blake (staff), extras seed. Shot 51-mobile-dashboard.png, captured at 7ca7e671078d.*
 
 ![Ticket followers, activity and classification panels on a phone, with Jordan Blake and Alex Rivera listed as followers](../assets/screenshots/53-ticket-followers-mobile.png)
 
-*Screen: ticket followers on a phone, signed in as Jordan Blake (staff), extras seed. Shot 53-ticket-followers-mobile.png, captured at 886631b18f9b.*
+*Screen: ticket followers on a phone, signed in as Jordan Blake (staff), extras seed. Shot 53-ticket-followers-mobile.png, captured at 7ca7e671078d.*
 
 ## Configuration
 

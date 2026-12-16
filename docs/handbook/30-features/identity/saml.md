@@ -255,15 +255,15 @@ None. SAML has no MCP tool. The capability table records `AuthSignIn` with no MC
 
 ![SAML configuration section with the entity ID and ACS URL, the identity provider metadata XML and the require SAML switch](../../assets/screenshots/56-system-authentication-saml.png)
 
-*Screen: system settings, SAML, signed in as Alex Rivera (admin), extras seed. Shot 56-system-authentication-saml.png, captured at 886631b18f9b.*
+*Screen: system settings, SAML, signed in as Alex Rivera (admin), extras seed. Shot 56-system-authentication-saml.png, captured at 7ca7e671078d.*
 
 ![Red warning banner reading that staff and users cannot sign in because SAML is required but is not working](../../assets/screenshots/57-server-notice-saml.png)
 
-*Screen: server notice, SAML not working, signed in as Alex Rivera (admin), extras seed. Shot 57-server-notice-saml.png, captured at 886631b18f9b.*
+*Screen: server notice, SAML not working, signed in as Alex Rivera (admin), extras seed. Shot 57-server-notice-saml.png, captured at 7ca7e671078d.*
 
 ![Dashboard notices for SLA tracking and SAML, each with a link to its settings page](../../assets/screenshots/58-dashboard-health-saml.png)
 
-*Screen: dashboard health notices, signed in as Alex Rivera (admin), extras seed. Shot 58-dashboard-health-saml.png, captured at 886631b18f9b.*
+*Screen: dashboard health notices, signed in as Alex Rivera (admin), extras seed. Shot 58-dashboard-health-saml.png, captured at 7ca7e671078d.*
 
 ## Configuration
 

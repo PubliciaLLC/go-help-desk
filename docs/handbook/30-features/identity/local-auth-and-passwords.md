@@ -386,7 +386,7 @@ link when `password_reset` is true), `frontend/src/pages/ResetPasswordPage.tsx` 
 
 ![Sign-in form with email and password fields, a Forgot password link and links to create an account or submit a ticket](../../assets/screenshots/01-login.png)
 
-*Screen: sign in, signed out, main seed. Shot 01-login.png, captured at 886631b18f9b.*
+*Screen: sign in, signed out, main seed. Shot 01-login.png, captured at 7ca7e671078d.*
 
 ## Configuration
 

@@ -179,11 +179,11 @@ None.
 
 ![Ticket with a red quarantine banner, and an attachment panel showing a flagged file with its scanner signature and its VirusTotal and CIRCL results](../../assets/screenshots/12-quarantined-attachment.png)
 
-*Screen: ticket with a quarantined attachment, signed in as Jordan Blake (staff), main seed. Shot 12-quarantined-attachment.png, captured at 886631b18f9b.*
+*Screen: ticket with a quarantined attachment, signed in as Jordan Blake (staff), main seed. Shot 12-quarantined-attachment.png, captured at 7ca7e671078d.*
 
 ![File Attachments settings: allowed file types, the malware scanning policy and the reputation lookup switches](../../assets/screenshots/14-admin-settings-attachments.png)
 
-*Screen: system settings, file attachments, signed in as Alex Rivera (admin), main seed. Shot 14-admin-settings-attachments.png, captured at 886631b18f9b.*
+*Screen: system settings, file attachments, signed in as Alex Rivera (admin), main seed. Shot 14-admin-settings-attachments.png, captured at 7ca7e671078d.*
 
 ## Configuration
 

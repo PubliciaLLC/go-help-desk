@@ -409,11 +409,11 @@ The page text of `/track` says "If those details match an open ticket, we have e
 
 ![Guest request form with name, email, optional phone, subject, rich-text description and category](../../assets/screenshots/28-guest-submit.png)
 
-*Screen: guest request form, signed out, main seed. Shot 28-guest-submit.png, captured at 886631b18f9b.*
+*Screen: guest request form, signed out, main seed. Shot 28-guest-submit.png, captured at 7ca7e671078d.*
 
 ![Guest ticket page with the reply composer and the name of an attached file shown below the Add files control](../../assets/screenshots/40-guest-ticket-attach.png)
 
-*Screen: guest ticket page, attaching a file, signed out, extras seed. Shot 40-guest-ticket-attach.png, captured at 886631b18f9b.*
+*Screen: guest ticket page, attaching a file, signed out, extras seed. Shot 40-guest-ticket-attach.png, captured at 7ca7e671078d.*
 
 ## Configuration
 

@@ -301,7 +301,7 @@ No MCP tool writes a value after creation: `fields.values.write` has no tool in 
 
 ![Custom fields page with the Condition on arrival select field open: its options, its retired value and where it appears](../../assets/screenshots/41-admin-custom-fields.png)
 
-*Screen: custom fields, signed in as Alex Rivera (admin), extras seed. Shot 41-admin-custom-fields.png, captured at 886631b18f9b.*
+*Screen: custom fields, signed in as Alex Rivera (admin), extras seed. Shot 41-admin-custom-fields.png, captured at 7ca7e671078d.*
 
 ## Configuration
 

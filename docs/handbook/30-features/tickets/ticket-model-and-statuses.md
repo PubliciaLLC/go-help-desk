@@ -255,7 +255,7 @@ rows declare no tool (src: backend/internal/domain/capability/caps.go#TicketPrio
 
 ![Ticket detail for staff: the description, a timeline with a public reply and an internal note, the work log composer, and the side panel with assignee, status, tags, linked tickets and followers](../../assets/screenshots/05-ticket-detail.png)
 
-*Screen: ticket detail, signed in as Jordan Blake (staff), main seed. Shot 05-ticket-detail.png, captured at 886631b18f9b.*
+*Screen: ticket detail, signed in as Jordan Blake (staff), main seed. Shot 05-ticket-detail.png, captured at 7ca7e671078d.*
 
 ## Configuration
 

@@ -203,11 +203,11 @@ No MCP tool twins this feature: no file under `backend/internal/mcp` mentions a 
 
 ![Canned responses admin page with the add form above a table of responses showing their scope and sort order](../../assets/screenshots/10-canned-responses-admin.png)
 
-*Screen: canned responses, signed in as Alex Rivera (admin), main seed. Shot 10-canned-responses-admin.png, captured at 886631b18f9b.*
+*Screen: canned responses, signed in as Alex Rivera (admin), main seed. Shot 10-canned-responses-admin.png, captured at 7ca7e671078d.*
 
 ![Insert canned response menu open on a ticket reply, listing Acknowledgement and Laptop screen replacement scheduled](../../assets/screenshots/11-canned-response-picker.png)
 
-*Screen: canned response picker, signed in as Jordan Blake (staff), main seed. Shot 11-canned-response-picker.png, captured at 886631b18f9b.*
+*Screen: canned response picker, signed in as Jordan Blake (staff), main seed. Shot 11-canned-response-picker.png, captured at 7ca7e671078d.*
 
 ## Configuration
 
