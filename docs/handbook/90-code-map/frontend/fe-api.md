@@ -4,7 +4,7 @@ type: package
 area: code-map
 owner_area: frontend
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - frontend/src/api/**
@@ -19,7 +19,7 @@ aliases: [fe-api, frontend api client, axios client code map]
 
 ## Responsibility
 
-This folder holds the browser's typed calls to the REST API. It has 17 modules besides its tests (4,043 lines, counted by a script) and 19 test files. One axios instance, `api`, sends each request to `/api/v1` with the session cookie, and its interceptors handle the four things the server asks of a browser: a step-up re-authentication (`reauth_required`), a restricted session that may reach only the cleanup screen (`mfa_cleanup_required`), a session id that rotated under an in-flight request, and a session that has ended (401, which sends the person to `/login`). A second instance, `guestApi` in `guest.ts`, serves the guest routes under `/api/v1/guest`; it has no interceptors and sends the guest link's token in an `Authorization` header (src: frontend/src/api/client.ts#api) (src: frontend/src/api/guest.ts#guestApi). Every other module is a set of typed functions, one per route, that call one of the two instances and return the response data. The folder has no UI. Its module-level state is four `let` variables in `client.ts` that the interceptors read (`rotations`, `inFlight`, `idle`, `proofs`) (src: frontend/src/api/client.ts#rotations) (src: frontend/src/api/client.ts#inFlight) (src: frontend/src/api/client.ts#idle) (src: frontend/src/api/client.ts#proofs).
+This folder holds the browser's typed calls to the REST API. It has 17 modules besides its tests (4,168 lines, counted by a script) and 19 test files. One axios instance, `api`, sends each request to `/api/v1` with the session cookie, and its interceptors handle the four things the server asks of a browser: a step-up re-authentication (`reauth_required`), a restricted session that may reach only the cleanup screen (`mfa_cleanup_required`), a session id that rotated under an in-flight request, and a session that has ended (401, which sends the person to `/login`). A second instance, `guestApi` in `guest.ts`, serves the guest routes under `/api/v1/guest`; it has no interceptors and sends the guest link's token in an `Authorization` header (src: frontend/src/api/client.ts#api) (src: frontend/src/api/guest.ts#guestApi). Every other module is a set of typed functions, one per route, that call one of the two instances and return the response data. The folder has no UI. Its module-level state is four `let` variables in `client.ts` that the interceptors read (`rotations`, `inFlight`, `idle`, `proofs`) (src: frontend/src/api/client.ts#rotations) (src: frontend/src/api/client.ts#inFlight) (src: frontend/src/api/client.ts#idle) (src: frontend/src/api/client.ts#proofs).
 
 The folder is not the only door to the API. Two places outside it call the shared instance directly for `GET /groups` (operationId `listGroupsForAssignment`): the function `listGroupsShared` in `frontend/src/pages/TicketDetailPage.tsx` and the query in `frontend/src/lib/useFilterLookups.ts` (src: frontend/src/pages/TicketDetailPage.tsx#listGroupsShared) (src: frontend/src/lib/useFilterLookups.ts#useFilterLookups). The rest of this note covers `frontend/src/api` only. The client's rules from the page's side are in [[api-client-and-data]]; the copy-recipient calls are described with their feature in [[copy-recipients]].
 
@@ -41,10 +41,10 @@ Line counts are at the pinned commit. The "Functions" column counts `export func
 | Module | Lines | Functions | What it holds |
 |---|---|---|---|
 | `client.ts` | 274 | 7 | The `api` instance, the interceptors, the error helpers `extractErrorCode`, `extractError`, `apiRefusal` and `isRefusedProof`, the read-only counters `rotationCount` and `proofsAnswered`, and `redeemCCLink` (src: frontend/src/api/client.ts#api) (src: frontend/src/api/client.ts#extractErrorCode) (src: frontend/src/api/client.ts#apiRefusal) (src: frontend/src/api/client.ts#isRefusedProof) (src: frontend/src/api/client.ts#redeemCCLink). |
-| `types.ts` | 1,211 | 0 | 99 exported `interface` and `type` declarations for the API's objects (tickets, users, settings, reports, connections, copy recipients and so on) and one exported constant, `AUDIT_VIAS`, the six doors the admin audit page's filter offers (src: frontend/src/api/types.ts#AUDIT_VIAS). It is not "types only". |
-| `admin.ts` | 1,220 | 110 | The public site configuration (`SiteConfig`, `getSiteConfig`) and the administrator routes: users, groups (with the `active` flag, `archiveGroup`, `restoreGroup`, members and scopes), categories, types and items, statuses, SAML and OIDC, logo and site icon, settings, scopes, OAuth clients, API keys, tags, canned responses, webhooks and their deliveries, custom-field definitions and their assignments at each level, SLA policies, the post-upgrade counts, the security warnings, the assignable-staff list (`GET /staff`), the admin audit view and email templates. It declares the `SecurityWarnings` interface, whose `secrets_at_rest` field has the type `SecretsAtRest`: the key id this process started under, the count sealed at start, the locations that do not open, and the count of unreadable authenticator-app secrets (src: frontend/src/api/admin.ts#SecretsAtRest) (src: frontend/src/api/admin.ts#SiteConfig). |
-| `tickets.ts` | 408 | 44 | Ticket routes: list, search, create, get, update, resolve, reopen, close, follow-up, replies, status history, followers, copy recipients, audit, links (including resolve-as-duplicate), tags, attachments (including the reputation re-check), custom fields and canned responses, the requester lookup, and the public catalogue reads (src: frontend/src/api/tickets.ts#listTickets) (src: frontend/src/api/tickets.ts#resolveTicket) (src: frontend/src/api/tickets.ts#listTicketCCs). |
-| `auth.ts` | 162 | 15 | Sign-in, sign-out, MFA verify, authenticator-app enrolment (with the two factor-change boxes), `getMe`, password change, signup, email verification, password reset, the identity-provider list, and re-authentication with a password (src: frontend/src/api/auth.ts#login) (src: frontend/src/api/auth.ts#reauthWithPassword). |
+| `types.ts` | 1,260 | 0 | 103 exported `interface` and `type` declarations for the API's objects (tickets, users, settings, reports, connections, copy recipients and so on) and one exported constant, `AUDIT_VIAS`, the six doors the admin audit page's filter offers (src: frontend/src/api/types.ts#AUDIT_VIAS). It is not "types only". |
+| `admin.ts` | 1,271 | 113 | The public site configuration (`SiteConfig`, `getSiteConfig`) and the administrator routes: users, groups (with the `active` flag, `archiveGroup`, `restoreGroup`, members and scopes), categories, types and items, statuses, SAML and OIDC, logo and site icon, settings, scopes, OAuth clients, API keys, tags, canned responses, webhooks and their deliveries, custom-field definitions and their assignments at each level, SLA policies, the post-upgrade counts, the security warnings (the `SecurityWarnings` interface also carries `oidc_issuer_http`, an enabled OIDC whose stored issuer is not https, and `oidc_redirect_url_differs`, a stored redirect URL that is not the one `BASE_URL` gives; both are rendered as text), the assignable-staff list (`GET /staff`), the admin audit view and email templates. Since 1.3.0 it also holds `clearSSOBinding` and `setDomainExemption` (the two administrator actions on a user's single sign-on), `getWebhookMessageFields` (what a webhook message layout may hold, #697), and the custom-field members `staff_only`, `locked_once_resolved` and, on an assignment, `required_to_resolve` (#603), all sent only when chosen. It declares the `SecurityWarnings` interface, whose `secrets_at_rest` field has the type `SecretsAtRest`: the key id this process started under, the count sealed at start, the locations that do not open, and the count of unreadable authenticator-app secrets (src: frontend/src/api/admin.ts#SecretsAtRest) (src: frontend/src/api/admin.ts#SiteConfig). |
+| `tickets.ts` | 415 | 44 | Ticket routes: list, search, create (with an optional Idempotency-Key, the private helper `keyed`), get, update, resolve, reopen, close, follow-up, replies (`addReply` also takes the key), status history, followers, copy recipients, audit, links (including resolve-as-duplicate), tags, attachments (including the reputation re-check), custom fields and canned responses, the requester lookup, and the public catalogue reads (src: frontend/src/api/tickets.ts#listTickets) (src: frontend/src/api/tickets.ts#resolveTicket) (src: frontend/src/api/tickets.ts#listTicketCCs). |
+| `auth.ts` | 180 | 16 | Sign-in, sign-out, MFA verify, authenticator-app enrolment (with the two factor-change boxes), `getMe`, password change, signup, email verification, password reset, the identity-provider list, re-authentication with a password, and `confirmSAMLRelink`, which links the single sign-on identity a SAML sign-in parked in the session once the administrator has signed in locally (src: frontend/src/api/auth.ts#confirmSAMLRelink) (src: frontend/src/api/auth.ts#login) (src: frontend/src/api/auth.ts#reauthWithPassword). |
 | `passkeys.ts` | 270 | 10 | The WebAuthn browser calls: list, register (prepare, freshness check, add with the apps box), remove (with the two boxes) and sign in with a passkey; and the base64url helpers between the server's JSON and the browser's `ArrayBuffer`s (src: frontend/src/api/passkeys.ts#prepareRegistration) (src: frontend/src/api/passkeys.ts#registrationUsable) (src: frontend/src/api/passkeys.ts#signInWithPasskey). |
 | `endUnverified.ts` | 16 | 1 | The cleanup screen's end: `endUnverifiedSessions` posts `/me/sessions/end-unverified`, with `disconnect_apps` only when the apps box is ticked (src: frontend/src/api/endUnverified.ts#endUnverifiedSessions). |
 | `connections.ts` | 123 | 12 | MCP connections: the three consent calls, the person's own connections, and the administrator's lists and disconnects (src: frontend/src/api/connections.ts#approveConsent) (src: frontend/src/api/connections.ts#listAllConnections). |
@@ -55,7 +55,7 @@ Line counts are at the pinned commit. The "Functions" column counts `export func
 | `preferences.ts`, `sessions.ts`, `settingsPolicy.ts` | 17, 18, 22 | 2, 1, 1 | Email and appearance preferences; sign out of every session; the settings policy the page reads (src: frontend/src/api/preferences.ts#updateAppearance) (src: frontend/src/api/sessions.ts#revokeAllSessions) (src: frontend/src/api/settingsPolicy.ts#getSettingsPolicy). |
 | `seg.ts` | 13 | 1 | A path-segment helper for the variables written into URLs (src: frontend/src/api/seg.ts#seg). |
 
-That is 221 exported functions in all. By a word search of the non-test source, six of them are called from nowhere except their own file: `archiveGroup`, `restoreGroup`, `listGroupScopes` and `listAssignments` in `admin.ts` (the Groups page archives with `updateGroup(id, { active })` instead), and `b64urlToBytes` and `bytesToB64url` in `passkeys.ts`, which the tests also call (src: frontend/src/api/admin.ts#archiveGroup) (src: frontend/src/api/admin.ts#restoreGroup) (src: frontend/src/api/admin.ts#listGroupScopes) (src: frontend/src/api/admin.ts#listAssignments) (src: frontend/src/pages/admin/GroupsPage.tsx#GroupsPage).
+That is 225 exported functions in all. By a word search of the non-test source, six of them are called from nowhere except their own file: `archiveGroup`, `restoreGroup`, `listGroupScopes` and `listAssignments` in `admin.ts` (the Groups page archives with `updateGroup(id, { active })` instead), and `b64urlToBytes` and `bytesToB64url` in `passkeys.ts`, which the tests also call (src: frontend/src/api/admin.ts#archiveGroup) (src: frontend/src/api/admin.ts#restoreGroup) (src: frontend/src/api/admin.ts#listGroupScopes) (src: frontend/src/api/admin.ts#listAssignments) (src: frontend/src/pages/admin/GroupsPage.tsx#GroupsPage).
 
 ## Routes each function calls
 
@@ -71,7 +71,7 @@ Each row gives the request a function sends and the OpenAPI `operationId` of the
 | `lookupRequesterById` | `GET /users/lookup` | lookupUsers |
 | `listTickets` | `GET /tickets` | listTickets |
 | `searchTickets` | `GET /tickets`, repeated keys | listTickets |
-| `createTicket` | `POST /tickets` | createTicket |
+| `createTicket` | `POST /tickets`; an `Idempotency-Key` header when a key is given | createTicket |
 | `getTicket` | `GET /tickets/{id}` | getTicket |
 | `updateTicket` | `PATCH /tickets/{id}` | updateTicket |
 | `resolveTicket` | `POST /tickets/{id}/resolve` | resolveTicket |
@@ -89,7 +89,7 @@ Each row gives the request a function sends and the OpenAPI `operationId` of the
 | `addTicketCCs` | `POST /tickets/{ticketId}/ccs` | addTicketCCs |
 | `removeTicketCC` | `DELETE /tickets/{ticketId}/ccs/{ccId}` | removeTicketCC |
 | `listTicketAudit` | `GET /tickets/{ticketId}/audit` | listTicketAudit |
-| `addReply` | `POST /tickets/{ticketId}/replies` | addReply |
+| `addReply` | `POST /tickets/{ticketId}/replies`; an `Idempotency-Key` header when a key is given | addReply |
 | `listLinks` | `GET /tickets/{ticketId}/links` | listLinks |
 | `addLink` | `POST /tickets/{ticketId}/links` | addLink |
 | `removeLink` | `DELETE /tickets/{ticketId}/links/{targetId}/{linkType}` | removeLink |
@@ -128,6 +128,7 @@ Each row gives the request a function sends and the OpenAPI `operationId` of the
 | `resetPassword` | `POST /auth/reset-password` | resetPassword |
 | `getAuthProviders` | `GET /auth/providers` | authProviders |
 | `reauthWithPassword` | `POST /me/reauth` | reauthenticate |
+| `confirmSAMLRelink` | `POST /auth/saml/relink` | samlRelink |
 | `listPasskeys` | `GET /me/passkeys` | listPasskeys |
 | `prepareRegistration` | `POST /me/passkeys/register/start` | passkeyRegisterStart |
 | `addPasskey` | `POST /me/passkeys/register/finish?name=...`, `&disconnect_apps=true` when ticked | passkeyRegisterFinish |
@@ -197,6 +198,8 @@ Each row gives the request a function sends and the OpenAPI `operationId` of the
 | `adminResetPassword` | `POST /admin/users/{id}/password` | adminResetPassword |
 | `listUserPasskeys` | `GET /admin/users/{id}/passkeys` | adminListPasskeys |
 | `removeUserPasskey` | `DELETE /admin/users/{id}/passkeys/{credId}` | adminDeletePasskey |
+| `clearSSOBinding` | `DELETE /admin/users/{id}/sso-binding` | adminClearSSOBinding |
+| `setDomainExemption` | `PUT /admin/users/{id}/domain-exemption` with `{ exempt }`; resolves to the server's `warning` (200) or undefined (204) | adminSetDomainExemption |
 | `deleteUser` | `DELETE /admin/users/{id}` | deleteUser |
 | `listGroups` | `GET /admin/groups` | listGroups |
 | `createGroup` | `POST /admin/groups` | createGroup |
@@ -255,6 +258,7 @@ Each row gives the request a function sends and the OpenAPI `operationId` of the
 | `updateCannedResponse` | `PATCH /admin/canned-responses/{id}` | adminUpdateCannedResponse |
 | `deleteCannedResponse` | `DELETE /admin/canned-responses/{id}` | adminDeleteCannedResponse |
 | `listWebhooks` | `GET /admin/webhooks` | listWebhooks |
+| `getWebhookMessageFields` | `GET /admin/webhooks/message-fields` | listWebhookMessageFields |
 | `createWebhook` | `POST /admin/webhooks` | createWebhook |
 | `updateWebhook` | `PATCH /admin/webhooks/{id}` | updateWebhook |
 | `reapproveWebhook` | `POST /admin/webhooks/{id}/reapprove` | reapproveWebhook |
@@ -383,6 +387,12 @@ The page that holds the options for a second click when `proved` is true is `Pas
 30. `getGuestTicket` turns every failure into one `GuestLinkInvalid`, because the server answers 404 for every reason a token does not work and does not say which. `uploadGuestAttachment` rejects with `GuestUploadRefused`: a fixed sentence for a 404 (the link was replaced or attaching was turned off), the server's own message for another failure that has one, and a fixed "could not be uploaded" sentence otherwise. `createGuestFollowUp` rejects with `GuestFollowUpRateLimited` for a 429 and `GuestFollowUpRefused` for every other failure. `createGuestTicket` returns the tracking number and hands the server's `notice` to the optional `onNotice` callback when `custom_fields_saved` is `false`. (src: frontend/src/api/guest.ts#getGuestTicket) (src: frontend/src/api/guest.ts#GuestLinkInvalid) (src: frontend/src/api/guest.ts#uploadGuestAttachment) (src: frontend/src/api/guest.ts#GuestUploadRefused) (src: frontend/src/api/guest.ts#createGuestFollowUp) (src: frontend/src/api/guest.ts#GuestFollowUpRateLimited) (src: frontend/src/api/guest.ts#createGuestTicket) (test: frontend/src/api/guest.test.ts#"collapses every failure into one error") (test: frontend/src/api/guest.test.ts#"says nothing when the values were saved")
 31. `resendGuestLink(trackingNumber, email)` posts `/resend` and awaits it with no `try` or `catch`. (src: frontend/src/api/guest.ts#resendGuestLink) (test: frontend/src/api/guest.test.ts#"resolves when the server accepts")
 32. `createTicket(input, idempotencyKey?)` and `addReply(ticketId, body, internal, notify, idempotencyKey?)` send the key as the `Idempotency-Key` request header, never in the body. With no key they make the same call as before, with no third argument. (src: frontend/src/api/tickets.ts#createTicket) (src: frontend/src/api/tickets.ts#addReply)
+33. Custom-field members added for the field rules (#603) are optional on the wire and sent only when chosen or true: `staff_only` and `locked_once_resolved` on `createFieldDef` and `updateFieldDef` and on `FieldDef` and `TicketFieldValue` (staff and administrators only); `required_to_resolve` on the three `update…Assignment` patches and on `FieldPlacement` and `Assignment` (never sent to a requester). `AdminUser.domain_exempt` is optional so that older fixtures read as not exempt. (src: frontend/src/api/admin.ts#createFieldDef) (src: frontend/src/api/admin.ts#updateFieldDef) (src: frontend/src/api/admin.ts#updateCategoryAssignment) (src: frontend/src/api/types.ts#FieldDef) (src: frontend/src/api/types.ts#Assignment) (src: frontend/src/api/types.ts#AdminUser)
+   > [!question] No test in this folder pins these members; the page tests (`custom-fields-staff-only.test.tsx`, `custom-fields-required-to-resolve.test.tsx`) exercise them through the pages.
+34. The webhook message layout types (#697) are `WebhookMessageField` (`classification`, `holder`, `priority`, `status`, `changes`, `reply`), `WebhookMessageLayout` (`subject: boolean` and an ordered `lines` list), `WebhookMessageLayouts` (an event name to its layout; an event with no entry is the format's default, so there is no stored copy of a default) and `WebhookMessageFields` (the catalogue `GET /admin/webhooks/message-fields` returns: every line a layout may name with its label, and for each event the lines it offers and the layout each of `slack`, `teams` and `discord` sends by default). `createWebhook` and `updateWebhook` carry `message_layouts`; `WebhookConfig.message_layouts` is optional only because older fixtures omit it, the server always sends it (`{}` for none). The server owns the list; the client only names the strings. (src: frontend/src/api/types.ts#WebhookMessageFields) (src: frontend/src/api/types.ts#WebhookMessageLayout) (src: frontend/src/api/admin.ts#getWebhookMessageFields) (src: frontend/src/api/admin.ts#createWebhook)
+   > [!question] No test in this folder pins these types; the page test `WebhooksPage.layout.test.tsx` exercises them.
+35. `clearSSOBinding(id)` is `DELETE /admin/users/{id}/sso-binding` and resolves with nothing; `setDomainExemption(id, exempt)` is `PUT /admin/users/{id}/domain-exemption` with `{ exempt }` and resolves to the server's `warning` string on a 200 (ending the exemption would take single sign-on from the account) and to `undefined` on a 204. Both ask for a fresh proof through the interceptor. `confirmSAMLRelink()` is `POST /auth/saml/relink` with no body: it links the identity a SAML sign-in parked in the session, and a refusal is an API error whose code the login page maps to its own fixed text. (src: frontend/src/api/admin.ts#clearSSOBinding) (src: frontend/src/api/admin.ts#setDomainExemption) (src: frontend/src/api/auth.ts#confirmSAMLRelink)
+   > [!question] No test in this folder pins these three calls; the page tests `user-sso-binding.test.tsx`, `user-domain-exemption.test.tsx` and `login-saml-relink.test.tsx` exercise them.
 
 ## Edge cases
 
@@ -409,7 +419,7 @@ The page that holds the options for a second click when `proved` is true is `Pas
 
 ## Who calls it
 
-Counted by a script over non-test files that import from `@/api/` (and `store/auth.ts`, which imports `../api/types`): 46 files under `frontend/src/pages`, 40 under `frontend/src/components`, 17 under `frontend/src/lib` (14 import types only; `useFilterLookups.ts`, `useMyConnections.ts` and `useRequesterById.ts` call functions), 2 under `frontend/src/store`, 1 under `frontend/src/hooks` (`useSiteBranding.ts`, which calls `getSiteConfig`), `frontend/src/router.tsx`, and the test fixture `frontend/src/test/kpiFixture.ts`.
+Counted by a script over non-test files that import from `@/api/` (and `store/auth.ts`, which imports `../api/types`): 47 files under `frontend/src/pages`, 40 under `frontend/src/components`, 19 under `frontend/src/lib` (15 import types only; `useFilterLookups.ts`, `useMyConnections.ts` and `useRequesterById.ts` call route functions, and `idempotencyKey.ts` imports the two error helpers `extractError` and `extractErrorCode` from `client.ts`, which send no request), 2 under `frontend/src/store`, 1 under `frontend/src/hooks` (`useSiteBranding.ts`, which calls `getSiteConfig`), `frontend/src/router.tsx`, and the test fixture `frontend/src/test/kpiFixture.ts`.
 
 - Pages and components call the functions directly, for example `frontend/src/pages/TicketDetailPage.tsx` and `frontend/src/pages/admin/UsersPage.tsx`.
 - `frontend/src/router.tsx` calls `getMe`, `getSetupStatus` and `getSettings` in its route guards (src: frontend/src/router.tsx#router).
@@ -420,7 +430,7 @@ Counted by a script over non-test files that import from `@/api/` (and `store/au
 
 ## Tests
 
-Nineteen test files sit next to the modules, with 156 `it(` and 15 `it.each(` calls, counted by a script; an `it.each` and the one `it` inside a loop in `admin.test.ts` run several cases each, so the number of cases at run time is higher. The tests were not run for this note. `sessions.ts`, `settingsPolicy.ts`, `setup.ts` and `types.ts` have no test file of their own, and `seg.ts` is tested in `pathSegments.test.ts`. The tests run with vitest (`npm test` in `frontend`). What each file pins, by `it(` and `it.each(` count:
+Nineteen test files sit next to the modules, with 160 `it(` and 15 `it.each(` calls, counted by a script; an `it.each` and the one `it` inside a loop in `admin.test.ts` run several cases each, so the number of cases at run time is higher. The tests were not run for this note. `sessions.ts`, `settingsPolicy.ts`, `setup.ts` and `types.ts` have no test file of their own, and `seg.ts` is tested in `pathSegments.test.ts`. The tests run with vitest (`npm test` in `frontend`). What each file pins, by `it(` and `it.each(` count:
 
 | File | `it(` | `it.each(` | What it pins |
 |---|---|---|---|
@@ -435,7 +445,7 @@ Nineteen test files sit next to the modules, with 156 `it(` and 15 `it.each(` ca
 | `endUnverified.test.ts` | 4 | 0 | The cleanup screen's end. |
 | `connections.test.ts` | 15 | 3 | The id guard, the person's own and the administrator's connection calls, and the two session and password calls with the apps box. |
 | `admin.test.ts` | 17 | 0 | Settings and SAML answers, the logo upload, absent-versus-empty payloads, the ten tolerant deletes, email-template calls and the user list. |
-| `tickets.test.ts` | 16 | 0 | `listTickets`, `addReply`, `createTicket`, `updateTicket`, `duplicateResolutionNotes` and `lookupRequesters`. |
+| `tickets.test.ts` | 20 | 0 | `listTickets`, `addReply`, `createTicket`, `updateTicket`, `duplicateResolutionNotes` and `lookupRequesters`, and the Idempotency-Key header: `createTicket` and `addReply` send the key they are given as a header and never in the body, and send no third argument without one. |
 | `tickets.search.test.ts` | 8 | 1 | `searchTickets` (repeated keys, the two headers) and `lookupRequesterById`. |
 | `guest.test.ts` | 8 | 0 | The `Guest` header, the one error for a bad link, ticket creation and its notice, and the resend. |
 | `pathSegments.test.ts` | 3 | 5 | `seg`, the helpers that keep a variable in its segment, and the source scan. |

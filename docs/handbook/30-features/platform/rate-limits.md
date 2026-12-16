@@ -4,7 +4,7 @@ type: chapter
 area: features
 owner_area: security
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/internal/ratelimit/**
@@ -17,6 +17,8 @@ code_sources:
   - backend/internal/server/connections.go
   - backend/internal/server/handler_auth.go
   - backend/internal/server/handler_guest.go
+  - backend/internal/server/doors.go
+  - backend/internal/server/cc_mail.go
   - backend/internal/server/oauth_register.go
   - backend/internal/domain/ticket/cc_service.go
   - backend/internal/config/config.go
@@ -30,7 +32,7 @@ aliases: [rate limits, throttling, actor limit, tarpit, client address]
 ---
 # Rate limits
 
-Go Help Desk counts attempts against twenty-two named limiters. Every count lives in one Postgres table,
+Go Help Desk counts attempts against twenty-three named limiters. Every count lives in one Postgres table,
 `rate_limit_counters`, so a restart does not clear it and every replica shares it. Each key has its own
 fixed window. A limiter that cannot read or write its count refuses the request rather than allowing it,
 with four places that only log the fault and go on: the tarpit read, the reset after a correct password, the guest-upload refund and the registration refund (rule 29). The limits protect password guessing, mail
@@ -74,10 +76,10 @@ The table is logged, not `UNLOGGED`: an unlogged table is emptied by a crash. (s
 
 ### The limiters
 
-Every limiter at the pinned sha. "Auth budget" is `AUTH_RATE_LIMIT_PER_MINUTE` (default 10) a minute.
+Every limiter at the verified commit. "Auth budget" is `AUTH_RATE_LIMIT_PER_MINUTE` (default 10) a minute.
 Store keys are written as stored: the limiter name, a colon, the key. A refused attempt is counted too, so
 the stored count of a key reads one more than its budget on the first refusal (DESIGN gives 41 for
-`on-behalf` and 21 for `guest-reply`).
+`on-behalf` and 21 for `guest-reply` and `requester-reply`).
 
 | Limiter (name) | Stored key | Budget and window | Charged at | Over budget | Test |
 |---|---|---|---|---|---|
@@ -93,6 +95,7 @@ the stored count of a key reads one more than its budget on the first refusal (D
 | `guest-resend` | `guest-resend:<ticket id>` | 1 per 5 minutes; once per outbox row | outbox worker, `Server.PrepareGuestLink` | no mail, link not rotated | `TestGuestResend_ARetryThatWasNeverChargedIsCounted` |
 | `guest-resend` | `guest-resend:<ticket id>:<copy id>` | 1 per 5 minutes; once per outbox row (a copy's link resend) | outbox worker, `Server.prepareCCResend` | no mail | `TestGuestResend_ACopysBudgetIsOnePerRowPerFiveMinutes` |
 | `guest-reply` | `guest-reply:<ticket id>` | 20 an hour; a reply refused for its body is not counted | `POST /api/v1/guest/replies`, the guest's own link | `429 rate_limited` with `Retry-After`; nothing stored | `TestGuestReply_OwnLinkIsBudgetedPerTicket`, `TestGuestReply_OwnLinkRefusedBodyIsNotCharged` |
+| `requester-reply` | `requester-reply:<ticket id>` | 20 an hour (`requesterReplyPerHour`), REST and MCP together; staff and copies are not charged it (a copy has `cc-reply`); charged after the shape, the body rules and the identity check, so a reply refused for those is not counted; a replay of an `Idempotency-Key` reply spends nothing | a signed-in requester's reply on the reply door (`POST /api/v1/tickets/{id}/replies` and MCP `add_reply`) | `429 rate_limited` with `Retry-After`; nothing stored | `TestRequesterReply_IsBudgetedPerTicket`, `TestRequesterReply_RefusedIsNotCharged`, `TestRequesterReply_StaffAreNotCharged`, `TestMCPAddReply_RequesterSharesTheRESTBudget` |
 | `cc-add` | `cc-add:<user id>`; for a guest's link `cc-add:guest:<digest of the guest address>` (`cc-add:guest:<ticket id>` when the ticket holds no guest address) and `cc-add:ip:<client digest>` | `ticket_cc_adds_per_hour` an hour (default 10, 1 to 50); one unit per address, spent by every add that reaches a holder lookup | `POST /api/v1/tickets/{id}/ccs`, `POST /api/v1/guest/ccs`, and ticket create with copies | `429 rate_limited` with `Retry-After` | `TestAddCCs_NeutralRefusalSpendsTheUnit`, `TestAddCCs_UnitsOfAddressesThatReachALookupStaySpent`, `TestGuestCopies_ClientBudgetIsNotMintedByAddresses` |
 | `cc-add-staff` | `cc-add-staff:<user id>` | 60 an hour (`CCStaffAddsPerHour`), instead of the `cc-add` unit | staff and administrator adds | `429 rate_limited` with `Retry-After` | — |
 | `cc-add-guest` | `cc-add-guest:all`, `cc-add-guest:client:<digest>` | `ticket_cc_guest_adds_per_day` a day (default 100, 4 to 1000) for `all`; `client:` has one client's quarter of it (25 by default, never less than one); spent only by an add that commits | `POST /api/v1/guest/ccs` (a guest's new copy) | `429 rate_limited` with `Retry-After` | `TestGuestCopies_GlobalGuestDayBudget`, `TestGuestCopies_ClientDayShareIsSmallerThanTheGlobalDay` |
@@ -118,15 +121,15 @@ as it is, an IPv6 address as its `/64` prefix (`2001:db8:1:2::/64`), unmapped, a
 parse as an address kept as it is. `<oauth addr>` is `oauthLimitKey`: the same IPv4 address or `/64` prefix,
 without a zone, and the empty string for an address that is not an IP. (src: backend/internal/server/server.go#New) (src: backend/internal/server/connections.go#Server.buildOAuthLimiters) (src: backend/internal/server/connections.go#Server.oauthLimitKey) (src: backend/internal/domain/ticket/actor.go#ClientPrefix) (src: backend/internal/server/handler_auth.go#loginRateKey) (src: backend/internal/server/oauth_register.go#nameDigest) (src: backend/internal/domain/ticket/actor.go#Actor.budgetKey)
 
-The fixed figures are constants: (src: backend/internal/server/cc_mail.go#ccMailPerHour) (src: backend/internal/server/cc_mail.go#ccStaffMailPerHour) (src: backend/internal/server/cc_mail.go#ccReplyPerHour) (src: backend/internal/server/cc_mail.go#guestReplyPerHour) (src: backend/internal/server/handler_guest.go#guestRefusalsPerHour) (src: backend/internal/server/handler_tickets.go#onBehalfMailPerHour) (src: backend/internal/server/handler_admin_email_templates.go#templateTestsPerWindow) (src: backend/internal/server/handler_admin_email_templates.go#templateTestWindow) (src: backend/internal/server/connections.go#oauthRegisterPerHour) (src: backend/internal/server/connections.go#oauthRegisterAddrPerHour) (src: backend/internal/server/connections.go#oauthAuthorizePerMinute) (src: backend/internal/server/connections.go#oauthRevokePerMinute) (src: backend/internal/server/connections.go#connectPagePerMinute) (src: backend/internal/domain/ticket/cc_service.go#CCStaffAddsPerHour).
+The fixed figures are constants: (src: backend/internal/server/cc_mail.go#ccMailPerHour) (src: backend/internal/server/cc_mail.go#ccStaffMailPerHour) (src: backend/internal/server/cc_mail.go#ccReplyPerHour) (src: backend/internal/server/cc_mail.go#guestReplyPerHour) (src: backend/internal/server/cc_mail.go#requesterReplyPerHour) (src: backend/internal/server/handler_guest.go#guestRefusalsPerHour) (src: backend/internal/server/handler_tickets.go#onBehalfMailPerHour) (src: backend/internal/server/handler_admin_email_templates.go#templateTestsPerWindow) (src: backend/internal/server/handler_admin_email_templates.go#templateTestWindow) (src: backend/internal/server/connections.go#oauthRegisterPerHour) (src: backend/internal/server/connections.go#oauthRegisterAddrPerHour) (src: backend/internal/server/connections.go#oauthAuthorizePerMinute) (src: backend/internal/server/connections.go#oauthRevokePerMinute) (src: backend/internal/server/connections.go#connectPagePerMinute) (src: backend/internal/domain/ticket/cc_service.go#CCStaffAddsPerHour).
 
 ## Rules
 
 1. Every limiter counts through one `ratelimit.Store`; production passes the Postgres store with `server.WithRateLimitStore`, and a `Server` built without one gets `unconfiguredRateStore`, which errors on every call, so every limiter that is on refuses. (src: backend/internal/server/server.go#WithRateLimitStore) (src: backend/internal/server/server.go#unconfiguredRateStore) (test: backend/internal/server/ratelimit_unconfigured_test.go#TestServerWithoutARateLimitStoreRefuses) (spec: DESIGN.md, section "Rate limits (#621)")
 2. One attempt is one statement, `TakeRateLimit`: `INSERT ... ON CONFLICT (key) DO UPDATE ... RETURNING count, window_start, window_end`. When there is no row, or the row's `window_end <= now`, it opens a window at `now` lasting the limiter's window with count 1; otherwise it adds 1 and keeps the window. The row lock serialises concurrent attempts, so with four stores and a hundred goroutines (four replicas of twenty-five against a budget of five) exactly the budget gets through. (src: backend/queries/rate_limit.sql:14) (test: backend/internal/database/ratelimitstore/store_test.go#TestConcurrentAttemptsCannotBothPassTheLimit) (spec: DESIGN.md, section "Rate limits (#621)")
-3. An attempt is allowed while its count is at most the budget (`N <= limit`); the attempt past the budget is refused and still counted, so a client that ignores the `429` keeps reading as over without stretching the window. `Taken.Count` is that count, and `Taken.Reached` is true for the one attempt whose count equals the limit and false when the limiter is off. (src: backend/internal/ratelimit/ratelimit.go#Limiter.TakeWithLimit) (src: backend/internal/ratelimit/ratelimit.go#Taken) (test: backend/internal/ratelimit/ratelimit_test.go#TestLimiter) (test: backend/internal/ratelimit/ratelimit_test.go#TestLimiter_ReachedMarksTheAttemptThatTakesTheCountToTheLimit)
+3. An attempt is allowed while its count is at most the budget (`N <= limit`); the attempt past the budget is refused and still counted, so a client that ignores the `429` keeps reading as over without stretching the window. `Taken.Count` is that count (`Taken` is an alias of `attempt.Taken`, which lives in the domain so the copy budgets can name it without importing this package), and `Taken.Reached` is true for the one attempt whose count equals the limit and false when the limiter is off. (src: backend/internal/ratelimit/ratelimit.go#Limiter.TakeWithLimit) (src: backend/internal/ratelimit/ratelimit.go#Taken) (src: backend/internal/domain/attempt/attempt.go#Taken) (test: backend/internal/ratelimit/ratelimit_test.go#TestLimiter) (test: backend/internal/ratelimit/ratelimit_test.go#TestLimiter_ReachedMarksTheAttemptThatTakesTheCountToTheLimit)
 4. `now` comes from the Go side (`Limiter.clock`, replaceable with `SetClock` in tests), not from the database. (src: backend/internal/ratelimit/ratelimit.go#Limiter.SetClock) (src: backend/queries/rate_limit.sql:11) (test: backend/internal/ratelimit/ratelimit_test.go#TestLimiter_TakeWithLimitAndInjectedClock)
-5. A budget of zero or less turns a limiter off: `TakeWithLimit` allows without touching the store, and `AllowOnce`, `Refund`, `Exceeded`, `Reset` and `Tarpit` do nothing. `Refund`, `Reset`, `Exceeded` and `AllowOnce` test the limit the limiter was built with, not one passed to `TakeWithLimit`, which is why the limiters whose figure is read from a setting are built with a nominal limit of 1. (src: backend/internal/ratelimit/ratelimit.go#Limiter.TakeWithLimit) (src: backend/internal/ratelimit/ratelimit.go#Limiter.Exceeded) (src: backend/internal/ratelimit/ratelimit.go#Limiter.Refund) (src: backend/internal/domain/ticket/cc_service.go#CCDeps) (test: backend/internal/ratelimit/ratelimit_test.go#TestLimiter) (test: backend/internal/ratelimit/tarpit_test.go#TestTarpit_DoesNothingWhenItShouldNot)
+5. A budget of zero or less turns a limiter off: `TakeWithLimit` allows without touching the store, and `AllowOnce`, `Refund`, `Exceeded`, `Reset` and `Tarpit` do nothing. `Refund`, `Reset`, `Exceeded` and `AllowOnce` test the limit the limiter was built with, not one passed to `TakeWithLimit`, which is why the limiters whose figure is read from a setting are built with a nominal limit of 1. The copy budgets reach the domain as the `CCBudget` interface (two methods, `TakeWithLimit` and `Refund`), so the ticket package does not import the limiter; a budget left unset must be left out, never filled with a nil `*ratelimit.Limiter`, because that is a non-nil interface. (src: backend/internal/ratelimit/ratelimit.go#Limiter.TakeWithLimit) (src: backend/internal/ratelimit/ratelimit.go#Limiter.Exceeded) (src: backend/internal/ratelimit/ratelimit.go#Limiter.Refund) (src: backend/internal/domain/ticket/cc_service.go#CCDeps) (test: backend/internal/ratelimit/ratelimit_test.go#TestLimiter) (test: backend/internal/ratelimit/tarpit_test.go#TestTarpit_DoesNothingWhenItShouldNot)
 6. `Taken.RetryAfter` is `window_end - now`, never negative. Every `Retry-After` header built from it is whole seconds, rounded up, at least 1: `tooManyAttempts`, `ActorLimit`, `oauthAllow`, the guest upload refusals and the copy refusal `ccAnswerErr` compute it the same way. Registration is the exception (rule 26). (src: backend/internal/ratelimit/ratelimit.go#Limiter.TakeWithLimit) (src: backend/internal/server/respond.go#tooManyAttempts) (src: backend/internal/server/handler_guest.go#retryAfterSeconds) (src: backend/internal/server/handler_ccs.go#ccAnswerErr) (test: backend/internal/ratelimit/ratelimit_test.go#TestLimiter_RetryAfterIsNeverNegative) (test: backend/internal/server/handler_retryafter_test.go#TestRetryAfter_IsTheTimeLeftInTheWindow)
 7. Each key's window is its own: two keys first used 30 minutes apart end 30 minutes apart, and there is no table-wide reset. (test: backend/internal/ratelimit/ratelimit_test.go#TestLimiter_EachKeyHasItsOwnWindow) (spec: DESIGN.md, section "Rate limits (#621)")
 8. `allowOrRefuse` answers an over-budget key `429` with code `rate_limited`, the message "too many attempts; please wait and try again" (the same words for every limiter it serves, so the answer does not say which budget was spent) and `Retry-After`; a store error goes to `handleError`, which answers `500 internal_error`. (src: backend/internal/server/respond.go#allowOrRefuse) (src: backend/internal/server/respond.go#tooManyAttempts) (test: backend/internal/server/handler_ratelimit_durable_test.go#TestRateLimits_FailClosedWhenTheCounterCannotBeUsed)
@@ -158,6 +161,10 @@ The fixed figures are constants: (src: backend/internal/server/cc_mail.go#ccMail
 34. The staff hourly budget is a constant 60, not a setting: `cc-add-staff:<user id>` is charged in place of `cc-add:<user id>` for a staff or administrator add. (src: backend/internal/domain/ticket/cc_service.go#CCStaffAddsPerHour) (src: backend/internal/domain/ticket/cc_service.go#Service.planCopy)
    > [!question] No test pins this.
 35. The address's day (`cc-target`) is spent only after the whole add has passed its checks, only for a requester-side new copy (staff are exempt), and is given back when the add does not commit; a refused day is the neutral `422 cc_address_unavailable`, not a `429`, and the refused unit is not spent. A guest's new copy also spends `cc-add-guest:all` and its client's share, with the same give-back. (src: backend/internal/domain/ticket/cc_service.go#guestDayUnits) (src: backend/internal/domain/ticket/cc_service.go#guestClientShare) (test: backend/internal/domain/ticket/cc_service_test.go#TestAddCCs_PerAddressDayIsTheNeutral422) (test: backend/internal/domain/ticket/cc_service_test.go#TestAddCCs_RolledBackAddRefundsTheDay) (test: backend/internal/domain/ticket/cc_guest_budget_test.go#TestGuestCopies_ANonCommittedAddGivesTheGuestDayBack)
+
+36. A signed-in requester's reply spends one unit of `requester-reply:<ticket id>` in the reply door (`Server.AddReply`), so REST and MCP share it. The door charges it only when the caller is neither staff nor a copy, after `ShapeReply`, the body rules (`CheckReplyText`) and the identity check, and before anything is stored: a reply refused for its shape, body or identity spends nothing, and a refused reply is not stored. Over budget it answers `429 rate_limited` with the generic words and `Retry-After` (MCP reads the same words as a refusal sentence). A replay of a reply that carries an already-used `Idempotency-Key` returns before the charge and spends nothing. (src: backend/internal/server/doors.go#Server.AddReply) (src: backend/internal/server/doors.go#Server.chargeRequesterReply) (src: backend/internal/server/cc_mail.go#requesterReplyPerHour) (spec: DESIGN.md, section "Rate limits (#621)") (test: backend/internal/server/handler_requester_reply_budget_test.go#TestRequesterReply_IsBudgetedPerTicket) (test: backend/internal/server/handler_requester_reply_budget_test.go#TestRequesterReply_RefusedIsNotCharged) (test: backend/internal/server/handler_requester_reply_budget_test.go#TestRequesterReply_StaffAreNotCharged) (test: backend/internal/server/handler_requester_reply_budget_test.go#TestRequesterReply_ACopyIsChargedItsRowOnly) (test: backend/internal/server/handler_requester_reply_budget_test.go#TestMCPAddReply_RequesterSharesTheRESTBudget) (test: backend/internal/server/requester_reply_refusal_test.go#TestRequesterReply_TheRefusalCarriesWordsForMCP)
+
+    > [!question] No test pins that a replay spends no requester-reply unit; `TestIdempotencyKey_ReplaySpendsNoCopyReplyUnit` pins it for a copy's reply budget, and the code path (the key is looked up before the charge) is the same.
 
 ## Edge cases
 
@@ -341,19 +348,19 @@ reset and the refunds log their own.
 - [x] C10 open questions flagged
 - [x] C11 every budget, key and answer stated in the limiter table
 - [ ] Feature-specific, `TRUSTED_PROXIES` parsing: rule 23 and edge cases 1 to 3; a rebuild passes `TestLoad_TrustedProxies` and `TestClientAddress`.
-- [ ] Feature-specific, one limiter per name: build the twenty-two limiters of the table with the names, budgets and windows shown, count them through one store, and a rebuild passes `TestRateLimits_AreCountedInTheDatabase` and `TestServerWithoutARateLimitStoreRefuses`.
+- [ ] Feature-specific, one limiter per name: build the twenty-three limiters of the table with the names, budgets and windows shown, count them through one store, and a rebuild passes `TestRateLimits_AreCountedInTheDatabase` and `TestServerWithoutARateLimitStoreRefuses`.
 
 ## Open questions
 
-**How the counts were taken:** twenty-two limiters = `grep -rn "ratelimit.New(" backend | grep -v _test.go | wc -l`
-(16 in `server.go`, 6 in `connections.go`); nine `auth:*` keys = the key prefixes used with `s.loginLimiter`
+**How the counts were taken:** twenty-three limiters = `grep -rn "ratelimit.New(" backend | grep -v _test.go | wc -l`
+(17 in `server.go`, 6 in `connections.go`); nine `auth:*` keys = the key prefixes used with `s.loginLimiter`
 (`login`, `change-password`, `signup`, `verify-email`, `guest-submit`, `guest-fields`, `guest-resend`,
 `forgot-password`, `reset-password`); twelve `authmw.ClientAddr(r)` call expressions outside tests
 (`grep -rn "authmw\.ClientAddr(" backend/internal backend/cmd | grep -v _test.go | wc -l`), in
 `handleGuestCreateTicket`, `handleGuestFields`, `handleGuestFollowUp`, `handleGuestResend`, `handleGuestAddCC`,
 `forgotPasswordKey`, `handleResetPassword`, `oauthLimitKey`, `countFailedSignIn`, `handleSignup`,
 `handleLookupVerification` and `handleVerifyEmail`. No test was run for this refresh: every cited test was
-checked to exist as a `Test` function and its body was read for what it asserts.
+checked to exist as a `Test` function; the tests added since the first writing were read for what they assert.
 
 > [!question] DESIGN.md, "Rate limits (#621)", says: "The MFA failed-attempt count is on the user row with its own escalating lock." The code holds `MFAMaxFailedAttempts = 5` and `MFALockDuration      = 15 * time.Minute` (`backend/internal/domain/user/service.go`) and passes both to `ClaimMFAAttempt`.
 

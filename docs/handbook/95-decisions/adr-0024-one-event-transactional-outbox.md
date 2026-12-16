@@ -4,7 +4,7 @@ type: adr
 area: decisions
 owner_area: backend
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/ticket/store.go
@@ -46,7 +46,7 @@ The callback that `ticket.Atomic.InTx` passes to a change receives a collector a
 
 Fan-out happens later, in the worker, and it takes two forms. The email splitter turns the change's row into the requester's mail, one mail per staff member and one per copy recipient. The webhook dispatcher turns it into one row per enabled hook that subscribes to a kind of the change. Either way the split of the parent row into its children is one transaction, and it deletes the parent first, so only the call that deletes it queues anything. A fan-out that fails part way queues nothing and is tried again whole; one that committed is never run again, because a repeat finds the parent gone (the webhook half joined the email half in #740). (src: backend/internal/database/outboxstore/outboxstore.go#Store.Split) (src: backend/internal/server/notify/split.go#queueChildren) (src: backend/internal/server/notify/webhook.go#WebhookDispatcher.fanOut) (spec: DESIGN.md, section "3. The outbox write is inside the change's transaction")
 
-A copy recipient (#737) does not add an event or a channel. The event carries the copy rows' ids, the id of the copy who wrote the change and three flags, never an address; the splitter builds one copy mail per copy row from them, and the address is read when the mail is sent. `Changes.Raise` merges those ids as a set when a change raises more than once for a ticket, and the copy who wrote the change is left out of its own mail. (src: backend/internal/domain/notification/notification.go#Event) (src: backend/internal/domain/notification/changes.go#Changes.Raise) (src: backend/internal/server/notify/split.go#copyMails)
+A copy recipient (#737) does not add an event or a channel. The event carries the copy rows' ids (`cc_mail`, `cc_added`), the staff account ids the change mails (`cc_staff`), the id of the copy who wrote the change (`cc_writer`) and three flags (`cc_notify_requester`, `cc_requester_guest` and `cc_from_copy`), never an address; the splitter builds one copy mail per copy row from them, and the address is read when the mail is sent. `Changes.Raise` merges those ids as a set when a change raises more than once for a ticket, and the copy who wrote the change is left out of its own mail. (src: backend/internal/domain/notification/notification.go#Event) (src: backend/internal/domain/notification/codec.go#EncodeEvent) (src: backend/internal/domain/notification/changes.go#Changes.Raise) (src: backend/internal/server/notify/split.go#copyMails)
 
 ## Alternatives rejected
 
@@ -68,6 +68,11 @@ A copy recipient (#737) does not add an event or a channel. The event carries th
 - The worker is also woken after a commit that wrote rows. (src: backend/internal/database/txrunner/txrunner.go#Runner.InTx)
 - The channel list is decided by `notification.Carries`: one row per configured channel that carries the event. [[adr-0025-consumer-is-a-channel-row]] records that rule. (src: backend/internal/domain/notification/channels.go#Carries)
 - `Split` on a store built without a database handle returns an error. (test: backend/internal/database/outboxstore/txrunner_outbox_test.go#TestStore_SplitWithoutADatabaseHandleRefuses)
+
+## Since then
+
+- **An idempotency claim is the first write of the change's transaction.** A ticket create or a reply that carries an `Idempotency-Key` writes the claim row (`idempotency_keys`, migration 000087) as the first write of its own `Atomic.InTx` callback, through the `Store` methods `ClaimIdempotencyKey`, `GetIdempotencyKey` and `DeleteExpiredIdempotencyKeys`. A key already taken makes the callback return `ErrIdempotencyKeyTaken`: the transaction rolls back before the tracking number is drawn, the copy plan made or the event raised, so a replay announces nothing and a commit of unknown outcome leaves the change, its event and the key all committed, or none of them. (src: backend/internal/domain/ticket/store.go#Store) (src: backend/internal/domain/ticket/idempotency.go#claim) (src: backend/internal/domain/ticket/idempotency.go#ErrIdempotencyKeyTaken) (test: backend/internal/domain/ticket/idempotency_test.go#TestCreate_ATakenKeyRollsBackAndSpendsNoTrackingNumber) (test: backend/internal/server/handler_idempotency_test.go#TestIdempotencyKey_ReplayMailsNobody)
+- **A webhook message is laid out at delivery, not in the outbox.** Per-event message layouts (#697) change what a Slack, Teams or Discord message shows, and nothing about the row: the row still holds the event and ids only, and the dispatcher chooses the hook's layout for the event's type at each attempt (`layoutFor`: the hook's own, or the format's default). Names a layout asks for (the category path, who holds the ticket) are read at that attempt and never stored; a read that fails sends the message without those lines. A stored layout that does not decode sends the default messages and logs a warning. Raw and JIRA hooks ignore layouts. (src: backend/internal/server/notify/layout.go#layoutFor) (src: backend/internal/server/notify/webhook.go#WebhookDispatcher.withPlacement) (test: backend/internal/server/notify/layout_custom_test.go#TestWebhookRow_LayoutAddsNothingToRow) (test: backend/internal/server/notify/layout_custom_test.go#TestWebhook_RawAndJiraIgnoreLayouts)
 
 ## Tests that pin it
 

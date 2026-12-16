@@ -4,7 +4,7 @@ type: adr
 area: decisions
 owner_area: backend
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/user/service.go
@@ -15,7 +15,7 @@ design_sections:
   - Passkeys (WebAuthn)
   - Credential Scopes
   - Forgot password (#451)
-migrations: []
+migrations: ["000090"]
 openapi_tags: []
 aliases: [ADR-0005, account audit best effort]
 ---
@@ -46,14 +46,21 @@ The detached write covers these entries:
 - `passkey_removed_by_admin`, from `Service.AdminRemovePasskey`.
 - `passkey_clone_suspected`, from `Service.RecordPasskeyCloneSuspected`, with no actor.
 - `email_released` and `replaced_deleted_user`, from `Service.releaseAudit`, written when a new account takes over a deleted account's address. (src: backend/internal/domain/user/service.go#Service.releaseAudit)
-- `saml_relinked`, from `Service.upsertSAMLOnce`, on a context detached with `context.WithoutCancel`. (src: backend/internal/domain/user/service.go#Service.upsertSAMLOnce)
+- The single-sign-on link entries, written by `Service.writeLinkAudit` on a context detached with `context.WithoutCancel`: `saml_linked` or `oidc_linked` when a first sign-in binds a subject to a local account, and `saml_relinked` when a SAML account is relinked to a new NameID. The actor is the account itself; the entry holds the flag `saml_subject_changed` or `oidc_subject_changed`, never the subject or the address. `Service.upsertSAMLOnce`, `Service.linkLocalAccount` and `Service.upsertOIDCOnce` call it. (src: backend/internal/domain/user/federation.go#Service.writeLinkAudit) (src: backend/internal/domain/user/service.go#Service.upsertSAMLOnce)
+- `saml_relink_prompted`, from `Service.writeRelinkPromptAudit`, when a SAML sign-in under a new NameID reaches an administrator who has a password: nothing is linked and nobody is signed in, so the entry has no actor and no flags. (src: backend/internal/domain/user/federation.go#Service.writeRelinkPromptAudit)
+- `saml_relinked` with `local_proof: true`, from `Service.ConfirmSAMLRelink`, after the administrator confirms the new NameID with their password. (src: backend/internal/domain/user/federation.go#Service.ConfirmSAMLRelink)
+- `sso_binding_cleared`, from `Service.ClearSSOBinding`, after the store has cleared the subjects: the actor is the administrator, the entry holds a flag for each provider that was bound, and nothing is written when nothing was bound. (src: backend/internal/domain/user/federation.go#Service.ClearSSOBinding)
 - `password_reset_by_email`, from `Service.Reset` in the password-reset domain, through its own `Service.writeAudit`, with no actor (nobody was signed in). `Reset` detaches the context with `context.WithoutCancel` before it redeems the link, and returns the spent link's account and the address the reset proves, which the copy-recipient conversion uses. (src: backend/internal/domain/passwordreset/service.go#Service.Reset) (src: backend/internal/domain/passwordreset/service.go#Service.writeAudit)
-- The per-key entries `api_key_issued` and `api_key_revoked`, written by `Server.auditAPIKey` through `Server.writeAudit`. (src: backend/internal/server/handler_admin_credentials.go#Server.writeAudit)
+- The per-key entries `api_key_issued` and `api_key_revoked`, written by `Server.auditAPIKey` through `Server.writeAudit`. Both the administrator's route and the owner's own routes (`handleDeleteMyAPIKey`) write `api_key_revoked` this way. (src: backend/internal/server/handler_admin_credentials.go#Server.writeAudit) (src: backend/internal/server/handler_me_apikeys.go#Server.handleDeleteMyAPIKey)
 - `sessions_revoked_by_owner`, written by the self-service session revoke through `Server.writeAudit`. (src: backend/internal/server/handler_me_sessions.go#Server.handleRevokeMySessions)
 
 `Server.writeAudit` is the server's best-effort, detached write. The key paths use it, and so do the audit-mask change, the owner's session revoke and the email template test send, which are not all account-recovery entries; the list above is the account-recovery subset that this decision covers.
 
 The passkey self-removal is not detached. `Store.RemoveOwnPasskey` writes `passkey_removed`, with the user as actor, and `sessions_revoked_by_owner` when the sign-out-others box is set, through `writeAudit` on the transaction that does the removal. An audit failure there undoes the removal. (src: backend/internal/database/userstore/factor_change.go#Store.RemoveOwnPasskey) `SetSessionMFA` writes `mfa_replaced`, and `SetSessionMFA`, `EndOthersOnFirstFactor` and `EndRestrictedSessions` write `sessions_revoked_by_owner` (scope `other`, `first_factor` or `restricted`) the same way. Only the self-service session revoke (`handleRevokeMySessions`) writes `sessions_revoked_by_owner` detached. (src: backend/internal/database/userstore/factor_change.go#Store.SetSessionMFA) (src: backend/internal/database/userstore/factor_change.go#EndOthersOnFirstFactor) (src: backend/internal/database/userstore/factor_change.go#Store.EndRestrictedSessions) `Service.RemoveOwnPasskey` detaches the context and returns the store's result; it writes nothing itself. (src: backend/internal/domain/user/service.go#Service.RemoveOwnPasskey)
+
+The domain-exemption entry is not detached either. `Store.SetDomainExemption` writes `user.domain_exemption_changed` (actor, account, `domain_exempt` before and after) in the same transaction as the flag, so an entry the database refuses undoes the flag; `Service.SetDomainExemption` only detaches the context. A demotion that drops the exemption says so inside the `user.role_changed` entry (`domain_exempt` before and after) instead of writing a second entry. (src: backend/internal/database/userstore/userstore.go#Store.SetDomainExemption) (src: backend/internal/domain/user/federation.go#Service.SetDomainExemption)
+
+Migration 000090 writes `email_released` entries for the deleted accounts it retires (no actor, the reason `upgrade_case_twin`) inside the migration, so those entries commit with the change that retires the addresses. (src: backend/internal/database/migrations/000090_email_lower_case.up.sql:49)
 
 The role change entry is not detached either. `Store.SetRoleUnlessLastAdmin` writes `user.role_changed` (actor, account, role before and after, and how many of the account's copy rows changed tier) after the role statement and inside the same `lifecycleWrite` transaction, so a role change whose entry cannot be written is undone. (src: backend/internal/database/userstore/userstore.go#Store.SetRoleUnlessLastAdmin) (src: backend/internal/database/userstore/userstore.go#Store.writeRoleChanged)
 
@@ -62,14 +69,14 @@ The entries that describe a bulk end of credentials are not detached. `api_keys_
 ## Consequences
 
 - A failed `connections_revoked` entry undoes the change, for each of the account lifecycle operations including the password reset and the MFA reset (test: backend/internal/database/userstore/connection_lifecycle_race_test.go#TestLifecycle_AuditFailureUndoesTheChange). No test makes the `api_keys_revoked` insert fail on its own; that half rests on the code, on `TestAdminPasswordReset_AKeyRevocationThatFailsChangesNothing` (a failing key revocation) and on DESIGN.
-- A change can land without its audit entry. The entry is lost if the process fails between the two writes, or if the write itself fails and is only logged. This is the accepted risk. It is not a row in [[accepted-risks]] at 8e0829e9 (the register has no row for a lost best-effort audit entry), and it has to be added there; that note is outside this ADR's refresh. It is a visibility gap, not a control gap.
+- A change can land without its audit entry. The entry is lost if the process fails between the two writes, or if the write itself fails and is only logged. This is the accepted risk. It is recorded in [[accepted-risks]] as AR-43. It is a visibility gap, not a control gap.
 - The detached write is a second guarantee: hanging up after the change cannot suppress the entry, and a change that landed cannot be reported as a failure.
 - The exception is wider than the `.claude/CLAUDE.md` bullet says. The bullet names only `writeAuditEntry` for `ResetMFA` and `AdminSetPassword`. The code also detaches the passkey, password-reset-by-email and per-key entries listed above. See the question below.
 - The bulk credential-end entries, the role change entry and the passkey self-removal entry are the opposite case. They are part of the change, so an audit failure undoes the change. A rebuilder who treats every account entry as best effort would break that rule.
 
 > [!question] `.claude/CLAUDE.md` calls this "the one exception to the `ticket.Atomic` rule", and DESIGN's passkey and password-reset sections describe the same best-effort shape for other entries. The code detaches the entries listed in the Decision, and most of them are not named in the bullet. Should the bullet name them all? This ADR records what the code does and does not decide the wording.
 
-DESIGN and the code agree on the revoke-on-reset entry at 8e0829e9. DESIGN, "Credential Scopes", now says `api_keys_revoked` is written in the reset's own transaction and that a revoke that fails undoes the reset, with the whole reset detached from the request. At the earlier pin this ADR carried a question saying DESIGN called the entry best effort and detached; that disagreement no longer exists, so the question is closed here and not repeated. (spec: DESIGN.md, section "Credential Scopes") (src: backend/internal/database/userstore/userstore.go#Store.lifecycleWrite)
+DESIGN and the code agree on the revoke-on-reset entry at 075d1109. DESIGN, "Credential Scopes", now says `api_keys_revoked` is written in the reset's own transaction and that a revoke that fails undoes the reset, with the whole reset detached from the request. At the earlier pin this ADR carried a question saying DESIGN called the entry best effort and detached; that disagreement no longer exists, so the question is closed here and not repeated. (spec: DESIGN.md, section "Credential Scopes") (src: backend/internal/database/userstore/userstore.go#Store.lifecycleWrite)
 
 ## Since then
 
@@ -88,6 +95,7 @@ DESIGN and the code agree on the revoke-on-reset entry at 8e0829e9. DESIGN, "Cre
 - `Service.AdminRemovePasskey`: detaches the context, removes the passkey, then writes `passkey_removed_by_admin` after the removal. (src: backend/internal/domain/user/service.go#Service.AdminRemovePasskey)
 - `Store.RemoveOwnPasskey`: writes `passkey_removed` (and `sessions_revoked_by_owner`) inside the removal's transaction, so the entry is not best effort. (src: backend/internal/database/userstore/factor_change.go#Store.RemoveOwnPasskey)
 - `Service.RecordPasskeyCloneSuspected`: writes the clone entry on a detached context. (src: backend/internal/domain/user/service.go#Service.RecordPasskeyCloneSuspected)
+- `Service.writeLinkAudit`, `Service.writeRelinkPromptAudit`, `Service.ConfirmSAMLRelink` and `Service.ClearSSOBinding`: the single-sign-on entries, written through `writeAuditEntry` on a detached context. (src: backend/internal/domain/user/federation.go#Service.writeLinkAudit)
 - `Service.writeAudit` in the password-reset domain: the same best-effort shape for `password_reset_by_email`. (src: backend/internal/domain/passwordreset/service.go#Service.writeAudit)
 - `Server.writeAudit`: the server's best-effort, detached write. The key paths use it, and so do `auditMaskChange` in `handler_admin_audit.go`, `handleRevokeMySessions` in `handler_me_sessions.go` (`sessions_revoked_by_owner`) and `handleTestEmailTemplate` in `handler_admin_email_templates.go`. (src: backend/internal/server/handler_admin_credentials.go#Server.writeAudit)
 - `Store.lifecycleWrite`: the transactional side. It writes `api_keys_revoked` and `connections_revoked` in the same transaction as the change, and the role change entry is written inside it by `Store.SetRoleUnlessLastAdmin`. (src: backend/internal/database/userstore/userstore.go#Store.lifecycleWrite)
@@ -102,9 +110,10 @@ DESIGN and the code agree on the revoke-on-reset entry at 8e0829e9. DESIGN, "Cre
 - (test: backend/internal/database/userstore/session_epoch_test.go#TestAdminPasswordReset_AKeyRevocationThatFailsChangesNothing): a key revocation that fails in the transaction undoes the password reset, which pins the transactional side.
 - (test: backend/internal/database/userstore/session_epoch_test.go#TestAdminPasswordReset_RevokesKeysInItsTransaction): the key deletion and its entry commit with the reset.
 - (test: backend/internal/database/userstore/connection_lifecycle_race_test.go#TestLifecycle_AuditFailureUndoesTheChange): a refused `connections_revoked` entry undoes the role change, disable, delete, password reset, MFA reset and the other lifecycle operations.
+- (test: backend/internal/database/userstore/domain_exempt_test.go#TestSetDomainExemption_RolledBackWithItsEntry): an entry the database refuses undoes the domain exemption flag.
 - (test: backend/internal/database/userstore/role_changed_audit_test.go#TestRoleChange_WritesOneEntryWithBeforeAndAfter): a role change writes one `user.role_changed` entry with the role before and after.
 
-No test in this list pins the detached write for `password_reset_by_email` or `passkey_clone_suspected`. They are stated here from the code only. The passkey self-removal entry is asserted by (test: backend/internal/database/userstore/factor_change_test.go#TestRemoveOwnPasskey_Case3_TiedSessionsAreDeletedCallerRestricted), but no test in this list pins that it commits with the removal.
+No test in this list pins the detached write for `password_reset_by_email`, `passkey_clone_suspected` or the single-sign-on entries (`saml_linked`, `oidc_linked`, `saml_relinked`, `saml_relink_prompted`, `sso_binding_cleared`); `TestSAMLSignIn_RelinkAndTombstoneAreAudited` (backend/internal/database/userstore/saml_signin_test.go) shows the relink and tombstone entries appear, not that they are detached. They are stated here from the code only. The passkey self-removal entry is asserted by (test: backend/internal/database/userstore/factor_change_test.go#TestRemoveOwnPasskey_Case3_TiedSessionsAreDeletedCallerRestricted), but no test in this list pins that it commits with the removal.
 
 ## Do not "fix"
 

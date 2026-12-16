@@ -4,7 +4,7 @@ type: note
 area: api
 owner_area: backend
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/internal/server/notify/webhook.go
@@ -14,14 +14,17 @@ code_sources:
   - backend/internal/server/notify/format_teams.go
   - backend/internal/server/notify/format_discord.go
   - backend/internal/server/notify/format_jira.go
+  - backend/internal/server/notify/layout.go
   - backend/internal/domain/notification/notification.go
   - backend/internal/domain/notification/channels.go
   - backend/internal/domain/notification/changes.go
+  - backend/internal/domain/notification/message_layout.go
 design_sections:
   - What subscribers are promised
   - "One action, what a `*` hook receives"
   - 5. How each consumer matches
-migrations: []
+  - Notifications (v1)
+migrations: ["000088"]
 openapi_tags: []
 aliases: [webhook body, webhook signature, payload formats]
 ---
@@ -40,9 +43,11 @@ what a rebuilder needs. DESIGN.md wins on conflict.
 ## Scope
 
 In: request method, headers, signatures; event names, opt-in names, the name a hook is told;
-the raw body and its per-name payload keys; the four rendered formats; what text may appear.
+the raw body and its per-name payload keys; the four rendered formats and the message layouts
+that arrange the three chat ones; what text may appear.
 
-Out: hook configuration, filters, retries, history and redelivery ([[webhooks]]); the outbox
+Out: hook configuration, the `message_layouts` field's validation and admin routes, filters,
+retries, history and redelivery ([[webhooks]], rules 64 to 68); the outbox
 and the event model ([[events-and-outbox]]); outbound address checks ([[ssrf-and-outbound]]).
 
 See also [[webhook-message-layouts]] for the per-event message layouts of Slack, Teams and Discord webhooks.
@@ -53,6 +58,7 @@ See also [[webhook-message-layouts]] for the per-event message layouts of Slack,
 - **Name told**: the one kind a hook's delivery is labelled with. (src: backend/internal/server/notify/webhook.go#subscribedKind)
 - **Opt-in kind**: a kind sent only to a hook that names it. (src: backend/internal/domain/notification/channels.go#OptInWebhookEvents)
 - **Summary**: the one intermediate form every chat or ITSM renderer reads. (src: backend/internal/server/notify/format.go#summary)
+- **Layout**: for one hook and one event, whether a chat message carries the subject and which of six optional lines it has, in what order. Absent means the format's default. (src: backend/internal/domain/notification/message_layout.go#MessageLayout) (src: backend/internal/server/notify/layout.go#DefaultLayout)
 - Also: [[glossary#Webhook]], [[glossary#Outbox]].
 
 ## Data
@@ -90,16 +96,18 @@ See also [[webhook-message-layouts]] for the per-event message layouts of Slack,
 
 14. `slack`, `teams`, `discord` and `jira` bodies are rendered from a summary; an unknown format is not sent raw: the delivery is skipped and logged (on a queued delivery, marked dropped). (src: backend/internal/server/notify/format.go#bodyFor) (src: backend/internal/server/notify/format.go#renderers) (test: backend/internal/server/notify/format_test.go#TestBodyFor_UnknownFormatIsRefusedNotSentRaw)
 15. The summary's reference is the tracking number, else the ticket id; its link is `BASE_URL` + `/tickets/` + ticket id (the staff page, never a guest link); the subject has CR and LF replaced by spaces. (src: backend/internal/server/notify/format.go#summarize) (src: backend/internal/server/notify/format.go#sanitizeSubject) (src: backend/internal/server/notify/format.go#ref)
-16. Reply text appears only for a hook whose subscribed kinds include `ticket.replied`, only for a public reply, and cut to 1,000 runes; an internal note never carries text. (src: backend/internal/server/notify/format.go#summarize) (test: backend/internal/server/notify/webhook_one_delivery_test.go#TestReplyText_OnlyForHooksThatSubscribeToReplies) (test: backend/internal/server/notify/format_test.go#TestRender_InternalNoteBodyNeverLeavesTheServer)
-17. The status name appears only for a hook subscribed to `ticket.status_changed`, `ticket.resolved`, `ticket.closed` or `ticket.reopened`. (src: backend/internal/server/notify/format.go#statusFor) (test: backend/internal/server/notify/webhook_one_delivery_test.go#TestStatusName_OnlyForHooksThatSubscribeToAStatusKind)
+16. Reply text appears only for a hook whose subscribed kinds include `ticket.replied`, only for a public reply, only in a layout that has the `reply` line (the defaults do, on the events that can announce one) and cut to 1,000 runes; an internal note never carries text. (src: backend/internal/server/notify/format.go#summarize) (test: backend/internal/server/notify/webhook_one_delivery_test.go#TestReplyText_OnlyForHooksThatSubscribeToReplies) (test: backend/internal/server/notify/format_test.go#TestRender_InternalNoteBodyNeverLeavesTheServer)
+17. The status name appears (in the headline "Status changed to <name>" and in the `status` line of a layout) only for a hook subscribed to `ticket.status_changed`, `ticket.resolved`, `ticket.closed` or `ticket.reopened`. (src: backend/internal/server/notify/format.go#statusFor) (src: backend/internal/server/notify/format.go#statusLine) (test: backend/internal/server/notify/webhook_one_delivery_test.go#TestStatusName_OnlyForHooksThatSubscribeToAStatusKind)
 18. The headline is fixed text per name: "New ticket", "Assigned", "Status changed to <name>" (or "Status changed"), "New reply" (or "Internal note added" when a `ticket.replied` event is marked internal), "Internal note added", "Priority changed", "Reclassified", "Resolved", "Closed", "Reopened", "Linked to <id> (<type>)", "Unlinked from <id> (<type>)", "Attachment added", "Ticket followed", "Ticket unfollowed", "SLA breached" (or "SLA breached; another target at risk"), "SLA at risk". (src: backend/internal/server/notify/format.go#headline) (src: backend/internal/server/notify/format.go#headlineFor) (test: backend/internal/server/notify/sla_events_test.go#TestHeadline_SLA)
 19. When the change has other kinds the hook subscribes to, a line "Also: " lists them in words ("assigned, priority changed"), never their values. The words are the fifteen in `kindPhrases`: created, reopened, resolved, closed, status changed, assigned, priority changed, reclassified, replied, note added, linked, unlinked, attachment added, followed, unfollowed. The kinds `sla.breached` and `sla.at_risk` have no word and never appear in the line. (src: backend/internal/server/notify/format.go#alsoLine) (src: backend/internal/server/notify/format.go#kindPhrases) (test: backend/internal/server/notify/webhook_one_delivery_test.go#TestAlsoLine)
-20. On `ticket.created` only, Slack and Teams add where the ticket landed: "Category > Type > Item" and then "Group: G · Assignee: A" or "Unassigned", each name on one line. A name longer than 100 characters keeps its first 100 and gains `…`. Discord and JIRA never show placement lines, whatever the event. (src: backend/internal/server/notify/format.go#placementLines) (src: backend/internal/server/notify/format.go#placementName) (src: backend/internal/server/notify/format.go#showsPlacement) (spec: DESIGN.md, section "5. How each consumer matches")
-21. Slack: `{"text", "unfurl_links": false, "unfurl_media": false}`; the text is `*[<ref>]* <headline> — <subject>`, the placement lines, the Also line, the reply quoted with `> `, then `<url|Open ticket>`; `&`, `<` and `>` are escaped. (src: backend/internal/server/notify/format_slack.go#renderSlack) (src: backend/internal/server/notify/format_slack.go#slackEscape) (test: backend/internal/server/notify/format_test.go#TestRenderSlack)
-22. Teams: a `message` with one Adaptive Card (`application/vnd.microsoft.card.adaptive`, version 1.4) whose body is a `type` `AdaptiveCard`, `$schema` `http://adaptivecards.io/schemas/adaptive-card.json`, with `content.msteams` `{"width":"Full"}`; the outer `contentUrl` is `null`. The first text block is size `Medium` and weight `Bolder`; placement lines are `isSubtle` with spacing `Small`; every text block sets `wrap`. The text blocks are `[<ref>] <headline>`, the subject, the placement lines, the Also line and the reply, and one `Action.OpenUrl` "Open ticket". (src: backend/internal/server/notify/format_teams.go#renderTeams) (test: backend/internal/server/notify/format_test.go#TestRenderTeams)
-23. Discord: `{"content", "allowed_mentions": {"parse": []}, "flags": 4}` (no mentions, embeds suppressed); the content is `**[<ref>]** <headline> — <subject>`, the Also line and the quoted reply, cut so that it and a newline and the link fit in 1,900 UTF-16 code units. (src: backend/internal/server/notify/format_discord.go#renderDiscord) (src: backend/internal/server/notify/format_discord.go#discordContentLimit) (test: backend/internal/server/notify/format_test.go#TestRenderDiscord_StaysUnderContentLimit) (test: backend/internal/server/notify/format_test.go#TestRenderDiscord_AlwaysDisablesMentionParsing)
-24. Teams and Discord put a backslash before each of `[`, `]`, `(`, `)`, `*`, `_`, `~`, `|`, `#` and the backtick, and before `>` at the start of a line, in the headline, the subject, the Also line and the reply. Teams also does this to the placement lines; Discord shows none. Slack does not use this escaping: it escapes only `&`, `<` and `>`, with `slackEscape`. The reference and the link are written by the server and are not escaped. (src: backend/internal/server/notify/format.go#escapeChatMarkdown) (src: backend/internal/server/notify/format_teams.go#renderTeams) (src: backend/internal/server/notify/format_slack.go#slackEscape) (test: backend/internal/server/notify/format_test.go#TestRenderTeams_EscapesMaskedLinkSyntax) (test: backend/internal/server/notify/format_test.go#TestRenderDiscord_EscapesMaskedLinkSyntax)
-25. JIRA: a JSON object with `event`, `ticket_id`, `tracking_number` (empty when unknown, never the id), `subject`, `url`, `occurred_at` (RFC 3339, UTC, whole seconds), and when they apply `internal` (on `ticket.replied` and `ticket.note_added` only), `body`, `status`, `priority` (on `ticket.created`), `linked_ticket_id` and `link_type` (on link changes) and `also`. (src: backend/internal/server/notify/format_jira.go#jiraBody) (src: backend/internal/server/notify/format_jira.go#renderJIRA) (test: backend/internal/server/notify/format_test.go#TestRenderJIRA)
+20. A chat message is its fixed first line, the subject when the layout asks for it, the layout's lines and the link. The layout in force for the event is the hook's own for that event or `DefaultLayout`: Slack and Teams default to `classification`, `holder` and `changes` on `ticket.created` and to `changes` on every other event; Discord defaults to `changes`; every default also has `reply` where a public reply can be announced (every kind up to and including `ticket.replied` in the kind order, never `ticket.created`) and `subject` true. A line whose text is empty (a field with nothing to say) is left out, not blank. (src: backend/internal/server/notify/layout.go#DefaultLayout) (src: backend/internal/server/notify/layout.go#layoutFor) (src: backend/internal/server/notify/format.go#summary.lines) (src: backend/internal/domain/notification/message_layout.go#OfferedFields) (test: backend/internal/server/notify/layout_test.go#TestDefaultLayout_ReproducesToday) (test: backend/internal/server/notify/layout_custom_test.go#TestRender_StoredDefaultEqualsAbsent) (test: backend/internal/server/notify/layout_custom_test.go#TestRender_CustomLayoutOrderAndOmission) (test: backend/internal/server/notify/chat_golden_test.go#TestChatGolden_EveryFormatEveryEvent) (spec: DESIGN.md, section "Notifications (v1)")
+21. The six layout lines are `classification` ("Category > Type > Item", only the levels that have a name), `holder` ("Group: G · Assignee: A", the parts that exist, or "Unassigned" when the ticket's ids name neither a group nor a person; a deleted assignee adds nothing and is never "Unassigned"), `priority` ("Priority: High", the stored priority with a capital), `status` ("Status: In Progress", under rule 17), `changes` (the Also line, rule 19) and `reply` (the public reply text, rule 16). `status` is offered only for `ticket.status_changed`, `ticket.resolved`, `ticket.closed` and `ticket.reopened`; `reply` is offered for the events up to `ticket.replied` in the kind order except `ticket.created`; the other four are offered on every webhook event. A layout stored on a `raw` or `jira` hook is kept and does nothing. (src: backend/internal/domain/notification/message_layout.go#OfferedFields) (src: backend/internal/domain/notification/message_layout.go#CatalogueFields) (src: backend/internal/server/notify/format.go#placementLines) (src: backend/internal/server/notify/format.go#holderLine) (src: backend/internal/server/notify/format.go#priorityLine) (src: backend/internal/server/notify/layout.go#hasChatLayout) (test: backend/internal/domain/notification/message_layout_test.go#TestOfferedFields_Matrix) (test: backend/internal/server/notify/layout_custom_test.go#TestWebhook_RawAndJiraIgnoreLayouts) (test: backend/internal/server/notify/layout_custom_test.go#TestRender_StatusLineKeepsTheStatusKindRule)
+22. The names in `classification` and `holder` are read from the database when the message is sent (`withPlacement`), from the ids the outbox row holds, and only when the layout in force for that event has one of the two lines. A name is one line (runs of white space, line breaks included, become one space) and at most 100 characters, longer ones keeping their first 100 and gaining `…`. A read that fails is logged and the message goes without those two lines; with no source wired the two lines are left out silently. Nothing read is stored in the row. A row queued before the ticket's state was kept holds no ids, so its classification, holder and priority lines are left out. (src: backend/internal/server/notify/webhook.go#WebhookDispatcher.withPlacement) (src: backend/internal/server/notify/layout.go#needsNames) (src: backend/internal/server/notify/format.go#placementName) (test: backend/internal/server/notify/webhook_layout_test.go#TestWebhook_NamesReadOnlyWhenLayoutNeedsThem) (test: backend/internal/server/notify/webhook_layout_test.go#TestWebhook_NamesReadFailureSendsWithoutLines) (test: backend/internal/server/notify/webhook_placement_test.go#TestPlacement_NamesAreNeverStoredInTheOutboxRow)
+23. Slack: `{"text", "unfurl_links": false, "unfurl_media": false}`; the text is `*[<ref>]* <headline>`, then ` — <subject>` when the layout has the subject, then each line on its own line (the reply quoted with `> `, every line of it), then `<url|Open ticket>`; `&`, `<` and `>` are escaped. (src: backend/internal/server/notify/format_slack.go#renderSlack) (src: backend/internal/server/notify/format_slack.go#slackEscape) (test: backend/internal/server/notify/format_test.go#TestRenderSlack) (test: backend/internal/server/notify/layout_test.go#TestRender_LayoutDrivesLinesAndOrder)
+24. Teams: a `message` with one Adaptive Card (`application/vnd.microsoft.card.adaptive`, version 1.4) whose body is a `type` `AdaptiveCard`, `$schema` `http://adaptivecards.io/schemas/adaptive-card.json`, with `content.msteams` `{"width":"Full"}`; the outer `contentUrl` is `null`. The first text block is `[<ref>] <headline>`, size `Medium` and weight `Bolder`; then a block for the subject when the layout has it, then one block per line (the `classification` and `holder` blocks are `isSubtle` with spacing `Small`, on any event that shows them); every text block sets `wrap`; one `Action.OpenUrl` "Open ticket". (src: backend/internal/server/notify/format_teams.go#renderTeams) (test: backend/internal/server/notify/format_test.go#TestRenderTeams)
+25. Discord: `{"content", "allowed_mentions": {"parse": []}, "flags": 4}` (no mentions, embeds suppressed); the content is `**[<ref>]** <headline>`, ` — <subject>` when the layout has it and then the lines (the reply quoted), cut so that it and a newline and the link fit in 1,900 UTF-16 code units. (src: backend/internal/server/notify/format_discord.go#renderDiscord) (src: backend/internal/server/notify/format_discord.go#discordContentLimit) (test: backend/internal/server/notify/format_test.go#TestRenderDiscord_StaysUnderContentLimit) (test: backend/internal/server/notify/format_test.go#TestRenderDiscord_AlwaysDisablesMentionParsing)
+26. Teams and Discord put a backslash before each of `[`, `]`, `(`, `)`, `*`, `_`, `~`, `|`, `#` and the backtick, and before `>` at the start of a line, in the headline, the subject and every line, the reply included. Slack does not use this escaping: it escapes only `&`, `<` and `>`, with `slackEscape`. The reference and the link are written by the server and are not escaped. (src: backend/internal/server/notify/format.go#escapeChatMarkdown) (src: backend/internal/server/notify/format_teams.go#renderTeams) (src: backend/internal/server/notify/format_slack.go#slackEscape) (test: backend/internal/server/notify/format_test.go#TestRenderTeams_EscapesMaskedLinkSyntax) (test: backend/internal/server/notify/format_test.go#TestRenderDiscord_EscapesMaskedLinkSyntax)
+27. JIRA: a JSON object with `event`, `ticket_id`, `tracking_number` (empty when unknown, never the id), `subject`, `url`, `occurred_at` (RFC 3339, UTC, whole seconds), and when they apply `internal` (on `ticket.replied` and `ticket.note_added` only), `body`, `status`, `priority` (on `ticket.created`), `linked_ticket_id` and `link_type` (on link changes) and `also`. (src: backend/internal/server/notify/format_jira.go#jiraBody) (src: backend/internal/server/notify/format_jira.go#renderJIRA) (test: backend/internal/server/notify/format_test.go#TestRenderJIRA)
 
 ## Edge cases
 
@@ -132,7 +140,7 @@ history are in [[webhooks]]. (src: backend/internal/server/notify/webhook.go#Web
 
 ### REST
 
-The receiver's side is not a route of this server. The event-name enum in
+The receiver's side is not a route of this server. `GET /api/v1/admin/webhooks/message-fields` (`listWebhookMessageFields`, an administrator, `webhooks:read` for a key) answers what a layout may hold, all static, as `{"fields": [{"key", "label"}], "events": {<event>: {"offered": [<key>], "defaults": {"slack": <layout>, "teams": <layout>, "discord": <layout>}}}}`. `fields` lists every line key with its label in the order they are offered: `classification` is "Category, type and item", `holder` "Group and assignee", `priority` "Priority", `status` "Status", `changes` "Other changes" and `reply` "Reply text" (`messageFieldLabels`). `events` has one member per webhook event; `offered` is the lines that event may carry and `defaults` is each chat format's `DefaultLayout`, a `{"subject": bool, "lines": [<key>]}` object whose `lines` is `[]` when empty. How a stored layout that cannot be decoded is read, and which layout a redelivery applies, are in [[webhooks]] (rules 67 and 68). (src: backend/internal/server/handler_admin_credentials.go#Server.handleListMessageFields) (src: docs/api/openapi.yaml#listWebhookMessageFields) The event-name enum in
 `docs/api/openapi.yaml` is held to the code by a test (rule 5). The hook administration routes
 are in [[webhooks]].
 
@@ -147,7 +155,7 @@ The format and event pickers are on the webhook admin page; see [[webhooks]].
 ## Configuration
 
 - [[env-vars#BASE_URL]]: the base of the link in every rendered message.
-- The hook's own `payload_format`, `events` and `secret` (see [[webhooks]]).
+- The hook's own `payload_format`, `events`, `secret` and `message_layouts` (see [[webhooks]]); the layouts column is `webhook_configs.message_layouts`, migration 000088 ([[data-notifications#webhook_configs]]).
 
 ## Events and audit
 
@@ -161,8 +169,9 @@ The events delivered are the ones ticket changes and the SLA sweep raise; see
 - The raw format is an allow-list of ids, so a key added to an event later stays off the wire
   until someone decides it should go (rule 10).
 - Chat text is escaped per format and the subject is kept to one line, so reporter text cannot
-  forge a line, a link or a mention (rules 15, 21, 23, 24).
+  forge a line, a link or a mention (rules 15, 23, 25, 26).
 - An internal note's text never leaves the server (rule 16).
+- A layout is a field picker: the administrator writes no text, and no address, note text, description, attachment, custom field value, guest link or person's name other than the assignee has a field (rules 20 and 21).
 
 ## Tests that pin it
 
@@ -171,6 +180,8 @@ The events delivered are the ones ticket changes and the SLA sweep raise; see
 - `backend/internal/server/notify/sla_events_test.go#TestRawBody_SLAShapes`: SLA bodies.
 - `backend/internal/server/notify/webhook_signature_v2_test.go#TestWebhookSignatureV2_ReceiverRecomputesOverTimestampDeliveryAndBody`: the signature.
 - `backend/internal/server/notify/format_test.go#TestRenderSlack`, `#TestRenderTeams`, `#TestRenderDiscord`, `#TestRenderJIRA`: the four formats.
+- `backend/internal/server/notify/chat_golden_test.go#TestChatGolden_EveryFormatEveryEvent`: every chat format for every event, byte for byte.
+- `backend/internal/server/notify/layout_custom_test.go#TestRender_StoredDefaultEqualsAbsent`: a stored default layout renders as no layout.
 - `backend/internal/server/notify/webhook_one_delivery_test.go#TestOneDelivery_AHookOnSeveralNamesGetsOneDelivery`: one delivery per change.
 
 ## Rebuild checklist
