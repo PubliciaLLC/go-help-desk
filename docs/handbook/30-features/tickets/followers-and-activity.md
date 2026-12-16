@@ -4,7 +4,7 @@ type: chapter
 area: features
 owner_area: backend
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/ticket/followers.go
@@ -13,6 +13,7 @@ code_sources:
   - backend/internal/server/handler_followers.go
   - backend/internal/server/handler_tickets.go
   - backend/internal/server/ticket_scope.go
+  - backend/internal/server/audit_names.go
   - backend/internal/server/notify/staff.go
   - backend/internal/domain/notification/staff.go
   - backend/queries/ticket_followers.sql
@@ -164,10 +165,10 @@ Response fields of one feed entry (`ticketAuditEntryView`). The feed is a bare a
 - `id`, `action`, `actor_id` (`null` when there is no actor), `created_at`.
 - `actor_name`, omitted when empty. A deleted account reads "Deleted account". A requester's name reads "Requester" where `audit_mask_requester_names` masks it for the ticket log (`ticket_log` or `everywhere`), and `actor_masked` is then `true`. Staff and administrators are always named.
 - `before` and `after`, omitted when empty. They are present only where the viewer may see the diff (rule 16), and always pass through `audit.Redact` (rule 17).
-- `names`, omitted when empty: for each id that appears in `before` or `after`, its current name and whether that name is a mask. An id that no longer resolves has no entry.
+- `names`, omitted when empty: for each id that appears in `before` or `after`, its current name and whether that name is a mask. The ids that resolve are the status, assignee user, follower user, category, type, item and, since #598, assignee group (`assignee_group_id`, by the group's current name, archived or not). A group id is named only for a viewer who may read groups (`mayReadGroups`: a person in a session, or a machine credential holding `groups:read`); for any other viewer, and for a group deleted since, the id has no entry and shows bare. An id that no longer resolves has no entry. (test: backend/internal/server/handler_audit_names_group_test.go#TestAuditNames_GroupAssigneeResolves) (test: backend/internal/server/handler_audit_names_group_test.go#TestAuditNames_GroupNamesFollowGroupsRead)
 - `via` and `credential_kind`, omitted when empty: the door the change came through and the kind of credential, never which credential.
 
-(src: backend/internal/server/handler_tickets.go#ticketAuditEntryView) (src: backend/internal/server/handler_tickets.go#Server.handleListTicketAudit) (src: backend/internal/server/audit_names.go#auditName)
+(src: backend/internal/server/handler_tickets.go#ticketAuditEntryView) (src: backend/internal/server/handler_tickets.go#Server.handleListTicketAudit) (src: backend/internal/server/audit_names.go#auditName) (src: backend/internal/server/audit_names.go#mayReadGroups)
 
 The capability table and the parity matrix record these routes in [[capability-table]] and [[parity-matrix]].
 
@@ -178,7 +179,7 @@ No MCP tool follows, lists or changes followers. The feed is not an MCP tool eit
 ### UI
 
 - `frontend/src/components/ticket/FollowersPanel.tsx` renders the followers panel. `frontend/src/pages/TicketDetailPage.tsx` shows it only to staff and administrators. A requester never sees it.
-- `frontend/src/components/ticket/AuditFeed.tsx` renders the feed. `frontend/src/pages/TicketDetailPage.tsx` shows it only to staff and administrators.
+- `frontend/src/components/ticket/AuditFeed.tsx` renders the feed. `frontend/src/pages/TicketDetailPage.tsx` shows it only to staff and administrators. A field-level diff is drawn by `frontend/src/components/AuditDiff.tsx` from the entry's `names`: an id with an entry shows its current name (title: the id), so an assignee group reads as the group's name for a viewer who may read groups, and any id without an entry (a deleted group, a viewer who may not read groups) shows as the bare id. (src: frontend/src/components/AuditDiff.tsx#AuditDiff)
 - For another person's follower entry, the panel changes the list only after the server answers, because the server can refuse on scope. The panel's own Follow toggle is applied at once and rolled back if the request fails. (src: frontend/src/components/ticket/FollowersPanel.tsx#FollowersPanel)
 
 ![Activity card on a ticket listing the filed, assigned, status changed, reply and internal note events](../../assets/screenshots/17-ticket-activity-feed.png)
