@@ -257,7 +257,7 @@ ln -sfn "$(brew --prefix)/opt/docker-buildx/bin/docker-buildx" ~/.docker/cli-plu
 
 <h2 id="configuration">Configuration reference</h2>
 
-<p>Configuration is read from environment variables at startup. Variables marked <strong>required</strong> cause the server to exit with an error if unset or empty.</p>
+<p>Configuration is read from environment variables at startup. Variables marked <strong>required</strong> cause the server to exit with an error if unset. An empty <code>DATABASE_URL</code> or <code>SESSION_SECRET</code> stops it too. An empty <code>BASE_URL</code> does not: the server starts, logs a warning, and refuses every request that carries an <code>Origin</code> header, so no browser can sign in.</p>
 
 <ul>
   <li>Environment variables control infrastructure. Sign-in methods (SAML, OIDC), the second-step setting, signup, guest submission, SLA tracking and branding are managed on the pages under <em>Admin → System</em> (Authentication, Features, Guest Access and Branding) and stored in the database.</li>
@@ -377,11 +377,11 @@ docker compose up -d</code></pre>
 
 <p>The <code>/setup</code> form also has an unticked box, <em>Check for new releases (contacts GitHub once a week; sends nothing about your server)</em>. Leave it unticked to keep the server from contacting GitHub at all; you can change it later under <em>Admin → System → General → Updates</em>. See <a href="admin-guide.html#admin-updates">Admin Guide: Updates</a>.</p>
 
+<img src="../screenshots/15-setup.png" alt="The first-run setup form: full name, email, password and confirm password fields, a First category field set to Hardware, an unticked Check for new releases box, and a Create admin account button" width="2880" height="1800" loading="lazy" style="width:100%;height:auto;border:1px solid var(--border);border-radius:8px;" />
+
 <p>After completing the <code>/setup</code> wizard and creating your admin account, work through this checklist before inviting users:</p>
 
 <p>Several of these steps (creating a user, saving the SAML, OIDC or email-template settings, changing the second-step and sign-in settings, creating an API key) ask you to <em>Confirm it's you</em> when your last proof of identity is more than 15 minutes old. A proof is a password, an authenticator code, a passkey or a fresh sign-in through the identity provider. The dialog asks and then sends the action again for you. After a proof through the identity provider you return to the page and press the button again.</p>
-
-<img src="../screenshots/15-setup.png" alt="The first-run setup form: full name, email, password and confirm password fields, a First category field set to Hardware, an unticked Check for new releases box, and a Create admin account button" width="2880" height="1800" loading="lazy" style="width:100%;height:auto;border:1px solid var(--border);border-radius:8px;" />
 
 <ol>
   <li>
@@ -397,7 +397,7 @@ docker compose up -d</code></pre>
     <strong>Create or invite staff accounts.</strong> Create staff accounts from <em>Admin → People → Users</em>, or turn on <em>Allow self-service signup</em> (off by default, and it needs email) and promote the people who register. See <a href="admin-guide.html#admin-users">Admin Guide: Users &amp; roles</a>.
   </li>
   <li>
-    <strong>Decide who needs a second step.</strong> People who have set up an authenticator app or a passkey are always asked for it when they sign in with a password. Turning on <em>Require a second step</em> under <em>Admin → System → Authentication</em> makes the roles you tick under <em>Require MFA for roles</em> set one up, and <em>Require passkeys for roles</em> makes the roles you tick finish every sign-in with a passkey. Single sign-on is not affected by <em>Require a second step</em>, but a passkey role is: a single sign-on user in it must use a passkey unless the identity provider reports one (only Microsoft Entra ID is recognised). See <a href="authentication.html#auth-mfa">Authentication: second factor</a>.
+    <strong>Decide who needs a second step.</strong> People who have set up an authenticator app or a passkey are always asked for it when they sign in with a password. Turning on <em>Require a second step</em> under <em>Admin → System → Authentication</em> makes the roles you tick under <em>Require MFA for roles</em> set one up, and <em>Require passkeys for roles</em> makes the roles you tick finish every sign-in with a passkey. Single sign-on is not affected by <em>Require a second step</em>, but a passkey role is: a single sign-on user in it must use a passkey unless the identity provider reports one (only the values Microsoft Entra ID documents are recognised: OIDC <code>amr</code> <code>fido</code> or <code>hwk</code>, and the matching SAML attribute). See <a href="authentication.html#auth-mfa">Authentication: second factor</a>.
   </li>
   <li>
     <strong>Set the name and logo</strong> (optional). The site name, the home screen name and the logo are in the <em>Identity</em> section under <em>Admin → System → Branding</em>, and the site icon is in the <em>Icon</em> section below it. See <a href="admin-guide.html#admin-branding">Admin Guide: Branding</a>.
