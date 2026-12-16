@@ -184,6 +184,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/domain/attachment/detect.go` | [[data-attachments]] |
 | `backend/internal/domain/attachment/hash.go` | [[data-attachments]] |
 | `backend/internal/domain/attachment/quarantine.go` | [[attachment-scanning]] |
+| `backend/internal/domain/attachment/scanpolicy.go` | [[pkg-antivirus]] |
 | `backend/internal/domain/audit/**` | [[audit]], [[pkg-audit]] |
 | `backend/internal/domain/audit/audit.go` | [[adr-0003-atomic-takes-audit-store]], [[adr-0026-audit-access-retention-provenance]], [[copy-recipients]], [[data-audit]], [[secrets-and-crypto]] |
 | `backend/internal/domain/audit/provenance.go` | [[adr-0026-audit-access-retention-provenance]], [[data-audit]] |
@@ -426,6 +427,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/server/settings_atrest_test.go` | [[backend-integration-tests]] |
 | `backend/internal/server/setup_isolated_test.go` | [[backend-integration-tests]] |
 | `backend/internal/server/spa.go` | [[branding-and-site-icon]], [[frontend-architecture]], [[headers-and-csp]], [[pkg-ui]], [[product-and-scope]], [[request-lifecycle]], [[system-context]], [[theme-and-no-flash]] |
+| `backend/internal/server/sso_parity_test.go` | [[parity-harness]] |
 | `backend/internal/server/testdata/parity/**` | [[adr-0016-parity-matrix-contract]], [[parity-harness]], [[parity-matrix]], [[rebuild-acceptance]] |
 | `backend/internal/server/text_format.go` | [[text-formatting]], [[ticket-submission-by-role]] |
 | `backend/internal/server/ticket_access.go` | [[adr-0028-no-breaking-changes]], [[api-conventions]], [[attachment-upload-and-storage]], [[errors-and-envelope]], [[groups-and-scope]], [[request-lifecycle]], [[requester-view-and-visibility]], [[threat-model]], [[viewer-layer]] |

@@ -4,7 +4,7 @@ type: note
 area: rebuild
 owner_area: backend
 status: draft
-verified_at: 35d81b6a9055b94482a280c846fa433113b0535e
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/internal/server/parity_*_test.go
@@ -42,7 +42,7 @@ The lists are a selection: each gate names the tests that cover the milestone's 
 The full suite is the final gate. The tables hold 207 rows, all distinct: 194 name a Go test
 function and 13 name a TypeScript or Playwright test title. By gate: M1 18, M2 12, M3 32,
 M4 20, M5 7, M6 18, M7 21, M8 25, M9 16, M10 17, M11 10, final gate 11 (counted from the
-tables of this note).
+tables of this note, which do not include the 12 rows under "Late additions of 1.3.0").
 
 ## Concepts
 
@@ -117,7 +117,7 @@ Rows that pass after M1:
 | (test: backend/internal/database/migrate_report_test.go#TestMigrateReport_NewDatabaseStartsFromZero) | a new database reports "migrated from 0 to N" | DB | M2 |
 | (test: backend/internal/database/migrate_report_test.go#TestMigrateReport_OnlyTheReplicaThatMigratedSaysSo) | of several replicas started at once, exactly one reports the migration | DB | M2 |
 | (test: backend/internal/database/migrate_report_test.go#TestMigrateReport_RefusesADirtyDatabase) | a dirty database is refused | DB | M2 |
-| (test: backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceRefusesNewerSchema) | a database migrated to 78 is refused by a source that stops at 77: golang-migrate's `Up` fails (not `ErrNoChange`), and the build's own check (`migrateReport` over the older files) fails with an error naming 78 and 77 | DB | M2 |
+| (test: backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceRefusesNewerSchema) | a database migrated to 90 is refused by a source that stops at 89: golang-migrate's `Up` fails (not `ErrNoChange`), and the build's own check (`migrateReport` over the older files) fails with an error naming 90 and 89 | DB | M2 |
 | (test: backend/internal/testutil/migrationcheck_test.go#TestMigrateAndVerify) | the migration checksum guard, case by case | DB | M2 |
 | (test: backend/internal/database/migration_000062_reply_search_test.go#TestMigrate_ConcurrentIndexCannotRunInAMultiStatementFile) | `CREATE INDEX CONCURRENTLY` cannot run in a multi-statement migration file | DB | M2 |
 | (test: backend/internal/database/database_test.go#TestTicketStore_TypeCategoryMismatch) | a type from another category is refused by the composite foreign key | DB | M8 |
@@ -259,7 +259,7 @@ need every route, so they close the final gate, not this one.
 Rows that pass after M6:
 
 - `TestParityCallers_AreWhoTheTableDeclares`, `TestParityMatrix_RESTPlanShape` and `TestParityGuard` (M8): they call helpers in `parity_harness_test.go`, which uses `domain/customfield`.
-- `TestRoutePolicy_StepUpCounts` (M9): it wants exactly 21 routes that always ask for a fresh proof and 3 that ask for some bodies; the test's own comment says four of the 21 are connection routes (approving a connection and the administrator's three deletes of connections), which M9 builds.
+- `TestRoutePolicy_StepUpCounts` (M9): it wants exactly 23 routes that always ask for a fresh proof and 3 that ask for some bodies; the test's own comment says four of the 23 are connection routes (approving a connection and the administrator's three deletes of connections), which M9 builds, and the other two newest are the clearing of an account's SSO binding and an account's exemption from the allowed-domain list.
 - `TestRoutes_AlwaysAskForAFreshProof` (M9): it opens the server harness.
 
 `TestRoutePolicy_EveryMachineRouteIsListed` and `TestCapability_EveryRouteHasACap` check both
@@ -415,6 +415,25 @@ Behaviour: the shell guards `scripts/check-test-coverage-test.sh`,
 | (test: backend/internal/server/parity_routepolicy_test.go#TestParity_RoutePolicyAgreesWithMatrix) | the route policy against the table, statically and by request | DB | Final |
 | (test: backend/internal/server/parity_twins_test.go#TestParityTwins_ToolAndRESTTwinAgree) | each MCP tool and its REST twin decide alike | DB | Final |
 
+#### Late additions of 1.3.0
+
+These rows were added after the table analysis above and are not part of its counts. "Passes at" is not analysed for them: a test that opens the server harness passes at M9 at the earliest (see the reason under Gates), and the others pass at the milestone that builds the package they import.
+
+| Test | What its body asserts | DB |
+|---|---|---|
+| (test: backend/internal/server/handler_idempotency_test.go#TestIdempotencyKey_CreateTwiceMakesOneTicketAndReplaysIt) | the same `Idempotency-Key` sent twice makes one ticket, the second answer is a replay of the first and announces nothing | DB |
+| (test: backend/internal/server/handler_idempotency_test.go#TestIdempotencyKey_DifferentBodyIs422) | the same key with another body is refused, for a create and for a reply | DB |
+| (test: backend/internal/domain/ticket/idempotency_test.go#TestCreate_ATakenKeyRollsBackAndSpendsNoTrackingNumber) | a taken key rolls the change back and spends no tracking number | DB |
+| (test: backend/internal/domain/customfield/service_resolve_test.go#TestMissingToResolve) | the fields a ticket must hold before a person resolves it: the active ones whose most specific place requires it and that hold no value | - |
+| (test: backend/internal/domain/customfield/service_locked_test.go#TestCanEditValue_LockedOnceResolved) | a field locked once resolved is staff's until the ticket has been resolved and an administrator's after | - |
+| (test: backend/internal/domain/customfield/service_staffonly_test.go#TestReadable) | a staff-only field is readable by staff and administrators and by no one else | - |
+| (test: backend/internal/server/notify/layout_test.go#TestRender_LayoutDrivesLinesAndOrder) | a chat message is rendered from its layout: lines and order from the layout, header and link kept, in Slack, Discord and Teams | - |
+| (test: backend/internal/server/handler_admin_webhook_layout_test.go#TestAdminWebhook_PatchMessageLayouts_AbsentKeepsNullClearsObjectReplaces) | a PATCH with no `message_layouts` keeps the stored layouts, null clears them and an object replaces them | DB |
+| (test: backend/internal/server/sso_parity_test.go#TestSSOParity_SignIn) | one table of sign-in rows holds SAML and OIDC to the same rules, with each intended difference written into its row | DB |
+| (test: backend/internal/database/migration_000090_email_lower_case_test.go#TestMigration090_RefusesLiveTwins) | two live accounts on one address in other capitals stop migration 000090 and leave every row as it was | DB |
+| (test: backend/internal/testutil/migrationcheck_test.go#TestMigrateAndVerify_PassedVersionIsNotRecorded) | a migration numbered below one already recorded, in a database past it, is refused and not recorded | DB |
+| (test: backend/internal/domain/layering_test.go#TestLayering_DomainImportsNothingOutward) | no non-test file of `internal/domain` imports a package of the module outside it | - |
+
 Then the whole suites: the Go tests with `-race` against Postgres, `npm run lint`, `npm test`,
 `npm run test:e2e` and `npm run test:e2e:csp`.
 
@@ -429,7 +448,7 @@ that [[backend-integration-tests]] describes.
 2. The server package's harness builds the whole server on a real database, so its tests need the schema of M2 and the packages of every milestone up to M9. (src: backend/internal/server/server_test.go#newHarnessCfg) (src: backend/internal/server/server_test.go#newHarnessMode)
 3. The parity goldens are compared, not written, unless the `-update-parity` flag is set; an acceptance run never sets it. (src: backend/internal/server/parity_golden_test.go#updateParity)
 4. The email goldens are compared, not written, unless `GHD_UPDATE_GOLDEN` is set; an acceptance run leaves it unset. (test: backend/internal/server/notify/golden_test.go#TestGolden_EveryMailIsByteIdenticalWithNoOverride)
-5. The mail templates are exactly 24, each reached by a golden case; there are 27 golden `.eml` files (counted with `ls backend/internal/server/notify/testdata/golden | wc -l`), because some templates have a case without a tracking number or for a guest. (test: backend/internal/server/notify/golden_test.go#TestGolden_CoversEveryTemplate)
+5. The mail templates are exactly 27 (`ls backend/internal/server/notify/templates | wc -l`), each reached by a golden case; there are 30 golden `.eml` files (counted with `ls backend/internal/server/notify/testdata/golden | wc -l`), because some templates have a case without a tracking number or for a guest, and the copy mails have three (`ticket_cc_added`, `ticket_cc_added_notice` and `ticket_cc_added_notice_guest`). (test: backend/internal/server/notify/golden_test.go#TestGolden_CoversEveryTemplate)
 6. The parity harness has exactly 53 callers. (test: backend/internal/server/parity_harness_selftest_test.go#TestParityCallers_AreWhoTheTableDeclares)
 7. The REST golden holds a row for every planned caller, key and profile and no other, checked without a database. (test: backend/internal/server/parity_rest_test.go#TestParityMatrix_RESTGoldenIsComplete)
 8. `npm test` is `vitest run`, `npm run test:e2e` is `playwright test`, and `npm run test:e2e:csp` builds and runs the CSP configuration. (src: frontend/package.json:10) (src: frontend/package.json:12) (src: frontend/package.json:14)
