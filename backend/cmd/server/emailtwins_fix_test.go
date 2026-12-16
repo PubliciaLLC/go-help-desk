@@ -23,11 +23,11 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 )
 
-// The schemas the fix commands are tested at. 22 is what a 1.2 install holds
+// The schemas the fix commands are tested at. 21 is what a 1.2 install holds
 // (it has no service accounts, no session epoch, no connections and no audit
 // provenance); 89 is the schema just before the migration that refuses twins.
 // "Needs no 000090 objects" is the point of both.
-var fixSchemas = []uint{22, 89}
+var fixSchemas = []uint{21, 89}
 
 // runTwins runs "email-twins <args>" as the binary does and returns what it
 // printed, the exit status and the error.
@@ -205,7 +205,10 @@ func TestEmailTwinsRename_Refusals(t *testing.T) {
 			a := insertTwin(t, db, "Boss@Example.com", "admin", "", false, 30)
 			b := insertTwin(t, db, "boss@example.com", "staff", "", false, 10)
 			gone := insertTwin(t, db, "Old@Example.com", "user", "", true, 20)
-			insertTwin(t, db, "other@example.com", "user", "", false, 20)
+			alone := insertTwin(t, db, "other@example.com", "user", "", false, 20)
+			// Its only other holder of the address is deleted, which is no twin.
+			insertTwin(t, db, "Solo@Example.com", "user", "", true, 20)
+			soloLive := insertTwin(t, db, "solo@example.com", "user", "", false, 20)
 			seedSession(t, db, a)
 			before := world(t, db)
 
@@ -215,6 +218,8 @@ func TestEmailTwinsRename_Refusals(t *testing.T) {
 				want string
 			}{
 				{"unknown id", []string{"rename", uuid.NewString(), "new@example.com"}, "no account"},
+				{"an account with no twin", []string{"rename", alone.String(), "new@example.com"}, "not one of a pair that blocks the upgrade; nothing to do"},
+				{"an account whose other holder is deleted", []string{"rename", soloLive.String(), "new@example.com"}, "not one of a pair that blocks the upgrade; nothing to do"},
 				{"invalid address", []string{"rename", a.String(), "not-an-address"}, "not an email address"},
 				{"address with a display name", []string{"rename", a.String(), "Boss <x@example.com>"}, "display name"},
 				{"empty address", []string{"rename", a.String(), " "}, "email is required"},
@@ -327,6 +332,7 @@ func TestEmailTwinsRetire_Refusals(t *testing.T) {
 			sole := insertTwin(t, db, "Sole@Example.com", "admin", "", false, 30)
 			twin := insertTwin(t, db, "sole@example.com", "staff", "", false, 10)
 			gone := insertTwin(t, db, "Gone@Example.com", "user", "", true, 20)
+			alone := insertTwin(t, db, "alone@example.com", "staff", "", false, 20)
 			var svc uuid.UUID
 			if hasColumn(t, db, "users", "service_account") {
 				svc = insertTwin(t, db, "svc@example.com", "staff", "", false, 3)
@@ -344,6 +350,7 @@ func TestEmailTwinsRetire_Refusals(t *testing.T) {
 				{"unknown id", []string{"retire", uuid.NewString()}, "no account"},
 				{"the last administrator", []string{"retire", sole.String()}, "only administrator"},
 				{"already deleted", []string{"retire", gone.String()}, "already deleted"},
+				{"an account with no twin", []string{"retire", alone.String()}, "not one of a pair that blocks the upgrade; nothing to do"},
 				{"id is not a uuid", []string{"retire", "sole"}, "usage"},
 				{"no id", []string{"retire"}, "usage"},
 				{"an extra argument", []string{"retire", twin.String(), "x"}, "usage"},
@@ -498,6 +505,8 @@ func TestEmailTwinsRetire_LeavesWhatTheWebDeleteLeaves(t *testing.T) {
 	root := insertTwin(t, db, "root@example.com", "admin", "", false, 90)
 	web := insertTwin(t, db, "web@example.com", "staff", "", false, 10)
 	cli := insertTwin(t, db, "cli@example.com", "staff", "", false, 10)
+	// The console retires only one of a pair; the web deletes any account.
+	insertTwin(t, db, "CLI@example.com", "staff", "", false, 20)
 	other := insertTwin(t, db, "other@example.com", "staff", "", false, 10)
 	type held struct{ open, resolved []uuid.UUID }
 	tickets := map[uuid.UUID]held{}
@@ -570,6 +579,107 @@ func TestEmailTwinsRetire_LeavesWhatTheWebDeleteLeaves(t *testing.T) {
 		"assigned=1 followers=1 own_follow=1 audit=", ticketsOf(cli))
 }
 
+// On a database already at 000090 the schema refuses a pair, so no account can
+// be one of one: both commands say so and change nothing, even for a live,
+// ordinary account (they are not a general rename or delete).
+func TestEmailTwinsFix_RefuseEverythingAt90(t *testing.T) {
+	db := emailTwinsFixture(t, 90)
+	admin := insertTwin(t, db, "root@example.com", "admin", "", false, 90)
+	carol := insertTwin(t, db, "carol@example.com", "staff", "", false, 30)
+	erin := insertTwin(t, db, "erin@example.com", "user", "", false, 30)
+	seedSession(t, db, erin)
+	before := world(t, db)
+
+	for _, args := range [][]string{
+		{"rename", carol.String(), "Other@Example.com"},
+		{"rename", admin.String(), "boss@example.com"},
+		{"retire", erin.String()},
+		{"retire", carol.String()},
+	} {
+		for _, confirm := range []bool{false, true} {
+			if confirm {
+				args = append(append([]string{}, args...), "--confirm")
+			}
+			out, exit, err := runTwins(t, args...)
+			require.Error(t, err, "output: %s", out)
+			require.Contains(t, err.Error(), "is not one of a pair that blocks the upgrade; nothing to do")
+			require.Equal(t, 2, exit)
+			require.NotContains(t, out, "migration 000090 then retires", "nothing untrue is printed")
+			require.Equal(t, before, world(t, db), "the world is unchanged")
+		}
+	}
+}
+
+// The refusal for the last administrator says what is true. With no enabled
+// administrator at all the guard still refuses (the web does), but "this is the
+// only administrator" would be false: the account is a plain user, or an
+// administrator who is disabled.
+func TestEmailTwinsRetire_WordsTheAdministratorRefusalTruly(t *testing.T) {
+	cases := []struct {
+		name    string
+		seed    func(t *testing.T, db *sql.DB) uuid.UUID
+		want    string
+		notWant string
+	}{
+		{"an enabled administrator, the only one", func(t *testing.T, db *sql.DB) uuid.UUID {
+			id := insertTwin(t, db, "Sole@Example.com", "admin", "", false, 30)
+			insertTwin(t, db, "sole@example.com", "staff", "", false, 10)
+			return id
+		}, "this is the only administrator", ""},
+		{"a plain user and no administrator at all", func(t *testing.T, db *sql.DB) uuid.UUID {
+			id := insertTwin(t, db, "Pat@Example.com", "user", "", false, 30)
+			insertTwin(t, db, "pat@example.com", "staff", "", false, 10)
+			return id
+		}, "no enabled administrator", "only administrator"},
+		{"a plain user and the one administrator disabled", func(t *testing.T, db *sql.DB) uuid.UUID {
+			id := insertTwin(t, db, "Pat@Example.com", "user", "", false, 30)
+			insertTwin(t, db, "pat@example.com", "staff", "", false, 10)
+			off := insertTwin(t, db, "off@example.com", "admin", "", false, 30)
+			_, err := db.Exec(`UPDATE users SET disabled = true WHERE id = $1`, off)
+			require.NoError(t, err)
+			return id
+		}, "no enabled administrator", "only administrator"},
+		{"a disabled administrator with no other", func(t *testing.T, db *sql.DB) uuid.UUID {
+			id := insertTwin(t, db, "Off@Example.com", "admin", "", false, 30)
+			insertTwin(t, db, "off@example.com", "staff", "", false, 10)
+			_, err := db.Exec(`UPDATE users SET disabled = true WHERE id = $1`, id)
+			require.NoError(t, err)
+			return id
+		}, "no enabled administrator", "only administrator"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db := emailTwinsFixture(t, 89)
+			id := tc.seed(t, db)
+			before := world(t, db)
+			_, exit, err := runTwins(t, "retire", id.String(), "--confirm")
+			require.Error(t, err)
+			require.Equal(t, 2, exit)
+			require.Contains(t, err.Error(), tc.want)
+			if tc.notWant != "" {
+				require.NotContains(t, err.Error(), tc.notWant)
+			}
+			require.Equal(t, before, world(t, db))
+		})
+	}
+}
+
+// The plan of a retire names the account by address and display name, so an
+// operator who pasted the wrong id can see it before adding --confirm.
+func TestEmailTwinsRetire_PlanNamesTheAccount(t *testing.T) {
+	db := emailTwinsFixture(t, 89)
+	insertTwin(t, db, "root@example.com", "admin", "", false, 90)
+	insertTwin(t, db, "Boss@Example.com", "staff", "", false, 30)
+	twin := insertTwin(t, db, "boss@example.com", "staff", "", false, 10)
+	_, err := db.Exec(`UPDATE users SET display_name = 'Bea Boss' WHERE id = $1`, twin)
+	require.NoError(t, err)
+
+	out, _, err := runTwins(t, "retire", twin.String())
+	require.NoError(t, err)
+	require.Contains(t, out, "boss@example.com")
+	require.Contains(t, out, "Bea Boss")
+}
+
 // ---- the listing -----------------------------------------------------------
 
 // Under each account that blocks the upgrade the listing prints the two exact
@@ -588,6 +698,7 @@ func TestEmailTwinsList_NamesTheCommandsForEachBlockingAccount(t *testing.T) {
 		require.Contains(t, out, "email-twins rename "+id.String()+" <new-address>")
 		require.Contains(t, out, "email-twins retire "+id.String())
 	}
+	require.NotContains(t, out, "/app/server", "the line is what is typed after `docker compose run --rm --no-deps app`")
 	for _, id := range []uuid.UUID{keep, gone} {
 		require.NotContains(t, out, "email-twins rename "+id.String())
 		require.NotContains(t, out, "email-twins retire "+id.String())

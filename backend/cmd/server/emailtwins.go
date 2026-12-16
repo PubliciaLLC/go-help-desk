@@ -107,10 +107,11 @@ func emailTwins(ctx context.Context, out io.Writer) (int, error) {
 		fmt.Fprintf(&listed, "  %s  %-30s  %-7s  %-8s  created %s  SAML-created: %s  -> %s\n",
 			id, email, state, role, created.UTC().Format("2006-01-02"), samlText, action)
 		if action == "BLOCKS UPGRADE" {
-			// The two ways out for this account, by its id. Neither is run for the
+			// The two ways out for this account, by its id, as typed after
+			// "docker compose run --rm --no-deps app". Neither is run for the
 			// operator and nothing says which of the pair to pick.
-			fmt.Fprintf(&listed, "      to give it another address:  /app/server email-twins rename %s <new-address>\n", id)
-			fmt.Fprintf(&listed, "      to delete it:                /app/server email-twins retire %s\n", id)
+			fmt.Fprintf(&listed, "      to give it another address:  email-twins rename %s <new-address>\n", id)
+			fmt.Fprintf(&listed, "      to delete it:                email-twins retire %s\n", id)
 		}
 	}
 	if err := rows.Err(); err != nil {

@@ -28,7 +28,7 @@ import (
 // something a program can know.
 //
 // They run on the NEW image against the CURRENT database, so against a schema
-// older than the one this build writes (a 1.2 install is at 000022): they use
+// older than the one this build writes (a 1.2 install is at 000021): they use
 // plain SQL on columns and tables every version has, and read the shape of the
 // database first for the few that came later (service accounts, the session
 // epoch, MCP connections, audit provenance). They neither need nor create
@@ -38,15 +38,20 @@ import (
 // schema does not have; TestEmailTwinsRetire_LeavesWhatTheWebDeleteLeaves holds
 // the two to the same result at the current schema.
 //
+// Both refuse an account that is not live and one of a pair that blocks the
+// upgrade (requireTwin), so they are no general rename or delete, and on a
+// database already at 000090, where the schema refuses a pair, they refuse every
+// account and change nothing.
+//
 // Both are a dry run unless --confirm is given, and both are one transaction:
 // the change, what it revokes and its audit entries commit together or not at
 // all. A dry run is the same transaction rolled back, so what it reports is
 // what --confirm would do, counts included.
 
 const (
-	emailTwinsUsage       = "usage: /app/server email-twins [rename <user-id> <new-address> [--confirm] | retire <user-id> [--confirm]]"
-	emailTwinsRenameUsage = "usage: /app/server email-twins rename <user-id> <new-address> [--confirm]"
-	emailTwinsRetireUsage = "usage: /app/server email-twins retire <user-id> [--confirm]"
+	emailTwinsUsage       = "usage: email-twins [rename <user-id> <new-address> [--confirm] | retire <user-id> [--confirm]]"
+	emailTwinsRenameUsage = "usage: email-twins rename <user-id> <new-address> [--confirm]"
+	emailTwinsRetireUsage = "usage: email-twins retire <user-id> [--confirm]"
 )
 
 // shape is which tables and columns this database has, as "table" and
@@ -60,6 +65,26 @@ func (s shape) column(t, c, absent string) string {
 		return c
 	}
 	return absent
+}
+
+// requireTwin refuses unless the account is live and another live account holds
+// its address ignoring case: the pair that blocks the upgrade. It runs in the
+// command's own transaction, after the account's row is locked, so the answer
+// is the one the write then acts on. This is what keeps the commands from being
+// a general rename or delete for ever after the upgrade, and from deleting an
+// unrelated account on a pasted id.
+func requireTwin(ctx context.Context, tx *sql.Tx, id uuid.UUID) error {
+	var twin bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM users u JOIN users o ON lower(o.email) = lower(u.email) AND o.id <> u.id
+		WHERE u.id = $1 AND u.deleted_at IS NULL AND o.deleted_at IS NULL)`, id).Scan(&twin)
+	if err != nil {
+		return fmt.Errorf("checking that the account is one of a pair: %w", err)
+	}
+	if !twin {
+		return fmt.Errorf("account %s is not one of a pair that blocks the upgrade; nothing to do", id)
+	}
+	return nil
 }
 
 func readShape(ctx context.Context, tx *sql.Tx) (shape, error) {
@@ -253,6 +278,9 @@ func renameTwin(ctx context.Context, db *sql.DB, id uuid.UUID, address string, c
 		if deleted {
 			return nil, fmt.Errorf("account %s is deleted: the upgrade retires its address by itself, so there is nothing to rename", id)
 		}
+		if err := requireTwin(ctx, tx, id); err != nil {
+			return nil, err
+		}
 		var holder uuid.UUID
 		var holderDeleted bool
 		err = tx.QueryRowContext(ctx, `SELECT id, deleted_at IS NOT NULL FROM users WHERE lower(email) = lower($1) LIMIT 1`, addr).
@@ -329,9 +357,11 @@ func retireTwin(ctx context.Context, db *sql.DB, id uuid.UUID, confirm bool, out
 		}
 		rows.Close()
 
-		var deleted, service bool
+		var deleted, service, enabledAdmin bool
+		var address, name string
 		err = tx.QueryRowContext(ctx, `SELECT deleted_at IS NOT NULL, `+s.column("users", "service_account", "false")+
-			` FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&deleted, &service)
+			`, role = 'admin' AND NOT disabled, email, display_name FROM users WHERE id = $1 FOR UPDATE`, id).
+			Scan(&deleted, &service, &enabledAdmin, &address, &name)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, fmt.Errorf("no account with the id %s", id)
 		}
@@ -343,8 +373,15 @@ func retireTwin(ctx context.Context, db *sql.DB, id uuid.UUID, confirm bool, out
 			return nil, fmt.Errorf("account %s is already deleted: the upgrade retires its address by itself", id)
 		case service:
 			return nil, fmt.Errorf("account %s is the service account of an OAuth client: delete the client instead, in the web app", id)
-		case others == 0:
+		}
+		if err := requireTwin(ctx, tx, id); err != nil {
+			return nil, err
+		}
+		switch {
+		case others == 0 && enabledAdmin:
 			return nil, fmt.Errorf("account %s: this is the only administrator, so it cannot be deleted", id)
+		case others == 0:
+			return nil, fmt.Errorf("account %s: there is no enabled administrator, so no account can be deleted; enable one first", id)
 		}
 
 		set := "deleted_at = now(), updated_at = now()"
@@ -456,7 +493,7 @@ func retireTwin(ctx context.Context, db *sql.DB, id uuid.UUID, confirm bool, out
 			}
 		}
 		return []string{
-			fmt.Sprintf("delete account %s (the row, its tickets and its history stay)", id),
+			fmt.Sprintf("delete account %s, %s (%s); the row, its tickets and its history stay", id, address, name),
 			fmt.Sprintf("end %d session(s), delete %d API key(s) and %d MCP connection(s)", sessions, keys, conns),
 			fmt.Sprintf("return %d open ticket(s) to the queue and drop its follow of %d of them", len(tickets), follows),
 			"migration 000090 then retires its address",
