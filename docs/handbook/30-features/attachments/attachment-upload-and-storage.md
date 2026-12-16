@@ -56,6 +56,8 @@ lookup ([[attachment-reputation]]). Downloads and their headers
 ([[attachment-download-only]]). The guest link and its token ([[guest-access]]).
 Table definitions ([[data-attachments]]).
 
+See also [[copy-reach]] for what a copy recipient sees at each copy reach.
+
 ## Concepts
 
 - **Upload**: one multipart request with one file in the field `file`. See [[glossary#Attachment]].

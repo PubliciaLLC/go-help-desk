@@ -39,6 +39,8 @@ the log line ([[mcp-server]]); the ticket rules behind each tool (the chapters l
 tool); MCP connection tokens ([[mcp-connections]]); the parity tests that compare a tool with its
 twin ([[parity-matrix]]).
 
+See also [[idempotency-key]] for the Idempotency-Key header on ticket create and reply; [[custom-field-rules]] for the staff-only, locked-once-resolved and required-to-resolve field rules.
+
 ## Concepts
 
 - **Tool**: one named operation, registered with an input schema that forbids undeclared arguments. (src: backend/internal/mcp/server.go#newTool)

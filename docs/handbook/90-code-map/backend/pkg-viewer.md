@@ -28,6 +28,8 @@ The package defines the `Viewer`: the one value that describes who is making a r
 
 **Spec:** `DESIGN.md`, section "One rule per question: the viewer layer (1.3.0)". DESIGN.md wins on conflict.
 
+See also [[copy-reach]] for what a copy recipient sees at each copy reach.
+
 ## Imports
 
 - Allowed: `internal/domain/catalogue` (for `catalogue.Levels` and `catalogue.Who`), `internal/domain/user` (for `user.Role`), `github.com/google/uuid`.

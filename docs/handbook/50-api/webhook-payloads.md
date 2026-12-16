@@ -45,6 +45,8 @@ the raw body and its per-name payload keys; the four rendered formats; what text
 Out: hook configuration, filters, retries, history and redelivery ([[webhooks]]); the outbox
 and the event model ([[events-and-outbox]]); outbound address checks ([[ssrf-and-outbound]]).
 
+See also [[webhook-message-layouts]] for the per-event message layouts of Slack, Teams and Discord webhooks.
+
 ## Concepts
 
 - **Kind**: one thing a change did (`ticket.assigned`, `ticket.reopened`). One change can carry several. (src: backend/internal/domain/notification/notification.go#EventType)

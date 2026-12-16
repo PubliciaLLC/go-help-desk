@@ -42,6 +42,8 @@ In: which events send mail and to whom; the requester and guest mail; the mail a
 
 Out: webhooks and chat payloads ([[webhooks]], [[webhook-payloads]]); the template text and editor ([[email-templates]]); the SLA alert decision ([[sla-tracking]]); the signup and password-reset flows ([[self-service-signup]], [[local-auth-and-passwords]]); the guest link lifecycle and the guest budgets ([[guest-access]], [[rate-limits]]); the rules for adding and removing copies ([[copy-recipients]]).
 
+See also [[webhook-message-layouts]] for the per-event message layouts of Slack, Teams and Discord webhooks; [[copy-reach]] for what a copy recipient sees at each copy reach.
+
 ## Concepts
 
 - **Outbox row**: one row in `notification_outbox` per channel that can carry an event (Rule 2). It holds the encoded event, not the mail.

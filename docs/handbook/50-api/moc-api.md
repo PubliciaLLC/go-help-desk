@@ -17,6 +17,7 @@ Every note below is listed in [[note-inventory]], which gives each note's status
 
 - [[api-conventions]]: Decoder rules, pagination, filters, ids, time format.
 - [[error-codes]]: The envelope and every error code: status, meaning, where raised.
+- [[login-error-codes]]: Every code the single sign-on callbacks and the SPA put in /login?error= and /login?sso_step=: which provider writes it, what it means, the order each callback decides in, and the fixed text the login page shows.
 - [[auth-methods-and-scopes]]: Cookie session, API key, OAuth client, connection token; scopes.
 - [[route-map]]: OpenAPI tag to chapter; route groups; route-to-capability table.
 - [[mcp-tools]]: Every MCP tool: arguments, persona cells, REST twin.

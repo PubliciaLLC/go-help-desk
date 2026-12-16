@@ -51,6 +51,8 @@ them. Each layer has its own note.
 In: the layers, their runners and their CI jobs; the test-first rule; what is mocked and what is not; the test database and the rule that decides skip or fail; the guards that run on pull requests, as a list.
 Out: the database harness ([[backend-integration-tests]]); the parity matrix ([[parity-harness]]); the guard scripts, the gofmt job and the shard check ([[test-guards]]); Vitest conventions ([[frontend-unit-tests]]); Playwright and the CSP suite ([[end-to-end-and-csp-tests]]). The CI jobs as a whole, including the Docker image job, are in [[ci-pipelines]].
 
+See also [[pkg-attempt]] for the attempt package that holds the counted-attempt outcome type.
+
 ## Concepts
 
 - Integration test: a Go test that runs against Postgres. See [[glossary#Parity matrix]] for the largest one.

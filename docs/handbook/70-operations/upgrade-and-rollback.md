@@ -61,6 +61,8 @@ sealing does to each secret ([[secrets-and-crypto]], [[pkg-atrest]]); the copy r
 tables migration 000079 makes ([[copy-recipients]]); the screen an upgraded administrator meets first
 ([[post-upgrade-wizard]]); the steps that cut a release ([[release-process]]).
 
+See also [[allowed-email-domains]] for the allowed email domain list and the administrator exemption; [[email-case]] for how email addresses are stored and compared ignoring case.
+
 ## Concepts
 
 - **Upgrade**: start a newer image against an existing database. The server migrates on start.

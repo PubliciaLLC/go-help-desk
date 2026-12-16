@@ -26,6 +26,8 @@ aliases: [admin package, settings package]
 
 The package is the reader and writer of the instance's settings: the key-and-value table an administrator edits. It owns the table of every setting key and three decisions for each: which kind of session may write it (a signed-in session, a session that has just proved its identity, or nobody), what the settings dump shows of it, and whether a machine credential may read it at all (`SessionRead`, true for the SAML and OIDC keys). It also gives typed readers that fail closed or open as each setting requires, and the validators that refuse a bad value at save time. Since 1.3.0 it also holds the copy-recipient (CC) switches and limits and derives the one "guest position" from the two guest switches. It does not run the sign-in flows, the reputation checks or the copy-recipient rules themselves; it supplies the settings they read. At the pinned commit the table holds 76 keys: 27 step-up, 3 server-kept and 46 session-written, with 5 write-only secrets and 10 keys that carry `SessionRead` (counted from `settingPolicy`, not copied). (src: backend/internal/domain/admin/settings.go#settingPolicy)
 
+See also [[pkg-attempt]] for the attempt package that holds the counted-attempt outcome type.
+
 ## Imports
 
 - Allowed: the standard library, `github.com/google/uuid`, four domain packages (`audit`, `auth`, `notification` and `ticket`), and `github.com/publiciallc/go-help-desk/backend/internal/antivirus`, which is an infrastructure package. The package does not import `internal/atrest`: the sealing of secret settings is in `adminstore`, and this package only names the keys and the errors. The antivirus import is a departure from the layering rule (see [[layering-and-dependencies]], rule 14).

@@ -36,6 +36,8 @@ In: the signup settings and the status route; the signup request and its single 
 
 Out: the notification outbox and the mail transport ([[notifications-and-email]], [[events-and-outbox]]); the password rules and sign-in after this ([[local-auth-and-passwords]]); the factors a new account owes ([[mfa-totp]], [[passkeys]]); the setup wizard, which shares the link-token design ([[setup-and-first-run]]); the table ([[data-identity-and-sessions#pending_registrations]]).
 
+See also [[allowed-email-domains]] for the allowed email domain list and the administrator exemption; [[email-case]] for how email addresses are stored and compared ignoring case.
+
 ## Concepts
 
 - **Pending registration**: one row per address that has asked for an account and not yet verified it. See [[glossary#Requester]] for the role the account gets.

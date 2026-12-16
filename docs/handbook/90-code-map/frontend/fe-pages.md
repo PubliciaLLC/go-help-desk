@@ -26,6 +26,8 @@ The route table itself is in `frontend/src/router.tsx`, not in this folder. This
 
 The copy-recipient pieces on these pages are the new-ticket address field (`NewTicketPage.tsx`), the "Copied on" card and the reply-composer note on the ticket page (`TicketDetailPage.tsx`), the relation picker on the requester's list (`TicketListPage.tsx`), the copy notice and the old-link redemption on the guest link page (`GuestTicketViewPage.tsx`) and the wizard step (`AfterUpgradePage.tsx`). The feature itself is in [[copy-recipients]]; the components are in [[fe-components]].
 
+See also [[login-error-codes]] for the codes carried on the login page address; [[idempotency-key]] for the Idempotency-Key header on ticket create and reply.
+
 ## Counts
 
 Recomputed by script at the pinned sha. Nothing was run.

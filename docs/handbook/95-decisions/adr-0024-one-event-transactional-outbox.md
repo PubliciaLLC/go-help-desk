@@ -36,6 +36,8 @@ aliases: [ADR-0024, one event per change, transactional outbox]
 
 A ticket change used to reach its listeners in pieces. Webhooks, requester email and staff email each decided from their own view of the change, and the outbox rows were written after the commit, on a context that could not be cancelled. A crash between the commit and the write lost the notification. The owner's goal was one event per change, carrying the whole change, delivered to every listener that matches it. (spec: DESIGN.md, section "Ticket Events: One Change, One Event"); the crash case is recorded in the transaction runner's comment (src: backend/internal/database/txrunner/txrunner.go#Runner.InTx)
 
+See also [[idempotency-key]] for the Idempotency-Key header on ticket create and reply.
+
 ## Decision
 
 A transaction that changes a ticket raises one `notification.Event` for that ticket. The event lists every kind of change that happened in it, the field-level changes (each with its from and to), and the ticket as the transaction leaves it. A change that touches two tickets produces two events. (src: backend/internal/domain/notification/changes.go#Changes.Raise) (src: backend/internal/domain/notification/notification.go#Event) (spec: DESIGN.md, section "1. One event per ticket per committed transaction")

@@ -23,6 +23,8 @@ aliases: [attachment package]
 
 The package answers four questions about the bytes of an uploaded file, and does nothing else. What the content is (`Detect`), what it hashes to (`SHA256`), whether the content contradicts the name it was uploaded under (`IsMismatch`), and how a file is wrapped in a ZIP archive before it is stored (`Wrap`). Every function is a pure function of its input. The package has no HTTP, no database and no filesystem code. The upload handler decides what to do with the answers, and the store decides where the bytes go.
 
+See also [[pkg-attempt]] for the attempt package that holds the counted-attempt outcome type.
+
 ## Imports
 
 - Allowed: the standard library, `github.com/gabriel-vasile/mimetype` (content detection) and `github.com/yeka/zip` (a ZIP writer that supports the legacy encryption method). No other module package.

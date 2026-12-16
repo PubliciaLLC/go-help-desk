@@ -42,6 +42,8 @@ In: `federation.go` (the one link rule, the recreate rule, what a known subject'
 
 Out: the SAML protocol half (assertion checks, hand-over cookie, metadata, certificates) is [[saml]]. The OIDC protocol half (PKCE, ID-token checks, the settings page) is [[oidc]]. The SAML administrator relink with a password is [[saml-admin-relink]]. The allowed-email-domain list and the administrator exemption are [[allowed-email-domains]]. What a recognised second factor does is [[sso-mfa-profiles]]. Why every address is lower case is [[email-case]]. The guard that refuses an SSO setting that locks every administrator out is [[idp-lockout-guard]].
 
+See also [[idp-outbound-fetch]] for the outbound fetch of identity-provider documents; [[login-error-codes]] for the codes carried on the login page address.
+
 ## Concepts
 
 - **Subject**: the stable key an IdP gives a person. SAML calls it the NameID and stores it in `users.saml_subject`; OIDC calls it `sub` and stores it in `users.oidc_subject`. An account with an empty subject is not bound to that provider. See [[glossary#SSO]].

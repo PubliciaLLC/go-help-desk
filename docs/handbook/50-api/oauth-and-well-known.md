@@ -53,6 +53,8 @@ consent routes `/api/v1/connect/*` and the consent page ([[mcp-connections]]); t
 ([[data-mcp-connections]]); OAuth clients and service users ([[oauth-clients-and-service-users]]);
 the rate-limit budgets ([[rate-limits]]); the error codes as a list ([[error-codes]]).
 
+See also [[login-error-codes]] for the codes carried on the login page address.
+
 ## Concepts
 
 - **Effective**: MCP connections are on. Four things must hold: the connection service is wired,

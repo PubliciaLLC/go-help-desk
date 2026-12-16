@@ -43,6 +43,8 @@ The audit log is the server's record of who changed what, when, and through whic
 In: the catalogue of action names and who writes them; how an entry is written (transactional or best effort) and how its provenance is filled; the allow-list (`audit.Redact`) and the search allow-list (`audit.SearchableKeys`); the admin-wide view (filters, search, count cap, paging, names, actor masking); who may read which entries; the requester-name mask and its own audit entry; the retention sweep; immutability; export.
 Out: the table's columns, indexes and CHECKs ([[data-audit]]); the per-ticket feed's follow and diff gates in detail ([[followers-and-activity]]); what each feature's entry means in its own terms ([[ticket-lifecycle]], [[copy-recipients]] (the four `cc_` entries), [[custom-fields]], [[groups-and-scope]] and [[cti-classification]] (the archive, restore and delete entries), [[local-auth-and-passwords]] (`login_throttled`), [[mcp-connections]], [[api-keys]], [[oauth-clients-and-service-users]], [[webhooks]], [[users-and-user-management]], [[email-templates]], [[branding-and-site-icon]], [[saml]]); the console commands ([[cli-subcommands]]).
 
+See also [[custom-field-rules]] for the staff-only, locked-once-resolved and required-to-resolve field rules.
+
 ## Concepts
 
 - **Audit entry**: one row of `audit_log`, one action by one actor on one entity. [[glossary#Audit entry]].

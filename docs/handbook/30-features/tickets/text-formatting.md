@@ -49,6 +49,8 @@ In: the stored `format` on descriptions and replies, the REST, guest and MCP def
 
 Out: how a ticket is created ([[ticket-submission-by-role]]); reply rules and reopen ([[ticket-lifecycle]]); the content security policy and the other XSS controls ([[xss-and-content]], [[headers-and-csp]]); the search excerpt beyond what it shows here ([[ticket-search]]); how chat and webhook messages are built ([[notifications-and-email]]); the Markdown editor's own behaviour, beyond the allow list it is built to match ([[ui-components]]).
 
+See also [[webhook-message-layouts]] for the per-event message layouts of Slack, Teams and Discord webhooks.
+
 ## Concepts
 
 - **Format.** `plain` or `markdown`, stored on each description and reply. It is never guessed from the text (src: backend/internal/domain/ticket/ticket.go#ParseTextFormat).

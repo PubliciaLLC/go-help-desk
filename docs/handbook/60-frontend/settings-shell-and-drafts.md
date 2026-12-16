@@ -60,6 +60,8 @@ The System settings are split across nine pages, each at its own address. Eight 
 In: the nine settings pages and their shell, the tab bar, the settings draft hook, the patch builder, the write-only secrets, the step-up lock, the save warning, the leave guard, the shared controls in `primitives.tsx`, the guest position radio group (`GuestPositionGroup`, `guestPosition.ts`), the Tickets and Submissions sections' copy-recipient and upload controls, and the switch-off dialog (`ConnectionsSwitchOff.tsx`).
 Out: the other sections that draw each setting's controls (`pages/admin/settings/sections/*`, see [[fe-pages-admin]]); the settings' meaning and defaults ([[settings-keys]]); the server's policy table, which decides which keys need a fresh proof ([[fresh-proof-reauth]]); the routes ([[routing-and-guards]]); what a connection to an AI assistant is ([[mcp-connections]]).
 
+See also [[admin-hubs]] for the admin hub links and tab bar.
+
 ## Concepts
 
 - **Settings dump**: the object `GET /admin/settings` returns. It holds the value of every setting that is set and that the table says to show (an unset setting is absent from it; the three server-kept keys and a stray row are never in it), and a `<key>_set` entry for each of the five write-only secrets, set or not. For a machine credential the single sign-on rows are left out (rule 33). (test: backend/internal/server/handler_admin_settings_policy_test.go#TestSettingsDump_IsAnAllowList)

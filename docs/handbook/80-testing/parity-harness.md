@@ -50,6 +50,8 @@ in [[capability-table]], [[parity-matrix]] and [[adr-0016-parity-matrix-contract
 In: the caller table, the copy callers and the environment the harness builds; the profiles; the runner and its savepoints; the classifier and the key extractor; the golden files and how they are written and read; the guards that read the table; the MCP half and the twin comparison.
 Out: the table itself ([[capability-table]]); the route policy ([[request-lifecycle]]); the database helpers the harness uses ([[backend-integration-tests]]).
 
+See also [[webhook-message-layouts]] for the per-event message layouts of Slack, Teams and Discord webhooks; [[copy-reach]] for what a copy recipient sees at each copy reach; [[custom-field-rules]] for the staff-only, locked-once-resolved and required-to-resolve field rules.
+
 ## Concepts
 
 - Caller: one column of the matrix, a kind of credential as a persona reads it. See [[glossary#Persona]].

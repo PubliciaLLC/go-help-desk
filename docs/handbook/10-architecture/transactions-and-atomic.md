@@ -88,6 +88,8 @@ entry format and its actions ([[audit]]); the per-table schema ([[data-audit]],
 handler words an error ([[errors-and-envelope]]); the copy-recipient rules themselves
 ([[copy-recipients]]).
 
+See also [[idempotency-key]] for the Idempotency-Key header on ticket create and reply.
+
 ## Concepts
 
 - **Composite write**: one service operation that writes several rows (ticket, status

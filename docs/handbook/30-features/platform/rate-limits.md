@@ -53,6 +53,8 @@ outbound budget ([[attachment-reputation]]); the MCP connection pending-request 
 what a copy recipient is and every other rule of adding one ([[copy-recipients]]); what the sign-in
 audit entry means ([[audit]], [[local-auth-and-passwords]]).
 
+See also [[pkg-attempt]] for the attempt package that holds the counted-attempt outcome type; [[idempotency-key]] for the Idempotency-Key header on ticket create and reply; [[copy-reach]] for what a copy recipient sees at each copy reach.
+
 ## Concepts
 
 - **Limiter**: a `ratelimit.Limiter` with a name, a budget (`limit`) and a window length. The name is the first part of every store key, so two limiters never share a count. (src: backend/internal/ratelimit/ratelimit.go#Limiter)

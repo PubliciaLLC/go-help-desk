@@ -30,6 +30,8 @@ aliases: [ADR-0017, route policy table]
 
 The router admits a machine credential, an API key or an OAuth client, to a route unless that route carries `DenyMachineCredentials`. The middleware is added route by route. Before 1.3.0 some routes predated the rule and still accepted an API key. (spec: DESIGN.md, section "Routes: one table of who may call what")
 
+See also [[webhook-message-layouts]] for the per-event message layouts of Slack, Teams and Discord webhooks.
+
 ## Decision
 
 The runtime default stays as it is: a route admits a machine credential unless it carries `DenyMachineCredentials`. (src: backend/internal/middleware/auth.go#DenyMachineCredentials) Inverting the default was rejected, because it would touch every route group. (spec: DESIGN.md, section "Routes: one table of who may call what")

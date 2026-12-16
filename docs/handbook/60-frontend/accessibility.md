@@ -67,6 +67,8 @@ The page's accessibility is checked in five ways: by unit tests of the colour to
 In: the automated audits (axe in the browser, axe in unit tests, the contrast test, the colour guard, the lint bans), the controls' keyboard and screen-reader behaviour as the code writes it (including the copy-recipient controls), the page language, viewport and title, and the touch sizes.
 Out: the layout at phone size ([[small-screens]]); the theme's behaviour and the no-flash script ([[theme-and-no-flash]]); the ticket text's renderer ([[markdown-pipeline]]); what copy recipients are and what they may do ([[copy-recipients]]); the guest link's rules ([[guest-access]]).
 
+See also [[admin-hubs]] for the admin hub links and tab bar.
+
 ## Concepts
 
 - **axe**: an automated accessibility rule engine. The browser audit runs it through `@axe-core/playwright` (version range `^4.10.2`); component unit tests call `axe.run` from `axe-core` (`^4.14.1`). Both are dev dependencies. (src: frontend/package.json:57) (src: frontend/package.json:70) See [[glossary]].

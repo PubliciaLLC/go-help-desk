@@ -48,6 +48,8 @@ A group is a named pool of staff. A staff member can belong to many groups. What
 In: groups and their names; membership; group scope rows as data; the archive and the delete of a group; the staff scope a request loads; `ticket_scope_enforced` and the visibility rule it switches on; the group filter; the queues and the Available queue; who may read the admin-wide audit view.
 Out: attaching a group to a category or type, and routing ([[cti-linked-groups]]); the tree ([[cti-classification]]); how a single ticket's status moves ([[ticket-lifecycle]]); the list filters and search as a whole ([[ticket-list-views-and-filters]], [[ticket-search]]); the viewer as a type and its capability cells ([[viewer-layer]], [[capability-table]]); a copy recipient's rights ([[copy-recipients]]); the audit view itself ([[audit]]).
 
+See also [[copy-reach]] for what a copy recipient sees at each copy reach.
+
 ## Concepts
 
 - [[glossary#Group scope]]: one row of `group_scopes`.

@@ -47,6 +47,8 @@ Every HTTP request the process accepts enters one root `ServeMux` and is handed 
 In: the root mux; the exact middleware order of the `/api/` chain, the `/mcp` chain, the OAuth router and the SPA handler; what each authenticator and gate does and answers, including what each does when its own lookup fails; how a handler reaches a service, a transaction and the outbox; the error envelope as the client sees it and its exceptions.
 Out: TLS (the process has none; see [[system-context]]); each route and its capability cell ([[route-map]], [[capability-table]]); the viewer's rules ([[viewer-layer]]); transactions in depth ([[transactions-and-atomic]]); events and the outbox worker ([[events-and-outbox]]); every error code ([[error-codes]], [[errors-and-envelope]]); the request policy as a security control ([[request-policy]]); the headers and CSP ([[headers-and-csp]]); rate limits ([[rate-limits]]); copy recipients, which this note meets only where the request path reshapes the viewer ([[copy-recipients]]); the guest link ([[guest-access]]).
 
+See also [[idempotency-key]] for the Idempotency-Key header on ticket create and reply.
+
 ## Concepts
 
 - [[glossary#Trusted proxies]]: whose `X-Forwarded-For` decides the client address.

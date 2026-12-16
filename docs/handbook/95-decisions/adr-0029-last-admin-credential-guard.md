@@ -64,6 +64,8 @@ DESIGN acknowledges password-less local accounts and says the forgot-password fl
 
 A password-less administrator can be recovered by the console `unlock` command (which sets a generated password), by another administrator's password reset, or by a federated sign-in that still works. If the last sign-in-capable administrator is removed by a guarded statement, nothing in the guard stops it, and the instance can be left with no one who can sign in. The console `reset-factors` command does not set a password. (src: backend/cmd/server/resetfactors.go#resetFactors)
 
+See also [[allowed-email-domains]] for the allowed email domain list and the administrator exemption.
+
 ## Decision
 
 The last-administrator guard refuses to remove the last active administrator (`role = 'admin'`, live, not disabled) by disabling, deleting or demoting. It decides this in the same statement that writes. It deliberately does not refuse removals of credentials, and it does not check that the remaining administrators can sign in. CLAUDE.md records that choice as correct only while a password is always a way in. (doc: .claude/CLAUDE.md, section "Recorded architecture decisions")

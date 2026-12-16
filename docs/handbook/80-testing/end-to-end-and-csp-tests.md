@@ -42,6 +42,8 @@ works under it. CI runs the first suite. It does not run the second. This note c
 In: the two Playwright configurations; the web server each one starts; the mock helpers in `frontend/e2e/mock.ts`; every spec file and what it covers, including the copy-recipients spec (the copy feature itself is in [[copy-recipients]]) and the passkey click spec; the CSP server; the skips and the projects; how CI runs the first suite.
 Out: Vitest ([[frontend-unit-tests]]); the Content-Security-Policy itself ([[headers-and-csp]]); the CI job list ([[ci-pipelines]]); the passkey feature ([[passkeys]]); the phone-width rules the layout specs check ([[small-screens]]); the accessibility rules ([[accessibility]]).
 
+See also [[admin-hubs]] for the admin hub links and tab bar.
+
 ## Concepts
 
 - Production build served by `vite preview`: the bundle that ships, served on a port the test chooses. See Rule 4.

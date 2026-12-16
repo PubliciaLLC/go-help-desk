@@ -19,6 +19,7 @@ Every note below is listed in [[note-inventory]], which gives each note's status
 
 - [[pkg-admin]]: backend/internal/domain/admin
 - [[pkg-attachment]]: backend/internal/domain/attachment
+- [[pkg-attempt]]: backend/internal/domain/attempt
 - [[pkg-audit]]: backend/internal/domain/audit
 - [[pkg-auth]]: backend/internal/domain/auth
 - [[pkg-cannedresponse]]: backend/internal/domain/cannedresponse

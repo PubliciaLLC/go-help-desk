@@ -45,6 +45,8 @@ rules ([[mfa-totp]], [[passkeys]], [[local-auth-and-passwords]]); SSO sign-in in
 general ([[oidc]], [[saml]]); the settings that are step-up keys ([[settings-keys]],
 [[adr-0019-settings-one-table]]); webhook edits ([[webhooks]]).
 
+See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID; [[sso-mfa-profiles]] for how single sign-on authentication claims are read as a second factor.
+
 ## Concepts
 
 - [[glossary#Fresh proof]]: `ProvedAt` no older than 15 minutes.

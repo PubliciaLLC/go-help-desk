@@ -33,6 +33,8 @@ Before 1.3.0, a failed read of `ticket_scope_enforced` read as off, so staff saw
 
 The specification adds that "refused" is the value an unfilled capability cell has, so a forgotten cell refuses. (spec: DESIGN.md, section "The capability table and the parity matrix (1.3.0)") The redirect allow-list fails closed. (spec: DESIGN.md, section "Redirect URIs")
 
+See also [[copy-reach]] for what a copy recipient sees at each copy reach.
+
 ## Decision
 
 Where the code meets a value it does not know, or a read it cannot complete, the answer is the narrowest one. The rules are:

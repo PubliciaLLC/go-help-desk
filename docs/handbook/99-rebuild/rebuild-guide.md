@@ -44,6 +44,8 @@ Out: the rules of each feature (its chapter in [[moc-features]]); the tests name
 
 The target is the product at the verified commit, version `1.3.0` (src: backend/internal/version/version.go#Version). Work that is not merged at that commit is not part of the target.
 
+See also [[email-case]] for how email addresses are stored and compared ignoring case.
+
 ## Concepts
 
 - Milestone: a set of notes, a set of things to build, and a gate. A milestone is a slice of

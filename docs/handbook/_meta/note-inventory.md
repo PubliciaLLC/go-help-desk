@@ -255,3 +255,16 @@ Review records are not kept in the repository; the pull request body holds them 
 | rebuild-guide | 99-rebuild | moc-rebuild | L1 | Opus | note | draft |
 | rebuild-acceptance | 99-rebuild | moc-rebuild | L1 | Opus | note | draft |
 | adr-0031-secrets-sealed-under-session-secret | 95-decisions | moc-decisions | WP9 | Haiku | adr | draft |
+| sso-shared-signin | 30-features/identity | moc-features | WP-new | Sonnet | chapter | draft |
+| saml-admin-relink | 30-features/identity | moc-features | WP-new | Sonnet | chapter | draft |
+| allowed-email-domains | 30-features/identity | moc-features | WP-new | Sonnet | chapter | draft |
+| sso-mfa-profiles | 30-features/identity | moc-features | WP-new | Sonnet | chapter | draft |
+| email-case | 20-data-model | moc-data-model | WP-new | Sonnet | note | draft |
+| idempotency-key | 30-features/tickets | moc-features | WP-new | Sonnet | chapter | draft |
+| copy-reach | 30-features/tickets | moc-features | WP-new | Sonnet | chapter | draft |
+| custom-field-rules | 30-features/fields | moc-features | WP-new | Sonnet | chapter | draft |
+| webhook-message-layouts | 30-features/messaging | moc-features | WP-new | Sonnet | chapter | draft |
+| admin-hubs | 60-frontend | moc-frontend | WP-new | Sonnet | note | draft |
+| idp-outbound-fetch | 40-security | moc-security | WP-new | Sonnet | note | draft |
+| login-error-codes | 50-api | moc-api | WP-new | Sonnet | note | draft |
+| pkg-attempt | 90-code-map/backend | moc-code-map | WP-new | Sonnet | package | draft |

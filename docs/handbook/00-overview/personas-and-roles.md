@@ -57,6 +57,8 @@ verified ([[authn-overview]]); group scope rules in detail ([[groups-and-scope]]
 field-by-field requester view ([[requester-view-and-visibility]]); the copy-recipient feature
 itself ([[copy-recipients]]); the guest link ([[guest-access]]).
 
+See also [[copy-reach]] for what a copy recipient sees at each copy reach.
+
 ## Concepts
 
 Three different words describe a caller. They are not synonyms.

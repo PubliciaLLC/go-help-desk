@@ -36,6 +36,8 @@ runner (golang-migrate) and the test-suite checksum guard.
 Out: the column-level schema of each table (the `data-*` notes), how to write a new migration
 step by step ([[schema-changes]]), the upgrade procedure ([[upgrade-and-rollback]]).
 
+See also [[allowed-email-domains]] for the allowed email domain list and the administrator exemption; [[email-case]] for how email addresses are stored and compared ignoring case; [[idempotency-key]] for the Idempotency-Key header on ticket create and reply; [[custom-field-rules]] for the staff-only, locked-once-resolved and required-to-resolve field rules.
+
 ## Concepts
 
 - [[glossary#Migration]]: a numbered pair of SQL files, `NNNNNN_name.up.sql` and

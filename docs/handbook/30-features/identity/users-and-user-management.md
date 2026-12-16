@@ -36,6 +36,8 @@ In: the three roles and what the role does to access; the admin user routes and 
 
 Out: the sign-in methods ([[local-auth-and-passwords]], [[mfa-totp]], [[passkeys]], [[saml]], [[oidc]]); the guard on SSO settings ([[idp-lockout-guard]]); API keys ([[api-keys]]); OAuth clients and service users ([[oauth-clients-and-service-users]]); MCP connections ([[mcp-connections]]); groups and scope ([[groups-and-scope]]); copy rows and their tiers ([[copy-recipients]]); the step-up rule itself ([[fresh-proof-reauth]]); who may call each route ([[capability-table]]).
 
+See also [[sso-shared-signin]] for the account-link rule, refusal codes and re-authentication check that SAML and OIDC share; [[allowed-email-domains]] for the allowed email domain list and the administrator exemption; [[email-case]] for how email addresses are stored and compared ignoring case.
+
 ## Concepts
 
 - **Admin, staff, user**: the three roles. See [[glossary#Role]], [[glossary#Administrator]], [[glossary#Staff]] and [[glossary#Requester]]. A requester is a `user`-role account.

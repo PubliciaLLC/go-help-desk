@@ -32,6 +32,8 @@ It is the largest package in the backend. At the pinned sha it has 81 non-test G
 
 This note does not restate each handler. The feature chapters own the routes ([[ticket-lifecycle]], [[users-and-user-management]] and so on), and the REST contract is in [[error-codes]] and the OpenAPI file.
 
+See also [[pkg-attempt]] for the attempt package that holds the counted-attempt outcome type.
+
 ## Imports
 
 - Used, per `go list` at the pinned sha: `internal/antivirus`, `internal/apierr`, `internal/config`, `internal/database` (for `StorableText`), `internal/database/atreststore`, `authstore`, `setupstore`, `ticketstore` and `userstore`, 25 `internal/domain/*` packages (`admin`, `attachment`, `audit`, `auth`, `cannedresponse`, `capability`, `catalogue`, `category`, `connection`, `customfield`, `dashboard`, `emailtemplate`, `group`, `notification`, `passwordreset`, `plugin`, `registration`, `report`, `siteicon`, `sla`, `tag`, `ticket`, `user`, `viewer` and `webauthn`), `internal/middleware`, `internal/ratelimit`, `internal/reputation`, `internal/safehttp`, `internal/server/notify`, `internal/ui`, `internal/updatecheck`, `internal/version`, and outside the module `chi` (and `chi/middleware`), `google/uuid`, `gorilla/sessions`, `crewjam/saml`, `go-qrcode`, `golang.org/x/image/bmp`, `golang.org/x/net/publicsuffix` and `golang.org/x/sync/singleflight`. The package does not import `internal/mcp`.

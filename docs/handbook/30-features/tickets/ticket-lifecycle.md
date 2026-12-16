@@ -69,6 +69,8 @@ mechanics ([[guest-access]]); the outbox ([[events-and-outbox]]); priority and
 classification changes other than the reopen bump ([[ticket-model-and-statuses]],
 [[cti-classification]]).
 
+See also [[idempotency-key]] for the Idempotency-Key header on ticket create and reply; [[custom-field-rules]] for the staff-only, locked-once-resolved and required-to-resolve field rules.
+
 ## Concepts
 
 - **System statuses**: New, Resolved and Closed, found by name at start-up and cached by id

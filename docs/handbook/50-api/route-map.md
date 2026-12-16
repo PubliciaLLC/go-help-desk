@@ -54,6 +54,8 @@ table's cells and gates ([[capability-table]]); what the parity tests assert
 ([[parity-matrix]]); the error codes ([[error-codes]]); the OAuth endpoints in detail
 ([[oauth-and-well-known]]); the MCP tools ([[mcp-tools]]).
 
+See also [[sso-shared-signin]] for the account-link rule, refusal codes and re-authentication check that SAML and OIDC share; [[saml-admin-relink]] for the administrator relink of a new SAML NameID; [[allowed-email-domains]] for the allowed email domain list and the administrator exemption; [[webhook-message-layouts]] for the per-event message layouts of Slack, Teams and Discord webhooks; [[login-error-codes]] for the codes carried on the login page address; [[idempotency-key]] for the Idempotency-Key header on ticket create and reply.
+
 ## Concepts
 
 - **Route key**: `METHOD /path`, with chi's parameter names and no trailing slash, for example

@@ -118,6 +118,8 @@ schema or the status tables hold the state; the full rule set is in [[ticket-lif
 Out: the other groups' tables, the search indexes as a whole ([[search-and-indexes]]), the
 order of migrations ([[migration-history]]) and the foreign-key catalogue ([[erd-overview]]).
 
+See also [[idempotency-key]] for the Idempotency-Key header on ticket create and reply.
+
 ## Concepts
 
 - **Ticket**: one request for help. Its row is `tickets`. Its id is a uuid; its human number is

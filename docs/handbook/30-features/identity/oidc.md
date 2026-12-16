@@ -34,6 +34,8 @@ In: the OIDC settings and their save rules; discovery and the provider object; t
 
 Out: the SAML path ([[saml]]); the password path and its refusal of a SAML-only account, which answers as a wrong password ([[local-auth-and-passwords]]); the sessions this path writes and the pre-login session lifetime ([[sessions-and-jwt]]); the guard that stops an orphaning save ([[idp-lockout-guard]]); account lifecycle and role rules ([[users-and-user-management]]); passkeys required for a role ([[passkey-required-roles]]); what a converted copy row becomes ([[copy-recipients]]).
 
+See also [[sso-shared-signin]] for the account-link rule, refusal codes and re-authentication check that SAML and OIDC share; [[allowed-email-domains]] for the allowed email domain list and the administrator exemption; [[sso-mfa-profiles]] for how single sign-on authentication claims are read as a second factor; [[email-case]] for how email addresses are stored and compared ignoring case; [[idp-outbound-fetch]] for the outbound fetch of identity-provider documents; [[login-error-codes]] for the codes carried on the login page address.
+
 ## Concepts
 
 - **Issuer**: the provider's base URL. Discovery reads its metadata from it.

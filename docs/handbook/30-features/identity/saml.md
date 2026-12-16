@@ -45,6 +45,8 @@ In: the SAML settings and their save rules; the SP certificate and key; the meta
 
 Out: the shared session rules ([[sessions-and-jwt]]); the password path and its refusal of a SAML-only account, which answers as a wrong password ([[local-auth-and-passwords]]); the OIDC path ([[oidc]]); the SSO settings guard that refuses an orphaning change ([[idp-lockout-guard]]); the account lifecycle ([[users-and-user-management]]); the conversion of copy rows a sign-in triggers ([[copy-recipients]]); the `allowed_email_domains` list as a setting ([[settings-keys#allowed_email_domains]]); fresh proof for credential actions ([[fresh-proof-reauth]]); passkeys required for a role ([[passkey-required-roles]]). Who may call each route is the capability table's job ([[capability-table]]).
 
+See also [[sso-shared-signin]] for the account-link rule, refusal codes and re-authentication check that SAML and OIDC share; [[saml-admin-relink]] for the administrator relink of a new SAML NameID; [[allowed-email-domains]] for the allowed email domain list and the administrator exemption; [[sso-mfa-profiles]] for how single sign-on authentication claims are read as a second factor; [[email-case]] for how email addresses are stored and compared ignoring case; [[idp-outbound-fetch]] for the outbound fetch of identity-provider documents; [[login-error-codes]] for the codes carried on the login page address.
+
 ## Concepts
 
 - **Service provider (SP)**: this instance. Its entity ID is its SP metadata URL. See [[glossary#SAML]] and [[glossary#SSO]].

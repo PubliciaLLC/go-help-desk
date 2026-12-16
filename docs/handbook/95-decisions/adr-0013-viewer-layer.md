@@ -33,6 +33,8 @@ Before 1.3.0, ticket visibility already had one rule: `CanViewTicket` and `Ticke
 
 The owner's principle is that an API key, an OAuth client or token, an MCP call or a script acting for a person never sees or does more than that person's own web session could. A scope may narrow a credential below its owner. Nothing widens it. (spec: DESIGN.md, section "One rule per question: the viewer layer (1.3.0)")
 
+See also [[copy-reach]] for what a copy recipient sees at each copy reach.
+
 ## Decision
 
 Each request has one `viewer.Viewer` value. It records who is asking: the kind of caller, the account, the guest ticket a guest token opens (and the copy row, when the token is a copy recipient's own link), the catalogue levels, the staff scope, the door the request came through, the credential, the copy party when the request reaches its ticket as a copy recipient, and the two copy switches as they were when the viewer was built. (src: backend/internal/domain/viewer/viewer.go#Viewer)

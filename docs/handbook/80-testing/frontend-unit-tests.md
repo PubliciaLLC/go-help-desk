@@ -44,6 +44,8 @@ archive). The browser tests are in [[end-to-end-and-csp-tests]].
 In: the Vitest configuration; the setup file; the shared render helpers and the fixture; the mocking conventions the tests use; the layout and counts of the test files; the guard-style tests; how the suite runs locally and in CI; which test files cover the 1.3.0 screens.
 Out: browser tests ([[end-to-end-and-csp-tests]]); the frontend's code map ([[frontend-architecture]]); the colour tokens themselves ([[theme-and-no-flash]]); the CI jobs in full ([[ci-pipelines]]); the PR guard that asks for tests ([[test-guards]]).
 
+See also [[admin-hubs]] for the admin hub links and tab bar.
+
 ## Concepts
 
 - jsdom: a DOM implementation in Node. It has no layout and no CSS engine, and it has no `matchMedia` and no `Worker`. Layout and the Web Worker are tested in the browser suite instead.

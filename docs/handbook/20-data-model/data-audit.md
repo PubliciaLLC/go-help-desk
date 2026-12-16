@@ -135,6 +135,8 @@ opt-in retention sweep (see Rules). (src: backend/queries/audit.sql:1)
   - The `reset-factors` command's `mfa_reset` entry. (src: backend/cmd/server/resetfactors.go#resetFactors)
 - **Used by**: [[audit]] (the admin view and the ticket feed), [[data-tickets]], [[data-credentials]], [[data-mcp-connections]], [[data-identity-and-sessions]], [[data-instance-and-misc]] (the settings and site-icon writes), [[branding-and-site-icon]], [[settings]], [[copy-recipients]].
 
+See also [[allowed-email-domains]] for the allowed email domain list and the administrator exemption; [[email-case]] for how email addresses are stored and compared ignoring case.
+
 ## Rules
 
 Numbered so other notes can cite them. The first group is enforced by the database. The second is

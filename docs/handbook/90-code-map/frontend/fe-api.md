@@ -23,6 +23,8 @@ This folder holds the browser's typed calls to the REST API. It has 17 modules b
 
 The folder is not the only door to the API. Two places outside it call the shared instance directly for `GET /groups` (operationId `listGroupsForAssignment`): the function `listGroupsShared` in `frontend/src/pages/TicketDetailPage.tsx` and the query in `frontend/src/lib/useFilterLookups.ts` (src: frontend/src/pages/TicketDetailPage.tsx#listGroupsShared) (src: frontend/src/lib/useFilterLookups.ts#useFilterLookups). The rest of this note covers `frontend/src/api` only. The client's rules from the page's side are in [[api-client-and-data]]; the copy-recipient calls are described with their feature in [[copy-recipients]].
 
+See also [[webhook-message-layouts]] for the per-event message layouts of Slack, Teams and Discord webhooks; [[idempotency-key]] for the Idempotency-Key header on ticket create and reply; [[custom-field-rules]] for the staff-only, locked-once-resolved and required-to-resolve field rules.
+
 ## Imports
 
 Measured by a search of the imports of every file in the folder, tests included for the forbidden list:

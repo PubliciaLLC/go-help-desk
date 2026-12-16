@@ -35,6 +35,8 @@ In: `idpClient` and `cappedTransport`; the https rule for a metadata URL and an 
 
 Out: the sign-in flows themselves ([[saml]], [[oidc]]); the lockout guard on a save ([[idp-lockout-guard]]); address guarding of webhooks and the other outbound clients ([[ssrf-and-outbound]]); the full error-code catalogue ([[error-codes]]); the one-time handover and single-use assertion rules of SAML ([[saml]]).
 
+See also [[login-error-codes]] for the codes carried on the login page address.
+
 ## Concepts
 
 - **IdP document**: SAML metadata, OIDC discovery, OIDC key set or OIDC token response.

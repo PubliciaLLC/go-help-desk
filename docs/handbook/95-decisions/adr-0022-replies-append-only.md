@@ -33,6 +33,8 @@ aliases: [ADR-0022, append-only replies]
 
 A reply is what the requester and staff said to each other, and the ticket history is read as a record of it. If a reply could be edited, the person who reads the thread later could not tell what was said when. DESIGN records the rule in the Tickets section, under the reply and thread bullet, and points to #468 as the decision. (spec: DESIGN.md, section "Tickets (v1)")
 
+See also [[idempotency-key]] for the Idempotency-Key header on ticket create and reply.
+
 ## Decision
 
 A reply cannot be edited or deleted by anyone, the administrator included. A correction is a new reply. The reply store exposes only `CreateReply` and `ListReplies`, and the router has only `POST` and `GET` on `/tickets/{id}/replies`, plus `POST` on the guest route. (src: backend/internal/domain/ticket/store.go#Store) (src: backend/internal/server/routes.go#Server.ticketRouter) (src: backend/internal/server/routes.go#Server.guestRouter)

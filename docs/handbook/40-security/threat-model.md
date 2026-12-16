@@ -80,6 +80,8 @@ Out, and where it lives: each way in ([[authn-overview]]); the request policy in
 ([[xss-and-content]]); outbound requests ([[ssrf-and-outbound]]); secrets and hashing
 ([[secrets-and-crypto]]); risks taken on purpose ([[accepted-risks]]).
 
+See also [[idp-outbound-fetch]] for the outbound fetch of identity-provider documents.
+
 ## Concepts
 
 - **Viewer**: who is asking, built once per request. [[glossary#Viewer]].

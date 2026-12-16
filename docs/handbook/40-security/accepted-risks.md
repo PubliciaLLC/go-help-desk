@@ -66,6 +66,8 @@ In: risks a source explicitly accepts, with their reason and their ADR.
 Out: defects not yet fixed (those follow `SECURITY.md` and are never written here); threats the
 model answers ([[threat-model]]); product non-goals that carry no risk ([[product-and-scope]]).
 
+See also [[idempotency-key]] for the Idempotency-Key header on ticket create and reply.
+
 ## Concepts
 
 - **Accepted risk**: a weakness a source names and decides to keep, with a reason. It differs from a non-goal (something not built) and from a defect (something wrong).

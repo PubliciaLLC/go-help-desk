@@ -45,6 +45,8 @@ The dashboard is the page a signed-in person lands on (`/dashboard`). Above the 
 In: `GET /api/v1/dashboard` (queue cells, attention list, trend), the `tz` parameter, the count query and its drift test, the trend query and its index, the dashboard page and its four new blocks, the health card's rules, the chart primitives the trend uses.
 Out: the `awaiting_reply` and `held_by` list filters and the list views, which are in [[ticket-list-views-and-filters]]. Copy recipients and their `relation` picker, which are in [[copy-recipients]]. Ticket visibility and scope enforcement, which are in [[viewer-layer]] and [[groups-and-scope]]. SLA buckets (`breached`, `at_risk`), which are in [[sla-tracking]]. The KPI reports, which reuse the trend query and the chart module, are in [[kpi-reports]]. The status cards and By Client are older parts of the page and are named here only to say they are unchanged.
 
+See also [[copy-reach]] for what a copy recipient sees at each copy reach.
+
 ## Concepts
 
 - **Queue cell**: one number on the strip. It is a key, a `ticket.Scope` and a `ticket.Filter`; its count is the length of the ticket list its link opens. See [[glossary#Queue]] and [[glossary#Scope]].

@@ -177,6 +177,8 @@ The database enforces: unique `email`, with the lower-case CHECK, so unique igno
 
 The application enforces, and the database does not: ASCII bare addresses (`user.ValidateEmail`, which also lower-cases; the database then refuses any other spelling); one account per SAML subject (`saml_subject` has no unique index; `RelinkSAMLSubjectFrom` refuses a subject another account holds); the last-administrator guard (inside the statements `DisableUserUnlessLastAdmin`, `SoftDeleteUserUnlessLastAdmin` and `SetUserRoleUnlessLastAdmin`, not as a constraint); the password length rules; the bcrypt cost; the TOTP lockout; and the rule that a session loads only while the account's epoch equals its own.
 
+See also [[sso-shared-signin]] for the account-link rule, refusal codes and re-authentication check that SAML and OIDC share; [[allowed-email-domains]] for the allowed email domain list and the administrator exemption; [[email-case]] for how email addresses are stored and compared ignoring case.
+
 ## sessions
 
 One row is one browser session. The cookie carries only the session id. The row carries the session payload, which the store encodes with `encoding/gob`. The id is the bearer credential: whoever holds it is the session (see Security notes). Rows are removed when the session ends, when it expires, or when a statement that ends the account's sessions deletes them.
