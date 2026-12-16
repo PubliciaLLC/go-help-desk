@@ -158,7 +158,7 @@
   <p><strong>The 1.3.0 image is not published yet.</strong> <code>docker/docker-compose.yml</code> names <code>ghcr.io/publiciallc/go-help-desk:1.3.0</code>, so <code>docker compose up -d</code> has nothing to pull until that image exists. Until then, build the image from source with the command in step 3. The pull command is the one to use once the image is published.</p>
 </div>
 
-<p><strong>What was tested:</strong> CI builds the image on amd64 and arm64 runners and runs it with <code>docker run</code> against a PostgreSQL container, and starts its test database with <code>docker compose</code> (<code>docker/docker-compose.test.yml</code>). CI does not start <code>docker/docker-compose.yml</code> itself. The build-from-source command in step 3 was run on arm64 while this release was prepared. The commands on this page use <code>docker compose</code>, not the old <code>docker-compose</code> binary.</p>
+<p><strong>What was tested:</strong> CI builds the image on amd64 and arm64 runners and runs it with <code>docker run</code> against a PostgreSQL container, and starts its test database with <code>docker compose</code> (<code>docker/docker-compose.test.yml</code>). CI runs the command of the Compose file's <code>attachments-init</code> service against the image, but it does not start <code>docker/docker-compose.yml</code> itself. The build-from-source command in step 3 was run on arm64 while this release was prepared. The commands on this page use <code>docker compose</code>, not the old <code>docker-compose</code> binary.</p>
 
 <div class="step">
   <div class="step-num">1</div>
@@ -178,7 +178,7 @@ cd go-help-desk/docker</code></pre>
     <p>Open <code>.env</code> and set <code>SESSION_SECRET</code>. Set <code>BASE_URL</code> as well if you will not reach the instance at <code>http://localhost:8080</code>. <code>BASE_URL</code> must be exactly what the browser's address bar shows (scheme, host and port), or sign-in and setup are refused with <code>403 origin_not_allowed</code>. Behind a reverse proxy it is the public <code>https</code> address (see <a href="#reverse-proxy">Behind a reverse proxy</a>). Generate a secure secret with <code>openssl rand -base64 32</code>.</p>
     <pre><code>BASE_URL=http://localhost:8080
 SESSION_SECRET=&lt;at-least-32-random-chars&gt;</code></pre>
-    <p><strong>Keep a copy of <code>SESSION_SECRET</code> somewhere other than the database backup.</strong> Stored secrets are sealed under it, so a restore needs the same value (see <a href="#secrets-at-rest">Secrets at rest</a>). Compose refuses to start until <code>SESSION_SECRET</code> is set. <code>JWT_SECRET</code> is optional: when it is unset, or under 32 bytes, the server generates a key once, stores it in the database and uses it. See <a href="#config-jwt">JWT signing key</a>. The example <code>SESSION_SECRET</code> in <code>.env.example</code> lets the server start, but it is reported as insecure at startup and in an administrator's warning banner until you replace it.</p>
+    <p><strong>Keep a copy of <code>SESSION_SECRET</code> somewhere other than the database backup.</strong> Stored secrets are sealed under it, so a restore needs the same value (see <a href="#secrets-at-rest">Secrets at rest</a>). Compose refuses to start while <code>SESSION_SECRET</code> is missing or empty. <code>JWT_SECRET</code> is optional: when it is unset, or under 32 bytes, the server generates a key once, stores it in the database and uses it. See <a href="#config-jwt">JWT signing key</a>. The example <code>SESSION_SECRET</code> in <code>.env.example</code> lets the server start, but it is reported as insecure at startup and in an administrator's warning banner until you replace it.</p>
   </div>
 </div>
 
@@ -257,7 +257,7 @@ ln -sfn "$(brew --prefix)/opt/docker-buildx/bin/docker-buildx" ~/.docker/cli-plu
 
 <h2 id="configuration">Configuration reference</h2>
 
-<p>Configuration is read from environment variables at startup. Variables marked <strong>required</strong> cause the server to exit with an error if unset or empty.</p>
+<p>Configuration is read from environment variables at startup. Variables marked <strong>required</strong> cause the server to exit with an error if unset. An empty <code>DATABASE_URL</code> or <code>SESSION_SECRET</code> stops it too. An empty <code>BASE_URL</code> does not: the server starts, logs a warning, and refuses every request that carries an <code>Origin</code> header, so no browser can sign in.</p>
 
 <ul>
   <li>Environment variables control infrastructure. Sign-in methods (SAML, OIDC), the second-step setting, signup, guest submission, SLA tracking and branding are managed on the pages under <em>Admin → System</em> (Authentication, Features, Guest Access and Branding) and stored in the database.</li>
@@ -285,9 +285,9 @@ ln -sfn "$(brew --prefix)/opt/docker-buildx/bin/docker-buildx" ~/.docker/cli-plu
   <li><strong>To change it to sign everyone out</strong> (after an incident, say), use the per-account controls or <code>rotate-secrets</code>, which keeps the stored secrets readable. Changing the value alone no longer works for that once a secret is stored: the server refuses to start.</li>
   <li><code>server unseal-secrets --confirm</code> writes every secret back as plaintext. It exists for rolling back to 1.2.0; see <a href="upgrading-1.3.0.html#rollback">Rolling back to 1.2.0</a>.</li>
 </ul>
-<p>Run these commands in a one-off container, with the app stopped, from the <code>docker</code> directory. For example:</p>
+<p>Run these commands in a one-off container, with the app stopped, from the <code>docker</code> directory. The image's entrypoint is already the server, so write the command name alone, without <code>/app/server</code>; <code>--no-deps</code> leaves the database as it is and starts nothing else. For example:</p>
 <pre><code>docker compose stop app
-docker compose run --rm -e SESSION_SECRET=&lt;new&gt; -e SESSION_SECRET_PREVIOUS=&lt;old&gt; app rotate-secrets --confirm
+docker compose run --rm --no-deps -e SESSION_SECRET=&lt;new&gt; -e SESSION_SECRET_PREVIOUS=&lt;old&gt; app rotate-secrets --confirm
 docker compose up -d</code></pre>
 <p>Put the new value in <code>docker/.env</code> before the last command. The commands change nothing without <code>--confirm</code>, so run each one first without it to read the report. The JWT signing key (next section) is not one of the sealed secrets.</p>
 
@@ -324,7 +324,7 @@ docker compose up -d</code></pre>
 <h3 id="config-email">Email (SMTP)</h3>
 <p>Email is sent only when <strong>both</strong> <code>SMTP_HOST</code> and <code>SMTP_FROM</code> are set. Without email, self-service signup cannot complete, and guests receive no link, so an administrator cannot turn on <em>Allow self-service signup</em> or <em>Guest submission</em> while email is off. If either was already on, it stays on and the admin panel warns. Setting only one of the two variables leaves email off, and the server log says so at startup. These variables are read at startup, so restart the server after changing them.</p>
 <p>Mail is queued in a database outbox and sent by a background worker. A failed send is tried eight times over a little more than an hour: the waits are 30 seconds, then 1, 2, 4, 8, 16 and 32 minutes. Webhooks use the same schedule.</p>
-<p>Encryption depends on the port and on whether <code>SMTP_PASSWORD</code> is set. Port 465 uses TLS from the first byte, and any other port must offer STARTTLS. With a password set, TLS is required and the send fails if the server does not offer it. Without a password, plain SMTP is allowed only to a loopback or private address (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, or IPv6 fc00::/7), and a public address needs TLS. If <code>SMTP_USER</code> is set, plain SMTP is refused even to a private address. If sends are failing, administrators see an <em>Email is not being delivered</em> banner with the latest error, and an <em>Email is not set up</em> banner while <code>SMTP_HOST</code> or <code>SMTP_FROM</code> is missing and signup or guest submission is switched on.</p>
+<p>Encryption depends on the port and on whether <code>SMTP_PASSWORD</code> is set. Port 465 uses TLS from the first byte, and on any other port the server upgrades the connection with STARTTLS whenever the SMTP server offers it. With a password set, TLS is required and the send fails if the server does not offer STARTTLS. Without a password, plain SMTP is allowed only to a loopback or private address (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, or IPv6 fc00::/7), and a public address needs TLS. If <code>SMTP_USER</code> is set, plain SMTP is refused even to a private address. If sends are failing, administrators see an <em>Email is not being delivered</em> banner with the latest error, and an <em>Email is not set up</em> banner while <code>SMTP_HOST</code> or <code>SMTP_FROM</code> is missing and signup or guest submission is switched on.</p>
 <table class="param-table">
   <thead><tr><th>Variable</th><th>Default</th><th>Description</th></tr></thead>
   <tbody>
@@ -377,9 +377,11 @@ docker compose up -d</code></pre>
 
 <p>The <code>/setup</code> form also has an unticked box, <em>Check for new releases (contacts GitHub once a week; sends nothing about your server)</em>. Leave it unticked to keep the server from contacting GitHub at all; you can change it later under <em>Admin → System → General → Updates</em>. See <a href="admin-guide.html#admin-updates">Admin Guide: Updates</a>.</p>
 
+<img src="../screenshots/15-setup.png" alt="The first-run setup form: full name, email, password and confirm password fields, a First category field set to Hardware, an unticked Check for new releases box, and a Create admin account button" width="2880" height="1800" loading="lazy" style="width:100%;height:auto;border:1px solid var(--border);border-radius:8px;" />
+
 <p>After completing the <code>/setup</code> wizard and creating your admin account, work through this checklist before inviting users:</p>
 
-<img src="../screenshots/15-setup.png" alt="The first-run setup form: full name, email, password and confirm password fields, a First category field set to Hardware, an unticked Check for new releases box, and a Create admin account button" width="2880" height="1800" loading="lazy" style="width:100%;height:auto;border:1px solid var(--border);border-radius:8px;" />
+<p>Several of these steps (creating a user, saving the SAML, OIDC or email-template settings, changing the second-step and sign-in settings, creating an API key) ask you to <em>Confirm it's you</em> when your last proof of identity is more than 15 minutes old. A proof is a password, an authenticator code, a passkey or a fresh sign-in through the identity provider. The dialog asks and then sends the action again for you. After a proof through the identity provider you return to the page and press the button again.</p>
 
 <ol>
   <li>
@@ -395,7 +397,10 @@ docker compose up -d</code></pre>
     <strong>Create or invite staff accounts.</strong> Create staff accounts from <em>Admin → People → Users</em>, or turn on <em>Allow self-service signup</em> (off by default, and it needs email) and promote the people who register. See <a href="admin-guide.html#admin-users">Admin Guide: Users &amp; roles</a>.
   </li>
   <li>
-    <strong>Decide who needs a second step.</strong> People who have set up an authenticator app or a passkey are always asked for it when they sign in with a password. <em>Require a second step</em> under <em>Admin → System → Authentication</em> decides whether the roles you tick must set one up, and <em>Require passkeys for roles</em> asks for a passkey. See <a href="authentication.html#auth-mfa">Authentication: second factor</a>.
+    <strong>Decide who needs a second step.</strong> People who have set up an authenticator app or a passkey are always asked for it when they sign in with a password. Turning on <em>Require a second step</em> under <em>Admin → System → Authentication</em> makes the roles you tick under <em>Require MFA for roles</em> set one up, and <em>Require passkeys for roles</em> makes the roles you tick finish every sign-in with a passkey. Single sign-on is not affected by <em>Require a second step</em>, but a passkey role is: a single sign-on user in it must use a passkey unless the identity provider reports one (only the values Microsoft Entra ID documents are recognised: OIDC <code>amr</code> <code>fido</code> or <code>hwk</code>, and the matching SAML attribute). See <a href="authentication.html#auth-mfa">Authentication: second factor</a>.
+  </li>
+  <li>
+    <strong>Set the name and logo</strong> (optional). The site name, the home screen name and the logo are in the <em>Identity</em> section under <em>Admin → System → Branding</em>, and the site icon is in the <em>Icon</em> section below it. See <a href="admin-guide.html#admin-branding">Admin Guide: Branding</a>.
   </li>
   <li>
     <strong>Configure email</strong> (optional). Set <code>SMTP_HOST</code> and <code>SMTP_FROM</code> (both are needed) and any other SMTP variables, then restart. Administrators can then edit the wording of all 27 emails under <em>Admin → System → Email → Templates</em>. See <a href="#config-email">Email (SMTP)</a>.
@@ -404,7 +409,7 @@ docker compose up -d</code></pre>
     <strong>Configure SLA policies</strong> (optional). Turn on SLA tracking under <em>Admin → System → Features → SLA</em>, then set response and resolution targets in the policies that appear below the switch (they show only while SLA tracking is on). See <a href="admin-guide.html#admin-sla">Admin Guide: SLA policies</a>.
   </li>
   <li>
-    <strong>Set up SSO</strong> (optional). Configure SAML or OIDC under <em>Admin → System → Authentication</em>, in the SAML and OIDC sections. Both load when you save, without a restart. A SAML metadata URL must be <code>https</code> and must not redirect to <code>http</code>. <em>Require SAML for staff and users</em> also turns off OIDC sign-in for them, and administrators keep their passwords. SAML never takes over a local account it did not create: someone who already has a local account is refused with <code>email_taken</code>. Read <a href="authentication.html#auth-saml">Authentication: SAML 2.0</a> before you turn it on.
+    <strong>Set up SSO</strong> (optional). Configure SAML or OIDC under <em>Admin → System → Authentication</em>, in the SAML and OIDC sections. A SAML metadata URL and an OIDC issuer URL must be <code>https</code> and must not redirect to <code>http</code>, and a save whose metadata or discovery document cannot be loaded is refused. <em>Require SAML for staff and users</em> turns off password sign-in and OIDC sign-in for staff and users; administrators keep both. A person who already has a local account is linked by the first SAML sign-in only when the account is enabled, is not an administrator and has no OIDC identity. An administrator is never linked and is refused with <code>account_link_refused</code>, and an address held by a service account or a deleted local account is refused with <code>email_taken</code>. An administrator who signs in only through SSO should also add an authenticator app or a passkey, so that they can still confirm it's you if the identity provider cannot prove it. Read <a href="authentication.html#auth-saml">Authentication: SAML 2.0</a> before you turn it on.
   </li>
   <li>
     <strong>Check the server warnings.</strong> Administrators see one slim bar above the page that opens (<em>Details</em>) to the notices (<a href="admin-guide.html#admin-server-warnings">Server warnings</a>). It shows a red notice while an example secret is in use, and another while attachment uploads are disabled because the attachment directory cannot be written. Replace the secret and restart before inviting users. Other notices say when email is not set up or not being delivered, when passkeys are unavailable because of <code>BASE_URL</code>, when requests from an address that is not <code>BASE_URL</code> were refused (<em>Requests from other addresses were refused</em>), when a stored secret cannot be read with the current <code>SESSION_SECRET</code> (<em>Stored secrets cannot be read</em>), and when an OAuth client sees no tickets.
@@ -437,6 +442,8 @@ docker compose up -d</code></pre>
   <li><strong>Check <code>BASE_URL</code>.</strong> It must be exactly the address people type in the browser, or every browser write, sign-in included, is refused the moment the upgrade starts (see <a href="#config-required">Required</a>).</li>
   <li><strong>Take a database backup, and keep <code>SESSION_SECRET</code> safe apart from it</strong> (see <a href="#secrets-at-rest">Secrets at rest</a>).</li>
   <li><strong>Stop every old (1.2) container before the first 1.3.0 one starts.</strong> There is no rolling upgrade across 1.3.0 (see <a href="#replicas">Running more than one server</a>).</li>
+  <li><strong>Check for accounts whose addresses differ only in capitals.</strong> Addresses ignore case in 1.3.0, and the upgrade refuses to start while two live accounts hold the same address in different capitals. Run <code>email-twins</code> with the new image against your current database, as in the commands below. It changes nothing, and it exits with status 1 while any pair <em>BLOCKS UPGRADE</em>. Rename one account of each pair, or delete the one you do not want, and run it again until it says <code>no twins</code>.</li>
+  <li><strong>If you use SAML with a metadata URL,</strong> check that the URL does not redirect to <code>http</code>. An <code>https</code> URL that does stops loading at start-up, and SAML sign-in stays unavailable until an administrator fixes the URL. <strong>Have every administrator who signs in only through single sign-on add an authenticator app or a passkey first,</strong> before you upgrade. See <a href="upgrading-1.3.0.html#before">Before you upgrade</a>.</li>
   <li>Read <a href="upgrading-1.3.0.html">Upgrading to 1.3.0</a> against your scripts and integrations.</li>
 </ol>
 
@@ -447,8 +454,10 @@ git fetch --tags
 git checkout v1.3.0-beta
 git pull
 cd docker
+docker compose -f docker-compose.yml -f docker-compose.build.yml build app
+docker compose -f docker-compose.yml -f docker-compose.build.yml run --rm --no-deps app email-twins
 docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build</code></pre>
-<p><code>git pull</code> is only needed while you follow the <code>v1.3.0-beta</code> branch. Once the <code>v1.3.0</code> tag exists, run <code>git checkout v1.3.0</code> instead and leave out <code>git pull</code>. Do not run <code>git checkout main</code> for this: <code>main</code> can be behind the release.</p>
+<p>The <code>run</code> line is the <code>email-twins</code> check from the list above. Its entrypoint is already the server, so the command name stands alone, and <code>--no-deps</code> leaves the running database as it is. <code>git pull</code> is only needed while you follow the <code>v1.3.0-beta</code> branch. Once the <code>v1.3.0</code> tag exists, run <code>git checkout v1.3.0</code> instead and leave out <code>git pull</code>. Do not run <code>git checkout main</code> for this: <code>main</code> can be behind the release.</p>
 
 <p>If you pull the published image, once it exists:</p>
 
@@ -457,15 +466,16 @@ git fetch --tags
 git checkout v1.3.0
 cd docker
 docker compose pull
+docker compose run --rm --no-deps app email-twins
 docker compose up -d</code></pre>
 
-<p>Do not run the two <code>docker compose</code> commands of the second block on a source build: <code>docker compose pull</code> has nothing to fetch while the image is unpublished.</p>
+<p>Do not run the commands of the second block on a source build: <code>docker compose pull</code> has nothing to fetch while the image is unpublished.</p>
 
 <div class="callout callout-warn">
   <p><strong>Upgrading from 1.2.x?</strong> Read <a href="upgrading-1.3.0.html">Upgrading to 1.3.0</a> first. Compose installs that scan attachments with the bundled ClamAV must add two lines to <code>.env</code>. See <a href="upgrading-1.3.0.html#clamav">ClamAV is opt-in</a>.</p>
 </div>
 
-<p>The application runs database migrations automatically on startup, before it begins accepting traffic. There is no manual migration step. Each start logs what it did to the schema: <code>database migrated from 21 to 81</code> when you upgrade from 1.2.0, and <code>database schema at 81, no migrations needed</code> on an ordinary restart (the last number is the newest migration). If a migration fails, the server exits with <code>running migrations: ...</code> and the reason. Check the container logs.</p>
+<p>The application runs database migrations automatically on startup, before it begins accepting traffic. There is no manual migration step. Each start logs what it did to the schema: <code>database migrated from 21 to 90</code> when you upgrade from 1.2.0 (the first number is the version the database was at), and <code>database schema at 90, no migrations needed</code> on an ordinary restart. The last number is the newest migration in 1.3.0, which is 000090. If a migration fails, the server exits with <code>running migrations: ...</code> and the reason. Check the container logs.</p>
 
 <div class="callout callout-warn">
   <p><strong>Back up your database before upgrading</strong> in production. Migrations run forward on their own. Going back to 1.2.0 is a manual procedure with the migrations' <code>down</code> files, and it loses data. See <a href="upgrading-1.3.0.html#rollback">Rolling back to 1.2.0</a>.</p>
