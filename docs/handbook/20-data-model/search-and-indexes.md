@@ -404,7 +404,7 @@ them is a test in the repository, and each would need re-measuring after a chang
 - [x] C9 Related decision: [[adr-0026-audit-access-retention-provenance]] for the audit search; no ADR covers the ticket search
 - [x] C10 Open questions flagged below
 - [x] C11 Every rule the search needs is stated in the rules, not only cited
-- [x] Feature-specific: each of the 132 indexes is listed once in the inventory; the counts match `pg_indexes` on a database built from the up migrations
+- [x] Feature-specific: each of the 134 indexes is listed once in the inventory; the counts match `pg_indexes` on a database built from the up migrations
 
 ## Open questions
 
