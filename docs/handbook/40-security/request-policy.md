@@ -312,10 +312,9 @@ the `GET` routes of rule 13a write belong to their own features.
     one) through `oauthError`; and the plain-text writers of rule 24.
     (src: backend/internal/apierr/apierr.go#Write) (src: backend/internal/server/respond.go#Error) (src: backend/internal/server/handler_admin_email_templates.go#invalidTemplate) (src: backend/internal/server/handler_ccs.go#ccFieldAnswer) (src: backend/internal/server/connections.go#oauthError) (test: backend/internal/apierr/apierr_test.go#TestWrite_ExactBytes) (test: backend/internal/server/error_shape_test.go#TestErrorShape_MiddlewareRefusalsAreJSON)
 24. Plain-text error writers (`http.Error`, `http.NotFound`) are allowed only in
-    `handler_logo.go` (at most 1), `handler_site_icon.go` (at most 2) and `spa.go` (at
-    most 3: the API, MCP and OAuth refusal, the dotfile and restricted-name refusal,
+    `handler_logo.go` (exactly 1), `handler_site_icon.go` (exactly 2) and `spa.go` (exactly 3: the API, MCP and OAuth refusal, the dotfile and restricted-name refusal,
     and the missing `theme-init.js`), in the non-test files of `internal/server` and
-    `internal/middleware`, enforced by a source-scanning test; the SAML library writes
+    `internal/middleware`, enforced by a source-scanning test that also fails when a file holds fewer, so the allow-list shrinks with the code; the SAML library writes
     its own plain-text refusals. (test: backend/internal/server/no_plain_text_errors_test.go#TestNoPlainTextErrorWriters) (spec: DESIGN.md, section "One request policy")
 
 ### Credentials and paging
