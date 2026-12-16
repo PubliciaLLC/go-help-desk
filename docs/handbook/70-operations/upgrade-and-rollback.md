@@ -67,7 +67,7 @@ See also [[allowed-email-domains]] for the allowed email domain list and the adm
 
 - **Upgrade**: start a newer image against an existing database. The server migrates on start.
 - **Rollback**: run the `down` files of the newer release, newest first, and start an older release. The server never does this itself.
-- **Schema version**: the number in `schema_migrations`. A 1.2.x database is at 21 (the upgrade notes say 1.2.x ends at migration 000021). The newest migration of 1.3.0 is 000081.
+- **Schema version**: the number in `schema_migrations`. A 1.2.x database is at 21 (the upgrade notes say 1.2.x ends at migration 000021). The newest migration of 1.3.0 is 000090.
 - **Breaking change**: a change to the API or to what a script sees, listed in the upgrade notes before the procedure. The notes say to check scripts against them before the upgrade.
 - **Sealed secret**: a stored secret in the form `enc:v1:<key id>:<ciphertext>`, made under a key derived from `SESSION_SECRET`. Migration 000078 added the check table; the first start seals the values already stored. A rollback past 000078 needs them back in plaintext.
 - **Fence**: the check that the three secrets commands make before they change anything. They refuse while another connection named `go-help-desk` is open to the database. The server names its connections that, and the commands name theirs `go-help-desk-cli`. (src: backend/internal/database/atreststore/ops.go#begin) (src: backend/internal/database/atreststore/ops.go#serverAppName) (src: backend/cmd/server/secrets.go#secretsCommand)
