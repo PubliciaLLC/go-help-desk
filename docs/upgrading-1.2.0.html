@@ -188,6 +188,8 @@
 
 <p>If you configure a new instance from a script, the script now needs an administrator session rather than a key — or configure those settings by hand once, and leave the rest to automation.</p>
 
+<p>1.3.0 goes further: no setting at all can be changed by a key or an OAuth client, and the settings that open a route to a session also ask the administrator to confirm it is them first. See <a href="upgrading-1.3.0.html#api-hardening">API hardening</a> and <a href="upgrading-1.3.0.html#step-up">Confirm it&rsquo;s you</a>.</p>
+
 <h2 id="email">Notification email no longer contains ticket content</h2>
 
 <p>This is the change your users will notice.</p>
@@ -233,6 +235,8 @@ https://help.example.com/tickets/…</code></pre>
 
 <p>The last one also refuses an edit to an account whose <em>stored</em> address does not pass. An account created before 1.2.0 may hold one. Send a corrected <code>email</code> in the same request. Only <code>display_name</code>, <code>email</code> and <code>role</code> go through that check. Disabling an account and resetting its MFA still work regardless, so a bad stored address never stops you locking someone out.</p>
 
+<p>1.3.0 makes the rule stricter: an address that needs quotation marks, and an address with a character outside plain ASCII, are refused as well, and addresses are compared without regard to case. See <a href="upgrading-1.3.0.html#quoted-email">Quoted email addresses are refused</a>, <a href="upgrading-1.3.0.html#ascii-email">Email addresses must be ASCII</a> and <a href="upgrading-1.3.0.html#email-case">Email addresses ignore case</a>.</p>
+
 <h2 id="tracking-prefix">New tickets get a different tracking-number prefix</h2>
 
 <p>Up to 1.1.1 the prefix was hard-coded as <code>OHD</code>. From 1.2.0 it is a setting, and it defaults to <code>GHD</code>. Existing tickets keep the numbers they have. Nothing is rewritten, so an instance that upgrades ends up with <code>OHD-2026-000123</code> and <code>GHD-2026-000124</code> side by side.</p>
@@ -253,9 +257,9 @@ frame-ancestors 'none'; base-uri 'none'; form-action 'self'</code></pre>
 
 <h2 id="webhooks">Webhook targets on private addresses are refused</h2>
 
-<p>A webhook target on an internal address is refused. That covers loopback, private ranges (RFC 1918 and IPv6 unique-local), link-local, multicast and the unspecified address. It also covers carrier-grade NAT (<code>100.64.0.0/10</code>), IETF protocol assignments (<code>192.0.0.0/24</code>), benchmarking (<code>198.18.0.0/15</code>), reserved space (<code>240.0.0.0/4</code>) and NAT64 (<code>64:ff9b::/96</code>). IPv4-mapped IPv6 addresses are unwrapped first, so they cannot be used to get past the check. 1.3.0 also refuses <code>0.0.0.0/8</code>, 6to4 (<code>2002::/16</code>) and Teredo (<code>2001::/32</code>), because they can carry a loopback or private IPv4 address.</p>
+<p>A webhook target on an internal address is refused. That covers loopback, private ranges (RFC 1918 and IPv6 unique-local), link-local, multicast and the unspecified address. It also covers carrier-grade NAT (<code>100.64.0.0/10</code>), IETF protocol assignments (<code>192.0.0.0/24</code>), benchmarking (<code>198.18.0.0/15</code>), reserved space (<code>240.0.0.0/4</code>) and NAT64 (<code>64:ff9b::/96</code>). IPv4-mapped IPv6 addresses are unwrapped first, so they cannot be used to get past the check. 1.3.0 also refuses <code>0.0.0.0/8</code>, 6to4 (<code>2002::/16</code>) and Teredo (<code>2001::/32</code>), because they can carry a loopback or private IPv4 address, and a few more ranges that are not routable on the public internet: local-use NAT64 (<code>64:ff9b:1::/48</code>), IPv4-compatible (<code>::/96</code>) and site-local (<code>fec0::/10</code>) IPv6, and the documentation and TEST-NET ranges.</p>
 
-<p>Saving a new webhook on one of those addresses is refused with <code>400 invalid_url</code>. (1.2.0 checked only when a webhook was created. From 1.3.0 a change to an existing webhook's address is checked as well.) Delivery checks again at the moment it connects, so a hostname that resolves to a private address, a redirect to one, and DNS rebinding are all caught as well.</p>
+<p>Saving a new webhook on one of those addresses is refused with <code>400 invalid_url</code>. (1.2.0 checked only when a webhook was created. From 1.3.0 a change to an existing webhook's address is checked as well.) Delivery checks again at the moment it connects, so a hostname that resolves to a private address, a redirect to one, and DNS rebinding are all caught as well. (1.3.0 does not follow redirects at all: a redirect answer is recorded as the delivery&rsquo;s result.)</p>
 
 <div class="callout callout-warn">
   <p><strong>The quiet part is your existing hooks.</strong> A hook that points at something on your own network, such as an internal n8n or a Mattermost on the same LAN, stops being delivered on upgrade. In 1.2.0 nothing in the admin interface shows the failure, and no delivery record is kept. Check your webhook targets before upgrading. Move them to an address the server reaches over the public network, or put a proxy in front of them.</p>
@@ -263,7 +267,7 @@ frame-ancestors 'none'; base-uri 'none'; form-action 'self'</code></pre>
   <p>From 1.3.0 the failure is visible: the <strong>Webhooks</strong> page shows <code>Failing · blocked address</code> in the <strong>Last delivery</strong> column, and <strong>History</strong> lists the last 25 deliveries. A delivery to a blocked address is not retried.</p>
 </div>
 
-<p>SAML metadata and OIDC discovery are deliberately not subject to this rule, since a self-hosted identity provider on a private network is normal.</p>
+<p>SAML metadata and OIDC discovery are deliberately not subject to this rule, since a self-hosted identity provider on a private network is normal. From 1.3.0 a SAML metadata URL or an OIDC issuer address must be <code>https</code> when it is saved. That is a separate rule from this one (see <a href="upgrading-1.3.0.html#before">Before you upgrade</a>).</p>
 
 <h2 id="tags">Ticket tags are staff-only</h2>
 
@@ -272,6 +276,8 @@ frame-ancestors 'none'; base-uri 'none'; form-action 'self'</code></pre>
 <h2 id="totp">A wrong TOTP code now counts</h2>
 
 <p>Five wrong codes lock the account for 15 minutes. The count is kept on the user row rather than in memory, so it survives a restart and is not multiplied by the number of replicas.</p>
+
+<p>In 1.3.0 an administrator&rsquo;s <strong>Reset MFA</strong> also clears this lock, and the operator can run <code>server unlock</code> on the server for an account that cannot get in (see <a href="upgrading-1.3.0.html#own-mfa">Your own MFA</a> and <a href="upgrading-1.3.0.html#unlock">Unlock an account from the server</a>).</p>
 
 <h2 id="steps">Doing the upgrade</h2>
 
