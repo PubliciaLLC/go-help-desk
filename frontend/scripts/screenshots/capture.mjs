@@ -236,6 +236,29 @@ async function requireSAMLWithoutSAML(ctx) {
 
 // The rows of System, General that make up the copy-recipients block (shot 60): the
 // master switch's row, and the row of the four limits below the upload switch.
+// Sets settings for one shot and puts back exactly the values it found, whatever
+// the seed left them at. Use the pair as the shot's before() and after(), or call
+// them from inside longer ones.
+function withSettings(values) {
+  let old = null
+  return {
+    async before(ctx) {
+      const st = await apiGet(ctx, '/api/v1/admin/settings')
+      old = Object.fromEntries(Object.keys(values).map((k) => [k, st[k]]))
+      for (const [k, v] of Object.entries(old)) if (v === undefined) throw new Error(`settings: ${k} is not in GET /api/v1/admin/settings`)
+      await sendJSON(ctx, 'PATCH', '/api/v1/admin/settings', values)
+    },
+    async after(ctx) {
+      if (old === null) return
+      const was = old
+      old = null
+      await sendJSON(ctx, 'PATCH', '/api/v1/admin/settings', was)
+    },
+  }
+}
+const copySwitch = withSettings({ ticket_cc_enabled: true })
+const guestOff = withSettings({ guest_submission_enabled: false, guest_cc_enabled: false })
+
 const settingRowOf = (page, label) =>
   page.getByText(label, { exact: true }).first().locator('xpath=ancestor::div[contains(concat(" ", normalize-space(@class), " "), " px-5 ")][1]')
 const copyMasterRow = (page) => settingRowOf(page, 'Allow copy recipients on tickets')
@@ -1014,9 +1037,10 @@ const SHOTS = [
   },
 
   // ── Shots 59 and later (1.3.0 final): screens the first set did not have. Each one
-  // makes the state it needs through the API and puts back what it changed, so it
-  // can be taken with --only on any seeded instance, and in a full run it comes
-  // after every shot that this state could change. ──
+  // makes the state it needs through the API and, in an after() hook, puts back the
+  // values it found (63 leaves its account, see there), so it can be taken with --only
+  // on any seeded instance, and in a full run it comes after every shot that this
+  // state could change. ──
   {
     // The Integrations hub: the tab bar that groups API keys, OAuth clients and
     // webhooks, under the page's own heading.
@@ -1032,10 +1056,12 @@ const SHOTS = [
     // System, General: the copy-recipients rows of the Tickets section. The master
     // switch, the copies' upload switch it opens, and the four limits.
     file: '60-system-general-copy-recipients.png', phase: 'extras', role: 'admin', path: '/admin/settings/general', vp: DESK,
+    before: (ctx) => copySwitch.before(ctx),
+    after: (ctx) => copySwitch.after(ctx),
     target: { union: (page) => [copyMasterRow(page), copyLimitsRow(page)] },
     async prepare(page, ctx) {
       const st = await apiGet(ctx, '/api/v1/admin/settings')
-      if (st.ticket_cc_enabled !== true) throw new Error('copy recipients: the master switch is off in the seed')
+      if (st.ticket_cc_enabled !== true) throw new Error('copy recipients: the master switch is off')
       await waitVisible(page.getByText('Allow file uploads from copy recipients', { exact: true }), DATA_WAIT)
       await waitVisible(page.getByText('Copies guests may add per day', { exact: true }))
     },
@@ -1044,8 +1070,8 @@ const SHOTS = [
     // System, Guest Access with the guest position Off: only people with an account
     // file tickets, copies are paused, and the switches that need a guest link say so.
     file: '61-system-guest-access-position-off.png', phase: 'extras', role: 'admin', path: '/admin/settings/guest-access', vp: DESK,
-    before: (ctx) => sendJSON(ctx, 'PATCH', '/api/v1/admin/settings', { guest_submission_enabled: false, guest_cc_enabled: false }),
-    after: (ctx) => sendJSON(ctx, 'PATCH', '/api/v1/admin/settings', { guest_submission_enabled: true, guest_cc_enabled: true }),
+    before: (ctx) => guestOff.before(ctx),
+    after: (ctx) => guestOff.after(ctx),
     target: { element: (page) => sectionOf(page, 'Submissions') },
     async prepare(page) {
       const section = sectionOf(page, 'Submissions')
@@ -1055,9 +1081,11 @@ const SHOTS = [
   },
 
   {
-    // Webhooks, the Slack hook opened for editing, with the message layout of
-    // ticket.created customised: which lines the message carries, and in what
-    // order. ticket.status_changed stays Default. Nothing is saved.
+    // Webhooks, the Slack hook opened for editing, with the message layout of its
+    // first event customised: which lines the message carries, and in what order.
+    // Which events the hook has depends on the run (SHOTS_WEBHOOK_OK_URL narrows them
+    // to ticket.closed), so the first Customise button is the one pressed. Nothing
+    // is saved.
     file: '62-admin-webhook-message-layout.png', phase: 'extras', role: 'admin', path: '/admin/webhooks', vp: DESK,
     target: { element: (page) => page.getByRole('group', { name: 'Message layout' }) },
     async prepare(page) {
@@ -1065,9 +1093,11 @@ const SHOTS = [
       await slack.getByRole('button', { name: 'Edit' }).click()
       const layout = page.getByRole('group', { name: 'Message layout' })
       await waitVisible(layout, DATA_WAIT)
-      await layout.getByRole('button', { name: 'Customise ticket.created' }).click()
-      await waitVisible(layout.getByRole('group', { name: 'Layout for ticket.created' }))
-      await waitVisible(layout.getByRole('button', { name: 'Customise ticket.status_changed' }))
+      const first = layout.getByRole('button', { name: /^Customise / }).first()
+      await waitVisible(first, DATA_WAIT)
+      const event = (await first.getAttribute('aria-label')).replace(/^Customise /, '')
+      await first.click()
+      await waitVisible(layout.getByRole('group', { name: `Layout for ${event}` }))
     },
   },
 
@@ -1078,7 +1108,7 @@ const SHOTS = [
     file: '63-admin-user-domain-exempt.png', phase: 'extras', role: 'admin', path: (s) => `/admin/users/${s.newShots.exemptAdminId}`, vp: DESK,
     before: async (ctx, s) => {
       const email = 'avery.quinn@example.com'
-      const users = await apiGet(ctx, '/api/v1/admin/users')
+      const users = await apiGet(ctx, `/api/v1/admin/users?q=${encodeURIComponent(email)}`)
       let found = (users.users ?? users).find((u) => u.email === email)
       if (!found) {
         const r = await ctx.request.post('/api/v1/admin/users', { data: { email, display_name: 'Avery Quinn', role: 'admin', password: PASSWORD } })
@@ -1088,6 +1118,10 @@ const SHOTS = [
       await sendJSON(ctx, 'PUT', `/api/v1/admin/users/${found.id}/domain-exemption`, { exempt: true })
       s.newShots = { ...s.newShots, exemptAdminId: found.id }
     },
+    // The exemption goes back off. The account stays: it is a made-up administrator
+    // on an instance that is dropped when the run ends, and no shot after this one
+    // lists users.
+    after: (ctx, s) => sendJSON(ctx, 'PUT', `/api/v1/admin/users/${s.newShots.exemptAdminId}/domain-exemption`, { exempt: false }),
     target: { element: (page) => page.locator('label[for="domain-exempt"]').locator('xpath=ancestor::div[contains(concat(" ", normalize-space(@class), " "), " justify-between ")][1]'), padTop: 8, padBottom: 8 },
     async prepare(page) {
       await waitVisible(page.getByText('Exempt from the allowed-domain list', { exact: true }), DATA_WAIT)
@@ -1101,13 +1135,29 @@ const SHOTS = [
     // reply and an address that can only read, each with who added it, and the add
     // form with "Can reply" ticked for the next address (not submitted).
     file: '64-ticket-copied-on.png', phase: 'extras', role: 'admin', path: ticketPath('T2'), vp: DESK,
+    // Copies are turned on for the shot, and the two it adds are taken off again.
     before: async (ctx, s) => {
+      await copySwitch.before(ctx)
       const id = s.tickets.T2.id
       const have = new Set(((await apiGet(ctx, `/api/v1/tickets/${id}/ccs`)).ccs ?? []).map((c) => c.email))
+      const added = []
       for (const [email, canReply] of [['pat.lee@example.com', true], ['facilities.desk@example.com', false]]) {
         if (have.has(email)) continue
         const r = await ctx.request.post(`/api/v1/tickets/${id}/ccs`, { data: { emails: [email], can_reply: canReply } })
         if (!r.ok()) throw new Error(`copy ${email}: HTTP ${r.status()} ${(await r.text()).slice(0, 200)}`)
+        added.push(email)
+      }
+      s.newShots = { ...s.newShots, copiesAdded: added }
+    },
+    after: async (ctx, s) => {
+      try {
+        const id = s.tickets.T2.id
+        const mine = new Set(s.newShots?.copiesAdded ?? [])
+        for (const c of (await apiGet(ctx, `/api/v1/tickets/${id}/ccs`)).ccs ?? []) {
+          if (mine.has(c.email)) await sendJSON(ctx, 'DELETE', `/api/v1/tickets/${id}/ccs/${c.id}`)
+        }
+      } finally {
+        await copySwitch.after(ctx)
       }
     },
     target: { element: (page) => cardOf(page, 'Copied on'), padTop: 12, padBottom: 12 },
@@ -1138,6 +1188,8 @@ const SHOTS = [
           if (el.textContent.startsWith(location.origin)) el.textContent = el.textContent.replace(location.origin, 'https://help.example.com')
         }
       })
+      const masked = await page.evaluate(() => [...document.querySelectorAll('#connected-apps code')].some((el) => el.textContent.startsWith('https://help.example.com')))
+      if (!masked) throw new Error('Connected apps: the address line does not start with https://help.example.com')
       if (await page.evaluate(() => document.querySelector('#connected-apps').innerText.includes('localhost'))) throw new Error('"localhost" is still visible in Connected apps')
     },
   },
@@ -1403,6 +1455,7 @@ async function elementClip(page, locators, { top: padTop = PAD, bottom: padBotto
 
 async function captureShot(browser, shot, s) {
   const ctx = await newContext(browser, shot)
+  let failed = false
   try {
     if (shot.role) await login(ctx, s.users[shot.role])
     if (shot.before) await shot.before(ctx, s)
@@ -1456,10 +1509,20 @@ async function captureShot(browser, shot, s) {
     screenshotOpts.path = path.join(PNG_DIR, shot.file)
     const buf = await page.screenshot(screenshotOpts)
     return buf
+  } catch (err) {
+    failed = true
+    throw err
   } finally {
     // The instance goes on to the next shot: whatever this one changed is put back.
-    if (shot.after) await shot.after(ctx, s).catch((err) => console.error(`${shot.file}: after() failed: ${err.message}`))
+    // An after() that fails leaves the instance in a state the next shot did not
+    // expect, so it fails the shot too (the first error stays the one reported).
+    let afterErr = null
+    if (shot.after) await shot.after(ctx, s).catch((err) => { afterErr = err })
     await ctx.close()
+    if (afterErr) {
+      if (failed) console.error(`${shot.file}: after() failed too: ${afterErr.message}`)
+      else throw new Error(`after() failed, the instance is not as the next shot expects: ${afterErr.message}`)
+    }
   }
 }
 
