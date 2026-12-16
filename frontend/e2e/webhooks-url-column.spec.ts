@@ -57,7 +57,7 @@ test('the 80-character Slack URL takes at most 3 lines', async ({ page }) => {
   await openTable(page)
   const cell = page.getByRole('cell', { name: /^https:\/\/hooks\.slack\.com\/services/ })
   await expect(cell).toBeVisible()
-  expect(await cell.evaluate(linesOf)).toBeLessThanOrEqual(3)
+  expect(await cell.locator('div').first().evaluate(linesOf), 'the URL text, not the format line under it').toBeLessThanOrEqual(3)
 })
 
 test('the URL column keeps room to read a URL', async ({ page }) => {
@@ -67,6 +67,6 @@ test('the URL column keeps room to read a URL', async ({ page }) => {
   const box = await cell.boundingBox()
   expect(box!.width, 'the URL cell is wide enough to read a URL').toBeGreaterThanOrEqual(200)
   // The cell grows with its row, so count the lines of the URL text itself.
-  const lines = await cell.evaluate(linesOf)
+  const lines = await cell.locator('div').first().evaluate(linesOf)
   expect(lines, 'the URL does not wrap onto many lines').toBeLessThanOrEqual(2)
 })

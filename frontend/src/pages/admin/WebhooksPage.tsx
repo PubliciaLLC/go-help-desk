@@ -570,7 +570,7 @@ function EditRow({
 
   return (
     <tr>
-      <td colSpan={7} className="bg-subtle px-4 py-4">
+      <td colSpan={6} className="bg-subtle px-4 py-4">
         <form
           aria-label="Edit webhook"
           className="space-y-3"
@@ -832,8 +832,7 @@ export function WebhooksPage() {
             <table className="w-full text-sm">
               <thead className="bg-subtle text-xs uppercase text-fg-faint">
                 <tr>
-                  <th className="px-4 py-3 text-left">URL</th>
-                  <th className="px-4 py-3 text-left">Format</th>
+                  <th className="px-4 py-3 text-left">URL and format</th>
                   <th className="px-4 py-3 text-left">Events</th>
                   <th className="px-4 py-3 text-left">Tickets</th>
                   <th className="px-4 py-3 text-left">Status</th>
@@ -854,14 +853,19 @@ export function WebhooksPage() {
                   ) : (
                     <Fragment key={h.id}>
                     <tr>
-                      <td className="min-w-[14rem] px-4 py-3 font-mono text-xs text-fg break-all">{h.url ?? h.url_masked}</td>
-                      <td className="px-4 py-3 text-fg-soft">
-                        <div>{formatLabel(h.payload_format)}</div>
-                        {isChatFormat(h.payload_format) && customCount(h) > 0 && (
-                          <div className="text-xs text-fg-faint">
-                            {customCount(h)} custom layout{customCount(h) === 1 ? '' : 's'}
-                          </div>
-                        )}
+                      <td className="min-w-[15rem] px-4 py-3">
+                        <div className="font-mono text-xs text-fg break-all">{h.url ?? h.url_masked}</div>
+                        <div className="mt-1 flex flex-wrap gap-x-1 text-xs text-fg-soft">
+                          <span>{formatLabel(h.payload_format)}</span>
+                          {isChatFormat(h.payload_format) && customCount(h) > 0 && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-fg-faint">
+                                {customCount(h)} custom layout{customCount(h) === 1 ? '' : 's'}
+                              </span>
+                            </>
+                          )}
+                        </div>
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap gap-1">
@@ -923,7 +927,7 @@ export function WebhooksPage() {
                       </td>
                       <td className="px-4 py-3"><LastDelivery d={h.last_delivery} /></td>
                       <td className="px-4 py-3 text-right">
-                        <div className="flex justify-end gap-2">
+                        <div className="ml-auto grid w-max grid-cols-2 gap-2">
                           {h.paused && (
                             <Button
                               size="sm"
@@ -972,7 +976,7 @@ export function WebhooksPage() {
                 )}
                 {hooks.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="px-4 py-8 text-center text-fg-faint">
+                    <td colSpan={6} className="px-4 py-8 text-center text-fg-faint">
                       No webhooks yet.
                     </td>
                   </tr>
