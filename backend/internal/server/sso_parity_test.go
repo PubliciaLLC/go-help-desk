@@ -301,14 +301,6 @@ func (e *ssoEnv) reloadHeld(t *testing.T) user.User {
 	return u
 }
 
-// setEmail rewrites an address behind the service's back: rows from before
-// addresses were lower-cased can be mixed case, and nothing writes one now.
-func (e *ssoEnv) setEmail(t *testing.T, id uuid.UUID, email string) {
-	t.Helper()
-	_, err := e.h.tx.ExecContext(context.Background(), `UPDATE users SET email = $1 WHERE id = $2`, email, id)
-	require.NoError(t, err)
-}
-
 func (e *ssoEnv) accountsAt(t *testing.T, email string) int {
 	t.Helper()
 	var n int
@@ -390,19 +382,18 @@ func ssoRows() []ssoRow {
 			oidc: ssoWant{check: nameRefreshed},
 		},
 		{
-			// Owner decision 4. A row from before addresses were lower-cased can be
-			// mixed case, and writing the lower-cased form back can collide with a
-			// deleted row that holds exactly that spelling.
-			name: "a known subject whose address differs only in case keeps the stored spelling",
+			// Addresses ignore case (owner ruling, migration 000090): every address
+			// is stored in lower case, so the provider's capitals are no change and
+			// nothing is written.
+			name: "a known subject whose address differs only in case changes nothing",
 			seed: func(t *testing.T, e *ssoEnv) {
 				e.held = e.newFederated(t, "case-known@test.local", "sub-case-known")
-				e.setEmail(t, e.held.ID, "Case-Known@test.local")
 			},
 			person: func(e *ssoEnv) ssoPerson {
-				return ssoPerson{Subject: "sub-case-known", Email: "case-known@test.local", Name: "Case Known"}
+				return ssoPerson{Subject: "sub-case-known", Email: "Case-Known@test.local", Name: "Case Known"}
 			},
-			saml: ssoWant{check: storedEmailIs("Case-Known@test.local")},
-			oidc: ssoWant{check: storedEmailIs("Case-Known@test.local")},
+			saml: ssoWant{check: storedEmailIs("case-known@test.local")},
+			oidc: ssoWant{check: storedEmailIs("case-known@test.local")},
 		},
 		{
 			name: "a known subject whose address changed at the provider gets the new one",
@@ -421,6 +412,21 @@ func ssoRows() []ssoRow {
 			},
 			person: func(e *ssoEnv) ssoPerson {
 				return ssoPerson{Subject: "sub-collide", Email: "occupied@test.local", Name: "Mover"}
+			},
+			saml: ssoWant{code: codeEmailTaken, abortsTx: true},
+			oidc: ssoWant{code: codeEmailTaken, abortsTx: true},
+		},
+		{
+			// The Fable N1 finding. The other account's address in other capitals is
+			// the same address: the unique index refuses it, so the sync answers
+			// email_taken instead of writing a second live row on one address.
+			name: "a known subject whose new address is another account's in other capitals is email_taken",
+			seed: func(t *testing.T, e *ssoEnv) {
+				e.held = e.newFederated(t, "mover-n1@test.local", "sub-collide-n1")
+				e.newLocal(t, "occupied-n1@test.local", user.RoleAdmin, nil)
+			},
+			person: func(e *ssoEnv) ssoPerson {
+				return ssoPerson{Subject: "sub-collide-n1", Email: "OCCUPIED-N1@test.local", Name: "Mover"}
 			},
 			saml: ssoWant{code: codeEmailTaken, abortsTx: true},
 			oidc: ssoWant{code: codeEmailTaken, abortsTx: true},
@@ -469,16 +475,14 @@ func ssoRows() []ssoRow {
 			oidc: ssoWant{check: linkLeavesSessions},
 		},
 		{
-			// Rules C and D, owner decision (case-insensitive match). A legacy row
-			// with a mixed-case address is the same person. Today OIDC misses it and
-			// makes a second account for the address.
-			name: "a legacy mixed-case local account is linked, not twinned",
+			// Rules C and D, owner decision (case-insensitive match). The provider's
+			// capitals are the same person: the account is linked, not twinned.
+			name: "an address in other capitals links the local account, not a twin",
 			seed: func(t *testing.T, e *ssoEnv) {
 				e.held = e.newLocal(t, "legacy-case@test.local", user.RoleStaff, nil)
-				e.setEmail(t, e.held.ID, "Legacy-Case@test.local")
 			},
 			person: func(e *ssoEnv) ssoPerson {
-				return ssoPerson{Subject: "sub-legacy-case", Email: "legacy-case@test.local", Name: "Legacy Case"}
+				return ssoPerson{Subject: "sub-legacy-case", Email: "Legacy-Case@test.local", Name: "Legacy Case"}
 			},
 			saml: ssoWant{check: linkedWithoutATwin},
 			oidc: ssoWant{check: linkedWithoutATwin},

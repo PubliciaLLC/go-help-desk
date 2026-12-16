@@ -309,3 +309,18 @@ func TestResetFactors_StillLeavesThePasswordAndTheFlagAlone(t *testing.T) {
 	require.Zero(t, attempts, "reset-factors kept the lock on a secret it removed (S-34)")
 	require.Nil(t, lockedUntil)
 }
+
+// An address typed in other capitals is the account that holds it (addresses
+// ignore case, migration 000090), for unlock and for reset-factors. Before, a
+// row stored with capitals was not found by either.
+func TestConsoleCommands_FindTheAccountInAnyCapitals(t *testing.T) {
+	f := newUnlockFixture(t)
+	ctx := context.Background()
+	u, _ := f.lockedOutAdmin(t)
+	typed := strings.ToUpper(u.Email)
+
+	require.NoError(t, resetFactors(ctx, typed))
+	var out bytes.Buffer
+	require.NoError(t, unlock(ctx, "  "+typed+" ", &out))
+	require.Contains(t, out.String(), u.Email)
+}
