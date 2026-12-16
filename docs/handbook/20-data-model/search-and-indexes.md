@@ -4,24 +4,24 @@ type: note
 area: data-model
 owner_area: data
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/queries/**
   - backend/internal/database/migrations/**
-  - backend/internal/database/replyindex/**
-  - backend/internal/database/ticketstore/**
+  - backend/internal/database/replyindex/replyindex.go
+  - backend/internal/database/ticketstore/ticketstore.go
   - backend/cmd/server/prepare_reply_search.go
 design_sections:
   - "Ticket Search"
-migrations: ["000001", "000014", "000021", "000030", "000060", "000061", "000062", "000065", "000068", "000075", "000079", "000081"]
+migrations: ["000001", "000014", "000021", "000030", "000060", "000061", "000062", "000065", "000068", "000075", "000079", "000081", "000087"]
 openapi_tags: [Tickets, Reference data]
 aliases: [search, indexes, sqlc query map]
 ---
 # Search and indexes
 
 How the ticket search reads the database, which indexes it needs, every index the schema holds
-(132 at migration `000081`), the map from each sqlc query file to its tables and store package, and
+(134 at migration `000090`), the map from each sqlc query file to its tables and store package, and
 the statements whose plan the team checks by hand. The tables that the indexes belong to are in the
 data notes linked from [[moc-data-model]].
 
@@ -75,16 +75,16 @@ existing rows and does not build an index, on purpose (src: backend/internal/dat
 
 ## Rules
 
-1. A search applies when the caller asked for one: the search text, trimmed, is not empty. The search clause then has three arms, joined with OR (the search-arms flow below): the tracking number, the stored vector, and the reply hits. The vector arm matches `tickets.search_vector` with `@@` against a `to_tsquery('english', ...)` of the search text, and only when that tsquery is not empty. A search whose text has no words (for example `???`) therefore matches on the tracking number or nothing; it does not match every ticket. (src: backend/queries/tickets.sql:262) (src: backend/queries/tickets.sql:533) (spec: DESIGN.md, section "Ticket Search")
+1. A search applies when the caller asked for one: the search text, trimmed, is not empty. The search clause then has three arms, joined with OR (the search-arms flow below): the tracking number, the stored vector, and the reply hits. The vector arm matches `tickets.search_vector` with `@@` against a `to_tsquery('english', ...)` of the search text, and only when that tsquery is not empty. A search whose text has no words (for example `???`) therefore matches on the tracking number or nothing; it does not match every ticket. (src: backend/queries/tickets.sql:273) (src: backend/queries/tickets.sql:544) (spec: DESIGN.md, section "Ticket Search")
 2. The search text becomes a `tsquery` in Go: letter and digit runs only, at most 10 of them, each cut to 64 characters, lower-cased, given a `:*` prefix, and joined with `&`. Text with no such run becomes the empty string. (src: backend/internal/database/ticketstore/ticketstore.go#buildSearchTSQuery) (src: backend/internal/database/ticketstore/ticketstore.go#maxSearchTokens) (src: backend/internal/database/ticketstore/ticketstore.go#maxSearchTokenRunes) (test: backend/internal/database/ticketstore/ticketstore_test.go#TestBuildSearchTSQuery) (test: backend/internal/database/ticketstore/ticketstore_test.go#TestBuildSearchTSQuery_Caps)
-3. The order is relevance when the sort is `relevance`, which is the default when a search is given and no sort is named. Under relevance, a ticket that matches on its subject or description has a positive `ts_rank` and comes first. A ticket that matches only through a reply, or only through its tracking number, has rank 0; those two tie and are ordered by `created_at DESC`, `id`. Under any other sort, the sort decides the order and rank is not used. Every sort ends with `created_at DESC, id`. (src: backend/queries/tickets.sql:262) (spec: DESIGN.md, section "Ticket Search")
+3. The order is relevance when the sort is `relevance`, which is the default when a search is given and no sort is named. Under relevance, a ticket that matches on its subject or description has a positive `ts_rank` and comes first. A ticket that matches only through a reply, or only through its tracking number, has rank 0; those two tie and are ordered by `created_at DESC`, `id`. Under any other sort, the sort decides the order and rank is not used. Every sort ends with `created_at DESC, id`. (src: backend/queries/tickets.sql:273) (spec: DESIGN.md, section "Ticket Search")
 4. The tracking-number arm uses `searchPattern`. When the trimmed search text starts with an ASCII letter, in either case, and contains a hyphen, the tracking number is matched as a prefix: the text, upper-cased, followed by `%`. Otherwise it is matched as a substring: `%` followed by the raw text and `%`, case-insensitive. The substring pattern is not escaped, so `%` and `_` in the search text are wildcards in this arm. (The `requester` filter does escape them; rule 5.) (src: backend/internal/database/ticketstore/ticketstore.go#searchPattern) (test: backend/internal/server/handler_tickets_filters_test.go#TestListTickets_TicketNumberSearchIsUnchanged)
-5. The `requester` filter (the `requester` query parameter, not `q`) matches the guest name, the guest email, and the display name or email of the reporting account, each as an escaped, case-insensitive substring. The store builds its pattern as `%` followed by the text, with `\`, `%` and `_` escaped, and `%`. The filter is a separate AND clause of the list query: it does not add an arm to the search. The guest columns have trigram indexes (migration 000060). (src: backend/queries/tickets.sql:262) (src: backend/internal/database/ticketstore/ticketstore.go#likeEscaper) (src: backend/internal/database/migrations/000060_ticket_filter_indexes.up.sql:14)
-6. The display name and email of the reporting account, matched by rule 5, are read through a subquery on `users` with `ILIKE`. No index on `users` is trigram or text-search, so that part of the `requester` filter reads the `users` table with no index to narrow it. Deleted and disabled accounts are included on purpose. (src: backend/queries/tickets.sql:262) (question: the cost of that subquery was not measured; see the open questions.)
-7. A reply is searched only through `body_tsv`, and a reply that is still unfilled (`body_tsv` NULL) never matches. (src: backend/queries/tickets.sql:262) (src: backend/internal/database/migrations/000062_reply_search.up.sql:33)
+5. The `requester` filter (the `requester` query parameter, not `q`) matches the guest name, the guest email, and the display name or email of the reporting account, each as an escaped, case-insensitive substring. The store builds its pattern as `%` followed by the text, with `\`, `%` and `_` escaped, and `%`. The filter is a separate AND clause of the list query: it does not add an arm to the search. The guest columns have trigram indexes (migration 000060). (src: backend/queries/tickets.sql:273) (src: backend/internal/database/ticketstore/ticketstore.go#likeEscaper) (src: backend/internal/database/migrations/000060_ticket_filter_indexes.up.sql:14)
+6. The display name and email of the reporting account, matched by rule 5, are read through a subquery on `users` with `ILIKE`. No index on `users` is trigram or text-search, so that part of the `requester` filter reads the `users` table with no index to narrow it. Deleted and disabled accounts are included on purpose. (src: backend/queries/tickets.sql:273) (question: the cost of that subquery was not measured; see the open questions.)
+7. A reply is searched only through `body_tsv`, and a reply that is still unfilled (`body_tsv` NULL) never matches. (src: backend/queries/tickets.sql:273) (src: backend/internal/database/migrations/000062_reply_search.up.sql:33)
 8. The reply match keeps the 2,000 newest matching replies among the tickets the viewer may see. The cap is applied after the viewer's visibility and before the other filters, which the main query applies afterwards. A search that asks for replies runs its whole ticket-list statement under a 5-second limit. When that limit passes, the statement is run again without the reply arm, and the page is answered from ticket text, with `X-Replies-Searched: false`. (src: backend/internal/database/ticketstore/ticketstore.go#DefaultReplyCap) (src: backend/internal/database/ticketstore/ticketstore.go#DefaultReplyTimeout) (spec: DESIGN.md, section "Ticket Search")
 9. Reply search is off until both reply indexes are valid. `ReplySearchReady` checks that each index exists, is valid and is ready. Until then a search that asks for replies is skipped and answered with `X-Reply-Index: building`. (src: backend/queries/ticket_reply_search.sql:37) (test: backend/internal/server/handler_tickets_reply_match_test.go#TestListTickets_NoReplyMatchWhileTheIndexIsBuilt) (test: backend/internal/database/ticketstore_reply_search_test.go#TestReplySearch_SkippedWhilePreparing)
-10. A requester's reply search reads public replies only. Staff and administrators also read internal notes, and the role decides it, not the request. (src: backend/queries/tickets.sql:262) (src: backend/queries/ticket_reply_search.sql:1) (spec: DESIGN.md, section "Ticket Search")
+10. A requester's reply search reads public replies only. Staff and administrators also read internal notes, and the role decides it, not the request. (src: backend/queries/tickets.sql:273) (src: backend/queries/ticket_reply_search.sql:1) (spec: DESIGN.md, section "Ticket Search")
 11. The excerpt for a matched ticket is built from its newest matching reply the viewer may read, by `ts_headline` on the first 50,000 characters, for at most 200 tickets on the page. The options are `MaxFragments=1, MaxWords=24, MinWords=10`, and the matched words are wrapped in U+0002 and U+0003 (`StartSel`, `StopSel`). (src: backend/queries/ticket_reply_search.sql:24) (src: backend/queries/ticket_reply_search.sql:1) (test: backend/internal/server/handler_tickets_reply_match_test.go#TestListTickets_ReplyMatchNeverShowsAnInternalNoteToARequester)
 12. The trigger fills `body_tsv` on insert and on an update of `body`, and the background fill is the only other writer of the column in the code (its `UPDATE` sets `body_tsv` on rows that are still NULL). (src: backend/internal/database/migrations/000062_reply_search.up.sql:39) (test: backend/internal/database/migration_000062_reply_search_test.go#TestMigration062_ReplySearchColumn)
 13. The background preparer fills `body_tsv` in batches of 1,000 replies, one transaction per batch, with a 250-millisecond pause between batches. It takes a window of 100 heap blocks at a time, in physical order. A window that had nothing to fill is followed by a 10-millisecond pause instead. A long fill logs its progress every 30 seconds. The schema work it does before a fill (`EnsureSchema`, run by the command in rule 19) waits at most 2 seconds for each lock, pauses 10 seconds between attempts, and makes 30 attempts. (src: backend/internal/database/replyindex/replyindex.go#New) (src: backend/internal/database/replyindex/replyindex.go#blocksPerWindow) (src: backend/internal/database/replyindex/replyindex.go#fillBatch) (test: backend/internal/database/replyindex/replyindex_test.go#TestPrepare_FillsInPhysicalOrderNotKeyOrder)
@@ -98,7 +98,7 @@ existing rows and does not build an index, on purpose (src: backend/internal/dat
 
 ## Edge cases
 
-1. A search that tokenises to nothing, such as `???`, `!!!` or `@#$`, matches on the tracking number or matches nothing; it never returns every visible ticket. A search of only spaces is no search at all and returns the same list as no term. (src: backend/queries/tickets.sql:262) (test: backend/internal/database/ticketstore_filtered_test.go#TestListFiltered_UnindexableQueryMatchesNothing)
+1. A search that tokenises to nothing, such as `???`, `!!!` or `@#$`, matches on the tracking number or matches nothing; it never returns every visible ticket. A search of only spaces is no search at all and returns the same list as no term. (src: backend/queries/tickets.sql:273) (test: backend/internal/database/ticketstore_filtered_test.go#TestListFiltered_UnindexableQueryMatchesNothing)
 2. A search of more than 10 words uses the first 10. (test: backend/internal/database/ticketstore/ticketstore_test.go#TestBuildSearchTSQuery_Caps)
 3. A word longer than 64 characters is cut to 64. (test: backend/internal/database/ticketstore/ticketstore_test.go#TestBuildSearchTSQuery_Caps)
 4. A reply search while the index is still being built is skipped, never run as a scan of every reply, and the page says so. (test: backend/internal/database/ticketstore_reply_search_test.go#TestReplySearch_SkippedWhilePreparing)
@@ -171,7 +171,7 @@ flowchart TD
 
 Caption: the search clause of `ListTicketsFiltered`, its three arms, and the index each arm uses. The
 `requester` filter is a separate AND clause and is not drawn.
-(src: backend/queries/tickets.sql:262) (src: backend/internal/database/ticketstore/ticketstore.go#searchPattern)
+(src: backend/queries/tickets.sql:273) (src: backend/internal/database/ticketstore/ticketstore.go#searchPattern)
 
 ## Interfaces
 
@@ -208,9 +208,10 @@ None. A search writes nothing. The preparer writes no audit entry and no outbox 
 
 ## Index inventory
 
-The schema after migration 000081 holds **132 indexes**: 47 primary-key indexes and 85 other
-indexes. The database was built for this note by applying the 80 up migrations in filename order,
-and the index definitions were read from `pg_indexes`. The two reply
+The schema after migration 000090 holds **134 indexes**: 48 primary-key indexes and 86 other
+indexes. The database was built for this note by applying the 88 up migrations (000001 to 000090,
+with 000048 and 000086 absent) in filename order on PostgreSQL 17, and the index definitions were
+read from `pg_indexes`. The two reply
 indexes are not in that list, because the server builds them after the migrations, outside any
 migration file (see the Rules above). Each index is listed once. The "Since" column is the
 migration that created it: for an index the migrations create by name, the last migration that
@@ -220,11 +221,11 @@ Dropped indexes are not listed. Migration 000021 drops `users_email_idx`, `api_k
 and `tags_name_idx`. Migration 000065 drops and recreates `idx_cfv_field_def` with a 255-character
 prefix of `value` (src: backend/internal/database/migrations/000065_custom_field_guest_visible.up.sql:28).
 
-### Primary keys (47)
+### Primary keys (48)
 
-One unique index on the primary key of each of these 47 tables: `api_keys`, `attachment_reputation`, `attachments`, `audit_log`, `canned_responses`, `categories`, `custom_field_assignments`, `custom_field_defs`, `email_template_overrides`, `group_members`, `groups`, `guest_access_tokens`, `instance_secrets`, `items`, `notification_outbox`, `oauth_authorization_requests`, `oauth_clients`, `oauth_grants`, `oauth_public_clients`, `oauth_tokens`, `password_reset_tokens`, `pending_registrations`, `plugins`, `rate_limit_counters`, `secret_key_check`, `sessions`, `settings`, `site_icon`, `site_icon_files`, `sla_policies`, `sla_records`, `spent_saml_handovers`, `statuses`, `tags`, `ticket_cc_optouts`, `ticket_ccs`, `ticket_custom_field_values`, `ticket_followers`, `ticket_replies`, `ticket_status_history`, `ticket_tags`, `tickets`, `types`, `users`, `webauthn_credentials`, `webhook_configs`, `webhook_deliveries`. `group_scopes` and `ticket_links` have no primary key; each has a unique index instead (listed below).
+One unique index on the primary key of each of these 48 tables: `api_keys`, `attachment_reputation`, `attachments`, `audit_log`, `canned_responses`, `categories`, `custom_field_assignments`, `custom_field_defs`, `email_template_overrides`, `group_members`, `groups`, `guest_access_tokens`, `idempotency_keys`, `instance_secrets`, `items`, `notification_outbox`, `oauth_authorization_requests`, `oauth_clients`, `oauth_grants`, `oauth_public_clients`, `oauth_tokens`, `password_reset_tokens`, `pending_registrations`, `plugins`, `rate_limit_counters`, `secret_key_check`, `sessions`, `settings`, `site_icon`, `site_icon_files`, `sla_policies`, `sla_records`, `spent_saml_handovers`, `statuses`, `tags`, `ticket_cc_optouts`, `ticket_ccs`, `ticket_custom_field_values`, `ticket_followers`, `ticket_replies`, `ticket_status_history`, `ticket_tags`, `tickets`, `types`, `users`, `webauthn_credentials`, `webhook_configs`, `webhook_deliveries`. `idempotency_keys` is keyed by `(user_id, scope, key)`. `group_scopes` and `ticket_links` have no primary key; each has a unique index instead (listed below).
 
-### Other indexes (85)
+### Other indexes (86)
 
 | Index | Table | Definition | Since |
 |---|---|---|---|
@@ -246,6 +247,7 @@ One unique index on the primary key of each of these 47 tables: `api_keys`, `att
 | `idx_guest_access_tokens_cc` | `guest_access_tokens` | `btree (cc_id) WHERE (cc_id IS NOT NULL)` | 000079 |
 | `idx_guest_access_tokens_expires_at` | `guest_access_tokens` | `btree (expires_at)` | 000022 |
 | `idx_guest_access_tokens_ticket_id` | `guest_access_tokens` | `btree (ticket_id)` | 000022 |
+| `idempotency_keys_created_at` | `idempotency_keys` | `btree (created_at)` | 000087 |
 | `notification_outbox_due_idx` | `notification_outbox` | `btree (available_at) WHERE (failed_at IS NULL)` | 000031 |
 | `notification_outbox_failed_idx` | `notification_outbox` | `btree (failed_at) WHERE (failed_at IS NOT NULL)` | 000031 |
 | `oauth_authorization_requests_code_hash_key` | `oauth_authorization_requests` | `btree (code_hash)` | 000076 |
@@ -319,7 +321,7 @@ The `ticket_ccs` indexes and `ticket_replies_cc_id` belong to a ticket's copy re
 ## Query file map
 
 The sqlc configuration reads the migration files as the schema and writes every query into the one
-package `internal/dbgen` (src: backend/sqlc.yaml:3). The 33 files in `backend/queries/` hold 410
+package `internal/dbgen` (src: backend/sqlc.yaml:3). The 34 files in `backend/queries/` hold 419
 named queries. Each file maps to the tables its SQL names and to the store package that wraps its
 queries. The store is the package whose `Store` calls the generated method most often. Callers are
 counted by method name, so a count can include a domain method that shares the name. A file with no
@@ -335,8 +337,9 @@ Go caller is generated code that nothing runs.
 | `categories.sql` | 24 | `audit_log`, `categories`, `custom_field_assignments`, `custom_field_defs`, `items`, `tickets`, `types` | `internal/database/categorystore` | `internal/server` (29), `internal/domain/category` (17), `internal/domain/catalogue` (7), `internal/database/setupstore` (1) |
 | `custom_fields.sql` | 25 | `categories`, `custom_field_assignments`, `custom_field_defs`, `items`, `ticket_custom_field_values`, `tickets`, `types` | `internal/database/customfieldstore` | `internal/database/categorystore` (1) |
 | `email_templates.sql` | 6 | `email_template_overrides` | `internal/database/emailtemplatestore` | none |
-| `groups.sql` | 18 | `group_members`, `group_scopes`, `groups`, `tickets`, `users` | `internal/database/groupstore` | `internal/domain/group` (5), `internal/server` (3), `internal/database/ticketstore` (1) |
+| `groups.sql` | 19 | `group_members`, `group_scopes`, `groups`, `tickets`, `users` | `internal/database/groupstore` | `internal/domain/group` (5), `internal/server` (3), `internal/database/ticketstore` (1) |
 | `guest_tokens.sql` | 8 | `guest_access_tokens`, `tickets` | `internal/database/ticketstore` | none |
+| `idempotency_keys.sql` | 3 | `idempotency_keys` | `internal/database/ticketstore` | `internal/domain/ticket` (3), `internal/server` (1) |
 | `instance_secrets.sql` | 2 | `instance_secrets` | `internal/database` | none |
 | `oauth_connections.sql` | 40 | `oauth_authorization_requests`, `oauth_grants`, `oauth_public_clients`, `oauth_tokens`, `sessions`, `users` | `internal/database/connectionstore` | `internal/domain/connection` (23), `internal/database/sessionstore` (1) |
 | `outbox.sql` | 9 | `notification_outbox` | `internal/database/outboxstore` | `internal/database/txrunner` (1) |
@@ -356,12 +359,12 @@ Go caller is generated code that nothing runs.
 | `ticket_ccs.sql` | 16 | `guest_access_tokens`, `ticket_cc_optouts`, `ticket_ccs`, `tickets`, `users` | `internal/database/ticketstore` | `internal/domain/ticket` (1) |
 | `ticket_followers.sql` | 4 | `ticket_followers`, `users` | `internal/database/ticketstore` | none |
 | `ticket_reply_search.sql` | 2 | `ticket_replies` | `internal/database/ticketstore` | `internal/database/replyindex` (1) |
-| `tickets.sql` | 39 | `attachments`, `categories`, `group_members`, `group_scopes`, `groups`, `items`, `sla_policies`, `sla_records`, `statuses`, `ticket_ccs`, `ticket_links`, `ticket_replies`, `tickets`, `types`, `users` | `internal/database/ticketstore` | `internal/domain/ticket` (26), `internal/server` (9), `internal/mcp` (2) |
-| `users.sql` | 62 | `api_keys`, `oauth_authorization_requests`, `oauth_clients`, `oauth_grants`, `sessions`, `ticket_ccs`, `tickets`, `users`, `webauthn_credentials` | `internal/database/userstore` | `internal/domain/user` (12), `internal/server` (10), `internal/domain/registration` (3), `internal/database/atreststore` (3) |
+| `tickets.sql` | 40 | `attachments`, `categories`, `group_members`, `group_scopes`, `groups`, `items`, `sla_policies`, `sla_records`, `statuses`, `ticket_ccs`, `ticket_links`, `ticket_replies`, `tickets`, `types`, `users` | `internal/database/ticketstore` | `internal/domain/ticket` (27), `internal/server` (10), `internal/mcp` (2) |
+| `users.sql` | 66 | `api_keys`, `oauth_authorization_requests`, `oauth_clients`, `oauth_grants`, `sessions`, `ticket_ccs`, `tickets`, `users`, `webauthn_credentials` | `internal/database/userstore` | `internal/server` (15), `internal/domain/user` (15), `internal/domain/registration` (3), `internal/database/atreststore` (3), `internal/database/authstore` (2), `internal/database` (2), `cmd/server` (2), `internal/database/setupstore` (1), `internal/database/webauthnstore` (1), `internal/database/ticketstore` (1), `internal/database/connectionstore` (1), `internal/database/passwordresetstore` (1) |
 | `webauthn.sql` | 7 | `oauth_authorization_requests`, `oauth_grants`, `sessions`, `users`, `webauthn_credentials` | `internal/database/webauthnstore` | `internal/database/userstore` (3) |
 | `webhook_deliveries.sql` | 6 | `webhook_deliveries` | `internal/database/authstore` | `internal/server/notify` (2), `internal/server` (1) |
 
-Total named queries: 410.
+Total named queries: 419.
 
 ## Plans that matter
 
@@ -413,4 +416,4 @@ The reply-search build time was not measured on a real database. The estimate in
 
 DESIGN.md, section "Ticket Search", says: "A ticket also matches when **one** reply holds every word of the search, each as a prefix as above." The same section says: "Uses Postgres's `english` text search configuration, which drops common English stop words (e.g. searching just "IT" matches nothing) — an accepted tradeoff of FTS, not a bug." The code is `buildSearchTSQuery`: it lower-cases each letter-and-digit run, gives it a `:*` prefix and joins the runs with `&`; it does not remove stop words. `to_tsquery('english', ...)` removes them afterwards, so a reply does not have to hold a stop word of the search. The fact for the owner: "every word" in DESIGN.md means every word that is not a stop word (Edge case 11).
 
-The reply arm passes that string to `to_tsquery('english', ...)`: `AND r.body_tsv @@ to_tsquery('english', sqlc.arg(search_query)::text)` (backend/queries/tickets.sql:318, the `reply_hits` CTE of `ListTicketsFiltered`; the same line is at backend/queries/tickets.sql:587 in `CountTicketsFiltered`). `ReplyMatchesForTickets` uses the same expression for the excerpt (backend/queries/ticket_reply_search.sql:31). (spec: DESIGN.md, section "Ticket Search") (src: backend/internal/database/ticketstore/ticketstore.go#buildSearchTSQuery) (src: backend/queries/tickets.sql:318) (src: backend/queries/ticket_reply_search.sql:31)
+The reply arm passes that string to `to_tsquery('english', ...)`: `AND r.body_tsv @@ to_tsquery('english', sqlc.arg(search_query)::text)` (backend/queries/tickets.sql:318, the `reply_hits` CTE of `ListTicketsFiltered`; the same line is at backend/queries/tickets.sql:587 in `CountTicketsFiltered`). `ReplyMatchesForTickets` uses the same expression for the excerpt (backend/queries/ticket_reply_search.sql:31). (spec: DESIGN.md, section "Ticket Search") (src: backend/internal/database/ticketstore/ticketstore.go#buildSearchTSQuery) (src: backend/queries/tickets.sql:329) (src: backend/queries/ticket_reply_search.sql:31)
