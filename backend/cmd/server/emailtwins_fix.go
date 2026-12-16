@@ -299,7 +299,7 @@ func renameTwin(ctx context.Context, db *sql.DB, id uuid.UUID, address string, c
 			return nil, fmt.Errorf("reading the account: %w", err)
 		}
 		if deleted {
-			return nil, fmt.Errorf("account %s is deleted: the upgrade retires its address by itself, so there is nothing to rename", id)
+			return nil, fmt.Errorf("account %s is deleted: migration 000090 retires the address of a deleted account (where the schema is at 90, it has), so there is nothing to rename", id)
 		}
 		if err := requireTwin(ctx, tx, id); err != nil {
 			return nil, err
@@ -333,7 +333,7 @@ func renameTwin(ctx context.Context, db *sql.DB, id uuid.UUID, address string, c
 		}); err != nil {
 			return nil, err
 		}
-		return []string{fmt.Sprintf("change the address of account %s from %s to %s", id, current, addr),
+		return []string{fmt.Sprintf("change the address of account %s from %s to %s", id, escaped(current), addr),
 			"leave its sessions, keys, credentials and tickets as they are"}, nil
 	})
 }
@@ -393,7 +393,7 @@ func retireTwin(ctx context.Context, db *sql.DB, id uuid.UUID, confirm bool, out
 		}
 		switch {
 		case deleted:
-			return nil, fmt.Errorf("account %s is already deleted: the upgrade retires its address by itself", id)
+			return nil, fmt.Errorf("account %s is already deleted: migration 000090 retires the address of a deleted account (where the schema is at 90, it has), so there is nothing to delete", id)
 		case service:
 			return nil, fmt.Errorf("account %s is the service account of an OAuth client: delete the client instead, in the web app", id)
 		}
@@ -516,7 +516,7 @@ func retireTwin(ctx context.Context, db *sql.DB, id uuid.UUID, confirm bool, out
 			}
 		}
 		return []string{
-			fmt.Sprintf("delete account %s, %s (%s); the row, its tickets and its history stay", id, address, name),
+			fmt.Sprintf("delete account %s, %s (%q); the row, its tickets and its history stay", id, escaped(address), name),
 			fmt.Sprintf("end %d session(s), delete %d API key(s) and %d MCP connection(s)", sessions, keys, conns),
 			fmt.Sprintf("return %d open ticket(s) to the queue and drop its follow of %d of them", len(tickets), follows),
 			"migration 000090 then retires its address",

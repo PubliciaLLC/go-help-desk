@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -679,6 +680,63 @@ func TestEmailTwinsRetire_PlanNamesTheAccount(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, out, "boss@example.com")
 	require.Contains(t, out, "Bea Boss")
+}
+
+// A display name is set by the account holder and may hold a newline or an
+// escape sequence. Every line the command prints from stored text (the retire
+// plan, the rename plan, the listing) must carry it so it cannot move the
+// operator's terminal or forge a line of its own.
+func TestEmailTwins_StoredTextCannotMoveTheTerminal(t *testing.T) {
+	const evil = "Mallory)\n\nNothing was changed.\n\x1b[2K\x1b[1A\r\u202e"
+	const evilAddr = "Evil\x1b[2K@Example.com"
+
+	noControl := func(t *testing.T, out string) {
+		t.Helper()
+		for _, r := range out {
+			if r == '\n' {
+				continue
+			}
+			require.False(t, unicode.IsControl(r) || r == '\u202e', "output holds the control character %q:\n%q", r, out)
+		}
+		for _, l := range strings.Split(out, "\n") {
+			require.NotEqual(t, "Nothing was changed.", l, "a stored name forged a line:\n%s", out)
+		}
+	}
+
+	db := emailTwinsFixture(t, 89)
+	insertTwin(t, db, "root@example.com", "admin", "", false, 90)
+	insertTwin(t, db, "Boss@Example.com", "staff", "", false, 30)
+	twin := insertTwin(t, db, "boss@example.com", "staff", "", false, 10)
+	_, err := db.Exec(`UPDATE users SET display_name = $2 WHERE id = $1`, twin, evil)
+	require.NoError(t, err)
+	evilTwin := insertTwin(t, db, evilAddr, "staff", "", false, 20)
+	insertTwin(t, db, strings.ToLower(evilAddr), "staff", "", false, 5)
+
+	t.Run("retire plan", func(t *testing.T) {
+		out, _, err := runTwins(t, "retire", twin.String())
+		require.NoError(t, err)
+		noControl(t, out)
+		require.Contains(t, out, "Mallory", "the name is still shown")
+		require.Contains(t, out, `\x1b[2K`, "the escape is shown, not sent")
+		require.Contains(t, out, "Nothing was changed. Run again with --confirm", "the real line is there once")
+	})
+	t.Run("retire report", func(t *testing.T) {
+		out, _, err := runTwins(t, "retire", twin.String(), "--confirm")
+		require.NoError(t, err)
+		noControl(t, out)
+	})
+	t.Run("rename plan", func(t *testing.T) {
+		out, _, err := runTwins(t, "rename", evilTwin.String(), "fresh@example.com")
+		require.NoError(t, err)
+		noControl(t, out)
+		require.Contains(t, out, `\x1b[2K`)
+	})
+	t.Run("listing", func(t *testing.T) {
+		out, _, err := runTwins(t)
+		require.NoError(t, err)
+		noControl(t, out)
+		require.Contains(t, out, `\x1b[2K`)
+	})
 }
 
 // ---- the listing -----------------------------------------------------------

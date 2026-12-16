@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
@@ -89,7 +90,7 @@ func emailTwins(ctx context.Context, out io.Writer) (int, error) {
 			if live > 1 {
 				blocked++
 			}
-			fmt.Fprintf(&listed, "\n%s\n", group)
+			fmt.Fprintf(&listed, "\n%s\n", escaped(group))
 		}
 		state, action := "live", "keep"
 		switch {
@@ -105,7 +106,7 @@ func emailTwins(ctx context.Context, out io.Writer) (int, error) {
 			samlText = "yes"
 		}
 		fmt.Fprintf(&listed, "  %s  %-30s  %-7s  %-8s  created %s  SAML-created: %s  -> %s\n",
-			id, email, state, role, created.UTC().Format("2006-01-02"), samlText, action)
+			id, escaped(email), state, role, created.UTC().Format("2006-01-02"), samlText, action)
 		if action == "BLOCKS UPGRADE" {
 			// The two ways out for this account, by its id, as typed after
 			// "docker compose run --rm --no-deps app". Neither is run for the
@@ -140,4 +141,13 @@ func emailTwins(ctx context.Context, out io.Writer) (int, error) {
 		return 1, nil
 	}
 	return 0, nil
+}
+
+// escaped is stored text made safe to print on an operator's terminal: control
+// characters (newline, escape, carriage return, bidirectional overrides) come
+// out as backslash escapes, so the text can neither move the cursor nor start a
+// line of its own. A name or address is set by the account holder.
+func escaped(s string) string {
+	q := strconv.Quote(s)
+	return q[1 : len(q)-1]
 }
