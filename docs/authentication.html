@@ -649,7 +649,7 @@
 <p>Guest notification email carries no ticket content, only the tracking number and the link.</p>
 
 <div class="callout callout-note">
-  <p><strong>Choosing a guest position needs a signed-in administrator.</strong> Like the MFA, SSO and registration settings, <code>guest_submission_enabled</code> cannot be changed by an API key or OAuth client. No key can be issued <code>settings:write</code>, so every API key gets <code>403 insufficient_scope</code> (an administrator's key) or <code>403 forbidden</code> (a staff member's key), and an OAuth client gets <code>403 forbidden</code>. Neither is a way in. A value that is not a boolean is refused.</p>
+  <p><strong>Choosing a guest position needs a signed-in administrator.</strong> Like the MFA, SSO and registration settings, <code>guest_submission_enabled</code> cannot be changed by an API key or OAuth client. No key can be issued <code>settings:write</code>, so every API key gets <code>403 insufficient_scope</code> (an administrator's key) or <code>403 forbidden</code> (a staff member's key), and an OAuth client gets <code>403 forbidden</code>; only a key stored with that older scope on an upgraded install gets <code>403 session_required</code> instead. Neither is a way in. A value that is not a boolean is refused.</p>
 </div>
 
 
