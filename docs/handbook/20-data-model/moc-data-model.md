@@ -3,7 +3,7 @@ title: Data model
 type: moc
 area: data-model
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 7a18811f2aaa8bf45d89f06aa33a0b9e4108cc9f
 reviewed_by: ""
 aliases: []
 ---
@@ -11,7 +11,7 @@ aliases: []
 
 Every table, column, index and constraint of the Go Help Desk schema, grouped by the feature
 that owns them, with the migration history and the settings key catalogue. The schema at
-migration `000081` has **49 tables**. Every table appears as an H2 in exactly one `data-*`
+migration `000090` has **50 tables**. Every table appears as an H2 in exactly one `data-*`
 note; the assignment below is binding for the authors of those notes.
 
 Every note below is listed in [[note-inventory]], which gives each note's status.
@@ -22,12 +22,12 @@ Start with the three spine notes, then the group notes in any order.
 
 - [[schema-conventions]]: Naming, uuid keys, timestamps, enumerations as CHECKs, archive and soft delete, JSONB and arrays, hashes, sqlc and how stores map to tables.
 - [[erd-overview]]: Six relation diagrams by area, all 62 foreign keys with ON DELETE, and the references the schema does not enforce.
-- [[migration-history]]: Migrations 000001-000088 in order with their effect and down behaviour, the gaps at 000048 and 000086, the destructive ones, the runner and the test checksum guard.
+- [[migration-history]]: Migrations 000001-000090 in order (88 files) with their effect and down behaviour, the gaps at 000048 and 000086, the destructive ones, the runner and the test checksum guard.
 - [[data-identity-and-sessions]]: People and how they sign in: `users`, `sessions`, `webauthn_credentials`, `pending_registrations`, `password_reset_tokens`, `spent_saml_handovers`.
 - [[data-credentials]]: Machine credentials an administrator or user issues: `api_keys`, `oauth_clients`.
 - [[data-mcp-connections]]: MCP connections (OAuth authorization code with PKCE): `oauth_public_clients`, `oauth_authorization_requests`, `oauth_grants`, `oauth_tokens`.
 - [[data-catalogue-and-groups]]: The category/type/item tree and the groups that own parts of it: `categories`, `types`, `items`, `groups`, `group_members`, `group_scopes`.
-- [[data-tickets]]: Tickets and everything kept per ticket: `tickets`, `ticket_replies`, `ticket_status_history`, `statuses`, `ticket_links`, `ticket_followers`, `tags`, `ticket_tags`, `ticket_ccs`, `ticket_cc_optouts`.
+- [[data-tickets]]: Tickets and everything kept per ticket: `tickets`, `ticket_replies`, `ticket_status_history`, `statuses`, `ticket_links`, `ticket_followers`, `tags`, `ticket_tags`, `ticket_ccs`, `ticket_cc_optouts`, `idempotency_keys`.
 - [[data-custom-fields]]: Custom field definitions, where they apply, and their values: `custom_field_defs`, `custom_field_assignments`, `ticket_custom_field_values`.
 - [[data-attachments]]: Uploaded files and the reputation cache: `attachments`, `attachment_reputation`.
 - [[data-sla]]: SLA policies and per-ticket timers: `sla_policies`, `sla_records`.
@@ -40,8 +40,8 @@ Start with the three spine notes, then the group notes in any order.
 
 ## Table-to-group assignment
 
-49 tables, each in exactly one group note. Counts: identity and sessions 6, credentials 2,
-MCP connections 4, catalogue and groups 6, tickets 10, custom fields 3, attachments 2, SLA 2,
+50 tables, each in exactly one group note. Counts: identity and sessions 6, credentials 2,
+MCP connections 4, catalogue and groups 6, tickets 11, custom fields 3, attachments 2, SLA 2,
 notifications 4, audit 1, instance and misc 9. The H2 in the group note is the table name
 exactly as written here.
 
@@ -60,6 +60,7 @@ exactly as written here.
 | `group_scopes` | data-catalogue-and-groups | A group's ownership of a category or one type in it | 000001 |
 | `groups` | data-catalogue-and-groups | A staff group | 000001 |
 | `guest_access_tokens` | data-instance-and-misc | A hashed link token giving a guest access to one ticket | 000022 |
+| `idempotency_keys` | data-tickets | One remembered Idempotency-Key of one account for one route or tool, with the request hash and the ticket or reply it made | 000087 |
 | `instance_secrets` | data-instance-and-misc | A generated per-instance secret (only `jwt_signing`) | 000036 |
 | `items` | data-catalogue-and-groups | Third level of the CTI tree, under a type | 000001 |
 | `notification_outbox` | data-notifications | One event waiting for, or failed at, one delivery channel | 000031 |
@@ -100,7 +101,7 @@ exactly as written here.
 Not tables of the application: `schema_migrations` (golang-migrate's version row) and, in test
 databases only, `testutil_migration_checksums`. The sequence `ticket_seq` is described in
 [[schema-conventions]] and owned by [[data-tickets]], which also has an H2 named `ticket_seq`. That H2 is a
-sequence, not a table, and is not one of the 49.
+sequence, not a table, and is not one of the 50.
 
 Where a column of another group's table matters to a group, the group note links to the
 owning note rather than repeating the H2; for example `data-mcp-connections` links
