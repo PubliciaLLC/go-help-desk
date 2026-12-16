@@ -127,7 +127,7 @@
 
 <div class="callout callout-note">
   <p><strong>No Connected apps section on your Account page?</strong> The section is shown while an administrator has connecting turned on, and also while you still hold a connection after it was turned off. Connecting is off after an upgrade from 1.2 until an administrator turns it on. A new install turns it on at first-run setup only when <code>BASE_URL</code> is an address an assistant can be sent to: <code>https</code>, or <code>http</code> on a loopback host such as <code>localhost</code>, with no path. Otherwise it starts off. Ask your administrator.</p>
-  <p>Administrators: the switch is <em>Let people connect AI assistants with their own account</em> under <em>Admin &rarr; System &rarr; Authentication &rarr; AI assistant connections</em>. It needs the MCP switch above it, <em>AI assistants may use this help desk</em>, to be on, and it asks you to confirm it is you when you save. The list <em>Only allow apps that return to</em> is in the same section: empty means any app. See <a href="admin-guide.html#admin-connected-apps">Connected apps</a> in the Admin Guide.</p>
+  <p>Administrators: the switch is <em>Let people connect AI assistants with their own account</em> under <em>Admin &rarr; System &rarr; Authentication &rarr; AI assistant connections</em>. It needs the MCP switch above it, <em>AI assistants may use this help desk</em>, to be on, and it asks you to <em>Confirm it&rsquo;s you</em> when you save. The same switch is a step, <em>AI assistant connections</em>, in the <a href="upgrading-1.3.0.html#after-upgrade-wizard">After upgrading wizard</a>. The list <em>Only allow apps that return to</em> is in the same section as the switch: empty means any app. See <a href="admin-guide.html#admin-connected-apps">Connected apps</a> in the Admin Guide.</p>
 </div>
 
 <h2 id="ai-connect">Adding the help desk to the assistant</h2>
@@ -167,7 +167,7 @@
     <tr><td>Administrator</td><td>The same as staff.</td><td>The same as staff, including closing tickets. It cannot change settings, users, groups or keys.</td></tr>
   </tbody>
 </table>
-<p>Where an administrator has switched on <em>Allow copy recipients on tickets</em>, a ticket you are copied on (CC) counts as yours on that ticket, in the web app and over a connection alike. A requester's connection can read it, and reply to it where your copy may reply.</p>
+<p>While an administrator has <em>Allow copy recipients on tickets</em> switched on, a ticket you are copied on (CC) counts as yours on that ticket, in the web app and over a connection alike. Your connection can open it, with its replies and the list of its files, and can post a public reply to it where your copy may reply. A copy that is read only is refused. The assistant's ticket list shows only the tickets you reported, so a ticket you are only copied on has to be opened by its tracking number or UUID, and a copy cannot open a follow-up. The guest setting <em>Guests (people without an account)</em> under <em>Admin &rarr; System &rarr; Guest Access</em> matters too: with it on <em>Off</em>, a copy reaches no ticket, and with <em>Copy recipients only</em> a copy reaches tickets filed by people with an account but not tickets a guest filed.</p>
 <p>Staff and administrators always see one more sentence: text in tickets, including from people outside your organisation, can try to instruct the assistant, and anything it replies is emailed.</p>
 
 <h3>Read only or Read and write</h3>
@@ -179,11 +179,11 @@
 </ul>
 
 <h3>Proving it is you</h3>
-<p>A connection outlives your browser session, so approving needs a fresh proof of identity: you must have signed in or confirmed your identity in the last 15 minutes. If you just signed in to reach the page, you already have. If not, the help desk asks you to confirm it is you, and then retries. Your session must also have passed its second factor and owe no password change.</p>
+<p>A connection outlives your browser session, so approving needs a fresh proof of identity: you must have signed in or confirmed your identity in the last 15 minutes. If you just signed in to reach the page, you already have. If not, the help desk opens the <em>Confirm it&rsquo;s you</em> dialog and then retries. Your session must also have passed its second factor and owe no password change.</p>
 
 <h3>Safeguards on the page</h3>
 <ul>
-  <li><strong>Allow</strong> stays disabled until the page has been visible and focused for half a second. It starts counting again if the tab is hidden or loses focus. A stray click or keypress in a background window cannot approve anything.</li>
+  <li><strong>Allow</strong> stays disabled until the page has been visible and focused for half a second, and says "Allow turns on in a moment, once this page has been in view." meanwhile. It starts counting again if the tab is hidden or loses focus. A stray click or keypress in a background window cannot approve anything.</li>
   <li>Only the browser that started the request can approve it. If you open the link in another browser you see "Start the connection again from the app on this device."</li>
   <li>The request lasts 10 minutes. After that, start again from the app.</li>
   <li>The page cannot be shown inside another web page.</li>
@@ -199,7 +199,7 @@
   <li>A connection is <strong>your role now</strong>, checked on every request, and cut down to what you ticked. A requester's connection has nine tools, six of them read-only. Staff and administrators have eleven, six with Read only. The tools are listed on <a href="mcp.html#mcp-tools">MCP Server</a>.</li>
   <li>If your role changes, the connection ends (see <a href="#ai-ends">below</a>). It never turns a requester's token into a staff member's.</li>
   <li>It spends your own request budget, shared with your API keys if you have any. Twenty connections are not twenty budgets.</li>
-  <li>Everything it does is recorded in the audit log as you, through MCP, with the connection named.</li>
+  <li>Everything it does is recorded in the audit log as you. The entry shows <em>via MCP</em> and <em>via assistant</em>.</li>
 </ul>
 
 <h2 id="ai-manage">Your connected apps</h2>
@@ -223,7 +223,7 @@
   <li><strong>Change password</strong> has a box, <strong>Also disconnect connected apps</strong>, ticked by default. The box is shown while connecting is switched on, or when you hold a connection. Ticked, every connection ends together with your other sessions. Your own session is replaced, so you can approve again from it.</li>
   <li><strong>Sign out everywhere</strong> asks the same question. Press the button and its confirmation, <em>Sign out everywhere?</em>, shows the same box, again ticked by default and again only while connecting is switched on or when you hold a connection. Ticked, the connections and the sessions end together. If the connections cannot be ended, no session is ended either and you are told so, so you are never told you are signed out everywhere while an app still works.</li>
   <li><strong>Changing a second factor</strong> ends connections only if you tick the box <strong>Also disconnect connected apps</strong>. It starts <strong>unticked</strong>, and it is offered only while you hold at least one connection. It is on the forms and dialogs for adding a passkey, for setting up or replacing an authenticator app (<em>Finish setup</em> or <em>Finish replacing</em>), and for <em>Remove this passkey?</em>. Ticked, your connections end in the same step as the change, and the page says "Your connected apps were disconnected." Turning on your first second factor does not end connections by itself.</li>
-  <li>Replacing an authenticator app and removing a passkey also carry <strong>Sign out my other sessions</strong>, unticked as well. Adding a factor does not offer it. Adding your <em>first</em> factor does sign out your other sessions that used only a password, and adding a later one ends no session. Neither ends a connection. Setting up a factor at sign-in, when the help desk asks for one, has no box, so connections stay.</li>
+  <li>Replacing an authenticator app and removing a passkey also carry <strong>Sign out my other sessions</strong>, unticked as well. Adding a factor does not offer it. Adding your <em>first</em> factor does sign out your other sessions that used only a password, and adding a later one ends no session. Neither ends a connection unless <strong>Also disconnect connected apps</strong> is ticked. Setting up a factor at sign-in, when the help desk asks for one, has no box, so connections stay.</li>
 </ul>
 
 <h3>Something happens to your account</h3>
@@ -261,9 +261,10 @@
     <tr><td>Access token</td><td>1 hour. The app asks for a new one by itself.</td></tr>
     <tr><td>Refresh token</td><td>Replaced each time it is used. It lasts 30 days from the last use, and never past the connection's own end.</td></tr>
     <tr><td>Connections per person</td><td>20</td></tr>
-    <tr><td>Where the token works</td><td>The MCP address only. Every REST API route answers it <code>401</code>.</td></tr>
+    <tr><td>Where the token works</td><td>The MCP address only. The REST API never accepts it: a route that needs a sign-in answers <code>401</code>.</td></tr>
     <tr><td>Open event streams</td><td>Five <code>/mcp/sse</code> streams for each connection</td></tr>
     <tr><td>Approval request</td><td>10 minutes to answer</td></tr>
+    <tr><td>Requests</td><td>The connection spends your own request budget (<code>ACTOR_RATE_LIMIT_PER_MINUTE</code>), shared with your API keys. A requester's public replies are also limited to 20 an hour on each ticket, counted over the web app and MCP together.</td></tr>
   </tbody>
 </table>
 <p>The tokens are stored hashed on the server. A refresh token used again after it was replaced ends the whole connection, after a 10-second grace for apps that refresh twice at once. An approval code used twice ends it too.</p>
@@ -282,6 +283,13 @@
     <tr><td>The address the app asked to return to is not one this help desk allows. Nothing was connected.</td><td>The app sent a return address it did not register, or an administrator has limited the places apps may return to and this address is not on the list. Ask your administrator.</td></tr>
     <tr><td>Confirm it is you before connecting an app. Choose Allow to try again.</td><td>The help desk asked you to confirm it is you and the confirmation did not go through. Choose <strong>Allow</strong> again.</td></tr>
     <tr><td>You already have as many connected apps as are allowed. Disconnect an app on your Account page first.</td><td>You already hold 20 connections. End one you no longer use.</td></tr>
+    <tr><td>This request has expired, was replaced by a newer one, or was already used. Start again from the app.</td><td>The request lasts 10 minutes and can be answered once. Start again from the app.</td></tr>
+    <tr><td>The address this app returns to is not one this help desk allows. Nothing was connected. Ask an administrator, or start again from the app.</td><td>An administrator changed the list of places apps may return to while the page was open. Ask your administrator.</td></tr>
+    <tr><td>Too many requests were made. Wait a minute, then start again from the app.<br />Too many requests came from this network. Wait a minute, then reload this page.</td><td>The approval page is limited to 60 requests a minute for one network address. Wait a minute. Behind a reverse proxy, everyone shares the proxy's address until the administrator sets <code>TRUSTED_PROXIES</code>.</td></tr>
+    <tr><td>The request from the app was not valid. Start again from the app. Nothing was connected.</td><td>The app sent a request the help desk cannot use. Start again from the app.</td></tr>
+    <tr><td>This help desk cannot describe this request safely, so nothing was connected. Start again from the app.</td><td>The page could not put the request in words, so it asks nothing. Start again from the app.</td></tr>
+    <tr><td>This page is opened by an app that wants to connect. Start from the app, and it will bring you here.</td><td>You opened <code>/connect</code> on its own. Add the help desk in the assistant instead.</td></tr>
+    <tr><td>The app asked in a way this help desk does not support.<br />The app asked for access this help desk does not offer.<br />The app asked to connect to something other than this help desk.</td><td>Each is followed by "Nothing was connected." and a <strong>Return to</strong> link. The app's request was wrong. Use the link to go back to the app, or ask the app's maker.</td></tr>
   </tbody>
 </table>
 

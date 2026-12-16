@@ -109,7 +109,7 @@
         <span class="dot dot-yellow"></span>
         <span class="dot dot-green"></span>
       </div>
-      <pre style="border-radius:0 0 10px 10px; margin:0;"><code>git clone https://github.com/PubliciaLLC/go-help-desk
+      <pre style="border-radius:0 0 10px 10px; margin:0;"><code>git clone --branch v1.3.0-beta https://github.com/PubliciaLLC/go-help-desk
 cd go-help-desk/docker
 cp .env.example .env      <span style="color:#64748b"># set SESSION_SECRET and BASE_URL</span>
 <span style="color:#22c55e"># builds the image from source (needs Docker Buildx)</span>
@@ -206,8 +206,8 @@ docker compose -f docker-compose.yml \
         <div class="feature-icon">
           <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
         </div>
-        <h3>Webhooks for Slack, Teams, Discord and JIRA</h3>
-        <p>Each enabled webhook receives the events it subscribes to, in the payload format you choose: Slack, Teams, Discord, JIRA or raw JSON. A failed delivery is retried, and each hook keeps a short delivery history. A hook with a secret now also sends an <code>X-GHD-Signature-V2</code> header with an <code>X-GHD-Timestamp</code>, so a receiver can refuse a replayed delivery. The raw JSON payload now carries ids only. <a href="docs/admin-guide.html#admin-webhooks">Read about webhooks →</a> <a href="docs/admin-guide.html#admin-webhook-signature">Signatures →</a></p>
+        <h3>Webhooks for Slack, Teams, Discord and Jira</h3>
+        <p>Each enabled webhook receives the events it subscribes to, in the payload format you choose: Slack, Teams, Discord, Jira Automation or raw JSON. A failed delivery is retried, and each hook keeps a short delivery history. A hook with a secret now also sends an <code>X-GHD-Signature-V2</code> header with an <code>X-GHD-Timestamp</code>, so a receiver can refuse a replayed delivery. The raw JSON payload now carries ids only. For Slack, Teams and Discord hooks, a <em>Message layout</em> chooses which lines each event&rsquo;s message carries. <a href="docs/admin-guide.html#admin-webhooks">Read about webhooks →</a> <a href="docs/admin-guide.html#admin-webhook-signature">Signatures →</a></p>
       </div>
 
       <div class="feature-card">
@@ -231,7 +231,7 @@ docker compose -f docker-compose.yml \
           <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </div>
         <h3>Dark mode, a site icon and a home screen name</h3>
-        <p>Each person chooses <em>Light</em>, <em>Dark</em> or <em>Match my device</em>, in the sidebar or under Your account → Appearance. Every existing account starts on <em>Match my device</em>, and the choice is saved to the account. Under Admin → System → Branding, an administrator uploads one square image as the site icon and can give the site a shorter home screen name. The server makes the browser-tab, iPhone, Android and desktop icons from that one image. Nothing changes until an icon is uploaded. <a href="docs/upgrading-1.3.0.html#dark-mode">Dark mode →</a> <a href="docs/upgrading-1.3.0.html#site-icon">Site icon →</a></p>
+        <p>Each person chooses <em>Light</em>, <em>Dark</em> or <em>Match my device</em>, in the sidebar or under Your account → Appearance. Every existing account starts on <em>Match my device</em>, and the choice is saved to the account. Under Admin → System → Branding, an administrator uploads one square image as the site icon and can give the site a shorter home screen name. The server makes the browser-tab, iPhone, Android and desktop icons from that one image. Nothing visible changes until an icon is uploaded. <a href="docs/upgrading-1.3.0.html#dark-mode">Dark mode →</a> <a href="docs/upgrading-1.3.0.html#site-icon">Site icon →</a></p>
       </div>
 
       <div class="feature-card">
@@ -431,7 +431,7 @@ docker compose -f docker-compose.yml \
           <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
         </div>
         <h3>Email &amp; Webhooks</h3>
-        <p>Email requesters about ticket events via SMTP, queued and retried on failure. Staff are emailed about their own and their groups' tickets, and about tickets they follow. Administrators can edit the wording of all 27 emails, with an optional HTML part, and add a shared header and footer, with a check as they type and a test send. Copy recipients are emailed what the requester is emailed for the same change, plus a notice when they are added, and nothing else. Outbound webhooks for Slack, Teams, Discord and JIRA formats, or raw JSON, retried when a delivery fails, with a delivery history, an optional ticket filter and a timestamped V2 signature.</p>
+        <p>Email requesters about ticket events via SMTP, queued and retried on failure. Staff are emailed about their own and their groups' tickets, and about tickets they follow. Administrators can edit the wording of all 27 emails, with an optional HTML part, and add a shared header and footer, with a check as they type and a test send. Copy recipients are emailed what the requester is emailed for the same change, plus a notice when they are added, and nothing else. Outbound webhooks for Slack, Teams, Discord and Jira Automation formats, or raw JSON, retried when a delivery fails, with a delivery history, an optional ticket filter and a timestamped V2 signature.</p>
       </div>
 
       <div class="feature-card">
@@ -439,7 +439,7 @@ docker compose -f docker-compose.yml \
           <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
         </div>
         <h3>REST API &amp; MCP</h3>
-        <p>Full REST API with API key and OAuth2 client-credential auth, documented as OpenAPI 3.1 in the <a href="docs/api-reference.html">API Reference</a> and explained in the <a href="docs/api.html">API guide</a>. Staff can create their own API keys when an administrator allows it, and every new key expires. Plus an MCP server so AI assistants can create and manage tickets as native tools, with their own token when a person connects one.</p>
+        <p>Full REST API with API key and OAuth2 client-credential auth, documented as OpenAPI 3.1 in the <a href="docs/api-reference.html">API Reference</a> and explained in the <a href="docs/api.html">API guide</a>. Staff can create their own API keys when an administrator allows it. A new key may live no longer than the limit an administrator sets (2 years by default; an administrator can choose Never). Ticket create and reply accept an <code>Idempotency-Key</code>, so a retry does not file twice. Plus an MCP server so AI assistants can create and manage tickets as native tools, with their own token when a person connects one.</p>
       </div>
 
       <div class="feature-card">
@@ -455,7 +455,7 @@ docker compose -f docker-compose.yml \
           <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
         </div>
         <h3>Custom Fields</h3>
-        <p>Text, textarea, number and select fields, attached to a category, type or item and shown on the new-ticket form where you choose. The Custom Fields page under Admin → Tickets is one sortable list. Options can be retired and brought back, and every change to a field is audited. <a href="docs/admin-guide.html#admin-custom-fields">Custom fields →</a></p>
+        <p>Text, textarea, number and select fields, attached to a category, type or item and shown on the new-ticket form where you choose. The Custom Fields page under Admin → Tickets is one sortable list. Options can be retired and brought back, and every change to a field is audited. A field can be made <em>Staff only</em> or <em>Locked once resolved</em>, and a place it is attached to can mark it <em>Required to resolve</em>. <a href="docs/admin-guide.html#admin-custom-fields">Custom fields →</a></p>
       </div>
 
       <div class="feature-card">
