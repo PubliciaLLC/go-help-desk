@@ -182,7 +182,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | pkg-catalogue | 90-code-map/backend | moc-code-map | J2 | Haiku | package | draft |
 | pkg-category | 90-code-map/backend | moc-code-map | J2 | Haiku | package | draft |
 | pkg-connection | 90-code-map/backend | moc-code-map | J2 | Haiku | package | draft |
-| pkg-customfield | 90-code-map/backend | moc-code-map | J2 | Haiku | package | stale |
+| pkg-customfield | 90-code-map/backend | moc-code-map | J2 | Haiku | package | draft |
 | pkg-dashboard | 90-code-map/backend | moc-code-map | J3 | Haiku | package | draft |
 | pkg-emailtemplate | 90-code-map/backend | moc-code-map | J3 | Haiku | package | draft |
 | pkg-group | 90-code-map/backend | moc-code-map | J3 | Haiku | package | draft |
