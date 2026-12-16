@@ -22,6 +22,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/cmd/server/**` | [[pkg-cmd-server]], [[runtime-and-processes]] |
 | `backend/cmd/server/args.go` | [[cli-subcommands]], [[configuration-loading]], [[product-and-scope]] |
 | `backend/cmd/server/auditretention.go` | [[adr-0026-audit-access-retention-provenance]], [[audit]], [[background-jobs]], [[data-audit]] |
+| `backend/cmd/server/idempotency_sweep.go` | [[ticket-lifecycle]] |
 | `backend/cmd/server/jwtsecret.go` | [[adr-0012-jwt-key-stored-unencrypted]], [[configuration-loading]], [[data-instance-and-misc]], [[env-vars]], [[secrets-and-crypto]], [[sessions-and-jwt]] |
 | `backend/cmd/server/main.go` | [[adr-0006-sessions-are-server-rows]], [[adr-0026-audit-access-retention-provenance]], [[background-jobs]], [[cli-subcommands]], [[configuration-loading]], [[data-mcp-connections]], [[env-vars]], [[layering-and-dependencies]], [[mcp-connections]], [[plugins-stub]], [[product-and-scope]], [[rebuild-guide]], [[schema-changes]], [[sessions-and-jwt]], [[sla-tracking]], [[system-context]], [[ticket-lifecycle]], [[transactions-and-atomic]], [[update-check]], [[upgrade-and-rollback]] |
 | `backend/cmd/server/outbox_wiring.go` | [[adr-0025-consumer-is-a-channel-row]], [[background-jobs]], [[events-and-outbox]], [[layering-and-dependencies]], [[notifications-and-email]], [[rebuild-guide]], [[transactions-and-atomic]] |
@@ -225,7 +226,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/domain/customfield/audit.go` | [[data-custom-fields]] |
 | `backend/internal/domain/customfield/customfield.go` | [[data-custom-fields]] |
 | `backend/internal/domain/customfield/number.go` | [[data-custom-fields]] |
-| `backend/internal/domain/customfield/service.go` | [[data-custom-fields]] |
+| `backend/internal/domain/customfield/service.go` | [[data-custom-fields]], [[ticket-lifecycle]], [[ticket-submission-by-role]] |
 | `backend/internal/domain/customfield/store.go` | [[data-custom-fields]] |
 | `backend/internal/domain/customfield/viewer_rules.go` | [[requester-view-and-visibility]], [[ticket-submission-by-role]] |
 | `backend/internal/domain/dashboard/**` | [[dashboard]], [[pkg-dashboard]] |
@@ -267,6 +268,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/domain/ticket/followers.go` | [[followers-and-activity]] |
 | `backend/internal/domain/ticket/followers_test.go` | [[followers-and-activity]] |
 | `backend/internal/domain/ticket/guesttoken.go` | [[adr-0008-secrets-stored-as-hashes]], [[copy-recipients]], [[data-instance-and-misc]], [[guest-access]], [[notifications-and-email]], [[ticket-lifecycle]] |
+| `backend/internal/domain/ticket/idempotency.go` | [[ticket-lifecycle]], [[ticket-submission-by-role]] |
 | `backend/internal/domain/ticket/list_result.go` | [[ticket-list-views-and-filters]], [[ticket-search]] |
 | `backend/internal/domain/ticket/reply_match.go` | [[ticket-search]] |
 | `backend/internal/domain/ticket/reply_rules.go` | [[adr-0013-viewer-layer]], [[copy-recipients]], [[ticket-model-and-statuses]], [[viewer-layer]] |
@@ -461,6 +463,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/queries/email_templates.sql` | [[data-notifications]], [[email-templates]], [[transactions-and-atomic]] |
 | `backend/queries/groups.sql` | [[cti-linked-groups]], [[data-catalogue-and-groups]], [[groups-and-scope]], [[viewer-layer]] |
 | `backend/queries/guest_tokens.sql` | [[data-instance-and-misc]], [[guest-access]] |
+| `backend/queries/idempotency_keys.sql` | [[ticket-lifecycle]] |
 | `backend/queries/instance_secrets.sql` | [[adr-0012-jwt-key-stored-unencrypted]], [[data-instance-and-misc]], [[sessions-and-jwt]] |
 | `backend/queries/oauth_connections.sql` | [[adr-0007-security-epoch]], [[data-mcp-connections]], [[mcp-connections]], [[transactions-and-atomic]] |
 | `backend/queries/outbox.sql` | [[data-notifications]], [[events-and-outbox]], [[notifications-and-email]] |
@@ -477,7 +480,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/queries/status_history.sql` | [[data-tickets]] |
 | `backend/queries/statuses.sql` | [[data-tickets]], [[ticket-model-and-statuses]] |
 | `backend/queries/tags.sql` | [[data-tickets]], [[tags]] |
-| `backend/queries/ticket_ccs.sql` | [[copy-recipients]], [[data-tickets]], [[viewer-layer]] |
+| `backend/queries/ticket_ccs.sql` | [[copy-recipients]], [[data-tickets]], [[ticket-list-views-and-filters]], [[viewer-layer]] |
 | `backend/queries/ticket_followers.sql` | [[data-tickets]], [[followers-and-activity]] |
 | `backend/queries/ticket_reply_search.sql` | [[ticket-search]] |
 | `backend/queries/tickets.sql` | [[adr-0022-replies-append-only]], [[copy-recipients]], [[cti-classification]], [[dashboard]], [[data-attachments]], [[data-tickets]], [[follow-ups-and-linked-tickets]], [[groups-and-scope]], [[kpi-reports]], [[ticket-lifecycle]], [[ticket-list-views-and-filters]], [[ticket-model-and-statuses]], [[ticket-search]], [[viewer-layer]] |
@@ -578,7 +581,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/components/ticket/FilterDialog.tsx` | [[accessibility]], [[small-screens]] |
 | `frontend/src/components/ticket/FollowersPanel.tsx` | [[followers-and-activity]] |
 | `frontend/src/components/ticket/RelationPicker.tsx` | [[accessibility]], [[copy-recipients]], [[small-screens]], [[ticket-list-views-and-filters]] |
-| `frontend/src/components/ticket/ReplyComposer.tsx` | [[canned-responses]] |
+| `frontend/src/components/ticket/ReplyComposer.tsx` | [[canned-responses]], [[ticket-lifecycle]] |
 | `frontend/src/components/ticket/ReplyMatch.tsx` | [[text-formatting]] |
 | `frontend/src/components/ticket/StatusDot.tsx` | [[accessibility]] |
 | `frontend/src/components/ui/**` | [[ui-components]] |
@@ -599,11 +602,14 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/lib/auditSearch.ts` | [[audit]] |
 | `frontend/src/lib/branding.ts` | [[accessibility]], [[branding-and-site-icon]] |
 | `frontend/src/lib/ccLink.ts` | [[copy-recipients]], [[end-to-end-and-csp-tests]], [[routing-and-guards]] |
+| `frontend/src/lib/copyPosition.ts` | [[copy-recipients]], [[ticket-list-views-and-filters]] |
 | `frontend/src/lib/ctiDescription.ts` | [[cti-classification]] |
 | `frontend/src/lib/dashboard.ts` | [[dashboard]] |
 | `frontend/src/lib/enrolNow.ts` | [[routing-and-guards]] |
+| `frontend/src/lib/everResolved.ts` | [[ticket-lifecycle]] |
 | `frontend/src/lib/format.ts` | [[dashboard]], [[kpi-reports]] |
 | `frontend/src/lib/guestReplyLabel.ts` | [[copy-recipients]] |
+| `frontend/src/lib/idempotencyKey.ts` | [[ticket-lifecycle]], [[ticket-submission-by-role]] |
 | `frontend/src/lib/kpi.ts` | [[kpi-reports]] |
 | `frontend/src/lib/markdown*.ts` | [[markdown-pipeline]] |
 | `frontend/src/lib/markdown*.tsx` | [[markdown-pipeline]] |

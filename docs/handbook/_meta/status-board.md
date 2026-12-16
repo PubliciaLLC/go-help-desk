@@ -52,7 +52,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[cti-linked-groups]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[groups-and-scope]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[custom-fields]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[guest-access]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[guest-access]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[idp-lockout-guard]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[local-auth-and-passwords]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[mfa-totp]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
@@ -83,7 +83,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[settings]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[setup-and-first-run]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[update-check]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[sla-tracking]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[sla-tracking]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[copy-recipients]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[cti-classification]] | reviewed | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[follow-ups-and-linked-tickets]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
@@ -91,11 +91,11 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[requester-view-and-visibility]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[tags]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[text-formatting]] | reviewed | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
-| [[ticket-lifecycle]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[ticket-list-views-and-filters]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[ticket-model-and-statuses]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[ticket-search]] | reviewed | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[ticket-submission-by-role]] | stale | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
+| [[ticket-lifecycle]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
+| [[ticket-list-views-and-filters]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
+| [[ticket-model-and-statuses]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
+| [[ticket-search]] | reviewed | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
+| [[ticket-submission-by-role]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[accepted-risks]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[authn-overview]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[credential-lifecycle]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
