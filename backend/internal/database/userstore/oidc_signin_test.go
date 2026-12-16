@@ -295,6 +295,72 @@ func TestOIDCSignIn_RecreateIsAudited(t *testing.T) {
 	requireNoSecrets(t, replaced, "oidc-audit-1", "oidc-audit-2", addr)
 }
 
+// A returning person whose new address belongs to a live local account: the
+// sign-in adopts that account, and the deleted row that still holds their
+// subject (a subject is unique across every row, deleted ones included) is
+// retired in the same transaction, as the create path does. Without that the
+// unique index refused every sign-in as account_link_refused.
+func TestOIDCSignIn_AdoptingRetiresADeletedHoldersSubject(t *testing.T) {
+	e := newSAMLEnv(t)
+	oldAddr := uniqueAddr("oidc-adopt-old")
+	newAddr := uniqueAddr("oidc-adopt-new")
+	sub := "oidc-adopt-" + uuid.NewString()
+	first, err := e.signInOIDC(sub, oldAddr, "Oidc Person")
+	require.NoError(t, err)
+	ticketID := e.seedTicket(t, first.ID)
+	require.NoError(t, e.svc.SoftDelete(e.ctx, first.ID, nil))
+	local := e.localWithRole(t, newAddr, user.RoleStaff)
+
+	got, err := e.signInOIDC(sub, newAddr, "Back Again")
+	require.NoError(t, err)
+	require.Equal(t, local.ID, got.ID, "the live local account is adopted")
+	require.Equal(t, sub, e.row(t, local.ID).OIDCSubject)
+
+	gone := e.row(t, first.ID)
+	require.NotNil(t, gone.DeletedAt)
+	require.Empty(t, gone.OIDCSubject, "the deleted row gives up the subject")
+	require.Equal(t, "deleted-"+first.ID.String()+"@invalid", gone.Email)
+	require.Equal(t, 1, e.count(t, `SELECT count(*) FROM tickets WHERE id = $1 AND reporter_user_id = $2`, ticketID, first.ID),
+		"the old tickets stay with the deleted row")
+
+	// Audited as the create path audits it: both rows, ids only, and the link.
+	oldEntries, err := e.audit.ListByEntity(e.ctx, "user", first.ID, 50, 0)
+	require.NoError(t, err)
+	released := findAction(oldEntries, "email_released")
+	require.NotNil(t, released)
+	require.Equal(t, local.ID.String(), released.After["replaced_by_user_id"])
+	require.Equal(t, local.ID, *released.ActorID, "the person signing in")
+	requireNoSecrets(t, released, sub, oldAddr, newAddr)
+	newEntries, err := e.audit.ListByEntity(e.ctx, "user", local.ID, 50, 0)
+	require.NoError(t, err)
+	replaced := findAction(newEntries, "replaced_deleted_user")
+	require.NotNil(t, replaced)
+	require.Equal(t, first.ID.String(), replaced.After["previous_user_id"])
+	require.NotNil(t, findAction(newEntries, "oidc_linked"))
+
+	again, err := e.signInOIDC(sub, newAddr, "Back Again")
+	require.NoError(t, err)
+	require.Equal(t, local.ID, again.ID, "the next sign-in is a known subject")
+}
+
+// A LIVE account that holds the subject is still a refusal, and the refusal
+// writes nothing: the account that would have been adopted is left as it was.
+func TestOIDCSignIn_AdoptingRefusesALiveHoldersSubject(t *testing.T) {
+	e := newCommittedSAMLEnv(t)
+	sub := "oidc-live-holder-" + uuid.NewString()
+	holder := e.localWithRole(t, uniqueAddr("oidc-live-holder"), user.RoleStaff)
+	e.exec(t, `UPDATE users SET oidc_subject = $1 WHERE id = $2`, sub, holder.ID)
+	local := e.localWithRole(t, uniqueAddr("oidc-live-target"), user.RoleStaff)
+	before := e.row(t, local.ID)
+
+	applied, released, err := e.store.AdoptOIDCSubject(e.ctx, local.ID, local.Email, sub, "Name")
+	require.ErrorIs(t, err, user.ErrAccountLinkRefused)
+	require.False(t, applied)
+	require.Empty(t, released)
+	require.Equal(t, before, e.row(t, local.ID))
+	require.Equal(t, sub, e.row(t, holder.ID).OIDCSubject)
+}
+
 // What is not an OIDC-created person keeps its address: a deleted local account
 // and a deleted SAML-created one (SAML's to recreate, not OIDC's).
 func TestOIDCSignIn_OtherDeletedAccountsKeepTheirAddress(t *testing.T) {

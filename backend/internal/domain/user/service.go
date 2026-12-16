@@ -1083,7 +1083,11 @@ func (s *Service) upsertOIDCOnce(ctx context.Context, oidcSubject, email, displa
 		// the one account type adoption never takes. The statement asks it again at
 		// the write, with the address too; linkRefusal stays because it is what
 		// says which rule refused.
-		applied, err := s.store.AdoptOIDCSubject(ctx, holder.ID, holder.Email, oidcSubject, displayName)
+		//
+		// A deleted account that holds the subject (the same person, deleted and
+		// back with an address a live local account holds) is retired in the same
+		// write, as the create path retires it, and audited the same way below.
+		applied, released, err := s.store.AdoptOIDCSubject(ctx, holder.ID, holder.Email, oidcSubject, displayName)
 		if err != nil {
 			return User{}, fmt.Errorf("linking OIDC subject to user: %w", err)
 		}
@@ -1096,6 +1100,7 @@ func (s *Service) upsertOIDCOnce(ctx context.Context, oidcSubject, email, displa
 		}
 		holder.UpdatedAt = time.Now()
 		s.writeLinkAudit(ctx, idpOIDC, holder, false)
+		s.releaseAudit(ctx, released, holder.ID, &holder.ID)
 		return holder, nil
 	case !errors.Is(err, ErrNotFound):
 		return User{}, fmt.Errorf("looking up user by email: %w", err)

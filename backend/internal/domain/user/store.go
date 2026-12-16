@@ -99,8 +99,10 @@ type Store interface {
 	// applied. The takeover rule lives in the statement, so an account promoted,
 	// disabled or re-addressed between the lookup and the write is not adopted on
 	// the strength of the older read. It means what LinkSAMLSubject means: one
-	// table of rows is run against both.
-	AdoptOIDCSubject(ctx context.Context, id uuid.UUID, email, subject, displayName string) (bool, error)
+	// table of rows is run against both. A deleted account that holds the
+	// subject is retired in the same transaction (as CreateReleasingDeleted
+	// does) and its id returned; a live holder is ErrAccountLinkRefused.
+	AdoptOIDCSubject(ctx context.Context, id uuid.UUID, email, subject, displayName string) (applied bool, released []uuid.UUID, err error)
 	// ClearSSOBinding clears the SAML and OIDC subjects of a live account and
 	// says which were there. False means it did not apply: no such live account,
 	// or an administrator with no password, whose binding is their only way in.

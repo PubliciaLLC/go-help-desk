@@ -805,7 +805,7 @@ person gets. Make sure users cannot edit it at the provider.
 
 **What migration 000090 does**, in one transaction:
 
-1. **It refuses if two live accounts hold one address in different capitals** (a disabled account counts as live). Nothing is merged, renamed or deleted: you choose which account stays. The refusal comes **before** the migrator marks anything, so the database stays at version 89 and is **not** dirty, the server exits, and the log says `migration 000090: N email address(es) are held by more than one live account ... Nothing was changed.` Fix the pairs and start again. (A database migrated by another tool, not by the server, meets the same check as an SQL error and the usual *dirty* recipe applies, with version 89.)
+1. **It refuses if two live accounts hold one address in different capitals** (a disabled account counts as live). Nothing is merged, renamed or deleted: you choose which account stays. The refusal comes **before** the migrator marks anything, so the database stays at the version it was at (an upgrade from 1.2 is left at 21 with nothing applied) and is **not** dirty, the server exits, and the log says `migration 000090: N email address(es) are held by more than one live account ... Nothing was changed.` Fix the pairs and start again. (A database migrated by another tool, not by the server, meets the same check as an SQL error and the usual *dirty* recipe applies, with version 89.)
 2. **It retires deleted twins.** A deleted account that shares an address, ignoring case, with another account gives the address up, as a create over a deleted address already does: the address becomes `deleted-<its id>@invalid` and its SAML and OIDC subjects are cleared. The row keeps its id, so its tickets and history stay. The account that keeps the address is the live one; otherwise the one stored exactly in lower case; otherwise one SAML did not create; otherwise the oldest. Each retired row gets one audit entry, `email_released`, with no actor and `after` holding `replaced_by_user_id` and `email_release_reason: upgrade_case_twin` (ids only). Searching the audit log or tickets by the old address no longer finds a retired row, as for any retired address.
 3. **It lower-cases every other address.** An account written before 1.2.0 with `Boss@Example.com` shows `boss@example.com` afterwards. Nothing else about it changes, and no audit entry is written. List them first with `SELECT id, email FROM users WHERE email <> lower(email);`. Tickets keep the address a guest typed (`guest_email`); every comparison of it already ignored case.
 4. **It adds the rule** `users_email_lower`.
@@ -1801,6 +1801,13 @@ subjects, and is audited as `email_released` and `replaced_deleted_user`, exactl
 local account, a deleted account only the other provider created, and a service account still answer
 `email_taken`. If you rely on a deleted person staying locked out of OIDC, disable the account instead.
 
+The same person may come back with an address that a live local account holds. Their sign-in then adopts
+that account (the usual rules: enabled, not an administrator, no subject yet), and the deleted row that
+still holds their OIDC subject is retired in the same transaction: its address becomes
+`deleted-<id>@invalid`, its subjects are cleared, its tickets and history stay on it, and it is audited
+as `email_released` and `replaced_deleted_user` as above. Before, the unique index on the subject refused
+this sign-in as `account_link_refused` every time. A live account that holds the subject still refuses.
+
 ### OIDC: an https issuer, a save that must load, an hourly retry, and the redirect URL
 
 OIDC now follows the rules SAML's metadata URL already had, and both providers fetch through one
@@ -2194,4 +2201,4 @@ cd docker
 
 6. **Check it.** Sign in as an administrator, open a few tickets, and download an attachment. `SELECT version, dirty FROM schema_migrations` should say `21 | f`. `docker compose port db 5432` should say `127.0.0.1:5432`.
 
-To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 4, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 89`).
+To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 4, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 90`).

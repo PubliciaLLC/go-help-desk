@@ -887,25 +887,41 @@ func (s *Store) SyncFederated(ctx context.Context, id uuid.UUID, email, displayN
 // AdoptOIDCSubject binds an OIDC subject to an existing account that still holds
 // email (ignoring case). An empty displayName leaves the stored name alone: an
 // identity provider that stops releasing the attribute must not blank it.
-func (s *Store) AdoptOIDCSubject(ctx context.Context, id uuid.UUID, email, subject, displayName string) (bool, error) {
+//
+// A deleted account that holds the subject is retired first, in the same
+// transaction, and its id comes back for the audit (the rule the create path,
+// CreateReleasingDeleted, follows): the subject is unique across every row,
+// deleted ones included, so without it a returning person whose address now
+// belongs to a live local account would be refused for ever. When the account
+// is not adopted after all, the retirement is rolled back with it.
+func (s *Store) AdoptOIDCSubject(ctx context.Context, id uuid.UUID, email, subject, displayName string) (bool, []uuid.UUID, error) {
 	name := sql.NullString{String: displayName, Valid: displayName != ""}
-	_, err := s.q.AdoptUserByOIDCSubject(ctx, dbgen.AdoptUserByOIDCSubjectParams{
-		ID: id, Email: email, OidcSubject: subject, DisplayName: name,
+	var released []uuid.UUID
+	err := database.InTx(ctx, s.db, s.q, func(q *dbgen.Queries) error {
+		ids, err := q.ReleaseDeletedOIDCSubject(ctx, subject)
+		if err != nil {
+			return fmt.Errorf("releasing deleted subject: %w", err)
+		}
+		released = ids
+		_, err = q.AdoptUserByOIDCSubject(ctx, dbgen.AdoptUserByOIDCSubjectParams{
+			ID: id, Email: email, OidcSubject: subject, DisplayName: name,
+		})
+		return err
 	})
 	switch {
 	case err == nil:
-		return true, nil
+		return true, released, nil
 	case errors.Is(err, sql.ErrNoRows):
 		// The row no longer meets the adoption rules. Refused, not broken.
-		return false, nil
+		return false, nil, nil
 	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-		// Another account already carries this subject. Same shape as the
+		// A live account already carries this subject. Same shape as the
 		// address collision: tell the caller which rule it hit.
-		return false, user.ErrAccountLinkRefused
+		return false, nil, user.ErrAccountLinkRefused
 	}
-	return false, fmt.Errorf("adopting OIDC subject: %w", err)
+	return false, nil, fmt.Errorf("adopting OIDC subject: %w", err)
 }
 
 // ClearSSOBinding: see the ClearSSOBinding query.

@@ -490,14 +490,14 @@ func (f *fakeUserStore) EnableMFAIfStillEnrolled(_ context.Context, id uuid.UUID
 // AdoptOIDCSubject applies the same conditions the statement does, from the
 // stored row rather than from whatever the caller read earlier — which is the
 // whole reason the real one is a single statement.
-func (f *fakeUserStore) AdoptOIDCSubject(_ context.Context, id uuid.UUID, email, subject, displayName string) (bool, error) {
+func (f *fakeUserStore) AdoptOIDCSubject(_ context.Context, id uuid.UUID, email, subject, displayName string) (bool, []uuid.UUID, error) {
 	u, ok := f.byID[id]
 	if !ok {
-		return false, nil
+		return false, nil, nil
 	}
 	if !strings.EqualFold(u.Email, email) || u.Disabled || u.DeletedAt != nil || u.Role == user.RoleAdmin ||
 		u.ServiceAccount || u.SAMLSubject != "" || u.OIDCSubject != "" {
-		return false, nil
+		return false, nil, nil
 	}
 	f.updates++
 	u.OIDCSubject = subject
@@ -507,7 +507,7 @@ func (f *fakeUserStore) AdoptOIDCSubject(_ context.Context, id uuid.UUID, email,
 	f.byID[u.ID] = u
 	f.byEmail[u.Email] = u
 	f.byOIDC[subject] = u
-	return true, nil
+	return true, nil, nil
 }
 
 // The three guarded writes. This fake applies the same rule the SQL does:

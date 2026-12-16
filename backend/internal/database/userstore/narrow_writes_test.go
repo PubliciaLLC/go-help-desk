@@ -128,7 +128,7 @@ func TestNarrowWrites_TouchOnlyWhatTheyName(t *testing.T) {
 
 	t.Run("AdoptOIDCSubject", func(t *testing.T) {
 		u := seed(t)
-		applied, err := store.AdoptOIDCSubject(ctx, u.ID, u.Email, "sub-"+uuid.NewString(), "From The IdP")
+		applied, _, err := store.AdoptOIDCSubject(ctx, u.ID, u.Email, "sub-"+uuid.NewString(), "From The IdP")
 		require.NoError(t, err)
 		require.True(t, applied)
 
@@ -186,7 +186,7 @@ func TestNarrowWrites_TouchOnlyWhatTheyName(t *testing.T) {
 				tc.change(t, u.ID)
 
 				subject := "sub-" + uuid.NewString()
-				applied, err := store.AdoptOIDCSubject(ctx, u.ID, u.Email, subject, "From The IdP")
+				applied, _, err := store.AdoptOIDCSubject(ctx, u.ID, u.Email, subject, "From The IdP")
 				require.NoError(t, err)
 				require.False(t, applied, "the account was adopted anyway")
 

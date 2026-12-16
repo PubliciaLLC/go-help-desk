@@ -1116,6 +1116,25 @@ WHERE deleted_at IS NOT NULL
   )
 RETURNING id;
 
+-- name: ReleaseDeletedOIDCSubject :many
+-- Retires the deleted account that holds an OIDC subject, exactly as
+-- ReleaseDeletedUserEmail retires one found by that subject (address to
+-- 'deleted-<id>@invalid', both subjects cleared), so a live account can take
+-- it: oidc_subject is unique across every row, deleted included, and a person
+-- who signs in again with an address a live local account holds is adopted
+-- into that account rather than recreated. The row keeps its id, so what
+-- points at it stays. Only a deleted row is ever touched; an empty subject
+-- frees none, and every id comes back so each can be audited.
+UPDATE users
+SET email = 'deleted-' || id::text || '@invalid',
+    saml_subject = '',
+    oidc_subject = '',
+    updated_at = now()
+WHERE deleted_at IS NOT NULL
+  AND sqlc.arg('oidc_subject')::text <> ''
+  AND oidc_subject = sqlc.arg('oidc_subject')::text
+RETURNING id;
+
 -- name: EnableMFAIfStillEnrolled :one
 -- Turns MFA on using whatever secret the row still holds, and reports whether
 -- it applied.

@@ -1626,6 +1626,15 @@ type Querier interface {
 	// the account did not change.
 	RehashUserPassword(ctx context.Context, arg RehashUserPasswordParams) (int64, error)
 	RekeySecretKeyCheck(ctx context.Context, arg RekeySecretKeyCheckParams) error
+	// Retires the deleted account that holds an OIDC subject, exactly as
+	// ReleaseDeletedUserEmail retires one found by that subject (address to
+	// 'deleted-<id>@invalid', both subjects cleared), so a live account can take
+	// it: oidc_subject is unique across every row, deleted included, and a person
+	// who signs in again with an address a live local account holds is adopted
+	// into that account rather than recreated. The row keeps its id, so what
+	// points at it stays. Only a deleted row is ever touched; an empty subject
+	// frees none, and every id comes back so each can be audited.
+	ReleaseDeletedOIDCSubject(ctx context.Context, oidcSubject string) ([]uuid.UUID, error)
 	// Frees an address held by a deleted account, so a new account can have it:
 	// the old row's address becomes 'deleted-<id>@invalid' (a reserved top-level
 	// domain: it cannot receive mail) and its SAML and OIDC subjects are cleared.

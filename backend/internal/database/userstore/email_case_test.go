@@ -142,7 +142,7 @@ func TestUserEmailDoors_StoreLookupsLowerTheInput(t *testing.T) {
 	t.Run("AdoptOIDCSubject binds the local account", func(t *testing.T) {
 		e := newEmailCaseEnv(t)
 		id := e.insert(t, "boss@example.com", "staff", "")
-		applied, err := e.store.AdoptOIDCSubject(ctx, id, typed, "oidc-sub", "Boss")
+		applied, _, err := e.store.AdoptOIDCSubject(ctx, id, typed, "oidc-sub", "Boss")
 		require.NoError(t, err)
 		require.True(t, applied)
 	})

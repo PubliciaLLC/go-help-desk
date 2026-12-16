@@ -6,8 +6,8 @@
 --    capitals stop the migration. Nothing is merged, deleted or renamed: the
 --    operator chooses which account survives (server email-twins lists
 --    them). The same check runs in Go before golang-migrate marks anything
---    (database.migrateReport), so the usual refusal leaves the schema at 89
---    and not dirty; this one is the belt for a runner that skips it.
+--    (database.migrateReport), so the usual refusal leaves the schema at the
+--    version it was at, and not dirty; this one is the belt for a runner that skips it.
 -- 2. A deleted row that shares an address with another row gives it up, as a
 --    create over a deleted address already does (ReleaseDeletedUserEmail): the
 --    address becomes 'deleted-<id>@invalid' and both subjects are cleared. The
