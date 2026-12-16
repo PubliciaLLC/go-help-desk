@@ -210,7 +210,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | pkg-ratelimit | 90-code-map/backend | moc-code-map | J7 | Haiku | package | draft |
 | pkg-reputation | 90-code-map/backend | moc-code-map | J7 | Haiku | package | draft |
 | pkg-safehttp | 90-code-map/backend | moc-code-map | J7 | Haiku | package | draft |
-| pkg-server | 90-code-map/backend | moc-code-map | J8 | Haiku | package | stale |
+| pkg-server | 90-code-map/backend | moc-code-map | J8 | Haiku | package | draft |
 | pkg-notify | 90-code-map/backend | moc-code-map | J8 | Haiku | package | draft |
 | pkg-testutil | 90-code-map/backend | moc-code-map | J8 | Haiku | package | draft |
 | pkg-ui | 90-code-map/backend | moc-code-map | J8 | Haiku | package | draft |

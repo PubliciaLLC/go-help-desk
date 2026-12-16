@@ -4,7 +4,7 @@ type: package
 area: code-map
 owner_area: backend
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/internal/ratelimit/**
@@ -27,8 +27,8 @@ It does not own the database. The `Store` is an interface, and the implementatio
 
 ## Imports
 
-- Used: the standard library only (`context`, `fmt`, `sync`, `time`).
-- Allowed by [[layering-and-dependencies]]: the package is infrastructure and imports nothing internal, so no rule is at stake.
+- Used: the standard library (`context`, `fmt`, `sync`, `time`) and one internal package, `internal/domain/attempt`, which declares the type `Taken` (the outcome of an attempt). The domain names what it reads and the limiter fills it, so the domain does not import this package. (src: backend/internal/ratelimit/ratelimit.go#Taken) (src: backend/internal/domain/attempt/attempt.go#Taken)
+- Allowed by [[layering-and-dependencies]]: the package is infrastructure and may import a domain package; it imports nothing else internal.
 - Forbidden: none beyond the layering rule. The package must not import `internal/database`; the store comes in through the `Store` interface.
 
 ## Key types and functions
@@ -38,7 +38,7 @@ It does not own the database. The `Store` is an interface, and the implementatio
 | `Store` | interface | `Take` (count one attempt atomically, opening a window at now if none is live, keeping a live window's end), `Refund` (give one back in the window that opened at the given start; nothing when that window is over or the count is zero), `Spent` (the count in the live window, without counting), `Reset` (forget the key) (src: backend/internal/ratelimit/ratelimit.go#Store). |
 | `Count` | type | The attempt's count `N`, and the window's start and end (src: backend/internal/ratelimit/ratelimit.go#Count). |
 | `Limiter` | type | A limit, a window, a name that keeps keys apart from other limiters, a clock, and the tarpit's slots (src: backend/internal/ratelimit/ratelimit.go#Limiter). |
-| `New` | func | Returns a limiter. A limit of zero or less disables it: `Allow`, `Take`, `Exceeded`, `Refund`, `Reset` and `AllowOnce` then return at once without a store call. `Refund` reads the constructor's limit, so a limiter whose real limit comes from `TakeWithLimit` is built with a nominal limit of 1 (src: backend/internal/ratelimit/ratelimit.go#New) (src: backend/internal/domain/ticket/cc_service.go#CCDeps). |
+| `New` | func | Returns a limiter. A limit of zero or less disables it: `Allow`, `Take`, `Exceeded`, `Refund`, `Reset` and `AllowOnce` then return at once without a store call. `Refund` reads the constructor's limit, so a limiter whose real limit comes from `TakeWithLimit` is built with a nominal limit of 1 (src: backend/internal/ratelimit/ratelimit.go#New) (src: backend/internal/domain/ticket/cc_service.go#CCBudget). |
 | `Limiter.Take`, `Limiter.TakeWithLimit` | method | Counts an attempt and reports whether it is allowed, the window it was counted in, and the time until the key's window ends. `TakeWithLimit` takes the limit from the caller, for a limit an administrator can change while the server runs; a limit of zero or less allows everything without a store call (src: backend/internal/ratelimit/ratelimit.go#Limiter.TakeWithLimit). |
 | `Limiter.Allow` | method | `Take`, returning only the allowed flag (src: backend/internal/ratelimit/ratelimit.go#Limiter.Allow). |
 | `Limiter.AllowOnce` | method | Charges a queued send once per row id, even when the worker runs the row again. A failure to read the marker ("reading a charge marker") or to write it ("recording a charge") is returned as an error, so the retry counts again (src: backend/internal/ratelimit/ratelimit.go#Limiter.AllowOnce). |
@@ -46,7 +46,7 @@ It does not own the database. The `Store` is an interface, and the implementatio
 | `Limiter.Exceeded` | method | Asks whether the budget is spent, without counting (src: backend/internal/ratelimit/ratelimit.go#Limiter.Exceeded). |
 | `Limiter.Reset` | method | Clears a key after a successful authentication (src: backend/internal/ratelimit/ratelimit.go#Limiter.Reset). |
 | `Limiter.Tarpit` | method | Makes a caller wait for its turn, one at a time per key, and never refuses it. It does not read the count: the caller decides the key is over budget first (`Server.tarpitIfExceeded` asks `Exceeded`) (src: backend/internal/ratelimit/tarpit.go#Limiter.Tarpit) (src: backend/internal/server/respond.go#Server.tarpitIfExceeded). |
-| `Taken` | type | The outcome of a `Take`: `Allowed`, `Count` (the attempt count in the window, this attempt included; zero when the limiter is off), `Reached` (true only for the one attempt whose `Count` equals the limit, so never again in the same window and never when the limiter is off), `Window`, `RetryAfter` (src: backend/internal/ratelimit/ratelimit.go#Taken). |
+| `Taken` | type | An alias of `attempt.Taken` (so a domain package can read the outcome without importing this package; a test pins that the limiter fills the domain's type) (test: backend/internal/domain/attempt/attempt_test.go#TestTaken_IsTheLimitersType). The outcome of a `Take`: `Allowed`, `Count` (the attempt count in the window, this attempt included; zero when the limiter is off), `Reached` (true only for the one attempt whose `Count` equals the limit, so never again in the same window and never when the limiter is off), `Window`, `RetryAfter` (src: backend/internal/ratelimit/ratelimit.go#Taken) (src: backend/internal/domain/attempt/attempt.go#Taken). |
 | `Limiter.Window` | method | How long a key's window lasts, as set at construction (src: backend/internal/ratelimit/ratelimit.go#Limiter.Window). |
 | `Limiter.SetClock` | method | Replaces the clock under the limiter's mutex; for tests (src: backend/internal/ratelimit/ratelimit.go#Limiter.SetClock). |
 | `onceMarkerWindow` | const | 24 hours, how long the charged-row marker is kept (src: backend/internal/ratelimit/ratelimit.go#onceMarkerWindow). |
@@ -67,9 +67,8 @@ It does not own the database. The `Store` is an interface, and the implementatio
 
 - `internal/server` constructs the limiters (src: backend/internal/server/server.go#New) (src: backend/internal/server/connections.go#Server.buildOAuthLimiters) and calls `Allow`, `Take`, `TakeWithLimit`, `Refund`, `Exceeded`, `Reset`, `AllowOnce` and `Tarpit` from the handlers (src: backend/internal/server/respond.go#allowOrRefuse) (src: backend/internal/server/respond.go#Server.tarpitIfExceeded) (src: backend/internal/server/handler_password_reset.go#allowOncePerRow).
 - `internal/middleware` takes a `*ratelimit.Limiter` in `ActorLimit` (src: backend/internal/middleware/actorlimit.go#ActorLimit).
-- `internal/domain/ticket` imports the package for the copy-recipient budgets: `CCDeps` holds four `*ratelimit.Limiter` fields (`Hourly`, `Daily`, `Staff`, `GuestDay`), and the copy writes spend and refund units through `takeCCUnit` and `refundCCUnit` (src: backend/internal/domain/ticket/cc_service.go#CCDeps) (src: backend/internal/domain/ticket/cc_service.go#takeCCUnit) (src: backend/internal/domain/ticket/cc_service.go#refundCCUnit). This is a domain package importing an infrastructure leaf, and [[layering-and-dependencies]] does not list it.
-
-> [!question] `.claude/CLAUDE.md` ("Project layout") says `internal/domain` must not import any infrastructure package, and [[layering-and-dependencies]] places `internal/ratelimit` in the infrastructure layer; `domain/ticket` imports it. The code does it; which document is right is not decided here. (doc: .claude/CLAUDE.md, section "Project layout") (src: backend/internal/domain/ticket/cc_service.go#CCDeps)
+- `internal/domain/ticket` does not import the package. It declares `CCBudget`, the two calls its copy-recipient budgets make (`TakeWithLimit` and `Refund`), and reads the outcome as `attempt.Taken`; `CCDeps` holds four `CCBudget` fields (`Hourly`, `Daily`, `Staff`, `GuestDay`), and the copy writes spend and refund units through `takeCCUnit` and `refundCCUnit`. The server builds the limiters and passes them in (`Server.ccAddLimiter`, `ccTargetLimiter`, `ccStaffLimiter`, `ccGuestLimiter`), so the dependency points inward as `.claude/CLAUDE.md` requires. (src: backend/internal/domain/ticket/cc_service.go#CCBudget) (src: backend/internal/domain/ticket/cc_service.go#CCDeps) (src: backend/internal/domain/ticket/cc_service.go#takeCCUnit) (src: backend/internal/domain/ticket/cc_service.go#refundCCUnit) (src: backend/internal/server/handler_ccs.go#Server.ccDeps)
+- The importers of this package outside tests are `internal/server` (`respond.go`, `server.go`, `handler_guest.go`, `handler_password_reset.go`, `connections.go`, `oauth_register.go`), `internal/middleware` (`actorlimit.go`) and `internal/database/ratelimitstore`.
 - `internal/database/ratelimitstore` implements `Store`.
 
 ## Tests

@@ -3,7 +3,7 @@ title: "Package registration"
 type: package
 area: code-map
 status: draft
-verified_at: e732b69b64130313d8a4959069e1ff855a217956
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 owner_area: backend
 code_sources:
@@ -50,13 +50,13 @@ The package runs self-service signup. A visitor gives an email address; the pack
 ## Who calls it
 
 - `cmd/server/main.go` (`run`) builds the service with `NewService` and wires `SendVerification` into the verification dispatcher. (src: backend/cmd/server/main.go#run)
-- `internal/server` holds it as `Server.registration` and calls `Register`, `Lookup` and `Verify` from the signup handlers in `internal/server/handler_signup.go` (the call sites are at lines 67, 119 and 190; the handler bodies were not read here).
+- `internal/server` holds it as `Server.registration` and calls `Register`, `Lookup` and `Verify` from the signup handlers in `internal/server/handler_signup.go` (`handleSignup` calls `Register`, `handleLookupVerification` calls `Lookup` and `handleVerifyEmail` calls `Verify`).
 - The verification mailer is `notify.NewVerificationDispatcher(registrationSvc.SendVerification)`, wired in `cmd/server/main.go`. `internal/server/notify/outbox.go` refers to `SendVerification` in a comment only. (src: backend/cmd/server/main.go#run)
 
 ## Rules
 
 1. `Register` validates the address with `user.ValidateEmail` before any store call. An invalid address returns `ErrInvalidEmail`. (src: backend/internal/domain/registration/service.go#Service.Register) (test: backend/internal/domain/registration/service_test.go#TestRegister_RefusesAMalformedEmailBeforeStoringAnything)
-2. `Register` stores the address that `user.ValidateEmail` returns, not the one the caller sent. (src: backend/internal/domain/registration/service.go#Service.Register)
+2. `Register` stores the address that `user.ValidateEmail` returns, not the one the caller sent: trimmed, ASCII only, a bare address with no display name, and lower-cased, so the pending row, the account check and the account that `Verify` creates all use the one spelling (every address is lower case, migration 000090). (src: backend/internal/domain/registration/service.go#Service.Register) (src: backend/internal/domain/user/user.go#ValidateEmail) (test: backend/internal/domain/registration/service_test.go#TestRegister_AcceptsAndNormalisesARealAddress)
 3. `Register` refuses an address whose domain is not allowed: with no allowed domains and open registration off, it returns `ErrOpenRegistrationRequired`; with allowed domains and no match, `ErrDomainNotAllowed`. (src: backend/internal/domain/registration/service.go#Service.Register)
 4. `Register` writes a pending row with an expiry 24 hours ahead and the creation time. For an address with no pending row the row gets a new UUID. For an address that already has one (the match is on `lower(email)`), the existing row is updated in place: it keeps its ID, takes the new expiry and creation time, and both token columns are cleared, so any earlier link stops working at once (src: backend/internal/domain/registration/service.go#Service.Register) (src: backend/internal/domain/registration/registration.go#tokenTTL) (src: backend/queries/pending_registrations.sql:9)
 5. `isEmailDomainAllowed` allows every address when the allowed list is empty and open registration is on; with a non-empty list it allows only an address whose domain equals one entry after that entry is trimmed and lower-cased. The address's own domain is not lower-cased here: the cited test pins `a@EXAMPLE.COM` against `example.com` as not allowed. `Register` passes an address that `user.ValidateEmail` has already lower-cased. (src: backend/internal/domain/registration/service.go#isEmailDomainAllowed) (test: backend/internal/domain/registration/service_test.go#TestIsEmailDomainAllowed)
@@ -66,9 +66,13 @@ The package runs self-service signup. A visitor gives an email address; the pack
 9. `Verify` refuses a blank display name (after trimming) with `ErrDisplayNameRequired`, and a password that `user.ValidatePassword` rejects, before creating anything. (src: backend/internal/domain/registration/service.go#Service.Verify)
 10. `Verify` creates the user with the role `user` (`RoleUser`) and the stored address. (src: backend/internal/domain/registration/service.go#Service.Verify)
 11. A user-creation error for a taken email is returned as `ErrAlreadyRegistered`. (src: backend/internal/domain/registration/service.go#Service.Verify)
+11a. A user-creation error that is a refusal of the input (`user.ErrValidation`, for example a NUL character in the display name) is returned as it is, so the handler can answer it as the caller's mistake and not as a fault wrapped with `creating user`; any other error is wrapped as `creating user`. (src: backend/internal/domain/registration/service.go#Service.Verify)
+
+> [!question] No registration test pins the pass-through of `user.ErrValidation`.
+
 12. After the account is created, `Verify` deletes the pending row. The delete's error is discarded with `_ = err`, so a failed delete does not fail the sign-up. (src: backend/internal/domain/registration/service.go#Service.Verify)
 13. `find` treats a token that parses as a UUID as the legacy token and looks it up with `GetByToken`. Any other token is lower-cased, hashed with `auth.HashToken` and looked up with `GetByTokenHash`. (src: backend/internal/domain/registration/service.go#Service.find)
-14. `SendVerification` mails nothing and returns nil in four cases: the pending row is not found; it has expired; the address now has an account; `SetTokenHash` reports that no live row was updated. Otherwise it makes the link token with `auth.GenerateToken`, stores only its hash with `SetTokenHash` (which replaces any earlier link), and mails the raw token to the address on the row. A mail error is returned so the worker retries, and the retry makes a new token. (src: backend/internal/domain/registration/service.go#Service.SendVerification) (src: backend/internal/domain/registration/service.go#Service.SendVerification)
+14. `SendVerification` mails nothing and returns nil in four cases: the pending row is not found; it has expired; the address now has an account; `SetTokenHash` reports that no live row was updated. Otherwise it makes the link token with `auth.GenerateToken`, stores only its hash with `SetTokenHash` (which replaces any earlier link), and mails the raw token to the address on the row. A mail error is returned so the worker retries, and the retry makes a new token. (src: backend/internal/domain/registration/service.go#Service.SendVerification) (test: backend/internal/domain/registration/service_test.go#TestSendVerification_NoRowUpdatedSendsNothing) (test: backend/internal/domain/registration/service_test.go#TestSendVerification_MailsARawTokenAndStoresItsHash)
 15. `Lookup` refuses an expired token with `ErrTokenExpired`, and an address that now has an account with `ErrAlreadyRegistered`. (src: backend/internal/domain/registration/service.go#Service.Lookup) (test: backend/internal/domain/registration/service_test.go#TestLookup_RefusesAnAddressThatNowHasAnAccount)
 
 ## Edge cases
