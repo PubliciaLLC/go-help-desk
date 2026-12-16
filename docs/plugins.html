@@ -121,7 +121,7 @@
   <p><strong>The plugin system does not work in 1.3.0.</strong> No plugin is loaded, no ticket event reaches a plugin, and the administrator plugin list is always empty. The API refuses to install a plugin and to uninstall one (both return <code>501 not_implemented</code>). You cannot write a plugin for this release.</p>
 </div>
 
-<p>This page says what 1.3.0 contains, what the design document lists for the v2 plugin system, and what to use today instead. The project has not published a plugin interface: there is no manifest format, no list of functions a plugin can call and no runtime. An earlier version of this page showed a draft of one. It was never specified or built, so it has been removed. Do not write code against it.</p>
+<p>This page says what 1.3.0 contains, what the design document lists for the v2 plugin system, and what to use today instead. The project has not published a plugin interface: there is no manifest format, no list of functions a plugin can call and no runtime. Do not write code against any plugin interface you may have seen described elsewhere: none is specified or built.</p>
 
 <p>If you want ticket events to reach Slack, Microsoft Teams, Discord or Jira Automation, you do not need a plugin. Use a <a href="#plugin-example">webhook</a>.</p>
 
@@ -143,7 +143,7 @@
     <tr>
       <td><code>POST /api/v1/admin/plugins</code></td>
       <td>501</td>
-      <td><code>not_implemented</code>, with the message "WASM plugin upload not yet implemented". Installing is for a signed-in administrator only: an API key or an OAuth client is refused first, with <code>403 session_required</code>.</td>
+      <td><code>not_implemented</code>, with the message "WASM plugin upload not yet implemented". Installing is for a signed-in administrator only. An API key or an OAuth client cannot install a plugin: a key that carries <code>plugins:write</code> is answered <code>403 session_required</code> instead of reaching the 501.</td>
     </tr>
     <tr>
       <td><code>PATCH /api/v1/admin/plugins/{id}</code></td>
