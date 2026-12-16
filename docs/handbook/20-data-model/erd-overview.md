@@ -4,28 +4,57 @@ type: note
 area: data-model
 owner_area: data
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
-  - backend/internal/database/migrations/**
+  - backend/internal/database/migrations/000001_init.up.sql
+  - backend/internal/database/migrations/000004_tags.up.sql
+  - backend/internal/database/migrations/000008_ticket_status_history.up.sql
+  - backend/internal/database/migrations/000009_custom_fields.up.sql
+  - backend/internal/database/migrations/000011_pending_registrations.up.sql
+  - backend/internal/database/migrations/000012_canned_responses.up.sql
+  - backend/internal/database/migrations/000013_type_category_consistency.up.sql
+  - backend/internal/database/migrations/000020_sessions.up.sql
+  - backend/internal/database/migrations/000022_guest_access_tokens.up.sql
+  - backend/internal/database/migrations/000029_webauthn_credentials.up.sql
+  - backend/internal/database/migrations/000035_spent_saml_handovers.up.sql
+  - backend/internal/database/migrations/000037_webhook_deliveries.up.sql
+  - backend/internal/database/migrations/000039_drop_orphaned_field_assignments.up.sql
+  - backend/internal/database/migrations/000041_oauth_client_service_users.up.sql
+  - backend/internal/database/migrations/000043_sla_record_rematch.up.sql
+  - backend/internal/database/migrations/000046_ticket_followers.up.sql
+  - backend/internal/database/migrations/000049_password_reset_tokens.up.sql
+  - backend/internal/database/migrations/000050_api_keys_created_by.up.sql
+  - backend/internal/database/migrations/000053_unassign_deleted_assignees.up.sql
+  - backend/internal/database/migrations/000057_email_template_overrides.up.sql
+  - backend/internal/database/migrations/000070_site_icon.up.sql
+  - backend/internal/database/migrations/000075_audit_provenance.up.sql
+  - backend/internal/database/migrations/000076_mcp_connections.up.sql
+  - backend/internal/database/migrations/000078_secrets_at_rest.up.sql
+  - backend/internal/database/migrations/000079_ticket_ccs.up.sql
+  - backend/internal/database/migrations/000081_group_archive.up.sql
+  - backend/internal/database/migrations/000087_idempotency_keys.up.sql
+  - backend/internal/database/migrations/000041_oauth_client_service_users.down.sql
+  - backend/queries/auth.sql
 design_sections:
   - Data Model
-migrations: ["000001", "000004", "000008", "000009", "000012", "000013", "000020", "000022", "000029", "000037", "000041", "000046", "000049", "000050", "000057", "000070", "000076", "000078", "000079", "000081"]
+migrations: ["000001", "000004", "000008", "000009", "000012", "000013", "000020", "000022", "000029", "000037", "000041", "000046", "000049", "000050", "000057", "000070", "000076", "000078", "000079", "000081", "000087"]
 openapi_tags: []
 aliases: [ERD, entity relationship diagram]
 ---
 # Entity-relationship overview
 
-How the 49 tables refer to each other: six diagrams, one per area, then every foreign key
+How the 50 tables refer to each other: six diagrams, one per area, then every foreign key
 with its `ON DELETE` action, then the references the schema does **not** enforce. Columns are
 not shown here; each table's columns are in its group note (see [[moc-data-model]]).
 
 **Spec:** `DESIGN.md`, section "Data Model" describes tickets in prose; it has no diagram.
-The foreign keys through `000076` were read from the catalogue of a database built from all up
-migrations (`pg_constraint`) and cross-checked against the migration that adds each one. The seven
-keys that `000079` adds were read from its migration text at this pin. Six of the constraint names
-are the names PostgreSQL gives an unnamed inline `REFERENCES`; `guest_access_tokens_cc_fk` is named
-in the migration. All seven match the catalogue.
+The 62 foreign keys were read from the catalogue (`pg_constraint`) of a database built from all 88
+up migrations at the pinned sha (000001 to 000090, with 000048 and 000086 absent) and cross-checked
+against the migration that adds each one. Of the seven keys that `000079` adds, six carry the
+name PostgreSQL gives an unnamed inline `REFERENCES`, and `guest_access_tokens_cc_fk` is named in
+the migration. `000082` to `000090` add no foreign key: the one table they create,
+`idempotency_keys` (`000087`), has none on purpose. (src: backend/internal/database/migrations/000087_idempotency_keys.up.sql:8)
 
 ## Scope
 
@@ -47,7 +76,7 @@ of changes ([[migration-history]]).
 
 | Table | Role here | Data note |
 |---|---|---|
-| all 49 | nodes of the diagrams | the group note named in [[moc-data-model]] |
+| all 50 | nodes of the diagrams | the group note named in [[moc-data-model]] |
 
 ## Diagrams
 
@@ -164,10 +193,15 @@ erDiagram
     tickets ||--o{ sla_records : "ticket_id CASCADE"
     sla_policies ||--o{ sla_records : "policy_id RESTRICT"
     attachments }o..o{ attachment_reputation : "sha256, no FK"
+    idempotency_keys {
+        uuid user_id PK
+        text scope PK
+        text key PK
+    }
 ```
 
 Groups [[data-tickets]], [[data-attachments]], [[data-custom-fields]], [[data-sla]];
-`ticket_ccs` and `ticket_cc_optouts` are in [[data-tickets]], and `guest_access_tokens` is in
+`ticket_ccs`, `ticket_cc_optouts` and `idempotency_keys` (no foreign key) are in [[data-tickets]], and `guest_access_tokens` is in
 [[data-instance-and-misc]]. The copy columns and keys are from `000079`. No query deletes a ticket, so the
 `CASCADE` lines matter only for a hand-run delete. (src: backend/internal/database/migrations/000046_ticket_followers.up.sql:9)
 
@@ -277,7 +311,7 @@ Tables with no foreign key of their own (some are referenced): `attachment_reput
 `categories`, `custom_field_defs`, `groups`, `instance_secrets`, `notification_outbox`,
 `oauth_public_clients`, `pending_registrations`, `plugins`, `rate_limit_counters`,
 `secret_key_check`, `settings`, `site_icon`, `spent_saml_handovers`, `statuses`, `tags`, `users`,
-`webhook_configs`.
+`webhook_configs`, and `idempotency_keys` (`000087`).
 
 ## Rules
 
@@ -309,9 +343,10 @@ A rebuilder must keep these in the application (Go or SQL); the database accepts
 | `ticket_cc_optouts.email` | a copy's address | Keyed by address, not account, so the opt-out survives the account's deletion (`000079`) |
 | `notification_outbox.event`, `webhook_deliveries.event` | ids inside JSON | Event payloads, not relations |
 | `sessions.account_epoch` | `users.session_epoch` | Compared by value: a session acts only while they match |
+| `idempotency_keys.user_id`, `ticket_id`, `reply_id` | `users.id`, `tickets.id`, `ticket_replies.id` | Deliberate (`000087`): a key to `users` would take a share lock on the account row at insert, which joins the lock cycle the last-administrator guards close, and a key to `tickets` could not be satisfied because the key is written before the ticket row. The rows live a day and the hourly sweep removes them, so nothing needs cascading |
 | `settings.value` of some keys | status names, role names | Settings are key/value JSON |
 
-(src: backend/internal/database/migrations/000050_api_keys_created_by.up.sql:24) (src: backend/internal/database/migrations/000039_drop_orphaned_field_assignments.up.sql:4) (src: backend/internal/database/migrations/000075_audit_provenance.up.sql:8) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:27) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:49)
+(src: backend/internal/database/migrations/000050_api_keys_created_by.up.sql:24) (src: backend/internal/database/migrations/000039_drop_orphaned_field_assignments.up.sql:4) (src: backend/internal/database/migrations/000075_audit_provenance.up.sql:8) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:27) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:49) (src: backend/internal/database/migrations/000087_idempotency_keys.up.sql:8)
 
 ## Flows
 
