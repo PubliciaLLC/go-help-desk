@@ -175,8 +175,8 @@ Every non-test file, with what it is and which non-test files import it. "Pages"
     | `email-template-broken:<name>` | `failure` | `email.broken_templates`, one per template; its body has Revert to default and Edit |
     | `saml-idp-certificate` | `failure` when `expired`, else `config` | `saml_idp_certificate` |
     | `oidc-issuer-http` | `config` | `oidc_issuer_http`: OIDC is enabled and its stored issuer is not https, so the discovery document, the client secret and the sign-in code travel in the clear; the body says to switch to the https address under System, Authentication, OIDC |
-| `oidc-redirect-url` | `config` | `oidc_redirect_url_differs`: a stored redirect URL is not the one `BASE_URL` gives; the body shows both as text and offers "Use this instance's address", one click and no confirmation, which saves `oidc_redirect_url: ''` through `updateSettings` and refetches; a failure says "Could not clear it:" with the server's message (the signature is `stored|expected`) |
-| `saml-metadata-refresh:<problem>` | `config` for `http_url`, `failure` for `entity_id_changed`, `new_certificate` and `metadata_invalid` | `saml_metadata_refresh` |
+    | `oidc-redirect-url` | `config` | `oidc_redirect_url_differs`: a stored redirect URL is not the one `BASE_URL` gives; the body shows both as text and offers "Use this instance's address", one click and no confirmation, which saves `oidc_redirect_url: ''` through `updateSettings` and refetches; a failure says "Could not clear it:" with the server's message (the signature is `stored|expected`) |
+    | `saml-metadata-refresh:<problem>` | `config` for `http_url`, `failure` for `entity_id_changed`, `new_certificate` and `metadata_invalid` | `saml_metadata_refresh` |
     | `saml-required-not-loaded` | `failure` | `saml_required_not_loaded` |
     | `oauth-blind-clients` | `config` | `oauth_clients_without_groups` |
     | `origin-refused` | `config` | `origin_refused` |
@@ -315,7 +315,7 @@ The tests run with `vitest run`; the suite is described in [[frontend-unit-tests
 - [ ] Chapters linked
 - [ ] The text and attachment rules that the components show are linked to their feature chapters, not restated
 - [ ] `Layout` with the role-dependent navigation, the Admin item (three hub links and the System section) and its remembered state, the drawer and the footer
-- [ ] `ServerNoticeBar` and `InsecureConfigBanner` with the 21 notice kinds, the severities and the session-scoped dismissal key
+- [ ] `ServerNoticeBar` and `InsecureConfigBanner` with the 23 notice kinds, the severities and the session-scoped dismissal key
 - [ ] `ReauthDialog` mounted once, with the method order and the busy-close rule
 - [ ] The copy controls: `CCChips` (marks the refused chip), `CopiedOnCard` (three views), `CanReplyBox`, `RelationPicker`, the composer note and the three audit labels
 - [ ] `TicketText` with the collapse over 50,000 characters, the near-screen formatting and the refusal notes
@@ -323,4 +323,4 @@ The tests run with `vitest run`; the suite is described in [[frontend-unit-tests
 
 ## Open questions
 
-The two disagreements found while reading are the callouts under rules 17 and 29. The callouts that say no test pins a rule mark statements the source makes and that no test in the repository asserts: the drawer closing on a wider viewport and the footer (rule 7), the passkey form's unsupported-browser alert and its silence on a dismissed prompt (rule 19), the chips' comma, blur, duplicate-letter-case and cap behaviour (rule 24a), and the draft dropped by a full list (stated in rule 24, the callout sits under rule 24a), the copy view's Remove me and the audit refetch (rule 27), the error boundary of `TicketText` (rule 35), the broken-logo fallback (edge case 5) and the picker's wrapping (edge case 7).
+The two disagreements found while reading are the callouts under rules 17 and 29. The callouts that say no test pins a rule mark statements the source makes and that no test in the repository asserts: the footer (rule 7a), the passkey form's unsupported-browser alert and its silence on a dismissed prompt (rule 19), the chips' comma, blur, duplicate-letter-case and cap behaviour (rule 24a), and the draft dropped by a full list (stated in rule 24, the callout sits under rule 24a), the copy view's Remove me and the audit refetch (rule 27), the error boundary of `TicketText` (rule 35), the broken-logo fallback (edge case 5) and the picker's wrapping (edge case 7).
