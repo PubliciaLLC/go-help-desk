@@ -564,7 +564,7 @@ docker compose run --rm --no-deps app email-twins retire &lt;user-id&gt; --confi
   <li><strong>The boxes.</strong> <em>Administrators</em> is ticked and cannot be unticked. <em>Staff</em> is the only choice. The default is administrators only, on a new install and on an upgraded one, and nothing is changed for you on upgrade. The section has its own <em>Save</em> button; the page's <em>Save changes</em> does not save it, and the <em>Leave without saving?</em> dialog does not cover it.</li>
   <li><strong>Why you may want it on.</strong> While <em>Limit staff to their group scope</em> is on, staff see only the available tickets in their groups' categories. Tick <em>Staff</em> if your staff pick up new tickets themselves: otherwise they find them only through Search. The page shows this note only while Limit staff to their group scope is on.</li>
   <li><strong>Session only.</strong> The setting (<code>available_queue_roles</code>) needs a signed-in administrator. An API key that sends it is refused (no key can be issued <code>settings:write</code>, so an administrator's key gets <code>403 insufficient_scope</code> and a staff member's key <code>403 forbidden</code>), and an OAuth client gets <code>403 forbidden</code>, because widening who sees which tickets is a permission change. It accepts <code>admin</code> and <code>staff</code> only (an empty list is accepted and means administrators only); anything else, <code>user</code> included, is refused with <code>400</code>.</li>
-  <li><strong>OAuth clients follow staff.</strong> An OAuth client acts as a staff-level service user, so ticking Staff lets it ask for the available tickets too.</li>
+  <li><strong>OAuth clients follow staff.</strong> An OAuth client acts as its service user, who is staff or a requester and never an administrator, so ticking Staff lets a staff OAuth client ask for the available tickets too.</li>
 </ul>
 
 
@@ -1554,7 +1554,7 @@ function verifyV2(secret, body, headers, maxAge = 300) {
 
 <h3>API</h3>
 <ul>
-  <li><code>GET /api/v1/admin/audit</code> is the admin-wide view, for administrators only. A signed-in administrator session needs no scope. An administrator's API key needs <code>audit:read</code>; <code>tickets:read</code> does not reach it. Staff, and OAuth clients (which act as a staff-level service user), are refused with <code>403</code>, and a staff key cannot be given <code>audit:read</code> (<code>400 invalid_scope</code>).</li>
+  <li><code>GET /api/v1/admin/audit</code> is the admin-wide view, for administrators only. A signed-in administrator session needs no scope. An administrator's API key needs <code>audit:read</code>; <code>tickets:read</code> does not reach it. Staff, and OAuth clients (a service user is never an administrator), are refused with <code>403 forbidden</code>, and a staff key cannot be given <code>audit:read</code> (<code>400 invalid_scope</code>).</li>
   <li><code>GET /api/v1/tickets/{id}/audit</code> is the per-ticket feed, and needs <code>tickets:read</code>.</li>
 </ul>
 <p>See the <a href="api-reference.html">API Reference</a> for the parameters and responses.</p>
