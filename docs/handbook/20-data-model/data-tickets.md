@@ -73,8 +73,9 @@ aliases: [ticket tables, ticket schema]
 
 The eleven tables that hold a ticket and everything kept against it: the ticket row itself, its
 replies, its status history, the status list, its links to other tickets, its followers, its
-tags (the `tags` table and the `ticket_tags` join), and its copied recipients (`ticket_ccs` and
-`ticket_cc_optouts`, added by `000079`). The tickets feature owns them; the
+tags (the `tags` table and the `ticket_tags` join), its copied recipients (`ticket_ccs` and
+`ticket_cc_optouts`, added by `000079`), and the Idempotency-Key of a create or reply
+(`idempotency_keys`, added by `000087`). The tickets feature owns them; the
 ticket lifecycle, follow-ups, followers, tags and search chapters read and write them. The
 group also owns the sequence `ticket_seq`, which numbers tickets. The `tickets` row refers
 into the catalogue (categories, types, items), the groups and the users, which belong to other
@@ -135,13 +136,13 @@ order of migrations ([[migration-history]]) and the foreign-key catalogue ([[erd
 
 ## Data
 
-Ten tables, one sequence, one trigger function, one trigger. Column counts at `000081`:
+Eleven tables, one sequence, one trigger function, one trigger. Column counts at `000090`:
 `tickets` 28, `ticket_replies` 12 (the dropped `guest_token` leaves a gap in the column order;
 `000079` added `cc_id`, `cc_email` and `by_cc`), `ticket_status_history` 6, `statuses` 6,
-`ticket_links` 4, `ticket_followers` 3, `tags` 4, `ticket_tags` 2, `ticket_ccs` 9 and
-`ticket_cc_optouts` 3. The counts of the first eight tables were read from `pg_attribute` at
-`000076`; migrations `000077` to `000081` change no column of them except `ticket_replies`. The
-counts of the two new tables are from their `CREATE TABLE` statements. (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:49)
+`ticket_links` 4, `ticket_followers` 3, `tags` 4, `ticket_tags` 2, `ticket_ccs` 9,
+`ticket_cc_optouts` 3 and `idempotency_keys` 7. The counts of the first eight tables were read from `pg_attribute` at
+`000076`; migrations `000077` to `000090` change no column of them except `ticket_replies`. The
+counts of the three newer tables are from their `CREATE TABLE` statements. (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:49)
 
 | Table | Role here | Data note |
 |---|---|---|
@@ -155,6 +156,7 @@ counts of the two new tables are from their `CREATE TABLE` statements. (src: bac
 | `ticket_tags` | tags on a ticket | this note |
 | `ticket_ccs` | copied recipients (1.3.0) | this note |
 | `ticket_cc_optouts` | addresses that removed their own copy (1.3.0) | this note |
+| `idempotency_keys` | the Idempotency-Key of a committed create or reply (1.3.0) | this note |
 
 ## Rules
 
@@ -197,7 +199,7 @@ writer that skips the code can break them.
 The ticket's status moves, as the code allows them. Staff and admin change a status through
 `updateStatusInTx` (PATCH and MCP), `resolveInTx` (Resolve, resolve as duplicate), `close` and
 `Reopen`; a requester's, guest's or copy recipient's reply and the auto-close sweep go through the same timestamp
-rule. The full rule set, with the refusals, is in [[ticket-lifecycle]].
+rule. The full rule set, with the refusals, is in [[ticket-lifecycle]]. The diagram does not draw the required-to-resolve gate: a person's move out of an open status into Resolved or Closed can be refused while a required field is empty (see [[data-custom-fields]] Rule 23).
 
 ```mermaid
 stateDiagram-v2
@@ -536,8 +538,8 @@ The join: a tag on a ticket.
 One row is one address copied on a ticket (a "copy"). A copy whose `user_id` is set belongs to an
 account; a copy without one is an email-only row for an address that has no account yet. The
 requester or a staff member adds a copy; a copy can remove itself, and a staff member or the
-requester can remove a copy the rules allow. The feature is described in [[copy-recipients]]
-(planned): the rules, the copy link and the limits. The table was added by `000079`, and the
+requester can remove a copy the rules allow. The feature is described in [[copy-recipients]]:
+the rules, the copy link and the limits. The table was added by `000079`, and the
 columns on the replies, the attachments and the guest links that point at a copy were added by the
 same migration. (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:5)
 
@@ -560,13 +562,13 @@ same migration. (src: backend/internal/database/migrations/000079_ticket_ccs.up.
 - **Triggers**: none.
 - **Data-repair migrations**: none. `000079` has no data step: no copy exists until someone adds one.
 - **Referenced by** (added by `000079` in the same migration): `guest_access_tokens (cc_id, ticket_id)` as a composite FK with CASCADE (see [[data-instance-and-misc]]), `ticket_replies.cc_id` with SET NULL (see the `ticket_replies` section above), and `attachments.cc_id` with SET NULL. (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:42) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:49) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:52)
-- **Queries**: `backend/queries/ticket_ccs.sql`: `InsertTicketCC` (line 1, `ON CONFLICT DO NOTHING`), `UpsertTicketCC` (line 12), `ListTicketCCs` (line 33), `CountTicketCCs` (line 39, read under the ticket row lock), `DeleteTicketCC` (line 45), `GetLinkedTicketCC` (line 62), `ListCopiedTicketIDs` (line 75), `EmailOnlyCCsForUpdate` (line 88), `LockCCUserID` (line 100), `LinkTicketCC` (line 107), and `GetRevokedCCLinkByTokenHash` (line 128), which reads a revoked copy link that has not expired and joins `ticket_ccs` for the row's account, so `POST /me/cc-link` can find the ticket. Store: `ticketstore.Store.InsertCC`, `UpsertCC`, `ListCCs`, `CountCCs`, `DeleteCC`, `LinkedCCFor` (in `ccs.go`) and `EmailOnlyCCsForUpdate`, `LockCCRow`, `LinkCC` (in `cc_convert.go`). (src: backend/internal/database/ticketstore/ccs.go#Store.InsertCC) (src: backend/internal/database/ticketstore/cc_convert.go#Store.EmailOnlyCCsForUpdate)
+- **Queries**: `backend/queries/ticket_ccs.sql`: `InsertTicketCC` (line 1, `ON CONFLICT DO NOTHING`), `UpsertTicketCC` (line 12), `ListTicketCCs` (line 33), `CountTicketCCs` (line 39, read under the ticket row lock), `DeleteTicketCC` (line 45), `GetLinkedTicketCC` (line 62), `ListCopiedTicketIDs` (line 75), `EmailOnlyCCsForUpdate` (line 88), `LockCCUserID` (line 100), `LinkTicketCC` (line 107), `RevokeCCGuestTokens` (line 112), `RepointCCGuestTokens` (line 119), and `GetRevokedCCLinkByTokenHash` (line 128), which reads a revoked copy link that has not expired and joins `ticket_ccs` for the row's account, so `POST /me/cc-link` can find the ticket. Store: `ticketstore.Store.InsertCC`, `UpsertCC`, `ListCCs`, `CountCCs`, `DeleteCC`, `LinkedCCFor` (in `ccs.go`) and `EmailOnlyCCsForUpdate`, `LockCCRow`, `LinkCC` (in `cc_convert.go`). (src: backend/internal/database/ticketstore/ccs.go#Store.InsertCC) (src: backend/internal/database/ticketstore/cc_convert.go#Store.EmailOnlyCCsForUpdate)
 - **Writers**: `Service.AddCCs` (an add on an existing ticket) and `Service.create` (copies given with a new ticket, written in the create transaction) each plan every address (`planCopies`) and write it (`writeCopies`, which calls `writeCopy` for each address). `writeCopy` calls `InsertCC` for a requester's add, which never changes an existing row, and `UpsertCC` for a staff add, which raises `can_reply` or `staff_grant` on an existing row and never lowers them. `Service.RemoveCC` calls `DeleteCC`. `Service.ConvertEmailOnlyCCs` links an email-only row with `LinkCC` and revokes its guest links with `RevokeCCTokens`. It deletes the row instead (`deleteConvertedCC`) when the account is the requester, or when the account already has a copy on the ticket; in the second case the links move to that copy first. (src: backend/internal/domain/ticket/cc_service.go#Service.writeCopy) (src: backend/internal/domain/ticket/service.go#Service.create) (src: backend/internal/domain/ticket/cc_service.go#Service.RemoveCC) (src: backend/internal/domain/ticket/cc_convert.go#Service.ConvertEmailOnlyCCs)
 - **Readers**: `ListCCs` (the ticket views, the copy mail, the guest-token read and the access checks), `LinkedCCFor` (three callers: the access check for a signed-in account, `Service.Access` in `visibility.go`; `CCLinkTicket`, behind `POST /me/cc-link`; and `convertCC`, which finds the surviving row of a merge), `ListCopiedTicketIDs` (the "copied" arm of the ticket list; it takes a `guest_tickets` flag, and with it false leaves out the tickets that have a guest address, so a copy reaches a guest's ticket only where the instance's copy reach says it does: `Filter.Copies.Reaches(true)`, read by `Store.filterParams`), `CountCCs` (the cap on copies, read under the ticket lock). (src: backend/internal/domain/ticket/visibility.go#Service.Access) (src: backend/internal/database/ticketstore/ticketstore.go#Store.filterParams) (src: backend/queries/ticket_ccs.sql:75)
 - **Lifecycle**: a copy is inserted, possibly upgraded by a staff add, and linked to an account when its address converts. It is deleted by `RemoveCC`; by `deleteConvertedCC` when an email-only row converts for the requester (`convertCC`) or merges into the account's existing copy; by the cascade from its ticket; or by the cascade from its account (`user_id`, ON DELETE CASCADE). When a duplicate row is merged into the account's existing copy, `RepointCCGuestTokens` moves the merged row's guest links to the surviving row and revokes them. (src: backend/queries/ticket_ccs.sql:119)
 - **Enforced by the database**: one row per address per ticket; one row per account per ticket (partial unique index); the lower-case and length checks on `email`; the `added_by` values; the two flag CHECKs; the FKs and their actions.
 - **Enforced only by the application**: the address rules (`normaliseCCAddress`, `maxCCAddressOctets`); who may add or remove a copy (`CheckCCAdd`, `CCMayRemove`); the cap on copies per ticket (read under the ticket lock, `CountCCs`); a deleted, disabled or service account's copy is inert (`GetLinkedTicketCC` filters on all three, `ticket_ccs.sql` lines 71 to 73). (src: backend/internal/domain/ticket/cc.go#normaliseCCAddress) (src: backend/internal/domain/ticket/cc.go#CCMayRemove)
-- **Used by**: [[copy-recipients]] (planned), [[data-instance-and-misc]] (`guest_access_tokens`), [[data-audit]] (`cc_added`, `cc_removed`, `cc_access_changed`, `cc_linked` audit actions: see [[pkg-ticket]]).
+- **Used by**: [[copy-recipients]], [[data-instance-and-misc]] (`guest_access_tokens`), [[data-audit]] (`cc_added`, `cc_removed`, `cc_access_changed`, `cc_linked` audit actions: see [[pkg-ticket]]).
 
 ## ticket_cc_optouts
 
@@ -588,11 +590,11 @@ clears the row. (src: backend/internal/database/migrations/000079_ticket_ccs.up.
 - **Data-repair migrations**: none.
 - **Queries**: `backend/queries/ticket_ccs.sql`: `AddTicketCCOptOut` (line 49, `ON CONFLICT DO NOTHING`), `DeleteTicketCCOptOut` (line 54), `TicketCCOptedOut` (line 59). Store: `ticketstore.Store.AddCCOptOut`, `ClearCCOptOut`, `IsCCOptedOut` (in `ccs.go`). (src: backend/internal/database/ticketstore/ccs.go#Store.AddCCOptOut)
 - **Writers**: `Service.RemoveCC` calls `AddCCOptOut` only when the copy removes its own row: the actor is the copy itself, either by its link or signed in as the copy's account (`ActorOf` sets the copy's row for a signed-in account that is the copy too). `Service.writeCopy` calls `ClearCCOptOut` when the plan's clear flag is set for a staff add. (src: backend/internal/domain/ticket/cc_service.go#Service.RemoveCC) (src: backend/internal/domain/ticket/cc_service.go#Service.writeCopy)
-- **Readers**: `Service.planCopy` calls `IsCCOptedOut` while it plans an add. What the plan does with an opted-out address is a copy rule, stated in the planned chapter [[copy-recipients]], not in this note. (src: backend/internal/domain/ticket/cc_service.go#Service.planCopy) (src: backend/internal/database/ticketstore/ccs.go#Store.IsCCOptedOut)
+- **Readers**: `Service.planCopy` calls `IsCCOptedOut` while it plans an add. What the plan does with an opted-out address is a copy rule, stated in the chapter [[copy-recipients]], not in this note. (src: backend/internal/domain/ticket/cc_service.go#Service.planCopy) (src: backend/internal/database/ticketstore/ccs.go#Store.IsCCOptedOut)
 - **Lifecycle**: one row per address per ticket, inserted by a self-removal and deleted by a staff add of that address; removed with its ticket by the cascade.
 - **Enforced by the database**: one row per address per ticket; the lower-case CHECK; the cascade from the ticket.
 - **Enforced only by the application**: which removals write a row (only the copy's own removal), and the rule that a staff add clears it.
-- **Used by**: [[copy-recipients]] (planned).
+- **Used by**: [[copy-recipients]].
 
 ## idempotency_keys
 

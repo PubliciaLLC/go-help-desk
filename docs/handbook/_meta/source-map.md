@@ -202,17 +202,16 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/database/tx.go` | [[kpi-reports]], [[layering-and-dependencies]], [[pkg-database]], [[schema-conventions]], [[transactions-and-atomic]] |
 | `backend/internal/database/txrunner/**` | [[pkg-database-stores]], [[request-lifecycle]] |
 | `backend/internal/database/txrunner/txrunner.go` | [[adr-0003-atomic-takes-audit-store]], [[adr-0024-one-event-transactional-outbox]], [[adr-0025-consumer-is-a-channel-row]], [[data-notifications]], [[events-and-outbox]], [[layering-and-dependencies]], [[notifications-and-email]], [[runtime-and-processes]], [[ticket-lifecycle]], [[transactions-and-atomic]] |
-| `backend/internal/database/userstore/**` | [[data-credentials]] |
 | `backend/internal/database/userstore/factor_change.go` | [[accepted-risks]], [[credential-lifecycle]], [[mfa-totp]], [[passkey-required-roles]], [[passkeys]], [[sessions-and-jwt]], [[transactions-and-atomic]] |
 | `backend/internal/database/userstore/totp_seal.go` | [[mfa-totp]], [[secrets-and-crypto]] |
-| `backend/internal/database/userstore/userstore.go` | [[adr-0005-account-audit-best-effort]], [[adr-0009-credentials-follow-owner]], [[adr-0029-last-admin-credential-guard]], [[api-keys]], [[appearance-dark-mode]], [[copy-recipients]], [[credential-lifecycle]], [[data-identity-and-sessions]], [[mfa-totp]], [[saml]], [[transactions-and-atomic]], [[users-and-user-management]] |
+| `backend/internal/database/userstore/userstore.go` | [[adr-0005-account-audit-best-effort]], [[adr-0009-credentials-follow-owner]], [[adr-0029-last-admin-credential-guard]], [[api-keys]], [[appearance-dark-mode]], [[copy-recipients]], [[credential-lifecycle]], [[data-credentials]], [[data-identity-and-sessions]], [[mfa-totp]], [[saml]], [[transactions-and-atomic]], [[users-and-user-management]] |
 | `backend/internal/database/webauthnstore/**` | [[passkeys]] |
 | `backend/internal/database/webauthnstore/webauthnstore.go` | [[data-identity-and-sessions]], [[transactions-and-atomic]] |
 | `backend/internal/dbgen/**` | [[pkg-dbgen]], [[schema-changes]] |
 | `backend/internal/dbgen/db.go` | [[schema-conventions]] |
-| `backend/internal/domain/admin/**` | [[data-instance-and-misc]], [[pkg-admin]] |
-| `backend/internal/domain/admin/service.go` | [[adr-0014-fail-closed-defaults]], [[adr-0026-audit-access-retention-provenance]], [[attachment-reputation]], [[attachment-scanning]], [[attachment-upload-and-storage]], [[copy-recipients]], [[groups-and-scope]], [[layering-and-dependencies]], [[mcp-server]], [[passkey-required-roles]], [[saml]], [[secrets-and-crypto]], [[self-service-signup]], [[settings-keys]], [[settings]], [[ticket-model-and-statuses]], [[viewer-layer]] |
-| `backend/internal/domain/admin/settings.go` | [[adr-0019-settings-one-table]], [[adr-0026-audit-access-retention-provenance]], [[adr-0027-outbound-address-checks]], [[api-keys]], [[attachment-reputation]], [[attachment-scanning]], [[attachment-upload-and-storage]], [[copy-recipients]], [[oidc]], [[passkey-required-roles]], [[secrets-and-crypto]], [[settings-keys]], [[settings-shell-and-drafts]], [[settings]], [[update-check]] |
+| `backend/internal/domain/admin/**` | [[pkg-admin]] |
+| `backend/internal/domain/admin/service.go` | [[adr-0014-fail-closed-defaults]], [[adr-0026-audit-access-retention-provenance]], [[attachment-reputation]], [[attachment-scanning]], [[attachment-upload-and-storage]], [[copy-recipients]], [[data-instance-and-misc]], [[groups-and-scope]], [[layering-and-dependencies]], [[mcp-server]], [[passkey-required-roles]], [[saml]], [[secrets-and-crypto]], [[self-service-signup]], [[settings-keys]], [[settings]], [[ticket-model-and-statuses]], [[viewer-layer]] |
+| `backend/internal/domain/admin/settings.go` | [[adr-0019-settings-one-table]], [[adr-0026-audit-access-retention-provenance]], [[adr-0027-outbound-address-checks]], [[api-keys]], [[attachment-reputation]], [[attachment-scanning]], [[attachment-upload-and-storage]], [[copy-recipients]], [[data-instance-and-misc]], [[oidc]], [[passkey-required-roles]], [[secrets-and-crypto]], [[settings-keys]], [[settings-shell-and-drafts]], [[settings]], [[update-check]] |
 | `backend/internal/domain/attachment/**` | [[attachment-upload-and-storage]], [[pkg-attachment]] |
 | `backend/internal/domain/attachment/detect.go` | [[data-attachments]] |
 | `backend/internal/domain/attachment/hash.go` | [[data-attachments]] |
@@ -343,8 +342,8 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/middleware/ratelimit.go` | [[adr-0011-rate-limits-in-database]], [[env-vars]], [[rate-limits]], [[threat-model]] |
 | `backend/internal/middleware/reauth.go` | [[adr-0010-fresh-proof-for-credentials]], [[authn-overview]], [[errors-and-envelope]], [[fresh-proof-reauth]], [[settings]], [[threat-model]] |
 | `backend/internal/middleware/viewer.go` | [[adr-0013-viewer-layer]], [[adr-0014-fail-closed-defaults]], [[errors-and-envelope]], [[groups-and-scope]], [[personas-and-roles]], [[threat-model]], [[viewer-layer]] |
-| `backend/internal/ratelimit/**` | [[data-instance-and-misc]], [[local-auth-and-passwords]], [[pkg-ratelimit]], [[rate-limits]] |
-| `backend/internal/ratelimit/ratelimit.go` | [[adr-0011-rate-limits-in-database]] |
+| `backend/internal/ratelimit/**` | [[local-auth-and-passwords]], [[pkg-ratelimit]], [[rate-limits]] |
+| `backend/internal/ratelimit/ratelimit.go` | [[adr-0011-rate-limits-in-database]], [[data-instance-and-misc]] |
 | `backend/internal/ratelimit/tarpit.go` | [[adr-0011-rate-limits-in-database]] |
 | `backend/internal/reputation/**` | [[attachment-reputation]], [[pkg-reputation]], [[system-context]] |
 | `backend/internal/reputation/circl.go` | [[adr-0030-circl-known-malicious-unread]] |

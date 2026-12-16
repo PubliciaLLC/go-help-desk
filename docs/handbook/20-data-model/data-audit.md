@@ -74,14 +74,14 @@ opt-in retention sweep (see Rules). (src: backend/queries/audit.sql:1)
 
 | Column | Type | Null | Default | Constraints | Since migration |
 |---|---|---|---|---|---|
-| `id` | `uuid` | no | `gen_random_uuid()` | primary key. The Go writers set it themselves with `uuid.New()`, and the store passes it as given. The three inline inserts in `categories.sql` call `gen_random_uuid()`; the two data-repair migrations take the default. | 000001 |
+| `id` | `uuid` | no | `gen_random_uuid()` | primary key. The Go writers set it themselves with `uuid.New()`, and the store passes it as given. The three inline inserts in `categories.sql` call `gen_random_uuid()`; the three data-repair migrations (`000053`, `000072`, `000090`) take the default. | 000001 |
 | `actor_id` | `uuid` | yes | none | foreign key to `users(id)`, `ON DELETE SET NULL` | 000001 |
 | `entity_type` | `text` | no | none | no CHECK. Values are whatever the writer passes: for example `setting`, `oauth_grant`, `oauth_connections`, `secrets`, `ticket`, `user`. | 000001 |
 | `entity_id` | `uuid` | no | none | no foreign key (it names a row of whatever `entity_type` says). An entity with no row gets a stand-in: a setting's entries use a UUID derived from the key, `uuid.NewSHA1(uuid.NameSpaceOID, []byte("setting:"+key))`; the at-rest `secrets` entries and the "every connection of every person" entry (`oauth_connections`) use the zero UUID. | 000001 |
 | `action` | `text` | no | none | no CHECK. Action names are chosen by each writer. | 000001 |
 | `before` | `jsonb` | yes | none | the state before the change, a JSON object. Written as NULL when the writer gives no map. | 000001 |
 | `after` | `jsonb` | yes | none | the state after the change, a JSON object. Written as NULL when the writer gives no map. | 000001 |
-| `created_at` | `timestamptz` | no | `now()` | The Go store always passes its own `time.Now()` and ignores the entry's `CreatedAt`. The inline inserts in `categories.sql` pass `clock_timestamp()`. Only the two data-repair migrations take the default. | 000001 |
+| `created_at` | `timestamptz` | no | `now()` | The Go store always passes its own `time.Now()` and ignores the entry's `CreatedAt`. The inline inserts in `categories.sql` pass `clock_timestamp()`. Only the three data-repair migrations (`000053`, `000072`, `000090`) take the default. | 000001 |
 | `via` | `text` | yes | none | CHECK `audit_log_via_check` (six doors, or NULL) | 000075 |
 | `credential_kind` | `text` | yes | none | CHECK `audit_log_credential_kind_check` (three kinds, or NULL) | 000075 |
 | `credential_id` | `uuid` | yes | none | no foreign key. For kind `api_key` it is `api_keys.id`; for `oauth_client` it is `oauth_clients.id`; for `oauth_token` it is `oauth_grants.id`, the MCP connection, never an `oauth_tokens` row. The migration comment says the same: "api_keys.id, oauth_clients.id, or the id of an MCP connection". | 000075 |

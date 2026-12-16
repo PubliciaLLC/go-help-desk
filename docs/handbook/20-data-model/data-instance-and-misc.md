@@ -39,13 +39,14 @@ code_sources:
   - backend/internal/database/atreststore/**
   - backend/internal/database/ratelimitstore/**
   - backend/internal/database/cannedresponsestore/**
-  - backend/internal/domain/admin/**
+  - backend/internal/domain/admin/service.go
+  - backend/internal/domain/admin/settings.go
   - backend/internal/domain/auth/jwtsecret.go
   - backend/internal/domain/siteicon/**
   - backend/internal/domain/plugin/**
   - backend/internal/domain/cannedresponse/**
   - backend/internal/domain/ticket/guesttoken.go
-  - backend/internal/ratelimit/**
+  - backend/internal/ratelimit/ratelimit.go
   - backend/cmd/server/jwtsecret.go
 design_sections:
   - "Settings: one table (C-04, DE-9, C-20)"
@@ -337,7 +338,7 @@ and the row is deleted). Revoked rows are kept on purpose: `GetRevokedCCLinkByTo
 - **Triggers**: None.
 - **Data-repair migrations**: `000022` also drops `ticket_replies.guest_token`, a column that was never written. (src: backend/internal/database/migrations/000022_guest_access_tokens.up.sql:50)
 - **Queries**: `backend/queries/guest_tokens.sql` (`CreateGuestAccessToken`, `GetTicketByGuestToken`, `TouchGuestAccessToken`, `DeleteGuestAccessTokensForTicket`, `DeleteExpiredGuestAccessTokens`, `GetTicketIDByTrackingAndGuestEmail`, the lookup behind "send me the link again", which reads `tickets` and compares the address with `lower()`). The copy-link queries from `000079` are `CreateCCGuestAccessToken`, `DeleteCCGuestAccessTokens` (one copy's rotation), `backend/queries/ticket_ccs.sql` `RevokeCCGuestTokens`, `RepointCCGuestTokens` and `GetRevokedCCLinkByTokenHash`. The store is `backend/internal/database/ticketstore/ticketstore.go` (`Store.DeleteExpiredGuestTokens` and the guest's token methods). The copy-token methods are in `backend/internal/database/ticketstore/ccs.go` (`CreateCCGuestToken`, `DeleteCCGuestTokens`, `TicketAndCCByGuestToken`, `RevokedCCLinkByToken`) and `backend/internal/database/ticketstore/cc_convert.go` (`RevokeCCTokens`, `RepointCCTokens`). The domain is `backend/internal/domain/ticket/guesttoken.go`.
-- **Used by**: [[guest-access]], [[data-tickets]], [[copy-recipients]] (planned).
+- **Used by**: [[guest-access]], [[data-tickets]], [[copy-recipients]].
 
 ## Rules
 
