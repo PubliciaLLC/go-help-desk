@@ -261,7 +261,7 @@
     <tr><td>Access token</td><td>1 hour. The app asks for a new one by itself.</td></tr>
     <tr><td>Refresh token</td><td>Replaced each time it is used. It lasts 30 days from the last use, and never past the connection's own end.</td></tr>
     <tr><td>Connections per person</td><td>20</td></tr>
-    <tr><td>Where the token works</td><td>The MCP address only. Every REST API route answers it <code>401</code>.</td></tr>
+    <tr><td>Where the token works</td><td>The MCP address only. The REST API never accepts it: a route that needs a sign-in answers <code>401</code>.</td></tr>
     <tr><td>Open event streams</td><td>Five <code>/mcp/sse</code> streams for each connection</td></tr>
     <tr><td>Approval request</td><td>10 minutes to answer</td></tr>
     <tr><td>Requests</td><td>The connection spends your own request budget (<code>ACTOR_RATE_LIMIT_PER_MINUTE</code>), shared with your API keys. A requester's public replies are also limited to 20 an hour on each ticket, counted over the web app and MCP together.</td></tr>
