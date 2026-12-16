@@ -177,6 +177,7 @@ The package writes no events and no audit rows. The upload handler logs a warnin
 - `backend/internal/antivirus/antivirus_test.go#TestPing_RequiresAnActualPong`: only `PONG` counts.
 - `backend/internal/antivirus/antivirus_test.go#TestPing_AnUnterminatedPongIsNotAlive`: a `PONG` without its NUL is not a live daemon.
 - `backend/internal/antivirus/antivirus_test.go#TestValidPolicy`: the accepted and refused policy strings.
+- `backend/internal/domain/attachment/scanpolicy_test.go#TestScanPolicy_AntivirusAliases`: the antivirus package's policy names are the attachment package's (an external test in `package attachment_test`), and `#TestValidScanPolicy` holds the accepted values.
 - `backend/internal/antivirus/scan_timeout_test.go#TestScanTimeoutFor`: the deadline at 0, 25, 50 and 100 MiB.
 - `backend/internal/server/handler_attachments_scan_test.go#TestUpload_AnUnreadableScannerAddressIs500NotUnscanned` and `#TestUpload_AnUnreadableScanPolicyIs500NotUnscanned`: a failed read of either setting refuses the upload with 500 and stores nothing (server tests need Postgres).
 - `backend/internal/server/handler_attachments_scan_test.go#TestUpload_UsesTheSavedScannerAddressNotOnlyTheEnvironment`: the saved address is used (server tests need Postgres; this note cites the body only).

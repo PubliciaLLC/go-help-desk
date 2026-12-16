@@ -209,7 +209,7 @@ Build:
 
 1. Users and roles, and local sign-in. A password is 8 to 72 bytes, counted in bytes. (src: backend/internal/domain/user/service.go#ValidatePassword)
 2. Browser sessions as server-side rows behind a cookie. Two keys are derived from
-   `SESSION_SECRET` with HKDF; a secret shorter than 32 characters stops the start. (src: backend/internal/domain/auth/sessionkeys.go#DeriveSessionKeys)
+   `SESSION_SECRET` with HKDF; a secret shorter than 32 bytes stops the start. (src: backend/internal/domain/auth/sessionkeys.go#DeriveSessionKeys)
 3. The three authenticators in this order: `SessionAuth`, `APIKeyAuth`, `BearerAuth`. Each acts
    only when no earlier one attached an actor, and a credential that fails attaches nothing. (src: backend/internal/middleware/auth.go#SessionAuth) (src: backend/internal/middleware/auth.go#APIKeyAuth) (src: backend/internal/middleware/auth.go#BearerAuth)
 4. The route gates: `RequireRole` (401 with no actor, 403 for a role not listed) before
@@ -223,7 +223,12 @@ Build:
    minutes. (src: backend/internal/domain/auth/session.go#RecentAuthWindow) (src: backend/internal/middleware/reauth.go#RequireRecentAuth)
 7. SAML and OIDC sign-in, signup with email verification, password reset, first-run setup,
    API keys, OAuth client credentials with service users, and the credential lifecycle, each
-   from its chapter above.
+   from its chapter above. Three account operations belong here with the sign-in rules: the administrator's confirmation
+   of a new single sign-on identity for an account, `POST /api/v1/auth/saml/relink`, made on the
+   session that has just signed in locally with a password ([[saml]]); the clearing of an
+   account's single sign-on binding, `DELETE /api/v1/admin/users/{id}/sso-binding`; and an
+   account's exemption from the allowed-domain list, `PUT /api/v1/admin/users/{id}/domain-exemption`
+   ([[users-and-user-management]]). The last two are under `users:write` in M6's table. (src: backend/internal/domain/capability/routes.go#RouteCaps)
 8. The rate limits, counted in Postgres and failing closed (the outcome of an attempt, `Taken`, is declared in the domain package `domain/attempt`, which `internal/ratelimit` aliases), and the client address taken
    from `X-Forwarded-For` only behind `TRUSTED_PROXIES`. (src: backend/internal/ratelimit/ratelimit.go#New) (src: backend/internal/middleware/ratelimit.go#ClientAddress) (src: backend/internal/middleware/actorlimit.go#ActorLimit)
 9. The cleanup gate after the three authenticators: a session the factor rules mark restricted
@@ -346,7 +351,9 @@ Build:
    that doubles from 30 seconds up to an hour. (src: backend/internal/server/notify/outbox.go#NewWorker) (src: backend/internal/server/notify/outbox.go#defaultBackoff) (src: backend/internal/server/notify/outbox.go#Worker.Run)
 4. Mail from 27 templates (counted with `ls backend/internal/server/notify/templates | wc -l`),
    the staff and requester fan-out, SMTP, template overrides, webhooks with their formats and
-   signature, and the outbound address guard.
+   signature, and the outbound address guard. A Slack, Teams or Discord hook also carries a
+   message layout for each event (which lines the message has and in what order, #697); it is
+   stored on the hook and read by the chat renderer, see [[webhooks]]. (src: backend/internal/server/notify/layout.go#layoutFor)
 
 Gate: [[rebuild-acceptance#M7 Notifications and outbox]].
 
@@ -363,7 +370,12 @@ Code map: [[pkg-sla]], [[pkg-attachment]], [[pkg-antivirus]], [[pkg-reputation]]
 [[pkg-admin]], [[pkg-siteicon]], [[pkg-updatecheck]], [[pkg-plugin]].
 
 Build each feature from its chapter. These features read the capability table (M6) and raise
-events (M7), so they come after both. Their HTTP contract is proven in this milestone; their
+events (M7), so they come after both. One feature reaches back into M4: a ticket cannot be
+resolved or closed by a person while a field its place requires "to resolve" is empty (#603).
+The ticket service (M4) holds a narrow function for this, `Service.SetResolveGate`, and
+`internal/domain/customfield` (this milestone) fills it: `server.New` wires it once, so the
+REST, MCP and `Resolve` doors share it. Until `customfield` exists the gate is nil and the ticket
+service resolves without it. See [[custom-fields]]. (src: backend/internal/domain/ticket/service.go#Service.SetResolveGate) (src: backend/internal/server/server.go#New) Their HTTP contract is proven in this milestone; their
 pages come in M10.
 
 Gate: [[rebuild-acceptance#M8 Features]].

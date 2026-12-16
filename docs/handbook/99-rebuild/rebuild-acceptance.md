@@ -417,22 +417,22 @@ Behaviour: the shell guards `scripts/check-test-coverage-test.sh`,
 
 #### Late additions of 1.3.0
 
-These rows were added after the table analysis above and are not part of its counts. "Passes at" is not analysed for them: a test that opens the server harness passes at M9 at the earliest (see the reason under Gates), and the others pass at the milestone that builds the package they import.
+These rows were added after the table analysis above and are not part of its counts (the totals above and the per-milestone counts under Gates leave them out). They are gated like the others. "Passes at" is worked out by the same rule as above: the latest of the row's own gate, the milestone of each package its file and its helpers import, and, for a test that opens the server harness, M9. By milestone the 12 rows are: M1 1, M2 2, M4 1, M7 1, M8 3, M9 4. Beyond the own gate, the reasons are: the four server tests open the harness (M9); the three `domain/customfield` tests import that package (M8, `domain/viewer` is M6); the two migration tests open a database with `testutil.NewDB`, whose file imports only `database` and `dbgen` (M2).
 
-| Test | What its body asserts | DB |
-|---|---|---|
-| (test: backend/internal/server/handler_idempotency_test.go#TestIdempotencyKey_CreateTwiceMakesOneTicketAndReplaysIt) | the same `Idempotency-Key` sent twice makes one ticket, the second answer is a replay of the first and announces nothing | DB |
-| (test: backend/internal/server/handler_idempotency_test.go#TestIdempotencyKey_DifferentBodyIs422) | the same key with another body is refused, for a create and for a reply | DB |
-| (test: backend/internal/domain/ticket/idempotency_test.go#TestCreate_ATakenKeyRollsBackAndSpendsNoTrackingNumber) | a taken key rolls the change back and spends no tracking number | DB |
-| (test: backend/internal/domain/customfield/service_resolve_test.go#TestMissingToResolve) | the fields a ticket must hold before a person resolves it: the active ones whose most specific place requires it and that hold no value | - |
-| (test: backend/internal/domain/customfield/service_locked_test.go#TestCanEditValue_LockedOnceResolved) | a field locked once resolved is staff's until the ticket has been resolved and an administrator's after | - |
-| (test: backend/internal/domain/customfield/service_staffonly_test.go#TestReadable) | a staff-only field is readable by staff and administrators and by no one else | - |
-| (test: backend/internal/server/notify/layout_test.go#TestRender_LayoutDrivesLinesAndOrder) | a chat message is rendered from its layout: lines and order from the layout, header and link kept, in Slack, Discord and Teams | - |
-| (test: backend/internal/server/handler_admin_webhook_layout_test.go#TestAdminWebhook_PatchMessageLayouts_AbsentKeepsNullClearsObjectReplaces) | a PATCH with no `message_layouts` keeps the stored layouts, null clears them and an object replaces them | DB |
-| (test: backend/internal/server/sso_parity_test.go#TestSSOParity_SignIn) | one table of sign-in rows holds SAML and OIDC to the same rules, with each intended difference written into its row | DB |
-| (test: backend/internal/database/migration_000090_email_lower_case_test.go#TestMigration090_RefusesLiveTwins) | two live accounts on one address in other capitals stop migration 000090 and leave every row as it was | DB |
-| (test: backend/internal/testutil/migrationcheck_test.go#TestMigrateAndVerify_PassedVersionIsNotRecorded) | a migration numbered below one already recorded, in a database past it, is refused and not recorded | DB |
-| (test: backend/internal/domain/layering_test.go#TestLayering_DomainImportsNothingOutward) | no non-test file of `internal/domain` imports a package of the module outside it | - |
+| Test | What its body asserts | DB | Passes at |
+|---|---|---|---|
+| (test: backend/internal/server/handler_idempotency_test.go#TestIdempotencyKey_CreateTwiceMakesOneTicketAndReplaysIt) | the same `Idempotency-Key` sent twice makes one ticket, the second answer is a replay of the first and announces nothing | DB | M9 |
+| (test: backend/internal/server/handler_idempotency_test.go#TestIdempotencyKey_DifferentBodyIs422) | the same key with another body is refused, for a create and for a reply | DB | M9 |
+| (test: backend/internal/domain/ticket/idempotency_test.go#TestCreate_ATakenKeyRollsBackAndSpendsNoTrackingNumber) | a taken key rolls the change back and spends no tracking number | - | M4 |
+| (test: backend/internal/domain/customfield/service_resolve_test.go#TestMissingToResolve) | the fields a ticket must hold before a person resolves it: the active ones whose most specific place requires it and that hold no value | - | M8 |
+| (test: backend/internal/domain/customfield/service_locked_test.go#TestCanEditValue_LockedOnceResolved) | a field locked once resolved is staff's until the ticket has been resolved and an administrator's after | - | M8 |
+| (test: backend/internal/domain/customfield/service_staffonly_test.go#TestReadable) | a staff-only field is readable by staff and administrators and by no one else | - | M8 |
+| (test: backend/internal/server/notify/layout_test.go#TestRender_LayoutDrivesLinesAndOrder) | a chat message is rendered from its layout: lines and order from the layout, header and link kept, in Slack, Discord and Teams | - | M7 |
+| (test: backend/internal/server/handler_admin_webhook_layout_test.go#TestAdminWebhook_PatchMessageLayouts_AbsentKeepsNullClearsObjectReplaces) | a PATCH with no `message_layouts` keeps the stored layouts, null clears them and an object replaces them | DB | M9 |
+| (test: backend/internal/server/sso_parity_test.go#TestSSOParity_SignIn) | one table of sign-in rows holds SAML and OIDC to the same rules, with each intended difference written into its row | DB | M9 |
+| (test: backend/internal/database/migration_000090_email_lower_case_test.go#TestMigration090_RefusesLiveTwins) | two live accounts on one address in other capitals stop migration 000090 and leave every row as it was | DB | M2 |
+| (test: backend/internal/testutil/migrationcheck_test.go#TestMigrateAndVerify_PassedVersionIsNotRecorded) | a migration numbered below one already recorded, in a database past it, is refused and not recorded | DB | M2 |
+| (test: backend/internal/domain/layering_test.go#TestLayering_DomainImportsNothingOutward) | no non-test file of `internal/domain` imports a package of the module outside it | - | M1 |
 
 Then the whole suites: the Go tests with `-race` against Postgres, `npm run lint`, `npm test`,
 `npm run test:e2e` and `npm run test:e2e:csp`.

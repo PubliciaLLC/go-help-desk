@@ -129,6 +129,8 @@ The table does not repeat the 110 `Cap` constants (see [[capability-table]]), th
 
 ## Open questions
 
+> [!question] DESIGN.md says `RouteCaps` maps every route `routePolicy` lists (220) and that `Exceptions` has 63 entries. The code has 276 `RouteCaps` keys (223 routes and 53 variants) and 94 `Exceptions` (Responsibility). This note states the code's figures. The same disagreement is recorded in [[capability-table]] and, with the pinned count of unreachable session rows (DESIGN 22, code 24), in [[parity-harness]]. (spec: DESIGN.md, section "The capability table and the parity matrix (1.3.0)") (src: backend/internal/domain/capability/routes.go#RouteCaps) (src: backend/internal/domain/capability/exceptions.go#Exceptions)
+
 > [!question] DESIGN.md's capability section no longer names `RequireWith` and the code has removed it, but the handbook notes [[capability-table]], [[viewer-layer]], [[personas-and-roles]], [[adr-0014-fail-closed-defaults]] and [[adr-0015-capability-table]] still mention it; they belong to another package of the refresh. Which door enforces which gate is for the parity matrix to say, not a function in this package.
 
 > [!question] Rule 9 says the table's row names the tool. The test checks this for the eleven tools in `ToolCaps`. A tool added to `ToolCaps` without a matching row fails the test, but a row that names no tool is not checked against `ToolCaps`. Confirm that this is the intent.

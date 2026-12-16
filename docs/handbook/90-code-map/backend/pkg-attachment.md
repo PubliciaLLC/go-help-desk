@@ -75,7 +75,7 @@ The package answers four questions about the bytes of an uploaded file, and name
 
 - `internal/antivirus` imports the package for `ScanPolicy` and its constants, and `internal/domain/admin` imports it to read the saved policy (src: backend/internal/domain/admin/service.go#Service.ReadAttachmentScanPolicy).
 - `backend/internal/server/handler_attachments.go` is the importer for the byte functions. `Server.storeUploadedAttachment` calls `Detect`, `SHA256`, `IsMismatch`, `IsTextExtension` and `Wrap`.
-- On the path where the scanner identified a virus, the handler wraps the file with `QuarantinePassword` (src: backend/internal/server/handler_attachments.go#Server.storeUploadedAttachment). On the path where the name and content disagree and the instance does not accept the content, it wraps the file with no password. Both paths are decided in the handler, and their rules belong to [[attachment-scanning]] and [[attachment-upload-and-storage]].
+- On the path where the scanner identified a virus, the handler wraps the file with `QuarantinePassword` (src: backend/internal/server/handler_attachments.go#Server.storeUploadedAttachment). On the path where the name claims a shipped binary format, the content disagrees with it and the instance does not accept the detected type, it refuses the file with 415 `invalid_file`, unless the administrator chose `wrap` for mismatches, in which case it wraps the file with no password (a claimed text extension never takes this path). Both paths are decided in the handler, and their rules belong to [[attachment-scanning]] and [[attachment-upload-and-storage]].
 
 ## Tests
 
