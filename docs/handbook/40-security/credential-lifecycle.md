@@ -97,7 +97,9 @@ guard as a feature ([[users-and-user-management]]).
 2. Soft-deleting runs `SoftDeleteUserUnlessLastAdmin`: the same, setting `deleted_at`,
    and it never applies to a service account. (src: backend/queries/users.sql:416) (src: backend/internal/domain/user/service.go#Service.SoftDelete) (test: backend/internal/database/userstore/key_lifecycle_test.go#TestSoftDelete_RevokesKeys)
 3. A role change runs `SetUserRoleUnlessLastAdmin` with the new role's ceiling. When
-   the role really changes, it sets the role, adds one to `session_epoch`, and deletes
+   the role really changes, it sets the role, adds one to `session_epoch`, clears `domain_exempt` (only an
+   administrator may hold it, so a demotion must clear it or the CHECK
+   `users_domain_exempt_admin_only` refuses the write, and a later promotion starts without it), and deletes
    the account's sessions, connections and pending approvals. In every case where the
    account is found (a real change, or the role it already holds) it deletes each key
    whose scopes are not all within the ceiling, and every key when the ceiling is
