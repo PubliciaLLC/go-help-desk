@@ -140,7 +140,7 @@
     <tr><td>SAML 2.0</td><td>All roles</td><td>Off until <em>SAML → Save SAML config</em> loads it. <em>Require SAML for staff and users</em> then turns off password sign-in and OIDC sign-in for staff and users</td></tr>
     <tr><td>OIDC</td><td>All roles</td><td>Off: <em>OIDC / OpenID Connect → Enable OIDC login</em>. The issuer URL must be <code>https</code>. <em>Require SAML for staff and users</em> leaves it to administrators only</td></tr>
     <tr><td>Self-service signup</td><td>New reporting users</td><td>Off: <em>Registration → Allow self-service signup</em></td></tr>
-    <tr><td>Guest and copy-recipient links</td><td>People without an account</td><td><em>Copy recipients only</em> on a new install with email set up; <em>Off</em> after an upgrade or without email. <em>Guest Access → Submissions → Guests (people without an account)</em> chooses <em>Off</em>, <em>Copy recipients only</em> or <em>Guest submission</em></td></tr>
+    <tr><td>Guest and copy-recipient links</td><td>People without an account</td><td><em>Copy recipients only</em> on a new install with email set up, <em>Off</em> on one without. An upgrade keeps <em>Guest submission</em> if 1.2 had guest submission on, and is otherwise <em>Off</em>. <em>Guest Access → Submissions → Guests (people without an account)</em> chooses <em>Off</em>, <em>Copy recipients only</em> or <em>Guest submission</em></td></tr>
     <tr><td>Connected apps (AI assistants)</td><td>All roles, for their own account</td><td>Off after an upgrade, on for a new install whose <code>BASE_URL</code> allows it: <em>AI assistant connections → Let people connect AI assistants with their own account</em></td></tr>
     <tr><td>API keys and OAuth clients</td><td>Scripts and integrations</td><td>Keys: administrators, and staff for their own keys when allowed. OAuth clients: administrators</td></tr>
   </tbody>
@@ -554,7 +554,7 @@
 
 <h2 id="auth-guest">Guest access</h2>
 
-<p>Guest submission is off by default. A new install with email set up starts at <em>Copy recipients only</em>; an upgraded install, or one without email, starts at <em>Off</em>. An administrator chooses one of three positions under <em>Admin → System → Guest Access → Submissions</em>, in the group <em>Guests (people without an account)</em>:</p>
+<p>Guest submission is off by default. A new install with email set up starts at <em>Copy recipients only</em>, and one without email at <em>Off</em>. An upgraded install keeps <em>Guest submission</em> if guest submission was on in 1.2, and otherwise starts at <em>Off</em>. An administrator chooses one of three positions under <em>Admin → System → Guest Access → Submissions</em>, in the group <em>Guests (people without an account)</em>:</p>
 <ul>
   <li><strong>Off</strong>: only people with an account can file tickets. No guest link works.</li>
   <li><strong>Copy recipients only</strong>: people without an account can be copied on tickets and use the link they are emailed to read and reply. The public form at <code>/submit</code> stays closed.</li>
