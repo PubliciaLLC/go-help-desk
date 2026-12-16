@@ -192,7 +192,7 @@ export function FollowersPanel({ ticketId }: { ticketId: string }) {
         )}
         <ul ref={listRef} className="space-y-1">
           {followers.map((f) => (
-            <li key={f.user_id} className="flex items-start justify-between gap-2 text-xs text-fg-soft">
+            <li key={f.user_id} className="flex items-start justify-between gap-2 text-xs text-fg-soft pointer-coarse:items-center pointer-coarse:justify-start">
               <span className="min-w-0 wrap-anywhere">
                 <span className="font-medium">{f.display_name}</span>
                 {me?.id === f.user_id && <span className="text-fg-faint"> (you)</span>}
