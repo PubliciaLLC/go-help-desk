@@ -452,6 +452,18 @@ through MCP calls only `get_ticket`
 - `frontend/src/pages/admin/settings/sections/TicketsSection.tsx#TicketsSection`: the copy switches and
   limits on Admin → System → General → Tickets.
 
+![General settings, Tickets section: Allow copy recipients on tickets switched on, Allow file uploads from copy recipients off, and four limits set to 10 copies per ticket, 10 added per hour, 3 new per address per day and 100 added by guests per day](../../assets/screenshots/60-system-general-copy-recipients.png)
+
+*Screen: Admin, System, General, the copy recipient switches and limits, signed in as Alex Rivera (admin), extras seed. Shot 60-system-general-copy-recipients.png, captured at 7ca7e671078d.*
+
+![Guest access settings with the Off position selected, whose text says copies are paused, above the guest file and form switches shown as unavailable](../../assets/screenshots/61-system-guest-access-position-off.png)
+
+*Screen: Admin, System, Guest Access with the guest position Off, signed in as Alex Rivera (admin), extras seed. Shot 61-system-guest-access-position-off.png, captured at 7ca7e671078d.*
+
+![Copied on card on a ticket, listing pat.lee@example.com who can reply and facilities.desk@example.com who is read only, both added by staff, above a field to add dana.ortiz@example.com with Can reply ticked and an Add button](../../assets/screenshots/64-ticket-copied-on.png)
+
+*Screen: the staff view of the Copied on card on a ticket, signed in as Alex Rivera (admin), extras seed. Shot 64-ticket-copied-on.png, captured at 7ca7e671078d.*
+
 ## Configuration
 
 Session-only settings. A key with no row reads as its default

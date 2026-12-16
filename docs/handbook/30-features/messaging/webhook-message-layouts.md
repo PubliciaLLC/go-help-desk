@@ -248,7 +248,11 @@ The Webhooks admin page (`frontend/src/pages/admin/WebhooksPage.tsx`, a page und
 
 The query key is `['admin', 'webhook-message-fields']` with infinite stale time: the catalogue is static. (src: frontend/src/pages/admin/WebhookLayoutFields.tsx#WebhookLayoutFields) (src: frontend/src/api/admin.ts#getWebhookMessageFields)
 
-The page and its types are in [[fe-pages-admin]] and [[fe-api]]. No screenshot of this screen is in the capture set.
+The page and its types are in [[fe-pages-admin]] and [[fe-api]].
+
+![Message layout section of a webhook form: ticket.created marked Custom with a Reset to default button, an editor with Subject on the first line, Category type and item, Group and assignee and Other changes ticked and Priority unticked, with Move up and Move down buttons, and ticket.status_changed marked Default with a Customise button](../../assets/screenshots/62-admin-webhook-message-layout.png)
+
+*Screen: the Message layout editor of a new webhook, opened and not saved, signed in as Alex Rivera (admin), extras seed. Shot 62-admin-webhook-message-layout.png, captured at 7ca7e671078d.*
 
 ## Configuration
 
