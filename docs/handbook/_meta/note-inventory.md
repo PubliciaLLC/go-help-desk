@@ -238,7 +238,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | adr-0014-fail-closed-defaults | 95-decisions | moc-decisions | K2 | Haiku | adr | draft |
 | adr-0015-capability-table | 95-decisions | moc-decisions | K2 | Haiku | adr | draft |
 | adr-0016-parity-matrix-contract | 95-decisions | moc-decisions | K2 | Haiku | adr | draft |
-| adr-0017-route-policy-table | 95-decisions | moc-decisions | K2 | Haiku | adr | stale |
+| adr-0017-route-policy-table | 95-decisions | moc-decisions | K2 | Haiku | adr | draft |
 | adr-0018-one-request-policy | 95-decisions | moc-decisions | K2 | Haiku | adr | draft |
 | adr-0019-settings-one-table | 95-decisions | moc-decisions | K2 | Haiku | adr | draft |
 | adr-0020-mcp-mirrors-the-person | 95-decisions | moc-decisions | K2 | Haiku | adr | draft |

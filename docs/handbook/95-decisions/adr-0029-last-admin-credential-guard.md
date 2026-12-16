@@ -4,7 +4,7 @@ type: adr
 area: decisions
 owner_area: security
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/queries/users.sql
@@ -14,12 +14,16 @@ code_sources:
   - backend/internal/server/handler_admin_users.go
   - backend/internal/server/routes.go
   - backend/internal/server/handler_admin_sso_guard.go
+  - backend/internal/server/handler_admin_domain_exemption.go
+  - backend/internal/server/handler_admin_sso_binding.go
+  - backend/internal/server/handler_saml_relink.go
 design_sections:
   - "User Management (Admin)"
   - "Passkeys (WebAuthn)"
   - "Identity provider lockout guard (#300)"
 migrations:
   - "000041"
+  - "000089"
 openapi_tags: []
 aliases: [ADR-0029, last administrator guard, last admin credential guard]
 ---
@@ -31,27 +35,27 @@ aliases: [ADR-0029, last administrator guard, last admin credential guard]
 
 ## Context
 
-Three administrative removals can strand an instance: disabling an administrator, deleting one, or demoting one. Setup does not reopen once any user row exists, so an instance with no active administrator cannot be administered again. DESIGN states this rule and the reason for it. (spec: DESIGN.md, section "User Management (Admin)") The setup gate counts every row, not every live account. (src: backend/queries/users.sql:570) (src: backend/internal/domain/user/service.go#Service.HasUsers)
+Three administrative removals can strand an instance: disabling an administrator, deleting one, or demoting one. Setup does not reopen once any user row exists, so an instance with no active administrator cannot be administered again. DESIGN states this rule and the reason for it. (spec: DESIGN.md, section "User Management (Admin)") The setup gate counts every row, not every live account. (src: backend/queries/users.sql:592) (src: backend/internal/domain/user/service.go#Service.HasUsers)
 
-The guard is three SQL statements. Each one checks the count of other active administrators and writes the change in the same statement. (src: backend/queries/users.sql:308) (src: backend/queries/users.sql:412) (src: backend/queries/users.sql:449) The Go store runs each one in a transaction, with a second sweep of the keys and of the MCP connections the statement could not see, and writes an audit entry in that transaction when keys or connections were deleted. A role change that applies also writes a `user.role_changed` entry there (#737), with the role before and after and counts of the account's copy rows that moved tier; it is written from what the statement itself read, so the lock order is unchanged. (src: backend/internal/database/userstore/userstore.go#Store.lifecycleWrite) The read-then-write version was replaced after a measured race that left zero administrators. (src: backend/queries/users.sql:308)
+The guard is three SQL statements. Each one checks the count of other active administrators and writes the change in the same statement. (src: backend/queries/users.sql:312) (src: backend/queries/users.sql:416) (src: backend/queries/users.sql:453) The Go store runs each one in a transaction, with a second sweep of the keys and of the MCP connections the statement could not see, and writes an audit entry in that transaction when keys or connections were deleted. A role change that applies also writes a `user.role_changed` entry there (#737), with the role before and after and counts of the account's copy rows that moved tier; it is written from what the statement itself read, so the lock order is unchanged. (src: backend/internal/database/userstore/userstore.go#Store.lifecycleWrite) The read-then-write version was replaced after a measured race that left zero administrators. (src: backend/queries/users.sql:312)
 
 `.claude/CLAUDE.md` records the guard as a decision, and it names the limit of the guard. The guard "does not cover credentials, and that is correct only while a password is always a way in." (doc: .claude/CLAUDE.md, section "Recorded architecture decisions") DESIGN says the same. (spec: DESIGN.md, section "Passkeys (WebAuthn)")
 
 ### What the guard covers
 
-- Disabling an active administrator, deleting one, and demoting one to any role other than `admin`. (src: backend/queries/users.sql:449)
-- Nothing else. The count is skipped for a promotion to `admin`. A promotion is still refused for a deleted target (Rule 3), and the database refuses it for a service account (Rule 11). (src: backend/queries/users.sql:449)
+- Disabling an active administrator, deleting one, and demoting one to any role other than `admin`. (src: backend/queries/users.sql:453)
+- Nothing else. The count is skipped for a promotion to `admin`. A promotion is still refused for a deleted target (Rule 3), and the database refuses it for a service account (Rule 11). (src: backend/queries/users.sql:453)
 
 ### What the guard does not cover
 
-- **Credentials.** The statements do not look at a password, a second factor or a passkey. Removing an administrator's MFA, passkeys or sign-in method is not refused by the guard. The admin MFA and passkey removal routes do not call a guarded statement. (src: backend/queries/users.sql:742) (src: backend/internal/server/handler_admin_passkeys.go#Server.handleAdminDeletePasskey) (src: backend/internal/domain/user/service.go#Service.ResetMFA)
-- **Federated reachability.** Turning off SAML or OIDC can leave an administrator with no way to sign in. A separate check refuses that settings change. It is not part of the guarded statements. (src: backend/internal/domain/user/sso_guard.go#StrandedAdmins) (src: backend/internal/domain/user/sso_guard.go#ErrWouldOrphanInstance) (src: backend/internal/server/handler_admin_sso_guard.go#Server.refuseIfOrphaning) (spec: DESIGN.md, section "Identity provider lockout guard (#300)")
+- **Credentials.** The statements do not look at a password, a second factor or a passkey. Removing an administrator's MFA, passkeys or sign-in method is not refused by the guard. The admin MFA and passkey removal routes do not call a guarded statement. (src: backend/queries/users.sql:760) (src: backend/internal/server/handler_admin_passkeys.go#Server.handleAdminDeletePasskey) (src: backend/internal/domain/user/service.go#Service.ResetMFA)
+- **Federated reachability.** Turning off SAML or OIDC can leave an administrator with no way to sign in. A separate check refuses that settings change. It is not part of the guarded statements. The check also reads the allowed-domain list, because a subject is a way in only while the list admits the account (see Since then). (src: backend/internal/domain/user/sso_guard.go#StrandedAdmins) (src: backend/internal/domain/user/sso_guard.go#ErrWouldOrphanInstance) (src: backend/internal/server/handler_admin_sso_guard.go#Server.refuseIfOrphaning) (spec: DESIGN.md, section "Identity provider lockout guard (#300)")
 - **Console recovery.** The `reset-factors` and `unlock` commands clear factors. `unlock` also sets a generated password on the account and prints it once. Neither calls a guarded statement. (src: backend/cmd/server/resetfactors.go#resetFactors) (src: backend/cmd/server/unlock.go#unlock)
 - **Password removal.** No production path found in the code clears an existing password hash. Every password write takes a hash of a validated password of at least `MinPasswordLength` characters. A row created with no password never had a hash (see the next section). (src: backend/internal/domain/user/service.go#Service.AdminSetPassword) (src: backend/internal/domain/user/service.go#ValidatePassword) (src: backend/internal/domain/user/service.go#MinPasswordLength)
 
 ### The count is administrators, not administrators who can sign in
 
-The guard counts rows with `role = 'admin'`, `deleted_at IS NULL` and `disabled = FALSE`. It does not check that the row has a password, a factor or a federated subject. (src: backend/queries/users.sql:308)
+The guard counts rows with `role = 'admin'`, `deleted_at IS NULL` and `disabled = FALSE`. It does not check that the row has a password, a factor or a federated subject. (src: backend/queries/users.sql:312)
 
 Two kinds of account make an administrator who has no password:
 
@@ -70,15 +74,15 @@ The last-administrator guard refuses to remove the last active administrator (`r
 
 Rules, as the code applies them:
 
-1. An administrator is "active" when `role = 'admin'`, `deleted_at IS NULL` and `disabled = FALSE`. (src: backend/queries/users.sql:308)
-2. Disable and delete are refused when no active administrator other than the target exists. A demotion is refused by the same count, but only when the new role is not `admin`. The count excludes the target by id. (src: backend/queries/users.sql:308)
-3. The target must be live (`deleted_at IS NULL`) in all three statements. A deleted target is refused, including a promotion to `admin`. (src: backend/queries/users.sql:449) (test: backend/internal/database/userstore/last_admin_race_test.go#TestGuardedWrites_RefuseADeletedTarget)
-4. The statement locks every active administrator row (`FOR UPDATE`, ordered by id) before it counts. Two removals that run together serialise, and the second one sees the first. (src: backend/queries/users.sql:308) (test: backend/internal/database/userstore/last_admin_race_test.go#TestLastAdminGuard_SerialisesTwoRemovals)
-5. When a removal applies, its statement also ends the target's sessions, MCP connections and pending approvals in the same transaction. A disable or delete deletes all of the target's API keys. A role change deletes only the keys whose scopes fall outside the new role's ceiling. This is not part of the guard. It is the same change. (src: backend/queries/users.sql:308) (src: backend/internal/database/userstore/userstore.go#Store.lifecycleWrite)
+1. An administrator is "active" when `role = 'admin'`, `deleted_at IS NULL` and `disabled = FALSE`. (src: backend/queries/users.sql:312)
+2. Disable and delete are refused when no active administrator other than the target exists. A demotion is refused by the same count, but only when the new role is not `admin`. The count excludes the target by id. (src: backend/queries/users.sql:312)
+3. The target must be live (`deleted_at IS NULL`) in all three statements. A deleted target is refused, including a promotion to `admin`. (src: backend/queries/users.sql:453) (test: backend/internal/database/userstore/last_admin_race_test.go#TestGuardedWrites_RefuseADeletedTarget)
+4. The statement locks every active administrator row (`FOR UPDATE`, ordered by id) before it counts. Two removals that run together serialise, and the second one sees the first. (src: backend/queries/users.sql:312) (test: backend/internal/database/userstore/last_admin_race_test.go#TestLastAdminGuard_SerialisesTwoRemovals)
+5. When a removal applies, its statement also ends the target's sessions, MCP connections and pending approvals in the same transaction. A disable or delete deletes all of the target's API keys. A role change deletes only the keys whose scopes fall outside the new role's ceiling. This is not part of the guard. It is the same change. (src: backend/queries/users.sql:312) (src: backend/internal/database/userstore/userstore.go#Store.lifecycleWrite)
 6. A refused removal reports one of three reasons. A missing or deleted target is `ErrNotFound`. A service account is `ErrServiceAccount`. Any other refusal is `ErrLastAdmin`. (src: backend/internal/domain/user/service.go#Service.refusalFor) (test: backend/internal/server/admin_edit_isolation_test.go#TestUserService_ARefusalNamesTheRightReason) The test does not cover the service-account answer.
 7. `ErrLastAdmin` wraps `ErrValidation`. The HTTP answer is `400` with code `bad_request` and the message "invalid input: this is the only administrator, so it cannot be disabled, demoted or deleted". (src: backend/internal/domain/user/service.go#ErrLastAdmin) (src: backend/internal/server/respond.go#handleError) (test: backend/internal/server/last_admin_test.go#TestLastAdministrator_CannotBeRemoved)
 8. On `PATCH /admin/users/{id}`, the handler first lists active administrators and refuses with `ErrLastAdmin` when there is one or none. This is a check ahead of the writes. It is only for an active administrator who is being disabled or demoted. The statement is the authority. (src: backend/internal/server/handler_admin_users.go#Server.handleUpdateUser) (test: backend/internal/server/handler_admin_data_integrity_test.go#TestPatchUser_LastAdminRefusalClearsNothingFirst)
-9. A refused removal changes nothing: no key, session, connection or audit entry. The key and session deletes are CTEs over the rows the update returned. For a role change they also cover the row that already holds the role (`held`), which is why a no-op can still delete keys outside the role's ceiling. (src: backend/queries/users.sql:449) (test: backend/internal/domain/user/keyrevocation_test.go#TestSetRole_LastAdminRefusalRevokesNothing) The domain test runs against a fake store that re-implements the guard in Go. It does not test the SQL. (src: backend/internal/domain/user/service_test.go#fakeUserStore)
+9. A refused removal changes nothing: no key, session, connection or audit entry. The key and session deletes are CTEs over the rows the update returned. For a role change they also cover the row that already holds the role (`held`), which is why a no-op can still delete keys outside the role's ceiling. (src: backend/queries/users.sql:453) (test: backend/internal/domain/user/keyrevocation_test.go#TestSetRole_LastAdminRefusalRevokesNothing) The domain test runs against a fake store that re-implements the guard in Go. It does not test the SQL. (src: backend/internal/domain/user/service_test.go#fakeUserStore)
 10. Setting the role an account already holds is not a refusal. The statement changes no role and ends no session or connection. It still deletes a key outside the role's ceiling (Rule 9). The service returns nil. (src: backend/internal/domain/user/service.go#Service.SetRole) (test: backend/internal/database/userstore/connection_lifecycle_reverse_test.go#TestRoleChange_ToTheSameRoleIsANoOp)
 11. A service account cannot hold the `admin` role. The database CHECK `users_service_account_inert` refuses the row. The guard never counts a service account. (src: backend/internal/database/migrations/000041_oauth_client_service_users.up.sql:10)
 
@@ -102,6 +106,19 @@ sequenceDiagram
 ```
 
 Figure: the PATCH path. DELETE calls `Service.SoftDelete` without the list check. Both end in the same statement.
+
+## Since then
+
+The decision is unchanged: the three guarded statements count administrators and nothing else. Several nearby guards were added in the single sign-on work (#818, #819). Each is a separate check, not a change to the three statements, and each refuses to remove a way in or an administrator's last sign-in. They are recorded here so the next reader does not take them for part of the guard. (src: backend/internal/domain/user/sso_guard.go#StrandedAdmins)
+
+- **The reachability check counts the allowed-domain list.** `StrandedAdmins` takes the list: an administrator's SAML or OIDC subject is a way in only while its provider is reachable and `AdmitsDomain` admits the account, that is, the list admits the address or the account is exempt. A password is never judged by the list. `refuseIfOrphaning` is given the list the save carries, or the stored one. (src: backend/internal/server/handler_admin_sso_guard.go#Server.refuseIfOrphaning) (test: backend/internal/domain/user/sso_guard_test.go#TestStrandedAdmins_CountsTheDomainList)
+- **Saving the allowed-domain list is guarded too.** A settings `PATCH` that saves a non-empty `allowed_email_domains` and carries no SSO key runs `domainListGuard`, as does clearing an exemption. `PUT /api/v1/admin/saml`, `PUT /api/v1/admin/oidc` and a `PATCH` that carries SSO keys do not: they judge stranding through `refuseIfOrphaning`, with the list the save carries or the stored one. `domainListGuard` refuses (`ErrWouldOrphanInstance`, `400`) only when no active administrator would be able to sign in afterwards, and otherwise answers `200` with a warning naming the administrators the list takes single sign-on from, saying which of them have no password. An empty list is unrestricted and never refused. The guard is not atomic with the write, as `refuseIfOrphaning` is not; the way back is the console `unlock`. (src: backend/internal/server/handler_admin_sso_guard.go#domainListGuard) (src: backend/internal/domain/user/sso_guard.go#DomainExcludedAdmins)
+- **The exemption has its own column and its own route.** `users.domain_exempt` (migration 000089) is a boolean, default false, with the CHECK `users_domain_exempt_admin_only`: only an administrator can hold it. The migration sets it for every administrator that exists when it runs, disabled and deleted rows included, so an upgrade keeps single sign-on working for an administrator whose address is off the list; a fresh install exempts nobody. `PUT /api/v1/admin/users/{id}/domain-exemption` is session only with a fresh proof; it is refused on the caller's own account (`409 own_account`) and on an account that is not an administrator (`400`); a missing or deleted account answers `404`, and a value the account already holds answers `204` with nothing written or audited. A change is audited as `user.domain_exemption_changed`. Clearing an exemption runs `domainListGuard` on the administrators as they will be afterwards, and answers `200` with a `warning` when it only warns. (src: backend/internal/server/handler_admin_domain_exemption.go#Server.handleAdminSetDomainExemption) (src: backend/internal/domain/user/federation.go#Service.SetDomainExemption) (src: backend/internal/database/migrations/000089_admin_domain_exemption.up.sql:19) (test: backend/internal/server/handler_admin_domain_exemption_test.go#TestAdminClearsDomainExemption_Guards)
+- **A role change clears the exemption.** `SetUserRoleUnlessLastAdmin` sets `domain_exempt = FALSE` in the same statement, because the CHECK would otherwise refuse a demotion, and a later promotion starts without the exemption. The statement reads the value before it changes (`exempt_before`) for the audit entry. This adds no new refusal to the guard. (src: backend/queries/users.sql:453)
+- **Clearing an SSO binding refuses an administrator with no password.** `DELETE /api/v1/admin/users/{id}/sso-binding` clears both subjects of a live account, so the next sign-in links it again by address. The statement refuses when the account is an administrator with no password hash, because the binding is their only way in and an administrator is never linked, so signing in could not put it back. The service reports that as a validation error and the answer is `400`; a missing or deleted account is `404`. The route is session only with a fresh proof, and it is audited as `sso_binding_cleared`. (src: backend/queries/users.sql:1068) (src: backend/internal/domain/user/federation.go#Service.ClearSSOBinding) (test: backend/internal/server/sso_oidc_decisions_test.go#TestAdminClearsAnSSOBinding)
+- **A SAML relink for an administrator who has a password needs that password.** When a SAML sign-in arrives with a new NameID for an account that already holds another one, the identity provider is moving the account to a new subject. For an administrator with a password hash (`relinkNeedsLocalProof`), nothing is written and nobody is signed in: the identity is parked in the session, the prompt is audited as `saml_relink_prompted`, and the browser is sent to the login page to sign in locally as that account. `POST /api/v1/auth/saml/relink` then completes the relink (`ConfirmSAMLRelink`), audited as `saml_relinked` with `local_proof`. A prompt that expired, or whose account changed under it, is refused as stale (`409 saml_relink_not_pending`, which is also the answer when no identity is waiting); a session that is signed in but did not sign in with the password is refused `403 saml_relink_needs_password`; a session signed in as another account is refused `403 saml_relink_wrong_account`; and a confirm for an address the allowed-domain list no longer admits is refused `403 domain_not_allowed`. Success is `204`. The parked identity is single use: it is removed from the session before anything is decided, so a refused confirm cannot be retried and the sign-in has to be repeated. A SAML-only administrator, with no password, has no proof to give and keeps the trust the sign-in always gave. This stops an identity provider, or someone who can make it assert an address, from taking an administrator that has a password; it is not part of the last-administrator guard. (src: backend/internal/domain/user/federation.go#relinkNeedsLocalProof) (src: backend/internal/domain/user/federation.go#Service.ConfirmSAMLRelink) (src: backend/internal/domain/user/federation.go#Service.writeRelinkPromptAudit) (src: backend/internal/server/routes.go#Server.authRouter) (src: backend/internal/server/handler_saml_relink.go#Server.handleSAMLRelink) (test: backend/internal/server/handler_saml_relink_test.go#TestSAMLRelink_PasswordOnlyAdmin)
+- **Reset MFA clears the TOTP failure lock (S-34).** `ClearFactors` now also sets `mfa_failed_attempts = 0` and `mfa_locked_until = NULL`, because a kept lock refused the re-enrolment the reset exists for. This is still not a guard on credentials: the statement removes factors and the guard does not refuse it. (src: backend/queries/users.sql:760)
+- **An administrator's password reset is temporary.** `AdminSetPassword` sets `must_change_password`, so the account must change the password at its next sign-in. No path clears an existing password hash, as before. (src: backend/queries/users.sql:809)
 
 ## Consequences
 
@@ -138,7 +155,7 @@ Figure: the PATCH path. DELETE calls `Service.SoftDelete` without the list check
 
 ## Do not "fix"
 
-- Do not move the count out of the statement and into Go. The read-then-write version was replaced after it left zero administrators in measured runs. (src: backend/queries/users.sql:308)
+- Do not move the count out of the statement and into Go. The read-then-write version was replaced after it left zero administrators in measured runs. (src: backend/queries/users.sql:312)
 - Do not add a factor or credential check to the guard in order to protect the last administrator from a second-factor reset. Recovery depends on enrolment staying reachable without a factor. (test: backend/internal/server/sole_admin_self_recovery_test.go#TestSoleAdministrator_CanSelfRecoverWithNoSecondFactor)
 - Do not add passwordless sign-in without the fourth case of the guard, in the same change. (spec: DESIGN.md, section "Passkeys (WebAuthn)")
 - Do not treat the domain fake store as the reference for the guard. Its refusal rule is narrower than the SQL. (src: backend/internal/domain/user/service_test.go#fakeUserStore)
@@ -151,9 +168,9 @@ Figure: the PATCH path. DELETE calls `Service.SoftDelete` without the list check
 - (spec: DESIGN.md, section "Passkeys (WebAuthn)")
 - (spec: DESIGN.md, section "Identity provider lockout guard (#300)")
 - (spec: DESIGN.md, section "Forgot password (#451)")
-- (src: backend/queries/users.sql:308)
-- (src: backend/queries/users.sql:412)
-- (src: backend/queries/users.sql:449)
+- (src: backend/queries/users.sql:312)
+- (src: backend/queries/users.sql:416)
+- (src: backend/queries/users.sql:453)
 - (src: backend/internal/domain/user/service.go#Service.refusalFor)
 - (src: backend/internal/domain/user/service.go#ErrLastAdmin)
 - (src: backend/internal/domain/user/sso_guard.go#StrandedAdmins)

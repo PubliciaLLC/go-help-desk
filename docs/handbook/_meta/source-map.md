@@ -223,7 +223,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/domain/audit/provenance.go` | [[adr-0026-audit-access-retention-provenance]], [[data-audit]] |
 | `backend/internal/domain/auth/**` | [[pkg-auth]] |
 | `backend/internal/domain/auth/apikey.go` | [[adr-0008-secrets-stored-as-hashes]], [[api-keys]], [[credential-lifecycle]], [[data-credentials]], [[data-identity-and-sessions]], [[oauth-clients-and-service-users]], [[secrets-and-crypto]], [[self-service-signup]] |
-| `backend/internal/domain/auth/idpfetch.go` | [[oidc]], [[saml]] |
+| `backend/internal/domain/auth/idpfetch.go` | [[adr-0027-outbound-address-checks]], [[oidc]], [[saml]] |
 | `backend/internal/domain/auth/jwtsecret.go` | [[accepted-risks]], [[adr-0012-jwt-key-stored-unencrypted]], [[configuration-loading]], [[data-instance-and-misc]], [[secrets-and-crypto]], [[sessions-and-jwt]] |
 | `backend/internal/domain/auth/oauth.go` | [[data-credentials]], [[oauth-clients-and-service-users]], [[secrets-and-crypto]], [[sessions-and-jwt]] |
 | `backend/internal/domain/auth/oidc.go` | [[adr-0027-outbound-address-checks]], [[layering-and-dependencies]], [[oidc]], [[secrets-and-crypto]], [[ssrf-and-outbound]] |
@@ -369,9 +369,9 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/server/handler_*.go` | [[error-codes]] |
 | `backend/internal/server/handler_admin_audit.go` | [[api-conventions]], [[audit]], [[requester-view-and-visibility]], [[transactions-and-atomic]] |
 | `backend/internal/server/handler_admin_connections.go` | [[api-conventions]], [[mcp-connections]], [[users-and-user-management]] |
-| `backend/internal/server/handler_admin_credentials.go` | [[adr-0005-account-audit-best-effort]], [[adr-0008-secrets-stored-as-hashes]], [[adr-0010-fresh-proof-for-credentials]], [[adr-0027-outbound-address-checks]], [[api-keys]], [[auth-methods-and-scopes]], [[credential-lifecycle]], [[data-credentials]], [[data-notifications]], [[oauth-clients-and-service-users]], [[secrets-and-crypto]], [[transactions-and-atomic]], [[webhooks]] |
+| `backend/internal/server/handler_admin_credentials.go` | [[adr-0005-account-audit-best-effort]], [[adr-0008-secrets-stored-as-hashes]], [[adr-0010-fresh-proof-for-credentials]], [[adr-0017-route-policy-table]], [[adr-0027-outbound-address-checks]], [[api-keys]], [[auth-methods-and-scopes]], [[credential-lifecycle]], [[data-credentials]], [[data-notifications]], [[oauth-clients-and-service-users]], [[secrets-and-crypto]], [[transactions-and-atomic]], [[webhooks]] |
 | `backend/internal/server/handler_admin_cti.go` | [[cti-classification]] |
-| `backend/internal/server/handler_admin_domain_exemption.go` | [[idp-lockout-guard]], [[users-and-user-management]] |
+| `backend/internal/server/handler_admin_domain_exemption.go` | [[adr-0029-last-admin-credential-guard]], [[idp-lockout-guard]], [[users-and-user-management]] |
 | `backend/internal/server/handler_admin_email_templates.go` | [[email-templates]], [[transactions-and-atomic]] |
 | `backend/internal/server/handler_admin_groups.go` | [[appearance-dark-mode]], [[cti-linked-groups]], [[groups-and-scope]] |
 | `backend/internal/server/handler_admin_groups_catchall.go` | [[cti-linked-groups]], [[groups-and-scope]] |
@@ -380,7 +380,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/server/handler_admin_settings.go` | [[adr-0010-fresh-proof-for-credentials]], [[adr-0019-settings-one-table]], [[attachment-reputation]], [[attachment-scanning]], [[copy-recipients]], [[cti-linked-groups]], [[groups-and-scope]], [[idp-lockout-guard]], [[passkey-required-roles]], [[settings-keys]], [[settings-shell-and-drafts]], [[settings]], [[ticket-model-and-statuses]], [[update-check]] |
 | `backend/internal/server/handler_admin_settings_connections.go` | [[mcp-connections]], [[settings-keys]] |
 | `backend/internal/server/handler_admin_sso.go` | [[idp-lockout-guard]], [[oidc]], [[saml]] |
-| `backend/internal/server/handler_admin_sso_binding.go` | [[users-and-user-management]] |
+| `backend/internal/server/handler_admin_sso_binding.go` | [[adr-0029-last-admin-credential-guard]], [[users-and-user-management]] |
 | `backend/internal/server/handler_admin_sso_guard.go` | [[accepted-risks]], [[adr-0027-outbound-address-checks]], [[adr-0029-last-admin-credential-guard]], [[idp-lockout-guard]], [[oidc]], [[saml]], [[settings-keys]] |
 | `backend/internal/server/handler_admin_statuses.go` | [[ticket-model-and-statuses]] |
 | `backend/internal/server/handler_admin_users.go` | [[adr-0029-last-admin-credential-guard]], [[api-conventions]], [[appearance-dark-mode]], [[mfa-totp]], [[oauth-clients-and-service-users]], [[ticket-submission-by-role]], [[users-and-user-management]] |
@@ -411,7 +411,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/server/handler_proof_convert.go` | [[copy-recipients]], [[self-service-signup]] |
 | `backend/internal/server/handler_reauth.go` | [[fresh-proof-reauth]] |
 | `backend/internal/server/handler_reports.go` | [[kpi-reports]] |
-| `backend/internal/server/handler_saml_relink.go` | [[data-identity-and-sessions]], [[saml]] |
+| `backend/internal/server/handler_saml_relink.go` | [[adr-0029-last-admin-credential-guard]], [[data-identity-and-sessions]], [[saml]] |
 | `backend/internal/server/handler_setup.go` | [[env-vars]], [[local-auth-and-passwords]], [[secrets-and-crypto]], [[setup-and-first-run]] |
 | `backend/internal/server/handler_signup.go` | [[self-service-signup]] |
 | `backend/internal/server/handler_site_icon.go` | [[branding-and-site-icon]], [[frontend-architecture]], [[headers-and-csp]], [[xss-and-content]] |

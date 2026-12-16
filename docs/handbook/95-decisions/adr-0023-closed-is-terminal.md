@@ -4,7 +4,7 @@ type: adr
 area: decisions
 owner_area: backend
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/ticket/ticket.go
@@ -43,7 +43,7 @@ Every way out of Closed asks the same predicate on the locked row. The ways are 
 
 Related: [[adr-0002-close-skips-transition-check]] covers `Close`, which moves a ticket into Closed. This ADR governs leaving Closed.
 
-The comment on `CanForceReopen` still names `Service.forceReopenPolicy` at this commit. The method is `Service.forceReopenGate`, so the comment is stale. (src: backend/internal/domain/ticket/service.go#Service.forceReopenGate)
+The comment on `CanForceReopen` still names `Service.forceReopenPolicy` at 075d1109. The method is `Service.forceReopenGate`, so the comment is stale. (src: backend/internal/domain/ticket/service.go#Service.forceReopenGate)
 
 ## Consequences
 
@@ -56,6 +56,11 @@ The comment on `CanForceReopen` still names `Service.forceReopenPolicy` at this 
 - Priority and classification cannot change on a Resolved or Closed ticket (DESIGN's "Priority and classification are the exceptions"), in every mode. (spec: DESIGN.md, section "Closed is terminal and read-only")
 - The policy is read on every request and never cached, so a change applies to the next request. (spec: DESIGN.md, section "Closed is terminal and read-only")
 - Reclassifying a Resolved or Closed ticket is refused in every mode.
+
+## Since then
+
+- **The reopen target cannot be Resolved or Closed (S-6).** The setting `reopen_target_status_name` is where a requester's reply sends a Resolved ticket. A `PATCH` that sets it to `Resolved` or `Closed` is refused with `400 invalid_reopen_target`, because a stored `Closed` made a requester's reply close the ticket. A value stored before the refusal existed, and a name that matches nothing or an inactive status, is not refused when read: `reopenTargetStatusID` skips the two terminal names and falls back to New on every path that reopens. (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (src: backend/internal/server/handler_tickets.go#Server.reopenTargetStatusID) (test: backend/internal/server/handler_reopen_target_terminal_test.go#TestUpdateSettings_ReopenTargetRefusesTerminalStatuses) (test: backend/internal/server/handler_reopen_target_terminal_test.go#TestReopenTarget_TerminalTargetFallsBackToNew_OnEveryPath)
+- **Entering Resolved or Closed has a new gate; leaving Closed does not (#603).** A person's move of a ticket out of an open status into Resolved or Closed is refused while a custom field the ticket's place requires "to resolve" holds no value. `gateResolve` asks the gate wired at start-up (`SetResolveGate`), before the transaction, in `UpdateStatus`, `Update` (a patch whose status part is Resolved or Closed), `Resolve` and `CloseAs`. It does not ask for a move between open statuses, from Resolved to Closed, a reopen, or a ticket sent the status it already holds. `Close`, `AutoClose` and `ResolveAsDuplicate` do not call it, so the scheduler's auto-close and the rule in [[adr-0002-close-skips-transition-check]] are unchanged. None of this touches `CanForceReopen`: the predicate that guards leaving Closed is not changed, and the gate is a second, separate refusal at the other door. `Ticket.EverResolved` reports whether a ticket has ever been resolved (resolved or closed now, or reopened since). (src: backend/internal/domain/ticket/service.go#Service.gateResolve) (src: backend/internal/domain/ticket/service.go#Service.CloseAs) (src: backend/internal/domain/ticket/ticket.go#Ticket.EverResolved) (src: backend/internal/server/server.go#New) (test: backend/internal/domain/ticket/resolve_gate_test.go#TestResolveGate_MovesThatAreNotGated)
 
 ## Tests that pin it
 
