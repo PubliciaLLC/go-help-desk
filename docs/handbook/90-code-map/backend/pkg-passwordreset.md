@@ -4,7 +4,7 @@ type: package
 area: code-map
 owner_area: backend
 status: draft
-verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
+verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/passwordreset/**
@@ -42,7 +42,7 @@ The package runs "forgot password": it queues a request for an address, decides 
 | `Users` | interface | `GetByEmail` and `HashPassword`, satisfied by the user service (src: backend/internal/domain/passwordreset/passwordreset.go#Users) |
 | `Mailer` | interface | `SendPasswordResetEmail` (src: backend/internal/domain/passwordreset/passwordreset.go#Mailer) |
 | `Service` | type | The store, users, mailer, the notification queue, the audit store, the SAML switch, the base URL and the logger (src: backend/internal/domain/passwordreset/service.go#Service) |
-| `NewService` | func | Builds the service. A nil logger means `slog.Default()` (src: backend/internal/domain/passwordreset/service.go#NewService) |
+| `NewService` | func | Builds the service. A nil logger means `slog.Default()`. The SAML switch is passed as a function `func(ctx) (bool, error)`, read at the moment it is asked so a change takes effect without a restart; `cmd/server` passes `adminSvc.ReadSAMLEnabled`, which returns an error for a read that fails and not "off" (src: backend/internal/domain/passwordreset/service.go#NewService) (src: backend/internal/domain/admin/service.go#Service.ReadSAMLEnabled) |
 | `Service.Request` | method | Validates the address and queues one event. It does not look the account up (src: backend/internal/domain/passwordreset/service.go#Service.Request) |
 | `Service.Send` | method | Decides whether to mail, makes and stores the token, and mails the link (src: backend/internal/domain/passwordreset/service.go#Service.Send) |
 | `Service.Reset` | method | Checks the password, checks the link, hashes the password, redeems the link, writes the audit entry and returns a `Result` (src: backend/internal/domain/passwordreset/service.go#Service.Reset) |
@@ -53,7 +53,7 @@ The package runs "forgot password": it queues a request for an address, decides 
 
 1. `Request` looks nothing up and writes nothing but the event to the queue. A string that is not an address queues nothing and returns `ErrNotAnAddress`. (src: backend/internal/domain/passwordreset/service.go#Service.Request) (test: backend/internal/domain/passwordreset/service_test.go#TestRequest_QueuesOneEventAndLooksNothingUp) (test: backend/internal/domain/passwordreset/service_test.go#TestRequest_ANonAddressQueuesNothing)
 2. The forgot-password handler answers 202 whether or not the address is an account, and it ignores `ErrNotAnAddress`. (src: backend/internal/server/handler_password_reset.go#Server.requestPasswordReset) (src: backend/internal/server/handler_password_reset.go#Server.handleForgotPassword)
-3. `Send` mails nothing and returns nil, so the worker does not retry, when the address has no account, the account is not active, or local sign-in is not allowed for it. Local sign-in is allowed when `saml_enabled` is off or the account is an administrator (`user.IsLocalAuthAllowed`, which calls `MaySignInWithoutSAML`). (src: backend/internal/domain/passwordreset/service.go#Service.Send) (test: backend/internal/domain/passwordreset/service_test.go#TestSend_DecidesAtSendTime)
+3. `Send` mails nothing and returns nil, so the worker does not retry, when the address has no account, the account is not active, or local sign-in is not allowed for it. Local sign-in is allowed when `saml_enabled` is off or the account is an administrator (`user.IsLocalAuthAllowed`, which calls `MaySignInWithoutSAML`). The switch is read only for an active account, so a send that would never mail spends no retry on it. A read of the switch that fails is returned (wrapped, `deciding whether the account may have a reset link`) for the worker to retry, and is never taken as off, because that would mail a reset link, a credential, to an account that SAML says must not have a password route. The address lookup ignores case, since every address is stored in lower case (migration 000090). (src: backend/internal/domain/passwordreset/service.go#Service.Send) (test: backend/internal/domain/passwordreset/service_test.go#TestSend_DecidesAtSendTime) (test: backend/internal/domain/passwordreset/service_test.go#TestSend_AnUnreadableSAMLSwitchIsRetriedNotSent)
 4. `Send` also mails nothing, and returns nil, for an account with an empty password hash, which signs in through an identity provider. (src: backend/internal/domain/passwordreset/service.go#Service.Send) (test: backend/internal/domain/passwordreset/service_test.go#TestSend_DecidesAtSendTime)
 5. `Send` charges the caller's budget with `allow` before it makes a token. If `allow` refuses, nothing is mailed. (src: backend/internal/domain/passwordreset/service.go#Service.Send) (test: backend/internal/domain/passwordreset/service_test.go#TestSend_DecidesAtSendTime)
 6. `Send` makes a token, stores only its hash with `Issue` together with the account's address (`sent_to`; an empty address stores NULL), and mails the raw token to the account's own address, not the address typed. The link is good for `TokenTTL`. (src: backend/internal/domain/passwordreset/service.go#Service.Send) (test: backend/internal/domain/passwordreset/service_test.go#TestSend_MailsALinkWhoseTokenIsStoredHashed) (test: backend/internal/domain/passwordreset/service_test.go#TestSend_RecordsTheAddressMailed) (src: backend/queries/password_reset.sql:11) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:59)
@@ -89,7 +89,7 @@ The package runs "forgot password": it queues a request for an address, decides 
 
 ## Tests
 
-- `backend/internal/domain/passwordreset/service_test.go`: sixteen tests covering request, send, the recorded address, reset, the proved address, the audit fallback, the no-hash path and the atomic redeem. None needs Postgres.
+- `backend/internal/domain/passwordreset/service_test.go`: seventeen tests covering request, send, the recorded address, reset, the proved address, the audit fallback, the no-hash path and the atomic redeem. None needs Postgres.
 - `backend/internal/database/passwordresetstore/redeem_retry_test.go`: `TestRedeem_SurvivesADeadlock` (Postgres).
 - `backend/internal/database/passwordresetstore_test.go`: the store tests for redeem, single use, replacement, expiry, disabled accounts and `IsLive` (Postgres).
 
