@@ -27,5 +27,11 @@ test('the URL column keeps room to read a URL', async ({ page }) => {
   await expect(cell).toBeVisible()
   const box = await cell.boundingBox()
   expect(box!.width, 'the URL cell is wide enough to read a URL').toBeGreaterThanOrEqual(200)
-  expect(box!.height, 'the URL does not wrap onto many lines').toBeLessThan(80)
+  // The cell grows with its row, so count the lines of the URL text itself.
+  const lines = await cell.evaluate((el) => {
+    const r = document.createRange()
+    r.selectNodeContents(el)
+    return new Set([...r.getClientRects()].map((q) => Math.round(q.top))).size
+  })
+  expect(lines, 'the URL does not wrap onto many lines').toBeLessThanOrEqual(2)
 })

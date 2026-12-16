@@ -854,7 +854,7 @@ export function WebhooksPage() {
                   ) : (
                     <Fragment key={h.id}>
                     <tr>
-                      <td className="px-4 py-3 font-mono text-xs text-fg break-all">{h.url ?? h.url_masked}</td>
+                      <td className="min-w-[14rem] px-4 py-3 font-mono text-xs text-fg break-all">{h.url ?? h.url_masked}</td>
                       <td className="px-4 py-3 text-fg-soft">
                         <div>{formatLabel(h.payload_format)}</div>
                         {isChatFormat(h.payload_format) && customCount(h) > 0 && (
