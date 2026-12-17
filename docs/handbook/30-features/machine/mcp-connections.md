@@ -405,6 +405,14 @@ Not applicable: no tool manages connections. A connection token reaches the tool
 - `frontend/src/pages/admin/settings/sections/ConnectedAppsOrgSection.tsx`: every connection grouped by app (name, where it returns, count, last use, who holds them), "Disconnect everyone from this app" (only for a group with an app id) and "Disconnect all connections", whose confirmation says the change "is recorded in the audit log as one entry, with the count and you as the actor" (E10). (src: frontend/src/pages/admin/settings/sections/ConnectedAppsOrgSection.tsx#ConnectedAppsOrgSection) (test: frontend/src/pages/admin/settings/sections/ConnectedAppsOrgSection.test.tsx#"names the app by its own id when it disconnects everyone, and by nothing else") (test: frontend/src/pages/admin/settings/sections/ConnectedAppsOrgSection.test.tsx#"disconnects every connection of every app from one button, with no app named")
 - `frontend/src/pages/AfterUpgradePage.tsx`: the post-upgrade wizard step "AI assistant connections", unticked by default after an upgrade. (src: frontend/src/pages/AfterUpgradePage.tsx#ConnectionsStep)
 
+![Connected apps section of the Account page with one app, Claude Code, which returns to claude.ai and is read only, connected 12/16/2026 and expiring 3/16/2027, with Disconnect and Disconnect all apps buttons, then the address https://help.example.com/mcp with a Copy address button and the never-paste warning](../../assets/screenshots/65-account-connected-apps.png)
+
+*Screen: Account, Connected apps, signed in as Jordan Blake (staff), extras seed. Shot 65-account-connected-apps.png, captured at 7ca7e671078d.*
+
+![Connect an app to Go Help Desk approval screen for an app named Claude that returns to claude.ai, with Read only selected over Read and write, the warning about text in tickets, the signed-in name, and Allow and Cancel buttons](../../assets/screenshots/66-oauth-approval-screen.png)
+
+*Screen: the approval page at /connect, signed in as Jordan Blake (staff), extras seed. Shot 66-oauth-approval-screen.png, captured at 7ca7e671078d.*
+
 ## Configuration
 
 | Name | Kind | Default | Effect here |

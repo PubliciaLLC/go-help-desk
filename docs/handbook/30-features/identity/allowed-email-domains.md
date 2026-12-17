@@ -174,6 +174,10 @@ Not applicable: no MCP tool reads or sets the list or the exemption, and the MCP
 
 `frontend/src/pages/admin/UserDetailPage.tsx` (the checkbox, the confirmation, the warning, the badge), `frontend/src/pages/admin/UsersPage.tsx` (the badge), `frontend/src/pages/admin/settings/sections/RegistrationSection.tsx` (the list). (src: frontend/src/api/admin.ts#setDomainExemption)
 
+![Exempt from the allowed-domain list checkbox on an administrator's user page, ticked, with text saying this administrator can sign in through SAML or OIDC with an address not on the allowed domains, for a break-glass account, and that changing it asks you to confirm your identity](../../assets/screenshots/63-admin-user-domain-exempt.png)
+
+*Screen: the exemption checkbox on another administrator's user page, signed in as Alex Rivera (admin), extras seed. Shot 63-admin-user-domain-exempt.png, captured at 7ca7e671078d.*
+
 ## Configuration
 
 `allowed_email_domains` (default: not set, read as empty, so unrestricted) ([[settings-keys]]); `self_signup_enabled` and `open_registration_enabled` interact with it for signup only ([[self-service-signup]]). No environment variable.
