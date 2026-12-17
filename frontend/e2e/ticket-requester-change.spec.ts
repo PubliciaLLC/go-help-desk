@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import { test, expect, type Locator, type Page } from '@playwright/test'
-import { mockApi, TICKET_DETAIL } from './mock'
+import { mockApi, LINKED_TICKET, TICKET_DETAIL } from './mock'
 
 // #857: staff and administrators change a ticket's requester from the Requester
 // line on the ticket page. The server is mocked (what is checked here is the
@@ -190,6 +190,30 @@ test.describe('change the requester', () => {
     await expect(notice).toBeFocused()
     await expect(page.getByText('Ticket not found.')).toHaveCount(0)
     await expect(page.getByRole('link', { name: 'Back to the ticket list' })).toHaveAttribute('href', '/tickets')
+  })
+
+  // The page instance is reused when only the ticket changes, so Back to another
+  // ticket must show that ticket, not the notice for this one.
+  test('the notice does not follow Back to another ticket', async ({ page }) => {
+    await mockApi(page)
+    await mockChange(page, { goneAfterChange: true })
+    await page.goto(`/tickets/${LINKED_TICKET.id}`)
+    await expect(page.getByRole('heading', { level: 1 })).toContainText(LINKED_TICKET.subject.slice(0, 10))
+    // Same page instance, now on the ticket that will be changed (in-app navigation).
+    await page.evaluate((t) => { history.pushState({}, '', `/tickets/${t}`); dispatchEvent(new PopStateEvent('popstate')) }, T)
+    await openChange(page)
+
+    const dialog = page.getByRole('dialog', { name: 'Change requester' })
+    await dialog.getByRole('radio', { name: 'Email address' }).check()
+    await dialog.getByLabel('Requester email').fill('ann.lee@example.com')
+    await dialog.getByLabel('Requester name (required)').fill('Ann Lee')
+    await dialog.getByRole('button', { name: 'Change requester', exact: true }).click()
+    await expect(page.getByText('You can no longer open this ticket.')).toBeVisible()
+
+    await page.goBack()
+    await expect(page).toHaveURL(new RegExp(`/tickets/${LINKED_TICKET.id}$`))
+    await expect(page.getByRole('heading', { level: 1 })).toContainText(LINKED_TICKET.subject.slice(0, 10))
+    await expect(page.getByText('You can no longer open this ticket.')).toHaveCount(0)
   })
 })
 

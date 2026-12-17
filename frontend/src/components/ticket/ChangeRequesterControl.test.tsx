@@ -28,6 +28,23 @@ function refusal(status: number, code: string, message: string) {
   return { isAxiosError: true, response: { status, data: { error: { code, message } } } }
 }
 
+// A staff member's ticket, as the single-ticket GET answers it: the requester
+// object, the ids and updated_at (which a real change moves).
+function staffTicket(over: Record<string, unknown> = {}) {
+  return {
+    id: TICKET, tracking_number: 'TKT-0001', subject: 's',
+    reporter_user_id: 'u-ada', updated_at: '2026-12-17T10:00:00Z',
+    requester: { name: 'Ada Lovelace', email: 'ada@example.com' },
+    ...over,
+  }
+}
+
+// The page's ticket query on screen, as it is on the real page.
+function WithTicket({ id = TICKET, onMovedAway }: { id?: string; onMovedAway?: () => void }) {
+  useQuery({ queryKey: ['ticket', id], queryFn: () => ticketsApi.getTicket(id) })
+  return <ChangeRequesterControl ticketId={id} onMovedAway={onMovedAway} />
+}
+
 // The PUT answers the bare ticket, as the server does: no requester object (that
 // is only on the single-ticket GET). The ids are the ones the change wrote.
 function bareTicket(reporter_user_id: string | null, guest_email?: string) {
@@ -160,17 +177,12 @@ describe('ChangeRequesterControl', () => {
     await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Requester changed to Sam Staff.'))
   })
 
-  it('announces "unchanged" when the change wrote the same requester, and says nothing was made', async () => {
-    // The page's ticket query is on screen, as it is on the real page (an
-    // unobserved cache entry is collected at once, gcTime 0 in the test client).
-    vi.spyOn(api, 'get').mockResolvedValue({ data: bareTicket('u-ada') } as never)
-    function WithTicket() {
-      useQuery({ queryKey: ['ticket', TICKET], queryFn: () => ticketsApi.getTicket(TICKET) })
-      return <ChangeRequesterControl ticketId={TICKET} />
-    }
+  it('announces "unchanged" when the server wrote nothing: same updated_at, same ids', async () => {
+    vi.spyOn(api, 'get').mockResolvedValue({ data: staffTicket() } as never)
+    put.mockResolvedValue({ data: staffTicket() } as never)
+    const user = userEvent.setup()
     renderWithQuery(<WithTicket />)
     await waitFor(() => expect(api.get).toHaveBeenCalled())
-    const user = userEvent.setup()
 
     await openDialog(user)
     await user.click(within(dialog()).getByRole('radio', { name: 'Another user' }))
@@ -180,6 +192,89 @@ describe('ChangeRequesterControl', () => {
 
     await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Requester unchanged.'))
     expect(put).toHaveBeenCalledTimes(1)
+  })
+
+  it('announces a change that only moved the guest name (same address, same ids)', async () => {
+    // The server's state: the GET answers what the PUT wrote.
+    let current: Record<string, unknown> = staffTicket({
+      reporter_user_id: undefined, guest_email: 'ann@example.com', guest_name: 'Ann Lee',
+      requester: { name: 'Ann Lee', email: 'ann@example.com' },
+    })
+    vi.spyOn(api, 'get').mockImplementation(((url: string) => {
+      if (url === `/tickets/${TICKET}`) return Promise.resolve({ data: current })
+      return Promise.resolve({ data: [] })
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    }) as any)
+    put.mockImplementation(((_url: string, body: { guest_name: string }) => {
+      current = {
+        ...current, guest_name: body.guest_name, requester: { name: body.guest_name, email: 'ann@example.com' },
+        updated_at: '2026-12-17T11:00:00Z',
+      }
+      // The PUT answers the bare ticket: the ids, no requester object.
+      return Promise.resolve({ data: { id: TICKET, tracking_number: 'TKT-0001', subject: 's', guest_email: 'ann@example.com', updated_at: '2026-12-17T11:00:00Z' } })
+    }) as never)
+    const user = userEvent.setup()
+    renderWithQuery(<WithTicket />)
+    await waitFor(() => expect(api.get).toHaveBeenCalled())
+
+    await openDialog(user)
+    await user.click(within(dialog()).getByRole('radio', { name: 'Email address' }))
+    await user.type(within(dialog()).getByLabelText('Requester email'), 'ann@example.com')
+    await user.type(within(dialog()).getByLabelText('Requester name (required)'), 'Ann Smith')
+    await user.click(confirm())
+
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Requester changed to Ann Smith.'))
+  })
+
+  it('does not trust a stale cache: a change the cache did not show is still announced', async () => {
+    // The cache holds the ticket as it was before someone else's change.
+    vi.spyOn(api, 'get').mockResolvedValue({ data: staffTicket() } as never)
+    put.mockResolvedValue({ data: staffTicket({ updated_at: '2026-12-17T12:00:00Z' }) } as never)
+    const user = userEvent.setup()
+    renderWithQuery(<WithTicket />)
+    await waitFor(() => expect(api.get).toHaveBeenCalled())
+
+    await openDialog(user)
+    await user.click(within(dialog()).getByRole('radio', { name: 'Another user' }))
+    await user.type(within(dialog()).getByLabelText('Search users'), 'ada')
+    await user.click(await within(dialog()).findByRole('button', { name: /ada lovelace/i }))
+    await user.click(confirm())
+
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Requester changed to Ada Lovelace.'))
+  })
+
+  it('ignores the result when the page has moved to another ticket before the refetch lands', async () => {
+    const onMovedAway = vi.fn()
+    let gets = 0
+    let rejectA!: (e: unknown) => void
+    vi.spyOn(api, 'get').mockImplementation(((url: string) => {
+      if (url === `/tickets/${TICKET}`) {
+        gets++
+        if (gets === 1) return Promise.resolve({ data: staffTicket() })
+        // The refetch after the change hangs until the test answers it.
+        return new Promise((_, reject) => { rejectA = reject })
+      }
+      if (url === '/tickets/tkt-2') return Promise.resolve({ data: staffTicket({ id: 'tkt-2' }) })
+      return Promise.resolve({ data: [] })
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    }) as any)
+    put.mockResolvedValue({ data: staffTicket({ updated_at: '2026-12-17T12:00:00Z' }) } as never)
+    const user = userEvent.setup()
+    const { rerender } = renderWithQuery(<WithTicket onMovedAway={onMovedAway} />)
+    await waitFor(() => expect(gets).toBe(1))
+
+    await openDialog(user)
+    await user.click(within(dialog()).getByRole('radio', { name: 'Me' }))
+    await user.click(confirm())
+    await waitFor(() => expect(gets).toBe(2))
+
+    // Browser Back: the same control, now for another ticket.
+    rerender(<WithTicket id="tkt-2" onMovedAway={onMovedAway} />)
+    rejectA(refusal(404, 'not_found', 'not found'))
+    await new Promise((r) => setTimeout(r, 50))
+
+    expect(onMovedAway).not.toHaveBeenCalled()
+    expect(screen.getByRole('status').textContent).toBe('')
   })
 
   it('refreshes the ticket, the audit feed, the list and the copies after a change', async () => {
