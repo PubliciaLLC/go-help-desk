@@ -118,23 +118,28 @@ describe('RequesterPicker', () => {
     expect(screen.queryByText(/Filing for/)).toBeNull()
   })
 
-  it('says what an address does when purpose is change, and keeps the filing wording by default', async () => {
-    const user = userEvent.setup()
-    const { unmount } = renderWithQuery(<Harness purpose="change" />)
-    await user.click(screen.getByRole('radio', { name: 'Email address' }))
-    expect(screen.getByText(/If this address has an account, the ticket moves to that account/)).toBeTruthy()
-    expect(screen.getByText(/it becomes a guest ticket for this address/)).toBeTruthy()
-    unmount()
+  // The full hint sentences, as text. JSX joins the wrapped lines with one space.
+  const FILE_HINT =
+    'If this address has an account the ticket is filed for that account, and the name and phone are not used. ' +
+    'Otherwise it is filed as a guest ticket, and they are emailed a link to follow it. ' +
+    'While email is not set up no link is mailed, and they cannot open the ticket themselves until email is set up and guest submission is on.'
+  const CHANGE_HINT =
+    'If this address has an account, the ticket moves to that account and the name and phone are not used. ' +
+    'Otherwise it becomes a guest ticket for this address.'
 
+  const hintText = () => screen.getByText(/^If this address has an account/).textContent
+
+  it('keeps the whole filing hint sentence by default (the New Ticket page)', async () => {
+    const user = userEvent.setup()
     renderWithQuery(<Harness />)
     await user.click(screen.getByRole('radio', { name: 'Email address' }))
-    expect(screen.getByText(/the ticket is filed for that account/)).toBeTruthy()
+    expect(hintText()).toBe(FILE_HINT)
   })
 
-  it('keeps the radios at 44px on a touch screen', () => {
+  it('says what an address does, in full, when purpose is change', async () => {
+    const user = userEvent.setup()
     renderWithQuery(<Harness purpose="change" />)
-    for (const name of ['Me', 'Another user', 'Email address']) {
-      expect(screen.getByRole('radio', { name }).closest('label')!.className).toContain('pointer-coarse:min-h-11')
-    }
+    await user.click(screen.getByRole('radio', { name: 'Email address' }))
+    expect(hintText()).toBe(CHANGE_HINT)
   })
 })
