@@ -2,7 +2,9 @@ package server_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"sort"
 	"testing"
 
 	"github.com/google/uuid"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 )
 
 // #444: staff and administrators file a ticket on behalf of a requester, by
@@ -158,12 +161,13 @@ func TestCreateTicket_OnBehalf_TypedAddressOfAnAccountFilesForTheAccount(t *test
 	require.Equal(t, h.staffID, *actor)
 }
 
-// Guest links are suspended while guest submission is off (#424), so a ticket
-// for an address with no account would be filed and its person sent a link that
-// answers 404. It is refused instead, and nothing is written. An address that
-// belongs to an account needs no link and is unaffected.
-func TestCreateTicket_OnBehalf_TypedAddressNeedsGuestSubmission(t *testing.T) {
-	h, cleanup := newHarness(t)
+// Guest links are suspended while guest submission is off (#424), so with email
+// on a ticket for an address with no account would be filed and its person sent
+// a link that answers 404. It is refused instead, and nothing is written. An
+// address that belongs to an account needs no link and is unaffected. (#858: with
+// email off no link is mailed, so this refusal does not apply; see the matrix.)
+func TestCreateTicket_OnBehalf_EmailOn_TypedAddressNeedsGuestSubmission(t *testing.T) {
+	h, cleanup := newHarnessCfg(t, 0, "", emailOn)
 	defer cleanup()
 	require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyGuestSubmissionEnabled, false))
 	before := ticketCount(t, h)
@@ -171,7 +175,8 @@ func TestCreateTicket_OnBehalf_TypedAddressNeedsGuestSubmission(t *testing.T) {
 	res := h.postOnBehalf(t, "staff", map[string]any{"reporter_email": "nobody@example.test", "guest_name": "Ada"})
 	body := readBody(t, res)
 	require.Equal(t, http.StatusBadRequest, res.StatusCode, body)
-	require.Contains(t, body, "guest submission")
+	require.Contains(t, body, "guest_submission_required")
+	require.Contains(t, body, "guest_submission_enabled")
 	require.Equal(t, before, ticketCount(t, h), "nothing was filed")
 
 	tk := decodeTicket(t, h.postOnBehalf(t, "staff", map[string]any{"reporter_email": "user@test.local", "guest_name": "Ada"}))
@@ -421,4 +426,161 @@ func TestCreateTicket_OnBehalf_RoutedAssignmentIsMarkedAsRoutings(t *testing.T) 
 	require.True(t, ev.RoutedAssignment, "the assignment is routing's, not the filer's")
 	require.NotNil(t, ev.ActorID)
 	require.Equal(t, h.staffID, *ev.ActorID, "the created half names who filed it")
+}
+
+// onBehalfHarness is the harness for a typed address: email configured or not.
+// The default harness has no SMTP, so email is off unless the test turns it on.
+func onBehalfHarness(t *testing.T, on bool) (*harness, func()) {
+	t.Helper()
+	if on {
+		return newHarnessCfg(t, 0, "", emailOn)
+	}
+	return newHarness(t)
+}
+
+// onBehalfAnswer is the part of a created ticket's body the on-behalf rules
+// are about.
+type onBehalfAnswer struct {
+	ReporterUserID *uuid.UUID       `json:"reporter_user_id"`
+	GuestEmail     *string          `json:"guest_email"`
+	Warnings       []ticket.Warning `json:"warnings"`
+}
+
+// #858: while email is off no link is mailed whatever guest_submission_enabled
+// says, so the switch decides nothing and staff may file for an address with no
+// account. While email is on the switch still decides: a link is mailed, and a
+// link to a switch that is off would answer 404 (#424).
+func TestCreateTicket_OnBehalf_GuestSwitchMatrix(t *testing.T) {
+	cases := []struct {
+		name     string
+		emailOn  bool
+		switchOn bool
+	}{
+		{"email off, switch off", false, false},
+		{"email off, switch on", false, true},
+		{"email on, switch off", true, false},
+		{"email on, switch on", true, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, cleanup := onBehalfHarness(t, tc.emailOn)
+			defer cleanup()
+			require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyGuestSubmissionEnabled, tc.switchOn))
+			before := ticketCount(t, h)
+
+			res := h.postOnBehalf(t, "staff", map[string]any{"reporter_email": "nobody@example.test", "guest_name": "Ada"})
+			body := readBody(t, res)
+			switch {
+			case tc.emailOn && !tc.switchOn:
+				require.Equal(t, http.StatusBadRequest, res.StatusCode, body)
+				var e struct {
+					Error struct {
+						Code    string `json:"code"`
+						Message string `json:"message"`
+					} `json:"error"`
+				}
+				require.NoError(t, json.Unmarshal([]byte(body), &e), body)
+				require.Equal(t, "guest_submission_required", e.Error.Code)
+				require.Equal(t, "reporter_email has no account, and guest_submission_enabled is off, so the link mailed to it would not open the ticket: turn guest submission on, or file the ticket for an account", e.Error.Message)
+				require.Equal(t, before, ticketCount(t, h), "nothing was filed")
+			case !tc.emailOn:
+				require.Equal(t, http.StatusCreated, res.StatusCode, body)
+				var got onBehalfAnswer
+				require.NoError(t, json.Unmarshal([]byte(body), &got), body)
+				require.NotNil(t, got.GuestEmail, "a guest ticket")
+				require.Equal(t, "nobody@example.test", *got.GuestEmail)
+				require.Nil(t, got.ReporterUserID)
+				require.Equal(t, []ticket.Warning{{Field: "reporter_email", Reason: "no_link_sent"}}, got.Warnings)
+				require.Equal(t, before+1, ticketCount(t, h))
+			default:
+				require.Equal(t, http.StatusCreated, res.StatusCode, body)
+				_, has := keysOfBody(t, []byte(body))["warnings"]
+				require.False(t, has, "no warning when a link is mailed: %s", body)
+			}
+		})
+	}
+}
+
+// With email off the switch is not read, so the answer does not depend on the
+// order the settings were changed in: switch on and switch off give the same
+// status, warnings and top-level keys.
+func TestCreateTicket_OnBehalf_EmailOff_SwitchDoesNotChangeTheAnswer(t *testing.T) {
+	answer := func(switchOn bool) (int, []ticket.Warning, []string) {
+		h, cleanup := newHarness(t)
+		defer cleanup()
+		require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyGuestSubmissionEnabled, switchOn))
+		res := h.postOnBehalf(t, "staff", map[string]any{"reporter_email": "nobody@example.test", "guest_name": "Ada"})
+		body := readBody(t, res)
+		var got onBehalfAnswer
+		require.NoError(t, json.Unmarshal([]byte(body), &got), body)
+		var keys []string
+		for k := range keysOfBody(t, []byte(body)) {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		return res.StatusCode, got.Warnings, keys
+	}
+	offCode, offWarn, offKeys := answer(false)
+	onCode, onWarn, onKeys := answer(true)
+	require.Equal(t, http.StatusCreated, offCode)
+	require.Equal(t, offCode, onCode)
+	require.Equal(t, offWarn, onWarn)
+	require.Equal(t, offKeys, onKeys)
+}
+
+// An address with an account needs no link, so with email off it files for the
+// account with no warning, whatever the switch says.
+func TestCreateTicket_OnBehalf_EmailOff_AccountAddressHasNoWarning(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyGuestSubmissionEnabled, false))
+
+	res := h.postOnBehalf(t, "staff", map[string]any{"reporter_email": "user@test.local", "guest_name": "Ada"})
+	body := readBody(t, res)
+	require.Equal(t, http.StatusCreated, res.StatusCode, body)
+	var got onBehalfAnswer
+	require.NoError(t, json.Unmarshal([]byte(body), &got), body)
+	require.NotNil(t, got.ReporterUserID)
+	require.Equal(t, h.userID, *got.ReporterUserID)
+	_, has := keysOfBody(t, []byte(body))["warnings"]
+	require.False(t, has, "no warning key: %s", body)
+}
+
+// Email off does not make filing free: the 40-an-hour budget is spent by every
+// typed address, and the 41st is refused with Retry-After.
+func TestCreateTicket_OnBehalf_EmailOff_StillSpendsTheBudget(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyGuestSubmissionEnabled, false))
+
+	for i := 0; i < onBehalfMailBudget; i++ {
+		res := typedNew(t, h, "staff", i)
+		require.Equal(t, http.StatusCreated, res.StatusCode, "filing %d: %s", i, readBody(t, res))
+		res.Body.Close()
+	}
+	res := typedNew(t, h, "staff", onBehalfMailBudget)
+	require.Equal(t, http.StatusTooManyRequests, res.StatusCode, readBody(t, res))
+	require.NotEmpty(t, res.Header.Get("Retry-After"))
+}
+
+// #858: a replay answers the ticket the key made, and carries no warnings, the
+// no_link_sent notice included, as every replay does.
+func TestIdempotencyKey_ReplayOfANoLinkSentCreateHasNoWarnings(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyGuestSubmissionEnabled, false))
+	body := h.newTicketBody(map[string]any{"reporter_email": "nobody-keyed@example.test", "guest_name": "Ada"})
+
+	first := h.keyed(t, h.asKey(h.apiKey), http.MethodPost, idemCreatePath, []string{"k"}, body)
+	firstBody := readBody(t, first)
+	require.Equal(t, http.StatusCreated, first.StatusCode, firstBody)
+	_, has := keysOfBody(t, []byte(firstBody))["warnings"]
+	require.True(t, has, "the filing warns: %s", firstBody)
+
+	replay := h.keyed(t, h.asKey(h.apiKey), http.MethodPost, idemCreatePath, []string{"k"}, body)
+	replayBody := readBody(t, replay)
+	require.Equal(t, http.StatusCreated, replay.StatusCode, replayBody)
+	require.Equal(t, "true", replay.Header.Get(idemReplayed))
+	_, has = keysOfBody(t, []byte(replayBody))["warnings"]
+	require.False(t, has, "a replay carries no warnings: %s", replayBody)
 }

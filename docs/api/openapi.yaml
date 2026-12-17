@@ -6233,9 +6233,13 @@ paths:
         has `field`, the member of the request it is about: `priority`,
         `type_id` or `item_id` for a reporting user's value that was not applied
         (always with the reason `not_offered` and no `field_id`; these come
-        first, in that order), and `custom_fields` for the custom field entries,
-        which also have `field_id`. A client that reads `field_id` on every
-        entry must allow for its absence. The custom field reasons are
+        first, in that order), then the custom field entries (`custom_fields`,
+        which also have `field_id`), then the `reporter_email` entry, which is
+        last. A client that reads `field_id` on every entry must allow for its
+        absence. The `reporter_email` entry has the reason no_link_sent (#858): it
+        is a notice, not a part left unapplied. Nothing was dropped; the ticket
+        was filed for an address with no account while email is off, and no guest
+        link was mailed at creation. The custom field reasons are
         `not_offered` (a reporting user sent a value for a field that is on the
         ticket but is not one the new-ticket form offers them),
         `invalid_field_id` (the key is not a UUID), `duplicate_field_id` (two keys spell the
@@ -6287,10 +6291,12 @@ paths:
         without regard to case: if it belongs to an active account the ticket is
         filed for that account; otherwise (no account, a deleted or service
         account, or a disabled account) it is filed exactly like a guest ticket,
-        so the person is sent the guest link at that address. That needs guest
-        submission to be on (400 otherwise, because the link would not open; the
-        answer is the same for a disabled account's address as for a stranger's).
-        Your own address files as yourself.
+        so the person is sent the guest link at that address. While email is on,
+        that needs guest submission to be on: otherwise 400 guest_submission_required,
+        because the link would not open (the same answer for a disabled account's
+        address as for a stranger's). While email is off no link is mailed, the
+        switch is not read, and the 201 carries the warning reporter_email no_link_sent
+        (#858). Your own address files as yourself.
         guest_name is required with every reporter_email (400 without a
         non-blank one), whether or not the address has an account, so its
         absence says nothing about the address; it is ignored for an account.
@@ -6308,7 +6314,7 @@ paths:
         one of the caller's 40 an hour before the address is looked up, whether
         or not it has an account, then 429 rate_limited with Retry-After and
         nothing is created. That includes the refusal for guest submission
-        being off, which is not refunded: it is how an address is learned
+        being off (email on), which is not refunded: it is how an address is learned
         about, and learning is bounded at 40 an hour. Validation comes first
         and costs nothing: the subject, priority, category, type and item, the
         address's form, and guest_name are all checked before, and refused the
@@ -6392,7 +6398,7 @@ paths:
                   $ref: '#/components/schemas/Uuid'
                 reporter_email:
                   type: string
-                  description: Staff and administrators only. An address the ticket is for. An account's address files for the account; any other makes a guest ticket and mails the guest link there (guest submission must be on). Not with reporter_user_id.
+                  description: Staff and administrators only. An address the ticket is for. An account's address files for the account; any other makes a guest ticket and mails the guest link there (while email is on, guest submission must be on; while email is off nothing is mailed and the 201 warns no_link_sent). Not with reporter_user_id.
                 guest_name:
                   type: string
                   description: With reporter_email, the name. Required (400 when missing or blank), whether or not the address has an account; used only for an address with no account.
@@ -6409,7 +6415,7 @@ paths:
                   description: Staff and administrators only, the "Can reply" box for every copy on the new ticket. Sent by anyone else, it is 400 bad_request ("cc_can_reply is set by staff only") and nothing is written. A machine credential is refused (403 session_required).
       responses:
         '201':
-          description: The ticket as created and routed, as the caller may read it (a requester's has no assignee keys), with `warnings` when anything the caller sent was not applied. For a replay of an Idempotency-Key, the ticket that key made, as it is now, with no `warnings` and the `Idempotent-Replayed` header.
+          description: The ticket as created and routed, as the caller may read it (a requester's has no assignee keys), with `warnings` when anything the caller sent was not applied, and when a ticket was filed for an address with no account while email is off (reason no_link_sent, #858: no link was mailed). For a replay of an Idempotency-Key, the ticket that key made, as it is now, with no `warnings` and the `Idempotent-Replayed` header.
           headers:
             Idempotent-Replayed:
               $ref: '#/components/headers/IdempotentReplayed'
@@ -6422,7 +6428,7 @@ paths:
                     properties:
                       warnings:
                         type: array
-                        description: Request members and custom field values that were not applied. Absent when nothing was dropped.
+                        description: Request members and custom field values that were not applied, and the no_link_sent notice (#858). Absent when there are none.
                         items:
                           $ref: '#/components/schemas/CustomFieldWarning'
         '400':
@@ -6444,7 +6450,7 @@ paths:
             reporter_email were sent, reporter_user_id is not an account a ticket
             can be filed for,
             reporter_email is not a plain address (reporter_email: ...), or
-            reporter_email has no account and guest submission is off, or
+            reporter_email has no account while email is on and guest submission is off (400 guest_submission_required, which names guest_submission_enabled), or
             guest_name is missing or blank with reporter_email. source_channel
             is sent when it may not be (see that field). `cc_can_reply` sent by anyone but staff and administrators, and a copy address that is malformed (named as `cc[n]` in the error's field), are also 400. 429
             rate_limited when the caller's 40 an hour for reporter_email are used.
@@ -18396,26 +18402,29 @@ components:
             administrators only: a reporting user, a person copied and a guest are sent the field without it.
     CustomFieldWarning:
       description: |
-        A part of a request that was not applied, said so rather than dropped. Used by the
-        create-ticket and reply answers (the name predates request members).
+        A part of a request that was not applied, said so rather than dropped; or, for
+        reason no_link_sent, a notice that the ticket was filed and no link was mailed
+        (#858), which is not a part left unapplied. Used by the create-ticket and reply
+        answers (the name predates request members).
       type: object
       required: [field, reason]
       properties:
         field:
           type: string
           description: |
-            The member of the request: priority, type_id, item_id, notify_customer or
-            custom_fields. The last is a custom field entry, which also has field_id.
-          enum: [priority, type_id, item_id, notify_customer, custom_fields]
+            The member of the request: priority, type_id, item_id, notify_customer,
+            reporter_email (reason no_link_sent, #858) or custom_fields. The last is a
+            custom field entry, which also has field_id.
+          enum: [priority, type_id, item_id, notify_customer, reporter_email, custom_fields]
         field_id:
           type: string
           description: |
             A custom field entry only: the key exactly as sent. A string because for
             invalid_field_id it is not a UUID. Absent from the entries for priority, type_id,
-            item_id and notify_customer.
+            item_id, notify_customer and reporter_email.
         reason:
           type: string
-          enum: [not_offered, invalid_field_id, duplicate_field_id, not_on_ticket, inactive, retired_option, not_an_option, not_a_number, too_long, not_saved]
+          enum: [not_offered, invalid_field_id, duplicate_field_id, not_on_ticket, inactive, retired_option, not_an_option, not_a_number, too_long, not_saved, no_link_sent]
     CustomFieldPlaceNode:
       type: object
       required: [id, name, active]

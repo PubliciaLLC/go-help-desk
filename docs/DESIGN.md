@@ -5636,10 +5636,16 @@ ticket for someone else, which is how a phone-in request is recorded. `POST
   in a way they are told about). **`guest_name` is required with every
   `reporter_email`** (`400` without a non-blank one), whether or not the address
   has an account, so that its absence says nothing about the address; it is
-  ignored for an account. `guest_phone` is optional and kept. Guest links
-  are suspended while guest submission is off (#424), so a typed address with no
-  account behind it is `400` then, and nothing is filed; an address that belongs
-  to an account is not affected. Only the requester's identity follows the guest
+  ignored for an account. `guest_phone` is optional and kept. While email is on,
+  guest links are suspended while guest submission is off (#424), so a typed
+  address with no account behind it is `400 guest_submission_required` then (the
+  message names `guest_submission_enabled`), and nothing is filed; an address that
+  belongs to an account is not affected. **While email is off the switch is not
+  read (#858)**: no link is mailed whatever it says, so the ticket is filed as a
+  guest ticket and the `201` carries the warning `{field: reporter_email, reason:
+  no_link_sent}`. The person can reach it only once email is on and guest
+  submission is on (the next mail they are told about, or a resend with the
+  tracking number). Only the requester's identity follows the guest
   rules: the ticket is still filed with the caller's staff rights (type, item,
   priority) and routed like any `POST /tickets`.
 
@@ -5655,8 +5661,8 @@ other requester mail, so one mail goes to an address even when it is also a
 staff recipient of the same change (the staff mail wins). A member of staff who
 files their own ticket, with neither field or by naming themselves, is not
 mailed about it, as before; nor is a requester who files theirs. A typed
-address with no account is filed as a guest ticket and gets the guest link, as
-above.
+address with no account is filed as a guest ticket and gets the guest link while
+email is on, as above.
 
 **Budget on the typed-address path (#290).** A typed address mails a stranger
 on a staff member's say-so alone, and is also the one way to learn whether an
@@ -5664,9 +5670,9 @@ address has an account, so every attempt is capped: **40 per hour per staff
 member**, and the 41st is `429 rate_limited` with `Retry-After` (the time left
 in the window) and files nothing. The refused attempt is counted as well: the row reads 41, not 40, so a caller who keeps trying stays refused until the window opens again. A staff follow-up of a ticket with a guest address (REST or MCP `create_follow_up`) takes a unit too; a follow-up of an account's ticket does not. Every `reporter_email` that passes validation
 takes a unit before the address is looked up, account or not, and the refusal
-for guest submission being off is not given back. A request refused by
+for guest submission being off (email on) is not given back. A request refused by
 validation spends nothing. **A unit is never given back once taken**, not for
-the guest-submission refusal and not when `Create` then fails: a refund after
+the guest-submission refusal (email on) and not when `Create` then fails: a refund after
 the address is known makes a miss free whenever a failure can be provoked for
 one kind of address only. A genuine database error costs one of the 40. A picked `reporter_user_id` is not counted and
 is not stopped by a spent budget. The key is the authenticated user, not the
@@ -5676,8 +5682,8 @@ member is unaffected. The figure is fixed, not configurable. Like every limiter 
 counts in the database (see Rate limits): a restart does not clear it and every
 replica shares it. The window is a fixed one that opens at that staff member's
 first use, so a full budget filed just before it ends can be followed by another
-just after. MCP `create_ticket` cannot
-file for a typed address (picked users only), so it is not counted.
+just after. MCP `create_ticket` takes the same door and the same units: a typed
+address spends one whether it is filed through REST or MCP.
 
 A reporting
 user who sends either field gets `403 forbidden`, the same as any other staff-only
@@ -5737,7 +5743,8 @@ over REST and MCP, with guest submission on or off. `guest_name` is required wit
 way for every address. Only after all that does the address take a unit of the
 40-an-hour budget and get looked up. The answer is then the ticket (`201`, with
 `reporter_user_id` when there is an account) or, for an address with no
-account, `guest submission is off` (the unit is not given back). So every
+account, `guest submission is off` while email is on (the unit is not given back);
+with email off the same ticket is filed and warns `no_link_sent` (#858). So every
 probe that learns anything costs a unit, or a filed ticket and a unit, and
 probing is bounded at 40 an hour per staff member, over REST and MCP together.
 That is what the "leak accepted" ruling covers.
@@ -5745,8 +5752,9 @@ That is what the "leak accepted" ruling covers.
 MCP `create_ticket` takes `reporter_user_id` or `reporter_email` (never both),
 `guest_name` and `guest_phone`, with the REST rule, from the same code
 (`Server.ResolveOnBehalf`, which REST's handler calls too): the same address
-rules, the same account-or-guest resolution, the same refusal while guest
-submission is off, the same name requirement (always), the same 40-an-hour budget (one
+rules, the same account-or-guest resolution, the same refusal while email is on and
+guest submission is off (with email off the typed address is filed, with the
+`no_link_sent` warning, #858), the same name requirement (always), the same 40-an-hour budget (one
 per staff member across REST and MCP), the same created mail. A refusal
 comes back as the tool's error text. `reporter_user_id` stays, because existing
 callers send it. **When either names someone other than the caller, the caller
@@ -7082,7 +7090,7 @@ Exposes help desk operations as an MCP server for AI tool integration, over two 
 | `list_categories` | any signed-in user | The Category/Type/Item tree, nested, for filling in CTI. Every entry carries its `description` (plain text, `""` when none; 1.3.0). Active entries only; `include_inactive: true` adds retired ones, for staff and administrators only, as on the REST catalogue; for anyone else the flag is ignored and they get active entries (no error). Only the levels the caller may see (#711): a requester gets categories and types, and items only while registered users are shown them (`users_show_items`); staff get all. |
 | `list_statuses` | any signed-in user | The statuses this instance defines, each with `ticket_count` counted for the caller exactly as `GET /statuses` counts it (`ticket.Service.StatusesWithCounts`; before 1.3.0 it was always `0`). |
 | `list_ticket_fields` | any signed-in user | `category_id` required; `type_id` and `item_id` optional. The custom fields the new-ticket form would show there (#627): shown on the form and active, at their most specific attachment, in the form's order. Each is `id`, `name`, `field_type`, `options` (select, in use only), `required`, `max_length` (the longest value, in characters) and `level`. These are the ids and options `create_ticket`'s `custom_fields` takes. A field hidden from the form, deactivated, or attached at a level not asked for is not listed, and a staff-only field is not listed to a reporting user (#603). A level the caller may not see is not resolved, so a requester who is not shown items gets no item-level fields whatever `item_id` they send (#711). |
-| `create_ticket` | any signed-in user (requesters since 1.3.0) | Through the same door as `POST /tickets` (`Server.CreateTicket`), so a requester is held to exactly the REST requester rules: category and type, the item only while Items is shown to them, the form's custom fields; `priority` other than medium, a type while Types is hidden and an item while Items is hidden are filed without and reported under `warnings` (`not_offered`, with `field` naming the member); `reporter_user_id` and `reporter_email` are refused ("only staff can file a ticket for someone else"). For staff and administrators: Category required; Type and Item optional. `reporter_user_id` or `reporter_email` (with `guest_name`, always required with the address) names the subject of the ticket; both are absent by default and the caller is the subject. `description` is Markdown unless `format: "plain"` is passed (#443); an invalid `format` is a tool error. The ticket is recorded as `mcp` (#130), including one filed for someone else; a `source_channel` argument is refused as any undeclared argument is (`unknown argument: "source_channel"`) and nothing is written. The classification words are REST's for every caller ("type_id does not belong to category_id"; "validation failed: category_id is not an active category"), and `reporter_user_id` is held to the requester picker's rule (an account it would not offer is "reporter_user_id is not an account a ticket can be filed for"; your own id is accepted). `custom_fields` (an object of field id to string, #627) is held to the REST rules from the same code: a field the classification requires must have a usable value or the call is a tool error and nothing is created (#626); any other value that cannot be written is dropped and returned under `warnings`, as on REST. A value that is not a string, or a `custom_fields` that is not an object, is a tool error. |
+| `create_ticket` | any signed-in user (requesters since 1.3.0) | Through the same door as `POST /tickets` (`Server.CreateTicket`), so a requester is held to exactly the REST requester rules: category and type, the item only while Items is shown to them, the form's custom fields; `priority` other than medium, a type while Types is hidden and an item while Items is hidden are filed without and reported under `warnings` (`not_offered`, with `field` naming the member); `reporter_user_id` and `reporter_email` are refused ("only staff can file a ticket for someone else"). For staff and administrators: Category required; Type and Item optional. `reporter_user_id` or `reporter_email` (with `guest_name`, always required with the address) names the subject of the ticket; a typed address with no account follows the REST rule, including #858 (with email off it is filed and the result warns `no_link_sent`); both are absent by default and the caller is the subject. `description` is Markdown unless `format: "plain"` is passed (#443); an invalid `format` is a tool error. The ticket is recorded as `mcp` (#130), including one filed for someone else; a `source_channel` argument is refused as any undeclared argument is (`unknown argument: "source_channel"`) and nothing is written. The classification words are REST's for every caller ("type_id does not belong to category_id"; "validation failed: category_id is not an active category"), and `reporter_user_id` is held to the requester picker's rule (an account it would not offer is "reporter_user_id is not an account a ticket can be filed for"; your own id is accepted). `custom_fields` (an object of field id to string, #627) is held to the REST rules from the same code: a field the classification requires must have a usable value or the call is a tool error and nothing is created (#626); any other value that cannot be written is dropped and returned under `warnings`, as on REST. A value that is not a string, or a `custom_fields` that is not an object, is a tool error. |
 | `add_reply` | any signed-in user (requesters since 1.3.0), on a ticket they may see | `ticket_id` is a UUID or tracking number. Through the same door as `POST /tickets/{id}/replies` (`Server.AddReply`): an empty or blank `body` is refused, a requester may not post `internal` (refused) and their reply on a Resolved ticket reopens it within the window exactly as on the web. A public reply emails the requester exactly as the REST reply does (#442): the guest's address (with a guest link) or the reporting account's, through one shared rule, `ticket.Service.ReplyRecipient`. No mail is sent when the requester has no address on record or the account is gone, or when the requester is a staff member or administrator writing the reply on a ticket they filed (they are not mailed a copy of their own reply, over REST or MCP; an ordinary requester replying on their own ticket still is); the reply is still saved. `internal: true` posts a staff-only note and never notifies the requester. There is no `notify_customer` option over MCP: a public reply always notifies. `body` is Markdown unless `format: "plain"` is passed (#443). |
 | `assign_ticket` | staff, admin | `ticket_id` is a UUID or tracking number. To a user (`assignee_user_id`) or a group (`assignee_group_id`); a user alone keeps the ticket's group when that group is archived (it is cleared when it is active, as before). To take the ticket off whoever has it, pass `clear_assignee: true` (the audit entry is `unassigned`); it cannot be combined with an assignee id, and omitting everything is refused rather than read as unassigning, because that silently took tickets off the people working them. |
 | `update_ticket_status` | staff, admin | `ticket_id` is a UUID or tracking number. Target status must be one the caller's role may transition to. A ticket in Closed cannot be moved out of it unless `closed_reopen_policy` lets the caller's role (#349; off by default): the result says reopening is disabled or restricted and points at `create_follow_up`. There is no separate reopen tool and never was; this is MCP's path out of Closed, through the same service rule as REST. A move out of Resolved or Closed is a reopen like any other (flagged, priority raised on the first, SLA restarted, staff mailed), with the caller as the actor. |
@@ -10632,9 +10640,10 @@ not disabled, not a service account) on both paths (owner, 1.3.0): a
 `reporter_user_id` naming an account the picker would not offer is `400`, and a
 `reporter_email` whose account is disabled files a **guest ticket** for the
 address, with no link to the account, exactly as an address with no account
-does (so guest submission must be on, and the address gets the guest link; with
-it off the answer is the `400` a stranger's address gets, so the two cannot be
-told apart). The address is matched without regard to case, with a
+does (so, while email is on, guest submission must be on, and the address gets the
+guest link; with guest submission off the answer is the `400` a stranger's address gets, so the
+two cannot be told apart; with email off, guest submission is not read: it is filed
+with no link, as a stranger's address is (#858)). The address is matched without regard to case, with a
 deterministic order when two stored rows differ only in case (the exact
 lower-case row, then the oldest). A caller naming **their own** id or address is
 not filing for someone else: it is exempt from the picker's rule (an OAuth
@@ -11793,7 +11802,9 @@ on the existing webhook feature instead of as plugins.
     (`400 email_required`), because both send an email the person needs. Only
     a change from off to on is refused, judged against the stored value, so
     saving the settings page with one already on is not. An install that
-    already has either on with email off is warned, not switched off.
+    already has either on with email off is warned, not switched off. Filing on
+    someone's behalf does not depend on the switch while email is off (see
+    Filing on behalf, #858).
 - **Signup verification email goes through the outbox too**
   ([#348](https://github.com/PubliciaLLC/go-help-desk/issues/348)), on its own
   `verification` channel. Signup answers the same 202 whether or not the

@@ -204,7 +204,8 @@ describe.each(['staff', 'admin'] as const)('the requester control for %s', (role
     await user.type(screen.getByLabelText(/requester email/i), '  new.person@example.com ')
     await user.type(screen.getByLabelText(/requester name/i), ' Ada Lovelace ')
     await user.type(screen.getByLabelText(/requester phone/i), '555-0100')
-    expect(screen.getByText(/sent a link/i)).toBeTruthy()
+    expect(screen.getByText(/emailed a link/i)).toBeTruthy()
+    expect(screen.getByText(/no link is mailed/i)).toBeTruthy()
     await user.click(screen.getByRole('button', { name: /submit ticket/i }))
 
     await waitFor(() => expect(createTicket).toHaveBeenCalledTimes(1))
@@ -278,7 +279,7 @@ describe.each(['staff', 'admin'] as const)('the requester control for %s', (role
     signInAs(role)
     createTicket.mockRejectedValueOnce({
       isAxiosError: true,
-      response: { data: { error: { code: 'bad_request', message: 'reporter_email has no account, and guest submission is off' } } },
+      response: { data: { error: { code: 'guest_submission_required', message: 'reporter_email has no account, and guest_submission_enabled is off, so the link mailed to it would not open the ticket: turn guest submission on, or file the ticket for an account' } } },
     })
     const user = userEvent.setup()
     renderWithQuery(<NewTicketPage />)
@@ -288,6 +289,6 @@ describe.each(['staff', 'admin'] as const)('the requester control for %s', (role
     await user.type(screen.getByLabelText(/requester name/i), 'Ada')
     await user.click(screen.getByRole('button', { name: /submit ticket/i }))
 
-    expect((await screen.findByRole('alert')).textContent).toMatch(/guest submission is off/)
+    expect((await screen.findByRole('alert')).textContent).toMatch(/guest_submission_enabled is off/)
   })
 })

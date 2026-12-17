@@ -163,8 +163,9 @@ export function RequesterPicker({
           </div>
           <p className="text-sm text-fg-faint">
             If this address has an account the ticket is filed for that account, and the name and
-            phone are not used. Otherwise they are sent a link to follow it, as for any guest
-            ticket.
+            phone are not used. Otherwise it is filed as a guest ticket, and they are emailed a link
+            to follow it. While email is not set up no link is mailed, and they cannot open the
+            ticket themselves until email is set up and guest submission is on.
           </p>
         </div>
       )}

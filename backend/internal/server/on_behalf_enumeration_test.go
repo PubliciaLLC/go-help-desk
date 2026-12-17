@@ -54,11 +54,12 @@ func TestOnBehalf_REST_BadRequestAnswersTheSameForEveryAddress(t *testing.T) {
 	for _, guestOn := range []bool{true, false} {
 		for name, bad := range badBodies {
 			t.Run(fmt.Sprintf("%s/guest_submission=%v", name, guestOn), func(t *testing.T) {
-				h, cleanup := newHarness(t)
+				h, cleanup := newHarnessCfg(t, 0, "", emailOn)
 				defer cleanup()
 				require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyGuestSubmissionEnabled, guestOn))
 				account, stranger := twoAddresses()
-				// Fixed ids so the two bodies are the same request.
+				// Fixed ids so the two bodies are the same request. Email is on: the guest
+				// switch is read there (#858), so the guest_submission=false leg means something.
 				if bad["category_id"] == "RANDOM" {
 					bad = map[string]any{"category_id": uuid.NewString()}
 				}
@@ -83,7 +84,7 @@ func TestOnBehalf_MCP_BadRequestAnswersTheSameForEveryAddress(t *testing.T) {
 	for _, guestOn := range []bool{true, false} {
 		for name, bad := range badBodies {
 			t.Run(fmt.Sprintf("%s/guest_submission=%v", name, guestOn), func(t *testing.T) {
-				h, c, cleanup := newMCPHarness(t)
+				h, c, cleanup := newMCPHarnessCfg(t, emailOn)
 				defer cleanup()
 				require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyGuestSubmissionEnabled, guestOn))
 				account, stranger := twoAddresses()
@@ -111,7 +112,7 @@ func TestOnBehalf_MCP_BadRequestAnswersTheSameForEveryAddress(t *testing.T) {
 func TestOnBehalf_NoGuestNameIsRefusedAlikeForEveryAddress(t *testing.T) {
 	for _, guestOn := range []bool{true, false} {
 		t.Run(fmt.Sprintf("REST/guest_submission=%v", guestOn), func(t *testing.T) {
-			h, cleanup := newHarness(t)
+			h, cleanup := newHarnessCfg(t, 0, "", emailOn)
 			defer cleanup()
 			require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyGuestSubmissionEnabled, guestOn))
 			account, stranger := twoAddresses()
@@ -127,7 +128,7 @@ func TestOnBehalf_NoGuestNameIsRefusedAlikeForEveryAddress(t *testing.T) {
 			require.Equal(t, aBody, sBody)
 		})
 		t.Run(fmt.Sprintf("MCP/guest_submission=%v", guestOn), func(t *testing.T) {
-			h, c, cleanup := newMCPHarness(t)
+			h, c, cleanup := newMCPHarnessCfg(t, emailOn)
 			defer cleanup()
 			require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyGuestSubmissionEnabled, guestOn))
 			account, stranger := twoAddresses()
@@ -141,10 +142,10 @@ func TestOnBehalf_NoGuestNameIsRefusedAlikeForEveryAddress(t *testing.T) {
 	}
 }
 
-// With guest submission off an address with no account is refused, and the
-// refusal still costs a unit: 41 probes, the 41st is 429.
-func TestOnBehalf_GuestSubmissionOff_ProbesAreCappedAt40(t *testing.T) {
-	h, cleanup := newHarness(t)
+// With email on and guest submission off an address with no account is refused,
+// and the refusal still costs a unit: 41 probes, the 41st is 429.
+func TestOnBehalf_EmailOn_GuestSubmissionOff_ProbesAreCappedAt40(t *testing.T) {
+	h, cleanup := newHarnessCfg(t, 0, "", emailOn)
 	defer cleanup()
 	require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyGuestSubmissionEnabled, false))
 
@@ -153,21 +154,21 @@ func TestOnBehalf_GuestSubmissionOff_ProbesAreCappedAt40(t *testing.T) {
 			"reporter_email": fmt.Sprintf("probe-%d@example.test", i), "guest_name": "Ada"})
 		body := readBody(t, res)
 		require.Equal(t, http.StatusBadRequest, res.StatusCode, "probe %d: %s", i, body)
-		require.Contains(t, body, "guest submission")
+		require.Contains(t, body, "guest_submission_enabled")
 	}
 	res := h.postOnBehalf(t, "staff", map[string]any{"reporter_email": "probe-41@example.test", "guest_name": "Ada"})
 	require.Equal(t, http.StatusTooManyRequests, res.StatusCode, readBody(t, res))
 }
 
-func TestOnBehalf_MCP_GuestSubmissionOff_ProbesAreCappedAt40(t *testing.T) {
-	h, c, cleanup := newMCPHarness(t)
+func TestOnBehalf_MCP_EmailOn_GuestSubmissionOff_ProbesAreCappedAt40(t *testing.T) {
+	h, c, cleanup := newMCPHarnessCfg(t, emailOn)
 	defer cleanup()
 	require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyGuestSubmissionEnabled, false))
 
 	for i := 0; i < onBehalfMailBudget; i++ {
 		_, errText := mcpCreate(t, c, map[string]any{
 			"reporter_email": fmt.Sprintf("probe-%d@example.test", i), "guest_name": "Ada"}, h)
-		require.Contains(t, errText, "guest submission", "probe %d", i)
+		require.Contains(t, errText, "guest_submission_enabled", "probe %d", i)
 	}
 	_, errText := mcpCreate(t, c, map[string]any{"reporter_email": "probe-41@example.test", "guest_name": "Ada"}, h)
 	require.Contains(t, errText, "too many")

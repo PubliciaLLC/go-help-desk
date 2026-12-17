@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/config"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 )
@@ -47,7 +48,14 @@ func mcpCreate(t *testing.T, c mcpCaller, extra map[string]any, h *harness) (tk 
 
 func newMCPHarness(t *testing.T) (*harness, mcpCaller, func()) {
 	t.Helper()
-	h, cleanup := newHarness(t)
+	return newMCPHarnessCfg(t, nil)
+}
+
+// newMCPHarnessCfg is newMCPHarness with the configuration adjusted by mutate
+// (nil for none): a test that needs email on passes emailOn.
+func newMCPHarnessCfg(t *testing.T, mutate func(*config.Config)) (*harness, mcpCaller, func()) {
+	t.Helper()
+	h, cleanup := newHarnessCfg(t, 0, "", mutate)
 	require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyGuestSubmissionEnabled, true))
 	h.dispatcher.record = true
 	return h, mcpTransports[0].open(t, h, h.apiKey), cleanup
@@ -147,19 +155,45 @@ func TestMCPCreateTicket_ReporterEmailRefusals(t *testing.T) {
 		})
 	}
 
-	t.Run("guest submission is off", func(t *testing.T) {
-		h, c, cleanup := newMCPHarness(t)
+	t.Run("email on, guest submission is off", func(t *testing.T) {
+		h, c, cleanup := newMCPHarnessCfg(t, emailOn)
 		defer cleanup()
 		require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyGuestSubmissionEnabled, false))
 		before := ticketCount(t, h)
 
 		_, errText := mcpCreate(t, c, map[string]any{"reporter_email": "nobody@example.test", "guest_name": "Ada"}, h)
-		require.Contains(t, errText, "guest submission")
+		require.Contains(t, errText, "guest_submission_enabled")
 		require.Equal(t, before, ticketCount(t, h))
 
 		tk, errText := mcpCreate(t, c, map[string]any{"reporter_email": "user@test.local", "guest_name": "Ada"}, h)
 		require.Empty(t, errText, "an account's address still works")
 		require.NotNil(t, tk.ReporterUserID)
+	})
+
+	// #858: with email off no link is mailed, so the switch does not refuse a
+	// typed address: it is filed, and the result says no link was sent.
+	t.Run("email off, guest submission off: filed with a warning", func(t *testing.T) {
+		h, c, cleanup := newMCPHarness(t)
+		defer cleanup()
+		require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyGuestSubmissionEnabled, false))
+
+		before := ticketCount(t, h)
+		args := map[string]any{"subject": "Phone-in", "description": "x", "category_id": h.catID.String(),
+			"reporter_email": "nobody@example.test", "guest_name": "Ada"}
+		var rpc struct {
+			Result struct {
+				IsError bool `json:"isError"`
+				Content []struct {
+					Text string `json:"text"`
+				} `json:"content"`
+			} `json:"result"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(c.call(t, "create_ticket", args)), &rpc))
+		require.NotEmpty(t, rpc.Result.Content)
+		raw := rpc.Result.Content[0].Text
+		require.False(t, rpc.Result.IsError, raw)
+		require.Contains(t, unwrapUntrusted(t, raw), "no_link_sent")
+		require.Equal(t, before+1, ticketCount(t, h), "the ticket was filed")
 	})
 }
 

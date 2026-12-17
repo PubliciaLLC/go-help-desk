@@ -158,8 +158,16 @@ func (s *Server) CreateTicket(ctx context.Context, v viewer.Viewer, req ticket.C
 	if err != nil {
 		return ticket.CreatedTicket{}, fmt.Errorf("shaping the created ticket: %w", err)
 	}
-	return ticket.CreatedTicket{Ticket: shapedTicket, Warnings: append(shaped.Warnings, customFieldWarnings(cfWarnings)...)}, nil
+	warnings := append(shaped.Warnings, customFieldWarnings(cfWarnings)...)
+	if in.GuestEmail != nil && !s.cfg.EmailEnabled() {
+		warnings = append(warnings, ticket.Warning{Field: "reporter_email", Reason: warnNoLinkSent})
+	}
+	return ticket.CreatedTicket{Ticket: shapedTicket, Warnings: warnings}, nil
 }
+
+// warnNoLinkSent is the reason for a ticket filed for an address with no account
+// while email is off: the ticket is a guest's, and no link was mailed at creation (#858).
+const warnNoLinkSent = "no_link_sent"
 
 // The door's guarantee as a surface takes it.
 var _ ticket.CreateDoor = (*Server)(nil).CreateTicket

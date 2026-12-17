@@ -65,7 +65,9 @@ func TestCCRoutes_AnUnreadableSwitchIs500NotTurnedOff(t *testing.T) {
 }
 
 func TestOnBehalf_AnUnreadableGuestSwitchIs500(t *testing.T) {
-	h, cleanup := newHarness(t)
+	// Email on: with email off the switch is not read for a filing on someone's
+	// behalf (#858), so a fault in it cannot be seen there.
+	h, cleanup := newHarnessCfg(t, 0, "", emailOn)
 	defer cleanup()
 	setChoice(t, h, admin.KeyGuestSubmissionEnabled, true)
 	staff := verifiedSession(t, h, h.staffID, user.RoleStaff)

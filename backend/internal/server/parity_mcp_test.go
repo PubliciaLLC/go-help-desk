@@ -638,7 +638,7 @@ var mcpClassRules = func() []struct {
 		{"state", regexp.MustCompile(`^reopening closed tickets is (disabled|restricted to administrators) on this instance`)},
 		{"state", regexp.MustCompile(`(status is inactive|status not found)$`)},
 
-		{"on_behalf", regexp.MustCompile(`^(only one of reporter_user_id and reporter_email may be given|reporter_user_id is not an account a ticket can be filed for|reporter_email: .+|guest_name: name is required with reporter_email|reporter_email has no account, and guest submission is off, so the link to the ticket could not be used)$`)},
+		{"on_behalf", regexp.MustCompile(`^(only one of reporter_user_id and reporter_email may be given|reporter_user_id is not an account a ticket can be filed for|reporter_email: .+|guest_name: name is required with reporter_email|reporter_email has no account, and guest_submission_enabled is off, so the link mailed to it would not open the ticket: turn guest submission on, or file the ticket for an account)$`)},
 
 		// What the service refused in what was sent. Anything with its marker.
 		{"validation", regexp.MustCompile(`validation failed`)},
@@ -987,7 +987,7 @@ func TestMCPRefusalClass(t *testing.T) {
 		{"reporter_user_id is not an account a ticket can be filed for", "on_behalf"},
 		{`reporter_email: "x" is not an email address`, "on_behalf"},
 		{"guest_name: name is required with reporter_email", "on_behalf"},
-		{"reporter_email has no account, and guest submission is off, so the link to the ticket could not be used", "on_behalf"},
+		{"reporter_email has no account, and guest_submission_enabled is off, so the link mailed to it would not open the ticket: turn guest submission on, or file the ticket for an account", "on_behalf"},
 		{"too many tickets filed with reporter_email; please wait and try again", "rate_limited"},
 		{"too many attempts; please wait and try again", "rate_limited"},
 		{"subject is required: validation failed", "validation"},
