@@ -345,6 +345,37 @@ func (s *Store) IsAssignableUser(ctx context.Context, userID uuid.UUID) (bool, e
 	return true, nil
 }
 
+// IsRequesterUser reports whether an account may be a ticket's requester: the
+// rule LookupRequesterByID applies. No row is false, not an error. The share
+// lock is held to the end of the transaction, as IsAssignableUser's is.
+func (s *Store) IsRequesterUser(ctx context.Context, userID uuid.UUID) (bool, error) {
+	if _, err := s.q.IsRequesterUser(ctx, userID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, fmt.Errorf("checking requester: %w", err)
+	}
+	return true, nil
+}
+
+// UpdateRequester writes who a ticket is for (#857). An account target clears
+// the guest columns, and a guest target clears the account, so the row holds
+// one requester and never both.
+func (s *Store) UpdateRequester(ctx context.Context, id uuid.UUID, r ticket.Requester, at time.Time) error {
+	p := dbgen.UpdateTicketRequesterParams{
+		ID:             id,
+		ReporterUserID: database.NullUUID(r.UserID),
+		GuestEmail:     database.NullString(r.GuestEmail),
+		GuestName:      r.GuestName,
+		GuestPhone:     r.GuestPhone,
+		UpdatedAt:      at,
+	}
+	if err := s.q.UpdateTicketRequester(ctx, p); err != nil {
+		return fmt.Errorf("updating requester: %w", err)
+	}
+	return nil
+}
+
 // IsAssignableGroup reports whether a group exists and is not archived.
 func (s *Store) IsAssignableGroup(ctx context.Context, groupID uuid.UUID) (bool, error) {
 	ok, err := s.q.IsAssignableGroup(ctx, groupID)

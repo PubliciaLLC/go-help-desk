@@ -1048,6 +1048,25 @@ func (q *Queries) IsAssignableUser(ctx context.Context, id uuid.UUID) (uuid.UUID
 	return id_2, err
 }
 
+const isRequesterUser = `-- name: IsRequesterUser :one
+SELECT id FROM users
+WHERE id = $1
+  AND deleted_at IS NULL
+  AND disabled = FALSE
+  AND NOT service_account
+FOR SHARE
+`
+
+// LookupRequesterByID's rule, asked on the account inside the change's
+// transaction (#857). FOR SHARE, so that a delete or disable cannot land between
+// the check and the write (the IsAssignableUser reasoning).
+func (q *Queries) IsRequesterUser(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRowContext(ctx, isRequesterUser, id)
+	var id_2 uuid.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
 const kPICreatedByCategory = `-- name: KPICreatedByCategory :many
 WITH w AS (
   -- since_at is the instant from_day begins in tz, until_at the instant the day
@@ -2859,6 +2878,35 @@ func (q *Queries) UpdateTicketCTI(ctx context.Context, arg UpdateTicketCTIParams
 		arg.CategoryID,
 		arg.TypeID,
 		arg.ItemID,
+		arg.UpdatedAt,
+	)
+	return err
+}
+
+const updateTicketRequester = `-- name: UpdateTicketRequester :exec
+UPDATE tickets
+SET reporter_user_id = $2, guest_email = $3, guest_name = $4, guest_phone = $5, updated_at = $6
+WHERE id = $1
+`
+
+type UpdateTicketRequesterParams struct {
+	ID             uuid.UUID      `json:"id"`
+	ReporterUserID uuid.NullUUID  `json:"reporter_user_id"`
+	GuestEmail     sql.NullString `json:"guest_email"`
+	GuestName      string         `json:"guest_name"`
+	GuestPhone     string         `json:"guest_phone"`
+	UpdatedAt      time.Time      `json:"updated_at"`
+}
+
+// Who a ticket is for (#857). The four columns together, so a ticket never has
+// both an account and a guest address. UpdateTicket does not write them.
+func (q *Queries) UpdateTicketRequester(ctx context.Context, arg UpdateTicketRequesterParams) error {
+	_, err := q.db.ExecContext(ctx, updateTicketRequester,
+		arg.ID,
+		arg.ReporterUserID,
+		arg.GuestEmail,
+		arg.GuestName,
+		arg.GuestPhone,
 		arg.UpdatedAt,
 	)
 	return err

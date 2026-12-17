@@ -40,6 +40,24 @@ SET subject = $2, description = $3, type_id = $4, item_id = $5,
     pending_since = $14, sla_paused_seconds = $15, reopen_count = $16, last_reopened_at = $17, paused_seconds_at_last_reopen = $18
 WHERE id = $1;
 
+-- name: UpdateTicketRequester :exec
+-- Who a ticket is for (#857). The four columns together, so a ticket never has
+-- both an account and a guest address. UpdateTicket does not write them.
+UPDATE tickets
+SET reporter_user_id = $2, guest_email = $3, guest_name = $4, guest_phone = $5, updated_at = $6
+WHERE id = $1;
+
+-- name: IsRequesterUser :one
+-- LookupRequesterByID's rule, asked on the account inside the change's
+-- transaction (#857). FOR SHARE, so that a delete or disable cannot land between
+-- the check and the write (the IsAssignableUser reasoning).
+SELECT id FROM users
+WHERE id = $1
+  AND deleted_at IS NULL
+  AND disabled = FALSE
+  AND NOT service_account
+FOR SHARE;
+
 -- name: UpdateTicketCTI :exec
 UPDATE tickets
 SET category_id = $2, type_id = $3, item_id = $4, updated_at = $5

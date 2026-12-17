@@ -61,6 +61,12 @@ type fakeStore struct {
 	notPeople map[uuid.UUID]bool
 	// archivedGroups are groups IsAssignableGroup refuses (archived, S-4).
 	archivedGroups map[uuid.UUID]bool
+	// notRequesters are accounts IsRequesterUser refuses (#857): the same
+	// rule as LookupRequesterByID.
+	notRequesters map[uuid.UUID]bool
+	// requesterWrites counts UpdateRequester calls, so a test can see a no-op
+	// wrote nothing.
+	requesterWrites int
 
 	tickets map[uuid.UUID]ticket.Ticket
 	// attachments are the rows GetAttachmentByID finds.
@@ -542,6 +548,25 @@ func (f *fakeStore) CategoryExists(context.Context, uuid.UUID) (bool, error) {
 
 func (f *fakeStore) UserExists(_ context.Context, id uuid.UUID) (bool, error) {
 	return !f.deletedUsers[id], nil
+}
+
+// IsRequesterUser is the store's rule for an account that may be a requester.
+func (f *fakeStore) IsRequesterUser(_ context.Context, id uuid.UUID) (bool, error) {
+	return !f.deletedUsers[id] && !f.notRequesters[id], nil
+}
+
+// UpdateRequester writes the four requester columns of the ticket.
+func (f *fakeStore) UpdateRequester(_ context.Context, id uuid.UUID, r ticket.Requester, at time.Time) error {
+	t, ok := f.tickets[id]
+	if !ok {
+		return errNotFound
+	}
+	f.requesterWrites++
+	t.ReporterUserID, t.GuestEmail = r.UserID, r.GuestEmail
+	t.GuestName, t.GuestPhone = r.GuestName, r.GuestPhone
+	t.UpdatedAt = at
+	f.tickets[id] = t
+	return nil
 }
 
 func (f *fakeStore) IsAssignableGroup(_ context.Context, id uuid.UUID) (bool, error) {
