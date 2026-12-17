@@ -5752,8 +5752,9 @@ That is what the "leak accepted" ruling covers.
 MCP `create_ticket` takes `reporter_user_id` or `reporter_email` (never both),
 `guest_name` and `guest_phone`, with the REST rule, from the same code
 (`Server.ResolveOnBehalf`, which REST's handler calls too): the same address
-rules, the same account-or-guest resolution, the same refusal while guest
-submission is off, the same name requirement (always), the same 40-an-hour budget (one
+rules, the same account-or-guest resolution, the same refusal while email is on and
+guest submission is off (with email off the typed address is filed, with the
+`no_link_sent` warning, #858), the same name requirement (always), the same 40-an-hour budget (one
 per staff member across REST and MCP), the same created mail. A refusal
 comes back as the tool's error text. `reporter_user_id` stays, because existing
 callers send it. **When either names someone other than the caller, the caller
@@ -10640,9 +10641,9 @@ not disabled, not a service account) on both paths (owner, 1.3.0): a
 `reporter_email` whose account is disabled files a **guest ticket** for the
 address, with no link to the account, exactly as an address with no account
 does (so, while email is on, guest submission must be on, and the address gets the
-guest link; with it off the answer is the `400` a stranger's address gets, so the
-two cannot be told apart; with email off it is filed with no link, as a stranger's
-address is (#858)). The address is matched without regard to case, with a
+guest link; with guest submission off the answer is the `400` a stranger's address gets, so the
+two cannot be told apart; with email off, guest submission is not read: it is filed
+with no link, as a stranger's address is (#858)). The address is matched without regard to case, with a
 deterministic order when two stored rows differ only in case (the exact
 lower-case row, then the oldest). A caller naming **their own** id or address is
 not filing for someone else: it is exempt from the picker's rule (an OAuth
