@@ -26,6 +26,8 @@
 #                           image built from the repo, for code newer than the published tag (see test/README.md)
 #   GHD_VERSION=1.3.0-beta  tag of the published Go Help Desk image, used when IMAGE is not set
 #   KEEP=1                  do not clean up (the script prints what to remove by hand)
+#   E2E_OUT=DIR             where step E leaves mock.log and the importer output if one of its checks fails
+#                           (default $TMPDIR/hiofl-e2e-failed-<prefix>; the work directory is removed at exit)
 #   SKIP_SCANNER=1          skip the scanner-unavailable check (it restarts the app and waits for a 60 s answer)
 #
 # Exit 0 when every check passed, 1 otherwise. Containers are named hiofl-e2e-<pid>-*.
@@ -42,6 +44,7 @@ P="hiofl-e2e-$$"
 NET="${P}_backend"
 IMG="hiofl-e2e-php-$$:$PHPV"
 DB="$P-hesk"
+APPURL=http://app:8080
 W=$(mktemp -d "${TMPDIR:-/tmp}/hiofl-e2e.XXXXXX")
 USR="$(id -u):$(id -g)"   # containers write into $W as this user, so cleanup and the key checks work on Linux too
 PHPFLAGS=""
@@ -88,7 +91,7 @@ hi() {
     mkdir -p "$W/$run"
     "$DOCKER" run --rm --user "$USR" ${CNAME:+--name "$CNAME"} --network "$NET" -v "$HERE:/t:ro" -v "$W:/work" -w /t \
         -e HESK_DB_HOST="$DB" "$IMG" \
-        php $PHPFLAGS hesk-import.php --hesk-dir test/fakehesk --url "${URL:-http://app:8080}" --allow-http \
+        php $PHPFLAGS hesk-import.php --hesk-dir test/fakehesk --url "${URL:-$APPURL}" --allow-http \
         --api-key-file "${KEYF:-/work/key}" --since 2019-01-01 \
         --map "/work/$run/map.json" --state "/work/$run/state.jsonl" --report "/work/$run/report.json" "$@"
 }
@@ -284,33 +287,9 @@ fi
 
 # ------------------------------------------------------------------ E
 step E "back-off and 401"
-BEFORE=$(count)
-"$DOCKER" run -d --user "$USR" --name "$P-mock" --network "$NET" -e MOCK_UPSTREAM=http://app:8080 -e MOCK_STATE=/work/mock-state -e MOCK_LOG=/work/mock.log \
-    -v "$HERE/test:/mocksrc:ro" -v "$W:/work" -w /mocksrc php:8.3-cli php -S 0.0.0.0:8099 mock-ghd.php >/dev/null
-sleep 2
-URL="http://$P-mock:8099"
-rc=0; hi runE --db-name hesk2 --since 2018-01-01 --only BOF-0001-XYZ --only BOF-0002-XYZ --dry-run > "$W/runE0.out" 2>&1 || rc=$?
-eq "dry run through the mock: exit code" "$rc" 0
-rc=0; hi runE --db-name hesk2 --since 2018-01-01 --only BOF-0001-XYZ --only BOF-0002-XYZ --yes -v > "$W/runE1.out" 2>&1 || rc=$?
-URL=
-eq "run through the faulty server: exit code" "$rc" 0
-has "429 -> waits 2 s" "$W/runE1.out" "waiting 2s (rate limit: injected 429)"
-has "503 -> waits 1 s" "$W/runE1.out" "waiting 1s (rate limit: injected 503)"
-has "500 -> retries" "$W/runE1.out" "retry in 2s after HTTP 500"
-has "lost answer (502) -> retries" "$W/runE1.out" "retry in 2s after HTTP 502"
-has "the create was sent 4 times for ticket 1" "$W/mock.log" "4 POST /api/v1/tickets"
-K1=$(grep -c ' POST /api/v1/tickets hesk-[0-9a-f]*-t-3001 ' "$W/mock.log" || true)
-K2=$(grep -c ' POST /api/v1/tickets hesk-[0-9a-f]*-t-3002 ' "$W/mock.log" || true)
-eq "ticket 1: 4 attempts, one Idempotency-Key" "$K1" 4
-eq "ticket 2: 2 attempts, one Idempotency-Key" "$K2" 2
-KEYS=$(grep ' POST /api/v1/tickets hesk-' "$W/mock.log" | awk '{print $4}' | sort -u | wc -l | tr -d ' ')
-eq "two keys in all (the same key on every retry)" "$KEYS" 2
-has "the server replayed the lost answer (no duplicate)" "$W/mock.log" "Idempotent-Replayed: true"
-eq "exactly 2 new tickets" "$(( $(count) - BEFORE ))" 2
-printf 'GHD_0000000000000000000000000000000000000000\n' > "$W/badkey"; chmod 600 "$W/badkey"
-rc=0; (KEYF=/work/badkey; hi runF --dry-run > "$W/runE-401.out" 2>&1) || rc=$?
-eq "bad key: exit code 5" "$rc" 5
-has "bad key: says the key is revoked or expired" "$W/runE-401.out" "the API key is revoked or expired"
+# The body is in step-e.sh, so that test/run-step-e.sh can run the same step alone and many times (against test/fake-ghd.php).
+. "$HERE/test/step-e.sh"
+step_e
 
 # ------------------------------------------------------------------ F
 step F "safety"

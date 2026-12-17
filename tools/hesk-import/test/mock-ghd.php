@@ -11,7 +11,9 @@
  *   call 5  forwarded (the server COMMITS the ticket) but the client gets 502: a lost answer
  *   call 6  forwarded again with the same Idempotency-Key: the real server replays the ticket
  *   later   forwarded
+ * A 429 from the real server on POST /api/v1/tickets is not passed on: the mock waits and asks again (see forward()).
  * Every request is appended to MOCK_LOG (default /tmp/mock.log) as: counter method path Idempotency-Key -> answer.
+ * (Call 5 shows the real server's answer too: "upstream 201, client gets 502".)
  */
 $upstream = rtrim((string)getenv('MOCK_UPSTREAM'), '/');
 $stateFile = getenv('MOCK_STATE') ?: '/tmp/mock-state';
@@ -69,24 +71,52 @@ foreach (array('HTTP_AUTHORIZATION' => 'Authorization', 'CONTENT_TYPE' => 'Conte
         $hdrs[] = $name . ': ' . $_SERVER[$k];
     }
 }
-$out = array();
-$ch = curl_init($upstream . $uri);
-curl_setopt($ch, CURLOPT_CUSTOMREQUEST, $method);
-curl_setopt($ch, CURLOPT_HTTPHEADER, $hdrs);
-curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-if ($body !== '') {
-    curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
-}
-curl_setopt($ch, CURLOPT_HEADERFUNCTION, function ($h, $line) use (&$out) {
-    $p = strpos($line, ':');
-    if ($p !== false) {
-        $out[strtolower(trim(substr($line, 0, $p)))] = trim(substr($line, $p + 1));
+/*
+ * Forward to the real server. On POST /api/v1/tickets a 429 from the real server (its per-account write budget,
+ * ACTOR_RATE_LIMIT_PER_MINUTE, which the steps before E may have used up) is NOT passed on: the faults of this
+ * file are the only ones step E counts. A leaked 429 on call 5 would mean the real server did not commit the ticket
+ * (so the "lost answer" would lose nothing and the retry would not replay), and on call 4 or 6 it would add an
+ * attempt. So the mock waits Retry-After and asks again, up to 90 s (the importer is run with --timeout 120).
+ */
+function forward($upstream, $method, $uri, array $hdrs, $body, array &$out)
+{
+    $ch = curl_init($upstream . $uri);
+    curl_setopt($ch, CURLOPT_CUSTOMREQUEST, $method);
+    curl_setopt($ch, CURLOPT_HTTPHEADER, $hdrs);
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+    if ($body !== '') {
+        curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
     }
-    return strlen($line);
-});
-$raw = curl_exec($ch);
-$status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-curl_close($ch);
+    $out = array();
+    curl_setopt($ch, CURLOPT_HEADERFUNCTION, function ($h, $line) use (&$out) {
+        $p = strpos($line, ':');
+        if ($p !== false) {
+            $out[strtolower(trim(substr($line, 0, $p)))] = trim(substr($line, $p + 1));
+        }
+        return strlen($line);
+    });
+    $raw = curl_exec($ch);
+    $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+    return array($status, $raw);
+}
+
+$out = array();
+$waited = 0;
+for (;;) {
+    list($status, $raw) = forward($upstream, $method, $uri, $hdrs, $body, $out);
+    if ($status !== 429 || $n === 0) {
+        break;
+    }
+    $secs = isset($out['retry-after']) && ctype_digit($out['retry-after']) ? (int)$out['retry-after'] : 5;
+    if ($waited + $secs > 90) {
+        break;
+    }
+    // Not in the "counter method path key -> answer" shape: step E counts those lines, one per call the importer made.
+    logline("$n upstream 429 Retry-After $secs, the mock waits and asks again ($method $uri)");
+    sleep($secs);
+    $waited += $secs;
+}
 
 if ($n === 5) {
     logline("$n $method $uri $idem -> upstream $status, client gets 502 (lost answer)");

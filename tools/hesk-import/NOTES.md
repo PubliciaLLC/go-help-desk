@@ -183,7 +183,7 @@ Supersedes item 13 above where they differ. The guest-path count is now split by
 ## Found by E2E
 
 `test/run-e2e.sh` ran the script for the first time against a real Go Help Desk (the published 1.3.0-beta image).
-Every bug below was in the script, was reproduced against the live app, and is fixed. The live app wins over the design.
+Every bug below, except number 9 (a test fault), was in the script, was reproduced against the live app, and is fixed. The live app wins over the design.
 
 1. **A fallback never satisfied the refusal rule.** Symptom: `--fallback-category Software` (or `fallback_category`
    in the map) and the same for statuses: the real run still stopped with exit 3 and
@@ -209,6 +209,38 @@ Every bug below was in the script, was reproduced against the live app, and is f
    where the result is set.
 8. **A resumed ticket printed `-` for its tracking number** (`BAT-0050-XYZ -> - created`). Fix: read it from the state
    record.
+
+9. **Step E of `run-e2e.sh` failed once in three runs: ticket 2 had 3 attempts, not 2, and no `Idempotent-Replayed`.**
+   Symptom: `ticket 2: 2 attempts, one Idempotency-Key: got '3', wanted '2'`, and no `Idempotent-Replayed: true` in
+   `mock.log`; the next two runs passed. Not the importer. Cause: `test/mock-ghd.php` forwards the calls it does not
+   fault to the real app, and passed the app's own answer through, including a 429. The app has a per-account write
+   budget (`ACTOR_RATE_LIMIT_PER_MINUTE`, 300 a minute, a fixed window opened by the first write, every attempt counted,
+   a refused one too), and the steps before E can spend it (B to D write a few hundred times). When the window runs out at the wrong moment, a 429 from the app lands
+   on call 5 (ticket 2's create) or call 6 (its retry):
+   - 429 on call 5: the mock still answered 502 ("lost answer"), but nothing was committed, so there was nothing to lose.
+     Call 6 got 429 again (the window is still shut, `Retry-After` up to 60 s), the importer waited and sent call 7,
+     which created the ticket the first time: 3 attempts, no replay header. This is the reported failure.
+   - 429 on call 6 only: 3 attempts, and the replay header comes with call 7. Same cause, same failed count.
+   The same 429 on call 4 gives ticket 1 six attempts (call 5, the next one, becomes the lost answer). What decides it is where the one-minute window
+   falls, so it is rare and does not repeat on request.
+   Reproduced without Go Help Desk (`test/run-step-e.sh` against `test/fake-ghd.php`, the same mock and importer).
+   With the old mock and an untouched budget, 45 runs on PHP 8.3 and 45 on 7.4 all passed, so the cause is not curl
+   timeouts, connection reuse, the mock's counter file, the single-threaded `php -S`, or the importer's retry logic.
+   With the budget spent to 290 to 303 of 300 before the run (14 runs, PHP 8.3), 6 failed: at 297 the
+   reported failure exactly (ticket 2: 3 attempts, call 5 `upstream 429, client gets 502`, call 7 a plain 201, no
+   replay header); at 296 ticket 2 had 3 attempts but the replay header (call 5 committed, call 6 got the 429); at 300
+   to 303 ticket 1 had 6 attempts (the 429 landed on call 4). The mock log of the failing run was not kept, so that run
+   is explained by this reproduction, not by its own log.
+   Fix, in the mock (the importer was right): on `POST /api/v1/tickets` the mock never passes a 429 from the app on. It
+   waits `Retry-After` and asks again (up to 90 s; step E runs the importer with `--timeout 120`), so only the faults
+   in the mock's header comment reach the importer and call 5 is always a committed create. Step E also checks that
+   (`call 5 was a committed create`), saves `mock.log`, the importer output and the attempt list to `E2E_OUT` when a
+   check fails, and prints them. The step now lives in `test/step-e.sh`; `test/run-step-e.sh` runs it alone,
+   against `test/fake-ghd.php` and `N` times, for this kind of failure (`PRELOAD=K` spends K of the budget first).
+   After the fix: the same 16 budget points (288 to 303) on PHP 8.3 and on 7.4, and 45 untouched runs on each, 122 runs,
+   all passed (ticket 1: 4 attempts, ticket 2: 2 attempts with the replay header, every time). Not run: the whole of
+   `run-e2e.sh` against the real app after moving step E into `step-e.sh` (it needs an image built from the repo, see the
+   test README); step E is the same function that ran, against the fake, in those 122 runs.
 
 Wrong in the docs, not in the script: GHD **refuses to switch guest submission on while email is off**
 (`email_required`). The README told the operator to unset SMTP (step 6) and to turn guest submission on (step 5)

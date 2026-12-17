@@ -58,6 +58,13 @@ IMAGE=hio-ghd:858 sh tools/hesk-import/test/run-e2e.sh
 | F | No `--yes` refuses (3), `--db-pass` refused (2), the key is in no output file, `api()` refuses non-GET in a dry run (exit 70) |
 | G | SMTP set, guest submission off: `--allow-email` is refused (3) with the guest message; without it, the email refusal (3) |
 
+Step E is in `step-e.sh`. `run-step-e.sh` runs it alone, any number of times, without Go Help Desk and without
+Postgres: the upstream is `fake-ghd.php`, which keeps only what the step depends on (the app's per-account write budget
+of 300 a minute, `Idempotency-Key` replay, the reference data). `N=40 sh test/run-step-e.sh` runs it 40 times;
+`PRELOAD=290 N=14 sh test/run-step-e.sh` spends 290 of the budget first, then 291, and so on, so that the budget runs out at
+each write of the run in turn (a 429 from the app must never reach the importer through the mock). When a check of step E
+fails, `mock.log` (the attempt list), the importer's output and the fake's log are copied to `E2E_OUT` and printed.
+
 It prints `ALL PASS` and exits 0, or lists the failed checks and exits 1. The fixtures are `fixtures.sql` (shared with
 the offline test), `fixtures-e2e.sql` (UTF-8, HTML, a cut reply) and `fixtures-batch.sql` (40 plain tickets in a second
 database, and three tickets for the back-off and scanner checks).
