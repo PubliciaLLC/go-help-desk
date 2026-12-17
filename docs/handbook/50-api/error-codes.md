@@ -140,6 +140,7 @@ The table lists every envelope code: the status or statuses it is written under,
 | `group_is_auto_assign` | `409` | This group is the catch-all for new tickets (Admin → Routing). Choose another group there, or clear it, first. | (src: backend/internal/server/handler_admin_groups_catchall.go#Server.refuseCatchAllGroup) |
 | `group_name_taken` | `409` | (composed at run time) | (src: backend/internal/server/respond.go#handleError) |
 | `guest_attachment_limit` | `409` | (composed at run time) | (src: backend/internal/server/handler_attachments.go#Server.storeUploadedAttachment) (src: backend/internal/server/handler_guest.go#Server.handleGuestUploadAttachment) |
+| `guest_submission_required` | `400` | a typed `reporter_email` with no account, filed while email is on and guest submission is off; the message names `guest_submission_enabled` (#858) | (src: backend/internal/server/handler_tickets.go#Server.ResolveOnBehalf) |
 | `https_required` | `400` | (composed at run time) | (src: backend/internal/server/handler_admin_settings_connections.go#Server.refuseConnectionSettings) |
 | `icon_not_square` | `400` | (composed at run time) | (src: backend/internal/server/handler_site_icon.go#Server.handleUploadSiteIcon) |
 | `icon_too_large` | `400` | (composed at run time) | (src: backend/internal/server/handler_site_icon.go#Server.handleUploadSiteIcon) |

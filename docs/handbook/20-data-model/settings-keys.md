@@ -424,6 +424,8 @@ Copy-recipient key. Its type, range, default and reader are in the Copy-recipien
 
 Writer session, dump shown. Owner [[guest-access]]. Catalogue: see the table in its group above.
 
+Also read by on-behalf filing while email is on (#858): a typed address with no account is refused with `400 guest_submission_required` while it is off. With email off the switch is not read by that path.
+
 ### guests_show_items
 
 Writer session, dump shown. Owner [[viewer-layer]]. Catalogue: see the table in its group above.

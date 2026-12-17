@@ -285,6 +285,8 @@ The rules for copies as a whole (the three guest positions, who may add and remo
 25. A copy's link tries to open a follow-up: `404`. (test: backend/internal/server/handler_guest_cc_link_test.go#TestCCLink_FollowUpIs404)
 26. A browser whose session is restricted calls a guest route: it is answered as with no session. (test: backend/internal/server/handler_guest_cc_link_test.go#TestCCLink_WorksWithRestrictedCookie) (test: backend/internal/server/handler_guest_session_independence_test.go#TestGuestRoutes_AnswerTheSameWhateverTheSessionCookie)
 27. The token lookup, the ticket read or a switch read fails: `500 internal_error`, not `404`, and the log line never carries the raw token. (test: backend/internal/server/guest_door_faults_test.go#TestGuestDoor_ATokenLookupFaultIs500) (test: backend/internal/server/guest_door_faults_test.go#TestGuestDoor_AnUnreadableSwitchIs500)
+28. A guest ticket filed by staff while email is off has no working link until email is on and guest submission is on: with email off `IssueGuestLink` still mints a token that no mail carries. (src: backend/internal/server/notify/outbox.go#GuestLinkDispatcher.Dispatch) (src: backend/internal/server/notify/email.go#EmailDispatcher.Dispatch) (Added with #858, not yet at verified_at: `TestCreateTicket_OnBehalf_EmailOff_SwitchDoesNotChangeTheAnswer`.)
+
 
 ## Flows
 
