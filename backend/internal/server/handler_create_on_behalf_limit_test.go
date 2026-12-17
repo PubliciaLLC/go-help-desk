@@ -144,8 +144,8 @@ func TestCreateTicket_OnBehalf_BudgetFollowsTheCredentialsUser(t *testing.T) {
 //
 // These rows pin where the spend sits: put it ahead of any of those checks and
 // they go red. Once a unit IS taken it is never refunded, and guest submission
-// being off is deliberately not a row (see
-// TestOnBehalf_GuestSubmissionOff_ProbesAreCappedAt40).
+// being off (email on) is deliberately not a row (see
+// TestOnBehalf_EmailOn_GuestSubmissionOff_ProbesAreCappedAt40).
 func TestCreateTicket_OnBehalf_RefusalsBeforeTheUnitSpendNothing(t *testing.T) {
 	type row struct {
 		name  string
