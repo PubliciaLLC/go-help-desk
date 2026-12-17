@@ -270,7 +270,11 @@ var shownKeys = map[string]bool{
 	// Whose follow an added or removed follower is, when somebody else did it
 	// (#695): an id.
 	"followeruserid": true,
-	"forcedreopen":   true, "closedreopenpolicy": true,
+	// A change of requester (#857): the account the ticket was for and the one it
+	// is for now (an id, nil for a guest), and each requester's kind, a fixed
+	// vocabulary (account or guest). Never an address or a name.
+	"reporteruserid": true, "requesterkind": true,
+	"forcedreopen": true, "closedreopenpolicy": true,
 	// A reclassification (1.3.0 audit D3): the ticket's category, type and item,
 	// as ids.
 	"categoryid": true, "typeid": true, "itemid": true,

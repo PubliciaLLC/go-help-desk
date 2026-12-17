@@ -547,6 +547,9 @@ type Querier interface {
 	// the CC links, which rotate per principal (M5). Used only for a ticket that
 	// is not Closed: closing no longer revokes (#349), and a Closed ticket's links
 	// are added to, never replaced.
+	// Second caller (#857): a change of requester away from a guest address revokes
+	// the old guest's links whatever the status, so a Closed ticket's guest links
+	// are removed there too. The CC links stay.
 	DeleteGuestAccessTokensForTicket(ctx context.Context, ticketID uuid.UUID) error
 	// As DeleteCategory: the item's field assignments go in the same statement.
 	DeleteItem(ctx context.Context, arg DeleteItemParams) (int64, error)
@@ -1067,6 +1070,10 @@ type Querier interface {
 	// the unassign-on-delete work exists to prevent. The share lock makes the
 	// delete wait for this transaction instead.
 	IsAssignableUser(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	// LookupRequesterByID's rule, asked on the account inside the change's
+	// transaction (#857). FOR SHARE, so that a delete or disable cannot land between
+	// the check and the write (the IsAssignableUser reasoning).
+	IsRequesterUser(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	// Makes the hash the account's one live token, replacing any earlier. Only the
 	// hash is stored (#451).
 	//
@@ -2144,6 +2151,9 @@ type Querier interface {
 	UpdateStatus(ctx context.Context, arg UpdateStatusParams) error
 	UpdateTicket(ctx context.Context, arg UpdateTicketParams) error
 	UpdateTicketCTI(ctx context.Context, arg UpdateTicketCTIParams) error
+	// Who a ticket is for (#857). The four columns together, so a ticket never has
+	// both an account and a guest address. UpdateTicket does not write them.
+	UpdateTicketRequester(ctx context.Context, arg UpdateTicketRequesterParams) error
 	UpdateType(ctx context.Context, arg UpdateTypeParams) error
 	// Writes role among the rest and deletes no API key (C-03) and no MCP
 	// connection: a role change goes through SetUserRoleUnlessLastAdmin, which

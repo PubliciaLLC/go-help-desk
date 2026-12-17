@@ -98,3 +98,29 @@ func TestRedact_LoginThrottleKeysAreShown(t *testing.T) {
 		t.Fatalf("login_throttled keys dropped by Redact: %v", got)
 	}
 }
+
+// A change of requester (#857) writes the account it moved from and to, as ids,
+// and each requester's kind, a fixed vocabulary. Its address and name are never
+// written, so the guest keys are left out of the view whatever a writer put in.
+func TestRedact_RequesterChangeKeysAreShown(t *testing.T) {
+	before := map[string]any{"reporter_user_id": "9b7e0a53-2d1c-4f7e-8a0e-1f2b3c4d5e6f", "requester_kind": "account"}
+	after := map[string]any{"reporter_user_id": nil, "requester_kind": "guest",
+		"guest_email": "ann@example.test", "guest_name": "Ann Lee"}
+	gotBefore, gotAfter := Redact(before, after)
+	for k, v := range before {
+		if gotBefore[k] != v {
+			t.Errorf("before %s: got %v, want %v", k, gotBefore[k], v)
+		}
+	}
+	if gotAfter["requester_kind"] != "guest" {
+		t.Errorf("after requester_kind: got %v, want guest", gotAfter["requester_kind"])
+	}
+	if _, ok := gotAfter["reporter_user_id"]; !ok {
+		t.Error("after reporter_user_id: a cleared requester is shown as nil, not left out")
+	}
+	for _, k := range []string{"guest_email", "guest_name"} {
+		if _, ok := gotAfter[k]; ok {
+			t.Errorf("%s is shown in a requester change: an address or a name must never be audited", k)
+		}
+	}
+}

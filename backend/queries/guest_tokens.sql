@@ -53,6 +53,9 @@ WHERE token_hash = $1 AND last_used_at IS NULL;
 -- the CC links, which rotate per principal (M5). Used only for a ticket that
 -- is not Closed: closing no longer revokes (#349), and a Closed ticket's links
 -- are added to, never replaced.
+-- Second caller (#857): a change of requester away from a guest address revokes
+-- the old guest's links whatever the status, so a Closed ticket's guest links
+-- are removed there too. The CC links stay.
 DELETE FROM guest_access_tokens WHERE ticket_id = $1 AND cc_id IS NULL;
 
 -- name: DeleteCCGuestAccessTokens :exec

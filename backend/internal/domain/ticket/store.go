@@ -63,6 +63,10 @@ type Store interface {
 	// transaction, so every caller gets the same answer and no caller has to
 	// remember to ask.
 	IsAssignableUser(ctx context.Context, userID uuid.UUID) (bool, error)
+	// IsRequesterUser is asked inside the requester change's transaction (#857):
+	// an account that may be a ticket's requester (LookupRequesterByID's rule),
+	// locked until the transaction ends.
+	IsRequesterUser(ctx context.Context, userID uuid.UUID) (bool, error)
 	// UserExists checks a supplied reporter before a tracking number is
 	// taken, so an unknown one cannot leave a hole in the numbering.
 	UserExists(ctx context.Context, userID uuid.UUID) (bool, error)
@@ -147,6 +151,9 @@ type Store interface {
 	// table growing.
 	DeleteExpiredGuestTokens(ctx context.Context) (int64, error)
 	DeleteGuestTokensForTicket(ctx context.Context, ticketID uuid.UUID) error
+	// UpdateRequester writes who a ticket is for (#857): the four requester
+	// columns and updated_at, and nothing else.
+	UpdateRequester(ctx context.Context, id uuid.UUID, r Requester, at time.Time) error
 	TicketIDByTrackingAndGuestEmail(ctx context.Context, tn TrackingNumber, email string) (uuid.UUID, error)
 
 	// ListFiltered is the one listing: every filter, the visibility rule (for
