@@ -7,13 +7,16 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
@@ -433,11 +436,14 @@ func TestChangeRequester_RepeatIsANoOp(t *testing.T) {
 }
 
 // A typed address spends one of the actor's on-behalf units, whether or not it
-// has an account, and the 41st is a 429 that says when to come back. A picked
+// has an account, on the same budget as create: one create by address and 39
+// changes make 40, and the next is a 429 that says when to come back. A repeat
+// of the current requester's address changes nothing and still spends. A picked
 // user spends none.
 func TestChangeRequester_TypedAddressSpendsOnBehalfUnit(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
+	ctx := context.Background()
 	staff := h.session(t, asStaff)
 	tk := newStaffTicket(t, h)
 	target := changeAccount(t, h, "active")
@@ -446,10 +452,21 @@ func TestChangeRequester_TypedAddressSpendsOnBehalfUnit(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		decodeChanged(t, h.doSession(t, staff, http.MethodPut, requesterPath(tk.ID), picked))
 	}
-	for i := 0; i < onBehalfMailBudget; i++ {
-		res := h.doSession(t, staff, http.MethodPut, requesterPath(tk.ID),
-			map[string]any{"reporter_email": fmt.Sprintf("walk-in-%d@example.test", i), "guest_name": "Ada"})
-		require.Equal(t, http.StatusOK, res.StatusCode, "typed #%d: %s", i, readBody(t, res))
+
+	created := decodeTicket(t, h.postOnBehalf(t, "staff", map[string]any{"reporter_email": "bucket-create@example.test", "guest_name": "Ada"}))
+	require.Nil(t, created.ReporterUserID, "unit 1: a create by address")
+
+	const accountAddr = "bucket-account@test.local"
+	_, err := h.userSvc.Create(ctx, user.CreateUserInput{Email: accountAddr, DisplayName: "Bucket", Role: user.RoleUser})
+	require.NoError(t, err)
+	for i := 0; i < onBehalfMailBudget-1; i++ {
+		body := map[string]any{"reporter_email": fmt.Sprintf("walk-in-%d@example.test", i), "guest_name": "Ada"}
+		if i < 2 {
+			// unit 2: an address with an account; unit 3: the same address again, a no-op that still spends
+			body = map[string]any{"reporter_email": accountAddr, "guest_name": "Ignored"}
+		}
+		res := h.doSession(t, staff, http.MethodPut, requesterPath(tk.ID), body)
+		require.Equal(t, http.StatusOK, res.StatusCode, "unit %d: %s", i+2, readBody(t, res))
 		res.Body.Close()
 	}
 	before := requesterAudit(t, h, tk.ID)
@@ -495,43 +512,67 @@ func TestChangeRequester_OldGuestLinkIsDead(t *testing.T) {
 }
 
 // Guest submission off does not stop a change: it mails nothing, so there is
-// no dead link to prevent (design 857, section 2).
+// no dead link to prevent (design 857, section 2). Email is on here, which is
+// the case where the switch decides a create: the create is refused, the change
+// is not.
 func TestChangeRequester_GuestSubmissionOffStillAllowed(t *testing.T) {
-	h, cleanup := newHarness(t)
+	h, cleanup := newHarnessCfg(t, 0, "", emailOn)
 	defer cleanup()
 	require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyGuestSubmissionEnabled, false))
 	tk := newStaffTicket(t, h)
 
+	createRes := h.postOnBehalf(t, "staff", map[string]any{"reporter_email": "walk-in-off@example.test", "guest_name": "Ada"})
+	createBody := readBody(t, createRes)
+	require.Equal(t, http.StatusBadRequest, createRes.StatusCode, createBody)
+	require.Contains(t, createBody, "guest_submission_required", "the create is refused by the switch")
+
 	got := decodeChanged(t, h.doSession(t, h.session(t, asStaff), http.MethodPut, requesterPath(tk.ID),
 		map[string]any{"reporter_email": "walk-in-off@example.test", "guest_name": "Ada"}))
+	require.Nil(t, got.ReporterUserID)
 	require.NotNil(t, got.GuestEmail)
 	require.Equal(t, "walk-in-off@example.test", *got.GuestEmail)
+	require.Equal(t, "Ada", got.GuestName)
 }
 
-// A typed address that has no account becomes a guest, and a copy whose
-// address the change makes the requester's is removed from the copies in the
-// same change.
+// A copy recipient who becomes the requester is removed from the copies in the
+// same change, whether the change names the account or types its address (which
+// belongs to that account, so it is that account).
 func TestChangeRequester_CopyOfNewRequesterIsRemoved(t *testing.T) {
-	h, cleanup := newHarness(t)
-	defer cleanup()
-	ctx := context.Background()
-	tk, acct, _ := convertedCCLink(t, h, "copy-new-requester@test.local")
-	require.Len(t, mustListCCs(t, h, tk), 1, "precondition: the copy is on the ticket")
-
-	decodeChanged(t, h.doSession(t, h.session(t, asAdmin), http.MethodPut, requesterPath(tk),
-		map[string]any{"reporter_user_id": acct.ID.String()}))
-
-	require.Empty(t, mustListCCs(t, h, tk), "the new requester is no longer a copy")
-	require.Equal(t, 1, requesterAudit(t, h, tk))
-	found := false
-	entries, err := h.auditStore.ListByEntity(ctx, "ticket", tk, 100, 0)
-	require.NoError(t, err)
-	for _, e := range entries {
-		if e.Action == "cc_removed" {
-			found = true
-		}
+	cases := map[string]func(acct user.User, addr string) map[string]any{
+		"picked id": func(acct user.User, _ string) map[string]any {
+			return map[string]any{"reporter_user_id": acct.ID.String()}
+		},
+		"typed address": func(_ user.User, addr string) map[string]any {
+			return map[string]any{"reporter_email": addr, "guest_name": "Copy"}
+		},
 	}
-	require.True(t, found, "the copy's removal is audited")
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			h, cleanup := newHarness(t)
+			defer cleanup()
+			ctx := context.Background()
+			const addr = "copy-new-requester@test.local"
+			tk, acct, _ := convertedCCLink(t, h, addr)
+			require.Len(t, mustListCCs(t, h, tk), 1, "precondition: the copy is on the ticket")
+
+			got := decodeChanged(t, h.doSession(t, h.session(t, asAdmin), http.MethodPut, requesterPath(tk),
+				body(acct, addr)))
+			require.NotNil(t, got.ReporterUserID)
+			require.Equal(t, acct.ID, *got.ReporterUserID)
+
+			require.Empty(t, mustListCCs(t, h, tk), "the new requester is no longer a copy")
+			require.Equal(t, 1, requesterAudit(t, h, tk))
+			entries, err := h.auditStore.ListByEntity(ctx, "ticket", tk, 100, 0)
+			require.NoError(t, err)
+			found := false
+			for _, e := range entries {
+				if e.Action == "cc_removed" {
+					found = true
+				}
+			}
+			require.True(t, found, "the copy's removal is audited")
+		})
+	}
 }
 
 func mustListCCs(t *testing.T, h *harness, id uuid.UUID) []ticket.CCRecord {
@@ -541,16 +582,131 @@ func mustListCCs(t *testing.T, h *harness, id uuid.UUID) []ticket.CCRecord {
 	return rows
 }
 
-// The change is in the ticket's audit feed: staff in reach and administrators
-// see the entry.
+// The change is in the ticket's audit feed. An administrator sees the diff, which
+// carries ids and kinds only, never an address or a name; staff in reach see the
+// entry, and by default no diff.
 func TestChangeRequester_AuditFeedShowsTheEntry(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	tk := newStaffTicket(t, h)
 	target := changeAccount(t, h, "active")
 	decodeChanged(t, h.doSession(t, h.session(t, asAdmin), http.MethodPut, requesterPath(tk.ID),
+		map[string]any{"reporter_email": "audit-guest@example.test", "guest_name": "Ada"}))
+	decodeChanged(t, h.doSession(t, h.session(t, asAdmin), http.MethodPut, requesterPath(tk.ID),
 		map[string]any{"reporter_user_id": target.String()}))
 
-	require.Contains(t, ticketAuditActions(t, h, h.session(t, asAdmin), tk.ID), ticket.AuditActionRequesterChanged)
-	require.Contains(t, ticketAuditActions(t, h, h.session(t, asStaff), tk.ID), ticket.AuditActionRequesterChanged)
+	var adminEntries []auditEntryView
+	require.NoError(t, json.NewDecoder(h.doSession(t, h.session(t, asAdmin), http.MethodGet,
+		fmt.Sprintf("/api/v1/tickets/%s/audit", tk.ID), nil).Body).Decode(&adminEntries))
+	changes := requesterChanges(adminEntries)
+	require.Len(t, changes, 2)
+	require.Equal(t, "Admin", changes[1].ActorName)
+	require.Equal(t, []string{"reporter_user_id", "requester_kind"}, sortedKeys(changes[1].After))
+	require.Equal(t, "account", changes[1].After["requester_kind"])
+	require.Equal(t, "guest", changes[1].Before["requester_kind"], "the second change is from the guest")
+	require.Equal(t, []string{"reporter_user_id", "requester_kind"}, sortedKeys(changes[0].Before))
+	require.Equal(t, h.userID.String(), changes[0].Before["reporter_user_id"], "the requester is an id in the diff, so the default mask has no name to show")
+	require.NotContains(t, fmt.Sprint(changes), "audit-guest@example.test", "no address in the feed")
+	require.NotContains(t, fmt.Sprint(changes), "Ada", "no name in the feed")
+
+	var staffEntries []auditEntryView
+	require.NoError(t, json.NewDecoder(h.doSession(t, h.session(t, asStaff), http.MethodGet,
+		fmt.Sprintf("/api/v1/tickets/%s/audit", tk.ID), nil).Body).Decode(&staffEntries))
+	staffChanges := requesterChanges(staffEntries)
+	require.Len(t, staffChanges, 2, "staff in reach see the entries")
+	require.Nil(t, staffChanges[1].After, "by default staff see no diff")
+}
+
+type auditEntryView struct {
+	Action    string         `json:"action"`
+	ActorName string         `json:"actor_name"`
+	Before    map[string]any `json:"before"`
+	After     map[string]any `json:"after"`
+}
+
+func requesterChanges(es []auditEntryView) []auditEntryView {
+	var out []auditEntryView
+	for _, e := range es {
+		if e.Action == ticket.AuditActionRequesterChanged {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func sortedKeys(m map[string]any) []string {
+	var ks []string
+	for k := range m {
+		ks = append(ks, k)
+	}
+	sort.Strings(ks)
+	return ks
+}
+
+// Old requester loses the ticket on the next request; the new one gains it.
+func TestChangeRequester_OldRequesterLosesNewGains(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	tk := newStaffTicket(t, h)
+	newOwner := changeAccount(t, h, "active")
+	oldSess := h.session(t, asReporter)
+	path := "/api/v1/tickets/" + tk.ID.String()
+	require.Equal(t, http.StatusOK, status(t, h.doSession(t, oldSess, http.MethodGet, path, nil)), "precondition")
+
+	decodeChanged(t, h.doSession(t, h.session(t, asStaff), http.MethodPut, requesterPath(tk.ID),
+		map[string]any{"reporter_user_id": newOwner.String()}))
+
+	require.Equal(t, http.StatusNotFound, status(t, h.doSession(t, oldSess, http.MethodGet, path, nil)), "the old requester loses it")
+	newSess := h.sessionCookieFor(t, auth.SessionData{UserID: newOwner, Role: user.RoleUser, MFAPassed: true})
+	require.Equal(t, http.StatusOK, status(t, h.doSession(t, newSess, http.MethodGet, path, nil)), "the new requester gains it")
+}
+
+// A scoped staff member who moves a ticket they hold only as its requester off
+// themselves is answered 200 for that change, and 404 on the next request.
+func TestChangeRequester_ScopedStaffMovingItOffThemselvesLosesIt(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	enableScope(t, h)
+	tk := ticketFor(t, h, "Reported by me", h.staffID)
+	staff := h.session(t, asStaff)
+	path := "/api/v1/tickets/" + tk.ID.String()
+	require.Equal(t, http.StatusOK, status(t, h.doSession(t, staff, http.MethodGet, path, nil)), "precondition: in reach as requester")
+	target := changeAccount(t, h, "active")
+
+	decodeChanged(t, h.doSession(t, staff, http.MethodPut, requesterPath(tk.ID),
+		map[string]any{"reporter_user_id": target.String()}))
+	require.Equal(t, http.StatusNotFound, status(t, h.doSession(t, staff, http.MethodGet, path, nil)))
+}
+
+// No self-exemption on a change: an OAuth client that names its own service user
+// is refused as an ineligible account, and the service user's own address, typed,
+// is a guest like any other address.
+func TestChangeRequester_NoSelfExemption(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	resp := h.createCredential(t, "/api/v1/admin/oauth-clients", map[string]any{"name": "self-naming", "scopes": []string{"tickets:write"}})
+	require.Equal(t, http.StatusCreated, resp.StatusCode)
+	var client struct {
+		ClientID     string    `json:"client_id"`
+		ClientSecret string    `json:"client_secret"`
+		UserID       uuid.UUID `json:"user_id"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&client))
+	bearer := h.oauthToken(t, client.ClientID, client.ClientSecret)
+	tk := newStaffTicket(t, h)
+	path := requesterPath(tk.ID)
+
+	res := bearerPut(t, h, bearer, http.MethodPut, path, map[string]any{"reporter_user_id": client.UserID.String()})
+	code, msg := errorOf(t, res)
+	require.Equal(t, http.StatusBadRequest, res.StatusCode)
+	require.Equal(t, "bad_request", code)
+	require.Equal(t, "reporter_user_id is not an account a ticket can be filed for", msg)
+
+	var email string
+	require.NoError(t, h.tx.QueryRow(`SELECT email FROM users WHERE id = $1`, client.UserID).Scan(&email))
+	got := decodeChanged(t, bearerPut(t, h, bearer, http.MethodPut, path,
+		map[string]any{"reporter_email": email, "guest_name": "Bot"}))
+	require.Nil(t, got.ReporterUserID, "the service user's own address is no account the picker offers")
+	require.NotNil(t, got.GuestEmail)
+	require.Equal(t, strings.ToLower(email), *got.GuestEmail)
 }
