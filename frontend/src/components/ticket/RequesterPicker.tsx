@@ -6,15 +6,20 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
+// purpose: 'change' is the control that changes an existing ticket's requester
+// (#857). Only the words differ: the ids and the radio group are the same.
 export function RequesterPicker({
   value,
   onChange,
   disabled,
+  purpose = 'file',
 }: {
   value: Requester
   onChange: (r: Requester) => void
   disabled?: boolean
+  purpose?: 'file' | 'change'
 }) {
+  const changing = purpose === 'change'
   const [search, setSearch] = useState('')
   const [debounced, setDebounced] = useState('')
   useEffect(() => {
@@ -41,7 +46,7 @@ export function RequesterPicker({
     <fieldset className="space-y-3">
       <legend className="text-sm font-medium text-fg-soft">Requester</legend>
       <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-fg-soft">
-        <label className="flex items-center gap-1.5">
+        <label className="flex items-center gap-1.5 pointer-coarse:min-h-11">
           <input
             type="radio"
             name="requester-mode"
@@ -51,7 +56,7 @@ export function RequesterPicker({
           />
           Me
         </label>
-        <label className="flex items-center gap-1.5">
+        <label className="flex items-center gap-1.5 pointer-coarse:min-h-11">
           <input
             type="radio"
             name="requester-mode"
@@ -61,7 +66,7 @@ export function RequesterPicker({
           />
           Another user
         </label>
-        <label className="flex items-center gap-1.5">
+        <label className="flex items-center gap-1.5 pointer-coarse:min-h-11">
           <input
             type="radio"
             name="requester-mode"
@@ -75,7 +80,8 @@ export function RequesterPicker({
 
       {value.mode === 'user' && value.picked && (
         <p className="text-sm text-fg-soft wrap-anywhere">
-          Filing for <strong>{value.picked.display_name}</strong> ({value.picked.email}){' '}
+          {changing ? 'New requester: ' : 'Filing for '}
+          <strong>{value.picked.display_name}</strong> ({value.picked.email}){' '}
           <Button
             type="button"
             variant="outline"
@@ -162,10 +168,19 @@ export function RequesterPicker({
             </div>
           </div>
           <p className="text-sm text-fg-faint">
-            If this address has an account the ticket is filed for that account, and the name and
-            phone are not used. Otherwise it is filed as a guest ticket, and they are emailed a link
-            to follow it. While email is not set up no link is mailed, and they cannot open the
-            ticket themselves until email is set up and guest submission is on.
+            {changing ? (
+              <>
+                If this address has an account, the ticket moves to that account and the name and
+                phone are not used. Otherwise it becomes a guest ticket for this address.
+              </>
+            ) : (
+              <>
+                If this address has an account the ticket is filed for that account, and the name and
+                    Otherwise it is filed as a guest ticket, and they are emailed a link
+                to follow it. While email is not set up no link is mailed, and they cannot open the
+                ticket themselves until email is set up and guest submission is on.
+              </>
+            )}
           </p>
         </div>
       )}

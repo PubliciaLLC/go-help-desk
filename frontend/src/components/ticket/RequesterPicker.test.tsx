@@ -12,11 +12,12 @@ import { ME, type Requester } from './requester'
 
 const ADA = { id: 'u-ada', display_name: 'Ada Lovelace', email: 'ada@example.com' }
 
-function Harness({ onChange }: { onChange?: (r: Requester) => void }) {
+function Harness({ onChange, purpose }: { onChange?: (r: Requester) => void; purpose?: 'file' | 'change' }) {
   const [value, setValue] = useState<Requester>(ME)
   return (
     <RequesterPicker
       value={value}
+      purpose={purpose}
       onChange={(r) => {
         setValue(r)
         onChange?.(r)
@@ -100,5 +101,40 @@ describe('RequesterPicker', () => {
 
     await user.type(screen.getByLabelText('Search users'), 'a')
     await waitFor(() => expect(lookup).toHaveBeenCalledWith('\u{1F600}a'))
+  })
+
+  // #857: the same control changes an existing ticket's requester. Only the
+  // words change; the ids and the radio group stay as the page expects them.
+  it('says "New requester" for a picked user when purpose is change', async () => {
+    const user = userEvent.setup()
+    renderWithQuery(<Harness purpose="change" />)
+
+    await user.click(screen.getByRole('radio', { name: 'Another user' }))
+    await user.type(screen.getByLabelText('Search users'), 'ada')
+    await user.click(await screen.findByRole('button', { name: /ada lovelace/i }))
+
+    expect(screen.getByText(/New requester:/).textContent).toContain('Ada Lovelace')
+    expect(screen.getByText(/New requester:/).textContent).toContain('ada@example.com')
+    expect(screen.queryByText(/Filing for/)).toBeNull()
+  })
+
+  it('says what an address does when purpose is change, and keeps the filing wording by default', async () => {
+    const user = userEvent.setup()
+    const { unmount } = renderWithQuery(<Harness purpose="change" />)
+    await user.click(screen.getByRole('radio', { name: 'Email address' }))
+    expect(screen.getByText(/If this address has an account, the ticket moves to that account/)).toBeTruthy()
+    expect(screen.getByText(/it becomes a guest ticket for this address/)).toBeTruthy()
+    unmount()
+
+    renderWithQuery(<Harness />)
+    await user.click(screen.getByRole('radio', { name: 'Email address' }))
+    expect(screen.getByText(/the ticket is filed for that account/)).toBeTruthy()
+  })
+
+  it('keeps the radios at 44px on a touch screen', () => {
+    renderWithQuery(<Harness purpose="change" />)
+    for (const name of ['Me', 'Another user', 'Email address']) {
+      expect(screen.getByRole('radio', { name }).closest('label')!.className).toContain('pointer-coarse:min-h-11')
+    }
   })
 })

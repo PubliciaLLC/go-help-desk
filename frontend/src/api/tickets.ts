@@ -154,6 +154,19 @@ export async function updateTicket(
   return res.data
 }
 
+// Who a ticket is for, after a change (#857): an account, or a guest address
+// with the name the guest is known by. The same field names as create.
+export type RequesterChange =
+  | { reporter_user_id: string }
+  | { reporter_email: string; guest_name: string; guest_phone?: string }
+
+// PUT /tickets/{id}/requester. Staff and administrators only; the server
+// answers the ticket as the caller may read it. Nobody is mailed.
+export async function changeRequester(id: string, body: RequesterChange): Promise<Ticket> {
+  const res = await api.put<Ticket>(`/tickets/${seg(id)}/requester`, body)
+  return res.data
+}
+
 export async function resolveTicket(id: string, notes?: string): Promise<Ticket> {
   const res = await api.post<Ticket>(`/tickets/${seg(id)}/resolve`, { notes })
   return res.data
