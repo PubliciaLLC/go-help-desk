@@ -1,0 +1,18 @@
+{
+  "users": [
+    {"id": "6f1c2a10-0000-4000-8000-000000000001", "email": "jane@t.test", "display_name": "Jane Doe", "role": "user", "disabled": false, "service_account": false},
+    {"id": "6f1c2a10-0000-4000-8000-000000000004", "email": "bob@t.test", "display_name": "Bob Smith", "role": "staff", "disabled": false, "service_account": false}
+  ],
+  "statuses": [
+    {"id": "5a000000-0000-4000-8000-000000000001", "name": "New", "active": true},
+    {"id": "5a000000-0000-4000-8000-000000000002", "name": "In Progress", "active": true},
+    {"id": "5a000000-0000-4000-8000-000000000003", "name": "Pending", "active": true},
+    {"id": "5a000000-0000-4000-8000-000000000004", "name": "Resolved", "active": true},
+    {"id": "5a000000-0000-4000-8000-000000000005", "name": "Closed", "active": true}
+  ],
+  "categories": [
+    {"id": "ca000000-0000-4000-8000-000000000002", "name": "Hardware", "active": true,
+     "types": [{"id": "ca000000-0000-4000-8000-000000000003", "name": "Printers", "active": true, "items": []}]},
+    {"id": "ca000000-0000-4000-8000-000000000004", "name": "Software", "active": true, "types": []}
+  ]
+}
