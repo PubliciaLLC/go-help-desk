@@ -134,7 +134,7 @@ sequenceDiagram
 
 Caption: an add of another person's follow, in the order the handler and the domain run it. The eligibility and visibility checks run before the transaction, so a change in between can leave somebody out of scope on the list; a follow row grants no access, and the send-time check runs again. (src: backend/internal/server/handler_followers.go#Server.handleAddFollower) (src: backend/internal/domain/ticket/followers.go#Service.setFollowing)
 
-**Changing the requester in the feed (#857).** A change of requester writes one `requester_changed` entry in the ticket's activity feed, with the actor and the time. The feed reads it as "Requester changed" with the old and the new requester under it. The diff holds ids and each side's kind (`account` or `guest`), never an address; names are shown through the requester mask, so a requester's name is hidden by default. Followers are not changed by it.
+**Changing the requester in the feed (#857).** A change of requester writes one `requester_changed` entry, with the actor and the time. The feed labels it "Requester changed" and says who made it. Under the label it shows the diff: the old and the new account id under `reporter_user_id`, and the kind (`account` or `guest`) under `requester_kind`, each shown as a name through the requester mask when a name is sent, so a requester's name is hidden by default. A change from one guest to another has no account id on either side and the same kind, so no key changes and the entry shows only its label. Staff without the change-history setting see the label and the actor, but no diff. Followers are not changed by it.
 
 ## Interfaces
 
