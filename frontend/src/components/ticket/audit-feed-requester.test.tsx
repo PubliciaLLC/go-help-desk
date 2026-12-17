@@ -39,12 +39,18 @@ describe('requester_changed in the activity feed', () => {
     expect(screen.getByText('Requester (name hidden)')).toBeTruthy()
   })
 
-  it('shows the ids as they are when the server sends no names for them', async () => {
-    serve({ ...ENTRY, after: { reporter_user_id: 'u-new', requester_kind: 'guest' } })
+  it('shows only the label for a guest-to-guest change: the kind does not change and no id is set', async () => {
+    // A guest has no account id, so both sides are null, and the kind is the
+    // same on each side. Nothing in the diff changes, so no diff is drawn.
+    serve({
+      ...ENTRY,
+      before: { reporter_user_id: null, requester_kind: 'guest' },
+      after: { reporter_user_id: null, requester_kind: 'guest' },
+    })
     renderWithQuery(<AuditFeed ticketId="t1" />)
 
     expect(await screen.findByText('Requester changed')).toBeTruthy()
-    expect(screen.getByText(/^: u-old → u-new$/)).toBeTruthy()
-    expect(screen.getByText(/^: account → guest$/)).toBeTruthy()
+    expect(screen.queryByText(/requester_kind/)).toBeNull()
+    expect(screen.queryByText(/reporter_user_id/)).toBeNull()
   })
 })

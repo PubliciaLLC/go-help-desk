@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { renderWithQuery } from '@/test/render'
 import { api } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
@@ -133,5 +134,41 @@ describe('changing the requester from the ticket page (#857)', () => {
 
     await screen.findByText('Printer is on fire')
     expect(screen.queryByRole('button', { name: 'Change requester' })).toBeNull()
+  })
+
+  // A scoped staff member who reported the ticket moves the requester off
+  // themselves: the read after the change answers 404. The page says so, instead
+  // of "Ticket not found.", and the message takes focus.
+  it('says the ticket can no longer be opened after a change that moved it off the caller', async () => {
+    signIn('staff')
+    let gone = false
+    vi.spyOn(api, 'get').mockImplementation(((url: string) => {
+      if (url === `/tickets/${TICKET_ID}`) {
+        return gone
+          ? Promise.reject({ isAxiosError: true, response: { status: 404, data: { error: { code: 'not_found', message: 'not found' } } } })
+          : Promise.resolve({ data: ticket({ requester: { name: 'Sam Staff', email: 'someone@example.com' } }) })
+      }
+      if (url === '/statuses') return Promise.resolve({ data: STATUSES })
+      if (url === '/site') return Promise.resolve({ data: {} })
+      return Promise.resolve({ data: [] })
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    }) as any)
+    vi.spyOn(api, 'put').mockImplementation((() => {
+      gone = true
+      return Promise.resolve({ data: ticket({}) })
+    }) as never)
+    const user = userEvent.setup()
+    renderWithQuery(<TicketDetailPage />)
+
+    await user.click(await screen.findByRole('button', { name: 'Change requester' }))
+    const dialog = screen.getByRole('dialog', { name: 'Change requester' })
+    await user.click(within(dialog).getByRole('radio', { name: 'Me' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Change requester' }))
+
+    const notice = await screen.findByText('The requester was changed. You can no longer open this ticket.')
+    expect(notice.getAttribute('role')).toBe('status')
+    expect(screen.queryByText('Ticket not found.')).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(notice))
+    expect(screen.getByRole('link', { name: 'Back to the ticket list' }).getAttribute('href')).toBe('/tickets')
   })
 })
