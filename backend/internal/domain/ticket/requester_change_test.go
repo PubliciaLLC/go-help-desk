@@ -422,3 +422,97 @@ func sortedKeys(m map[string]any) []string {
 	sort.Strings(keys)
 	return keys
 }
+
+// A copy that a concurrent merge already removed is the outcome the change
+// wants, not a failure: the change goes on, and no entry is written for a row
+// this change did not delete.
+func TestChangeRequester_CopyAlreadyGoneIsNotAnError(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	target := uuid.New()
+	seeded := seedRequesterTicket(h, accountReq(uuid.New()), h.newStatus.ID)
+
+	gone := ticket.CCRecord{ID: uuid.New(), TicketID: seeded.ID, Email: "gone@example.test",
+		UserID: uuid.NullUUID{UUID: target, Valid: true}, AddedBy: "requester"}
+	other := ticket.CCRecord{ID: uuid.New(), TicketID: seeded.ID, Email: "cc@example.test", AddedBy: "requester"}
+	h.store.ccs[seeded.ID] = []ticket.CCRecord{gone, other}
+	h.store.vanishedCCs = map[uuid.UUID]bool{gone.ID: true}
+
+	got, err := h.svc.ChangeRequester(ctx, seeded.ID, accountReq(target), changerActor())
+	require.NoError(t, err, "a copy already gone must not roll the change back")
+	require.NotNil(t, got.ReporterUserID)
+	require.Equal(t, target, *got.ReporterUserID)
+
+	stored, err := h.store.GetByID(ctx, seeded.ID)
+	require.NoError(t, err)
+	require.Equal(t, target, *stored.ReporterUserID, "the requester is changed")
+
+	var actions []string
+	for _, e := range h.auditStore.entries {
+		actions = append(actions, e.Action)
+	}
+	require.Equal(t, []string{"requester_changed"}, actions, "no entry for a row this change did not delete")
+}
+
+// A guest target's address matches an email-only copy, and that copy goes.
+func TestChangeRequester_GuestAddressRemovesMatchingEmailOnlyCopy(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	seeded := seedRequesterTicket(h, accountReq(uuid.New()), h.newStatus.ID)
+	match := ticket.CCRecord{ID: uuid.New(), TicketID: seeded.ID, Email: "BO@example.test", AddedBy: "requester"}
+	keep := ticket.CCRecord{ID: uuid.New(), TicketID: seeded.ID, Email: "cc@example.test", AddedBy: "requester"}
+	h.store.ccs[seeded.ID] = []ticket.CCRecord{match, keep}
+
+	_, err := h.svc.ChangeRequester(ctx, seeded.ID, guestReq("bo@example.test", "Bo", ""), changerActor())
+	require.NoError(t, err)
+
+	left, err := h.store.ListCCs(ctx, seeded.ID)
+	require.NoError(t, err)
+	require.Len(t, left, 1)
+	require.Equal(t, keep.ID, left[0].ID)
+	require.Equal(t, "cc_removed", h.auditStore.entries[1].Action)
+}
+
+// When a step after the requester row is written fails, the whole change is
+// undone: the requester, the guest links and the copies are as they were, and
+// nothing is audited.
+func TestChangeRequester_LaterFailureRollsEverythingBack(t *testing.T) {
+	cases := []struct {
+		name   string
+		inject func(h *harness)
+	}{
+		{"the copy's audit write fails", func(h *harness) { h.auditStore.failOnCall = 2 }},
+		{"the copy's deletion fails", func(h *harness) { h.store.errDeleteCC = errStoreDown }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			ctx := context.Background()
+			target := uuid.New()
+			h.svc.SetUserEmailLookup(func(context.Context, uuid.UUID) (string, error) { return "bo@example.test", nil })
+			seeded := seedRequesterTicket(h, guestReq("old@example.test", "Old", ""), h.newStatus.ID)
+			require.NoError(t, h.store.CreateGuestToken(ctx, uuid.New(), seeded.ID, "old-link", time.Now().Add(time.Hour)))
+			byID := ticket.CCRecord{ID: uuid.New(), TicketID: seeded.ID, Email: "x@example.test",
+				UserID: uuid.NullUUID{UUID: target, Valid: true}, AddedBy: "requester"}
+			byAddress := ticket.CCRecord{ID: uuid.New(), TicketID: seeded.ID, Email: "bo@example.test", AddedBy: "requester"}
+			h.store.ccs[seeded.ID] = []ticket.CCRecord{byID, byAddress}
+			tc.inject(h)
+
+			_, err := h.svc.ChangeRequester(ctx, seeded.ID, accountReq(target), changerActor())
+			require.Error(t, err)
+
+			stored, err := h.store.GetByID(ctx, seeded.ID)
+			require.NoError(t, err)
+			require.Nil(t, stored.ReporterUserID, "the requester is still the guest")
+			require.NotNil(t, stored.GuestEmail)
+			require.Equal(t, "old@example.test", *stored.GuestEmail)
+			require.Equal(t, 0, h.store.requesterWrites, "the requester write is undone")
+			require.Equal(t, 1, guestLinks(h.store, seeded.ID), "the guest's link is still there")
+			cs, err := h.store.ListCCs(ctx, seeded.ID)
+			require.NoError(t, err)
+			require.Len(t, cs, 2, "no copy was removed")
+			require.Empty(t, h.auditStore.entries)
+			require.Equal(t, 1, h.atomic.rollbacks)
+		})
+	}
+}

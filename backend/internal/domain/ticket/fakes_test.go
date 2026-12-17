@@ -67,6 +67,10 @@ type fakeStore struct {
 	// requesterWrites counts UpdateRequester calls, so a test can see a no-op
 	// wrote nothing.
 	requesterWrites int
+	// vanishedCCs are copy rows DeleteCC reports already gone, as a concurrent
+	// merge leaves them; errDeleteCC makes DeleteCC fail.
+	vanishedCCs map[uuid.UUID]bool
+	errDeleteCC error
 
 	tickets map[uuid.UUID]ticket.Ticket
 	// attachments are the rows GetAttachmentByID finds.
@@ -234,6 +238,12 @@ func (f *fakeStore) CountCCs(_ context.Context, ticketID uuid.UUID) (int, error)
 }
 
 func (f *fakeStore) DeleteCC(_ context.Context, ticketID, ccID uuid.UUID) (bool, error) {
+	if f.errDeleteCC != nil {
+		return false, f.errDeleteCC
+	}
+	if f.vanishedCCs[ccID] {
+		return false, nil
+	}
 	rows := f.ccs[ticketID]
 	for i, r := range rows {
 		if r.ID == ccID {
@@ -993,6 +1003,11 @@ func (a *fakeAtomic) attempt(ctx context.Context, fn func(ticket.Store, audit.St
 	for k, v := range a.store.ccs {
 		ccs[k] = append([]ticket.CCRecord(nil), v...)
 	}
+	guestTokens := make(map[string]guestTokenRow, len(a.store.guestTokens))
+	for k, v := range a.store.guestTokens {
+		guestTokens[k] = v
+	}
+	requesterWrites := a.store.requesterWrites
 	optOuts := make(map[uuid.UUID]map[string]bool, len(a.store.optOuts))
 	for k, v := range a.store.optOuts {
 		optOuts[k] = map[string]bool{}
@@ -1017,6 +1032,8 @@ func (a *fakeAtomic) attempt(ctx context.Context, fn func(ticket.Store, audit.St
 		a.store.links = links
 		a.store.ccs = ccs
 		a.store.optOuts = optOuts
+		a.store.guestTokens = guestTokens
+		a.store.requesterWrites = requesterWrites
 		a.store.creates, a.store.updates, a.store.replyCreates, a.store.historyCreates =
 			counters[0], counters[1], counters[2], counters[3]
 		a.rollbacks++

@@ -53,13 +53,13 @@ func (r Requester) validate() (Requester, error) {
 	}
 	name := strings.TrimSpace(r.GuestName)
 	if name == "" {
-		return Requester{}, fmt.Errorf("%w: guest name is required with a guest address", ErrValidation)
+		return Requester{}, fmt.Errorf("%w: guest_name is required with a guest address", ErrValidation)
 	}
-	if err := CheckFreeText("guest name", name); err != nil {
+	if err := CheckFreeText("guest_name", name); err != nil {
 		return Requester{}, err
 	}
 	phone := strings.TrimSpace(r.GuestPhone)
-	if err := CheckFreeText("guest phone", phone); err != nil {
+	if err := CheckFreeText("guest_phone", phone); err != nil {
 		return Requester{}, err
 	}
 	return Requester{GuestEmail: &email, GuestName: name, GuestPhone: phone}, nil
@@ -88,11 +88,22 @@ func (r Requester) kind() string {
 
 // ChangeRequester replaces who a ticket is for (#857). Staff and administrators
 // only: anyone else gets ErrForbidden, decided here so that a later caller
-// cannot forget it. Any status: it changes no status, sets no timestamp and
-// reopens nothing. One transaction holds the row, the guest links revoked for
-// an address that is no longer the requester's, the removal of a copy that is
-// now the requester, and their audit entries. It raises no event and mails
-// nobody. A change to the same requester writes nothing.
+// cannot forget it. Any status: it changes no status, writes no status
+// timestamp (updated_at is set) and reopens nothing. One transaction holds the
+// row, the guest links revoked for an address that is no longer the requester's,
+// the removal of a copy that is now the requester, and their audit entries. It
+// raises no event and mails nobody. A change to the same requester writes
+// nothing.
+//
+// The domain does not resolve an address to an account. A typed address that
+// belongs to an account must reach here as that account's id: the REST helper
+// resolveRequester does that in PR2, and the rule "an address that belongs to an
+// account moves the ticket to that account" is enforced there, not here.
+//
+// The caller supplies the actor, with its role and its reach to the ticket. The
+// domain checks only the role: a zero-value Actor counts as staff-side, by the
+// codebase convention (staffSide), so a caller must pass the real actor, and
+// the route must have checked that the actor can see the ticket.
 func (s *Service) ChangeRequester(ctx context.Context, ticketID uuid.UUID, to Requester, actor Actor) (Ticket, error) {
 	if !actor.staffSide() {
 		return Ticket{}, ErrForbidden
@@ -183,8 +194,14 @@ func (s *Service) dropCopiesOfRequester(ctx context.Context, st Store, au audit.
 			return fmt.Errorf("removing a copy that is now the requester: %w", err)
 		}
 		if !ok {
-			return fmt.Errorf("removing a copy that is now the requester: %w", ErrNotFound)
+			// Already gone: a concurrent merge removed this copy, which is the
+			// outcome wanted. No entry is written for a row this change did not
+			// delete.
+			continue
 		}
+		// RemoveCC records the row's holder and outside-scope flag when it can
+		// read them; this dedupe records the row alone, so a linked row's entry
+		// can carry fewer fields than RemoveCC's for the same row.
 		if err := s.auditCC(ctx, au, t, actor, AuditActionCCRemoved,
 			ccAuditFields(row, nil, false), map[string]any{"cc_removed_by": "staff"}); err != nil {
 			return err
