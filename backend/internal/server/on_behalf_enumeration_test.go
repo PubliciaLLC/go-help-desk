@@ -141,10 +141,10 @@ func TestOnBehalf_NoGuestNameIsRefusedAlikeForEveryAddress(t *testing.T) {
 	}
 }
 
-// With guest submission off an address with no account is refused, and the
-// refusal still costs a unit: 41 probes, the 41st is 429.
-func TestOnBehalf_GuestSubmissionOff_ProbesAreCappedAt40(t *testing.T) {
-	h, cleanup := newHarness(t)
+// With email on and guest submission off an address with no account is refused,
+// and the refusal still costs a unit: 41 probes, the 41st is 429.
+func TestOnBehalf_EmailOn_GuestSubmissionOff_ProbesAreCappedAt40(t *testing.T) {
+	h, cleanup := newHarnessCfg(t, 0, "", emailOn)
 	defer cleanup()
 	require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyGuestSubmissionEnabled, false))
 
@@ -153,21 +153,21 @@ func TestOnBehalf_GuestSubmissionOff_ProbesAreCappedAt40(t *testing.T) {
 			"reporter_email": fmt.Sprintf("probe-%d@example.test", i), "guest_name": "Ada"})
 		body := readBody(t, res)
 		require.Equal(t, http.StatusBadRequest, res.StatusCode, "probe %d: %s", i, body)
-		require.Contains(t, body, "guest submission")
+		require.Contains(t, body, "guest_submission_enabled")
 	}
 	res := h.postOnBehalf(t, "staff", map[string]any{"reporter_email": "probe-41@example.test", "guest_name": "Ada"})
 	require.Equal(t, http.StatusTooManyRequests, res.StatusCode, readBody(t, res))
 }
 
-func TestOnBehalf_MCP_GuestSubmissionOff_ProbesAreCappedAt40(t *testing.T) {
-	h, c, cleanup := newMCPHarness(t)
+func TestOnBehalf_MCP_EmailOn_GuestSubmissionOff_ProbesAreCappedAt40(t *testing.T) {
+	h, c, cleanup := newMCPHarnessCfg(t, emailOn)
 	defer cleanup()
 	require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyGuestSubmissionEnabled, false))
 
 	for i := 0; i < onBehalfMailBudget; i++ {
 		_, errText := mcpCreate(t, c, map[string]any{
 			"reporter_email": fmt.Sprintf("probe-%d@example.test", i), "guest_name": "Ada"}, h)
-		require.Contains(t, errText, "guest submission", "probe %d", i)
+		require.Contains(t, errText, "guest_submission_enabled", "probe %d", i)
 	}
 	_, errText := mcpCreate(t, c, map[string]any{"reporter_email": "probe-41@example.test", "guest_name": "Ada"}, h)
 	require.Contains(t, errText, "too many")

@@ -110,8 +110,8 @@ func TestOnBehalf_ByEmailDisabledFilesAsGuest(t *testing.T) {
 		require.Equal(t, http.StatusOK, read.StatusCode, "the link opens the ticket")
 	})
 
-	t.Run("guests off: 400, the stranger's words, nothing filed", func(t *testing.T) {
-		h, cleanup := newHarness(t)
+	t.Run("email on, guests off: 400, the stranger's words, nothing filed", func(t *testing.T) {
+		h, cleanup := newHarnessCfg(t, 0, "", emailOn)
 		defer cleanup()
 		require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyGuestSubmissionEnabled, false))
 		email := disabled(t, h)
