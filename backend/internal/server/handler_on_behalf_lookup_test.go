@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 )
 
 // H3.12, WP-D3: filing a ticket for somebody uses the requester picker's rule.
@@ -123,6 +125,36 @@ func TestOnBehalf_ByEmailDisabledFilesAsGuest(t *testing.T) {
 		stranger := h.postOnBehalf(t, "staff", map[string]any{"reporter_email": "stranger@example.test", "guest_name": "Ada"})
 		require.Equal(t, body, readBody(t, stranger), "a disabled account's address answers as an address with no account")
 		require.Equal(t, before, ticketCount(t, h))
+	})
+
+	t.Run("email off, guests off: filed as a guest, shaped as a stranger's (#858)", func(t *testing.T) {
+		h, cleanup := newHarness(t)
+		defer cleanup()
+		require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyGuestSubmissionEnabled, false))
+		email := disabled(t, h)
+
+		res := h.postOnBehalf(t, "staff", map[string]any{"reporter_email": email, "guest_name": "Ada"})
+		body := readBody(t, res)
+		require.Equal(t, http.StatusCreated, res.StatusCode, body)
+		stranger := h.postOnBehalf(t, "staff", map[string]any{"reporter_email": "stranger@example.test", "guest_name": "Ada"})
+		sBody := readBody(t, stranger)
+		require.Equal(t, http.StatusCreated, stranger.StatusCode, sBody)
+
+		var got onBehalfAnswer
+		require.NoError(t, json.Unmarshal([]byte(body), &got), body)
+		require.Nil(t, got.ReporterUserID, "no link to the disabled account")
+		require.NotNil(t, got.GuestEmail)
+		require.Equal(t, email, *got.GuestEmail)
+		require.Equal(t, []ticket.Warning{{Field: "reporter_email", Reason: "no_link_sent"}}, got.Warnings)
+		var sGot onBehalfAnswer
+		require.NoError(t, json.Unmarshal([]byte(sBody), &sGot), sBody)
+		require.Equal(t, []ticket.Warning{{Field: "reporter_email", Reason: "no_link_sent"}}, sGot.Warnings)
+		sKeys, gKeys := keysOfBody(t, []byte(sBody)), keysOfBody(t, []byte(body))
+		require.Len(t, gKeys, len(sKeys), "the same shape as a stranger's")
+		for k := range sKeys {
+			_, ok := gKeys[k]
+			require.True(t, ok, "key %s", k)
+		}
 	})
 
 	t.Run("a live account's address still files for the account", func(t *testing.T) {

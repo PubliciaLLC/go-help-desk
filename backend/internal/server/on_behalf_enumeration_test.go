@@ -54,11 +54,12 @@ func TestOnBehalf_REST_BadRequestAnswersTheSameForEveryAddress(t *testing.T) {
 	for _, guestOn := range []bool{true, false} {
 		for name, bad := range badBodies {
 			t.Run(fmt.Sprintf("%s/guest_submission=%v", name, guestOn), func(t *testing.T) {
-				h, cleanup := newHarness(t)
+				h, cleanup := newHarnessCfg(t, 0, "", emailOn)
 				defer cleanup()
 				require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyGuestSubmissionEnabled, guestOn))
 				account, stranger := twoAddresses()
-				// Fixed ids so the two bodies are the same request.
+				// Fixed ids so the two bodies are the same request. Email is on: the guest
+				// switch is read there (#858), so the guest_submission=false leg means something.
 				if bad["category_id"] == "RANDOM" {
 					bad = map[string]any{"category_id": uuid.NewString()}
 				}
@@ -83,7 +84,7 @@ func TestOnBehalf_MCP_BadRequestAnswersTheSameForEveryAddress(t *testing.T) {
 	for _, guestOn := range []bool{true, false} {
 		for name, bad := range badBodies {
 			t.Run(fmt.Sprintf("%s/guest_submission=%v", name, guestOn), func(t *testing.T) {
-				h, c, cleanup := newMCPHarness(t)
+				h, c, cleanup := newMCPHarnessCfg(t, emailOn)
 				defer cleanup()
 				require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyGuestSubmissionEnabled, guestOn))
 				account, stranger := twoAddresses()
@@ -111,7 +112,7 @@ func TestOnBehalf_MCP_BadRequestAnswersTheSameForEveryAddress(t *testing.T) {
 func TestOnBehalf_NoGuestNameIsRefusedAlikeForEveryAddress(t *testing.T) {
 	for _, guestOn := range []bool{true, false} {
 		t.Run(fmt.Sprintf("REST/guest_submission=%v", guestOn), func(t *testing.T) {
-			h, cleanup := newHarness(t)
+			h, cleanup := newHarnessCfg(t, 0, "", emailOn)
 			defer cleanup()
 			require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyGuestSubmissionEnabled, guestOn))
 			account, stranger := twoAddresses()
@@ -127,7 +128,7 @@ func TestOnBehalf_NoGuestNameIsRefusedAlikeForEveryAddress(t *testing.T) {
 			require.Equal(t, aBody, sBody)
 		})
 		t.Run(fmt.Sprintf("MCP/guest_submission=%v", guestOn), func(t *testing.T) {
-			h, c, cleanup := newMCPHarness(t)
+			h, c, cleanup := newMCPHarnessCfg(t, emailOn)
 			defer cleanup()
 			require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyGuestSubmissionEnabled, guestOn))
 			account, stranger := twoAddresses()

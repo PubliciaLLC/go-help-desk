@@ -562,3 +562,25 @@ func TestCreateTicket_OnBehalf_EmailOff_StillSpendsTheBudget(t *testing.T) {
 	require.Equal(t, http.StatusTooManyRequests, res.StatusCode, readBody(t, res))
 	require.NotEmpty(t, res.Header.Get("Retry-After"))
 }
+
+// #858: a replay answers the ticket the key made, and carries no warnings, the
+// no_link_sent notice included, as every replay does.
+func TestIdempotencyKey_ReplayOfANoLinkSentCreateHasNoWarnings(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyGuestSubmissionEnabled, false))
+	body := h.newTicketBody(map[string]any{"reporter_email": "nobody-keyed@example.test", "guest_name": "Ada"})
+
+	first := h.keyed(t, h.asKey(h.apiKey), http.MethodPost, idemCreatePath, []string{"k"}, body)
+	firstBody := readBody(t, first)
+	require.Equal(t, http.StatusCreated, first.StatusCode, firstBody)
+	_, has := keysOfBody(t, []byte(firstBody))["warnings"]
+	require.True(t, has, "the filing warns: %s", firstBody)
+
+	replay := h.keyed(t, h.asKey(h.apiKey), http.MethodPost, idemCreatePath, []string{"k"}, body)
+	replayBody := readBody(t, replay)
+	require.Equal(t, http.StatusCreated, replay.StatusCode, replayBody)
+	require.Equal(t, "true", replay.Header.Get(idemReplayed))
+	_, has = keysOfBody(t, []byte(replayBody))["warnings"]
+	require.False(t, has, "a replay carries no warnings: %s", replayBody)
+}
