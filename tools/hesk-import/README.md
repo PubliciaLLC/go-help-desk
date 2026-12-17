@@ -37,9 +37,10 @@ Archived HESK tickets also get `hesk-archived`.
 
 ## 1a. How each requester is filed
 
-GHD cannot change a ticket's requester after it is created, and a ticket filed for a customer with no
-account (`reporter_email`) counts against a limit of 40 tickets an hour. The importer therefore picks the
-path per ticket, from the GHD status the ticket maps to (see section 5):
+A ticket filed for a customer with no account (`reporter_email`) counts against a limit of 40 tickets an
+hour. On a GHD build that contains #857 (1.3.0-beta) the requester can be changed after the ticket is created
+(see below), but the importer does not rely on that. It picks the path per ticket, from the GHD status the
+ticket maps to (see section 5):
 
 | Requester | Target status | Path | Limit |
 |---|---|---|---|
@@ -50,6 +51,13 @@ path per ticket, from the GHD status the ticket maps to (see section 5):
 
 Use `--closed-requester guest` to send the closed no-account tickets down the guest path too. That makes
 the import slower and gives the customer a guest link to a closed ticket.
+
+Changing the requester afterwards (#857, GHD 1.3.0-beta and later). A closed ticket filed under the import
+account can be given its real requester later, one ticket at a time, from the ticket page (the Change button
+on the Requester line), or by script with `PUT /api/v1/tickets/{id}/requester`. The script must read the
+name and address from the `HESK-Requester: Name <email>` header line itself; the importer does not make this
+call. Nobody is emailed, and the change is audited. A typed address with no account still uses one of the
+40-an-hour guest units. This is still not practical by hand for 2,000 closed tickets; use a script for a backlog.
 
 Processing order: accounts first, then the closed and no-address tickets (oldest first), then the guest-path
 tickets with the newest last change first. The slow guest path therefore runs last and does not hold up the rest.

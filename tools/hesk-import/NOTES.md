@@ -153,6 +153,9 @@ Supersedes item 13 above where they differ. The guest-path count is now split by
   (c) guest-path tickets (open_guest and closed_guest), newest `lastchange` first. Group (c) is the only group sorted by
   `lastchange`. The brief said "within a group oldest-first" and also "newest lastchange first" for (c). (c) uses the
   explicit rule. The `--limit` count follows this order.
+- **After the import (#857).** On GHD 1.3.0-beta the requester of a ticket can be changed (ticket page Change button, or
+  `PUT /api/v1/tickets/{id}/requester`, audited, no email). The policy above does not depend on it, and the importer does
+  not make that call. A closed no-account ticket filed under HESK Import can be re-pointed one at a time; a backlog needs a script.
 - **Counts and hours.** The dry run and the real run print the account, closed-under-importer and open-guest counts.
   The hours estimate covers the open-guest group only, at 40 per hour, as the brief asked. With
   `--closed-requester guest` a separate line gives the closed guest count and its hours, and those hours are not in the
