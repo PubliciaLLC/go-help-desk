@@ -130,6 +130,7 @@
       <li><a href="#ticket-search">Filters and sorting</a></li>
       <li><a href="#reply-search">Reply search</a></li>
       <li><a href="#on-behalf">Filing for a requester</a></li>
+      <li><a href="#change-requester">Changing a ticket's requester</a></li>
       <li><a href="#source-channel">How a ticket arrived</a></li>
       <li><a href="#mcp-limits">MCP size limit and sessions</a></li>
       <li><a href="#one-set-of-rules">One set of rules</a></li>
@@ -298,6 +299,7 @@
     <tr><td>Ticket list filters, sortable columns and a free-text requester filter; new scope <code>requester_search:read</code>; <code>reporter_id</code>, <code>requester</code> and <code>assignee_group_id</code> now combine</td><td>Everyone who uses the ticket list; scripts that call <code>GET /api/v1/tickets</code>; owners of API keys and OAuth clients that need requester search</td></tr>
     <tr><td>Search can include replies; the server builds the reply index in the background after the first start; an optional <code>prepare-reply-search</code> command for very large installs; the server refuses arguments it does not know</td><td>Everyone who searches; administrators of installs with many replies; anyone who passes arguments to the server</td></tr>
     <tr><td>Staff can file a ticket for a requester; MCP <code>create_ticket</code> now records the caller as the actor</td><td>Staff and administrators; MCP clients that file for others</td></tr>
+    <tr><td>Staff and administrators can change a ticket's requester (a <em>Change</em> button; <code>PUT /api/v1/tickets/{id}/requester</code>); nobody is emailed</td><td>Staff and administrators; scripts that file tickets for others</td></tr>
     <tr><td>Each ticket records how it arrived; existing tickets read <code>web</code>; <code>source_channel</code> sent to the API is refused with <code>400</code> (except <code>phone</code> from staff in a browser)</td><td>Staff and administrators; integrations that sent <code>source_channel</code>; anyone reporting on channels</td></tr>
     <tr><td>MCP requests over 1 MiB are refused; an SSE session is bound to the credential that opened it</td><td>MCP clients that send very large calls, or open a stream with one credential and post with another</td></tr>
     <tr><td>Any person can connect their own AI assistant with its own token (off after an upgrade, on for a new install); <code>/.well-known/</code> and <code>/oauth/</code> belong to the help desk; <code>OAUTH_RATE_LIMIT_PER_MINUTE</code>; <code>TRUSTED_PROXIES</code> now matters; migration 000076</td><td>Administrators; operators behind a reverse proxy, or who serve a file from <code>/.well-known/</code>; MCP users</td></tr>
@@ -391,6 +393,7 @@ It writes nothing and runs against the old database. The command needs the 1.3.0
   <li><strong>AI assistants for everyone.</strong> Any person can approve an AI assistant in the browser and give it its own token, on MCP only. It is off after an upgrade. <a href="#ai-connections">Details</a>, <a href="connect-ai-assistant.html">Connect an AI assistant</a></li>
   <li><strong>API keys for staff.</strong> Staff can create their own API keys when an administrator allows it, every new key expires, and keys are limited in what they can do. Several scripts break; read <a href="#api-keys">the details</a>.</li>
   <li><strong>File for a requester.</strong> Staff can file a ticket for an existing user or a typed address. <a href="#on-behalf">Details</a></li>
+  <li><strong>Change a ticket's requester.</strong> Staff and administrators can change who a ticket is for, in any status. Nobody is emailed. <a href="#change-requester">Details</a></li>
   <li><strong>Tickets record how they arrived.</strong> Web, API, MCP, guest form or phone. Staff see it on the ticket; requesters and guests do not. <a href="#source-channel">Details</a></li>
   <li><strong>Markdown in ticket text.</strong> A formatting editor, strict rendering, and old text left as plain text. <a href="#markdown">Details</a></li>
   <li><strong>Editable email wording.</strong> Administrators edit all 27 emails, with an optional HTML part, and a shared header and footer under <strong>Admin → System → Email → Templates</strong>, with a check as they type and a test send. <a href="#email-templates">Details</a></li>
@@ -1625,12 +1628,24 @@ SELECT pg_reload_conf();</code></pre>
 <img src="../screenshots/34-staff-new-ticket-on-behalf.png" width="2880" height="2304" alt="The New ticket page as a staff member sees it when filing for someone else: Requester set to Another user (Casey Nguyen), a How did this reach you? choice with Phone call selected, then subject, a description editor, category, type, priority, copy recipients and attachments" loading="lazy" style="width:100%;height:auto;border:1px solid var(--border);border-radius:8px;" />
 <p style="margin:0.4rem 0 1.25rem;font-size:0.85rem;color:var(--muted);">Filing for someone else: the Requester choice, and How did this reach you? with Phone call selected.</p>
 <ul>
-  <li><strong>A typed address</strong> is filed like a guest ticket, and the person is emailed the link to read and reply. It needs a name with every address (<code>400</code> without one), whether or not it has an account, so a refusal says nothing about the address; a phone number is optional. It is refused with <code>400</code> while guest submission is off and the address has no account, because the link would not open. If the address belongs to an account, the ticket is filed for that account.</li>
+  <li><strong>A typed address</strong> is filed like a guest ticket, and the person is emailed the link to read and reply. It needs a name with every address (<code>400</code> without one), whether or not it has an account, so a refusal says nothing about the address; a phone number is optional. While email is on, it is refused with <code>400</code> while guest submission is off and the address has no account, because the link would not open. While email is off the guest submission switch is not read: no link is mailed, so the ticket is filed and the <code>201</code> carries a <code>no_link_sent</code> warning, and the person can reach it only once email is on and guest submission is on. If the address belongs to an account, the ticket is filed for that account.</li>
   <li><strong>40 uses of <code>reporter_email</code> an hour per staff member</strong>, then <code>429 rate_limited</code> with <code>Retry-After</code>. Every typed address that passes validation counts, account or not, and the guest-submission-off refusal counts too; a request refused by validation spends nothing, and a count, once taken, is never given back. Picking a user by <code>reporter_user_id</code> does not count. The count is kept in the database, so a restart does not reset it and every server instance shares it. It is not configurable.</li>
   <li><strong>An existing user who is filed for is emailed</strong> the usual "We have received your ticket" message, once per address. Filing for yourself sends nothing, as before.</li>
   <li>The staff member is the actor in the ticket's history and audit entry. <strong>MCP <code>create_ticket</code> with <code>reporter_user_id</code> now does the same</strong>: it used to record the reporter as the actor, and it now emails the user as the REST API does. MCP <code>create_ticket</code> also takes <code>reporter_email</code>, <code>guest_name</code> (always required with the address) and <code>guest_phone</code>, by the same code as REST, sharing the same 40-an-hour budget per staff member.</li>
   <li><strong>Staff see a Requester line</strong> (name and email) on every ticket page, and <code>GET /api/v1/tickets/{id}</code> carries <code>requester</code> for staff and administrators only.</li>
   <li><code>GET /api/v1/users/lookup?q=</code> feeds the picker: staff and administrators in a signed-in session only (the API key of a staff member or administrator, or a staff OAuth client, gets <code>403 session_required</code>, and a requester's OAuth client <code>403 forbidden</code>; see the breaking changes under API keys), at most ten results, <code>400</code> for fewer than two characters, and no disabled, deleted or service accounts.</li>
+</ul>
+
+<h2 id="change-requester">Staff can change a ticket's requester</h2>
+
+<p><strong>Who notices:</strong> staff and administrators. This is new, and nothing existing changes.</p>
+
+<p>On the ticket page, the <strong>Requester</strong> line of a staff member or administrator has a <em>Change</em> button. It opens a dialog to pick the new requester: <em>Me</em>, <em>Another user</em> or <em>Email address</em>. The same change is <code>PUT /api/v1/tickets/{id}/requester</code>, by session, API key or OAuth client with <code>tickets:write</code>. See <a href="tickets.html#tickets-requester">Changing the requester</a> and <a href="api.html#api-change-requester">the API guide</a>.</p>
+<ul>
+  <li><strong>Nobody is emailed</strong> and no webhook event is raised. To tell the new requester, post a public reply with <em>Notify customer</em> on.</li>
+  <li><strong>Any status.</strong> A Resolved or Closed ticket can be changed too. The change does not reopen it or touch its status or history.</li>
+  <li><strong>It is audited</strong> as <code>requester_changed</code>. A requester or a copy recipient who calls the route is refused with <code>403</code>.</li>
+  <li>A typed address uses one of the same <strong>40 an hour</strong> per staff member as filing for someone else; picking an account uses none.</li>
 </ul>
 
 <h2 id="source-channel">Tickets record how they arrived, and existing ones read <code>web</code></h2>
@@ -1639,7 +1654,7 @@ SELECT pg_reload_conf();</code></pre>
 
 <p>1.3.0 records how each ticket arrived: <code>web</code>, <code>api</code>, <code>mcp</code>, <code>guest</code> or <code>phone</code>. <strong>Tickets that exist when you upgrade are all marked <code>web</code></strong>, because the channel was not recorded before and cannot be worked out afterwards. A ticket an integration opened over REST or MCP, or a guest submitted, reads <code>web</code> too. Use the upgrade date as the start of any report by channel.</p>
 
-<img src="../screenshots/35-ticket-via-phone.png" alt="The top of a ticket page: the tracking number, the opened date and the words via phone, the subject, the requester Casey Nguyen with an email address, and New and medium badges" width="1106" height="276" loading="lazy" style="width:100%;height:auto;max-width:553px;border:1px solid var(--border);border-radius:8px;" />
+<img src="../screenshots/35-ticket-via-phone.png" alt="The top of a ticket page: the tracking number, the opened date and the words via phone, the subject, the requester Casey Nguyen with an email address and a Change button, and New and medium badges" width="1106" height="292" loading="lazy" style="width:100%;height:auto;max-width:553px;border:1px solid var(--border);border-radius:8px;" />
 <p style="margin:0.4rem 0 1.25rem;font-size:0.85rem;color:var(--muted);">A ticket filed as a phone call shows via phone beside its opened date.</p>
 <ul>
   <li><strong>The server decides the channel; a caller cannot set it.</strong> <code>POST /api/v1/tickets</code> with an API key or OAuth client is <code>api</code>; the same call in a browser session is <code>web</code>; MCP is <code>mcp</code>; the guest form is <code>guest</code>. A follow-up records how the follow-up itself was made, not how the original arrived: a follow-up made in the web app of a phone ticket is <code>web</code>, and one made with an API key is <code>api</code>.</li>

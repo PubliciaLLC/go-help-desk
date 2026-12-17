@@ -220,6 +220,14 @@ docker compose -f docker-compose.yml \
 
       <div class="feature-card">
         <div class="feature-icon">
+          <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+        </div>
+        <h3>Change a ticket's requester</h3>
+        <p>Staff and administrators can change who a ticket is for, in any status, with the <em>Change</em> button on the Requester line of the ticket page, or with <code>PUT /api/v1/tickets/{id}/requester</code>. Nobody is emailed; to tell the new requester, post a public reply with Notify customer on. <a href="docs/tickets.html#tickets-requester">Changing the requester →</a> <a href="docs/api.html#api-change-requester">API →</a></p>
+      </div>
+
+      <div class="feature-card">
+        <div class="feature-icon">
           <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
         </div>
         <h3>Works on a phone</h3>
