@@ -332,6 +332,10 @@ func (s *Server) handleCreateTicket(w http.ResponseWriter, r *http.Request) {
 // addresses that have no account in an hour (#444).
 const onBehalfMailPerHour = 40
 
+// onBehalfGuestSubmissionOff is the refusal of a typed address with no account
+// while email is on and guest submission is off (#424, #858). It names the setting.
+const onBehalfGuestSubmissionOff = "reporter_email has no account, and guest_submission_enabled is off, so the link mailed to it would not open the ticket: turn guest submission on, or file the ticket for an account"
+
 // OnBehalfError is a refusal to file a ticket for someone, with the answer REST
 // gives it. MCP reads only the message (Refusal).
 type OnBehalfError struct {
@@ -362,13 +366,14 @@ func (e *OnBehalfError) Refusal() string { return e.Message }
 // account; any other, an address whose account the picker would not offer
 // among them, is filed exactly like a guest ticket (the guest creation path, so
 // the same address rules and the same link by email), which is a dead end while
-// guest submission is off, so it is refused then (#424). A name (guest_name) is
-// required for every typed address, an account's included.
+// email is on and guest submission is off, so it is refused then (#424); with
+// email off no link is sent whatever the switch says, so it is filed (#858). A
+// name (guest_name) is required for every typed address, an account's included.
 //
 // Every typed address that passes validation takes one of the caller's
 // onBehalfMailPerHour units an hour before it is resolved, then a 429 refusal
 // (see Server.onBehalfMailLimiter). A unit is NEVER given back once taken, not
-// when the guest-submission refusal follows and not when Create fails: a
+// when the guest-submission refusal follows (email on) and not when Create fails: a
 // refund after the address is known makes a miss free whenever a failure can
 // be provoked for one kind of address only (a NUL in guest_name was one). A
 // genuine database error costs one of 40, which is fine. Refusals before the
@@ -453,13 +458,19 @@ func (s *Server) ResolveOnBehalf(ctx context.Context, actorID uuid.UUID, in *tic
 			in.FiledBy = nil
 			return nil
 		}
-		sw, err := s.adminSvc.ReadGuestSwitches(ctx)
-		if err != nil {
-			return fmt.Errorf("reading the guest switches for a filing on someone's behalf: %w", err)
-		}
-		if !sw.Submission {
-			return &OnBehalfError{Status: http.StatusBadRequest, Code: "bad_request",
-				Message: "reporter_email has no account, and guest submission is off, so the link to the ticket could not be used"}
+		// The guest link is what a guest ticket needs guest submission for
+		// (#424): it answers 404 while the switch is off. With email off no link
+		// is mailed at all, whatever the switch says, so the switch decides
+		// nothing and staff may file; the answer warns no_link_sent (#858).
+		if s.cfg.EmailEnabled() {
+			sw, err := s.adminSvc.ReadGuestSwitches(ctx)
+			if err != nil {
+				return fmt.Errorf("reading the guest switches for a filing on someone's behalf: %w", err)
+			}
+			if !sw.Submission {
+				return &OnBehalfError{Status: http.StatusBadRequest, Code: "guest_submission_required",
+					Message: onBehalfGuestSubmissionOff}
+			}
 		}
 		in.GuestEmail = &addr
 		in.GuestName = strings.TrimSpace(guestName)
