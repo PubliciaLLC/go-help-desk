@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import { renderWithQuery } from '@/test/render'
 import { api } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
@@ -111,5 +111,27 @@ describe('the Requester line on the ticket page', () => {
     await screen.findByText('Printer is on fire')
     expect(document.querySelector(LINE)).toBeNull()
     expect(document.body.textContent).not.toContain('Requester')
+  })
+})
+
+// #857: staff and administrators get a Change button on the Requester line; a
+// requester does not, and the API would refuse a requester anyway.
+describe('changing the requester from the ticket page (#857)', () => {
+  it.each(['staff', 'admin'] as const)('%s sees the Change requester button on the line', async (role) => {
+    signIn(role)
+    mockApi(ticket({ requester: { name: 'Ada Lovelace', email: 'ada@example.com' } }))
+    renderWithQuery(<TicketDetailPage />)
+
+    await waitFor(() => expect(document.querySelector(LINE)).not.toBeNull())
+    expect(within(document.querySelector(LINE) as HTMLElement).getByRole('button', { name: 'Change requester' })).toBeTruthy()
+  })
+
+  it('gives a requester no Change button', async () => {
+    signIn('user')
+    mockApi(ticket({ requester: { name: 'Ada Lovelace', email: 'ada@example.com' } }))
+    renderWithQuery(<TicketDetailPage />)
+
+    await screen.findByText('Printer is on fire')
+    expect(screen.queryByRole('button', { name: 'Change requester' })).toBeNull()
   })
 })

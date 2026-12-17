@@ -19,6 +19,7 @@ import { LinkedTicketsPanel } from '@/components/ticket/LinkedTicketsPanel'
 import { PriorityControl } from '@/components/ticket/PriorityControl'
 import { AuditFeed } from '@/components/ticket/AuditFeed'
 import { FollowersPanel } from '@/components/ticket/FollowersPanel'
+import { ChangeRequesterControl } from '@/components/ticket/ChangeRequesterControl'
 import { CopiedOnCard, type CopiedOnView } from '@/components/ticket/CopiedOnCard'
 import { CustomFieldsPanel } from '@/components/ticket/CustomFieldsPanel'
 import { ReplyComposer } from '@/components/ticket/ReplyComposer'
@@ -476,6 +477,8 @@ export function TicketDetailPage() {
                 ) : (
                   <span className="text-fg-faint">unknown</span>
                 )}
+                {/* #857: staff and administrators only. The server decides again. */}
+                <ChangeRequesterControl ticketId={id} />
               </p>
             )}
             <div className="flex items-center gap-2 flex-wrap">
