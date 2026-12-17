@@ -6843,7 +6843,9 @@ paths:
         - {"reporter_user_id": "<uuid>"}: an account the requester picker would offer. An
           id that nobody holds, a deleted or disabled account, and a service account are
           400 bad_request, with the create text ("reporter_user_id is not an account a
-          ticket can be filed for"). Your own id is accepted, as at create.
+          ticket can be filed for"). A person's own id is accepted, as at create. An OAuth
+          client or service account has no self-exemption here: naming its own service-user
+          id is 400.
         - {"reporter_email": "<address>", "guest_name": "<name>", "guest_phone": "<phone>"}:
           guest_name is required (400 when missing or blank), guest_phone is optional.
           If the address belongs to an account the picker offers, the ticket moves to that
@@ -6858,8 +6860,11 @@ paths:
         Nobody is mailed, and no webhook event is raised. The change is audited in the same
         transaction as requester_changed, with the old and new requester as ids and kinds
         only, and it appears in the ticket's audit feed. A change to the current requester
-        writes nothing and answers 200. When the old requester was a guest and the new one
-        is a different address, every guest link the ticket had is revoked, on an open or a
+        writes nothing and answers 200, with one exception: the target must still be an
+        eligible account, so a repeat by reporter_user_id is 400 bad_request if the current
+        requester has since been disabled, deleted or made a service account. A typed
+        address spends one unit even when the change changes nothing. When the old requester
+        was a guest and the new one is a different address, every guest link the ticket had is revoked, on an open or a
         Closed ticket: the old link answers 404 at once. A copy recipient who is the new
         requester is removed from the copies in the same change, and audited as cc_removed.
         The old requester loses the ticket from the next request on.
