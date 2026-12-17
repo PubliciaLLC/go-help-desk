@@ -32,6 +32,9 @@ const ACTION_LABELS: Record<string, string> = {
   cc_added: 'Copy added',
   cc_removed: 'Copy removed',
   cc_access_changed: 'Copy access changed',
+  // #857: the old and new requester as ids and kinds. Names come from the
+  // server's names map, and a requester's name is masked by default.
+  requester_changed: 'Requester changed',
 }
 
 function labelFor(action: string): string {
