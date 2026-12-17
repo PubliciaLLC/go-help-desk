@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { changeRequester, type RequesterChange } from '@/api/tickets'
 import { apiRefusal, extractError } from '@/api/client'
@@ -29,8 +29,22 @@ interface Pending {
   body: RequesterChange
   // The name the dialog had, for the announcement if the page does not have one.
   name: string
-  // The ticket's ids before the change, to tell a no-op from a change.
-  before: Pick<Ticket, 'reporter_user_id' | 'guest_email'> | undefined
+  // The ticket this change was made on.
+  ticketId: string
+  // The ticket as the cache held it before the change, to tell a no-op from a change.
+  before: Pick<Ticket, 'reporter_user_id' | 'guest_email' | 'updated_at'> | undefined
+}
+
+// The server sets updated_at only when it writes, and staff receive it, so the
+// two answers differ exactly when the change was made. Without updated_at (an
+// answer that does not carry it) the ids and the address are compared instead.
+// A missing cache entry proves nothing, so it is never a no-op.
+function unchangedBy(before: Pending['before'], answer: Ticket): boolean {
+  if (!before) return false
+  if (answer.updated_at !== undefined && before.updated_at !== undefined) {
+    return answer.updated_at === before.updated_at
+  }
+  return before.reporter_user_id === answer.reporter_user_id && before.guest_email === answer.guest_email
 }
 
 interface ChangeRequesterControlProps {
@@ -53,32 +67,35 @@ export function ChangeRequesterControl({ ticketId, onMovedAway }: ChangeRequeste
   // Radix returns focus only to a Dialog.Trigger, and this dialog has none, so
   // focus goes back to the Change button by hand (on every way of closing).
   const trigger = useRef<HTMLButtonElement>(null)
+  // The ticket the page shows now. The page can move to another ticket while a
+  // refetch is in flight (browser Back), and that result is not this page's.
+  const shown = useRef(ticketId)
+  useEffect(() => {
+    shown.current = ticketId
+  }, [ticketId])
 
   // Runs after the dialog has closed, without the mutation waiting on it: the
   // refetch can take a while, and the button must not say "Working…" meanwhile.
   async function settle(answer: Ticket, p: Pending) {
     await Promise.all([
-      qc.invalidateQueries({ queryKey: ['ticket', ticketId] }),
-      qc.invalidateQueries({ queryKey: ['ticketAudit', ticketId] }),
+      qc.invalidateQueries({ queryKey: ['ticket', p.ticketId] }),
+      qc.invalidateQueries({ queryKey: ['ticketAudit', p.ticketId] }),
       qc.invalidateQueries({ queryKey: ['tickets'] }),
-      qc.invalidateQueries({ queryKey: ['ccs', ticketId] }),
+      qc.invalidateQueries({ queryKey: ['ccs', p.ticketId] }),
     ])
-    const state = qc.getQueryState(['ticket', ticketId])
+    if (shown.current !== p.ticketId) return
+    const state = qc.getQueryState(['ticket', p.ticketId])
     if (state?.status === 'error' && apiRefusal(state.error).status === 404) {
       onMovedAway?.()
       return
     }
-    const unchanged =
-      p.before !== undefined &&
-      p.before.reporter_user_id === answer.reporter_user_id &&
-      p.before.guest_email === answer.guest_email
-    if (unchanged) {
+    if (unchangedBy(p.before, answer)) {
       setAnnouncement('Requester unchanged.')
       return
     }
     // The page's ticket, read again, names the requester the way the page shows
     // it; the dialog's own name is the fallback.
-    const fresh = qc.getQueryData<Ticket>(['ticket', ticketId])?.requester?.name
+    const fresh = qc.getQueryData<Ticket>(['ticket', p.ticketId])?.requester?.name
     const name = fresh || p.name
     setAnnouncement(name ? `Requester changed to ${name}.` : 'Requester changed.')
   }
@@ -116,7 +133,12 @@ export function ChangeRequesterControl({ ticketId, onMovedAway }: ChangeRequeste
     change.mutate({
       body: r.body,
       name: nameOf(value, me?.display_name),
-      before: before && { reporter_user_id: before.reporter_user_id, guest_email: before.guest_email },
+      ticketId,
+      before: before && {
+        reporter_user_id: before.reporter_user_id,
+        guest_email: before.guest_email,
+        updated_at: before.updated_at,
+      },
     })
   }
 
