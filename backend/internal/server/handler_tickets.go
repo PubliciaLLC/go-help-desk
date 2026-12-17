@@ -349,6 +349,70 @@ type OnBehalfError struct {
 func (e *OnBehalfError) Error() string   { return e.Message }
 func (e *OnBehalfError) Refusal() string { return e.Message }
 
+// resolveRequester applies the requester picker's rule to a picked id or a typed
+// address, and is the one rule for filing on someone's behalf and for changing a
+// ticket's requester (#857). A picked id must be an account a ticket can be filed
+// for. A typed address that belongs to such an account is that account; any
+// other address is a guest, with the name and phone trimmed. A typed address
+// that passes validation takes one of the actor's onBehalfMailPerHour units
+// before it is looked up, and the unit is never given back. The name is required
+// with an address, and free text is checked, for every typed address.
+//
+// It does not read the guest submission switch (ResolveOnBehalf does, at
+// create), and it applies no self-exemption: each caller decides those, before
+// or after, so that the create path keeps its order of refusals.
+func (s *Server) resolveRequester(ctx context.Context, actorID uuid.UUID, id *uuid.UUID, email *string,
+	guestName, guestPhone string) (ticket.Requester, error) {
+	bad := func(msg string) error {
+		return &OnBehalfError{Status: http.StatusBadRequest, Code: "bad_request", Message: msg}
+	}
+	if id != nil {
+		if _, err := s.users.LookupRequesterByID(ctx, *id); err != nil {
+			if errors.Is(err, user.ErrNotFound) {
+				return ticket.Requester{}, bad("reporter_user_id is not an account a ticket can be filed for")
+			}
+			return ticket.Requester{}, err
+		}
+		return ticket.Requester{UserID: id}, nil
+	}
+	addr, err := user.ValidateEmail(*email)
+	if err != nil {
+		return ticket.Requester{}, bad("reporter_email: " + err.Error())
+	}
+	// The guest fields are validated for every address, though an account's
+	// ignores them: otherwise a value only the no-account path would refuse
+	// (Postgres refuses NUL) tells the two apart.
+	if strings.TrimSpace(guestName) == "" {
+		return ticket.Requester{}, bad("guest_name: name is required with reporter_email")
+	}
+	for _, f := range []struct{ name, v string }{{"guest_name", guestName}, {"guest_phone", guestPhone}} {
+		if err := ticket.CheckFreeText(f.name, f.v); err != nil {
+			return ticket.Requester{}, bad(err.Error())
+		}
+	}
+	taken, err := s.onBehalfMailLimiter.Take(ctx, actorID.String())
+	if err != nil {
+		return ticket.Requester{}, err
+	}
+	if !taken.Allowed {
+		return ticket.Requester{}, &OnBehalfError{
+			Status: http.StatusTooManyRequests, Code: "rate_limited",
+			Message:    "too many tickets filed with reporter_email; please wait and try again",
+			RetryAfter: taken.RetryAfter,
+		}
+	}
+	u, err := s.users.LookupRequesterByEmail(ctx, addr)
+	switch {
+	case err == nil:
+		return ticket.Requester{UserID: &u.ID}, nil
+	case errors.Is(err, user.ErrNotFound):
+		return ticket.Requester{GuestEmail: &addr, GuestName: strings.TrimSpace(guestName),
+			GuestPhone: strings.TrimSpace(guestPhone)}, nil
+	default:
+		return ticket.Requester{}, err
+	}
+}
+
 // ResolveOnBehalf sets who a staff-filed ticket is for on in, from the picked
 // user (reporter_user_id) or the typed address (reporter_email), and sets
 // in.FiledBy to the actor, unless the reporter is the actor (by id, or by the
@@ -357,27 +421,19 @@ func (e *OnBehalfError) Refusal() string { return e.Message }
 // ruling for REST and MCP, so the two cannot drift: the server resolves an
 // address to an account if one exists, otherwise the ticket is a guest ticket.
 //
-// Who a ticket can be filed for is the requester picker's rule
-// (user.Service.LookupRequesterByID, LookupRequesterByEmail): an account that is
-// not deleted, not disabled and not a service account. A picked id that fails
-// it is a 400, in one sentence for every way it can fail (nothing says which
-// ids are real). The caller's own id is exempt: naming yourself is not filing
-// for somebody else. A typed address that belongs to such an account files for that
-// account; any other, an address whose account the picker would not offer
-// among them, is filed exactly like a guest ticket (the guest creation path, so
-// the same address rules and the same link by email), which is a dead end while
-// email is on and guest submission is off, so it is refused then (#424); with
-// email off no link is sent whatever the switch says, so it is filed (#858). A
-// name (guest_name) is required for every typed address, an account's included.
+// The picker's rule is resolveRequester's; this function adds what only a
+// create has: the two self-exemptions below, and the guest submission switch
+// (#424, #858) for an address with no account.
 //
+// Everything Create would refuse that the address does not decide is refused
+// BEFORE the address is looked at (ValidateCreate), so that a request which was
+// going to fail anyway does not tell the caller which addresses have accounts.
 // Every typed address that passes validation takes one of the caller's
-// onBehalfMailPerHour units an hour before it is resolved, then a 429 refusal
-// (see Server.onBehalfMailLimiter). A unit is NEVER given back once taken, not
-// when the guest-submission refusal follows (email on) and not when Create fails: a
-// refund after the address is known makes a miss free whenever a failure can
-// be provoked for one kind of address only (a NUL in guest_name was one). A
-// genuine database error costs one of 40, which is fine. Refusals before the
-// unit is taken (validation) cost nothing and are the same for every address.
+// onBehalfMailPerHour units (see Server.onBehalfMailLimiter), and a unit is NEVER
+// given back once taken: a refund after the address is known makes a miss free
+// whenever a failure can be provoked for one kind of address only (a NUL in
+// guest_name was one). Refusals before the unit is taken (validation) cost
+// nothing and are the same for every address.
 func (s *Server) ResolveOnBehalf(ctx context.Context, actorID uuid.UUID, in *ticket.CreateInput,
 	id *uuid.UUID, email *string, guestName, guestPhone string) error {
 	bad := func(msg string) error {
@@ -399,86 +455,49 @@ func (s *Server) ResolveOnBehalf(ctx context.Context, actorID uuid.UUID, in *tic
 		return err
 	}
 	in.FiledBy = &actorID
-	if id != nil {
+	if id != nil && *id == actorID {
 		// Naming yourself is not filing for somebody else, so the picker's rule
 		// does not apply: an OAuth client's service user is no account the picker
 		// offers, and naming its own id files exactly as leaving the field out.
-		if *id == actorID {
-			in.ReporterUserID = id
-			in.FiledBy = nil
-			return nil
-		}
-		if _, err := s.users.LookupRequesterByID(ctx, *id); err != nil {
-			if errors.Is(err, user.ErrNotFound) {
-				return bad("reporter_user_id is not an account a ticket can be filed for")
-			}
-			return err
-		}
 		in.ReporterUserID = id
+		in.FiledBy = nil
 		return nil
 	}
-	addr, err := user.ValidateEmail(*email)
-	if err != nil {
-		return bad("reporter_email: " + err.Error())
-	}
-	// The guest fields are validated for every address, though an account's
-	// ignores them: otherwise a value only the no-account path would refuse
-	// (Postgres refuses NUL) tells the two apart.
-	if strings.TrimSpace(guestName) == "" {
-		return bad("guest_name: name is required with reporter_email")
-	}
-	for _, f := range []struct{ name, v string }{{"guest_name", guestName}, {"guest_phone", guestPhone}} {
-		if err := ticket.CheckFreeText(f.name, f.v); err != nil {
-			return bad(err.Error())
-		}
-	}
-	key := actorID.String()
-	taken, err := s.onBehalfMailLimiter.Take(ctx, key)
+	r, err := s.resolveRequester(ctx, actorID, id, email, guestName, guestPhone)
 	if err != nil {
 		return err
 	}
-	if !taken.Allowed {
-		return &OnBehalfError{
-			Status: http.StatusTooManyRequests, Code: "rate_limited",
-			Message:    "too many tickets filed with reporter_email; please wait and try again",
-			RetryAfter: taken.RetryAfter,
-		}
-	}
-	u, err := s.users.LookupRequesterByEmail(ctx, addr)
-	switch {
-	case err == nil:
-		in.ReporterUserID = &u.ID
-		if u.ID == actorID {
+	if r.UserID != nil {
+		in.ReporterUserID = r.UserID
+		if *r.UserID == actorID {
 			in.FiledBy = nil
 		}
-	case errors.Is(err, user.ErrNotFound):
-		// A service account is no account the picker offers, so its own address
-		// finds none: naming it is naming yourself, as naming your own id is.
-		if self, err := s.users.GetByID(ctx, actorID); err == nil && strings.EqualFold(self.Email, addr) {
-			in.ReporterUserID = &actorID
-			in.FiledBy = nil
-			return nil
-		}
-		// The guest link is what a guest ticket needs guest submission for
-		// (#424): it answers 404 while the switch is off. With email off no link
-		// is mailed at all, whatever the switch says, so the switch decides
-		// nothing and staff may file; the answer warns no_link_sent (#858).
-		if s.cfg.EmailEnabled() {
-			sw, err := s.adminSvc.ReadGuestSwitches(ctx)
-			if err != nil {
-				return fmt.Errorf("reading the guest switches for a filing on someone's behalf: %w", err)
-			}
-			if !sw.Submission {
-				return &OnBehalfError{Status: http.StatusBadRequest, Code: "guest_submission_required",
-					Message: onBehalfGuestSubmissionOff}
-			}
-		}
-		in.GuestEmail = &addr
-		in.GuestName = strings.TrimSpace(guestName)
-		in.GuestPhone = strings.TrimSpace(guestPhone)
-	default:
-		return err
+		return nil
 	}
+	// A service account is no account the picker offers, so its own address
+	// finds none: naming it is naming yourself, as naming your own id is.
+	if self, err := s.users.GetByID(ctx, actorID); err == nil && strings.EqualFold(self.Email, *r.GuestEmail) {
+		in.ReporterUserID = &actorID
+		in.FiledBy = nil
+		return nil
+	}
+	// The guest link is what a guest ticket needs guest submission for
+	// (#424): it answers 404 while the switch is off. With email off no link
+	// is mailed at all, whatever the switch says, so the switch decides
+	// nothing and staff may file; the answer warns no_link_sent (#858).
+	if s.cfg.EmailEnabled() {
+		sw, err := s.adminSvc.ReadGuestSwitches(ctx)
+		if err != nil {
+			return fmt.Errorf("reading the guest switches for a filing on someone's behalf: %w", err)
+		}
+		if !sw.Submission {
+			return &OnBehalfError{Status: http.StatusBadRequest, Code: "guest_submission_required",
+				Message: onBehalfGuestSubmissionOff}
+		}
+	}
+	in.GuestEmail = r.GuestEmail
+	in.GuestName = r.GuestName
+	in.GuestPhone = r.GuestPhone
 	return nil
 }
 
