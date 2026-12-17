@@ -232,6 +232,9 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 	"POST /api/v1/tickets#on_behalf_email": func(fx *parityFixture) parityBody {
 		return parityBody{Body: parityNewTicketBody(fx, map[string]any{"reporter_email": "otherperson@test.local", "guest_name": canaryPerson})}
 	},
+	"PUT /api/v1/tickets/{id}/requester": func(fx *parityFixture) parityBody {
+		return parityBody{Body: map[string]any{"reporter_user_id": parityID(fx.otherUser.ID)}}
+	},
 	"POST /api/v1/tickets#phone": func(fx *parityFixture) parityBody {
 		return parityBody{Body: parityNewTicketBody(fx, map[string]any{"source_channel": "phone", "reporter_user_id": parityID(fx.reqID)})}
 	},

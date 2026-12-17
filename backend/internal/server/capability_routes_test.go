@@ -243,6 +243,7 @@ var narrowerThanRouter = map[string]string{
 	"POST /api/v1/tickets/{id}/close":        "only administrators close tickets (ticket.close; the handler asks Require): a requester and staff pass the router and are refused 403 'only admins can close tickets'",
 	"POST /api/v1/tickets/{id}/reopen":       "a requester passes the router and is refused 403 'users cannot directly reopen tickets' (the handler asks Require)",
 	"POST /api/v1/tickets/{id}/resolve":      "a requester passes the router and is refused 403 forbidden by Service.Resolve (CanTransitionStatus: a requester cannot set a status); the handler asks the service, not Require",
+	"PUT /api/v1/tickets/{id}/requester":     "a requester passes the router and is refused 403 forbidden by the handler's Require(ticket.requester): staff and administrators only (#857)",
 	"PUT /api/v1/tickets/{id}/custom-fields": "a requester passes the router and is refused 403 'only staff can edit custom fields' (fields.values.write; the handler asks the viewer rules)",
 }
 
