@@ -4,8 +4,9 @@
 #   sh test/run-e2e.sh
 #
 # What it does (the same as the manual recipe in test/README.md, automated):
-#   - starts the published Go Help Desk image (docker/docker-compose.yml plus an override file kept in a temp dir),
-#     with email off, on a free host port; first-run setup; the objects the fixtures need; an API key;
+#   - starts Go Help Desk (IMAGE, default the published image; docker/docker-compose.yml plus an override file kept
+#     in a temp dir), with email off and guest submission off, on a free host port; first-run setup; the objects the
+#     fixtures need; an API key;
 #   - starts MariaDB with test/fixtures.sql, fixtures-e2e.sql and fixtures-batch.sql;
 #   - runs, and checks, in order:
 #       A  dry run against the live app: map file, no write call, no ticket created, manual edits survive
@@ -14,13 +15,16 @@
 #       D  attachments: --attachments-only, refused .exe, orphan, missing file, rerun, scanner unavailable (503)
 #       E  back-off: 429, 503, 500 and a lost answer through test/mock-ghd.php; 401 aborts with exit 5
 #       F  safety: no --yes refuses, no key in any output, --db-pass refused, the dry-run guard of api()
+#       G  SMTP on and guest submission off: the importer refuses (3) with the guest message, or the email one
 #   - removes everything it created (containers, network, volumes, the test image, the temp dir).
 #
 # Environment:
 #   PHP=8.3-cli | 7.4-cli   PHP image for the importer (default 8.3-cli)
 #   NOCURL=1                run the importer with curl switched off (tests the streams fallback)
 #   E2E_PORT=18080          host port for the app (127.0.0.1 only); pick another one if it is taken
-#   GHD_VERSION=1.3.0-beta  image tag of Go Help Desk
+#   IMAGE=hio-ghd:858       Go Help Desk image to run (default: the published ghcr.io image at GHD_VERSION). Use an
+#                           image built from the repo, for code newer than the published tag (see test/README.md)
+#   GHD_VERSION=1.3.0-beta  tag of the published Go Help Desk image, used when IMAGE is not set
 #   KEEP=1                  do not clean up (the script prints what to remove by hand)
 #   SKIP_SCANNER=1          skip the scanner-unavailable check (it restarts the app and waits for a 60 s answer)
 #
@@ -33,6 +37,7 @@ COMPOSE_FILE=${COMPOSE_FILE:-$REPO/docker/docker-compose.yml}
 DOCKER=${DOCKER:-docker}
 PHPV=${PHP:-8.3-cli}
 PORT=${E2E_PORT:-18080}
+GHD_IMAGE=${IMAGE:-ghcr.io/publiciallc/go-help-desk:${GHD_VERSION:-1.3.0-beta}}
 P="hiofl-e2e-$$"
 NET="${P}_backend"
 IMG="hiofl-e2e-php-$$:$PHPV"
@@ -108,13 +113,13 @@ app_with() { # app_with ENVFILE: recreate only the app container with that env f
     wait_app
 }
 
-echo "importer on php:$PHPV${NOCURL:+ (curl off)}, app on 127.0.0.1:$PORT, project $P, work dir $W"
+echo "importer on php:$PHPV${NOCURL:+ (curl off)}, app on 127.0.0.1:$PORT ($GHD_IMAGE), project $P, work dir $W"
 
 # ------------------------------------------------------------------ setup
 step SETUP "app, database, fixtures"
 SECRET=$(head -c 64 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | cut -c1-48)
 printf 'BASE_URL=http://localhost:%s\nSESSION_SECRET=%s\n' "$PORT" "$SECRET" > "$W/env"
-# SMTP is set only for the first minutes: GHD refuses to turn guest submission on while email is off.
+# Email off for the whole run (env). env.smtp is for step G only: SMTP to a dead loopback address.
 cp "$W/env" "$W/env.smtp"
 printf 'SMTP_HOST=127.0.0.1\nSMTP_PORT=2525\nSMTP_FROM=noreply@t.test\n' >> "$W/env.smtp"
 cp "$W/env" "$W/env.clam"
@@ -127,9 +132,11 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
   attachments-init:
+    image: $GHD_IMAGE
     volumes:
       - attdata:/data/attachments
   app:
+    image: $GHD_IMAGE
     ports: !override
       - "127.0.0.1:$PORT:8080"
     volumes:
@@ -138,14 +145,13 @@ volumes:
   pgdata:
   attdata:
 EOF
-ENVF=env.smtp
+ENVF=env
 compose up -d >"$W/compose.log" 2>&1 || { cat "$W/compose.log" >&2; echo "compose up failed" >&2; exit 2; }
 wait_app
 
 "$DOCKER" build -q --build-arg "PHP=$PHPV" -t "$IMG" -f "$HERE/test/Dockerfile.php" "$HERE/test" >/dev/null
 "$DOCKER" run -d --name "$DB" --network "$NET" -e MARIADB_ROOT_PASSWORD=r -e MARIADB_DATABASE=hesk mariadb:10.6 >/dev/null
 tool setup http://app:8080 /work || { echo "first-run setup failed" >&2; exit 2; }
-app_with env # SMTP unset again: email is off for the whole import
 n=0
 until "$DOCKER" exec "$DB" mariadb -uroot -pr -h127.0.0.1 -e 'SELECT 1' >/dev/null 2>&1; do
     n=$((n + 1))
@@ -155,7 +161,7 @@ done
 for f in fixtures.sql fixtures-e2e.sql fixtures-batch.sql; do
     "$DOCKER" exec -i "$DB" mariadb -uroot -pr < "$HERE/test/$f" || { echo "loading $f failed" >&2; exit 2; }
 done
-pass "app up (email off, guest submission on), fixtures loaded"
+pass "app up (email off, guest submission off), fixtures loaded"
 eq "no ticket yet" "$(count)" 0
 
 # ------------------------------------------------------------------ A
@@ -183,6 +189,13 @@ mkdir -p "$W/runB"; cp "$W/runA/map.json" "$W/runB/map.json"
 rc=0; hi runB --yes > "$W/runB.out" 2>&1 || rc=$?
 eq "real run exit code" "$rc" 0
 has "10 tickets created" "$W/runB.out" "tickets created 10, adopted 0, skipped 0, failed 0"
+# Guest submission is off, and email is off: every open no-account ticket is a guest ticket with no link (#858).
+GUESTN=$(sed -n 's/.*"open_guest": *\([0-9]*\).*/\1/p' "$W/runB/report.json" | head -1)
+NOLINK=$(sed -n 's/.*"guest_tickets_filed_without_link": *\([0-9]*\).*/\1/p' "$W/runB/report.json" | head -1)
+[ "${GUESTN:-0}" -gt 0 ] && eq "open no-account tickets are guest tickets (guest submission off)" "$NOLINK" "$GUESTN" || fail "no open no-account tickets in the fixtures: '$GUESTN'"
+has "the run output counts them once, as guest tickets filed without a link" "$W/runB.out" "Guest tickets filed without a link (email off, expected): $GUESTN"
+hasnt "no per-ticket warning note for no_link_sent" "$W/runB/report.json" '"warning:reporter_email"'
+eq "guest submission is still off in the app" "$(curl -fsS "http://127.0.0.1:$PORT/api/v1/site" | sed -n 's/.*"guest_submission_enabled": *\([a-z]*\).*/\1/p')" false
 has "6 replies and 6 notes created (the history notes count as notes)" "$W/runB.out" "replies created 6 failed 0; notes created 6 failed 0"
 tool verify-b http://app:8080 /work/key --examples > "$W/verify-b.txt" 2>&1 && pass "verify-b: every check" || fail "verify-b"
 grep -E '^(ok|FAIL):' "$W/verify-b.txt" | sed 's/^/    /'
@@ -316,6 +329,20 @@ KEYTEXT=$(cat "$W/key")
 LEAK=$(grep -rlF -- "$KEYTEXT" "$W" 2>/dev/null | grep -v -e '/key$' || true)
 if [ -z "$LEAK" ]; then pass "the API key appears in no output, report, state, map or log file"; else fail "the key is in: $LEAK"; fi
 
+# ------------------------------------------------------------------ G
+step G "SMTP on, guest submission off"
+BEFORE=$(count)
+app_with env.smtp
+mkdir -p "$W/runG"; cp "$W/runB/map.json" "$W/runG/map.json"
+rc=0; hi runG --dry-run --allow-email > "$W/runG1.out" 2>&1 || rc=$?
+eq "--allow-email with guest submission off: exit code 3" "$rc" 3
+has "--allow-email with guest submission off: names the guest setting and email" "$W/runG1.out" "guest submission is off in Go Help Desk and email is on"
+rc=0; hi runG --dry-run > "$W/runG2.out" 2>&1 || rc=$?
+eq "email on without --allow-email: exit code 3" "$rc" 3
+has "email on without --allow-email: the email refusal" "$W/runG2.out" "email is on in Go Help Desk"
+app_with env
+eq "app back with email off: no ticket added by step G" "$(count)" "$BEFORE"
+
 # ------------------------------------------------------------------ summary
 echo
 echo "== printed examples (full ticket text as it is in the app)"
@@ -323,7 +350,7 @@ sed -n '/^==== EXAMPLE/,$p' "$W/verify-b.txt" | head -150
 echo
 echo "== summary (importer on php:$PHPV${NOCURL:+, curl off})"
 BAD=0
-for s in SETUP A B C D E F; do
+for s in SETUP A B C D E F G; do
     p=$(grep -c "^PASS $s\$" "$RESULTS" || true)
     f=$(grep -c "^FAIL $s\$" "$RESULTS" || true)
     [ "$f" -gt 0 ] && BAD=1

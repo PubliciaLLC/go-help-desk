@@ -65,14 +65,19 @@ tickets with the newest last change first. The slow guest path therefore runs la
 3. **Add the attachment types HESK used.** The default list in GHD is `.pdf .docx .xlsx .txt .log .jpg .jpeg .png .bmp`.
    A file of another type is refused by GHD and reported as `unsupported_type`.
 4. **Raise the attachment size limit** if you need to (`attachment_max_mb`, 1 to 100). The script reads the limit from GHD.
-5. **Turn guest submission on** if some customers have no GHD account. Use `--no-account guest` (the default)
-   with it on. Turn it off afterwards if you want. **Do this before step 6.** GHD refuses to switch guest
-   submission on while email is off (`email_required`: "Set SMTP_HOST and SMTP_FROM first"). The setting
-   stays on when you unset SMTP afterwards, so the order is: SMTP on, guest submission on, then SMTP off.
+5. **Guest submission can stay off.** A customer with no GHD account is filed as a guest ticket
+   (`--no-account guest`, the default) whatever the setting says, while email is off (step 6). GHD sends no
+   link then, and says so with a `no_link_sent` warning on each such ticket. The importer counts those
+   warnings once in the run and does not treat them as a problem. Leave the setting as it is.
+   If email stays on (`--allow-email`), guest submission must be on for these tickets, or GHD refuses them.
 6. **Turn email off for the import.** Unset `SMTP_HOST` or `SMTP_FROM` in the GHD environment and restart.
    A ticket created while mail is on sends "ticket received" mail to the requester. The pre-flight check
    refuses to run while email is on, unless you pass `--allow-email`.
    Restore SMTP after the run.
+   **Older builds:** a GHD build from before the #858 fix refuses guest tickets while guest submission is off,
+   and GHD will not switch guest submission on while email is off (`email_required`). On such a build the
+   order is: SMTP on, guest submission on, then SMTP off and restart. The setting survives the restart.
+   The run stops at the first refused guest ticket, so it does not spend the hour's 40 units on refusals.
 7. **Disable every webhook.** Admin, then Webhooks, untick Enabled. Enable them again after the run.
    The pre-flight check warns about any enabled webhook.
 8. **Consider turning SLA tracking off** until the imported open tickets have been triaged.
@@ -232,7 +237,10 @@ Run it again after you widen the allowed types in GHD. A second run uploads noth
 
 ## 10. Clean up
 
-1. Turn SMTP back on. Enable the webhooks. Set guest submission and SLA back as they were.
+1. Turn SMTP back on. Enable the webhooks. Set SLA back as it was.
+   Guest tickets filed during the import (the `no_link_sent` count in the run output) get a working link with
+   the next mail only while guest submission is on. With it off, that link answers 404 (the guest-link rule of
+   #424). Turn guest submission on if those customers should be able to follow their tickets.
 2. Revoke the API key in GHD. Disable the `HESK Import` account.
 3. Keep the state file and the reports with the migration records.
 4. Leave HESK read-only for a while, in case someone needs to check a ticket.
@@ -244,7 +252,7 @@ Run it again after you widen the allowed types in GHD. A second run uploads noth
 | `refusing ... without --yes` | 3 | Add `--yes`, or run the dry run again to see the plan. |
 | `no target for: category "X"` | 3 | Fix the category in `hesk-map.json`, or set `--fallback-category`. |
 | `email is on in Go Help Desk` | 3 | Unset SMTP and restart GHD. Do not pass `--allow-email` unless you accept the mail. |
-| `guest submission is off` | 3 | Turn guest submission on, or use `--no-account self`. GHD only lets you switch it on while SMTP is set: set SMTP, switch it on, then unset SMTP again (section 2, steps 5 and 6). |
+| `guest submission is off` | 3 | Two causes. (a) Email is on and `--allow-email` was given: turn email off (step 6), or turn guest submission on. (b) A GHD build before the #858 fix refused a guest ticket with email off. Then, on that build, use the order SMTP on, guest submission on, SMTP off and restart, and run again (section 2, step 6, older builds). The current build needs none of this. |
 | `the state file belongs to another target` | 2 | Use a new `--state` file for a new target. |
 | `401 ... key is revoked or expired` | 5 | Create a new key and restart with the same `--state`. |
 | `waiting 3600s (rate limit: ...)` | 0 | Normal. The 41st guest ticket in an hour gets this. The script resumes by itself. |

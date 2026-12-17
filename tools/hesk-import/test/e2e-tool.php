@@ -70,8 +70,7 @@ function cmd_setup($base, $work)
     $pw = 'E2e-Passw0rd-long-enough!';
     must('setup', call('POST', "$api/setup", null, array('email' => 'import@t.test', 'display_name' => 'HESK Import', 'password' => $pw)));
     must('login', call('POST', "$api/auth/local/login", null, array('email' => 'import@t.test', 'password' => $pw), $jar));
-    // Needs SMTP to be configured at this moment: GHD refuses to turn guest submission on while email is off.
-    must('guest submission', call('PATCH', "$api/admin/settings", null, array('guest_submission_enabled' => true), $jar));
+    // Guest submission stays off, and email stays off: a no-account ticket is filed as a guest ticket with no link (#858).
     $hw = must('category Hardware', call('POST', "$api/admin/categories", null, array('name' => 'Hardware'), $jar));
     must('type Printers', call('POST', "$api/admin/categories/{$hw['id']}/types", null, array('name' => 'Printers'), $jar));
     must('category Software', call('POST', "$api/admin/categories", null, array('name' => 'Software'), $jar));

@@ -2367,11 +2367,26 @@ function create_ticket(array $T, array &$E, array $plan, $rs)
         $r = api('POST', '/tickets', $build(3), $idem);
     }
     if (!ok2xx($r)) {
-        err_entry($E, 'create', $r['status'], error_code($r), error_message($r));
+        $msg = error_message($r);
+        if ((int)$r['status'] === 400 && strpos($msg, 'guest submission is off') !== false) {
+            /* A GHD build before the #858 fix. Every later guest ticket would be refused the same way, and each
+             * refusal spends one of the 40 an hour, so the run stops here (the state file lets it resume). */
+            err_entry($E, 'create', $r['status'], error_code($r), $msg);
+            $GLOBALS['REP']['tickets'][] = finish_entry($E);
+            stop(EX_REFUSED, 'this Go Help Desk refuses a guest ticket while guest submission is off, which is what a build before the #858 fix does. '
+                . 'The run stopped so no more of the hour\'s 40 units are spent. On such a build, with email off, the order is: '
+                . 'SMTP on, guest submission on, then SMTP off and restart (README section 2, older builds). Then run again; the state file resumes it.');
+        }
+        err_entry($E, 'create', $r['status'], error_code($r), $msg);
         return null;
     }
     $j = $r['json'];
     foreach ((array)(isset($j['warnings']) ? $j['warnings'] : array()) as $w) {
+        /* With email off GHD files a guest ticket and sends no link (#858). That is expected: count it for the run. */
+        if (isset($w['reason']) && $w['reason'] === 'no_link_sent') {
+            $GLOBALS['REP']['run_notes']['guest_tickets_filed_without_link']++;
+            continue;
+        }
         $E['notes'][] = 'warning:' . (isset($w['field']) ? $w['field'] : 'unknown');
     }
     $tn = isset($j['tracking_number']) ? (string)$j['tracking_number'] : null;
@@ -2843,6 +2858,8 @@ function report_new()
             'requesters_invalid_email' => array(), 'custom_fields' => array()),
         'tickets_with_attachments' => array(),
         'ccs_not_imported' => 0,
+        /* Run-level notes, one counter each (not per ticket). */
+        'run_notes' => array('guest_tickets_filed_without_link' => 0),
     );
 }
 
@@ -2987,7 +3004,7 @@ function run()
 {
     global $C, $ST, $H, $G, $RS, $REP;
     $G = array('instance' => '(offline)', 'version' => null, 'key_user' => null, 'guest_enabled' => false,
-        'attach_max' => 0, 'users' => array(), 'cats' => array(), 'statuses' => array(),
+        'email_on' => null, 'attach_max' => 0, 'users' => array(), 'cats' => array(), 'statuses' => array(),
         'active_by_email' => array(), 'staff_by_email' => array(), 'user_ids' => array());
     $REP['target'] = array('url' => $C['target'], 'name' => null, 'version' => null);
 
@@ -3019,8 +3036,10 @@ function run()
             }
         }
     }
-    if ($needsGuest && !$C['offline'] && empty($G['guest_enabled'])) {
-        stop(EX_REFUSED, 'some requesters have no account and the ticket goes on the guest path, but guest submission is off in Go Help Desk. Turn it on (admin settings), or use --no-account self.');
+    /* With email off GHD files the guest ticket with no link, whatever the switch says (#858): no refusal then.
+     * With email on, or when email cannot be read, the switch must be on, as before. */
+    if ($needsGuest && !$C['offline'] && empty($G['guest_enabled']) && $G['email_on'] !== false) {
+        stop(EX_REFUSED, 'some requesters have no account and the ticket goes on the guest path, but guest submission is off in Go Help Desk and email is on (or could not be read). Turn email off for the import (README section 2, step 6), turn guest submission on, or use --no-account self.');
     }
 
     /* Only now, after every refusal: a refused run must not leave a header that ties the file to this target. */
@@ -3153,6 +3172,7 @@ function ghd_preflight_rest_checks()
     index_users();
     $sec = api('GET', '/admin/security-warnings');
     if (ok2xx($sec)) {
+        $G['email_on'] = !empty($sec['json']['email']['enabled']);
         if (!empty($sec['json']['email']['enabled'])) {
             if (empty($C['allow_email'])) {
                 stop(EX_REFUSED, 'email is on in Go Help Desk (SMTP is set). Every imported ticket would mail its requester. Unset SMTP for the import (README step 2), or pass --allow-email.');
@@ -3160,6 +3180,7 @@ function ghd_preflight_rest_checks()
             warn_msg('email is on in Go Help Desk; --allow-email was given, so requesters will be mailed');
         }
     } else {
+        $G['email_on'] = null;
         warn_msg('cannot read email settings (' . error_message($sec) . '); check that email is off yourself');
     }
     $hooks = api('GET', '/admin/webhooks');
@@ -3234,6 +3255,9 @@ function totals_line()
 {
     global $REP;
     $t = $REP['totals'];
+    if ($REP['run_notes']['guest_tickets_filed_without_link'] > 0) {
+        say('Guest tickets filed without a link (email off, expected): ' . $REP['run_notes']['guest_tickets_filed_without_link']);
+    }
     say('Totals: tickets created ' . $t['tickets']['created'] . ', adopted ' . $t['tickets']['adopted']
         . ', skipped ' . $t['tickets']['skipped'] . ', failed ' . $t['tickets']['failed']
         . (isset($t['tickets']['would_create']) && $t['tickets']['would_create'] > 0 ? ', would create ' . $t['tickets']['would_create'] : '')

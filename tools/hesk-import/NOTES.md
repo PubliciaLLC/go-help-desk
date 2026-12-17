@@ -210,7 +210,14 @@ Every bug below was in the script, was reproduced against the live app, and is f
 Wrong in the docs, not in the script: GHD **refuses to switch guest submission on while email is off**
 (`email_required`). The README told the operator to unset SMTP (step 6) and to turn guest submission on (step 5)
 without an order. The order is: SMTP on, guest submission on, then SMTP off and restart. The setting survives the
-restart (the app shows `guest_submission_without_email` in `/admin/security-warnings`, nothing more). README step 5 now says so.
+restart (the app shows `guest_submission_without_email` in `/admin/security-warnings`, nothing more). README step 6 now says so,
+for builds before the #858 fix. On a build with that fix the order is not needed (see "Found by E2E" below, #858).
+
+Changed by #858 (GHD 1.3.0-beta, the fix on the server side): a staff filing for an address with no account while email
+is off is no longer refused for the guest switch. The guest ticket is filed with the warning `no_link_sent`. The importer
+no longer needs the SMTP-on, switch-on, SMTP-off order on a build that has the fix; that order is kept, in the README, for
+builds before it. The preflight refuses on the switch only while email is on (or cannot be read). `no_link_sent` is
+counted once per run in the report (`run_notes`), not per ticket. A 400 "guest submission is off" from create stops the run.
 
 Checked live and correct (no change needed): the three requester shapes; `HESK-Requester` for closed tickets filed
 for the import account; `notify_customer:false` on every reply, and the server echoes it; 429 with `Retry-After`

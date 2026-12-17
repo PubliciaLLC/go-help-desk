@@ -33,29 +33,39 @@ with email off, MariaDB with the fixtures, and runs the importer in a PHP contai
 checks, with `e2e-tool.php`, what the app really holds, and removes everything it made.
 
 ```sh
-sh test/run-e2e.sh                       # PHP 8.3
+sh test/run-e2e.sh                       # PHP 8.3, the published image
+IMAGE=hio-ghd:858 sh test/run-e2e.sh     # a GHD image built from the merged #858 code (see below)
 PHP=7.4-cli sh test/run-e2e.sh           # the old floor
 NOCURL=1 sh test/run-e2e.sh              # no curl: the streams fallback, including the multipart upload
 E2E_PORT=18081 KEEP=1 sh test/run-e2e.sh # another host port; keep the containers to look around
+
+The published 1.3.0-beta image predates the #858 fix, so it refuses the guest ticket that step B files. To test
+the current behaviour, build the image from the repo root first and pass it as `IMAGE`:
+
+```sh
+docker build -f backend/Dockerfile -t hio-ghd:858 .
+IMAGE=hio-ghd:858 sh tools/hesk-import/test/run-e2e.sh
+```
 ```
 
 | Step | What is checked |
 |---|---|
 | A | Dry run against the live app: map file, no write call (`-v` log), 0 tickets in the app, manual edits kept on the next dry run |
-| B | Real run: ticket count, requester per group, category, priority, status, assignee, closed tickets, header text, replies in order, internal notes, silent replies, tags, the cut 60 KB ticket and reply, HTML to text, UTF-8, no mail (outbox empty) |
+| B | Real run with guest submission off: ticket count, requester per group, category, priority, status, assignee, closed tickets, header text, replies in order, internal notes, silent replies, tags, the cut 60 KB ticket and reply, HTML to text, UTF-8, the guest tickets counted by `no_link_sent` in the report, no mail (outbox empty) |
 | C | Rerun creates nothing; a lost state entry is adopted by search; SIGKILL in the middle of 40 tickets, then resume: no duplicates |
 | D | `--attachments-only`: files on the right tickets, `.exe` refused, orphan and missing file reported, second run uploads nothing, scanner unreachable (503, waits 60 s) |
 | E | Back-off through `mock-ghd.php`: 429, 503, 500, then a lost answer; same Idempotency-Key, no duplicate; bad key exits 5 |
 | F | No `--yes` refuses (3), `--db-pass` refused (2), the key is in no output file, `api()` refuses non-GET in a dry run (exit 70) |
+| G | SMTP set, guest submission off: `--allow-email` is refused (3) with the guest message; without it, the email refusal (3) |
 
 It prints `ALL PASS` and exits 0, or lists the failed checks and exits 1. The fixtures are `fixtures.sql` (shared with
 the offline test), `fixtures-e2e.sql` (UTF-8, HTML, a cut reply) and `fixtures-batch.sql` (40 plain tickets in a second
 database, and three tickets for the back-off and scanner checks).
 
-Why guest submission needs SMTP for a moment: Go Help Desk refuses to switch guest submission on while email is off.
-`run-e2e.sh` starts the app with SMTP set to a dead loopback address, switches guest submission on, then restarts
-the app with SMTP unset. The setting survives. No mail can be sent: nothing listens on that address, and no ticket
-exists yet.
+Guest submission stays off for the whole run, and so does SMTP. The app starts with SMTP unset. A customer with no
+account is still filed as a guest ticket (#858: with email off the switch is not read), and the answer warns
+`no_link_sent`, which the report counts once as `run_notes.guest_tickets_filed_without_link`. Step G starts the app with
+SMTP set to a dead loopback address and checks that the importer refuses (exit 3) while the switch is off.
 
 ## What it does not cover
 
@@ -83,7 +93,7 @@ This follows the design's test plan, with the paths of this directory.
      mariadb:10.6
    ```
 
-3. Set up GHD: `POST /api/v1/setup`, sign in, turn guest submission on, create the `HESK Import` admin key with
+3. Set up GHD: `POST /api/v1/setup`, sign in, leave guest submission off, create the `HESK Import` admin key with
    `tickets:write users:read settings:read webhooks:read`, create categories `Hardware` (with a type
    `Printers`) and `Software`, and staff `bob@t.test` plus the requester `jane@t.test`.
    The fixtures use these emails. `alice@t.test` (collaborator) and `old@t.test` (owner with no account)
