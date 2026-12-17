@@ -264,6 +264,7 @@ var routePolicy = map[string]routeRule{
 	"POST /api/v1/tickets/{id}/close":                                                          {class: classMachine, keyScopes: []string{"tickets:write"}, oauthScopes: []string{"tickets:write"}},
 	"GET /api/v1/tickets/{id}/custom-fields":                                                   {class: classMachine, keyScopes: []string{"tickets:read"}, oauthScopes: []string{"tickets:read"}},
 	"PUT /api/v1/tickets/{id}/custom-fields":                                                   {class: classMachine, keyScopes: []string{"tickets:write"}, oauthScopes: []string{"tickets:write"}},
+	"PUT /api/v1/tickets/{id}/requester":                                                       {class: classMachine, keyScopes: []string{"tickets:write"}, oauthScopes: []string{"tickets:write"}},
 	"DELETE /api/v1/tickets/{id}/follow":                                                       {class: classSession},
 	"PUT /api/v1/tickets/{id}/follow":                                                          {class: classSession},
 	"POST /api/v1/tickets/{id}/follow-up":                                                      {class: classMachine, keyScopes: []string{"tickets:write"}, oauthScopes: []string{"tickets:write"}},

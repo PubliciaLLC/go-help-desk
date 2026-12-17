@@ -89,7 +89,7 @@ var sweepAllowed = map[sweepFinding]string{
 var sweepCalledBy = map[string][]string{
 	"refusePaging":        {"writeListError", "handleListAdminAudit", "handleListAllConnections"},
 	"writeFilterError":    {"writeListError", "handleGetKPI"},
-	"requireUserIdentity": {"handleUpdateTicket", "handleResolveTicket", "handleReopenTicket", "handleCloseTicket", "handleAddLink"},
+	"requireUserIdentity": {"handleUpdateTicket", "handleResolveTicket", "handleReopenTicket", "handleCloseTicket", "handleAddLink", "handleChangeRequester"},
 }
 
 // sweepScan reports what every function of one file does that the rule watches.

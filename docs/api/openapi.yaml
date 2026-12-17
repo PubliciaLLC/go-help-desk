@@ -6826,6 +6826,86 @@ paths:
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
+  /api/v1/tickets/{id}/requester:
+    parameters:
+      - $ref: '#/components/parameters/TicketRef'
+    put:
+      operationId: changeTicketRequester
+      summary: Change who a ticket is for.
+      description: |
+        Replaces the ticket's requester (#857) with an account, or with a guest name and
+        address, and answers 200 with the Ticket, as PATCH does. Staff and administrators
+        only: a reporting user, and a copy recipient, are refused 403 forbidden. Any
+        staff member or administrator who can see the ticket may change it, in any status,
+        Closed and Resolved included. It changes no status and reopens nothing.
+
+        The body is one of two shapes, the same field names as create:
+        - {"reporter_user_id": "<uuid>"}: an account the requester picker would offer. An
+          id that nobody holds, a deleted or disabled account, and a service account are
+          400 bad_request, with the create text ("reporter_user_id is not an account a
+          ticket can be filed for"). A person's own id is accepted, as at create. An OAuth
+          client or service account has no self-exemption here: naming its own service-user
+          id is 400.
+        - {"reporter_email": "<address>", "guest_name": "<name>", "guest_phone": "<phone>"}:
+          guest_name is required (400 when missing or blank), guest_phone is optional.
+          If the address belongs to an account the picker offers, the ticket moves to that
+          account, and the name and phone are not used; otherwise it becomes a guest ticket
+          for the address. Each typed address spends one of the caller's 40 on-behalf units
+          an hour, whether or not it has an account; the 41st is 429 rate_limited with
+          Retry-After. A picked reporter_user_id spends none.
+
+        Giving both shapes, or neither, is 400 bad_request. A guest submission switch is
+        not read: no link is mailed, so there is no dead link to prevent.
+
+        Nobody is mailed, and no webhook event is raised. The change is audited in the same
+        transaction as requester_changed, with the old and new requester as ids and kinds
+        only, and it appears in the ticket's audit feed. A change to the current requester
+        writes nothing and answers 200, with one exception: the target must still be an
+        eligible account, so a repeat by reporter_user_id is 400 bad_request if the current
+        requester has since been disabled, deleted or made a service account. A typed
+        address spends one unit even when the change changes nothing. When the old requester
+        was a guest and the new one is a different address, every guest link the ticket had is revoked, on an open or a
+        Closed ticket: the old link answers 404 at once. A copy recipient who is the new
+        requester is removed from the copies in the same change, and audited as cc_removed.
+        The old requester loses the ticket from the next request on.
+        The id is a UUID or a tracking number. A ticket the caller may not see answers 404
+        not_found, as for any ticket route.
+      tags: ['Tickets']
+      x-ghd-handler: handleChangeRequester
+      security:
+        - sessionCookie: []
+        - apiKey: ['tickets:write']
+        - oauthClient: ['tickets:write']
+      x-ghd-roles: [admin, staff, user]
+      x-ghd-mfa: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequesterChange'
+      responses:
+        '200':
+          description: The ticket, as the caller may read it, after the change.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ticket'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/TicketNotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
   /api/v1/tickets/{id}/audit:
     parameters:
       - $ref: '#/components/parameters/TicketRef'
@@ -16211,6 +16291,28 @@ components:
           type: [string, 'null']
           format: date-time
           description: When the key last answered a sign-in. Null if it never has.
+    RequesterChange:
+      description: Who the ticket is for after the change. Give exactly one of the two shapes.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [reporter_user_id]
+          properties:
+            reporter_user_id:
+              $ref: '#/components/schemas/Uuid'
+        - type: object
+          additionalProperties: false
+          required: [reporter_email, guest_name]
+          properties:
+            reporter_email:
+              type: string
+              description: An address. An account's address moves the ticket to that account; any other makes a guest ticket for it.
+            guest_name:
+              type: string
+              description: The name, required (400 when blank), used only for an address with no account.
+            guest_phone:
+              type: string
+              description: The guest's phone, optional, used only for an address with no account.
     Ticket:
       description: |
         The bare ticket, as POST

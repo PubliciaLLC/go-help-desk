@@ -32,7 +32,7 @@ the spec to the code and states what a rebuilder needs. DESIGN.md wins on confli
 
 ## Scope
 
-In: the `Cap`, `Persona`, `Party`, `Cell`, `Rule` and `Refusal` types; the table and how it is built; the 110
+In: the `Cap`, `Persona`, `Party`, `Cell`, `Rule` and `Refusal` types; the table and how it is built; the 111
 capabilities with every cell; `PersonaOf`, `Require`, `Allowed` and their callers; how a
 refusal becomes a REST or MCP answer; `RouteCaps` and the route policy table; `ToolCaps` and
 `ToolScopes`; the declared departures (`Exceptions`, `Quirks`, `Twins`); the profiles and gates; the CC
@@ -68,7 +68,7 @@ table.
 
 | Type | Definition | Values |
 |---|---|---|
-| `Cap` | `string` | 110 constants in `caps.go`, one per row. |
+| `Cap` | `string` | 111 constants in `caps.go`, one per row. |
 | `Persona` | `int` | `Anonymous` 0, `Guest` 1, `Requester` 2, `CC` 3, `Staff` 4, `Admin` 5. `String()` gives `anonymous`, `guest`, `requester`, `cc`, `staff`, `admin`, and `persona(?)` for any other value. |
 | `Party` | `int` | `PartyNone` 0, `PartyCC` 1: a viewer's relation to one ticket. |
 | `Cell` | `int` | The seven values below; `Refused` is 0. `String()` gives `cell(?)` for any other value. |
@@ -92,8 +92,8 @@ table.
 
 (src: backend/internal/domain/capability/capability.go#Cell) (src: backend/internal/domain/capability/capability.go#Require)
 
-Across the 660 cells (110 rows by 6 personas) the table holds 318 `Refused`, 157 `Yes`, 21 `Own`, 19
-`InScope`, 83 `SessionOnly`, 46 `Gated` and 16 `NoSuchDoor`. 27 cells carry words of their own, all of
+Across the 666 cells (111 rows by 6 personas) the table holds 322 `Refused`, 158 `Yes`, 21 `Own`, 20
+`InScope`, 83 `SessionOnly`, 46 `Gated` and 16 `NoSuchDoor`. 30 cells carry words of their own, all of
 them `Refused`. 26 cells carry a gate without being `Gated`: 6 `Own` and 20 `SessionOnly`. No
 `NoSuchDoor` cell carries words or a gate. The cells name 15 distinct gate keys. The CC column names
 eight tools (every tool but `create_follow_up`, `assign_ticket` and `update_ticket_status`). These counts
@@ -246,7 +246,7 @@ What `Require` answers, in the code's order, and how REST and MCP write the refu
 
 ```mermaid
 flowchart LR
-    CAPS[caps.go: 110 Cap constants] --- TAB[table.go: buildTable rows]
+    CAPS[caps.go: 111 Cap constants] --- TAB[table.go: buildTable rows]
     TAB --- RC[routes.go: RouteCaps, 223 routes and 53 variants]
     RC --- RP[route_policy_test.go: routePolicy, 223 rows]
     RP --- RT[the chi router]
@@ -378,6 +378,7 @@ no tool. The Meaning column is written by hand from the routes that name the cap
 | `ticket.reply.internal` | Post an internal note. | N | N* | N* | N* | Y | Y | `add_reply` |
 | `ticket.reply.public` | Post a public reply. | N | G `guest_submission_enabled` | own | Y | scope | Y | `add_reply` |
 | `ticket.reply.silent` | Reply without mailing the requester (`notify_customer: false`). | N | N | N | N | Y | Y | none |
+| `ticket.requester` | Change who a ticket is for (REST `PUT /tickets/{id}/requester`, #857). | N | N* | N* | N* | scope | Y | none |
 | `ticket.reputation_recheck` | Re-run an attachment's reputation lookup. | N | N | N | N | sess | sess | none |
 | `ticket.resolve` | Resolve a ticket. | N | N | N | N | scope | Y | `update_ticket_status` |
 | `ticket.staff_view` | Body: the staff-only parts of a ticket answer. | N | N | N | N | Y | Y | `get_ticket` |
@@ -536,7 +537,6 @@ passed when run at the commit in `verified_at` without a database.
 
 ## Open questions
 
-> [!question] DESIGN.md says: "`internal/domain/capability` holds persona × capability as Go data: 109 capabilities (`ticket.links.read`, `fields.values.write`, `ticket.create.item`, `catalogue.items`, `people.staff_list`, `list.available`, `auth.sign_up`, …)". The code declares 110 `Cap` constants: `auth.saml_relink` (`POST /auth/saml/relink`) was added after the number was written. (spec: DESIGN.md, section "The capability table and the parity matrix (1.3.0)") (src: backend/internal/domain/capability/caps.go#AuthSAMLRelink)
 
 > [!question] DESIGN.md says: "`ticket.*` (read, reply, create and its parts, attach, assign, status, priority, reclassify, links, followers, audit and its two gated bodies, custom fields, reopen, follow-up), `list.*` (queues, filters, paging, the default scope), `catalogue.*`, `fields.*`, `people.*`, `statuses.*`, `account.*`, `auth.*` (sign-in, sign-up, second factor, OAuth token), `admin.*`, `groups.*`, `me.*`, `reports.*`, `tags.*`, `public.site`, `setup.*`, `guest.resend`, `mcp.*` and `text.*`." The code has a row named `dashboard`, which is in no family that list names. (spec: DESIGN.md, section "The capability table and the parity matrix (1.3.0)") (src: backend/internal/domain/capability/caps.go#Dashboard)
 

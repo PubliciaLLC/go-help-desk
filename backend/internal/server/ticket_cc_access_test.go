@@ -286,6 +286,13 @@ func copyRefusalsFor(fx copyWalkFixture) map[string]copyRefusal {
 			body: map[string]any{}, status: http.StatusForbidden, code: "forbidden",
 			words: "only admins can close tickets", control: http.StatusOK,
 		},
+		// The copy is refused by the handler's capability check, after the body
+		// is decoded as PATCH's is; the control names the ticket's own requester,
+		// so the administrator's request changes nothing.
+		"PUT /api/v1/tickets/{id}/requester": {
+			body: map[string]any{"reporter_user_id": fx.ticket.ReporterUserID.String()}, status: http.StatusForbidden,
+			code: "forbidden", words: generic, control: http.StatusOK,
+		},
 		"PUT /api/v1/tickets/{id}/custom-fields": {
 			body: map[string]any{}, status: http.StatusForbidden, code: "forbidden",
 			words: "only staff can edit custom fields", control: http.StatusNoContent,

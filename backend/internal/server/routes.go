@@ -90,6 +90,9 @@ func (s *Server) ticketRouter() *chi.Mux {
 
 		r.Get("/", s.handleGetTicket)
 		r.Patch("/", s.handleUpdateTicket)
+		// Who the ticket is for (#857): staff and administrators; the capability
+		// is the handler's, and a machine credential needs tickets:write.
+		r.Put("/requester", s.handleChangeRequester)
 
 		r.Post("/replies", s.handleAddReply)
 		r.Get("/replies", s.handleListReplies)
