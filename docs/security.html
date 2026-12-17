@@ -59,6 +59,7 @@
       <li><a href="security.html" class="active">Overview</a></li>
       <li><a href="#advisories">Advisories</a></li>
       <li><a href="#reporting">Reporting a vulnerability</a></li>
+      <li><a href="#thanks">Security researchers</a></li>
       <li><a href="#supported">Supported versions</a></li>
       <li><a href="#hardening">What 1.3.0 hardens</a></li>
       <li><a href="#secure-install">Setting up a secure install</a></li>
@@ -192,6 +193,18 @@
     <li>In scope: the backend, the frontend, <code>docker-compose.yml</code> and the <code>Dockerfile</code>, and the default configuration and documented deployment paths. Out of scope: vulnerabilities in third-party dependencies (report those upstream), user misconfiguration such as running without TLS, social engineering and physical attacks, and findings from automated scanners with no demonstrated impact.</li>
     <li>Good-faith research against your own test deployment is welcome. If you are unsure whether something is in scope, ask first through the private channel above.</li>
   </ul>
+
+  <h2 id="thanks">Security researchers</h2>
+  <p>Thank you to the researchers who reported vulnerabilities in Go Help Desk and agreed to be credited.</p>
+  <table class="param-table">
+    <thead><tr><th>Advisory</th><th>Reported by</th><th>Fixed in</th></tr></thead>
+    <tbody>
+      <tr><td><a href="https://github.com/PubliciaLLC/go-help-desk/security/advisories/GHSA-5g72-m483-3v63">GHSA-5g72-m483-3v63</a>: Unauthenticated MCP ticket access via <code>/mcp/</code></td><td><a href="https://github.com/EQSTLab">EQSTLab</a></td><td>v1.1.1</td></tr>
+      <tr><td><a href="https://github.com/PubliciaLLC/go-help-desk/security/advisories/GHSA-26xr-728v-639v">GHSA-26xr-728v-639v</a>: MCP server allowed impersonated replies and assignment hijack</td><td><a href="https://github.com/KezoSec">KezoSec</a></td><td>v1.1.1</td></tr>
+      <tr><td><a href="https://github.com/PubliciaLLC/go-help-desk/security/advisories/GHSA-q9g5-2fp5-hmmx">GHSA-q9g5-2fp5-hmmx</a>: A regular user could read and post any ticket's replies</td><td><a href="https://github.com/dizconnectz">dizconnectz</a></td><td>v1.2.0</td></tr>
+    </tbody>
+  </table>
+  <p>Reports whose advisories ship after the final 1.3.0 release are credited when those advisories are published.</p>
 
   <h2 id="supported">Supported versions</h2>
   <p>Security fixes are issued for the <strong>1.3 release line only</strong>: 1.3.0 and its
