@@ -204,7 +204,8 @@ describe.each(['staff', 'admin'] as const)('the requester control for %s', (role
     await user.type(screen.getByLabelText(/requester email/i), '  new.person@example.com ')
     await user.type(screen.getByLabelText(/requester name/i), ' Ada Lovelace ')
     await user.type(screen.getByLabelText(/requester phone/i), '555-0100')
-    expect(screen.getByText(/sent a link/i)).toBeTruthy()
+    expect(screen.getByText(/emailed a link/i)).toBeTruthy()
+    expect(screen.getByText(/nobody is emailed/i)).toBeTruthy()
     await user.click(screen.getByRole('button', { name: /submit ticket/i }))
 
     await waitFor(() => expect(createTicket).toHaveBeenCalledTimes(1))
