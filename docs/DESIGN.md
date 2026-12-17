@@ -5701,7 +5701,7 @@ not what they asked for. A guest (no credential) is refused the same way.
 
 **Changing the requester (#857).** Staff and administrators can replace who a ticket is for, in any status, with the same target rule as filing: an account that may be a requester (`LookupRequesterByID`), or a guest name and address. An address that belongs to an account moves the ticket to that account, as it does at create; the REST helper enforces this in PR2, and the domain does not resolve addresses. Every direction is allowed. The change is one `ticket.Atomic` transaction: the four requester columns; the revocation of the old guest's links when the address changes (a Closed ticket included, see Guest Submission); the removal of a copy recipient who is now the requester (CC recipients above); and a `requester_changed` audit entry. It does not reopen a ticket, touch its status or history, raise an event, or mail anybody, whoever is the old or the new requester. A change to the same requester writes nothing. The old requester loses access on the next request, and the new one sees the whole ticket, earlier replies included. Known limits: a reply mail already queued for the old account goes to the old address, and a reply written by an old guest reads as "you" to the new guest on the link view. A guest mail queued before a change between guests goes to the new guest, with a fresh link: the send re-reads `guest_email` and issues the link then (`IssueGuestLink`). To tell the new requester, post a public reply with Notify customer on.
 
-The REST door (lands with #857 PR2) is `PUT /api/v1/tickets/{id}/requester`, with `{"reporter_user_id": "uuid"}` or `{"reporter_email": "…", "guest_name": "…", "guest_phone": "…"}`, and answers `200` with the ticket. A typed address spends one unit of the on-behalf budget below, and a `429` with `Retry-After` is given when it is spent; a picked account spends none. Staff and administrators by session, API key or OAuth client with `tickets:write`; a requester or a copy recipient is `403`. The change does not read the guest submission switch, because it mails nothing.
+The REST door is `PUT /api/v1/tickets/{id}/requester`, with `{"reporter_user_id": "uuid"}` or `{"reporter_email": "…", "guest_name": "…", "guest_phone": "…"}`, and answers `200` with the ticket. A typed address spends one unit of the on-behalf budget below, and a `429` with `Retry-After` is given when it is spent; a picked account spends none. Staff and administrators by session, API key or OAuth client with `tickets:write`; a requester or a copy recipient is `403`. The change does not read the guest submission switch, because it mails nothing.
 
 **The Requester line (#444).** The staff ticket page shows a **Requester** line
 on every ticket, not only those filed on behalf of someone: the reporting
@@ -7327,7 +7327,7 @@ A scope is `resource:action`, where action is `read` or `write`. `audit` and
 
 | Resource | Covers |
 |----------|--------|
-| `tickets` | Tickets and everything under `/tickets/{id}` — replies, links, tags, attachments, custom fields, status transitions — plus the staff picker (`/staff`) and the signed-in catalogue (`GET /categories` and its children, 1.3.0: before, a credential with no scope read it) |
+| `tickets` | Tickets and everything under `/tickets/{id}` — replies, links, tags, attachments, custom fields, status transitions, who the ticket is for (`PUT /tickets/{id}/requester`, #857) — plus the staff picker (`/staff`) and the signed-in catalogue (`GET /categories` and its children, 1.3.0: before, a credential with no scope read it) |
 | `audit` | The admin-wide audit view (`/admin/audit`), administrators only: staff get `403` whatever scope their credential holds, and a key owned by staff cannot be given `audit:read`. A signed-in administrator needs no scope; an administrator's API key needs `audit:read`, which an administrator grants on purpose and which `tickets:read` does not imply. There is no `audit:write`: only the running server writes audit entries, so granting it to an API key or OAuth client is refused like an unknown scope, and one stored before the refusal ([#371](https://github.com/PubliciaLLC/go-help-desk/issues/371)) grants nothing, not even `audit:read` |
 | `requester_search` | The free-text `requester` filter on `GET /tickets` and the same argument of the MCP `list_tickets` tool: tickets whose reporter's name or email, or whose guest name or email, contains the text. **It gates a parameter, not a route**, so the handler checks it and the router cannot. It is **never implied** by another scope (`tickets:read`, `users:read` and `tickets:write` do not grant it, and a key that exists before the scope does not gain it), and nothing is implied by it. A key owned by **staff or an administrator** may hold it, and so may an OAuth client, whose service user is staff; a requester never owns a key. A browser session needs no scope: staff and administrators may send free text on the web (Erik, 2026-11-10: "free text on web, api keys need explicit freetext search permission"). It does **not** open `GET /users/lookup`, which stays session-only ([#290](https://github.com/PubliciaLLC/go-help-desk/issues/290)), and the id-based `reporter_id` filter needs only `tickets:read`. There is no `requester_search:write`: it is refused like an unknown scope, and one stored by hand grants nothing |
 | `users` | Reading users. It does **not** open the requester lookup (`GET /users/lookup`, #444): that is session-only since [#290](https://github.com/PubliciaLLC/go-help-desk/issues/290), and a key or OAuth client gets `403 session_required` whatever scopes it holds. **Read only for keys:** keys can't write users, so `users:write` is no longer offered by the catalogue or the pickers (it still parses, so a stored key or a script that names it keeps working, and it opens nothing) |
@@ -10874,7 +10874,7 @@ and is not counted.
 ### The capability table and the parity matrix (1.3.0)
 
 **One table.** `internal/domain/capability` holds persona × capability as Go
-data: 109 capabilities (`ticket.links.read`, `fields.values.write`,
+data: 111 capabilities (`ticket.links.read`, `fields.values.write`,
 `ticket.create.item`, `catalogue.items`, `people.staff_list`,
 `list.available`, `auth.sign_up`, …) and six personas (anonymous, guest,
 requester, CC (#696), staff,
@@ -10895,8 +10895,8 @@ no MCP tool. Anonymous and guest cells need no `Why` for having no tool: they
 cannot hold an MCP session. The words of a refusal that the web has always used
 live in the cell: "only staff can post internal notes", "only staff can file a
 ticket for someone else", "only staff can reclassify tickets", and the generic
-"you do not have permission to perform this action" on `ticket.assign` and
-`ticket.status`; a cell with no words gets the generic sentence.
+"you do not have permission to perform this action" on `ticket.assign`,
+`ticket.requester` and `ticket.status`; a cell with no words gets the generic sentence.
 
 Which scope a machine credential needs for a REST route is **not** in this
 table: it is the route policy's (`routePolicy`, API hardening → Routes), which

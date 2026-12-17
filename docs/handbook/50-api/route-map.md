@@ -259,7 +259,7 @@ Chapters: [[groups-and-scope]], [[users-and-user-management]], [[ticket-model-an
 
 #### Tickets
 
-Chapters: [[ticket-lifecycle]], [[ticket-list-views-and-filters]], [[followers-and-activity]], [[follow-ups-and-linked-tickets]], [[tags]], [[custom-fields]], [[canned-responses]], [[dashboard]], [[kpi-reports]], [[copy-recipients]]. Routes: 32.
+Chapters: [[ticket-lifecycle]], [[ticket-list-views-and-filters]], [[followers-and-activity]], [[follow-ups-and-linked-tickets]], [[tags]], [[custom-fields]], [[canned-responses]], [[dashboard]], [[kpi-reports]], [[copy-recipients]]. Routes: 33.
 
 | Route | operationId | Class | Roles | API key scopes | OAuth client scopes | Step-up | Door |
 |---|---|---|---|---|---|---|---|
@@ -270,6 +270,7 @@ Chapters: [[ticket-lifecycle]], [[ticket-list-views-and-filters]], [[followers-a
 | `GET /api/v1/tickets/fields` | `resolveFieldsForCTI` | machine | admin, staff, user | tickets:read | tickets:read |  | `fields.form` |
 | `GET /api/v1/tickets/{id}` | `getTicket` | machine | admin, staff, user | tickets:read | tickets:read |  | `ticket.read` |
 | `PATCH /api/v1/tickets/{id}` | `updateTicket` | machine | admin, staff, user | tickets:write | tickets:write |  | `ticket.read` |
+| `PUT /api/v1/tickets/{id}/requester` | `changeTicketRequester` | machine | admin, staff, user | tickets:write | tickets:write |  | `ticket.requester` |
 | `GET /api/v1/tickets/{id}/audit` | `listTicketAudit` | machine | admin, staff | tickets:read | tickets:read |  | `ticket.audit` |
 | `PUT /api/v1/tickets/{id}/follow` | `followTicket` | session | admin, staff |  |  |  | `ticket.follow` |
 | `DELETE /api/v1/tickets/{id}/follow` | `unfollowTicket` | session | admin, staff |  |  |  | `ticket.follow` |

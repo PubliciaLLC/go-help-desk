@@ -378,6 +378,7 @@ no tool. The Meaning column is written by hand from the routes that name the cap
 | `ticket.reply.internal` | Post an internal note. | N | N* | N* | N* | Y | Y | `add_reply` |
 | `ticket.reply.public` | Post a public reply. | N | G `guest_submission_enabled` | own | Y | scope | Y | `add_reply` |
 | `ticket.reply.silent` | Reply without mailing the requester (`notify_customer: false`). | N | N | N | N | Y | Y | none |
+| `ticket.requester` | Change who a ticket is for (REST `PUT /tickets/{id}/requester`, #857). | N | N* | N* | N* | scope | Y | none |
 | `ticket.reputation_recheck` | Re-run an attachment's reputation lookup. | N | N | N | N | sess | sess | none |
 | `ticket.resolve` | Resolve a ticket. | N | N | N | N | scope | Y | `update_ticket_status` |
 | `ticket.staff_view` | Body: the staff-only parts of a ticket answer. | N | N | N | N | Y | Y | `get_ticket` |
