@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { TicketText } from '@/components/TicketText'
 import { useParams, Link } from '@tanstack/react-router'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -237,10 +237,29 @@ function AssigneePanel({ ticketId, assigneeUserId, assigneeGroupId, users, haveS
 
 // ── Canned response picker ─────────────────────────────────────────────────────
 
+// The page's own notice for a ticket the caller changed out of their own reach
+// (#857): a scoped staff member who was the requester. It takes focus, since
+// the control that had it is gone with the page.
+function MovedAwayNotice() {
+  const ref = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    ref.current?.focus()
+  }, [])
+  return (
+    <div className="space-y-2">
+      <p role="status" tabIndex={-1} ref={ref} className="text-fg focus:outline-none">
+        The requester was changed. You can no longer open this ticket.
+      </p>
+      <Link to="/tickets" className="text-sm underline">Back to the ticket list</Link>
+    </div>
+  )
+}
+
 export function TicketDetailPage() {
   const { id } = useParams({ from: '/tickets/$id' })
   const { user } = useAuthStore()
   const qc = useQueryClient()
+  const [movedAway, setMovedAway] = useState(false)
 
   const { data: ticket, isLoading, error } = useQuery({
     queryKey: ['ticket', id],
@@ -411,6 +430,7 @@ export function TicketDetailPage() {
     (closeMutation.isError && extractError(closeMutation.error)) ||
     ''
 
+  if (movedAway) return <Layout><MovedAwayNotice /></Layout>
   if (isLoading) return <Layout><div className="flex justify-center py-12"><Spinner size="lg" /></div></Layout>
   if (error || !ticket) {
     // Not every failure here is a missing ticket: a 500 or a proxy's 503 is
@@ -478,7 +498,7 @@ export function TicketDetailPage() {
                   <span className="text-fg-faint">unknown</span>
                 )}
                 {/* #857: staff and administrators only. The server decides again. */}
-                <ChangeRequesterControl ticketId={id} />
+                <ChangeRequesterControl ticketId={id} onMovedAway={() => setMovedAway(true)} />
               </p>
             )}
             <div className="flex items-center gap-2 flex-wrap">

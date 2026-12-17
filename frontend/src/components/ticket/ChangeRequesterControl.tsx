@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { changeRequester } from '@/api/tickets'
+import { changeRequester, type RequesterChange } from '@/api/tickets'
+import { apiRefusal, extractError } from '@/api/client'
 import type { Ticket } from '@/api/types'
-import { extractError } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
@@ -18,42 +18,79 @@ import { requesterChangeBody, type Requester } from './requester'
 
 const START: Requester = { mode: 'user', picked: null }
 
-// The name the new requester is announced by: the server's answer, else what
-// the dialog had.
-function nameOf(value: Requester): string {
+// What the dialog knew about the new requester before the server answered.
+function nameOf(value: Requester, meName: string | undefined): string {
+  if (value.mode === 'me') return meName ?? ''
   if (value.mode === 'user') return value.picked?.display_name ?? ''
-  if (value.mode === 'email') return value.name.trim()
-  return ''
+  return value.name.trim()
 }
 
-export function ChangeRequesterControl({ ticketId }: { ticketId: string }) {
+interface Pending {
+  body: RequesterChange
+  // The name the dialog had, for the announcement if the page does not have one.
+  name: string
+  // The ticket's ids before the change, to tell a no-op from a change.
+  before: Pick<Ticket, 'reporter_user_id' | 'guest_email'> | undefined
+}
+
+interface ChangeRequesterControlProps {
+  ticketId: string
+  // The change went through, and the ticket can no longer be read by this
+  // person (a scoped staff member who was the requester). The page says so.
+  onMovedAway?: () => void
+}
+
+export function ChangeRequesterControl({ ticketId, onMovedAway }: ChangeRequesterControlProps) {
   const me = useAuthStore((s) => s.user)
   const qc = useQueryClient()
   const [open, setOpen] = useState(false)
-  // Radix returns focus only to a Dialog.Trigger, and this dialog has none, so
-  // focus goes back to the Change button by hand (on every way of closing).
-  const trigger = useRef<HTMLButtonElement>(null)
   const [value, setValue] = useState<Requester>(START)
   const [error, setError] = useState('')
   // Read by a screen reader once the change has gone through. The region is
   // always in the page, as FollowersPanel's is: one that appears with its text
   // is often not announced.
   const [announcement, setAnnouncement] = useState('')
+  // Radix returns focus only to a Dialog.Trigger, and this dialog has none, so
+  // focus goes back to the Change button by hand (on every way of closing).
+  const trigger = useRef<HTMLButtonElement>(null)
+
+  // Runs after the dialog has closed, without the mutation waiting on it: the
+  // refetch can take a while, and the button must not say "Working…" meanwhile.
+  async function settle(answer: Ticket, p: Pending) {
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: ['ticket', ticketId] }),
+      qc.invalidateQueries({ queryKey: ['ticketAudit', ticketId] }),
+      qc.invalidateQueries({ queryKey: ['tickets'] }),
+      qc.invalidateQueries({ queryKey: ['ccs', ticketId] }),
+    ])
+    const state = qc.getQueryState(['ticket', ticketId])
+    if (state?.status === 'error' && apiRefusal(state.error).status === 404) {
+      onMovedAway?.()
+      return
+    }
+    const unchanged =
+      p.before !== undefined &&
+      p.before.reporter_user_id === answer.reporter_user_id &&
+      p.before.guest_email === answer.guest_email
+    if (unchanged) {
+      setAnnouncement('Requester unchanged.')
+      return
+    }
+    // The page's ticket, read again, names the requester the way the page shows
+    // it; the dialog's own name is the fallback.
+    const fresh = qc.getQueryData<Ticket>(['ticket', ticketId])?.requester?.name
+    const name = fresh || p.name
+    setAnnouncement(name ? `Requester changed to ${name}.` : 'Requester changed.')
+  }
 
   const change = useMutation({
-    mutationFn: (v: { body: Parameters<typeof changeRequester>[1]; name: string }) => changeRequester(ticketId, v.body),
+    mutationFn: (p: Pending) => changeRequester(ticketId, p.body),
     onMutate: () => setError(''),
-    onSuccess: async (ticket: Ticket, v) => {
+    onSuccess: (answer, p) => {
       setOpen(false)
       setValue(START)
-      setAnnouncement(`Requester changed to ${ticket.requester?.name || v.name || 'the new requester'}.`)
-      // The page's ticket, audit feed, list and copy list all read the change.
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: ['ticket', ticketId] }),
-        qc.invalidateQueries({ queryKey: ['ticketAudit', ticketId] }),
-        qc.invalidateQueries({ queryKey: ['tickets'] }),
-        qc.invalidateQueries({ queryKey: ['ccs', ticketId] }),
-      ])
+      setAnnouncement('')
+      void settle(answer, p)
     },
     onError: (err) => {
       setError(extractError(err))
@@ -75,8 +112,12 @@ export function ChangeRequesterControl({ ticketId }: { ticketId: string }) {
       setError(r.error)
       return
     }
-    setAnnouncement('')
-    change.mutate({ body: r.body, name: nameOf(value) })
+    const before = qc.getQueryData<Ticket>(['ticket', ticketId])
+    change.mutate({
+      body: r.body,
+      name: nameOf(value, me?.display_name),
+      before: before && { reporter_user_id: before.reporter_user_id, guest_email: before.guest_email },
+    })
   }
 
   return (
@@ -108,7 +149,15 @@ export function ChangeRequesterControl({ ticketId }: { ticketId: string }) {
         description={
           <div className="space-y-4">
             <p>Choose who this ticket is for now.</p>
-            <RequesterPicker value={value} onChange={setValue} disabled={change.isPending} purpose="change" />
+            <RequesterPicker
+              value={value}
+              onChange={(r) => {
+                setValue(r)
+                setError('')
+              }}
+              disabled={change.isPending}
+              purpose="change"
+            />
             <p>
               Nobody is emailed. The current requester loses access to this ticket. The new requester
               sees all of it, including earlier replies. To tell them, post a public reply with Notify
