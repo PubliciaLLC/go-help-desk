@@ -281,6 +281,8 @@ sequenceDiagram
 One ticket change: the rows and the change commit together, and a failed commit is reported
 as an unknown outcome. (src: backend/internal/database/txrunner/txrunner.go#Runner.runOnce)
 
+**A change of requester raises no event (#857).** It writes no webhook delivery, no outbox row and no mail. Its only record is the `requester_changed` audit entry, written in the same transaction.
+
 ## Interfaces
 
 ### REST

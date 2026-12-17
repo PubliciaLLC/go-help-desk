@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { TicketText } from '@/components/TicketText'
 import { useParams, Link } from '@tanstack/react-router'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -19,6 +19,7 @@ import { LinkedTicketsPanel } from '@/components/ticket/LinkedTicketsPanel'
 import { PriorityControl } from '@/components/ticket/PriorityControl'
 import { AuditFeed } from '@/components/ticket/AuditFeed'
 import { FollowersPanel } from '@/components/ticket/FollowersPanel'
+import { ChangeRequesterControl } from '@/components/ticket/ChangeRequesterControl'
 import { CopiedOnCard, type CopiedOnView } from '@/components/ticket/CopiedOnCard'
 import { CustomFieldsPanel } from '@/components/ticket/CustomFieldsPanel'
 import { ReplyComposer } from '@/components/ticket/ReplyComposer'
@@ -236,14 +237,39 @@ function AssigneePanel({ ticketId, assigneeUserId, assigneeGroupId, users, haveS
 
 // ── Canned response picker ─────────────────────────────────────────────────────
 
+// The page's own notice for a ticket the caller changed out of their own reach
+// (#857): a scoped staff member who was the requester. It takes focus, since
+// the control that had it is gone with the page.
+function MovedAwayNotice() {
+  const ref = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    ref.current?.focus()
+  }, [])
+  return (
+    <div className="space-y-2">
+      <p role="status" tabIndex={-1} ref={ref} className="text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
+        The requester was changed. You can no longer open this ticket.
+      </p>
+      <Link to="/tickets" className="text-sm underline">Back to the ticket list</Link>
+    </div>
+  )
+}
+
 export function TicketDetailPage() {
   const { id } = useParams({ from: '/tickets/$id' })
   const { user } = useAuthStore()
   const qc = useQueryClient()
+  // The ticket the change moved the caller off. Kept with its id: the page
+  // instance is reused when only the id changes (browser Back), and a notice for
+  // one ticket must not show on another.
+  const [movedAwayId, setMovedAwayId] = useState<string | null>(null)
 
   const { data: ticket, isLoading, error } = useQuery({
     queryKey: ['ticket', id],
     queryFn: () => getTicket(id),
+    // A 404 is an answer, not a fault: the page shows it at once, rather than
+    // after the application's one retry (about a second of the old page).
+    retry: (failures, err) => apiRefusal(err).status !== 404 && failures < 1,
     // The server computes SLA status at fetch time; re-polling is simpler
     // and less error-prone than re-deriving color against a ticking clock in
     // the browser. 60s is finer than the 80% band of any realistic target,
@@ -410,6 +436,7 @@ export function TicketDetailPage() {
     (closeMutation.isError && extractError(closeMutation.error)) ||
     ''
 
+  if (movedAwayId === id) return <Layout><MovedAwayNotice /></Layout>
   if (isLoading) return <Layout><div className="flex justify-center py-12"><Spinner size="lg" /></div></Layout>
   if (error || !ticket) {
     // Not every failure here is a missing ticket: a 500 or a proxy's 503 is
@@ -476,6 +503,8 @@ export function TicketDetailPage() {
                 ) : (
                   <span className="text-fg-faint">unknown</span>
                 )}
+                {/* #857: staff and administrators only. The server decides again. */}
+                <ChangeRequesterControl ticketId={id} onMovedAway={() => setMovedAwayId(id)} />
               </p>
             )}
             <div className="flex items-center gap-2 flex-wrap">

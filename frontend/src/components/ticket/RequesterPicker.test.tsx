@@ -12,11 +12,12 @@ import { ME, type Requester } from './requester'
 
 const ADA = { id: 'u-ada', display_name: 'Ada Lovelace', email: 'ada@example.com' }
 
-function Harness({ onChange }: { onChange?: (r: Requester) => void }) {
+function Harness({ onChange, purpose }: { onChange?: (r: Requester) => void; purpose?: 'file' | 'change' }) {
   const [value, setValue] = useState<Requester>(ME)
   return (
     <RequesterPicker
       value={value}
+      purpose={purpose}
       onChange={(r) => {
         setValue(r)
         onChange?.(r)
@@ -100,5 +101,45 @@ describe('RequesterPicker', () => {
 
     await user.type(screen.getByLabelText('Search users'), 'a')
     await waitFor(() => expect(lookup).toHaveBeenCalledWith('\u{1F600}a'))
+  })
+
+  // #857: the same control changes an existing ticket's requester. Only the
+  // words change; the ids and the radio group stay as the page expects them.
+  it('says "New requester" for a picked user when purpose is change', async () => {
+    const user = userEvent.setup()
+    renderWithQuery(<Harness purpose="change" />)
+
+    await user.click(screen.getByRole('radio', { name: 'Another user' }))
+    await user.type(screen.getByLabelText('Search users'), 'ada')
+    await user.click(await screen.findByRole('button', { name: /ada lovelace/i }))
+
+    expect(screen.getByText(/New requester:/).textContent).toContain('Ada Lovelace')
+    expect(screen.getByText(/New requester:/).textContent).toContain('ada@example.com')
+    expect(screen.queryByText(/Filing for/)).toBeNull()
+  })
+
+  // The full hint sentences, as text. JSX joins the wrapped lines with one space.
+  const FILE_HINT =
+    'If this address has an account the ticket is filed for that account, and the name and phone are not used. ' +
+    'Otherwise it is filed as a guest ticket, and they are emailed a link to follow it. ' +
+    'While email is not set up no link is mailed, and they cannot open the ticket themselves until email is set up and guest submission is on.'
+  const CHANGE_HINT =
+    'If this address has an account, the ticket moves to that account and the name and phone are not used. ' +
+    'Otherwise it becomes a guest ticket for this address.'
+
+  const hintText = () => screen.getByText(/^If this address has an account/).textContent
+
+  it('keeps the whole filing hint sentence by default (the New Ticket page)', async () => {
+    const user = userEvent.setup()
+    renderWithQuery(<Harness />)
+    await user.click(screen.getByRole('radio', { name: 'Email address' }))
+    expect(hintText()).toBe(FILE_HINT)
+  })
+
+  it('says what an address does, in full, when purpose is change', async () => {
+    const user = userEvent.setup()
+    renderWithQuery(<Harness purpose="change" />)
+    await user.click(screen.getByRole('radio', { name: 'Email address' }))
+    expect(hintText()).toBe(CHANGE_HINT)
   })
 })

@@ -348,6 +348,8 @@ sequenceDiagram
 
 How a link is made at send time. A miss, a position that does not send, or a spent budget returns "nobody to send to" and the row is settled; an error is retried. (src: backend/internal/server/notify/outbox.go#GuestLinkDispatcher.Dispatch) (src: backend/internal/server/handler_guest.go#Server.PrepareGuestLink) (src: backend/internal/domain/ticket/guesttoken.go#Service.IssueGuestLink)
 
+**Changing the requester (#857).** When a staff change moves a guest ticket to a different address, every guest link the ticket has is deleted in the change's transaction, whatever the status, so the old address's link answers the generic `404`. A change that keeps the same address (only the name or phone changes) keeps the links. Copy links are not touched. The resend form then matches only the new address. A change to an account ends the guest links the same way.
+
 ## Interfaces
 
 ### REST

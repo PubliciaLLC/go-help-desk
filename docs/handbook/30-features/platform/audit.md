@@ -297,6 +297,8 @@ Not audited, among others: any `PATCH /admin/settings` change other than the mas
 
 The retention sweep writes no audit entry; it logs `purged expired audit entries` with the count when it deleted rows, and a warning on failure. Events: the audit log raises no outbox event ([[events-and-outbox]]).
 
+**`requester_changed` (#857).** A change of requester writes one entry, with the caller as its actor, in the same transaction as the change. Its diff holds the requester's account id, when there is one, and the kind on each side (`account` or `guest`). It never holds an address or a name, and both keys are on the allow-list. The entry is visible in the ticket's feed to staff and administrators, as the other ticket entries are, and in the admin audit view. A copy that is removed because it is now the requester is audited as `cc_removed`, after the change's own entry.
+
 ## Security notes
 
 - The allow-list is the protection against personal and regulated data in the view: free text such as a ticket subject is left out, and adding a key to `shownKeys` is a decision that its values never carry such data. A search looks only at shown keys, so it cannot confirm a hidden value. See [[adr-0026-audit-access-retention-provenance]].

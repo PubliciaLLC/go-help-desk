@@ -340,6 +340,8 @@ sequenceDiagram
 
 Caption: one tick of the auto-close sweep. (src: backend/cmd/server/main.go#run) (src: backend/internal/domain/ticket/service.go#Service.AutoClose) (src: backend/internal/domain/ticket/service.go#Service.close)
 
+**Changing the requester on a Closed or Resolved ticket (#857).** This is not a status move, so Closed stays terminal. Staff and administrators may change the requester on a Closed ticket, and on a Resolved one, and the change does not reopen the ticket, writes no status history and does not move `closed_at` or the status. It moves `updated_at`. On a Closed ticket it also deletes the ticket's guest links, so the old guest's link answers the generic `404` at once. Copy links are not revoked by it, except a copy that is now the requester.
+
 ## Interfaces
 
 ### REST

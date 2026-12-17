@@ -1240,6 +1240,26 @@ const SHOTS = [
     },
   },
 
+  {
+    // The Change requester dialog on a ticket, as an administrator sees it (#857):
+    // "Another user" chosen, Casey Nguyen picked from the search (not submitted),
+    // and the notice that nobody is emailed. The dialog is the shot.
+    file: '67-ticket-change-requester.png', phase: 'extras', role: 'admin', path: ticketPath('T1'), vp: DESK,
+    target: { element: (page) => page.getByRole('dialog', { name: 'Change requester' }), padTop: 16, padBottom: 16 },
+    async prepare(page) {
+      await waitVisible(page.getByTestId('requester-line').getByText('Morgan Diaz', { exact: false }), DATA_WAIT)
+      await page.getByRole('button', { name: 'Change requester' }).click()
+      const dialog = page.getByRole('dialog', { name: 'Change requester' })
+      await waitVisible(dialog.getByRole('radio', { name: 'Another user' }))
+      await dialog.getByRole('radio', { name: 'Another user' }).check()
+      await dialog.getByLabel('Search users').fill('Casey')
+      await waitVisible(dialog.getByRole('button', { name: /Casey Nguyen/ }), DATA_WAIT)
+      await dialog.getByRole('button', { name: /Casey Nguyen/ }).click()
+      await waitVisible(dialog.getByText('New requester:', { exact: false }))
+      await page.waitForTimeout(300)
+    },
+  },
+
   // ── Last: these turn "Require SAML for staff and users" on, after which nobody
   // below staff signs in with a password (403 saml_required), and 56 turns it off
   // again. Keep 57 and 58 at the end, and 56 after them. ──

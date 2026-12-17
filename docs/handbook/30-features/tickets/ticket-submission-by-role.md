@@ -186,6 +186,8 @@ Caption: the order of checks and writes in a REST create. (src: backend/internal
 
 A guest create follows a different path. It does not call the create door. It checks the setting, the throttle, the required fields, the active categories and the guest levels, then calls the ticket service directly. (src: backend/internal/server/handler_guest.go#Server.handleGuestCreateTicket)
 
+**Changing the requester (#857).** Staff and administrators can replace who a ticket is for, on any status, with the same target rule as filing: an account that may be a requester, or a guest name and address, and an address that belongs to an account moves the ticket to that account. The change does not reopen the ticket, does not change its status and mails nobody. A requester may not change it. The change applies from the next request. The full rule is in DESIGN.md under the same heading.
+
 ## Interfaces
 
 ### REST
@@ -197,6 +199,7 @@ A guest create follows a different path. It does not call the create door. It ch
 | GET | `/api/v1/tickets/fields` | `resolveFieldsForCTI` | Capability `FieldsForm` for each role, as Rule 18 says what each role is offered. |
 | GET | `/api/v1/guest/fields` | `guestListFields` | Guest form only; 404 while guest submission is off. |
 | GET | `/api/v1/users/lookup` | `lookupUsers` | Staff and administrators in a signed-in session only. A key is refused with `session_required`, and so is an OAuth client whose service user is staff; an OAuth client whose service user is a `user` gets `forbidden`, because the role check runs first (src: backend/internal/middleware/auth.go#DenyMachineCredentials). Needs at least two characters in `q`; at most ten results. |
+| PUT | `/api/v1/tickets/{id}/requester` | `changeTicketRequester` | Staff and administrators only (capability `ticket.requester`): a session, an API key or an OAuth client with `tickets:write`. A requester and a copy recipient get `403 forbidden`. Body: `reporter_user_id`, or `reporter_email` with `guest_name` and an optional `guest_phone`. Answers the ticket. Nobody is mailed. |
 
 ### MCP tools
 
@@ -210,6 +213,7 @@ The guest form has no MCP twin.
 ### UI
 
 - `frontend/src/pages/NewTicketPage.tsx`: the new-ticket page for staff and requesters. It uses `frontend/src/components/ticket/RequesterPicker.tsx` for the requester control, which staff see and requesters do not.
+- `frontend/src/components/ticket/ChangeRequesterControl.tsx`: on the ticket page, the Requester line of a staff member or administrator has a Change button (44px on a touch screen). It opens a dialog titled Change requester that holds the requester picker in its change wording (the picked person is shown as "New requester") and the notice that nobody is emailed and that the new requester is told only by a public reply with Notify customer on. A refusal from the server is shown inside the dialog, which stays open. A change closes the dialog, announces the new requester and returns focus to the Change button. The dialog has no screenshot yet.
 - `frontend/src/pages/GuestTicketPage.tsx`: the public guest form. It shows the category, and the type and item only where the guest levels allow them.
 
 See [[fe-pages]] for the page list.
