@@ -306,3 +306,29 @@ func TestAuditNames_ScopedStaffGetNothingBeyondTheirScope(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, res.StatusCode)
 	require.False(t, strings.Contains(b, "Zed Hidden"))
 }
+
+// A change of requester (#857) is audited by the domain, in the same
+// transaction as the change, and its diff names both accounts beside their ids
+// as an assignee does. The requester who gave the ticket up is masked by the
+// default requester-name setting, as any requester is.
+func TestAuditNames_RequesterChangeNamesBothAccounts(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	id := createTicketVia(t, h, h.doAsUser)
+	_, err := h.ticketSvc.ChangeRequester(context.Background(), uuid.MustParse(id),
+		ticket.Requester{UserID: &h.staffID}, ticket.Actor{UserID: &h.adminID, Role: user.RoleAdmin})
+	require.NoError(t, err)
+
+	for _, view := range []string{"admin", "ticket"} {
+		t.Run(view, func(t *testing.T) {
+			_, es := namesView(t, h, h.doAsAdmin, view, id)
+
+			e := entryNamed(t, es, "requester_changed")
+			require.Equal(t, h.userID.String(), e.Before["reporter_user_id"], "the raw id stays")
+			require.Equal(t, "account", e.Before["requester_kind"])
+			require.Equal(t, h.staffID.String(), e.After["reporter_user_id"])
+			require.Equal(t, namesResolve{Name: "Requester", Masked: true}, e.Names[h.userID.String()])
+			require.Equal(t, namesResolve{Name: "Staff"}, e.Names[h.staffID.String()])
+		})
+	}
+}
