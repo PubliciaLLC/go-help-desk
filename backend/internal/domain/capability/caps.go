@@ -39,6 +39,7 @@ const (
 	TicketReopenClosed      Cap = "ticket.reopen_closed"
 	TicketPriority          Cap = "ticket.priority"
 	TicketReclassify        Cap = "ticket.reclassify"
+	TicketRequester         Cap = "ticket.requester"
 	TicketTags              Cap = "ticket.tags"
 	TicketHistory           Cap = "ticket.history"
 	TicketAudit             Cap = "ticket.audit"

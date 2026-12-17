@@ -161,6 +161,7 @@ var RouteCaps = map[string][]Cap{
 	"PATCH /api/v1/tickets/{id}#clear_assignee":                   {TicketAssign},
 	"PATCH /api/v1/tickets/{id}#priority":                         {TicketPriority},
 	"PATCH /api/v1/tickets/{id}#cti":                              {TicketReclassify},
+	"PUT /api/v1/tickets/{id}/requester":                          {TicketRequester},
 	"GET /api/v1/tickets/{id}/replies":                            {TicketRead, TicketInternalNotesRead},
 	"POST /api/v1/tickets/{id}/replies":                           {TicketReplyPublic, TextDefaultFormat},
 	"POST /api/v1/tickets/{id}/replies#public":                    {TicketReplyPublic},
