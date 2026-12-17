@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { changeRequester, type Ticket } from '@/api/tickets'
+import { changeRequester } from '@/api/tickets'
+import type { Ticket } from '@/api/types'
 import { extractError } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
 import { Button } from '@/components/ui/button'
