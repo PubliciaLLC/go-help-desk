@@ -1,13 +1,23 @@
 package ticket
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
+
+// AuditActionRequesterChanged is the audit action of a change of requester. Its
+// fields are ids and a fixed vocabulary (requester_kind), never an address or a
+// name.
+const AuditActionRequesterChanged = "requester_changed"
 
 // Requester is who a ticket is for (#857): an account (UserID) or a guest
 // (GuestEmail, with GuestName required and GuestPhone optional). Exactly one of
@@ -74,4 +84,140 @@ func (r Requester) kind() string {
 		return "account"
 	}
 	return "guest"
+}
+
+// ChangeRequester replaces who a ticket is for (#857). Staff and administrators
+// only: anyone else gets ErrForbidden, decided here so that a later caller
+// cannot forget it. Any status: it changes no status, sets no timestamp and
+// reopens nothing. One transaction holds the row, the guest links revoked for
+// an address that is no longer the requester's, the removal of a copy that is
+// now the requester, and their audit entries. It raises no event and mails
+// nobody. A change to the same requester writes nothing.
+func (s *Service) ChangeRequester(ctx context.Context, ticketID uuid.UUID, to Requester, actor Actor) (Ticket, error) {
+	if !actor.staffSide() {
+		return Ticket{}, ErrForbidden
+	}
+	to, err := to.validate()
+	if err != nil {
+		return Ticket{}, err
+	}
+	var out Ticket
+	if err := s.atomic.InTx(ctx, func(st Store, au audit.Store, _ *notification.Changes) error {
+		var err error
+		out, err = s.changeRequesterInTx(ctx, st, au, ticketID, to, actor)
+		return err
+	}); err != nil {
+		return Ticket{}, err
+	}
+	return out, nil
+}
+
+func (s *Service) changeRequesterInTx(ctx context.Context, st Store, au audit.Store,
+	ticketID uuid.UUID, to Requester, actor Actor) (Ticket, error) {
+	now := time.Now()
+	t, err := st.GetByIDForUpdate(ctx, ticketID)
+	if err != nil {
+		return Ticket{}, err
+	}
+	from := requesterOf(t)
+	if from.same(to) {
+		return t, nil
+	}
+	if to.UserID != nil {
+		ok, err := st.IsRequesterUser(ctx, *to.UserID)
+		if err != nil {
+			return Ticket{}, fmt.Errorf("checking the new requester: %w", err)
+		}
+		if !ok {
+			return Ticket{}, fmt.Errorf("%w: reporter_user_id is not an account a ticket can be filed for", ErrValidation)
+		}
+	}
+	if err := st.UpdateRequester(ctx, t.ID, to, now); err != nil {
+		return Ticket{}, fmt.Errorf("changing the requester: %w", err)
+	}
+	t.ReporterUserID, t.GuestEmail = to.UserID, to.GuestEmail
+	t.GuestName, t.GuestPhone = to.GuestName, to.GuestPhone
+	t.UpdatedAt = now
+
+	// A guest's links are for one address. Once the ticket is for another, the
+	// old address's links must stop working, whatever the status. A name or
+	// phone change for the same address keeps them.
+	if from.GuestEmail != nil && (to.GuestEmail == nil || !strings.EqualFold(*from.GuestEmail, *to.GuestEmail)) {
+		if err := st.DeleteGuestTokensForTicket(ctx, t.ID); err != nil {
+			return Ticket{}, fmt.Errorf("revoking the old requester's links: %w", err)
+		}
+	}
+
+	before := map[string]any{"reporter_user_id": idString(from.UserID), "requester_kind": from.kind()}
+	after := map[string]any{"reporter_user_id": idString(to.UserID), "requester_kind": to.kind()}
+	if err := au.Create(ctx, auditEntry(actor.UserID, "ticket", t.ID, AuditActionRequesterChanged, before, after)); err != nil {
+		return Ticket{}, fmt.Errorf("auditing requester change: %w", err)
+	}
+	if err := s.dropCopiesOfRequester(ctx, st, au, t, to, actor); err != nil {
+		return Ticket{}, err
+	}
+	return t, nil
+}
+
+// dropCopiesOfRequester removes the copy rows that are now the requester: the
+// row of the new account, and any row at the new requester's address. Each
+// removal is audited after the change's own entry. No opt-out is recorded.
+func (s *Service) dropCopiesOfRequester(ctx context.Context, st Store, au audit.Store, t Ticket, to Requester, actor Actor) error {
+	rows, err := st.ListCCs(ctx, t.ID)
+	if err != nil {
+		return fmt.Errorf("listing copies: %w", err)
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	address, err := s.requesterAddressFor(ctx, to)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if !isCopyOfRequester(row, to, address) {
+			continue
+		}
+		ok, err := st.DeleteCC(ctx, t.ID, row.ID)
+		if err != nil {
+			return fmt.Errorf("removing a copy that is now the requester: %w", err)
+		}
+		if !ok {
+			return fmt.Errorf("removing a copy that is now the requester: %w", ErrNotFound)
+		}
+		if err := s.auditCC(ctx, au, t, actor, AuditActionCCRemoved,
+			ccAuditFields(row, nil, false), map[string]any{"cc_removed_by": "staff"}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// requesterAddressFor is the address a copy row would carry for the new
+// requester: the guest address, or the account's own address. "" when the
+// account has none to find (it was deleted), in which case only its id matches.
+func (s *Service) requesterAddressFor(ctx context.Context, to Requester) (string, error) {
+	if to.GuestEmail != nil {
+		return *to.GuestEmail, nil
+	}
+	if s.userEmail == nil {
+		return "", nil
+	}
+	email, err := s.userEmail(ctx, *to.UserID)
+	if errors.Is(err, user.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("reading the new requester's address: %w", err)
+	}
+	return email, nil
+}
+
+// isCopyOfRequester is whether a copy row is the new requester: the same
+// account, or the same address (case ignored).
+func isCopyOfRequester(row CCRecord, to Requester, address string) bool {
+	if to.UserID != nil && row.UserID.Valid && row.UserID.UUID == *to.UserID {
+		return true
+	}
+	return address != "" && strings.EqualFold(row.Email, address)
 }
