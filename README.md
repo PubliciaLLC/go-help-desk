@@ -110,6 +110,18 @@ Read the full notes before upgrading: [1.3.0](https://gohelpdesk.org/docs/upgrad
 - Webhooks to private addresses are refused, and existing internal hooks stop silently. [Details](https://gohelpdesk.org/docs/upgrading-1.2.0#webhooks)
 - Also: the [GHD tracking prefix](https://gohelpdesk.org/docs/upgrading-1.2.0#tracking-prefix), a [Content-Security-Policy](https://gohelpdesk.org/docs/upgrading-1.2.0#csp), [email validation](https://gohelpdesk.org/docs/upgrading-1.2.0#email-addresses), [staff-only tags](https://gohelpdesk.org/docs/upgrading-1.2.0#tags) and a [TOTP lockout](https://gohelpdesk.org/docs/upgrading-1.2.0#totp).
 
+## Security researchers
+
+Thank you to the researchers who reported vulnerabilities in Go Help Desk and agreed to be credited. Their reports are published as GitHub Security Advisories:
+
+| Advisory | Reported by |
+|---|---|
+| [GHSA-5g72-m483-3v63](https://github.com/PubliciaLLC/go-help-desk/security/advisories/GHSA-5g72-m483-3v63): unauthenticated MCP ticket access and modification | [EQSTLab](https://github.com/EQSTLab) |
+| [GHSA-26xr-728v-639v](https://github.com/PubliciaLLC/go-help-desk/security/advisories/GHSA-26xr-728v-639v): MCP server without authentication | [KezoSec](https://github.com/KezoSec) |
+| [GHSA-q9g5-2fp5-hmmx](https://github.com/PubliciaLLC/go-help-desk/security/advisories/GHSA-q9g5-2fp5-hmmx): a regular user could read any ticket's replies and post to other users' tickets | [dizconnectz](https://github.com/dizconnectz) |
+
+Reports whose advisories ship after the final 1.3.0 release are credited when those advisories are published. To report a vulnerability, follow [SECURITY.md](SECURITY.md); credit in the published advisory is the default unless you ask otherwise.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup, tests and pull request process, and [docs/DESIGN.md](docs/DESIGN.md), the specification.
