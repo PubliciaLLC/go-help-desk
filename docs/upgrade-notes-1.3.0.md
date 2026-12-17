@@ -908,6 +908,10 @@ What you will notice: a code used once cannot be used again within its 30-second
 
 ## New features
 
+
+### Change a Ticket's Requester (#857)
+
+Staff and administrators can now change who a ticket is for, from the Requester line on the ticket page or by `PUT /api/v1/tickets/{id}/requester`. The change works in any status, mails nobody, and is audited as `requester_changed`. A requester may not make it. Nothing about existing tickets changes until someone makes a change. When one does, a guest's link for the old address stops working at once, and the new requester is told only by a public reply sent with Notify customer on. The API body is in the OpenAPI reference.
 ### Staff and Administrators Can File a Ticket for a Requester (#444)
 
 `POST /api/v1/tickets` takes `reporter_user_id` (an existing account) or `reporter_email` (a typed address), **staff and administrators only**, at most one. The New ticket page shows them a **Requester** choice: Me (the default), Another user (search) or Email address. Requesters see no such control, and a requester who sends either field is refused with `403 forbidden`.

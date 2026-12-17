@@ -169,6 +169,8 @@ Caption: the order a requester's read of one ticket follows, from the route to t
 
 A list call takes a different route through the same rules. The list door parses the filter, refuses requester-forbidden parameters, sets the visibility mode from the viewer, resolves the queue, and then reads the page. (src: backend/internal/server/doors.go#Server.ListTickets)
 
+**When the requester changes (#857).** Visibility is decided on each request from the ticket's current requester, so a change applies from the next request. The old account requester gets `404` for the ticket from then on, and the new one gets all of it, earlier replies included. Staff and administrators read by scope and are not affected by who the requester is. A copy recipient who becomes the requester is removed from the copies in the same change. A guest's link for the old address stops working (see [[guest-access]]). A mail queued before the change may still reach the old address.
+
 ## Interfaces
 
 ### REST

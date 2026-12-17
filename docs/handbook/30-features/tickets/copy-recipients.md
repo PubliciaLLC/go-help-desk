@@ -391,6 +391,8 @@ flowchart TD
 
 Caption: the three guest positions and what each allows a copy. (src: backend/internal/domain/admin/service.go#PositionOf) (src: backend/internal/server/handler_guest_position.go#ccLinkMayReach)
 
+**A copy who becomes the requester (#857).** When a change of requester names an account, or an address, that a copy recipient already holds, that copy is removed in the same transaction, with its links. The removal is audited as `cc_removed` after the change's own `requester_changed` entry, and no opt-out is recorded. The old requester is not made a copy. A requester is never a copy.
+
 ## Interfaces
 
 ### REST

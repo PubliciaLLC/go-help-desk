@@ -240,6 +240,8 @@ flowchart TD
 How `ClientAddress` picks the address every address-keyed limit reads.
 (src: backend/internal/middleware/ratelimit.go#clientFor)
 
+**Changing the requester (#857).** A typed address (`reporter_email`) in a change spends one unit of the caller's on-behalf budget of 40 an hour, before the address is looked up, and the unit is not given back. It is spent whether or not the address has an account, and a repeated address spends again. A picked account spends nothing. The 41st typed address in the hour is `429 rate_limited` with `Retry-After`, and the message is the same as on create.
+
 ## Interfaces
 
 ### REST
