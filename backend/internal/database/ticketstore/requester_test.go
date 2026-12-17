@@ -2,10 +2,12 @@ package ticketstore_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database/categorystore"
@@ -136,7 +138,10 @@ func TestStore_RequesterCheckRefusesNeitherColumn(t *testing.T) {
 		ID:        tk.ID,
 		UpdatedAt: time.Now().UTC(),
 	})
-	require.Error(t, err, "both columns NULL must be refused")
+	var pgErr *pgconn.PgError
+	require.True(t, errors.As(err, &pgErr), "both columns NULL must be refused by the database, got %v", err)
+	require.Equal(t, "23514", pgErr.Code, "SQLSTATE 23514 is a check constraint violation")
+	require.Equal(t, "ticket_reporter_or_guest", pgErr.ConstraintName)
 
 	got, err := ts.GetByID(ctx, tk.ID)
 	require.NoError(t, err)
