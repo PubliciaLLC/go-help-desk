@@ -18,13 +18,15 @@ const MORGAN = { id: 'u-morgan', name: 'Morgan Diaz', email: 'morgan.diaz@exampl
 async function mockChange(page: Page, opts: { goneAfterChange?: boolean } = {}) {
   // The ids the ticket carries, as the staff read of the ticket does.
   let ids: { reporter_user_id?: string; guest_email?: string } = { reporter_user_id: MORGAN.id }
+  // The server moves updated_at on every real change, and only then.
+  let updatedAt = TICKET_DETAIL.updated_at
   let requester: { name: string; email: string } | null = MORGAN
   let gone = false
   const bodies: unknown[] = []
   await page.route('**/api/v1/users/lookup**', (route) => route.fulfill({ json: [ADA] }))
   await page.route(`**/api/v1/tickets/${T}`, (route) => {
     if (gone) return route.fulfill({ status: 404, json: { error: { code: 'not_found', message: 'not found' } } })
-    return route.fulfill({ json: { ...TICKET_DETAIL, ...ids, requester } })
+    return route.fulfill({ json: { ...TICKET_DETAIL, ...ids, updated_at: updatedAt, requester } })
   })
   await page.route(`**/api/v1/tickets/${T}/requester`, async (route) => {
     const body = route.request().postDataJSON()
@@ -36,9 +38,10 @@ async function mockChange(page: Page, opts: { goneAfterChange?: boolean } = {}) 
       requester = { name: body.guest_name, email: body.reporter_email }
       ids = { guest_email: body.reporter_email }
     }
+    updatedAt = '2026-12-17T12:00:00Z'
     if (opts.goneAfterChange) gone = true
     // The bare ticket, as the server answers the change: the ids, no requester.
-    await route.fulfill({ json: { ...TICKET_DETAIL, ...ids } })
+    await route.fulfill({ json: { ...TICKET_DETAIL, ...ids, updated_at: updatedAt } })
   })
   return bodies
 }
