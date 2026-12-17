@@ -17,13 +17,14 @@ import (
 // MCP's create_ticket could not be offered to a requester: it could not reach
 // them.
 
-// Reason is why a part of a request was not applied. The one new reason in 1.3.0
-// is not_offered; the custom field reasons are customfield.Reason's and travel
-// as the same strings.
+// Reason is why a part of a request was not applied, or which notice a filing
+// carries (no_link_sent, #858). The one new reason in 1.3.0 is not_offered; the
+// custom field reasons are customfield.Reason's and travel as the same strings.
 const ReasonNotOffered = "not_offered"
 
-// Warning is one part of a request that was not applied, said so rather than
-// dropped. Field names the request member; FieldID is set for a custom field,
+// Warning is something a create says about its request: a part that was not
+// applied, said so rather than dropped, or a notice about the filing that drops
+// nothing (no_link_sent). Field names the request member; FieldID is set for a custom field,
 // as the key was sent, so that a client reading only field_id sees what it
 // always saw.
 type Warning struct {

@@ -388,7 +388,8 @@ func (s *Server) ResolveOnBehalf(ctx context.Context, actorID uuid.UUID, in *tic
 	}
 	// Everything Create would refuse that the address does not decide, BEFORE
 	// the address is looked at. What follows answers differently for an
-	// address with an account and one without (guest submission off), so
+	// address with an account and one without (email on and guest submission
+	// off), so
 	// reaching it with a request that was going to fail anyway would let a
 	// caller learn which addresses have accounts without spending anything.
 	if err := s.tickets.ValidateCreate(ctx, *in); err != nil {

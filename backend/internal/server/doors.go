@@ -166,7 +166,7 @@ func (s *Server) CreateTicket(ctx context.Context, v viewer.Viewer, req ticket.C
 }
 
 // warnNoLinkSent is the reason for a ticket filed for an address with no account
-// while email is off: the ticket is a guest's and no link was mailed (#858).
+// while email is off: the ticket is a guest's, and no link was mailed at creation (#858).
 const warnNoLinkSent = "no_link_sent"
 
 // The door's guarantee as a surface takes it.
