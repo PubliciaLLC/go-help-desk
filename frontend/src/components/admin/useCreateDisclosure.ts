@@ -33,6 +33,9 @@ export function useCreateDisclosure({
   const resultId = `${id}-result`
   // Elements are found by id, so no ref object reaches the page's render.
   const settle = useRef<'trigger' | 'result' | 'field' | null>(null)
+  // The field the person was in when a dirty discard was asked about, so Keep
+  // editing can put them back there.
+  const fieldWhenAsked = useRef<HTMLElement | null>(null)
   const [open, setOpen] = useState(false)
   const [asking, setAsking] = useState(false)
   const [status, setStatus] = useState('')
@@ -57,7 +60,10 @@ export function useCreateDisclosure({
   useEffect(() => {
     if (!asking && open && settle.current === 'field') {
       settle.current = null
-      focusFirstField(panelId)
+      const el = fieldWhenAsked.current
+      if (el && el.isConnected) el.focus()
+      else focusFirstField(panelId)
+      fieldWhenAsked.current = null
     }
   }, [asking, open, panelId])
 
@@ -85,6 +91,10 @@ export function useCreateDisclosure({
   function requestCancel() {
     if (busy) return
     if (isDirty()) {
+      const el = document.activeElement
+      const panel = document.getElementById(panelId)
+      fieldWhenAsked.current =
+        el instanceof HTMLElement && panel?.contains(el) && el.matches('input, select, textarea') ? el : null
       setAsking(true)
       return
     }

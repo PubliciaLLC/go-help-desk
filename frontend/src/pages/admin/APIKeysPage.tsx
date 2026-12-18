@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { listAPIKeys, createAPIKey, deleteAPIKey, listScopes } from '@/api/admin'
 import { extractError } from '@/api/client'
@@ -85,9 +85,19 @@ export function APIKeysPage() {
       setCreateError('')
     },
     isDirty: () =>
-      newName !== '' || newScopes.length > 0 || issueFor !== null || newExpires !== maxExpiryDate(maxYears),
+      newName !== '' || newScopes.length > 0 || issueFor !== null || newExpires !== expiryAtOpen.current,
     busy: createMutation.isPending,
   })
+
+  // The default expiry is taken when the form opens, and that same value is the
+  // baseline for "dirty": a page left open across midnight does not then ask to
+  // discard an untouched form.
+  const expiryAtOpen = useRef(maxExpiryDate(maxYears))
+  useEffect(() => {
+    if (!create.open) return
+    expiryAtOpen.current = maxExpiryDate(maxYears)
+    setNewExpires(expiryAtOpen.current)
+  }, [create.open, maxYears])
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deleteAPIKey(id),

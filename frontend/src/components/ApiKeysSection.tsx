@@ -46,7 +46,10 @@ function Form({ onCreated, onCancel, onState }: {
   const [scopes, setScopes] = useState<string[]>([])
   const maxYears = useAuthStore((s) => s.user?.api_key_max_lifetime_years) ?? DEFAULT_MAX_YEARS
   // Starts at the longest allowed; empty when there is no limit.
-  const [expires, setExpires] = useState(() => maxExpiryDate(maxYears))
+  // The default expiry is the one the form was opened with: a page left open
+  // across midnight does not then ask to discard an untouched form.
+  const [baseline] = useState(() => maxExpiryDate(maxYears))
+  const [expires, setExpires] = useState(baseline)
   const [error, setError] = useState('')
 
   // Served by the API for this role, so the picker offers what will be accepted.
@@ -67,10 +70,10 @@ function Form({ onCreated, onCancel, onState }: {
 
   useEffect(() => {
     onState({
-      dirty: name !== '' || scopes.length > 0 || expires !== maxExpiryDate(maxYears),
+      dirty: name !== '' || scopes.length > 0 || expires !== baseline,
       busy: create.isPending,
     })
-  }, [name, scopes, expires, create.isPending, maxYears, onState])
+  }, [name, scopes, expires, create.isPending, baseline, onState])
 
   return (
     <div className="space-y-4">
@@ -169,7 +172,12 @@ export function ApiKeysSection() {
           create.open && (
             <div {...create.panelProps}>
               <Form
-                onCreated={(t) => { setToken(t); create.done('Key created') }}
+                onCreated={(t) => {
+                  setToken(t)
+                  // Reset here, so the header is not disabled for a render when the form reopens.
+                  setFormState({ dirty: false, busy: false })
+                  create.done('Key created')
+                }}
                 onCancel={create.requestCancel}
                 onState={setFormState}
               />
