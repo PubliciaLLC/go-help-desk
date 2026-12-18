@@ -76,7 +76,7 @@ Every non-test file, with what it is and which non-test files import it. "Pages"
 | (src: frontend/src/components/BrandLogo.tsx#BrandLogo) | The site logo, or the site name as text when there is no logo or it failed to load. | `Layout` |
 | (src: frontend/src/components/ConnectedAppsSection.tsx#ConnectedAppsSection) | Your account, Connected apps: the AI assistants the person has allowed to act as them, with Disconnect. | `AccountPage` |
 | (src: frontend/src/components/ConnectionRow.tsx#ConnectionRow) | One connection in a list; the app's name is in `<bdi>` so a right-to-left name cannot reorder its neighbours. | `ConnectedAppsSection`, `UserConnectionsCard` |
-| (src: frontend/src/components/ApiKeysSection.tsx#ApiKeysSection) | Your account, the caller's own API keys: list, revoke, and a create form (#450). | `AccountPage` |
+| (src: frontend/src/components/ApiKeysSection.tsx#ApiKeysSection) | Your account, the caller's own API keys: list, revoke, and a create form behind an Add new key button (#450, #871). | `AccountPage` |
 | (src: frontend/src/components/EmailNotificationsSection.tsx#EmailNotificationsSection) | The four staff-email switches (`EMAIL_SWITCHES`, whose entries have the states `assigned`, `activity`, `group` and `sla`); each saves when flipped and sends only the flipped one. | `AccountPage` |
 | (src: frontend/src/components/AppearanceSection.tsx#AppearanceSection) | Your account, Appearance: the labelled `ThemeSwitch`; no Save button, the choice saves when made. | `AccountPage` |
 
