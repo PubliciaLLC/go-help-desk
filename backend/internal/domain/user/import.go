@@ -72,9 +72,23 @@ func (s *Service) CreateImported(ctx context.Context, in ImportInput, actorID, i
 	var password string
 	switch in.Mode {
 	case PasswordGenerated:
-		p, err := generatePassword()
+		// A live holder is refused before anything is hashed, so a retried chunk
+		// of rows that already exist costs no bcrypt. A race is still decided by
+		// the unique index in CreateReleasingDeleted.
+		addr, err := ValidateEmail(in.Email)
 		if err != nil {
 			return User{}, "", err
+		}
+		held, err := s.liveHolder(ctx, addr)
+		if err != nil {
+			return User{}, "", err
+		}
+		if held {
+			return User{}, ImportExists, nil
+		}
+		p, err := s.newPassword()
+		if err != nil {
+			return User{}, "", fmt.Errorf("generating a password: %w", err)
 		}
 		password = p
 	case PasswordNone:
@@ -98,6 +112,19 @@ func (s *Service) CreateImported(ctx context.Context, in ImportInput, actorID, i
 		return u, ImportReleased, nil
 	}
 	return u, ImportCreated, nil
+}
+
+// liveHolder reports whether a live account (any role, disabled or a service
+// account) holds addr. A deleted holder does not count: its address is released.
+func (s *Service) liveHolder(ctx context.Context, addr string) (bool, error) {
+	u, err := s.store.GetByEmailAnyState(ctx, addr)
+	switch {
+	case err == nil:
+		return u.DeletedAt == nil, nil
+	case errors.Is(err, ErrNotFound):
+		return false, nil
+	}
+	return false, fmt.Errorf("looking up an imported address: %w", err)
 }
 
 // creationAudit records that actorID created the account u: user_created, the

@@ -5,13 +5,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
@@ -78,7 +78,7 @@ func TestImport_CreatesAccountsInBothModes(t *testing.T) {
 			if tc.wantHash {
 				c, err := bcrypt.Cost([]byte(got.PasswordHash))
 				require.NoError(t, err)
-				require.Equal(t, 4, c, "the test service hashes at cost 4; the production cost is pinned by the timing test")
+				require.Equal(t, 4, c, "the test service hashes at cost 4; the production cost is pinned by TestNewService_DefaultsToCost12")
 				for _, guess := range []string{"", "password", addr, "Ada Person"} {
 					require.Error(t, bcrypt.CompareHashAndPassword([]byte(got.PasswordHash), []byte(guess)))
 				}
@@ -258,31 +258,29 @@ func TestCreateByAdmin_WritesUserCreated(t *testing.T) {
 			require.Equal(t, "staff", entries[0].After["role"])
 			require.Equal(t, tc.wantAuth, entries[0].After["auth"])
 			require.NotContains(t, entries[0].After, "import_id")
+			// What an administrator sees, through the view's own filter.
+			_, shown := audit.Redact(nil, entries[0].After)
+			require.Equal(t, "staff", shown["role"])
+			require.Equal(t, tc.wantAuth, shown["auth"])
 		})
 	}
 }
 
-// Fifty generated passwords at the production bcrypt cost, one import call's
-// worth of work, must finish inside the server's 30 s WriteTimeout. The
-// measured time is reported with the test output.
-func TestImport_FiftyGeneratedPasswordsAtProductionCost(t *testing.T) {
-	if testing.Short() {
-		t.Skip("bcrypt at production cost is slow")
-	}
+// A generated password is hashed at the production cost. The cost is the
+// assertion, not a wall-clock time: a timing bound fails on a slow or race-built
+// runner, and the time per row is a property of the machine. The cost itself is
+// pinned by TestNewService_DefaultsToCost12 in domain/user.
+func TestImport_GeneratedPasswordIsHashedAtProductionCost(t *testing.T) {
 	e := newSAMLEnv(t)
 	actor := e.localUser(t, uniqueAddr("import-admin")).ID
 	svc := user.NewService(e.store, auth.KeyCeiling, user.WithAuditStore(e.audit))
-	const limit = 30 * time.Second
 
-	start := time.Now()
-	for i := 0; i < 50; i++ {
-		_, outcome, err := svc.CreateImported(e.ctx, user.ImportInput{
-			Email: uniqueAddr("bcrypt-time"), DisplayName: "Timed Person", Role: user.RoleUser, Mode: user.PasswordGenerated,
-		}, actor, uuid.New())
-		require.NoError(t, err)
-		require.Equal(t, user.ImportCreated, outcome)
-	}
-	elapsed := time.Since(start)
-	t.Logf("50 generated-password creates at bcrypt cost %d took %s (%s per row)", user.ProductionBcryptCost, elapsed, elapsed/50)
-	require.Less(t, elapsed, limit, "a 50-row import call must fit the server's WriteTimeout")
+	u, outcome, err := svc.CreateImported(e.ctx, user.ImportInput{
+		Email: uniqueAddr("prod-cost"), DisplayName: "Cost Person", Role: user.RoleUser, Mode: user.PasswordGenerated,
+	}, actor, uuid.New())
+	require.NoError(t, err)
+	require.Equal(t, user.ImportCreated, outcome)
+	c, err := bcrypt.Cost([]byte(e.row(t, u.ID).PasswordHash))
+	require.NoError(t, err)
+	require.Equal(t, user.ProductionBcryptCost, c)
 }

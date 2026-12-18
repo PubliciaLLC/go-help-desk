@@ -64,6 +64,11 @@ type Service struct {
 	// now is the clock the TOTP checks read; time.Now outside tests (S-21).
 	// See SetClock in export_test.go.
 	now func() time.Time
+
+	// newPassword makes the password an imported account is given in Generate
+	// mode. generatePassword outside tests, which swap it for a known marker to
+	// look for it in what the service returns and writes (import_test.go).
+	newPassword func() (string, error)
 }
 
 // KeyCeiling is the scopes an API key owned by a role may hold: what the role
@@ -83,7 +88,7 @@ func NewService(store Store, ceiling KeyCeiling, opts ...Option) *Service {
 	if ceiling == nil {
 		panic("user.NewService: a key ceiling is required")
 	}
-	s := &Service{store: store, ceiling: ceiling, hashCost: ProductionBcryptCost, compare: bcrypt.CompareHashAndPassword, log: slog.Default(), now: time.Now}
+	s := &Service{store: store, ceiling: ceiling, hashCost: ProductionBcryptCost, compare: bcrypt.CompareHashAndPassword, log: slog.Default(), now: time.Now, newPassword: generatePassword}
 	for _, opt := range opts {
 		opt(s)
 	}

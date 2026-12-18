@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -23,11 +25,171 @@ type impStore struct {
 	released []uuid.UUID
 	err      error
 	got      []User
+	// holder, when set, is the account already holding the address.
+	holder *User
+	looked int
 }
 
 func (f *impStore) CreateReleasingDeleted(_ context.Context, u User, _ ReleaseScope) ([]uuid.UUID, error) {
 	f.got = append(f.got, u)
 	return f.released, f.err
+}
+
+func (f *impStore) GetByEmailAnyState(_ context.Context, _ string) (User, error) {
+	f.looked++
+	if f.holder == nil {
+		return User{}, ErrNotFound
+	}
+	return *f.holder, nil
+}
+
+// impMarkerSource is a password source that returns the known marker.
+const impMarker = "MARKER-pw-41c9-Zq"
+
+func impMarkerSource() func() (string, error) {
+	return func() (string, error) { return impMarker, nil }
+}
+
+// stateErr is a store failure that names its SQLSTATE, as a driver's does.
+type stateErr struct{ msg, state string }
+
+func (e stateErr) Error() string    { return e.msg }
+func (e stateErr) SQLState() string { return e.state }
+
+// shownAfter is what an administrator sees of an entry's After: the JSON round
+// trip the database makes, then audit.Redact.
+func shownAfter(t *testing.T, after map[string]any) map[string]any {
+	t.Helper()
+	b, err := json.Marshal(after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	_, shown := audit.Redact(nil, m)
+	return shown
+}
+
+// The password is the one value that must never be seen. Its source is swapped
+// for a marker; the marker must be absent from every value the service hands
+// back, every error, every audit entry and every log line, and the stored hash
+// must be the marker's, so that a password reset later is the real thing.
+func TestCreateImported_MarkerPasswordNeverLeaves(t *testing.T) {
+	const name = "Ada Import Lovelace"
+	st := &impStore{}
+	au := &impAudit{}
+	var logBuf bytes.Buffer
+	s := impService(st, au, &logBuf)
+	s.newPassword = impMarkerSource()
+	in := ImportInput{Email: "ada.import@example.com", DisplayName: name, Role: RoleStaff, Mode: PasswordGenerated}
+
+	u, outcome, err := s.CreateImported(context.Background(), in, uuid.New(), uuid.New())
+	if err != nil || outcome != ImportCreated {
+		t.Fatalf("outcome %q, err %v", outcome, err)
+	}
+	if u.DisplayName != name {
+		t.Fatalf("stored display name = %q, want %q", u.DisplayName, name)
+	}
+	if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(impMarker)) != nil {
+		t.Fatal("the stored hash must be the hash of the generated password")
+	}
+	body, err := json.Marshal(au.entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	userJSON, err := json.Marshal(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]string{
+		"returned user (%+v)":  fmt.Sprintf("%+v", u),
+		"returned user (JSON)": string(userJSON),
+		"returned outcome":     fmt.Sprintf("%+v", outcome),
+		"audit entries":        string(body),
+		"logs":                 logBuf.String(),
+	}
+
+	// Every error path: a refused role, an invalid address, a store failure and
+	// a failed audit write (which logs).
+	failing := impService(&impStore{err: errors.New("connection reset")}, &impAudit{}, &logBuf)
+	failing.newPassword = impMarkerSource()
+	_, _, storeErr := failing.CreateImported(context.Background(), in, uuid.New(), uuid.New())
+	_, _, roleErr := s.CreateImported(context.Background(), ImportInput{Email: in.Email, DisplayName: name, Role: RoleAdmin, Mode: PasswordGenerated}, uuid.New(), uuid.New())
+	_, _, emailErr := s.CreateImported(context.Background(), ImportInput{Email: "not an address", DisplayName: name, Role: RoleUser, Mode: PasswordGenerated}, uuid.New(), uuid.New())
+	seen["store error"] = fmt.Sprint(storeErr)
+	seen["role error"] = fmt.Sprint(roleErr)
+	seen["email error"] = fmt.Sprint(emailErr)
+	seen["store-failure log"] = logBuf.String()
+
+	for where, text := range seen {
+		if strings.Contains(text, impMarker) {
+			t.Errorf("the password appears in %s: %s", where, text)
+		}
+	}
+	if strings.Contains(string(body), "@") {
+		t.Errorf("audit entries carry an address: %s", body)
+	}
+}
+
+// Generate mode looks up a live holder before it hashes: an existing address
+// costs no password and no bcrypt, and a deleted holder does not stop a create.
+func TestCreateImported_GenerateChecksALiveHolderBeforeHashing(t *testing.T) {
+	now := time.Now()
+	cases := []struct {
+		name       string
+		holder     *User
+		wantOut    ImportOutcome
+		wantHashed bool
+	}{
+		{name: "no holder", holder: nil, wantOut: ImportCreated, wantHashed: true},
+		{name: "live holder: exists, nothing hashed", holder: &User{ID: uuid.New()}, wantOut: ImportExists},
+		{name: "deleted holder: created, hashed", holder: &User{ID: uuid.New(), DeletedAt: &now}, wantOut: ImportCreated, wantHashed: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &impStore{holder: tc.holder}
+			s := impService(st, &impAudit{}, &bytes.Buffer{})
+			hashed := 0
+			s.newPassword = func() (string, error) {
+				hashed++
+				return generatePassword()
+			}
+			_, outcome, err := s.CreateImported(context.Background(), impInput(PasswordGenerated, RoleUser), uuid.New(), uuid.New())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if outcome != tc.wantOut {
+				t.Fatalf("outcome = %q, want %q", outcome, tc.wantOut)
+			}
+			if (hashed == 1) != tc.wantHashed {
+				t.Fatalf("passwords generated = %d, want hashed=%v", hashed, tc.wantHashed)
+			}
+			if st.looked != 1 {
+				t.Fatalf("holder looked up %d times, want 1", st.looked)
+			}
+		})
+	}
+}
+
+// A requester or staff account made by the import reads back through Redact as
+// role, auth and import_id, and nothing that could be a secret or an address.
+func TestCreateImported_AccountEntryReadsBackThroughRedact(t *testing.T) {
+	st := &impStore{}
+	au := &impAudit{}
+	s := impService(st, au, &bytes.Buffer{})
+	importID := uuid.New()
+	if _, _, err := s.CreateImported(context.Background(), impInput(PasswordGenerated, RoleStaff), uuid.New(), importID); err != nil {
+		t.Fatal(err)
+	}
+	shown := shownAfter(t, au.entries[len(au.entries)-1].After)
+	if shown["role"] != "staff" || shown["auth"] != "local" || shown["import_id"] != importID.String() {
+		t.Fatalf("shown = %v", shown)
+	}
+	if len(shown) != 3 {
+		t.Fatalf("shown %d keys, want role, auth and import_id: %v", len(shown), shown)
+	}
 }
 
 // impAudit keeps what the service writes.
