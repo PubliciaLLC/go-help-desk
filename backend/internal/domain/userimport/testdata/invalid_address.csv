@@ -1,0 +1,4 @@
+email,display_name,role
+not-an-address,Nobody,user
+e.kim@example.com,Eun Kim,user
+"Ann Lee <ann.lee@example.com>",Ann Lee,user
