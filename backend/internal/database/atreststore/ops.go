@@ -82,6 +82,13 @@ const MaintenanceAppName = "go-help-desk-maintenance"
 // running server (ServerAppName) always refuses. A server waiting for the
 // secrets migration (MaintenanceAppName) refuses only the commands that would
 // leave it with values it cannot read: unseal refuses, rotate and adopt do not.
+//
+// The fence sees only connections open at the moment it runs. A waiting server
+// that loses its connection, for up to 60 s while the database is down, is not
+// counted; if it reconnects after an unseal has committed, it re-seals the
+// values under its own key. So an operator stops the waiting servers before
+// unseal-secrets (the rollback steps say so). Closing that window needs a fence
+// that outlives a dropped connection, which this version does not have.
 func begin(ctx context.Context, db *sql.DB, fenced ...string) (*sql.Tx, *dbgen.Queries, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {

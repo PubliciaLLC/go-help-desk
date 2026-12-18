@@ -621,7 +621,34 @@ These affect scripts and integrations that call the API. Six can make a request 
 1.3.0 stores the secrets the server must hold in clear sealed under a key derived from `SESSION_SECRET`: webhook signing secrets, the SAML key, the OIDC client secret, the reputation keys and TOTP secrets. Migration 000078 adds the guard, and the first start seals the values already stored.
 
 - **Back up `SESSION_SECRET` apart from the database.** A database backup now holds only ciphertext. A restore needs the same `SESSION_SECRET`.
-- **Changing `SESSION_SECRET` needs a command once a secret is stored.** A changed value already signed every session out. Now a server started with a different value does not exit. It starts in maintenance mode: it answers only the maintenance page, logs the two key ids and the command to run, and waits. Procedure: (1) put the new value in `.env` and restart the app; every replica must get the new value before the command runs. (2) Run `server rotate-secrets` (a dry run) and then `server rotate-secrets --confirm`, with the **old** value in `SESSION_SECRET_PREVIOUS` in the environment of that one command only, never in `.env`. (3) Nothing else: a waiting server leaves maintenance mode by itself, within a few seconds, without a restart. Everyone signs in again. The command refuses while a running server is connected to the database; waiting servers do not count. Break-glass: if the value was changed by mistake, set it back and restart. Without `--confirm` the command only reports what it would change.
+- **Changing `SESSION_SECRET` needs a command once a secret is stored.** A changed value already signed every session out. Now a server started with a different value does not exit. It starts in maintenance mode: it answers only the maintenance page, logs the two key ids and the command to run, and waits. Everyone signs in again after the rotation.
+
+  Procedure, with Docker Compose (the app service of `docker/docker-compose.yml`):
+
+  ```sh
+  # 1. Put the NEW value in docker/.env as SESSION_SECRET, then restart the app.
+  #    It starts in maintenance mode and waits.
+  docker compose -f docker/docker-compose.yml up -d
+  # 2. Give the OLD value to the next command only, through the shell.
+  read -rs SESSION_SECRET_PREVIOUS && export SESSION_SECRET_PREVIOUS
+  # Dry run first (changes nothing), then confirm.
+  docker compose -f docker/docker-compose.yml run --rm --no-deps -e SESSION_SECRET_PREVIOUS app rotate-secrets
+  docker compose -f docker/docker-compose.yml run --rm --no-deps -e SESSION_SECRET_PREVIOUS app rotate-secrets --confirm
+  unset SESSION_SECRET_PREVIOUS
+  # 3. Nothing else. The waiting app leaves maintenance mode by itself, within a few seconds, with no restart.
+  ```
+
+  Procedure, with a bare binary (the service environment already holds the new `SESSION_SECRET`):
+
+  ```sh
+  set -a; . /etc/go-help-desk.env; set +a          # the new SESSION_SECRET
+  read -rs SESSION_SECRET_PREVIOUS && export SESSION_SECRET_PREVIOUS
+  /usr/local/bin/server rotate-secrets              # dry run
+  /usr/local/bin/server rotate-secrets --confirm
+  unset SESSION_SECRET_PREVIOUS
+  ```
+
+  The old value is given to `rotate-secrets` only, in that command's environment, never in `.env`. Until PR2 it is read only from the environment, so it is the one way in this version. A running server is refused by the command; waiting servers do not count. Without `--confirm` the command only reports what it would change. **Never run `server adopt-secrets-key` from a node whose `SESSION_SECRET` is out of date:** it discards every value that does not open under the `SESSION_SECRET` of that node, which after a rotation is the new key's data. Break-glass: if the value was changed by mistake, set it back and restart.
 - **Breaking: `/health` answers `503 {"status":"maintenance"}` while stored secrets wait** (the page and every API route answer 503 too, with `Retry-After: 30`). Use `/health` for readiness, and do not use it as a liveness probe: a probe that restarts the process on failure would not fix maintenance, and the process stays up on purpose.
 - **If the old value is lost, run `server adopt-secrets-key --confirm`.** Without `--confirm` it only lists what it would discard and changes nothing; with it, it discards only what cannot be read. A webhook whose secret is lost is disabled and must get a new secret. SAML, OIDC and the reputation keys are cleared or switched off, and the feature notes say how to restore each one. TOTP enrolments are cleared, and those people enrol again. The audit log keeps the counts and the ids, never a value.
 - **If you sign everyone out during an incident by changing `SESSION_SECRET`,** use the per-account controls, or `server rotate-secrets`, which keeps the stored secrets readable.

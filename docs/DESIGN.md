@@ -7275,8 +7275,9 @@ random nonce would break the SQL match on `url`); and the staged values in
   without a restart. A stop (SIGTERM or SIGINT) while it waits exits 0, with one INFO line. Until then no
   store, worker, scheduler, mail or webhook starts, and no route of the application
   is reachable. The waiting process holds one connection named
-  `go-help-desk-maintenance` (the fence ignores it, so the commands run while it
-  waits); a running server still holds `go-help-desk` connections, and the fence
+  `go-help-desk-maintenance` (`rotate-secrets` and `adopt-secrets-key` run while it
+  waits, and release it; `unseal-secrets` refuses while it waits, see Commands
+  below); a running server still holds `go-help-desk` connections, and the fence
   refuses on those. The answer is the same for every route: HTML 503 for the pages,
   JSON 503 `maintenance` for `/api/` and `/mcp`, OAuth `temporarily_unavailable` for
   `/oauth/` and `/.well-known/`, and `/health` 503 `{"status":"maintenance"}`, all with
@@ -7293,10 +7294,12 @@ random nonce would break the SQL match on `url`); and the staged values in
   - `server rotate-secrets [--confirm]`: with `SESSION_SECRET` set to the new value
     and `SESSION_SECRET_PREVIOUS` to the old one, re-seals every value and the canary
     in one transaction. It is idempotent, and a failure rolls back, so a rerun
-    completes. Without `--confirm` it only reports what it would change. Start the
-    replicas with the new value, then remove `SESSION_SECRET_PREVIOUS`. Only
-    `rotate-secrets` reads `SESSION_SECRET_PREVIOUS`; the server and the other
-    commands never do.
+    completes. Without `--confirm` it only reports what it would change. Once it
+    commits, the waiting replicas leave maintenance mode by themselves, with no
+    restart. Then remove `SESSION_SECRET_PREVIOUS` from that command's environment:
+    it is never written to `.env`. Only `rotate-secrets` reads
+    `SESSION_SECRET_PREVIOUS`; the server and the other commands never do. (The
+    other ways to give the old value, a prompt, a file and a flag, come in PR2.)
   - `server adopt-secrets-key [--confirm]`: for a lost old key. It lists what it
     would discard, then discards only the values that do not open under the current
     key. A webhook whose secret cannot be read has the secret cleared and the hook
