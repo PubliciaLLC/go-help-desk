@@ -213,7 +213,7 @@ The guest form has no MCP twin.
 ### UI
 
 - `frontend/src/pages/NewTicketPage.tsx`: the new-ticket page for staff and requesters. It uses `frontend/src/components/ticket/RequesterPicker.tsx` for the requester control, which staff see and requesters do not.
-- `frontend/src/components/ticket/ChangeRequesterControl.tsx`: on the ticket page, the Requester line of a staff member or administrator has a Change button (44px on a touch screen). It opens a dialog titled Change requester that holds the requester picker in its change wording (the picked person is shown as "New requester") and the notice that nobody is emailed and that the new requester is told only by a public reply with Notify customer on. A refusal from the server is shown inside the dialog, which stays open. A change closes the dialog, announces the new requester and returns focus to the Change button. The dialog has no screenshot yet.
+- `frontend/src/components/ticket/ChangeRequesterControl.tsx`: on the ticket page, the Requester line of a staff member or administrator has a Change button (44px on a touch screen). It opens a dialog titled Change requester that holds the requester picker in its change wording (the picked person is shown as "New requester") and the notice that nobody is emailed and that the new requester is told only by a public reply with Notify customer on. A refusal from the server is shown inside the dialog, which stays open. A change closes the dialog, announces the new requester and returns focus to the Change button. The last screenshot below shows the dialog.
 - `frontend/src/pages/GuestTicketPage.tsx`: the public guest form. It shows the category, and the type and item only where the guest levels allow them.
 
 See [[fe-pages]] for the page list.
@@ -226,9 +226,13 @@ See [[fe-pages]] for the page list.
 
 *Screen: new ticket filed on behalf of a requester, signed in as Jordan Blake (staff), extras seed. Shot 34-staff-new-ticket-on-behalf.png, captured at 7ca7e671078d.*
 
-![Ticket header showing the tracking number, the time opened, via phone, the subject and the requester](../../assets/screenshots/35-ticket-via-phone.png)
+![Ticket header showing the tracking number, the time opened, via phone, the subject, the requester and its Change button](../../assets/screenshots/35-ticket-via-phone.png)
 
 *Screen: ticket header for a ticket taken by phone, signed in as Jordan Blake (staff), extras seed. Shot 35-ticket-via-phone.png, captured at 7ca7e671078d.*
+
+![The Change requester dialog: the Requester choice with Another user chosen and Casey Nguyen picked as the new requester, the notice that nobody is emailed, and the Cancel and Change requester buttons](../../assets/screenshots/67-ticket-change-requester.png)
+
+*Screen: the Change requester dialog on a ticket, signed in as Alex Rivera (admin), extras seed. Shot 67-ticket-change-requester.png, captured at 7ca7e671078d.*
 
 ## Configuration
 
