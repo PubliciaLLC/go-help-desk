@@ -616,6 +616,7 @@ SELECT * FROM users
 WHERE deleted_at IS NULL
   AND (sqlc.arg(role)::text = '' OR role = sqlc.arg(role)::text)
   AND (sqlc.narg(service_account)::boolean IS NULL OR service_account = sqlc.narg(service_account)::boolean)
+  AND (sqlc.narg(disabled)::boolean IS NULL OR disabled = sqlc.narg(disabled)::boolean)
   AND (sqlc.arg(q)::text = ''
        OR email ILIKE '%' || sqlc.arg(q)::text || '%'
        OR display_name ILIKE '%' || sqlc.arg(q)::text || '%')
@@ -627,6 +628,7 @@ SELECT count(*) FROM users
 WHERE deleted_at IS NULL
   AND (sqlc.arg(role)::text = '' OR role = sqlc.arg(role)::text)
   AND (sqlc.narg(service_account)::boolean IS NULL OR service_account = sqlc.narg(service_account)::boolean)
+  AND (sqlc.narg(disabled)::boolean IS NULL OR disabled = sqlc.narg(disabled)::boolean)
   AND (sqlc.arg(q)::text = ''
        OR email ILIKE '%' || sqlc.arg(q)::text || '%'
        OR display_name ILIKE '%' || sqlc.arg(q)::text || '%');

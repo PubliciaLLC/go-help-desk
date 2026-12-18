@@ -318,6 +318,9 @@ const SHOTS = [
   {
     file: '07-admin-users.png', phase: 'main', role: 'admin', path: '/admin/users', vp: DESK,
     async prepare(page) {
+      // The seed disables Drew, and the switch starts off in a fresh context,
+      // so the shot turns "Show disabled users" on to show him.
+      await page.getByRole('checkbox', { name: 'Show disabled users' }).check()
       await waitVisible(page.getByText('drew.patel@example.com'))
     },
   },

@@ -19,6 +19,28 @@ const ROLES: Role[] = ['admin', 'staff', 'user']
 
 type Show = 'all' | 'people' | 'service'
 
+// "Show disabled users" (#877) is off on a first visit and kept for the tab, so
+// it survives a trip into a user and back. The page keeps its other filters in
+// component state only, so this one is not in the address either.
+const SHOW_DISABLED_KEY = 'ghd.users.show-disabled'
+
+function readShowDisabled(): boolean {
+  try {
+    return sessionStorage.getItem(SHOW_DISABLED_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function storeShowDisabled(on: boolean) {
+  try {
+    if (on) sessionStorage.setItem(SHOW_DISABLED_KEY, '1')
+    else sessionStorage.removeItem(SHOW_DISABLED_KEY)
+  } catch {
+    // Storage blocked: the switch simply starts off next time.
+  }
+}
+
 function roleBadge(role: Role) {
   if (role === 'admin') return 'destructive'
   if (role === 'staff') return 'default'
@@ -41,13 +63,17 @@ export function UsersPage() {
   const [search, setSearch] = useState('')
   const [roleFilter, setRoleFilter] = useState<Role | ''>('')
   const [page, setPage] = useState(1)
+  const [showDisabled, setShowDisabled] = useState(readShowDisabled)
 
-  const { data, isLoading } = useQuery({
-    queryKey: ['admin', 'users', { page, search, roleFilter, show }],
+  const serviceAccount = show === 'all' ? undefined : show === 'service'
+  const { data, isLoading, isPlaceholderData } = useQuery({
+    queryKey: ['admin', 'users', { page, search, roleFilter, show, showDisabled }],
     queryFn: () => listUsersPage(page, {
       q: search,
       role: roleFilter,
-      serviceAccount: show === 'all' ? undefined : show === 'service',
+      serviceAccount,
+      // Off sends disabled=false (enabled accounts only); on sends nothing.
+      disabled: showDisabled ? undefined : false,
     }),
     // Keep the old rows on screen while the next page loads rather than
     // flashing a spinner between every click.
@@ -57,6 +83,21 @@ export function UsersPage() {
   const total = data?.total ?? 0
   const firstShown = (page - 1) * USERS_PER_PAGE + 1
   const lastShown = (page - 1) * USERS_PER_PAGE + users.length
+
+  // An empty answer to a search or role filter may be only the disabled
+  // accounts it matches. One cheap count, with the same filters and disabled
+  // accounts only, says so, and only when that is the case that needs saying.
+  const searching = search !== '' || roleFilter !== '' || show !== 'all'
+  const hintWanted = !showDisabled && searching && users.length === 0 && !isLoading && !isPlaceholderData
+  const { data: hidden } = useQuery({
+    queryKey: ['admin', 'users', 'disabled-hint', { search, roleFilter, show }],
+    queryFn: () => listUsersPage(1, { q: search, role: roleFilter, serviceAccount, disabled: true, perPage: 1 }),
+    enabled: hintWanted,
+  })
+  const hiddenCount = hintWanted ? (hidden?.total ?? 0) : 0
+  const hint = hiddenCount === 0
+    ? null
+    : `${hiddenCount === 1 ? '1 disabled account matches' : `${hiddenCount} disabled accounts match`}. Turn on Show disabled users.`
 
   const createMutation = useMutation({
     mutationFn: () => createUser({ email, display_name: displayName, role, password }),
@@ -191,6 +232,19 @@ export function UsersPage() {
             <option value="">All roles</option>
             {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
           </Select>
+          <label className="flex min-h-10 cursor-pointer items-center gap-2 text-sm text-fg-soft pointer-coarse:min-h-11">
+            <input
+              type="checkbox"
+              className="h-4 w-4 shrink-0 rounded border-border-strong"
+              checked={showDisabled}
+              onChange={(e) => {
+                setShowDisabled(e.target.checked)
+                storeShowDisabled(e.target.checked)
+                setPage(1)
+              }}
+            />
+            Show disabled users
+          </label>
         </form>
 
         {isLoading ? (
@@ -211,11 +265,11 @@ export function UsersPage() {
                 {users.map((u) => (
                   <tr
                     key={u.id}
-                    className={`cursor-pointer hover:bg-selected transition-colors ${u.disabled ? 'opacity-60' : ''}`}
+                    className="cursor-pointer hover:bg-selected transition-colors"
                     onClick={() => navigate({ to: '/admin/users/$id', params: { id: u.id } })}
                   >
                     <td className="px-4 py-3">
-                      <span className="font-medium text-fg wrap-anywhere">{u.display_name}</span>
+                      <span className={`font-medium wrap-anywhere ${u.disabled ? 'text-fg-muted' : 'text-fg'}`}>{u.display_name}</span>
                       {u.service_account && (
                         <Badge variant="secondary" className="ml-2 text-[10px]">Service</Badge>
                       )}
@@ -243,6 +297,9 @@ export function UsersPage() {
             </table>
           </div>
         )}
+
+        {/* Always mounted, so a screen reader is told when the hint text arrives. */}
+        <p role="status" aria-live="polite" className="text-center text-sm text-fg-muted empty:hidden">{hint}</p>
 
         {total > 0 && (
           <div className="flex items-center justify-between text-sm text-fg-muted">

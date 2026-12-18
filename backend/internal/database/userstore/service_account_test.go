@@ -232,7 +232,7 @@ func TestServiceUser_ListedForAdministratorsOnly(t *testing.T) {
 	require.Contains(t, plainIDs, p.ID)
 	require.NotContains(t, plainIDs, svc.ID)
 
-	admin, _, err := store.SearchAdmin(ctx, "", "", nil, 1000, 0)
+	admin, _, err := store.SearchAdmin(ctx, "", "", nil, nil, 1000, 0)
 	require.NoError(t, err)
 	var adminIDs []uuid.UUID
 	for _, u := range admin {

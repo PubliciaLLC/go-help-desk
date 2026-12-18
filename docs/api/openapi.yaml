@@ -11760,8 +11760,8 @@ paths:
 
         Always paged. Without page, the answer is page 1 at the default per_page
         of 50, newest first, with X-Total-Count; nothing else in the query is
-        read in that mode (limit, offset, q, role, service_account and per_page
-        do nothing, as limit and offset never did), so a client that wants more
+        read in that mode (limit, offset, q, role, service_account, disabled and
+        per_page do nothing, as limit and offset never did), so a client that wants more
         asks for page, and for per_page up to 200. Before 1.3.0 the answer was the
         newest 200 in one call.
 
@@ -11769,12 +11769,15 @@ paths:
         most 200; a larger value is clamped), newest first. q keeps accounts
         whose email or display name contains it, ignoring case; % and _ match
         themselves. role keeps one role. service_account=true keeps only service
-        accounts and service_account=false only people. The body is still a bare
-        array, and X-Total-Count holds the number of accounts that match q, role
-        and service_account, so a client can show how many pages there are. A page
-        past the end is an empty array. A page or per_page that is not a whole
-        number of 1 or more, a role that is not admin, staff or user, or a
-        service_account that is not true or false, is refused with 400 bad_request.
+        accounts and service_account=false only people. disabled=true keeps only
+        disabled accounts and disabled=false only enabled ones (absent keeps both).
+        Deleted accounts are never listed. The body is still a bare array, and
+        X-Total-Count holds the number of accounts that match q, role,
+        service_account and disabled, so a client can show how many pages there
+        are. A page past the end is an empty array. A page or per_page that is not
+        a whole number of 1 or more, a role that is not admin, staff or user, or a
+        service_account or disabled that is not true or false, is refused with 400
+        bad_request.
       tags: ['Admin: Users']
       x-ghd-handler: handleListUsers
       security:
@@ -11823,6 +11826,17 @@ paths:
           schema:
             type: string
             enum: ['true', 'false']
+        - name: disabled
+          in: query
+          required: false
+          description: >-
+            true keeps only disabled accounts, false keeps only enabled accounts,
+            absent or empty keeps both. Deleted accounts are never listed. X-Total-Count
+            counts the filtered list. Any other value is refused with 400 bad_request
+            ("disabled must be true or false"). Ignored unless page is sent.
+          schema:
+            type: string
+            enum: ['true', 'false']
       responses:
         '200':
           description: >-
@@ -11831,8 +11845,8 @@ paths:
           headers:
             X-Total-Count:
               description: >-
-                Always sent. How many accounts match q, role and service_account,
-                across all pages.
+                Always sent. How many accounts match q, role, service_account and
+                disabled, across all pages.
               schema:
                 type: integer
           content:

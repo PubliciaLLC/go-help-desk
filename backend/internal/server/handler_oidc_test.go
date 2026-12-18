@@ -376,7 +376,7 @@ func requireLoginRefused(t *testing.T, h *harness, resp *http.Response, expected
 // findUser returns the user with the given email, or ok=false.
 func findUser(t *testing.T, h *harness, email string) (user.User, bool) {
 	t.Helper()
-	users, _, err := h.userSvc.SearchAdmin(context.Background(), "", "", nil, 500, 0)
+	users, _, err := h.userSvc.SearchAdmin(context.Background(), "", "", nil, nil, 500, 0)
 	require.NoError(t, err)
 	for _, u := range users {
 		if strings.EqualFold(u.Email, email) {
@@ -980,7 +980,7 @@ func TestOIDCCallback_AdoptsByEmailWhenTheProviderBracketsTheAddress(t *testing.
 	require.NoError(t, err)
 	require.Equal(t, "bracket-sub", adopted.OIDCSubject, "the OIDC subject must be linked")
 
-	remaining, _, err := oh.userSvc.SearchAdmin(context.Background(), "", "", nil, 500, 0)
+	remaining, _, err := oh.userSvc.SearchAdmin(context.Background(), "", "", nil, nil, 500, 0)
 	require.NoError(t, err)
 	userCount := 0
 	for _, u := range remaining {
@@ -1019,7 +1019,7 @@ func TestOIDCCallback_AdoptsByEmailWhenTheProviderQuotesTheAddress(t *testing.T)
 	require.NoError(t, err)
 	require.Equal(t, "quoted-sub", adopted.OIDCSubject, "the OIDC subject must be linked")
 
-	remaining, _, err := oh.userSvc.SearchAdmin(context.Background(), "", "", nil, 500, 0)
+	remaining, _, err := oh.userSvc.SearchAdmin(context.Background(), "", "", nil, nil, 500, 0)
 	require.NoError(t, err)
 	userCount := 0
 	for _, u := range remaining {
