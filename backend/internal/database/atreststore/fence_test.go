@@ -62,3 +62,21 @@ func TestFence_WaitingServerBlocksUnseal(t *testing.T) {
 	_, err = Unseal(ctx, db.SQL, keys.a, false)
 	require.ErrorIs(t, err, ErrWaitingServerConnected, "a dry run is fenced too")
 }
+
+// CheckFence is the read-only form of the fence: it refuses while a running
+// server is connected, and not for a waiting one. A command calls it before it
+// asks for a secret.
+func TestCheckFence_RefusesOnlyWhileAServerRuns(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	defer closeDB()
+	ctx := context.Background()
+	require.NoError(t, CheckFence(ctx, db.SQL))
+
+	release := holdConnection(t, db.SQL, MaintenanceAppName)
+	require.NoError(t, CheckFence(ctx, db.SQL), "a waiting server does not count")
+	release()
+
+	release = holdConnection(t, db.SQL, ServerAppName)
+	require.ErrorIs(t, CheckFence(ctx, db.SQL), ErrServerConnected)
+	release()
+}

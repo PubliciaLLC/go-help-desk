@@ -119,6 +119,24 @@ func begin(ctx context.Context, db *sql.DB, fenced ...string) (*sql.Tx, *dbgen.Q
 	return tx, dbgen.New(tx), nil
 }
 
+// CheckFence is the read-only form of the fence begin runs: it refuses while a
+// running server (ServerAppName) is connected, and not for a waiting one. A
+// command calls it before it asks the operator for a secret. begin fences again
+// under the start lock, so this is an early refusal, not the guarantee.
+func CheckFence(ctx context.Context, db *sql.DB) error {
+	var n int
+	err := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity
+		WHERE datname = current_database() AND application_name = $1 AND pid <> pg_backend_pid()`,
+		ServerAppName).Scan(&n)
+	if err != nil {
+		return fmt.Errorf("checking for a connected server: %w", err)
+	}
+	if n > 0 {
+		return fmt.Errorf("%w (%d connection(s))", ErrServerConnected, n)
+	}
+	return nil
+}
+
 // record writes the audit entry for a secrets command, inside its transaction,
 // so an entry never describes a change that did not commit. The entity is the
 // instance, which has no row. After holds counts and ids, never a value.

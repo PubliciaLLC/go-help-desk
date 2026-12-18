@@ -101,11 +101,7 @@ func main() {
 		// refused or failed change never starts a server (see secrets.go).
 		if err := secretsCommand(context.Background(), os.Args[1], os.Args[2:], processIO()); err != nil {
 			slog.Error(os.Args[1], "error", err)
-			var ue usageError
-			if errors.As(err, &ue) {
-				os.Exit(2)
-			}
-			os.Exit(1)
+			os.Exit(secretsExitCode(err))
 		}
 		return
 	}

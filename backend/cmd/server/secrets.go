@@ -62,13 +62,25 @@ type usageError struct{ msg string }
 
 func (e usageError) Error() string { return e.msg }
 
+// secretsExitCode is the exit status of a failed secrets command: 2 for a usage
+// refusal (how the command was run), 1 for anything else.
+func secretsExitCode(err error) int {
+	var ue usageError
+	if errors.As(err, &ue) {
+		return 2
+	}
+	return 1
+}
+
 // secretsCommand runs one secrets command from the command line. The database
 // connection is named go-help-desk-cli, which is how the fence tells the command
 // from a running server.
 //
 // SESSION_SECRET is the key the commands work under; it comes from the
-// environment and is never a flag. rotate-secrets also needs the old one, which
-// it takes from exactly one source (readPrevious).
+// environment and is never a flag. rotate-secrets also needs the old one. The
+// command line is checked for its source first, then the configuration loads and
+// the fence is checked, and only then is the old secret read: an operator is never
+// asked for a secret that the command cannot use.
 func secretsCommand(ctx context.Context, name string, args []string, sio secretIO) error {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(sio.errOut)
@@ -76,7 +88,7 @@ func secretsCommand(ctx context.Context, name string, args []string, sio secretI
 	usage := fmt.Sprintf("usage: /app/server %s [--confirm]", name)
 	var prevValue, prevFile *string
 	if name == "rotate-secrets" {
-		usage = "usage: /app/server rotate-secrets [--confirm] [--previous-secret-file PATH]"
+		usage = "usage: /app/server rotate-secrets [--confirm] [--previous-secret-file PATH] [--previous-secret VALUE]"
 		prevValue = fs.String("previous-secret", "", "the old SESSION_SECRET on the command line: visible to other users and in shell history")
 		prevFile = fs.String("previous-secret-file", "", "read the old SESSION_SECRET from this file, or - for stdin")
 	}
@@ -87,9 +99,10 @@ func secretsCommand(ctx context.Context, name string, args []string, sio secretI
 		return usageError{usage}
 	}
 
-	var prev []byte
+	var p previousInput
+	var src string
 	if name == "rotate-secrets" {
-		p := previousInput{flag: *prevValue, file: *prevFile}
+		p = previousInput{flag: *prevValue, file: *prevFile}
 		fs.Visit(func(f *flag.Flag) {
 			switch f.Name {
 			case "previous-secret":
@@ -98,12 +111,11 @@ func secretsCommand(ctx context.Context, name string, args []string, sio secretI
 				p.fileSet = true
 			}
 		})
-		p.env, p.envSet = os.LookupEnv(previousEnv)
+		p.env, p.envSet = previousFromEnv(os.LookupEnv)
 		var err error
-		if prev, err = readPrevious(p, sio); err != nil {
+		if src, err = resolvePrevious(p, sio.isTerminal); err != nil {
 			return err
 		}
-		defer clear(prev)
 	}
 
 	cfg, err := config.Load()
@@ -120,6 +132,14 @@ func secretsCommand(ctx context.Context, name string, args []string, sio secretI
 
 	switch name {
 	case "rotate-secrets":
+		if err := atreststore.CheckFence(ctx, sqlDB); err != nil {
+			return err
+		}
+		prev, err := readPrevious(src, p, sio)
+		if err != nil {
+			return err
+		}
+		defer clear(prev)
 		return rotateSecrets(ctx, sqlDB, cfg.SessionSecret, string(prev), *confirm, sio.out)
 	case "adopt-secrets-key":
 		return adoptSecretsKey(ctx, sqlDB, cfg.SessionSecret, *confirm, sio.out)
@@ -127,6 +147,28 @@ func secretsCommand(ctx context.Context, name string, args []string, sio secretI
 		return unsealSecrets(ctx, sqlDB, cfg.SessionSecret, *confirm, sio.out)
 	}
 	return fmt.Errorf("unknown secrets command %q", name)
+}
+
+// previousEnvName, and the names of the four sources as the operator types them.
+// srcPrompt is what the command does when no source is given on a terminal.
+const (
+	srcPrompt = "the prompt"
+	srcFlag   = "--previous-secret"
+	srcFile   = "--previous-secret-file"
+	srcStdin  = "--previous-secret-file -"
+	srcEnv    = previousEnv
+)
+
+// maxOldSecretRead bounds a read of the old secret from a file or stdin. A secret
+// is at least 32 bytes; anything this long is the wrong file.
+const maxOldSecretRead = 4 << 10
+
+// previousFromEnv reads SESSION_SECRET_PREVIOUS through lookup. Set but empty is
+// unset: an env file left with the line `SESSION_SECRET_PREVIOUS=` must not count
+// as a source, or take the prompt's place.
+func previousFromEnv(lookup func(string) (string, bool)) (string, bool) {
+	v, ok := lookup(previousEnv)
+	return v, ok && v != ""
 }
 
 // previousInput is what the command line and the environment say about the old
@@ -140,78 +182,120 @@ type previousInput struct {
 func (p previousInput) sources() []string {
 	var given []string
 	if p.flagSet {
-		given = append(given, "--previous-secret")
+		given = append(given, srcFlag)
 	}
 	if p.fileSet {
-		given = append(given, "--previous-secret-file")
+		given = append(given, srcFile)
 	}
 	if p.envSet {
-		given = append(given, previousEnv)
+		given = append(given, srcEnv)
 	}
 	return given
 }
 
-// readPrevious returns the old SESSION_SECRET from the one source given. With no
-// source, and stdin a terminal, it asks at a prompt that does not echo. The
-// secret never appears in an error or in the output; only the names of the
-// sources do. The caller clears the result.
-func readPrevious(p previousInput, sio secretIO) ([]byte, error) {
+// resolvePrevious chooses the one source the old secret comes from, or refuses
+// the command line: none without a terminal, more than one source, or a dash on a
+// terminal, which would echo the typed secret on screen. It reads nothing; the
+// caller reads the source once the command has passed its other checks.
+func resolvePrevious(p previousInput, isTerminal bool) (string, error) {
 	given := p.sources()
-	if len(given) > 1 {
-		return nil, usageError{fmt.Sprintf("give the old SESSION_SECRET from one source only; these were given: %s",
+	switch {
+	case len(given) > 1:
+		return "", usageError{fmt.Sprintf("give the old SESSION_SECRET from one source only; these were given: %s",
 			strings.Join(given, ", "))}
+	case len(given) == 0 && !isTerminal:
+		return "", usageError{"no old SESSION_SECRET: run on a terminal to be asked for it, " +
+			"or give it with --previous-secret-file (- reads stdin, for example --previous-secret-file - < FILE) " +
+			"or SESSION_SECRET_PREVIOUS"}
+	case len(given) == 0:
+		return srcPrompt, nil
+	case p.fileSet && p.file == "-" && isTerminal:
+		return "", usageError{"--previous-secret-file - reads stdin, and stdin is a terminal, so the secret would show on " +
+			"screen as it is typed. Run the command with no source to get the hidden prompt, or pipe the file in: " +
+			"--previous-secret-file - < FILE"}
+	case p.fileSet && p.file == "-":
+		return srcStdin, nil
+	case p.flagSet:
+		return srcFlag, nil
+	case p.fileSet:
+		return srcFile, nil
 	}
-	if len(given) == 0 && !sio.isTerminal {
-		return nil, usageError{"no old SESSION_SECRET: run on a terminal to be asked for it, " +
-			"or give it with --previous-secret-file or SESSION_SECRET_PREVIOUS"}
-	}
+	return srcEnv, nil
+}
 
+// readPrevious reads the old SESSION_SECRET from src, as resolvePrevious chose
+// it. The result is checked for length. The caller clears it, on a best-effort
+// basis: a string made from it, the process environment and the copy DeriveKey
+// makes are not cleared.
+func readPrevious(src string, p previousInput, sio secretIO) ([]byte, error) {
 	var secret []byte
 	var err error
-	switch {
-	case len(given) == 0:
+	switch src {
+	case srcPrompt:
 		fmt.Fprint(sio.errOut, "Old SESSION_SECRET (input hidden): ")
 		secret, err = sio.readHidden()
 		fmt.Fprintln(sio.errOut)
-		if err != nil {
+		switch {
+		case errors.Is(err, io.EOF):
+			return nil, errors.New("no old SESSION_SECRET entered")
+		case err != nil:
 			return nil, fmt.Errorf("reading the old SESSION_SECRET: %w", err)
+		case len(secret) == 0:
+			return nil, errors.New("no old SESSION_SECRET entered")
 		}
-	case p.flagSet:
+	case srcFlag:
 		fmt.Fprintln(sio.errOut, "warning: a secret on the command line is visible to other users and in shell history; prefer --previous-secret-file or the prompt")
 		secret = []byte(p.flag)
-	case p.fileSet:
-		if secret, err = readSecretFile(p.file, sio.stdin); err != nil {
-			return nil, err
-		}
-	case p.envSet:
+	case srcFile:
+		secret, err = readSecretFile(p.file, sio.errOut)
+	case srcStdin:
+		secret, err = readBounded(sio.stdin, srcStdin)
+	case srcEnv:
 		secret = []byte(p.env)
+	}
+	if err != nil {
+		return nil, err
 	}
 
 	secret = trimOneNewline(secret)
 	switch {
 	case len(secret) == 0:
 		clear(secret)
-		return nil, errors.New("the old SESSION_SECRET is empty")
+		return nil, fmt.Errorf("the old SESSION_SECRET from %s is empty", src)
 	case len(secret) < oldSecretMin:
 		clear(secret)
-		return nil, fmt.Errorf("the old SESSION_SECRET must be at least %d bytes, like SESSION_SECRET", oldSecretMin)
+		return nil, fmt.Errorf("the old SESSION_SECRET from %s must be at least %d bytes, like SESSION_SECRET", src, oldSecretMin)
 	}
 	return secret, nil
 }
 
-// readSecretFile reads the old secret from path, or from stdin when path is "-".
-// The error names the path, never the content.
-func readSecretFile(path string, stdin io.Reader) ([]byte, error) {
-	if path == "-" {
-		b, err := io.ReadAll(stdin)
-		if err != nil {
-			return nil, fmt.Errorf("reading the old SESSION_SECRET from stdin: %w", err)
-		}
-		return b, nil
-	}
-	b, err := os.ReadFile(path)
+// readSecretFile reads the old secret from path. A file readable by anyone but its
+// owner is still read, with a warning on errOut. The errors name the path, never
+// the content.
+func readSecretFile(path string, errOut io.Writer) ([]byte, error) {
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("reading --previous-secret-file: %w", err)
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err == nil && info.Mode().Perm()&0o077 != 0 {
+		fmt.Fprintf(errOut, "warning: %s is readable by other users (mode %04o); make it readable by its owner only\n",
+			path, info.Mode().Perm())
+	}
+	return readBounded(f, srcFile)
+}
+
+// readBounded reads at most maxOldSecretRead bytes from r. A longer input is
+// refused, and the error names no part of it.
+func readBounded(r io.Reader, src string) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, maxOldSecretRead+1))
+	if err != nil {
+		clear(b)
+		return nil, fmt.Errorf("reading the old SESSION_SECRET from %s: %w", src, err)
+	}
+	if len(b) > maxOldSecretRead {
+		clear(b)
+		return nil, fmt.Errorf("the old SESSION_SECRET from %s is longer than %d bytes", src, maxOldSecretRead)
 	}
 	return b, nil
 }
@@ -263,7 +347,7 @@ func rotateSecrets(ctx context.Context, db *sql.DB, current, previous string, co
 		fmt.Fprintln(out, "\nNothing was changed. Run again with --confirm to rotate, and give the old SESSION_SECRET the same way.")
 		return nil
 	}
-	fmt.Fprintln(out, "\nNext: nothing to restart. Servers waiting in maintenance mode start by themselves within a few seconds.")
+	fmt.Fprintln(out, "\nNext: servers waiting in maintenance mode start by themselves within a few seconds; start any server that is not running.")
 	fmt.Fprintln(out, "Remove the old SESSION_SECRET from wherever you gave it for this run. Do not put it in .env or the service environment.")
 	return nil
 }

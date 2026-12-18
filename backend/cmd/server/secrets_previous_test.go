@@ -5,12 +5,16 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/term"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/atrest"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/atreststore"
@@ -58,6 +62,7 @@ func TestReadPrevious_Sources(t *testing.T) {
 		tty       bool
 		hidden    string
 		hiddenErr bool
+		hiddenEOF bool
 		want      string
 		warn      string // on errOut
 		noWarn    bool   // errOut must not mention a warning
@@ -131,19 +136,19 @@ func TestReadPrevious_Sources(t *testing.T) {
 		},
 		{
 			name: "empty flag", in: previousInput{flag: "", flagSet: true},
-			wantErr: "the old SESSION_SECRET is empty",
+			wantErr: "from --previous-secret is empty",
 		},
 		{
-			name: "empty env", in: previousInput{env: "", envSet: true},
-			wantErr: "the old SESSION_SECRET is empty",
+			name: "empty env (set by hand; the wiring treats it as unset)", in: previousInput{env: "", envSet: true},
+			wantErr: "from SESSION_SECRET_PREVIOUS is empty",
 		},
 		{
 			name: "empty file", in: previousInput{file: write("empty", "\n"), fileSet: true},
-			wantErr: "the old SESSION_SECRET is empty",
+			wantErr: "from --previous-secret-file is empty",
 		},
 		{
 			name: "empty stdin", in: previousInput{file: "-", fileSet: true},
-			wantErr: "the old SESSION_SECRET is empty",
+			wantErr: "from --previous-secret-file - is empty",
 		},
 		{
 			name: "short by one byte", in: previousInput{env: old[:31], envSet: true},
@@ -161,14 +166,41 @@ func TestReadPrevious_Sources(t *testing.T) {
 			name: "a directory is not a secret file", in: previousInput{file: dir, fileSet: true},
 			wantErr: "--previous-secret-file",
 		},
+		{
+			name: "dash on a terminal is refused before anything is read", in: previousInput{file: "-", fileSet: true},
+			tty: true, usage: true, wantErr: "stdin is a terminal",
+		},
+		{
+			name: "a prompt that reads end of file is no secret", in: previousInput{}, tty: true, hiddenEOF: true,
+			wantErr: "no old SESSION_SECRET entered",
+		},
+		{
+			name: "an empty prompt is no secret", in: previousInput{}, tty: true,
+			wantErr: "no old SESSION_SECRET entered",
+		},
+		{
+			name: "a file over 4096 bytes is refused and names no value", in: previousInput{file: write("big", strings.Repeat("a", 4097)), fileSet: true},
+			wantErr: "longer than 4096 bytes",
+		},
+		{
+			name: "stdin over 4096 bytes is refused", in: previousInput{file: "-", fileSet: true}, stdin: strings.Repeat("a", 4097),
+			wantErr: "longer than 4096 bytes",
+		},
+		{
+			name: "exactly 4096 bytes on disk is read", in: previousInput{file: write("edge", strings.Repeat("a", 4095)+"\n"), fileSet: true},
+			want: strings.Repeat("a", 4095), noWarn: true,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			sio, _, errOut := oldSecretInput(tc.stdin, tc.tty, tc.hidden)
+			if tc.hiddenEOF {
+				sio.readHidden = func() ([]byte, error) { return nil, io.EOF }
+			}
 			if tc.hiddenErr {
 				sio.readHidden = func() ([]byte, error) { return nil, errors.New("no terminal") }
 			}
-			got, err := readPrevious(tc.in, sio)
+			got, err := readOld(tc.in, sio)
 			if tc.wantErr != "" {
 				require.Error(t, err)
 				require.ErrorContains(t, err, tc.wantErr)
@@ -194,7 +226,7 @@ func TestReadPrevious_Sources(t *testing.T) {
 func TestReadPrevious_PromptWritesNoEcho(t *testing.T) {
 	const old = "0123456789abcdef0123456789abcdef-old-secret"
 	sio, out, errOut := oldSecretInput("", true, old)
-	got, err := readPrevious(previousInput{}, sio)
+	got, err := readOld(previousInput{}, sio)
 	require.NoError(t, err)
 	require.Equal(t, old, string(got))
 	require.Contains(t, errOut.String(), "Old SESSION_SECRET (input hidden): ")
@@ -263,7 +295,7 @@ func TestRotateSecrets_NextStepDescribesMaintenance(t *testing.T) {
 	var out bytes.Buffer
 	require.NoError(t, rotateSecrets(ctx, db, cliNewSecret, cliOldSecret, true, &out))
 	text := out.String()
-	require.Contains(t, text, "Servers waiting in maintenance mode start by themselves")
+	require.Contains(t, text, "servers waiting in maintenance mode start by themselves within a few seconds; start any server that is not running.")
 	require.Contains(t, text, "Do not put it in .env")
 	require.NotContains(t, text, "start the replicas")
 	require.NotContains(t, text, "remove SESSION_SECRET_PREVIOUS")
@@ -282,6 +314,7 @@ func TestRotateSecrets_DryRunPointsAtConfirm(t *testing.T) {
 	var out bytes.Buffer
 	require.NoError(t, rotateSecrets(ctx, db, cliNewSecret, cliOldSecret, false, &out))
 	require.Contains(t, out.String(), "Nothing was changed. Run again with --confirm")
+	require.NotContains(t, out.String(), cliOldSecret)
 	_, err = atreststore.Open(ctx, db, oldKey)
 	require.NoError(t, err, "the dry run left the stored secrets under the old key")
 }
@@ -368,19 +401,48 @@ func TestSecretsCommand_RotatesFromEachSource(t *testing.T) {
 	}
 }
 
-// A dry run asks for the old secret and changes nothing.
+// A dry run asks for the old secret, from any source, and changes nothing. Its
+// output never shows the secret, the mutant that echoes it before the "Nothing
+// was changed" line included.
 func TestSecretsCommand_DryRunChangesNothing(t *testing.T) {
-	dsn := seedRotation(t, cliOldSecret)
-	setCLIEnv(t, dsn)
-	sio, out, _ := oldSecretInput("", true, cliOldSecret)
-	require.NoError(t, secretsCommand(context.Background(), "rotate-secrets", nil, sio))
-	require.Contains(t, out.String(), "Nothing was changed. Run again with --confirm")
+	noArgs := func(*testing.T) []string { return nil }
+	cases := []struct {
+		name  string
+		args  func(t *testing.T) []string
+		env   string
+		stdin string
+		tty   bool
+	}{
+		{name: "prompt", args: noArgs, tty: true},
+		{name: "file", args: func(t *testing.T) []string {
+			p := filepath.Join(t.TempDir(), "old")
+			require.NoError(t, os.WriteFile(p, []byte(cliOldSecret+"\n"), 0o600))
+			return []string{"--previous-secret-file", p}
+		}},
+		{name: "stdin", args: func(*testing.T) []string { return []string{"--previous-secret-file", "-"} }, stdin: cliOldSecret + "\n"},
+		{name: "env", args: noArgs, env: cliOldSecret},
+		{name: "flag", args: func(*testing.T) []string { return []string{"--previous-secret", cliOldSecret} }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dsn := seedRotation(t, cliOldSecret)
+			setCLIEnv(t, dsn)
+			if tc.env != "" {
+				t.Setenv(previousEnv, tc.env)
+			}
+			sio, out, errOut := oldSecretInput(tc.stdin, tc.tty, cliOldSecret)
+			require.NoError(t, secretsCommand(context.Background(), "rotate-secrets", tc.args(t), sio))
+			require.Contains(t, out.String(), "Nothing was changed. Run again with --confirm")
+			require.NotContains(t, out.String(), cliOldSecret)
+			require.NotContains(t, errOut.String(), cliOldSecret)
 
-	db, err := sql.Open("pgx", dsn)
-	require.NoError(t, err)
-	defer db.Close()
-	_, err = atreststore.Open(context.Background(), db, gateKey(t, cliOldSecret))
-	require.NoError(t, err, "still under the old secret")
+			db, err := sql.Open("pgx", dsn)
+			require.NoError(t, err)
+			defer db.Close()
+			_, err = atreststore.Open(context.Background(), db, gateKey(t, cliOldSecret))
+			require.NoError(t, err, "still under the old secret")
+		})
+	}
 }
 
 // A wrong old secret changes nothing, exits 1 (not a usage error), and its
@@ -432,4 +494,187 @@ func TestSecretsCommand_OldSecretIsNeverWritten(t *testing.T) {
 	require.Zero(t, n, "the audit entry never carries the secret")
 	require.NoError(t, db.QueryRow(`SELECT count(*) FROM audit_log WHERE action = 'secrets_rotated'`).Scan(&n))
 	require.Equal(t, 1, n, "and the rotation was audited")
+}
+
+// readOld is the whole life of one source: choose it, then read it.
+func readOld(p previousInput, sio secretIO) ([]byte, error) {
+	src, err := resolvePrevious(p, sio.isTerminal)
+	if err != nil {
+		return nil, err
+	}
+	return readPrevious(src, p, sio)
+}
+
+// countPrompts makes sio's prompt count its calls, and returns the counter.
+func countPrompts(sio *secretIO) *int {
+	n := new(int)
+	read := sio.readHidden
+	sio.readHidden = func() ([]byte, error) {
+		*n++
+		return read()
+	}
+	return n
+}
+
+// connectAs holds one connection to dsn under application name appName, as a
+// running server does, until the returned func is called.
+func connectAs(t *testing.T, dsn, appName string) func() {
+	t.Helper()
+	u, err := url.Parse(dsn)
+	require.NoError(t, err)
+	q := u.Query()
+	q.Set("application_name", appName)
+	u.RawQuery = q.Encode()
+	db, err := sql.Open("pgx", u.String())
+	require.NoError(t, err)
+	_, err = db.Exec("SELECT 1")
+	require.NoError(t, err)
+	return func() { _ = db.Close() }
+}
+
+// A file readable by others is still read, with a warning that names the file
+// and never the secret. A file readable by its owner only gets no warning.
+func TestReadPrevious_FileModeWarns(t *testing.T) {
+	const old = "0123456789abcdef0123456789abcdef-old-secret"
+	for _, mode := range []os.FileMode{0o600, 0o640, 0o644} {
+		t.Run(fmt.Sprintf("%o", mode), func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "old")
+			require.NoError(t, os.WriteFile(p, []byte(old+"\n"), 0o600))
+			require.NoError(t, os.Chmod(p, mode))
+			sio, _, errOut := oldSecretInput("", false, "")
+			got, err := readOld(previousInput{file: p, fileSet: true}, sio)
+			require.NoError(t, err)
+			require.Equal(t, old, string(got))
+			if mode == 0o600 {
+				require.NotContains(t, errOut.String(), "readable by other users")
+				return
+			}
+			require.Contains(t, errOut.String(), "readable by other users")
+			require.Contains(t, errOut.String(), p)
+			require.NotContains(t, errOut.String(), old)
+		})
+	}
+}
+
+// SESSION_SECRET_PREVIOUS set but empty is unset: a leftover `SESSION_SECRET_PREVIOUS=`
+// line in a sourced env file must not count as a source.
+func TestPreviousFromEnv_EmptyIsUnset(t *testing.T) {
+	const old = "0123456789abcdef0123456789abcdef-old-secret"
+	t.Setenv(previousEnv, "")
+	v, set := previousFromEnv(os.LookupEnv)
+	require.False(t, set)
+	require.Empty(t, v)
+
+	t.Setenv(previousEnv, old)
+	v, set = previousFromEnv(os.LookupEnv)
+	require.True(t, set)
+	require.Equal(t, old, v)
+
+	unsetEnv(t, previousEnv)
+	_, set = previousFromEnv(os.LookupEnv)
+	require.False(t, set)
+}
+
+// An empty SESSION_SECRET_PREVIOUS on a terminal still gets the prompt.
+func TestSecretsCommand_EmptyEnvGetsThePrompt(t *testing.T) {
+	dsn := seedRotation(t, cliOldSecret)
+	setCLIEnv(t, dsn)
+	t.Setenv(previousEnv, "")
+	sio, out, _ := oldSecretInput("", true, cliOldSecret)
+	asked := countPrompts(&sio)
+	require.NoError(t, secretsCommand(context.Background(), "rotate-secrets", []string{"--confirm"}, sio))
+	require.Equal(t, 1, *asked, "the prompt is the source")
+	require.Contains(t, out.String(), "Rotated 1 secrets")
+}
+
+// An empty SESSION_SECRET_PREVIOUS without a terminal is no source at all.
+func TestSecretsCommand_EmptyEnvWithoutTerminalIsNoSource(t *testing.T) {
+	t.Setenv(previousEnv, "")
+	sio, _, _ := oldSecretInput("", false, "")
+	err := secretsCommand(context.Background(), "rotate-secrets", nil, sio)
+	require.True(t, isUsage(err))
+	require.ErrorContains(t, err, "no old SESSION_SECRET")
+}
+
+// The environment is a source when a terminal is present, and the prompt is not
+// asked: the env source wins over the default.
+func TestSecretsCommand_EnvWinsOverTerminalWithoutPrompting(t *testing.T) {
+	dsn := seedRotation(t, cliOldSecret)
+	setCLIEnv(t, dsn)
+	t.Setenv(previousEnv, cliOldSecret)
+	sio, out, _ := oldSecretInput("", true, cliOldSecret)
+	asked := countPrompts(&sio)
+	require.NoError(t, secretsCommand(context.Background(), "rotate-secrets", []string{"--confirm"}, sio))
+	require.Zero(t, *asked)
+	require.Contains(t, out.String(), "Rotated 1 secrets")
+}
+
+// The environment and a flag are two sources, and two sources are refused on a
+// terminal too, before any prompt.
+func TestSecretsCommand_EnvAndFlagWithTerminalRefused(t *testing.T) {
+	t.Setenv(previousEnv, cliOldSecret)
+	sio, _, _ := oldSecretInput("", true, cliOldSecret)
+	asked := countPrompts(&sio)
+	err := secretsCommand(context.Background(), "rotate-secrets", []string{"--previous-secret", cliOldSecret}, sio)
+	require.True(t, isUsage(err))
+	require.ErrorContains(t, err, "SESSION_SECRET_PREVIOUS")
+	require.Zero(t, *asked)
+}
+
+// The old secret is not asked for until the configuration loads: a typed secret
+// must not be followed by "DATABASE_URL is required".
+func TestSecretsCommand_NoPromptBeforeConfig(t *testing.T) {
+	t.Setenv("SESSION_SECRET", cliNewSecret)
+	t.Setenv("BASE_URL", "http://localhost")
+	unsetEnv(t, "DATABASE_URL")
+	unsetEnv(t, previousEnv)
+	sio, _, _ := oldSecretInput("", true, cliOldSecret)
+	asked := countPrompts(&sio)
+	err := secretsCommand(context.Background(), "rotate-secrets", []string{"--confirm"}, sio)
+	require.Error(t, err)
+	require.False(t, isUsage(err))
+	require.ErrorContains(t, err, "loading config")
+	require.Zero(t, *asked)
+}
+
+// A running server is refused before the secret is asked for, so the operator
+// does not type the secret to be told a server is still connected.
+func TestSecretsCommand_NoPromptWhileAServerIsConnected(t *testing.T) {
+	dsn := seedRotation(t, cliOldSecret)
+	setCLIEnv(t, dsn)
+	release := connectAs(t, dsn, atreststore.ServerAppName)
+	defer release()
+	sio, _, _ := oldSecretInput("", true, cliOldSecret)
+	asked := countPrompts(&sio)
+	err := secretsCommand(context.Background(), "rotate-secrets", []string{"--confirm"}, sio)
+	require.ErrorIs(t, err, atreststore.ErrServerConnected)
+	require.Zero(t, *asked)
+}
+
+// The exit status of a failed secrets command: 2 for a usage refusal, 1 otherwise.
+func TestSecretsExitCode(t *testing.T) {
+	require.Equal(t, 2, secretsExitCode(usageError{"x"}))
+	require.Equal(t, 2, secretsExitCode(fmt.Errorf("wrapped: %w", usageError{"x"})))
+	require.Equal(t, 1, secretsExitCode(errors.New("boom")))
+	require.Equal(t, 1, secretsExitCode(fmt.Errorf("loading: %w", atreststore.ErrNeitherKey)))
+}
+
+// processIO is the terminal and streams of this process. The terminal check
+// that decides the prompt is the real one. A pty run was done by hand with
+// script(1): the typed secret did not echo.
+func TestProcessIO_WiresTheRealStreams(t *testing.T) {
+	sio := processIO()
+	require.Equal(t, os.Stdin, sio.stdin)
+	require.Equal(t, os.Stdout, sio.out)
+	require.Equal(t, os.Stderr, sio.errOut)
+	require.Equal(t, term.IsTerminal(int(os.Stdin.Fd())), sio.isTerminal)
+	require.NotNil(t, sio.readHidden)
+}
+
+// A prompt that reads end of file, or an empty line, is not a secret and does not hang.
+func TestReadPrevious_PromptEOFIsAnError(t *testing.T) {
+	sio, _, _ := oldSecretInput("", true, "")
+	sio.readHidden = func() ([]byte, error) { return nil, io.EOF }
+	_, err := readOld(previousInput{}, sio)
+	require.ErrorContains(t, err, "no old SESSION_SECRET entered")
 }
