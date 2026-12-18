@@ -468,7 +468,7 @@ Three roles: **Admin**, **Staff**, **User**
 
 **Email addresses ignore case.** `Boss@Example.com` and `boss@example.com` are one address (owner ruling, 2026-12). Every address is stored in lower case. `ValidateEmail` lower-cases it on the way in, and the schema refuses any other spelling (`users_email_lower CHECK (email = lower(email))`, migration 000090). So the unique index on `users.email` makes an address unique ignoring case, over every row, deleted rows included. Every lookup lower-cases what it is given (`email = lower($1)`) and uses that index: sign-in, password change and reset, signup, the New user form, an address edit, SAML and OIDC (first sign-in, link, adopt, and the refresh of a known subject), filing by `reporter_email` (REST and MCP), the account behind a copy, and the `unlock` and `reset-factors` commands. An address held by another account in any capitals is `email_taken` (`409` on the forms). Rows written before v1.2.0 could be mixed case. Migration 000090 lower-cases them: such an address now shows in lower case, and nothing else about the account changes (`updated_at` is not touched and nothing is audited). It refuses to run while two **live** accounts (a disabled one is live) hold one address in different capitals: the server does not start, nothing is changed, and the schema stays at the version it was at and not dirty, because the same check runs in Go before the migrator writes a version (`migrateReport`). `server email-twins` lists such pairs and says what the migration will do with every row (`keep`, `retire` or `BLOCKS UPGRADE`); with no argument it only lists, and it runs on the new image against the old database, and exits 1 while an upgrade would be refused. The operator resolves each pair by naming one account: `server email-twins rename <user-id> <new-address>` gives it another address, `server email-twins retire <user-id>` deletes it (see below), both on the new image against the current database, or the same two changes in the web UI of the version that is running. Nothing merges, picks or deletes a live account for them. A **deleted** account that differs only in case from another row gives its address up during the migration, as on a create over a deleted address: it becomes `deleted-<id>@invalid`, its SAML and OIDC subjects are cleared, and it gets an `email_released` entry (`email_release_reason: upgrade_case_twin`, `replaced_by_user_id`, no actor, no address and no subject). The row kept is the live one, or else the exactly lower-case one, then one SAML did not create, then the oldest. Guest addresses on tickets are stored as typed. Every comparison of them ignores case, so `Bob@X` and `bob@x` are the same guest. The migration's `down` drops the check and nothing else: the addresses stay lower case, and the original spellings are kept nowhere (restore the pre-upgrade backup for them). Pinned by `TestMigration090_*`, `TestMigrate_RefusesLiveCaseTwinsBeforeTouchingAnything`, `TestUserEmailDoors_*`, `TestEmailCase_*` and `TestEmailTwinsCommand_*`.
 
-Admins manage accounts from **Admin → Users**. The list is paged, 50 to a page, with a search box (a substring of the name or email, ignoring case) and a role filter, and shows "Showing 1-50 of N" with Previous and Next. `GET /admin/users?page=N` is what asks for that: it also takes `per_page` (default 50, maximum 200), `q`, `role` and `service_account` (`true` = only service accounts, `false` = only people), answers a bare array, and puts the number of matches in `X-Total-Count`; a bad `page`, `per_page`, `role` or `service_account` is a 400. **Without `page`** the endpoint answered the newest 200 accounts in one call until the 1.3.0 hardening (C-14: a `users:read` key read 200 addresses at once); it now answers as `page=1` with the default `per_page` of 50 and `X-Total-Count`, so a client that wants more asks for later pages. The list is clickable — clicking a user opens a detail page with:
+Admins manage accounts from **Admin → Users**. The list is paged, 50 to a page, with a search box (a substring of the name or email, ignoring case), a role filter and a "Show disabled users" switch to the right of it, and shows "Showing 1-50 of N" with Previous and Next. The switch is off by default, so the list shows only accounts that can sign in; on, disabled accounts are listed too (greyed, with the Disabled badge). `GET /admin/users?page=N` is what asks for that: it also takes `per_page` (default 50, maximum 200), `q`, `role`, `service_account` (`true` = only service accounts, `false` = only people) and `disabled` (`true` = only disabled accounts, `false` = only enabled ones, absent = both; deleted accounts are never listed), answers a bare array, and puts the number of matches in `X-Total-Count`; a bad `page`, `per_page`, `role`, `service_account` or `disabled` is a 400. The page's own query (`disabled=false` when the switch is off, nothing when it is on) is what the list sends. **Without `page`** the endpoint answered the newest 200 accounts in one call until the 1.3.0 hardening (C-14: a `users:read` key read 200 addresses at once); it now answers as `page=1` with the default `per_page` of 50 and `X-Total-Count`, so a client that wants more asks for later pages. The list is clickable — clicking a user opens a detail page with:
 
 - **Profile** — edit display name, email address, and role. Changes take effect immediately.
 - **Account info** — member since date, login type (Local / SSO (SAML) / SSO (OIDC) / Local + SSO), MFA enrollment status. The login type is read off what the account holds: a password, a SAML subject, an OIDC subject. The API reports it as `auth_type`: `local`, `saml`, `oidc`, `both` (password and SAML), or a `+`-joined combination that includes `oidc` (`local+oidc`, `saml+oidc`, `local+saml+oidc`).
@@ -7237,18 +7237,23 @@ random nonce would break the SQL match on `url`); and the staged values in
   is accepted on read and sealed at the next start. The empty string stays empty,
   because "unset" is `""` in four places.
 - **Guard.** Migration 000078 adds the single-row `secret_key_check` table, holding
-  a canary sealed under the current key and the key id. Every start runs one
-  transaction under an advisory lock, before any listener opens:
+  a canary sealed under the current key and the key id. Every start first reads
+  its verdict in a read-only, repeatable-read transaction that takes no row locks
+  and writes nothing. The writing open then runs in one transaction under an
+  advisory lock, before any store or worker starts. A start whose verdict is a wait
+  listens on the port in maintenance mode first. Without a wait, the open is:
   - no check row: write the canary, seal all legacy plaintext, start;
   - check row under this key and the canary opens: seal any plaintext left, start;
   - check row under another key, and no stored value sealed under that key: re-key
     the canary, log a WARN, start (there is nothing to lose);
   - check row under another key, with a value sealed under it, or a canary that
-    does not open: **refuse to start**. Nothing is written. The message names the
-    two key ids and the commands below, never a secret.
+    does not open: **start in maintenance mode** (see Maintenance mode below).
+    The verdict is a read-only transaction with no row locks, so it writes nothing
+    and never waits on a writer. The log names the two key ids and the commands
+    below, never a secret.
 - **Changing `SESSION_SECRET`.** It already signs every session out, because the
-  cookie keys change. Once any secret is stored it also needs `server rotate-secrets`,
-  or the server will not start. Back up `SESSION_SECRET` separately from the
+  cookie keys change. Once any secret is stored it also needs `server rotate-secrets`;
+  until it runs, the server waits in maintenance mode. Back up `SESSION_SECRET` separately from the
   database: a `pg_dump` holds ciphertext, and a restore needs the same value.
 - **While running.** A value that cannot be opened reads as unset. An unreadable
   setting reads as unset, so OIDC and SAML show as not configured. An unreadable
@@ -7262,16 +7267,39 @@ random nonce would break the SQL match on `url`); and the staged values in
   shows a line when something is unreadable, and a line when `plaintext` is
   nonzero: those values are sealed now and nothing needs doing. The report is a
   snapshot, so a fix made through the API shows after the next restart. Secrets stay write-only: no response carries a secret or a ciphertext.
+- **Maintenance mode.** A start that cannot open the stored secrets does not
+  exit. It listens on `HTTP_PORT` and serves only the maintenance answer, polls the
+  guard every 5 seconds (backing off to 60 seconds while the database fails, with
+  the error class logged and never the driver's text), and goes on with the same
+  listener once the secrets open (after `rotate-secrets` or `adopt-secrets-key`),
+  without a restart. A stop (SIGTERM or SIGINT) while it waits exits 0, with one INFO line. Until then no
+  store, worker, scheduler, mail or webhook starts, and no route of the application
+  is reachable. The waiting process holds one connection named
+  `go-help-desk-maintenance` (`rotate-secrets` and `adopt-secrets-key` run while it
+  waits, and release it; `unseal-secrets` refuses while it waits, see Commands
+  below); a running server still holds `go-help-desk` connections, and the fence
+  refuses on those. The answer is the same for every route: HTML 503 for the pages,
+  JSON 503 `maintenance` for `/api/` and `/mcp`, OAuth `temporarily_unavailable` for
+  `/oauth/` and `/.well-known/`, and `/health` 503 `{"status":"maintenance"}`, all with
+  `Retry-After: 30` and `Cache-Control: no-store`. The page is fixed text: it reads
+  nothing from the database and names no key id, reason or command. Sessions are
+  not carried across a rotation: everyone signs in again.
 - **Commands.** All three refuse while another connection named `go-help-desk` is
-  open to the database (the fence), so stop every replica first. None takes a
-  `--force`.
+  open to the database (the fence), so stop every running replica first. Waiting
+  replicas do not count for `rotate-secrets` and `adopt-secrets-key`, which release
+  them. `unseal-secrets` also refuses while a waiting replica is connected, and says
+  to stop the servers that are waiting for the secrets migration first: a waiting
+  replica would re-seal the values under its own key the moment the check row is
+  gone. None takes a `--force`.
   - `server rotate-secrets [--confirm]`: with `SESSION_SECRET` set to the new value
     and `SESSION_SECRET_PREVIOUS` to the old one, re-seals every value and the canary
     in one transaction. It is idempotent, and a failure rolls back, so a rerun
-    completes. Without `--confirm` it only reports what it would change. Start the
-    replicas with the new value, then remove `SESSION_SECRET_PREVIOUS`. Only
-    `rotate-secrets` reads `SESSION_SECRET_PREVIOUS`; the server and the other
-    commands never do.
+    completes. Without `--confirm` it only reports what it would change. Once it
+    commits, the waiting replicas leave maintenance mode by themselves, with no
+    restart. Then remove `SESSION_SECRET_PREVIOUS` from that command's environment:
+    it is never written to `.env`. Only `rotate-secrets` reads
+    `SESSION_SECRET_PREVIOUS`; the server and the other commands never do. (The
+    other ways to give the old value, a prompt, a file and a flag, come in PR2.)
   - `server adopt-secrets-key [--confirm]`: for a lost old key. It lists what it
     would discard, then discards only the values that do not open under the current
     key. A webhook whose secret cannot be read has the secret cleared and the hook

@@ -49,6 +49,11 @@ beforeEach(() => {
   })
 })
 
+// The create form sits behind the header's Add button (#871): open it the way a person would.
+async function openCreate() {
+  await userEvent.click((await screen.findAllByRole('button', { name: 'Add new webhook' }))[0])
+}
+
 async function renderPage(deliveries: unknown[] = DELIVERIES) {
   const get = vi.spyOn(api, 'get').mockImplementation(((url: string) => {
     if (url === '/admin/webhooks') return Promise.resolve({ data: [HOOK] })
@@ -146,6 +151,7 @@ describe('delivery history', () => {
 
   it('offers the new note event for subscription', async () => {
     await renderPage()
+    await openCreate()
     expect(await screen.findAllByRole('checkbox', { name: 'ticket.note_added' })).not.toHaveLength(0)
   })
 })

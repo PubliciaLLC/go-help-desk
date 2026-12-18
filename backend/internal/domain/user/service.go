@@ -1357,10 +1357,10 @@ func (s *Service) GetByIDAdmin(ctx context.Context, id uuid.UUID) (User, error) 
 
 // SearchAdmin returns one page of users, disabled ones included, filtered by
 // role ("" = any) and a case-insensitive substring of email or display name,
-// plus the total number that match. serviceAccount nil means both. The caller
-// validates role.
-func (s *Service) SearchAdmin(ctx context.Context, role, q string, serviceAccount *bool, limit, offset int) ([]User, int64, error) {
-	return s.store.SearchAdmin(ctx, role, q, serviceAccount, limit, offset)
+// plus the total number that match. serviceAccount and disabled nil mean both.
+// The caller validates role.
+func (s *Service) SearchAdmin(ctx context.Context, role, q string, serviceAccount, disabled *bool, limit, offset int) ([]User, int64, error) {
+	return s.store.SearchAdmin(ctx, role, q, serviceAccount, disabled, limit, offset)
 }
 
 // LookupRequesters returns up to ten accounts a ticket can be filed for whose

@@ -232,6 +232,18 @@ describe('the admin user list', () => {
     })
   })
 
+  // #877: disabled=false is only enabled accounts, true only disabled ones. The
+  // parameter is sent only when given, so every other caller is unchanged.
+  it('listUsersPage sends disabled only when it is given', async () => {
+    const get = vi.spyOn(api, 'get').mockResolvedValue({ data: [], headers: { 'x-total-count': '0' } })
+    await listUsersPage(1, { disabled: false })
+    expect(get).toHaveBeenLastCalledWith('/admin/users', { params: { page: 1, per_page: 50, disabled: false } })
+    await listUsersPage(1, { disabled: true, perPage: 1 })
+    expect(get).toHaveBeenLastCalledWith('/admin/users', { params: { page: 1, per_page: 1, disabled: true } })
+    await listUsersPage(1, {})
+    expect(get).toHaveBeenLastCalledWith('/admin/users', { params: { page: 1, per_page: 50 } })
+  })
+
   // A list that has to be complete (the add-member picker) must not stop at the
   // first page: it reads pages until it has the total.
   it('listAllUsers reads every page until it has the total', async () => {

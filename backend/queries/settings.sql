@@ -37,3 +37,8 @@ DELETE FROM settings WHERE key = ANY(sqlc.arg('keys')::text[]);
 -- writes over. A transaction-scoped advisory lock, because the rows may not exist
 -- yet (a first save has none to lock).
 SELECT pg_advisory_xact_lock(hashtext('settings.outgoing_mail'));
+
+-- name: GetSecretSettingsPeek :many
+-- The verdict of the start guard (atreststore.Check) reads the stored secret
+-- settings without a row lock: it runs read-only and must not wait on a writer.
+SELECT key, value FROM settings WHERE key = ANY(sqlc.arg('keys')::text[]) ORDER BY key;

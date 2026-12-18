@@ -70,12 +70,18 @@ afterEach(() => vi.restoreAllMocks())
 
 const section = () => screen.findByRole('heading', { name: 'API keys' })
 
+// The form sits behind the section's Add button (#871): open it as a person does.
+async function openKeyForm() {
+  await userEvent.click((await screen.findAllByRole('button', { name: 'Add new key' }))[0])
+}
+
 describe('API keys on the account page', () => {
   it('lets staff create one when allowed, with an expiry, and shows the token once', async () => {
     signedInAs('staff', true)
     const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { id: 'k-2', name: 'ci', token: 'GHD_secret' } } as never)
     renderWithQuery(<AccountPage />)
     await section()
+    await openKeyForm()
 
     await userEvent.type(screen.getByPlaceholderText(/key name/i), 'ci')
     await userEvent.click(await screen.findByRole('checkbox', { name: 'tickets:read' }))
@@ -97,6 +103,7 @@ describe('API keys on the account page', () => {
     const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { id: 'k-2', name: 'ci', token: 'GHD_secret' } } as never)
     renderWithQuery(<AccountPage />)
     await section()
+    await openKeyForm()
     await userEvent.type(screen.getByPlaceholderText(/key name/i), 'ci')
     await userEvent.click(await screen.findByRole('checkbox', { name: 'tickets:read' }))
     await userEvent.click(screen.getByRole('button', { name: 'Create key' }))
@@ -109,6 +116,7 @@ describe('API keys on the account page', () => {
     signedInAs('staff', true)
     renderWithQuery(<AccountPage />)
     await section()
+    await openKeyForm()
     expect(await screen.findByRole('checkbox', { name: 'tickets:write' })).toBeTruthy()
     expect(screen.queryByRole('checkbox', { name: 'users:write' })).toBeNull()
     expect(get).toHaveBeenCalledWith('/me/api-keys/scopes')
@@ -133,6 +141,7 @@ describe('API keys on the account page', () => {
     const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { id: 'k-2', name: 'ci', token: 'GHD_secret' } } as never)
     renderWithQuery(<AccountPage />)
     await section()
+    await openKeyForm()
     const date = screen.getByLabelText(/expires/i) as HTMLInputElement
     expect(date.value).toBe(maxExpiryDate(2))
 
@@ -150,6 +159,7 @@ describe('API keys on the account page', () => {
     signedInAs('staff', true, 2)
     renderWithQuery(<AccountPage />)
     await section()
+    await openKeyForm()
     await userEvent.type(screen.getByPlaceholderText(/key name/i), 'ci')
     await userEvent.click(await screen.findByRole('checkbox', { name: 'tickets:read' }))
     const date = screen.getByLabelText(/expires/i) as HTMLInputElement
@@ -244,6 +254,7 @@ describe('what a key cannot do', () => {
     signedInAs('admin', true)
     renderWithQuery(<AccountPage />)
     await section()
+    await openKeyForm()
     const heading = await screen.findByRole('heading', { name: "What a key can't do" })
     const list = heading.parentElement!.querySelector('ul')!
     const items = Array.from(list.querySelectorAll('li')).map((li) => li.textContent)

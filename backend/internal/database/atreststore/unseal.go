@@ -18,7 +18,7 @@ func Unseal(ctx context.Context, db *sql.DB, key *atrest.Key, confirm bool) (Uns
 }
 
 func unseal(ctx context.Context, db *sql.DB, key *atrest.Key, locs []location, confirm bool) (UnsealReport, error) {
-	tx, q, err := begin(ctx, db)
+	tx, q, err := begin(ctx, db, ServerAppName, MaintenanceAppName)
 	if err != nil {
 		return UnsealReport{}, err
 	}

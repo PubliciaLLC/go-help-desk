@@ -264,6 +264,11 @@ SELECT * FROM webhook_configs WHERE id = $1 FOR UPDATE;
 -- secret has nothing to seal and is left out.
 SELECT id, secret FROM webhook_configs WHERE secret <> '' ORDER BY id FOR UPDATE;
 
+-- name: GetWebhookSecretsPeek :many
+-- The verdict of the start guard reads the stored webhook secrets without a row
+-- lock (atreststore.Check runs read-only).
+SELECT id, secret FROM webhook_configs WHERE secret <> '' ORDER BY id;
+
 -- name: SetWebhookSecret :execrows
 -- Stores the sealed secret of one hook. Only atreststore writes it, under the
 -- hook's row lock.

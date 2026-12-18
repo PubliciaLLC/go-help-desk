@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"github.com/publiciallc/go-help-desk/backend/internal/testutil/dbenv"
 	"net/url"
@@ -50,7 +51,7 @@ func TestRun_ShortSessionSecretRefusesBeforeMigrating(t *testing.T) {
 	t.Setenv("SESSION_SECRET", strings.Repeat("s", 31))
 
 	done := make(chan error, 1)
-	go func() { done <- run() }()
+	go func() { done <- run(context.Background()) }()
 
 	select {
 	case err := <-done:

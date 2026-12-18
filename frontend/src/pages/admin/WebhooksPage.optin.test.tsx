@@ -60,6 +60,11 @@ async function renderPage(hooks: unknown[] = []) {
   return { post, patch }
 }
 
+// The create form sits behind the header's Add button (#871): open it the way a person would.
+async function openCreate() {
+  await userEvent.click((await screen.findAllByRole('button', { name: 'Add new webhook' }))[0])
+}
+
 const createForm = () => within(screen.getByRole('form', { name: 'New webhook' }))
 
 async function openEditor(url: string) {
@@ -72,6 +77,7 @@ async function openEditor(url: string) {
 describe('the new ordinary events', () => {
   it('offers ticket.unlinked and ticket.attachment_added, which All events covers', async () => {
     await renderPage()
+    await openCreate()
     const form = createForm()
     await userEvent.click(form.getByRole('checkbox', { name: 'All events' }))
     for (const name of ['ticket.unlinked', 'ticket.attachment_added']) {
@@ -83,6 +89,7 @@ describe('the new ordinary events', () => {
 
   it('sends them by name when chosen, in the server order', async () => {
     const { post } = await renderPage()
+    await openCreate()
     const form = createForm()
     await userEvent.type(form.getByLabelText('Webhook URL'), 'https://example.com/hook')
     await userEvent.click(form.getByRole('checkbox', { name: 'ticket.attachment_added' }))
@@ -97,6 +104,7 @@ describe('the new ordinary events', () => {
 describe('the follow events, which "All events" does not include', () => {
   it('leaves them unticked and tickable under All events', async () => {
     await renderPage()
+    await openCreate()
     const form = createForm()
     await userEvent.click(form.getByRole('checkbox', { name: 'All events' }))
     for (const name of ['ticket.followed', 'ticket.unfollowed']) {
@@ -108,6 +116,7 @@ describe('the follow events, which "All events" does not include', () => {
 
   it('sends "*" with the follow events by name when both are chosen', async () => {
     const { post } = await renderPage()
+    await openCreate()
     const form = createForm()
     await userEvent.type(form.getByLabelText('Webhook URL'), 'https://example.com/hook')
     await userEvent.click(form.getByRole('checkbox', { name: 'All events' }))
@@ -121,6 +130,7 @@ describe('the follow events, which "All events" does not include', () => {
 
   it('sends only "*" when no follow event is ticked, as before', async () => {
     const { post } = await renderPage()
+    await openCreate()
     const form = createForm()
     await userEvent.type(form.getByLabelText('Webhook URL'), 'https://example.com/hook')
     await userEvent.click(form.getByRole('checkbox', { name: 'All events' }))
@@ -132,6 +142,7 @@ describe('the follow events, which "All events" does not include', () => {
 
   it('lets a follow event be the only subscription', async () => {
     const { post } = await renderPage()
+    await openCreate()
     const form = createForm()
     await userEvent.type(form.getByLabelText('Webhook URL'), 'https://example.com/hook')
     await userEvent.click(form.getByRole('checkbox', { name: 'ticket.followed' }))

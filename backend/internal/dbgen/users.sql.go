@@ -480,19 +480,26 @@ SELECT count(*) FROM users
 WHERE deleted_at IS NULL
   AND ($1::text = '' OR role = $1::text)
   AND ($2::boolean IS NULL OR service_account = $2::boolean)
-  AND ($3::text = ''
-       OR email ILIKE '%' || $3::text || '%'
-       OR display_name ILIKE '%' || $3::text || '%')
+  AND ($3::boolean IS NULL OR disabled = $3::boolean)
+  AND ($4::text = ''
+       OR email ILIKE '%' || $4::text || '%'
+       OR display_name ILIKE '%' || $4::text || '%')
 `
 
 type CountSearchUsersAdminParams struct {
 	Role           string       `json:"role"`
 	ServiceAccount sql.NullBool `json:"service_account"`
+	Disabled       sql.NullBool `json:"disabled"`
 	Q              string       `json:"q"`
 }
 
 func (q *Queries) CountSearchUsersAdmin(ctx context.Context, arg CountSearchUsersAdminParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countSearchUsersAdmin, arg.Role, arg.ServiceAccount, arg.Q)
+	row := q.db.QueryRowContext(ctx, countSearchUsersAdmin,
+		arg.Role,
+		arg.ServiceAccount,
+		arg.Disabled,
+		arg.Q,
+	)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -1082,6 +1089,40 @@ func (q *Queries) GetUserMFASecretsForUpdate(ctx context.Context) ([]GetUserMFAS
 	var items []GetUserMFASecretsForUpdateRow
 	for rows.Next() {
 		var i GetUserMFASecretsForUpdateRow
+		if err := rows.Scan(&i.ID, &i.MfaSecret); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getUserMFASecretsPeek = `-- name: GetUserMFASecretsPeek :many
+SELECT id, mfa_secret FROM users WHERE mfa_secret <> '' ORDER BY id
+`
+
+type GetUserMFASecretsPeekRow struct {
+	ID        uuid.UUID `json:"id"`
+	MfaSecret string    `json:"mfa_secret"`
+}
+
+// The verdict of the start guard reads the stored TOTP secrets without a row
+// lock (atreststore.Check runs read-only).
+func (q *Queries) GetUserMFASecretsPeek(ctx context.Context) ([]GetUserMFASecretsPeekRow, error) {
+	rows, err := q.db.QueryContext(ctx, getUserMFASecretsPeek)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetUserMFASecretsPeekRow
+	for rows.Next() {
+		var i GetUserMFASecretsPeekRow
 		if err := rows.Scan(&i.ID, &i.MfaSecret); err != nil {
 			return nil, err
 		}
@@ -1985,16 +2026,18 @@ SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, sa
 WHERE deleted_at IS NULL
   AND ($1::text = '' OR role = $1::text)
   AND ($2::boolean IS NULL OR service_account = $2::boolean)
-  AND ($3::text = ''
-       OR email ILIKE '%' || $3::text || '%'
-       OR display_name ILIKE '%' || $3::text || '%')
+  AND ($3::boolean IS NULL OR disabled = $3::boolean)
+  AND ($4::text = ''
+       OR email ILIKE '%' || $4::text || '%'
+       OR display_name ILIKE '%' || $4::text || '%')
 ORDER BY created_at DESC, id
-LIMIT $5 OFFSET $4
+LIMIT $6 OFFSET $5
 `
 
 type SearchUsersAdminParams struct {
 	Role           string       `json:"role"`
 	ServiceAccount sql.NullBool `json:"service_account"`
+	Disabled       sql.NullBool `json:"disabled"`
 	Q              string       `json:"q"`
 	PageOffset     int32        `json:"page_offset"`
 	PageLimit      int32        `json:"page_limit"`
@@ -2008,6 +2051,7 @@ func (q *Queries) SearchUsersAdmin(ctx context.Context, arg SearchUsersAdminPara
 	rows, err := q.db.QueryContext(ctx, searchUsersAdmin,
 		arg.Role,
 		arg.ServiceAccount,
+		arg.Disabled,
 		arg.Q,
 		arg.PageOffset,
 		arg.PageLimit,

@@ -93,6 +93,11 @@ async function renderPage(
   return { post, patch, del }
 }
 
+// The create form sits behind the header's Add button (#871): open it the way a person would.
+async function openCreate() {
+  await userEvent.click((await screen.findAllByRole('button', { name: 'Add new webhook' }))[0])
+}
+
 function createForm() {
   return screen.getByRole('form', { name: 'New webhook' })
 }
@@ -223,8 +228,9 @@ describe('the webhook list', () => {
 })
 
 describe('creating a webhook', () => {
-  it('sends the URL, secret, format and chosen events, then clears the secret', async () => {
+  it('sends the URL, secret, format and chosen events, then closes; the next form starts empty', async () => {
     const { post } = await renderPage()
+    await openCreate()
     const form = within(createForm())
 
     await userEvent.type(form.getByLabelText('Webhook URL'), 'https://hooks.slack.com/services/X')
@@ -243,14 +249,16 @@ describe('creating a webhook', () => {
       events: ['ticket.created', 'ticket.replied'],
     })
 
-    // The secret does not linger in the DOM once it has been sent.
-    await waitFor(() =>
-      expect((within(createForm()).getByLabelText('Secret') as HTMLInputElement).value).toBe('')
-    )
+    // The form closes once the hook is saved, so the secret does not linger in
+    // the DOM; opening it again shows an empty secret.
+    await waitFor(() => expect(screen.queryByRole('form', { name: 'New webhook' })).toBeNull())
+    await openCreate()
+    expect((within(createForm()).getByLabelText('Secret') as HTMLInputElement).value).toBe('')
   })
 
   it('keeps the secret field masked and out of autofill', async () => {
     await renderPage()
+    await openCreate()
     const secret = within(createForm()).getByLabelText('Secret') as HTMLInputElement
     expect(secret.type).toBe('password')
     expect(secret.autocomplete).toBe('new-password')
@@ -258,6 +266,7 @@ describe('creating a webhook', () => {
 
   it('sends no secret key when none was typed, and defaults to raw', async () => {
     const { post } = await renderPage()
+    await openCreate()
     const form = within(createForm())
 
     await userEvent.type(form.getByLabelText('Webhook URL'), 'https://example.com/hook')
@@ -274,6 +283,7 @@ describe('creating a webhook', () => {
 
   it('offers exactly the formats the server accepts', async () => {
     await renderPage()
+    await openCreate()
     const select = within(createForm()).getByLabelText('Payload format') as HTMLSelectElement
     expect(Array.from(select.options).map((o) => o.value)).toEqual([
       'raw',
@@ -286,6 +296,7 @@ describe('creating a webhook', () => {
 
   it('will not submit until there is a URL and at least one event, which the server would refuse', async () => {
     await renderPage()
+    await openCreate()
     const form = within(createForm())
     const button = form.getByRole('button', { name: /create/i })
     expect((button as HTMLButtonElement).disabled).toBe(true)
@@ -303,6 +314,7 @@ describe('creating a webhook', () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       refusal('invalid_url', 'refusing to connect to private address 10.0.0.5') as any
     )
+    await openCreate()
     const form = within(createForm())
 
     await userEvent.type(form.getByLabelText('Webhook URL'), 'http://10.0.0.5/hook')
@@ -321,6 +333,7 @@ describe('creating a webhook', () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       refusal('invalid_event_name', 'unknown event "ticket.creatd"') as any
     )
+    await openCreate()
     const form = within(createForm())
 
     await userEvent.type(form.getByLabelText('Webhook URL'), 'https://example.com/hook')
@@ -334,6 +347,7 @@ describe('creating a webhook', () => {
 
   it('creates enabled by default', async () => {
     await renderPage()
+    await openCreate()
     const form = within(createForm())
     const enabledCheckbox = form.getByRole('checkbox', { name: 'Enabled' }) as HTMLInputElement
     expect(enabledCheckbox.checked).toBe(true)
@@ -341,6 +355,7 @@ describe('creating a webhook', () => {
 
   it('says what a disabled hook means, next to the checkbox', async () => {
     await renderPage()
+    await openCreate()
     const box = within(createForm()).getByRole('checkbox', { name: 'Enabled' })
     const hintId = box.getAttribute('aria-describedby')
     expect(hintId).toBeTruthy()
@@ -353,6 +368,7 @@ describe('creating a webhook', () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       refusal('invalid_event_name', 'unknown event "ticket.creatd"') as any
     )
+    await openCreate()
     const form = within(createForm())
 
     await userEvent.type(form.getByLabelText('Webhook URL'), 'https://example.com/hook')
@@ -366,6 +382,7 @@ describe('creating a webhook', () => {
 
   it('creates a disabled hook when Enabled is unticked', async () => {
     const { post } = await renderPage()
+    await openCreate()
     const form = within(createForm())
 
     await userEvent.click(form.getByRole('checkbox', { name: 'Enabled' }))
@@ -584,6 +601,7 @@ describe('ticket filters', () => {
 
   it('sends the ticked conditions when creating', async () => {
     const { post } = await renderPage(HOOKS, LISTS)
+    await openCreate()
     const form = within(createForm())
 
     await userEvent.type(form.getByLabelText('Webhook URL'), 'https://example.com/hook')
@@ -616,6 +634,7 @@ describe('ticket filters', () => {
 
   it('Send for is disabled until a condition is ticked', async () => {
     await renderPage(HOOKS, LISTS)
+    await openCreate()
     const form = within(createForm())
     const send = form.getByLabelText('Send for') as HTMLSelectElement
     expect(send.disabled).toBe(true)
@@ -630,6 +649,7 @@ describe('ticket filters', () => {
 
   it('Send for shows what will be sent once every condition is unticked', async () => {
     await renderPage(HOOKS, LISTS)
+    await openCreate()
     const form = within(createForm())
     const send = form.getByLabelText('Send for') as HTMLSelectElement
 
@@ -668,6 +688,7 @@ describe('ticket filters', () => {
 
   it('offers inactive categories, marked inactive', async () => {
     await renderPage(HOOKS, LISTS)
+    await openCreate()
     expect(await within(createForm()).findByRole('checkbox', { name: 'Legacy (inactive)' })).toBeTruthy()
   })
 
@@ -724,6 +745,7 @@ describe('ticket filters', () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       refusal('unknown_filter_category', 'no category c-gone') as any
     )
+    await openCreate()
     const form = within(createForm())
 
     await userEvent.type(form.getByLabelText('Webhook URL'), 'https://example.com/hook')
@@ -740,6 +762,7 @@ describe('ticket filters', () => {
 // signing secret.
 it('the webhook secret is also hidden from password managers', async () => {
   await renderPage()
+  await openCreate()
   const secret = within(createForm()).getByLabelText('Secret')
   expect(secret.hasAttribute('data-1p-ignore')).toBe(true)
   expect(secret.getAttribute('data-lpignore')).toBe('true')
@@ -751,6 +774,7 @@ it('the webhook secret is also hidden from password managers', async () => {
 // would offer the saved password for the URL field.
 it('the webhook URL is not offered as a saved login', async () => {
   await renderPage()
+  await openCreate()
   const url = within(createForm()).getByLabelText('Webhook URL')
   expect(url.getAttribute('autocomplete')).toBe('off')
   expect(url.hasAttribute('data-1p-ignore')).toBe(true)

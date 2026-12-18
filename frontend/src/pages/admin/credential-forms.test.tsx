@@ -37,9 +37,15 @@ beforeEach(() => {
 })
 afterEach(() => vi.restoreAllMocks())
 
+// The create forms sit behind the header's Add button (#871).
+async function openForm(name: string) {
+  await userEvent.click((await screen.findAllByRole('button', { name }))[0])
+}
+
 describe('the webhook secret field', () => {
   it('says at least 16 characters, and that empty means unsigned, on a new webhook', async () => {
     renderWithQuery(<WebhooksPage />)
+    await openForm('Add new webhook')
     const form = await screen.findByRole('form', { name: 'New webhook' })
     expect(within(form).getByText(/At least 16 characters/)).toBeTruthy()
     expect(within(form).getByText(/leave it empty to send deliveries unsigned/i)).toBeTruthy()
@@ -63,6 +69,7 @@ describe('the webhook secret field', () => {
     const message = 'the secret must be at least 16 characters'
     vi.spyOn(api, 'post').mockRejectedValue(refusal('secret_too_short', message))
     renderWithQuery(<WebhooksPage />)
+    await openForm('Add new webhook')
     const form = await screen.findByRole('form', { name: 'New webhook' })
     await userEvent.type(within(form).getByLabelText('Webhook URL'), 'https://hooks.example.com/x')
     await userEvent.type(within(form).getByLabelText('Secret'), 'short')
@@ -75,11 +82,13 @@ describe('the webhook secret field', () => {
 describe('names', () => {
   it('stops a key name at 100 characters', async () => {
     renderWithQuery(<APIKeysPage />)
+    await openForm('Add new key')
     expect((await screen.findByPlaceholderText(/key name/i)).getAttribute('maxlength')).toBe('100')
   })
 
   it('stops an OAuth client name at 100 characters', async () => {
     renderWithQuery(<OAuthClientsPage />)
+    await openForm('Add new OAuth client')
     expect((await screen.findByPlaceholderText(/client name/i)).getAttribute('maxlength')).toBe('100')
   })
 
@@ -91,6 +100,7 @@ describe('names', () => {
         data: url === '/admin/scopes' ? [{ scope: 'tickets:read', resource: 'tickets', action: 'read' }] : [],
       })) as never)
     renderWithQuery(<OAuthClientsPage />)
+    await openForm('Add new OAuth client')
     await userEvent.type(await screen.findByPlaceholderText(/client name/i), 'ci')
     await userEvent.click(await screen.findByRole('checkbox', { name: 'tickets:read' }))
     await userEvent.click(screen.getByRole('button', { name: 'Create' }))

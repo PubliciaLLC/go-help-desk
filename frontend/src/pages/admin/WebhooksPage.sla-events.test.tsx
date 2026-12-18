@@ -67,6 +67,11 @@ async function renderPage() {
   return { post }
 }
 
+// The create form sits behind the header's Add button (#871): open it the way a person would.
+async function openCreate() {
+  await userEvent.click((await screen.findAllByRole('button', { name: 'Add new webhook' }))[0])
+}
+
 const createForm = () => within(screen.getByRole('form', { name: 'New webhook' }))
 
 // The event checkboxes: the fieldset that holds "All events".
@@ -78,6 +83,7 @@ function eventBoxes(form: ReturnType<typeof createForm>) {
 describe('the webhook event list', () => {
   it('lists exactly the events the OpenAPI enum names, under "*"', async () => {
     await renderPage()
+    await openCreate()
     const form = createForm()
     const shown = eventBoxes(form)
       .map((box) => box.closest('label')?.textContent?.trim() ?? '')
@@ -91,6 +97,7 @@ describe('the webhook event list', () => {
 
   it('offers sla.breached and sla.at_risk, which All events covers', async () => {
     await renderPage()
+    await openCreate()
     const form = createForm()
     await userEvent.click(form.getByRole('checkbox', { name: 'All events' }))
     for (const name of ['sla.breached', 'sla.at_risk']) {
@@ -102,6 +109,7 @@ describe('the webhook event list', () => {
 
   it('sends them by name when chosen', async () => {
     const { post } = await renderPage()
+    await openCreate()
     const form = createForm()
     await userEvent.type(form.getByLabelText('Webhook URL'), 'https://example.com/hook')
     await userEvent.click(form.getByRole('checkbox', { name: 'sla.at_risk' }))

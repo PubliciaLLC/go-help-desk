@@ -489,6 +489,40 @@ func (q *Queries) GetWebhookSecretsForUpdate(ctx context.Context) ([]GetWebhookS
 	return items, nil
 }
 
+const getWebhookSecretsPeek = `-- name: GetWebhookSecretsPeek :many
+SELECT id, secret FROM webhook_configs WHERE secret <> '' ORDER BY id
+`
+
+type GetWebhookSecretsPeekRow struct {
+	ID     uuid.UUID `json:"id"`
+	Secret string    `json:"secret"`
+}
+
+// The verdict of the start guard reads the stored webhook secrets without a row
+// lock (atreststore.Check runs read-only).
+func (q *Queries) GetWebhookSecretsPeek(ctx context.Context) ([]GetWebhookSecretsPeekRow, error) {
+	rows, err := q.db.QueryContext(ctx, getWebhookSecretsPeek)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetWebhookSecretsPeekRow
+	for rows.Next() {
+		var i GetWebhookSecretsPeekRow
+		if err := rows.Scan(&i.ID, &i.Secret); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAPIKeysByUser = `-- name: ListAPIKeysByUser :many
 SELECT id, name, hashed_token, user_id, scopes, last_used_at, expires_at, created_at, created_by FROM api_keys WHERE user_id = $1 ORDER BY created_at DESC
 `

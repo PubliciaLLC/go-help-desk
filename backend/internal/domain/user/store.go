@@ -197,8 +197,9 @@ type Store interface {
 	// role ("" = any) and q (a substring of email or display name, "" = all),
 	// and how many match in total.
 	// serviceAccount filters on the service-account flag: nil = both, true = only
-	// service users, false = only people.
-	SearchAdmin(ctx context.Context, role, q string, serviceAccount *bool, limit, offset int) ([]User, int64, error)
+	// service users, false = only people. disabled does the same for the
+	// disabled flag: nil = both, true = only disabled, false = only enabled.
+	SearchAdmin(ctx context.Context, role, q string, serviceAccount, disabled *bool, limit, offset int) ([]User, int64, error)
 	// LookupRequesters is the requester picker's search (#444): at most ten
 	// accounts that a ticket can be filed for (not disabled, deleted or a
 	// service account) whose email or display name contains q, in one read,

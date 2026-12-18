@@ -208,6 +208,11 @@ UPDATE users SET mfa_secret = $2 WHERE id = $1 AND mfa_secret <> '';
 -- Every stored TOTP secret, under a row lock, for the start-time seal.
 SELECT id, mfa_secret FROM users WHERE mfa_secret <> '' ORDER BY id FOR UPDATE;
 
+-- name: GetUserMFASecretsPeek :many
+-- The verdict of the start guard reads the stored TOTP secrets without a row
+-- lock (atreststore.Check runs read-only).
+SELECT id, mfa_secret FROM users WHERE mfa_secret <> '' ORDER BY id;
+
 -- name: ClearUnreadableMFA :execrows
 -- Adoption, for an account whose TOTP secret cannot be opened. The secret and its
 -- fingerprint go together (users_mfa_fp_matches keeps them matched). The epoch
@@ -616,6 +621,7 @@ SELECT * FROM users
 WHERE deleted_at IS NULL
   AND (sqlc.arg(role)::text = '' OR role = sqlc.arg(role)::text)
   AND (sqlc.narg(service_account)::boolean IS NULL OR service_account = sqlc.narg(service_account)::boolean)
+  AND (sqlc.narg(disabled)::boolean IS NULL OR disabled = sqlc.narg(disabled)::boolean)
   AND (sqlc.arg(q)::text = ''
        OR email ILIKE '%' || sqlc.arg(q)::text || '%'
        OR display_name ILIKE '%' || sqlc.arg(q)::text || '%')
@@ -627,6 +633,7 @@ SELECT count(*) FROM users
 WHERE deleted_at IS NULL
   AND (sqlc.arg(role)::text = '' OR role = sqlc.arg(role)::text)
   AND (sqlc.narg(service_account)::boolean IS NULL OR service_account = sqlc.narg(service_account)::boolean)
+  AND (sqlc.narg(disabled)::boolean IS NULL OR disabled = sqlc.narg(disabled)::boolean)
   AND (sqlc.arg(q)::text = ''
        OR email ILIKE '%' || sqlc.arg(q)::text || '%'
        OR display_name ILIKE '%' || sqlc.arg(q)::text || '%');

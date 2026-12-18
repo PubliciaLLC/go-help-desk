@@ -497,7 +497,7 @@ func TestSAMLComplete_QuotedEmailIsRefusedNotAnInternalError(t *testing.T) {
 		"a quoted email must redirect to /login?error=invalid_email")
 
 	// Verify no user was created
-	users, _, err := sh.userSvc.SearchAdmin(context.Background(), "", "", nil, 500, 0)
+	users, _, err := sh.userSvc.SearchAdmin(context.Background(), "", "", nil, nil, 500, 0)
 	require.NoError(t, err)
 	for _, u := range users {
 		require.NotEqual(t, `"john doe"@test.local`, u.Email, "quoted email must not create a user")

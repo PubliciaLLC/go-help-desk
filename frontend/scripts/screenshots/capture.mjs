@@ -318,6 +318,9 @@ const SHOTS = [
   {
     file: '07-admin-users.png', phase: 'main', role: 'admin', path: '/admin/users', vp: DESK,
     async prepare(page) {
+      // The seed disables Drew, and the switch starts off in a fresh context,
+      // so the shot turns "Show disabled users" on to show him.
+      await page.getByRole('checkbox', { name: 'Show disabled users' }).check()
       await waitVisible(page.getByText('drew.patel@example.com'))
     },
   },
@@ -910,6 +913,10 @@ const SHOTS = [
     file: '36-account-api-keys.png', phase: 'extras', role: 'jordan', path: '/account', vp: DESK,
     target: { element: (page) => page.locator('section').filter({ has: page.getByRole('heading', { name: 'API keys', exact: true }) }) },
     async prepare(page) {
+      // The form sits behind the section's Add button (#871), so it is opened as
+      // a person opens it. (The rig's before() runs before the page opens and has
+      // no page to press anything on, so the press is here.)
+      await page.getByRole('button', { name: 'Add new key' }).first().click()
       await page.getByPlaceholder('Key name (e.g. my script)').fill('Nightly ticket export')
       await page.getByLabel('tickets:read', { exact: true }).check()
       await page.getByRole('button', { name: 'Create key' }).click()

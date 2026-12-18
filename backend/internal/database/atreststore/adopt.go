@@ -20,7 +20,7 @@ func Adopt(ctx context.Context, db *sql.DB, key *atrest.Key, confirm bool) (Adop
 }
 
 func adopt(ctx context.Context, db *sql.DB, key *atrest.Key, locs []location, confirm bool) (AdoptReport, error) {
-	tx, q, err := begin(ctx, db)
+	tx, q, err := begin(ctx, db, ServerAppName)
 	if err != nil {
 		return AdoptReport{}, err
 	}

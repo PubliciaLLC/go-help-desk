@@ -40,6 +40,8 @@ async function openAPIKeys(page: Page) {
     (route) => route.fulfill({ json: SCOPES }),
   )
   await page.goto('/admin/api-keys')
+  // The form sits behind the header's Add button (#871): open it as a person does.
+  await page.getByRole('button', { name: 'Add new key' }).first().click()
   return page.getByRole('combobox', { name: /issue for/i })
 }
 
