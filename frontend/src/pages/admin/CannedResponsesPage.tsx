@@ -182,10 +182,6 @@ export function CannedResponsesPage() {
   const [createError, setCreateError] = useState('')
   const [editingId, setEditingId] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<CannedResponse | null>(null)
-  const create = useCreateDisclosure(() => {
-    setForm(emptyForm)
-    setCreateError('')
-  })
 
   const { data: responses = [], isLoading } = useQuery({
     queryKey: ['admin', 'canned-responses'],
@@ -235,10 +231,20 @@ export function CannedResponsesPage() {
     onSuccess: () => {
       setForm(emptyForm)
       setCreateError('')
-      create.created('Canned response created')
+      create.done('Canned response created')
       qc.invalidateQueries({ queryKey: ['admin', 'canned-responses'] })
     },
     onError: (err) => setCreateError(extractError(err)),
+  })
+
+  const create = useCreateDisclosure({
+    addLabel: 'Add new canned response',
+    discard: () => {
+      setForm(emptyForm)
+      setCreateError('')
+    },
+    isDirty: () => JSON.stringify(form) !== JSON.stringify(emptyForm),
+    busy: createMutation.isPending,
   })
 
   const deleteMutation = useMutation({
@@ -259,9 +265,9 @@ export function CannedResponsesPage() {
               Reusable reply templates staff insert into ticket replies. Admins manage them here.
             </p>
           </div>
-          <Button className="shrink-0 pointer-coarse:min-h-11" {...create.buttonProps}>
-            <PlusIcon className="mr-2 h-4 w-4" />
-            Add new canned response
+          <Button id={create.triggerId} className="shrink-0 pointer-coarse:min-h-11" {...create.buttonProps}>
+            {!create.open && <PlusIcon className="mr-2 h-4 w-4" />}
+            {create.label}
           </Button>
         </div>
 
@@ -278,13 +284,22 @@ export function CannedResponsesPage() {
             <div className="flex gap-2">
               <Button
                 size="sm"
+                className="pointer-coarse:min-h-11"
                 onClick={() => createMutation.mutate()}
                 disabled={!form.name.trim() || createMutation.isPending}
               >
                 <PlusIcon className="mr-2 h-4 w-4" />
                 {createMutation.isPending ? 'Adding…' : 'Add'}
               </Button>
-              <Button size="sm" variant="outline" onClick={create.cancel}>Cancel</Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="pointer-coarse:min-h-11"
+                onClick={create.requestCancel}
+                disabled={createMutation.isPending}
+              >
+                Cancel
+              </Button>
             </div>
           </CardContent>
         </Card>
@@ -350,10 +365,12 @@ export function CannedResponsesPage() {
                       <p>
                         No canned responses yet. A canned response is a reply template that staff insert into a ticket reply.
                       </p>
-                      <Button className="mt-3 pointer-coarse:min-h-11" {...create.buttonProps}>
-                        <PlusIcon className="mr-2 h-4 w-4" />
-                        Add new canned response
-                      </Button>
+                      {!create.open && (
+                        <Button className="mt-3 pointer-coarse:min-h-11" {...create.buttonProps}>
+                          <PlusIcon className="mr-2 h-4 w-4" />
+                          Add new canned response
+                        </Button>
+                      )}
                     </td>
                   </tr>
                 )}
@@ -362,6 +379,8 @@ export function CannedResponsesPage() {
           </div>
         )}
       </div>
+      <ConfirmDialog {...create.discardProps} />
+
       <ConfirmDialog
         open={pendingDelete !== null}
         onOpenChange={(open) => { if (!open) setPendingDelete(null) }}

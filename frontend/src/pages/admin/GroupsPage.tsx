@@ -248,11 +248,6 @@ export function GroupsPage() {
   const [formError, setFormError] = useState('')
   const [pendingDelete, setPendingDelete] = useState<Group | null>(null)
   const [pendingArchive, setPendingArchive] = useState<Group | null>(null)
-  const create = useCreateDisclosure(() => {
-    setNewName('')
-    setNewDesc('')
-    setFormError('')
-  })
 
   const { data: groups = [], isLoading } = useQuery({
     queryKey: ['groups'],
@@ -277,9 +272,20 @@ export function GroupsPage() {
       setNewName('')
       setNewDesc('')
       setFormError('')
-      create.created('Group created')
+      create.done('Group created')
     },
     onError: (err) => setFormError(extractError(err)),
+  })
+
+  const create = useCreateDisclosure({
+    addLabel: 'Add new group',
+    discard: () => {
+      setNewName('')
+      setNewDesc('')
+      setFormError('')
+    },
+    isDirty: () => newName !== '' || newDesc !== '',
+    busy: createMutation.isPending,
   })
 
   const deleteMutation = useMutation({
@@ -307,9 +313,9 @@ export function GroupsPage() {
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-2xl font-bold text-fg">Groups</h1>
-          <Button className="shrink-0 pointer-coarse:min-h-11" {...create.buttonProps}>
-            <PlusIcon className="mr-2 h-4 w-4" />
-            Add new group
+          <Button id={create.triggerId} className="shrink-0 pointer-coarse:min-h-11" {...create.buttonProps}>
+            {!create.open && <PlusIcon className="mr-2 h-4 w-4" />}
+            {create.label}
           </Button>
         </div>
         <CreateStatus message={create.status} />
@@ -346,6 +352,7 @@ export function GroupsPage() {
             {formError && <p role="alert" className="text-sm text-danger-fg">{formError}</p>}
             <div className="flex gap-2">
               <Button
+                className="pointer-coarse:min-h-11"
                 onClick={() => createMutation.mutate()}
                 disabled={!newName.trim() || createMutation.isPending}
                 size="sm"
@@ -353,7 +360,15 @@ export function GroupsPage() {
                 <PlusIcon className="mr-2 h-4 w-4" />
                 {createMutation.isPending ? 'Creating…' : 'Create group'}
               </Button>
-              <Button size="sm" variant="outline" onClick={create.cancel}>Cancel</Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="pointer-coarse:min-h-11"
+                onClick={create.requestCancel}
+                disabled={createMutation.isPending}
+              >
+                Cancel
+              </Button>
             </div>
           </CardContent>
         </Card>
@@ -371,10 +386,12 @@ export function GroupsPage() {
             <p className="text-sm text-fg-faint">
               No groups yet. A group is a pool of staff that tickets can be assigned to.
             </p>
-            <Button className="mt-3 pointer-coarse:min-h-11" {...create.buttonProps}>
-              <PlusIcon className="mr-2 h-4 w-4" />
-              Add new group
-            </Button>
+            {!create.open && (
+              <Button className="mt-3 pointer-coarse:min-h-11" {...create.buttonProps}>
+                <PlusIcon className="mr-2 h-4 w-4" />
+                Add new group
+              </Button>
+            )}
           </div>
         ) : (
           <div className="space-y-3">
@@ -391,6 +408,8 @@ export function GroupsPage() {
           </div>
         )}
       </div>
+      <ConfirmDialog {...create.discardProps} />
+
       <ConfirmDialog
         open={pendingArchive !== null}
         onOpenChange={(open) => { if (!open) { setPendingArchive(null); activeMutation.reset() } }}

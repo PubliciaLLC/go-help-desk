@@ -709,12 +709,6 @@ export function WebhooksPage() {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [historyId, setHistoryId] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<WebhookConfig | null>(null)
-  const create = useCreateDisclosure(() => {
-    setForm(emptyForm)
-    setCreateEnabled(true)
-    setCreateError('')
-  })
-
   const { data: hooks = [], isLoading } = useQuery({
     queryKey: ['admin', 'webhooks'],
     queryFn: listWebhooks,
@@ -732,10 +726,21 @@ export function WebhooksPage() {
       setForm(emptyForm)
       setCreateEnabled(true)
       setCreateError('')
-      create.created('Webhook created')
+      create.done('Webhook created')
       refresh()
     },
     onError: (err) => setCreateError(describe(err)),
+  })
+
+  const create = useCreateDisclosure({
+    addLabel: 'Add new webhook',
+    discard: () => {
+      setForm(emptyForm)
+      setCreateEnabled(true)
+      setCreateError('')
+    },
+    isDirty: () => JSON.stringify(form) !== JSON.stringify(emptyForm) || !createEnabled,
+    busy: createMutation.isPending,
   })
 
   const toggleMutation = useMutation({
@@ -783,9 +788,9 @@ export function WebhooksPage() {
             A hook can be limited to tickets in chosen categories, types, items, priorities or assigned groups. An event it filters out is not a delivery, so it gets no History entry. The filter is checked again at every retry and at Redeliver, so tightening it also stops what is still waiting to be sent.
           </p>
           </div>
-          <Button className="shrink-0 pointer-coarse:min-h-11" {...create.buttonProps}>
-            <PlusIcon className="mr-2 h-4 w-4" />
-            Add new webhook
+          <Button id={create.triggerId} className="shrink-0 pointer-coarse:min-h-11" {...create.buttonProps}>
+            {!create.open && <PlusIcon className="mr-2 h-4 w-4" />}
+            {create.label}
           </Button>
         </div>
 
@@ -834,11 +839,20 @@ export function WebhooksPage() {
               </div>
               {createError && <p role="alert" className="text-sm text-danger-fg">{createError}</p>}
               <div className="flex gap-2">
-                <Button type="submit" size="sm" disabled={!canSubmit(form) || createMutation.isPending}>
+                <Button type="submit" size="sm" className="pointer-coarse:min-h-11" disabled={!canSubmit(form) || createMutation.isPending}>
                   <PlusIcon className="mr-2 h-4 w-4" />
                   {createMutation.isPending ? 'Creating…' : 'Create'}
                 </Button>
-                <Button type="button" size="sm" variant="outline" onClick={create.cancel}>Cancel</Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="pointer-coarse:min-h-11"
+                  onClick={create.requestCancel}
+                  disabled={createMutation.isPending}
+                >
+                  Cancel
+                </Button>
               </div>
             </form>
           </CardContent>
@@ -1002,10 +1016,12 @@ export function WebhooksPage() {
                       <p>
                         No webhooks yet. A webhook sends ticket events to another system as an HTTP POST.
                       </p>
-                      <Button className="mt-3 pointer-coarse:min-h-11" {...create.buttonProps}>
-                        <PlusIcon className="mr-2 h-4 w-4" />
-                        Add new webhook
-                      </Button>
+                      {!create.open && (
+                        <Button className="mt-3 pointer-coarse:min-h-11" {...create.buttonProps}>
+                          <PlusIcon className="mr-2 h-4 w-4" />
+                          Add new webhook
+                        </Button>
+                      )}
                     </td>
                   </tr>
                 )}
@@ -1014,6 +1030,8 @@ export function WebhooksPage() {
           </div>
         )}
       </div>
+
+      <ConfirmDialog {...create.discardProps} />
 
       <ConfirmDialog
         open={pendingDelete !== null}

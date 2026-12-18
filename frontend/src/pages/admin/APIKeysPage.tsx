@@ -34,13 +34,6 @@ export function APIKeysPage() {
   const [createError, setCreateError] = useState('')
   const [newToken, setNewToken] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<APIKey | null>(null)
-  const create = useCreateDisclosure(() => {
-    setNewName('')
-    setNewScopes([])
-    setNewExpires(maxExpiryDate(maxYears))
-    setIssueFor(null)
-    setCreateError('')
-  })
 
   const { data: keys = [], isLoading } = useQuery({
     queryKey: ['admin', 'api-keys'],
@@ -76,10 +69,24 @@ export function APIKeysPage() {
       setIssueFor(null)
       setCreateError('')
       setNewToken(res.token)
-      create.created('Key created')
+      create.done('Key created')
       qc.invalidateQueries({ queryKey: ['admin', 'api-keys'] })
     },
     onError: (err) => setCreateError(extractError(err)),
+  })
+
+  const create = useCreateDisclosure({
+    addLabel: 'Add new key',
+    discard: () => {
+      setNewName('')
+      setNewScopes([])
+      setNewExpires(maxExpiryDate(maxYears))
+      setIssueFor(null)
+      setCreateError('')
+    },
+    isDirty: () =>
+      newName !== '' || newScopes.length > 0 || issueFor !== null || newExpires !== maxExpiryDate(maxYears),
+    busy: createMutation.isPending,
   })
 
   const deleteMutation = useMutation({
@@ -105,15 +112,17 @@ export function APIKeysPage() {
               API keys allow external services (Hermes, scripts, integrations) to authenticate with the REST API and MCP server.
             </p>
           </div>
-          <Button className="shrink-0 pointer-coarse:min-h-11" {...create.buttonProps}>
-            <PlusIcon className="mr-2 h-4 w-4" />
-            Add new key
+          <Button id={create.triggerId} className="shrink-0 pointer-coarse:min-h-11" {...create.buttonProps}>
+            {!create.open && <PlusIcon className="mr-2 h-4 w-4" />}
+            {create.label}
           </Button>
         </div>
         <CreateStatus message={create.status} />
 
         {newToken && (
-          <TokenBanner token={newToken} onDismiss={() => setNewToken(null)} />
+          <div id={create.resultId} tabIndex={-1} className="focus:outline-none">
+            <TokenBanner token={newToken} onDismiss={() => setNewToken(null)} />
+          </div>
         )}
 
         {create.open && (
@@ -144,6 +153,7 @@ export function APIKeysPage() {
 
             <div className="flex gap-2">
               <Button
+                className="pointer-coarse:min-h-11"
                 onClick={() => createMutation.mutate()}
                 disabled={
                   !newName.trim() || scopesShown.length === 0 || createMutation.isPending ||
@@ -153,7 +163,14 @@ export function APIKeysPage() {
                 <PlusIcon className="mr-2 h-4 w-4" />
                 {createMutation.isPending ? 'Creating…' : 'Create'}
               </Button>
-              <Button variant="outline" onClick={create.cancel}>Cancel</Button>
+              <Button
+                variant="outline"
+                className="pointer-coarse:min-h-11"
+                onClick={create.requestCancel}
+                disabled={createMutation.isPending}
+              >
+                Cancel
+              </Button>
             </div>
           </div>
           {createError && <p role="alert" className="mt-2 text-sm text-danger-fg">{createError}</p>}
@@ -244,10 +261,12 @@ export function APIKeysPage() {
                       <p>
                         No API keys yet. A key lets a script or service sign in to the REST API and MCP server as you, with only the permissions you give it.
                       </p>
-                      <Button className="mt-3 pointer-coarse:min-h-11" {...create.buttonProps}>
-                        <PlusIcon className="mr-2 h-4 w-4" />
-                        Add new key
-                      </Button>
+                      {!create.open && (
+                        <Button className="mt-3 pointer-coarse:min-h-11" {...create.buttonProps}>
+                          <PlusIcon className="mr-2 h-4 w-4" />
+                          Add new key
+                        </Button>
+                      )}
                     </td>
                   </tr>
                 )}
@@ -256,6 +275,8 @@ export function APIKeysPage() {
           </div>
         )}
       </div>
+
+      <ConfirmDialog {...create.discardProps} />
 
       <ConfirmDialog
         open={pendingDelete !== null}

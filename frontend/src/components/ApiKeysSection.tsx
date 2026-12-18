@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { KeyIcon, PlusIcon } from 'lucide-react'
 import { createMyAPIKey, deleteMyAPIKey, listMyAPIKeys, listMyAPIKeyScopes } from '@/api/apikeys'
@@ -32,7 +32,15 @@ function fmt(date?: string) {
   return date ? new Date(date).toLocaleDateString() : '—'
 }
 
-function Form({ onCreated, onCancel }: { onCreated: (token: string) => void; onCancel: () => void }) {
+// What the section needs to know of the form: whether it differs from its empty
+// state (asks before a discard), and whether a create is in flight (Cancel waits).
+type FormState = { dirty: boolean; busy: boolean }
+
+function Form({ onCreated, onCancel, onState }: {
+  onCreated: (token: string) => void
+  onCancel: () => void
+  onState: (s: FormState) => void
+}) {
   const qc = useQueryClient()
   const [name, setName] = useState('')
   const [scopes, setScopes] = useState<string[]>([])
@@ -57,6 +65,13 @@ function Form({ onCreated, onCancel }: { onCreated: (token: string) => void; onC
     onError: (err) => setError(extractError(err)),
   })
 
+  useEffect(() => {
+    onState({
+      dirty: name !== '' || scopes.length > 0 || expires !== maxExpiryDate(maxYears),
+      busy: create.isPending,
+    })
+  }, [name, scopes, expires, create.isPending, maxYears, onState])
+
   return (
     <div className="space-y-4">
       <Input
@@ -71,14 +86,21 @@ function Form({ onCreated, onCancel }: { onCreated: (token: string) => void; onC
       <ScopePicker catalogue={catalogue} selected={scopes} onChange={setScopes} disabled={create.isPending} />
       <ExpiryField value={expires} onChange={setExpires} maxYears={maxYears} disabled={create.isPending} />
       <div className="flex gap-2">
-        <Button onClick={() => create.mutate()} disabled={
+        <Button className="pointer-coarse:min-h-11" onClick={() => create.mutate()} disabled={
             !name.trim() || scopes.length === 0 || create.isPending ||
             (maxYears !== -1 && !expires) || pastLimit(expires, maxYears)
           }>
           <PlusIcon className="mr-2 h-4 w-4" />
           {create.isPending ? 'Creating…' : 'Create key'}
         </Button>
-        <Button variant="outline" onClick={onCancel}>Cancel</Button>
+        <Button
+          variant="outline"
+          className="pointer-coarse:min-h-11"
+          onClick={onCancel}
+          disabled={create.isPending}
+        >
+          Cancel
+        </Button>
       </div>
       {error && <p role="alert" className="text-sm text-danger-fg">{error}</p>}
     </div>
@@ -90,8 +112,15 @@ export function ApiKeysSection() {
   const qc = useQueryClient()
   const [token, setToken] = useState<string | null>(null)
   const [pending, setPending] = useState<MyAPIKey | null>(null)
-  // Closing the form unmounts it, so what was typed is discarded with it.
-  const create = useCreateDisclosure(() => {})
+  // Closing the form unmounts it, so what was typed is discarded with it; the
+  // discard only has to forget that it was dirty.
+  const [formState, setFormState] = useState<FormState>({ dirty: false, busy: false })
+  const create = useCreateDisclosure({
+    addLabel: 'Add new key',
+    discard: () => setFormState({ dirty: false, busy: false }),
+    isDirty: () => formState.dirty,
+    busy: formState.busy,
+  })
 
   const keysQuery = useQuery({
     queryKey: ['me', 'api-keys'],
@@ -122,22 +151,27 @@ export function ApiKeysSection() {
           </p>
         </div>
         {canCreate && (
-          <Button className="ml-auto shrink-0 pointer-coarse:min-h-11" {...create.buttonProps}>
-            <PlusIcon className="mr-2 h-4 w-4" />
-            Add new key
+          <Button id={create.triggerId} className="ml-auto shrink-0 pointer-coarse:min-h-11" {...create.buttonProps}>
+            {!create.open && <PlusIcon className="mr-2 h-4 w-4" />}
+            {create.label}
           </Button>
         )}
       </div>
       <div className="space-y-4 p-4">
         <CreateStatus message={create.status} />
-        {token && <TokenBanner token={token} onDismiss={() => setToken(null)} />}
+        {token && (
+          <div id={create.resultId} tabIndex={-1} className="focus:outline-none">
+            <TokenBanner token={token} onDismiss={() => setToken(null)} />
+          </div>
+        )}
 
         {canCreate ? (
           create.open && (
             <div {...create.panelProps}>
               <Form
-                onCreated={(t) => { setToken(t); create.created('Key created') }}
-                onCancel={create.cancel}
+                onCreated={(t) => { setToken(t); create.done('Key created') }}
+                onCancel={create.requestCancel}
+                onState={setFormState}
               />
             </div>
           )
@@ -154,10 +188,12 @@ export function ApiKeysSection() {
             <p className="text-sm text-fg-faint">
               No API keys yet. A key lets a script or tool sign in to the REST API and MCP server as you, with only the permissions you give it.
             </p>
-            <Button className="mt-3 pointer-coarse:min-h-11" {...create.buttonProps}>
-              <PlusIcon className="mr-2 h-4 w-4" />
-              Add new key
-            </Button>
+            {!create.open && (
+              <Button className="mt-3 pointer-coarse:min-h-11" {...create.buttonProps}>
+                <PlusIcon className="mr-2 h-4 w-4" />
+                Add new key
+              </Button>
+            )}
           </div>
         )}
 
@@ -206,6 +242,8 @@ export function ApiKeysSection() {
           </table>
         )}
       </div>
+
+      <ConfirmDialog {...create.discardProps} />
 
       <ConfirmDialog
         open={pending !== null}

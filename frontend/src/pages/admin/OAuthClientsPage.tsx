@@ -78,11 +78,6 @@ export function OAuthClientsPage() {
   const [rotated, setRotated] = useState<{ clientID: string; secret: string } | null>(null)
   const [pendingDelete, setPendingDelete] = useState<OAuthClient | null>(null)
   const [pendingRotate, setPendingRotate] = useState<OAuthClient | null>(null)
-  const create = useCreateDisclosure(() => {
-    setNewName('')
-    setNewScopes([])
-    setCreateError('')
-  })
 
   const { data: clients = [], isLoading } = useQuery({
     queryKey: ['admin', 'oauth-clients'],
@@ -105,10 +100,21 @@ export function OAuthClientsPage() {
       setNewScopes([])
       setCreateError('')
       setCreated({ clientID: res.client_id, secret: res.client_secret })
-      create.created('Client created')
+      create.done('Client created')
       qc.invalidateQueries({ queryKey: ['admin', 'oauth-clients'] })
     },
     onError: (err) => setCreateError(extractError(err)),
+  })
+
+  const create = useCreateDisclosure({
+    addLabel: 'Add new OAuth client',
+    discard: () => {
+      setNewName('')
+      setNewScopes([])
+      setCreateError('')
+    },
+    isDirty: () => newName !== '' || newScopes.length > 0,
+    busy: createMutation.isPending,
   })
 
   const deleteMutation = useMutation({
@@ -148,9 +154,9 @@ export function OAuthClientsPage() {
               immediately and deletes its service user.
             </p>
           </div>
-          <Button className="shrink-0 pointer-coarse:min-h-11" {...create.buttonProps}>
-            <PlusIcon className="mr-2 h-4 w-4" />
-            Add new OAuth client
+          <Button id={create.triggerId} className="shrink-0 pointer-coarse:min-h-11" {...create.buttonProps}>
+            {!create.open && <PlusIcon className="mr-2 h-4 w-4" />}
+            {create.label}
           </Button>
         </div>
 
@@ -166,11 +172,13 @@ export function OAuthClientsPage() {
         )}
 
         {created && (
-          <SecretBanner
-            clientID={created.clientID}
-            secret={created.secret}
-            onDismiss={() => setCreated(null)}
-          />
+          <div id={create.resultId} tabIndex={-1} className="focus:outline-none">
+            <SecretBanner
+              clientID={created.clientID}
+              secret={created.secret}
+              onDismiss={() => setCreated(null)}
+            />
+          </div>
         )}
 
         {create.open && (
@@ -197,13 +205,21 @@ export function OAuthClientsPage() {
 
             <div className="flex gap-2">
               <Button
+                className="pointer-coarse:min-h-11"
                 onClick={() => createMutation.mutate()}
                 disabled={!newName.trim() || newScopes.length === 0 || createMutation.isPending}
               >
                 <PlusIcon className="mr-2 h-4 w-4" />
                 {createMutation.isPending ? 'Creating…' : 'Create'}
               </Button>
-              <Button variant="outline" onClick={create.cancel}>Cancel</Button>
+              <Button
+                variant="outline"
+                className="pointer-coarse:min-h-11"
+                onClick={create.requestCancel}
+                disabled={createMutation.isPending}
+              >
+                Cancel
+              </Button>
             </div>
           </div>
           {createError && <p role="alert" className="mt-2 text-sm text-danger-fg">{createError}</p>}
@@ -330,10 +346,12 @@ export function OAuthClientsPage() {
                       <p>
                         No OAuth clients yet. A client lets an integration such as a CI pipeline or a sync job exchange its ID and secret for a token, with only the permissions you give it.
                       </p>
-                      <Button className="mt-3 pointer-coarse:min-h-11" {...create.buttonProps}>
-                        <PlusIcon className="mr-2 h-4 w-4" />
-                        Add new OAuth client
-                      </Button>
+                      {!create.open && (
+                        <Button className="mt-3 pointer-coarse:min-h-11" {...create.buttonProps}>
+                          <PlusIcon className="mr-2 h-4 w-4" />
+                          Add new OAuth client
+                        </Button>
+                      )}
                     </td>
                   </tr>
                 )}
@@ -342,6 +360,8 @@ export function OAuthClientsPage() {
           </div>
         )}
       </div>
+
+      <ConfirmDialog {...create.discardProps} />
 
       <ConfirmDialog
         open={pendingRotate !== null}
