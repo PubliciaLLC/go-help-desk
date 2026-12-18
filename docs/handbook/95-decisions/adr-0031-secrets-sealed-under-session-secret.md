@@ -4,7 +4,7 @@ type: adr
 area: decisions
 owner_area: security
 status: draft
-verified_at: 739976c63617851decd9202cfadfb006d276f3ec
+verified_at: 8e0829e97b23b8a88ab0a59bf6120f474145f56d
 reviewed_by: ""
 code_sources:
   - backend/internal/atrest/atrest.go
@@ -51,7 +51,7 @@ A single-row table, `secret_key_check`, holds the key id and a canary sealed und
 
 The key is derived after the logger is set up and before the migrations run, so a `SESSION_SECRET` too short for a key stops the start with a JSON error line and the schema untouched (#736). The order in `run` is the logger, then the key, then the migrations, then the at-rest check (`atreststore.Open`). (src: backend/cmd/server/main.go#run) (src: backend/cmd/server/main.go#secretsKey)
 
-**Ruling, 2026-12-18.** The refusal described above is replaced by maintenance mode. A start whose stored secrets are sealed under another key, or whose check row does not open under its key, does not exit. It listens on the port and serves only the maintenance answer until `rotate-secrets` or `adopt-secrets-key` opens the secrets, then goes on with the same listener, without a restart. The old key reaches the CLI only, never the server, and sessions do not carry across a rotation (DESIGN, "Secrets at rest (1.3.0)", Maintenance mode). (src: backend/cmd/server/secretsgate.go#openSecrets) (src: backend/internal/database/atreststore/check.go#Check)
+**Ruling, 2026-12-18.** The refusal described above is replaced by maintenance mode. A start whose stored secrets are sealed under another key, or whose check row does not open under its key, does not exit. It listens on the port and serves only the maintenance answer until `rotate-secrets` or `adopt-secrets-key` opens the secrets, then goes on with the same listener, without a restart. The old key reaches the CLI only, never the server, and sessions do not carry across a rotation (DESIGN, "Secrets at rest (1.3.0)", Maintenance mode).
 
 Three commands handle the cases the guard refuses. Each is a dry run unless `--confirm` is given, runs in one transaction under the same lock, and refuses while any connection named `go-help-desk` (a running server) is open on the database. They write an audit entry with counts and ids and no value, through the `cli` door. `rotate-secrets` is the planned change, with the old value in `SESSION_SECRET_PREVIOUS`, which only `rotate-secrets` reads; the server and the other two commands never do. `adopt-secrets-key` is for a lost old value: it discards only the values that cannot be read, and lists them first. `unseal-secrets` is the rollback, and refuses if any value does not open. (src: backend/cmd/server/secrets.go#secretsCommand) (src: backend/internal/database/atreststore/ops.go#begin) (src: backend/internal/database/atreststore/ops.go#record) (spec: DESIGN.md, section "Secrets at rest (1.3.0)")
 
@@ -91,7 +91,7 @@ The TOTP fingerprint is stored in `users.mfa_fp` over the plaintext secret, so s
 - Rotation, adoption and rollback: (test: backend/internal/database/atreststore/rotate_test.go#TestRotate_RefusesWhileAServerIsConnected) (test: backend/internal/database/atreststore/adopt_test.go#TestAdopt_DiscardsOnlyUnreadable) (test: backend/internal/database/atreststore/unseal_test.go#TestUnseal_RefusesIfAnythingUnreadable)
 - The fence refuses while a server is connected: (test: backend/internal/database/atreststore/adopt_test.go#TestAdopt_RefusesWhileAServerIsConnected) (test: backend/internal/database/atreststore/unseal_test.go#TestUnseal_RefusesWhileAServerIsConnected)
 
-> [!note] Closed on 2026-12-18. The fence and the server share the constants `atreststore.ServerAppName` and `atreststore.MaintenanceAppName`, and a test pins that the fence matches the name the server connects under (test: backend/internal/database/atreststore/check_test.go#TestFence_ServerAppNameIsTheFencedName). The question was: The fence matches the server by the pool name `go-help-desk`, written once in `main.go` and once as `serverAppName`. If one is renamed, the fence silently stops fencing. (src: backend/internal/database/atreststore/ops.go#serverAppName) (src: backend/cmd/server/main.go#run)
+> [!note] Closed on 2026-12-18. The fence and the server share the constants `atreststore.ServerAppName` and `atreststore.MaintenanceAppName`, and a test pins that the fence matches the name the server connects under. The question was: The fence matches the server by the pool name `go-help-desk`, written once in `main.go` and once as `serverAppName`. If one is renamed, the fence silently stops fencing. (src: backend/internal/database/atreststore/ops.go#serverAppName) (src: backend/cmd/server/main.go#run)
 
 - A value sealed under another key, with no check row, refuses: (test: backend/internal/database/atreststore/open_test.go#TestOpen_NoCheckRowButForeignSealedValueRefuses)
 - An unreadable webhook secret never sends: (test: backend/internal/server/notify/webhook_atrest_test.go#TestWebhookDispatch_UnreadableSecretNeverSends)
