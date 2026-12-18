@@ -76,24 +76,27 @@ type judgement struct {
 	rowOurs bool
 }
 
-// Check reports the verdict for key without writing anything. It reads inside a
-// transaction that is always rolled back. The reads take row locks like the
-// writers do, so a verdict never comes from a half-written rotation.
+// Check reports the verdict for key. It runs in a read-only transaction, so it
+// writes nothing, and it takes no row locks: a writer holding a stored secret's
+// row does not delay it. The transaction is repeatable-read, so the verdict is
+// one consistent view of the secrets. The caller bounds it with ctx.
 func Check(ctx context.Context, db *sql.DB, key *atrest.Key) (Verdict, Detail, error) {
-	tx, err := db.BeginTx(ctx, nil)
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return 0, Detail{}, fmt.Errorf("beginning secrets check: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	j, err := judge(ctx, dbgen.New(tx), key, allLocations())
+	j, err := judge(ctx, dbgen.New(tx), key, allLocations(), false)
 	if err != nil {
 		return 0, Detail{}, err
 	}
 	return j.verdict, j.detail, nil
 }
 
-// judge is the start decision, shared by Check and Open. It reads only.
-func judge(ctx context.Context, q *dbgen.Queries, key *atrest.Key, locs []location) (judgement, error) {
+// judge is the start decision, shared by Check and Open. It writes nothing. The
+// locked reads are for Open, which holds the start lock and goes on to write;
+// Check passes false and reads without row locks.
+func judge(ctx context.Context, q *dbgen.Queries, key *atrest.Key, locs []location, locked bool) (judgement, error) {
 	stored, err := q.GetSecretKeyCheck(ctx)
 	hasRow := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -102,7 +105,7 @@ func judge(ctx context.Context, q *dbgen.Queries, key *atrest.Key, locs []locati
 	cur := Detail{CurrentKeyID: key.ID(), CheckRow: hasRow}
 
 	if !hasRow || stored.KeyID != key.ID() {
-		foreign, found, err := foreignKeyID(ctx, q, key.ID(), locs)
+		foreign, found, err := foreignKeyID(ctx, q, key.ID(), locs, locked)
 		if err != nil {
 			return judgement{}, err
 		}

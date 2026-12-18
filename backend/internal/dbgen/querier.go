@@ -861,6 +861,9 @@ type Querier interface {
 	// The start-time seal (atreststore) reads the stored secret settings under a
 	// row lock, so no write lands between the read and the sealed value.
 	GetSecretSettingsForUpdate(ctx context.Context, keys []string) ([]Setting, error)
+	// The verdict of the start guard (atreststore.Check) reads the stored secret
+	// settings without a row lock: it runs read-only and must not wait on a writer.
+	GetSecretSettingsPeek(ctx context.Context, keys []string) ([]Setting, error)
 	// Only for go-help-desk unlock (#497), which must say WHY it refuses a service
 	// account rather than report "no such account" (GetUserByEmail below hides
 	// them on purpose). Returns the display name, which is the OAuth client's.
@@ -1001,6 +1004,9 @@ type Querier interface {
 	GetUserBySAMLSubject(ctx context.Context, samlSubject string) (User, error)
 	// Every stored TOTP secret, under a row lock, for the start-time seal.
 	GetUserMFASecretsForUpdate(ctx context.Context) ([]GetUserMFASecretsForUpdateRow, error)
+	// The verdict of the start guard reads the stored TOTP secrets without a row
+	// lock (atreststore.Check runs read-only).
+	GetUserMFASecretsPeek(ctx context.Context) ([]GetUserMFASecretsPeekRow, error)
 	GetUsersByIDs(ctx context.Context, dollar_1 []uuid.UUID) ([]User, error)
 	// The assertion arrives carrying a credential id and nothing else, so this is
 	// the lookup sign-in depends on. The unique index on credential_id serves it.
@@ -1014,6 +1020,9 @@ type Querier interface {
 	// lock, so no write lands between the read and the sealed value. A hook with no
 	// secret has nothing to seal and is left out.
 	GetWebhookSecretsForUpdate(ctx context.Context) ([]GetWebhookSecretsForUpdateRow, error)
+	// The verdict of the start guard reads the stored webhook secrets without a row
+	// lock (atreststore.Check runs read-only).
+	GetWebhookSecretsPeek(ctx context.Context) ([]GetWebhookSecretsPeekRow, error)
 	GrantByTokenAndClient(ctx context.Context, arg GrantByTokenAndClientParams) (uuid.UUID, error)
 	// Pending and error requests alike. 0 rows (the rate_limited page): this
 	// origin holds max_per_origin_client live unapproved requests for this client,

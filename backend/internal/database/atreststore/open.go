@@ -60,8 +60,10 @@ type storedValue struct {
 // restore stores a plaintext value back, for unseal. discard clears a value that
 // cannot be opened, and whatever depends on it, for adopt.
 type location struct {
-	prefix  string
-	list    func(ctx context.Context, q *dbgen.Queries) ([]storedValue, error)
+	prefix string
+	list   func(ctx context.Context, q *dbgen.Queries) ([]storedValue, error)
+	// peek reads the same values without row locks, for the read-only verdict.
+	peek    func(ctx context.Context, q *dbgen.Queries) ([]storedValue, error)
 	write   func(ctx context.Context, q *dbgen.Queries, id, env string) error
 	restore func(ctx context.Context, q *dbgen.Queries, id, plain string) error
 	discard func(ctx context.Context, q *dbgen.Queries, id string) error
@@ -84,6 +86,17 @@ func settingsLocations() []location {
 		prefix: "settings/",
 		list: func(ctx context.Context, q *dbgen.Queries) ([]storedValue, error) {
 			rows, err := q.GetSecretSettingsForUpdate(ctx, keys)
+			if err != nil {
+				return nil, fmt.Errorf("reading stored settings: %w", err)
+			}
+			out := make([]storedValue, 0, len(rows))
+			for _, r := range rows {
+				out = append(out, classify(r.Key, []byte(r.Value)))
+			}
+			return out, nil
+		},
+		peek: func(ctx context.Context, q *dbgen.Queries) ([]storedValue, error) {
+			rows, err := q.GetSecretSettingsPeek(ctx, keys)
 			if err != nil {
 				return nil, fmt.Errorf("reading stored settings: %w", err)
 			}
@@ -123,6 +136,17 @@ func webhookLocations() []location {
 		prefix: "webhook_configs.secret/",
 		list: func(ctx context.Context, q *dbgen.Queries) ([]storedValue, error) {
 			rows, err := q.GetWebhookSecretsForUpdate(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("reading stored webhook secrets: %w", err)
+			}
+			out := make([]storedValue, 0, len(rows))
+			for _, r := range rows {
+				out = append(out, classifyText(r.ID.String(), r.Secret))
+			}
+			return out, nil
+		},
+		peek: func(ctx context.Context, q *dbgen.Queries) ([]storedValue, error) {
+			rows, err := q.GetWebhookSecretsPeek(ctx)
 			if err != nil {
 				return nil, fmt.Errorf("reading stored webhook secrets: %w", err)
 			}
@@ -179,6 +203,17 @@ func usersLocations() []location {
 		prefix: "users.mfa_secret/",
 		list: func(ctx context.Context, q *dbgen.Queries) ([]storedValue, error) {
 			rows, err := q.GetUserMFASecretsForUpdate(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("reading stored TOTP secrets: %w", err)
+			}
+			out := make([]storedValue, 0, len(rows))
+			for _, r := range rows {
+				out = append(out, classifyText(r.ID.String(), r.MfaSecret))
+			}
+			return out, nil
+		},
+		peek: func(ctx context.Context, q *dbgen.Queries) ([]storedValue, error) {
+			rows, err := q.GetUserMFASecretsPeek(ctx)
 			if err != nil {
 				return nil, fmt.Errorf("reading stored TOTP secrets: %w", err)
 			}
@@ -280,7 +315,7 @@ func open(ctx context.Context, db *sql.DB, key *atrest.Key, locs []location) (Re
 	}
 
 	q := dbgen.New(tx)
-	j, err := judge(ctx, q, key, locs)
+	j, err := judge(ctx, q, key, locs, true)
 	if err != nil {
 		return Report{}, err
 	}
@@ -370,9 +405,15 @@ func canaryDamagedError() error {
 // foreignKeyID returns the key id of the first stored value sealed under a key
 // other than current. Values that are not v1 envelopes are not counted: they are
 // unreadable, not sealed under another key, and must not block a start forever.
-func foreignKeyID(ctx context.Context, q *dbgen.Queries, current string, locs []location) (string, bool, error) {
+func foreignKeyID(ctx context.Context, q *dbgen.Queries, current string, locs []location, locked bool) (string, bool, error) {
 	for _, l := range locs {
-		vals, err := l.list(ctx, q)
+		var vals []storedValue
+		var err error
+		if locked {
+			vals, err = l.list(ctx, q)
+		} else {
+			vals, err = l.peek(ctx, q)
+		}
 		if err != nil {
 			return "", false, err
 		}

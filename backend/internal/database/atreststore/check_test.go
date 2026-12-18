@@ -3,10 +3,16 @@ package atreststore
 import (
 	"context"
 	"database/sql"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
 
@@ -184,4 +190,137 @@ func holdConnection(t *testing.T, db *sql.DB, appName string) (release func()) {
 		_, _ = conn.ExecContext(ctx, "SET application_name = 'go-help-desk-test'")
 		_ = conn.Close()
 	}
+}
+
+// TestCheck_DoesNotWaitOnAWriter: a writer holding the row of a stored secret
+// does not stall the verdict. Check reads without row locks, so it answers at
+// once while the writer's transaction is still open.
+func TestCheck_DoesNotWaitOnAWriter(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	defer closeDB()
+	ctx := context.Background()
+	keyA := mustKey(t, secretA)
+	_, err := Open(ctx, db.SQL, keyA)
+	require.NoError(t, err)
+	seedSealedSetting(t, db, keyA, "client-secret")
+
+	writer, err := db.SQL.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = writer.Rollback() }()
+	_, err = writer.ExecContext(ctx, `UPDATE settings SET value = value WHERE key = 'oidc_client_secret'`)
+	require.NoError(t, err)
+
+	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	v, _, err := Check(cctx, db.SQL, keyA)
+	require.NoError(t, err, "Check waited on the writer's row lock")
+	require.Equal(t, Ready, v)
+}
+
+// TestJudge_ReadOnlyLeavesWritersFree: the verdict runs inside a read-only
+// transaction without error, and while that transaction is open a writer can
+// still update the rows the verdict read.
+func TestJudge_ReadOnlyLeavesWritersFree(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	defer closeDB()
+	ctx := context.Background()
+	keyA := mustKey(t, secretA)
+	_, err := Open(ctx, db.SQL, keyA)
+	require.NoError(t, err)
+	seedSealedSetting(t, db, keyA, "client-secret")
+
+	tx, err := db.SQL.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	j, err := judge(ctx, dbgen.New(tx), keyA, allLocations(), false)
+	require.NoError(t, err, "a read-only verdict must not take row locks")
+	require.Equal(t, Ready, j.verdict)
+
+	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	_, err = db.SQL.ExecContext(cctx, `UPDATE settings SET value = value WHERE key = 'oidc_client_secret'`)
+	require.NoError(t, err, "a writer was blocked by the verdict's read")
+}
+
+// TestCheck_IsReadOnlyByConstruction holds the read-only shape of the verdict
+// path: check.go opens its transaction read-only, and nothing on the path
+// executes a write statement. A change that adds a write to Check fails here.
+func TestCheck_IsReadOnlyByConstruction(t *testing.T) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "check.go", nil, 0)
+	require.NoError(t, err)
+
+	var checkBody *ast.BlockStmt
+	var readOnlyBegin bool
+	writeName := func(name string) bool {
+		for _, p := range []string{"Exec", "Insert", "Set", "Rekey", "Record", "record", "Create", "Delete", "Update", "Write", "Seal", "Clear", "Discard", "Restore", "Commit"} {
+			if strings.HasPrefix(name, p) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, d := range file.Decls {
+		fd, ok := d.(*ast.FuncDecl)
+		if !ok {
+			continue
+		}
+		switch fd.Name.Name {
+		case "Check":
+			checkBody = fd.Body
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				if ce, ok := n.(*ast.CallExpr); ok {
+					name := ""
+					switch f := ce.Fun.(type) {
+					case *ast.SelectorExpr:
+						name = f.Sel.Name
+					case *ast.Ident:
+						name = f.Name
+					}
+					if writeName(name) {
+						t.Errorf("Check calls %s: the verdict path must not write", name)
+					}
+				}
+				if cl, ok := n.(*ast.CompositeLit); ok && strings.Contains(typeString(cl.Type), "TxOptions") {
+					for _, e := range cl.Elts {
+						if kv, ok := e.(*ast.KeyValueExpr); ok && kv.Key.(*ast.Ident).Name == "ReadOnly" {
+							readOnlyBegin = true
+						}
+					}
+				}
+				return true
+			})
+		case "judge", "canaryOpens":
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				if ce, ok := n.(*ast.CallExpr); ok {
+					name := ""
+					switch f := ce.Fun.(type) {
+					case *ast.SelectorExpr:
+						name = f.Sel.Name
+					case *ast.Ident:
+						name = f.Name
+					}
+					if writeName(name) {
+						t.Errorf("%s calls %s: the verdict path must not write", fd.Name.Name, name)
+					}
+				}
+				return true
+			})
+		}
+	}
+	require.NotNil(t, checkBody, "check.go has no Check")
+	require.True(t, readOnlyBegin, "Check must begin a ReadOnly transaction")
+}
+
+// typeString renders a composite literal's type as written, for the AST check.
+func typeString(e ast.Expr) string {
+	switch x := e.(type) {
+	case *ast.SelectorExpr:
+		return x.Sel.Name
+	case *ast.Ident:
+		return x.Name
+	case *ast.UnaryExpr:
+		return typeString(x.X)
+	}
+	return ""
 }
