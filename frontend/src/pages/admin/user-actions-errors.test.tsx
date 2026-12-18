@@ -153,5 +153,7 @@ describe('the admin password reset field', () => {
     expect(pw.getAttribute('autocomplete')).toBe('new-password')
     expect(pw.hasAttribute('data-1p-ignore')).toBe(true)
     expect(pw.getAttribute('data-lpignore')).toBe('true')
+    expect(pw.getAttribute('data-bwignore')).toBe('true')
+    expect(pw.getAttribute('data-form-type')).toBe('other')
   })
 })

@@ -743,4 +743,18 @@ it('the webhook secret is also hidden from password managers', async () => {
   const secret = within(createForm()).getByLabelText('Secret')
   expect(secret.hasAttribute('data-1p-ignore')).toBe(true)
   expect(secret.getAttribute('data-lpignore')).toBe('true')
+  expect(secret.getAttribute('data-bwignore')).toBe('true')
+  expect(secret.getAttribute('data-form-type')).toBe('other')
+})
+
+// The URL sits directly above the secret: a manager that reads it as a login
+// would offer the saved password for the URL field.
+it('the webhook URL is not offered as a saved login', async () => {
+  await renderPage()
+  const url = within(createForm()).getByLabelText('Webhook URL')
+  expect(url.getAttribute('autocomplete')).toBe('off')
+  expect(url.hasAttribute('data-1p-ignore')).toBe(true)
+  expect(url.getAttribute('data-lpignore')).toBe('true')
+  expect(url.getAttribute('data-bwignore')).toBe('true')
+  expect(url.getAttribute('data-form-type')).toBe('other')
 })

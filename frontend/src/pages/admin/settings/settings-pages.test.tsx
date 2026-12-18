@@ -301,17 +301,6 @@ describe('the leave guard', () => {
     await screen.findByLabelText('Tickets assigned to me: administrator override')
     expect(dialogTitle()).toBeNull()
   })
-
-  it.each(PAGES)('opening and leaving $h1 untouched never prompts', async (def) => {
-    renderAt(def.path)
-    await loaded(def)
-    // Let every section's own queries land: a control that writes the draft on
-    // mount would show up as an edit.
-    await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
-    await userEvent.click(sidebarDashboard())
-    expect(await screen.findByText('Dashboard stub')).toBeTruthy()
-    expect(dialogTitle()).toBeNull()
-  })
 })
 
 describe('Guest Access and File Attachments', () => {
@@ -359,6 +348,8 @@ describe('the fields a password manager must not fill', () => {
   const ignored = (el: HTMLElement) => {
     expect(el.hasAttribute('data-1p-ignore')).toBe(true)
     expect(el.getAttribute('data-lpignore')).toBe('true')
+    expect(el.getAttribute('data-bwignore')).toBe('true')
+    expect(el.getAttribute('data-form-type')).toBe('other')
   }
 
   it.each(['VirusTotal', 'MetaDefender', 'PolySwarm'])('%s API key asks for a new password and no saved login', async (name) => {
@@ -375,7 +366,7 @@ describe('the fields a password manager must not fill', () => {
     await loaded(PAGES[4])
     const el = screen.getByLabelText('Scanner address')
     expect(el.getAttribute('autocomplete')).toBe('off')
-    expect(el.getAttribute('name')).toBe('attachment-scan-address')
+    expect(el.getAttribute('name')).toBe('attachment-scanner-endpoint')
     ignored(el)
   })
 
@@ -387,19 +378,103 @@ describe('the fields a password manager must not fill', () => {
     expect(el.getAttribute('autocomplete')).toBe('new-password')
     ignored(el)
   })
+
+  it.each([
+    ['Issuer URL', 'https://login.example.com'],
+    ['Client ID', 'your-client-id'],
+  ])('OIDC %s is not offered as a saved login', async (_name, placeholder) => {
+    renderAt('/admin/settings/authentication')
+    await loaded(PAGES[6])
+    const el = await screen.findByPlaceholderText(placeholder)
+    expect(el.getAttribute('autocomplete')).toBe('off')
+    ignored(el)
+  })
 })
 
-describe('the leave guard with an empty dump', () => {
-  beforeEach(() => {
-    dump = {}
-  })
-
-  it.each(PAGES)('opening and leaving $h1 untouched never prompts', async (def) => {
-    renderAt(def.path)
-    await loaded(def)
-    await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
+// Focus and blur alone must not open the leave prompt. Each of these fields
+// rewrites the draft on blur, and was the one place a page went dirty without
+// a typed edit.
+describe('blurring a field without typing does not prompt', () => {
+  it('Allowed email domains stored as a comma list', async () => {
+    dump = { ...DEFAULT_DUMP, self_signup_enabled: true, allowed_email_domains: 'a.com,b.com' }
+    renderAt('/admin/settings/authentication')
+    await loaded(PAGES[6])
+    const box = await screen.findByPlaceholderText('company.com\nexample.org')
+    await userEvent.click(box)
+    await userEvent.tab()
     await userEvent.click(sidebarDashboard())
     expect(await screen.findByText('Dashboard stub')).toBeTruthy()
-    expect(screen.queryByText('Leave without saving?')).toBeNull()
+    expect(dialogTitle()).toBeNull()
   })
+
+  it('password rehash grace stored as 0', async () => {
+    dump = { ...DEFAULT_DUMP, password_rehash_grace_days: 0 }
+    renderAt('/admin/settings/authentication')
+    await loaded(PAGES[6])
+    const box = screen.getByLabelText('Days before an old password must be reset')
+    await userEvent.click(box)
+    await userEvent.tab()
+    await userEvent.click(sidebarDashboard())
+    expect(await screen.findByText('Dashboard stub')).toBeTruthy()
+    expect(dialogTitle()).toBeNull()
+  })
+
+  it('a typed 0 is still raised to 1 when the field is left', async () => {
+    dump = { ...DEFAULT_DUMP, password_rehash_grace_days: 5 }
+    renderAt('/admin/settings/authentication')
+    await loaded(PAGES[6])
+    const box = screen.getByLabelText('Days before an old password must be reset') as HTMLInputElement
+    await userEvent.clear(box)
+    await userEvent.type(box, '0')
+    await userEvent.tab()
+    expect(box.value).toBe('1')
+  })
+})
+
+// Pins 'no mount-time draft writes': each section seeds its draft from the dump
+// and must not write to it on mount, so an untouched page never asks to be left
+// with unsaved edits. Run over the default dump, an empty one and one with every
+// key the pages read.
+const FULL_DUMP: Record<string, unknown> = {
+  allowed_email_domains: ['a.com'], attachment_allowed_types: ['application/pdf'], mfa_enforced_roles: [],
+  passkey_required_roles: [], guests_show_items: [], guests_show_types: [], users_show_items: [],
+  api_key_max_lifetime_years: 1, attachment_max_mb: 25, audit_retention_days: 365, guest_attachment_max_mb: 10,
+  guest_attachment_max_per_ticket: 5, guest_attachment_uploads_per_hour: 20, password_rehash_grace_days: 30,
+  reopen_window_days: 14, ticket_cc_adds_per_hour: 10, ticket_cc_guest_adds_per_day: 10,
+  ticket_cc_max_per_ticket: 10, ticket_cc_new_per_address_per_day: 10,
+  attachment_infected_handling: 'reject', attachment_mismatch_handling: 'reject', attachment_reputation_refresh: 'never',
+  attachment_scan_address: '', attachment_scan_policy: 'auto', closed_reopen_policy: 'any', oidc_mfa_profile: 'any',
+  reopen_target_status_name: '', saml_mfa_profile: 'any', site_name: 'Help', site_short_name: 'HD', ticket_prefix: 'GHD',
+  staff_email_assigned_override: 'user', staff_email_activity_override: 'user', staff_email_group_override: 'user',
+  staff_email_sla_override: 'user',
+  attachment_reputation_virustotal_key_set: false, attachment_reputation_metadefender_key_set: false,
+  attachment_reputation_polyswarm_key_set: false,
+  audit_mask_requester_names: false, guest_attachments_enabled: false, guest_submission_enabled: false,
+  mcp_enabled: false, mfa_enabled: false, open_registration_enabled: false, saml_enabled: false,
+  self_signup_enabled: false, sla_alerts_enabled: false, sla_enabled: false, staff_can_create_api_keys: false,
+  staff_can_view_follow_audit: false, staff_can_view_ticket_change_history: false,
+  ticket_cc_attachments_enabled: false, ticket_cc_enabled: false, ticket_scope_enforced: false, update_check_enabled: false,
+}
+
+const UNTOUCHED_DUMPS: [string, Record<string, unknown>][] = [
+  ['the default dump', DEFAULT_DUMP],
+  ['an empty dump', {}],
+  ['a full dump', FULL_DUMP],
+]
+
+describe('opening and leaving an untouched page never prompts, with no mount-time draft writes', () => {
+  it.each(PAGES.flatMap((def) => UNTOUCHED_DUMPS.map(([name, d]) => [`${def.h1} (${def.path}) with ${name}`, def, d] as const)))(
+    '%s',
+    async (_title, def, d) => {
+      dump = { ...d }
+      renderAt(def.path)
+      await loaded(def)
+      // Let every section's own queries land: a control that writes the draft on
+      // mount would show up as an edit.
+      await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
+      await userEvent.click(sidebarDashboard())
+      expect(await screen.findByText('Dashboard stub')).toBeTruthy()
+      expect(dialogTitle()).toBeNull()
+    },
+  )
 })

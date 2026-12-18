@@ -183,10 +183,28 @@ describe('the new user form', () => {
     mockServer()
     renderWithQuery(<UsersPage />)
     await userEvent.click(await screen.findByRole('button', { name: /add user/i }))
-    const pw = document.querySelector('input[type="password"]') as HTMLInputElement
-    expect(pw).toBeTruthy()
+    const pw = screen.getByLabelText('Password')
+    expect(pw.getAttribute('type')).toBe('password')
     expect(pw.getAttribute('autocomplete')).toBe('new-password')
     expect(pw.hasAttribute('data-1p-ignore')).toBe(true)
     expect(pw.getAttribute('data-lpignore')).toBe('true')
+    expect(pw.getAttribute('data-bwignore')).toBe('true')
+    expect(pw.getAttribute('data-form-type')).toBe('other')
+  })
+
+  // The email sits directly above the password: email plus new-password looks
+  // like a sign-up form, and a manager may offer to save the new person's
+  // credentials as the admin's login.
+  it('its email is not offered as a saved login', async () => {
+    mockServer()
+    renderWithQuery(<UsersPage />)
+    await userEvent.click(await screen.findByRole('button', { name: /add user/i }))
+    const email = screen.getByLabelText('Email')
+    expect(email.getAttribute('type')).toBe('email')
+    expect(email.getAttribute('autocomplete')).toBe('off')
+    expect(email.hasAttribute('data-1p-ignore')).toBe(true)
+    expect(email.getAttribute('data-lpignore')).toBe('true')
+    expect(email.getAttribute('data-bwignore')).toBe('true')
+    expect(email.getAttribute('data-form-type')).toBe('other')
   })
 })
