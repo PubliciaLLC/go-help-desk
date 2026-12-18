@@ -201,7 +201,15 @@ docker compose -f docker/docker-compose.yml run --rm --no-deps app rotate-secret
 # 3. Nothing else. The app leaves maintenance mode by itself, within a few seconds. Everyone signs in again.
 ```
 
-A script has no terminal, so it gives the old value through the environment of that one run (`-T` turns the terminal off):
+A script has no terminal. Pipe the old value in as a file (`-T` turns the terminal off; `-` reads stdin, and `< old-secret.txt` feeds it from the script's own file):
+
+```sh
+docker compose -f docker/docker-compose.yml run --rm --no-deps -T app rotate-secrets --previous-secret-file - --confirm < old-secret.txt
+```
+
+`--previous-secret-file PATH` names a path inside the container, so it needs a bind mount that the container's user can read. The stdin form needs none.
+
+The environment form (`-e SESSION_SECRET_PREVIOUS`, with the value read from the host shell) also works, but it puts the value in `docker inspect` for that run's container and in `/proc/1/environ` of it while it runs. Compose also reads `docker/.env` when it resolves `-e SESSION_SECRET_PREVIOUS`, so do not keep the old value in that file either. Prefer the prompt or the file:
 
 ```sh
 read -rs SESSION_SECRET_PREVIOUS && export SESSION_SECRET_PREVIOUS

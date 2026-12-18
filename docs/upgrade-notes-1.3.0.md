@@ -698,24 +698,34 @@ These affect scripts and integrations that call the API. Eight can make a reques
   # 3. Nothing else. The waiting app leaves maintenance mode by itself, within a few seconds, with no restart.
   ```
 
-  From a script, with no terminal, give the OLD value through the environment of that one command:
+  From a script, with no terminal, pipe the OLD value in as a file. `--previous-secret-file PATH` names a path inside the container, so it needs a bind mount readable by the container's user; `-` reads stdin, and the redirect below feeds it:
 
   ```sh
-  read -rs SESSION_SECRET_PREVIOUS && export SESSION_SECRET_PREVIOUS
-  docker compose -f docker/docker-compose.yml run --rm --no-deps -T -e SESSION_SECRET_PREVIOUS app rotate-secrets --confirm
-  unset SESSION_SECRET_PREVIOUS
+  docker compose -f docker/docker-compose.yml run --rm --no-deps -T app rotate-secrets --previous-secret-file - --confirm < old-secret.txt
   ```
+
+  The environment form, `-e SESSION_SECRET_PREVIOUS`, also works, but it puts the value in `docker inspect` for that run's container and in `/proc/1/environ` of it while it runs; for a bare binary it is in `/proc/<pid>/environ`. Prefer the prompt or the file.
 
   Procedure, with a bare binary (the service environment already holds the new `SESSION_SECRET`):
 
   ```sh
-  set -a; . /etc/go-help-desk.env; set +a          # the new SESSION_SECRET
-  /usr/local/bin/server rotate-secrets              # dry run: asks for the old value at a hidden prompt
-  /usr/local/bin/server rotate-secrets --confirm
+  (
+    # Each value is read from the file as the file holds it, not parsed by the shell. The subshell keeps the
+    # three variables out of your own shell. A value in quotes keeps the quotes here; systemd strips them, so
+    # write the value without quotes, or give it through the service environment.
+    export SESSION_SECRET="$(sed -n 's/^SESSION_SECRET=//p' /etc/go-help-desk.env)"
+    export DATABASE_URL="$(sed -n 's/^DATABASE_URL=//p' /etc/go-help-desk.env)"
+    export BASE_URL="$(sed -n 's/^BASE_URL=//p' /etc/go-help-desk.env)"
+    /usr/local/bin/server rotate-secrets              # dry run: asks for the old value at a hidden prompt
+    /usr/local/bin/server rotate-secrets --confirm
+  )
   ```
 
-  The old value is given to `rotate-secrets` only, from exactly one source: the hidden prompt (the default at a terminal), `--previous-secret-file PATH` (or `-` for stdin), or `SESSION_SECRET_PREVIOUS` in that command's environment. It is never put in `.env` or in a service's environment. `--previous-secret VALUE` also works, but it warns: a secret on the command line is visible to other users and in shell history. A running server is refused by the command; waiting servers do not count. Without `--confirm` the command only reports what it would change. **Never run `server adopt-secrets-key` from a node whose `SESSION_SECRET` is out of date:** it discards every value that does not open under the `SESSION_SECRET` of that node, which after a rotation is the new key's data. Break-glass: if the value was changed by mistake, set it back and restart.
+  The command prints `SESSION_SECRET key id: <id>`. A waiting server logs the same id as `key_id`: compare them before you confirm.
+
+  The old value is given to `rotate-secrets` only, from exactly one source: the hidden prompt (the default at a terminal), `--previous-secret-file PATH` (or `-` for stdin), or `SESSION_SECRET_PREVIOUS` in that command's environment. It is never put in `.env` or in a service's environment. Do not keep it in `docker/.env` either: `docker compose run -e SESSION_SECRET_PREVIOUS` picks a value up from the `.env` next to the compose file as well. Use the prompt or `--previous-secret-file -`. `--previous-secret VALUE` also works, but it warns: a secret on the command line is visible to other users and in shell history. A running server is refused by the command; waiting servers do not count. Without `--confirm` the command only reports what it would change. **Never run `server adopt-secrets-key` from a node whose `SESSION_SECRET` is out of date:** it discards every value that does not open under the `SESSION_SECRET` of that node, which after a rotation is the new key's data. Break-glass: if the value was changed by mistake, set it back and restart.
 - **Breaking: `/health` answers `503 {"status":"maintenance"}` while stored secrets wait** (the page and every API route answer 503 too, with `Retry-After: 30`). Use `/health` for readiness, and do not use it as a liveness probe: a probe that restarts the process on failure would not fix maintenance, and the process stays up on purpose.
+- **Within the 1.3.0 beta, usage errors of `rotate-secrets`, `adopt-secrets-key` and `unseal-secrets` now exit 2 (they exited 1 before).** That covers a flag or argument a command does not take, two old-secret sources, and no old secret without a terminal. Any other failure still exits 1, and a non-zero status is still a failure: a script that only tests for non-zero needs no change.
 - **If the old value is lost, run `server adopt-secrets-key --confirm`.** Without `--confirm` it only lists what it would discard and changes nothing; with it, it discards only what cannot be read. A webhook whose secret is lost is disabled and must get a new secret. SAML, OIDC and the reputation keys are cleared or switched off, and the feature notes say how to restore each one. TOTP enrolments are cleared, and those people enrol again. The audit log keeps the counts and the ids, never a value.
 - **If you sign everyone out during an incident by changing `SESSION_SECRET`,** use the per-account controls, or `server rotate-secrets`, which keeps the stored secrets readable.
 - **A fresh install, or one with no secrets stored,** is not affected by a changed `SESSION_SECRET`: the server re-keys its check and writes a warning to the log.
