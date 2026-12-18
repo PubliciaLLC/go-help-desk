@@ -87,7 +87,7 @@ export function UsersPage() {
   // An empty answer to a search or role filter may be only the disabled
   // accounts it matches. One cheap count, with the same filters and disabled
   // accounts only, says so, and only when that is the case that needs saying.
-  const searching = search !== '' || roleFilter !== ''
+  const searching = search !== '' || roleFilter !== '' || show !== 'all'
   const hintWanted = !showDisabled && searching && users.length === 0 && !isLoading && !isPlaceholderData
   const { data: hidden } = useQuery({
     queryKey: ['admin', 'users', 'disabled-hint', { search, roleFilter, show }],
@@ -245,11 +245,11 @@ export function UsersPage() {
                 {users.map((u) => (
                   <tr
                     key={u.id}
-                    className={`cursor-pointer hover:bg-selected transition-colors ${u.disabled ? 'text-fg-muted' : ''}`}
+                    className="cursor-pointer hover:bg-selected transition-colors"
                     onClick={() => navigate({ to: '/admin/users/$id', params: { id: u.id } })}
                   >
                     <td className="px-4 py-3">
-                      <span className="font-medium text-fg wrap-anywhere">{u.display_name}</span>
+                      <span className={`font-medium wrap-anywhere ${u.disabled ? 'text-fg-muted' : 'text-fg'}`}>{u.display_name}</span>
                       {u.service_account && (
                         <Badge variant="secondary" className="ml-2 text-[10px]">Service</Badge>
                       )}
@@ -273,13 +273,13 @@ export function UsersPage() {
                 {users.length === 0 && (
                   <tr><td colSpan={5} className="px-4 py-8 text-center text-fg-faint">No users found.</td></tr>
                 )}
-                {hint && (
-                  <tr><td colSpan={5} className="px-4 pb-8 text-center text-sm text-fg-muted">{hint}</td></tr>
-                )}
               </tbody>
             </table>
           </div>
         )}
+
+        {/* Always mounted, so a screen reader is told when the hint text arrives. */}
+        <p role="status" aria-live="polite" className="text-center text-sm text-fg-muted empty:hidden">{hint}</p>
 
         {total > 0 && (
           <div className="flex items-center justify-between text-sm text-fg-muted">

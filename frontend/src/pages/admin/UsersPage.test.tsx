@@ -180,8 +180,8 @@ describe('Domain exempt badge', () => {
 // accounts only. The directory here filters the way the server does (q, role,
 // disabled) so the counts and the hint come from the same rules.
 
-function directoryAccount(n: number, extra: Partial<ReturnType<typeof account>> = {}) {
-  return { ...account(n), ...extra }
+function directoryAccount(n: number, extra: Partial<ReturnType<typeof account>> & { service_account?: boolean } = {}) {
+  return { ...account(n), service_account: false, ...extra }
 }
 
 /** One disabled account, "Gone Person", first (newest), then sixty enabled people. */
@@ -200,6 +200,8 @@ function mockDirectory(rows = DIRECTORY) {
         if (p.role && u.role !== p.role) return false
         if (p.disabled === false && u.disabled) return false
         if (p.disabled === true && !u.disabled) return false
+        if (p.service_account === true && !u.service_account) return false
+        if (p.service_account === false && u.service_account) return false
         return true
       })
       const page = Number(p.page)
@@ -308,14 +310,60 @@ describe('the show disabled users toggle', () => {
     expect(usersCalls(get).some((p) => p.disabled === true)).toBe(false)
   })
 
-  it('gives no hint when the search matches no disabled account either', async () => {
-    mockDirectory()
+  it('asks for the disabled count and gives no hint when the search matches no disabled account either', async () => {
+    const get = mockDirectory()
     const user = userEvent.setup()
     renderWithQuery(<UsersPage />)
     await screen.findByText('Person 1')
     await user.type(screen.getByRole('searchbox', { name: 'Search users' }), 'nobody-here{enter}')
     expect(await screen.findByText('No users found.')).toBeTruthy()
-    await waitFor(() => expect(screen.queryByText(/disabled account/)).toBeNull())
+    await waitFor(() => {
+      const hint = usersCalls(get).filter((p) => p.disabled === true)
+      expect(hint[hint.length - 1]).toMatchObject({ q: 'nobody-here', per_page: 1, disabled: true })
+    })
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe(''))
+    expect(screen.queryByText(/disabled account/)).toBeNull()
+  })
+
+  it('announces the hint in a polite live region that is there before the text arrives', async () => {
+    mockDirectory()
+    const user = userEvent.setup()
+    renderWithQuery(<UsersPage />)
+    await screen.findByText('Person 1')
+    const status = screen.getByRole('status')
+    expect(status.getAttribute('aria-live')).toBe('polite')
+    expect(status.textContent).toBe('')
+
+    await user.type(screen.getByRole('searchbox', { name: 'Search users' }), 'gone{enter}')
+    await waitFor(() => expect(status.textContent).toBe('1 disabled account matches. Turn on Show disabled users.'))
+  })
+
+  it('hints when the account filter alone empties the list: every service account is disabled', async () => {
+    mockDirectory([
+      directoryAccount(1),
+      directoryAccount(2, { id: 'u-bot', display_name: 'Nagios Bot', email: 'nagios@example.com', service_account: true, disabled: true }),
+    ])
+    const user = userEvent.setup()
+    renderWithQuery(<UsersPage />)
+    await screen.findByText('Person 1')
+
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Show' }), 'service')
+
+    expect(await screen.findByText('No users found.')).toBeTruthy()
+    expect(await screen.findByText('1 disabled account matches. Turn on Show disabled users.')).toBeTruthy()
+  })
+
+  it('a disabled account is greyed by its name, and an enabled one is not', async () => {
+    mockDirectory()
+    const user = userEvent.setup()
+    renderWithQuery(<UsersPage />)
+    await screen.findByText('Person 1')
+    await user.click(screen.getByRole('checkbox', { name: 'Show disabled users' }))
+
+    const gone = await screen.findByText('Gone Person')
+    const person = screen.getByText('Person 1')
+    expect(gone.className).toContain('text-fg-muted')
+    expect(person.className).not.toContain('text-fg-muted')
   })
 
   it('keeps its state for the tab: a remount starts where the last visit left it', async () => {
