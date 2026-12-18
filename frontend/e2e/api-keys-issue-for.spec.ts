@@ -17,7 +17,7 @@ const HESK = {
 }
 const SCOPES = [{ scope: 'tickets:read', resource: 'tickets', action: 'read' }]
 const NOBODY_REASON =
-  'Administrators, requesters and service accounts cannot own a key issued from here; leave the box empty for a key of your own.'
+  'Only staff members can have a key issued for them here. Administrators can make their own key, and requesters and service accounts cannot have keys.'
 
 // The user list answers by text and by the role the picker asks for, as the
 // server does: staff for the choosable rows, administrators greyed.
