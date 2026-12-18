@@ -762,6 +762,7 @@ describe('ticket filters', () => {
 // signing secret.
 it('the webhook secret is also hidden from password managers', async () => {
   await renderPage()
+  await openCreate()
   const secret = within(createForm()).getByLabelText('Secret')
   expect(secret.hasAttribute('data-1p-ignore')).toBe(true)
   expect(secret.getAttribute('data-lpignore')).toBe('true')
@@ -773,6 +774,7 @@ it('the webhook secret is also hidden from password managers', async () => {
 // would offer the saved password for the URL field.
 it('the webhook URL is not offered as a saved login', async () => {
   await renderPage()
+  await openCreate()
   const url = within(createForm()).getByLabelText('Webhook URL')
   expect(url.getAttribute('autocomplete')).toBe('off')
   expect(url.hasAttribute('data-1p-ignore')).toBe(true)
