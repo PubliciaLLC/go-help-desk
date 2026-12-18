@@ -150,7 +150,7 @@ func TestParse_NamedFixtures(t *testing.T) {
 			created(3, "c.ng@example.com", "Cy Ng", user.RoleUser),
 		}},
 		{file: "non_utf8.csv", refusal: "not UTF-8 text"},
-		{file: "password_header.csv", refusal: "passwords are not imported"},
+		{file: "password_header.csv", refusal: "passwords are never imported"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.file, func(t *testing.T) {
@@ -192,7 +192,7 @@ func TestParse_FileRefused(t *testing.T) {
 		{"email column named twice", "email,display_name,email\n", `columns "email" and "email" are the same field`},
 		{"name spelt two ways", "email,name,display_name\n", `columns "name" and "display_name" are the same field`},
 		{"email spelt two ways", "email,e-mail,display_name\n", `columns "email" and "e-mail" are the same field`},
-		{"password column in the header", "email,display_name,password\na@example.com,Ann,x\n", "passwords are not imported"},
+		{"password column in the header", "email,display_name,password\na@example.com,Ann,x\n", "passwords are never imported"},
 		{"more than 1,000 data rows", rowsFile(1001), "more than 1,000 rows"},
 		{"one byte over 256 KiB", strings.Repeat("\n", MaxFileBytes) + "x", "larger than 256 KiB"},
 	}
@@ -354,7 +354,7 @@ func TestParse_SecretColumns(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := parseText(tc.in)
-			if !errors.Is(err, ErrInvalidFile) || !strings.Contains(err.Error(), "passwords are not imported") {
+			if !errors.Is(err, ErrInvalidFile) || !strings.Contains(err.Error(), "passwords are never imported") {
 				t.Fatalf("error %v, want the file refused as a password column", err)
 			}
 		})
@@ -851,6 +851,248 @@ func TestParse_AgreesWithValidateRow(t *testing.T) {
 	if compared == 0 {
 		t.Fatal("no rows compared")
 	}
+}
+
+// TestParse_SecretColumnForms: a password column is refused in every form a
+// first row can take, and the refusal names no value.
+func TestParse_SecretColumnForms(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+	}{
+		{"tab-joined header line", "email\tname\tpassword\na@b.co\tAl\tHunter2!\n"},
+		{"pipe-joined header line", "email|name|password\na@b.co|Al|Hunter2!\n"},
+		{"whole header line quoted", "\"email,name,password\"\n"},
+		{"capitalised compound", "email,name,InitialPassword\n"},
+		{"dotted name", "email,name,user.password\n"},
+		{"parenthesised", "email,name,(password)\n"},
+		{"pw as a whole word", "email,pw,name\n"},
+		{"pw with no name column", "email,pw\n"},
+		{"credential", "email,name,credential\n"},
+		{"pin as a whole word", "email,name,PIN\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := parseText(tc.in)
+			if !errors.Is(err, ErrInvalidFile) || !strings.Contains(err.Error(), "passwords are never imported") {
+				t.Fatalf("error %v, want the file refused as a password column", err)
+			}
+		})
+	}
+}
+
+// TestParse_MarkerNeverLeaks: a password typed into the wrong place, in every
+// shape a wrong delimiter or a whole line can give, reaches no Row field, no
+// Reason, no Code and no error.
+func TestParse_MarkerNeverLeaks(t *testing.T) {
+	const marker = "Hunter2!"
+	inputs := []string{
+		"email\tname\tpassword\na@b.co\tAl\tHunter2!\n",
+		"email|name|password\na@b.co|Al|Hunter2!\n",
+		"\"email,name,password\"\na@b.co,Al,Hunter2!\n",
+		"\"a@b.co,Al,Hunter2!\"\n",
+		"sep=\t\nemail\tname\tpassword\na@b.co\tAl\tHunter2!\n",
+		"Staff list\nemail;name;password\na@b.co;Al;Hunter2!\n",
+		"Staff list\n\"email,name,password\"\na@b.co,Al,Hunter2!\n",
+		"email,pw,name\na@b.co,Al,Hunter2!\n",
+		"email,pw\na@b.co,Hunter2!\n",
+		"a@b.co,Al,Hunter2!\n",
+		"a@b.co;Al;Hunter2!\n",
+		"email,name,role\na@b.co,Al,Hunter2!\n",
+	}
+	for i, in := range inputs {
+		t.Run(fmt.Sprintf("input %d", i), func(t *testing.T) {
+			got, err := parseText(in)
+			if err != nil {
+				if strings.Contains(err.Error(), marker) {
+					t.Errorf("error %q holds the marker", err)
+				}
+				return
+			}
+			for _, r := range got.Rows {
+				for _, s := range []string{r.Email, r.DisplayName, string(r.Role), r.Reason, string(r.Code)} {
+					if strings.Contains(s, marker) {
+						t.Errorf("row %+v holds the marker", r)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestParse_OneCellStoresNoDelimitedValue: an unsplit line that holds a
+// delimiter stores no value, since the file's real delimiter may have put a
+// password in it.
+func TestParse_OneCellStoresNoDelimitedValue(t *testing.T) {
+	got, err := parseText("\"a@b.co,Al,Hunter2!\"\n")
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(got.Rows) != 1 {
+		t.Fatalf("got %d rows, want 1", len(got.Rows))
+	}
+	r := got.Rows[0]
+	if r.Code != ReasonColumns || r.Email != "" || r.DisplayName != "" {
+		t.Errorf("row %+v, want a columns refusal storing no value", r)
+	}
+}
+
+// TestParse_DuplicateHeaderMessageIsClipped: a duplicate heading in the error
+// is shown in at most 64 runes.
+func TestParse_DuplicateHeaderMessageIsClipped(t *testing.T) {
+	spaced := "e" + strings.Repeat(" ", 100) + "mail"
+	_, err := parseText("email," + spaced + ",display_name\n")
+	if !errors.Is(err, ErrInvalidFile) || !strings.Contains(err.Error(), "are the same field") {
+		t.Fatalf("error %v, want a duplicate-heading refusal", err)
+	}
+	if strings.Contains(err.Error(), strings.Repeat(" ", 65)) {
+		t.Errorf("error %q quotes more than 64 runes of the heading", err)
+	}
+}
+
+// TestParse_MixedLineEndings: a bare carriage return ends a row only when the
+// file has no line feeds outside quotes; a file with both kinds is refused.
+func TestParse_MixedLineEndings(t *testing.T) {
+	t.Run("CRLF and bare CR together are refused", func(t *testing.T) {
+		_, err := parseText("a@b.co,Al\r\nb@b.co,Bo\rc@b.co,Cy\r\n")
+		if !errors.Is(err, ErrInvalidFile) || !strings.Contains(err.Error(), "the file mixes line endings") {
+			t.Errorf("error %v, want a mixed-line-endings refusal", err)
+		}
+	})
+	t.Run("CR-only rows with a line feed inside quotes parse", func(t *testing.T) {
+		got, err := parseText("a@b.co,Al\rb@b.co,Bo\rc@b.co,\"Cy\nD\"\r")
+		if err != nil {
+			t.Fatalf("Parse: %v", err)
+		}
+		want := []summary{
+			created(1, "a@b.co", "Al", user.RoleUser),
+			created(2, "b@b.co", "Bo", user.RoleUser),
+			created(3, "c@b.co", "Cy\nD", user.RoleUser),
+		}
+		if rows := summarise(got.Rows); !reflect.DeepEqual(rows, want) {
+			t.Errorf("rows\n got %+v\nwant %+v", rows, want)
+		}
+	})
+	t.Run("a header and a quoted line feed in CR-only rows parse", func(t *testing.T) {
+		got, err := parseText("email,name\ra@b.co,\"Al\nBig\"\rb@b.co,Bo\r")
+		if err != nil {
+			t.Fatalf("Parse: %v", err)
+		}
+		want := []summary{
+			created(2, "a@b.co", "Al\nBig", user.RoleUser),
+			created(4, "b@b.co", "Bo", user.RoleUser),
+		}
+		if rows := summarise(got.Rows); !reflect.DeepEqual(rows, want) {
+			t.Errorf("rows\n got %+v\nwant %+v", rows, want)
+		}
+	})
+}
+
+// TestParse_EmptyRecordsAndBOMs: rows with only delimiters do not decide the
+// delimiter, and a byte order mark after blank lines is still a byte order mark.
+func TestParse_EmptyRecordsAndBOMs(t *testing.T) {
+	t.Run("an all-empty row before the data does not decide the delimiter", func(t *testing.T) {
+		got, err := parseText(",,\na@example.com;Lee, Bo;user\n")
+		if err != nil {
+			t.Fatalf("Parse: %v", err)
+		}
+		if got.Delimiter != ';' {
+			t.Errorf("Delimiter = %q, want ';'", got.Delimiter)
+		}
+		want := []summary{created(2, "a@example.com", "Lee, Bo", user.RoleUser)}
+		if rows := summarise(got.Rows); !reflect.DeepEqual(rows, want) {
+			t.Errorf("rows\n got %+v\nwant %+v", rows, want)
+		}
+	})
+	t.Run("a byte order mark after a blank line starts a header", func(t *testing.T) {
+		got, err := parseText("\n\uFEFFemail;display_name\na@example.com;Ann\n")
+		if err != nil {
+			t.Fatalf("Parse: %v", err)
+		}
+		if !got.Header || got.Delimiter != ';' {
+			t.Errorf("Header = %v, Delimiter = %q, want a ';' header", got.Header, got.Delimiter)
+		}
+		want := []summary{created(3, "a@example.com", "Ann", user.RoleUser)}
+		if rows := summarise(got.Rows); !reflect.DeepEqual(rows, want) {
+			t.Errorf("rows\n got %+v\nwant %+v", rows, want)
+		}
+	})
+	t.Run("a byte order mark on a sep= line", func(t *testing.T) {
+		got, err := parseText("\n\uFEFFsep=;\nemail;display_name\na@example.com;Ann\n")
+		if err != nil {
+			t.Fatalf("Parse: %v", err)
+		}
+		if got.Delimiter != ';' {
+			t.Errorf("Delimiter = %q, want ';'", got.Delimiter)
+		}
+		want := []summary{created(4, "a@example.com", "Ann", user.RoleUser)}
+		if rows := summarise(got.Rows); !reflect.DeepEqual(rows, want) {
+			t.Errorf("rows\n got %+v\nwant %+v", rows, want)
+		}
+	})
+}
+
+// TestValidateRow_BadDefaultRole: an invalid default refuses every row, so no
+// row can come out created with a role other than requester or staff.
+func TestValidateRow_BadDefaultRole(t *testing.T) {
+	for _, def := range []user.Role{user.RoleAdmin, user.Role(""), user.Role("boss")} {
+		for _, role := range []string{"", "user", "staff", "admin"} {
+			got := ValidateRow("a@b.co", "Al", role, def, nil)
+			if got.Result != ResultError || got.Code != ReasonBadDefaultRole {
+				t.Errorf("default %q, role %q: row %+v, want a bad_default_role refusal", def, role, got)
+			}
+			if got.Role != "" {
+				t.Errorf("default %q, role %q: Role = %q, want empty", def, role, got.Role)
+			}
+			if got.Reason != "the default role must be requester or staff" {
+				t.Errorf("default %q: Reason = %q", def, got.Reason)
+			}
+		}
+	}
+}
+
+// TestValidateRow_Mutants pins the edges a rule can silently lose: the
+// 40-rune quote, control characters in a stored copy, the length cap running
+// before the column count, and trimming the role text.
+func TestValidateRow_Mutants(t *testing.T) {
+	t.Run("a 100-rune invalid address quotes exactly 40 runes", func(t *testing.T) {
+		got := ValidateRow(strings.Repeat("é", 100), "Al", "user", user.RoleUser, nil)
+		want := fmt.Sprintf("%q is not an email address", strings.Repeat("é", 40))
+		if got.Reason != want {
+			t.Errorf("Reason = %q, want %q", got.Reason, want)
+		}
+	})
+	t.Run("control characters in a stored copy are replaced", func(t *testing.T) {
+		got := ValidateRow("a\x01b@x", "Al", "user", user.RoleUser, nil)
+		if got.Email != "a�b@x" {
+			t.Errorf("Email = %q, want the control character replaced", got.Email)
+		}
+		if strings.Contains(got.Reason, "\x01") {
+			t.Errorf("Reason %q holds the control character", got.Reason)
+		}
+	})
+	t.Run("a headerless four-cell row with a 2,000-byte cell is field_too_long within 64 runes", func(t *testing.T) {
+		got, err := parseText("a@example.com,Ann,user," + strings.Repeat("n", 2000) + "\n")
+		if err != nil {
+			t.Fatalf("Parse: %v", err)
+		}
+		r := got.Rows[0]
+		if r.Code != ReasonFieldTooLong {
+			t.Fatalf("Code = %q, want field_too_long", r.Code)
+		}
+		if n := len([]rune(r.Email)); n > 64 {
+			t.Errorf("Email holds %d runes, want at most 64", n)
+		}
+		if n := len([]rune(r.DisplayName)); n > 64 {
+			t.Errorf("DisplayName holds %d runes, want at most 64", n)
+		}
+	})
+	t.Run("a role with surrounding spaces is trimmed", func(t *testing.T) {
+		got := ValidateRow("a@b.co", "Al", " staff ", user.RoleUser, nil)
+		if got.Result != ResultCreated || got.Role != user.RoleStaff {
+			t.Errorf("row %+v, want created as staff", got)
+		}
+	})
 }
 
 func TestParse_ReasonText(t *testing.T) {
