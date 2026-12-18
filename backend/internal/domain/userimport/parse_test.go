@@ -690,7 +690,7 @@ func TestParse_Rows(t *testing.T) {
 			[]summary{created(2, "a@example.com", atLimit, user.RoleUser)}},
 		{"display name of 201 characters is refused", header +
 			"a@example.com," + long + ",user\n", nil,
-			[]summary{refused(2, "a@example.com", long, user.RoleUser, ReasonDisplayNameTooLong)}},
+			[]summary{refused(2, "a@example.com", strings.Repeat("é", 64), user.RoleUser, ReasonDisplayNameTooLong)}},
 		{"role is checked before the address", header + "not-an-address,Ann,admin\n", nil,
 			[]summary{refused(2, "not-an-address", "Ann", "", ReasonRoleAdmin)}},
 		{"too many cells against the header", header + "a@example.com,Ann,user,extra\n", nil,
