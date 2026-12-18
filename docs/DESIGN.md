@@ -7237,19 +7237,23 @@ random nonce would break the SQL match on `url`); and the staged values in
   is accepted on read and sealed at the next start. The empty string stays empty,
   because "unset" is `""` in four places.
 - **Guard.** Migration 000078 adds the single-row `secret_key_check` table, holding
-  a canary sealed under the current key and the key id. Every start runs one
-  transaction under an advisory lock, before any listener opens:
+  a canary sealed under the current key and the key id. Every start first reads
+  its verdict in a read-only, repeatable-read transaction that takes no row locks
+  and writes nothing. The writing open then runs in one transaction under an
+  advisory lock, before any store or worker starts. A start whose verdict is a wait
+  listens on the port in maintenance mode first. Without a wait, the open is:
   - no check row: write the canary, seal all legacy plaintext, start;
   - check row under this key and the canary opens: seal any plaintext left, start;
   - check row under another key, and no stored value sealed under that key: re-key
     the canary, log a WARN, start (there is nothing to lose);
   - check row under another key, with a value sealed under it, or a canary that
     does not open: **start in maintenance mode** (see Maintenance mode below).
-    Nothing is written. The log names the two key ids and the commands below, never
-    a secret.
+    The verdict is a read-only transaction with no row locks, so it writes nothing
+    and never waits on a writer. The log names the two key ids and the commands
+    below, never a secret.
 - **Changing `SESSION_SECRET`.** It already signs every session out, because the
-  cookie keys change. Once any secret is stored it also needs `server rotate-secrets`,
-  or the server will not start. Back up `SESSION_SECRET` separately from the
+  cookie keys change. Once any secret is stored it also needs `server rotate-secrets`;
+  until it runs, the server waits in maintenance mode. Back up `SESSION_SECRET` separately from the
   database: a `pg_dump` holds ciphertext, and a restore needs the same value.
 - **While running.** A value that cannot be opened reads as unset. An unreadable
   setting reads as unset, so OIDC and SAML show as not configured. An unreadable
@@ -7265,8 +7269,10 @@ random nonce would break the SQL match on `url`); and the staged values in
   snapshot, so a fix made through the API shows after the next restart. Secrets stay write-only: no response carries a secret or a ciphertext.
 - **Maintenance mode.** A start that cannot open the stored secrets does not
   exit. It listens on `HTTP_PORT` and serves only the maintenance answer, polls the
-  guard every 5 seconds, and goes on with the same listener once the secrets open
-  (after `rotate-secrets` or `adopt-secrets-key`), without a restart. Until then no
+  guard every 5 seconds (backing off to 60 seconds while the database fails, with
+  the error class logged and never the driver's text), and goes on with the same
+  listener once the secrets open (after `rotate-secrets` or `adopt-secrets-key`),
+  without a restart. A stop (SIGTERM or SIGINT) while it waits exits 0, with one INFO line. Until then no
   store, worker, scheduler, mail or webhook starts, and no route of the application
   is reachable. The waiting process holds one connection named
   `go-help-desk-maintenance` (the fence ignores it, so the commands run while it
@@ -7279,7 +7285,11 @@ random nonce would break the SQL match on `url`); and the staged values in
   not carried across a rotation: everyone signs in again.
 - **Commands.** All three refuse while another connection named `go-help-desk` is
   open to the database (the fence), so stop every running replica first. Waiting
-  replicas do not count. None takes a `--force`.
+  replicas do not count for `rotate-secrets` and `adopt-secrets-key`, which release
+  them. `unseal-secrets` also refuses while a waiting replica is connected, and says
+  to stop the servers that are waiting for the secrets migration first: a waiting
+  replica would re-seal the values under its own key the moment the check row is
+  gone. None takes a `--force`.
   - `server rotate-secrets [--confirm]`: with `SESSION_SECRET` set to the new value
     and `SESSION_SECRET_PREVIOUS` to the old one, re-seals every value and the canary
     in one transaction. It is idempotent, and a failure rolls back, so a rerun

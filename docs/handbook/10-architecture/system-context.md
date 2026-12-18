@@ -267,7 +267,7 @@ Not applicable: this note describes the boundary. Events leave the process only 
 - [ ] C9 related ADRs linked: [[adr-0018-one-request-policy]], [[adr-0027-outbound-address-checks]], [[adr-0021-mcp-connections-oauth-pkce]], [[adr-0024-one-event-transactional-outbox]]
 - [ ] C10 open questions flagged
 - [ ] C11 every party, direction, protocol and bound is stated here (Interfaces table and rules 17 to 24)
-- [ ] Architecture: a rebuild produces one binary that answers `/api/`, `/health`, `/mcp`, `/mcp/`, `/.well-known/`, `/oauth/` and the SPA on one port, opens the port only after the migrations and the wiring have finished, and refuses to start on a `SESSION_SECRET` under 32 bytes before it touches the schema; `curl -i -X POST http://host:8080/mcp` answers 401 (not 307); `GET /health` answers `{"status":"ok"}`; a request with a foreign `Origin` on `/api/` or `/mcp` answers 403 `origin_not_allowed`.
+- [ ] Architecture: a rebuild produces one binary that answers `/api/`, `/health`, `/mcp`, `/mcp/`, `/.well-known/`, `/oauth/` and the SPA on one port, opens the port only after the migrations and the wiring have finished (or, while the stored secrets wait for a migration, serves the maintenance answer on that port, `GET /health` answering 503 `{"status":"maintenance"}`), and refuses to start on a `SESSION_SECRET` under 32 bytes before it touches the schema; `curl -i -X POST http://host:8080/mcp` answers 401 (not 307); `GET /health` answers `{"status":"ok"}`; a request with a foreign `Origin` on `/api/` or `/mcp` answers 403 `origin_not_allowed`.
 
 ## Open questions
 
