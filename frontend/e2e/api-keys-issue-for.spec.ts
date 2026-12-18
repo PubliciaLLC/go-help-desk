@@ -19,15 +19,19 @@ const SCOPES = [{ scope: 'tickets:read', resource: 'tickets', action: 'read' }]
 const NOBODY_REASON =
   'Administrators, requesters and service accounts cannot own a key issued from here; leave the box empty for a key of your own.'
 
-// The user list answers by text, whatever the role, as the server does with no
-// role filter: the picker's own rules decide what can be picked.
+// The user list answers by text and by the role the picker asks for, as the
+// server does: staff for the choosable rows, administrators greyed.
 async function openAPIKeys(page: Page) {
   await mockAdminApi(page, { short: true })
   await page.route(
     (url) => url.pathname === '/api/v1/admin/users',
     (route) => {
-      const q = (new URL(route.request().url()).searchParams.get('q') ?? '').toLowerCase()
-      const hits = [SAM, HESK].filter((u) => `${u.display_name} ${u.email}`.toLowerCase().includes(q))
+      const params = new URL(route.request().url()).searchParams
+      const q = (params.get('q') ?? '').toLowerCase()
+      const role = params.get('role')
+      const hits = [SAM, HESK]
+        .filter((u) => !role || u.role === role)
+        .filter((u) => `${u.display_name} ${u.email}`.toLowerCase().includes(q))
       return route.fulfill({ json: hits, headers: { 'X-Total-Count': String(hits.length) } })
     },
   )
