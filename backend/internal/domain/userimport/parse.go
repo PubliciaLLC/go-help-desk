@@ -2,6 +2,21 @@
 // row, what would happen to each. It is pure: no database, no HTTP, no
 // password. Whether an address already has an account is decided later, by
 // the caller, against the database.
+//
+// Duplicate addresses: a row that would be created claims its address (in any
+// capitals), and a later row with that address is refused as a duplicate. A
+// refused row claims nothing. This replaces "first occurrence wins": a first
+// row that is refused for another reason does not block a later valid one.
+//
+// Whole-file refusals: a NUL byte or invalid UTF-8 refuses the file, as does a
+// UTF-16 byte order mark. Nothing reaches the row rules, so
+// ReasonDisplayNameInvalid cannot come out of Parse; it stays in the
+// vocabulary as a second line of defence for callers of ValidateRow.
+//
+// Nothing a file holds is echoed back in full. A Reason never quotes a role or
+// a name, and quotes at most 40 runes of an address. A password, secret or
+// token named in the first row refuses the file with a reason that names no
+// value.
 package userimport
 
 import (
@@ -11,21 +26,37 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
-// Limits on one file. The HTTP layer applies the same byte cap to the body.
+// Limits on one file and one cell. The HTTP layer applies the same byte cap to
+// the body.
 const (
 	MaxFileBytes        = 256 << 10
 	MaxRows             = 1000
 	MaxDisplayNameRunes = 200
+	MaxCellBytes        = 1024
 )
+
+// Runes kept from a cell: a stored copy for display, and the most of an address
+// a Reason quotes.
+const (
+	storeRunes = 64
+	echoRunes  = 40
+)
+
+const fieldTooLongReason = "a cell is longer than 1,024 bytes"
 
 // ErrInvalidFile marks a refusal of the whole file. Nothing in a refused file
 // is read as a row.
 var ErrInvalidFile = errors.New("invalid file")
+
+// ErrBadDefaultRole marks a default role other than requester or staff. It is
+// a caller error, not a file error.
+var ErrBadDefaultRole = errors.New("bad default role")
 
 // Result is what would happen to a row. The caller adds "exists" after it has
 // looked the address up.
@@ -42,6 +73,7 @@ type ReasonCode string
 
 const (
 	ReasonColumns             ReasonCode = "columns"
+	ReasonFieldTooLong        ReasonCode = "field_too_long"
 	ReasonRoleAdmin           ReasonCode = "role_admin"
 	ReasonRoleUnknown         ReasonCode = "role_unknown"
 	ReasonInvalidEmail        ReasonCode = "invalid_email"
@@ -63,7 +95,7 @@ type Row struct {
 	Reason      string     // the text shown beside Code
 }
 
-// Parsed is a file that passed its file-level checks.
+// Parsed is a file that passed its file-level checks. Rows is never nil.
 type Parsed struct {
 	Delimiter rune
 	Header    bool
@@ -73,39 +105,87 @@ type Parsed struct {
 // Parse reads a file. A blank role takes defaultRole, which must be requester
 // or staff: an administrator is never imported. An empty allowedDomains list
 // admits any domain. A file-level problem returns an error wrapping
-// ErrInvalidFile and no rows.
+// ErrInvalidFile and no rows; a bad default role returns one wrapping
+// ErrBadDefaultRole.
 func Parse(r io.Reader, defaultRole user.Role, allowedDomains []string) (Parsed, error) {
-	if defaultRole != user.RoleUser && defaultRole != user.RoleStaff {
-		return Parsed{}, fmt.Errorf("default role must be requester or staff, not %q", defaultRole)
+	if err := checkDefault(defaultRole); err != nil {
+		return noRows(err)
 	}
 	data, err := io.ReadAll(io.LimitReader(r, MaxFileBytes+1))
 	if err != nil {
-		return Parsed{}, fmt.Errorf("reading file: %w", err)
+		return noRows(fmt.Errorf("reading file: %w", err))
 	}
 	if len(data) > MaxFileBytes {
-		return Parsed{}, fileErr("the file is larger than 256 KiB")
+		return noRows(fileErr("the file is larger than 256 KiB"))
 	}
 	data, err = plainText(data)
 	if err != nil {
-		return Parsed{}, err
+		return noRows(err)
 	}
-	delim := delimiter(data)
-	recs, err := records(data, delim)
+	delim, text := separator(data)
+	recs, err := records(text, delim)
 	if err != nil {
-		return Parsed{}, err
+		return noRows(err)
 	}
 	lay, err := layoutOf(recs)
 	if err != nil {
-		return Parsed{}, err
+		return noRows(err)
 	}
 	body := recs
 	if lay.header {
 		body = recs[1:]
 	}
+	if len(body) == 0 {
+		return noRows(fileErr("the file has no rows"))
+	}
 	if len(body) > MaxRows {
-		return Parsed{}, fileErr("the file has more than 1,000 rows; split it")
+		return noRows(fileErr("the file has more than 1,000 rows; split it"))
 	}
 	return Parsed{Delimiter: delim, Header: lay.header, Rows: rowsOf(body, lay, defaultRole, allowedDomains)}, nil
+}
+
+// ValidateRow applies the row rules to one row's values. Parse calls it for
+// every row; the confirm step calls it again on the rows the browser sends back,
+// so both answer the same way. roleText is the role as typed, or the resolved
+// role ("user" or "staff") a browser sends back; blank takes defaultRole, which
+// must be requester or staff (Parse checks this; a caller of ValidateRow must
+// too). The returned Row has no Line.
+func ValidateRow(email, displayName, roleText string, defaultRole user.Role, allowedDomains []string) Row {
+	row := Row{Email: strings.TrimSpace(email), DisplayName: strings.TrimSpace(displayName)}
+	roleText = strings.TrimSpace(roleText)
+	if len(row.Email) > MaxCellBytes || len(row.DisplayName) > MaxCellBytes || len(roleText) > MaxCellBytes {
+		row.Email, row.DisplayName = clip(row.Email, storeRunes), clip(row.DisplayName, storeRunes)
+		return refuse(row, ReasonFieldTooLong, fieldTooLongReason)
+	}
+	role, code, why := roleOf(roleText, defaultRole)
+	if code != "" {
+		return refuse(row, code, why)
+	}
+	row.Role = role
+	addr, err := user.ValidateEmail(row.Email)
+	if err != nil {
+		return refuse(row, ReasonInvalidEmail, invalidEmailReason(row.Email))
+	}
+	row.Email = addr
+	if !user.IsEmailDomainAllowed(addr, allowedDomains) {
+		return refuse(row, ReasonDomainNotAllowed, "the email domain is not on the list of allowed domains")
+	}
+	if code, why := checkName(row.DisplayName); code != "" {
+		return refuse(row, code, why)
+	}
+	row.Result = ResultCreated
+	return row
+}
+
+func noRows(err error) (Parsed, error) {
+	return Parsed{Rows: []Row{}}, err
+}
+
+func checkDefault(def user.Role) error {
+	if def != user.RoleUser && def != user.RoleStaff {
+		return fmt.Errorf("%w: requester or staff only", ErrBadDefaultRole)
+	}
+	return nil
 }
 
 func fileErr(reason string) error {
@@ -114,55 +194,134 @@ func fileErr(reason string) error {
 
 var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 
-// plainText refuses UTF-16 and anything that is not UTF-8 text, and strips a
-// UTF-8 byte order mark. The UTF-16 check comes first: its bytes hold NULs.
+// plainText refuses UTF-16 and anything that is not UTF-8 text. It strips every
+// leading UTF-8 byte order mark, and treats a file with carriage returns and no
+// line feeds as classic Mac line endings. The UTF-16 check comes first: its
+// bytes hold NULs.
 func plainText(data []byte) ([]byte, error) {
 	if bytes.HasPrefix(data, []byte{0xFF, 0xFE}) || bytes.HasPrefix(data, []byte{0xFE, 0xFF}) {
 		return nil, fileErr("the file is UTF-16; save the file as UTF-8")
 	}
-	data = bytes.TrimPrefix(data, utf8BOM)
+	for bytes.HasPrefix(data, utf8BOM) {
+		data = data[len(utf8BOM):]
+	}
+	if !bytes.Contains(data, []byte{'\n'}) && bytes.Contains(data, []byte{'\r'}) {
+		data = bytes.ReplaceAll(data, []byte{'\r'}, []byte{'\n'})
+	}
 	if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
 		return nil, fileErr("the file is not UTF-8 text")
 	}
 	return data, nil
 }
 
-// delimiter reads the first non-blank line, outside double quotes. A semicolon
-// with no comma there means semicolons; anything else means commas.
-func delimiter(data []byte) rune {
-	var commas, semis int
+// separator returns the delimiter and the text to read. An Excel sep=, or
+// sep=; first line names the delimiter; that line is blanked, not removed, so
+// the lines after it keep their numbers. Otherwise the delimiter is detected.
+func separator(data []byte) (rune, []byte) {
+	if start, end, ok := firstLine(data); ok {
+		switch strings.ToLower(strings.TrimSpace(string(data[start:end]))) {
+		case "sep=,":
+			return ',', blankOut(data, start, end)
+		case "sep=;":
+			return ';', blankOut(data, start, end)
+		}
+	}
+	return detect(data), data
+}
+
+func blankOut(data []byte, start, end int) []byte {
+	out := append([]byte{}, data[:start]...)
+	return append(out, data[end:]...)
+}
+
+// firstLine returns the bounds of the first line with something on it, without
+// its line feed.
+func firstLine(data []byte) (int, int, bool) {
+	for start := 0; start < len(data); {
+		end, next := len(data), len(data)
+		if i := bytes.IndexByte(data[start:], '\n'); i >= 0 {
+			end = start + i
+			next = end + 1
+		}
+		if len(bytes.TrimSpace(data[start:end])) > 0 {
+			return start, end, true
+		}
+		start = next
+	}
+	return 0, 0, false
+}
+
+// firstRecord returns the first record as CSV reads it: from the first non-blank
+// line to the line feed that is not inside quotes.
+func firstRecord(data []byte) string {
+	start, _, ok := firstLine(data)
+	if !ok {
+		return ""
+	}
 	inQuotes := false
-	for _, c := range firstContentLine(data) {
+	for k := start; k < len(data); k++ {
+		switch c := data[k]; {
+		case c == '"':
+			inQuotes = !inQuotes
+		case c == '\n' && !inQuotes:
+			return string(data[start:k])
+		}
+	}
+	return string(data[start:])
+}
+
+// unquoted reports where d first occurs in rec outside double quotes, and how
+// many times it does.
+func unquoted(rec string, d byte) (first, count int) {
+	first = -1
+	inQuotes := false
+	for i := 0; i < len(rec); i++ {
+		c := rec[i]
 		if c == '"' {
 			inQuotes = !inQuotes
 			continue
 		}
-		if inQuotes {
-			continue
-		}
-		switch c {
-		case ',':
-			commas++
-		case ';':
-			semis++
+		if !inQuotes && c == d {
+			if first < 0 {
+				first = i
+			}
+			count++
 		}
 	}
-	if semis > 0 && commas == 0 {
-		return ';'
+	return first, count
+}
+
+// detect picks the delimiter of the first record. Only one of comma and
+// semicolon outside quotes: that one. Both: the one whose first cell is a valid
+// address, if exactly one is. Otherwise, a comma.
+func detect(data []byte) rune {
+	rec := firstRecord(data)
+	var cands []byte
+	for _, d := range []byte{',', ';'} {
+		if _, n := unquoted(rec, d); n > 0 {
+			cands = append(cands, d)
+		}
+	}
+	if len(cands) == 1 {
+		return rune(cands[0])
+	}
+	if len(cands) == 2 {
+		var valid []byte
+		for _, d := range cands {
+			first, _ := unquoted(rec, d)
+			cell := strings.Trim(strings.TrimSpace(rec[:first]), `"`)
+			if _, err := user.ValidateEmail(cell); err == nil {
+				valid = append(valid, d)
+			}
+		}
+		if len(valid) == 1 {
+			return rune(valid[0])
+		}
 	}
 	return ','
 }
 
-func firstContentLine(data []byte) string {
-	for _, line := range strings.Split(string(data), "\n") {
-		if strings.TrimSpace(line) != "" {
-			return line
-		}
-	}
-	return ""
-}
-
-// record is one non-blank line of the file: its cells, trimmed, and the line
+// record is one non-blank record of the file: its cells, trimmed, and the line
 // it starts on.
 type record struct {
 	line  int
@@ -170,9 +329,9 @@ type record struct {
 }
 
 // records reads every non-blank record. A malformed quote is a file-level
-// refusal that names the line.
-func records(data []byte, delim rune) ([]record, error) {
-	cr := csv.NewReader(bytes.NewReader(data))
+// refusal naming the line the record starts on.
+func records(text []byte, delim rune) ([]record, error) {
+	cr := csv.NewReader(bytes.NewReader(text))
 	cr.Comma = delim
 	cr.FieldsPerRecord = -1
 	cr.TrimLeadingSpace = true
@@ -185,7 +344,11 @@ func records(data []byte, delim rune) ([]record, error) {
 		if err != nil {
 			var pe *csv.ParseError
 			if errors.As(err, &pe) {
-				return nil, fileErr(fmt.Sprintf("not valid CSV at line %d: %v", pe.Line, pe.Err))
+				line := pe.StartLine
+				if line == 0 {
+					line = pe.Line
+				}
+				return nil, fileErr(fmt.Sprintf("not valid CSV at line %d: %v", line, pe.Err))
 			}
 			return nil, fmt.Errorf("reading CSV: %w", err)
 		}
@@ -232,6 +395,9 @@ var headerNames = map[string]string{
 	"role":          "role",
 }
 
+// secretWords are the prefixes of a word that name a credential column.
+var secretWords = []string{"pass", "pwd", "secret", "token"}
+
 // normal makes a header cell comparable: lower case, and each run of spaces,
 // hyphens or underscores becomes one underscore.
 func normal(s string) string {
@@ -251,17 +417,34 @@ func normal(s string) string {
 	return b.String()
 }
 
+// namesSecret reports whether a cell has a word that starts with one of the
+// secret prefixes. A cell that is a valid address is never a column name.
+func namesSecret(cell string) bool {
+	if _, err := user.ValidateEmail(cell); err == nil {
+		return false
+	}
+	for _, w := range strings.Split(normal(cell), "_") {
+		for _, p := range secretWords {
+			if strings.HasPrefix(w, p) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // layoutOf decides whether the first record is a header. A header is a first
 // record whose every non-blank cell is a known name, in any order. Without one,
-// the order is email, display name, optional role.
+// the order is email, display name, optional role. A first record naming a
+// credential refuses the file.
 func layoutOf(recs []record) (layout, error) {
 	if len(recs) == 0 {
 		return headerless(), nil
 	}
 	first := recs[0].cells
 	for _, c := range first {
-		if normal(c) == "password" {
-			return layout{}, fileErr("passwords are not imported; every account gets a generated password or none")
+		if namesSecret(c) {
+			return layout{}, fileErr("passwords are not imported; a column for a password, secret or token is refused, and every account gets a generated password or none")
 		}
 	}
 	for _, c := range first {
@@ -273,16 +456,16 @@ func layoutOf(recs []record) (layout, error) {
 		}
 	}
 	lay := layout{header: true, email: -1, name: -1, role: -1, maxCells: len(first)}
-	seen := map[string]bool{}
+	firstCell := map[string]string{}
 	for i, c := range first {
 		if c == "" {
 			continue
 		}
 		key := headerNames[normal(c)]
-		if seen[key] {
-			return layout{}, fileErr(fmt.Sprintf("column %q appears twice", c))
+		if prev, dup := firstCell[key]; dup {
+			return layout{}, fileErr(fmt.Sprintf("columns %q and %q are the same field", prev, c))
 		}
-		seen[key] = true
+		firstCell[key] = c
 		switch key {
 		case "email":
 			lay.email = i
@@ -302,10 +485,10 @@ func layoutOf(recs []record) (layout, error) {
 }
 
 // rowsOf checks each data record in order. A row that would be created claims
-// its address, and a later row with the same address (in any capitals) is
-// refused as a duplicate. A refused row claims nothing.
+// its address, and a later row with the same address is refused as a duplicate.
+// A refused row claims nothing.
 func rowsOf(body []record, lay layout, def user.Role, domains []string) []Row {
-	var rows []Row
+	rows := make([]Row, 0, len(body))
 	claimed := map[string]int{} // address -> line of the first row that would create it
 	for _, rec := range body {
 		row := check(rec, lay, def, domains)
@@ -321,35 +504,29 @@ func rowsOf(body []record, lay layout, def user.Role, domains []string) []Row {
 	return rows
 }
 
-// check applies the row rules in the order the import reports them: columns,
-// role, address, domain list, display name.
+// check applies the file's column layout to one record, then the row rules. A
+// cell over MaxCellBytes is checked first, whatever column it is in, so no
+// unbounded value is stored.
 func check(rec record, lay layout, def user.Role, domains []string) Row {
 	cells := rec.cells
-	row := Row{Line: rec.line, Email: cell(cells, lay.email), DisplayName: cell(cells, lay.name)}
+	emailCell, nameCell := cell(cells, lay.email), cell(cells, lay.name)
+	for _, c := range cells {
+		if len(c) > MaxCellBytes {
+			return refuse(Row{Line: rec.line, Email: clip(emailCell, storeRunes), DisplayName: clip(nameCell, storeRunes)},
+				ReasonFieldTooLong, fieldTooLongReason)
+		}
+	}
 	if len(cells) < lay.minCells || len(cells) > lay.maxCells {
-		return refuse(row, ReasonColumns, "expected email, display name and optionally role")
+		return refuse(Row{Line: rec.line, Email: emailCell, DisplayName: nameCell},
+			ReasonColumns, "expected email, display name and optionally role")
 	}
-	role, code, why := roleOf(cell(cells, lay.role), def)
-	if code != "" {
-		return refuse(row, code, why)
-	}
-	row.Role = role
-	addr, err := user.ValidateEmail(row.Email)
-	if err != nil {
-		return refuse(row, ReasonInvalidEmail, detail(err))
-	}
-	row.Email = addr
-	if !user.IsEmailDomainAllowed(addr, domains) {
-		return refuse(row, ReasonDomainNotAllowed, "the email domain is not on the list of allowed domains")
-	}
-	if code, why := checkName(row.DisplayName); code != "" {
-		return refuse(row, code, why)
-	}
-	row.Result = ResultCreated
+	row := ValidateRow(emailCell, nameCell, cell(cells, lay.role), def, domains)
+	row.Line = rec.line
 	return row
 }
 
-// roleOf resolves a trimmed role cell. A blank cell takes the default.
+// roleOf resolves a trimmed role cell. A blank cell takes the default. A refusal
+// never names the value.
 func roleOf(raw string, def user.Role) (user.Role, ReasonCode, string) {
 	switch strings.ToLower(raw) {
 	case "":
@@ -361,12 +538,11 @@ func roleOf(raw string, def user.Role) (user.Role, ReasonCode, string) {
 	case "admin", "administrator":
 		return "", ReasonRoleAdmin, "administrators are created one at a time"
 	}
-	return "", ReasonRoleUnknown, fmt.Sprintf("unknown role '%s' (use requester or staff)", raw)
+	return "", ReasonRoleUnknown, "unknown role (use requester or staff)"
 }
 
 // checkName applies the New user form's display-name rules, then the import's
-// length limit. A NUL or invalid UTF-8 never gets this far: plainText refuses
-// the whole file first, so ReasonDisplayNameInvalid is a second line of defence.
+// length limit.
 func checkName(name string) (ReasonCode, string) {
 	if name == "" {
 		return ReasonDisplayNameRequired, "display name is required"
@@ -378,6 +554,14 @@ func checkName(name string) (ReasonCode, string) {
 		return ReasonDisplayNameTooLong, fmt.Sprintf("display name is longer than %d characters", MaxDisplayNameRunes)
 	}
 	return "", ""
+}
+
+// invalidEmailReason quotes at most echoRunes of the address.
+func invalidEmailReason(email string) string {
+	if email == "" {
+		return "email is required"
+	}
+	return fmt.Sprintf("%q is not an email address", clip(email, echoRunes))
 }
 
 func refuse(r Row, code ReasonCode, why string) Row {
@@ -392,6 +576,24 @@ func cell(cells []string, i int) string {
 		return ""
 	}
 	return cells[i]
+}
+
+// clip keeps at most n runes of s, with control characters replaced, so a value
+// can be stored or quoted without carrying its bulk or its layout.
+func clip(s string, n int) string {
+	var b strings.Builder
+	count := 0
+	for _, r := range s {
+		if count == n {
+			break
+		}
+		if unicode.IsControl(r) {
+			r = '�'
+		}
+		b.WriteRune(r)
+		count++
+	}
+	return b.String()
 }
 
 // detail is a user validation message without its class prefix.
