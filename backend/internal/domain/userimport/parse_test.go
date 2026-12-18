@@ -193,7 +193,6 @@ func TestParse_FileRefused(t *testing.T) {
 		{"name spelt two ways", "email,name,display_name\n", `columns "name" and "display_name" are the same field`},
 		{"email spelt two ways", "email,e-mail,display_name\n", `columns "email" and "e-mail" are the same field`},
 		{"password column in the header", "email,display_name,password\na@example.com,Ann,x\n", "passwords are not imported"},
-		{"password cell on the first record", "a@example.com,Ann Lee,password\n", "passwords are not imported"},
 		{"more than 1,000 data rows", rowsFile(1001), "more than 1,000 rows"},
 		{"one byte over 256 KiB", strings.Repeat("\n", MaxFileBytes) + "x", "larger than 256 KiB"},
 	}
@@ -350,8 +349,7 @@ func TestParse_SecretColumns(t *testing.T) {
 		{"secret", "email,display_name,secret\n"},
 		{"token", "email,display_name,token\n"},
 		{"Api-Token", "email,display_name,Api-Token\n"},
-		{"headerless, third cell pwd", "a@example.com,Ann,pwd\n"},
-		{"headerless, third cell secret", "a@example.com,Ann,secret\n"},
+		{"header with a password cell and no address", "email,name,pwd\nAnn,pwd\n"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -361,6 +359,47 @@ func TestParse_SecretColumns(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestParse_HeaderlessFirstRowIsData: a first row with a valid address in it
+// is data, so its names are not checked as column headings. A display name
+// that happens to start with a secret word is a name, not a refusal.
+func TestParse_HeaderlessFirstRowIsData(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want []summary
+	}{
+		{"display name starting with pass", "a@example.com,Passion Pat,user\n", []summary{
+			created(1, "a@example.com", "Passion Pat", user.RoleUser),
+		}},
+		{"display name starting with token", "b@example.com,Tokenomics Ltd,staff\n", []summary{
+			created(1, "b@example.com", "Tokenomics Ltd", user.RoleStaff),
+		}},
+		{"headerless password in the third column is a role error", "a@example.com,Ann,pwd\n", []summary{
+			refused(1, "a@example.com", "Ann", "", ReasonRoleUnknown),
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseText(tc.in)
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if rows := summarise(got.Rows); !reflect.DeepEqual(rows, tc.want) {
+				t.Errorf("rows\n got %+v\nwant %+v", rows, tc.want)
+			}
+		})
+	}
+	t.Run("headerless password in the third column never appears in a Reason", func(t *testing.T) {
+		got, err := parseText("a@example.com,Ann,Hunter2!\n")
+		if err != nil {
+			t.Fatalf("Parse: %v", err)
+		}
+		if r := got.Rows[0]; r.Result != ResultError || strings.Contains(r.Reason, "Hunter2!") {
+			t.Errorf("row %+v: want an error row whose Reason holds no value", r)
+		}
+	})
 }
 
 // TestParse_SecretNeverEchoed: a password in the role column is refused with
@@ -454,8 +493,8 @@ func TestParse_FieldTooLong(t *testing.T) {
 			}
 		})
 	}
-	t.Run("a long cell in a column the header does not name is still refused", func(t *testing.T) {
-		got, err := parseText("email,display_name,role,notes\na@example.com,Ann,user," + strings.Repeat("n", 2000) + "\n")
+	t.Run("a long cell in an unnamed column is still refused", func(t *testing.T) {
+		got, err := parseText("email,display_name,role,\na@example.com,Ann,user," + strings.Repeat("n", 2000) + "\n")
 		if err != nil {
 			t.Fatalf("Parse: %v", err)
 		}
