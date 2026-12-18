@@ -344,6 +344,19 @@ const (
 	// credential. Turning it off revokes nothing: sessions, keys and OAuth clients
 	// stay valid for the REST API. Read by Service.MCPEnabled.
 	KeyMCPEnabled = "mcp_enabled" // bool
+
+	// Outgoing email (#872). The six configuration rows are written only by
+	// the SMTP route (WriterRoute), never by PATCH, because a save must also
+	// check the environment and the password rule (see smtp.go). The password
+	// is write-only and sealed at rest. The switch is a pause, not
+	// configuration: it works whatever the source, and no row means on.
+	KeySMTPHost     = "smtp_host"     // string, lowercased
+	KeySMTPPort     = "smtp_port"     // int, 1 to 65535, default 587
+	KeySMTPUser     = "smtp_user"     // string
+	KeySMTPFrom     = "smtp_from"     // string, mailbox
+	KeySMTPSecurity = "smtp_security" // auto | starttls | tls | none
+	KeySMTPPassword = "smtp_password" // string, write-only, sealed
+	KeySMTPEnabled  = "smtp_enabled"  // bool, absent reads as on
 )
 
 // Values of api_key_max_lifetime_years.
@@ -561,6 +574,7 @@ const (
 	WriterSession Writer = iota + 1 // a signed-in session
 	WriterStepUp                    // a session that proved itself in the last 15 minutes
 	WriterServer                    // nobody: the server writes it (readonly_setting)
+	WriterRoute                     // a dedicated route writes it, and PATCH refuses it
 )
 
 // Dump says what GET /admin/settings shows of a setting.
@@ -591,8 +605,9 @@ type SettingPolicy struct {
 // No setting is writable by a machine credential: the review of 1.3.0 found
 // nine keys a key could still change that decide who may reopen, what mail
 // staff get, what the sign-in page says and how tickets are numbered, and none
-// of them was ordinary configuration. A fourth Writer would be added the day
-// one is.
+// of them was ordinary configuration. WriterRoute is the fourth Writer: the
+// outgoing-mail rows, which only their own route may change, because a save
+// must check the environment and the password rule first.
 func settingPolicy() map[string]SettingPolicy {
 	session := SettingPolicy{Writer: WriterSession, Dump: DumpShown}
 	// Changing these decides who may sign in or how, what the instance will
@@ -607,6 +622,8 @@ func settingPolicy() map[string]SettingPolicy {
 	// Written by the server alone, and never shown (the settings page sends the
 	// dump back on save).
 	server := SettingPolicy{Writer: WriterServer, Dump: DumpHidden}
+	// Written by the outgoing-mail route alone, and never shown by the dump.
+	route := SettingPolicy{Writer: WriterRoute, Dump: DumpHidden}
 
 	return map[string]SettingPolicy{
 		KeySAMLEnabled: sessionOnly(stepUp), KeySAMLMetadataURL: sessionOnly(stepUp), KeySAMLMetadataXML: sessionOnly(stepUp),
@@ -663,6 +680,12 @@ func settingPolicy() map[string]SettingPolicy {
 		// where the program may be sent back to: the second is what stops an app
 		// that calls itself by a trusted name.
 		KeyMCPConnectionsEnabled: stepUp, KeyMCPConnectionRedirectHosts: stepUp,
+
+		// Outgoing email. The password is the one write-only secret of the
+		// set: the dump says only whether it is stored, to a session.
+		KeySMTPHost: route, KeySMTPPort: route, KeySMTPUser: route,
+		KeySMTPFrom: route, KeySMTPSecurity: route, KeySMTPEnabled: route,
+		KeySMTPPassword: sessionOnly(secret(WriterRoute)),
 	}
 }
 
@@ -698,17 +721,20 @@ func IsKnownKey(key string) bool {
 	return ok
 }
 
-// IsServerKeptKey reports whether the server writes key itself: it is a known
-// setting row that PATCH /admin/settings refuses and the settings dump omits,
-// because the page sends the dump back on save.
+// IsServerKeptKey reports whether the server writes key itself, or a dedicated
+// route does: it is a known setting row that PATCH /admin/settings refuses and
+// the settings dump omits, because the page sends the dump back on save. The
+// route's own refusal code (route_setting) is the handler's to give; until it
+// does, PATCH answers these keys readonly_setting.
 func IsServerKeptKey(key string) bool {
 	p, ok := Policy(key)
-	return ok && p.Writer == WriterServer
+	return ok && (p.Writer == WriterServer || p.Writer == WriterRoute)
 }
 
-// ServerKeptKeys lists, sorted, the settings only the server writes.
+// ServerKeptKeys lists, sorted, the settings the server writes or a dedicated
+// route writes, and that PATCH therefore refuses.
 func ServerKeptKeys() []string {
-	return keysWhere(func(p SettingPolicy) bool { return p.Writer == WriterServer })
+	return keysWhere(func(p SettingPolicy) bool { return p.Writer == WriterServer || p.Writer == WriterRoute })
 }
 
 // StepUpKeys lists, sorted, the settings a session may change only after

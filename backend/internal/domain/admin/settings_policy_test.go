@@ -54,7 +54,7 @@ func TestSettingPolicy_EveryKeyConstantIsARow(t *testing.T) {
 	for v, name := range keyConstants(t) {
 		p, ok := admin.Policy(v)
 		require.True(t, ok, "%s (%q) is a setting key with no row in settingPolicy: add one line there", name, v)
-		require.Contains(t, []admin.Writer{admin.WriterSession, admin.WriterStepUp, admin.WriterServer}, p.Writer, "%s has no writer", name)
+		require.Contains(t, []admin.Writer{admin.WriterSession, admin.WriterStepUp, admin.WriterServer, admin.WriterRoute}, p.Writer, "%s has no writer", name)
 		require.Contains(t, []admin.Dump{admin.DumpShown, admin.DumpFlag, admin.DumpHidden}, p.Dump, "%s has no dump rule", name)
 	}
 	for _, k := range admin.KnownKeys() {
@@ -136,12 +136,18 @@ func TestSettingPolicy_TheDecisions(t *testing.T) {
 	slices.Sort(stepUp)
 	require.Equal(t, stepUp, admin.StepUpKeys())
 
-	server := []string{admin.KeyPasswordRehashStartedAt, admin.KeyUpdateCheckResult, admin.KeySiteLogoURL}
+	// The server writes three; the outgoing-mail route writes the six SMTP rows
+	// and the switch (WriterRoute), and PATCH refuses all ten.
+	server := []string{
+		admin.KeyPasswordRehashStartedAt, admin.KeyUpdateCheckResult, admin.KeySiteLogoURL,
+		admin.KeySMTPHost, admin.KeySMTPPort, admin.KeySMTPUser, admin.KeySMTPFrom, admin.KeySMTPSecurity,
+		admin.KeySMTPPassword, admin.KeySMTPEnabled,
+	}
 	slices.Sort(server)
 	require.Equal(t, server, admin.ServerKeptKeys())
 
 	secrets := []string{
-		admin.KeyOIDCClientSecret, admin.KeySAMLKeyPEM,
+		admin.KeyOIDCClientSecret, admin.KeySAMLKeyPEM, admin.KeySMTPPassword,
 		admin.KeyAttachmentReputationVirusTotalKey,
 		admin.KeyAttachmentReputationMetaDefenderKey, admin.KeyAttachmentReputationPolySwarmKey,
 	}
@@ -187,10 +193,15 @@ func TestSettingPolicy_TheDecisions(t *testing.T) {
 		require.Equal(t, admin.WriterSession, p.Writer, k)
 	}
 
-	// What the server writes is never shown; nothing else is hidden.
+	// What the server or a route writes is never shown; nothing else is hidden,
+	// except the write-only password, which the dump shows as a flag.
 	for _, k := range admin.KnownKeys() {
 		p, _ := admin.Policy(k)
-		require.Equal(t, p.Writer == admin.WriterServer, p.Dump == admin.DumpHidden, k)
+		if k == admin.KeySMTPPassword {
+			continue // written by the route, shown to a session as a flag
+		}
+		kept := p.Writer == admin.WriterServer || p.Writer == admin.WriterRoute
+		require.Equal(t, kept, p.Dump == admin.DumpHidden, k)
 	}
 
 	// The nine keys a key could change before 1.3.0 are session writes now,
@@ -253,12 +264,13 @@ func TestUpdateCheckKeys(t *testing.T) {
 // The SSO configuration is read in a session only, and the rule is the prefix:
 // every saml_* and oidc_* setting carries SessionRead, and nothing else does. A
 // new SSO key without the flag would be shown to a key by the settings dump, and
-// nothing else would say so.
+// nothing else would say so. The one other is the outgoing-mail password: a key
+// is not told whether a mail password is set (#872).
 func TestSettingPolicy_SSOKeysAreSessionReadOnly(t *testing.T) {
 	for _, k := range admin.KnownKeys() {
 		p, _ := admin.Policy(k)
-		sso := strings.HasPrefix(k, "saml_") || strings.HasPrefix(k, "oidc_")
+		sso := strings.HasPrefix(k, "saml_") || strings.HasPrefix(k, "oidc_") || k == admin.KeySMTPPassword
 		require.Equal(t, sso, p.SessionRead,
-			"%s: SessionRead must be %v (the saml_* and oidc_* settings are read in a session only)", k, sso)
+			"%s: SessionRead must be %v (the SSO settings and the SMTP password are read in a session only)", k, sso)
 	}
 }
