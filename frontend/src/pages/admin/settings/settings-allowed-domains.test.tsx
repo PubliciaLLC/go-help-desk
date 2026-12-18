@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
@@ -64,7 +64,8 @@ function renderPage() {
 const heading = () => screen.findByRole('heading', { level: 2, name: 'Allowed email domains' })
 const section = async () => (await heading()).parentElement!
 const box = async () => within(await section()).getByRole('textbox') as HTMLTextAreaElement
-const saveButton = () => screen.getByRole('button', { name: /save changes/i })
+// The OIDC form has its own Save changes; the page's bar is the last one in the page.
+const saveButton = () => screen.getAllByRole('button', { name: /save changes/i }).at(-1)!
 
 describe.each(SIGNUP_STATES)('Allowed email domains with self-service sign-up %s', (_name, signup) => {
   beforeEach(() => {
@@ -77,7 +78,7 @@ describe.each(SIGNUP_STATES)('Allowed email domains with self-service sign-up %s
     await heading()
     expect((await box()).value).toBe('a.com\nb.com')
     const text = (await section()).textContent ?? ''
-    expect(text).toContain('who may register when self-service sign-up is on')
+    expect(text).toContain('Who may register when self-service sign-up is on')
     expect(text).toContain('who may sign in through SAML or OIDC')
     expect(text).toContain('One domain per line')
     expect(text).toContain('Leave it empty to allow any address')
