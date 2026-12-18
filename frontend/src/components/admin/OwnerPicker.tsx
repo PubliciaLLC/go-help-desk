@@ -2,27 +2,35 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { listUsersPage } from '@/api/admin'
 import { Input } from '@/components/ui/input'
+import { useAuthStore } from '@/store/auth'
 import type { AdminUser } from '@/api/types'
-
-// Why a matching account cannot own a key issued from here, or null when it
-// can. The server enforces the same rules (DESIGN: "An administrator can issue a
-// key for a staff member, or for themselves"); this only says so before the
-// request. A disabled account's keys are refused on every request.
-function reasonIneligible(u: AdminUser): string | null {
-  if (u.service_account) return 'Service account'
-  if (u.disabled) return 'Disabled'
-  if (u.role === 'admin') return 'Administrator: a key can be issued only for a staff member or yourself'
-  if (u.role !== 'staff') return 'Requester'
-  return null
-}
 
 const MIN_QUERY = 2
 const PAUSE_MS = 250
+const ADMINS_SHOWN = 10
+
+// Why a listed account cannot own a key issued from here, or null when it can.
+// Only staff are choosable. Administrators are listed greyed, so the person
+// typing sees why they are not offered. Requesters and service accounts are
+// never listed: the server refuses them as owners. The server enforces the same
+// rules (DESIGN: "An administrator can issue a key for a staff member, or for
+// themselves").
+function reasonIneligible(u: AdminUser, selfId: string | undefined): string | null {
+  if (selfId && u.id === selfId) return 'This is you: leave the box empty for your own key'
+  if (u.role === 'admin') return 'Administrator: a key can be issued only for a staff member or yourself'
+  if (u.disabled) return 'Disabled'
+  return null
+}
+
+// Only staff and administrators are ever shown, whatever the server answered.
+function listable(u: AdminUser): boolean {
+  return !u.service_account && (u.role === 'staff' || u.role === 'admin')
+}
 
 // Pick the account a key is issued for (#450). Searched rather than listed: a
 // help desk can have thousands of requesters, and the user list is paged.
-// The search lists every matching account, and the ones that cannot be chosen
-// are greyed with the reason (#868), so nobody has to guess why a name is gone.
+// Two searches run for the text: staff (choosable) and administrators (greyed,
+// with the reason, #868). Each is one page; a cut page says how many there are.
 export function OwnerPicker({
   value,
   onChange,
@@ -34,12 +42,16 @@ export function OwnerPicker({
 }) {
   const uid = useId()
   const listId = `${uid}-owners`
+  const selfId = useAuthStore((s) => s.user?.id)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const changeRef = useRef<HTMLButtonElement>(null)
   const [text, setText] = useState('')
   const [q, setQ] = useState('')
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState<number | null>(null)
-  const changeRef = useRef<HTMLButtonElement>(null)
-  const justChosen = useRef(false)
+  // Where focus goes once the value changes: to Change after a choice, to the
+  // box after Change (its button and the box are different elements).
+  const focusNext = useRef<'change' | 'input' | null>(null)
 
   // Waits for a pause in typing so each keystroke is not a request.
   useEffect(() => {
@@ -47,21 +59,25 @@ export function OwnerPicker({
     return () => clearTimeout(t)
   }, [text])
 
-  // Once chosen the search box goes; focus moves to Change so it is not lost.
   useEffect(() => {
-    if (value && justChosen.current) {
-      justChosen.current = false
-      changeRef.current?.focus()
-    }
+    if (focusNext.current === 'change') changeRef.current?.focus()
+    if (focusNext.current === 'input') inputRef.current?.focus()
+    focusNext.current = null
   }, [value])
 
-  const typed = text.trim()
-  const long = typed.length >= MIN_QUERY
-  const debouncing = typed !== q
-  const { data, isFetching, isError } = useQuery({
-    queryKey: ['admin', 'users', 'issue-for', q],
-    queryFn: () => listUsersPage(1, { q }),
-    enabled: q.length >= MIN_QUERY && value === null,
+  // Not refetched on window focus: a refetch would announce Searching again.
+  const enabled = q.length >= MIN_QUERY && value === null
+  const staffQ = useQuery({
+    queryKey: ['admin', 'users', 'issue-for', 'staff', q],
+    queryFn: () => listUsersPage(1, { q, role: 'staff', serviceAccount: false }),
+    enabled,
+    refetchOnWindowFocus: false,
+  })
+  const adminQ = useQuery({
+    queryKey: ['admin', 'users', 'issue-for', 'admin', q],
+    queryFn: () => listUsersPage(1, { q, role: 'admin', serviceAccount: false, perPage: ADMINS_SHOWN }),
+    enabled,
+    refetchOnWindowFocus: false,
   })
 
   if (value) {
@@ -73,7 +89,7 @@ export function OwnerPicker({
           ref={changeRef}
           type="button"
           className="text-xs text-link hover:underline"
-          onClick={() => { onChange(null); setText('') }}
+          onClick={() => { focusNext.current = 'input'; onChange(null); setText('') }}
         >
           Change
         </button>
@@ -81,18 +97,47 @@ export function OwnerPicker({
     )
   }
 
-  const searching = open && long && (debouncing || isFetching)
-  // Only answers for what is typed now: a stale answer under a new query is not shown.
-  const settled = open && long && !debouncing && !isFetching
-  const rows = settled ? (data?.users ?? []) : []
-  const choosable = rows.filter((u) => reasonIneligible(u) === null)
-  const activeIdx = active !== null && active < choosable.length ? active : null
-  const listOpen = rows.length > 0
+  const typed = text.trim()
+  const long = typed.length >= MIN_QUERY
+  const debouncing = typed !== q
+  const busy = staffQ.isFetching || adminQ.isFetching
+  const searching = open && long && (debouncing || busy)
+  const settled = open && long && !debouncing && !busy
+
+  // A failed search with an answer cached keeps that answer; the error is then
+  // not news, so it is not shown alongside the rows.
+  const staffFailed = staffQ.isError && !staffQ.data
+  const adminFailed = adminQ.isError && !adminQ.data
+  const staffRows = (staffQ.data?.users ?? []).filter(listable)
+  const staffIds = new Set(staffRows.map((u) => u.id))
+  const adminRows = (adminQ.data?.users ?? []).filter((u) => listable(u) && !staffIds.has(u.id))
+  const shown = settled
+    ? [
+        ...staffRows.filter((u) => reasonIneligible(u, selfId) === null),
+        ...staffRows.filter((u) => reasonIneligible(u, selfId) !== null),
+        ...adminRows,
+      ]
+    : []
+  const choosable = shown.filter((u) => reasonIneligible(u, selfId) === null)
+  const activeIdx = active !== null && active >= 0 && active < choosable.length ? active : null
+  const activeRow = activeIdx === null ? null : shown.indexOf(choosable[activeIdx])
+  const listOpen = shown.length > 0
   const optionId = (i: number) => `${listId}-${i}`
-  const activeRow = activeIdx === null ? null : rows.indexOf(choosable[activeIdx])
+
+  // A list that was cut says so: the staff query first, then the administrators.
+  const staffTotal = staffQ.data?.total ?? 0
+  const adminTotal = adminQ.data?.total ?? 0
+  const adminCount = adminQ.data?.users.length ?? 0
+  const cut = !settled
+    ? null
+    : staffQ.data && staffTotal > (staffQ.data.users.length)
+      ? { n: staffQ.data.users.length, m: staffTotal }
+      : adminQ.data && adminTotal > adminCount
+        ? { n: adminCount, m: adminTotal }
+        : null
 
   function choose(u: AdminUser) {
-    justChosen.current = true
+    focusNext.current = 'change'
     setText('')
     setActive(null)
     setOpen(false)
@@ -100,24 +145,44 @@ export function OwnerPicker({
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
-    if (e.key === 'Escape') {
-      if (open) {
+    // An IME composition uses the arrows and Enter for its own candidates.
+    if (e.nativeEvent.isComposing) return
+    const n = choosable.length
+    switch (e.key) {
+      case 'Escape':
         e.preventDefault()
-        setOpen(false)
-        setActive(null)
-      }
-      return
-    }
-    if (!listOpen) return
-    if (e.key === 'ArrowDown') {
-      e.preventDefault()
-      setActive(activeIdx === null ? 0 : Math.min(activeIdx + 1, choosable.length - 1))
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault()
-      setActive(activeIdx === null ? choosable.length - 1 : Math.max(activeIdx - 1, 0))
-    } else if (e.key === 'Enter' && activeIdx !== null) {
-      e.preventDefault()
-      choose(choosable[activeIdx])
+        if (open) {
+          setOpen(false)
+          setActive(null)
+        } else {
+          setText('')
+        }
+        return
+      case 'ArrowDown':
+        e.preventDefault()
+        if (!open) {
+          if (long) setOpen(true)
+          return
+        }
+        if (n > 0) setActive(activeIdx === null ? 0 : Math.min(activeIdx + 1, n - 1))
+        return
+      case 'ArrowUp':
+        e.preventDefault()
+        if (!open) {
+          if (long) setOpen(true)
+          return
+        }
+        if (n > 0) setActive(activeIdx === null ? n - 1 : Math.max(activeIdx - 1, 0))
+        return
+      case 'Home':
+        if (listOpen && n > 0) { e.preventDefault(); setActive(0) }
+        return
+      case 'End':
+        if (listOpen && n > 0) { e.preventDefault(); setActive(n - 1) }
+        return
+      case 'Enter':
+        if (listOpen && activeIdx !== null) { e.preventDefault(); choose(choosable[activeIdx]) }
+        return
     }
   }
 
@@ -125,10 +190,12 @@ export function OwnerPicker({
     ? ''
     : searching
       ? 'Searching'
-      : isError && settled
-        ? 'Search failed'
-        : listOpen
-          ? `${rows.length} ${rows.length === 1 ? 'match' : 'matches'}`
+      : shown.length > 0
+        ? cut
+          ? `${cut.n} of ${cut.m} matches`
+          : `${shown.length} ${shown.length === 1 ? 'match' : 'matches'}`
+        : settled && staffFailed
+          ? 'Search failed'
           : settled
             ? 'No matches'
             : ''
@@ -143,6 +210,7 @@ export function OwnerPicker({
         <span className="font-medium">Issue for</span>
         <span className="ml-2 text-xs text-fg-faint">optional — search by name or email; leave empty to make a key for yourself</span>
         <Input
+          ref={inputRef}
           role="combobox"
           aria-expanded={listOpen}
           aria-controls={listOpen ? listId : undefined}
@@ -159,13 +227,18 @@ export function OwnerPicker({
       </label>
 
       {searching && <p className="text-sm text-fg-faint">Searching...</p>}
-      {settled && !isError && rows.length === 0 && (
+      {settled && staffFailed && (
+        <p className="text-sm text-danger-fg">Search failed. Type again to retry.</p>
+      )}
+      {settled && !staffFailed && staffRows.length === 0 && (
         <div className="max-w-xs text-sm text-fg-faint">
           <p>No staff account matches &quot;{q}&quot;.</p>
-          <p className="text-xs">Administrators, requesters and service accounts cannot own a key issued from here; leave the box empty for a key of your own.</p>
+          <p className="text-xs">{NOBODY_REASON}</p>
         </div>
       )}
-      {settled && isError && <p className="text-sm text-danger-fg">The search failed. Type again to retry.</p>}
+      {settled && adminFailed && (
+        <p className="text-xs text-fg-faint">Administrators could not be searched.</p>
+      )}
 
       {listOpen && (
         <ul
@@ -176,8 +249,8 @@ export function OwnerPicker({
           onMouseDown={(e) => e.preventDefault()}
           className="max-w-xs divide-y rounded border bg-card text-sm"
         >
-          {rows.map((u, i) => {
-            const why = reasonIneligible(u)
+          {shown.map((u, i) => {
+            const why = reasonIneligible(u, selfId)
             const ci = why === null ? choosable.indexOf(u) : -1
             const isActive = ci !== -1 && ci === activeIdx
             return (
@@ -202,8 +275,14 @@ export function OwnerPicker({
           })}
         </ul>
       )}
+      {settled && cut && (
+        <p className="text-xs text-fg-faint">Showing the first {cut.n} of {cut.m}. Keep typing to narrow the search.</p>
+      )}
 
       <div role="status" aria-live="polite" className="sr-only">{liveText}</div>
     </div>
   )
 }
+
+const NOBODY_REASON =
+  'Only staff members can have a key issued for them here. Administrators can make their own key, and requesters and service accounts cannot have keys.'
