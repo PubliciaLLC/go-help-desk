@@ -88,6 +88,7 @@
       <li><a href="#tickets-tags">Tags</a></li>
       <li><a href="#tickets-assignment">Assignment</a></li>
       <li><a href="#tickets-priority">Changing priority</a></li>
+      <li><a href="#tickets-requester">Changing the requester</a></li>
       <li><a href="#tickets-follow">Following a ticket</a></li>
       <li><a href="#tickets-staff-email">Email to staff</a></li>
       <li><a href="#tickets-reopen">Reopened tickets</a></li>
@@ -138,7 +139,7 @@
 <ul>
   <li><strong>Me</strong> (the default): the ticket is yours.</li>
   <li><strong>Another user</strong>: type at least two characters of a name or address and pick from the matches (at most ten). Disabled accounts, deleted accounts and the service accounts of OAuth clients are not offered.</li>
-  <li><strong>Email address</strong>: for someone with no account. A <strong>name is required</strong> with every address, whether or not it has an account, and a phone number is optional. The ticket is filed like a guest ticket, and the person is emailed the link to read and reply. This is refused unless the guest position is <em>Guest submission</em> (it is refused in <em>Off</em> and in <em>Copy recipients only</em>), because the link would not open. If the address belongs to an account, the ticket is filed for that account instead (the name is ignored). The address of a disabled account is treated as an address with no account: the ticket is filed like a guest ticket and the address is emailed a guest link.</li>
+  <li><strong>Email address</strong>: for someone with no account. A <strong>name is required</strong> with every address, whether or not it has an account, and a phone number is optional. The ticket is filed like a guest ticket, and the person is emailed the link to read and reply. While email is on, this is refused unless the guest position is <em>Guest submission</em> (it is refused in <em>Off</em> and in <em>Copy recipients only</em>), because the link would not open. While email is off the guest position is not read: no link is mailed anyway, so the ticket is filed as a guest ticket and the response carries a <code>no_link_sent</code> warning. The person can reach it only once email is on and guest submission is on. If the address belongs to an account, the ticket is filed for that account instead (the name is ignored). The address of a disabled account is treated as an address with no account: the ticket is filed like a guest ticket and the address is emailed a guest link.</li>
 </ul>
 
 <img src="../screenshots/34-staff-new-ticket-on-behalf.png" width="2880" height="2304" alt="The New ticket page as a staff member sees it when filing for someone else: Requester set to Another user (Casey Nguyen), a How did this reach you? choice with Phone call selected, then subject, a description editor, category, type, priority, copy recipients and attachments" loading="lazy" style="width:100%;height:auto;border:1px solid var(--border);border-radius:8px;" />
@@ -149,13 +150,13 @@
   <li><strong>A staff member can use a typed address 40 times an hour.</strong> After that the request is refused with <code>429</code> and a <code>Retry-After</code> header, and nothing is filed. It caps how many strangers get mail and how fast anyone can learn which addresses have accounts. Every typed address that passes validation counts, whether or not it has an account, and a count, once taken, is not given back; a request refused for a missing field does not count, and neither does picking a user from the list. The count is per staff member, is kept in the database (a restart does not clear it, and every server instance shares it), and is not configurable.</li>
   <li><strong>How did this reach you?</strong> When you file for someone else, the form asks whether the ticket came by <em>Web</em> (the default) or <em>Phone call</em>. It is not shown when you file for yourself. See <a href="#tickets-source">How a ticket arrived</a>.</li>
   <li>Requesters cannot file for anyone else; a requester who tries is refused with <code>403</code>.</li>
-  <li>Staff and administrators see a <em>Requester</em> line (name and email) on every ticket page. Requesters never see it.</li>
+  <li>Staff and administrators see a <em>Requester</em> line (name and email) on every ticket page. Requesters never see it. Beside it is a <em>Change</em> button (see <a href="#tickets-requester">Changing the requester</a>).</li>
 </ul>
 
 <h3 id="tickets-source">How a ticket arrived</h3>
 <p>Every ticket records how it arrived, and staff and administrators see it next to the opened date on the ticket page: <em>via web</em>, <em>via API</em>, <em>via MCP</em>, <em>via guest form</em> or <em>via phone</em>. The server works it out from the way the ticket came in; nobody types it. The one exception is <em>Phone call</em>, which staff pick when they file a ticket for someone else.</p>
 
-<img src="../screenshots/35-ticket-via-phone.png" alt="The top of a ticket page: the tracking number, the opened date and the words via phone, the subject, the requester Casey Nguyen with an email address, and New and medium badges" width="1106" height="276" loading="lazy" style="width:100%;height:auto;max-width:553px;border:1px solid var(--border);border-radius:8px;" />
+<img src="../screenshots/35-ticket-via-phone.png" alt="The top of a ticket page: the tracking number, the opened date and the words via phone, the subject, the requester Casey Nguyen with an email address and a Change button, and New and medium badges" width="1106" height="292" loading="lazy" style="width:100%;height:auto;max-width:553px;border:1px solid var(--border);border-radius:8px;" />
 <p style="margin:0.4rem 0 1.25rem;font-size:0.85rem;color:var(--muted);">A ticket filed as a phone call shows via phone beside its opened date.</p>
 <ul>
   <li>A follow-up records how the follow-up itself was made, not how the original arrived. A follow-up made in the web app of a phone ticket is <em>via web</em>.</li>
@@ -500,6 +501,22 @@
   <li><strong>Not on a Resolved or Closed ticket.</strong> The drop-down is greyed out with the note <em>Priority cannot be changed on a resolved or closed ticket.</em> The server refuses it too, with <code>409 ticket_closed</code>, so nothing changes.</li>
   <li><strong>It is recorded.</strong> The change shows in the ticket's Activity feed as a priority change.</li>
   <li>If the server refuses a change for any other reason, the message is shown under the drop-down and the old priority stays.</li>
+</ul>
+
+
+<h2 id="tickets-requester">Changing the requester <span class="badge-new">New in 1.3.0</span></h2>
+
+<p>Staff and administrators can change who a ticket is for, in any status, Resolved and Closed included. On the ticket page, the <em>Requester</em> line has a <em>Change</em> button. It opens a <em>Change requester</em> dialog with the same <em>Requester</em> choice as the New ticket page: <em>Me</em>, <em>Another user</em> (search by name or address and pick from the matches) or <em>Email address</em>. <em>Change requester</em> makes the change and <em>Cancel</em> leaves the ticket as it was. Any staff member or administrator who can see the ticket may do it; a requester or a copy recipient is refused with <code>403</code>.</p>
+
+<img src="../screenshots/67-ticket-change-requester.png" width="960" height="808" alt="The Change requester dialog on a ticket: the Requester choice with Another user chosen and Casey Nguyen picked as the new requester, the notice that nobody is emailed and the current requester loses access, and the Cancel and Change requester buttons" loading="lazy" style="width:100%;height:auto;max-width:480px;border:1px solid var(--border);border-radius:8px;" />
+<p style="margin:0.4rem 0 1.25rem;font-size:0.85rem;color:var(--muted);">The Change requester dialog, with Another user chosen and a new requester picked.</p>
+<ul>
+  <li><strong>Nobody is emailed</strong>, the old requester and the new one alike, and no webhook event is raised. The change does not reopen the ticket or touch its status or its history.</li>
+  <li><strong>To tell the new requester, post a public reply with <em>Notify customer</em> on.</strong> The dialog says so.</li>
+  <li><strong>The old requester loses access</strong> to the ticket from their next request, and the new requester sees the whole ticket, earlier replies included. If the old requester was a guest and the new one is a different address, every guest link the ticket had stops working at once, on a Closed ticket too. A copy recipient who becomes the requester is removed from the copies.</li>
+  <li><strong>An address that belongs to an account</strong> moves the ticket to that account, as it does when filing. A typed address uses one of the <a href="#tickets-on-behalf">40 an hour</a>; picking a user from the list uses none. A change to the person who is already the requester writes nothing.</li>
+  <li><strong>If you were the requester yourself</strong> and <em>Limit staff to their group scope</em> is on, you may be able to see the ticket only because you reported it. After you move it you can no longer open it, and the page says <em>The requester was changed. You can no longer open this ticket.</em></li>
+  <li><strong>It is audited</strong> as <em>Requester changed</em>, in the same step as the change. The same change is available to scripts: see <a href="api.html#api-change-requester">Changing a ticket's requester</a> in the API guide.</li>
 </ul>
 
 
