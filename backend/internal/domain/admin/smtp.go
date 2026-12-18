@@ -27,16 +27,31 @@ import (
 // marker in every form Go offers, so a configuration that is formatted, logged
 // or put in an error cannot leak it. Reveal is the one way out, and only the
 // sender and the sealing store call it.
-type SMTPSecret struct{ value string }
+//
+// The password sits behind a function, not a string field. fmt and reflection
+// print a function only as an address, even through unexported fields, where a
+// string field would be printed in clear. Two secrets are never DeepEqual, which
+// is why the tests compare revealed values.
+type SMTPSecret struct{ get func() string }
 
-// NewSMTPSecret wraps a password.
-func NewSMTPSecret(v string) SMTPSecret { return SMTPSecret{value: v} }
+// NewSMTPSecret wraps a password. The empty string is the zero secret.
+func NewSMTPSecret(v string) SMTPSecret {
+	if v == "" {
+		return SMTPSecret{}
+	}
+	return SMTPSecret{get: func() string { return v }}
+}
 
 // Reveal returns the password. Only the sender and the sealing store may call it.
-func (s SMTPSecret) Reveal() string { return s.value }
+func (s SMTPSecret) Reveal() string {
+	if s.get == nil {
+		return ""
+	}
+	return s.get()
+}
 
 // IsSet reports whether there is a password at all.
-func (s SMTPSecret) IsSet() bool { return s.value != "" }
+func (s SMTPSecret) IsSet() bool { return s.get != nil }
 
 const redacted = "[redacted]"
 
@@ -288,7 +303,7 @@ func checkSMTPHost(h string) (netip.Addr, bool, error) {
 	}
 	labels := strings.Split(h, ".")
 	for _, label := range labels {
-		if !validLabel(label) {
+		if !hostLabel(label) {
 			return netip.Addr{}, false, fieldErr("host", bad, badMsg)
 		}
 	}
@@ -298,13 +313,40 @@ func checkSMTPHost(h string) (netip.Addr, bool, error) {
 	return netip.Addr{}, false, nil
 }
 
-// numericSpelling: a last label that is all digits, or hex with a 0x prefix.
+// numericSpelling: a last label that is all digits, or 0x followed only by hex
+// digits (0x7f, 0xa9fea9fe). "0xmail" is a name and is not refused.
 func numericSpelling(l string) bool {
 	if len(l) >= 2 && (l[:2] == "0x" || l[:2] == "0X") {
-		return true
+		rest := l[2:]
+		hex := true
+		for i := 0; i < len(rest); i++ {
+			c := rest[i]
+			if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+				hex = false
+			}
+		}
+		if hex {
+			return true
+		}
 	}
 	for i := 0; i < len(l); i++ {
 		if l[i] < '0' || l[i] > '9' {
+			return false
+		}
+	}
+	return len(l) > 0
+}
+
+// hostLabel is a label of a server name: letters, digits, hyphens, and an
+// underscore inside the label, which docker-compose service names use
+// (mail_relay). A label never starts or ends with a hyphen or an underscore.
+func hostLabel(l string) bool {
+	if len(l) < 1 || len(l) > 63 || l[0] == '-' || l[0] == '_' || l[len(l)-1] == '-' || l[len(l)-1] == '_' {
+		return false
+	}
+	for i := 0; i < len(l); i++ {
+		c := l[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
 			return false
 		}
 	}
@@ -312,7 +354,7 @@ func numericSpelling(l string) bool {
 }
 
 // validLabel: 1 to 63 letters, digits or hyphens, not starting or ending with a
-// hyphen.
+// hyphen. The sender's domain uses this stricter form.
 func validLabel(l string) bool {
 	if len(l) < 1 || len(l) > 63 || l[0] == '-' || l[len(l)-1] == '-' {
 		return false
@@ -341,16 +383,19 @@ func CanonicalSMTPFrom(f string) (string, error) {
 	if f == "" || strings.ContainsAny(f, "\r\n") {
 		return bad()
 	}
-	for _, r := range f {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r) {
-			return bad()
-		}
+	if hasBadRunes(f) {
+		return bad()
 	}
 	if hasUnquotedSpecials(f) {
 		return bad()
 	}
 	a, err := mail.ParseAddress(f)
 	if err != nil || len(a.Address) > 254 || utf8.RuneCountInString(a.Name) > maxDisplayName {
+		return bad()
+	}
+	// The name is checked after RFC 2047 decoding: an encoded word can carry a
+	// control or bidi character that the raw input does not show.
+	if hasBadRunes(a.Name) {
 		return bad()
 	}
 	if !plainLocalPart(a.Address) || !validDomain(a.Address) {
@@ -360,6 +405,17 @@ func CanonicalSMTPFrom(f string) (string, error) {
 		return a.Address, nil
 	}
 	return a.String(), nil
+}
+
+// hasBadRunes reports control, format and line-separator characters: what a
+// header could be made to misread.
+func hasBadRunes(s string) bool {
+	for _, r := range s {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r) {
+			return true
+		}
+	}
+	return false
 }
 
 // hasUnquotedSpecials reports comment, group and domain-literal characters that
@@ -430,17 +486,17 @@ func privateSMTPPeer(a netip.Addr) bool {
 
 // smtpRefusedPrefixes are address ranges no SMTP server lives in and the dial
 // guard never dials: link-local (which holds the metadata addresses), this
-// network, and site-local. Each embedded-IPv4 form of the link-local range is
-// also listed, so a NAT64 or 6to4 spelling of the metadata address is refused.
+// network, site-local, and Teredo, whose embedded addresses are obfuscated.
+// The 6to4 range is listed for the link-local addresses it embeds.
 var smtpRefusedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
 	netip.MustParsePrefix("fec0::/10"),
-	netip.MustParsePrefix("2002:a9fe::/32"),      // 6to4 of 169.254.0.0/16
-	netip.MustParsePrefix("64:ff9b::a9fe:0/112"), // NAT64 of 169.254.0.0/16
+	netip.MustParsePrefix("2001::/32"),      // Teredo
+	netip.MustParsePrefix("2002:a9fe::/32"), // 6to4 of 169.254.0.0/16
+	netip.MustParsePrefix("64:ff9b:1::/48"), // NAT64 local-use: no embedded address to judge
 }
 
-// smtpRefusedAddrs are single addresses of cloud metadata services, and the
-// IPv4-compatible form of the AWS and Azure ones.
+// smtpRefusedAddrs are single addresses of cloud metadata services.
 var smtpRefusedAddrs = []netip.Addr{
 	netip.MustParseAddr("255.255.255.255"),
 	netip.MustParseAddr("100.100.100.200"), // Alibaba
@@ -448,15 +504,22 @@ var smtpRefusedAddrs = []netip.Addr{
 	netip.MustParseAddr("fd20:ce::254"),    // GCP IPv6
 	netip.MustParseAddr("168.63.129.16"),   // Azure WireServer
 	netip.MustParseAddr("192.0.0.192"),     // OCI
-	netip.MustParseAddr("64:ff9b::a9fe:a9fe"),
-	netip.MustParseAddr("::169.254.169.254"), // IPv4-compatible
 }
 
+var (
+	nat64Prefix      = netip.MustParsePrefix("64:ff9b::/96")
+	ipv4CompatPrefix = netip.MustParsePrefix("::/96")
+	ipv6Loopback     = netip.MustParseAddr("::1")
+	ipv6Unspecified  = netip.MustParseAddr("::")
+)
+
 // SMTPAddressRefused reports the addresses no SMTP server lives on, and which
-// are never dialled, whatever the configuration says: link-local, unspecified,
-// multicast, broadcast, this-network, site-local, and the cloud metadata
-// addresses in every spelling listed above. A v4-mapped IPv6 address is judged
-// as its IPv4 address. The dial guard (notify) reads this too.
+// are never dialled, whatever the configuration says. It covers link-local,
+// unspecified, multicast, broadcast, this-network, site-local, Teredo, the cloud
+// metadata addresses, and any address that embeds one of those as IPv4: the
+// NAT64 well-known prefix (64:ff9b::/96) and the IPv4-compatible prefix (::/96)
+// are judged by the embedded IPv4 address, recursively. A v4-mapped IPv6 address
+// is judged as its IPv4 address. The dial guard (notify) reads this too.
 func SMTPAddressRefused(a netip.Addr) bool {
 	a = a.Unmap()
 	switch {
@@ -473,11 +536,18 @@ func SMTPAddressRefused(a netip.Addr) bool {
 			return true
 		}
 	}
+	if nat64Prefix.Contains(a) || (ipv4CompatPrefix.Contains(a) && a != ipv6Loopback && a != ipv6Unspecified) {
+		b := a.As16()
+		return SMTPAddressRefused(netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}))
+	}
 	return false
 }
 
 // asciiLower lowercases ASCII letters and nothing else. Rule P compares hosts
 // with it, not with Unicode folding, which would make a look-alike name equal.
+// strings.ToLower gives the same result for every host that can be stored,
+// because a stored host is ASCII (hostLabel refuses anything else); the difference
+// is only for non-ASCII input, which is refused before any comparison.
 func asciiLower(s string) string {
 	b := []byte(s)
 	for i, c := range b {
@@ -604,10 +674,19 @@ func DecodeStoredSMTP(rows map[string][]byte, passwordUnreadable bool) (StoredSM
 // database store can make these atomic.
 type SMTPStore interface {
 	ReadSMTP(ctx context.Context) (StoredSMTP, error)
-	SaveSMTP(ctx context.Context, s SMTPSettings, password *SMTPSecret, e audit.Entry) error
-	ClearSMTP(ctx context.Context, e audit.Entry) error
-	SetSMTPEnabled(ctx context.Context, on bool, e audit.Entry) error
+	SaveSMTP(ctx context.Context, s SMTPSettings, password *SMTPSecret, build SaveAudit) error
+	ClearSMTP(ctx context.Context, build StateAudit) error
+	SetSMTPEnabled(ctx context.Context, on bool, build StateAudit) error
 }
+
+// SaveAudit builds the audit entry of a save. The store calls it inside the
+// save's transaction, with the state it read under the lock and the write it
+// decided on, so the entry can only describe the state the save replaced.
+type SaveAudit func(before StoredSMTP, after SMTPWrite) audit.Entry
+
+// StateAudit builds the audit entry of a clear or a switch, from the state read
+// under the lock.
+type StateAudit func(before StoredSMTP) audit.Entry
 
 func (s *Service) smtpStore() (SMTPStore, error) {
 	w, ok := s.store.(SMTPStore)
@@ -630,30 +709,30 @@ func (s *Service) StoredSMTP(ctx context.Context) (StoredSMTP, error) {
 // SetSMTP saves the outgoing-mail settings and their audit entry in one
 // transaction. password nil keeps the stored one (subject to Rule P, decided
 // under the lock); a non-nil one replaces it, and "" clears it.
-func (s *Service) SetSMTP(ctx context.Context, in SMTPSettings, password *SMTPSecret, e audit.Entry) error {
+func (s *Service) SetSMTP(ctx context.Context, in SMTPSettings, password *SMTPSecret, build SaveAudit) error {
 	w, err := s.smtpStore()
 	if err != nil {
 		return err
 	}
-	return w.SaveSMTP(ctx, in, password, e)
+	return w.SaveSMTP(ctx, in, password, build)
 }
 
 // ClearSMTP removes the six configuration rows, the password with them, and
 // keeps the switch as it is. It is allowed while the environment wins: it is
 // housekeeping, and the environment does not read these rows.
-func (s *Service) ClearSMTP(ctx context.Context, e audit.Entry) error {
+func (s *Service) ClearSMTP(ctx context.Context, build StateAudit) error {
 	w, err := s.smtpStore()
 	if err != nil {
 		return err
 	}
-	return w.ClearSMTP(ctx, e)
+	return w.ClearSMTP(ctx, build)
 }
 
 // SetSMTPEnabled writes the Send email switch and its audit entry in one transaction.
-func (s *Service) SetSMTPEnabled(ctx context.Context, on bool, e audit.Entry) error {
+func (s *Service) SetSMTPEnabled(ctx context.Context, on bool, build StateAudit) error {
 	w, err := s.smtpStore()
 	if err != nil {
 		return err
 	}
-	return w.SetSMTPEnabled(ctx, on, e)
+	return w.SetSMTPEnabled(ctx, on, build)
 }

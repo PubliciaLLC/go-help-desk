@@ -10,12 +10,22 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 )
 
 func boolp(b bool) *bool { return &b }
+
+// requireEffective compares two resolved states. A password is compared by what
+// it reveals; the secret values themselves are not comparable.
+func requireEffective(t *testing.T, want, got admin.EffectiveEmail) {
+	t.Helper()
+	require.Equal(t, want.Config.Password.Reveal(), got.Config.Password.Reveal())
+	want.Config.Password, got.Config.Password = admin.SMTPSecret{}, admin.SMTPSecret{}
+	require.Equal(t, want, got)
+}
 
 func sec(s string) admin.SMTPSecret { return admin.NewSMTPSecret(s) }
 
@@ -169,7 +179,7 @@ func TestEffectiveSMTP(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, admin.EffectiveSMTP(tc.env, tc.st))
+			requireEffective(t, tc.want, admin.EffectiveSMTP(tc.env, tc.st))
 		})
 	}
 }
@@ -195,18 +205,33 @@ func TestEffectiveEmail_ConfiguredAndOn(t *testing.T) {
 	}
 }
 
-// The password is a secret everywhere it can be printed, logged, marshalled or
-// wrapped in an error. The marker must never appear; only Reveal returns it.
+// recorder captures what testify writes when an assertion fails: the diff is
+// the thing that must not show a password.
+type recorder struct{ msgs []string }
+
+func (r *recorder) Errorf(format string, args ...any) {
+	r.msgs = append(r.msgs, fmt.Sprintf(format, args...))
+}
+
+// holder hides its configuration behind unexported fields, the shape that made
+// fmt print a password through an unexported secret field before the fix.
+type holder struct{ cfg admin.SMTPConfig }
+
+// The password is a secret everywhere it can be printed, logged, marshalled,
+// wrapped in an error, or shown in an assertion diff. The marker must never
+// appear; only Reveal returns it.
 func TestSMTPSecret_NeverPrints(t *testing.T) {
-	const marker = "MARKER-s3cr3t-value-872"
+	const marker = "hunter2-LEAK-872"
 	s := sec(marker)
 	cfg := admin.SMTPConfig{Host: "h.example.test", Port: 587, From: "f@example.test", Security: admin.SecurityAuto, Password: s}
 	env := admin.SMTPEnv{Host: "h.example.test", From: "f@example.test", Password: s}
 	eff := admin.EffectiveSMTP(env, admin.StoredSMTP{Host: "h.example.test", From: "f@example.test", Password: s, PasswordStored: true})
 	st := admin.StoredSMTP{Host: "h", Password: s, PasswordStored: true}
+	h := holder{cfg: cfg}
 
 	var logBuf bytes.Buffer
-	slog.New(slog.NewTextHandler(&logBuf, nil)).Info("sending", "cfg", cfg, "env", env, "eff", eff, "pw", s, "st", st)
+	slog.New(slog.NewTextHandler(&logBuf, nil)).Info("sending", "cfg", cfg, "env", env, "eff", eff, "pw", s, "st", st,
+		"holder", h, "ptr", &h, "any", slog.Any("secret", s), "list", []holder{h}, "map", map[string]holder{"k": h})
 	js, err := json.Marshal(struct {
 		C admin.SMTPConfig
 		E admin.SMTPEnv
@@ -214,6 +239,7 @@ func TestSMTPSecret_NeverPrints(t *testing.T) {
 	}{cfg, env, s})
 	require.NoError(t, err)
 	fmtErr := fmt.Errorf("sending through %v with %+v: %w", cfg, env, errors.New("refused"))
+	holderErr := fmt.Errorf("holder %v and %+v and %#v", h, &h, []holder{h})
 
 	outputs := []string{
 		fmt.Sprintf("%v", cfg), fmt.Sprintf("%+v", cfg), fmt.Sprintf("%#v", cfg),
@@ -221,8 +247,14 @@ func TestSMTPSecret_NeverPrints(t *testing.T) {
 		fmt.Sprintf("%v", eff), fmt.Sprintf("%+v", eff), fmt.Sprintf("%#v", eff),
 		fmt.Sprintf("%v", st), fmt.Sprintf("%+v", st), fmt.Sprintf("%#v", st),
 		fmt.Sprintf("%v", s), fmt.Sprintf("%+v", s), fmt.Sprintf("%#v", s), fmt.Sprintf("%s", s), fmt.Sprintf("%q", s),
-		fmt.Sprint(s), fmt.Sprintf("%x", s),
-		logBuf.String(), string(js), fmtErr.Error(),
+		fmt.Sprint(s), fmt.Sprintf("%x", s), s.String(), s.GoString(),
+		// Behind unexported fields: the holder shapes.
+		fmt.Sprintf("%v", h), fmt.Sprintf("%+v", h), fmt.Sprintf("%#v", h),
+		fmt.Sprintf("%v", &h), fmt.Sprintf("%+v", &h), fmt.Sprintf("%#v", &h),
+		fmt.Sprintf("%v", []holder{h}), fmt.Sprintf("%#v", []holder{h}),
+		fmt.Sprintf("%v", map[string]holder{"k": h}), fmt.Sprintf("%#v", map[string]holder{"k": h}),
+		fmt.Sprintf("%v", struct{ Inner holder }{h}), fmt.Sprintf("%+v", struct{ Inner *holder }{&h}),
+		logBuf.String(), string(js), fmtErr.Error(), holderErr.Error(),
 	}
 	for _, o := range outputs {
 		require.NotContains(t, o, marker)
@@ -230,9 +262,22 @@ func TestSMTPSecret_NeverPrints(t *testing.T) {
 	b, err := s.MarshalText()
 	require.NoError(t, err)
 	require.NotContains(t, string(b), marker)
+	require.Equal(t, "[redacted]", s.String(), "String() called directly is redacted")
+
+	// A failing assertion prints its diff through testify, which dumps values
+	// reflectively. The diff must not carry the password.
+	rec := &recorder{}
+	assert.Equal(rec, holder{cfg: admin.SMTPConfig{Password: sec(marker)}}, holder{cfg: admin.SMTPConfig{Password: sec("other")}})
+	assert.Equal(rec, cfg, admin.SMTPConfig{Password: sec("other")})
+	require.NotEmpty(t, rec.msgs, "the assertions must fail, or the diff was not produced")
+	for _, m := range rec.msgs {
+		require.NotContains(t, m, marker)
+	}
+
 	require.Equal(t, marker, s.Reveal())
 	require.True(t, s.IsSet())
 	require.False(t, admin.SMTPSecret{}.IsSet())
+	require.Equal(t, "", admin.SMTPSecret{}.Reveal())
 }
 
 // The stored and environment passwords are the only ones; the save input has
@@ -263,6 +308,11 @@ func TestCanonicalSMTPFrom(t *testing.T) {
 		{name: "comment", in: "help@example.test (desk)", wantCode: "invalid_smtp_from"},
 		{name: "domain literal", in: "help@[10.0.0.1]", wantCode: "invalid_smtp_from"},
 		{name: "junk domain with an underscore", in: "help@a_b.test", wantCode: "invalid_smtp_from"},
+		{name: "RFC 2047 encoded bidi override (q)", in: "=?utf-8?q?=E2=80=AEevil?= <a@b.co>", wantCode: "invalid_smtp_from"},
+		{name: "RFC 2047 encoded NUL (q)", in: "=?utf-8?q?=00?= <a@b.co>", wantCode: "invalid_smtp_from"},
+		{name: "RFC 2047 encoded bidi override (b)", in: "=?utf-8?b?4oCu?= <a@b.co>", wantCode: "invalid_smtp_from"},
+		{name: "RFC 2047 encoded line separator", in: "=?utf-8?q?=E2=80=A8x?= <a@b.co>", wantCode: "invalid_smtp_from"},
+		{name: "RFC 2047 encoded plain text is accepted", in: "=?utf-8?q?Caf=C3=A9?= <help@example.test>", wantAddr: "help@example.test", wantName: "Café"},
 		{name: "domain label starting with a hyphen", in: "help@-a.test", wantCode: "invalid_smtp_from"},
 		{name: "numeric top label", in: "help@example.123", wantCode: "invalid_smtp_from"},
 		{name: "quoted local part", in: `"a b"@example.test`, wantCode: "invalid_smtp_from"},
@@ -320,7 +370,15 @@ func TestValidateSMTP(t *testing.T) {
 		{name: "host label starting with a hyphen", cfg: with(func(c *admin.SMTPConfig) { c.Host = "-smtp.example.test" }), wantCode: "invalid_smtp_host"},
 		{name: "host label ending with a hyphen", cfg: with(func(c *admin.SMTPConfig) { c.Host = "smtp-.example.test" }), wantCode: "invalid_smtp_host"},
 		{name: "host with a trailing dot", cfg: with(func(c *admin.SMTPConfig) { c.Host = "smtp.example.test." }), wantCode: "invalid_smtp_host"},
-		{name: "host with an underscore", cfg: with(func(c *admin.SMTPConfig) { c.Host = "smtp_1.example.test" }), wantCode: "invalid_smtp_host"},
+		{name: "host with an underscore in a label (docker service name) is accepted", cfg: with(func(c *admin.SMTPConfig) { c.Host = "mail_relay.example.test" })},
+		{name: "host with an underscore as a service name", cfg: with(func(c *admin.SMTPConfig) { c.Host = "mail_relay" })},
+		{name: "underscore leading a label is refused", cfg: with(func(c *admin.SMTPConfig) { c.Host = "_mail.example.test" }), wantCode: "invalid_smtp_host"},
+		{name: "underscore trailing a label is refused", cfg: with(func(c *admin.SMTPConfig) { c.Host = "mail_.example.test" }), wantCode: "invalid_smtp_host"},
+		{name: "a 0x-prefixed label that is not hex is a name", cfg: with(func(c *admin.SMTPConfig) { c.Host = "0xmail" })},
+		{name: "0x followed by non-hex in the last label is a name", cfg: with(func(c *admin.SMTPConfig) { c.Host = "mail.0xy" })},
+		{name: "0x7f as the last label is refused", cfg: with(func(c *admin.SMTPConfig) { c.Host = "mail.0x7f" }), wantCode: "invalid_smtp_host"},
+		{name: "bare 0x is refused", cfg: with(func(c *admin.SMTPConfig) { c.Host = "0x" }), wantCode: "invalid_smtp_host"},
+		{name: "all-digit last label is refused", cfg: with(func(c *admin.SMTPConfig) { c.Host = "mail.123" }), wantCode: "invalid_smtp_host"},
 		{name: "host label of 64 characters", cfg: with(func(c *admin.SMTPConfig) { c.Host = strings.Repeat("a", 64) + ".example.test" }), wantCode: "invalid_smtp_host"},
 		{name: "bracketed IPv6 literal", cfg: with(func(c *admin.SMTPConfig) { c.Host = "[fd00::25]" }), wantCode: "invalid_smtp_host"},
 		{name: "IPv6 literal with a zone", cfg: with(func(c *admin.SMTPConfig) { c.Host = "fd00::25%eth0" }), wantCode: "invalid_smtp_host"},
@@ -345,6 +403,16 @@ func TestValidateSMTP(t *testing.T) {
 		{name: "6to4 of the metadata address refused", cfg: with(func(c *admin.SMTPConfig) { c.Host = "2002:a9fe:a9fe::" }), wantCode: "smtp_address_refused"},
 		{name: "IPv4-compatible metadata address refused", cfg: with(func(c *admin.SMTPConfig) { c.Host = "::169.254.169.254" }), wantCode: "smtp_address_refused"},
 		{name: "IPv4-mapped metadata address refused (M08)", cfg: with(func(c *admin.SMTPConfig) { c.Host = "::ffff:169.254.169.254" }), wantCode: "smtp_address_refused"},
+		{name: "IPv4-mapped Alibaba metadata refused (Unmap is needed)", cfg: with(func(c *admin.SMTPConfig) { c.Host = "::ffff:100.100.100.200" }), wantCode: "smtp_address_refused"},
+		{name: "NAT64 of Alibaba metadata refused", cfg: with(func(c *admin.SMTPConfig) { c.Host = "64:ff9b::6464:64c8" }), wantCode: "smtp_address_refused"},
+		{name: "NAT64 of Azure WireServer refused", cfg: with(func(c *admin.SMTPConfig) { c.Host = "64:ff9b::a83f:8110" }), wantCode: "smtp_address_refused"},
+		{name: "NAT64 of OCI metadata refused", cfg: with(func(c *admin.SMTPConfig) { c.Host = "64:ff9b::c000:c0" }), wantCode: "smtp_address_refused"},
+		{name: "NAT64 of a public address is not refused", cfg: with(func(c *admin.SMTPConfig) { c.Host = "64:ff9b::808:808" })},
+		{name: "NAT64 local-use prefix refused", cfg: with(func(c *admin.SMTPConfig) { c.Host = "64:ff9b:1::1" }), wantCode: "smtp_address_refused"},
+		{name: "IPv4-compatible of link-local refused", cfg: with(func(c *admin.SMTPConfig) { c.Host = "::a9fe:1" }), wantCode: "smtp_address_refused"},
+		{name: "IPv4-compatible of a public address is not refused", cfg: with(func(c *admin.SMTPConfig) { c.Host = "::808:808" })},
+		{name: "Teredo refused outright", cfg: with(func(c *admin.SMTPConfig) { c.Host = "2001:0:4136:e378:8000:63bf:3fff:fdd2" }), wantCode: "smtp_address_refused"},
+		{name: "unspecified IPv6 refused", cfg: with(func(c *admin.SMTPConfig) { c.Host = "::" }), wantCode: "smtp_address_refused"},
 		{name: "0.0.0.0/8 refused", cfg: with(func(c *admin.SMTPConfig) { c.Host = "0.1.2.3" }), wantCode: "smtp_address_refused"},
 		{name: "site-local fec0::/10 refused", cfg: with(func(c *admin.SMTPConfig) { c.Host = "fec0::1" }), wantCode: "smtp_address_refused"},
 		{name: "unspecified IPv4 refused", cfg: with(func(c *admin.SMTPConfig) { c.Host = "0.0.0.0" }), wantCode: "smtp_address_refused"},
@@ -427,7 +495,12 @@ func TestResolveSMTPPassword(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := admin.ResolveSMTPPassword(tc.cur, tc.host, tc.port, tc.given)
 			require.Equal(t, tc.wantCode, smtpCodeOf(t, err))
-			require.Equal(t, tc.want, got)
+			if tc.want == nil {
+				require.Nil(t, got)
+				return
+			}
+			require.NotNil(t, got)
+			require.Equal(t, tc.want.Reveal(), got.Reveal())
 		})
 	}
 }
@@ -445,6 +518,7 @@ func TestPlanSMTPSave(t *testing.T) {
 		wantHost string
 		wantKeep bool
 		wantPW   string
+		wantFrom string
 		wantCode string
 	}{
 		{name: "same host, no password key: keep", cur: cur, in: in, wantHost: "mail.a.test", wantKeep: true},
@@ -455,6 +529,7 @@ func TestPlanSMTPSave(t *testing.T) {
 		{name: "a CRLF password is refused before anything is written (M19)", cur: cur, in: in, pw: secp("a\r\nb"), wantCode: "invalid_smtp_password"},
 		{name: "a NUL password is refused (M19)", cur: cur, in: in, pw: secp("a\x00b"), wantCode: "invalid_smtp_password"},
 		{name: "a whitespace-only password is refused at save", cur: cur, in: in, pw: secp("   "), wantCode: "invalid_smtp_password"},
+		{name: "the planned sender is the canonical form, not the raw input", cur: cur, in: admin.SMTPSettings{Host: "mail.a.test", Port: 587, From: "  Help Desk <help@a.test>  ", Security: admin.SecurityAuto}, wantHost: "mail.a.test", wantKeep: true, wantFrom: `"Help Desk" <help@a.test>`},
 		{name: "a sender with a comment is refused", cur: cur, in: admin.SMTPSettings{Host: "mail.a.test", Port: 587, From: "help@a.test (x)", Security: admin.SecurityAuto}, wantCode: "invalid_smtp_from"},
 		{name: "unreadable stored password, same host, no key: keep", cur: admin.StoredSMTP{Host: "mail.a.test", Port: 587, From: "help@a.test", PasswordStored: true, PasswordUnreadable: true}, in: in, wantHost: "mail.a.test", wantKeep: true},
 		{name: "empty stored, changed host, no key: nothing to refuse", cur: admin.StoredSMTP{}, in: admin.SMTPSettings{Host: "mail.b.test", Port: 587, From: "help@a.test", Security: admin.SecurityAuto}, wantHost: "mail.b.test", wantKeep: true},
@@ -467,6 +542,9 @@ func TestPlanSMTPSave(t *testing.T) {
 				return
 			}
 			require.Equal(t, tc.wantHost, w.Settings.Host)
+			if tc.wantFrom != "" {
+				require.Equal(t, tc.wantFrom, w.Settings.From, "the stored sender is the canonical form")
+			}
 			if tc.wantKeep {
 				require.Nil(t, w.Password)
 			} else {

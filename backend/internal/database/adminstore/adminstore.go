@@ -285,9 +285,12 @@ func (s *Store) ReadSMTP(ctx context.Context) (admin.StoredSMTP, error) {
 // save is decided by admin.PlanSMTPSave on that state, so Rule P and the
 // no-encryption rule see the rows the write replaces. A nil password keeps the
 // stored row; a non-nil one is sealed and replaces it.
-func (s *Store) SaveSMTP(ctx context.Context, in admin.SMTPSettings, password *admin.SMTPSecret, e audit.Entry) error {
+func (s *Store) SaveSMTP(ctx context.Context, in admin.SMTPSettings, password *admin.SMTPSecret, build admin.SaveAudit) error {
 	if s.db == nil {
 		return errNoTransaction
+	}
+	if build == nil {
+		return errors.New("a save needs an audit entry builder")
 	}
 	err := s.inTx(ctx, func(q *dbgen.Queries) error {
 		if err := lockSMTP(ctx, q); err != nil {
@@ -320,7 +323,7 @@ func (s *Store) SaveSMTP(ctx context.Context, in admin.SMTPSettings, password *a
 				return err
 			}
 		}
-		return s.writeAudit(ctx, q, e)
+		return s.writeAudit(ctx, q, build(cur, w))
 	})
 	if err != nil {
 		return fmt.Errorf("saving outgoing email settings: %w", err)
@@ -330,18 +333,25 @@ func (s *Store) SaveSMTP(ctx context.Context, in admin.SMTPSettings, password *a
 
 // ClearSMTP removes the configuration rows and the password, and the audit entry
 // with them, in one transaction under the lock. The switch row is kept.
-func (s *Store) ClearSMTP(ctx context.Context, e audit.Entry) error {
+func (s *Store) ClearSMTP(ctx context.Context, build admin.StateAudit) error {
 	if s.db == nil {
 		return errNoTransaction
+	}
+	if build == nil {
+		return errors.New("a clear needs an audit entry builder")
 	}
 	err := s.inTx(ctx, func(q *dbgen.Queries) error {
 		if err := lockSMTP(ctx, q); err != nil {
 			return err
 		}
+		cur, err := s.readSMTP(ctx, q)
+		if err != nil {
+			return err
+		}
 		if _, err := q.DeleteSettingsByKeys(ctx, smtpConfigKeys); err != nil {
 			return fmt.Errorf("removing outgoing email settings: %w", err)
 		}
-		return s.writeAudit(ctx, q, e)
+		return s.writeAudit(ctx, q, build(cur))
 	})
 	if err != nil {
 		return fmt.Errorf("clearing outgoing email settings: %w", err)
@@ -351,18 +361,25 @@ func (s *Store) ClearSMTP(ctx context.Context, e audit.Entry) error {
 
 // SetSMTPEnabled writes the Send email switch and its audit entry in one transaction
 // under the lock.
-func (s *Store) SetSMTPEnabled(ctx context.Context, on bool, e audit.Entry) error {
+func (s *Store) SetSMTPEnabled(ctx context.Context, on bool, build admin.StateAudit) error {
 	if s.db == nil {
 		return errNoTransaction
+	}
+	if build == nil {
+		return errors.New("a switch needs an audit entry builder")
 	}
 	err := s.inTx(ctx, func(q *dbgen.Queries) error {
 		if err := lockSMTP(ctx, q); err != nil {
 			return err
 		}
+		cur, err := s.readSMTP(ctx, q)
+		if err != nil {
+			return err
+		}
 		if err := s.putRow(ctx, q, admin.KeySMTPEnabled, on); err != nil {
 			return err
 		}
-		return s.writeAudit(ctx, q, e)
+		return s.writeAudit(ctx, q, build(cur))
 	})
 	if err != nil {
 		return fmt.Errorf("saving the sending switch: %w", err)

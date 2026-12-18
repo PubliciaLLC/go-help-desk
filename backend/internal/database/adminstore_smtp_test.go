@@ -2,10 +2,12 @@ package database_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -49,6 +51,20 @@ func (f *smtpFx) entry(action string) audit.Entry {
 		ID: uuid.New(), EntityType: "email_smtp", EntityID: smtpEntity,
 		Action: action, After: map[string]any{"source": "settings"},
 	}
+}
+
+// saveAudit and stateAudit build the audit entry inside the save's transaction,
+// from the state read under the lock.
+func (f *smtpFx) saveAudit(action string) admin.SaveAudit {
+	return func(admin.StoredSMTP, admin.SMTPWrite) audit.Entry { return f.entry(action) }
+}
+
+func (f *smtpFx) stateAudit(action string) admin.StateAudit {
+	return func(admin.StoredSMTP) audit.Entry { return f.entry(action) }
+}
+
+func (f *smtpFx) fixed(e audit.Entry) admin.SaveAudit {
+	return func(admin.StoredSMTP, admin.SMTPWrite) audit.Entry { return e }
 }
 
 func (f *smtpFx) audited(t *testing.T, action string) int {
@@ -96,7 +112,7 @@ func mustStored(t *testing.T, f *smtpFx) admin.StoredSMTP {
 
 func TestSetSMTP_WritesTheRowsAndTheAuditEntry(t *testing.T) {
 	f := newSMTPFx(t)
-	require.NoError(t, f.svc.SetSMTP(f.ctx, smtpIn(), sec("pw-one"), f.entry("email_smtp_changed")))
+	require.NoError(t, f.svc.SetSMTP(f.ctx, smtpIn(), sec("pw-one"), f.saveAudit("email_smtp_changed")))
 
 	st := mustStored(t, f)
 	require.Equal(t, "mail.example.test", st.Host)
@@ -113,7 +129,7 @@ func TestSetSMTP_WritesTheRowsAndTheAuditEntry(t *testing.T) {
 
 func TestSetSMTP_PasswordIsSealedAtRest(t *testing.T) {
 	f := newSMTPFx(t)
-	require.NoError(t, f.svc.SetSMTP(f.ctx, smtpIn(), sec("pw-one"), f.entry("email_smtp_changed")))
+	require.NoError(t, f.svc.SetSMTP(f.ctx, smtpIn(), sec("pw-one"), f.saveAudit("email_smtp_changed")))
 
 	stored := f.raw(t, admin.KeySMTPPassword)
 	require.NotContains(t, stored, "pw-one", "the password never reaches the table in clear")
@@ -122,7 +138,7 @@ func TestSetSMTP_PasswordIsSealedAtRest(t *testing.T) {
 
 	// A store without a key cannot write the password at all, and writes nothing.
 	bare := admin.NewService(adminstore.NewWithDB(f.db.Queries, f.db.SQL))
-	err := bare.SetSMTP(f.ctx, smtpIn(), sec("pw-two"), f.entry("email_smtp_changed"))
+	err := bare.SetSMTP(f.ctx, smtpIn(), sec("pw-two"), f.saveAudit("email_smtp_changed"))
 	require.ErrorIs(t, err, admin.ErrSecretKeyMissing)
 	require.Equal(t, "pw-one", mustStored(t, f).Password.Reveal(), "a refused write leaves the stored rows alone")
 }
@@ -131,18 +147,18 @@ func TestSetSMTP_PasswordIsSealedAtRest(t *testing.T) {
 // password for the same host and port, and is refused for a changed host.
 func TestSetSMTP_SameHostKeepsChangedHostRefused(t *testing.T) {
 	f := newSMTPFx(t)
-	require.NoError(t, f.svc.SetSMTP(f.ctx, smtpIn(), sec("pw-one"), f.entry("email_smtp_changed")))
+	require.NoError(t, f.svc.SetSMTP(f.ctx, smtpIn(), sec("pw-one"), f.saveAudit("email_smtp_changed")))
 
 	same := smtpIn()
 	same.Host = "MAIL.example.test "
-	require.NoError(t, f.svc.SetSMTP(f.ctx, same, nil, f.entry("email_smtp_changed")))
+	require.NoError(t, f.svc.SetSMTP(f.ctx, same, nil, f.saveAudit("email_smtp_changed")))
 	st := mustStored(t, f)
 	require.Equal(t, "mail.example.test", st.Host, "the host is stored lowercased and trimmed")
 	require.Equal(t, "pw-one", st.Password.Reveal(), "the same host keeps the password")
 
 	other := smtpIn()
 	other.Host = "relay.example.test"
-	err := f.svc.SetSMTP(f.ctx, other, nil, f.entry("email_smtp_changed"))
+	err := f.svc.SetSMTP(f.ctx, other, nil, f.saveAudit("email_smtp_changed"))
 	var fe *admin.SMTPFieldError
 	require.ErrorAs(t, err, &fe)
 	require.Equal(t, "smtp_password_required", fe.Code)
@@ -153,10 +169,10 @@ func TestSetSMTP_SameHostKeepsChangedHostRefused(t *testing.T) {
 
 func TestSetSMTP_PortChangeNeedsThePasswordRetyped(t *testing.T) {
 	f := newSMTPFx(t)
-	require.NoError(t, f.svc.SetSMTP(f.ctx, smtpIn(), sec("pw-one"), f.entry("email_smtp_changed")))
+	require.NoError(t, f.svc.SetSMTP(f.ctx, smtpIn(), sec("pw-one"), f.saveAudit("email_smtp_changed")))
 	other := smtpIn()
 	other.Port = 587
-	err := f.svc.SetSMTP(f.ctx, other, nil, f.entry("email_smtp_changed"))
+	err := f.svc.SetSMTP(f.ctx, other, nil, f.saveAudit("email_smtp_changed"))
 	var fe *admin.SMTPFieldError
 	require.ErrorAs(t, err, &fe)
 	require.Equal(t, "smtp_password_required", fe.Code)
@@ -164,8 +180,8 @@ func TestSetSMTP_PortChangeNeedsThePasswordRetyped(t *testing.T) {
 
 func TestSetSMTP_EmptyPasswordClears(t *testing.T) {
 	f := newSMTPFx(t)
-	require.NoError(t, f.svc.SetSMTP(f.ctx, smtpIn(), sec("pw-one"), f.entry("email_smtp_changed")))
-	require.NoError(t, f.svc.SetSMTP(f.ctx, smtpIn(), sec(""), f.entry("email_smtp_changed")))
+	require.NoError(t, f.svc.SetSMTP(f.ctx, smtpIn(), sec("pw-one"), f.saveAudit("email_smtp_changed")))
+	require.NoError(t, f.svc.SetSMTP(f.ctx, smtpIn(), sec(""), f.saveAudit("email_smtp_changed")))
 
 	st := mustStored(t, f)
 	require.False(t, st.PasswordStored)
@@ -177,13 +193,13 @@ func TestSetSMTP_EmptyPasswordClears(t *testing.T) {
 func TestSetSMTP_AtomicWithAudit(t *testing.T) {
 	f := newSMTPFx(t)
 	first := f.entry("email_smtp_changed")
-	require.NoError(t, f.svc.SetSMTP(f.ctx, smtpIn(), sec("pw-one"), first))
+	require.NoError(t, f.svc.SetSMTP(f.ctx, smtpIn(), sec("pw-one"), f.fixed(first)))
 
 	in := smtpIn()
 	in.Host = "other.example.test"
 	second := f.entry("email_smtp_changed")
 	second.ID = first.ID
-	require.Error(t, f.svc.SetSMTP(f.ctx, in, sec("pw-two"), second))
+	require.Error(t, f.svc.SetSMTP(f.ctx, in, sec("pw-two"), f.fixed(second)))
 
 	st := mustStored(t, f)
 	require.Equal(t, "mail.example.test", st.Host, "no row of the refused save was written")
@@ -194,7 +210,7 @@ func TestSetSMTP_ValidatesBeforeWriting(t *testing.T) {
 	f := newSMTPFx(t)
 	in := smtpIn()
 	in.Security = admin.SecurityNone // with a user: refused, never sent in clear
-	err := f.svc.SetSMTP(f.ctx, in, sec("pw"), f.entry("email_smtp_changed"))
+	err := f.svc.SetSMTP(f.ctx, in, sec("pw"), f.saveAudit("email_smtp_changed"))
 	var fe *admin.SMTPFieldError
 	require.ErrorAs(t, err, &fe)
 	require.Equal(t, "smtp_credentials_need_tls", fe.Code)
@@ -205,10 +221,10 @@ func TestSetSMTP_ValidatesBeforeWriting(t *testing.T) {
 // is in effect, so the no-encryption rule refuses the save (M13, in the store).
 func TestSetSMTP_StoredPasswordWithSecurityNoneRefused(t *testing.T) {
 	f := newSMTPFx(t)
-	require.NoError(t, f.svc.SetSMTP(f.ctx, smtpIn(), sec("pw-one"), f.entry("email_smtp_changed")))
+	require.NoError(t, f.svc.SetSMTP(f.ctx, smtpIn(), sec("pw-one"), f.saveAudit("email_smtp_changed")))
 	in := smtpIn()
 	in.Security = admin.SecurityNone
-	err := f.svc.SetSMTP(f.ctx, in, nil, f.entry("email_smtp_changed"))
+	err := f.svc.SetSMTP(f.ctx, in, nil, f.saveAudit("email_smtp_changed"))
 	var fe *admin.SMTPFieldError
 	require.ErrorAs(t, err, &fe)
 	require.Equal(t, "smtp_credentials_need_tls", fe.Code)
@@ -219,7 +235,7 @@ func TestSetSMTP_StoredPasswordWithSecurityNoneRefused(t *testing.T) {
 func TestSetSMTP_RefusesABadPassword(t *testing.T) {
 	for _, pw := range []string{"a\r\nb", "a\x00b", "   "} {
 		f := newSMTPFx(t)
-		err := f.svc.SetSMTP(f.ctx, smtpIn(), sec(pw), f.entry("email_smtp_changed"))
+		err := f.svc.SetSMTP(f.ctx, smtpIn(), sec(pw), f.saveAudit("email_smtp_changed"))
 		var fe *admin.SMTPFieldError
 		require.ErrorAs(t, err, &fe, "%q", pw)
 		require.Equal(t, "invalid_smtp_password", fe.Code)
@@ -238,17 +254,17 @@ func TestSetSMTP_NoPasswordRowWhileAnEnvironmentPasswordIsSet(t *testing.T) {
 	require.Equal(t, admin.SourceEnvironment, eff.Source)
 
 	in := admin.SMTPSettings{Host: eff.Config.Host, Port: eff.Config.Port, From: eff.Config.From, Security: eff.Config.Security}
-	require.NoError(t, f.svc.SetSMTP(f.ctx, in, nil, f.entry("email_smtp_changed")))
+	require.NoError(t, f.svc.SetSMTP(f.ctx, in, nil, f.saveAudit("email_smtp_changed")))
 	require.Equal(t, 0, f.rowCount(t, "key = 'smtp_password'"), "no smtp_password row exists")
 	require.Equal(t, 0, f.rowCount(t, "value::text LIKE '%"+marker+"%'"), "the environment password is in no row")
 }
 
 func TestClearSMTP_RemovesTheConfigurationAndKeepsTheSwitch(t *testing.T) {
 	f := newSMTPFx(t)
-	require.NoError(t, f.svc.SetSMTP(f.ctx, smtpIn(), sec("pw-one"), f.entry("email_smtp_changed")))
-	require.NoError(t, f.svc.SetSMTPEnabled(f.ctx, false, f.entry("email_sending_switched")))
+	require.NoError(t, f.svc.SetSMTP(f.ctx, smtpIn(), sec("pw-one"), f.saveAudit("email_smtp_changed")))
+	require.NoError(t, f.svc.SetSMTPEnabled(f.ctx, false, f.stateAudit("email_sending_switched")))
 
-	require.NoError(t, f.svc.ClearSMTP(f.ctx, f.entry("email_smtp_removed")))
+	require.NoError(t, f.svc.ClearSMTP(f.ctx, f.stateAudit("email_smtp_removed")))
 
 	st := mustStored(t, f)
 	require.Empty(t, st.Host)
@@ -264,10 +280,10 @@ func TestSetSMTPEnabled_IsAuditedAndReadWithoutAConfig(t *testing.T) {
 	f := newSMTPFx(t)
 	require.Nil(t, mustStored(t, f).Enabled, "no row is on")
 
-	require.NoError(t, f.svc.SetSMTPEnabled(f.ctx, false, f.entry("email_sending_switched")))
+	require.NoError(t, f.svc.SetSMTPEnabled(f.ctx, false, f.stateAudit("email_sending_switched")))
 	require.False(t, *mustStored(t, f).Enabled)
 
-	require.NoError(t, f.svc.SetSMTPEnabled(f.ctx, true, f.entry("email_sending_switched")))
+	require.NoError(t, f.svc.SetSMTPEnabled(f.ctx, true, f.stateAudit("email_sending_switched")))
 	require.True(t, *mustStored(t, f).Enabled)
 	require.Equal(t, 2, f.audited(t, "email_sending_switched"))
 }
@@ -276,7 +292,7 @@ func TestSetSMTPEnabled_IsAuditedAndReadWithoutAConfig(t *testing.T) {
 // password is stored and unreadable, and the rest of the configuration is there.
 func TestStoredSMTP_UnreadablePasswordIsReportedNotFailed(t *testing.T) {
 	f := newSMTPFx(t)
-	require.NoError(t, f.svc.SetSMTP(f.ctx, smtpIn(), sec("pw-one"), f.entry("email_smtp_changed")))
+	require.NoError(t, f.svc.SetSMTP(f.ctx, smtpIn(), sec("pw-one"), f.saveAudit("email_smtp_changed")))
 
 	otherKey, err := atrest.DeriveKey("ffffffffffffffffffffffffffffffff-another-secret")
 	require.NoError(t, err)
@@ -300,9 +316,9 @@ func TestStoredSMTP_AbsentIsTheZeroValue(t *testing.T) {
 func TestSMTPWrites_RefusedWithoutATransaction(t *testing.T) {
 	f := newSMTPFx(t)
 	bare := admin.NewService(adminstore.New(f.db.Queries))
-	require.Error(t, bare.SetSMTP(f.ctx, smtpIn(), sec("pw"), f.entry("email_smtp_changed")))
-	require.Error(t, bare.ClearSMTP(f.ctx, f.entry("email_smtp_removed")))
-	require.Error(t, bare.SetSMTPEnabled(f.ctx, false, f.entry("email_sending_switched")))
+	require.Error(t, bare.SetSMTP(f.ctx, smtpIn(), sec("pw"), f.saveAudit("email_smtp_changed")))
+	require.Error(t, bare.ClearSMTP(f.ctx, f.stateAudit("email_smtp_removed")))
+	require.Error(t, bare.SetSMTPEnabled(f.ctx, false, f.stateAudit("email_sending_switched")))
 	require.Equal(t, 0, f.rowCount(t, "true"))
 }
 
@@ -348,7 +364,7 @@ func TestSetSMTP_RacingSavesNeverPairAHostWithAnotherPassword(t *testing.T) {
 		t.Run(sc.name, func(t *testing.T) {
 			f := newSMTPFx(t)
 			for i := 0; i < 25; i++ {
-				require.NoError(t, f.svc.SetSMTP(f.ctx, sc.reset, sc.resetPW, f.entry("email_smtp_changed")))
+				require.NoError(t, f.svc.SetSMTP(f.ctx, sc.reset, sc.resetPW, f.saveAudit("email_smtp_changed")))
 				var wg sync.WaitGroup
 				start := make(chan struct{})
 				errs := make([]error, 2)
@@ -356,12 +372,12 @@ func TestSetSMTP_RacingSavesNeverPairAHostWithAnotherPassword(t *testing.T) {
 				go func() {
 					defer wg.Done()
 					<-start
-					errs[0] = f.svc.SetSMTP(f.ctx, sc.first, sc.firstPW, f.entry("email_smtp_changed"))
+					errs[0] = f.svc.SetSMTP(f.ctx, sc.first, sc.firstPW, f.saveAudit("email_smtp_changed"))
 				}()
 				go func() {
 					defer wg.Done()
 					<-start
-					errs[1] = f.svc.SetSMTP(f.ctx, sc.second, nil, f.entry("email_smtp_changed"))
+					errs[1] = f.svc.SetSMTP(f.ctx, sc.second, nil, f.saveAudit("email_smtp_changed"))
 				}()
 				close(start)
 				wg.Wait()
@@ -394,7 +410,7 @@ func TestStoredSMTP_OneReadIsOneSnapshot(t *testing.T) {
 		defer close(done)
 		for i := 0; i < rounds; i++ {
 			in := admin.SMTPSettings{Host: fmt.Sprintf("mail-%d.example.test", i), Port: 587, From: "help@example.test", Security: admin.SecurityAuto}
-			if err := f.svc.SetSMTP(f.ctx, in, sec(fmt.Sprintf("pw-%d", i)), f.entry("email_smtp_changed")); err != nil {
+			if err := f.svc.SetSMTP(f.ctx, in, sec(fmt.Sprintf("pw-%d", i)), f.saveAudit("email_smtp_changed")); err != nil {
 				writeErr = err
 				return
 			}
@@ -418,5 +434,82 @@ func TestStoredSMTP_OneReadIsOneSnapshot(t *testing.T) {
 			return
 		default:
 		}
+	}
+}
+
+// The audit entry is built inside the transaction from the state it replaces, so
+// its "before" can never describe a state the save did not replace.
+func TestSetSMTP_AuditSeesTheStateItReplaced(t *testing.T) {
+	f := newSMTPFx(t)
+	require.NoError(t, f.svc.SetSMTP(f.ctx, smtpIn(), sec("pw-one"), f.saveAudit("email_smtp_changed")))
+
+	var before admin.StoredSMTP
+	var after admin.SMTPWrite
+	build := func(b admin.StoredSMTP, w admin.SMTPWrite) audit.Entry {
+		before, after = b, w
+		return f.entry("email_smtp_changed")
+	}
+	in := smtpIn()
+	in.Host = "relay.example.test"
+	require.NoError(t, f.svc.SetSMTP(f.ctx, in, sec("pw-two"), build))
+	require.Equal(t, "mail.example.test", before.Host, "the before state is the one the save replaced")
+	require.Equal(t, "relay.example.test", after.Settings.Host)
+	require.Equal(t, "pw-two", after.Password.Reveal())
+}
+
+// The audit entry holds no password and no password length, whatever the caller
+// builds. A marker password goes in; it must not come out in the stored entry.
+func TestSetSMTP_AuditEntryHoldsNoPasswordOrLength(t *testing.T) {
+	const marker = "pw-MARKER-audit-872"
+	f := newSMTPFx(t)
+	build := func(b admin.StoredSMTP, w admin.SMTPWrite) audit.Entry {
+		e := f.entry("email_smtp_changed")
+		e.After = map[string]any{"host": w.Settings.Host, "port": w.Settings.Port, "password_changed": w.Password != nil}
+		return e
+	}
+	require.NoError(t, f.svc.SetSMTP(f.ctx, smtpIn(), sec(marker), build))
+	es, err := f.au.ListByEntity(f.ctx, "email_smtp", smtpEntity, 100, 0)
+	require.NoError(t, err)
+	require.Len(t, es, 1)
+	b, err := json.Marshal(es)
+	require.NoError(t, err)
+	require.NotContains(t, string(b), marker)
+	require.NotContains(t, string(b), "password_length")
+	require.Contains(t, string(b), `"password_changed":true`)
+}
+
+// ClearSMTP and SetSMTPEnabled take the same outgoing-mail lock as a save: while
+// another transaction holds it, each waits, and completes when it is released.
+func TestSMTPWrites_WaitForTheOutgoingMailLock(t *testing.T) {
+	ops := map[string]func(f *smtpFx) error{
+		"save": func(f *smtpFx) error {
+			return f.svc.SetSMTP(f.ctx, smtpIn(), sec("pw"), f.saveAudit("email_smtp_changed"))
+		},
+		"clear": func(f *smtpFx) error {
+			return f.svc.ClearSMTP(f.ctx, f.stateAudit("email_smtp_removed"))
+		},
+		"switch": func(f *smtpFx) error {
+			return f.svc.SetSMTPEnabled(f.ctx, false, f.stateAudit("email_sending_switched"))
+		},
+	}
+	for name, op := range ops {
+		t.Run(name, func(t *testing.T) {
+			f := newSMTPFx(t)
+			hold, err := f.db.SQL.BeginTx(f.ctx, nil)
+			require.NoError(t, err)
+			_, err = hold.ExecContext(f.ctx, `SELECT pg_advisory_xact_lock(hashtext('settings.outgoing_mail'))`)
+			require.NoError(t, err)
+
+			done := make(chan error, 1)
+			go func() { done <- op(f) }()
+			select {
+			case err := <-done:
+				_ = hold.Rollback() // release the lock first, or the cleanup waits on it
+				t.Fatalf("%s finished while another transaction held the outgoing-mail lock: %v", name, err)
+			case <-time.After(400 * time.Millisecond):
+			}
+			require.NoError(t, hold.Commit())
+			require.NoError(t, <-done)
+		})
 	}
 }
