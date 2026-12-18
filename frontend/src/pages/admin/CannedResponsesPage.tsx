@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   listCannedResponses,
@@ -54,6 +54,8 @@ function CannedResponseFields({
   onChange: (f: FormState) => void
   categories: Category[]
 }) {
+  // Each control is labelled by its visible label, so a screen reader names it.
+  const uid = useId()
   const { data: types = [] } = useQuery({
     queryKey: ['admin', 'types', form.categoryId],
     queryFn: () => listTypes(form.categoryId),
@@ -64,16 +66,18 @@ function CannedResponseFields({
     <div className="space-y-3">
       <div className="grid grid-cols-3 gap-3">
         <div className="col-span-2 space-y-1">
-          <Label className="text-xs">Name</Label>
+          <Label htmlFor={`${uid}-name`} className="text-xs">Name</Label>
           <Input
+            id={`${uid}-name`}
             placeholder="e.g. Password reset instructions"
             value={form.name}
             onChange={(e) => onChange({ ...form, name: e.target.value })}
           />
         </div>
         <div className="space-y-1">
-          <Label className="text-xs">Sort order</Label>
+          <Label htmlFor={`${uid}-sort`} className="text-xs">Sort order</Label>
           <Input
+            id={`${uid}-sort`}
             type="number"
             value={form.sortOrder}
             onChange={(e) => onChange({ ...form, sortOrder: e.target.value })}
@@ -81,8 +85,9 @@ function CannedResponseFields({
         </div>
       </div>
       <div className="space-y-1">
-        <Label className="text-xs">Body</Label>
+        <Label htmlFor={`${uid}-body`} className="text-xs">Body</Label>
         <Textarea
+          id={`${uid}-body`}
           placeholder="Reply text staff can insert into a ticket reply"
           rows={4}
           value={form.body}
@@ -91,8 +96,9 @@ function CannedResponseFields({
       </div>
       <div className="grid grid-cols-2 gap-3">
         <div className="space-y-1">
-          <Label className="text-xs">Category</Label>
+          <Label htmlFor={`${uid}-category`} className="text-xs">Category</Label>
           <Select
+            id={`${uid}-category`}
             value={form.categoryId}
             onChange={(e) => onChange({ ...form, categoryId: e.target.value, typeId: '' })}
           >
@@ -103,8 +109,9 @@ function CannedResponseFields({
           </Select>
         </div>
         <div className="space-y-1">
-          <Label className="text-xs">Type</Label>
+          <Label htmlFor={`${uid}-type`} className="text-xs">Type</Label>
           <Select
+            id={`${uid}-type`}
             value={form.typeId}
             onChange={(e) => onChange({ ...form, typeId: e.target.value })}
             disabled={!form.categoryId}
