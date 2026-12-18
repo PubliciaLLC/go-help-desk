@@ -350,3 +350,56 @@ describe('Guest Access and File Attachments', () => {
     expect(screen.getByTestId('guest-limit-line').textContent).toContain('Guests: up to 8 MB.')
   })
 })
+
+// #870: browsers and password managers fill a saved login into a password box
+// or a box that looks like a username box, and the fill counts as an edit on
+// the leave guard. jsdom has no password manager, so these pin the attributes
+// that ask one to stay out.
+describe('the fields a password manager must not fill', () => {
+  const ignored = (el: HTMLElement) => {
+    expect(el.hasAttribute('data-1p-ignore')).toBe(true)
+    expect(el.getAttribute('data-lpignore')).toBe('true')
+  }
+
+  it.each(['VirusTotal', 'MetaDefender', 'PolySwarm'])('%s API key asks for a new password and no saved login', async (name) => {
+    renderAt('/admin/settings/attachments')
+    await loaded(PAGES[4])
+    const el = screen.getByLabelText(`${name} API key`)
+    expect(el.getAttribute('type')).toBe('password')
+    expect(el.getAttribute('autocomplete')).toBe('new-password')
+    ignored(el)
+  })
+
+  it('Scanner address is not offered as a username box', async () => {
+    renderAt('/admin/settings/attachments')
+    await loaded(PAGES[4])
+    const el = screen.getByLabelText('Scanner address')
+    expect(el.getAttribute('autocomplete')).toBe('off')
+    expect(el.getAttribute('name')).toBe('attachment-scan-address')
+    ignored(el)
+  })
+
+  it('OIDC client secret asks for a new password and no saved login', async () => {
+    renderAt('/admin/settings/authentication')
+    await loaded(PAGES[6])
+    const el = await screen.findByPlaceholderText('Client secret')
+    expect(el.getAttribute('type')).toBe('password')
+    expect(el.getAttribute('autocomplete')).toBe('new-password')
+    ignored(el)
+  })
+})
+
+describe('the leave guard with an empty dump', () => {
+  beforeEach(() => {
+    dump = {}
+  })
+
+  it.each(PAGES)('opening and leaving $h1 untouched never prompts', async (def) => {
+    renderAt(def.path)
+    await loaded(def)
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
+    await userEvent.click(sidebarDashboard())
+    expect(await screen.findByText('Dashboard stub')).toBeTruthy()
+    expect(screen.queryByText('Leave without saving?')).toBeNull()
+  })
+})
