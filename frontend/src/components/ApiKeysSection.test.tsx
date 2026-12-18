@@ -92,31 +92,50 @@ describe('ApiKeysSection create form is collapsed (#871)', () => {
     expect(screen.getByRole('button', { name: 'Add new key' }).getAttribute('aria-expanded')).toBe('false')
   })
 
-  it('opens in place with focus on the name, and Escape discards what was typed', async () => {
+  it('opens in place with focus on the name; a dirty Escape asks, and Discard closes and clears', async () => {
     signedInAs('staff', true)
     serveKeys([MINE])
     renderWithQuery(<ApiKeysSection />)
     // Two when the list is empty: the header's and the empty state's.
-    await userEvent.click((await screen.findAllByRole('button', { name: 'Add new key' }))[0])
+    const header = (await screen.findAllByRole('button', { name: 'Add new key' }))[0]
+    await userEvent.click(header)
     const name = await screen.findByPlaceholderText(/key name/i)
     await waitFor(() => expect(document.activeElement).toBe(name))
     await userEvent.type(name, 'ci')
     await userEvent.keyboard('{Escape}')
+    await userEvent.click(await screen.findByRole('button', { name: 'Discard' }))
 
     expect(screen.queryByPlaceholderText(/key name/i)).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: 'Add new key' }))
+    await waitFor(() => expect(document.activeElement).toBe(header))
+    await userEvent.click(header)
     expect((await screen.findByPlaceholderText(/key name/i) as HTMLInputElement).value).toBe('')
   })
 
-  it('Cancel closes the form and discards what was typed', async () => {
+  it('Cancel on a pristine form closes it at once, with focus back on the header button', async () => {
     signedInAs('staff', true)
     serveKeys([MINE])
     renderWithQuery(<ApiKeysSection />)
-    // Two when the list is empty: the header's and the empty state's.
-    await userEvent.click((await screen.findAllByRole('button', { name: 'Add new key' }))[0])
-    await userEvent.type(await screen.findByPlaceholderText(/key name/i), 'ci')
-    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    const header = (await screen.findAllByRole('button', { name: 'Add new key' }))[0]
+    await userEvent.click(header)
+    await screen.findByPlaceholderText(/key name/i)
+    await userEvent.click(within(document.getElementById(header.getAttribute('aria-controls')!)!).getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByPlaceholderText(/key name/i)).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(header))
+  })
+
+  it('Cancel on a dirty form asks first, and Keep editing keeps what was typed', async () => {
+    signedInAs('staff', true)
+    serveKeys([MINE])
+    renderWithQuery(<ApiKeysSection />)
+    const header = (await screen.findAllByRole('button', { name: 'Add new key' }))[0]
+    await userEvent.click(header)
+    await userEvent.type(await screen.findByPlaceholderText(/key name/i), 'ci')
+    await userEvent.click(within(document.getElementById(header.getAttribute('aria-controls')!)!).getByRole('button', { name: 'Cancel' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Discard what you typed?' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Keep editing' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect((screen.getByPlaceholderText(/key name/i) as HTMLInputElement).value).toBe('ci')
   })
 
   it('creating closes the form, announces it, and keeps the token shown', async () => {
@@ -133,6 +152,8 @@ describe('ApiKeysSection create form is collapsed (#871)', () => {
     expect((await screen.findByText('Key created')).getAttribute('role')).toBe('status')
     expect(screen.queryByPlaceholderText(/key name/i)).toBeNull()
     expect(screen.getByText('GHD_token')).toBeTruthy()
+    // The token is the result of the create, so focus goes to it.
+    await waitFor(() => expect(document.activeElement?.textContent).toContain('GHD_token'))
   })
 
   it('an empty list says what the section is for and offers the Add button', async () => {

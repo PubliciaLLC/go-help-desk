@@ -72,7 +72,7 @@ async function openCreate() {
 const createForm = () => within(screen.getByRole('form', { name: 'New webhook' }))
 
 describe('webhook filter: type and item', () => {
-  it('offers the types of a ticked category, then the items of a ticked type', async () => {
+  it('offers an item only once its type is ticked, and the items of a ticked type, not of others', async () => {
     await renderPage()
     await openCreate()
     const form = createForm()

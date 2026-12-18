@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AxiosError } from 'axios'
 import { renderWithQuery } from '@/test/render'
@@ -54,16 +54,6 @@ function refusal(message: string) {
   })
 }
 
-// The header button that opens a page's create form. An empty list has a second
-// one, in its empty state, that does the same; the header comes first.
-function addButton(name: string) {
-  return screen.getAllByRole('button', { name })[0]
-}
-
-async function open(name: string) {
-  await userEvent.click((await screen.findAllByRole('button', { name }))[0])
-}
-
 // The shared contract, once per page. `field` finds the first field of the
 // form (focus goes there); `fill` types a valid entry; `post` is the create
 // call and `created` the text the polite region announces.
@@ -80,6 +70,8 @@ type Case = {
   emptyText: RegExp
   lists: Record<string, unknown[]>
   listed: { url: string; text: string | RegExp }
+  // The one-time secret shown after a create, which takes focus when there is one.
+  result?: string
 }
 
 const cases: Case[] = [
@@ -99,6 +91,7 @@ const cases: Case[] = [
     emptyText: /No API keys yet/,
     lists: { '/admin/api-keys': [KEY], '/admin/users': [] },
     listed: { url: '/admin/api-keys', text: 'mine' },
+    result: 'GHD_secret',
   },
   {
     page: 'OAuth clients',
@@ -116,6 +109,7 @@ const cases: Case[] = [
     emptyText: /No OAuth clients yet/,
     lists: { '/admin/oauth-clients': [CLIENT] },
     listed: { url: '/admin/oauth-clients', text: 'JIRA sync' },
+    result: 'sec-one-time',
   },
   {
     page: 'webhooks',
@@ -188,6 +182,23 @@ beforeEach(() => {
 })
 afterEach(() => vi.restoreAllMocks())
 
+// The header button that opens a page's create form. Pressing it opens the
+// form and its label becomes Cancel, so tests keep the element they found first.
+function headerButton(name: string) {
+  return screen.getAllByRole('button', { name })[0]
+}
+
+async function openForm(name: string) {
+  const button = headerButton(name)
+  await userEvent.click(button)
+  return button
+}
+
+// The form's own Cancel, found inside the panel the header button controls.
+function panelOf(button: HTMLElement) {
+  return document.getElementById(button.getAttribute('aria-controls') ?? '')!
+}
+
 describe.each(cases)('$page create form', (c) => {
   it('is collapsed by default: the list shows and the form is not in the page', async () => {
     serve(c.lists)
@@ -197,58 +208,107 @@ describe.each(cases)('$page create form', (c) => {
     expect(screen.queryByText(c.heading)).toBeNull()
     expect(screen.queryByPlaceholderText(/key name|client name|password reset|tier 1 support/i)).toBeNull()
     expect(screen.queryByLabelText('Webhook URL')).toBeNull()
-    expect(addButton(c.add).getAttribute('aria-expanded')).toBe('false')
+    expect(headerButton(c.add).getAttribute('aria-expanded')).toBe('false')
+    expect(headerButton(c.add).textContent).toBe(c.add)
   })
 
-  it('opens in place from the header button, with focus on the first field', async () => {
+  it('opens in place from the header button, which then reads Cancel; focus goes to the first field', async () => {
     serve(c.lists)
     renderWithQuery(<c.Page />)
     await screen.findByText(c.listed.text)
-    await open(c.add)
+    const button = await openForm(c.add)
 
-    const button = addButton(c.add)
     expect(button.getAttribute('aria-expanded')).toBe('true')
-    const controls = button.getAttribute('aria-controls')
-    expect(controls).toBeTruthy()
-    expect(document.getElementById(controls!)?.contains(c.field())).toBe(true)
+    expect(button.textContent).toBe('Cancel')
+    expect(document.getElementById(button.getAttribute('aria-controls')!)?.contains(c.field())).toBe(true)
     await waitFor(() => expect(document.activeElement).toBe(c.field()))
+    // One Add button on screen at a time: none while the form is open.
+    expect(screen.queryByRole('button', { name: c.add })).toBeNull()
     expect(screen.getByText(c.listed.text)).toBeTruthy()
   })
 
-  it('Cancel closes the form and discards what was typed', async () => {
+  it('Cancel on a pristine form closes it at once, and focus goes back to the header button', async () => {
     serve(c.lists)
     renderWithQuery(<c.Page />)
     await screen.findByText(c.listed.text)
-    await open(c.add)
-    await c.fill()
-    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    const button = await openForm(c.add)
+    await userEvent.click(within(panelOf(button)).getByRole('button', { name: 'Cancel' }))
 
     expect(screen.queryByText(c.heading)).toBeNull()
-    expect(addButton(c.add).getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    await waitFor(() => expect(document.activeElement).toBe(button))
+  })
 
-    await open(c.add)
+  it('Cancel on a dirty form asks first; Keep editing keeps the values and puts focus back in the form', async () => {
+    serve(c.lists)
+    renderWithQuery(<c.Page />)
+    await screen.findByText(c.listed.text)
+    const button = await openForm(c.add)
+    await c.fill()
+    await userEvent.click(within(panelOf(button)).getByRole('button', { name: 'Cancel' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Discard what you typed?' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Keep editing' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect((c.field() as HTMLInputElement).value).not.toBe('')
+    await waitFor(() => expect(document.activeElement).toBe(c.field()))
+    expect(button.getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('Discard on the dirty-form question closes the form, discards what was typed, and returns focus to the header button', async () => {
+    serve(c.lists)
+    renderWithQuery(<c.Page />)
+    await screen.findByText(c.listed.text)
+    const button = await openForm(c.add)
+    await c.fill()
+    await userEvent.click(within(panelOf(button)).getByRole('button', { name: 'Cancel' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Discard what you typed?' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Discard' }))
+
+    await waitFor(() => expect(screen.queryByText(c.heading)).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(button))
+    await openForm(c.add)
     expect((c.field() as HTMLInputElement).value).toBe('')
   })
 
-  it('Escape closes the form and discards what was typed', async () => {
+  it('Escape on a pristine form closes it at once', async () => {
     serve(c.lists)
     renderWithQuery(<c.Page />)
     await screen.findByText(c.listed.text)
-    await open(c.add)
+    await openForm(c.add)
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByText(c.heading)).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('Escape on a dirty form asks first, rather than discarding', async () => {
+    serve(c.lists)
+    renderWithQuery(<c.Page />)
+    await screen.findByText(c.listed.text)
+    await openForm(c.add)
     await c.fill()
     await userEvent.keyboard('{Escape}')
-
-    expect(screen.queryByText(c.heading)).toBeNull()
-    await open(c.add)
-    expect((c.field() as HTMLInputElement).value).toBe('')
+    expect(await screen.findByRole('dialog', { name: 'Discard what you typed?' })).toBeTruthy()
+    expect((c.field() as HTMLInputElement).value).not.toBe('')
   })
 
-  it('creating closes and resets the form and announces it politely', async () => {
+  it('Escape during an IME composition does not close the form', async () => {
+    serve(c.lists)
+    renderWithQuery(<c.Page />)
+    await screen.findByText(c.listed.text)
+    await openForm(c.add)
+    fireEvent.keyDown(c.field(), { key: 'Escape', isComposing: true })
+    expect(c.field()).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('creating closes and resets the form, announces it, and moves focus to the one-time result or the header button', async () => {
     serve(c.lists)
     const post = answerCreate(c.post)
     renderWithQuery(<c.Page />)
     await screen.findByText(c.listed.text)
-    await open(c.add)
+    const button = await openForm(c.add)
     await c.fill()
     await userEvent.click(screen.getByRole('button', { name: c.submit }))
 
@@ -256,9 +316,13 @@ describe.each(cases)('$page create form', (c) => {
     await waitFor(() => expect(screen.queryByText(c.heading)).toBeNull())
     const announced = await screen.findByText(c.created)
     expect(announced.getAttribute('role')).toBe('status')
-    expect(announced.getAttribute('aria-live') ?? 'polite').toBe('polite')
+    if (c.result) {
+      await waitFor(() => expect(document.activeElement?.textContent).toContain(c.result!))
+    } else {
+      await waitFor(() => expect(document.activeElement).toBe(button))
+    }
 
-    await open(c.add)
+    await openForm(c.add)
     expect((c.field() as HTMLInputElement).value).toBe('')
   })
 
@@ -267,47 +331,73 @@ describe.each(cases)('$page create form', (c) => {
     vi.spyOn(api, 'post').mockRejectedValue(refusal('that name is taken'))
     renderWithQuery(<c.Page />)
     await screen.findByText(c.listed.text)
-    await open(c.add)
+    const button = await openForm(c.add)
     await c.fill()
     await userEvent.click(screen.getByRole('button', { name: c.submit }))
 
     expect((await screen.findByRole('alert')).textContent).toMatch(/that name is taken/)
-    expect(addButton(c.add).getAttribute('aria-expanded')).toBe('true')
+    expect(button.getAttribute('aria-expanded')).toBe('true')
     expect(c.field()).toBeTruthy()
   })
 
-  it('an empty list says what the page is for and offers the same button', async () => {
+  it('Cancel is disabled while the create is in flight, and Escape does nothing then', async () => {
+    serve(c.lists)
+    let fail!: (e: unknown) => void
+    const post = vi.spyOn(api, 'post').mockReturnValue(new Promise((_, reject) => { fail = reject }) as never)
+    renderWithQuery(<c.Page />)
+    await screen.findByText(c.listed.text)
+    const button = await openForm(c.add)
+    await c.fill()
+    await userEvent.click(screen.getByRole('button', { name: c.submit }))
+    await waitFor(() => expect(post).toHaveBeenCalled())
+
+    expect((button as HTMLButtonElement).disabled).toBe(true)
+    expect((within(panelOf(button)).getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.keyDown(c.field(), { key: 'Escape' })
+    expect(c.field()).toBeTruthy()
+
+    fail(refusal('late refusal'))
+    expect((await screen.findByRole('alert')).textContent).toMatch(/late refusal/)
+    expect(c.field()).toBeTruthy()
+  })
+
+  it('an empty list says what the page is for and offers the same button, which is not there while the form is open', async () => {
     serve({})
     renderWithQuery(<c.Page />)
     const text = await screen.findByText(c.emptyText)
     // A table's empty row, or the box a list without a table shows instead.
     const cell = (text.closest('td') ?? text.parentElement)!
     expect(within(cell).getByRole('button', { name: c.add })).toBeTruthy()
+    await userEvent.click(within(cell).getByRole('button', { name: c.add }))
+    expect(screen.queryByRole('button', { name: c.add })).toBeNull()
+    expect(c.field()).toBeTruthy()
   })
 })
 
 describe('the one-time secret after a create', () => {
-  it('API keys: the token banner stays after the form closes', async () => {
+  it('API keys: the token banner stays after the form closes, and takes focus', async () => {
     serve(cases[0].lists)
     answerCreate('/admin/api-keys')
     renderWithQuery(<APIKeysPage />)
     await screen.findByText('mine')
-    await open('Add new key')
+    await openForm('Add new key')
     await cases[0].fill()
     await userEvent.click(screen.getByRole('button', { name: 'Create' }))
     expect(await screen.findByText('GHD_secret')).toBeTruthy()
     expect(screen.queryByPlaceholderText(/key name/i)).toBeNull()
+    await waitFor(() => expect(document.activeElement?.textContent).toContain('GHD_secret'))
   })
 
-  it('OAuth clients: the client secret banner stays after the form closes', async () => {
+  it('OAuth clients: the client secret banner stays after the form closes, and takes focus', async () => {
     serve(cases[1].lists)
     answerCreate('/admin/oauth-clients')
     renderWithQuery(<OAuthClientsPage />)
     await screen.findByText('JIRA sync')
-    await open('Add new OAuth client')
+    await openForm('Add new OAuth client')
     await cases[1].fill()
     await userEvent.click(screen.getByRole('button', { name: 'Create' }))
     expect(await screen.findByText('sec-one-time')).toBeTruthy()
     expect(screen.queryByPlaceholderText(/client name/i)).toBeNull()
+    await waitFor(() => expect(document.activeElement?.textContent).toContain('sec-one-time'))
   })
 })
