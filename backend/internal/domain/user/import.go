@@ -1,0 +1,150 @@
+package user
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"fmt"
+
+	"github.com/google/uuid"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
+)
+
+// PasswordMode is how an imported account gets its credential (#876). Generate
+// stores a random password nobody is shown; the person sets their own through
+// Forgot password. None stores no password: the account signs in through
+// single sign-on, which links it at the first sign-in.
+type PasswordMode string
+
+const (
+	PasswordGenerated PasswordMode = "generate"
+	PasswordNone      PasswordMode = "none"
+)
+
+// ImportInput is one account an import creates. Role is requester (user) or
+// staff: an import never creates an administrator.
+type ImportInput struct {
+	Email       string
+	DisplayName string
+	Role        Role
+	Mode        PasswordMode
+}
+
+// ImportOutcome is what CreateImported did with the address.
+type ImportOutcome string
+
+const (
+	// ImportCreated: a new account.
+	ImportCreated ImportOutcome = "created"
+	// ImportExists: a live account already holds the address. Nothing changed.
+	ImportExists ImportOutcome = "exists"
+	// ImportReleased: a deleted account held the address; it gave the address
+	// up and the new account was created (see releaseAudit).
+	ImportReleased ImportOutcome = "released"
+)
+
+// ErrImportPasswordMode is an unknown PasswordMode.
+var ErrImportPasswordMode = errors.New("unknown password mode")
+
+// generatePassword returns 32 bytes from crypto/rand, base64url encoded: 43
+// characters, under bcrypt's 72-byte limit. It is never logged or returned
+// past CreateImported, which hashes it and drops it.
+func generatePassword() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("generating a password: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// CreateImported creates one account for an import row, in one transaction
+// with its release of a deleted holder's address. A live holder of the address
+// is ImportExists with no error: the row is skipped, and nothing about the
+// existing account changes. Two creates racing for one address resolve the
+// same way, through the unique index. actorID is the administrator; importID
+// names the import the row came from, and goes in the account's audit entry.
+func (s *Service) CreateImported(ctx context.Context, in ImportInput, actorID, importID uuid.UUID) (User, ImportOutcome, error) {
+	if in.Role != RoleUser && in.Role != RoleStaff {
+		return User{}, "", fmt.Errorf("%w: an import creates requesters and staff only", ErrValidation)
+	}
+	var password string
+	switch in.Mode {
+	case PasswordGenerated:
+		// A live holder is refused before anything is hashed, so a retried chunk
+		// of rows that already exist costs no bcrypt. A race is still decided by
+		// the unique index in CreateReleasingDeleted.
+		addr, err := ValidateEmail(in.Email)
+		if err != nil {
+			return User{}, "", err
+		}
+		held, err := s.liveHolder(ctx, addr)
+		if err != nil {
+			return User{}, "", err
+		}
+		if held {
+			return User{}, ImportExists, nil
+		}
+		p, err := s.newPassword()
+		if err != nil {
+			return User{}, "", fmt.Errorf("generating a password: %w", err)
+		}
+		password = p
+	case PasswordNone:
+	default:
+		return User{}, "", ErrImportPasswordMode
+	}
+	u, err := s.newUser(CreateUserInput{Email: in.Email, DisplayName: in.DisplayName, Role: in.Role, Password: password})
+	if err != nil {
+		return User{}, "", err
+	}
+	released, err := s.store.CreateReleasingDeleted(ctx, u, ReleaseAnyDeleted)
+	if err != nil {
+		if addressTaken(err) {
+			return User{}, ImportExists, nil
+		}
+		return User{}, "", fmt.Errorf("creating imported user: %w", err)
+	}
+	s.releaseAudit(ctx, released, u.ID, &actorID)
+	s.creationAudit(ctx, u, &actorID, map[string]any{"import_id": importID.String()})
+	if len(released) > 0 {
+		return u, ImportReleased, nil
+	}
+	return u, ImportCreated, nil
+}
+
+// liveHolder reports whether a live account (any role, disabled or a service
+// account) holds addr. A deleted holder does not count: its address is released.
+func (s *Service) liveHolder(ctx context.Context, addr string) (bool, error) {
+	u, err := s.store.GetByEmailAnyState(ctx, addr)
+	switch {
+	case err == nil:
+		return u.DeletedAt == nil, nil
+	case errors.Is(err, ErrNotFound):
+		return false, nil
+	}
+	return false, fmt.Errorf("looking up an imported address: %w", err)
+}
+
+// creationAudit records that actorID created the account u: user_created, the
+// role and the kind of sign-in, and anything in extra. Ids and kinds only: no
+// address, name or password. Best effort and detached, like every user entry.
+func (s *Service) creationAudit(ctx context.Context, u User, actorID *uuid.UUID, extra map[string]any) {
+	after := map[string]any{"role": string(u.Role), "auth": authKind(u)}
+	for k, v := range extra {
+		after[k] = v
+	}
+	s.writeAuditEntry(context.WithoutCancel(ctx), audit.Entry{
+		ActorID: actorID, EntityType: "user", EntityID: u.ID, Action: "user_created", After: after,
+	})
+}
+
+// authKind is how a new account signs in before any single sign-on link:
+// "local" with a password, "none" without one.
+func authKind(u User) string {
+	if u.PasswordHash != "" {
+		return "local"
+	}
+	return "none"
+}

@@ -37,10 +37,14 @@ const DATE_RANGE_REFUSALS = ['date_range_too_long', 'invalid_date_range']
 // own comment: "ticket", "user", "group", etc.) — a starting set, not an
 // enum the server enforces. The filter still accepts any string typed
 // directly; this is only what the dropdown offers.
-const ENTITY_TYPES = ['ticket', 'user', 'group', 'sla_policy', 'category', 'type', 'item', 'custom_field', 'oauth_client', 'webhook', 'oauth_grant', 'oauth_connections']
+const ENTITY_TYPES = ['ticket', 'user', 'user_import', 'group', 'sla_policy', 'category', 'type', 'item', 'custom_field', 'oauth_client', 'webhook', 'oauth_grant', 'oauth_connections']
+
+// Actions whose label is not the action's name spelled out. user_created is
+// the account a person was given (#878), on the user entity.
+const ACTION_LABELS: Record<string, string> = { user_created: 'Account created' }
 
 function labelFor(action: string): string {
-  return action.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())
+  return ACTION_LABELS[action] ?? action.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())
 }
 
 // Local-datetime-input value ("2026-01-01T12:00") to the RFC3339 the API
