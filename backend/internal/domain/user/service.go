@@ -260,6 +260,7 @@ func (s *Service) CreateByAdmin(ctx context.Context, in CreateUserInput, actorID
 		return User{}, fmt.Errorf("creating user: %w", err)
 	}
 	s.releaseAudit(ctx, released, u.ID, actorID)
+	s.creationAudit(ctx, u, actorID, nil)
 	return u, nil
 }
 
