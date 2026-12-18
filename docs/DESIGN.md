@@ -7244,8 +7244,9 @@ random nonce would break the SQL match on `url`); and the staged values in
   - check row under another key, and no stored value sealed under that key: re-key
     the canary, log a WARN, start (there is nothing to lose);
   - check row under another key, with a value sealed under it, or a canary that
-    does not open: **refuse to start**. Nothing is written. The message names the
-    two key ids and the commands below, never a secret.
+    does not open: **start in maintenance mode** (see Maintenance mode below).
+    Nothing is written. The log names the two key ids and the commands below, never
+    a secret.
 - **Changing `SESSION_SECRET`.** It already signs every session out, because the
   cookie keys change. Once any secret is stored it also needs `server rotate-secrets`,
   or the server will not start. Back up `SESSION_SECRET` separately from the
@@ -7262,9 +7263,23 @@ random nonce would break the SQL match on `url`); and the staged values in
   shows a line when something is unreadable, and a line when `plaintext` is
   nonzero: those values are sealed now and nothing needs doing. The report is a
   snapshot, so a fix made through the API shows after the next restart. Secrets stay write-only: no response carries a secret or a ciphertext.
+- **Maintenance mode.** A start that cannot open the stored secrets does not
+  exit. It listens on `HTTP_PORT` and serves only the maintenance answer, polls the
+  guard every 5 seconds, and goes on with the same listener once the secrets open
+  (after `rotate-secrets` or `adopt-secrets-key`), without a restart. Until then no
+  store, worker, scheduler, mail or webhook starts, and no route of the application
+  is reachable. The waiting process holds one connection named
+  `go-help-desk-maintenance` (the fence ignores it, so the commands run while it
+  waits); a running server still holds `go-help-desk` connections, and the fence
+  refuses on those. The answer is the same for every route: HTML 503 for the pages,
+  JSON 503 `maintenance` for `/api/` and `/mcp`, OAuth `temporarily_unavailable` for
+  `/oauth/` and `/.well-known/`, and `/health` 503 `{"status":"maintenance"}`, all with
+  `Retry-After: 30` and `Cache-Control: no-store`. The page is fixed text: it reads
+  nothing from the database and names no key id, reason or command. Sessions are
+  not carried across a rotation: everyone signs in again.
 - **Commands.** All three refuse while another connection named `go-help-desk` is
-  open to the database (the fence), so stop every replica first. None takes a
-  `--force`.
+  open to the database (the fence), so stop every running replica first. Waiting
+  replicas do not count. None takes a `--force`.
   - `server rotate-secrets [--confirm]`: with `SESSION_SECRET` set to the new value
     and `SESSION_SECRET_PREVIOUS` to the old one, re-seals every value and the canary
     in one transaction. It is idempotent, and a failure rolls back, so a rerun
