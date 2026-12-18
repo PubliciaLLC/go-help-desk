@@ -91,13 +91,17 @@ describe('creating a key as an administrator', () => {
 })
 
 describe('issuing for someone', () => {
-  it('searches only staff who are people, not service accounts or requesters', async () => {
+  // #868: the search no longer filters by role or service account, so the
+  // accounts that cannot own a key are listed (greyed) with their reason.
+  it('searches every account by text, with no role or service-account filter', async () => {
     const get = vi.mocked(api.get)
     renderWithQuery(<APIKeysPage />)
     await userEvent.type(screen.getByLabelText(/issue for/i), 'sam')
     await screen.findByRole('option', { name: /Sam Staff/ })
     const call = get.mock.calls.find((c) => c[0] === '/admin/users')!
-    expect(call[1]).toMatchObject({ params: { q: 'sam', role: 'staff', service_account: false } })
+    expect(call[1]).toMatchObject({ params: { q: 'sam' } })
+    expect(call[1]!.params).not.toHaveProperty('role')
+    expect(call[1]!.params).not.toHaveProperty('service_account')
   })
 
   it('offers an administrator all scopes, and a staff owner only staff scopes', async () => {
