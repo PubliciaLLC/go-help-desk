@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 
@@ -117,6 +118,8 @@ func openSecrets(ctx context.Context, cfg *config.Config, key *atrest.Key, o gat
 	if err != nil {
 		return nil, fmt.Errorf("checking secrets at rest: %w", err)
 	}
+	// One backoff serves the retries of the pool open and of the re-read.
+	bo := backoff{base: o.poll, max: keyBackoffMax}
 	for {
 		if v != atreststore.Ready {
 			if fr == nil {
@@ -135,9 +138,10 @@ func openSecrets(ctx context.Context, cfg *config.Config, key *atrest.Key, o gat
 
 		pool, perr := database.New(ctx, cfg.DatabaseURL, atreststore.ServerAppName)
 		if perr != nil {
+			delay := bo.fail()
 			w.log.Warn("secrets at rest: the database is not reachable; retrying",
-				"error_class", errClass(perr), "retry_in", o.pollDelay().String())
-			if err = w.pause(ctx, errcOf(fr), o.pollDelay()); err != nil {
+				"error_class", errClass(perr), "retry_in", delay.String())
+			if err = w.pause(ctx, errcOf(fr), delay); err != nil {
 				return nil, err
 			}
 			continue
@@ -155,19 +159,18 @@ func openSecrets(ctx context.Context, cfg *config.Config, key *atrest.Key, o gat
 		for {
 			v, det, err = w.read(ctx)
 			if err == nil {
+				bo.reset()
 				break
 			}
+			delay := bo.fail()
 			w.log.Warn("secrets at rest: the key check could not be read; still waiting",
-				"error_class", errClass(err), "retry_in", o.pollDelay().String())
-			if err = w.pause(ctx, errcOf(fr), o.pollDelay()); err != nil {
+				"error_class", errClass(err), "retry_in", delay.String())
+			if err = w.pause(ctx, errcOf(fr), delay); err != nil {
 				return nil, err
 			}
 		}
 	}
 }
-
-// pollDelay is the wait after a failed database step, before it is tried again.
-func (o gateOpts) pollDelay() time.Duration { return o.poll }
 
 // errcOf returns the listener's serve result, or nil when there is no listener.
 func errcOf(fr *front) <-chan error {
@@ -188,11 +191,28 @@ type keyWait struct {
 	poll   time.Duration
 	remind time.Duration
 	log    *slog.Logger
+	// timeout bounds one read of the key check; zero means keyCheckTimeout.
+	timeout time.Duration
+	// after is the clock: it returns a channel that fires after d. Nil means
+	// time.After. Tests drive the wait with it.
+	after func(time.Duration) <-chan time.Time
+}
+
+// wait is the clock's channel for d.
+func (w keyWait) wait(d time.Duration) <-chan time.Time {
+	if w.after != nil {
+		return w.after(d)
+	}
+	return time.After(d)
 }
 
 // read is the verdict for key, bounded in time.
 func (w keyWait) read(ctx context.Context) (atreststore.Verdict, atreststore.Detail, error) {
-	cctx, cancel := context.WithTimeout(ctx, keyCheckTimeout)
+	limit := w.timeout
+	if limit == 0 {
+		limit = keyCheckTimeout
+	}
+	cctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	return atreststore.Check(cctx, w.db, w.key)
 }
@@ -207,8 +227,7 @@ func (w keyWait) untilReady(ctx context.Context, v atreststore.Verdict, d atrest
 	remind := time.NewTicker(w.remind)
 	defer remind.Stop()
 	bo := backoff{base: w.poll, max: keyBackoffMax}
-	timer := time.NewTimer(w.poll)
-	defer timer.Stop()
+	delay := w.poll
 	for {
 		select {
 		case <-ctx.Done():
@@ -217,26 +236,25 @@ func (w keyWait) untilReady(ctx context.Context, v atreststore.Verdict, d atrest
 			return fmt.Errorf("http server: %w", err)
 		case <-remind.C:
 			w.explain(v, d)
-		case <-timer.C:
+		case <-w.wait(delay):
 			nv, nd, err := w.read(ctx)
-			next := w.poll
 			if err != nil {
 				if ctx.Err() != nil {
 					return w.stopped()
 				}
-				next = bo.fail()
+				delay = bo.fail()
 				w.log.Warn("secrets at rest: the key check could not be read; still waiting",
-					"error_class", errClass(err), "retry_in", next.String())
-			} else {
-				bo.reset()
-				if nv == atreststore.Ready {
-					w.log.Info("secrets at rest: stored secrets open under this SESSION_SECRET; leaving maintenance mode",
-						"key_id", w.key.ID())
-					return nil
-				}
-				v, d = nv, nd
+					"error_class", errClass(err), "retry_in", delay.String())
+				continue
 			}
-			timer.Reset(next)
+			bo.reset()
+			delay = w.poll
+			if nv == atreststore.Ready {
+				w.log.Info("secrets at rest: stored secrets open under this SESSION_SECRET; leaving maintenance mode",
+					"key_id", w.key.ID())
+				return nil
+			}
+			v, d = nv, nd
 		}
 	}
 }
@@ -244,14 +262,12 @@ func (w keyWait) untilReady(ctx context.Context, v atreststore.Verdict, d atrest
 // pause waits d between two tries of a failing step. It returns early, with the
 // stop or the server's error, when one of them comes first.
 func (w keyWait) pause(ctx context.Context, serveErr <-chan error, d time.Duration) error {
-	t := time.NewTimer(d)
-	defer t.Stop()
 	select {
 	case <-ctx.Done():
 		return w.stopped()
 	case err := <-serveErr:
 		return fmt.Errorf("http server: %w", err)
-	case <-t.C:
+	case <-w.wait(d):
 		return nil
 	}
 }
@@ -317,6 +333,10 @@ func errClass(err error) string {
 		return "timeout"
 	case errors.Is(err, context.Canceled):
 		return "canceled"
+	}
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) {
+		return fmt.Sprintf("%T sqlstate=%s", pe, pe.Code)
 	}
 	inner := err
 	for u := errors.Unwrap(inner); u != nil; u = errors.Unwrap(u) {
