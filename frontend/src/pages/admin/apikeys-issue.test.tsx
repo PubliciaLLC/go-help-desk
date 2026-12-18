@@ -92,16 +92,17 @@ describe('creating a key as an administrator', () => {
 
 describe('issuing for someone', () => {
   // #868: the search asks for staff, and for administrators (shown greyed),
-  // by text. Requesters and service accounts are never asked for.
-  it('searches staff, and administrators, by text, and nothing else', async () => {
+  // by text, and for nothing else: requesters and service accounts are never asked for.
+  it('searches staff, and administrators, by text, with exactly these two requests', async () => {
     const get = vi.mocked(api.get)
     renderWithQuery(<APIKeysPage />)
     await userEvent.type(screen.getByLabelText(/issue for/i), 'sam')
     await screen.findByRole('option', { name: /Sam Staff/ })
-    const params = get.mock.calls.filter((c) => c[0] === '/admin/users').map((c) => c[1]!.params)
-    expect(params).toEqual(expect.arrayContaining([
-      expect.objectContaining({ q: 'sam', role: 'staff', service_account: false }),
-      expect.objectContaining({ q: 'sam', role: 'admin', service_account: false }),
+    const sent = get.mock.calls.filter((c) => c[0] === '/admin/users').map((c) => c[1]!.params).filter((p) => p!.q === 'sam')
+    expect(sent).toHaveLength(2)
+    expect(sent).toEqual(expect.arrayContaining([
+      { page: 1, per_page: 50, q: 'sam', role: 'staff', service_account: false },
+      { page: 1, per_page: 10, q: 'sam', role: 'admin', service_account: false },
     ]))
   })
 

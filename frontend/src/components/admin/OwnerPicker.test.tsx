@@ -2,6 +2,7 @@ import { describe, expect, it, vi, afterEach } from 'vitest'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
+import { onlineManager } from '@tanstack/react-query'
 import { renderWithQuery } from '@/test/render'
 import { api } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
@@ -44,6 +45,13 @@ function serve(all: AdminUser[], failing: string[] = []) {
     const rows = all.filter((u) => (p.role ? u.role === p.role : true) && (p.service_account === false ? !u.service_account : true))
     return Promise.resolve({ data: rows.slice(0, p.per_page ?? 50), headers: { 'x-total-count': String(rows.length) } })
   }) as never)
+}
+
+function staffs(n: number) {
+  return Array.from({ length: n }, (_, i) => person({ id: `s${i}`, display_name: `Staffer ${i}`, email: `s${i}@example.com` }))
+}
+function admins(n: number) {
+  return Array.from({ length: n }, (_, i) => person({ id: `a${i}`, display_name: `Admin ${i}`, email: `a${i}@example.com`, role: 'admin' }))
 }
 
 function calls() {
@@ -90,6 +98,35 @@ describe('searching', () => {
     await userEvent.type(box(), 'hes')
     expect(await screen.findByText('Searching...')).toBeTruthy()
     expect(screen.queryByRole('listbox')).toBeNull()
+  })
+
+  it('says Searching... while one query has answered and the other is still pending', async () => {
+    vi.spyOn(api, 'get').mockImplementation(((_url: string, cfg: { params: Params }) =>
+      cfg.params.role === 'staff'
+        ? Promise.resolve({ data: [STAFF], headers: { 'x-total-count': '1' } })
+        : new Promise(() => {})) as never)
+    renderWithQuery(<OwnerPicker value={null} onChange={vi.fn()} />)
+    await userEvent.type(box(), 'sam')
+    expect(await screen.findByText('Searching...')).toBeTruthy()
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(screen.getByRole('status').textContent).toBe('Searching')
+  })
+
+  it('does not say nothing matches while the search is paused offline', async () => {
+    serve([STAFF])
+    onlineManager.setOnline(false)
+    try {
+      renderWithQuery(<OwnerPicker value={null} onChange={vi.fn()} />)
+      await userEvent.type(box(), 'sam')
+      // Past the pause, so the request has been made and is paused, not merely debounced.
+      await new Promise((r) => setTimeout(r, 400))
+      expect(screen.getByText('Searching...')).toBeTruthy()
+      expect(screen.queryByText(/No staff account matches/)).toBeNull()
+      onlineManager.setOnline(true)
+      expect(await screen.findByRole('option', { name: /Sam Staff/ })).toBeTruthy()
+    } finally {
+      onlineManager.setOnline(true)
+    }
   })
 
   it('says no staff account matches, and why, when no staff account matches', async () => {
@@ -211,26 +248,35 @@ describe('what is listed', () => {
     expect(onChange).not.toHaveBeenCalled()
   })
 
-  it('shows the first N of M when the staff search is cut, and says N of M', async () => {
-    const staff = Array.from({ length: 51 }, (_, i) => person({ id: `s${i}`, display_name: `Staffer ${i}`, email: `s${i}@example.com` }))
-    serve(staff)
+  it('when only staff are cut: the staff count, and more not shown', async () => {
+    serve(staffs(51))
     renderWithQuery(<OwnerPicker value={null} onChange={vi.fn()} />)
     await userEvent.type(box(), 'sam')
-    expect(await screen.findByText('Showing the first 50 of 51. Keep typing to narrow the search.')).toBeTruthy()
+    expect(await screen.findByText('Showing the first 50 of 51 staff accounts. Keep typing to narrow the search.')).toBeTruthy()
+    expect(screen.queryByText(/administrators\./)).toBeNull()
     expect(screen.getAllByRole('option')).toHaveLength(50)
-    expect(screen.getByRole('status').textContent).toBe('50 of 51 matches')
+    expect(screen.getByRole('status').textContent).toBe('50 shown, more not shown')
   })
 
-  it('shows the first N of M when the administrator search is cut, after the staff row', async () => {
-    const admins = Array.from({ length: 50 }, (_, i) => person({ id: `a${i}`, display_name: `Admin ${i}`, email: `a${i}@example.com`, role: 'admin' }))
-    serve([STAFF, ...admins])
+  it('when only administrators are cut: 1 staff and 50 administrators', async () => {
+    serve([STAFF, ...admins(50)])
     renderWithQuery(<OwnerPicker value={null} onChange={vi.fn()} />)
     await userEvent.type(box(), 'sam')
     const options = await screen.findAllByRole('option')
     expect(options[0].textContent).toMatch(/Sam Staff/)
     expect(options).toHaveLength(11)
-    expect(screen.getByText('Showing the first 10 of 50. Keep typing to narrow the search.')).toBeTruthy()
-    expect(screen.getByRole('status').textContent).toBe('10 of 50 matches')
+    expect(screen.getByText('Showing the first 10 of 50 administrators.')).toBeTruthy()
+    expect(screen.queryByText(/staff accounts/)).toBeNull()
+    expect(screen.getByRole('status').textContent).toBe('11 shown, more not shown')
+  })
+
+  it('when both are cut: both lines show', async () => {
+    serve([...staffs(120), ...admins(30)])
+    renderWithQuery(<OwnerPicker value={null} onChange={vi.fn()} />)
+    await userEvent.type(box(), 'sam')
+    expect(await screen.findByText('Showing the first 50 of 120 staff accounts. Keep typing to narrow the search.')).toBeTruthy()
+    expect(screen.getByText('Showing the first 10 of 30 administrators.')).toBeTruthy()
+    expect(screen.getByRole('status').textContent).toBe('60 shown, more not shown')
   })
 })
 
@@ -334,6 +380,38 @@ describe('choosing', () => {
     expect((box() as HTMLInputElement).value).toBe('')
   })
 
+  it('Shift+Home with a row active does not move the choice; Home then moves it', async () => {
+    serve([STAFF, STAFF2])
+    renderWithQuery(<OwnerPicker value={null} onChange={vi.fn()} />)
+    await userEvent.type(box(), 'sam')
+    const first = await screen.findByRole('option', { name: /Sam Staff/ })
+    const second = screen.getByRole('option', { name: /Samira Staff/ })
+    await userEvent.keyboard('{ArrowDown}{ArrowDown}')
+    expect(box().getAttribute('aria-activedescendant')).toBe(second.id)
+    await userEvent.keyboard('{Shift>}{Home}{/Shift}')
+    expect(box().getAttribute('aria-activedescendant')).toBe(second.id)
+    await userEvent.keyboard('{Home}')
+    expect(box().getAttribute('aria-activedescendant')).toBe(first.id)
+  })
+
+  it('Home with nothing active does not choose or move the active row', async () => {
+    serve([STAFF])
+    const onChange = vi.fn()
+    renderWithQuery(<OwnerPicker value={null} onChange={onChange} />)
+    await userEvent.type(box(), 'sam')
+    await screen.findByRole('option', { name: /Sam Staff/ })
+    await userEvent.keyboard('{Home}')
+    expect(box().hasAttribute('aria-activedescendant')).toBe(false)
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('one Escape clears a single typed character when no list is showing', async () => {
+    renderWithQuery(<OwnerPicker value={null} onChange={vi.fn()} />)
+    await userEvent.type(box(), 's')
+    await userEvent.keyboard('{Escape}')
+    expect((box() as HTMLInputElement).value).toBe('')
+  })
+
   it('Tab leaves the box and closes the list', async () => {
     serve([STAFF])
     renderWithQuery(<OwnerPicker value={null} onChange={vi.fn()} />)
@@ -410,6 +488,22 @@ describe('the combobox pattern', () => {
     await userEvent.type(box(), 'sam')
     await screen.findByRole('option', { name: /Sam Admin/ })
     expect(screen.getByRole('status').textContent).toBe('2 matches')
+  })
+
+  it('says Search failed, not a count, when the staff search fails and the administrators answer', async () => {
+    serve([ADMIN], ['staff'])
+    renderWithQuery(<OwnerPicker value={null} onChange={vi.fn()} />)
+    await userEvent.type(box(), 'sam')
+    await screen.findByRole('option', { name: /Sam Admin/ })
+    expect(screen.getByRole('status').textContent).toBe('Search failed')
+  })
+
+  it('says no staff account matches, and how many administrators are listed, when only greyed rows match', async () => {
+    serve([ADMIN])
+    renderWithQuery(<OwnerPicker value={null} onChange={vi.fn()} />)
+    await userEvent.type(box(), 'sam')
+    await screen.findByRole('option', { name: /Sam Admin/ })
+    expect(screen.getByRole('status').textContent).toBe('No staff account matches. 1 administrator listed, none can be chosen.')
   })
 
   it('announces No matches when neither search finds anyone', async () => {
