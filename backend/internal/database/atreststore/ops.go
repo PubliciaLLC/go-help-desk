@@ -29,7 +29,7 @@ var (
 	ErrWaitingServerConnected = errors.New("a server is waiting for the secrets migration: stop the servers that are waiting for the secrets migration first; nothing was changed")
 	// ErrNeitherKey means the key the check row names is neither the old key
 	// given nor the new one, or the old key does not open the canary.
-	ErrNeitherKey = errors.New("neither SESSION_SECRET nor SESSION_SECRET_PREVIOUS opens the stored secrets; nothing was changed")
+	ErrNeitherKey = errors.New("the old SESSION_SECRET does not open the stored secrets, and they are not under SESSION_SECRET; nothing was changed. Give the value the stored secrets were sealed under")
 	// ErrNothingToAdopt means the current key already opens the canary.
 	ErrNothingToAdopt = errors.New("the current SESSION_SECRET already opens the stored secrets: nothing to adopt")
 	// ErrUnreadableSecrets means a stored secret does not open under the key
@@ -37,7 +37,7 @@ var (
 	ErrUnreadableSecrets = errors.New("stored secrets cannot be opened with this SESSION_SECRET; nothing was changed. " +
 		"The operator must first fix each listed value through the admin API (set it again, or for a TOTP secret reset that account's factors), then run the command again")
 	// ErrNoCheck means the database has no secret key check to work from.
-	ErrNoCheck = errors.New("there is no secret key check: start the server once with the current SESSION_SECRET first")
+	ErrNoCheck = errors.New("there is no secret key check, so there is nothing for rotate-secrets to rotate from; nothing was changed")
 )
 
 // RotateReport says what a rotation did, or would do when it is not applied.

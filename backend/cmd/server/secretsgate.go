@@ -287,7 +287,7 @@ func (w keyWait) explain(v atreststore.Verdict, d atreststore.Detail) {
 		w.log.Error("secrets at rest: stored secrets are sealed under another key; this process waits in maintenance mode",
 			"verdict", v.String(), "stored_key_id", d.StoredKeyID, "key_id", d.CurrentKeyID,
 			"fix", "If SESSION_SECRET was changed by mistake, set it back and restart. "+
-				"To change it on purpose, run `server rotate-secrets --confirm` with the old SESSION_SECRET in that command's environment only. "+
+				"To change it on purpose, run `server rotate-secrets --confirm` and give it the old SESSION_SECRET at its prompt or with --previous-secret-file; never put the old value in .env. "+
 				"Run `server adopt-secrets-key` only if the old key is lost: it discards every value that does not open under this SESSION_SECRET, "+
 				"so never run it from a node whose SESSION_SECRET is out of date.")
 	case v == atreststore.WaitRotation:
