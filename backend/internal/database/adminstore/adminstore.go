@@ -16,7 +16,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 )
 
-// Store implements admin.Store, admin.ManyGetter and admin.SPPairStore.
+// Store implements admin.Store, admin.ManyGetter, admin.SPPairStore and admin.SMTPStore.
 type Store struct {
 	q   *dbgen.Queries
 	db  *sql.DB     // nil: SetSAMLSPPair runs on q without a transaction of its own
@@ -221,4 +221,188 @@ func (s *Store) inTx(ctx context.Context, fn func(q *dbgen.Queries) error) error
 		}
 		return nil
 	})
+}
+
+// smtpReadKeys are the seven outgoing-mail rows: the configuration, the password
+// and the switch, read together by ReadSMTP.
+var smtpReadKeys = []string{
+	admin.KeySMTPHost, admin.KeySMTPPort, admin.KeySMTPUser, admin.KeySMTPFrom,
+	admin.KeySMTPSecurity, admin.KeySMTPPassword, admin.KeySMTPEnabled,
+}
+
+// smtpConfigKeys are the six configuration rows ClearSMTP removes. The switch
+// is not one of them: it survives a clear.
+var smtpConfigKeys = []string{
+	admin.KeySMTPHost, admin.KeySMTPPort, admin.KeySMTPUser,
+	admin.KeySMTPFrom, admin.KeySMTPSecurity, admin.KeySMTPPassword,
+}
+
+// errNoTransaction is what every outgoing-mail write returns from a store that
+// cannot run one: a write without its lock would not be atomic with its check.
+var errNoTransaction = errors.New("outgoing email writes need a transaction: build the store with NewWithDB")
+
+// readSMTP reads the seven outgoing-mail rows in one statement on q, and reveals
+// the password. A password that does not open is reported, not returned, and the
+// rest of the state is still read.
+func (s *Store) readSMTP(ctx context.Context, q *dbgen.Queries) (admin.StoredSMTP, error) {
+	rows, err := q.GetSettingsByKeys(ctx, smtpReadKeys)
+	if err != nil {
+		return admin.StoredSMTP{}, fmt.Errorf("reading outgoing email settings: %w", err)
+	}
+	vals := make(map[string][]byte, len(rows))
+	unreadable := false
+	for _, r := range rows {
+		v, err := s.reveal(r.Key, []byte(r.Value))
+		if errors.Is(err, admin.ErrSecretUnreadable) {
+			if r.Key == admin.KeySMTPPassword {
+				unreadable = true
+			}
+			continue
+		}
+		if err != nil {
+			return admin.StoredSMTP{}, fmt.Errorf("reading outgoing email settings: %w", err)
+		}
+		vals[r.Key] = v
+	}
+	return admin.DecodeStoredSMTP(vals, unreadable)
+}
+
+// lockSMTP takes the outgoing-mail lock for the rest of the transaction.
+func lockSMTP(ctx context.Context, q *dbgen.Queries) error {
+	if err := q.LockSMTPSettings(ctx); err != nil {
+		return fmt.Errorf("locking outgoing email settings: %w", err)
+	}
+	return nil
+}
+
+// ReadSMTP is the stored outgoing-mail state, read in one statement.
+func (s *Store) ReadSMTP(ctx context.Context) (admin.StoredSMTP, error) {
+	return s.readSMTP(ctx, s.q)
+}
+
+// SaveSMTP saves the outgoing-mail settings and the audit entry in one transaction,
+// under the outgoing-mail lock. The stored state is read under the lock and the
+// save is decided by admin.PlanSMTPSave on that state, so Rule P and the
+// no-encryption rule see the rows the write replaces. A nil password keeps the
+// stored row; a non-nil one is sealed and replaces it.
+func (s *Store) SaveSMTP(ctx context.Context, in admin.SMTPSettings, password *admin.SMTPSecret, build admin.SaveAudit) error {
+	if s.db == nil {
+		return errNoTransaction
+	}
+	if build == nil {
+		return errors.New("a save needs an audit entry builder")
+	}
+	err := s.inTx(ctx, func(q *dbgen.Queries) error {
+		if err := lockSMTP(ctx, q); err != nil {
+			return err
+		}
+		cur, err := s.readSMTP(ctx, q)
+		if err != nil {
+			return err
+		}
+		w, err := admin.PlanSMTPSave(cur, in, password)
+		if err != nil {
+			return err
+		}
+		for _, r := range []struct {
+			key string
+			val any
+		}{
+			{admin.KeySMTPHost, w.Settings.Host},
+			{admin.KeySMTPPort, w.Settings.Port},
+			{admin.KeySMTPUser, w.Settings.User},
+			{admin.KeySMTPFrom, w.Settings.From},
+			{admin.KeySMTPSecurity, string(w.Settings.Security)},
+		} {
+			if err := s.putRow(ctx, q, r.key, r.val); err != nil {
+				return err
+			}
+		}
+		if w.Password != nil {
+			if err := s.putRow(ctx, q, admin.KeySMTPPassword, w.Password.Reveal()); err != nil {
+				return err
+			}
+		}
+		return s.writeAudit(ctx, q, build(cur, w))
+	})
+	if err != nil {
+		return fmt.Errorf("saving outgoing email settings: %w", err)
+	}
+	return nil
+}
+
+// ClearSMTP removes the configuration rows and the password, and the audit entry
+// with them, in one transaction under the lock. The switch row is kept.
+func (s *Store) ClearSMTP(ctx context.Context, build admin.StateAudit) error {
+	if s.db == nil {
+		return errNoTransaction
+	}
+	if build == nil {
+		return errors.New("a clear needs an audit entry builder")
+	}
+	err := s.inTx(ctx, func(q *dbgen.Queries) error {
+		if err := lockSMTP(ctx, q); err != nil {
+			return err
+		}
+		cur, err := s.readSMTP(ctx, q)
+		if err != nil {
+			return err
+		}
+		if _, err := q.DeleteSettingsByKeys(ctx, smtpConfigKeys); err != nil {
+			return fmt.Errorf("removing outgoing email settings: %w", err)
+		}
+		return s.writeAudit(ctx, q, build(cur))
+	})
+	if err != nil {
+		return fmt.Errorf("clearing outgoing email settings: %w", err)
+	}
+	return nil
+}
+
+// SetSMTPEnabled writes the Send email switch and its audit entry in one transaction
+// under the lock.
+func (s *Store) SetSMTPEnabled(ctx context.Context, on bool, build admin.StateAudit) error {
+	if s.db == nil {
+		return errNoTransaction
+	}
+	if build == nil {
+		return errors.New("a switch needs an audit entry builder")
+	}
+	err := s.inTx(ctx, func(q *dbgen.Queries) error {
+		if err := lockSMTP(ctx, q); err != nil {
+			return err
+		}
+		cur, err := s.readSMTP(ctx, q)
+		if err != nil {
+			return err
+		}
+		if err := s.putRow(ctx, q, admin.KeySMTPEnabled, on); err != nil {
+			return err
+		}
+		return s.writeAudit(ctx, q, build(cur))
+	})
+	if err != nil {
+		return fmt.Errorf("saving the sending switch: %w", err)
+	}
+	return nil
+}
+
+// putRow writes one setting as JSON on q, sealing it when its key is secret.
+func (s *Store) putRow(ctx context.Context, q *dbgen.Queries, key string, val any) error {
+	plain, err := json.Marshal(val)
+	if err != nil {
+		return fmt.Errorf("encoding setting %q: %w", key, err)
+	}
+	stored, err := s.seal(key, plain)
+	if err != nil {
+		return err
+	}
+	return q.SetSetting(ctx, dbgen.SetSettingParams{Key: key, Value: json.RawMessage(stored)})
+}
+
+func (s *Store) writeAudit(ctx context.Context, q *dbgen.Queries, e audit.Entry) error {
+	if err := auditstore.New(q).Create(ctx, e); err != nil {
+		return fmt.Errorf("writing audit entry: %w", err)
+	}
+	return nil
 }

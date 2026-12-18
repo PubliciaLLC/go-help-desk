@@ -572,6 +572,9 @@ type Querier interface {
 	// and MFA reset — the events after which a cookie minted under the old state
 	// must stop working.
 	DeleteSessionsForUser(ctx context.Context, userID uuid.NullUUID) error
+	// Removes the rows named. A key with no row is not an error: the count says how
+	// many went (ClearSMTP removes the outgoing-mail configuration this way).
+	DeleteSettingsByKeys(ctx context.Context, keys []string) (int64, error)
 	DeleteSiteIcon(ctx context.Context) (int64, error)
 	// A row only has to outlive the cookie it records. The cookie lives 5 minutes
 	// (auth.SAMLHandoverMaxAge). A day leaves a wide margin for clock differences
@@ -1482,6 +1485,11 @@ type Querier interface {
 	// connection, which is what lets the second find the first's spend and land in
 	// the grace window.
 	LockGrantOfRefreshToken(ctx context.Context, tokenHash string) (uuid.UUID, error)
+	// The outgoing-mail lock: every write of the outgoing-mail settings takes it
+	// for the rest of its transaction, so the stored state it reads is the state it
+	// writes over. A transaction-scoped advisory lock, because the rows may not exist
+	// yet (a first save has none to lock).
+	LockSMTPSettings(ctx context.Context) error
 	LockSiteIcon(ctx context.Context) (LockSiteIconRow, error)
 	// A person editing a ticket's custom field values reads what it holds in order
 	// to say what changed (the audit entry's "before"). Two editors reading it at
