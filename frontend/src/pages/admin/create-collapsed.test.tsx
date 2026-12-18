@@ -315,7 +315,7 @@ describe.each(cases)('$page create form', (c) => {
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(screen.queryByText(c.heading)).toBeNull())
     const announced = await screen.findByText(c.created)
-    expect(announced.getAttribute('role')).toBe('status')
+    expect(announced.closest('[aria-live="polite"]')).toBeTruthy()
     if (c.result) {
       await waitFor(() => expect(document.activeElement?.textContent).toContain(c.result!))
     } else {

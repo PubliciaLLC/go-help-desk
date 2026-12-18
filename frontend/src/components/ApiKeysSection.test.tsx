@@ -149,7 +149,7 @@ describe('ApiKeysSection create form is collapsed (#871)', () => {
     await userEvent.click(await screen.findByRole('checkbox', { name: 'tickets:read' }))
     await userEvent.click(screen.getByRole('button', { name: 'Create key' }))
 
-    expect((await screen.findByText('Key created')).getAttribute('role')).toBe('status')
+    expect((await screen.findByText('Key created')).closest('[aria-live="polite"]')).toBeTruthy()
     expect(screen.queryByPlaceholderText(/key name/i)).toBeNull()
     expect(screen.getByText('GHD_token')).toBeTruthy()
     // The token is the result of the create, so focus goes to it.
