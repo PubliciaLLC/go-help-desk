@@ -210,11 +210,13 @@ func TestCheck_DoesNotWaitOnAWriter(t *testing.T) {
 	_, err = writer.ExecContext(ctx, `UPDATE settings SET value = value WHERE key = 'oidc_client_secret'`)
 	require.NoError(t, err)
 
+	// Under keyB the check row names keyA, so the stored values are scanned; that
+	// scan is what the lock probes.
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	v, _, err := Check(cctx, db.SQL, keyA)
+	v, _, err := Check(cctx, db.SQL, mustKey(t, secretB))
 	require.NoError(t, err, "Check waited on the writer's row lock")
-	require.Equal(t, Ready, v)
+	require.Equal(t, WaitRotation, v, "values sealed under keyA are found from keyB")
 }
 
 // TestJudge_ReadOnlyLeavesWritersFree: the verdict runs inside a read-only
@@ -232,9 +234,10 @@ func TestJudge_ReadOnlyLeavesWritersFree(t *testing.T) {
 	tx, err := db.SQL.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
-	j, err := judge(ctx, dbgen.New(tx), keyA, allLocations(), false)
+	// Under keyB the stored values are scanned (the row names keyA).
+	j, err := judge(ctx, dbgen.New(tx), mustKey(t, secretB), allLocations(), false)
 	require.NoError(t, err, "a read-only verdict must not take row locks")
-	require.Equal(t, Ready, j.verdict)
+	require.Equal(t, WaitRotation, j.verdict)
 
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
@@ -251,7 +254,7 @@ func TestCheck_IsReadOnlyByConstruction(t *testing.T) {
 	require.NoError(t, err)
 
 	var checkBody *ast.BlockStmt
-	var readOnlyBegin bool
+	var readOnlyBegin, repeatable bool
 	writeName := func(name string) bool {
 		for _, p := range []string{"Exec", "Insert", "Set", "Rekey", "Record", "record", "Create", "Delete", "Update", "Write", "Seal", "Clear", "Discard", "Restore", "Commit"} {
 			if strings.HasPrefix(name, p) {
@@ -283,8 +286,19 @@ func TestCheck_IsReadOnlyByConstruction(t *testing.T) {
 				}
 				if cl, ok := n.(*ast.CompositeLit); ok && strings.Contains(typeString(cl.Type), "TxOptions") {
 					for _, e := range cl.Elts {
-						if kv, ok := e.(*ast.KeyValueExpr); ok && kv.Key.(*ast.Ident).Name == "ReadOnly" {
-							readOnlyBegin = true
+						kv, ok := e.(*ast.KeyValueExpr)
+						if !ok {
+							continue
+						}
+						switch kv.Key.(*ast.Ident).Name {
+						case "ReadOnly":
+							if id, ok := kv.Value.(*ast.Ident); ok && id.Name == "true" {
+								readOnlyBegin = true
+							}
+						case "Isolation":
+							if sel, ok := kv.Value.(*ast.SelectorExpr); ok && sel.Sel.Name == "LevelRepeatableRead" {
+								repeatable = true
+							}
 						}
 					}
 				}
@@ -309,7 +323,8 @@ func TestCheck_IsReadOnlyByConstruction(t *testing.T) {
 		}
 	}
 	require.NotNil(t, checkBody, "check.go has no Check")
-	require.True(t, readOnlyBegin, "Check must begin a ReadOnly transaction")
+	require.True(t, readOnlyBegin, "Check must begin a transaction with ReadOnly: true")
+	require.True(t, repeatable, "Check must use the repeatable-read isolation level")
 }
 
 // typeString renders a composite literal's type as written, for the AST check.
