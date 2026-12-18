@@ -132,6 +132,20 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	s.handleListUsersPaged(w, r)
 }
 
+// boolFilter reads an optional true/false query value: "" is no filter (nil),
+// "true" and "false" are the filter, anything else is not a value it accepts.
+func boolFilter(v string) (*bool, bool) {
+	switch v {
+	case "":
+		return nil, true
+	case "true", "false":
+		b := v == "true"
+		return &b, true
+	default:
+		return nil, false
+	}
+}
+
 // handleListUsersPaged answers a bare array with the number of matches in
 // X-Total-Count so a client can show "n of N". A page past the end is an empty
 // array, not an error.
@@ -161,15 +175,16 @@ func (s *Server) handleListUsersPaged(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// service_account=true is only service users, false only people, absent (or
-	// empty) everyone. Paged mode only, like q and role.
-	var serviceAccount *bool
-	switch v := q.Get("service_account"); v {
-	case "":
-	case "true", "false":
-		b := v == "true"
-		serviceAccount = &b
-	default:
+	// empty) everyone. disabled=true is only disabled accounts, false only
+	// enabled ones, absent everyone. Paged mode only, like q and role.
+	serviceAccount, ok := boolFilter(q.Get("service_account"))
+	if !ok {
 		Error(w, http.StatusBadRequest, "bad_request", "service_account must be true or false")
+		return
+	}
+	disabled, ok := boolFilter(q.Get("disabled"))
+	if !ok {
+		Error(w, http.StatusBadRequest, "bad_request", "disabled must be true or false")
 		return
 	}
 
@@ -179,7 +194,7 @@ func (s *Server) handleListUsersPaged(w http.ResponseWriter, r *http.Request) {
 	if page-1 <= (math.MaxInt32-perPage)/perPage {
 		offset = (page - 1) * perPage
 	}
-	users, total, err := s.users.SearchAdmin(r.Context(), role, strings.TrimSpace(q.Get("q")), serviceAccount, perPage, offset)
+	users, total, err := s.users.SearchAdmin(r.Context(), role, strings.TrimSpace(q.Get("q")), serviceAccount, disabled, perPage, offset)
 	if err != nil {
 		handleError(w, err)
 		return

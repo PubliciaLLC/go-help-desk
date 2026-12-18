@@ -277,7 +277,7 @@ func (f *fakeUserStore) Enable(_ context.Context, id uuid.UUID) error {
 	return nil
 }
 
-func (f *fakeUserStore) SearchAdmin(_ context.Context, _, _ string, _ *bool, _, _ int) ([]user.User, int64, error) {
+func (f *fakeUserStore) SearchAdmin(_ context.Context, _, _ string, _, _ *bool, _, _ int) ([]user.User, int64, error) {
 	return nil, 0, nil
 }
 

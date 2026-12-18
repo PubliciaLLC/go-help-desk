@@ -405,15 +405,14 @@ func (s *Store) List(ctx context.Context, limit, offset int) ([]user.User, error
 // an ILIKE pattern, so searching for "50%" finds "50%" rather than everyone.
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
-func (s *Store) SearchAdmin(ctx context.Context, role, q string, serviceAccount *bool, limit, offset int) ([]user.User, int64, error) {
+func (s *Store) SearchAdmin(ctx context.Context, role, q string, serviceAccount, disabled *bool, limit, offset int) ([]user.User, int64, error) {
 	pattern := likeEscaper.Replace(q)
-	svc := sql.NullBool{}
-	if serviceAccount != nil {
-		svc = sql.NullBool{Bool: *serviceAccount, Valid: true}
-	}
+	svc := nullBool(serviceAccount)
+	dis := nullBool(disabled)
 	rows, err := s.q.SearchUsersAdmin(ctx, dbgen.SearchUsersAdminParams{
 		Role:           role,
 		ServiceAccount: svc,
+		Disabled:       dis,
 		Q:              pattern,
 		PageLimit:      pageInt32(limit),
 		PageOffset:     pageInt32(offset),
@@ -421,7 +420,7 @@ func (s *Store) SearchAdmin(ctx context.Context, role, q string, serviceAccount 
 	if err != nil {
 		return nil, 0, fmt.Errorf("searching users (admin): %w", err)
 	}
-	total, err := s.q.CountSearchUsersAdmin(ctx, dbgen.CountSearchUsersAdminParams{Role: role, Q: pattern, ServiceAccount: svc})
+	total, err := s.q.CountSearchUsersAdmin(ctx, dbgen.CountSearchUsersAdminParams{Role: role, Q: pattern, ServiceAccount: svc, Disabled: dis})
 	if err != nil {
 		return nil, 0, fmt.Errorf("counting users (admin): %w", err)
 	}
