@@ -122,6 +122,19 @@ func (q *Queries) ListSettings(ctx context.Context) ([]Setting, error) {
 	return items, nil
 }
 
+const lockSMTPSettings = `-- name: LockSMTPSettings :exec
+SELECT pg_advisory_xact_lock(hashtext('settings.outgoing_mail'))
+`
+
+// The outgoing-mail lock: every write of the outgoing-mail settings takes it
+// for the rest of its transaction, so the stored state it reads is the state it
+// writes over. A transaction-scoped advisory lock, because the rows may not exist
+// yet (a first save has none to lock).
+func (q *Queries) LockSMTPSettings(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, lockSMTPSettings)
+	return err
+}
+
 const setSetting = `-- name: SetSetting :exec
 INSERT INTO settings (key, value) VALUES ($1, $2)
 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value

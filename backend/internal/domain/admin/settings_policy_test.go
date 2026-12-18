@@ -193,14 +193,16 @@ func TestSettingPolicy_TheDecisions(t *testing.T) {
 		require.Equal(t, admin.WriterSession, p.Writer, k)
 	}
 
-	// What the server or a route writes is never shown; nothing else is hidden,
-	// except the write-only password, which the dump shows as a flag.
+	// What the server or a route writes is never shown; nothing else is hidden.
+	// The one exception is named: the route's password is shown as a flag.
+	flagged := []string{admin.KeySMTPPassword}
 	for _, k := range admin.KnownKeys() {
 		p, _ := admin.Policy(k)
-		if k == admin.KeySMTPPassword {
-			continue // written by the route, shown to a session as a flag
-		}
 		kept := p.Writer == admin.WriterServer || p.Writer == admin.WriterRoute
+		if slices.Contains(flagged, k) {
+			require.Equal(t, admin.DumpFlag, p.Dump, k)
+			continue
+		}
 		require.Equal(t, kept, p.Dump == admin.DumpHidden, k)
 	}
 

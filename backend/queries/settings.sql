@@ -30,3 +30,10 @@ SELECT key, value FROM settings WHERE key = ANY(sqlc.arg('keys')::text[]) ORDER 
 -- Removes the rows named. A key with no row is not an error: the count says how
 -- many went (ClearSMTP removes the outgoing-mail configuration this way).
 DELETE FROM settings WHERE key = ANY(sqlc.arg('keys')::text[]);
+
+-- name: LockSMTPSettings :exec
+-- The outgoing-mail lock: every write of the outgoing-mail settings takes it
+-- for the rest of its transaction, so the stored state it reads is the state it
+-- writes over. A transaction-scoped advisory lock, because the rows may not exist
+-- yet (a first save has none to lock).
+SELECT pg_advisory_xact_lock(hashtext('settings.outgoing_mail'));

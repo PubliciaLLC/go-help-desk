@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/mail"
 	"net/netip"
 	"strings"
@@ -19,8 +20,32 @@ import (
 // set, stored settings are kept but not in use. Stored settings are used only
 // when the environment does not claim SMTP.
 //
-// Nothing here does I/O. The dispatcher, the routes and the screen read and
-// write through the Service methods at the bottom of the file.
+// Nothing here does I/O. The store runs PlanSMTPSave under its own lock, and
+// the Service methods at the bottom of the file hand values to it.
+
+// SMTPSecret is a password. It prints, logs, marshals and wraps as a redaction
+// marker in every form Go offers, so a configuration that is formatted, logged
+// or put in an error cannot leak it. Reveal is the one way out, and only the
+// sender and the sealing store call it.
+type SMTPSecret struct{ value string }
+
+// NewSMTPSecret wraps a password.
+func NewSMTPSecret(v string) SMTPSecret { return SMTPSecret{value: v} }
+
+// Reveal returns the password. Only the sender and the sealing store may call it.
+func (s SMTPSecret) Reveal() string { return s.value }
+
+// IsSet reports whether there is a password at all.
+func (s SMTPSecret) IsSet() bool { return s.value != "" }
+
+const redacted = "[redacted]"
+
+func (SMTPSecret) String() string               { return redacted }
+func (SMTPSecret) GoString() string             { return redacted }
+func (SMTPSecret) Format(f fmt.State, _ rune)   { _, _ = f.Write([]byte(redacted)) }
+func (SMTPSecret) MarshalJSON() ([]byte, error) { return []byte(`"` + redacted + `"`), nil }
+func (SMTPSecret) MarshalText() ([]byte, error) { return []byte(redacted), nil }
+func (SMTPSecret) LogValue() slog.Value         { return slog.StringValue(redacted) }
 
 // Security is how a connection to the SMTP server is secured.
 type Security string
@@ -44,13 +69,24 @@ const (
 // SMTPDefaultPort is the port when none is given.
 const SMTPDefaultPort = 587
 
-// SMTPConfig is one complete SMTP configuration, from either source. Password
-// is the password in effect: it is never returned to a client.
+// SMTPConfig is one complete SMTP configuration, from either source, as the
+// sender uses it. It is never a save input: see SMTPSettings.
 type SMTPConfig struct {
 	Host     string
 	Port     int
 	User     string
-	Password string
+	Password SMTPSecret
+	From     string
+	Security Security
+}
+
+// SMTPSettings is what an administrator saves. It has no password: the password
+// travels in its own parameter, so a configuration taken from the environment
+// cannot carry SMTP_PASSWORD into a save.
+type SMTPSettings struct {
+	Host     string
+	Port     int
+	User     string
 	From     string
 	Security Security
 }
@@ -60,19 +96,19 @@ type SMTPEnv struct {
 	Host     string
 	Port     int
 	User     string
-	Password string
+	Password SMTPSecret
 	From     string
 }
 
 // StoredSMTP is the SMTP part of the settings table. Enabled is the switch row:
-// nil when absent, which means on. PasswordStored reports a stored, non-empty
+// nil when absent, which means on. PasswordStored reports a stored, non-blank
 // password whether or not it opens; PasswordUnreadable means it does not open
 // (sealed under another SESSION_SECRET), and then Password is empty.
 type StoredSMTP struct {
 	Host               string
 	Port               int
 	User               string
-	Password           string
+	Password           SMTPSecret
 	From               string
 	Security           Security
 	PasswordStored     bool
@@ -135,7 +171,7 @@ func EffectiveSMTP(env SMTPEnv, st StoredSMTP) EffectiveEmail {
 	if env.User != "" {
 		e.EnvIgnored = append(e.EnvIgnored, "SMTP_USER")
 	}
-	if env.Password != "" {
+	if env.Password.IsSet() {
 		e.EnvIgnored = append(e.EnvIgnored, "SMTP_PASSWORD")
 	}
 	if st.Host != "" {
@@ -183,6 +219,7 @@ func fieldErr(field, code, msg string) error {
 // ValidateSMTP checks a configuration before it is saved. hasPassword says
 // whether a password is in effect (typed now, or kept), which the no-encryption
 // rule needs. The first failing field wins, in the order the screen shows them.
+// The configuration's own Password is not read here.
 func ValidateSMTP(c SMTPConfig, hasPassword bool) error {
 	lit, isLiteral, err := checkSMTPHost(c.Host)
 	if err != nil {
@@ -191,7 +228,7 @@ func ValidateSMTP(c SMTPConfig, hasPassword bool) error {
 	if c.Port < 1 || c.Port > 65535 {
 		return fieldErr("port", "invalid_smtp_port", "The port must be between 1 and 65535.")
 	}
-	if err := checkSMTPFrom(c.From); err != nil {
+	if _, err := CanonicalSMTPFrom(c.From); err != nil {
 		return err
 	}
 	if utf8.RuneCountInString(c.User) > 255 || containsControl(c.User) {
@@ -216,17 +253,24 @@ func ValidateSMTP(c SMTPConfig, hasPassword bool) error {
 }
 
 // ValidateSMTPPassword checks a password the administrator typed. The empty
-// string is valid: it clears the password.
+// string is valid: it clears the password. A password of only whitespace is
+// refused, so a stored password is never blank.
 func ValidateSMTPPassword(p string) error {
 	if utf8.RuneCountInString(p) > 1024 || strings.ContainsAny(p, "\x00\r\n") {
 		return fieldErr("password", "invalid_smtp_password",
 			"The password is at most 1024 characters, with no line breaks or NUL characters.")
 	}
+	if p != "" && strings.TrimSpace(p) == "" {
+		return fieldErr("password", "invalid_smtp_password", "The password cannot be only spaces.")
+	}
 	return nil
 }
 
 // checkSMTPHost accepts an IP literal (IPv4, or IPv6 without brackets or zone)
-// or a host name of LDH labels, and reports the literal when it is one.
+// or a host name of LDH labels, and reports the literal when it is one. A name
+// whose last label is all digits, or looks like hex, is refused: those are the
+// spellings of IPv4 addresses that netip does not parse (2852039166, 0xa9fea9fe,
+// 127.1, 0177.0.0.1), so they must not pass as names.
 func checkSMTPHost(h string) (netip.Addr, bool, error) {
 	const bad = "invalid_smtp_host"
 	const badMsg = "Enter a server name or an IP address, with no scheme, port or path."
@@ -242,16 +286,33 @@ func checkSMTPHost(h string) (netip.Addr, bool, error) {
 	if len(h) > 253 {
 		return netip.Addr{}, false, fieldErr("host", bad, badMsg)
 	}
-	for _, label := range strings.Split(h, ".") {
+	labels := strings.Split(h, ".")
+	for _, label := range labels {
 		if !validLabel(label) {
 			return netip.Addr{}, false, fieldErr("host", bad, badMsg)
 		}
 	}
+	if numericSpelling(labels[len(labels)-1]) {
+		return netip.Addr{}, false, fieldErr("host", bad, badMsg)
+	}
 	return netip.Addr{}, false, nil
 }
 
+// numericSpelling: a last label that is all digits, or hex with a 0x prefix.
+func numericSpelling(l string) bool {
+	if len(l) >= 2 && (l[:2] == "0x" || l[:2] == "0X") {
+		return true
+	}
+	for i := 0; i < len(l); i++ {
+		if l[i] < '0' || l[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // validLabel: 1 to 63 letters, digits or hyphens, not starting or ending with a
-// hyphen. Capitals are accepted here; the save lowercases the host first.
+// hyphen.
 func validLabel(l string) bool {
 	if len(l) < 1 || len(l) > 63 || l[0] == '-' || l[len(l)-1] == '-' {
 		return false
@@ -265,15 +326,58 @@ func validLabel(l string) bool {
 	return true
 }
 
-// checkSMTPFrom: a mailbox, with an optional display name, no line breaks, at
-// most 254 characters of address, and not a quoted local part.
-func checkSMTPFrom(f string) error {
+// maxDisplayName bounds the sender's display name, in characters.
+const maxDisplayName = 100
+
+// CanonicalSMTPFrom checks the sender and returns the form it is stored in: the
+// canonical mailbox, with its display name when it has one. It refuses what a
+// header could be made to misread: control and format characters (line
+// separators, bidi overrides), group syntax, comments, domain literals and
+// domains that are not host names, quoted local parts, and display names longer
+// than maxDisplayName.
+func CanonicalSMTPFrom(f string) (string, error) {
 	const msg = "Enter a sender address such as help@example.com, with an optional name."
-	a, err := mail.ParseAddress(f)
-	if err != nil || strings.ContainsAny(f, "\r\n") || len(a.Address) > 254 || !plainLocalPart(a.Address) {
-		return fieldErr("from", "invalid_smtp_from", msg)
+	bad := func() (string, error) { return "", fieldErr("from", "invalid_smtp_from", msg) }
+	if f == "" || strings.ContainsAny(f, "\r\n") {
+		return bad()
 	}
-	return nil
+	for _, r := range f {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r) {
+			return bad()
+		}
+	}
+	if hasUnquotedSpecials(f) {
+		return bad()
+	}
+	a, err := mail.ParseAddress(f)
+	if err != nil || len(a.Address) > 254 || utf8.RuneCountInString(a.Name) > maxDisplayName {
+		return bad()
+	}
+	if !plainLocalPart(a.Address) || !validDomain(a.Address) {
+		return bad()
+	}
+	if a.Name == "" {
+		return a.Address, nil
+	}
+	return a.String(), nil
+}
+
+// hasUnquotedSpecials reports comment, group and domain-literal characters that
+// are outside a quoted string.
+func hasUnquotedSpecials(f string) bool {
+	inQuote := false
+	for i := 0; i < len(f); i++ {
+		c := f[i]
+		switch {
+		case inQuote && c == '\\':
+			i++
+		case c == '"':
+			inQuote = !inQuote
+		case !inQuote && strings.IndexByte("()[]:;", c) >= 0:
+			return true
+		}
+	}
+	return false
 }
 
 // plainLocalPart: the part before the last @ is a dot-atom (RFC 5322 atext
@@ -297,6 +401,22 @@ func plainLocalPart(addr string) bool {
 	return true
 }
 
+// validDomain: the part after the last @ is a host name of LDH labels, not an
+// address literal and not ending in an all-numeric label.
+func validDomain(addr string) bool {
+	d := addr[strings.LastIndex(addr, "@")+1:]
+	if d == "" || len(d) > 253 {
+		return false
+	}
+	labels := strings.Split(d, ".")
+	for _, l := range labels {
+		if !validLabel(l) {
+			return false
+		}
+	}
+	return !numericSpelling(labels[len(labels)-1])
+}
+
 func containsControl(s string) bool {
 	return strings.IndexFunc(s, unicode.IsControl) >= 0
 }
@@ -308,161 +428,232 @@ func privateSMTPPeer(a netip.Addr) bool {
 	return a.IsLoopback() || a.IsPrivate()
 }
 
+// smtpRefusedPrefixes are address ranges no SMTP server lives in and the dial
+// guard never dials: link-local (which holds the metadata addresses), this
+// network, and site-local. Each embedded-IPv4 form of the link-local range is
+// also listed, so a NAT64 or 6to4 spelling of the metadata address is refused.
+var smtpRefusedPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("fec0::/10"),
+	netip.MustParsePrefix("2002:a9fe::/32"),      // 6to4 of 169.254.0.0/16
+	netip.MustParsePrefix("64:ff9b::a9fe:0/112"), // NAT64 of 169.254.0.0/16
+}
+
+// smtpRefusedAddrs are single addresses of cloud metadata services, and the
+// IPv4-compatible form of the AWS and Azure ones.
+var smtpRefusedAddrs = []netip.Addr{
+	netip.MustParseAddr("255.255.255.255"),
+	netip.MustParseAddr("100.100.100.200"), // Alibaba
+	netip.MustParseAddr("fd00:ec2::254"),   // AWS IPv6
+	netip.MustParseAddr("fd20:ce::254"),    // GCP IPv6
+	netip.MustParseAddr("168.63.129.16"),   // Azure WireServer
+	netip.MustParseAddr("192.0.0.192"),     // OCI
+	netip.MustParseAddr("64:ff9b::a9fe:a9fe"),
+	netip.MustParseAddr("::169.254.169.254"), // IPv4-compatible
+}
+
 // SMTPAddressRefused reports the addresses no SMTP server lives on, and which
-// are never dialled, whatever the configuration says: link-local (which holds
-// the cloud metadata services), unspecified, multicast, broadcast, and the two
-// metadata addresses outside link-local. The dial guard (notify) reads this too.
+// are never dialled, whatever the configuration says: link-local, unspecified,
+// multicast, broadcast, this-network, site-local, and the cloud metadata
+// addresses in every spelling listed above. A v4-mapped IPv6 address is judged
+// as its IPv4 address. The dial guard (notify) reads this too.
 func SMTPAddressRefused(a netip.Addr) bool {
 	a = a.Unmap()
 	switch {
 	case a.IsLinkLocalUnicast(), a.IsLinkLocalMulticast(), a.IsUnspecified(), a.IsMulticast():
 		return true
-	case a == netip.MustParseAddr("255.255.255.255"),
-		a == netip.MustParseAddr("100.100.100.200"),
-		a == netip.MustParseAddr("fd00:ec2::254"):
-		return true
+	}
+	for _, p := range smtpRefusedPrefixes {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	for _, r := range smtpRefusedAddrs {
+		if a == r {
+			return true
+		}
 	}
 	return false
 }
 
+// asciiLower lowercases ASCII letters and nothing else. Rule P compares hosts
+// with it, not with Unicode folding, which would make a look-alike name equal.
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
+}
+
 // ResolveSMTPPassword decides the password a save stores (Rule P). given is the
-// password the form sent, or nil when the form sent none. A nil result keeps
-// the stored row. A password given is taken as it is, and "" clears it. With no
-// password given, the stored one is kept only when the host is the same host it
-// was entered for, so a changed host cannot receive it.
-func ResolveSMTPPassword(storedHost string, passwordStored bool, newHost string, given *string) (*string, error) {
+// password the form sent, or nil when it sent none. A given password is taken
+// as it is, and "" clears it. With none given, the stored one is kept only when
+// the server is the one it was entered for: the same host and the same port,
+// compared ASCII-only. Any other server (a different host or a different port,
+// which is a different listener) is refused, so a stored password is never sent
+// to a server it was not entered for.
+//
+// For the dispatcher (PR2): while the settings source is in use, a password
+// requires security Auto or STARTTLS, never None; ValidateSMTP already refuses
+// None with a password, and the dispatcher must keep that rule on every send.
+func ResolveSMTPPassword(cur StoredSMTP, host string, port int, given *SMTPSecret) (*SMTPSecret, error) {
 	if given != nil {
 		return given, nil
 	}
-	if passwordStored && !strings.EqualFold(strings.TrimSpace(storedHost), strings.TrimSpace(newHost)) {
+	sameServer := asciiLower(strings.TrimSpace(cur.Host)) == asciiLower(strings.TrimSpace(host)) &&
+		portOrDefault(cur.Port) == portOrDefault(port)
+	if cur.PasswordStored && !sameServer {
 		return nil, fieldErr("password", "smtp_password_required",
 			"The saved password is only sent to the server it was entered for. Enter it again for the new server.")
 	}
 	return nil, nil
 }
 
-// SMTPStore is what a Store implements to write the outgoing-mail settings with
-// their audit entry in one transaction. The caller has validated the values
-// (Service does). Like SPPairStore, a separate interface: only the database
-// store can make the write atomic.
-type SMTPStore interface {
-	SetSMTP(ctx context.Context, cfg SMTPConfig, password *string, e audit.Entry) error
-	ClearSMTP(ctx context.Context, e audit.Entry) error
-	SetSMTPEnabled(ctx context.Context, on bool, e audit.Entry) error
+// SMTPWrite is what a save writes: the normalised settings, and the password
+// row to write (nil keeps the stored row as it is).
+type SMTPWrite struct {
+	Settings SMTPSettings
+	Password *SMTPSecret
 }
 
-// smtpKeys is the six configuration rows (not the switch), as ClearSMTP removes them.
-var smtpKeys = []string{KeySMTPHost, KeySMTPPort, KeySMTPUser, KeySMTPFrom, KeySMTPSecurity, KeySMTPPassword}
-
-// StoredSMTP reads the saved outgoing-mail settings. A password that does not
-// open is not an error: it is reported in PasswordUnreadable.
-func (s *Service) StoredSMTP(ctx context.Context) (StoredSMTP, error) {
-	snap, err := s.Snapshot(ctx, KeySMTPHost, KeySMTPPort, KeySMTPUser, KeySMTPFrom, KeySMTPSecurity, KeySMTPEnabled)
-	if err != nil {
-		return StoredSMTP{}, fmt.Errorf("reading outgoing email settings: %w", err)
+// PlanSMTPSave is the whole save decision, pure: the password format, the
+// normalisation (ASCII-lowercased host, trimmed sender, canonical sender), Rule
+// P against the stored state, and the field and cross-field rules. The store
+// calls it with the stored state read under its lock, so the decision and the
+// write see the same rows.
+func PlanSMTPSave(cur StoredSMTP, s SMTPSettings, password *SMTPSecret) (SMTPWrite, error) {
+	if password != nil {
+		if err := ValidateSMTPPassword(password.Reveal()); err != nil {
+			return SMTPWrite{}, err
+		}
 	}
+	norm := SMTPSettings{
+		Host: asciiLower(strings.TrimSpace(s.Host)), Port: s.Port, User: s.User,
+		From: strings.TrimSpace(s.From), Security: s.Security,
+	}
+	from, err := CanonicalSMTPFrom(norm.From)
+	if err != nil {
+		return SMTPWrite{}, err
+	}
+	norm.From = from
+	resolved, err := ResolveSMTPPassword(cur, norm.Host, norm.Port, password)
+	if err != nil {
+		return SMTPWrite{}, err
+	}
+	hasPassword := cur.PasswordStored
+	if resolved != nil {
+		hasPassword = resolved.IsSet()
+	}
+	cfg := SMTPConfig{Host: norm.Host, Port: norm.Port, User: norm.User, From: norm.From, Security: norm.Security}
+	if err := ValidateSMTP(cfg, hasPassword); err != nil {
+		return SMTPWrite{}, err
+	}
+	return SMTPWrite{Settings: norm, Password: resolved}, nil
+}
+
+// DecodeStoredSMTP builds the stored state from the rows of one read. rows holds
+// each present key's JSON value; the password is absent from rows when it does
+// not open, and passwordUnreadable says so.
+func DecodeStoredSMTP(rows map[string][]byte, passwordUnreadable bool) (StoredSMTP, error) {
 	var st StoredSMTP
 	var security string
-	if err := decodeSet(snap.vals[KeySMTPHost], &st.Host); err != nil {
-		return StoredSMTP{}, fmt.Errorf("reading %s: %w", KeySMTPHost, err)
-	}
-	if err := decodeSet(snap.vals[KeySMTPPort], &st.Port); err != nil {
-		return StoredSMTP{}, fmt.Errorf("reading %s: %w", KeySMTPPort, err)
-	}
-	if err := decodeSet(snap.vals[KeySMTPUser], &st.User); err != nil {
-		return StoredSMTP{}, fmt.Errorf("reading %s: %w", KeySMTPUser, err)
-	}
-	if err := decodeSet(snap.vals[KeySMTPFrom], &st.From); err != nil {
-		return StoredSMTP{}, fmt.Errorf("reading %s: %w", KeySMTPFrom, err)
-	}
-	if err := decodeSet(snap.vals[KeySMTPSecurity], &security); err != nil {
-		return StoredSMTP{}, fmt.Errorf("reading %s: %w", KeySMTPSecurity, err)
+	for _, step := range []struct {
+		key string
+		dst any
+	}{
+		{KeySMTPHost, &st.Host}, {KeySMTPPort, &st.Port}, {KeySMTPUser, &st.User},
+		{KeySMTPFrom, &st.From}, {KeySMTPSecurity, &security},
+	} {
+		if raw, ok := rows[step.key]; ok {
+			if err := json.Unmarshal(raw, step.dst); err != nil {
+				return StoredSMTP{}, fmt.Errorf("reading %s: %w", step.key, err)
+			}
+		}
 	}
 	st.Security = Security(security)
-	if raw := snap.vals[KeySMTPEnabled]; raw != nil {
+	if raw, ok := rows[KeySMTPEnabled]; ok {
 		var on bool
 		if err := json.Unmarshal(raw, &on); err != nil {
 			return StoredSMTP{}, fmt.Errorf("reading %s: %w", KeySMTPEnabled, err)
 		}
 		st.Enabled = &on
 	}
-
-	// The password is read on its own: an unreadable one is a state to report,
-	// not a failed read, and it must not be mistaken for an unset one.
-	raw, err := s.store.Get(ctx, KeySMTPPassword)
 	switch {
-	case errors.Is(err, ErrSecretUnreadable):
+	case passwordUnreadable:
 		st.PasswordStored, st.PasswordUnreadable = true, true
-	case errors.Is(err, ErrSettingNotFound):
-	case err != nil:
-		return StoredSMTP{}, fmt.Errorf("reading %s: %w", KeySMTPPassword, err)
 	default:
-		var p string
-		if err := json.Unmarshal(raw, &p); err != nil {
-			return StoredSMTP{}, fmt.Errorf("reading %s: %w", KeySMTPPassword, err)
+		if raw, ok := rows[KeySMTPPassword]; ok {
+			var p string
+			if err := json.Unmarshal(raw, &p); err != nil {
+				return StoredSMTP{}, fmt.Errorf("reading %s: %w", KeySMTPPassword, err)
+			}
+			st.Password = NewSMTPSecret(p)
+			st.PasswordStored = strings.TrimSpace(p) != ""
 		}
-		st.Password = p
-		st.PasswordStored = strings.TrimSpace(p) != ""
 	}
 	return st, nil
 }
 
-// decodeSet decodes a row into dst. An absent row (nil) leaves dst at its zero value.
-func decodeSet[T any](raw []byte, dst *T) error {
-	if raw == nil {
-		return nil
-	}
-	return json.Unmarshal(raw, dst)
+// SMTPStore is what a Store implements to read and write the outgoing-mail
+// settings. Every write is one transaction that takes the outgoing-mail lock,
+// reads the stored state under it, and decides with PlanSMTPSave. ReadSMTP reads
+// the whole state in one statement. A separate interface because only the
+// database store can make these atomic.
+type SMTPStore interface {
+	ReadSMTP(ctx context.Context) (StoredSMTP, error)
+	SaveSMTP(ctx context.Context, s SMTPSettings, password *SMTPSecret, e audit.Entry) error
+	ClearSMTP(ctx context.Context, e audit.Entry) error
+	SetSMTPEnabled(ctx context.Context, on bool, e audit.Entry) error
 }
 
-// SetSMTP saves the outgoing-mail configuration and its audit entry in one
-// transaction. The host is lowercased and the sender trimmed first. A nil
-// password keeps the stored one; a non-nil one replaces it ("" clears it). The
-// caller applies Rule P (ResolveSMTPPassword) and the environment check first.
-func (s *Service) SetSMTP(ctx context.Context, cfg SMTPConfig, password *string, e audit.Entry) error {
+func (s *Service) smtpStore() (SMTPStore, error) {
 	w, ok := s.store.(SMTPStore)
 	if !ok {
-		return errors.New("the settings store cannot write outgoing email atomically")
+		return nil, errors.New("the settings store cannot read and write outgoing email atomically")
 	}
-	cfg.Host = strings.ToLower(strings.TrimSpace(cfg.Host))
-	cfg.From = strings.TrimSpace(cfg.From)
-	if password != nil {
-		if err := ValidateSMTPPassword(*password); err != nil {
-			return err
-		}
+	return w, nil
+}
+
+// StoredSMTP reads the saved outgoing-mail settings in one read. A password that
+// does not open is not an error: it is reported in PasswordUnreadable.
+func (s *Service) StoredSMTP(ctx context.Context) (StoredSMTP, error) {
+	w, err := s.smtpStore()
+	if err != nil {
+		return StoredSMTP{}, err
 	}
-	hasPassword := false
-	if password != nil {
-		hasPassword = *password != ""
-	} else {
-		st, err := s.StoredSMTP(ctx)
-		if err != nil {
-			return err
-		}
-		hasPassword = st.PasswordStored
-	}
-	if err := ValidateSMTP(cfg, hasPassword); err != nil {
+	return w.ReadSMTP(ctx)
+}
+
+// SetSMTP saves the outgoing-mail settings and their audit entry in one
+// transaction. password nil keeps the stored one (subject to Rule P, decided
+// under the lock); a non-nil one replaces it, and "" clears it.
+func (s *Service) SetSMTP(ctx context.Context, in SMTPSettings, password *SMTPSecret, e audit.Entry) error {
+	w, err := s.smtpStore()
+	if err != nil {
 		return err
 	}
-	return w.SetSMTP(ctx, cfg, password, e)
+	return w.SaveSMTP(ctx, in, password, e)
 }
 
 // ClearSMTP removes the six configuration rows, the password with them, and
 // keeps the switch as it is. It is allowed while the environment wins: it is
 // housekeeping, and the environment does not read these rows.
 func (s *Service) ClearSMTP(ctx context.Context, e audit.Entry) error {
-	w, ok := s.store.(SMTPStore)
-	if !ok {
-		return errors.New("the settings store cannot clear outgoing email atomically")
+	w, err := s.smtpStore()
+	if err != nil {
+		return err
 	}
 	return w.ClearSMTP(ctx, e)
 }
 
 // SetSMTPEnabled writes the Send email switch and its audit entry in one transaction.
 func (s *Service) SetSMTPEnabled(ctx context.Context, on bool, e audit.Entry) error {
-	w, ok := s.store.(SMTPStore)
-	if !ok {
-		return errors.New("the settings store cannot write the sending switch atomically")
+	w, err := s.smtpStore()
+	if err != nil {
+		return err
 	}
 	return w.SetSMTPEnabled(ctx, on, e)
 }
