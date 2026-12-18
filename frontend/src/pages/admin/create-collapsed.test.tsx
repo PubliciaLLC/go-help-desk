@@ -355,6 +355,8 @@ describe.each(cases)('$page create form', (c) => {
     expect((within(panelOf(button)).getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(true)
     fireEvent.keyDown(c.field(), { key: 'Escape' })
     expect(c.field()).toBeTruthy()
+    // No discard question either: Escape is ignored while the create is in flight.
+    expect(screen.queryByRole('dialog')).toBeNull()
 
     fail(refusal('late refusal'))
     expect((await screen.findByRole('alert')).textContent).toMatch(/late refusal/)
