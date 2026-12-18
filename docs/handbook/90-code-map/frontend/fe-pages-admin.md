@@ -99,7 +99,7 @@ Nine pages, each at its own route, all in `frontend/src/pages/admin/settings`. T
 | `/admin/settings/email/templates` | `EmailTemplatesSettingsPage.tsx` | Email templates (no draft, no save bar) |
 | `/admin/settings/attachments` | `AttachmentSettingsPage.tsx` | Uploads, File size, Malware scanning, Reputation lookup |
 | `/admin/settings/guest-access` | `GuestAccessSettingsPage.tsx` | Submissions |
-| `/admin/settings/authentication` | `AuthenticationSettingsPage.tsx` | SAML, OIDC / OpenID Connect, Multi-factor authentication, Passwords, API keys, Registration, AI assistants (MCP), AI assistant connections, Connected apps across the help desk |
+| `/admin/settings/authentication` | `AuthenticationSettingsPage.tsx` | SAML, OIDC / OpenID Connect, Allowed email domains, Multi-factor authentication, Passwords, API keys, Registration, AI assistants (MCP), AI assistant connections, Connected apps across the help desk |
 | `/admin/settings/privacy` | `PrivacySettingsPage.tsx` | Ticket visibility, Available queue, Audit log, Privacy |
 
 (src: frontend/src/pages/admin/settings/settings-pages.test.tsx#PAGES) (test: frontend/src/pages/admin/settings/settings-pages.test.tsx#"Features has one tab, SLA") (test: frontend/src/pages/admin/settings/settings-pages.test.tsx#"Templates holds the template list under the h2")
@@ -132,7 +132,8 @@ One row for each file in `frontend/src/pages/admin/settings/sections` that draws
 | `MFASection.tsx` | `mfa_enabled`, `mfa_enforced_roles` and `passkey_required_roles`; the two role lists appear only while `mfa_enabled` is on. See below. |
 | `PasswordsSection.tsx` | `password_rehash_grace_days` (1 to 365, shown as 30 when unset). |
 | `APIKeysSettingsSection.tsx` | `staff_can_create_api_keys` and `api_key_max_lifetime_years` (a `LifetimeSlider`, with a step-up lock beside its heading). |
-| `RegistrationSection.tsx` | `self_signup_enabled`; while it is on, `allowed_email_domains` (one a line, committed when the box loses focus) and `open_registration_enabled` (asks first; its description asks for the domain list to be cleared when a domain is listed). |
+| `AllowedDomainsSection.tsx` | `allowed_email_domains`, under **Allowed email domains**, shown whether sign-up is on or off: one domain a line, committed when the box loses focus, the step-up lock beside it. |
+| `RegistrationSection.tsx` | `self_signup_enabled`; while it is on, `open_registration_enabled` (asks first; its description asks for Allowed email domains to be cleared when a domain is listed). |
 | `MCPSection.tsx` | `mcp_enabled`, shown on when the dump has no row for it. |
 | `MCPConnectionsSection.tsx` | `mcp_connections_enabled` (off until saved on; it cannot be turned on while MCP is off or while the server says `BASE_URL` is not usable, but turning it off is never blocked) and `mcp_connection_redirect_hosts`, a list of places an app may return to, with four suggestion buttons. See [[mcp-connections]]. |
 | `ConnectedAppsOrgSection.tsx` | Every connection across the help desk, grouped by app, with "Disconnect everyone from this app" (shown only for an app that has an id) and "Disconnect all connections". It reads no draft key, and works while the switch is off. |

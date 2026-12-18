@@ -25,6 +25,7 @@ code_sources:
   - backend/queries/users.sql
   - frontend/src/pages/admin/UserDetailPage.tsx
   - frontend/src/pages/admin/UsersPage.tsx
+  - frontend/src/pages/admin/settings/sections/AllowedDomainsSection.tsx
   - frontend/src/pages/admin/settings/sections/RegistrationSection.tsx
 design_sections:
   - Who may be linked to a single sign-on identity
@@ -71,7 +72,7 @@ Out: the SSO protocols ([[saml]], [[oidc]]); the shared link and recreate rules 
 1. The list is read with `ReadAllowedEmailDomains`, which answers an error for a read that fails and never "unrestricted". A stored value that is not a JSON array of strings reads as empty. A read that fails refuses the sign-in: the OIDC callback and the SAML completion redirect to `/login?error=internal_error`, the relink confirmation answers an error, and sign-up answers an error. `GET /auth/signup/status` is not a door: it reads the list with `AllowedEmailDomains`, which discards the read error, so a failed read there reports `restricted_by_domain_list` false. (src: backend/internal/server/handler_signup.go#Server.handleSignupStatus) (src: backend/internal/domain/admin/service.go#Service.AllowedEmailDomains) (src: backend/internal/domain/admin/service.go#Service.readList) (src: backend/internal/server/handler_oidc.go#Server.handleOIDCCallback) (src: backend/internal/server/handler_auth.go#Server.handleSAMLSession) (src: backend/internal/server/handler_saml_relink.go#Server.handleSAMLRelink)
 2. `IsEmailDomainAllowed(address, list)` is true when the list is empty. Otherwise it takes the domain of the address as it will be stored (`ValidateEmail`'s answer, so `<a@x.com>` is judged by `x.com`; an address that does not validate keeps the text after the first `@`), lower-cases it and converts an internationalised domain to its `xn--` form, and is true only when it equals an entry after the entry is trimmed and lower-cased. The comparison is exact: a subdomain does not match its parent. An address with no domain is not allowed. (src: backend/internal/domain/user/service.go#IsEmailDomainAllowed) (src: backend/internal/domain/user/service.go#ASCIIDomain) (test: backend/internal/domain/user/email_ascii_test.go#TestIsEmailDomainAllowed_ANonASCIIDomainMatchesItsPunycodeForm) (test: backend/internal/domain/user/email_ascii_test.go#TestIsEmailDomainAllowed_ASCIIDomainsAreUnchangedByIDNA)
 3. A save of the list refuses an entry with a non-ASCII byte: `400 invalid_allowed_email_domains`, with the entry named and, when it converts, the `xn--` form to use. The check runs when the body carries the key, before anything is written. (src: backend/internal/server/handler_admin_settings.go#allowedDomainRefusal) (test: backend/internal/server/email_ascii_test.go#TestAdminSettings_RefusesANonASCIIAllowedDomain) (test: backend/internal/server/email_ascii_test.go#TestAdminSettings_RefusedAllowedDomainNamesTheXNForm)
-4. The setting is a step-up setting: a write needs a signed-in session whose last proof is at most 15 minutes old, and no machine credential may write it. The page shows a lock beside it. (src: backend/internal/domain/admin/settings.go#settingPolicy) (src: frontend/src/pages/admin/settings/sections/RegistrationSection.tsx#RegistrationSection) (spec: DESIGN.md, section "Self-Service Signup (Optional, Off by Default)")
+4. The setting is a step-up setting: a write needs a signed-in session whose last proof is at most 15 minutes old, and no machine credential may write it. The page shows a lock beside it. (src: backend/internal/domain/admin/settings.go#settingPolicy) (code: `frontend/src/pages/admin/settings/sections/AllowedDomainsSection.tsx`, added after verified_at) (spec: DESIGN.md, section "Self-Service Signup (Optional, Off by Default)")
 
 ### Who asks the list
 
@@ -104,12 +105,8 @@ Out: the SSO protocols ([[saml]], [[oidc]]); the shared link and recreate rules 
 
 ### The screens
 
-25. The user page (`Admin → Users → the account`) shows, for an administrator that is not a service account, a checkbox **Exempt from the allowed-domain list** with the text that the administrator can sign in through SAML or OIDC with an address not on the list, for a break-glass account. It is disabled on the signed-in administrator's own account with "Another administrator must change this." Changing it opens a confirmation (setting: "They will be able to sign in through single sign-on with an address that is not on the list. Nothing else about their sign-in changes: a disabled account, Require SAML and second factors apply as before."; ending: "If their address is not on the list, they can no longer sign in through single sign-on."). A `200` warning from the route is shown under the actions. The page badges **Domain exempt** beside the name, as does the users list. (src: frontend/src/pages/admin/UserDetailPage.tsx#UserDetailPage) (src: frontend/src/pages/admin/UsersPage.tsx#UsersPage) (src: frontend/src/api/admin.ts#setDomainExemption)
-26. The list itself is edited under **Settings → Authentication → Registration** as one domain per line; the textarea is shown only while "Allow self-service signup" is on, and an entry is trimmed and a blank line dropped. The save's `warning` is shown by the settings page. (src: frontend/src/pages/admin/settings/sections/RegistrationSection.tsx#RegistrationSection) (src: frontend/src/pages/admin/settings/SettingsPageShell.tsx#SettingsPageShell)
-
-> [!question] Rule 26: the only screen that edits `allowed_email_domains` hides it while self-service signup is off, although the list now also gates every SAML and OIDC sign-in. An instance with signup off and a list set cannot change the list from the UI without turning signup on (the API still accepts it). DESIGN.md names "Admin → System → Authentication → Registration" as the place. No test pins the hiding.
-
-> [!question] Rule 25: the exemption checkbox's help text says the list is under "Settings → Authentication → Allowed domains", but the list is edited under Registration (rule 26); no section is named Allowed domains. (src: frontend/src/pages/admin/UserDetailPage.tsx#UserDetailPage)
+25. The user page (`Admin → Users → the account`) shows, for an administrator that is not a service account, a checkbox **Exempt from the allowed-domain list** with the text that the administrator can sign in through SAML or OIDC with an address not on the list, for a break-glass account. The text links to the list, which is named **Admin → System → Authentication → Allowed email domains**. It is disabled on the signed-in administrator's own account with "Another administrator must change this." Changing it opens a confirmation (setting: "They will be able to sign in through single sign-on with an address that is not on the list. Nothing else about their sign-in changes: a disabled account, Require SAML and second factors apply as before."; ending: "If their address is not on the list, they can no longer sign in through single sign-on."). A `200` warning from the route is shown under the actions. The page badges **Domain exempt** beside the name, as does the users list. (src: frontend/src/pages/admin/UserDetailPage.tsx#UserDetailPage) (src: frontend/src/pages/admin/UsersPage.tsx#UsersPage) (src: frontend/src/api/admin.ts#setDomainExemption)
+26. The list itself is edited under **Admin → System → Authentication → Allowed email domains**, in a section of its own that is shown whether self-service signup is on or off, as one domain per line. An entry is trimmed and a blank line dropped, and the box writes only when its parsed list changes. The step-up lock sits beside the field. The section is mounted after OIDC, above Registration. With signup on and a list set, the open-registration switch under Registration says to clear Allowed email domains above it; with signup off that switch is not shown, and the list is still edited. The save's `warning` is shown by the settings page. (code, added after verified_at: `frontend/src/pages/admin/settings/sections/AllowedDomainsSection.tsx`) (src: frontend/src/pages/admin/settings/sections/RegistrationSection.tsx#RegistrationSection) (src: frontend/src/pages/admin/settings/AuthenticationSettingsPage.tsx#AuthenticationSettingsPage) (src: frontend/src/pages/admin/settings/SettingsPageShell.tsx#SettingsPageShell) (test, added after verified_at: `frontend/src/pages/admin/settings/settings-allowed-domains.test.tsx`))
 
 ## Edge cases
 
@@ -172,7 +169,7 @@ Not applicable: no MCP tool reads or sets the list or the exemption, and the MCP
 
 ### UI
 
-`frontend/src/pages/admin/UserDetailPage.tsx` (the checkbox, the confirmation, the warning, the badge), `frontend/src/pages/admin/UsersPage.tsx` (the badge), `frontend/src/pages/admin/settings/sections/RegistrationSection.tsx` (the list). (src: frontend/src/api/admin.ts#setDomainExemption)
+`frontend/src/pages/admin/UserDetailPage.tsx` (the checkbox, the confirmation, the warning, the badge), `frontend/src/pages/admin/UsersPage.tsx` (the badge), `frontend/src/pages/admin/settings/sections/AllowedDomainsSection.tsx` (the list). (src: frontend/src/api/admin.ts#setDomainExemption)
 
 ![Exempt from the allowed-domain list checkbox on an administrator's user page, ticked, with text saying this administrator can sign in through SAML or OIDC with an address not on the allowed domains, for a break-glass account, and that changing it asks you to confirm your identity](../../assets/screenshots/63-admin-user-domain-exempt.png)
 
@@ -200,6 +197,8 @@ Not applicable: no MCP tool reads or sets the list or the exemption, and the MCP
 - `backend/internal/database/migration_000089_domain_exempt_test.go`: the backfill, the fresh install, the CHECK.
 - `backend/internal/server/handler_admin_domain_exemption_test.go`: the route, every refusal, the guard, the view.
 - `backend/internal/server/handler_admin_domain_guard_test.go`: the list save guard.
+- `frontend/src/pages/admin/settings/settings-allowed-domains.test.tsx`: the list shown and saved the same with sign-up off and on, and the step-up lock.
+- `frontend/src/pages/admin/user-domain-exemption.test.tsx`: the exemption help text names the list.
 - `backend/internal/server/handler_oidc_domain_exempt_test.go`: the OIDC pre-check.
 - `backend/internal/server/sso_parity_test.go#TestSSOParity_SignIn`: the list and exemption rows for both providers.
 
@@ -222,4 +221,4 @@ Not applicable: no MCP tool reads or sets the list or the exemption, and the MCP
 
 ## Open questions
 
-> [!question] See the callout under rule 26 (the list's only screen is hidden while signup is off) and under edge case 11 (the down migration is not tested).
+> [!question] See the callout under edge case 11 (the down migration is not tested).

@@ -753,6 +753,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/pages/admin/settings/emailTabs.ts` | [[settings-shell-and-drafts]] |
 | `frontend/src/pages/admin/settings/guestPosition.ts` | [[copy-reach]], [[post-upgrade-wizard]], [[settings-shell-and-drafts]] |
 | `frontend/src/pages/admin/settings/primitives.tsx` | [[settings-shell-and-drafts]] |
+| `frontend/src/pages/admin/settings/sections/AllowedDomainsSection.tsx` | [[allowed-email-domains]] |
 | `frontend/src/pages/admin/settings/sections/ConnectedAppsOrgSection.tsx` | [[mcp-connections]] |
 | `frontend/src/pages/admin/settings/sections/IconSection.tsx` | [[accessibility]], [[branding-and-site-icon]] |
 | `frontend/src/pages/admin/settings/sections/IdentitySection.tsx` | [[branding-and-site-icon]] |
