@@ -114,6 +114,11 @@ function OIDCSection() {
           Issuer URL
         </label>
         <Input
+          autoComplete="off"
+          data-1p-ignore
+          data-lpignore="true"
+          data-bwignore="true"
+          data-form-type="other"
           placeholder="https://login.example.com"
           value={issuerURL}
           onChange={(e) => setIssuerURL(e.target.value)}
@@ -133,6 +138,11 @@ function OIDCSection() {
           Client ID
         </label>
         <Input
+          autoComplete="off"
+          data-1p-ignore
+          data-lpignore="true"
+          data-bwignore="true"
+          data-form-type="other"
           placeholder="your-client-id"
           value={clientID}
           onChange={(e) => setClientID(e.target.value)}
@@ -151,6 +161,11 @@ function OIDCSection() {
         </label>
         <Input
           type="password"
+          autoComplete="new-password"
+          data-1p-ignore
+          data-lpignore="true"
+          data-bwignore="true"
+          data-form-type="other"
           placeholder={configured ? 'Leave blank to keep existing secret' : 'Client secret'}
           value={clientSecret}
           onChange={(e) => setClientSecret(e.target.value)}
