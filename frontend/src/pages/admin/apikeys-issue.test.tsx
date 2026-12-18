@@ -98,7 +98,7 @@ describe('issuing for someone', () => {
     renderWithQuery(<APIKeysPage />)
     await userEvent.type(screen.getByLabelText(/issue for/i), 'sam')
     await screen.findByRole('option', { name: /Sam Staff/ })
-    const sent = get.mock.calls.filter((c) => c[0] === '/admin/users').map((c) => c[1]!.params).filter((p) => p!.q === 'sam')
+    const sent = get.mock.calls.filter((c) => c[0] === '/admin/users').map((c) => c[1]!.params as Record<string, unknown>).filter((p) => p.q === 'sam')
     expect(sent).toHaveLength(2)
     expect(sent).toEqual(expect.arrayContaining([
       { page: 1, per_page: 50, q: 'sam', role: 'staff', service_account: false },
