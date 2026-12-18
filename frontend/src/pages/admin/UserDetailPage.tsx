@@ -548,6 +548,9 @@ export function UserDetailPage() {
                   <div className="flex gap-2">
                     <Input
                       type="password"
+                      autoComplete="new-password"
+                      data-1p-ignore
+                      data-lpignore="true"
                       placeholder="New password"
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}

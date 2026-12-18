@@ -425,6 +425,8 @@ function WebhookFields({
             id={`${id}-secret`}
             type="password"
             autoComplete="new-password"
+            data-1p-ignore
+            data-lpignore="true"
             value={form.secret}
             onChange={(e) => onChange({ ...form, secret: e.target.value })}
           />

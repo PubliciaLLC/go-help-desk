@@ -124,7 +124,14 @@ export function UsersPage() {
                 </div>
                 <div className="space-y-1">
                   <Label>Password</Label>
-                  <Input value={password} onChange={(e) => setPassword(e.target.value)} type="password" />
+                  <Input
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    type="password"
+                    autoComplete="new-password"
+                    data-1p-ignore
+                    data-lpignore="true"
+                  />
                 </div>
               </div>
               {formError && <p role="alert" className="mt-2 text-sm text-danger-fg">{formError}</p>}
