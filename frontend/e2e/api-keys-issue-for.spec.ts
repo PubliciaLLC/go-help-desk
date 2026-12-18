@@ -58,7 +58,9 @@ test.describe('API Keys: Issue for search', () => {
     await expect(row).toHaveAttribute('aria-disabled', 'true')
     await expect(row).toContainText('Administrator: a key can be issued only for a staff member or yourself')
 
-    await row.click()
+    // Forced: Playwright will not click an aria-disabled element at all, and the
+    // point here is that a real click on the greyed row chooses nothing.
+    await row.click({ force: true })
     // Still the search: nothing was chosen, so the Change line is not shown.
     await expect(box).toBeVisible()
     await expect(page.getByRole('button', { name: 'Change' })).toHaveCount(0)
