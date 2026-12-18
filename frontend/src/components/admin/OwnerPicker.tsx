@@ -45,6 +45,7 @@ export function OwnerPicker({
   const selfId = useAuthStore((s) => s.user?.id)
   const inputRef = useRef<HTMLInputElement>(null)
   const changeRef = useRef<HTMLButtonElement>(null)
+  const listRef = useRef<HTMLUListElement>(null)
   const [text, setText] = useState('')
   const [q, setQ] = useState('')
   const [open, setOpen] = useState(false)
@@ -64,6 +65,11 @@ export function OwnerPicker({
     if (focusNext.current === 'input') inputRef.current?.focus()
     focusNext.current = null
   }, [value])
+
+  // Keeps the active row on screen as the arrows move it.
+  useEffect(() => {
+    listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' })
+  }, [active])
 
   // Not refetched on window focus: a refetch would announce Searching again.
   const enabled = q.length >= MIN_QUERY && value === null
@@ -100,7 +106,8 @@ export function OwnerPicker({
   const typed = text.trim()
   const long = typed.length >= MIN_QUERY
   const debouncing = typed !== q
-  const busy = staffQ.isFetching || adminQ.isFetching
+  // A paused query (offline) is pending, not an answer: it is not "nothing matches".
+  const busy = staffQ.isFetching || adminQ.isFetching || staffQ.isPending || adminQ.isPending
   const searching = open && long && (debouncing || busy)
   const settled = open && long && !debouncing && !busy
 
@@ -124,17 +131,14 @@ export function OwnerPicker({
   const listOpen = shown.length > 0
   const optionId = (i: number) => `${listId}-${i}`
 
-  // A list that was cut says so: the staff query first, then the administrators.
-  const staffTotal = staffQ.data?.total ?? 0
-  const adminTotal = adminQ.data?.total ?? 0
-  const adminCount = adminQ.data?.users.length ?? 0
-  const cut = !settled
-    ? null
-    : staffQ.data && staffTotal > (staffQ.data.users.length)
-      ? { n: staffQ.data.users.length, m: staffTotal }
-      : adminQ.data && adminTotal > adminCount
-        ? { n: adminCount, m: adminTotal }
-        : null
+  // A group that was cut says so, and names its kind: staff, or administrators.
+  const staffCut = settled && staffQ.data && staffQ.data.total > staffQ.data.users.length
+    ? { n: staffQ.data.users.length, m: staffQ.data.total }
+    : null
+  const adminCut = settled && adminQ.data && adminQ.data.total > adminQ.data.users.length
+    ? { n: adminQ.data.users.length, m: adminQ.data.total }
+    : null
+  const anyCut = staffCut !== null || adminCut !== null
 
   function choose(u: AdminUser) {
     focusNext.current = 'change'
@@ -150,11 +154,13 @@ export function OwnerPicker({
     const n = choosable.length
     switch (e.key) {
       case 'Escape':
-        e.preventDefault()
-        if (open) {
+        // One press does something visible: close the list if it is showing, else clear the text.
+        if (listOpen || searching) {
+          e.preventDefault()
           setOpen(false)
           setActive(null)
-        } else {
+        } else if (text !== '') {
+          e.preventDefault()
           setText('')
         }
         return
@@ -175,10 +181,12 @@ export function OwnerPicker({
         if (n > 0) setActive(activeIdx === null ? n - 1 : Math.max(activeIdx - 1, 0))
         return
       case 'Home':
-        if (listOpen && n > 0) { e.preventDefault(); setActive(0) }
-        return
       case 'End':
-        if (listOpen && n > 0) { e.preventDefault(); setActive(n - 1) }
+        // Only with a row already active, and without a modifier: otherwise the caret keeps the key.
+        if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return
+        if (!listOpen || activeIdx === null) return
+        e.preventDefault()
+        setActive(e.key === 'Home' ? 0 : n - 1)
         return
       case 'Enter':
         if (listOpen && activeIdx !== null) { e.preventDefault(); choose(choosable[activeIdx]) }
@@ -186,19 +194,18 @@ export function OwnerPicker({
     }
   }
 
-  const liveText = !open || !long
-    ? ''
-    : searching
-      ? 'Searching'
-      : shown.length > 0
-        ? cut
-          ? `${cut.n} of ${cut.m} matches`
-          : `${shown.length} ${shown.length === 1 ? 'match' : 'matches'}`
-        : settled && staffFailed
-          ? 'Search failed'
-          : settled
-            ? 'No matches'
-            : ''
+  const more = anyCut ? ', more not shown' : ''
+  const liveText = !open || !long || !settled
+    ? (searching ? 'Searching' : '')
+    : staffFailed
+      ? 'Search failed'
+      : shown.length === 0
+        ? 'No matches'
+        : staffRows.length === 0
+          ? `No staff account matches. ${adminRows.length} ${adminRows.length === 1 ? 'administrator' : 'administrators'} listed, none can be chosen.${more}`
+          : anyCut
+            ? `${shown.length} shown, more not shown`
+            : `${shown.length} ${shown.length === 1 ? 'match' : 'matches'}`
 
   return (
     <div
@@ -242,12 +249,13 @@ export function OwnerPicker({
 
       {listOpen && (
         <ul
+          ref={listRef}
           id={listId}
           role="listbox"
           aria-label="Matching accounts"
           // Keeps focus in the box while a row is pressed, so the blur above does not close the list first.
           onMouseDown={(e) => e.preventDefault()}
-          className="max-w-xs divide-y rounded border bg-card text-sm"
+          className="max-h-72 max-w-xs overflow-y-auto divide-y rounded border bg-card text-sm"
         >
           {shown.map((u, i) => {
             const why = reasonIneligible(u, selfId)
@@ -275,8 +283,11 @@ export function OwnerPicker({
           })}
         </ul>
       )}
-      {settled && cut && (
-        <p className="text-xs text-fg-faint">Showing the first {cut.n} of {cut.m}. Keep typing to narrow the search.</p>
+      {staffCut && (
+        <p className="text-xs text-fg-faint">Showing the first {staffCut.n} of {staffCut.m} staff accounts. Keep typing to narrow the search.</p>
+      )}
+      {adminCut && (
+        <p className="text-xs text-fg-faint">Showing the first {adminCut.n} of {adminCut.m} administrators.</p>
       )}
 
       <div role="status" aria-live="polite" className="sr-only">{liveText}</div>

@@ -317,7 +317,8 @@ describe('choosing', () => {
     await userEvent.type(box(), 'sam')
     const first = await screen.findByRole('option', { name: /Sam Staff/ })
     const last = screen.getByRole('option', { name: /Samira Staff/ })
-    await userEvent.keyboard('{End}')
+    // End moves only a row that is already active (otherwise it is the caret's).
+    await userEvent.keyboard('{ArrowDown}{End}')
     expect(box().getAttribute('aria-activedescendant')).toBe(last.id)
     await userEvent.keyboard('{Home}')
     expect(box().getAttribute('aria-activedescendant')).toBe(first.id)
