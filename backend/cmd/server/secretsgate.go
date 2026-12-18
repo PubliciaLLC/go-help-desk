@@ -30,18 +30,27 @@ import (
 const (
 	// keyPollEvery is how often a waiting start asks whether the secrets open.
 	keyPollEvery = 5 * time.Second
-	// keyCheckTimeout bounds one poll, so a stuck database cannot stall the wait.
+	// keyBackoffMax caps the wait between polls while the database is failing.
+	keyBackoffMax = 60 * time.Second
+	// keyCheckTimeout bounds one read of the key check, so a stalled database
+	// cannot hold the start.
 	keyCheckTimeout = 10 * time.Second
 	// keyRemindEvery is how often a waiting start repeats its ERROR line.
 	keyRemindEvery = 10 * time.Minute
 )
 
+// errStoppedWaiting is what a start returns when it is told to stop while its
+// secrets wait. It is a clean stop, not a failure.
+var errStoppedWaiting = errors.New("stopped while waiting for the secrets migration")
+
 // gateOpts are the timings and the logger of a start's wait. Production uses
-// keyPollEvery and keyRemindEvery; the tests shorten them.
+// keyPollEvery and keyRemindEvery. beforeOpen, for tests only, runs after a Ready
+// verdict and before the open, to stage a change between the two.
 type gateOpts struct {
-	poll   time.Duration
-	remind time.Duration
-	log    *slog.Logger
+	poll       time.Duration
+	remind     time.Duration
+	log        *slog.Logger
+	beforeOpen func()
 }
 
 // front is the port this process answers on. It starts with the maintenance
@@ -84,9 +93,9 @@ type secretsGate struct {
 }
 
 // openSecrets returns when the stored secrets open under key and the application
-// pool is open on them. Until then it serves the maintenance answer on the
-// port. Only a database that cannot be reached at first contact, and a context
-// that ends, are errors.
+// pool is open on them. Until then it serves the maintenance answer on the port.
+// Only a database that cannot be reached at first contact, a failure of the open
+// itself, and a stop are errors. Every other database failure is waited out.
 func openSecrets(ctx context.Context, cfg *config.Config, key *atrest.Key, o gateOpts) (g *secretsGate, err error) {
 	maint, err := database.NewLimited(ctx, cfg.DatabaseURL, atreststore.MaintenanceAppName, 1)
 	if err != nil {
@@ -94,16 +103,17 @@ func openSecrets(ctx context.Context, cfg *config.Config, key *atrest.Key, o gat
 	}
 	defer maint.Close()
 	maintDB := stdlib.OpenDBFromPool(maint)
+	w := keyWait{db: maintDB, key: key, poll: o.poll, remind: o.remind, log: o.log}
 
 	var fr *front
 	defer func() {
-		// Any refusal ends the process, so the port is closed with it.
+		// Any refusal or stop ends the process, so the port is closed with it.
 		if err != nil && fr != nil {
 			_ = fr.srv.Close()
 		}
 	}()
 
-	v, det, err := atreststore.Check(ctx, maintDB, key)
+	v, det, err := w.read(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("checking secrets at rest: %w", err)
 	}
@@ -115,15 +125,22 @@ func openSecrets(ctx context.Context, cfg *config.Config, key *atrest.Key, o gat
 					return nil, err
 				}
 			}
-			w := keyWait{db: maintDB, key: key, poll: o.poll, remind: o.remind, log: o.log}
 			if err = w.untilReady(ctx, v, det, fr.errc); err != nil {
 				return nil, err
 			}
 		}
+		if o.beforeOpen != nil {
+			o.beforeOpen()
+		}
 
 		pool, perr := database.New(ctx, cfg.DatabaseURL, atreststore.ServerAppName)
 		if perr != nil {
-			return nil, fmt.Errorf("connecting to database: %w", perr)
+			w.log.Warn("secrets at rest: the database is not reachable; retrying",
+				"error_class", errClass(perr), "retry_in", o.pollDelay().String())
+			if err = w.pause(ctx, errcOf(fr), o.pollDelay()); err != nil {
+				return nil, err
+			}
+			continue
 		}
 		rep, oerr := atreststore.Open(ctx, stdlib.OpenDBFromPool(pool), key)
 		if oerr == nil {
@@ -133,12 +150,31 @@ func openSecrets(ctx context.Context, cfg *config.Config, key *atrest.Key, o gat
 		if !errors.Is(oerr, atreststore.ErrKeyMismatch) && !errors.Is(oerr, atreststore.ErrCanaryDamaged) {
 			return nil, fmt.Errorf("checking secrets at rest: %w", oerr)
 		}
-		// The secrets changed between the verdict and the open, so wait again.
-		v, det, err = atreststore.Check(ctx, maintDB, key)
-		if err != nil {
-			return nil, fmt.Errorf("checking secrets at rest: %w", err)
+		// The secrets changed between the verdict and the open. Read the verdict
+		// again, waiting out a failing database as the poll does.
+		for {
+			v, det, err = w.read(ctx)
+			if err == nil {
+				break
+			}
+			w.log.Warn("secrets at rest: the key check could not be read; still waiting",
+				"error_class", errClass(err), "retry_in", o.pollDelay().String())
+			if err = w.pause(ctx, errcOf(fr), o.pollDelay()); err != nil {
+				return nil, err
+			}
 		}
 	}
+}
+
+// pollDelay is the wait after a failed database step, before it is tried again.
+func (o gateOpts) pollDelay() time.Duration { return o.poll }
+
+// errcOf returns the listener's serve result, or nil when there is no listener.
+func errcOf(fr *front) <-chan error {
+	if fr == nil {
+		return nil
+	}
+	return fr.errc
 }
 
 func maintenanceHandler(cfg *config.Config) http.Handler {
@@ -154,60 +190,137 @@ type keyWait struct {
 	log    *slog.Logger
 }
 
+// read is the verdict for key, bounded in time.
+func (w keyWait) read(ctx context.Context) (atreststore.Verdict, atreststore.Detail, error) {
+	cctx, cancel := context.WithTimeout(ctx, keyCheckTimeout)
+	defer cancel()
+	return atreststore.Check(cctx, w.db, w.key)
+}
+
 // untilReady says why the start waits, then polls until the verdict is Ready. It
-// returns nil when the secrets open. It returns the context's error when the
-// context ends, and the server's error when the port stops serving. A database
-// error while polling is logged and waited out.
+// returns nil when the secrets open, errStoppedWaiting when the context ends, and
+// the server's error when the port stops serving. A failing database is logged
+// with its error class only, and retried with a delay that doubles to
+// keyBackoffMax and resets after a successful read.
 func (w keyWait) untilReady(ctx context.Context, v atreststore.Verdict, d atreststore.Detail, serveErr <-chan error) error {
 	w.explain(v, d)
-	poll := time.NewTicker(w.poll)
-	defer poll.Stop()
 	remind := time.NewTicker(w.remind)
 	defer remind.Stop()
+	bo := backoff{base: w.poll, max: keyBackoffMax}
+	timer := time.NewTimer(w.poll)
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return w.stopped()
 		case err := <-serveErr:
 			return fmt.Errorf("http server: %w", err)
 		case <-remind.C:
 			w.explain(v, d)
-		case <-poll.C:
-			cctx, cancel := context.WithTimeout(ctx, keyCheckTimeout)
-			nv, nd, err := atreststore.Check(cctx, w.db, w.key)
-			cancel()
+		case <-timer.C:
+			nv, nd, err := w.read(ctx)
+			next := w.poll
 			if err != nil {
 				if ctx.Err() != nil {
-					return ctx.Err()
+					return w.stopped()
 				}
-				w.log.Warn("secrets at rest: could not read the key check; still waiting", "error", err)
-				continue
+				next = bo.fail()
+				w.log.Warn("secrets at rest: the key check could not be read; still waiting",
+					"error_class", errClass(err), "retry_in", next.String())
+			} else {
+				bo.reset()
+				if nv == atreststore.Ready {
+					w.log.Info("secrets at rest: stored secrets open under this SESSION_SECRET; leaving maintenance mode",
+						"key_id", w.key.ID())
+					return nil
+				}
+				v, d = nv, nd
 			}
-			if nv == atreststore.Ready {
-				w.log.Info("secrets at rest: stored secrets open under this SESSION_SECRET; leaving maintenance mode",
-					"key_id", w.key.ID())
-				return nil
-			}
-			v, d = nv, nd
+			timer.Reset(next)
 		}
 	}
 }
 
-// explain writes the ERROR line for a wait: the two key ids and the command to
-// run. It never names a secret or a value, and no HTTP answer carries it.
+// pause waits d between two tries of a failing step. It returns early, with the
+// stop or the server's error, when one of them comes first.
+func (w keyWait) pause(ctx context.Context, serveErr <-chan error, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return w.stopped()
+	case err := <-serveErr:
+		return fmt.Errorf("http server: %w", err)
+	case <-t.C:
+		return nil
+	}
+}
+
+// stopped logs the clean stop of a start that was waiting, and returns it.
+func (w keyWait) stopped() error {
+	w.log.Info("stopping while waiting for the secrets migration")
+	return errStoppedWaiting
+}
+
+// explain writes the ERROR line for a wait: the safety line first, then the
+// command to run, and the key ids. It never names a secret or a value, and no
+// HTTP answer carries it.
 func (w keyWait) explain(v atreststore.Verdict, d atreststore.Detail) {
 	switch {
 	case v == atreststore.WaitRotation && d.CheckRow:
 		w.log.Error("secrets at rest: stored secrets are sealed under another key; this process waits in maintenance mode",
 			"verdict", v.String(), "stored_key_id", d.StoredKeyID, "key_id", d.CurrentKeyID,
-			"fix", "run `server rotate-secrets --confirm` with the old SESSION_SECRET, or `server adopt-secrets-key` if it is lost")
+			"fix", "If SESSION_SECRET was changed by mistake, set it back and restart. "+
+				"To change it on purpose, run `server rotate-secrets --confirm` with the old SESSION_SECRET in that command's environment only. "+
+				"Run `server adopt-secrets-key` only if the old key is lost: it discards every value that does not open under this SESSION_SECRET, "+
+				"so never run it from a node whose SESSION_SECRET is out of date.")
 	case v == atreststore.WaitRotation:
 		w.log.Error("secrets at rest: stored secrets are sealed under another key and there is no check row; this process waits in maintenance mode",
 			"verdict", v.String(), "stored_key_id", d.StoredKeyID, "key_id", d.CurrentKeyID,
-			"fix", "run `server adopt-secrets-key`, which lists what it would discard first")
+			"fix", "If SESSION_SECRET was changed by mistake, set it back and restart. "+
+				"There is no check row, so the rotation command cannot run here: run `server adopt-secrets-key` only if the old key is lost, "+
+				"and never from a node whose SESSION_SECRET is out of date.")
 	case v == atreststore.WaitDamaged:
 		w.log.Error("secrets at rest: the check row does not open under this SESSION_SECRET; this process waits in maintenance mode",
 			"verdict", v.String(), "key_id", d.CurrentKeyID,
-			"fix", "restore the database from a backup, or run `server adopt-secrets-key`")
+			"fix", "restore the database from a backup, or run `server adopt-secrets-key` only if the old key is lost")
 	}
+}
+
+// backoff is the delay between tries of a failing step: base after the first
+// failure, doubling to max, and back to base after a success (reset).
+type backoff struct {
+	base, max, cur time.Duration
+}
+
+// fail records a failure and returns the delay before the next try.
+func (b *backoff) fail() time.Duration {
+	if b.cur == 0 {
+		b.cur = b.base
+	} else {
+		b.cur *= 2
+		if b.cur > b.max {
+			b.cur = b.max
+		}
+	}
+	return b.cur
+}
+
+// reset records a success.
+func (b *backoff) reset() { b.cur = 0 }
+
+// errClass names the kind of a failure for a log line, without its text: the
+// text of a driver error carries the host, port, user and database name.
+func errClass(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	}
+	inner := err
+	for u := errors.Unwrap(inner); u != nil; u = errors.Unwrap(u) {
+		inner = u
+	}
+	return fmt.Sprintf("%T", inner)
 }

@@ -137,7 +137,7 @@ func fastGate(log *slog.Logger) gateOpts {
 // getStatus asks the port for path and returns the status and the body.
 func getStatus(t *testing.T, port int, path string) (int, string) {
 	t.Helper()
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
 	resp, err := client.Get("http://127.0.0.1:" + strconv.Itoa(port) + path)
 	if err != nil {
 		return 0, err.Error()
@@ -146,6 +146,25 @@ func getStatus(t *testing.T, port int, path string) (int, string) {
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	return resp.StatusCode, string(body)
+}
+
+// responseDump is the status line, the headers and the body of one answer, as
+// text, so a test can look for a value anywhere in what a client receives.
+func responseDump(t *testing.T, port int, path string) string {
+	t.Helper()
+	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	resp, err := client.Get("http://127.0.0.1:" + strconv.Itoa(port) + path)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	var b strings.Builder
+	b.WriteString(resp.Status + "\n")
+	for k, vs := range resp.Header {
+		b.WriteString(k + ": " + strings.Join(vs, ", ") + "\n")
+	}
+	b.Write(body)
+	return b.String()
 }
 
 // waitForStatus polls path until it answers want, or fails after d.
@@ -268,11 +287,20 @@ func TestSecretsGate_GuardResults(t *testing.T) {
 			require.NotContains(t, logs.String(), gateSecretA)
 			require.NotContains(t, logs.String(), gateSecretB)
 			require.NotContains(t, body, gateSecretA)
-			require.NotContains(t, body, key.ID())
+			// Nothing a waiting start knows reaches an answer: no key id, in any header or body.
+			for _, path := range []string{"/", "/health", "/api/v1/site", "/oauth/token"} {
+				dump := responseDump(t, port, path)
+				require.NotContains(t, dump, key.ID(), path)
+				require.NotContains(t, dump, gateSecretA, path)
+				require.NotContains(t, dump, gateSecretB, path)
+				require.NotContains(t, dump, "stored_key_id", path)
+			}
 
 			cancel()
 			r := <-done
-			require.ErrorIs(t, r.err, context.Canceled)
+			require.ErrorIs(t, r.err, errStoppedWaiting)
+			require.Contains(t, logs.String(), "stopping while waiting for the secrets migration")
+			require.NotContains(t, logs.String(), `"level":"ERROR","msg":"fatal"`)
 		})
 	}
 }
@@ -373,7 +401,7 @@ func TestKeyWait_DBErrorKeepsWaiting(t *testing.T) {
 	}
 	require.Contains(t, logs.String(), `"level":"WARN"`)
 	cancel()
-	require.ErrorIs(t, <-done, context.Canceled)
+	require.ErrorIs(t, <-done, errStoppedWaiting)
 }
 
 // TestKeyWait_LogsIdsAndCommandOnly: the log says which key ids differ and the

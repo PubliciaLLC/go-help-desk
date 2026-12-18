@@ -269,6 +269,9 @@ func run(ctx context.Context) error {
 	// secretsgate.go). Then the application pool is open on them.
 	gate, err := openSecrets(ctx, cfg, atKey, gateOpts{poll: keyPollEvery, remind: keyRemindEvery, log: slog.Default()})
 	if err != nil {
+		if errors.Is(err, errStoppedWaiting) {
+			return nil
+		}
 		return err
 	}
 	pool := gate.pool
