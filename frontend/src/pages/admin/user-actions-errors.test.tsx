@@ -141,3 +141,17 @@ describe('when the server refuses an account action', () => {
     })
   })
 })
+
+// #870: an admin's "New password" for someone else is set as that person's
+// password, so a saved login must not be filled into it.
+describe('the admin password reset field', () => {
+  it('is new-password and hidden from password managers', async () => {
+    mockApi()
+    renderWithQuery(<UserDetailPage />)
+    const pw = await screen.findByPlaceholderText('New password')
+    expect(pw.getAttribute('type')).toBe('password')
+    expect(pw.getAttribute('autocomplete')).toBe('new-password')
+    expect(pw.hasAttribute('data-1p-ignore')).toBe(true)
+    expect(pw.getAttribute('data-lpignore')).toBe('true')
+  })
+})

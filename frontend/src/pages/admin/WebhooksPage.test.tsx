@@ -735,3 +735,12 @@ describe('ticket filters', () => {
     expect(alert.textContent).toContain('no category c-gone')
   })
 })
+
+// #870: a saved login filled into the secret would be stored as the webhook's
+// signing secret.
+it('the webhook secret is also hidden from password managers', async () => {
+  await renderPage()
+  const secret = within(createForm()).getByLabelText('Secret')
+  expect(secret.hasAttribute('data-1p-ignore')).toBe(true)
+  expect(secret.getAttribute('data-lpignore')).toBe('true')
+})

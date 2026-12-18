@@ -175,3 +175,18 @@ describe('Domain exempt badge', () => {
     expect(row.textContent).toContain('Domain exempt')
   })
 })
+
+// #870: a saved login filled into the new user's password would be set as that
+// person's password.
+describe('the new user form', () => {
+  it('its password is new-password and hidden from password managers', async () => {
+    mockServer()
+    renderWithQuery(<UsersPage />)
+    await userEvent.click(await screen.findByRole('button', { name: /add user/i }))
+    const pw = document.querySelector('input[type="password"]') as HTMLInputElement
+    expect(pw).toBeTruthy()
+    expect(pw.getAttribute('autocomplete')).toBe('new-password')
+    expect(pw.hasAttribute('data-1p-ignore')).toBe(true)
+    expect(pw.getAttribute('data-lpignore')).toBe('true')
+  })
+})
