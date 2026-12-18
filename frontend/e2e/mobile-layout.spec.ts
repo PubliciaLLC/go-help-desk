@@ -1047,6 +1047,12 @@ const ADMIN_PAGES: { name: string; path: string; ready: string | RegExp; short?:
   { name: 'categories: tree expanded', path: '/admin/categories', ready: 'Categories', act: expandTree },
   { name: 'webhooks: edit form', path: '/admin/webhooks', ready: /Webhooks/, act: (p) => p.getByRole('button', { name: 'Edit' }).first().click() },
   { name: 'webhooks: history open', path: '/admin/webhooks', ready: /Webhooks/, act: (p) => p.getByRole('button', { name: 'History' }).first().click() },
+  // The create forms behind the Add buttons (#871), open, at the same widths.
+  { name: 'API keys: create form open', path: '/admin/api-keys', ready: /API keys/i, act: (p) => p.getByRole('button', { name: 'Add new key' }).first().click() },
+  { name: 'OAuth clients: create form open', path: '/admin/oauth-clients', ready: /OAuth/, act: (p) => p.getByRole('button', { name: 'Add new OAuth client' }).first().click() },
+  { name: 'webhooks: create form open', path: '/admin/webhooks', ready: /Webhooks/, act: (p) => p.getByRole('button', { name: 'Add new webhook' }).first().click() },
+  { name: 'groups: create form open', path: '/admin/groups', ready: 'Groups', act: (p) => p.getByRole('button', { name: 'Add new group' }).first().click() },
+  { name: 'canned responses: create form open', path: '/admin/canned-responses', ready: /Canned/, act: (p) => p.getByRole('button', { name: 'Add new canned response' }).first().click() },
   { name: 'settings: general', path: '/admin/settings/general', ready: 'General' },
   { name: 'settings: features', path: '/admin/settings/features', ready: 'Features' },
   { name: 'settings: branding', path: '/admin/settings/branding', ready: 'Branding' },

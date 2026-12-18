@@ -46,6 +46,8 @@ async function setUp(page: Page, theme: 'light' | 'dark', me: Record<string, unk
 
 async function askForTheProof(page: Page) {
   await page.goto('/account')
+  // The form sits behind the section's Add button (#871).
+  await page.getByRole('button', { name: 'Add new key' }).first().click()
   await page.getByPlaceholder(/key name/i).fill('ci')
   await page.getByRole('checkbox', { name: 'tickets:read' }).check()
   await page.getByRole('button', { name: 'Create key' }).click()
