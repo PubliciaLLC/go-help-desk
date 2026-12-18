@@ -418,11 +418,8 @@ func normal(s string) string {
 }
 
 // namesSecret reports whether a cell has a word that starts with one of the
-// secret prefixes. A cell that is a valid address is never a column name.
+// secret prefixes.
 func namesSecret(cell string) bool {
-	if _, err := user.ValidateEmail(cell); err == nil {
-		return false
-	}
 	for _, w := range strings.Split(normal(cell), "_") {
 		for _, p := range secretWords {
 			if strings.HasPrefix(w, p) {
@@ -433,18 +430,31 @@ func namesSecret(cell string) bool {
 	return false
 }
 
+// anyAddress reports whether one of the cells is a valid address.
+func anyAddress(cells []string) bool {
+	for _, c := range cells {
+		if _, err := user.ValidateEmail(c); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // layoutOf decides whether the first record is a header. A header is a first
 // record whose every non-blank cell is a known name, in any order. Without one,
-// the order is email, display name, optional role. A first record naming a
-// credential refuses the file.
+// the order is email, display name, optional role. A first record with no valid
+// address in it looks like a header, so a credential name there refuses the
+// file; a first record with an address is data and its cells are not names.
 func layoutOf(recs []record) (layout, error) {
 	if len(recs) == 0 {
 		return headerless(), nil
 	}
 	first := recs[0].cells
-	for _, c := range first {
-		if namesSecret(c) {
-			return layout{}, fileErr("passwords are not imported; a column for a password, secret or token is refused, and every account gets a generated password or none")
+	if !anyAddress(first) {
+		for _, c := range first {
+			if namesSecret(c) {
+				return layout{}, fileErr("passwords are not imported; a column for a password, secret or token is refused, and every account gets a generated password or none")
+			}
 		}
 	}
 	for _, c := range first {
