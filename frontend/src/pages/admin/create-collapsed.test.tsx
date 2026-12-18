@@ -1,3 +1,4 @@
+import type { ReactElement } from 'react'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -68,7 +69,7 @@ async function open(name: string) {
 // call and `created` the text the polite region announces.
 type Case = {
   page: string
-  Page: () => JSX.Element
+  Page: () => ReactElement
   add: string
   heading: string
   field: () => HTMLElement
