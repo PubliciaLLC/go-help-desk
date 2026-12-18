@@ -15,6 +15,8 @@ import { useAuthStore } from '@/store/auth'
 import { ExpiryCell } from '@/components/admin/ExpiryCell'
 import { TokenBanner } from '@/components/admin/TokenBanner'
 import { KeyLimits } from '@/components/admin/KeyLimits'
+import { useCreateDisclosure } from '@/components/admin/useCreateDisclosure'
+import { CreateStatus } from '@/components/admin/CreateStatus'
 import { Link } from '@tanstack/react-router'
 import { useLinkedRow } from '@/hooks/useLinkedRow'
 import { PlusIcon, KeyIcon } from 'lucide-react'
@@ -32,6 +34,13 @@ export function APIKeysPage() {
   const [createError, setCreateError] = useState('')
   const [newToken, setNewToken] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<APIKey | null>(null)
+  const create = useCreateDisclosure(() => {
+    setNewName('')
+    setNewScopes([])
+    setNewExpires(maxExpiryDate(maxYears))
+    setIssueFor(null)
+    setCreateError('')
+  })
 
   const { data: keys = [], isLoading } = useQuery({
     queryKey: ['admin', 'api-keys'],
@@ -67,6 +76,7 @@ export function APIKeysPage() {
       setIssueFor(null)
       setCreateError('')
       setNewToken(res.token)
+      create.created('Key created')
       qc.invalidateQueries({ queryKey: ['admin', 'api-keys'] })
     },
     onError: (err) => setCreateError(extractError(err)),
@@ -88,18 +98,26 @@ export function APIKeysPage() {
   return (
     <Layout>
       <div className="space-y-6">
-        <div>
-          <h1 className="text-2xl font-bold text-fg">API Keys</h1>
-          <p className="mt-1 text-sm text-fg-faint">
-            API keys allow external services (Hermes, scripts, integrations) to authenticate with the REST API and MCP server.
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-2xl font-bold text-fg">API Keys</h1>
+            <p className="mt-1 text-sm text-fg-faint">
+              API keys allow external services (Hermes, scripts, integrations) to authenticate with the REST API and MCP server.
+            </p>
+          </div>
+          <Button className="shrink-0 pointer-coarse:min-h-11" {...create.buttonProps}>
+            <PlusIcon className="mr-2 h-4 w-4" />
+            Add new key
+          </Button>
         </div>
+        <CreateStatus message={create.status} />
 
         {newToken && (
           <TokenBanner token={newToken} onDismiss={() => setNewToken(null)} />
         )}
 
-        <div className="rounded-lg border bg-card p-4">
+        {create.open && (
+        <div {...create.panelProps} className="rounded-lg border bg-card p-4">
           <p className="mb-3 text-sm font-medium text-fg-soft">Create new key</p>
           <div className="space-y-4">
             <Input
@@ -124,20 +142,23 @@ export function APIKeysPage() {
 
             <ExpiryField value={newExpires} onChange={setNewExpires} maxYears={maxYears} disabled={createMutation.isPending} />
 
-            <Button
-              onClick={() => createMutation.mutate()}
-              disabled={
-                !newName.trim() || scopesShown.length === 0 || createMutation.isPending ||
-                (maxYears !== -1 && !newExpires) || pastLimit(newExpires, maxYears)
-              }
-            >
-              <PlusIcon className="mr-2 h-4 w-4" />
-              {createMutation.isPending ? 'Creating…' : 'Create'}
-            </Button>
-
+            <div className="flex gap-2">
+              <Button
+                onClick={() => createMutation.mutate()}
+                disabled={
+                  !newName.trim() || scopesShown.length === 0 || createMutation.isPending ||
+                  (maxYears !== -1 && !newExpires) || pastLimit(newExpires, maxYears)
+                }
+              >
+                <PlusIcon className="mr-2 h-4 w-4" />
+                {createMutation.isPending ? 'Creating…' : 'Create'}
+              </Button>
+              <Button variant="outline" onClick={create.cancel}>Cancel</Button>
+            </div>
           </div>
           {createError && <p role="alert" className="mt-2 text-sm text-danger-fg">{createError}</p>}
         </div>
+        )}
 
         {isLoading ? (
           <div className="flex justify-center py-12"><Spinner /></div>
@@ -220,7 +241,13 @@ export function APIKeysPage() {
                 {keys.length === 0 && (
                   <tr>
                     <td colSpan={7} className="px-4 py-8 text-center text-fg-faint">
-                      No API keys yet.
+                      <p>
+                        No API keys yet. A key lets a script or service sign in to the REST API and MCP server as you, with only the permissions you give it.
+                      </p>
+                      <Button className="mt-3 pointer-coarse:min-h-11" {...create.buttonProps}>
+                        <PlusIcon className="mr-2 h-4 w-4" />
+                        Add new key
+                      </Button>
                     </td>
                   </tr>
                 )}

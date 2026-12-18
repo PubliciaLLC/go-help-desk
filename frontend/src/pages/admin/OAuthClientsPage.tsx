@@ -10,6 +10,8 @@ import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { useLinkedRow } from '@/hooks/useLinkedRow'
 import { ScopePicker } from '@/components/admin/ScopePicker'
+import { useCreateDisclosure } from '@/components/admin/useCreateDisclosure'
+import { CreateStatus } from '@/components/admin/CreateStatus'
 import { PlusIcon, CopyIcon, PlugIcon } from 'lucide-react'
 import type { OAuthClient } from '@/api/types'
 
@@ -76,6 +78,11 @@ export function OAuthClientsPage() {
   const [rotated, setRotated] = useState<{ clientID: string; secret: string } | null>(null)
   const [pendingDelete, setPendingDelete] = useState<OAuthClient | null>(null)
   const [pendingRotate, setPendingRotate] = useState<OAuthClient | null>(null)
+  const create = useCreateDisclosure(() => {
+    setNewName('')
+    setNewScopes([])
+    setCreateError('')
+  })
 
   const { data: clients = [], isLoading } = useQuery({
     queryKey: ['admin', 'oauth-clients'],
@@ -98,6 +105,7 @@ export function OAuthClientsPage() {
       setNewScopes([])
       setCreateError('')
       setCreated({ clientID: res.client_id, secret: res.client_secret })
+      create.created('Client created')
       qc.invalidateQueries({ queryKey: ['admin', 'oauth-clients'] })
     },
     onError: (err) => setCreateError(extractError(err)),
@@ -130,15 +138,23 @@ export function OAuthClientsPage() {
   return (
     <Layout>
       <div className="space-y-6">
-        <div>
-          <h1 className="text-2xl font-bold text-fg">OAuth Clients</h1>
-          <p className="mt-1 text-sm text-fg-faint">
-            Machine-to-machine integrations exchange a client ID and secret for a short-lived
-            token. Each client acts as its own service user, and that user's groups are the
-            client's ticket scope. Deleting a client stops its existing tokens working
-            immediately and deletes its service user.
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-2xl font-bold text-fg">OAuth Clients</h1>
+            <p className="mt-1 text-sm text-fg-faint">
+              Machine-to-machine integrations exchange a client ID and secret for a short-lived
+              token. Each client acts as its own service user, and that user's groups are the
+              client's ticket scope. Deleting a client stops its existing tokens working
+              immediately and deletes its service user.
+            </p>
+          </div>
+          <Button className="shrink-0 pointer-coarse:min-h-11" {...create.buttonProps}>
+            <PlusIcon className="mr-2 h-4 w-4" />
+            Add new OAuth client
+          </Button>
         </div>
+
+        <CreateStatus message={create.status} />
 
         {rotated && (
           <SecretBanner
@@ -157,7 +173,8 @@ export function OAuthClientsPage() {
           />
         )}
 
-        <div className="rounded-lg border bg-card p-4">
+        {create.open && (
+        <div {...create.panelProps} className="rounded-lg border bg-card p-4">
           <p className="mb-3 text-sm font-medium text-fg-soft">Create new client</p>
           <div className="space-y-4">
             <Input
@@ -178,16 +195,20 @@ export function OAuthClientsPage() {
               disabled={createMutation.isPending}
             />
 
-            <Button
-              onClick={() => createMutation.mutate()}
-              disabled={!newName.trim() || newScopes.length === 0 || createMutation.isPending}
-            >
-              <PlusIcon className="mr-2 h-4 w-4" />
-              {createMutation.isPending ? 'Creating…' : 'Create'}
-            </Button>
+            <div className="flex gap-2">
+              <Button
+                onClick={() => createMutation.mutate()}
+                disabled={!newName.trim() || newScopes.length === 0 || createMutation.isPending}
+              >
+                <PlusIcon className="mr-2 h-4 w-4" />
+                {createMutation.isPending ? 'Creating…' : 'Create'}
+              </Button>
+              <Button variant="outline" onClick={create.cancel}>Cancel</Button>
+            </div>
           </div>
           {createError && <p role="alert" className="mt-2 text-sm text-danger-fg">{createError}</p>}
         </div>
+        )}
 
         {isLoading ? (
           <div className="flex justify-center py-12">
@@ -306,7 +327,13 @@ export function OAuthClientsPage() {
                 {clients.length === 0 && (
                   <tr>
                     <td colSpan={8} className="px-4 py-8 text-center text-fg-faint">
-                      No OAuth clients yet.
+                      <p>
+                        No OAuth clients yet. A client lets an integration such as a CI pipeline or a sync job exchange its ID and secret for a token, with only the permissions you give it.
+                      </p>
+                      <Button className="mt-3 pointer-coarse:min-h-11" {...create.buttonProps}>
+                        <PlusIcon className="mr-2 h-4 w-4" />
+                        Add new OAuth client
+                      </Button>
                     </td>
                   </tr>
                 )}

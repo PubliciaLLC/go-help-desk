@@ -12,6 +12,8 @@ import { KeyLimits } from '@/components/admin/KeyLimits'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Input } from '@/components/ui/input'
+import { useCreateDisclosure } from '@/components/admin/useCreateDisclosure'
+import { CreateStatus } from '@/components/admin/CreateStatus'
 import type { MyAPIKey } from '@/api/types'
 import { showsApiKeys } from '@/lib/apiKeysSection'
 import { useAuthStore } from '@/store/auth'
@@ -30,7 +32,7 @@ function fmt(date?: string) {
   return date ? new Date(date).toLocaleDateString() : '—'
 }
 
-function Form({ onCreated }: { onCreated: (token: string) => void }) {
+function Form({ onCreated, onCancel }: { onCreated: (token: string) => void; onCancel: () => void }) {
   const qc = useQueryClient()
   const [name, setName] = useState('')
   const [scopes, setScopes] = useState<string[]>([])
@@ -68,13 +70,16 @@ function Form({ onCreated }: { onCreated: (token: string) => void }) {
       <KeyLimits />
       <ScopePicker catalogue={catalogue} selected={scopes} onChange={setScopes} disabled={create.isPending} />
       <ExpiryField value={expires} onChange={setExpires} maxYears={maxYears} disabled={create.isPending} />
-      <Button onClick={() => create.mutate()} disabled={
-          !name.trim() || scopes.length === 0 || create.isPending ||
-          (maxYears !== -1 && !expires) || pastLimit(expires, maxYears)
-        }>
-        <PlusIcon className="mr-2 h-4 w-4" />
-        {create.isPending ? 'Creating…' : 'Create key'}
-      </Button>
+      <div className="flex gap-2">
+        <Button onClick={() => create.mutate()} disabled={
+            !name.trim() || scopes.length === 0 || create.isPending ||
+            (maxYears !== -1 && !expires) || pastLimit(expires, maxYears)
+          }>
+          <PlusIcon className="mr-2 h-4 w-4" />
+          {create.isPending ? 'Creating…' : 'Create key'}
+        </Button>
+        <Button variant="outline" onClick={onCancel}>Cancel</Button>
+      </div>
       {error && <p role="alert" className="text-sm text-danger-fg">{error}</p>}
     </div>
   )
@@ -85,6 +90,8 @@ export function ApiKeysSection() {
   const qc = useQueryClient()
   const [token, setToken] = useState<string | null>(null)
   const [pending, setPending] = useState<MyAPIKey | null>(null)
+  // Closing the form unmounts it, so what was typed is discarded with it.
+  const create = useCreateDisclosure(() => {})
 
   const keysQuery = useQuery({
     queryKey: ['me', 'api-keys'],
@@ -114,18 +121,44 @@ export function ApiKeysSection() {
             For your own scripts and tools. A key acts as you, with at most the permissions you choose here.
           </p>
         </div>
+        {canCreate && (
+          <Button className="ml-auto shrink-0 pointer-coarse:min-h-11" {...create.buttonProps}>
+            <PlusIcon className="mr-2 h-4 w-4" />
+            Add new key
+          </Button>
+        )}
       </div>
       <div className="space-y-4 p-4">
+        <CreateStatus message={create.status} />
         {token && <TokenBanner token={token} onDismiss={() => setToken(null)} />}
 
         {canCreate ? (
-          <Form onCreated={setToken} />
+          create.open && (
+            <div {...create.panelProps}>
+              <Form
+                onCreated={(t) => { setToken(t); create.created('Key created') }}
+                onCancel={create.cancel}
+              />
+            </div>
+          )
         ) : (
           <p className="text-sm text-fg-muted">
             {user?.role === 'staff'
               ? 'An administrator has not allowed staff to create their own API keys. You can still revoke the ones below.'
               : 'Your account cannot create API keys. You can still revoke the ones below.'}
           </p>
+        )}
+
+        {canCreate && keysQuery.isSuccess && keys.length === 0 && (
+          <div>
+            <p className="text-sm text-fg-faint">
+              No API keys yet. A key lets a script or tool sign in to the REST API and MCP server as you, with only the permissions you give it.
+            </p>
+            <Button className="mt-3 pointer-coarse:min-h-11" {...create.buttonProps}>
+              <PlusIcon className="mr-2 h-4 w-4" />
+              Add new key
+            </Button>
+          </div>
         )}
 
         {keys.length > 0 && (

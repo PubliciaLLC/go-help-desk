@@ -17,6 +17,8 @@ import { Textarea } from '@/components/ui/textarea'
 import { Select } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { useCreateDisclosure } from '@/components/admin/useCreateDisclosure'
+import { CreateStatus } from '@/components/admin/CreateStatus'
 import { Spinner } from '@/components/ui/spinner'
 import { PlusIcon, PencilIcon, Trash2Icon } from 'lucide-react'
 import type { Category, CannedResponse } from '@/api/types'
@@ -180,6 +182,10 @@ export function CannedResponsesPage() {
   const [createError, setCreateError] = useState('')
   const [editingId, setEditingId] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<CannedResponse | null>(null)
+  const create = useCreateDisclosure(() => {
+    setForm(emptyForm)
+    setCreateError('')
+  })
 
   const { data: responses = [], isLoading } = useQuery({
     queryKey: ['admin', 'canned-responses'],
@@ -229,6 +235,7 @@ export function CannedResponsesPage() {
     onSuccess: () => {
       setForm(emptyForm)
       setCreateError('')
+      create.created('Canned response created')
       qc.invalidateQueries({ queryKey: ['admin', 'canned-responses'] })
     },
     onError: (err) => setCreateError(extractError(err)),
@@ -245,31 +252,43 @@ export function CannedResponsesPage() {
   return (
     <Layout>
       <div className="space-y-6">
-        <div>
-          <h1 className="text-2xl font-bold text-fg">Canned Responses</h1>
-          <p className="mt-1 text-sm text-fg-faint">
-            Reusable reply templates staff insert into ticket replies. Admins manage them here.
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-2xl font-bold text-fg">Canned Responses</h1>
+            <p className="mt-1 text-sm text-fg-faint">
+              Reusable reply templates staff insert into ticket replies. Admins manage them here.
+            </p>
+          </div>
+          <Button className="shrink-0 pointer-coarse:min-h-11" {...create.buttonProps}>
+            <PlusIcon className="mr-2 h-4 w-4" />
+            Add new canned response
+          </Button>
         </div>
 
-        {/* Create form */}
-        <Card>
+        <CreateStatus message={create.status} />
+
+        {create.open && (
+        <Card {...create.panelProps}>
           <CardHeader>
             <CardTitle className="text-sm">Add canned response</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
             <CannedResponseFields form={form} onChange={setForm} categories={categories} />
             {createError && <p role="alert" className="text-sm text-danger-fg">{createError}</p>}
-            <Button
-              size="sm"
-              onClick={() => createMutation.mutate()}
-              disabled={!form.name.trim() || createMutation.isPending}
-            >
-              <PlusIcon className="mr-2 h-4 w-4" />
-              {createMutation.isPending ? 'Adding…' : 'Add'}
-            </Button>
+            <div className="flex gap-2">
+              <Button
+                size="sm"
+                onClick={() => createMutation.mutate()}
+                disabled={!form.name.trim() || createMutation.isPending}
+              >
+                <PlusIcon className="mr-2 h-4 w-4" />
+                {createMutation.isPending ? 'Adding…' : 'Add'}
+              </Button>
+              <Button size="sm" variant="outline" onClick={create.cancel}>Cancel</Button>
+            </div>
           </CardContent>
         </Card>
+        )}
 
         {isLoading ? (
           <div className="flex justify-center py-12"><Spinner /></div>
@@ -328,7 +347,13 @@ export function CannedResponsesPage() {
                 {responses.length === 0 && (
                   <tr>
                     <td colSpan={5} className="px-4 py-8 text-center text-fg-faint">
-                      No canned responses yet.
+                      <p>
+                        No canned responses yet. A canned response is a reply template that staff insert into a ticket reply.
+                      </p>
+                      <Button className="mt-3 pointer-coarse:min-h-11" {...create.buttonProps}>
+                        <PlusIcon className="mr-2 h-4 w-4" />
+                        Add new canned response
+                      </Button>
                     </td>
                   </tr>
                 )}
