@@ -399,7 +399,7 @@ describe('blurring a field without typing does not prompt', () => {
     dump = { ...DEFAULT_DUMP, self_signup_enabled: true, allowed_email_domains: 'a.com,b.com' }
     renderAt('/admin/settings/authentication')
     await loaded(PAGES[6])
-    const box = await screen.findByPlaceholderText('company.com\nexample.org')
+    const box = await screen.findByPlaceholderText(/^company\.com/)
     await userEvent.click(box)
     await userEvent.tab()
     await userEvent.click(sidebarDashboard())
