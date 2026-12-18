@@ -1,0 +1,187 @@
+package atreststore
+
+import (
+	"context"
+	"database/sql"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
+)
+
+// TestCheck_VerdictTable pins what the read-only Check says for every stored
+// state the start can meet, and that the writing Open agrees with it: a Ready
+// verdict opens, and each wait verdict is refused with its sentinel.
+func TestCheck_VerdictTable(t *testing.T) {
+	keyA, keyB := mustKey(t, secretA), mustKey(t, secretB)
+	cases := []struct {
+		name      string
+		setup     func(t *testing.T, db *testutil.DB)
+		want      Verdict
+		wantStore string // Detail.StoredKeyID, when a wait is expected
+		wantErr   error  // what Open refuses with, when a wait is expected
+	}{
+		{
+			name:  "no check row and nothing sealed: fresh install",
+			setup: func(t *testing.T, db *testutil.DB) {},
+			want:  Ready,
+		},
+		{
+			name: "no check row but a value sealed under another key",
+			setup: func(t *testing.T, db *testutil.DB) {
+				seedSealedSetting(t, db, keyB, "client-secret")
+			},
+			want:      WaitRotation,
+			wantStore: keyB.ID(),
+			wantErr:   ErrKeyMismatch,
+		},
+		{
+			name: "check row under this key and the canary opens",
+			setup: func(t *testing.T, db *testutil.DB) {
+				_, err := Open(context.Background(), db.SQL, keyA)
+				require.NoError(t, err)
+			},
+			want: Ready,
+		},
+		{
+			name: "check row under this key and the canary is damaged",
+			setup: func(t *testing.T, db *testutil.DB) {
+				_, err := Open(context.Background(), db.SQL, keyA)
+				require.NoError(t, err)
+				// A canary sealed under another secret: well formed, and it does not open.
+				wrong, err := mustKey(t, secretB).Seal(canaryLocation, canaryPlain)
+				require.NoError(t, err)
+				_, err = db.SQL.Exec(`UPDATE secret_key_check SET canary = $1`, wrong)
+				require.NoError(t, err)
+			},
+			want:      WaitDamaged,
+			wantStore: keyA.ID(),
+			wantErr:   ErrCanaryDamaged,
+		},
+		{
+			name: "check row under another key and nothing sealed under it: re-keys",
+			setup: func(t *testing.T, db *testutil.DB) {
+				_, err := Open(context.Background(), db.SQL, keyB)
+				require.NoError(t, err)
+			},
+			want: Ready,
+		},
+		{
+			name: "check row under another key and a value sealed under it",
+			setup: func(t *testing.T, db *testutil.DB) {
+				_, err := Open(context.Background(), db.SQL, keyB)
+				require.NoError(t, err)
+				seedSealedSetting(t, db, keyB, "client-secret")
+			},
+			want:      WaitRotation,
+			wantStore: keyB.ID(),
+			wantErr:   ErrKeyMismatch,
+		},
+		{
+			name: "check row under this key with a value sealed under another: started and listed (ADR-0031)",
+			setup: func(t *testing.T, db *testutil.DB) {
+				_, err := Open(context.Background(), db.SQL, keyA)
+				require.NoError(t, err)
+				seedSealedSetting(t, db, keyB, "client-secret")
+			},
+			want: Ready,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db, closeDB := testutil.NewIsolatedDB(t)
+			defer closeDB()
+			ctx := context.Background()
+			tc.setup(t, db)
+
+			before := snapshot(t, db) + storedSecrets(t, db)
+			got, detail, err := Check(ctx, db.SQL, keyA)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+			require.Equal(t, before, snapshot(t, db)+storedSecrets(t, db), "Check writes nothing")
+			if tc.want != Ready {
+				require.Equal(t, tc.wantStore, detail.StoredKeyID)
+			}
+			require.Equal(t, keyA.ID(), detail.CurrentKeyID)
+
+			// Open must agree with the verdict.
+			_, openErr := Open(ctx, db.SQL, keyA)
+			if tc.want == Ready {
+				require.NoError(t, openErr)
+				return
+			}
+			require.ErrorIs(t, openErr, tc.wantErr)
+			require.Equal(t, before, snapshot(t, db)+storedSecrets(t, db), "a refused Open changes nothing")
+		})
+	}
+}
+
+// TestCheck_ReturnsDBErrors keeps a failed read a plain error, not a verdict:
+// the caller decides whether a database that is down is a reason to wait.
+func TestCheck_ReturnsDBErrors(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	defer closeDB()
+	require.NoError(t, db.SQL.Close())
+	_, _, err := Check(context.Background(), db.SQL, mustKey(t, secretA))
+	require.Error(t, err)
+}
+
+// TestFence_ServerAppNameIsTheFencedName holds the fence to the name every
+// running server connects under: a connection named ServerAppName blocks a
+// command, and the maintenance name does not.
+func TestFence_ServerAppNameIsTheFencedName(t *testing.T) {
+	require.Equal(t, "go-help-desk", ServerAppName)
+	require.Equal(t, "go-help-desk-maintenance", MaintenanceAppName)
+}
+
+// TestFence_IgnoresMaintenanceConnection: a server waiting in maintenance holds
+// one connection named MaintenanceAppName. The rotation still runs.
+func TestFence_IgnoresMaintenanceConnection(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	defer closeDB()
+	ctx := context.Background()
+	keyA, keyB := mustKey(t, secretA), mustKey(t, secretB)
+	_, err := Open(ctx, db.SQL, keyA)
+	require.NoError(t, err)
+	seedSealedSetting(t, db, keyA, "client-secret")
+
+	defer holdConnection(t, db.SQL, MaintenanceAppName)()
+
+	rep, err := Rotate(ctx, db.SQL, keyA, keyB, true)
+	require.NoError(t, err)
+	require.True(t, rep.Applied)
+}
+
+// TestFence_StillBlocksRunningServer: a running server holds connections named
+// ServerAppName, and the rotation refuses while one is open.
+func TestFence_StillBlocksRunningServer(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	defer closeDB()
+	ctx := context.Background()
+	keyA, keyB := mustKey(t, secretA), mustKey(t, secretB)
+	_, err := Open(ctx, db.SQL, keyA)
+	require.NoError(t, err)
+
+	defer holdConnection(t, db.SQL, ServerAppName)()
+
+	_, err = Rotate(ctx, db.SQL, keyA, keyB, true)
+	require.ErrorIs(t, err, ErrServerConnected)
+}
+
+// holdConnection keeps one connection named appName open, the way a server holds
+// its connection. The returned release resets the name and returns the
+// connection. The caller defers it after the database's own close, so it runs
+// first: a pool close waits for connections still in use.
+func holdConnection(t *testing.T, db *sql.DB, appName string) (release func()) {
+	t.Helper()
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(ctx, "SET application_name = '"+appName+"'")
+	require.NoError(t, err)
+	return func() {
+		_, _ = conn.ExecContext(ctx, "SET application_name = 'go-help-desk-test'")
+		_ = conn.Close()
+	}
+}

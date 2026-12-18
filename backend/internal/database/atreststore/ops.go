@@ -59,9 +59,15 @@ type UnsealReport struct {
 	Unsealed int
 }
 
-// serverAppName is the application_name every server connection carries
-// (cmd/server/main.go). The fence counts connections that carry it.
-const serverAppName = "go-help-desk"
+// ServerAppName is the application_name of a running server's connection pool
+// (cmd/server/main.go). The fence refuses while a connection carries it.
+const ServerAppName = "go-help-desk"
+
+// MaintenanceAppName is the application_name of the one connection a server
+// waiting in maintenance mode holds, to poll the key verdict. The fence is an
+// exact match on ServerAppName, so a waiting server does not block a command,
+// and a running server still does.
+const MaintenanceAppName = "go-help-desk-maintenance"
 
 // begin opens a transaction, takes the start lock and runs the fence. The
 // caller commits or rolls back. The fence matters: a server connected under the
@@ -79,7 +85,7 @@ func begin(ctx context.Context, db *sql.DB) (*sql.Tx, *dbgen.Queries, error) {
 	var n int
 	err = tx.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity
 		WHERE datname = current_database() AND application_name = $1 AND pid <> pg_backend_pid()`,
-		serverAppName).Scan(&n)
+		ServerAppName).Scan(&n)
 	if err != nil {
 		_ = tx.Rollback()
 		return nil, nil, fmt.Errorf("checking for a connected server: %w", err)
