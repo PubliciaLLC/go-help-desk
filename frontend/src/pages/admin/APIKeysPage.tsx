@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { listAPIKeys, createAPIKey, deleteAPIKey, listScopes, listUsersPage } from '@/api/admin'
+import { listAPIKeys, createAPIKey, deleteAPIKey, listScopes } from '@/api/admin'
 import { extractError } from '@/api/client'
 import { Layout } from '@/components/Layout'
 import { Button } from '@/components/ui/button'
@@ -8,6 +8,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { ScopePicker } from '@/components/admin/ScopePicker'
+import { OwnerPicker } from '@/components/admin/OwnerPicker'
 import { ExpiryField } from '@/components/admin/ExpiryField'
 import { expiryToISO, maxExpiryDate, pastLimit, DEFAULT_MAX_YEARS } from '@/lib/expiry'
 import { useAuthStore } from '@/store/auth'
@@ -18,76 +19,6 @@ import { Link } from '@tanstack/react-router'
 import { useLinkedRow } from '@/hooks/useLinkedRow'
 import { PlusIcon, KeyIcon } from 'lucide-react'
 import type { AdminUser, APIKey } from '@/api/types'
-
-// Pick the account a key is issued for (#450). Searched rather than listed: a
-// help desk can have thousands of requesters, and the user list is paged.
-function OwnerPicker({
-  value,
-  onChange,
-  disabled,
-}: {
-  value: AdminUser | null
-  onChange: (u: AdminUser | null) => void
-  disabled?: boolean
-}) {
-  const [text, setText] = useState('')
-  const [q, setQ] = useState('')
-
-  // Waits for a pause in typing so each keystroke is not a request.
-  useEffect(() => {
-    const t = setTimeout(() => setQ(text.trim()), 250)
-    return () => clearTimeout(t)
-  }, [text])
-
-  const { data } = useQuery({
-    queryKey: ['admin', 'users', 'issue-for', q],
-    queryFn: () => listUsersPage(1, { q, role: 'staff', serviceAccount: false }),
-    enabled: q.length >= 2 && value === null,
-  })
-  // Staff only, and people only (#450): an administrator issues for a staff
-  // member or for themselves (leave this empty); a requester or a service
-  // account cannot own a key. The query says so, and the server enforces it.
-  // A disabled account's keys are refused on every request, so it is not a
-  // sensible owner, and the server refuses it.
-  const matches = (data?.users ?? []).filter((u) => !u.disabled)
-
-  if (value) {
-    return (
-      <div className="text-sm text-fg-soft">
-        <span className="font-medium">Issue for</span>{' '}
-        {value.display_name} ({value.email}, {value.role}){' '}
-        <button type="button" className="text-xs text-link hover:underline" onClick={() => { onChange(null); setText('') }}>
-          Change
-        </button>
-      </div>
-    )
-  }
-  return (
-    <div className="space-y-1">
-      <label className="block text-sm text-fg-soft">
-        <span className="font-medium">Issue for</span>
-        <span className="ml-2 text-xs text-fg-faint">optional — search by name or email; leave empty to make a key for yourself</span>
-        <Input
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          disabled={disabled}
-          className="mt-1 max-w-xs"
-        />
-      </label>
-      {matches.length > 0 && (
-        <ul role="listbox" aria-label="Matching accounts" className="max-w-xs rounded border bg-card divide-y text-sm">
-          {matches.map((u) => (
-            <li key={u.id} role="presentation">
-              <button type="button" role="option" aria-selected={false} className="w-full px-3 py-1.5 text-left hover:bg-subtle" onClick={() => onChange(u)}>
-                {u.display_name} <span className="text-xs text-fg-faint">{u.email} · {u.role}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  )
-}
 
 export function APIKeysPage() {
   const qc = useQueryClient()

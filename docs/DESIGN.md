@@ -7523,9 +7523,10 @@ one is a permission decision with one switch and no per-user exceptions.
   another administrator (`400 cannot_issue_for_administrator`: one administrator
   minting another's credential), not for a requester, and not for a service
   account, the identity an OAuth client acts as (`400
-  service_account_cannot_own_key`; the client has its own credential and the
-  admin "issue for" search leaves service accounts out). A deleted account is
-  `404`, a disabled one `400 user_disabled`. The owner is judged before the
+  service_account_cannot_own_key`; the client has its own credential). The
+  admin "issue for" search lists staff, and administrators greyed with the
+  reason (#868); requesters and service accounts are never listed. A deleted
+  account is `404`, a disabled one `400 user_disabled`. The owner is judged before the
   scopes, so the refusal gives the real reason.
 - **Keys can't make keys** (Erik, 2026-10-16). Only a signed-in person creates an
   API key, on `/me/api-keys` or `POST /admin/api-keys`. A key that could would
