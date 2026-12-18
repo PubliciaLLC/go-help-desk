@@ -119,7 +119,7 @@ describe('searching', () => {
 
   it('a slow answer for an older search cannot replace the newer one', async () => {
     const pending = new Map<string, (v: unknown) => void>()
-    vi.spyOn(api, 'get').mockImplementation(((url: string, cfg: { params: Params }) => {
+    vi.spyOn(api, 'get').mockImplementation(((_url: string, cfg: { params: Params }) => {
       if (cfg.params.role === 'admin') return Promise.resolve({ data: [], headers: { 'x-total-count': '0' } })
       return new Promise((resolve) => pending.set(String(cfg.params.q), resolve))
     }) as never)
