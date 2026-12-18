@@ -23,6 +23,10 @@ var (
 	// process holds the old key in memory and would write under it after a
 	// rotation or adoption, so the command stops.
 	ErrServerConnected = errors.New("a server is connected to this database: stop every replica first; nothing was changed")
+	// ErrWaitingServerConnected means a server waiting for the secrets migration
+	// is connected. unseal refuses while one is, because the waiting server would
+	// re-seal the values under its own key as soon as the check row is gone.
+	ErrWaitingServerConnected = errors.New("a server is waiting for the secrets migration: stop the servers that are waiting for the secrets migration first; nothing was changed")
 	// ErrNeitherKey means the key the check row names is neither the old key
 	// given nor the new one, or the old key does not open the canary.
 	ErrNeitherKey = errors.New("neither SESSION_SECRET nor SESSION_SECRET_PREVIOUS opens the stored secrets; nothing was changed")
@@ -59,15 +63,33 @@ type UnsealReport struct {
 	Unsealed int
 }
 
-// serverAppName is the application_name every server connection carries
-// (cmd/server/main.go). The fence counts connections that carry it.
-const serverAppName = "go-help-desk"
+// ServerAppName is the application_name of a running server's connection pool
+// (cmd/server/main.go). The fence refuses while a connection carries it.
+const ServerAppName = "go-help-desk"
+
+// MaintenanceAppName is the application_name of the one connection a server
+// waiting in maintenance mode holds, to poll the key verdict. The fence is an
+// exact match on ServerAppName, so a waiting server does not block a command,
+// and a running server still does.
+const MaintenanceAppName = "go-help-desk-maintenance"
 
 // begin opens a transaction, takes the start lock and runs the fence. The
 // caller commits or rolls back. The fence matters: a server connected under the
 // old key would write under it after the commit, and those values would be
 // stranded.
-func begin(ctx context.Context, db *sql.DB) (*sql.Tx, *dbgen.Queries, error) {
+//
+// fenced names the application names whose connections refuse the command. A
+// running server (ServerAppName) always refuses. A server waiting for the
+// secrets migration (MaintenanceAppName) refuses only the commands that would
+// leave it with values it cannot read: unseal refuses, rotate and adopt do not.
+//
+// The fence sees only connections open at the moment it runs. A waiting server
+// that loses its connection, for up to 60 s while the database is down, is not
+// counted; if it reconnects after an unseal has committed, it re-seals the
+// values under its own key. So an operator stops the waiting servers before
+// unseal-secrets (the rollback steps say so). Closing that window needs a fence
+// that outlives a dropped connection, which this version does not have.
+func begin(ctx context.Context, db *sql.DB, fenced ...string) (*sql.Tx, *dbgen.Queries, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("beginning secrets command: %w", err)
@@ -76,16 +98,22 @@ func begin(ctx context.Context, db *sql.DB) (*sql.Tx, *dbgen.Queries, error) {
 		_ = tx.Rollback()
 		return nil, nil, fmt.Errorf("locking secrets: %w", err)
 	}
-	var n int
-	err = tx.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity
-		WHERE datname = current_database() AND application_name = $1 AND pid <> pg_backend_pid()`,
-		serverAppName).Scan(&n)
-	if err != nil {
+	for _, name := range fenced {
+		var n int
+		err = tx.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND application_name = $1 AND pid <> pg_backend_pid()`,
+			name).Scan(&n)
+		if err != nil {
+			_ = tx.Rollback()
+			return nil, nil, fmt.Errorf("checking for a connected server: %w", err)
+		}
+		if n == 0 {
+			continue
+		}
 		_ = tx.Rollback()
-		return nil, nil, fmt.Errorf("checking for a connected server: %w", err)
-	}
-	if n > 0 {
-		_ = tx.Rollback()
+		if name == MaintenanceAppName {
+			return nil, nil, fmt.Errorf("%w (%d connection(s))", ErrWaitingServerConnected, n)
+		}
 		return nil, nil, fmt.Errorf("%w (%d connection(s))", ErrServerConnected, n)
 	}
 	return tx, dbgen.New(tx), nil

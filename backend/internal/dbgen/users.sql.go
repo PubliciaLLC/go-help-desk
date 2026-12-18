@@ -1103,6 +1103,40 @@ func (q *Queries) GetUserMFASecretsForUpdate(ctx context.Context) ([]GetUserMFAS
 	return items, nil
 }
 
+const getUserMFASecretsPeek = `-- name: GetUserMFASecretsPeek :many
+SELECT id, mfa_secret FROM users WHERE mfa_secret <> '' ORDER BY id
+`
+
+type GetUserMFASecretsPeekRow struct {
+	ID        uuid.UUID `json:"id"`
+	MfaSecret string    `json:"mfa_secret"`
+}
+
+// The verdict of the start guard reads the stored TOTP secrets without a row
+// lock (atreststore.Check runs read-only).
+func (q *Queries) GetUserMFASecretsPeek(ctx context.Context) ([]GetUserMFASecretsPeekRow, error) {
+	rows, err := q.db.QueryContext(ctx, getUserMFASecretsPeek)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetUserMFASecretsPeekRow
+	for rows.Next() {
+		var i GetUserMFASecretsPeekRow
+		if err := rows.Scan(&i.ID, &i.MfaSecret); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getUsersByIDs = `-- name: GetUsersByIDs :many
 SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt FROM users WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL
 `

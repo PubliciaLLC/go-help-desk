@@ -1,5 +1,5 @@
 ---
-title: "ADR-0031: Stored secrets are sealed under SESSION_SECRET, and the server refuses to start with a key that cannot open them"
+title: "ADR-0031: Stored secrets are sealed under SESSION_SECRET, and a server whose key cannot open them waits in maintenance mode"
 type: adr
 area: decisions
 owner_area: security
@@ -22,7 +22,7 @@ migrations:
 openapi_tags: []
 aliases: [ADR-0031, secrets sealed under session secret]
 ---
-# ADR-0031: Stored secrets are sealed under SESSION_SECRET, and the server refuses to start with a key that cannot open them
+# ADR-0031: Stored secrets are sealed under SESSION_SECRET, and a server whose key cannot open them waits in maintenance mode
 
 - **Decision status:** Proposed
 - **Date:** 2026-12-06 (the decision first appears in source in commit 8fddedfc, "feat(atrest): stdlib AES-256-GCM sealing for secrets at rest (WP1)"; the date the decision was taken is not recorded, and no dated owner ruling is in the repository)
@@ -51,6 +51,8 @@ A single-row table, `secret_key_check`, holds the key id and a canary sealed und
 
 The key is derived after the logger is set up and before the migrations run, so a `SESSION_SECRET` too short for a key stops the start with a JSON error line and the schema untouched (#736). The order in `run` is the logger, then the key, then the migrations, then the at-rest check (`atreststore.Open`). (src: backend/cmd/server/main.go#run) (src: backend/cmd/server/main.go#secretsKey)
 
+**Ruling, 2026-12-18.** The refusal described above is replaced by maintenance mode. A start whose stored secrets are sealed under another key, or whose check row does not open under its key, does not exit. It listens on the port and serves only the maintenance answer until `rotate-secrets` or `adopt-secrets-key` opens the secrets, then goes on with the same listener, without a restart. The old key reaches the CLI only, never the server, and sessions do not carry across a rotation (DESIGN, "Secrets at rest (1.3.0)", Maintenance mode).
+
 Three commands handle the cases the guard refuses. Each is a dry run unless `--confirm` is given, runs in one transaction under the same lock, and refuses while any connection named `go-help-desk` (a running server) is open on the database. They write an audit entry with counts and ids and no value, through the `cli` door. `rotate-secrets` is the planned change, with the old value in `SESSION_SECRET_PREVIOUS`, which only `rotate-secrets` reads; the server and the other two commands never do. `adopt-secrets-key` is for a lost old value: it discards only the values that cannot be read, and lists them first. `unseal-secrets` is the rollback, and refuses if any value does not open. (src: backend/cmd/server/secrets.go#secretsCommand) (src: backend/internal/database/atreststore/ops.go#begin) (src: backend/internal/database/atreststore/ops.go#record) (spec: DESIGN.md, section "Secrets at rest (1.3.0)")
 
 The TOTP fingerprint is stored in `users.mfa_fp` over the plaintext secret, so sealing does not restrict any TOTP session (the restricted-session rule in DESIGN.md, "Restricted sessions and own factor changes", depends on it). A CHECK constraint, `users_mfa_fp_matches_secret`, requires the fingerprint to be empty exactly when the secret is. (src: backend/internal/database/migrations/000078_secrets_at_rest.up.sql:23)
@@ -59,7 +61,7 @@ The TOTP fingerprint is stored in `users.mfa_fp` over the plaintext secret, so s
 
 ## Consequences
 
-- **Deliberate operator-facing change.** Once any secret is stored, changing `SESSION_SECRET` requires `server rotate-secrets`, or the server will not start. Operators who changed it to sign everyone out are pointed to `rotate-secrets` or to the per-account controls. It is recorded in the 1.3.0 upgrade notes. Per ADR-0028, behaviour does not change for an instance until its operator changes `SESSION_SECRET`; that change is a new refusal, and it is recorded as a breaking change.
+- **Deliberate operator-facing change.** Once any secret is stored, changing `SESSION_SECRET` requires `server rotate-secrets`; until it runs, the server waits in maintenance mode. Operators who changed it to sign everyone out are pointed to `rotate-secrets` or to the per-account controls. It is recorded in the 1.3.0 upgrade notes. Per ADR-0028, behaviour does not change for an instance until its operator changes `SESSION_SECRET`; that change now starts the server in maintenance mode instead of refusing, and it is recorded as a breaking change in the 1.3.0 upgrade notes.
 - **Backups.** A database dump holds ciphertext and is useless without `SESSION_SECRET`, which is the goal. The operator must keep `SESSION_SECRET` apart from the backups, and a restore needs the same value.
 - **Lost key.** `adopt-secrets-key` clears what cannot be read and says so. A webhook whose signing secret cannot be read is disabled and its secret cleared. A webhook with no secret is not touched. A cleared webhook can be re-enabled with no new secret, and it then sends unsigned, as a webhook created without a secret does. SAML and OIDC stop loading until the administrator supplies new values, and TOTP enrolments are cleared, with the users listed in the audit entry. Reputation keys are cleared and their providers switched off (`settingFlags`), and the command refuses when the current key already opens the canary. (src: backend/internal/database/atreststore/open.go#settingFlags) (src: backend/internal/database/atreststore/adopt.go#adopt) (spec: DESIGN.md, section "Secrets at rest (1.3.0)")
 - **Unreadable values at runtime** read as unset, pause their hook, or fail TOTP closed. A paused hook is not sent at all, so none goes out unsigned or with the wrong key.
@@ -89,7 +91,7 @@ The TOTP fingerprint is stored in `users.mfa_fp` over the plaintext secret, so s
 - Rotation, adoption and rollback: (test: backend/internal/database/atreststore/rotate_test.go#TestRotate_RefusesWhileAServerIsConnected) (test: backend/internal/database/atreststore/adopt_test.go#TestAdopt_DiscardsOnlyUnreadable) (test: backend/internal/database/atreststore/unseal_test.go#TestUnseal_RefusesIfAnythingUnreadable)
 - The fence refuses while a server is connected: (test: backend/internal/database/atreststore/adopt_test.go#TestAdopt_RefusesWhileAServerIsConnected) (test: backend/internal/database/atreststore/unseal_test.go#TestUnseal_RefusesWhileAServerIsConnected)
 
-> [!question] No test pins that the fence's name matches the server's. The fence matches the server by the pool name `go-help-desk`, written once in `main.go` and once as `serverAppName`. If one is renamed, the fence silently stops fencing. (src: backend/internal/database/atreststore/ops.go#serverAppName) (src: backend/cmd/server/main.go#run)
+> [!note] Closed on 2026-12-18. The fence and the server share the constants `atreststore.ServerAppName` and `atreststore.MaintenanceAppName`, and a test pins that the fence matches the name the server connects under. The question was: The fence matches the server by the pool name `go-help-desk`, written once in `main.go` and once as `serverAppName`. If one is renamed, the fence silently stops fencing. (the constant was `serverAppName` in `ops.go`; it is now exported as `ServerAppName`) (src: backend/cmd/server/main.go#run)
 
 - A value sealed under another key, with no check row, refuses: (test: backend/internal/database/atreststore/open_test.go#TestOpen_NoCheckRowButForeignSealedValueRefuses)
 - An unreadable webhook secret never sends: (test: backend/internal/server/notify/webhook_atrest_test.go#TestWebhookDispatch_UnreadableSecretNeverSends)

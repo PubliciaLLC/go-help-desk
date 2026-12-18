@@ -21,7 +21,6 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/config"
 	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/adminstore"
-	"github.com/publiciallc/go-help-desk/backend/internal/database/atreststore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/authstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/cannedresponsestore"
@@ -129,7 +128,9 @@ func main() {
 		}
 		return
 	}
-	if err := run(); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx); err != nil {
 		// Not log.Fatalf. run() installs a slog JSON handler as the default,
 		// which also routes the stdlib log package — and Go's stdlib-log
 		// bridge emits at INFO. A container that refuses to start was
@@ -202,10 +203,7 @@ func secretsKey(cfg *config.Config) (*atrest.Key, error) {
 	return key, nil
 }
 
-func run() error {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
+func run(ctx context.Context) error {
 	// ── Config ────────────────────────────────────────────────────────────────
 	cfg, err := config.Load()
 	if err != nil {
@@ -265,23 +263,25 @@ func run() error {
 	}
 	slog.Info(migrated.String(), "from", migrated.From, "to", migrated.To)
 
-	pool, err := database.New(ctx, cfg.DatabaseURL, "go-help-desk")
+	// ── Secrets at rest ────────────────────────────────────────────────────────
+	// Before any store or worker. Until the stored secrets open under this key,
+	// the port answers the maintenance page and nothing else starts (see
+	// secretsgate.go). Then the application pool is open on them.
+	gate, err := openSecrets(ctx, cfg, atKey, gateOpts{poll: keyPollEvery, remind: keyRemindEvery, log: slog.Default()})
 	if err != nil {
-		return fmt.Errorf("connecting to database: %w", err)
+		if errors.Is(err, errStoppedWaiting) {
+			return nil
+		}
+		return err
 	}
+	pool := gate.pool
 	defer pool.Close()
+	door := gate.front
+	atRep := gate.rep
 
 	// sqlc requires a database/sql-compatible interface; wrap the pgxpool.
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	q := dbgen.New(sqlDB)
-
-	// ── Secrets at rest ────────────────────────────────────────────────────────
-	// Before any store or listener: a SESSION_SECRET that does not open the
-	// stored secrets stops the start, and changes nothing (see atreststore).
-	atRep, err := atreststore.Open(ctx, sqlDB, atKey)
-	if err != nil {
-		return fmt.Errorf("checking secrets at rest: %w", err)
-	}
 	if atRep.Created {
 		slog.Info("secrets at rest: key check written", "key_id", atRep.KeyID)
 	}
@@ -779,12 +779,16 @@ func run() error {
 	go runAuditRetention(sweepCtx, slog.Default(), auditRetentionFirstRun, auditRetentionEvery,
 		adminSvc.AuditRetentionDays, auStore.DeleteOlderThan)
 
-	httpSrv := &http.Server{
-		Addr:         fmt.Sprintf(":%d", cfg.HTTPPort),
-		Handler:      mux,
-		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 30 * time.Second,
-		IdleTimeout:  120 * time.Second,
+	// ── Listener ──────────────────────────────────────────────────────────────
+	// A start that waited in maintenance keeps the listener it opened then and
+	// hands it the application. Any other start listens now.
+	if door == nil {
+		door, err = listenFront(cfg.HTTPPort, mux)
+		if err != nil {
+			return err
+		}
+	} else {
+		door.sw.Set(mux)
 	}
 
 	// ── Graceful shutdown ─────────────────────────────────────────────────────
@@ -793,7 +797,7 @@ func run() error {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		shutdownDone <- httpSrv.Shutdown(shutdownCtx)
+		shutdownDone <- door.srv.Shutdown(shutdownCtx)
 	}()
 
 	// The origin guard locks out an install whose BASE_URL is not the address
@@ -802,7 +806,7 @@ func run() error {
 	emitOriginLine(slog.Default(), srv.AcceptedOrigin(), cfg.BaseURL)
 
 	slog.Info("go-help-desk listening", "port", cfg.HTTPPort)
-	if err := httpSrv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+	if err := <-door.errc; !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("http server: %w", err)
 	}
 

@@ -8,7 +8,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
@@ -61,8 +60,10 @@ type storedValue struct {
 // restore stores a plaintext value back, for unseal. discard clears a value that
 // cannot be opened, and whatever depends on it, for adopt.
 type location struct {
-	prefix  string
-	list    func(ctx context.Context, q *dbgen.Queries) ([]storedValue, error)
+	prefix string
+	list   func(ctx context.Context, q *dbgen.Queries) ([]storedValue, error)
+	// peek reads the same values without row locks, for the read-only verdict.
+	peek    func(ctx context.Context, q *dbgen.Queries) ([]storedValue, error)
 	write   func(ctx context.Context, q *dbgen.Queries, id, env string) error
 	restore func(ctx context.Context, q *dbgen.Queries, id, plain string) error
 	discard func(ctx context.Context, q *dbgen.Queries, id string) error
@@ -85,6 +86,17 @@ func settingsLocations() []location {
 		prefix: "settings/",
 		list: func(ctx context.Context, q *dbgen.Queries) ([]storedValue, error) {
 			rows, err := q.GetSecretSettingsForUpdate(ctx, keys)
+			if err != nil {
+				return nil, fmt.Errorf("reading stored settings: %w", err)
+			}
+			out := make([]storedValue, 0, len(rows))
+			for _, r := range rows {
+				out = append(out, classify(r.Key, []byte(r.Value)))
+			}
+			return out, nil
+		},
+		peek: func(ctx context.Context, q *dbgen.Queries) ([]storedValue, error) {
+			rows, err := q.GetSecretSettingsPeek(ctx, keys)
 			if err != nil {
 				return nil, fmt.Errorf("reading stored settings: %w", err)
 			}
@@ -124,6 +136,17 @@ func webhookLocations() []location {
 		prefix: "webhook_configs.secret/",
 		list: func(ctx context.Context, q *dbgen.Queries) ([]storedValue, error) {
 			rows, err := q.GetWebhookSecretsForUpdate(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("reading stored webhook secrets: %w", err)
+			}
+			out := make([]storedValue, 0, len(rows))
+			for _, r := range rows {
+				out = append(out, classifyText(r.ID.String(), r.Secret))
+			}
+			return out, nil
+		},
+		peek: func(ctx context.Context, q *dbgen.Queries) ([]storedValue, error) {
+			rows, err := q.GetWebhookSecretsPeek(ctx)
 			if err != nil {
 				return nil, fmt.Errorf("reading stored webhook secrets: %w", err)
 			}
@@ -180,6 +203,17 @@ func usersLocations() []location {
 		prefix: "users.mfa_secret/",
 		list: func(ctx context.Context, q *dbgen.Queries) ([]storedValue, error) {
 			rows, err := q.GetUserMFASecretsForUpdate(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("reading stored TOTP secrets: %w", err)
+			}
+			out := make([]storedValue, 0, len(rows))
+			for _, r := range rows {
+				out = append(out, classifyText(r.ID.String(), r.MfaSecret))
+			}
+			return out, nil
+		},
+		peek: func(ctx context.Context, q *dbgen.Queries) ([]storedValue, error) {
+			rows, err := q.GetUserMFASecretsPeek(ctx)
 			if err != nil {
 				return nil, fmt.Errorf("reading stored TOTP secrets: %w", err)
 			}
@@ -281,30 +315,24 @@ func open(ctx context.Context, db *sql.DB, key *atrest.Key, locs []location) (Re
 	}
 
 	q := dbgen.New(tx)
-	rep := Report{KeyID: key.ID()}
-	stored, err := q.GetSecretKeyCheck(ctx)
-	hasRow := err == nil
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return Report{}, fmt.Errorf("reading secret key check: %w", err)
+	j, err := judge(ctx, q, key, locs, true)
+	if err != nil {
+		return Report{}, err
+	}
+	switch j.verdict {
+	case WaitRotation:
+		return Report{}, mismatchError(j.detail.StoredKeyID, key.ID())
+	case WaitDamaged:
+		return Report{}, canaryDamagedError()
 	}
 
-	if !hasRow || stored.KeyID != key.ID() {
-		foreign, found, err := foreignKeyID(ctx, q, key.ID(), locs)
-		if err != nil {
-			return Report{}, err
-		}
-		if found {
-			named := foreign
-			if hasRow {
-				named = stored.KeyID
-			}
-			return Report{}, mismatchError(named, key.ID())
-		}
+	rep := Report{KeyID: key.ID()}
+	if !j.rowOurs {
 		canary, err := key.Seal(canaryLocation, canaryPlain)
 		if err != nil {
 			return Report{}, fmt.Errorf("sealing key check canary: %w", err)
 		}
-		if hasRow {
+		if j.hasRow {
 			err = q.RekeySecretKeyCheck(ctx, dbgen.RekeySecretKeyCheckParams{KeyID: key.ID(), Canary: canary})
 			rep.Rekeyed = true
 		} else {
@@ -314,8 +342,6 @@ func open(ctx context.Context, db *sql.DB, key *atrest.Key, locs []location) (Re
 		if err != nil {
 			return Report{}, fmt.Errorf("writing secret key check: %w", err)
 		}
-	} else if err := checkCanary(key, stored.Canary); err != nil {
-		return Report{}, err
 	}
 
 	if err := sealLocations(ctx, q, key, locs, &rep); err != nil {
@@ -367,25 +393,27 @@ func commit(tx *sql.Tx) error {
 	return nil
 }
 
-// checkCanary requires the canary to open under key as the canary plaintext. A
-// failure means the check row was changed or damaged, not that the secret is
-// wrong: a wrong secret is handled by the key id comparison above.
-func checkCanary(key *atrest.Key, canary string) error {
-	got, err := key.Open(canaryLocation, canary)
-	if err != nil || got != canaryPlain {
-		return errors.New("the secret_key_check row does not open under this SESSION_SECRET: " +
-			"it was changed or damaged. Nothing was changed. Restore the database from a backup, " +
-			"or run `server adopt-secrets-key` (it lists what it would discard first)")
-	}
-	return nil
+// canaryDamagedError is the refusal for a check row that names this key and
+// does not open under it. A failure means the row was changed or damaged, not
+// that the secret is wrong: a wrong secret is the key id comparison.
+func canaryDamagedError() error {
+	return verdictError{kind: ErrCanaryDamaged, msg: "the secret_key_check row does not open under this SESSION_SECRET: " +
+		"it was changed or damaged. Nothing was changed. Restore the database from a backup, " +
+		"or run `server adopt-secrets-key` (it lists what it would discard first)"}
 }
 
 // foreignKeyID returns the key id of the first stored value sealed under a key
 // other than current. Values that are not v1 envelopes are not counted: they are
 // unreadable, not sealed under another key, and must not block a start forever.
-func foreignKeyID(ctx context.Context, q *dbgen.Queries, current string, locs []location) (string, bool, error) {
+func foreignKeyID(ctx context.Context, q *dbgen.Queries, current string, locs []location, locked bool) (string, bool, error) {
 	for _, l := range locs {
-		vals, err := l.list(ctx, q)
+		var vals []storedValue
+		var err error
+		if locked {
+			vals, err = l.list(ctx, q)
+		} else {
+			vals, err = l.peek(ctx, q)
+		}
 		if err != nil {
 			return "", false, err
 		}
@@ -404,11 +432,11 @@ func foreignKeyID(ctx context.Context, q *dbgen.Queries, current string, locs []
 // mismatchError names the two key ids, never a secret. It is the message an
 // operator reads on a refused start, so it names the commands that fix it.
 func mismatchError(stored, current string) error {
-	return fmt.Errorf("SESSION_SECRET does not open this database's stored secrets "+
+	return verdictError{kind: ErrKeyMismatch, msg: fmt.Sprintf("SESSION_SECRET does not open this database's stored secrets "+
 		"(stored key id %s, this SESSION_SECRET's key id %s). Nothing was changed. "+
 		"If SESSION_SECRET was changed by mistake, set it back. To change it on purpose, run "+
 		"`server rotate-secrets` with SESSION_SECRET set to the new value and SESSION_SECRET_PREVIOUS "+
 		"to the old one. If the old value is lost, run `server adopt-secrets-key`, which discards "+
 		"the stored secrets that cannot be read (it lists them first)",
-		stored, current)
+		stored, current)}
 }
