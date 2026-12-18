@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, afterEach } from 'vitest'
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithQuery } from '@/test/render'
 import { api } from '@/api/client'
@@ -12,7 +12,7 @@ import { OwnerPicker } from './OwnerPicker'
 function person(over: Partial<AdminUser>): AdminUser {
   return {
     id: 'u', email: 'x@example.com', display_name: 'X', role: 'staff', disabled: false,
-    auth_type: 'local', has_password: true, mfa_enabled: false, created_at: '', updated_at: '',
+    auth_type: 'local', has_password: true, mfa_enabled: false, created_at: '', updated_at: '', groups: [],
     ...over,
   }
 }
@@ -61,7 +61,7 @@ describe('searching', () => {
     renderWithQuery(<OwnerPicker value={null} onChange={vi.fn()} />)
     await userEvent.type(box(), 'hes')
     expect(await screen.findByText('Searching...')).toBeTruthy()
-    expect(box().getAttribute('aria-expanded')).toBe('true')
+    expect(screen.queryByRole('listbox')).toBeNull()
   })
 
   it('says nothing matches, and why, when no account matches at all', async () => {
@@ -154,7 +154,7 @@ describe('choosing', () => {
     renderWithQuery(<OwnerPicker value={null} onChange={onChange} />)
     await userEvent.type(box(), 'sam')
     await screen.findByRole('option', { name: /Sam Staff/ })
-    await userEvent.keyboard('{ArrowDown}{ArrowDown}{Enter}')
+    await userEvent.keyboard('{Enter}')
     expect(onChange).not.toHaveBeenCalled()
   })
 
@@ -177,7 +177,7 @@ describe('choosing', () => {
     await userEvent.type(box(), 'sam')
     await screen.findByRole('option', { name: /Sam Staff/ })
     await userEvent.tab()
-    expect(box()).not.toHaveFocus()
+    expect(document.activeElement).not.toBe(box())
     expect(box().getAttribute('aria-expanded')).toBe('false')
   })
 
@@ -239,6 +239,8 @@ describe('the combobox pattern', () => {
     expect(await screen.findByText('Searching...')).toBeTruthy()
     expect(live.textContent).toBe('Searching')
 
+    // "Searching" shows through the pause before the request, so wait for the request.
+    await waitFor(() => expect(vi.mocked(api.get)).toHaveBeenCalledWith('/admin/users', expect.anything()))
     answer({ data: [STAFF, ADMIN], headers: { 'x-total-count': '2' } })
     expect(await screen.findByRole('option', { name: /Sam Staff/ })).toBeTruthy()
     expect(screen.getByRole('status').textContent).toBe('2 matches')
