@@ -51,6 +51,11 @@ beforeEach(() => {
 })
 afterEach(() => vi.restoreAllMocks())
 
+// The create form sits behind the header's Add button (#871): open it the way a person would.
+async function openForm() {
+  await userEvent.click((await screen.findAllByRole('button', { name: 'Add new key' }))[0])
+}
+
 async function fillBasics() {
   await userEvent.type(screen.getByPlaceholderText(/key name/i), 'ci')
   await userEvent.click(await screen.findByRole('checkbox', { name: 'tickets:read' }))
@@ -60,6 +65,7 @@ describe('creating a key as an administrator', () => {
   it('sends an expiry when one is chosen', async () => {
     const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { id: 'k-3', name: 'ci', token: 'GHD_x' } } as never)
     renderWithQuery(<APIKeysPage />)
+    await openForm()
     await fillBasics()
     await userEvent.type(screen.getByLabelText(/expires/i), '2099-03-04')
     await userEvent.click(screen.getByRole('button', { name: 'Create' }))
@@ -72,6 +78,7 @@ describe('creating a key as an administrator', () => {
   it('issues for the account that was searched for and picked', async () => {
     const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { id: 'k-3', name: 'ci', token: 'GHD_x' } } as never)
     renderWithQuery(<APIKeysPage />)
+    await openForm()
     await fillBasics()
 
     await userEvent.type(screen.getByLabelText(/issue for/i), 'sam')
@@ -96,6 +103,7 @@ describe('issuing for someone', () => {
   it('searches staff, and administrators, by text, with exactly these two requests', async () => {
     const get = vi.mocked(api.get)
     renderWithQuery(<APIKeysPage />)
+    await openForm()
     await userEvent.type(screen.getByLabelText(/issue for/i), 'sam')
     await screen.findByRole('option', { name: /Sam Staff/ })
     const sent = get.mock.calls.filter((c) => c[0] === '/admin/users').map((c) => c[1]!.params as Record<string, unknown>).filter((p) => p.q === 'sam')
@@ -108,6 +116,7 @@ describe('issuing for someone', () => {
 
   it('offers an administrator all scopes, and a staff owner only staff scopes', async () => {
     renderWithQuery(<APIKeysPage />)
+    await openForm()
     expect(await screen.findByRole('checkbox', { name: 'users:write' })).toBeTruthy()
 
     await userEvent.type(screen.getByLabelText(/issue for/i), 'sam')
@@ -119,6 +128,7 @@ describe('issuing for someone', () => {
   it('drops a scope the new owner cannot carry', async () => {
     const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { id: 'k-3', name: 'ci', token: 'GHD_x' } } as never)
     renderWithQuery(<APIKeysPage />)
+    await openForm()
     await userEvent.type(screen.getByPlaceholderText(/key name/i), 'ci')
     await userEvent.click(await screen.findByRole('checkbox', { name: 'users:write' }))
     await userEvent.type(screen.getByLabelText(/issue for/i), 'sam')
@@ -142,6 +152,7 @@ describe('issuing for someone', () => {
 describe('what a key cannot do', () => {
   it('is on the administrator create form too', async () => {
     renderWithQuery(<APIKeysPage />)
+    await openForm()
     expect(await screen.findByRole('heading', { name: "What a key can't do" })).toBeTruthy()
     expect(screen.getByText('create keys, OAuth clients or webhooks')).toBeTruthy()
   })

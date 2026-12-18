@@ -64,13 +64,21 @@ async function renderPage(hooks: unknown[] = [HOOK]) {
   return { post, patch }
 }
 
+// The create form sits behind the header's Add button (#871): open it the way a person would.
+async function openCreate() {
+  await userEvent.click((await screen.findAllByRole('button', { name: 'Add new webhook' }))[0])
+}
+
 const createForm = () => within(screen.getByRole('form', { name: 'New webhook' }))
 
 describe('webhook filter: type and item', () => {
   it('offers the types of a ticked category, then the items of a ticked type', async () => {
     await renderPage()
+    await openCreate()
     const form = createForm()
-    expect(form.queryByRole('checkbox', { name: 'Hardware › Laptop' })).toBeNull()
+    // Items are offered only once their type is ticked. (The type list itself is
+    // not gated on a category, and was never asserted here: it loads after render.)
+    expect(form.queryByRole('checkbox', { name: 'Laptop › Battery' })).toBeNull()
 
     await userEvent.click(await form.findByRole('checkbox', { name: 'Hardware' }))
     await userEvent.click(await form.findByRole('checkbox', { name: 'Hardware › Laptop' }))
@@ -80,6 +88,7 @@ describe('webhook filter: type and item', () => {
 
   it('sends the ticked types and items when creating', async () => {
     const { post } = await renderPage()
+    await openCreate()
     const form = createForm()
     await userEvent.type(form.getByLabelText('Webhook URL'), 'https://example.com/hook')
     await userEvent.click(form.getByRole('checkbox', { name: 'All events' }))
@@ -96,6 +105,7 @@ describe('webhook filter: type and item', () => {
 
   it('unticking a category drops the types and items under it, so the server is not sent a contradiction', async () => {
     const { post } = await renderPage()
+    await openCreate()
     const form = createForm()
     await userEvent.type(form.getByLabelText('Webhook URL'), 'https://example.com/hook')
     await userEvent.click(form.getByRole('checkbox', { name: 'All events' }))
@@ -116,6 +126,7 @@ describe('webhook filter: type and item', () => {
 
   it('unticking a type drops the items under it', async () => {
     const { post } = await renderPage()
+    await openCreate()
     const form = createForm()
     await userEvent.type(form.getByLabelText('Webhook URL'), 'https://example.com/hook')
     await userEvent.click(form.getByRole('checkbox', { name: 'All events' }))

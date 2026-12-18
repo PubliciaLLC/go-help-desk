@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { renderWithQuery } from '@/test/render'
 import { api } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
@@ -48,6 +49,8 @@ describe('OAuthClientsPage scope picker', () => {
           : [],
       })) as never)
     renderWithQuery(<OAuthClientsPage />)
+    // The form is behind the header's Add button (#871).
+    await userEvent.click((await screen.findAllByRole('button', { name: 'Add new OAuth client' }))[0])
     expect(await screen.findByRole('checkbox', { name: 'requester_search:read' })).toBeDefined()
     expect(screen.getByText('Search tickets by requester name or email (free text)')).toBeDefined()
   })
