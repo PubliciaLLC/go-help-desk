@@ -2,9 +2,13 @@ import { Section } from '@/components/admin/Section'
 import { SettingRow } from '@/pages/admin/settings/primitives'
 import { Input } from '@/components/ui/input'
 import type { SettingsDraft } from '@/pages/admin/settings/useSettingsDraft'
+import { useState } from 'react'
 
 export function PasswordsSection({ draft }: { draft: SettingsDraft }) {
   const { has, num, setNum } = draft
+  // Set by typing. Only a value the person typed is raised to the minimum when
+  // the field is left: a stored 0 is left as it is.
+  const [typed, setTyped] = useState(false)
   return (
     <Section title="Passwords">
       <SettingRow
@@ -23,9 +27,13 @@ export function PasswordsSection({ draft }: { draft: SettingsDraft }) {
             // would re-inject a minimum between digits when the field is
             // cleared to retype (see the audit retention field).
             value={has('password_rehash_grace_days') ? num('password_rehash_grace_days') : 30}
-            onChange={(e) => setNum('password_rehash_grace_days', Math.min(365, Math.max(0, parseInt(e.target.value, 10) || 0)))}
+            onChange={(e) => {
+              setTyped(true)
+              setNum('password_rehash_grace_days', Math.min(365, Math.max(0, parseInt(e.target.value, 10) || 0)))
+            }}
             onBlur={() => {
-              if (has('password_rehash_grace_days') && num('password_rehash_grace_days') < 1) setNum('password_rehash_grace_days', 1)
+              if (typed && has('password_rehash_grace_days') && num('password_rehash_grace_days') < 1) setNum('password_rehash_grace_days', 1)
+              setTyped(false)
             }}
           />
           <span className="text-sm text-fg-faint">days</span>
