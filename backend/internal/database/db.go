@@ -12,11 +12,20 @@ import (
 // in pg_stat_activity under the process that holds it. The caller is responsible
 // for calling pool.Close().
 func New(ctx context.Context, databaseURL, appName string) (*pgxpool.Pool, error) {
+	return NewLimited(ctx, databaseURL, appName, 0)
+}
+
+// NewLimited is New with at most maxConns connections; zero keeps the pgx
+// default.
+func NewLimited(ctx context.Context, databaseURL, appName string, maxConns int32) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parsing database url: %w", err)
 	}
 	cfg.ConnConfig.RuntimeParams["application_name"] = appName
+	if maxConns > 0 {
+		cfg.MaxConns = maxConns
+	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("opening database pool: %w", err)
