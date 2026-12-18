@@ -109,8 +109,18 @@ export function UsersPage() {
             <CardContent>
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1">
-                  <Label>Email</Label>
-                  <Input value={email} onChange={(e) => setEmail(e.target.value)} type="email" />
+                  <Label htmlFor="new-user-email">Email</Label>
+                  <Input
+                    id="new-user-email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    type="email"
+                    autoComplete="off"
+                    data-1p-ignore
+                    data-lpignore="true"
+                    data-bwignore="true"
+                    data-form-type="other"
+                  />
                 </div>
                 <div className="space-y-1">
                   <Label>Display name</Label>
@@ -123,14 +133,17 @@ export function UsersPage() {
                   </Select>
                 </div>
                 <div className="space-y-1">
-                  <Label>Password</Label>
+                  <Label htmlFor="new-user-password">Password</Label>
                   <Input
+                    id="new-user-password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     type="password"
                     autoComplete="new-password"
                     data-1p-ignore
                     data-lpignore="true"
+                    data-bwignore="true"
+                    data-form-type="other"
                   />
                 </div>
               </div>

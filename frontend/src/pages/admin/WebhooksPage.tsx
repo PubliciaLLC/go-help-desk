@@ -394,6 +394,11 @@ function WebhookFields({
             <Input
               id={`${id}-url`}
               type="url"
+              autoComplete="off"
+              data-1p-ignore
+              data-lpignore="true"
+              data-bwignore="true"
+              data-form-type="other"
               placeholder="https://hooks.example.com/services/…"
               value={form.url}
               onChange={(e) => onChange({ ...form, url: e.target.value })}
@@ -427,6 +432,8 @@ function WebhookFields({
             autoComplete="new-password"
             data-1p-ignore
             data-lpignore="true"
+            data-bwignore="true"
+            data-form-type="other"
             value={form.secret}
             onChange={(e) => onChange({ ...form, secret: e.target.value })}
           />

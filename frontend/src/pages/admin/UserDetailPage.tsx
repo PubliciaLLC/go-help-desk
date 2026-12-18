@@ -551,6 +551,8 @@ export function UserDetailPage() {
                       autoComplete="new-password"
                       data-1p-ignore
                       data-lpignore="true"
+                      data-bwignore="true"
+                      data-form-type="other"
                       placeholder="New password"
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}

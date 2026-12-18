@@ -36,12 +36,15 @@ export function RegistrationSection({ draft }: { draft: SettingsDraft }) {
               placeholder={'company.com\nexample.org'}
               value={domainsText}
               onChange={(e) => setDomainsText(e.target.value)}
-              onBlur={() =>
-                setStrArr(
-                  'allowed_email_domains',
-                  domainsText.split('\n').map((s) => s.trim()).filter(Boolean),
-                )
-              }
+              onBlur={() => {
+                // Write only a change. A stored comma list parses to the same
+                // domains, and an array written over it would mark the page
+                // dirty with no edit.
+                const next = domainsText.split('\n').map((s) => s.trim()).filter(Boolean)
+                if (JSON.stringify(next) !== JSON.stringify(strArr('allowed_email_domains'))) {
+                  setStrArr('allowed_email_domains', next)
+                }
+              }}
             />
           </div>
           <SettingRow
