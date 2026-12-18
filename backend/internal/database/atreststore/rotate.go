@@ -21,7 +21,7 @@ func Rotate(ctx context.Context, db *sql.DB, oldKey, newKey *atrest.Key, confirm
 // after each write with the number written so far, and an error from it stops
 // the rotation. The whole rotation is one transaction, so a stop changes nothing.
 func rotate(ctx context.Context, db *sql.DB, oldKey, newKey *atrest.Key, locs []location, confirm bool, step func(written int) error) (RotateReport, error) {
-	tx, q, err := begin(ctx, db)
+	tx, q, err := begin(ctx, db, ServerAppName)
 	if err != nil {
 		return RotateReport{}, err
 	}
