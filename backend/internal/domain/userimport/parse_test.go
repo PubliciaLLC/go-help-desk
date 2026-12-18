@@ -367,22 +367,23 @@ func TestParse_DefaultRole(t *testing.T) {
 func TestParse_ReasonText(t *testing.T) {
 	const header = "email,display_name,role\n"
 	cases := []struct {
-		name string
-		in   string
-		want string
+		name    string
+		in      string
+		domains []string
+		want    string
 	}{
-		{"role_admin", header + "a@example.com,Ann,admin\n", "administrators are created one at a time"},
-		{"role_unknown", header + "a@example.com,Ann,boss\n", "unknown role 'boss' (use requester or staff)"},
-		{"invalid_email", header + "not-an-address,Ann,user\n", `"not-an-address" is not an email address`},
-		{"domain_not_allowed", header + "a@other.org,Ann,user\n", "the email domain is not on the list of allowed domains"},
-		{"display_name_required", header + "a@example.com,,user\n", "display name is required"},
-		{"display_name_too_long", header + "a@example.com," + strings.Repeat("x", 201) + ",user\n", "display name is longer than 200 characters"},
-		{"duplicate", header + "a@example.com,Ann,user\na@example.com,Ann,user\n", "the same address as line 2"},
-		{"columns", "a@example.com\n", "expected email, display name and optionally role"},
+		{"role_admin", header + "a@example.com,Ann,admin\n", nil, "administrators are created one at a time"},
+		{"role_unknown", header + "a@example.com,Ann,boss\n", nil, "unknown role 'boss' (use requester or staff)"},
+		{"invalid_email", header + "not-an-address,Ann,user\n", nil, `"not-an-address" is not an email address`},
+		{"domain_not_allowed", header + "a@other.org,Ann,user\n", []string{"example.com"}, "the email domain is not on the list of allowed domains"},
+		{"display_name_required", header + "a@example.com,,user\n", nil, "display name is required"},
+		{"display_name_too_long", header + "a@example.com," + strings.Repeat("x", 201) + ",user\n", nil, "display name is longer than 200 characters"},
+		{"duplicate", header + "a@example.com,Ann,user\na@example.com,Ann,user\n", nil, "the same address as line 2"},
+		{"columns", "a@example.com\n", nil, "expected email, display name and optionally role"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := parseText(tc.in)
+			got, err := Parse(strings.NewReader(tc.in), user.RoleUser, tc.domains)
 			if err != nil {
 				t.Fatalf("Parse: %v", err)
 			}
