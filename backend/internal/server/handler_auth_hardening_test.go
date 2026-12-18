@@ -22,20 +22,42 @@ func TestHalfAuthenticatedSession_CannotReadReferenceData(t *testing.T) {
 
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMFAEnabled, true))
 	require.NoError(t, h.adminSvc.SetRaw(ctx, admin.KeyMFAEnforcedRoles, []byte(`["staff","admin"]`)))
-	enrollMFA(t, ctx, h.userSvc, h.staffID)
+	enrollMFA(t, ctx, h.userStore, h.staffID)
 
 	s := &session{h: h}
 	res, _ := s.send(t, http.MethodPost, "/api/v1/auth/local/login",
 		map[string]any{"email": "staff@test.local", "password": "password"})
 	require.Equal(t, http.StatusOK, res.StatusCode)
 
-	for _, path := range []string{"/api/v1/tags", "/api/v1/statuses"} {
+	// /categories is the catalogue the guest form shares, so it sits behind
+	// requireSignedInOrGuestsEnabled rather than RequireMFA.
+	for _, path := range []string{"/api/v1/tags", "/api/v1/statuses", "/api/v1/categories"} {
 		t.Run(path, func(t *testing.T) {
 			res, body := s.send(t, http.MethodGet, path, nil)
 			require.Equal(t, http.StatusForbidden, res.StatusCode,
 				"reachable before the MFA challenge was answered; body %s", body)
 		})
 	}
+}
+
+// The same session, held at "change your password first" instead of at the MFA
+// challenge, reaches nothing else either, the shared catalogue included.
+func TestPasswordChangeSession_CannotReadTheCategoryCatalogue(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	_, err := h.tx.ExecContext(ctx, `UPDATE users SET must_change_password = true WHERE id = $1`, h.staffID)
+	require.NoError(t, err)
+
+	s := &session{h: h}
+	res, _ := s.send(t, http.MethodPost, "/api/v1/auth/local/login",
+		map[string]any{"email": "staff@test.local", "password": "password"})
+	require.Equal(t, http.StatusOK, res.StatusCode)
+
+	res, body := s.send(t, http.MethodGet, "/api/v1/categories", nil)
+	require.Equal(t, http.StatusForbidden, res.StatusCode, "body %s", body)
+	require.Contains(t, string(body), "password_change_required")
 }
 
 // The TOTP budget lives on the user row, not in process memory. That is the
@@ -49,7 +71,7 @@ func TestMFALock_IsDurable(t *testing.T) {
 
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMFAEnabled, true))
 	require.NoError(t, h.adminSvc.SetRaw(ctx, admin.KeyMFAEnforcedRoles, []byte(`["staff","admin"]`)))
-	enrollMFA(t, ctx, h.userSvc, h.staffID)
+	enrollMFA(t, ctx, h.userStore, h.staffID)
 
 	s := &session{h: h}
 	res, _ := s.send(t, http.MethodPost, "/api/v1/auth/local/login",
@@ -68,7 +90,9 @@ func TestMFALock_IsDurable(t *testing.T) {
 
 	// The lock is a column, so it is still there for anything reading the row —
 	// a restarted process, or another replica.
-	require.Error(t, h.userSvc.CheckMFALock(ctx, h.staffID),
+	_, until, err := h.userStore.GetMFALock(ctx, h.staffID)
+	require.NoError(t, err)
+	require.True(t, until != nil && time.Now().Before(*until),
 		"the lock must live in the database, not in the process that recorded it")
 
 	// A correct code is still refused while locked: the lock gates BEFORE
@@ -91,7 +115,7 @@ func TestMFALock_ClearedOnSuccess(t *testing.T) {
 
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMFAEnabled, true))
 	require.NoError(t, h.adminSvc.SetRaw(ctx, admin.KeyMFAEnforcedRoles, []byte(`["staff","admin"]`)))
-	enrollMFA(t, ctx, h.userSvc, h.staffID)
+	enrollMFA(t, ctx, h.userStore, h.staffID)
 
 	u, err := h.userSvc.GetByID(ctx, h.staffID)
 	require.NoError(t, err)
@@ -109,7 +133,9 @@ func TestMFALock_ClearedOnSuccess(t *testing.T) {
 	res, body := s.send(t, http.MethodPost, "/api/v1/auth/local/mfa/verify", map[string]any{"code": code})
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
 
-	require.NoError(t, h.userSvc.CheckMFALock(ctx, h.staffID),
+	_, until, err := h.userStore.GetMFALock(ctx, h.staffID)
+	require.NoError(t, err)
+	require.True(t, until == nil || !time.Now().Before(*until),
 		"prior failures must be forgotten after a correct code")
 
 	// Not just unlocked — the budget must be FULL again. Asserting only that
@@ -131,13 +157,13 @@ func TestAdminResetMFA(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
-	enrollMFA(t, ctx, h.userSvc, h.staffID)
+	enrollMFA(t, ctx, h.userStore, h.staffID)
 
 	before, err := h.userSvc.GetByID(ctx, h.staffID)
 	require.NoError(t, err)
 	require.True(t, before.MFAEnabled, "precondition: the user is enrolled")
 
-	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/users/"+h.staffID.String(),
+	res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/users/"+h.staffID.String(),
 		map[string]any{"reset_mfa": true})
 	res.Body.Close()
 	require.Equal(t, http.StatusOK, res.StatusCode,

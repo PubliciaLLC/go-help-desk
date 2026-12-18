@@ -25,6 +25,7 @@ The `domain` packages are the heart of the system. They must not import `databas
 - Always return errors. Never silently swallow them.
 - Wrap errors with context: `fmt.Errorf("creating ticket: %w", err)`.
 - Log only at the boundary (HTTP handler or `main`). Domain code returns errors — it does not log them.
+  - One recorded exception: a best-effort side effect whose failure the domain swallows on purpose has no error to return, so the domain reports it through an injected `*slog.Logger` (never the global `log/slog` functions). Today that is the account audit writes (`user.Service.writeAuditEntry`, `passwordreset.Service.writeAudit`) and the bcrypt rehash at sign-in (`user.Service.rehashIfBelowTarget`; DESIGN "Local Auth": "a failure is logged and the sign-in still succeeds"). Anything the domain returns as an error is logged by the caller, as the passkey clone refusal is (`handlePasskeyLoginFinish`).
 - Map known domain errors to HTTP status codes in the handler or `server/respond.go`. Unknown errors become 500.
 
 ## No global state
@@ -33,7 +34,12 @@ No `init()` functions with side effects. No package-level variables that change 
 
 ## Testing
 
-- Use Go's stdlib `testing` package. No third-party assertion libraries.
+- Use Go's stdlib `testing` package, with `testify/require` for assertions.
+  The rule here used to say no third-party assertion libraries; testify has
+  been a dependency since early on and is used by most of the suite, so the
+  rule was describing a codebase that does not exist. Plain `if got != want`
+  is still right for a small check — the point is a readable failure message,
+  not which package produced it.
 - Table-driven tests for domain logic and HTTP handlers.
 - Integration tests use `testutil.TxQueries` — rolled back automatically, no pre-existing data dependency.
 - **Never mock the database.** Real queries catch real bugs.

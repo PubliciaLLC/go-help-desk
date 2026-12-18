@@ -1,103 +1,128 @@
 package middleware
 
 import (
+	"context"
 	"net"
 	"net/http"
-	"sync"
-	"time"
+	"net/netip"
+	"strings"
 )
 
-// RateLimiter is a fixed-window counter over an arbitrary key.
-//
-// The key is supplied by the caller rather than derived from the request,
-// because the right key differs per endpoint and only one of them is a network
-// address. See the call sites in internal/server/handler_auth.go.
-//
-// Why not key on the client address, which is the obvious choice: this is
-// self-hosted software deployed in topologies we cannot see. Read the address
-// from X-Forwarded-For and it is forgeable, so the limit is bypassable and can
-// be spent against someone else. Read it from the transport instead and every
-// request behind a reverse proxy — which is most Docker deployments — carries
-// the proxy's address, so a per-minute budget becomes that budget for the whole
-// instance: a 429 outage for an office at 9am. Neither branch is correct
-// without operator configuration we cannot verify, so the address is not used
-// where a better key exists.
-//
-// NIST SP 800-63B and RFC 4226 §7.3 both specify throttling per ACCOUNT, not
-// per address, which is also the key that needs no configuration to be right.
-//
-// INTERIM: state is in memory and per process, so a restart clears every
-// counter and N replicas multiply every budget by N. A patient attacker who
-// already holds a password can still work through a meaningful share of the
-// TOTP space over weeks. The durable fix is a failed-attempt count on the user
-// row with an escalating time lock — tracked separately; this closes the
-// immediate hole.
-type RateLimiter struct {
-	limit  int
-	window time.Duration
+type clientAddrKey struct{}
 
-	mu      sync.Mutex
-	counts  map[string]int
-	resetAt time.Time
-}
-
-// NewRateLimiter returns a limiter permitting limit attempts per window for a
-// given key. A limit of zero disables it.
-func NewRateLimiter(limit int, window time.Duration) *RateLimiter {
-	return &RateLimiter{
-		limit:   limit,
-		window:  window,
-		counts:  make(map[string]int),
-		resetAt: time.Now().Add(window),
-	}
-}
-
-// Allow records an attempt against key and reports whether it may proceed.
-func (rl *RateLimiter) Allow(key string) bool {
-	if rl.limit <= 0 {
-		return true
-	}
-	rl.mu.Lock()
-	defer rl.mu.Unlock()
-
-	now := time.Now()
-	if now.After(rl.resetAt) {
-		// Whole-map reset rather than per-key expiry: it bounds memory without
-		// a sweeper, which matters because keys are partly attacker-chosen
-		// (any email address can be submitted).
-		rl.counts = make(map[string]int)
-		rl.resetAt = now.Add(rl.window)
-	}
-	rl.counts[key]++
-	return rl.counts[key] <= rl.limit
-}
-
-// Reset clears a key's budget, and is called after a successful
-// authentication.
+// ClientAddr is the client's address, with the port stripped.
 //
-// NIST SP 800-63B has the verifier disregard prior failed attempts once the
-// user authenticates successfully. Without it a user who fumbles a code twice
-// and then succeeds is still carrying those failures for the rest of the
-// window.
-func (rl *RateLimiter) Reset(key string) {
-	if rl.limit <= 0 {
-		return
-	}
-	rl.mu.Lock()
-	defer rl.mu.Unlock()
-	delete(rl.counts, key)
-}
-
-// ClientAddr is the transport address, with the port stripped.
+// Behind ClientAddress it is the address that middleware decided on once for
+// the request. Without it (a handler called directly) it is the transport
+// address. Either way it is the key for the endpoints where no account exists
+// yet: signup, the guest forms, forgot-password.
 //
-// Only for endpoints where no account key exists yet — signup. It is
-// deliberately NOT read from X-Forwarded-For: that header is attacker
+// It is NEVER read from X-Forwarded-For here. That header is attacker
 // controlled unless a trusted proxy is known to rewrite it, and honouring it
-// would let one client mint a fresh identity per request.
+// would let one client mint a fresh identity per request. ClientAddress is the
+// one place that reads it, and only from a proxy the operator listed
+// (TRUSTED_PROXIES).
 func ClientAddr(r *http.Request) string {
+	if a, ok := r.Context().Value(clientAddrKey{}).(string); ok {
+		return a
+	}
+	return transportAddr(r)
+}
+
+// transportAddr is RemoteAddr without its port, unmapped like every other
+// address here so one client has one spelling: ::ffff:1.2.3.4 is 1.2.3.4.
+func transportAddr(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
+	}
+	if a, ok := parseAddr(host); ok {
+		return a.String()
 	}
 	return host
+}
+
+// ClientAddress decides, once per request, which address ClientAddr reports.
+//
+// With no trusted proxies that is the connecting address and nothing else is
+// read. When the connecting address is one of trusted, the client is behind it
+// and is found in X-Forwarded-For: every line of the header, joined in order
+// and split on commas, read from the right; entries that are themselves
+// trusted proxies are skipped, and the first one that is not is the client. An
+// entry may carry a port or brackets, which some proxies write
+// ("1.2.3.4:5678", "[2001:db8::1]:443", "[2001:db8::1]"); they are removed. An
+// entry that is not an address stops the walk and the connecting address is
+// the client, because nothing to its left can be believed. A client that sends
+// an X-Forwarded-For of its own gets it appended to by the proxy, so what it
+// wrote sits on the left and is never reached.
+//
+// Addresses are unmapped first, so ::ffff:10.0.0.1 is 10.0.0.1 and an IPv4
+// range matches it. Only X-Forwarded-For is read.
+func ClientAddress(trusted []netip.Prefix) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			addr := clientFor(trusted, r)
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), clientAddrKey{}, addr)))
+		})
+	}
+}
+
+func clientFor(trusted []netip.Prefix, r *http.Request) string {
+	conn := transportAddr(r)
+	if len(trusted) == 0 {
+		return conn
+	}
+	if a, ok := parseAddr(conn); !ok || !isTrusted(trusted, a) {
+		return conn
+	}
+	entries := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	for i := len(entries) - 1; i >= 0; i-- {
+		a, ok := parseEntry(strings.TrimSpace(entries[i]))
+		if !ok {
+			return conn
+		}
+		if !isTrusted(trusted, a) {
+			return a.String()
+		}
+	}
+	return conn
+}
+
+// parseAddr is netip.ParseAddr, unmapped and without a zone: a prefix never
+// contains an address that carries one.
+func parseAddr(s string) (netip.Addr, bool) {
+	a, err := netip.ParseAddr(s)
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	return a.Unmap().WithZone(""), true
+}
+
+// parseEntry is parseAddr for an X-Forwarded-For entry, which a proxy may
+// have written with a port ("1.2.3.4:5678", "[2001:db8::1]:443") or, for an
+// IPv6 address, brackets alone.
+func parseEntry(s string) (netip.Addr, bool) {
+	if a, ok := parseAddr(s); ok {
+		return a, true
+	}
+	if ap, err := netip.ParseAddrPort(s); err == nil {
+		return ap.Addr().Unmap().WithZone(""), true
+	}
+	if inner, ok := strings.CutPrefix(s, "["); ok {
+		if inner, ok = strings.CutSuffix(inner, "]"); ok {
+			if a, ok := parseAddr(inner); ok && a.Is6() {
+				return a, true
+			}
+		}
+	}
+	return netip.Addr{}, false
+}
+
+func isTrusted(trusted []netip.Prefix, a netip.Addr) bool {
+	for _, p := range trusted {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
 }

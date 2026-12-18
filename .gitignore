@@ -21,6 +21,7 @@ backend/tmp/
 backend/vendor/
 
 # ── Frontend ──────────────────────────────────────────────────────────────────
+node_modules/
 frontend/node_modules/
 frontend/dist/
 frontend/.env
@@ -84,3 +85,8 @@ backend/.air.toml
 # release notes. An advisory draft describes an exploitable defect before a fix
 # ships, so committing one publishes exactly what it exists to withhold.
 .security/
+docs/handbook/.obsidian/
+# The handbook's tickets chapter and the handbook checker's coverage.go match
+# tickets/ and coverage.* above, but they are source, not output.
+!docs/handbook/30-features/tickets/
+!tools/handbookcheck/coverage.go

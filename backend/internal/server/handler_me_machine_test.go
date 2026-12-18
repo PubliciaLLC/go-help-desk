@@ -1,12 +1,14 @@
 package server_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"testing"
 
-	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 )
 
 // An API key acts at its owner's identity. Before this guard a leaked key was
@@ -126,24 +128,16 @@ func TestMachineCredential_CannotReachAdministratorCredentials(t *testing.T) {
 	})
 }
 
-// Ordinary automation must keep working: provisioning and deprovisioning
-// non-administrators, and resetting a forgotten password.
-func TestMachineCredential_CanStillAdministerNonAdmins(t *testing.T) {
+// What a key may do to users is read them (2026-10-16). Every write is a
+// signed-in administrator's; see handler_keys_cannot_write_users_test.go.
+func TestMachineCredential_CanStillReadNonAdmins(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	resp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/users", map[string]any{
-		"email": "new-agent@test.local", "display_name": "Agent",
-		"role": "staff", "password": "a-password-123",
-	})
-	require.Equal(t, http.StatusCreated, resp.StatusCode,
-		"creating a non-administrator is ordinary automation")
-
-	resp = h.doAsAdmin(t, http.MethodPost,
-		"/api/v1/admin/users/"+h.staffID.String()+"/password",
-		map[string]any{"new_password": "a-legitimate-reset-123"})
-	require.Equal(t, http.StatusNoContent, resp.StatusCode,
-		"resetting a non-administrator's password is ordinary automation")
+	resp := h.doAsAdmin(t, http.MethodGet, "/api/v1/admin/users", nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	resp = h.doAsAdmin(t, http.MethodGet, "/api/v1/admin/users/"+h.staffID.String(), nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
 }
 
 // A signed-in administrator must still be able to do all of it. A guard keyed on
@@ -284,43 +278,45 @@ func TestMachineCredential_CannotChangeAuthCriticalSettings(t *testing.T) {
 		{"mfa_enabled": false},
 		{"open_registration_enabled": true},
 		{"allowed_email_domains": []string{"evil.test"}},
+		// #177: opens anonymous ticket filing and, since the category
+		// catalogue stopped being anonymous, unauthenticated reads of it too.
+		{"guest_submission_enabled": true},
 	} {
 		resp := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/settings", body)
 		require.Equal(t, http.StatusForbidden, resp.StatusCode,
 			"auth-critical setting %v must be refused", body)
 	}
 
-	// Ordinary configuration is still automatable.
+	// And so is everything else (C-04): no setting is machine-writable.
 	resp := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/settings",
 		map[string]any{"site_name": "Renamed By Automation"})
-	require.Equal(t, http.StatusNoContent, resp.StatusCode,
-		"non-auth settings must stay available to automation")
+	require.Equal(t, http.StatusForbidden, resp.StatusCode,
+		"no setting may be changed by a machine credential")
 }
 
 // credentials:write was every scope: hold only that, mint a key with
-// users:write, use it.
+// users:write, use it. Keys can't make keys at all now (2026-10-16), so there is
+// no scope to escalate through: the narrow key is refused outright, whatever it
+// asks for.
 func TestMachineCredential_CannotMintABroaderCredential(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
 	narrow := mintKey(t, h, []string{"credentials:write", "credentials:read"})
 
-	resp := withKey(t, h, narrow, http.MethodPost, "/api/v1/admin/api-keys",
-		map[string]any{"name": "escalation", "scopes": []string{"users:write"}})
-	require.Equal(t, http.StatusForbidden, resp.StatusCode,
-		"a credential must not mint one broader than itself")
-
-	var body struct {
-		Error struct{ Code, Message string } `json:"error"`
+	for name, scopes := range map[string][]string{
+		"broader": {"users:write"},
+		"its own": {"credentials:read"},
+	} {
+		resp := withKey(t, h, narrow, http.MethodPost, "/api/v1/admin/api-keys",
+			map[string]any{"name": "escalation", "scopes": scopes, "expires_at": inYears(1)})
+		require.Equal(t, http.StatusForbidden, resp.StatusCode, name)
+		var body struct {
+			Error struct{ Code, Message string } `json:"error"`
+		}
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+		require.Equal(t, "session_required", body.Error.Code, name)
 	}
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-	require.Equal(t, "insufficient_scope", body.Error.Code)
-	require.Contains(t, body.Error.Message, "users:write")
-
-	// Minting within its own scopes is still fine.
-	resp = withKey(t, h, narrow, http.MethodPost, "/api/v1/admin/api-keys",
-		map[string]any{"name": "sibling", "scopes": []string{"credentials:read"}})
-	require.Equal(t, http.StatusCreated, resp.StatusCode)
 }
 
 // A signed-in administrator is not escalating — they already hold everything a
@@ -335,20 +331,8 @@ func TestSession_CanStillMintAnyCredential(t *testing.T) {
 	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 
 	res, body = sess.send(t, http.MethodPost, "/api/v1/admin/api-keys",
-		map[string]any{"name": "issued-by-a-human", "scopes": []string{"users:write", "settings:write"}})
+		map[string]any{"name": "issued-by-a-human", "scopes": []string{"users:read", "settings:read"}, "expires_at": inYears(1)})
 	require.Equal(t, http.StatusCreated, res.StatusCode, "body: %s", body)
-}
-
-// denyMachineTargetingAdmin must fail closed when the target cannot be read.
-func TestMachineCredential_UnreadableTargetIsRefused(t *testing.T) {
-	h, cleanup := newHarness(t)
-	defer cleanup()
-
-	resp := h.doAsAdmin(t, http.MethodPost,
-		"/api/v1/admin/users/"+uuid.NewString()+"/password",
-		map[string]any{"new_password": "a-password-123"})
-	require.NotEqual(t, http.StatusNoContent, resp.StatusCode,
-		"a target that cannot be read cannot be shown safe to act on")
 }
 
 // A machine credential must not reach MFA verification. Each wrong code spends
@@ -416,11 +400,47 @@ func TestMachineCredential_CannotSetLoginProvidersByAnyRoute(t *testing.T) {
 		}
 	})
 
-	t.Run("reading the configuration is still allowed", func(t *testing.T) {
-		// Monitoring and backup tooling legitimately reads this, and the
-		// handler already blanks the secrets.
+	t.Run("reading the configuration is refused too", func(t *testing.T) {
+		// The configuration is read in a session only, like its writes: a key
+		// holding settings:read used to read it, and that is closed. The
+		// handler blanks the secrets, but the rest (the IdP's address, the
+		// metadata) is the attacker's map of the sign-in.
 		resp := h.doAsAdmin(t, http.MethodGet, "/api/v1/admin/oidc", nil)
+		require.Equal(t, http.StatusForbidden, resp.StatusCode)
+
+		resp = h.doAsAdmin(t, http.MethodGet, "/api/v1/admin/saml", nil)
+		require.Equal(t, http.StatusForbidden, resp.StatusCode)
+	})
+
+	t.Run("the generic settings dump", func(t *testing.T) {
+		// The same configuration, read through the dump a key may still call.
+		// Closing the dedicated routes alone left these visible to a key.
+		ctx := context.Background()
+		require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
+			Enabled: true, IssuerURL: "https://idp.internal.example/realms/corp",
+			ClientID: "helpdesk-prod", ClientSecret: "s3cret",
+			RedirectURL: "https://help.example/cb",
+		}))
+		require.NoError(t, h.adminSvc.SetSAMLConfig(ctx,
+			"https://idp.internal.example/saml/metadata", "CERT-PEM", "KEY-PEM"))
+
+		resp := h.doAsAdmin(t, http.MethodGet, "/api/v1/admin/settings", nil)
 		require.Equal(t, http.StatusOK, resp.StatusCode)
+		var dump map[string]any
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&dump))
+		for _, key := range []string{
+			"saml_enabled", "saml_metadata_url", "saml_metadata_xml", "saml_cert_pem", "saml_key_pem_set",
+			"oidc_enabled", "oidc_issuer_url", "oidc_client_id", "oidc_client_secret_set", "oidc_redirect_url",
+		} {
+			require.NotContains(t, dump, key, "a key must not see %s in the dump", key)
+		}
+
+		// A session still sees it: the admin page is the supported reader.
+		res, body := signInAsAdmin(t, h).send(t, http.MethodGet, "/api/v1/admin/settings", nil)
+		require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
+		var sessionDump map[string]any
+		require.NoError(t, json.Unmarshal(body, &sessionDump))
+		require.Equal(t, "https://idp.internal.example/realms/corp", sessionDump["oidc_issuer_url"])
 	})
 }
 

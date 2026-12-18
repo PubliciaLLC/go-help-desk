@@ -2,14 +2,22 @@
 
 ## Supported Versions
 
-Security fixes are issued for the latest `v1.x` minor release. Older
-minor versions are not backported. Pre-1.0 development builds are not
-supported.
+Security fixes are issued for the **1.3 release line only**: 1.3.0 and its
+patch releases. Earlier versions, 1.2 included, are not backported, and
+pre-1.0 development builds were never supported.
+
+No published advisory affects 1.2.0. Fixes for further reported issues ship in
+1.3.0 and will be published as advisories after the final 1.3.0 release, so
+upgrade from 1.2 when 1.3.0 is out: 1.2 receives no further fixes after that.
+Below 1.2 is not merely unsupported: every published advisory affects at least
+one of those versions, four of them rated critical. See
+[the advisories](https://github.com/PubliciaLLC/go-help-desk/security/advisories)
+for what each one allowed.
 
 | Version | Supported |
 | ------- | --------- |
-| 1.x     | ✅        |
-| < 1.0   | ❌        |
+| 1.3.x   | ✅        |
+| < 1.3   | ❌        |
 
 ## Reporting a Vulnerability
 

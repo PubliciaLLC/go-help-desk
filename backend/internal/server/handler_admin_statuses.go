@@ -1,12 +1,12 @@
 package server
 
 import (
+	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
@@ -18,47 +18,34 @@ import (
 // ── Statuses ─────────────────────────────────────────────────────────────────
 
 func (s *Server) handleListStatuses(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	statuses, err := s.tickets.ListStatuses(ctx)
+	statuses, err := s.tickets.StatusesWithCounts(r.Context(), authmw.GetViewer(r))
 	if err != nil {
 		handleError(w, err)
 		return
 	}
-
-	// Ticket counts are scoped to the caller:
-	//   - admin: every ticket (also drives the admin statuses page hard-delete check)
-	//   - staff: tickets assigned to them or any of their groups
-	//   - user:  tickets they reported
-	a := authmw.GetActor(r)
-	var groupIDs []uuid.UUID
-	if a != nil && a.Role == user.RoleStaff {
-		groups, err := s.groups.ListGroupsForUser(ctx, a.UserID)
-		if err != nil {
-			handleError(w, err)
-			return
-		}
-		groupIDs = make([]uuid.UUID, len(groups))
-		for i, g := range groups {
-			groupIDs[i] = g.ID
-		}
-	}
-
-	for i := range statuses {
-		var count int64
-		var cerr error
-		switch {
-		case a == nil || a.Role == user.RoleAdmin:
-			count, cerr = s.tickets.CountByStatus(ctx, statuses[i].ID)
-		case a.Role == user.RoleStaff:
-			count, cerr = s.tickets.CountByStatusForAssignee(ctx, statuses[i].ID, a.UserID, groupIDs)
-		default:
-			count, cerr = s.tickets.CountByStatusForReporter(ctx, statuses[i].ID, a.UserID)
-		}
-		if cerr == nil {
-			statuses[i].TicketCount = count
-		}
-	}
 	JSON(w, http.StatusOK, statuses)
+}
+
+// statusWithCount fills in the count for the one status a POST or PATCH
+// answers with, so the response has the shape the list has. It counts as the
+// list does (ticket.Service.StatusesWithCounts), so a request with no viewer is
+// refused here too, and a count that fails fails the request: it used to leave
+// 0 in place, which the admin page reads as "no tickets, safe to hard-delete".
+func (s *Server) statusWithCount(r *http.Request, st ticket.Status) (ticket.Status, error) {
+	counted, err := s.tickets.StatusesWithCounts(r.Context(), authmw.GetViewer(r))
+	if err != nil {
+		return st, err
+	}
+	for _, c := range counted {
+		if c.ID == st.ID {
+			st.TicketCount = c.TicketCount
+			return st, nil
+		}
+	}
+	// The status was just written, so it is in the list; a list without it is a
+	// race with a delete, and 0 is true of a status that is gone.
+	st.TicketCount = 0
+	return st, nil
 }
 
 func (s *Server) handleCreateStatus(w http.ResponseWriter, r *http.Request) {
@@ -67,8 +54,7 @@ func (s *Server) handleCreateStatus(w http.ResponseWriter, r *http.Request) {
 		SortOrder int    `json:"sort_order"`
 		Color     string `json:"color"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	st := ticket.Status{
@@ -78,11 +64,16 @@ func (s *Server) handleCreateStatus(w http.ResponseWriter, r *http.Request) {
 		SortOrder: body.SortOrder,
 		Color:     body.Color,
 	}
-	if err := s.tickets.AddStatus(r.Context(), st); err != nil {
+	saved, err := s.tickets.AddStatus(r.Context(), st)
+	if err != nil {
 		handleError(w, err)
 		return
 	}
-	JSON(w, http.StatusCreated, st)
+	if saved, err = s.statusWithCount(r, saved); err != nil {
+		handleError(w, err)
+		return
+	}
+	JSON(w, http.StatusCreated, saved)
 }
 
 func (s *Server) handleUpdateStatus(w http.ResponseWriter, r *http.Request) {
@@ -97,8 +88,7 @@ func (s *Server) handleUpdateStatus(w http.ResponseWriter, r *http.Request) {
 		Color     *string `json:"color"`
 		Active    *bool   `json:"active"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	statuses, err := s.tickets.ListStatuses(r.Context())
@@ -118,6 +108,16 @@ func (s *Server) handleUpdateStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.Name != nil {
+		// System statuses are found by name: LoadSystemStatuses fails startup
+		// if New/Resolved/Closed is missing, and lifecycle rules compare
+		// against those names. Renaming one broke the next restart (#263) and
+		// is the gap migration 000028's #230 guard was written around.
+		// Resending the unchanged name is not a rename.
+		//
+		// The refusal itself now lives entirely in SaveStatus (#269): it
+		// returns ticket.ErrSystemStatusImmutable, which handleError maps to
+		// this same 403, so there is no need to duplicate the Kind/name
+		// check at this layer too.
 		st.Name = *body.Name
 	}
 	if body.SortOrder != nil {
@@ -128,16 +128,47 @@ func (s *Server) handleUpdateStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Active != nil {
 		if st.Kind == ticket.StatusKindSystem {
+			// This is the one inline refusal handleUpdateStatus still has of
+			// its own; the rename check above it was removed by #269. Because
+			// Name is applied to st unconditionally above, before this check
+			// runs, a request that both renames and deactivates a system
+			// status (e.g. {"name":"Done","active":false}) never reaches
+			// SaveStatus and its rename refusal at all: the caller gets this
+			// 403 "cannot be deactivated" instead of "cannot be renamed",
+			// the reverse of what the same request got before #269. Same
+			// status code and error code either way, just a different
+			// message — see #272.
 			Error(w, http.StatusForbidden, "forbidden", "system statuses cannot be deactivated")
 			return
 		}
 		st.Active = *body.Active
 	}
-	if err := s.tickets.SaveStatus(r.Context(), st); err != nil {
+	saved, err := s.tickets.SaveStatus(r.Context(), st)
+	if err != nil {
 		handleError(w, err)
 		return
 	}
-	JSON(w, http.StatusOK, st)
+	if saved, err = s.statusWithCount(r, saved); err != nil {
+		handleError(w, err)
+		return
+	}
+	// Deactivating the status reopened tickets are sent to leaves them going
+	// to New. Say so now, while the administrator is looking at it.
+	// The status is already saved, so a failure here is logged and the saved
+	// row is returned without the warning: never a 500 for a change that
+	// happened.
+	reopen, err := s.reopenTargetInactive(r.Context())
+	if err != nil {
+		slog.ErrorContext(r.Context(), "checking the reopen target after a status change failed", "error", err)
+	}
+	if err == nil && reopen.Inactive && reopen.Name == saved.Name {
+		JSON(w, http.StatusOK, struct {
+			ticket.Status
+			Warning string `json:"warning"`
+		}{saved, reopenTargetWarning(saved.Name)})
+		return
+	}
+	JSON(w, http.StatusOK, saved)
 }
 
 func (s *Server) handleDeleteStatus(w http.ResponseWriter, r *http.Request) {

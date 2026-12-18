@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   listCannedResponses,
@@ -17,6 +17,8 @@ import { Textarea } from '@/components/ui/textarea'
 import { Select } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { useCreateDisclosure } from '@/components/admin/useCreateDisclosure'
+import { CreateStatus } from '@/components/admin/CreateStatus'
 import { Spinner } from '@/components/ui/spinner'
 import { PlusIcon, PencilIcon, Trash2Icon } from 'lucide-react'
 import type { Category, CannedResponse } from '@/api/types'
@@ -52,6 +54,8 @@ function CannedResponseFields({
   onChange: (f: FormState) => void
   categories: Category[]
 }) {
+  // Each control is labelled by its visible label, so a screen reader names it.
+  const uid = useId()
   const { data: types = [] } = useQuery({
     queryKey: ['admin', 'types', form.categoryId],
     queryFn: () => listTypes(form.categoryId),
@@ -62,16 +66,18 @@ function CannedResponseFields({
     <div className="space-y-3">
       <div className="grid grid-cols-3 gap-3">
         <div className="col-span-2 space-y-1">
-          <Label className="text-xs">Name</Label>
+          <Label htmlFor={`${uid}-name`} className="text-xs">Name</Label>
           <Input
+            id={`${uid}-name`}
             placeholder="e.g. Password reset instructions"
             value={form.name}
             onChange={(e) => onChange({ ...form, name: e.target.value })}
           />
         </div>
         <div className="space-y-1">
-          <Label className="text-xs">Sort order</Label>
+          <Label htmlFor={`${uid}-sort`} className="text-xs">Sort order</Label>
           <Input
+            id={`${uid}-sort`}
             type="number"
             value={form.sortOrder}
             onChange={(e) => onChange({ ...form, sortOrder: e.target.value })}
@@ -79,8 +85,9 @@ function CannedResponseFields({
         </div>
       </div>
       <div className="space-y-1">
-        <Label className="text-xs">Body</Label>
+        <Label htmlFor={`${uid}-body`} className="text-xs">Body</Label>
         <Textarea
+          id={`${uid}-body`}
           placeholder="Reply text staff can insert into a ticket reply"
           rows={4}
           value={form.body}
@@ -89,8 +96,9 @@ function CannedResponseFields({
       </div>
       <div className="grid grid-cols-2 gap-3">
         <div className="space-y-1">
-          <Label className="text-xs">Category</Label>
+          <Label htmlFor={`${uid}-category`} className="text-xs">Category</Label>
           <Select
+            id={`${uid}-category`}
             value={form.categoryId}
             onChange={(e) => onChange({ ...form, categoryId: e.target.value, typeId: '' })}
           >
@@ -101,8 +109,9 @@ function CannedResponseFields({
           </Select>
         </div>
         <div className="space-y-1">
-          <Label className="text-xs">Type</Label>
+          <Label htmlFor={`${uid}-type`} className="text-xs">Type</Label>
           <Select
+            id={`${uid}-type`}
             value={form.typeId}
             onChange={(e) => onChange({ ...form, typeId: e.target.value })}
             disabled={!form.categoryId}
@@ -150,10 +159,10 @@ function EditRow({
 
   return (
     <tr>
-      <td colSpan={5} className="px-4 py-4 bg-gray-50">
+      <td colSpan={5} className="px-4 py-4 bg-subtle">
         <div className="space-y-3">
           <CannedResponseFields form={form} onChange={setForm} categories={categories} />
-          {error && <p className="text-sm text-red-600">{error}</p>}
+          {error && <p role="alert" className="text-sm text-danger-fg">{error}</p>}
           <div className="flex gap-2">
             <Button
               size="sm"
@@ -229,9 +238,20 @@ export function CannedResponsesPage() {
     onSuccess: () => {
       setForm(emptyForm)
       setCreateError('')
+      create.done('Canned response created')
       qc.invalidateQueries({ queryKey: ['admin', 'canned-responses'] })
     },
     onError: (err) => setCreateError(extractError(err)),
+  })
+
+  const create = useCreateDisclosure({
+    addLabel: 'Add new canned response',
+    discard: () => {
+      setForm(emptyForm)
+      setCreateError('')
+    },
+    isDirty: () => JSON.stringify(form) !== JSON.stringify(emptyForm),
+    busy: createMutation.isPending,
   })
 
   const deleteMutation = useMutation({
@@ -245,38 +265,59 @@ export function CannedResponsesPage() {
   return (
     <Layout>
       <div className="space-y-6">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Canned Responses</h1>
-          <p className="mt-1 text-sm text-gray-500">
-            Reusable reply templates staff insert into ticket replies. Admins manage them here.
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-2xl font-bold text-fg">Canned Responses</h1>
+            <p className="mt-1 text-sm text-fg-faint">
+              Reusable reply templates staff insert into ticket replies. Admins manage them here.
+            </p>
+          </div>
+          <Button id={create.triggerId} className="shrink-0 pointer-coarse:min-h-11" {...create.buttonProps}>
+            {!create.open && <PlusIcon className="mr-2 h-4 w-4" />}
+            {create.label}
+          </Button>
         </div>
 
-        {/* Create form */}
-        <Card>
+        <CreateStatus message={create.status} />
+
+        {create.open && (
+        <Card {...create.panelProps}>
           <CardHeader>
             <CardTitle className="text-sm">Add canned response</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
             <CannedResponseFields form={form} onChange={setForm} categories={categories} />
-            {createError && <p className="text-sm text-red-600">{createError}</p>}
-            <Button
-              size="sm"
-              onClick={() => createMutation.mutate()}
-              disabled={!form.name.trim() || createMutation.isPending}
-            >
-              <PlusIcon className="mr-2 h-4 w-4" />
-              {createMutation.isPending ? 'Adding…' : 'Add'}
-            </Button>
+            {createError && <p role="alert" className="text-sm text-danger-fg">{createError}</p>}
+            <div className="flex gap-2">
+              <Button
+                size="sm"
+                className="pointer-coarse:min-h-11"
+                onClick={() => createMutation.mutate()}
+                disabled={!form.name.trim() || createMutation.isPending}
+              >
+                <PlusIcon className="mr-2 h-4 w-4" />
+                {createMutation.isPending ? 'Adding…' : 'Add'}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="pointer-coarse:min-h-11"
+                onClick={create.requestCancel}
+                disabled={createMutation.isPending}
+              >
+                Cancel
+              </Button>
+            </div>
           </CardContent>
         </Card>
+        )}
 
         {isLoading ? (
           <div className="flex justify-center py-12"><Spinner /></div>
         ) : (
-          <div className="rounded-lg border bg-white overflow-hidden">
+          <div className="rounded-lg border bg-card overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-gray-50 text-xs text-gray-500 uppercase">
+              <thead className="bg-subtle text-xs text-fg-faint uppercase">
                 <tr>
                   <th className="px-4 py-3 text-left">Name</th>
                   <th className="px-4 py-3 text-left">Body</th>
@@ -296,10 +337,11 @@ export function CannedResponsesPage() {
                     />
                   ) : (
                     <tr key={r.id}>
-                      <td className="px-4 py-3 font-medium text-gray-900">{r.name}</td>
-                      <td className="px-4 py-3 text-gray-500">{bodyPreview(r.body)}</td>
-                      <td className="px-4 py-3 text-gray-500">{scopeLabel(r)}</td>
-                      <td className="px-4 py-3 text-gray-500">{r.sort_order}</td>
+                      <td className="px-4 py-3 font-medium text-fg wrap-anywhere">{r.name}</td>
+                      {/* Cut at 80 characters, so the whole body is on hover. */}
+                      <td className="px-4 py-3 text-fg-faint wrap-anywhere" title={r.body}>{bodyPreview(r.body)}</td>
+                      <td className="px-4 py-3 text-fg-faint wrap-anywhere">{scopeLabel(r)}</td>
+                      <td className="px-4 py-3 text-fg-faint">{r.sort_order}</td>
                       <td className="px-4 py-3 text-right">
                         <div className="flex justify-end gap-2">
                           <Button
@@ -313,7 +355,7 @@ export function CannedResponsesPage() {
                           <Button
                             size="sm"
                             variant="outline"
-                            className="text-red-600 border-red-200 hover:bg-red-50"
+                            className="text-danger-fg border-danger-border hover:bg-danger-soft hover:text-danger-fg-strong"
                             onClick={() => setPendingDelete(r)}
                           >
                             <Trash2Icon className="mr-1 h-3.5 w-3.5" />
@@ -326,8 +368,16 @@ export function CannedResponsesPage() {
                 )}
                 {responses.length === 0 && (
                   <tr>
-                    <td colSpan={5} className="px-4 py-8 text-center text-gray-400">
-                      No canned responses yet.
+                    <td colSpan={5} className="px-4 py-8 text-center text-fg-faint">
+                      <p>
+                        No canned responses yet. A canned response is a reply template that staff insert into a ticket reply.
+                      </p>
+                      {!create.open && (
+                        <Button className="mt-3 pointer-coarse:min-h-11" {...create.buttonProps}>
+                          <PlusIcon className="mr-2 h-4 w-4" />
+                          Add new canned response
+                        </Button>
+                      )}
                     </td>
                   </tr>
                 )}
@@ -336,6 +386,8 @@ export function CannedResponsesPage() {
           </div>
         )}
       </div>
+      <ConfirmDialog {...create.discardProps} />
+
       <ConfirmDialog
         open={pendingDelete !== null}
         onOpenChange={(open) => { if (!open) setPendingDelete(null) }}

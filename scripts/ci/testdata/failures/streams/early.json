@@ -1,0 +1,15 @@
+{"Time":"2026-12-05T10:52:09.351946-06:00","Action":"start","Package":"example.test/failures/early"}
+{"Time":"2026-12-05T10:52:09.449656-06:00","Action":"run","Package":"example.test/failures/early","Test":"TestAAA_FailsEarly"}
+{"Time":"2026-12-05T10:52:09.44989-06:00","Action":"output","Package":"example.test/failures/early","Test":"TestAAA_FailsEarly","Output":"=== RUN   TestAAA_FailsEarly\n","OutputType":"frame"}
+{"Time":"2026-12-05T10:52:09.44992-06:00","Action":"output","Package":"example.test/failures/early","Test":"TestAAA_FailsEarly","Output":"    early_test.go:6: early log line\n"}
+{"Time":"2026-12-05T10:52:09.449925-06:00","Action":"output","Package":"example.test/failures/early","Test":"TestAAA_FailsEarly","Output":"    early_test.go:7: EARLYFAIL marker\n","OutputType":"error"}
+{"Time":"2026-12-05T10:52:09.449942-06:00","Action":"output","Package":"example.test/failures/early","Test":"TestAAA_FailsEarly","Output":"--- FAIL: TestAAA_FailsEarly (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-05T10:52:09.449947-06:00","Action":"fail","Package":"example.test/failures/early","Test":"TestAAA_FailsEarly","Elapsed":0}
+{"Time":"2026-12-05T10:52:09.449956-06:00","Action":"run","Package":"example.test/failures/early","Test":"TestPasses"}
+{"Time":"2026-12-05T10:52:09.44996-06:00","Action":"output","Package":"example.test/failures/early","Test":"TestPasses","Output":"=== RUN   TestPasses\n","OutputType":"frame"}
+{"Time":"2026-12-05T10:52:09.449966-06:00","Action":"output","Package":"example.test/failures/early","Test":"TestPasses","Output":"    early_test.go:11: PASSMARK early\n"}
+{"Time":"2026-12-05T10:52:09.44997-06:00","Action":"output","Package":"example.test/failures/early","Test":"TestPasses","Output":"--- PASS: TestPasses (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-05T10:52:09.449973-06:00","Action":"pass","Package":"example.test/failures/early","Test":"TestPasses","Elapsed":0}
+{"Time":"2026-12-05T10:52:09.449977-06:00","Action":"output","Package":"example.test/failures/early","Output":"FAIL\n","OutputType":"frame"}
+{"Time":"2026-12-05T10:52:09.450381-06:00","Action":"output","Package":"example.test/failures/early","Output":"FAIL\texample.test/failures/early\t0.098s\n","OutputType":"frame"}
+{"Time":"2026-12-05T10:52:09.450392-06:00","Action":"fail","Package":"example.test/failures/early","Elapsed":0.098}

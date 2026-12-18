@@ -33,6 +33,7 @@ type idpClaims struct {
 	Issuer        string        // defaults to the IdP's own URL
 	Expiry        time.Duration // relative to now; defaults to +1h
 	SignWithWrong bool          // sign with a key that is not published in the JWKS
+	AZP           string        // the authorized party; the claim is left out when empty
 }
 
 // fakeIDP is a minimal OpenID Connect provider: discovery document, JWKS, and
@@ -52,9 +53,30 @@ type fakeIDP struct {
 
 	// tokenRequests records the form values of every token exchange.
 	tokenRequests []url.Values
+
+	// discoveryPad and keysPad, when non-zero, add a member of that many bytes
+	// to the discovery document and the key set: valid JSON that only the body
+	// cap can refuse.
+	discoveryPad int
+	keysPad      int
+
+	// discoveryPatch, when set, edits the discovery document before it is sent.
+	discoveryPatch func(doc map[string]any)
 }
 
 func newFakeIDP(t *testing.T) *fakeIDP {
+	t.Helper()
+	return newFakeIDPOn(t, httptest.NewServer)
+}
+
+// newFakeIDPTLS is the same provider over https, which the app trusts only
+// through the client it is given (OIDCConfig.HTTPClient).
+func newFakeIDPTLS(t *testing.T) *fakeIDP {
+	t.Helper()
+	return newFakeIDPOn(t, httptest.NewTLSServer)
+}
+
+func newFakeIDPOn(t *testing.T, start func(http.Handler) *httptest.Server) *fakeIDP {
 	t.Helper()
 
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -73,7 +95,8 @@ func newFakeIDP(t *testing.T) *fakeIDP {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		doc := map[string]any{
+			"x_pad":                                 idp.pad(idp.discoveryPad),
 			"issuer":                                idp.issuer(),
 			"authorization_endpoint":                idp.issuer() + "/authorize",
 			"token_endpoint":                        idp.issuer() + "/token",
@@ -83,11 +106,16 @@ func newFakeIDP(t *testing.T) *fakeIDP {
 			"response_types_supported":              []string{"code"},
 			"subject_types_supported":               []string{"public"},
 			"scopes_supported":                      []string{"openid", "profile", "email"},
-		})
+		}
+		if idp.discoveryPatch != nil {
+			idp.discoveryPatch(doc)
+		}
+		_ = json.NewEncoder(w).Encode(doc)
 	})
 	mux.HandleFunc("/keys", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
+			"x_pad": idp.pad(idp.keysPad),
 			"keys": []map[string]any{{
 				"kty": "RSA",
 				"use": "sig",
@@ -110,12 +138,20 @@ func newFakeIDP(t *testing.T) *fakeIDP {
 		})
 	})
 
-	idp.srv = httptest.NewServer(mux)
+	idp.srv = start(mux)
 	t.Cleanup(idp.srv.Close)
 	return idp
 }
 
 func (i *fakeIDP) issuer() string { return i.srv.URL }
+
+// pad returns n bytes of filler, or nil when n is zero, so the member is omitted.
+func (i *fakeIDP) pad(n int) any {
+	if n == 0 {
+		return nil
+	}
+	return strings.Repeat("a", n)
+}
 
 func (i *fakeIDP) config(redirectURL string) auth.OIDCConfig {
 	return auth.OIDCConfig{
@@ -156,6 +192,9 @@ func (i *fakeIDP) mint(t *testing.T, c idpClaims) string {
 	}
 	if c.Nonce != "" {
 		claims["nonce"] = c.Nonce
+	}
+	if c.AZP != "" {
+		claims["azp"] = c.AZP
 	}
 
 	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
@@ -412,6 +451,45 @@ func TestVerifyIDToken(t *testing.T) {
 	}
 }
 
+// azp names the client the token was issued to. A token for another client that
+// lists this one as an audience is not a token for this login (OIDC Core 3.1.3.7,
+// rule 4). Absent is fine: most providers send it only when it matters.
+func TestVerifyIDToken_AuthorizedParty(t *testing.T) {
+	idp := newFakeIDP(t)
+	p, err := auth.NewOIDCProvider(context.Background(), idp.config("http://app.test/callback"))
+	require.NoError(t, err)
+
+	cases := []struct {
+		name    string
+		azp     string
+		wantErr bool
+	}{
+		{"absent", "", false},
+		{"this client", idp.clientID, false},
+		{"another client", "other-app", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := idp.mint(t, idpClaims{Subject: "sub-1", Nonce: "n", AZP: tc.azp})
+			_, err := p.VerifyIDToken(context.Background(), raw, "n")
+			if tc.wantErr {
+				require.ErrorIs(t, err, auth.ErrWrongAuthorizedParty)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+// The provider remembers the issuer it was discovered at: the callback holds the
+// authorization response's iss parameter (RFC 9207) to it.
+func TestNewOIDCProvider_KnowsItsIssuer(t *testing.T) {
+	idp := newFakeIDP(t)
+	p, err := auth.NewOIDCProvider(context.Background(), idp.config("http://app.test/callback"))
+	require.NoError(t, err)
+	require.Equal(t, idp.issuer(), p.Issuer)
+}
+
 func TestVerifyIDToken_GarbageToken(t *testing.T) {
 	idp := newFakeIDP(t)
 	p, err := auth.NewOIDCProvider(context.Background(), idp.config("http://app.test/callback"))
@@ -421,9 +499,10 @@ func TestVerifyIDToken_GarbageToken(t *testing.T) {
 	require.Error(t, err)
 }
 
-// TestDecodeClaims documents that EmailVerified is decoded off the ID token —
-// the value is available to callers, it is simply never consulted (defect 3).
-func TestDecodeClaims(t *testing.T) {
+// TestOIDCClaims_DecodeFromAnIDToken documents that EmailVerified is decoded off
+// the ID token — the value is available to callers, it is simply never consulted
+// (defect 3). The claim tags are what adoption by email reads.
+func TestOIDCClaims_DecodeFromAnIDToken(t *testing.T) {
 	idp := newFakeIDP(t)
 	p, err := auth.NewOIDCProvider(context.Background(), idp.config("http://app.test/callback"))
 	require.NoError(t, err)
@@ -439,8 +518,8 @@ func TestDecodeClaims(t *testing.T) {
 		tok, err := p.VerifyIDToken(context.Background(), raw, "claims-nonce")
 		require.NoError(t, err)
 
-		claims, err := auth.DecodeClaims(tok)
-		require.NoError(t, err)
+		var claims auth.OIDCClaims
+		require.NoError(t, tok.Claims(&claims))
 		require.Equal(t, "sub-claims", claims.Subject)
 		require.Equal(t, "claims@example.com", claims.Email)
 		require.Equal(t, "Claims User", claims.Name)
@@ -474,4 +553,58 @@ func TestExchange(t *testing.T) {
 	// must reach the token endpoint, or PKCE proves nothing.
 	require.Equal(t, "the-verifier", form.Get("code_verifier"),
 		"the PKCE code_verifier must be sent on exchange")
+}
+
+// A re-authentication asks the provider to prompt for credentials and to treat
+// no earlier sign-in as good enough (C-02); an ordinary login asks for neither.
+func TestAuthorizationURLForReauth_AsksTheProviderToPromptAndForgetItsSession(t *testing.T) {
+	idp := newFakeIDP(t)
+	p, err := auth.NewOIDCProvider(context.Background(), idp.config("http://app.test/callback"))
+	require.NoError(t, err)
+
+	plain, err := url.Parse(p.AuthorizationURL("s").URL)
+	require.NoError(t, err)
+	require.Empty(t, plain.Query().Get("prompt"))
+	require.Empty(t, plain.Query().Get("max_age"))
+
+	req := p.AuthorizationURLForReauth("state-r")
+	u, err := url.Parse(req.URL)
+	require.NoError(t, err)
+	q := u.Query()
+	require.Equal(t, "login", q.Get("prompt"))
+	require.Equal(t, "0", q.Get("max_age"))
+	// Everything else a login sends is still sent.
+	require.Equal(t, "state-r", q.Get("state"))
+	require.Equal(t, req.Nonce, q.Get("nonce"))
+	require.NotEmpty(t, q.Get("code_challenge"))
+	require.NotEmpty(t, req.Verifier)
+}
+
+// TestNewOIDCProvider_RefusesAnOversizeDiscoveryDocument pins the 1 MiB cap on
+// the discovery body. The padded document is valid JSON that go-oidc would
+// accept, so only the cap can refuse it.
+func TestNewOIDCProvider_RefusesAnOversizeDiscoveryDocument(t *testing.T) {
+	idp := newFakeIDP(t)
+	idp.discoveryPad = 1 << 20
+
+	_, err := auth.NewOIDCProvider(context.Background(), idp.config("http://app.test/callback"))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "1 MiB")
+}
+
+// TestVerifyIDToken_RefusesAnOversizeKeySet pins that the key set fetched
+// during verification rides on the same capped client as discovery. The
+// discovery document is small, so the provider builds; the key set is the
+// oversize one, and a valid token must not verify against it.
+func TestVerifyIDToken_RefusesAnOversizeKeySet(t *testing.T) {
+	idp := newFakeIDP(t)
+	idp.keysPad = 1 << 20
+
+	p, err := auth.NewOIDCProvider(context.Background(), idp.config("http://app.test/callback"))
+	require.NoError(t, err)
+
+	raw := idp.mint(t, idpClaims{Subject: "s", Nonce: "n"})
+	_, err = p.VerifyIDToken(context.Background(), raw, "n")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "1 MiB")
 }

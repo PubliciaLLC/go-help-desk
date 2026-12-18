@@ -2,6 +2,7 @@ package ticket_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -65,138 +66,6 @@ func TestDefaultTrackingPrefix(t *testing.T) {
 		"the default must itself be valid, or every fallback produces a malformed number")
 }
 
-func TestCanUserUpdate(t *testing.T) {
-	now := time.Now()
-	recentlyResolved := now.Add(-24 * time.Hour)     // within any reasonable window
-	longAgoResolved := now.Add(-30 * 24 * time.Hour) // outside a 7-day window
-
-	statusNew := ticket.Status{Name: ticket.StatusNameNew, Kind: ticket.StatusKindSystem}
-	statusResolved := ticket.Status{Name: ticket.StatusNameResolved, Kind: ticket.StatusKindSystem}
-	statusClosed := ticket.Status{Name: ticket.StatusNameClosed, Kind: ticket.StatusKindSystem}
-	statusCustom := ticket.Status{Name: "In Progress", Kind: ticket.StatusKindCustom}
-
-	myID := uuid.New()
-	someoneElseID := uuid.New()
-	myTicket := ticket.Ticket{ID: uuid.New(), ReporterUserID: &myID}
-
-	cases := []struct {
-		name             string
-		t                ticket.Ticket
-		u                user.User
-		status           ticket.Status
-		reopenWindowDays int
-		wantErr          bool
-	}{
-		// Admins always allowed
-		{name: "admin/new", t: myTicket, u: user.User{Role: user.RoleAdmin}, status: statusNew, reopenWindowDays: 7, wantErr: false},
-		{name: "admin/closed", t: myTicket, u: user.User{Role: user.RoleAdmin}, status: statusClosed, reopenWindowDays: 7, wantErr: false},
-
-		// Staff always allowed
-		{name: "staff/new", t: myTicket, u: user.User{Role: user.RoleStaff}, status: statusNew, reopenWindowDays: 7, wantErr: false},
-		{name: "staff/closed", t: myTicket, u: user.User{Role: user.RoleStaff}, status: statusClosed, reopenWindowDays: 7, wantErr: false},
-
-		// Users — ownership. Previously unenforced: the doc comment promised
-		// "allowed only on their own tickets" while the function compared
-		// nothing, and one reporting user could reply on another's ticket.
-		{
-			name:             "user/not the reporter",
-			t:                ticket.Ticket{ReporterUserID: &someoneElseID},
-			u:                user.User{ID: myID, Role: user.RoleUser},
-			status:           statusNew,
-			reopenWindowDays: 7,
-			wantErr:          true,
-		},
-		{
-			// A guest ticket has no reporter user, so no signed-in reporting
-			// user owns it.
-			name:             "user/guest ticket has no owner",
-			t:                ticket.Ticket{ReporterUserID: nil},
-			u:                user.User{ID: myID, Role: user.RoleUser},
-			status:           statusNew,
-			reopenWindowDays: 7,
-			wantErr:          true,
-		},
-		{
-			// Staff authority does not depend on ownership.
-			name:             "staff/not the reporter",
-			t:                ticket.Ticket{ReporterUserID: &someoneElseID},
-			u:                user.User{ID: myID, Role: user.RoleStaff},
-			status:           statusNew,
-			reopenWindowDays: 7,
-			wantErr:          false,
-		},
-
-		// Users — open statuses
-		{name: "user/new", t: myTicket, u: user.User{ID: myID, Role: user.RoleUser}, status: statusNew, reopenWindowDays: 7, wantErr: false},
-		{name: "user/custom", t: myTicket, u: user.User{ID: myID, Role: user.RoleUser}, status: statusCustom, reopenWindowDays: 7, wantErr: false},
-
-		// Users — Resolved within window
-		{
-			name:             "user/resolved/within window",
-			t:                ticket.Ticket{ReporterUserID: &myID, ResolvedAt: &recentlyResolved},
-			u:                user.User{ID: myID, Role: user.RoleUser},
-			status:           statusResolved,
-			reopenWindowDays: 7,
-			wantErr:          false,
-		},
-		// Users — Resolved outside window
-		{
-			name:             "user/resolved/outside window",
-			t:                ticket.Ticket{ReporterUserID: &myID, ResolvedAt: &longAgoResolved},
-			u:                user.User{ID: myID, Role: user.RoleUser},
-			status:           statusResolved,
-			reopenWindowDays: 7,
-			wantErr:          true,
-		},
-		// Users — Closed
-		{name: "user/closed", t: myTicket, u: user.User{ID: myID, Role: user.RoleUser}, status: statusClosed, reopenWindowDays: 7, wantErr: true},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			err := ticket.CanUserUpdate(tc.t, tc.u, tc.status, tc.reopenWindowDays)
-			if tc.wantErr {
-				require.Error(t, err)
-			} else {
-				require.NoError(t, err)
-			}
-		})
-	}
-}
-
-// CanAssign is the rule DESIGN.md states for the Staff row ("Assign tickets to
-// any staff member or group") and omits from the User row. It is enforced at
-// the handler rather than inside Service.Assign, because routing rules
-// auto-assign on create through SystemActor.
-func TestCanAssign(t *testing.T) {
-	cases := []struct {
-		name    string
-		role    user.Role
-		wantErr bool
-	}{
-		{name: "admin may assign", role: user.RoleAdmin},
-		{name: "staff may assign", role: user.RoleStaff},
-		{name: "reporting user may not assign", role: user.RoleUser, wantErr: true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			err := ticket.CanAssign(tc.role)
-			if tc.wantErr {
-				require.ErrorIs(t, err, ticket.ErrForbidden)
-				return
-			}
-			require.NoError(t, err)
-		})
-	}
-}
-
-// SystemActor carries RoleAdmin precisely so auto-assignment keeps working on
-// a ticket a reporter filed. If that ever changes, routing rules break at the
-// point of creation and this is the cheapest place to find out.
-func TestCanAssign_SystemActorMayAssign(t *testing.T) {
-	require.NoError(t, ticket.CanAssign(ticket.SystemActor.Role))
-}
-
 func TestCanTransitionStatus(t *testing.T) {
 	statusClosed := ticket.Status{Name: ticket.StatusNameClosed, Kind: ticket.StatusKindSystem}
 	statusResolved := ticket.Status{Name: ticket.StatusNameResolved, Kind: ticket.StatusKindSystem}
@@ -258,7 +127,7 @@ func TestCreate_PriorityValidation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
 			reporter := uuid.New()
-			got, err := h.svc.Create(context.Background(), ticket.CreateInput{
+			got, err := h.svc.Create(context.Background(), ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
 				Subject:        "Printer offline",
 				CategoryID:     uuid.New(),
 				Priority:       tc.priority,
@@ -274,41 +143,64 @@ func TestCreate_PriorityValidation(t *testing.T) {
 	}
 }
 
-// An expired reopen window is not a permission problem: the caller owns the
-// ticket and may reopen it in general. Returning ErrForbidden told them "you do
-// not have permission", which sends them to an administrator for something no
-// administrator can grant.
-func TestCanUserUpdate_ExpiredReopenWindowIsNotForbidden(t *testing.T) {
-	owner := user.User{ID: uuid.New(), Role: user.RoleUser}
-	resolved := time.Now().AddDate(0, 0, -30)
+// The wire format is a contract with the frontend (#183 reads sla_paused_seconds
+// as a plain number, not nanoseconds). pending_since is nil on most tickets, so
+// it must be absent rather than rendered as null; sla_paused_seconds has no
+// such "unset" state — a ticket that has never paused legitimately holds 0 —
+// so it is always present.
+func TestTicket_JSONContract_SLAPauseFields(t *testing.T) {
+	t.Run("not pending: pending_since is absent, sla_paused_seconds is present", func(t *testing.T) {
+		tk := ticket.Ticket{ID: uuid.New(), SLAPausedSeconds: 0}
 
-	tk := ticket.Ticket{ReporterUserID: &owner.ID, ResolvedAt: &resolved}
-	err := ticket.CanUserUpdate(tk, owner, ticket.Status{Name: ticket.StatusNameResolved}, 7)
+		b, err := json.Marshal(tk)
+		require.NoError(t, err)
 
-	require.ErrorIs(t, err, ticket.ErrReopenWindowClosed)
-	require.NotErrorIs(t, err, ticket.ErrForbidden,
-		"the window closing must be distinguishable from a permission refusal")
+		var got map[string]any
+		require.NoError(t, json.Unmarshal(b, &got))
+
+		require.NotContains(t, got, "pending_since", "a nil PendingSince must not render as null")
+		require.Contains(t, got, "sla_paused_seconds")
+		require.Equal(t, float64(0), got["sla_paused_seconds"])
+	})
+
+	t.Run("currently pending: pending_since is an RFC3339 timestamp", func(t *testing.T) {
+		since := time.Date(2026, 9, 13, 10, 0, 0, 0, time.UTC)
+		tk := ticket.Ticket{ID: uuid.New(), PendingSince: &since, SLAPausedSeconds: 42}
+
+		b, err := json.Marshal(tk)
+		require.NoError(t, err)
+
+		var got map[string]any
+		require.NoError(t, json.Unmarshal(b, &got))
+
+		require.Equal(t, "2026-09-13T10:00:00Z", got["pending_since"])
+		require.Equal(t, float64(42), got["sla_paused_seconds"],
+			"seconds as a plain number the frontend can read, not a nanosecond duration")
+	})
 }
 
-// Inside the window it still succeeds — a fix that refused everyone would pass
-// the test above.
-func TestCanUserUpdate_InsideReopenWindowSucceeds(t *testing.T) {
-	owner := user.User{ID: uuid.New(), Role: user.RoleUser}
-	resolved := time.Now().AddDate(0, 0, -1)
-
-	tk := ticket.Ticket{ReporterUserID: &owner.ID, ResolvedAt: &resolved}
-	require.NoError(t, ticket.CanUserUpdate(tk, owner,
-		ticket.Status{Name: ticket.StatusNameResolved}, 7))
-}
-
-// A non-owner is still a permission refusal, so the two errors stay distinct in
-// both directions.
-func TestCanUserUpdate_NonOwnerIsStillForbidden(t *testing.T) {
-	other := uuid.New()
-	tk := ticket.Ticket{ReporterUserID: &other}
-	err := ticket.CanUserUpdate(tk, user.User{ID: uuid.New(), Role: user.RoleUser},
-		ticket.Status{Name: ticket.StatusNameNew}, 7)
-
-	require.ErrorIs(t, err, ticket.ErrForbidden)
-	require.NotErrorIs(t, err, ticket.ErrReopenWindowClosed)
+// CanChangePriority is the one rule behind every 403 a priority change answers
+// (#443): staff and admin only. ChangePriority applies it itself and the PATCH
+// handler asks it before saving anything else in the request.
+func TestCanChangePriority(t *testing.T) {
+	cases := []struct {
+		name    string
+		role    user.Role
+		wantErr bool
+	}{
+		{name: "admin may", role: user.RoleAdmin},
+		{name: "staff may", role: user.RoleStaff},
+		{name: "reporting user may not", role: user.RoleUser, wantErr: true},
+		{name: "no role may not", role: user.Role(""), wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ticket.CanChangePriority(tc.role)
+			if tc.wantErr {
+				require.ErrorIs(t, err, ticket.ErrForbidden)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
 }

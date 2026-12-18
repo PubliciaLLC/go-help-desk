@@ -31,8 +31,7 @@ func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 		Name        string `json:"name"`
 		Description string `json:"description"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	g, err := s.groups.Create(r.Context(), body.Name, body.Description)
@@ -71,9 +70,9 @@ func (s *Server) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name        *string `json:"name"`
 		Description *string `json:"description"`
+		Active      *bool   `json:"active"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	if body.Name != nil {
@@ -82,11 +81,24 @@ func (s *Server) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 	if body.Description != nil {
 		existing.Description = *body.Description
 	}
-	if err := s.groups.Update(r.Context(), existing); err != nil {
+	if body.Active != nil {
+		if !*body.Active && s.refuseCatchAllGroup(w, r, id) {
+			return
+		}
+		existing.Active = *body.Active
+	}
+	if err := s.groups.Update(r.Context(), existing, actorIDOf(r)); err != nil {
 		handleError(w, err)
 		return
 	}
-	JSON(w, http.StatusOK, existing)
+	// Answer with the row as stored: Update trims the name, so echoing
+	// `existing` returned a name the database does not hold.
+	updated, err := s.groups.GetByID(r.Context(), id)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	JSON(w, http.StatusOK, updated)
 }
 
 func (s *Server) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
@@ -95,7 +107,12 @@ func (s *Server) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusBadRequest, "bad_request", "invalid group ID")
 		return
 	}
-	if err := s.groups.Delete(r.Context(), id); err != nil {
+	if s.refuseCatchAllGroup(w, r, id) {
+		return
+	}
+	// Only a group no ticket holds is deleted; a group that is in use answers 409
+	// group_in_use (S-4), and nothing changes.
+	if err := s.groups.Delete(r.Context(), id, actorIDOf(r)); err != nil {
 		handleError(w, err)
 		return
 	}
@@ -111,8 +128,11 @@ func (s *Server) handleAddGroupMember(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		UserID uuid.UUID `json:"user_id"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	if body.UserID == uuid.Nil {
+		Error(w, http.StatusBadRequest, "bad_request", "user_id is required")
 		return
 	}
 	if err := s.groups.AddMember(r.Context(), groupID, body.UserID); err != nil {
@@ -126,6 +146,11 @@ func (s *Server) handleListGroupMembers(w http.ResponseWriter, r *http.Request) 
 	groupID, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		Error(w, http.StatusBadRequest, "bad_request", "invalid group ID")
+		return
+	}
+	// An unknown group is a 404, not an empty list (#418).
+	if _, err := s.groups.GetByID(r.Context(), groupID); err != nil {
+		handleError(w, err)
 		return
 	}
 	memberIDs, err := s.groups.ListMembers(r.Context(), groupID)
@@ -168,6 +193,10 @@ func (s *Server) handleListGroupScopes(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusBadRequest, "bad_request", "invalid group ID")
 		return
 	}
+	if _, err := s.groups.GetByID(r.Context(), groupID); err != nil {
+		handleError(w, err)
+		return
+	}
 	scopes, err := s.groups.ListScopes(r.Context(), groupID)
 	if err != nil {
 		handleError(w, err)
@@ -186,8 +215,11 @@ func (s *Server) handleAddGroupScope(w http.ResponseWriter, r *http.Request) {
 		CategoryID uuid.UUID  `json:"category_id"`
 		TypeID     *uuid.UUID `json:"type_id"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	if body.CategoryID == uuid.Nil {
+		Error(w, http.StatusBadRequest, "bad_request", "category_id is required")
 		return
 	}
 	if err := s.groups.AddScope(r.Context(), group.GroupScope{
@@ -211,8 +243,7 @@ func (s *Server) handleRemoveGroupScope(w http.ResponseWriter, r *http.Request) 
 		CategoryID uuid.UUID  `json:"category_id"`
 		TypeID     *uuid.UUID `json:"type_id"`
 	}
-	if err := DecodeJSON(r, &body); err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "invalid JSON")
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	if err := s.groups.RemoveScope(r.Context(), groupID, body.CategoryID, body.TypeID); err != nil {

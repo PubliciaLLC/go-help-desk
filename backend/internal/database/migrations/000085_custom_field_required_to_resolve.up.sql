@@ -1,0 +1,14 @@
+-- Custom fields required to resolve (#603, B3).
+--
+-- A place (a field's attachment to a category, type or item) flagged
+-- required_to_resolve holds back the resolving of a ticket filed under it until
+-- the field holds a value. It is the place's setting and not the field's, as
+-- required_on_new is: one classification's workflow, so a field can be required
+-- to resolve laptops and not printers. A person's move out of an open status into
+-- Resolved or Closed is what it gates; a duplicate, the auto-close scheduler, a
+-- reopen and a follow-up are not held to it.
+--
+-- Off for every place that exists: nothing gates a resolve until an administrator
+-- sets it, so an upgrade changes nothing. A constant default, so Postgres adds
+-- the column without rewriting the table.
+ALTER TABLE custom_field_assignments ADD COLUMN required_to_resolve BOOLEAN NOT NULL DEFAULT FALSE;
