@@ -175,3 +175,160 @@ describe('Domain exempt badge', () => {
     expect(row.textContent).toContain('Domain exempt')
   })
 })
+
+// #877: "Show disabled users" is off by default and asks the server for enabled
+// accounts only. The directory here filters the way the server does (q, role,
+// disabled) so the counts and the hint come from the same rules.
+
+function directoryAccount(n: number, extra: Partial<ReturnType<typeof account>> = {}) {
+  return { ...account(n), ...extra }
+}
+
+/** One disabled account, "Gone Person", first (newest), then sixty enabled people. */
+const DIRECTORY = [
+  directoryAccount(61, { id: 'u-gone', display_name: 'Gone Person', email: 'gone@example.com', disabled: true }),
+  ...Array.from({ length: 60 }, (_, i) => directoryAccount(i + 1)),
+]
+
+function mockDirectory(rows = DIRECTORY) {
+  return vi.spyOn(api, 'get').mockImplementation(((url: string, config?: { params?: Record<string, unknown> }) => {
+    if (url === '/admin/users') {
+      const p = config?.params ?? {}
+      const q = String(p.q ?? '').toLowerCase()
+      const filtered = rows.filter((u) => {
+        if (q && !`${u.display_name} ${u.email}`.toLowerCase().includes(q)) return false
+        if (p.role && u.role !== p.role) return false
+        if (p.disabled === false && u.disabled) return false
+        if (p.disabled === true && !u.disabled) return false
+        return true
+      })
+      const page = Number(p.page)
+      const perPage = Number(p.per_page)
+      const from = (page - 1) * perPage
+      return Promise.resolve({
+        data: filtered.slice(from, from + perPage),
+        headers: { 'x-total-count': String(filtered.length) },
+      })
+    }
+    if (url === '/site') return Promise.resolve({ data: {} })
+    return Promise.resolve({ data: [] })
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  }) as any)
+}
+
+function usersCalls(get: ReturnType<typeof mockDirectory>) {
+  return get.mock.calls.filter((c) => c[0] === '/admin/users').map((c) => c[1]?.params as Record<string, unknown>)
+}
+
+describe('the show disabled users toggle', () => {
+  beforeEach(() => {
+    sessionStorage.clear()
+  })
+
+  it('is off by default, hides disabled accounts and asks for disabled=false', async () => {
+    const get = mockDirectory()
+    renderWithQuery(<UsersPage />)
+    await screen.findByText('Person 1')
+
+    const toggle = screen.getByRole('checkbox', { name: 'Show disabled users' }) as HTMLInputElement
+    expect(toggle.checked).toBe(false)
+    expect(screen.queryByText('Gone Person')).toBeNull()
+    expect(lastUsersParams(get)).toMatchObject({ disabled: false })
+    expect(screen.getByText('Showing 1-50 of 60')).toBeTruthy()
+  })
+
+  it('when on, lists disabled accounts with their badge and sends no disabled parameter', async () => {
+    const get = mockDirectory()
+    const user = userEvent.setup()
+    renderWithQuery(<UsersPage />)
+    await screen.findByText('Person 1')
+
+    await user.click(screen.getByRole('checkbox', { name: 'Show disabled users' }))
+
+    expect(await screen.findByText('Gone Person')).toBeTruthy()
+    expect(screen.getByText('Disabled')).toBeTruthy()
+    expect(lastUsersParams(get)).not.toHaveProperty('disabled')
+    expect(screen.getByText('Showing 1-50 of 61')).toBeTruthy()
+  })
+
+  it('goes back to page 1 when it changes', async () => {
+    const get = mockDirectory()
+    const user = userEvent.setup()
+    renderWithQuery(<UsersPage />)
+    await screen.findByText('Person 1')
+    await user.click(screen.getByRole('button', { name: 'Next' }))
+    await screen.findByText('Person 51')
+    expect(lastUsersParams(get)).toMatchObject({ page: 2 })
+
+    await user.click(screen.getByRole('checkbox', { name: 'Show disabled users' }))
+
+    await waitFor(() => expect(lastUsersParams(get)).toMatchObject({ page: 1 }))
+    expect(lastUsersParams(get)).not.toHaveProperty('disabled')
+  })
+
+  it('composes with the search: a search that matches only a disabled account is empty until the toggle is on', async () => {
+    mockDirectory()
+    const user = userEvent.setup()
+    renderWithQuery(<UsersPage />)
+    await screen.findByText('Person 1')
+
+    await user.type(screen.getByRole('searchbox', { name: 'Search users' }), 'gone{enter}')
+    expect(await screen.findByText('No users found.')).toBeTruthy()
+    expect(screen.getByText('1 disabled account matches. Turn on Show disabled users.')).toBeTruthy()
+
+    await user.click(screen.getByRole('checkbox', { name: 'Show disabled users' }))
+    expect(await screen.findByText('Gone Person')).toBeTruthy()
+    expect(screen.queryByText(/disabled account matches/)).toBeNull()
+  })
+
+  it('says how many disabled accounts a role filter hides, using the same search', async () => {
+    const rows = [
+      ...DIRECTORY,
+      directoryAccount(62, { id: 'u-gone2', display_name: 'Gone Staff', email: 'gs@example.com', role: 'staff', disabled: true }),
+      directoryAccount(63, { id: 'u-gone3', display_name: 'Gone Two', email: 'g2@example.com', role: 'staff', disabled: true }),
+    ]
+    const get = mockDirectory(rows)
+    const user = userEvent.setup()
+    renderWithQuery(<UsersPage />)
+    await screen.findByText('Person 1')
+
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Filter by role' }), 'staff')
+
+    expect(await screen.findByText('2 disabled accounts match. Turn on Show disabled users.')).toBeTruthy()
+    const hint = usersCalls(get).filter((p) => p.disabled === true)
+    expect(hint.length).toBeGreaterThan(0)
+    expect(hint[hint.length - 1]).toMatchObject({ page: 1, per_page: 1, role: 'staff', disabled: true })
+  })
+
+  it('gives no hint when nothing is searched, and asks for no count', async () => {
+    const get = mockDirectory([directoryAccount(1, { role: 'user' })])
+    renderWithQuery(<UsersPage />)
+    expect(await screen.findByText('Person 1')).toBeTruthy()
+    expect(screen.queryByText(/disabled account/)).toBeNull()
+    expect(usersCalls(get).some((p) => p.disabled === true)).toBe(false)
+  })
+
+  it('gives no hint when the search matches no disabled account either', async () => {
+    mockDirectory()
+    const user = userEvent.setup()
+    renderWithQuery(<UsersPage />)
+    await screen.findByText('Person 1')
+    await user.type(screen.getByRole('searchbox', { name: 'Search users' }), 'nobody-here{enter}')
+    expect(await screen.findByText('No users found.')).toBeTruthy()
+    await waitFor(() => expect(screen.queryByText(/disabled account/)).toBeNull())
+  })
+
+  it('keeps its state for the tab: a remount starts where the last visit left it', async () => {
+    mockDirectory()
+    const user = userEvent.setup()
+    const first = renderWithQuery(<UsersPage />)
+    await screen.findByText('Person 1')
+    await user.click(screen.getByRole('checkbox', { name: 'Show disabled users' }))
+    expect(await screen.findByText('Gone Person')).toBeTruthy()
+    first.unmount()
+
+    renderWithQuery(<UsersPage />)
+    await screen.findByText('Gone Person')
+    expect((screen.getByRole('checkbox', { name: 'Show disabled users' }) as HTMLInputElement).checked).toBe(true)
+  })
+})

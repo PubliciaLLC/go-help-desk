@@ -83,6 +83,8 @@ export interface UserFilters {
   q?: string
   role?: Role | ''
   serviceAccount?: boolean
+  /** true only disabled accounts, false only enabled ones; unset is both (#877). */
+  disabled?: boolean
   perPage?: number
 }
 
@@ -100,6 +102,7 @@ export async function listUsersPage(
   if (filters.role) params.role = filters.role
   // true is only service accounts, false only people; absent is everyone (#420).
   if (filters.serviceAccount !== undefined) params.service_account = filters.serviceAccount
+  if (filters.disabled !== undefined) params.disabled = filters.disabled
   const res = await api.get<AdminUser[]>('/admin/users', { params })
   const total = Number(res.headers?.['x-total-count'])
   return { users: res.data, total: Number.isFinite(total) ? total : res.data.length }
