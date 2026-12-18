@@ -353,23 +353,22 @@ func trimOneNewline(b []byte) ([]byte, bool) {
 
 // terminalOps are the terminal calls of the hidden prompt, a seam for the tests.
 type terminalOps struct {
-	state        func() (*term.State, error)
-	restore      func(*term.State) error
-	readPassword func() ([]byte, error)
+	in      io.Reader                   // the terminal, read a byte at a time
+	state   func() (*term.State, error) // the state an interrupt restores
+	makeRaw func() (*term.State, error) // no echo, no line editing, no keys as signals
+	restore func(*term.State) error
 }
 
-// interruptError says the prompt was interrupted by a signal. It names the signal
-// and never a value.
+// interruptError says the prompt was interrupted. It names the signal and never a value.
 type interruptError struct{ sig os.Signal }
 
 func (e interruptError) Error() string {
 	return fmt.Sprintf("interrupted by %v at the prompt; the terminal was restored", e.sig)
 }
 
-// readHiddenLine reads one line without echo. term.ReadPassword restores the
-// terminal only when it returns, and a signal ends the process first, which would
-// leave the operator's terminal with echo off. So on a signal the state the
-// terminal had is restored here, and the read is abandoned: the process exits.
+// readHiddenLine reads one line without echo. A signal (SIGINT or SIGTERM from
+// outside) that arrives while it waits restores the terminal and returns an
+// interruptError: the process is about to exit, and the read is abandoned.
 func readHiddenLine(t terminalOps, sigs <-chan os.Signal) ([]byte, error) {
 	st, err := t.state()
 	if err != nil {
@@ -381,7 +380,7 @@ func readHiddenLine(t terminalOps, sigs <-chan os.Signal) ([]byte, error) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		b, err := t.readPassword()
+		b, err := readRawLine(t)
 		done <- result{b, err}
 	}()
 	select {
@@ -392,6 +391,52 @@ func readHiddenLine(t terminalOps, sigs <-chan os.Signal) ([]byte, error) {
 			return nil, fmt.Errorf("restoring the terminal after %v: %w", sig, err)
 		}
 		return nil, interruptError{sig: sig}
+	}
+}
+
+// readRawLine reads one line with the terminal in raw mode, and restores the
+// terminal when it returns. term.ReadPassword is not used: it reads a zero-byte
+// result as "keep reading", so Ctrl-D at an empty prompt hung it. Here a key
+// that would be a signal (Ctrl-C) arrives as a byte and is an interrupt, and
+// Ctrl-D at the start of the line is end of file.
+func readRawLine(t terminalOps) ([]byte, error) {
+	st, err := t.makeRaw()
+	if err != nil {
+		return nil, fmt.Errorf("switching the terminal off echo: %w", err)
+	}
+	defer func() { _ = t.restore(st) }()
+	var line []byte
+	one := make([]byte, 1)
+	for {
+		n, err := t.in.Read(one)
+		if n == 0 {
+			if err == nil {
+				err = io.EOF // a terminal read that gives no byte is end of file
+			}
+			if errors.Is(err, io.EOF) && len(line) > 0 {
+				return line, nil
+			}
+			clear(line)
+			return nil, err
+		}
+		switch c := one[0]; c {
+		case '\n', '\r':
+			return line, nil
+		case 0x03: // Ctrl-C
+			clear(line)
+			return nil, interruptError{sig: os.Interrupt}
+		case 0x04: // Ctrl-D: end of file at the start of the line, end of the line after it
+			if len(line) == 0 {
+				return nil, io.EOF
+			}
+			return line, nil
+		case 0x7f, 0x08: // backspace
+			if len(line) > 0 {
+				line = line[:len(line)-1]
+			}
+		default:
+			line = append(line, c)
+		}
 	}
 }
 
@@ -408,9 +453,10 @@ func processIO() secretIO {
 			signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
 			defer signal.Stop(sigs)
 			return readHiddenLine(terminalOps{
-				state:        func() (*term.State, error) { return term.GetState(fd) },
-				restore:      func(s *term.State) error { return term.Restore(fd, s) },
-				readPassword: func() ([]byte, error) { return term.ReadPassword(fd) },
+				in:      os.Stdin,
+				state:   func() (*term.State, error) { return term.GetState(fd) },
+				makeRaw: func() (*term.State, error) { return term.MakeRaw(fd) },
+				restore: func(s *term.State) error { return term.Restore(fd, s) },
 			}, sigs)
 		},
 	}

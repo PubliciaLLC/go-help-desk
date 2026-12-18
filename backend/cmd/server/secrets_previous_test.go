@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 
@@ -737,17 +738,47 @@ func TestSecretsCommand_RerunWhenAlreadyRotated(t *testing.T) {
 	}
 }
 
-// F1: an interrupt at the hidden prompt restores the terminal and returns an
-// interrupt that names the signal and no value.
+// blockingTerminal is a terminal that gives no input until release is closed,
+// then reports end of file.
+type blockingTerminal struct{ release chan struct{} }
+
+func (b blockingTerminal) Read([]byte) (int, error) {
+	<-b.release
+	return 0, io.EOF
+}
+
+// recordedRestores is a restore seam that records each state it is given.
+type recordedRestores struct {
+	mu     sync.Mutex
+	states []*term.State
+}
+
+func (r *recordedRestores) restore(s *term.State) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.states = append(r.states, s)
+	return nil
+}
+
+func (r *recordedRestores) got() []*term.State {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]*term.State(nil), r.states...)
+}
+
+// F1: an interrupt that arrives while the prompt waits restores the terminal state
+// it had, once, and returns an interrupt that names the signal and no value.
 func TestReadHiddenLine_InterruptRestoresTheTerminal(t *testing.T) {
-	st := &term.State{}
-	var restored []*term.State
+	cooked := &term.State{}
+	raw := &term.State{}
 	release := make(chan struct{})
 	defer close(release)
+	rec := &recordedRestores{}
 	ops := terminalOps{
-		state:        func() (*term.State, error) { return st, nil },
-		restore:      func(s *term.State) error { restored = append(restored, s); return nil },
-		readPassword: func() ([]byte, error) { <-release; return nil, io.EOF },
+		in:      blockingTerminal{release: release},
+		state:   func() (*term.State, error) { return cooked, nil },
+		makeRaw: func() (*term.State, error) { return raw, nil },
+		restore: rec.restore,
 	}
 	sigs := make(chan os.Signal, 1)
 	sigs <- os.Interrupt
@@ -755,23 +786,68 @@ func TestReadHiddenLine_InterruptRestoresTheTerminal(t *testing.T) {
 	var ie interruptError
 	require.ErrorAs(t, err, &ie)
 	require.Nil(t, got)
-	require.Equal(t, []*term.State{st}, restored, "the terminal state is restored once")
+	require.Equal(t, []*term.State{cooked}, rec.got(), "the state the terminal had is restored once, on the interrupt")
 	require.Equal(t, 130, secretsExitCode(err))
 	require.NotContains(t, err.Error(), cliOldSecret)
 }
 
-// F1: a line read without an interrupt returns the line and leaves the terminal alone.
-func TestReadHiddenLine_NormalReadLeavesTheTerminal(t *testing.T) {
-	restored := 0
+// A line read to its end leaves the terminal in the state the read set, restored
+// once by the read itself.
+func TestReadRawLine_NormalReadRestoresOnce(t *testing.T) {
+	raw := &term.State{}
+	rec := &recordedRestores{}
 	ops := terminalOps{
-		state:        func() (*term.State, error) { return &term.State{}, nil },
-		restore:      func(*term.State) error { restored++; return nil },
-		readPassword: func() ([]byte, error) { return []byte(cliOldSecret), nil },
+		in:      strings.NewReader(cliOldSecret + "\n"),
+		state:   func() (*term.State, error) { return &term.State{}, nil },
+		makeRaw: func() (*term.State, error) { return raw, nil },
+		restore: rec.restore,
 	}
 	got, err := readHiddenLine(ops, make(chan os.Signal, 1))
 	require.NoError(t, err)
 	require.Equal(t, cliOldSecret, string(got))
-	require.Zero(t, restored)
+	require.Equal(t, []*term.State{raw}, rec.got())
+}
+
+// Ctrl-D at the start of the prompt is end of file, and does not hang; Ctrl-C is
+// an interrupt; a backspace edits; Ctrl-D after some text ends the line.
+func TestReadRawLine_Keys(t *testing.T) {
+	cases := []struct {
+		name  string
+		input string
+		want  string
+		err   error
+		intr  bool
+	}{
+		{name: "ctrl-d at the start is end of file", input: "\x04", err: io.EOF},
+		{name: "ctrl-d with no more input is end of file", input: "", err: io.EOF},
+		{name: "ctrl-c is an interrupt", input: "abc\x03", intr: true},
+		{name: "backspace edits the line", input: "abc\x7fd\r", want: "abd"},
+		{name: "ctrl-d after text ends the line", input: "ab\x04", want: "ab"},
+		{name: "carriage return ends the line", input: "xy\r\n", want: "xy"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &recordedRestores{}
+			ops := terminalOps{
+				in:      strings.NewReader(tc.input),
+				makeRaw: func() (*term.State, error) { return &term.State{}, nil },
+				restore: rec.restore,
+			}
+			got, err := readRawLine(ops)
+			switch {
+			case tc.intr:
+				var ie interruptError
+				require.ErrorAs(t, err, &ie)
+				require.Equal(t, os.Interrupt, ie.sig)
+			case tc.err != nil:
+				require.ErrorIs(t, err, tc.err)
+			default:
+				require.NoError(t, err)
+				require.Equal(t, tc.want, string(got))
+			}
+			require.Len(t, rec.got(), 1, "the terminal is restored when the read returns")
+		})
+	}
 }
 
 // The exit status of an interrupted run is 128 plus the signal, as a shell reports it.
