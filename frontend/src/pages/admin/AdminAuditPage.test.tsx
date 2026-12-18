@@ -67,6 +67,18 @@ describe('AdminAuditPage', () => {
     expect(within(row).getByText('Sam Staff')).toBeTruthy()
   })
 
+  it('says an account was created, not that a user was created (#878)', async () => {
+    mockList({
+      entries: [entry({ entity_type: 'user', entity_id: 'u-9', action: 'user_created', after: { role: 'staff', auth: 'local' } })],
+      total: 1,
+      has_more: false,
+    })
+    renderWithQuery(<AdminAuditPage />)
+
+    await waitFor(() => expect(screen.getByText('Account created')).toBeTruthy())
+    expect(screen.queryByText('User created')).toBeNull()
+  })
+
   it('shows an entity-type filter for admin', async () => {
     mockList({ entries: [], total: 0, has_more: false })
     renderWithQuery(<AdminAuditPage />)
