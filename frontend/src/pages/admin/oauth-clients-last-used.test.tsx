@@ -51,7 +51,7 @@ describe('the OAuth clients list', () => {
   it('the empty row spans every column', async () => {
     vi.spyOn(api, 'get').mockResolvedValue({ data: [] } as never)
     renderWithQuery(<OAuthClientsPage />)
-    const cell = (await screen.findByText('No OAuth clients yet.')).closest('td')!
+    const cell = (await screen.findByText(/No OAuth clients yet/)).closest('td')!
     expect(cell.getAttribute('colspan')).toBe('8')
   })
 })

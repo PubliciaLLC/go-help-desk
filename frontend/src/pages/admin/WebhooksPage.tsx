@@ -13,6 +13,8 @@ import { Spinner } from '@/components/ui/spinner'
 import { WebhookLayoutFields, type ChatFormat } from './WebhookLayoutFields'
 import { PlusIcon, PencilIcon, Trash2Icon } from 'lucide-react'
 import type { WebhookConfig, WebhookPayloadFormat, WebhookDelivery, WebhookDeliveryRecord, WebhookFilter, WebhookMessageLayouts, Priority, Category, Group, TicketType, TicketItem } from '@/api/types'
+import { useCreateDisclosure } from '@/components/admin/useCreateDisclosure'
+import { CreateStatus } from '@/components/admin/CreateStatus'
 
 // What the server accepts (notify.WebhookEvents, the OpenAPI WebhookEvent enum):
 // the ordinary events, which "All events" covers. The two opt-in events are
@@ -716,7 +718,6 @@ export function WebhooksPage() {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [historyId, setHistoryId] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<WebhookConfig | null>(null)
-
   const { data: hooks = [], isLoading } = useQuery({
     queryKey: ['admin', 'webhooks'],
     queryFn: listWebhooks,
@@ -729,13 +730,26 @@ export function WebhooksPage() {
   const createMutation = useMutation({
     mutationFn: () => createWebhook({ ...toInput(form), url: form.url.trim(), ...(createEnabled ? {} : { enabled: false }) }),
     onSuccess: () => {
-      // Everything but the secret stays so a second, similar hook is quick to
-      // add; the secret is not left sitting in a field after it has been sent.
-      setForm({ ...form, secret: '' })
+      // The form closes and resets. The secret is not left sitting in a field
+      // after it has been sent, and nothing typed is kept for the next hook.
+      setForm(emptyForm)
+      setCreateEnabled(true)
       setCreateError('')
+      create.done('Webhook created')
       refresh()
     },
     onError: (err) => setCreateError(describe(err)),
+  })
+
+  const create = useCreateDisclosure({
+    addLabel: 'Add new webhook',
+    discard: () => {
+      setForm(emptyForm)
+      setCreateEnabled(true)
+      setCreateError('')
+    },
+    isDirty: () => JSON.stringify(form) !== JSON.stringify(emptyForm) || !createEnabled,
+    busy: createMutation.isPending,
   })
 
   const toggleMutation = useMutation({
@@ -772,7 +786,8 @@ export function WebhooksPage() {
   return (
     <Layout>
       <div className="space-y-6">
-        <div>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
           <h1 className="text-2xl font-bold text-fg">Webhooks</h1>
           <p className="mt-1 text-sm text-fg-faint">
             Send ticket events to another system as an HTTP POST. Targets must be public
@@ -781,9 +796,17 @@ export function WebhooksPage() {
             shown again once saved. The list shows each hook&apos;s most recent delivery; History shows the last 25. Failed deliveries are retried for about an hour, so a receiver may see the same event more than once: use the <code className="font-mono text-xs">X-GHD-Delivery</code> header to spot a repeat.
             A hook can be limited to tickets in chosen categories, types, items, priorities or assigned groups. An event it filters out is not a delivery, so it gets no History entry. The filter is checked again at every retry and at Redeliver, so tightening it also stops what is still waiting to be sent.
           </p>
+          </div>
+          <Button id={create.triggerId} className="shrink-0 pointer-coarse:min-h-11" {...create.buttonProps}>
+            {!create.open && <PlusIcon className="mr-2 h-4 w-4" />}
+            {create.label}
+          </Button>
         </div>
 
-        <Card>
+        <CreateStatus message={create.status} />
+
+        {create.open && (
+        <Card {...create.panelProps}>
           <CardHeader>
             <CardTitle className="text-sm">New webhook</CardTitle>
           </CardHeader>
@@ -824,13 +847,26 @@ export function WebhooksPage() {
                 </p>
               </div>
               {createError && <p role="alert" className="text-sm text-danger-fg">{createError}</p>}
-              <Button type="submit" size="sm" disabled={!canSubmit(form) || createMutation.isPending}>
-                <PlusIcon className="mr-2 h-4 w-4" />
-                {createMutation.isPending ? 'Creating…' : 'Create'}
-              </Button>
+              <div className="flex gap-2">
+                <Button type="submit" size="sm" className="pointer-coarse:min-h-11" disabled={!canSubmit(form) || createMutation.isPending}>
+                  <PlusIcon className="mr-2 h-4 w-4" />
+                  {createMutation.isPending ? 'Creating…' : 'Create'}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="pointer-coarse:min-h-11"
+                  onClick={create.requestCancel}
+                  disabled={createMutation.isPending}
+                >
+                  Cancel
+                </Button>
+              </div>
             </form>
           </CardContent>
         </Card>
+        )}
 
         {rowError && <p role="alert" className="text-sm text-danger-fg">{rowError}</p>}
 
@@ -986,7 +1022,15 @@ export function WebhooksPage() {
                 {hooks.length === 0 && (
                   <tr>
                     <td colSpan={6} className="px-4 py-8 text-center text-fg-faint">
-                      No webhooks yet.
+                      <p>
+                        No webhooks yet. A webhook sends ticket events to another system as an HTTP POST.
+                      </p>
+                      {!create.open && (
+                        <Button className="mt-3 pointer-coarse:min-h-11" {...create.buttonProps}>
+                          <PlusIcon className="mr-2 h-4 w-4" />
+                          Add new webhook
+                        </Button>
+                      )}
                     </td>
                   </tr>
                 )}
@@ -995,6 +1039,8 @@ export function WebhooksPage() {
           </div>
         )}
       </div>
+
+      <ConfirmDialog {...create.discardProps} />
 
       <ConfirmDialog
         open={pendingDelete !== null}

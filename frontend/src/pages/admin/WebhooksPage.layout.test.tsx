@@ -93,6 +93,11 @@ beforeEach(() => {
   })
 })
 
+// The create form sits behind the header's Add button (#871): open it the way a person would.
+async function openCreate() {
+  await userEvent.click((await screen.findAllByRole('button', { name: 'Add new webhook' }))[0])
+}
+
 async function renderPage(hooks: unknown[]) {
   const get = vi.spyOn(api, 'get').mockImplementation(((url: string) => {
     if (url === '/admin/webhooks') return Promise.resolve({ data: hooks })
@@ -284,6 +289,7 @@ describe('Message layout (#697)', () => {
 
   it('sends the layouts on create', async () => {
     const { post } = await renderPage([])
+    await openCreate()
     const form = screen.getByRole('form', { name: 'New webhook' })
     await userEvent.selectOptions(within(form).getByLabelText('Payload format'), 'teams')
     await userEvent.type(within(form).getByLabelText('Webhook URL'), 'https://example.com/new')

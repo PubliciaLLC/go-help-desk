@@ -18,6 +18,8 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Select } from '@/components/ui/select'
+import { useCreateDisclosure } from '@/components/admin/useCreateDisclosure'
+import { CreateStatus } from '@/components/admin/CreateStatus'
 import { PlusIcon, Trash2Icon, UsersIcon, PencilIcon, XIcon, CheckIcon, ArchiveIcon, ArchiveRestoreIcon } from 'lucide-react'
 import type { Group, User } from '@/api/types'
 
@@ -270,8 +272,20 @@ export function GroupsPage() {
       setNewName('')
       setNewDesc('')
       setFormError('')
+      create.done('Group created')
     },
     onError: (err) => setFormError(extractError(err)),
+  })
+
+  const create = useCreateDisclosure({
+    addLabel: 'Add new group',
+    discard: () => {
+      setNewName('')
+      setNewDesc('')
+      setFormError('')
+    },
+    isDirty: () => newName !== '' || newDesc !== '',
+    busy: createMutation.isPending,
   })
 
   const deleteMutation = useMutation({
@@ -297,17 +311,22 @@ export function GroupsPage() {
   return (
     <Layout>
       <div className="space-y-6">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-2xl font-bold text-fg">Groups</h1>
+          <Button id={create.triggerId} className="shrink-0 pointer-coarse:min-h-11" {...create.buttonProps}>
+            {!create.open && <PlusIcon className="mr-2 h-4 w-4" />}
+            {create.label}
+          </Button>
         </div>
+        <CreateStatus message={create.status} />
 
         <p className="text-sm text-fg-faint">
           Groups are named pools of staff members. Tickets can be assigned to a group; any member
           can view and act on those tickets. A group that tickets hold is archived rather than deleted.
         </p>
 
-        {/* Create form */}
-        <Card>
+        {create.open && (
+        <Card {...create.panelProps}>
           <CardHeader>
             <CardTitle className="text-sm">New group</CardTitle>
           </CardHeader>
@@ -331,16 +350,29 @@ export function GroupsPage() {
               </div>
             </div>
             {formError && <p role="alert" className="text-sm text-danger-fg">{formError}</p>}
-            <Button
-              onClick={() => createMutation.mutate()}
-              disabled={!newName.trim() || createMutation.isPending}
-              size="sm"
-            >
-              <PlusIcon className="mr-2 h-4 w-4" />
-              {createMutation.isPending ? 'Creating…' : 'Create group'}
-            </Button>
+            <div className="flex gap-2">
+              <Button
+                className="pointer-coarse:min-h-11"
+                onClick={() => createMutation.mutate()}
+                disabled={!newName.trim() || createMutation.isPending}
+                size="sm"
+              >
+                <PlusIcon className="mr-2 h-4 w-4" />
+                {createMutation.isPending ? 'Creating…' : 'Create group'}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="pointer-coarse:min-h-11"
+                onClick={create.requestCancel}
+                disabled={createMutation.isPending}
+              >
+                Cancel
+              </Button>
+            </div>
           </CardContent>
         </Card>
+        )}
 
         {activeMutation.isError && !pendingArchive && (
           <p role="alert" className="text-sm text-danger-fg">{extractError(activeMutation.error)}</p>
@@ -350,7 +382,17 @@ export function GroupsPage() {
         {isLoading ? (
           <p className="text-sm text-fg-faint">Loading…</p>
         ) : groups.length === 0 ? (
-          <p className="text-sm text-fg-faint">No groups yet.</p>
+          <div className="rounded-lg border bg-card px-4 py-8 text-center">
+            <p className="text-sm text-fg-faint">
+              No groups yet. A group is a pool of staff that tickets can be assigned to.
+            </p>
+            {!create.open && (
+              <Button className="mt-3 pointer-coarse:min-h-11" {...create.buttonProps}>
+                <PlusIcon className="mr-2 h-4 w-4" />
+                Add new group
+              </Button>
+            )}
+          </div>
         ) : (
           <div className="space-y-3">
             {groups.map((g) => (
@@ -366,6 +408,8 @@ export function GroupsPage() {
           </div>
         )}
       </div>
+      <ConfirmDialog {...create.discardProps} />
+
       <ConfirmDialog
         open={pendingArchive !== null}
         onOpenChange={(open) => { if (!open) { setPendingArchive(null); activeMutation.reset() } }}

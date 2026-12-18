@@ -233,7 +233,7 @@ Not applicable: no MCP tool creates, lists or revokes a key. A key reaches MCP o
 - `frontend/src/components/ApiKeysSection.tsx`: the section on the Account page (`frontend/src/pages/AccountPage.tsx`) that creates and lists a person's own keys.
 - `frontend/src/api/apikeys.ts`: the client for the `/me` routes. `frontend/src/api/admin.ts` holds the administrator's calls.
 
-![API keys section of a staff account: the key created notice, permission checkboxes for tickets, groups and requester search, and an existing key](../../assets/screenshots/36-account-api-keys.png)
+![API keys section of a staff account after a create: the key created notice with the token, and the list of keys below it; the permission checkboxes are no longer in the frame, because the form closes on create](../../assets/screenshots/36-account-api-keys.png)
 
 *Screen: your account, API keys, signed in as Jordan Blake (staff), extras seed. Shot 36-account-api-keys.png, captured at 7ca7e671078d.*
 
