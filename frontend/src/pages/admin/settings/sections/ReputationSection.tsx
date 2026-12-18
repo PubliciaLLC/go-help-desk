@@ -344,7 +344,11 @@ function ReputationProviderRow({
           <Input
             id={fieldId}
             type="password"
-            autoComplete="off"
+            autoComplete="new-password"
+            data-1p-ignore
+            data-lpignore="true"
+            data-bwignore="true"
+            data-form-type="other"
             className="max-w-lg font-mono text-sm"
             placeholder={cleared ? 'The stored key will be removed' : 'Paste a key to set or replace one'}
             value={typedKey}
