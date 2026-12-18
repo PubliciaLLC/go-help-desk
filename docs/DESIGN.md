@@ -7524,7 +7524,8 @@ one is a permission decision with one switch and no per-user exceptions.
   minting another's credential), not for a requester, and not for a service
   account, the identity an OAuth client acts as (`400
   service_account_cannot_own_key`; the client has its own credential and the
-  admin "issue for" search leaves service accounts out). A deleted account is
+  admin "issue for" search lists a service account greyed, as not choosable,
+  #868). A deleted account is
   `404`, a disabled one `400 user_disabled`. The owner is judged before the
   scopes, so the refusal gives the real reason.
 - **Keys can't make keys** (Erik, 2026-10-16). Only a signed-in person creates an
