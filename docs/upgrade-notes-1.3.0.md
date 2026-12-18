@@ -691,26 +691,30 @@ These affect scripts and integrations that call the API. Eight can make a reques
   # 1. Put the NEW value in docker/.env as SESSION_SECRET, then restart the app.
   #    It starts in maintenance mode and waits.
   docker compose -f docker/docker-compose.yml up -d
-  # 2. Give the OLD value to the next command only, through the shell.
-  read -rs SESSION_SECRET_PREVIOUS && export SESSION_SECRET_PREVIOUS
-  # Dry run first (changes nothing), then confirm.
-  docker compose -f docker/docker-compose.yml run --rm --no-deps -e SESSION_SECRET_PREVIOUS app rotate-secrets
-  docker compose -f docker/docker-compose.yml run --rm --no-deps -e SESSION_SECRET_PREVIOUS app rotate-secrets --confirm
-  unset SESSION_SECRET_PREVIOUS
+  # 2. Re-seal the stored secrets. The command asks for the OLD value at a hidden prompt, so run it
+  #    from a terminal. Dry run first (changes nothing), then confirm.
+  docker compose -f docker/docker-compose.yml run --rm --no-deps app rotate-secrets
+  docker compose -f docker/docker-compose.yml run --rm --no-deps app rotate-secrets --confirm
   # 3. Nothing else. The waiting app leaves maintenance mode by itself, within a few seconds, with no restart.
+  ```
+
+  From a script, with no terminal, give the OLD value through the environment of that one command:
+
+  ```sh
+  read -rs SESSION_SECRET_PREVIOUS && export SESSION_SECRET_PREVIOUS
+  docker compose -f docker/docker-compose.yml run --rm --no-deps -T -e SESSION_SECRET_PREVIOUS app rotate-secrets --confirm
+  unset SESSION_SECRET_PREVIOUS
   ```
 
   Procedure, with a bare binary (the service environment already holds the new `SESSION_SECRET`):
 
   ```sh
   set -a; . /etc/go-help-desk.env; set +a          # the new SESSION_SECRET
-  read -rs SESSION_SECRET_PREVIOUS && export SESSION_SECRET_PREVIOUS
-  /usr/local/bin/server rotate-secrets              # dry run
+  /usr/local/bin/server rotate-secrets              # dry run: asks for the old value at a hidden prompt
   /usr/local/bin/server rotate-secrets --confirm
-  unset SESSION_SECRET_PREVIOUS
   ```
 
-  The old value is given to `rotate-secrets` only, in that command's environment, never in `.env`. Until PR2 it is read only from the environment, so it is the one way in this version. A running server is refused by the command; waiting servers do not count. Without `--confirm` the command only reports what it would change. **Never run `server adopt-secrets-key` from a node whose `SESSION_SECRET` is out of date:** it discards every value that does not open under the `SESSION_SECRET` of that node, which after a rotation is the new key's data. Break-glass: if the value was changed by mistake, set it back and restart.
+  The old value is given to `rotate-secrets` only, from exactly one source: the hidden prompt (the default at a terminal), `--previous-secret-file PATH` (or `-` for stdin), or `SESSION_SECRET_PREVIOUS` in that command's environment. It is never put in `.env` or in a service's environment. `--previous-secret VALUE` also works, but it warns: a secret on the command line is visible to other users and in shell history. A running server is refused by the command; waiting servers do not count. Without `--confirm` the command only reports what it would change. **Never run `server adopt-secrets-key` from a node whose `SESSION_SECRET` is out of date:** it discards every value that does not open under the `SESSION_SECRET` of that node, which after a rotation is the new key's data. Break-glass: if the value was changed by mistake, set it back and restart.
 - **Breaking: `/health` answers `503 {"status":"maintenance"}` while stored secrets wait** (the page and every API route answer 503 too, with `Retry-After: 30`). Use `/health` for readiness, and do not use it as a liveness probe: a probe that restarts the process on failure would not fix maintenance, and the process stays up on purpose.
 - **If the old value is lost, run `server adopt-secrets-key --confirm`.** Without `--confirm` it only lists what it would discard and changes nothing; with it, it discards only what cannot be read. A webhook whose secret is lost is disabled and must get a new secret. SAML, OIDC and the reputation keys are cleared or switched off, and the feature notes say how to restore each one. TOTP enrolments are cleared, and those people enrol again. The audit log keeps the counts and the ids, never a value.
 - **If you sign everyone out during an incident by changing `SESSION_SECRET`,** use the per-account controls, or `server rotate-secrets`, which keeps the stored secrets readable.
@@ -1490,7 +1494,7 @@ The following variables are now honoured when set in `docker/.env`. They are aut
 
 #### `SESSION_SECRET_PREVIOUS` (secrets at rest; command line only)
 
-Read only by `server rotate-secrets`, and never by the server or by the other commands. Set it in the environment of the one command you run, not in `.env`, and remove it once the replicas run on the new `SESSION_SECRET`. See *Secrets at rest*.
+Read only by `server rotate-secrets`, and never by the server or by the other commands. It is one of the sources of the old `SESSION_SECRET` for that command: the others are the hidden prompt, `--previous-secret-file` and `--previous-secret`, and exactly one may be given. Set it in the environment of the one command you run, never in `.env`. Once `rotate-secrets --confirm` has run, the waiting servers start by themselves and nothing needs restarting. See *Secrets at rest*.
 
 ### Retiring and Deleting Custom-Field Options (#603)
 

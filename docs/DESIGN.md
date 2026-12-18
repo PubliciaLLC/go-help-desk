@@ -7370,15 +7370,17 @@ random nonce would break the SQL match on `url`); and the staged values in
   to stop the servers that are waiting for the secrets migration first: a waiting
   replica would re-seal the values under its own key the moment the check row is
   gone. None takes a `--force`.
-  - `server rotate-secrets [--confirm]`: with `SESSION_SECRET` set to the new value
-    and `SESSION_SECRET_PREVIOUS` to the old one, re-seals every value and the canary
-    in one transaction. It is idempotent, and a failure rolls back, so a rerun
-    completes. Without `--confirm` it only reports what it would change. Once it
-    commits, the waiting replicas leave maintenance mode by themselves, with no
-    restart. Then remove `SESSION_SECRET_PREVIOUS` from that command's environment:
-    it is never written to `.env`. Only `rotate-secrets` reads
-    `SESSION_SECRET_PREVIOUS`; the server and the other commands never do. (The
-    other ways to give the old value, a prompt, a file and a flag, come in PR2.)
+  - `server rotate-secrets [--confirm]`: with `SESSION_SECRET` set to the new value,
+    re-seals every value and the canary in one transaction. The old value is given
+    from exactly one source: a hidden prompt (the default at a terminal),
+    `--previous-secret-file PATH` (or `-` for stdin), or `SESSION_SECRET_PREVIOUS` in
+    that command's environment. `--previous-secret VALUE` is accepted with a warning,
+    since a secret on the command line is visible to other users and in shell
+    history. The old value is never written to `.env`, a service's environment or
+    the audit log, and the server never reads it. It is idempotent, and a failure
+    rolls back, so a rerun completes. Without `--confirm` it only reports what it
+    would change. Once it commits, the waiting replicas leave maintenance mode by
+    themselves, with no restart.
   - `server adopt-secrets-key [--confirm]`: for a lost old key. It lists what it
     would discard, then discards only the values that do not open under the current
     key. A webhook whose secret cannot be read has the secret cleared and the hook
