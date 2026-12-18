@@ -151,6 +151,9 @@ function OIDCSection() {
         </label>
         <Input
           type="password"
+          autoComplete="new-password"
+          data-1p-ignore
+          data-lpignore="true"
           placeholder={configured ? 'Leave blank to keep existing secret' : 'Client secret'}
           value={clientSecret}
           onChange={(e) => setClientSecret(e.target.value)}
