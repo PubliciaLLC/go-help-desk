@@ -238,3 +238,53 @@ func hashOf(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return base64.StdEncoding.EncodeToString(sum[:])
 }
+
+// allowedHeaders is every response header a maintenance answer may carry. Any
+// other header, an X-* extra, a Set-Cookie, or a header that echoes the request,
+// fails TestMaintenance_HeaderAllowlist.
+var allowedHeaders = map[string]bool{
+	"Cache-Control":             true,
+	"Retry-After":               true,
+	"X-Content-Type-Options":    true,
+	"Referrer-Policy":           true,
+	"X-Frame-Options":           true,
+	"Content-Security-Policy":   true,
+	"Strict-Transport-Security": true,
+	"Content-Type":              true,
+	"Content-Length":            true,
+	"Date":                      true,
+	"Transfer-Encoding":         true,
+}
+
+// TestMaintenance_HeaderAllowlist: every route, every method, with and without
+// HSTS, sends only the allowed headers. The allowlist is the design's; a new
+// header, such as one carrying a key id, is a failure here.
+func TestMaintenance_HeaderAllowlist(t *testing.T) {
+	paths := []string{"/", "/health", "/api/v1/site", "/mcp", "/oauth/token", "/.well-known/x", "/anything"}
+	for _, hsts := range []bool{false, true} {
+		for _, p := range paths {
+			for _, m := range []string{http.MethodGet, http.MethodPost} {
+				rec := serve(t, Options{HSTS: hsts}, m, p, map[string]string{"Cookie": "ghd_session=s3cr3t"})
+				for name := range rec.Header() {
+					require.True(t, allowedHeaders[name], "%s %s: unexpected header %s", m, p, name)
+				}
+				require.Empty(t, rec.Header().Values("Set-Cookie"))
+			}
+		}
+	}
+}
+
+// TestMaintenance_RequestCookieNotEchoed: the request's cookie values appear in
+// no response header or body.
+func TestMaintenance_RequestCookieNotEchoed(t *testing.T) {
+	const secret = "ghd_session=unique-cookie-value-7f3a"
+	for _, p := range []string{"/", "/health", "/api/v1/site", "/oauth/token"} {
+		rec := serve(t, Options{}, http.MethodGet, p, map[string]string{"Cookie": secret})
+		for _, vs := range rec.Header() {
+			for _, v := range vs {
+				require.NotContains(t, v, "unique-cookie-value")
+			}
+		}
+		require.NotContains(t, rec.Body.String(), "unique-cookie-value")
+	}
+}
