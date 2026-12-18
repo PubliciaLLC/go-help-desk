@@ -25,3 +25,8 @@ SELECT key, value FROM settings WHERE key = ANY(sqlc.arg('keys')::text[]);
 -- The start-time seal (atreststore) reads the stored secret settings under a
 -- row lock, so no write lands between the read and the sealed value.
 SELECT key, value FROM settings WHERE key = ANY(sqlc.arg('keys')::text[]) ORDER BY key FOR UPDATE;
+
+-- name: DeleteSettingsByKeys :execrows
+-- Removes the rows named. A key with no row is not an error: the count says how
+-- many went (ClearSMTP removes the outgoing-mail configuration this way).
+DELETE FROM settings WHERE key = ANY(sqlc.arg('keys')::text[]);

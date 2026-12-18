@@ -16,7 +16,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 )
 
-// Store implements admin.Store, admin.ManyGetter and admin.SPPairStore.
+// Store implements admin.Store, admin.ManyGetter, admin.SPPairStore and admin.SMTPStore.
 type Store struct {
 	q   *dbgen.Queries
 	db  *sql.DB     // nil: SetSAMLSPPair runs on q without a transaction of its own
@@ -221,4 +221,94 @@ func (s *Store) inTx(ctx context.Context, fn func(q *dbgen.Queries) error) error
 		}
 		return nil
 	})
+}
+
+// smtpConfigKeys are the six configuration rows ClearSMTP removes. The switch
+// is not one of them: it survives a clear.
+var smtpConfigKeys = []string{
+	admin.KeySMTPHost, admin.KeySMTPPort, admin.KeySMTPUser,
+	admin.KeySMTPFrom, admin.KeySMTPSecurity, admin.KeySMTPPassword,
+}
+
+// SetSMTP writes the outgoing-mail configuration and the audit entry in one
+// transaction (see admin.Service.SetSMTP for the rules, which are the caller's).
+// A nil password leaves the stored row as it is; a non-nil one is sealed and
+// replaces it, and "" clears it.
+func (s *Store) SetSMTP(ctx context.Context, cfg admin.SMTPConfig, password *string, e audit.Entry) error {
+	rows := []struct {
+		key string
+		val any
+	}{
+		{admin.KeySMTPHost, cfg.Host},
+		{admin.KeySMTPPort, cfg.Port},
+		{admin.KeySMTPUser, cfg.User},
+		{admin.KeySMTPFrom, cfg.From},
+		{admin.KeySMTPSecurity, string(cfg.Security)},
+	}
+	err := s.inTx(ctx, func(q *dbgen.Queries) error {
+		for _, r := range rows {
+			if err := s.putRow(ctx, q, r.key, r.val); err != nil {
+				return err
+			}
+		}
+		if password != nil {
+			if err := s.putRow(ctx, q, admin.KeySMTPPassword, *password); err != nil {
+				return err
+			}
+		}
+		return s.writeAudit(ctx, q, e)
+	})
+	if err != nil {
+		return fmt.Errorf("saving outgoing email settings: %w", err)
+	}
+	return nil
+}
+
+// ClearSMTP removes the configuration rows and the password, and the audit entry
+// with them, in one transaction. The switch row is kept.
+func (s *Store) ClearSMTP(ctx context.Context, e audit.Entry) error {
+	err := s.inTx(ctx, func(q *dbgen.Queries) error {
+		if _, err := q.DeleteSettingsByKeys(ctx, smtpConfigKeys); err != nil {
+			return fmt.Errorf("removing outgoing email settings: %w", err)
+		}
+		return s.writeAudit(ctx, q, e)
+	})
+	if err != nil {
+		return fmt.Errorf("clearing outgoing email settings: %w", err)
+	}
+	return nil
+}
+
+// SetSMTPEnabled writes the Send email switch and its audit entry in one transaction.
+func (s *Store) SetSMTPEnabled(ctx context.Context, on bool, e audit.Entry) error {
+	err := s.inTx(ctx, func(q *dbgen.Queries) error {
+		if err := s.putRow(ctx, q, admin.KeySMTPEnabled, on); err != nil {
+			return err
+		}
+		return s.writeAudit(ctx, q, e)
+	})
+	if err != nil {
+		return fmt.Errorf("saving the sending switch: %w", err)
+	}
+	return nil
+}
+
+// putRow writes one setting as JSON on q, sealing it when its key is secret.
+func (s *Store) putRow(ctx context.Context, q *dbgen.Queries, key string, val any) error {
+	plain, err := json.Marshal(val)
+	if err != nil {
+		return fmt.Errorf("encoding setting %q: %w", key, err)
+	}
+	stored, err := s.seal(key, plain)
+	if err != nil {
+		return err
+	}
+	return q.SetSetting(ctx, dbgen.SetSettingParams{Key: key, Value: json.RawMessage(stored)})
+}
+
+func (s *Store) writeAudit(ctx context.Context, q *dbgen.Queries, e audit.Entry) error {
+	if err := auditstore.New(q).Create(ctx, e); err != nil {
+		return fmt.Errorf("writing audit entry: %w", err)
+	}
+	return nil
 }

@@ -203,3 +203,21 @@ func TestRotate_RefusesWhileAServerIsConnected(t *testing.T) {
 	require.ErrorIs(t, err, ErrServerConnected)
 	require.Equal(t, before, storedSecrets(t, db))
 }
+
+// A rotation reseals the stored outgoing-mail password under the new key.
+func TestRotate_ReencryptsTheSMTPPassword(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	defer closeDB()
+	ctx := context.Background()
+	oldKey, newKey := mustKey(t, secretA), mustKey(t, secretB)
+	_, err := Open(ctx, db.SQL, oldKey)
+	require.NoError(t, err)
+	seedSealedNamed(t, db, oldKey, "smtp_password", "smtp-pw")
+
+	rep, err := Rotate(ctx, db.SQL, oldKey, newKey, true)
+	require.NoError(t, err)
+	require.True(t, rep.Applied)
+	got, err := newKey.Open("settings/smtp_password", storedSetting(t, db, "smtp_password"))
+	require.NoError(t, err)
+	require.JSONEq(t, `"smtp-pw"`, got)
+}

@@ -572,6 +572,9 @@ type Querier interface {
 	// and MFA reset — the events after which a cookie minted under the old state
 	// must stop working.
 	DeleteSessionsForUser(ctx context.Context, userID uuid.NullUUID) error
+	// Removes the rows named. A key with no row is not an error: the count says how
+	// many went (ClearSMTP removes the outgoing-mail configuration this way).
+	DeleteSettingsByKeys(ctx context.Context, keys []string) (int64, error)
 	DeleteSiteIcon(ctx context.Context) (int64, error)
 	// A row only has to outlive the cookie it records. The cookie lives 5 minutes
 	// (auth.SAMLHandoverMaxAge). A day leaves a wide margin for clock differences

@@ -12,6 +12,20 @@ import (
 	"github.com/lib/pq"
 )
 
+const deleteSettingsByKeys = `-- name: DeleteSettingsByKeys :execrows
+DELETE FROM settings WHERE key = ANY($1::text[])
+`
+
+// Removes the rows named. A key with no row is not an error: the count says how
+// many went (ClearSMTP removes the outgoing-mail configuration this way).
+func (q *Queries) DeleteSettingsByKeys(ctx context.Context, keys []string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteSettingsByKeys, pq.Array(keys))
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const getSecretSettingsForUpdate = `-- name: GetSecretSettingsForUpdate :many
 SELECT key, value FROM settings WHERE key = ANY($1::text[]) ORDER BY key FOR UPDATE
 `
