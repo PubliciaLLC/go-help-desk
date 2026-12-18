@@ -67,6 +67,15 @@ describe('AdminAuditPage', () => {
     expect(within(row).getByText('Sam Staff')).toBeTruthy()
   })
 
+  it('offers user_import, the entity of a CSV import summary (#876)', async () => {
+    mockList({ entries: [], total: 0, has_more: false })
+    renderWithQuery(<AdminAuditPage />)
+
+    const select = await screen.findByLabelText('Entity type')
+    const options = within(select).getAllByRole('option').map((o) => o.textContent)
+    expect(options).toContain('user_import')
+  })
+
   it('says an account was created, not that a user was created (#878)', async () => {
     mockList({
       entries: [entry({ entity_type: 'user', entity_id: 'u-9', action: 'user_created', after: { role: 'staff', auth: 'local' } })],
