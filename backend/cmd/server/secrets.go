@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"sort"
 	"strings"
+	"syscall"
 
 	"github.com/jackc/pgx/v5/stdlib"
 	"golang.org/x/term"
@@ -44,18 +46,6 @@ type secretIO struct {
 	readHidden func() ([]byte, error)
 }
 
-// processIO is the secretIO of this process.
-func processIO() secretIO {
-	fd := int(os.Stdin.Fd())
-	return secretIO{
-		out:        os.Stdout,
-		errOut:     os.Stderr,
-		stdin:      os.Stdin,
-		isTerminal: term.IsTerminal(fd),
-		readHidden: func() ([]byte, error) { return term.ReadPassword(fd) },
-	}
-}
-
 // usageError is a refusal of how a command was run, not a failure of the work.
 // main exits 2 for it, and 1 for anything else.
 type usageError struct{ msg string }
@@ -63,8 +53,16 @@ type usageError struct{ msg string }
 func (e usageError) Error() string { return e.msg }
 
 // secretsExitCode is the exit status of a failed secrets command: 2 for a usage
-// refusal (how the command was run), 1 for anything else.
+// refusal (how the command was run), 128 plus the signal for an interrupt, as a
+// shell reports it, and 1 for anything else.
 func secretsExitCode(err error) int {
+	var ie interruptError
+	if errors.As(err, &ie) {
+		if s, ok := ie.sig.(syscall.Signal); ok {
+			return 128 + int(s)
+		}
+		return 130
+	}
 	var ue usageError
 	if errors.As(err, &ue) {
 		return 2
@@ -79,21 +77,27 @@ func secretsExitCode(err error) int {
 // SESSION_SECRET is the key the commands work under; it comes from the
 // environment and is never a flag. rotate-secrets also needs the old one. The
 // command line is checked for its source first, then the configuration loads and
-// the fence is checked, and only then is the old secret read: an operator is never
-// asked for a secret that the command cannot use.
+// the database opens. A rotation that already committed answers nothing to do,
+// without asking for anything. Otherwise the fence is checked, and only then is
+// the old secret read: an operator is never asked for a secret the command
+// cannot use.
 func secretsCommand(ctx context.Context, name string, args []string, sio secretIO) error {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	fs.SetOutput(sio.errOut)
+	// The flag package would echo a bad value (--confirm=VALUE). Nothing it
+	// writes goes out; the usage error below says what was wrong, not the value.
+	fs.SetOutput(io.Discard)
 	confirm := fs.Bool("confirm", false, "make the change; without it the command only reports what it would do")
-	usage := fmt.Sprintf("usage: /app/server %s [--confirm]", name)
+	usage := fmt.Sprintf("usage: server %s [--confirm]", name)
 	var prevValue, prevFile *string
 	if name == "rotate-secrets" {
-		usage = "usage: /app/server rotate-secrets [--confirm] [--previous-secret-file PATH] [--previous-secret VALUE]"
+		usage = "usage: server rotate-secrets [--confirm] [--previous-secret-file PATH | --previous-secret VALUE]; " +
+			"the old SESSION_SECRET comes from one of: the prompt on a terminal, --previous-secret-file, " +
+			"--previous-secret, or SESSION_SECRET_PREVIOUS in the environment"
 		prevValue = fs.String("previous-secret", "", "the old SESSION_SECRET on the command line: visible to other users and in shell history")
 		prevFile = fs.String("previous-secret-file", "", "read the old SESSION_SECRET from this file, or - for stdin")
 	}
 	if err := fs.Parse(args); err != nil {
-		return usageError{fmt.Sprintf("%s: %v", usage, err)}
+		return usageError{usage + " (a flag was not valid)"}
 	}
 	if fs.NArg() > 0 {
 		return usageError{usage}
@@ -132,15 +136,34 @@ func secretsCommand(ctx context.Context, name string, args []string, sio secretI
 
 	switch name {
 	case "rotate-secrets":
+		newKey, err := atrest.DeriveKey(cfg.SessionSecret)
+		if err != nil {
+			return fmt.Errorf("SESSION_SECRET: %w", err)
+		}
+		// A read only: a committed rotation makes a rerun a no-op, so it needs no
+		// secret, and it answers even while a server runs (nothing is written).
+		if id, ok, err := atreststore.CheckRowKeyID(ctx, sqlDB); err != nil {
+			return err
+		} else if ok && id == newKey.ID() {
+			fmt.Fprintln(sio.out, "nothing to do: every secret is already sealed under this SESSION_SECRET.")
+			fmt.Fprintf(sio.out, "SESSION_SECRET key id: %s\n", newKey.ID())
+			return nil
+		}
 		if err := atreststore.CheckFence(ctx, sqlDB); err != nil {
 			return err
 		}
-		prev, err := readPrevious(src, p, sio)
+		old, err := readPrevious(src, p, sio)
 		if err != nil {
 			return err
 		}
-		defer clear(prev)
-		return rotateSecrets(ctx, sqlDB, cfg.SessionSecret, string(prev), *confirm, sio.out)
+		defer clear(old.value)
+		err = rotateSecrets(ctx, sqlDB, cfg.SessionSecret, string(old.value), *confirm, sio.out)
+		if errors.Is(err, atreststore.ErrNeitherKey) && old.stripped {
+			return fmt.Errorf("%w. A trailing newline was removed from the old SESSION_SECRET read from %s: "+
+				"if the secret itself ends in a newline, give it with --previous-secret or SESSION_SECRET_PREVIOUS, "+
+				"which take the value as it is", err, old.src)
+		}
+		return err
 	case "adopt-secrets-key":
 		return adoptSecretsKey(ctx, sqlDB, cfg.SessionSecret, *confirm, sio.out)
 	case "unseal-secrets":
@@ -149,8 +172,8 @@ func secretsCommand(ctx context.Context, name string, args []string, sio secretI
 	return fmt.Errorf("unknown secrets command %q", name)
 }
 
-// previousEnvName, and the names of the four sources as the operator types them.
-// srcPrompt is what the command does when no source is given on a terminal.
+// The names of the four sources as the operator types them. srcPrompt is what the
+// command does when no source is given on a terminal.
 const (
 	srcPrompt = "the prompt"
 	srcFlag   = "--previous-secret"
@@ -223,13 +246,23 @@ func resolvePrevious(p previousInput, isTerminal bool) (string, error) {
 	return srcEnv, nil
 }
 
+// oldSecret is the old SESSION_SECRET as it was read, and where it came from.
+// stripped says a trailing newline was removed: only a file or stdin is trimmed,
+// because the others carry the value as it is.
+type oldSecret struct {
+	value    []byte
+	src      string
+	stripped bool
+}
+
 // readPrevious reads the old SESSION_SECRET from src, as resolvePrevious chose
-// it. The result is checked for length. The caller clears it, on a best-effort
-// basis: a string made from it, the process environment and the copy DeriveKey
-// makes are not cleared.
-func readPrevious(src string, p previousInput, sio secretIO) ([]byte, error) {
+// it, and checks its length. The caller clears the value on a best-effort basis:
+// a string made from it, the process environment and the copy DeriveKey makes
+// are not cleared.
+func readPrevious(src string, p previousInput, sio secretIO) (oldSecret, error) {
 	var secret []byte
 	var err error
+	stripped := false
 	switch src {
 	case srcPrompt:
 		fmt.Fprint(sio.errOut, "Old SESSION_SECRET (input hidden): ")
@@ -237,36 +270,41 @@ func readPrevious(src string, p previousInput, sio secretIO) ([]byte, error) {
 		fmt.Fprintln(sio.errOut)
 		switch {
 		case errors.Is(err, io.EOF):
-			return nil, errors.New("no old SESSION_SECRET entered")
+			return oldSecret{}, errors.New("no old SESSION_SECRET entered")
 		case err != nil:
-			return nil, fmt.Errorf("reading the old SESSION_SECRET: %w", err)
+			return oldSecret{}, fmt.Errorf("reading the old SESSION_SECRET: %w", err)
 		case len(secret) == 0:
-			return nil, errors.New("no old SESSION_SECRET entered")
+			return oldSecret{}, errors.New("no old SESSION_SECRET entered")
 		}
 	case srcFlag:
 		fmt.Fprintln(sio.errOut, "warning: a secret on the command line is visible to other users and in shell history; prefer --previous-secret-file or the prompt")
 		secret = []byte(p.flag)
 	case srcFile:
 		secret, err = readSecretFile(p.file, sio.errOut)
+		if err == nil {
+			secret, stripped = trimOneNewline(secret)
+		}
 	case srcStdin:
 		secret, err = readBounded(sio.stdin, srcStdin)
+		if err == nil {
+			secret, stripped = trimOneNewline(secret)
+		}
 	case srcEnv:
 		secret = []byte(p.env)
 	}
 	if err != nil {
-		return nil, err
+		return oldSecret{}, err
 	}
 
-	secret = trimOneNewline(secret)
 	switch {
 	case len(secret) == 0:
 		clear(secret)
-		return nil, fmt.Errorf("the old SESSION_SECRET from %s is empty", src)
+		return oldSecret{}, fmt.Errorf("the old SESSION_SECRET from %s is empty", src)
 	case len(secret) < oldSecretMin:
 		clear(secret)
-		return nil, fmt.Errorf("the old SESSION_SECRET from %s must be at least %d bytes, like SESSION_SECRET", src, oldSecretMin)
+		return oldSecret{}, fmt.Errorf("the old SESSION_SECRET from %s must be at least %d bytes, like SESSION_SECRET", src, oldSecretMin)
 	}
-	return secret, nil
+	return oldSecret{value: secret, src: src, stripped: stripped}, nil
 }
 
 // readSecretFile reads the old secret from path. A file readable by anyone but its
@@ -301,15 +339,81 @@ func readBounded(r io.Reader, src string) ([]byte, error) {
 }
 
 // trimOneNewline removes one trailing line ending, LF or CRLF, as a text editor
-// or a password manager's copy adds. A second newline is part of the value.
-func trimOneNewline(b []byte) []byte {
+// or a password manager's copy adds to a file. A second newline is part of the
+// value. It reports whether it removed one.
+func trimOneNewline(b []byte) ([]byte, bool) {
 	if bytes.HasSuffix(b, []byte("\r\n")) {
-		return b[:len(b)-2]
+		return b[:len(b)-2], true
 	}
 	if bytes.HasSuffix(b, []byte("\n")) {
-		return b[:len(b)-1]
+		return b[:len(b)-1], true
 	}
-	return b
+	return b, false
+}
+
+// terminalOps are the terminal calls of the hidden prompt, a seam for the tests.
+type terminalOps struct {
+	state        func() (*term.State, error)
+	restore      func(*term.State) error
+	readPassword func() ([]byte, error)
+}
+
+// interruptError says the prompt was interrupted by a signal. It names the signal
+// and never a value.
+type interruptError struct{ sig os.Signal }
+
+func (e interruptError) Error() string {
+	return fmt.Sprintf("interrupted by %v at the prompt; the terminal was restored", e.sig)
+}
+
+// readHiddenLine reads one line without echo. term.ReadPassword restores the
+// terminal only when it returns, and a signal ends the process first, which would
+// leave the operator's terminal with echo off. So on a signal the state the
+// terminal had is restored here, and the read is abandoned: the process exits.
+func readHiddenLine(t terminalOps, sigs <-chan os.Signal) ([]byte, error) {
+	st, err := t.state()
+	if err != nil {
+		return nil, fmt.Errorf("reading the terminal state: %w", err)
+	}
+	type result struct {
+		b   []byte
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		b, err := t.readPassword()
+		done <- result{b, err}
+	}()
+	select {
+	case r := <-done:
+		return r.b, r.err
+	case sig := <-sigs:
+		if err := t.restore(st); err != nil {
+			return nil, fmt.Errorf("restoring the terminal after %v: %w", sig, err)
+		}
+		return nil, interruptError{sig: sig}
+	}
+}
+
+// processIO is the secretIO of this process.
+func processIO() secretIO {
+	fd := int(os.Stdin.Fd())
+	return secretIO{
+		out:        os.Stdout,
+		errOut:     os.Stderr,
+		stdin:      os.Stdin,
+		isTerminal: term.IsTerminal(fd),
+		readHidden: func() ([]byte, error) {
+			sigs := make(chan os.Signal, 1)
+			signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+			defer signal.Stop(sigs)
+			return readHiddenLine(terminalOps{
+				state:        func() (*term.State, error) { return term.GetState(fd) },
+				restore:      func(s *term.State) error { return term.Restore(fd, s) },
+				readPassword: func() ([]byte, error) { return term.ReadPassword(fd) },
+			}, sigs)
+		},
+	}
 }
 
 // rotateSecrets re-seals every stored secret from previous to current.
@@ -333,7 +437,7 @@ func rotateSecrets(ctx context.Context, db *sql.DB, current, previous string, co
 		return err
 	}
 	if rep.Current {
-		fmt.Fprintln(out, "The stored secrets are already under this SESSION_SECRET: nothing to do.")
+		fmt.Fprintln(out, "nothing to do: every secret is already sealed under this SESSION_SECRET.")
 		return nil
 	}
 	if rep.Applied {
@@ -341,6 +445,7 @@ func rotateSecrets(ctx context.Context, db *sql.DB, current, previous string, co
 	} else {
 		fmt.Fprintf(out, "Would rotate %d secrets to this SESSION_SECRET, and seal %d plaintext secrets.\n", rep.Rotated, rep.Sealed)
 	}
+	fmt.Fprintf(out, "SESSION_SECRET key id: %s\n", newKey.ID())
 	printLocations(out, rep.ByLocation)
 	printList(out, "Left as they are (they open under neither key):", rep.Unreadable)
 	if !rep.Applied {

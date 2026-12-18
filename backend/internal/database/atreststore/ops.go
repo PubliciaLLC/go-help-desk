@@ -137,6 +137,19 @@ func CheckFence(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
+// CheckRowKeyID returns the key id the check row names, and whether there is a
+// row. It reads only. A command uses it to see that a rotation already committed.
+func CheckRowKeyID(ctx context.Context, db *sql.DB) (string, bool, error) {
+	check, err := dbgen.New(db).GetSecretKeyCheck(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("reading secret key check: %w", err)
+	}
+	return check.KeyID, true, nil
+}
+
 // record writes the audit entry for a secrets command, inside its transaction,
 // so an entry never describes a change that did not commit. The entity is the
 // instance, which has no row. After holds counts and ids, never a value.
