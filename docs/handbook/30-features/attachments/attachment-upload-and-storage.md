@@ -254,6 +254,10 @@ does not upload (src: backend/internal/domain/capability/tools.go#ToolCaps). No 
   keys while `guest_attachments_enabled` or `ticket_cc_attachments_enabled` is true, so a
   copy-only instance still shows the size (src: backend/internal/server/server.go#Server.handleGetSiteConfig).
   `guest_attachment_max_bytes` is the Rule 37 figure.
+- Accepted types are sent as `attachment_allowed_types`, a sorted list of extensions: on
+  `GET /me` for every role, and on `GET /site` with the three guest limit keys. The list is
+  `[]` when no type is accepted. The upload check is still what refuses a file
+  (src: backend/internal/server/handler_me.go#Server.meView) (src: backend/internal/server/server.go#Server.handleGetSiteConfig).
   See [[settings]].
 
 ![File size section of File Attachments with the limit set to 50 MB and a note that the virus scanner must accept files that large](../../assets/screenshots/50-system-file-size.png)

@@ -2358,6 +2358,14 @@ paths:
                       guest_attachment_max_mb and the per-file limit, attachment_max_mb (25 MB by default).
                       Present only while guest_attachments_enabled or ticket_cc_attachments_enabled is true (S8). Public,
                       like the flag; disclosing the limit was accepted.
+                  attachment_allowed_types:
+                    type: array
+                    items:
+                      type: string
+                    description: |
+                      The file extensions an upload may have, lowercase with the leading dot,
+                      sorted; empty when no file is accepted. Present only while
+                      guest_attachments_enabled or ticket_cc_attachments_enabled is true.
                   guest_attachment_uploads_per_hour:
                     type: integer
                     description: |
@@ -16142,6 +16150,14 @@ components:
                 The largest file any upload may be, in bytes (attachment_max_mb, #673), so
                 the browser can refuse one before sending it. Always present on GET /me. The login
                 response's user does not carry it; read it from GET /me.
+            attachment_allowed_types:
+              type: array
+              items:
+                type: string
+              description: >-
+                The file extensions an upload may have (the attachment_allowed_types setting),
+                lowercase with the leading dot, sorted; .jpg and .jpeg come together. Empty when no file is
+                accepted. The upload route stays the authority. Always present on GET /me.
             can_choose_item:
               type: boolean
               description: >-
