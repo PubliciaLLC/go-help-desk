@@ -59,7 +59,7 @@ func TestClaim_ConcurrentWorkersNeverShareARow(t *testing.T) {
 			// a claim that hands back leased rows (the lease check broken)
 			// would otherwise loop until the test timeout instead of failing.
 			for range 100 {
-				rows, err := s.Claim(context.Background(), 7, time.Minute)
+				rows, err := s.Claim(context.Background(), "email", 7, time.Minute)
 				if err != nil {
 					t.Error(err)
 					return
@@ -93,20 +93,42 @@ func TestClaim_LeaseHoldsThenExpires(t *testing.T) {
 	defer done()
 	enqueue(t, s, 1)
 
-	rows, err := s.Claim(context.Background(), 10, time.Second)
+	rows, err := s.Claim(context.Background(), "email", 10, time.Second)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.Equal(t, 1, rows[0].Attempts)
 
-	again, err := s.Claim(context.Background(), 10, time.Second)
+	again, err := s.Claim(context.Background(), "email", 10, time.Second)
 	require.NoError(t, err)
 	require.Empty(t, again, "a leased row was handed out again")
 
 	time.Sleep(1100 * time.Millisecond)
-	again, err = s.Claim(context.Background(), 10, time.Second)
+	again, err = s.Claim(context.Background(), "email", 10, time.Second)
 	require.NoError(t, err)
 	require.Len(t, again, 1, "a row whose lease ran out was not reclaimed")
 	require.Equal(t, 2, again[0].Attempts)
+}
+
+// Each channel has its own worker loop, so a claim for one must leave the
+// others' rows alone, attempts included.
+func TestClaim_TakesOnlyItsOwnChannel(t *testing.T) {
+	s, _, done := newStore(t)
+	defer done()
+	ctx := context.Background()
+	mail, hook := uuid.New(), uuid.New()
+	require.NoError(t, s.Enqueue(ctx, mail, "email", []byte(`{"type":"ticket.created"}`)))
+	require.NoError(t, s.Enqueue(ctx, hook, "webhook", []byte(`{"type":"ticket.created"}`)))
+
+	rows, err := s.Claim(ctx, "email", 10, time.Minute)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, mail, rows[0].ID)
+
+	rows, err = s.Claim(ctx, "webhook", 10, time.Minute)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, hook, rows[0].ID)
+	require.Equal(t, 1, rows[0].Attempts, "the email claim counted against the webhook row")
 }
 
 // Rescheduled rows wait for their time; failed rows are never claimed; a
@@ -117,7 +139,7 @@ func TestRetryFailDelete(t *testing.T) {
 	ctx := context.Background()
 	enqueue(t, s, 3)
 
-	rows, err := s.Claim(ctx, 10, time.Minute)
+	rows, err := s.Claim(ctx, "email", 10, time.Minute)
 	require.NoError(t, err)
 	require.Len(t, rows, 3)
 	later, failed, delivered := rows[0].ID, rows[1].ID, rows[2].ID
@@ -126,12 +148,12 @@ func TestRetryFailDelete(t *testing.T) {
 	require.NoError(t, s.Fail(ctx, failed, "gave up"))
 	require.NoError(t, s.Delete(ctx, delivered))
 
-	again, err := s.Claim(ctx, 10, time.Minute)
+	again, err := s.Claim(ctx, "email", 10, time.Minute)
 	require.NoError(t, err)
 	require.Empty(t, again, "a rescheduled or failed row was claimed early")
 
 	require.NoError(t, s.Retry(ctx, later, time.Now().Add(-time.Second), "smtp down"))
-	again, err = s.Claim(ctx, 10, time.Minute)
+	again, err = s.Claim(ctx, "email", 10, time.Minute)
 	require.NoError(t, err)
 	require.Len(t, again, 1)
 	require.Equal(t, later, again[0].ID)

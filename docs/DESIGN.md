@@ -5228,8 +5228,9 @@ all happen at send time. The request used to dial the mail server on a match
 and run one query on a miss, so its timing said whether a tracking number and
 an address went together, though its answer did not.
 
-**What is left of that signal.** Each server process has one worker sending
-rows in order, so a matched resend holds it for a mail-server round trip and
+**What is left of that signal.** Each server process sends each channel's rows
+in order, one channel not waiting for another, and a resend shares the `email`
+channel with ticket mail, so a matched resend holds it for a mail-server round trip and
 a miss for one query. Someone who queues a probe and then a notification of
 their own (a resend for a ticket they hold) could time their own mail's
 arrival to learn which the probe was. It needs their own mailbox, crosses a
@@ -5237,13 +5238,13 @@ queue shared with every other notification, and is far noisier than timing the
 request was. Recorded rather than claimed closed.
 
 **Signup verification leaves the same signal** (#361). The request side of
-signup is covered under Self-Service Signup. Verification rows share
-that worker and its order, so one for an address with no account holds it for
+signup is covered under Self-Service Signup. Verification rows have a
+channel of their own, shared only with password resets, so one for an address with no account holds it for
 a mail-server round trip and one for a taken address for the two queries that
 decide not to mail. Someone who signs up for an address and then at once for
 their own could time their own verification mail's arrival to learn whether
 the first address has an account. Accepted for the same reasons as above: it
-needs their own mailbox, crosses a queue shared with every other notification,
+needs their own mailbox, crosses a queue shared with all other such mail,
 and is tens to hundreds of milliseconds against seconds of mail-delivery
 jitter. Recorded rather than claimed closed.
 
@@ -11964,7 +11965,9 @@ What happens to a change, step by step:
    autocommit statement, which is not wrapped and returns the error if it is
    aborted (the three guarded last-administrator statements are the one
    exception, because the deadlock was measured there).
-3. **The worker** runs in every server process. Each turn it claims rows that
+3. **The worker** runs in every server process, with one loop per channel, so
+   a channel whose sends are slow does not delay another. Each turn a loop claims
+   its channel's rows that
    are due (`FOR UPDATE SKIP LOCKED`, ten-minute lease) and hands each to the
    sender registered for the row's channel (`internal/server/notify/outbox.go`).
 4. **The senders.** The `email` channel is `ChangeSplitter`, wrapped around
