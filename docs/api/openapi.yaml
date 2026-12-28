@@ -683,7 +683,9 @@ paths:
         password_too_long) before the link is touched, so it still works. A link
         that is unknown, already used, replaced by a newer one, expired, or for an
         account that has since been disabled, deleted or left with no password is refused with 422
-        token_invalid, the same answer for each. An audit entry
+        token_invalid, the same answer for each. So is a link mailed before a later
+        password set or change, sign out everywhere, or anything else that ended
+        every session of the account. An audit entry
         password_reset_by_email is written for the account, with no actor. The
         same step ends the account's MCP connections and their unspent
         approvals: a reset by emailed link is a recovery. When any went, an audit

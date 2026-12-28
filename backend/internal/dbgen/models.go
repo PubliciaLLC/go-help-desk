@@ -255,11 +255,12 @@ type OauthToken struct {
 }
 
 type PasswordResetToken struct {
-	UserID    uuid.UUID      `json:"user_id"`
-	TokenHash string         `json:"token_hash"`
-	ExpiresAt time.Time      `json:"expires_at"`
-	CreatedAt time.Time      `json:"created_at"`
-	SentTo    sql.NullString `json:"sent_to"`
+	UserID       uuid.UUID      `json:"user_id"`
+	TokenHash    string         `json:"token_hash"`
+	ExpiresAt    time.Time      `json:"expires_at"`
+	CreatedAt    time.Time      `json:"created_at"`
+	SentTo       sql.NullString `json:"sent_to"`
+	AccountEpoch int64          `json:"account_epoch"`
 }
 
 type PendingRegistration struct {

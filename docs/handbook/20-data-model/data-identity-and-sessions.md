@@ -55,7 +55,7 @@ design_sections:
   - Passkeys (WebAuthn)
   - Self-Service Signup (Optional, Off by Default)
   - Authentication Methods
-migrations: ["000001", "000010", "000011", "000015", "000017", "000018", "000020", "000021", "000029", "000032", "000033", "000035", "000041", "000042", "000045", "000049", "000067", "000071", "000073", "000076", "000077", "000078", "000079", "000089", "000090"]
+migrations: ["000001", "000010", "000011", "000015", "000017", "000018", "000020", "000021", "000029", "000032", "000033", "000035", "000041", "000042", "000045", "000049", "000067", "000071", "000073", "000076", "000077", "000078", "000079", "000089", "000090", "000091"]
 openapi_tags: []
 aliases: [identity tables, session tables, users table]
 ---
@@ -66,10 +66,11 @@ This group holds the six tables that describe people and how they sign in: `user
 `spent_saml_handovers`. The feature chapters that read and write them are
 [[local-auth-and-passwords]], [[sessions-and-jwt]], [[mfa-totp]], [[passkeys]],
 [[self-service-signup]], [[saml]] and [[users-and-user-management]]. Every column, default and
-constraint below was read from the up migrations `000001` to `000090`, applied in order (88
+constraint below was read from the up migrations `000001` to `000091`, applied in order (89
 files; `000048` and `000086` do not exist). The last migrations that touch these tables are
 `000079` (`password_reset_tokens.sent_to`), `000089` (`users.domain_exempt`) and `000090` (the
-`users_email_lower` CHECK); `000080` to `000088` do not touch them.
+`users_email_lower` CHECK) and `000091` (`password_reset_tokens.account_epoch`); `000080` to `000088`
+do not touch them.
 
 The `users` table also holds the account's security epoch (`users.session_epoch`), and
 `sessions` holds the epoch a session was minted under (`sessions.account_epoch`). Both are
@@ -327,6 +328,7 @@ One row is the one live forgot-password link of an account. Requesting a new lin
 | `expires_at` | `timestamptz` | no | none | none | The deadline: 30 minutes after the link was issued. | "000049" |
 | `created_at` | `timestamptz` | no | `now()` | none | When the link was last issued. | "000049" |
 | `sent_to` | `text` | yes | none | none | The address the link was mailed to. An empty address is stored as NULL, and a NULL proves nothing when the link is spent. NULL also for every link sent before 000079. A spent link proves an address (used to convert copy entries, see [[copy-recipients]]) only when `sent_to` equals the account's address at the moment of the spend, ignoring case. (src: backend/queries/password_reset.sql:9) (src: backend/internal/domain/passwordreset/service.go#provedAddress) | "000079" |
+| `account_epoch` | `bigint` | no | `0` | none | The account's `users.session_epoch` when the link was issued. The link works only while the account still holds that number. Rows that existed at `000091` were given the account's epoch at upgrade. (Added by `000091_password_reset_epoch`.) | "000091" |
 
 - **Primary key**: `user_id`.
 - **Indexes**: the primary key and `password_reset_tokens_token_hash_key` (unique on `token_hash`, which the lookup uses). No other index.
@@ -339,9 +341,9 @@ One row is the one live forgot-password link of an account. Requesting a new lin
 
 ### password_reset_tokens: lifecycle
 
-- **Issued** by `IssuePasswordResetToken`, which inserts the row or replaces the row of the same account (a new `token_hash`, `expires_at`, `sent_to` and `created_at`). The database computes `expires_at` from `clock_timestamp()` plus the lifetime in seconds. It is written when the reset mail is sent, not when the request arrives, so the outbox never holds a token. No row is written for an unknown address, a disabled or deleted account, a non-administrator while `saml_enabled` is on, an account with no password, or an account whose mail budget is spent. (src: backend/queries/password_reset.sql:1) (src: backend/internal/domain/passwordreset/service.go#Service.Send)
+- **Issued** by `IssuePasswordResetToken`, which inserts the row or replaces the row of the same account (a new `token_hash`, `expires_at`, `sent_to`, `account_epoch` and `created_at`). The database computes `expires_at` from `clock_timestamp()` plus the lifetime in seconds. It is written when the reset mail is sent, not when the request arrives, so the outbox never holds a token. No row is written for an unknown address, a disabled or deleted account, a non-administrator while `saml_enabled` is on, an account with no password, or an account whose mail budget is spent. (src: backend/queries/password_reset.sql:1) (src: backend/internal/domain/passwordreset/service.go#Service.Send)
 - **Checked** by `PasswordResetTokenIsLive` before the password is hashed. The check reads the link only (the hash and the deadline), not the account.
-- **Spent** by `RedeemPasswordResetToken`, which deletes the row in the same statement that changes the password (and clears `must_change_password`), moves the epoch, ends the sessions, and ends the MCP connections. An unexpired link's row is deleted whether or not the account can take the change, so a link for an account that was disabled, deleted or left without a password after the mail went out is spent and does nothing. An expired link matches nothing and is not deleted. (src: backend/queries/password_reset.sql:20) (test: backend/internal/database/passwordresetstore_test.go#TestPasswordReset_ALinkForAnAccountThatCannotTakeItIsSpent)
+- **Spent** by `RedeemPasswordResetToken`, which deletes the row in the same statement that changes the password (and clears `must_change_password`), moves the epoch, ends the sessions, and ends the MCP connections. An unexpired link's row is deleted whether or not the account can take the change, so a link for an account that was disabled, deleted or left without a password after the mail went out, or whose security epoch has moved since (`account_epoch`), is spent and does nothing. An expired link matches nothing and is not deleted. (src: backend/queries/password_reset.sql:20) (test: backend/internal/database/passwordresetstore_test.go#TestPasswordReset_ALinkForAnAccountThatCannotTakeItIsSpent)
 - **Expired rows are not removed.** The migration comment says there is at most one row per account and the next request replaces it. Nothing else sweeps it. (src: backend/internal/database/migrations/000049_password_reset_tokens.up.sql:13)
 - **Lifetime**: 30 minutes (`passwordreset.go#TokenTTL`).
 
