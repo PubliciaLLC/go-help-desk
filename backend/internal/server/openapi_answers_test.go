@@ -25,7 +25,8 @@ func loadSpec(t *testing.T) specDoc {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "api", "openapi.yaml"))
 	require.NoError(t, err)
-	var doc specDoc
+	// Not into a specDoc: yaml gives nested mappings the outer map's type.
+	var doc map[string]any
 	require.NoError(t, yaml.Unmarshal(raw, &doc))
 	return doc
 }
