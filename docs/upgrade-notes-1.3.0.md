@@ -827,6 +827,34 @@ person gets. Make sure users cannot edit it at the provider.
 - **Private CA:** the help desk can only load a URL whose certificate its own trust store accepts.
   Paste the metadata XML, or mount your CA certificate and set `SSL_CERT_FILE`.
 
+### SAML: the assertion must name this help desk as its audience (From 1.2)
+
+1.3.0 updates the SAML library (crewjam/saml 0.5.2). The new version requires two parts in every
+assertion that the version before it accepted an assertion without:
+
+- an `AudienceRestriction` whose `Audience` is this help desk's **Entity ID**,
+  `<BASE_URL>/api/v1/auth/saml/metadata`, shown with a Copy button under Admin → System →
+  Authentication → SAML. (An assertion that names a different audience was already refused.)
+- a `SubjectConfirmation` whose method is `urn:oasis:names:tc:SAML:2.0:cm:bearer`.
+
+**Who is affected.** Only an identity provider that leaves one of them out. Both are part of the
+standard SAML web sign-in profile. The library's own tests accept responses captured from Okta,
+OneLogin and Google. We have not tested other providers one by one, so check a custom or
+hand-configured one.
+
+**Check before upgrading:** look at one SAML response from your provider (a browser SAML tracer
+shows it, unless the assertion is encrypted) for both elements. If the audience is missing, set the
+provider's "Audience", "SP Entity ID" or "Identifier" for this application to the Entity ID above.
+
+**What you see otherwise.** The person returns to the login page (`/login?error=saml_refused`), and
+the server log has a line "SAML sign-in refused" whose reason is
+`assertion Conditions has no AudienceRestriction for ...` or
+`assertion has no bearer SubjectConfirmation`.
+
+**Encrypted assertions.** The key must be encrypted with RSA-OAEP, the method the help desk's SAML
+metadata lists. RSA 1.5 (`xmlenc#rsa-1_5`) is no longer accepted: if your provider lets you choose,
+choose RSA-OAEP.
+
 ### Email addresses ignore case (From 1.2)
 
 `Boss@Example.com` and `boss@example.com` are one address (owner ruling). From this release every address is stored in lower case, the schema refuses any other spelling, and the unique index on `users.email` therefore makes an address unique ignoring case, over every account, deleted ones included. Sign-in, password change and reset, signup, the New user form, an address edit, SAML, OIDC, filing a ticket for someone by `reporter_email` (REST and MCP), copies, `unlock` and `reset-factors` all lower-case what they are given and look it up the same way. An address held by another account in any capitals is `email_taken` (`409` on the forms).
