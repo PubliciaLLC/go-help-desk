@@ -827,6 +827,10 @@ person gets. Make sure users cannot edit it at the provider.
 - **Private CA:** the help desk can only load a URL whose certificate its own trust store accepts.
   Paste the metadata XML, or mount your CA certificate and set `SSL_CERT_FILE`.
 
+### Email signup stops while "Require SAML" is on (From 1.2)
+
+Self-service signup makes an account that has only a password, and "Require SAML for staff and users" refuses a password from anyone but an administrator. An instance that runs both stops taking signups: the sign-in page no longer offers "Create one", and the signup and verification calls answer `403 signup_disabled`. A verification link mailed before the upgrade is not used up: it works if you turn the switch off within its 24 hours. Accounts already created are not changed.
+
 ### Email addresses ignore case (From 1.2)
 
 `Boss@Example.com` and `boss@example.com` are one address (owner ruling). From this release every address is stored in lower case, the schema refuses any other spelling, and the unique index on `users.email` therefore makes an address unique ignoring case, over every account, deleted ones included. Sign-in, password change and reset, signup, the New user form, an address edit, SAML, OIDC, filing a ticket for someone by `reporter_email` (REST and MCP), copies, `unlock` and `reset-factors` all lower-case what they are given and look it up the same way. An address held by another account in any capitals is `email_taken` (`409` on the forms).
