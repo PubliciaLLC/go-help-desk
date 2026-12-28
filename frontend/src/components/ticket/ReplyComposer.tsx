@@ -274,14 +274,26 @@ export function ReplyComposer({ ticketId, isStaffOrAdmin, copyCount = 0, canAtta
             uploads only while ticket_cc_attachments_enabled is on, and the
             page passes canAttach to say so (SF-A). */}
         {canAttach && (
-          <AttachmentUpload
-            files={files}
-            onChange={setFiles}
-            uploadStates={uploadStates}
-            disabled={busy}
-            maxFiles={5}
-            maxBytes={me?.attachment_max_bytes ?? user?.attachment_max_bytes}
-          />
+          <div>
+            {/* Files have no internal flag: the customer sees them on the
+                ticket whatever the note says. The live region is always here,
+                because one that appears with its text is often not announced. */}
+            <div aria-live="polite">
+              {internal && (
+                <p className="mb-2 text-sm text-warning-fg">
+                  Only the note text is internal. Files you attach can be seen by the customer and by anyone copied on this ticket.
+                </p>
+              )}
+            </div>
+            <AttachmentUpload
+              files={files}
+              onChange={setFiles}
+              uploadStates={uploadStates}
+              disabled={busy}
+              maxFiles={5}
+              maxBytes={me?.attachment_max_bytes ?? user?.attachment_max_bytes}
+            />
+          </div>
         )}
 
         {error && <p role="alert" className="text-sm text-danger-fg">{error}</p>}
