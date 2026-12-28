@@ -899,18 +899,21 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Allowed domains must be ASCII, so that they compare reliably. Refused at
-	// save rather than silently inert.
+	// A value that is not a list of strings reads back as no list, which lets
+	// every domain sign in, so it is refused. Entries must be ASCII, so that
+	// they compare reliably. Refused at save rather than silently inert.
 	if raw, ok := body[admin.KeyAllowedEmailDomains]; ok {
 		var domains []string
-		if err := json.Unmarshal(raw, &domains); err == nil {
-			for _, d := range domains {
-				for i := 0; i < len(d); i++ {
-					if d[i] >= 0x80 {
-						Error(w, http.StatusBadRequest, "invalid_allowed_email_domains",
-							allowedDomainRefusal(d))
-						return
-					}
+		if err := unmarshalSetting(raw, admin.KeyAllowedEmailDomains, &domains); err != nil {
+			handleError(w, err)
+			return
+		}
+		for _, d := range domains {
+			for i := 0; i < len(d); i++ {
+				if d[i] >= 0x80 {
+					Error(w, http.StatusBadRequest, "invalid_allowed_email_domains",
+						allowedDomainRefusal(d))
+					return
 				}
 			}
 		}
@@ -1213,9 +1216,10 @@ func (s *Server) ssoSettingsWarning(ctx context.Context, body map[string]json.Ra
 	savesDomains := false
 	if raw, ok := body[admin.KeyAllowedEmailDomains]; ok {
 		var candidate []string
-		if json.Unmarshal(raw, &candidate) == nil {
-			domains, savesDomains = candidate, true
+		if err := unmarshalSetting(raw, admin.KeyAllowedEmailDomains, &candidate); err != nil {
+			return "", err
 		}
+		domains, savesDomains = candidate, true
 	}
 
 	if !touchesSAML(body) && !touchesOIDC {

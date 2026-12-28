@@ -118,7 +118,7 @@ JSON empty string `""`, and it reports the rows affected; a key with no row is i
     - a reputation toggle or key answers `invalid_reputation_config`;
     - `attachment_scan_address` answers `invalid_scanner_address` for a non-empty value that is not `tcp://host:port` or `unix:///path`, and `bad_request` for a null or a non-string;
     - `attachment_allowed_types` answers `invalid_allowed_types` for an entry that is not a leading dot and 1 to 16 lowercase letters or digits, and `bad_request` for a null or a non-array;
-    - `allowed_email_domains` answers `invalid_allowed_email_domains` for an entry with a byte of 0x80 or more, and checks nothing else (a value that is not a list of strings is stored as sent);
+    - `allowed_email_domains` answers `invalid_allowed_email_domains` for an entry with a byte of 0x80 or more, and `bad_request` for a null or a value that is not a list of strings;
     - the two auto-assign keys answer `invalid_auto_assign` for a wrong type, a value that is not a UUID, a group id that names nothing or names an archived group, a user id that names nothing, and (for `auto_assign_user_ids`) a service account or a user who is not staff or an administrator; a JSON `null` for either key is accepted and stored, and a failed lookup is `500`;
     - three more codes refuse a right-typed value in a given state: `site_name_too_long_for_email` (a `site_name` that would push the HTML part of an email over 100 KiB), `email_required` (turning on self sign-up, guest submission or a copy-recipient switch while email is off) and `https_required` (turning on `mcp_connections_enabled` while `BASE_URL` is not usable); see [[settings-keys#Rules]].
 
