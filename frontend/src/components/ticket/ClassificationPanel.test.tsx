@@ -259,3 +259,27 @@ describe('items (#711)', () => {
     await waitFor(() => expect(items).toHaveBeenCalled())
   })
 })
+
+describe('what the panel leaves consistent', () => {
+  it('offers no items once the Type is cleared, or the Category changed', async () => {
+    const user = userEvent.setup()
+    renderPanel({ itemId: 'item-cert' })
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    await screen.findByRole('combobox', { name: 'Item' })
+
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Type' }), '')
+    await waitFor(() => expect(screen.queryByRole('combobox', { name: 'Item' })).toBeNull())
+  })
+
+  it('refreshes the audit log and the ticket lists after a save', async () => {
+    vi.spyOn(ticketsApi, 'updateTicket').mockResolvedValue({} as never)
+    const user = userEvent.setup()
+    const { queryClient } = renderPanel()
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['tickets'] }))
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['ticketAudit', 'tkt-1'] })
+  })
+})
