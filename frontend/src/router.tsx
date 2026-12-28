@@ -1,5 +1,7 @@
 import { createRouter, createRoute, createRootRoute, redirect } from '@tanstack/react-router'
 import { getMe } from '@/api/auth'
+import { apiRefusal } from '@/api/client'
+import { RouteError } from '@/components/RouteError'
 import { getSetupStatus } from '@/api/setup'
 import { getSettings } from '@/api/admin'
 import { needsAfterUpgrade } from '@/lib/afterUpgrade'
@@ -63,7 +65,11 @@ async function requireAuth({ location }: Here) {
     try {
       me = await getMe()
       setUser(me)
-    } catch {
+    } catch (err) {
+      // An answer that refuses the session goes to sign-in. No answer, or a
+      // server fault, says nothing about the session: RouteError says so instead.
+      const { status } = apiRefusal(err)
+      if (status === undefined || status >= 500) throw err
       throw redirect({ to: '/login' })
     }
   }
@@ -518,6 +524,7 @@ export const router = createRouter({
     adminSettingsPrivacyRoute,
     adminAuditRoute,
   ]),
+  defaultErrorComponent: RouteError,
 })
 
 declare module '@tanstack/react-router' {
