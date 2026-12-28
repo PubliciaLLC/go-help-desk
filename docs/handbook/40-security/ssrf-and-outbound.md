@@ -73,8 +73,8 @@ See also [[sso-shared-signin]] for the account-link rule, refusal codes and re-a
 1. `safehttp.Client(timeout)` returns an `http.Client` whose dialer resolves the host
    once, checks every address it resolved to, refuses the connection if any one is
    internal, errors when the lookup fails or the name resolved to no address, and
-   otherwise dials the first resolved address by IP, so the name is not resolved a
-   second time. (src: backend/internal/safehttp/safehttp.go#guard.guardedDial) (test: backend/internal/safehttp/safehttp_ranges_test.go#TestGuardedDial_EveryResolvedAddressIsChecked) (test: backend/internal/safehttp/safehttp_ranges_test.go#TestGuardedDial_DialsTheVettedAddressNotTheName) (test: backend/internal/safehttp/safehttp_ranges_test.go#TestGuardedDial_AnEmptyAnswerIsAnError) (test: backend/internal/safehttp/safehttp_ranges_test.go#TestGuardedDial_RefusesANameThatResolvesToLoopback)
+   otherwise dials the vetted addresses in turn, by IP, until one connects, so the
+   name is not resolved a second time. (src: backend/internal/safehttp/safehttp.go#guard.guardedDial) (test: backend/internal/safehttp/safehttp_ranges_test.go#TestGuardedDial_EveryResolvedAddressIsChecked) (test: backend/internal/safehttp/safehttp_ranges_test.go#TestGuardedDial_DialsTheVettedAddressNotTheName) (test: backend/internal/safehttp/safehttp_ranges_test.go#TestGuardedDial_AnEmptyAnswerIsAnError) (test: backend/internal/safehttp/safehttp_ranges_test.go#TestGuardedDial_RefusesANameThatResolvesToLoopback)
 2. The client follows no redirect (a `3xx` is returned as the response), uses no proxy
    (so `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` are ignored), dials with a 10-second
    timeout, and applies its timeout to the whole request, the TLS handshake and the
@@ -234,25 +234,6 @@ See also [[sso-shared-signin]] for the account-link rule, refusal codes and re-a
 17. The OAuth server for MCP connections fetches no URL that a registrant sends; client
     ID metadata documents are not supported. (src: backend/internal/domain/connection/service.go#Service.Register) (spec: DESIGN.md, section "Threats and what answers each") (spec: DESIGN.md, section "What is supported, and what is not")
 
-> [!question] The package comment at the top of `safehttp.go` says: "Package safehttp
-> makes outbound requests to addresses an operator supplies without handing the caller
-> a way to reach the network the server sits on. Webhook targets, SAML metadata URLs and
-> the OIDC issuer are all fetched by the server from a URL someone typed into an admin
-> form. Without a guard that is a request forgery primitive: the app container can reach
-> the database, the antivirus daemon, the Docker host and cloud metadata endpoints, none
-> of which are reachable from outside. The check lives in the dialer rather than in
-> URL parsing on purpose. Checking the string catches "http://127.0.0.1" and nothing
-> else: a DNS name that resolves to a private address defeats it, so does a redirect to
-> one, and so does a name that resolves differently on the second lookup than the first
-> (DNS rebinding). Vetting the IP at the moment of connection catches all three,
-> because every one of them has to dial eventually." The comment in `fetchIdPMetadata` says: "NOT
-> address-guarded, deliberately: a self-hosted deployment commonly runs its IdP on the
-> same private network, so refusing private addresses here would break a normal
-> topology on upgrade. The exposure is bounded instead by the timeout and by not echoing
-> the fetch error back to the caller — see handleSaveSAMLConfig. Webhook targets ARE
-> guarded, because those are external by definition." The code calls `safehttp.Client`
-> only from the webhook dispatcher (rule 7). (src: backend/internal/safehttp/safehttp.go#Client) (src: backend/internal/domain/auth/saml.go#fetchIdPMetadata) (src: backend/internal/server/notify/webhook.go#NewWebhookDispatcher)
-
 ## Edge cases
 
 1. A name that resolves to a public and a loopback address: refused, because every
@@ -296,7 +277,7 @@ sequenceDiagram
     else lookup failed or none resolved
         C-->>D: error
     else all public
-        C->>T: dial first address by IP (10 s), send
+        C->>T: dial vetted addresses by IP until one connects, send
         T-->>C: response (3xx not followed)
         C-->>D: status
     end
@@ -381,5 +362,4 @@ Not applicable here: webhook delivery results are recorded by the webhook featur
 ## Open questions
 
 - The comment in `checkIP` says the checks miss an IPv4-mapped address unless it is unwrapped; the checks match it and the unwrap never runs (the callout after rule 3).
-- The `safehttp` package comment and the SAML fetch comment disagree on whether SAML and OIDC are fetched through the guard (the callout after rule 17).
 - Rule 7: no test builds the production webhook dispatcher and sees a delivery refused by the guard; the tests inject the client.
