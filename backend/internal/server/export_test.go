@@ -80,17 +80,19 @@ func (failingUserBatchLookup) GetByIDs(context.Context, []uuid.UUID) ([]user.Use
 // FailUserBatchLookupForTest makes the one-query lookup of many accounts fail as
 // a database outage would, in front of the store the harness built.
 func (s *Server) FailUserBatchLookupForTest(real user.Store) {
-	s.users = user.NewService(failingUserBatchLookup{real}, auth.KeyCeiling)
+	s.SetUsersForTest(user.NewService(failingUserBatchLookup{real}, auth.KeyCeiling))
 }
 
 // FailUserLookupForTest makes user lookups fail as a database outage would.
 func (s *Server) FailUserLookupForTest() {
-	s.users = user.NewService(failingUserLookup{}, auth.KeyCeiling)
+	s.SetUsersForTest(user.NewService(failingUserLookup{}, auth.KeyCeiling))
 }
 
 // FailGroupLookupForTest makes group lookups fail as a database outage would,
 // injected for the reason given on FailSAMLSpendForTest.
-func (s *Server) FailGroupLookupForTest() { s.groups = group.NewService(failingGroupLookup{}) }
+func (s *Server) FailGroupLookupForTest() {
+	s.SetGroupsForTest(group.NewService(failingGroupLookup{}))
+}
 
 // failingCategoryLookup makes the single-row category and type reads fail with
 // something other than "no such row" and leaves every other call to the real
@@ -173,7 +175,7 @@ func (failingSpend) SpendSAMLHandover(context.Context, string) (bool, error) {
 // SetUsersForTest swaps the user service the handlers call, so a test can put
 // a store that fails one write in front of the real one. The authentication
 // middleware keeps the lookup it was built with.
-func (s *Server) SetUsersForTest(u *user.Service) { s.users = u }
+func (s *Server) SetUsersForTest(u *user.Service) { s.users, s.ticketLookups.Users = u, u }
 
 // SetPasskeyStoreForTest swaps the credential store the handlers call, so a test
 // can put a second factor on the account between a handler's guard and its write.
@@ -286,7 +288,7 @@ func (s *Server) SetSAMLMetadataClientForTest(c *http.Client) { s.samlMetadataCl
 
 // SetAdminServiceForTest swaps the settings service, so a test can make the
 // settings reads fail as a database hiccup would.
-func (s *Server) SetAdminServiceForTest(a *admin.Service) { s.adminSvc = a }
+func (s *Server) SetAdminServiceForTest(a *admin.Service) { s.adminSvc, s.ticketLookups.Admin = a, a }
 
 // ReloadSAMLForTest runs the reload startup and the settings PATCH use.
 func (s *Server) ReloadSAMLForTest(ctx context.Context) error {
