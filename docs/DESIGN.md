@@ -11744,7 +11744,10 @@ on the existing webhook feature instead of as plugins.
   deleted after thirty days. One row per channel means a failing channel is
   retried alone and the others are not sent twice; a channel that cannot carry an
   event type (webhooks never receive `guest.link_resent`) gets no row. A send
-  that panics fails its row. A failed send's error is kept in `last_error` and
+  that panics fails its row. A relay that answers `RCPT` with 5.1.1 or 5.1.10 (no
+  such mailbox) makes a permanent error: the row is failed at once. Other 5xx
+  answers are retried, because a relay's own misconfiguration gives them too.
+  A failed send's error is kept in `last_error` and
   the log with email addresses replaced by `[address]` (#350): a mail server's
   rejection usually names the recipient, and the SMTP status code is what an
   operator needs. The match is loose on purpose, so anything shaped like an
@@ -11984,7 +11987,8 @@ What happens to a change, step by step:
      at send time.
 5. **Settling.** A successful send deletes the row. A failure is retried after
    30 seconds, doubling to at most an hour, eight attempts in all. A permanent
-   error, or the eighth failure, marks the row failed. Failed rows are kept for
+   error (a template that will not render, or a mailbox the relay says does not
+   exist), or the eighth failure, marks the row failed. Failed rows are kept for
    30 days.
 
 **How does a reader know it has not already handled a row?** The readers do not
