@@ -44,6 +44,7 @@ An install whose `BASE_URL` is not what people type in the address bar is **lock
 #### What an existing install or script sees (From 1.2 unless marked)
 
 - **First, the address.** See above.
+- **(Beta only.) A passkey sign-in lasts the full seven days.** In the betas, a sign-in finished with a passkey ended after 5 minutes (15 when it was finished by registering the first one).
 - **A JSON body without `Content-Type: application/json` is `415 unsupported_media_type`.** `curl -d` sends `application/x-www-form-urlencoded`; add `-H 'Content-Type: application/json'`. The web app always sends it.
 - **An unknown or misspelt field is `400 unknown_field`** naming it, nested objects included; before it was ignored. Anything after the first JSON value is `400`. A value of the wrong type is `400` naming the field.
 - A bad `limit` or `offset` on `GET /tickets` and `GET /admin/audit` is `400 invalid_limit` or `invalid_offset` (not a whole number, `limit` below 1, `offset` below 0), not the first page. A `limit` above the maximum is still clamped.
