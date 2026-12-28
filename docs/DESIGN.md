@@ -11595,6 +11595,8 @@ on the existing webhook feature instead of as plugins.
   `409 webhook_disabled` for a disabled hook,
   `409 webhook_paused` for a paused one (its API key is no longer active; it
   needs re-approving, and enabling does not help),
+  `409 webhook_secret_unreadable` for one paused because its signing secret
+  cannot be read (it needs a new secret; re-approving does not help),
   `409 webhook_not_subscribed` when the hook no longer lists that event (for
   `ticket.followed` and `ticket.unfollowed`, when it no longer lists it **by
   name**: `*` does not cover them), and
