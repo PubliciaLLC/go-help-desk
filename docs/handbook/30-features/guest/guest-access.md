@@ -386,7 +386,7 @@ mailed a link: see [[ticket-submission-by-role]] (src: backend/internal/mcp/serv
   then `history.replaceState(null, '', '/g')` removes it from the address bar and history. Shows
   the thread, each reply labelled by its `side` (`guestReplyLabel`); a reply box on an open ticket
   and the text "You have sent a lot of replies in the last hour. Please wait a while and try again."
-  on a `429`; on a Closed ticket, no reply box and a "Create follow-up" button unless `has_follow_up`;
+  on a `429`; on a Closed ticket, no reply box and, for a guest's own link, a "Create follow-up" button unless `has_follow_up`;
   "Add files" when the link may attach (a guest's own link follows `guest_attachments_enabled`, a copy's
   link `ticket_cc_attachments_enabled`, and the page waits for the copy list before it decides), sending
   each file in turn, offering at most what the per-ticket cap and the hourly figure allow. A copy's own
@@ -400,7 +400,7 @@ mailed a link: see [[ticket-submission-by-role]] (src: backend/internal/mcp/serv
 - `frontend/src/api/guest.ts`: a separate axios instance at `/api/v1/guest` that does not set
   `withCredentials` and never redirects to login. On the same origin the browser still attaches a
   session cookie it holds; the server reads it (rule 14), but no guest handler uses the actor it
-  sets. Maps every read failure to `GuestLinkInvalid`. It has calls for the copy list and "Remove me"
+  sets. Maps a `401` or `404` on the ticket read to `GuestLinkInvalid`. It has calls for the copy list and "Remove me"
   and none for the add. (src: frontend/src/api/guest.ts#getGuestTicket) (src: frontend/src/api/guest.ts#resendGuestLink) (src: frontend/src/api/guest.ts#listGuestCCs)
 - `frontend/src/pages/admin/settings/GuestAccessSettingsPage.tsx` at `/admin/settings/guest-access`:
   the three-position radio group (Off, Copy recipients only, Guest submission), the switch "Guests may
@@ -409,7 +409,9 @@ mailed a link: see [[ticket-submission-by-role]] (src: backend/internal/mcp/serv
   switch under System, General, Tickets. (src: frontend/src/pages/admin/settings/GuestAccessSettingsPage.tsx#GuestAccessSettingsPage)
 - Routes: (src: frontend/src/router.tsx#guestViewRoute) (src: frontend/src/router.tsx#guestTrackRoute) (src: frontend/src/router.tsx#submitRoute). Code map: [[fe-pages]].
 
-The page text of `/track` says "If those details match an open ticket, we have emailed a new link to that address." and "Any link you were sent before this one has stopped working." The code matches a Closed ticket too, and on a Closed ticket the new link is added and older links keep working (rule 26 and rule 59).
+The page text of `/track` says "If those details match a ticket, we have emailed a new link to that address." and "Use the newest link you have; an older one may no longer work." The code matches a Closed ticket too, and on a Closed ticket the new link is added and older links keep working (rule 26 and rule 59).
+
+When the ticket cannot be read for any reason other than a refusal, `/g` says "We could not open that ticket", that the link has not necessarily stopped working, and offers "Try again" but no new link. A failed refresh keeps the ticket and any reply being typed, with a line saying it may be out of date.
 
 ![Guest request form with name, email, optional phone, subject, rich-text description and category](../../assets/screenshots/28-guest-submit.png)
 

@@ -42,11 +42,11 @@ export function GuestTrackPage() {
             {sent ? (
               <div className="space-y-3 text-sm text-fg-soft">
                 <p>
-                  If those details match an open ticket, we have emailed a new
-                  link to that address.
+                  If those details match a ticket, we have emailed a new link to
+                  that address.
                 </p>
                 <p className="text-fg-faint">
-                  Any link you were sent before this one has stopped working.
+                  Use the newest link you have; an older one may no longer work.
                 </p>
               </div>
             ) : (
