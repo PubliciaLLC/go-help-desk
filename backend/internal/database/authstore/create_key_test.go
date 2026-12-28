@@ -82,6 +82,26 @@ func TestCreateAPIKey_CapAt25(t *testing.T) {
 	require.ErrorIs(t, as.CreateAPIKey(ctx, newKey(owner.ID), user.RoleStaff), auth.ErrTooManyKeys)
 }
 
+// An expired key still counts until it is revoked: the row is still there, and
+// so is the list an administrator has to read.
+func TestCreateAPIKey_ExpiredKeysCount(t *testing.T) {
+	db, closeDB := testutil.NewDB(t)
+	defer closeDB()
+	q, _, rollback := testutil.TxQueriesTx(t, db)
+	defer rollback()
+	ctx := context.Background()
+	as, us := authstore.New(q), userstore.New(q)
+	owner := seed(t, us, user.RoleStaff)
+
+	yesterday := time.Now().UTC().Add(-24 * time.Hour)
+	for i := 0; i < auth.MaxKeysPerAccount; i++ {
+		k := newKey(owner.ID)
+		k.ExpiresAt = &yesterday
+		require.NoError(t, as.CreateAPIKey(ctx, k, user.RoleStaff), "key %d", i+1)
+	}
+	require.ErrorIs(t, as.CreateAPIKey(ctx, newKey(owner.ID), user.RoleStaff), auth.ErrTooManyKeys)
+}
+
 // The cap in the SQL, the constant and the message are one number.
 func TestCreateAPIKey_CapIsOneNumberInThreePlaces(t *testing.T) {
 	sqlText, err := os.ReadFile("../../../queries/auth.sql")
