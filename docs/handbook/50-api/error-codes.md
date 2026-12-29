@@ -304,7 +304,7 @@ The table lists every envelope code: the status or statuses it is written under,
 | `webhook_filter_unverifiable` | `409` | the ticket no longer exists, so the filter can't be checked | (src: backend/internal/server/handler_admin_webhook_history.go#Server.handleRedeliverWebhook) |
 | `webhook_not_subscribed` | `409` | this webhook is no longer subscribed to that event; add it to the webhook's events to redeliver | (src: backend/internal/server/handler_admin_webhook_history.go#Server.handleRedeliverWebhook) |
 | `webhook_paused` | `409` | this webhook is paused because its API key is no longer active; re-approve it to redeliver | (src: backend/internal/server/handler_admin_webhook_history.go#Server.handleRedeliverWebhook) |
-| `webhook_secret_unreadable` | `409` | this webhook's signing secret cannot be read: set a new signing secret, or an empty one to send unsigned | (src: backend/internal/server/handler_admin_credentials.go#Server.handleUpdateWebhook) |
+| `webhook_secret_unreadable` | `409` | this webhook's signing secret cannot be read: set a new signing secret, or an empty one to send unsigned. On redelivery: this webhook's signing secret cannot be read; set a new signing secret to redeliver | (src: backend/internal/server/handler_admin_credentials.go#Server.handleUpdateWebhook) (src: backend/internal/server/handler_admin_webhook_history.go#Server.handleRedeliverWebhook) |
 
 #### OAuth-shape codes
 

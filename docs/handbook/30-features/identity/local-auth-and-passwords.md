@@ -29,7 +29,7 @@ design_sections:
   - Rate limits (#621)
   - Fresh proof for actions that make credentials (C-02)
   - First-run setup and signup links (C-16, C-17)
-migrations: ["000001", "000044", "000045", "000049", "000063", "000076", "000079", "000090"]
+migrations: ["000001", "000044", "000045", "000049", "000063", "000076", "000079", "000090", "000091"]
 openapi_tags: ["Authentication", "Account", "Setup"]
 aliases: [local login, passwords, forgot password, change password, first admin]
 ---
@@ -80,7 +80,7 @@ See also [[sso-shared-signin]] for the account-link rule, refusal codes and re-a
 | Table | What this chapter reads or writes | Data note |
 |---|---|---|
 | `users` | reads `email`, `disabled`, `deleted_at`, `service_account`, `role`, `password_hash`, `must_change_password`, `session_epoch`; writes the hash (sign-in rehash, change, reset, unlock), `must_change_password`, `session_epoch` | [[data-identity-and-sessions#users]] |
-| `password_reset_tokens` | one row per account (`user_id` is the key); writes `token_hash` (SHA-256), `expires_at` and `sent_to` (the address the mail went to, from migration `000079`) when the mail is sent (rule 23), not when the request is queued; deletes the row when the link is spent | [[data-identity-and-sessions#password_reset_tokens]] |
+| `password_reset_tokens` | one row per account (`user_id` is the key); writes `token_hash` (SHA-256), `expires_at`, `sent_to` (the address the mail went to, from migration `000079`) and `account_epoch` (the security epoch at that moment, from `000091`) when the mail is sent (rule 23), not when the request is queued; deletes the row when the link is spent | [[data-identity-and-sessions#password_reset_tokens]] |
 | `sessions` | deletes every row of the account when a password is reset or changed; inserts the new session | [[data-identity-and-sessions#sessions]] |
 | `oauth_grants`, `oauth_authorization_requests` | deleted when a reset or a change asks to disconnect apps | [[data-mcp-connections]] |
 | `rate_limit_counters` | the sign-in and reset counters (`auth:` prefix) | [[data-instance-and-misc]] |
@@ -198,7 +198,11 @@ See also [[sso-shared-signin]] for the account-link rule, refusal codes and re-a
     not disabled, not a service account and has a non-empty hash. The link is deleted either way. Then
     `Store.Redeem` sweeps the connections the statement could not see. Then it writes the
     `connections_revoked` entry (rule 27) when the statement and the sweep together removed any. A link
-    that does not work (no row back) answers `422 token_invalid`. (src: backend/internal/server/handler_password_reset.go#Server.handleResetPassword) (src: backend/internal/domain/passwordreset/service.go#Service.Reset) (src: backend/internal/database/passwordresetstore/passwordresetstore.go#Store.Redeem) (src: backend/queries/password_reset.sql:47) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_ARefusedPasswordLeavesTheLinkWorking) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_AWrongTokenForARealAccountChangesNothing) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_EndsEverySessionTheAccountHolds)
+    that does not work (no row back) answers `422 token_invalid`. That includes a link mailed before the
+    account's `session_epoch` last moved (a password set or changed, sign out everywhere, and anything
+    else that adds one to it): the statement also requires `session_epoch` to equal the link's
+    `account_epoch`, and the link is spent all the same. A change of address moves no epoch.
+    (src: backend/internal/server/handler_password_reset.go#Server.handleResetPassword) (src: backend/internal/domain/passwordreset/service.go#Service.Reset) (src: backend/internal/database/passwordresetstore/passwordresetstore.go#Store.Redeem) (src: backend/queries/password_reset.sql:47) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_ARefusedPasswordLeavesTheLinkWorking) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_AWrongTokenForARealAccountChangesNothing) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_EndsEverySessionTheAccountHolds)
 26. A reset answers `204` with no cookie. The person signs in again, with the new password and any
     second factor. After a successful reset the handler converts the copy-recipient rows that the
     proven address holds into accounts (`convertCopies`, see [[copy-recipients]]) (test: backend/internal/server/handler_proof_conversion_test.go#TestResetPassword_ConvertsCopyAtCompletion). The proven address is

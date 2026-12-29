@@ -296,8 +296,8 @@ The cells come from the capability table rows `PublicSite`, `AdminSettingsRead` 
 fields `guest_submission_enabled`, `guest_attachments_enabled`, `guest_cc_enabled`,
 `ticket_cc_enabled`, `ticket_cc_max_per_ticket`, `ticket_cc_attachments_enabled`,
 `guests_show_types` and `guests_show_items`, plus `guest_attachment_max_bytes`,
-`guest_attachment_max_per_ticket` and `guest_attachment_uploads_per_hour` while guest uploads or
-copy uploads are on; those are described in [[guest-access]] and [[copy-recipients]]. The icon adds
+`guest_attachment_max_per_ticket`, `guest_attachment_uploads_per_hour` and
+`attachment_allowed_types` while guest uploads or copy uploads are on; those are described in [[guest-access]] and [[copy-recipients]]. The icon adds
 nothing to it (src: backend/internal/server/server.go#Server.handleGetSiteConfig).
 
 Error codes these routes answer, from the handlers read: `invalid_form`, `missing_field`,

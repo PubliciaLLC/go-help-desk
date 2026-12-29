@@ -44,6 +44,7 @@ An install whose `BASE_URL` is not what people type in the address bar is **lock
 #### What an existing install or script sees (From 1.2 unless marked)
 
 - **First, the address.** See above.
+- **(Beta only.) A passkey sign-in lasts the full seven days.** In the betas, a sign-in finished with a passkey ended after 5 minutes (15 when it was finished by registering the first one).
 - **A JSON body without `Content-Type: application/json` is `415 unsupported_media_type`.** `curl -d` sends `application/x-www-form-urlencoded`; add `-H 'Content-Type: application/json'`. The web app always sends it.
 - **An unknown or misspelt field is `400 unknown_field`** naming it, nested objects included; before it was ignored. Anything after the first JSON value is `400`. A value of the wrong type is `400` naming the field.
 - A bad `limit` or `offset` on `GET /tickets` and `GET /admin/audit` is `400 invalid_limit` or `invalid_offset` (not a whole number, `limit` below 1, `offset` below 0), not the first page. A `limit` above the maximum is still clamped.
@@ -299,7 +300,7 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - An empty body is `400 bad_request` ("a JSON body is required") except on three routes that read it as `{}`: `PATCH /tickets/{id}`, `POST /tickets/{id}/resolve` and `POST /guest/resend`. Duplicate keys are not detected (the last wins), and keys match declared fields without regard to case; the settings and custom-field-values maps keep their keys exact.
 - **Not done, deliberately:** no `ETag`/`If-Match` on `PATCH`. The idempotency key on creates is done for ticket create and reply: see *Safe retries*, below.
 
-#### Migrations in this release (000072 to 000090)
+#### Migrations in this release (000072 to 000091)
 
 - **000072 `api_keys_owner_cleanup`**: deletes keys of deleted, disabled and requester owners and writes the audit rows (above). **Irreversible**; the `down` does nothing.
 - **000073 `pending_registration_token_hash`**: signup links are hashed. The up adds `token_hash` and relaxes the old `token` column. **The down deletes every pending signup made since the upgrade** (the old column cannot hold them), so those people sign up again; accounts already verified are not affected. **Stop every 1.2 replica before migrating:** a 1.2 process cannot read a pending signup written by 1.3.0 (its `token` is NULL) and its links do not open 1.3.0 rows.
@@ -329,8 +330,9 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - **000088 `webhook_message_layouts`**: adds `webhook_configs.message_layouts` (`jsonb`, default `{}`, CHECK that it is an object). A constant default, so no row is rewritten and every hook keeps sending its default messages. The down drops the column, so the layouts are lost and every hook sends its default messages (*Webhooks: choose what each Slack, Teams or Discord message says*).
 - **000089 `admin_domain_exemption`**: adds `users.domain_exempt` (`boolean`, default `false`, with a CHECK that only an administrator can hold it) and sets it for **every administrator that exists when it runs**, disabled and deleted rows included, so an upgrade keeps single sign-on working for an administrator whose address is off `allowed_email_domains` (see *Administrators that exist when you upgrade are exempt from the allowed-domain list*, below). A new install migrates with no people, so its first administrator, and every administrator created or promoted later, is not exempt. A constant default, so no table rewrite. The down drops the constraint and the column: every choice is lost and the list applies to every administrator again.
 - **000090 `email_lower_case`**: lower-cases every address in `users.email` and adds the CHECK `users_email_lower` (`email = lower(email)`), so the existing unique index makes an address unique ignoring case. **It refuses to run while two live accounts hold one address in different capitals**, before anything is changed (see *Email addresses ignore case*, below). It also retires **deleted** twins, with an audit entry each. The up locks `users` briefly while the check is added. The down drops the check only.
+- **000091 `password_reset_epoch`**: adds `password_reset_tokens.account_epoch`. A reset link now also stops working once the account's password is set or changed, or it is signed out everywhere, after the link was mailed. Links already mailed at upgrade stay good for their 30 minutes. The down drops the column.
 
-**The newest migration in 1.3.0 is 000090** (the startup log says `database migrated from 21 to 90`). 000086 is intentionally unused: the webhook message layouts migration was first numbered 000086 and was renumbered to 000088 when the idempotency keys migration took 000087 first (as 000048 is absent for the same kind of reason). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
+**The newest migration in 1.3.0 is 000091** (the startup log says `database migrated from 21 to 91`). 000086 is intentionally unused: the webhook message layouts migration was first numbered 000086 and was renumbered to 000088 when the idempotency keys migration took 000087 first (as 000048 is absent for the same kind of reason). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
 
 ### One set of rules for the web, the API and MCP
 
@@ -2063,8 +2065,8 @@ The server now says what it did to the schema, at startup, before it opens the p
 
 and one after:
 
-- `database migrated from 21 to 90`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
-- `database schema at 90, no migrations needed`: an ordinary restart.
+- `database migrated from 21 to 91`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
+- `database schema at 91, no migrations needed`: an ordinary restart.
 
 Both carry `from` and `to` fields as well. Use the last one to check that an upgrade ran before you look anywhere else. Migrations still run on their own, before the server accepts traffic, and a failed one still stops the start with `running migrations: ...`.
 
@@ -2118,6 +2120,8 @@ The ones these notes describe: 000038 (webhook ticket filter column), 000039 (re
 **Migration 000082 `cti_levels_on_upgrade`** stores the three #711 switches as on for an upgraded install; its down does nothing.
 
 **Migration 000087 `idempotency_keys`** adds the table of Idempotency-Keys (*Safe retries*). The down drops it: the keys are forgotten, so a client that retries a request sent before the downgrade gets a second ticket or reply, as under 1.2.0, which has no keys.
+
+**Migration 000091 `password_reset_epoch`** drops `password_reset_tokens.account_epoch`: a link mailed before a recovery works again for the rest of its 30 minutes.
 
 **Migration 000090 `email_lower_case`** drops the check `users_email_lower` and nothing else: addresses stay lower case, retired deleted twins stay retired, and the original spellings are lost (restore the backup to get them). See *Email addresses ignore case*.
 
@@ -2175,6 +2179,7 @@ Each `down` migration undoes its `up`. These are dropped or deleted, and cannot 
 - **Audit provenance** (000075): `audit_log.via`, `credential_kind` and `credential_id`, their three constraints and `audit_log_credential_idx` are dropped. **Every entry's door and credential is lost for good**, those written under 1.3.0 included: the Audit Log shows no "via" chip and no Door filter result, and re-upgrading does not bring them back (the entries carry nothing to rebuild them from). The entries themselves, their actors and their diffs stay.
 - **MCP connections** (000076): `oauth_public_clients`, `oauth_grants`, `oauth_authorization_requests` and `oauth_tokens` are dropped, and so are `users.session_epoch` and `sessions.account_epoch`. Before the columns go, every session whose epoch is not its account's is deleted: those are sessions a recovery ended (a password or MFA reset, a disable, sign out everywhere) that only the epoch kept dead, and 1.2.0, which has no epoch, would load them again. **Every connection ends** (each assistant answers `401` and must be connected again from its app, after you upgrade again), every app that registered itself is forgotten, and every pending approval is lost. The two settings rows stay, and 1.2.0 never reads them. Audit entries about connections stay in `audit_log`.
 - **Group archive state** (000081): `groups.active` is dropped, so every archived group is active again and can be given tickets and routed to, and the database again sets a group to empty on a ticket when the group is deleted (`ON DELETE SET NULL`). Group audit entries stay in `audit_log`.
+- **Reset link epoch** (000091): `password_reset_tokens.account_epoch` is dropped; the table itself goes with 000049.
 - **Email addresses** (000090): the rule `users_email_lower` is dropped. Every address stays lower case (1.2.0 lower-cases every input, so it expects lower-case rows), the deleted accounts the migration retired stay retired, and the original capitals are not recoverable except from the pre-upgrade backup.
 - **Domain exemptions** (000089): `users.domain_exempt` is dropped, so the allowed-domain list applies to every administrator again, and 1.2.0 has no exemption to keep one off it. An administrator who signs in only through single sign-on with an address off a non-empty list is refused; `server unlock <email>` or clearing the list is the way back.
 - **Idempotency keys** (000087): the table `idempotency_keys` is dropped, so every key is forgotten. Nothing else is stored in it, and 1.2.0 has no keys; after you upgrade again clients start with none.

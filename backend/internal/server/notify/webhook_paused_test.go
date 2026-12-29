@@ -105,3 +105,24 @@ func TestRedeliver_PausedAndDisabledAreToldApart(t *testing.T) {
 	require.ErrorIs(t, err, ErrWebhookDisabled)
 	require.NotErrorIs(t, err, ErrWebhookPaused)
 }
+
+// Re-approving does not lift a pause caused by an unreadable signing secret, so
+// that pause has its own error. It still matches ErrWebhookPaused.
+func TestRedeliver_UnreadableSecretIsToldApart(t *testing.T) {
+	rc := newReceiver(t, 200)
+	hook := hookFor(rc.srv.URL)
+	rig := newQueueRig(t, rc.srv.Client(), hook)
+	require.NoError(t, rig.front.Dispatch(context.Background(), fixtureReplyEvent(false)))
+	rig.drain(t)
+	delivery := rig.hooks.last().DeliveryID
+
+	rig.hooks.mu.Lock()
+	h := rig.hooks.hooks[hook.ID]
+	h.Paused, h.SecretUnreadable = true, true
+	rig.hooks.hooks[hook.ID] = h
+	rig.hooks.mu.Unlock()
+
+	err := rig.disp.Redeliver(context.Background(), hook.ID, delivery)
+	require.ErrorIs(t, err, ErrWebhookSecretUnreadable)
+	require.ErrorIs(t, err, ErrWebhookPaused)
+}

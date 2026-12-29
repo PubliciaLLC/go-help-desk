@@ -620,6 +620,15 @@ func (m *memSettings) Set(_ context.Context, key string, value []byte) error {
 	return nil
 }
 
+func (m *memSettings) SetMany(_ context.Context, values map[string][]byte) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for k, v := range values {
+		m.data[k] = v
+	}
+	return nil
+}
+
 func (m *memSettings) List(_ context.Context) (map[string][]byte, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

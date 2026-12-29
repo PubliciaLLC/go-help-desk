@@ -147,7 +147,8 @@ export function DashboardPage() {
         )}
 
         <div className="flex gap-4">
-          <Link to="/tickets" search={{ status: undefined, reporter: undefined }}>
+          {/* Without a view the list opens on Assigned to Me, which is not all. */}
+          <Link to="/tickets" search={requester ? {} : { view: 'search' }}>
             <Button variant="outline">View all tickets</Button>
           </Link>
         </div>

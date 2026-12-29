@@ -766,7 +766,10 @@ function PlacesSection({ def, autoFocusAdd }: { def: FieldDef; autoFocusAdd: boo
             </p>
           )}
           {places.some((p) => p.scope_type === 'item' && p.visible_on_new) && (
-            <p className="text-sm text-fg-muted">Requesters don't pick items, so only staff will see this.</p>
+            <p className="text-sm text-fg-muted">
+              Requesters see this field only while Show Items to registered users is on (System, General, Tickets). For
+              internal data, set Who sees it to Staff only.
+            </p>
           )}
         </>
       )}

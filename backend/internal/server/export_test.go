@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -295,12 +296,12 @@ func (s *Server) ReloadSAMLForTest(ctx context.Context) error {
 	return s.reloadSAML(ctx, samlLoadSaved)
 }
 
-// SaveAuditMaskForTest is the mask setting's save and audit entry, which the
+// SaveAuditMaskForTest is the settings save for the mask setting alone, which the
 // handler runs on the request's context, so a test can hand it one that is
 // already cancelled: the router would never let such a request reach the
 // handler to begin with.
 func (s *Server) SaveAuditMaskForTest(ctx context.Context, actor uuid.UUID, raw []byte, before string) error {
-	return s.saveAuditMask(ctx, actor, raw, before)
+	return s.saveSettings(ctx, actor, map[string]json.RawMessage{admin.KeyAuditMaskRequesterNames: raw}, before)
 }
 
 // RefuseSuspectedCloneForTest runs the clone refusal on a request whose
