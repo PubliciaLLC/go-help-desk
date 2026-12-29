@@ -12,7 +12,7 @@ export function QueryError({ query, what }: {
   return (
     <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-danger-fg">
       <span className="wrap-anywhere">Could not load {what}. {extractError(query.error)}</span>
-      <Button size="sm" variant="outline" disabled={query.isFetching} onClick={() => query.refetch()}>Try again</Button>
+      <Button type="button" size="sm" variant="outline" disabled={query.isFetching} onClick={() => query.refetch()}>Try again</Button>
     </div>
   )
 }
