@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { TextLimit } from '@/components/TextLimit'
+import { QueryError } from '@/components/QueryError'
 import { CtiDescription } from '@/components/ticket/CtiDescription'
 import { isOverLimit } from '@/lib/textLimit'
 import { MarkdownEditor } from '@/components/editor/MarkdownEditor'
@@ -101,10 +102,11 @@ export function GuestTicketPage() {
   const [loading, setLoading] = useState(false)
   const [success, setSuccess] = useState<SuccessInfo | null>(null)
 
-  const { data: categories = [] } = useQuery({
+  const categoriesQuery = useQuery({
     queryKey: ['public-categories'],
     queryFn: listPublicCategories,
   })
+  const categories = categoriesQuery.data ?? []
 
   // Which levels below the category this instance shows a guest (#711): the
   // Type while guests_show_types, the Item under it while guests_show_items. Off,
@@ -348,6 +350,7 @@ export function GuestTicketPage() {
                         <option key={c.id} value={c.id}>{c.name}</option>
                       ))}
                     </Select>
+                    <QueryError query={categoriesQuery} what="the categories" />
                   </div>
 
                   {showTypes && (

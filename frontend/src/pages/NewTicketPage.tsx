@@ -20,6 +20,7 @@ import { Layout } from '@/components/Layout'
 import { AttachmentUpload, type UploadState } from '@/components/AttachmentUpload'
 import { uploadKey } from '@/lib/uploadKey'
 import { RequesterPicker } from '@/components/ticket/RequesterPicker'
+import { QueryError } from '@/components/QueryError'
 import { CtiDescription } from '@/components/ticket/CtiDescription'
 import { CCChips } from '@/components/ticket/CCChips'
 import { ME, reporterFields, type Requester } from '@/components/ticket/requester'
@@ -153,10 +154,11 @@ export function NewTicketPage() {
   // the query failed, `categories` fell back to [] and the picker was empty.
   // A category is required, so a staff member could not file a ticket at
   // all, and the same 403 emptied the type and item pickers behind it.
-  const { data: categories = [] } = useQuery({
+  const categoriesQuery = useQuery({
     queryKey: ['public-categories'],
     queryFn: listPublicCategories,
   })
+  const categories = categoriesQuery.data ?? []
 
   const { data: types = [] } = useQuery({
     queryKey: ['public-types', categoryId],
@@ -375,6 +377,7 @@ export function NewTicketPage() {
                         <option key={c.id} value={c.id} disabled={!c.active}>{optionLabel(c)}</option>
                       ))}
                     </Select>
+                    <QueryError query={categoriesQuery} what="the categories" />
                   </div>
 
                   <div className="space-y-1">
