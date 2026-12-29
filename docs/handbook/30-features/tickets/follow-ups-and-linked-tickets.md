@@ -126,7 +126,7 @@ The `ticket_links` table, with its unique key and its foreign keys, is described
 35. A link is directional. The key is `(source_ticket_id, target_ticket_id, link_type)`, so the same two tickets may hold a link in each direction with the same type. The application does not refuse the reverse pair. No test pins this. (src: backend/queries/tickets.sql:251) (src: backend/internal/database/migrations/000001_init.up.sql:150)
 36. A second identical link (same source, target and type) is refused with `ErrLinkAlreadyExists`, which is a 409 `link_already_exists`. (src: backend/internal/database/ticketstore/ticketstore.go#Store.CreateLink) (test: backend/internal/domain/ticket/service_link_test.go#TestAddLink_DuplicateLink) (test: backend/internal/server/handler_ticket_access_test.go#TestAddLink_ReturnsDuplicateLinkWith409)
 37. Removing a link deletes the one row named by source, target and type. The reverse row, if there is one, stays. A removal that matches no row succeeds and raises no event. (src: backend/queries/tickets.sql:257) (src: backend/internal/domain/ticket/service.go#Service.RemoveLink)
-38. A link may point at a Closed ticket, and staff may add one. The link service does not check the status of either end. No test pins this. (src: backend/internal/domain/ticket/service.go#Service.AddLink)
+38. A link may point at a Closed ticket, and staff may add one. The link service does not check the status of either end. (src: backend/internal/domain/ticket/service.go#Service.AddLink) (test: backend/internal/domain/ticket/closed_terminal_test.go#TestAddLink_ARequesterCannotLinkAndStaffMayLinkAClosedTicket)
 39. `GET /tickets/{id}/links` and the links on a ticket page are shaped by the viewer. A requester gets none. Staff in scope get only the links whose other end they may open. Administrators and staff with scope enforcement off get all of them. (src: backend/internal/domain/ticket/requester_view.go#LinksFor) (test: backend/internal/domain/ticket/viewer_shapes_test.go#TestLinksFor_NotStaffGetsNone) (test: backend/internal/server/handler_ticket_view_door_test.go#TestTicketView_DoorShapesForTheViewer_ScopedLinks)
 40. The MCP `get_ticket` tool sends a requester no `links`. (test: backend/internal/server/mcp_ticket_views_test.go#TestMCP_GetTicket_RequesterHasNoLinks)
 41. A link is added or removed under a row lock on both tickets, taken in id order. A link write and a duplicate resolve on the same pair take their locks in the same order. (src: backend/internal/domain/ticket/service.go#lockLinkPair) (test: backend/internal/database/add_link_deadlock_test.go#TestAddLink_RacesResolveAsDuplicateWithoutDeadlocking)
@@ -215,7 +215,7 @@ with no MCP tool. (src: backend/internal/domain/capability/caps.go#TicketLinksWr
 
 - `frontend/src/components/ticket/LinkedTicketsPanel.tsx`: the Linked tickets panel on the staff ticket page. Shown to staff and administrators only.
 - `frontend/src/pages/TicketDetailPage.tsx`: the follow-up button. Staff keep it on a Closed ticket. For a requester it is hidden once the ticket has a follow-up (DESIGN.md, section "Closed is terminal and read-only"; the component is not read for this note).
-- `frontend/src/pages/GuestTicketViewPage.tsx`: the guest page. It says a follow-up exists when `has_follow_up` is true, and shows no link to it (rule 29; the component is not read for this note).
+- `frontend/src/pages/GuestTicketViewPage.tsx`: the guest page. It says a follow-up exists when `has_follow_up` is true, and shows no link to it (rule 29).
 
 ## Configuration
 
@@ -279,4 +279,3 @@ does not change follow-up (rule 25).
 
 > [!question] Adding and removing links writes no audit entry. The change is in the event stream only. Is that intended, given that status and assignment changes are audited? (src: backend/internal/domain/ticket/service.go#Service.AddLink)
 
-</content>

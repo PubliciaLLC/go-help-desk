@@ -13,8 +13,8 @@ import (
 
 // ── Admin tag handlers ────────────────────────────────────────────────────────
 
-// handleAdminCreateTag creates a new tag by name (lowercased). Returns 409 if
-// a tag with that name already exists (active or deleted).
+// handleAdminCreateTag creates a tag by name (lowercased). An existing active
+// name answers 201 with that tag; a deactivated one is 409 tag_deleted.
 func (s *Server) handleAdminCreateTag(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name string `json:"name"`
