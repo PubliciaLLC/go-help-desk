@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { AxiosError, type InternalAxiosRequestConfig } from 'axios'
-import { api, rotationCount } from './client'
+import { api, extractError, rotationCount } from './client'
 import { reauth } from '@/lib/reauth'
 import {
   addPasskey,
@@ -136,6 +136,19 @@ describe('registering a passkey', () => {
     await addPasskey('Key')
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     expect((post.mock.calls[1][1] as any).response.transports).toEqual([])
+  })
+})
+
+describe('an authenticator that is already registered', () => {
+  it('says so in words, not the browser error', async () => {
+    create.mockRejectedValue(new DOMException('The authenticator was previously registered.', 'InvalidStateError'))
+    vi.spyOn(api, 'post').mockResolvedValue({ data: {
+      publicKey: { challenge: CHALLENGE, rp: {}, user: { id: USER_ID }, pubKeyCredParams: [] },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } } as any)
+
+    const err = await addPasskey('Key').then(() => null, (e: unknown) => e)
+    expect(extractError(err)).toBe('This device already has a passkey for this account.')
   })
 })
 

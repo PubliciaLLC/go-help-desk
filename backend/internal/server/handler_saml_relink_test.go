@@ -586,3 +586,31 @@ func TestSAMLRelink_LogoutDropsThePrompt(t *testing.T) {
 	res, body = s.send(t, http.MethodPost, relinkPath, nil)
 	require.Equal(t, http.StatusUnauthorized, res.StatusCode, "body: %s", body)
 }
+
+// The user service trims a NameID before it stores it, so a re-authentication
+// that looks the account up by the untrimmed one would miss it.
+func TestSAMLReauth_ANameIDWithSurroundingSpaceIsTheSamePerson(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	idp := samlIdPFor(t, h)
+
+	// The fake provider's NameID is "sso-"+email, so this one ends in a space.
+	const padded = "sso@test.local "
+	_, res := samlRoundTripAs(t, h, idp, "", time.Now().Add(-time.Hour), nil, padded)
+	require.Equal(t, "/", res.Header.Get("Location"))
+	first := appCookies(res)
+
+	_, res = samlRoundTripAs(t, h, idp, "?reauth=1", time.Now().Add(-30*time.Second), first, padded)
+	require.Equal(t, http.StatusSeeOther, res.StatusCode)
+	require.Equal(t, "/", res.Header.Get("Location"))
+}
+
+func TestSAMLSignIn_ABlankNameIDIsRefused(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	idp := newFakeIdP(t, h.cfgBaseURL()+"/api/v1/auth/saml/acs")
+	configurePastedIdP(t, h, idp.idp.Metadata())
+
+	_, complete := samlSignInWithClaims(t, h, idp, "   ", map[string]string{"email": "blank@test.local"})
+	require.Equal(t, "/login?error=invalid_assertion", complete.Header.Get("Location"))
+}
