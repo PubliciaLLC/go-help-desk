@@ -208,8 +208,8 @@ policy endpoint ([[env-vars#BASE_URL]]), and whether email is configured (`SMTP_
 ## Events and audit
 
 The wizard raises no event and writes no audit entry of its own. Its saves go through
-`PATCH /admin/settings`, which audits only an `audit_mask_requester_names` change, a key the
-wizard never sends
+`PATCH /admin/settings`, so the steps that change a step-up setting (staff API keys and MCP
+connections) write `security_settings_changed` when the value changes
 ([[settings]]). (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings)
 
 ## Security notes

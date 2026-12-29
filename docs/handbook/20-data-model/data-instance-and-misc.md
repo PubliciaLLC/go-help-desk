@@ -495,7 +495,7 @@ Not applicable.
 
 ## Events and audit
 
-- Setting changes made through `PATCH /admin/settings` are not audited, except the audit mask, which writes its own entry. The SAML service-provider certificate writes an entry through its own route. The DESIGN text says so for the visibility switches and for plain settings in general. (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)") (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings)
+- Setting changes made through `PATCH /admin/settings` are not audited, except step-up settings (by name, `security_settings_changed`) and the audit mask, which writes its own entry. The SAML service-provider certificate writes an entry through its own route. The DESIGN text says so for the visibility switches and for plain settings in general. (spec: DESIGN.md, section "Ticket Classification (Remedy-style Cascading)") (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings)
 - Icon uploads, recolours and removals write audit entries with `entity_type` `setting` and the entity id derived from `site_icon`. (src: backend/internal/server/handler_site_icon.go#iconEntry)
 - Canned response changes write no audit entry. (src: backend/internal/domain/cannedresponse/service.go#Service.Create)
 - Issuing and rotating a guest token writes no audit entry. (src: backend/internal/domain/ticket/guesttoken.go#Service.IssueGuestLink)

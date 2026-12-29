@@ -255,8 +255,10 @@ sealed under a key derived from it (rule 27). `run` derives the key before the m
 
 ## Events and audit
 
-`PATCH /admin/settings` audits only a change of `audit_mask_requester_names`, as
-`audit_mask_changed`; no other key writes an audit entry, and no event is raised. The SAML
+A change to a step-up setting writes `security_settings_changed`, naming the settings and no
+value, in the save's transaction ([[audit]] edge case 16). A change of
+`audit_mask_requester_names` writes `audit_mask_changed`. No other key writes an audit entry, and
+no event is raised. The SAML
 service-provider pair is written with its audit entry by its own route. See
 [[settings-keys#Events and audit]] and [[audit]].
 (src: backend/internal/server/handler_admin_audit.go#Server.auditMaskChange)

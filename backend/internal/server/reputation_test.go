@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/reputation"
 )
@@ -620,7 +621,7 @@ func (m *memSettings) Set(_ context.Context, key string, value []byte) error {
 	return nil
 }
 
-func (m *memSettings) SetMany(_ context.Context, values map[string][]byte) error {
+func (m *memSettings) SetMany(_ context.Context, values map[string][]byte, _ *audit.Entry) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for k, v := range values {

@@ -121,7 +121,7 @@ func newOIDCHarnessOn(t *testing.T, h *harness) *oidcHarness {
 	t.Helper()
 	idp := newFakeOIDC(t)
 	ctx := context.Background()
-	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
+	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, nil, auth.OIDCConfig{
 		Enabled:      true,
 		IssuerURL:    idp.issuer(),
 		ClientID:     idp.clientID,
