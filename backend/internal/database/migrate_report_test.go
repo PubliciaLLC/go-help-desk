@@ -151,6 +151,9 @@ func TestMigrateReport_RefusesADirtyDatabase(t *testing.T) {
 	_, err = database.MigrateReport(context.Background(), dsn)
 	require.Error(t, err)
 	require.Contains(t, strings.ToLower(err.Error()), "dirty")
+	// The operator needs to know which file to check, and where to read how.
+	require.Contains(t, err.Error(), "000021_")
+	require.Contains(t, err.Error(), "If an upgrade was interrupted")
 	require.NotContains(t, err.Error(), "running migrations", "the caller adds that prefix")
 }
 
