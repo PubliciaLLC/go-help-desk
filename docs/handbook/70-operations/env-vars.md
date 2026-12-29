@@ -209,7 +209,8 @@ A field's default, where it has one, is in the `envconfig` tag of `Config`. Wher
 ### DATABASE_URL
 
 - Type string. Required (`required:"true"`). No default. (src: backend/internal/config/config.go#Config)
-- Read by `run` for the migrator, after `MigrateURL` rewrites a `postgres://` or `postgresql://` prefix to `pgx5://` and leaves any other value alone, and then for the pool, named `go-help-desk`. The console commands name their pool `go-help-desk-cli`. (src: backend/cmd/server/main.go#run) (src: backend/internal/database/migrate.go#MigrateURL) (src: backend/cmd/server/secrets.go#secretsCommand)
+- Read by `run` for the migrator, after `MigrateURL` rewrites a `postgres://` or `postgresql://` prefix to `pgx5://` removes the `pool_*` parameters and leaves any other value alone, and then for the pool, named `go-help-desk`. The console commands name their pool `go-help-desk-cli`. (src: backend/cmd/server/main.go#run) (src: backend/internal/database/migrate.go#MigrateURL) (src: backend/cmd/server/secrets.go#secretsCommand)
+- Pool size: the server's main pool holds at most the larger of 4 and the number of CPUs (pgxpool's default), and `?pool_max_conns=20` in this URL changes that. The second pool, for the reads made inside a ticket change, holds 2 on top whatever the URL says. Keep the total over all servers below Postgres's `max_connections`. (src: backend/internal/database/db.go#New) (src: backend/cmd/server/main.go#run)
 - Compose sets it to the `db` service and does not read `.env` for it. (src: docker/docker-compose.yml:138)
 - A value that does not parse as a URL stops the start with the whole URL in the error (scheme rewritten to `pgx5://` in the migration step's), password included. The two parse errors differ: the migration step's quotes the URL, the pool's masks the password. See Security notes. (src: backend/internal/database/migrate.go#migrateReport) (src: backend/cmd/server/main.go#run)
 

@@ -2,6 +2,7 @@ package database_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -22,4 +23,21 @@ func TestNewLimited_CapsTheConnectionsAndNamesThem(t *testing.T) {
 	var name string
 	require.NoError(t, pool.QueryRow(ctx, `SHOW application_name`).Scan(&name))
 	require.Equal(t, "go-help-desk-maintenance", name)
+}
+
+// An operator's pool_min_conns must not ask a capped pool for more than its cap.
+func TestNewLimited_CapOverridesMinimumsInTheURL(t *testing.T) {
+	dsn := dbenv.URL(t)
+	sep := "?"
+	if strings.Contains(dsn, "?") {
+		sep = "&"
+	}
+	pool, err := database.NewLimited(context.Background(), dsn+sep+"pool_min_conns=5&pool_min_idle_conns=5",
+		"go-help-desk-maintenance", 1)
+	require.NoError(t, err)
+	defer pool.Close()
+
+	require.Equal(t, int32(1), pool.Config().MaxConns)
+	require.Zero(t, pool.Config().MinConns)
+	require.Zero(t, pool.Config().MinIdleConns)
 }
