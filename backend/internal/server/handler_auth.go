@@ -716,7 +716,8 @@ func (s *Server) handleSAMLSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	nameID := claims.Subject
+	// Trimmed as the user service trims before storing, or the lookups below miss.
+	nameID := strings.TrimSpace(claims.Subject)
 	email, displayName := samlIdentity(nameID, claims.Attributes)
 
 	// When the person was sent to the provider to prove who they are, the
