@@ -502,4 +502,6 @@ Server-side rebuild, in build order, each with the observable behaviour that pro
 
 ## Open questions
 
+> [!question] DESIGN, section "Tokens (`POST /oauth/token`)", says: "**`authorization_code`.** The request carries `code`, `client_id`, `code_verifier` (43 to 128 unreserved characters), `redirect_uri` (required only if the authorization request sent one), and optionally `resource`." It also lists, among the checks after the spend: "`client_id` and `redirect_uri` match the request's;". When the authorization request sent none, the code does not compare a `redirect_uri` that the token request sends (`Service.Exchange` compares only when `redirect_sent` is true; edge case 13). Which is meant?
+
 > [!question] DESIGN, section "Fresh proof for actions that make credentials (C-02)", says: "Actions that only remove someone else's access never ask: incident response must not wait for a prompt." DESIGN, section "Endpoints", lists `/api/v1/admin/connections` and `/api/v1/admin/users/{id}/connections[/{grantId}]` as "administrator session; deletes need a fresh proof". The code puts `RequireRecentAuth` on all three administrator `DELETE` routes (rule 85). Which is meant?

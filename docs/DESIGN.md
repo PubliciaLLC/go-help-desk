@@ -1224,8 +1224,7 @@ they attempt answers `403` (owner default, R0 Q1).
   anyone but themselves. A CC's public reply **is the requester replying** for
   everything that asks (D16): staff are mailed "Requester replied"
   (`FromRequester`), it reopens a Resolved ticket inside the window,
-  `awaiting_reply` skips it (a copy does not answer for the help desk, nor
-  leave it to answer), and it never counts as
+  `awaiting_reply` reads it as the requester's side, and it never counts as
   the first staff response for SLA. **Every write a requester has asks for the
   requester party, not for the `user` role**: a site that checks only the role
   would hand a CC a privilege, so a test calls every write a requester can
@@ -1830,7 +1829,7 @@ Every key is distinct, so a cell's label and link are looked up by its key alone
 **Awaiting reply: the new list filter.** "Awaiting my reply" needs a fact the list could not express. `awaiting_reply=true` is an ordinary filter of `GET /tickets` (see **List filters**), parsed by `ticket.ParseListFilter` into `Filter.AwaitingReply bool` (`true` or `false`; any other value is `400` "invalid awaiting_reply"), **allowed to staff and administrators only** (a requester sending it is `403`, below), and ANDed like every other. A ticket matches when:
 
 1. its status is not the Resolved or Closed system status (by kind and name, `IS DISTINCT FROM` as `exclude_closed` does), and
-2. the newest public message on it is the **requester's side**, so the ticket is waiting for the help desk. The newest public reply (`internal = false`, ordered by `created_at DESC, id DESC`) is the help desk's when its author's role is now `staff` or `admin` (a service user is staff), and the requester's side otherwise: the reporter, a follower who is a requester, or a guest (a reply with no author: `author_id IS NULL` is a guest reply; see `ticket.Reply.AuthorID`). A copy recipient's reply (`by_cc`, through its link or signed in) is skipped, so the newest public reply that is not a copy's decides. The role is read whether or not the account is deleted: accounts are soft-deleted (`users.deleted_at`; `SoftDeleteUser`), the row and its role stay, and `ticket_replies.author_id ON DELETE SET NULL` never fires in practice. So a deleted staff member's last reply is still the help desk's, which is what it was when it was written, and the SQL below has no `deleted_at` test on purpose. A ticket with no public reply is the requester's side: the description is the requester's message, whoever typed it. There is one meaning for every caller who may send the filter, so the SQL needs no new parameter but `awaiting_reply` (it does not read `reporter_only`):
+2. the newest public message on it is the **requester's side**, so the ticket is waiting for the help desk. The newest public reply (`internal = false`, ordered by `created_at DESC, id DESC`) is the help desk's when its author's role is now `staff` or `admin` (a service user is staff), and the requester's side otherwise: the reporter, a follower who is a requester, or a guest (a reply with no author: `author_id IS NULL` is a guest reply or, since #696, a reply through a CC's link, both the requester's side, see `ticket.Reply.AuthorID`; a signed-in CC's reply has their `user`-role account as author and is the requester's side too). The role is read whether or not the account is deleted: accounts are soft-deleted (`users.deleted_at`; `SoftDeleteUser`), the row and its role stay, and `ticket_replies.author_id ON DELETE SET NULL` never fires in practice. So a deleted staff member's last reply is still the help desk's, which is what it was when it was written, and the SQL below has no `deleted_at` test on purpose. A ticket with no public reply is the requester's side: the description is the requester's message, whoever typed it. There is one meaning for every caller who may send the filter, so the SQL needs no new parameter but `awaiting_reply` (it does not read `reporter_only`):
 
 ```sql
 AND (NOT sqlc.arg(awaiting_reply)::bool OR (
@@ -2771,8 +2770,8 @@ Accessibility: the switch is a native radio group (`fieldset` with the legend
 arrow keys move between and select the options, as for any radio group. Each icon
 option has an accessible name ("Light", "Dark", "Match my device") and the same
 words as a tooltip (`title`). The selected option is visibly filled, not marked
-by colour alone. Targets are 28 px (on a coarse pointer 44 px tall and 32 px
-wide, so that Sign out still fits the row). The focus ring is the shared `ring` colour, visible in both
+by colour alone. Targets are 28 px (44 px on a coarse pointer, as elsewhere in
+the sidebar). The focus ring is the shared `ring` colour, visible in both
 themes.
 
 #### Colours: tokens, not palette classes
@@ -3869,7 +3868,7 @@ Every rate limit counts in the database, in one table, `rate_limit_counters` (mi
 - **Refund.** A caller that spends before the work and finds the work did not happen (a guest upload refused before the scan) gives the unit back with `RefundRateLimit`, which applies only inside the window the unit was counted in and never takes a count below zero.
 - **Fails closed.** A counter that cannot be read or written is an error and never an allow: the route answers `500` and nothing is filed or mailed (`TestRateLimits_FailClosedWhenTheCounterCannotBeUsed`). The forgot-password send returns the error so the worker retries it. The sign-in tarpit is the one exception: it only delays, so a count that cannot be read there is logged and the delay skipped, because refusing would keep somebody out of their own account over a database fault, and the wrong guess that follows has to be counted and so refuses anyway.
 - **Bounded.** A key used again after its window ended is replaced in place, and rows whose window has ended are deleted every five minutes by the sweep in `cmd/server/main.go` (`DeleteExpired`, in batches of 5,000 so a large backlog is many short statements; `window_end` is indexed). The table therefore holds about one row per key used in the last window. Some keys are chosen by the caller (an email address typed into the sign-in form, a source address), so a burst of made-up keys is a burst of rows, gone at the first sweep after their minute ends (`TestSweepDeletesExpiredRowsAndOnlyThose`, `TestAnExpiredWindowIsReplacedNotAdded`).
-- **Not here.** The MFA failed-attempt count is on the user row with its own lock, a fixed 15 minutes after five wrong codes. The sign-in tarpit's queue of waiting requests stays in memory: it is who is waiting in this process now, not a count. The attachment reputation lookup's daily budget stays in memory, a courtesy cap and not a control (see Reputation lookup).
+- **Not here.** The MFA failed-attempt count is on the user row with its own escalating lock. The sign-in tarpit's queue of waiting requests stays in memory: it is who is waiting in this process now, not a count. The attachment reputation lookup's daily budget stays in memory, a courtesy cap and not a control (see Reputation lookup).
 - **A failed sign-in leaves a trace (S-22).** Every failed local password sign-in writes one server log line at info, `local sign-in failed`, with `reason` (`invalid_credentials`, or `locked` when the budget refused it), `client_addr` (the client address, as the request has it) and `user_id` when the address matched an account. The line carries no value derived from the typed address: not the limiter key, which is an unsalted hash of it and dictionary-attackable, so it is absent on purpose. The typed password and address are never logged, and a malformed address is not an error. A store fault reading the account is logged at error with its SQLSTATE alone (`sqlstate`), because the store's own error names the address it was looking up, and a right password for a SAML-only account logs as `invalid_credentials`, like a wrong one. A store fault reading the account answers `500 internal_error` and is not counted against the budget: it does not depend on whether the address has an account, and counting it would make a database incident lock out everyone. The other failures' response does not change. When a failure is the one that takes an account's count to the limit (`ratelimit.Taken.Reached`, once per window), the server writes one audit entry, `entity_type: "user"`, `action: "login_throttled"`, **no actor**, `after: {count, window_seconds}`, on that account, written in the background as a key's last use is (so the response does not wait for it). Further refusals in the same window add nothing, and an address with no account is never audited.
 - **Wiring.** `cmd/server` passes the store with `WithRateLimitStore`. A server built without one has no in-memory fallback: a limiter that is on refuses every request, so a deployment that forgot the wiring fails loudly and a test that never reaches a limiter is unaffected.
 
@@ -9649,8 +9648,7 @@ missing parameter), and nothing is spent.
 1. The code is spent in one conditional statement. It must be unused and
    unexpired, and its connection must still exist.
 2. The rest is checked:
-   - `client_id` matches the request's, and so does `redirect_uri` when the
-     authorize request sent one;
+   - `client_id` and `redirect_uri` match the request's;
    - `BASE64URL(SHA256(code_verifier))` equals the challenge, compared in
      constant time;
    - the owner is active and not a service account. The statement that spends
