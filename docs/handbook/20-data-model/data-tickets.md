@@ -453,7 +453,7 @@ follow-up is a `parent_child` link whose `follow_up` flag is true.
 | `follow_up` | `boolean` | no | `false` | none | 000064 |
 
 - **Primary key**: none. The table has no primary key. (src: backend/internal/database/migrations/000001_init.up.sql:143)
-- **Indexes**: `ticket_links_unique`, a unique index on `(source_ticket_id, target_ticket_id, link_type)`. No index leads with `target_ticket_id`, so a lookup by target alone has no index to use.
+- **Indexes**: `ticket_links_unique`, a unique index on `(source_ticket_id, target_ticket_id, link_type)`. `ticket_links_target_idx` on `(target_ticket_id)`, added by migration `000092`, serves a lookup by target alone.
 - **Foreign keys**: `source_ticket_id` and `target_ticket_id` to `tickets(id)`, both CASCADE.
 - **CHECK constraints**: `ticket_links_link_type_check`; `ticket_links_no_self_link` (`source_ticket_id <> target_ticket_id`). (src: backend/internal/database/migrations/000001_init.up.sql:146)
 - **Triggers**: none.

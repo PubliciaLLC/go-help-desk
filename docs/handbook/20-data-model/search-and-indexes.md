@@ -208,10 +208,10 @@ None. A search writes nothing. The preparer writes no audit entry and no outbox 
 
 ## Index inventory
 
-The schema after migration 000090 holds **134 indexes**: 48 primary-key indexes and 86 other
+The schema after migration 000092 holds **135 indexes**: 48 primary-key indexes and 87 other
 indexes. The database was built for this note by applying the 88 up migrations (000001 to 000090,
 with 000048 and 000086 absent) in filename order on PostgreSQL 17, and the index definitions were
-read from `pg_indexes`. The two reply
+read from `pg_indexes`. Migration 000091 adds no index, and 000092 adds `ticket_links_target_idx`, listed from its file. The two reply
 indexes are not in that list, because the server builds them after the migrations, outside any
 migration file (see the Rules above). Each index is listed once. The "Since" column is the
 migration that created it: for an index the migrations create by name, the last migration that
@@ -225,7 +225,7 @@ prefix of `value` (src: backend/internal/database/migrations/000065_custom_field
 
 One unique index on the primary key of each of these 48 tables: `api_keys`, `attachment_reputation`, `attachments`, `audit_log`, `canned_responses`, `categories`, `custom_field_assignments`, `custom_field_defs`, `email_template_overrides`, `group_members`, `groups`, `guest_access_tokens`, `idempotency_keys`, `instance_secrets`, `items`, `notification_outbox`, `oauth_authorization_requests`, `oauth_clients`, `oauth_grants`, `oauth_public_clients`, `oauth_tokens`, `password_reset_tokens`, `pending_registrations`, `plugins`, `rate_limit_counters`, `secret_key_check`, `sessions`, `settings`, `site_icon`, `site_icon_files`, `sla_policies`, `sla_records`, `spent_saml_handovers`, `statuses`, `tags`, `ticket_cc_optouts`, `ticket_ccs`, `ticket_custom_field_values`, `ticket_followers`, `ticket_replies`, `ticket_status_history`, `ticket_tags`, `tickets`, `types`, `users`, `webauthn_credentials`, `webhook_configs`, `webhook_deliveries`. `idempotency_keys` is keyed by `(user_id, scope, key)`. `group_scopes` and `ticket_links` have no primary key; each has a unique index instead (listed below).
 
-### Other indexes (86)
+### Other indexes (87)
 
 | Index | Table | Definition | Since |
 |---|---|---|---|
@@ -289,6 +289,7 @@ One unique index on the primary key of each of these 48 tables: `api_keys`, `att
 | `ticket_ccs_user` | `ticket_ccs` | `btree (user_id) WHERE (user_id IS NOT NULL)` | 000079 |
 | `idx_cfv_field_def` | `ticket_custom_field_values` | `btree (field_def_id, "left"(value, 255))` | 000065 |
 | `ticket_followers_user_idx` | `ticket_followers` | `btree (user_id)` | 000046 |
+| `ticket_links_target_idx` | `ticket_links` | `btree (target_ticket_id)` | 000092 |
 | `ticket_links_unique` | `ticket_links` | `btree (source_ticket_id, target_ticket_id, link_type)` | 000001 |
 | `ticket_replies_cc_id` | `ticket_replies` | `btree (cc_id) WHERE (cc_id IS NOT NULL)` | 000079 |
 | `ticket_replies_ticket_idx` | `ticket_replies` | `btree (ticket_id)` | 000001 |
@@ -404,7 +405,7 @@ them is a test in the repository, and each would need re-measuring after a chang
 - [x] C9 Related decision: [[adr-0026-audit-access-retention-provenance]] for the audit search; no ADR covers the ticket search
 - [x] C10 Open questions flagged below
 - [x] C11 Every rule the search needs is stated in the rules, not only cited
-- [x] Feature-specific: each of the 134 indexes is listed once in the inventory; the counts match `pg_indexes` on a database built from the up migrations
+- [x] Feature-specific: each of the 135 indexes is listed once in the inventory; the counts match `pg_indexes` on a database built from the up migrations
 
 ## Open questions
 
