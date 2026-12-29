@@ -30,7 +30,6 @@ type fakeSLAStore struct {
 	// SetResolved, so StampBreaches failing must not touch them).
 	stampErr error
 
-	updateRecordCalls                int
 	setFirstResponseCalls            int
 	setResolvedCalls                 int
 	setResolvedAndFirstResponseCalls int
@@ -92,11 +91,6 @@ func (f *fakeSLAStore) GetRecord(_ context.Context, ticketID uuid.UUID) (sla.Rec
 		r.ID = r.TicketID // see find
 	}
 	return r, nil
-}
-func (f *fakeSLAStore) UpdateRecord(_ context.Context, r sla.Record) error {
-	f.updateRecordCalls++
-	f.records[r.TicketID] = r
-	return nil
 }
 
 // find is what the record-addressed writes look a record up by. A record put
@@ -524,11 +518,6 @@ func (f *swallowProbeStore) GetRecord(_ context.Context, _ uuid.UUID) (sla.Recor
 		return sla.Record{}, sla.ErrNoRecord
 	}
 	return f.record, nil
-}
-func (f *swallowProbeStore) UpdateRecord(_ context.Context, r sla.Record) error {
-	f.updates++
-	f.record = r
-	return nil
 }
 
 // SetFirstResponse and SetResolved apply the same "only write a NULL column,
