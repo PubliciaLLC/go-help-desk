@@ -74,7 +74,8 @@ M5 to M11 import nothing from a later milestone.
 | `domain/user` (M3) | `domain/audit` (M4) |
 | `domain/registration` (M3) | `domain/notification` (M7) |
 | `domain/passwordreset` (M3) | `domain/audit` (M4); `domain/notification` (M7) |
-| `database/userstore`, `database/passwordresetstore` (M3) | `database/auditstore`, `database/dbretry`, `domain/audit` (M4); `domain/connection` (M9). `userstore` also imports `domain/admin` (M8), for `ErrSecretKeyMissing` |
+| `internal/database` (M1) | `database/dbretry` (M4), which `InTxRetry` in `tx.go` calls |
+| `database/userstore`, `database/passwordresetstore` (M3) | `database/auditstore`, `domain/audit` (M4); `domain/connection` (M9). `userstore` also imports `database/dbretry` (M4) and `domain/admin` (M8), for `ErrSecretKeyMissing` |
 | `database/authstore` (M3) | `database/auditstore`, `database/dbretry`, `domain/audit` (M4); `domain/notification` (M7); `domain/admin` (M8), for `ErrSecretKeyMissing` |
 | `database/atreststore` (M3, with the secrets at rest) | `database/auditstore`, `domain/audit` (M4); `domain/admin` (M8), of which it uses only the setting policy's secret keys and key constants in `settings.go` |
 | `database/setupstore` (M3) | `domain/admin` (M8) |

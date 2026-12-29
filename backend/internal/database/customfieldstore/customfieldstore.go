@@ -13,8 +13,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
-	"github.com/publiciallc/go-help-desk/backend/internal/database/dbretry"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
@@ -39,24 +39,8 @@ func New(q *dbgen.Queries, db *sql.DB) *Store { return &Store{q: q, db: db} }
 // writes commit together or not at all. Run again when Postgres aborts the
 // transaction to break a lock cycle (dbretry has the rules); every attempt
 // starts clean, so fn must not keep state between calls.
-func (s *Store) inTx(ctx context.Context, what string, fn func(q *dbgen.Queries) error) error {
-	if s.db == nil {
-		return fn(s.q)
-	}
-	return dbretry.Do(ctx, nil, func() error {
-		tx, err := s.db.BeginTx(ctx, nil)
-		if err != nil {
-			return fmt.Errorf("beginning transaction: %w", err)
-		}
-		defer func() { _ = tx.Rollback() }() // a no-op once committed
-		if err := fn(s.q.WithTx(tx)); err != nil {
-			return err
-		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("committing %s: %w", what, err)
-		}
-		return nil
-	})
+func (s *Store) inTx(ctx context.Context, fn func(q *dbgen.Queries) error) error {
+	return database.InTxRetry(ctx, s.db, s.q, fn)
 }
 
 // writeEntries puts the audit entries in the caller's transaction. A failure is
@@ -75,7 +59,7 @@ func writeEntries(ctx context.Context, q *dbgen.Queries, entries ...audit.Entry)
 
 func (s *Store) CreateFieldDef(ctx context.Context, def customfield.FieldDef, entries []audit.Entry) (customfield.FieldDef, error) {
 	var out customfield.FieldDef
-	err := s.inTx(ctx, "field definition", func(q *dbgen.Queries) error {
+	err := s.inTx(ctx, func(q *dbgen.Queries) error {
 		row, err := q.CreateCustomFieldDef(ctx, dbgen.CreateCustomFieldDefParams{
 			ID:                 def.ID,
 			Name:               def.Name,
@@ -135,7 +119,7 @@ func (s *Store) GetFieldDef(ctx context.Context, id uuid.UUID) (customfield.Fiel
 // (held) are therefore still true when the change is written.
 func (s *Store) UpdateFieldDef(ctx context.Context, id uuid.UUID, decide func(cur customfield.FieldDef, held customfield.Held) (customfield.FieldDef, []audit.Entry, error)) (customfield.FieldDef, error) {
 	var saved customfield.FieldDef
-	err := s.inTx(ctx, "field definition change", func(q *dbgen.Queries) error {
+	err := s.inTx(ctx, func(q *dbgen.Queries) error {
 		row, err := q.LockCustomFieldDefForUpdate(ctx, id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("field def %s: %w", id, customfield.ErrNotFound)
@@ -183,7 +167,7 @@ func (s *Store) UpdateFieldDef(ctx context.Context, id uuid.UUID, decide func(cu
 // takes the ones it names), so no field is added, changed or written to while
 // the numbers are rewritten.
 func (s *Store) ReorderFieldDefs(ctx context.Context, decide func(cur []customfield.FieldDef) ([]uuid.UUID, []audit.Entry, error)) error {
-	return s.inTx(ctx, "field order", func(q *dbgen.Queries) error {
+	return s.inTx(ctx, func(q *dbgen.Queries) error {
 		rows, err := q.LockAllCustomFieldDefsForUpdate(ctx)
 		if err != nil {
 			return fmt.Errorf("locking field defs: %w", err)
@@ -250,7 +234,7 @@ func (s *Store) CountValuesByValue(ctx context.Context, fieldDefID uuid.UUID) (m
 
 func (s *Store) CreateAssignment(ctx context.Context, a customfield.Assignment, entry func(customfield.AssignmentInfo) audit.Entry) (customfield.Assignment, error) {
 	var out customfield.Assignment
-	err := s.inTx(ctx, "field attachment", func(q *dbgen.Queries) error {
+	err := s.inTx(ctx, func(q *dbgen.Queries) error {
 		if err := refuseOverlap(ctx, q, a); err != nil {
 			return err
 		}
@@ -421,7 +405,7 @@ func (s *Store) GetAssignment(ctx context.Context, id uuid.UUID) (customfield.As
 }
 
 func (s *Store) UpdateAssignment(ctx context.Context, a customfield.Assignment, entries func(before customfield.Assignment, info customfield.AssignmentInfo) []audit.Entry) error {
-	return s.inTx(ctx, "field attachment change", func(q *dbgen.Queries) error {
+	return s.inTx(ctx, func(q *dbgen.Queries) error {
 		before, err := lockAssignment(ctx, q, a.ID)
 		if err != nil {
 			return err
@@ -445,7 +429,7 @@ func (s *Store) UpdateAssignment(ctx context.Context, a customfield.Assignment, 
 }
 
 func (s *Store) DeleteAssignment(ctx context.Context, id uuid.UUID, entry func(before customfield.Assignment, info customfield.AssignmentInfo) audit.Entry) error {
-	return s.inTx(ctx, "field detachment", func(q *dbgen.Queries) error {
+	return s.inTx(ctx, func(q *dbgen.Queries) error {
 		before, err := lockAssignment(ctx, q, id)
 		if err != nil {
 			return err
@@ -551,7 +535,7 @@ func (s *Store) ListValuesForTicket(ctx context.Context, ticketID uuid.UUID) ([]
 // an admin change to a definition (UpdateFieldDef) takes the row FOR UPDATE and
 // waits for this transaction to finish.
 func (s *Store) SetValues(ctx context.Context, ticketID uuid.UUID, entries map[uuid.UUID]string, decide func(map[uuid.UUID]customfield.FieldDef) (map[uuid.UUID]string, error)) error {
-	return s.inTx(ctx, "field values", func(q *dbgen.Queries) error {
+	return s.inTx(ctx, func(q *dbgen.Queries) error {
 		return s.setValues(ctx, q, ticketID, entries, false, func(defs map[uuid.UUID]customfield.FieldDef, _ map[uuid.UUID]string) (map[uuid.UUID]string, []audit.Entry, error) {
 			write, err := decide(defs)
 			return write, nil, err
@@ -564,7 +548,7 @@ func (s *Store) SetValues(ctx context.Context, ticketID uuid.UUID, entries map[u
 // transaction) and returns the audit entries for the change, which are written
 // with the values or not at all.
 func (s *Store) SetValuesAudited(ctx context.Context, ticketID uuid.UUID, entries map[uuid.UUID]string, decide func(defs map[uuid.UUID]customfield.FieldDef, held map[uuid.UUID]string) (map[uuid.UUID]string, []audit.Entry, error)) error {
-	return s.inTx(ctx, "field values", func(q *dbgen.Queries) error {
+	return s.inTx(ctx, func(q *dbgen.Queries) error {
 		return s.setValues(ctx, q, ticketID, entries, true, decide)
 	})
 }
