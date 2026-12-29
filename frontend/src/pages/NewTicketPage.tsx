@@ -137,7 +137,9 @@ export function NewTicketPage() {
   const [ccs, setCcs] = useState<string[]>([])
   const [ccError, setCcError] = useState<{ index: number; message: string }>()
   const [submitting, setSubmitting] = useState(false)
-  const [createdTicketId, setCreatedTicketId] = useState<string | null>(null)
+  // Set only when the ticket was filed and something did not go with it. The
+  // form has done its work, so it stays locked and says what is missing.
+  const [created, setCreated] = useState<{ id: string; unsaved: string[]; uploadsFailed: boolean } | null>(null)
   // One key per ticket: a resubmit of the same form is a retry and the server
   // returns the ticket the first one made; a changed form gets a new key.
   const idem = useIdempotencyKey()
@@ -245,18 +247,17 @@ export function NewTicketPage() {
       const t = await createTicket(request, idem.keyFor(request))
       idem.renew()
 
-      if (files.length === 0) {
-        navigate({ to: '/tickets/$id', params: { id: t.id } })
-        return
-      }
+      // A value can be dropped when a field changed after this form loaded.
+      const unsaved = (t.warnings ?? [])
+        .filter((w) => w.field === 'custom_fields')
+        .map((w) => ctiFields.find((f) => f.field_def_id === w.field_id)?.field_def?.name ?? 'A custom field')
 
       // Upload attachments one by one.
-      setCreatedTicketId(t.id)
       const initial: Record<string, UploadState> = {}
       for (const [i, f] of files.entries()) initial[uploadKey(f, i)] = { status: 'pending' }
-      setUploadStates(initial)
+      if (files.length > 0) setUploadStates(initial)
 
-      let allOk = true
+      let uploadsFailed = false
       for (const [i, f] of files.entries()) {
         const key = uploadKey(f, i)
         setUploadStates((prev) => ({ ...prev!, [key]: { status: 'uploading' } }))
@@ -264,7 +265,7 @@ export function NewTicketPage() {
           await uploadAttachment(t.id, f)
           setUploadStates((prev) => ({ ...prev!, [key]: { status: 'done' } }))
         } catch (err) {
-          allOk = false
+          uploadsFailed = true
           setUploadStates((prev) => ({
             ...prev!,
             [key]: { status: 'error', error: extractError(err) },
@@ -272,11 +273,8 @@ export function NewTicketPage() {
         }
       }
 
-      if (allOk) {
-        navigate({ to: '/tickets/$id', params: { id: t.id } })
-      }
-      // If some uploads failed, stay on page so the user sees errors.
-      // They can still navigate via the "View ticket" link shown below.
+      if (uploadsFailed || unsaved.length > 0) setCreated({ id: t.id, unsaved, uploadsFailed })
+      else navigate({ to: '/tickets/$id', params: { id: t.id } })
     } catch (err) {
       const index = ccFieldIndex(err)
       if (index !== undefined) setCcError({ index, message: extractError(err) })
@@ -286,8 +284,7 @@ export function NewTicketPage() {
     }
   }
 
-  const isUploading = !!uploadStates
-  const uploadDone = isUploading && Object.values(uploadStates!).every((s) => s.status !== 'uploading')
+  const locked = !!uploadStates || created !== null
 
   return (
     <Layout>
@@ -301,7 +298,7 @@ export function NewTicketPage() {
           <CardContent>
             <form onSubmit={handleSubmit} className="space-y-5">
               {isStaffOrAdmin && (
-                <RequesterPicker value={requester} onChange={setRequester} disabled={isUploading} />
+                <RequesterPicker value={requester} onChange={setRequester} disabled={locked} />
               )}
               {isStaffOrAdmin && requester.mode !== 'me' && (
                 <fieldset className="space-y-2">
@@ -313,7 +310,7 @@ export function NewTicketPage() {
                         name="source-channel"
                         checked={channel === 'web'}
                         onChange={() => setChannel('web')}
-                        disabled={isUploading}
+                        disabled={locked}
                       />
                       Web
                     </label>
@@ -323,7 +320,7 @@ export function NewTicketPage() {
                         name="source-channel"
                         checked={channel === 'phone'}
                         onChange={() => setChannel('phone')}
-                        disabled={isUploading}
+                        disabled={locked}
                       />
                       Phone call
                     </label>
@@ -338,7 +335,7 @@ export function NewTicketPage() {
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
                   placeholder="Short summary of the issue"
-                  disabled={isUploading}
+                  disabled={locked}
                   required
                 />
               </div>
@@ -350,7 +347,7 @@ export function NewTicketPage() {
                   onChange={setDescription}
                   labelId="description-label"
                   placeholder="Full details of the request or issue"
-                  disabled={isUploading}
+                  disabled={locked}
                 />
                 <TextLimit value={description} />
               </div>
@@ -371,7 +368,7 @@ export function NewTicketPage() {
                         setItemId('')
                         setCustomFieldValues({})
                       }}
-                      disabled={isUploading}
+                      disabled={locked}
                     >
                       <option value="">Select…</option>
                       {categories.map((c) => (
@@ -391,7 +388,7 @@ export function NewTicketPage() {
                         setItemId('')
                         setCustomFieldValues({})
                       }}
-                      disabled={isUploading || !categoryId || types.length === 0}
+                      disabled={locked || !categoryId || types.length === 0}
                     >
                       <option value="">Select…</option>
                       {types.map((t) => (
@@ -408,7 +405,7 @@ export function NewTicketPage() {
                         aria-describedby={CTI_DESCRIPTION_ID}
                         value={itemId}
                         onChange={(e) => { setItemId(e.target.value); setCustomFieldValues({}) }}
-                        disabled={isUploading || !typeId || items.length === 0}
+                        disabled={locked || !typeId || items.length === 0}
                       >
                         <option value="">Select…</option>
                         {items.map((i) => (
@@ -428,7 +425,7 @@ export function NewTicketPage() {
                     id="priority"
                     value={priority}
                     onChange={(e) => setPriority(e.target.value as typeof priority)}
-                    disabled={isUploading}
+                    disabled={locked}
                   >
                     {PRIORITIES.map((p) => (
                       <option key={p} value={p}>{p.charAt(0).toUpperCase() + p.slice(1)}</option>
@@ -452,7 +449,7 @@ export function NewTicketPage() {
                         onChange={(v) =>
                           setCustomFieldValues((prev) => ({ ...prev, [f.field_def_id]: v }))
                         }
-                        disabled={isUploading}
+                        disabled={locked}
                       />
                     </div>
                   ))}
@@ -466,7 +463,7 @@ export function NewTicketPage() {
                   max={site?.ticket_cc_max_per_ticket}
                   errorIndex={ccError?.index}
                   errorMessage={ccError?.message}
-                  disabled={isUploading}
+                  disabled={locked}
                 />
               )}
 
@@ -476,32 +473,36 @@ export function NewTicketPage() {
                   files={files}
                   onChange={setFiles}
                   uploadStates={uploadStates}
-                  disabled={isUploading}
+                  disabled={locked}
                   maxBytes={me?.attachment_max_bytes ?? user?.attachment_max_bytes}
                 />
               </div>
 
               {error && <p role="alert" className="text-sm text-danger-fg">{error}</p>}
 
-              {uploadDone && createdTicketId && (
-                <div className="rounded-md bg-warning-soft border border-warning-border p-3 text-sm space-y-1">
-                  <p className="text-warning-fg-strong font-medium">Some files failed to upload.</p>
+              {created && (
+                <div role="alert" className="rounded-md bg-warning-soft border border-warning-border p-3 text-sm space-y-1">
+                  <p className="text-warning-fg-strong font-medium">The ticket was created.</p>
+                  {created.uploadsFailed && <p>Some files failed to upload.</p>}
+                  {created.unsaved.length > 0 && (
+                    <p className="wrap-anywhere">These fields were not saved: {created.unsaved.join(', ')}.</p>
+                  )}
                   <button
                     type="button"
                     className="text-link underline hover:no-underline"
-                    onClick={() => navigate({ to: '/tickets/$id', params: { id: createdTicketId } })}
+                    onClick={() => navigate({ to: '/tickets/$id', params: { id: created.id } })}
                   >
-                    View ticket anyway
+                    View ticket
                   </button>
                 </div>
               )}
 
-              {!uploadDone && (
+              {!created && (
                 <div className="flex gap-3">
-                  <Button type="submit" disabled={submitting || isUploading || isOverLimit(description)}>
+                  <Button type="submit" disabled={submitting || locked || isOverLimit(description)}>
                     {submitting
                       ? 'Submitting…'
-                      : isUploading
+                      : locked
                       ? 'Uploading files…'
                       : 'Submit ticket'}
                   </Button>
@@ -509,7 +510,7 @@ export function NewTicketPage() {
                     type="button"
                     variant="outline"
                     onClick={() => navigate({ to: '/tickets', search: { status: undefined, reporter: undefined } })}
-                    disabled={submitting || isUploading}
+                    disabled={submitting || locked}
                   >
                     Cancel
                   </Button>
