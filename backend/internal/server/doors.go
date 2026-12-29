@@ -263,7 +263,10 @@ func (s *Server) AddReply(ctx context.Context, v viewer.Viewer, t ticket.Ticket,
 	if shaped.Notify {
 		reporterEmail = s.tickets.ReplyRecipient(ctx, t, actor)
 	}
-	reopenDays := s.adminSvc.ReopenWindowDays(ctx)
+	reopenDays, err := s.adminSvc.ReopenWindowDays(ctx)
+	if err != nil {
+		return ticket.ReplyResult{}, err
+	}
 	reopenStatusID, err := s.reopenTargetStatusID(ctx)
 	if err != nil {
 		return ticket.ReplyResult{}, err
