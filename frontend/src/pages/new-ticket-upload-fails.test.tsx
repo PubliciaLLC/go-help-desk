@@ -62,7 +62,13 @@ it('stays on the page, names the reason, still sends the other file, and offers 
   expect(create).toHaveBeenCalledTimes(1)
   expect(navigate).not.toHaveBeenCalled()
 
-  await userEvent.click(await screen.findByText('View ticket anyway'))
+  // The ticket is filed: the page says so, and offers no second Submit.
+  const view = await screen.findByRole('button', { name: 'View ticket' })
+  expect(view.parentElement!.textContent).toContain('The ticket was created.')
+  expect(view.parentElement!.textContent).toContain('Some files failed to upload.')
+  expect(screen.queryByRole('button', { name: /submit ticket|uploading files/i })).toBeNull()
+
+  await userEvent.click(view)
   expect(navigate).toHaveBeenCalledWith({ to: '/tickets/$id', params: { id: 't-1' } })
 })
 
