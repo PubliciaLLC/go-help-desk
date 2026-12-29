@@ -3,7 +3,9 @@ package server_test
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -48,9 +50,12 @@ func TestSecuritySettingsAudit_Patch(t *testing.T) {
 	require.Equal(t, map[string]any{"changed_settings": "audit_retention_days"}, es[0].After)
 
 	// The admin view shows the names, and searching for one finds the entry.
+	// Change details are searched only inside a date range.
+	rng := "&from=" + url.QueryEscape(time.Now().Add(-time.Hour).Format(time.RFC3339)) +
+		"&to=" + url.QueryEscape(time.Now().Add(time.Hour).Format(time.RFC3339))
 	for _, path := range []string{
 		"/api/v1/admin/audit?action=" + securitySettingsChanged,
-		"/api/v1/admin/audit?q=audit_retention_days",
+		"/api/v1/admin/audit?q=audit_retention_days" + rng,
 	} {
 		r := h.doAsAdmin(t, http.MethodGet, path, nil)
 		require.Equal(t, http.StatusOK, r.StatusCode, path)
