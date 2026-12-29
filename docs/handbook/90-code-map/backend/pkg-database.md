@@ -56,7 +56,7 @@ The core package opens the Postgres pool, runs the embedded migrations, and prov
 | `ReplySearchSchemaSQL` | func | Returns the SQL of migration 000062, read from the embedded files, for the pre-build command. (src: backend/internal/database/migrate.go#ReplySearchSchemaSQL) |
 | `migrationsFS` | var | The embedded `migrations/*.sql` files. (src: backend/internal/database/migrate.go#migrationsFS) |
 | `InTx` | func | Runs a function in one read-write transaction, committing on success and rolling back on any error. With a nil `*sql.DB` it runs the function on the queries as they are. (src: backend/internal/database/tx.go#InTx) |
-| `InTxRetry` | func | `InTx`, run again under `dbretry.Do` when Postgres aborts the transaction to break a lock cycle; the function it runs must keep no state between attempts. (src: backend/internal/database/tx.go) |
+| `InTxRetry` | func | `InTx`, run again under `dbretry.Do` when Postgres aborts the transaction to break a lock cycle; the function it runs must keep no state between attempts. (src: backend/internal/database/tx.go#InTx) |
 | `InSnapshot` | func | Runs a function in one read-only REPEATABLE READ transaction that is always rolled back. (src: backend/internal/database/tx.go#InSnapshot) |
 | `LockForFactorWrite` | func | Locks the account row and reports whether the session's security epoch still matches. (src: backend/internal/database/tx.go#LockForFactorWrite) |
 | `LockForCredentialWrite` | func | Reads the account row FOR SHARE and reports whether the session's security epoch still matches, for a credential that is not a factor (src: backend/internal/database/tx.go#LockForCredentialWrite) |
