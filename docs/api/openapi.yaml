@@ -18389,6 +18389,11 @@ components:
         paused_reason:
           type: string
           description: Why it is paused. Present only when paused is true.
+        secret_unreadable:
+          type: boolean
+          description: >-
+            True when the stored signing secret cannot be read. The hook is paused until a
+            new secret is sent. Absent otherwise.
         filter: {$ref: '#/components/schemas/WebhookFilter'}
         message_layouts: {$ref: '#/components/schemas/WebhookMessageLayouts'}
     WebhookDelivery:

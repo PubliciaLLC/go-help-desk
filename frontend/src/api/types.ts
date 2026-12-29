@@ -800,6 +800,9 @@ export interface WebhookConfig {
   // Per-event message layouts (#697). Optional only because fixtures written
   // before it omit it; the server always sends it ({} for none).
   message_layouts?: WebhookMessageLayouts
+  // Set when the stored signing secret cannot be read: the hook stays paused
+  // until a new one is sent. Absent otherwise.
+  secret_unreadable?: boolean
   // No `secret`: it is write-only. The API accepts one on create and update
   // and never returns it, so a client has nothing to show or prefill.
   enabled: boolean
