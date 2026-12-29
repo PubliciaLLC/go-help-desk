@@ -42,7 +42,7 @@ The core package opens the Postgres pool, runs the embedded migrations, and prov
 | `New` | func | Opens a `pgxpool.Pool` on a URL with `application_name` set to its `appName` argument, pings it, and returns it. It closes the pool if the ping fails. (src: backend/internal/database/db.go#New) |
 | `migrateReport` | func | `MigrateReport` on a given migration file system, so a test can run an older set of files. It refuses a database newer than the highest file. (src: backend/internal/database/migrate.go#migrateReport) |
 | `latestVersion` | func | The highest version number among the `*.up.sql` files of a file system. (src: backend/internal/database/migrate.go#latestVersion) |
-| `MigrateURL` | func | Rewrites a `postgres://` or `postgresql://` URL to the `pgx5://` scheme the migrate driver needs. Other strings are returned unchanged. (src: backend/internal/database/migrate.go#MigrateURL) |
+| `MigrateURL` | func | Rewrites a `postgres://` or `postgresql://` URL to the `pgx5://` scheme the migrate driver needs, and removes its `pool_*` query parameters. Strings without one of these schemes or `pgx5://` are returned unchanged. (src: backend/internal/database/migrate.go#MigrateURL) |
 | `Migration` | type | `From` and `To`, the schema versions a migrate call started and ended on. (src: backend/internal/database/migrate.go#Migration) |
 | `Migration.String` | method | "database schema at N, no migrations needed" when `From` equals `To`, otherwise "database migrated from F to T". `cmd/server` logs this text (src: backend/internal/database/migrate.go#Migration.String) (test: backend/internal/database/migrate_report_test.go#TestMigrateReport_SaysWhatRan). |
 | `emailLowerCaseVersion` | const | 90: the migration that makes addresses lower case and unique ignoring case. (src: backend/internal/database/migrate.go#emailLowerCaseVersion) |
@@ -101,7 +101,7 @@ The embedded directory `backend/internal/database/migrations/` holds 178 files: 
 ## Rules
 
 1. `New` parses the URL with `pgxpool.ParseConfig`, sets the `application_name` runtime parameter to `appName`, opens the pool with `pgxpool.NewWithConfig`, pings it, and closes the pool before returning an error if the ping fails. A URL that does not parse is an error before any pool is opened. The `appName` values in use are `go-help-desk` (the server), `go-help-desk-cli` (the operator commands) and `go-help-desk-test` (tests). The secrets commands refuse to run while a connection named `go-help-desk` is open (`serverAppName` in `atreststore/ops.go`), so the server's name is part of that fence. (src: backend/internal/database/db.go#New) (test: backend/internal/database/db_test.go#TestNew_SetsApplicationName)
-2. `MigrateURL` changes the scheme of a `postgres://` or `postgresql://` URL to `pgx5://`. Any other string, including a `pgx5://` URL, is returned as it is. (src: backend/internal/database/migrate.go#MigrateURL)
+2. `MigrateURL` changes the scheme of a `postgres://` or `postgresql://` URL to `pgx5://`, and removes the query parameters whose name starts with `pool_` (from a `pgx5://` URL too). Those are pgxpool settings; the migrator's plain connection would send them to Postgres. The rest of the URL is not re-encoded. Any other string is returned as it is. (src: backend/internal/database/migrate.go#MigrateURL)
 3. The migrations are compiled in with `embed` from `migrations/*.sql`. `MigrationFiles` returns that directory as a file system rooted at `migrations`, and the migrate source reads from its root. (src: backend/internal/database/migrate.go#migrationsFS) (src: backend/internal/database/migrate.go#MigrationFiles)
 4. `MigrateReport` runs `Up` once. `ErrNoChange` is not an error. (src: backend/internal/database/migrate.go#MigrateReport)
 4a. Before `Up`, `migrateReport` reads the highest version in the build's files (`latestVersion`). When the database's schema version is greater, it refuses with an error that names both versions, and it changes nothing. golang-migrate also refuses such a database by itself, because no file has the database's version. This check runs first so that the refusal names both versions and nothing is touched. (src: backend/internal/database/migrate.go#migrateReport) (src: backend/internal/database/migrate.go#latestVersion) (test: backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceRefusesNewerSchema) (test: backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceAcceptsItsOwnSchema)
@@ -123,9 +123,7 @@ The embedded directory `backend/internal/database/migrations/` holds 178 files: 
 
 ## Edge cases
 
-1. A `pgx5://` URL passed to `MigrateURL`: returned unchanged. No test pins this. (src: backend/internal/database/migrate.go#MigrateURL)
-
-> [!question] No test pins this. The function has a branch for `pgx5://` by falling through, and no test passes that form.
+1. A `pgx5://` URL passed to `MigrateURL`: only its `pool_*` parameters are removed; the table test `TestMigrateURL` covers it. (src: backend/internal/database/migrate.go#MigrateURL)
 
 2. A database that is already at the latest version: `From` and `To` are equal, and the result says no migrations were needed. (test: backend/internal/database/migrate_report_test.go#TestMigrateReport_SaysWhatRan)
 2a. A database whose schema is newer than the build's highest migration (for example a build whose newest migration is 89, on a database at 90): refused before anything runs (Rule 4a). (test: backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceRefusesNewerSchema)
@@ -183,7 +181,7 @@ Not applicable.
 ## Configuration
 
 - `DATABASE_URL` (required, no default): read by `cmd/server` and passed to `New` and `MigrateURL`. See [[env-vars]] and [[pkg-config]].
-- Pool sizing: `New` sets `application_name` and nothing else on the pool config, so the pool's own defaults apply. `NewLimited` also caps the connections: 1 for the start that waits for its secrets, 2 for the ticket lookups. (src: backend/internal/database/db.go#New)
+- Pool sizing: `New` sets `application_name` and nothing else on the pool config, so pgxpool's defaults apply unless the URL carries `pool_*` parameters. `NewLimited` also caps the connections and sets the pool's minimums to zero: 1 for the start that waits for its secrets, 2 for the ticket lookups. (src: backend/internal/database/db.go#New)
 
 ## Events and audit
 

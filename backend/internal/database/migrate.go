@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -20,15 +21,32 @@ import (
 var migrationsFS embed.FS
 
 // MigrateURL converts a standard postgres:// DSN to the pgx5:// scheme
-// expected by the golang-migrate pgx/v5 driver.
+// expected by the golang-migrate pgx/v5 driver, and drops pool_* parameters.
 func MigrateURL(dsn string) string {
-	if strings.HasPrefix(dsn, "postgresql://") {
-		return "pgx5://" + dsn[len("postgresql://"):]
-	}
-	if strings.HasPrefix(dsn, "postgres://") {
-		return "pgx5://" + dsn[len("postgres://"):]
+	for _, scheme := range []string{"postgres://", "postgresql://", "pgx5://"} {
+		if rest, ok := strings.CutPrefix(dsn, scheme); ok {
+			return "pgx5://" + withoutPoolParams(rest)
+		}
 	}
 	return dsn
+}
+
+// withoutPoolParams removes the pgxpool settings: the migrator and the address
+// check use a plain connection, which would send them to Postgres and be
+// refused. The text is edited, not re-encoded, so the password and the other
+// parameters stay byte for byte.
+func withoutPoolParams(url string) string {
+	base, query, ok := strings.Cut(url, "?")
+	if !ok {
+		return url
+	}
+	kept := slices.DeleteFunc(strings.Split(query, "&"), func(p string) bool {
+		return strings.HasPrefix(p, "pool_")
+	})
+	if len(kept) == 0 {
+		return base
+	}
+	return base + "?" + strings.Join(kept, "&")
 }
 
 // Migration says what a Migrate call found and where it left the schema.
