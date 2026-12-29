@@ -222,6 +222,8 @@ func (h held) OneOf(values []string) (string, bool, error) {
 	return v, err == nil, err
 }
 
+func (h held) Placements() ([]customfield.Placement, error) { return listPlacements(h.ctx, h.q, h.id) }
+
 // ── Usage ─────────────────────────────────────────────────────────────────────
 
 func (s *Store) CountValues(ctx context.Context, fieldDefID uuid.UUID) (int, error) {
@@ -382,7 +384,11 @@ func (s *Store) ListAssignments(ctx context.Context, scopeType customfield.Scope
 }
 
 func (s *Store) ListPlacements(ctx context.Context, fieldDefID uuid.UUID) ([]customfield.Placement, error) {
-	rows, err := s.q.ListAssignmentsForFieldDef(ctx, fieldDefID)
+	return listPlacements(ctx, s.q, fieldDefID)
+}
+
+func listPlacements(ctx context.Context, q *dbgen.Queries, fieldDefID uuid.UUID) ([]customfield.Placement, error) {
+	rows, err := q.ListAssignmentsForFieldDef(ctx, fieldDefID)
 	if err != nil {
 		return nil, fmt.Errorf("listing placements of field %s: %w", fieldDefID, err)
 	}

@@ -141,7 +141,7 @@ func TestEmail_SubjectCannotInjectAHeader(t *testing.T) {
 	names := headerNames(headers)
 	require.NotContains(t, names, "bcc", "a forged Bcc must not become a header")
 	require.NotContains(t, names, "x-injected", "a forged header must not become one")
-	require.Equal(t, []string{"from", "to", "subject", "mime-version",
+	require.Equal(t, []string{"from", "to", "subject", "date", "message-id", "mime-version",
 		"content-type", "content-transfer-encoding"}, names,
 		"the header set must be exactly what the sender wrote")
 

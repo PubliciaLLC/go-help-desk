@@ -78,7 +78,9 @@ export function ClassificationPanel({ ticketId, categoryId, typeId, itemId, canE
     enabled: !!activeCategory,
   })
 
-  const activeType = draftType || typeId || ''
+  // The draft alone while editing: falling back to the ticket's type would offer
+  // its items under "— none —" or under another category.
+  const activeType = editing ? draftType : (typeId ?? '')
   const { data: items = [] } = useQuery<TicketItem[]>({
     queryKey: ['public-items', activeCategory, activeType],
     queryFn: () => listPublicItems(activeCategory, activeType),
@@ -100,6 +102,8 @@ export function ClassificationPanel({ ticketId, categoryId, typeId, itemId, canE
       setEditing(false)
       setError('')
       qc.invalidateQueries({ queryKey: ['ticket', ticketId] })
+      qc.invalidateQueries({ queryKey: ['ticketAudit', ticketId] })
+      qc.invalidateQueries({ queryKey: ['tickets'] })
       // Recategorizing changes which canned responses are in scope.
       qc.invalidateQueries({ queryKey: ['ticket-canned-responses', ticketId] })
     },

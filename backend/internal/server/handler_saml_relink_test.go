@@ -325,6 +325,10 @@ func TestSAMLRelink_GuessesShareTheSignInBudget(t *testing.T) {
 		res, _ := s.send(t, http.MethodPost, "/api/v1/auth/local/login",
 			map[string]any{"email": relinkAdminMail, "password": "wrong"})
 		codes = append(codes, res.StatusCode)
+		// The guess that spends the budget writes its audit entry in the
+		// background, on the one transaction this harness has. Wait for it, or
+		// the next request can collide with it and answer 500.
+		h.srv.WaitBackgroundForTest()
 	}
 	require.Equal(t, []int{401, 401, 401, 429}, codes)
 

@@ -400,6 +400,10 @@ type Server struct {
 	// 0 off), spent by authmw.ActorLimit in buildRouter and ProtectMCP.
 	actorLimiter *ratelimit.Limiter
 
+	// ticketLookups is what wireTicketLookups gives the ticket service. See
+	// WithTicketLookups.
+	ticketLookups TicketLookups
+
 	// The copy budgets (WP-11), read by the ticket service through ccDeps: a
 	// requester's adds an hour, a staff member's adds an hour, and each
 	// address's new requester-side copies a day. Keyed per account (a guest's
@@ -606,6 +610,27 @@ func WithRateLimitStore(store ratelimit.Store) Option {
 	}
 }
 
+// TicketLookups is what the ticket service reads and spends while its own
+// transaction is open: settings, accounts, groups and the copy budgets. They
+// must be built on a pool that no transaction waits on. On the pool the
+// transaction came from, each one holds a connection while it waits for another,
+// and as many of them as the pool has connections stop the whole server.
+type TicketLookups struct {
+	Admin     *admin.Service
+	Users     *user.Service
+	Groups    *group.Service
+	RateStore ratelimit.Store
+}
+
+// WithTicketLookups gives the ticket service's in-transaction reads their own
+// connections. cmd/server always passes it. Without it they use the server's own
+// services, which is right only for a test whose stores all share one transaction.
+func WithTicketLookups(l TicketLookups) Option {
+	return func(s *Server) {
+		s.ticketLookups = l
+	}
+}
+
 // unconfiguredRateStore is the store of a Server built without
 // WithRateLimitStore. It fails closed: no count can be taken, so a limiter that
 // is on refuses, which is loud in a deployment that forgot to wire it and
@@ -686,11 +711,6 @@ func New(
 		// requests as the same call, which is the entire case it exists for.
 		repGroup: new(singleflight.Group),
 	}
-	// The ticket service reads closed_reopen_policy through this when it decides
-	// a force-reopen (#349), on the locked row. Here rather than in cmd/server
-	// because the server already holds both halves and every ticket route — REST
-	// and MCP, which shares this service — reaches the service through it.
-	tickets.SetClosedReopenPolicy(adminSvc.ClosedReopenPolicy)
 	// A copy recipient sees the catalogue a requester sees, whatever the account's
 	// role (P1): the levels for a copy are the requester's, read here.
 	tickets.SetCopyLevels(func(ctx context.Context, who catalogue.Who) catalogue.Levels {
@@ -725,24 +745,14 @@ func New(
 			})
 		})
 	}
-	tickets.SetUserEmailLookup(func(ctx context.Context, id uuid.UUID) (string, error) {
-		u, err := users.GetByID(ctx, id)
-		if err != nil {
-			return "", err
-		}
-		// A service user (an OAuth client's identity) is never mailed: its
-		// address is made up and cannot receive mail. No address means the
-		// reply goes out without mail, on REST and MCP alike (#420).
-		if u.ServiceAccount {
-			return "", nil
-		}
-		return u.Email, nil
-	})
 	for _, opt := range opts {
 		opt(s)
 	}
 	if s.rateStore == nil {
 		s.rateStore = unconfiguredRateStore{}
+	}
+	if s.ticketLookups.Admin == nil {
+		s.ticketLookups = TicketLookups{Admin: adminSvc, Users: users, Groups: groups, RateStore: s.rateStore}
 	}
 	// Built here, after the options, because they count in the store.
 	s.loginThrottleDelay = cfg.AuthThrottleDelay
@@ -770,17 +780,42 @@ func New(
 	s.actorLimiter = ratelimit.New(s.rateStore, "actor", cfg.ActorRateLimitPerMinute, time.Minute)
 	// The figures are read from the settings on each use (TakeWithLimit), so
 	// the constructor's limit is only the nominal one Refund needs.
-	s.ccAddLimiter = ratelimit.New(s.rateStore, "cc-add", 1, time.Hour)
-	s.ccStaffLimiter = ratelimit.New(s.rateStore, "cc-add-staff", 1, time.Hour)
-	s.ccTargetLimiter = ratelimit.New(s.rateStore, "cc-target", 1, 24*time.Hour)
-	s.ccGuestLimiter = ratelimit.New(s.rateStore, "cc-add-guest", 1, 24*time.Hour)
+	s.ccAddLimiter = ratelimit.New(s.ticketLookups.RateStore, "cc-add", 1, time.Hour)
+	s.ccStaffLimiter = ratelimit.New(s.ticketLookups.RateStore, "cc-add-staff", 1, time.Hour)
+	s.ccTargetLimiter = ratelimit.New(s.ticketLookups.RateStore, "cc-target", 1, 24*time.Hour)
+	s.ccGuestLimiter = ratelimit.New(s.ticketLookups.RateStore, "cc-add-guest", 1, 24*time.Hour)
 	if s.tickets != nil {
-		s.tickets.SetCCDeps(s.ccDeps())
+		s.wireTicketLookups()
 	}
 	s.origin = newOriginGuard(cfg.BaseURL)
 	s.buildOAuthLimiters()
 	s.router = s.buildRouter()
 	return s
+}
+
+// wireTicketLookups gives the ticket service everything it reads or spends inside
+// its own transactions, all of it from s.ticketLookups. A new one is wired here
+// and nowhere else; the SLA toggle is the one exception, wired in cmd/server.
+func (s *Server) wireTicketLookups() {
+	l := s.ticketLookups
+	// closed_reopen_policy, read when a force-reopen is decided (#349), on the
+	// locked row. REST and MCP share the ticket service, so once is enough.
+	s.tickets.SetClosedReopenPolicy(l.Admin.ClosedReopenPolicy)
+	// REST and MCP both ask the ticket service who a reply is mailed to (#442).
+	s.tickets.SetUserEmailLookup(func(ctx context.Context, id uuid.UUID) (string, error) {
+		u, err := l.Users.GetByID(ctx, id)
+		if err != nil {
+			return "", err
+		}
+		// A service user (an OAuth client's identity) is never mailed: its
+		// address is made up and cannot receive mail. No address means the
+		// reply goes out without mail, on REST and MCP alike (#420).
+		if u.ServiceAccount {
+			return "", nil
+		}
+		return u.Email, nil
+	})
+	s.tickets.SetCCDeps(s.ccDeps())
 }
 
 // AcceptedOrigin is the one origin browser requests are accepted from (that of
@@ -1231,6 +1266,7 @@ func (s *Server) handleGetSiteConfig(w http.ResponseWriter, r *http.Request) {
 		cfg["guest_attachment_max_bytes"] = s.guestAttachmentMaxBytes(r.Context())
 		cfg["guest_attachment_max_per_ticket"] = s.adminSvc.GuestAttachmentMaxPerTicket(r.Context())
 		cfg["guest_attachment_uploads_per_hour"] = s.adminSvc.GuestAttachmentUploadsPerHour(r.Context())
+		cfg["attachment_allowed_types"] = s.attachmentAllowedTypes(r.Context())
 	}
 	JSON(w, http.StatusOK, cfg)
 }

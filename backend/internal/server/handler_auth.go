@@ -1000,22 +1000,25 @@ func (s *Server) startFreshSession(w http.ResponseWriter, r *http.Request, sd au
 func (s *Server) mintSession(w http.ResponseWriter, r *http.Request, session *sessions.Session, sd auth.SessionData) error {
 	session.Values[auth.SessionDataKey] = sd
 
+	// Decided afresh on every mint. A request can mint twice (a passkey sign-in
+	// takes its challenge, then signs in), and the second must not inherit the
+	// first one's few minutes. 0 is the store's default, seven days.
+	opts := *session.Options
+	opts.MaxAge = 0
+	session.Options = &opts
+
 	// A half-signed-in session's row and cookie die with its deadline, so an
 	// abandoned one does not sit for the full seven days. The deadline in the
 	// payload is what is enforced; this is housekeeping. Rounded up and kept
 	// above zero, because MaxAge 0 means "use the default" and below 0 deletes.
 	if !sd.MFAPassed && sd.UserID != uuid.Nil && !sd.PendingUntil.IsZero() {
-		opts := *session.Options
 		opts.MaxAge = max(1, int(math.Ceil(time.Until(sd.PendingUntil).Seconds())))
-		session.Options = &opts
 	}
 
 	// A session with no user is the pre-login state. Anyone can create one
 	// (GET /auth/oidc/login), so it gets a short row rather than seven days.
 	if sd.UserID == uuid.Nil {
-		opts := *session.Options
 		opts.MaxAge = int(auth.PreLoginWindow.Seconds())
-		session.Options = &opts
 	}
 	if session.ID == "" {
 		return session.Save(r, w)

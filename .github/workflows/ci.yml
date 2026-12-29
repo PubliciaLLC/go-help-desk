@@ -29,7 +29,7 @@ on:
     # to v1.3.0-beta ran no CI at all — every check anyone read on a PR came
     # from the `pull_request` trigger below, so merging a PR tested the merge
     # commit and pushing straight to the branch tested nothing.
-    branches: [main, development, v1.3.0-beta]
+    branches: [main, development, 'v[0-9]*-beta', 'release/**']
   pull_request:
 
 # Cancel superseded runs on the same ref, so a fast follow-up push doesn't

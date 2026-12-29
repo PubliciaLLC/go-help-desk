@@ -150,7 +150,7 @@ DESIGN.md names both values; a test pins `true` (rule 19). (spec: DESIGN.md, sec
 
 - `frontend/src/pages/TicketListPage.tsx` holds the search box. The box waits 300 milliseconds after typing, then writes the search into the address. The list is fetched as the address changes, with no minimum length.
 - The page sends `search_replies=true` whenever `q` is set and the replies filter is not turned off (`frontend/src/lib/ticketSearch.ts#toApiParams`).
-- For a staff member or administrator, the box also offers "Jump to ticket". It sends the box text to `GET /api/v1/tickets/{id}` as a tracking number or an id, and opens the ticket. A failure is shown inline. A requester has no jump.
+- For a staff member or administrator, the box also offers "Jump to ticket". It sends the box text to `GET /api/v1/tickets/{id}` as a tracking number or an id, and opens the ticket. A failure is shown inline, and typing clears it. Enter in the box does the same as the button when the text looks like a tracking number or a UUID; any other text is only a search. A requester has no jump. While a later search is still running, a spinner in the box says the rows are still the previous search's.
 - On the Search view the page says "Searching all tickets you can see".
 - When the reply search was not complete, the page shows one of two notes under the table. While the index is building it reads "Reply search is still being prepared, so these results cover ticket subjects and descriptions only. Try again later to include replies." When the time limit passed it reads "Replies weren't fully searched, so tickets that matched only through a reply may be missing. Try a narrower search, or search again." (src: frontend/src/pages/TicketListPage.tsx#TicketListPage)
 

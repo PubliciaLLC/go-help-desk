@@ -55,7 +55,7 @@ export function GuestTicketViewPage() {
     window.history.replaceState(null, '', '/g')
   }, [])
 
-  const { data: ticket, isLoading, error } = useQuery({
+  const { data: ticket, isLoading, error, refetch } = useQuery({
     queryKey: ['guest-ticket', token],
     queryFn: () => getGuestTicket(token),
     retry: false,
@@ -208,7 +208,9 @@ export function GuestTicketViewPage() {
     if (redeem === 'working') {
       return <Shell><p className="text-sm text-fg-faint">Loading…</p></Shell>
     }
-    if (redeem === 'signin' || redeem === 'gone' || redeem === 'failed') {
+    // The kept link survives a reload, so a reload is the second try.
+    if (redeem === 'failed') return <Shell><LoadFailed onRetry={() => window.location.reload()} /></Shell>
+    if (redeem === 'signin' || redeem === 'gone') {
       return <Shell><BadLink token="" kind={redeem} /></Shell>
     }
     return (
@@ -232,12 +234,17 @@ export function GuestTicketViewPage() {
     )
   }
 
-  if (error || !ticket) {
-    return <Shell><BadLink token={token} kind={error instanceof GuestLinkInvalid ? 'invalid' : 'failed'} /></Shell>
-  }
+  if (error instanceof GuestLinkInvalid) return <Shell><BadLink token={token} kind="invalid" /></Shell>
+  if (!ticket) return <Shell><LoadFailed onRetry={() => void refetch()} /></Shell>
 
   return (
     <Shell>
+      {/* The ticket is still in memory: keep it, and any reply being typed. */}
+      {error && (
+        <p role="status" className="mb-3 text-sm text-warning-fg">
+          This page could not be refreshed, so it may be out of date.
+        </p>
+      )}
       <Card>
         <CardHeader>
           <div className="flex items-baseline justify-between gap-3 flex-wrap">
@@ -318,11 +325,14 @@ export function GuestTicketViewPage() {
               {/* Text only (#625): the follow-up has its own link, by email. */}
               <p>
                 This ticket is closed, so it can no longer be replied to.{' '}
-                {ticket.has_follow_up && !followUp.isSuccess
-                  ? 'A follow-up ticket has already been opened from it; look for the email we sent you.'
-                  : 'If you still need help, you can open a follow-up ticket based on it.'}
+                {/* A copy may not open one: the server refuses it. */}
+                {self
+                  ? null
+                  : ticket.has_follow_up && !followUp.isSuccess
+                    ? 'A follow-up ticket has already been opened from it; look for the email we sent you.'
+                    : 'If you still need help, you can open a follow-up ticket based on it.'}
               </p>
-              {ticket.has_follow_up && !followUp.isSuccess ? null : followUp.isSuccess ? (
+              {self || (ticket.has_follow_up && !followUp.isSuccess) ? null : followUp.isSuccess ? (
                 <p role="status" className="text-success-fg">
                   Your follow-up ticket is{' '}
                   <span className="font-mono">{followUp.data}</span>. We have
@@ -421,12 +431,11 @@ export function GuestTicketViewPage() {
 // line, which every bad link gets (a copy's old link is not told apart from any
 // other). A stored copy link is kept for the round trip when the person follows
 // Sign in.
-function BadLink({ token, kind }: { token: string; kind: 'invalid' | 'failed' | 'signin' | 'gone' }) {
+function BadLink({ token, kind }: { token: string; kind: 'invalid' | 'signin' | 'gone' }) {
   const lead =
     kind === 'signin' ? 'Sign in to open this ticket.'
       : kind === 'gone' ? 'This link no longer works.'
-        : kind === 'failed' ? 'We could not open that ticket.'
-          : 'Links are replaced each time we update your ticket, and stop working 30 days after they are sent.'
+        : 'Links are replaced each time we update your ticket, and stop working 30 days after they are sent.'
   return (
     <Card>
       <CardHeader><CardTitle className="text-lg">This link no longer works</CardTitle></CardHeader>
@@ -441,6 +450,22 @@ function BadLink({ token, kind }: { token: string; kind: 'invalid' | 'failed' | 
           <a href="/track" className="text-link underline">request a new link</a>{' '}
           with your tracking number and email address.
         </p>
+      </CardContent>
+    </Card>
+  )
+}
+
+// A fault or a lost connection, which says nothing about the link. No offer of a
+// new one here: asking for it would replace the link the visitor already has.
+function LoadFailed({ onRetry }: { onRetry: () => void }) {
+  return (
+    <Card>
+      <CardHeader><CardTitle className="text-lg">We could not open that ticket</CardTitle></CardHeader>
+      <CardContent className="space-y-3 text-sm text-fg-soft">
+        <p role="alert">
+          This does not mean your link has stopped working. Check your connection, wait a minute, then try again.
+        </p>
+        <Button type="button" variant="outline" onClick={onRetry}>Try again</Button>
       </CardContent>
     </Card>
   )

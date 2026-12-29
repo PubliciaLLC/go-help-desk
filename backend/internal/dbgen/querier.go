@@ -1092,6 +1092,9 @@ type Querier interface {
 	//
 	// sent_to is the address the link was mailed to (design §2.3). An empty value
 	// stores NULL, which proves nothing when the link is spent.
+	//
+	// account_epoch is the account's security epoch as the link is made. Redeem
+	// refuses the link once the epoch has moved.
 	IssuePasswordResetToken(ctx context.Context, arg IssuePasswordResetTokenParams) error
 	// The tickets created in the period, by category, named as the category is now
 	// (archived ones too: their tickets still exist). Largest first, then by name.
@@ -1624,6 +1627,10 @@ type Querier interface {
 	// given one: it signs in through an identity provider, or was created without a
 	// password. A link made before it lost its password, or for one that never had
 	// it, spends itself and changes nothing.
+	//
+	// The same goes for a link made before the account's security epoch last moved
+	// (a password set or changed, sign out everywhere): a mailed link must not
+	// undo the recovery that came after it.
 	//
 	// Also clears must_change_password: this is the account holder choosing a
 	// password, which is what that flag is waiting for (#497).
