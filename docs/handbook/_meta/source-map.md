@@ -14,6 +14,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 |---|---|
 | `.dockerignore` | [[docker-and-compose]] |
 | `.github/workflows/ci.yml` | [[backend-integration-tests]], [[ci-pipelines]], [[end-to-end-and-csp-tests]], [[test-guards]], [[testing-strategy]] |
+| `.github/workflows/dependencies.yml` | [[ci-pipelines]] |
 | `.github/workflows/handbook.yml` | [[ci-pipelines]] |
 | `.github/workflows/pr-test-guard.yml` | [[ci-pipelines]], [[test-guards]], [[testing-strategy]] |
 | `.github/workflows/release.yml` | [[ci-pipelines]], [[release-process]], [[test-guards]] |
