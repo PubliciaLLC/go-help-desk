@@ -102,7 +102,7 @@ export function SubmissionsSection({ draft }: { draft: SettingsDraft }) {
       <div className="border-t px-5 py-4 space-y-4">
         <div className="text-sm text-fg-faint">
           How much one guest can put on a ticket. The cap counts only files guests attached; staff files do not count
-          toward it. The hourly figure is per guest link, so one guest does not use up another&apos;s. These limits also
+          toward it. The hourly figure is per ticket: a guest and the people copied on the ticket share it. These limits also
           apply to files a copy recipient uploads through its link.
         </div>
         <div className="flex flex-wrap gap-8">
@@ -116,7 +116,7 @@ export function SubmissionsSection({ draft }: { draft: SettingsDraft }) {
             disabled={!limitsOn}
           />
           <BoundedNumberInput
-            label="Uploads per guest link per hour"
+            label="Guest uploads per ticket per hour"
             hint="1 to 30. Default 3."
             min={1}
             max={30}
