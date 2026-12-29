@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -77,4 +78,56 @@ func TestSettings_TheOlderKeysStillAcceptTheirRealValues(t *testing.T) {
 		"reopen_target_status_name": "New",
 	})
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+}
+
+// A value that is not a list of strings reads back as no list, which lets every
+// domain sign in, so it is refused and the stored list stays in force. An empty
+// list is the way to clear it.
+func TestSettings_AllowedEmailDomainsRefusesAWrongType(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	sess := adminSession(t, h)
+	ctx := context.Background()
+
+	save := func(v any) (int, []byte) {
+		res, body := sess.send(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{"allowed_email_domains": v})
+		return res.StatusCode, body
+	}
+	status, body := save([]string{"allowed.test"})
+	require.Equal(t, http.StatusNoContent, status, "body: %s", body)
+
+	const wrongType = "invalid input: allowed_email_domains has the wrong type"
+	cases := []struct {
+		name    string
+		value   any
+		message string
+	}{
+		{"null", nil, "invalid input: allowed_email_domains must not be null"},
+		{"a string", "allowed.test", wrongType},
+		{"an object", map[string]any{"0": "allowed.test"}, wrongType},
+		{"a number", 5, wrongType},
+		{"a list with a number in it", []any{"allowed.test", 5}, wrongType},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			status, body := save(c.value)
+			require.Equal(t, http.StatusBadRequest, status, "body: %s", body)
+			var got struct {
+				Error struct{ Code, Message string }
+			}
+			require.NoError(t, json.Unmarshal(body, &got))
+			require.Equal(t, "bad_request", got.Error.Code)
+			require.Equal(t, c.message, got.Error.Message)
+
+			domains, err := h.adminSvc.ReadAllowedEmailDomains(ctx)
+			require.NoError(t, err)
+			require.Equal(t, []string{"allowed.test"}, domains, "the list stays in force")
+		})
+	}
+
+	status, body = save([]string{})
+	require.Equal(t, http.StatusNoContent, status, "body: %s", body)
+	domains, err := h.adminSvc.ReadAllowedEmailDomains(ctx)
+	require.NoError(t, err)
+	require.Empty(t, domains, "an empty list clears the restriction")
 }

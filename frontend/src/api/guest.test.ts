@@ -6,15 +6,18 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 // value exist that early.
 const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
 vi.mock('axios', () => ({
-  default: { create: () => ({ get, post }) },
+  default: {
+    create: () => ({ get, post }),
+    isAxiosError: (e: { isAxiosError?: boolean }) => e.isAxiosError === true,
+  },
 }))
 
 import { addGuestReply, createGuestTicket, getGuestTicket, GuestLinkInvalid, resendGuestLink } from './guest'
 
 // What is worth testing here is not that axios gets called. It is the three
 // decisions this module makes that have security consequences: the token goes
-// in a header under the Guest scheme and never in a URL, every failure to
-// resolve a link becomes one indistinguishable error, and a re-request resolves
+// in a header under the Guest scheme and never in a URL, every refusal of
+// a link becomes one indistinguishable error, and a re-request resolves
 // whatever the server says so the page cannot leak what the API refuses to.
 
 beforeEach(() => {
@@ -50,14 +53,23 @@ describe('the token never travels in a URL', () => {
 describe('a link that does not work', () => {
   // The server answers 404 for expired, rotated, never-issued and closed alike,
   // deliberately. Surfacing different errors here would undo that on the page.
-  it('collapses every failure into one error', async () => {
+  it('collapses every refusal into one error', async () => {
+    for (const status of [404, 401]) {
+      get.mockRejectedValueOnce({ isAxiosError: true, response: { status } })
+      await expect(getGuestTicket('t')).rejects.toBeInstanceOf(GuestLinkInvalid)
+    }
+  })
+
+  // Not about the link: a page that called these a dead link would send the
+  // guest to ask for a new one, which replaces the one that works.
+  it('passes a fault, a rate limit and a lost connection on as they are', async () => {
     for (const failure of [
-      { response: { status: 404 } },
-      { response: { status: 401 } },
-      new Error('network down'),
+      { isAxiosError: true, response: { status: 500 } },
+      { isAxiosError: true, response: { status: 429 } },
+      { isAxiosError: true, message: 'Network Error' },
     ]) {
       get.mockRejectedValueOnce(failure)
-      await expect(getGuestTicket('t')).rejects.toBeInstanceOf(GuestLinkInvalid)
+      await expect(getGuestTicket('t')).rejects.toBe(failure)
     }
   })
 })

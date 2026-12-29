@@ -141,6 +141,7 @@ describe('the dashboard blocks per role', () => {
 
     const nav = await strip('Your tickets')
     expect(within(nav).getAllByRole('link')).toHaveLength(1)
+    expect(screen.getByRole('link', { name: 'View all tickets' }).getAttribute('href')).toBe('/tickets')
     expect(screen.queryByRole('heading', { name: 'Needs attention' })).toBeNull()
     expect(screen.queryByRole('heading', { name: 'Tickets in the last 30 days' })).toBeNull()
   })
@@ -153,7 +154,8 @@ describe('the dashboard blocks per role', () => {
     const newCard = await screen.findByRole('link', { name: /^New \d/ })
     expect(newCard.getAttribute('href')).toBe('/tickets?status=st-new')
     expect(screen.getByRole('link', { name: /^Resolved \d/ }).getAttribute('href')).toBe('/tickets?status=st-resolved')
-    expect(screen.getByRole('link', { name: 'View all tickets' }).getAttribute('href')).toBe('/tickets')
+    // Bare /tickets opens on Assigned to Me for staff and administrators.
+    expect(screen.getByRole('link', { name: 'View all tickets' }).getAttribute('href')).toBe('/tickets?view=search')
     expect(await screen.findByRole('heading', { name: 'By Client' })).toBeTruthy()
     expect(screen.getByText('Client One')).toBeTruthy()
     expect(screen.queryByText('Staff One')).toBeNull()
@@ -242,7 +244,7 @@ describe('the dashboard when the summary fails', () => {
     expect(screen.queryByRole('heading', { name: 'Tickets in the last 30 days' })).toBeNull()
 
     expect(await screen.findByRole('link', { name: /^New \d/ })).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'View all tickets' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'View all tickets' }).getAttribute('href')).toBe('/tickets?view=search')
     expect(await screen.findByText('Client One')).toBeTruthy()
   })
 

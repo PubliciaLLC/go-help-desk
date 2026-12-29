@@ -899,18 +899,21 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Allowed domains must be ASCII, so that they compare reliably. Refused at
-	// save rather than silently inert.
+	// A value that is not a list of strings reads back as no list, which lets
+	// every domain sign in, so it is refused. Entries must be ASCII, so that
+	// they compare reliably. Refused at save rather than silently inert.
 	if raw, ok := body[admin.KeyAllowedEmailDomains]; ok {
 		var domains []string
-		if err := json.Unmarshal(raw, &domains); err == nil {
-			for _, d := range domains {
-				for i := 0; i < len(d); i++ {
-					if d[i] >= 0x80 {
-						Error(w, http.StatusBadRequest, "invalid_allowed_email_domains",
-							allowedDomainRefusal(d))
-						return
-					}
+		if err := unmarshalSetting(raw, admin.KeyAllowedEmailDomains, &domains); err != nil {
+			handleError(w, err)
+			return
+		}
+		for _, d := range domains {
+			for i := 0; i < len(d); i++ {
+				if d[i] >= 0x80 {
+					Error(w, http.StatusBadRequest, "invalid_allowed_email_domains",
+						allowedDomainRefusal(d))
+					return
 				}
 			}
 		}
@@ -970,17 +973,9 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	warning = joinWarnings(warning, scopeWarning)
 
 	maskBefore := s.adminSvc.AuditMaskRequesterNames(r.Context())
-	for k, v := range body {
-		var err error
-		if k == admin.KeyAuditMaskRequesterNames {
-			err = s.saveAuditMask(r.Context(), authmw.GetActor(r).UserID, []byte(v), maskBefore)
-		} else {
-			err = s.adminSvc.SetRaw(r.Context(), k, []byte(v))
-		}
-		if err != nil {
-			handleError(w, err)
-			return
-		}
+	if err := s.saveSettings(r.Context(), authmw.GetActor(r).UserID, body, maskBefore); err != nil {
+		handleError(w, err)
+		return
 	}
 
 	// Load what was just saved, as PUT /admin/saml and PUT /admin/oidc do. The
@@ -1148,6 +1143,21 @@ func (s *Server) validateAutoAssign(ctx context.Context, body map[string]json.Ra
 	return nil
 }
 
+// saveSettings stores every key of a settings change or none, and records a
+// change to the requester-name mask. Detached from the request: once the save
+// starts, a client that hangs up must not get a false 500 (or skip the
+// caller's reload) for a change that landed, nor suppress the audit entry.
+func (s *Server) saveSettings(ctx context.Context, actor uuid.UUID, body map[string]json.RawMessage, maskBefore string) error {
+	ctx = context.WithoutCancel(ctx)
+	if err := s.adminSvc.SetRawMany(ctx, body); err != nil {
+		return err
+	}
+	if _, ok := body[admin.KeyAuditMaskRequesterNames]; ok {
+		s.auditMaskChange(ctx, actor, maskBefore)
+	}
+	return nil
+}
+
 func isJSONNull(raw json.RawMessage) bool {
 	return bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
 }
@@ -1186,8 +1196,8 @@ func isJSONNull(raw json.RawMessage) bool {
 // different mechanism — encoding/json's Unmarshal treats null into a
 // non-pointer destination as a silent no-op, no error at all, so the
 // type-mismatch check alone still let {"oidc_enabled": null} straight
-// through against a sole OIDC-only administrator. Either way the SetRaw
-// loop below persists the malformed value regardless, and the real reader
+// through against a sole OIDC-only administrator. Either way the save
+// below persists the malformed value regardless, and the real reader
 // every other code path uses (GetBool/GetString, under OIDCEnabled/
 // GetOIDCConfig/GetSAMLConfig) fails the identical unmarshal and silently
 // returns the zero value, flipping the persisted setting to disabled/blank
@@ -1213,9 +1223,10 @@ func (s *Server) ssoSettingsWarning(ctx context.Context, body map[string]json.Ra
 	savesDomains := false
 	if raw, ok := body[admin.KeyAllowedEmailDomains]; ok {
 		var candidate []string
-		if json.Unmarshal(raw, &candidate) == nil {
-			domains, savesDomains = candidate, true
+		if err := unmarshalSetting(raw, admin.KeyAllowedEmailDomains, &candidate); err != nil {
+			return "", err
 		}
+		domains, savesDomains = candidate, true
 	}
 
 	if !touchesSAML(body) && !touchesOIDC {

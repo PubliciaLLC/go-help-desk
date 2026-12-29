@@ -141,7 +141,7 @@ The graph is acyclic, as Go requires. `user` sits below `auth` (`auth` imports `
 | L2 `antivirus`, `apierr`, `atrest`, `ratelimit`, `safehttp`, `ui`, `updatecheck`, `version` | standard library only (`updatecheck` also imports `domain/admin`, `antivirus` imports `domain/attachment` and `ratelimit` imports `domain/attempt`) |
 | L3 domain | `google/uuid` (most packages); `auth`: `coreos/go-oidc/v3`, `crewjam/saml` (and `samlsp`), `golang-jwt/jwt/v5`, `x/oauth2`; `user`: `jackc/pgx/v5/pgconn`, `pquerna/otp` (with `hotp` and `totp`), `x/crypto/bcrypt`, `x/net/idna`; `webauthn`: `go-webauthn/webauthn`; `attachment`: `gabriel-vasile/mimetype`, `yeka/zip`; `siteicon`: `x/image/draw` |
 
-The module path and Go version are in `go.mod`; the `go` directive reads `go 1.27.3`.
+The module path and Go version are in `go.mod`; the `go` directive reads `go 1.27.5`.
 
 ## Edge cases
 

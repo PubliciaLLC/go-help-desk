@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -110,6 +111,9 @@ type meUser struct {
 	// every role, so the client can refuse an oversize file before sending it
 	// (#673). Not a guest's limit, which is lower and is on /site.
 	AttachmentMaxBytes int64 `json:"attachment_max_bytes"`
+	// AttachmentAllowedTypes is the extensions an upload may have, for every
+	// role, so the upload control offers what the server accepts.
+	AttachmentAllowedTypes []string `json:"attachment_allowed_types"`
 	// CanChooseItem is whether the new-ticket page offers this person an Item
 	// selector (#711): always for staff and administrators, and for a requester
 	// whether Items is visible to them (users_show_items). Always present, so a client can tell
@@ -146,12 +150,24 @@ type emailNotifications struct {
 	SLA      switchState `json:"sla"`
 }
 
+// attachmentAllowedTypes is the allow-list as a sorted list, [] when empty. The
+// upload handler stays the authority.
+func (s *Server) attachmentAllowedTypes(ctx context.Context) []string {
+	out := []string{}
+	for ext := range s.adminSvc.AllowedTypes(ctx) {
+		out = append(out, ext)
+	}
+	slices.Sort(out)
+	return out
+}
+
 // meView adds the effective email state (#441). A requester is never sent
 // staff mail, so has none to report.
 func (s *Server) meView(ctx context.Context, u user.User) meUser {
 	v := meUser{
-		User:               u,
-		AttachmentMaxBytes: s.attachmentMaxBytes(ctx),
+		User:                   u,
+		AttachmentMaxBytes:     s.attachmentMaxBytes(ctx),
+		AttachmentAllowedTypes: s.attachmentAllowedTypes(ctx),
 	}
 	methods, sso, noFactor := s.reauthMethods(ctx, u)
 	v.ReauthMethods = &methods
