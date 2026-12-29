@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/atrest"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
@@ -19,17 +21,17 @@ import (
 // Store implements admin.Store, admin.ManyGetter and admin.SPPairStore.
 type Store struct {
 	q   *dbgen.Queries
-	db  *sql.DB     // nil: SetSAMLSPPair runs on q without a transaction of its own
+	db  *sql.DB     // nil: SetMany and SetSAMLSPPair run on q without a transaction of their own
 	key *atrest.Key // nil: a secret setting cannot be written, and a sealed one reads as unreadable
 }
 
 // New returns a Store backed by the given Queries.
 func New(q *dbgen.Queries) *Store { return &Store{q: q} }
 
-// NewWithDB is New for a store that also writes a SAML service-provider pair
-// with its audit entry in one transaction of its own (SetSAMLSPPair). A Store
-// from New runs that on q as it is, which is what a test already inside a
-// transaction wants.
+// NewWithDB is New for a store that writes several keys (SetMany), or a SAML
+// service-provider pair with its audit entry (SetSAMLSPPair), in one
+// transaction of its own. A Store from New runs those on q as it is, which is
+// what a test already inside a transaction wants.
 func NewWithDB(q *dbgen.Queries, db *sql.DB) *Store { return &Store{q: q, db: db} }
 
 // WithKey returns a Store that seals the secret settings (admin.IsSecretKey)
@@ -118,6 +120,30 @@ func (s *Store) Set(ctx context.Context, key string, value []byte) error {
 	return s.q.SetSetting(ctx, dbgen.SetSettingParams{
 		Key:   key,
 		Value: json.RawMessage(stored),
+	})
+}
+
+// SetMany writes every value in one transaction: all or none.
+func (s *Store) SetMany(ctx context.Context, values map[string][]byte) error {
+	// Sorted so two saves lock rows in one order (the SAML pair stays
+	// certificate first, as in SetSAMLSPPair).
+	keys := slices.Sorted(maps.Keys(values))
+	// Sealed before the transaction, so a missing secrets key writes nothing.
+	stored := make([][]byte, len(keys))
+	for i, k := range keys {
+		v, err := s.seal(k, values[k])
+		if err != nil {
+			return err
+		}
+		stored[i] = v
+	}
+	return s.inTx(ctx, func(q *dbgen.Queries) error {
+		for i, k := range keys {
+			if err := q.SetSetting(ctx, dbgen.SetSettingParams{Key: k, Value: stored[i]}); err != nil {
+				return fmt.Errorf("saving setting %q: %w", k, err)
+			}
+		}
+		return nil
 	})
 }
 

@@ -223,18 +223,76 @@ func TestGuardedDial_EveryResolvedAddressIsChecked(t *testing.T) {
 func TestGuardedDial_DialsTheVettedAddressNotTheName(t *testing.T) {
 	for _, tc := range []struct {
 		ips  []string
-		want string
+		want []string
 	}{
-		{[]string{"93.184.216.34"}, "93.184.216.34:443"},
-		{[]string{"2606:2800:220:1:248:1893:25c8:1946"}, "[2606:2800:220:1:248:1893:25c8:1946]:443"},
-		{[]string{"93.184.216.34", "93.184.216.35"}, "93.184.216.34:443"},
+		{[]string{"93.184.216.34"}, []string{"93.184.216.34:443"}},
+		{[]string{"2606:2800:220:1:248:1893:25c8:1946"}, []string{"[2606:2800:220:1:248:1893:25c8:1946]:443"}},
+		{[]string{"93.184.216.34", "93.184.216.35"}, []string{"93.184.216.34:443", "93.184.216.35:443"}},
 	} {
-		t.Run(tc.want, func(t *testing.T) {
+		t.Run(tc.want[0], func(t *testing.T) {
 			g, dialed := recordingGuard(tc.ips...)
 			_, err := g.guardedDial(t.Context(), "tcp", "hook.example.test:443")
 			require.Error(t, err, "the recording dial connects to nothing")
 			require.NotErrorIs(t, err, ErrBlockedAddress)
-			require.Equal(t, []string{tc.want}, *dialed)
+			require.Equal(t, tc.want, *dialed)
+		})
+	}
+}
+
+func TestGuardedDial_TriesTheNextAddressWhenOneFails(t *testing.T) {
+	g, dialed := recordingGuard("93.184.216.34", "93.184.216.35")
+	client, server := net.Pipe()
+	defer func() { _, _ = client.Close(), server.Close() }()
+	record := g.dial
+	g.dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		_, err := record(ctx, network, addr)
+		if addr == "93.184.216.35:443" {
+			return client, nil
+		}
+		return nil, err
+	}
+	conn, err := g.guardedDial(t.Context(), "tcp", "hook.example.test:443")
+	require.NoError(t, err)
+	require.Equal(t, client, conn)
+	require.Equal(t, []string{"93.184.216.34:443", "93.184.216.35:443"}, *dialed)
+}
+
+func TestGuardedDial_ReturnsTheFirstErrorWhenNoneConnects(t *testing.T) {
+	g, _ := recordingGuard("93.184.216.34", "93.184.216.35")
+	first, second := errors.New("first"), errors.New("second")
+	g.dial = func(_ context.Context, _, addr string) (net.Conn, error) {
+		if addr == "93.184.216.34:443" {
+			return nil, first
+		}
+		return nil, second
+	}
+	_, err := g.guardedDial(t.Context(), "tcp", "hook.example.test:443")
+	require.Equal(t, first, err)
+}
+
+// A silent address must not use up the whole request: each attempt has a share
+// of the dial time.
+func TestGuardedDial_EachAttemptHasItsOwnLimit(t *testing.T) {
+	for _, tc := range []struct {
+		ips  []string
+		want time.Duration
+	}{
+		{[]string{"93.184.216.34"}, 10 * time.Second},
+		{[]string{"93.184.216.34", "93.184.216.35"}, 5 * time.Second},
+	} {
+		t.Run(tc.want.String(), func(t *testing.T) {
+			g, _ := recordingGuard(tc.ips...)
+			attempts := 0
+			g.dial = func(ctx context.Context, _, _ string) (net.Conn, error) {
+				attempts++
+				deadline, ok := ctx.Deadline()
+				require.True(t, ok, "each attempt needs a deadline")
+				require.InDelta(t, tc.want, time.Until(deadline), float64(time.Second))
+				return nil, errors.New("test dial: no connection made")
+			}
+			_, err := g.guardedDial(t.Context(), "tcp", "hook.example.test:443")
+			require.Error(t, err)
+			require.Equal(t, len(tc.ips), attempts)
 		})
 	}
 }

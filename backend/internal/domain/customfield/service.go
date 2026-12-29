@@ -171,7 +171,7 @@ func (s *Service) change(ctx context.Context, id uuid.UUID, actor *uuid.UUID, ap
 			return FieldDef{}, nil, err
 		}
 		if next.StaffOnly && !cur.StaffOnly {
-			if err := s.checkNotOfferedToGuests(ctx, next); err != nil {
+			if err := s.checkNotOfferedToGuests(next, held); err != nil {
 				return FieldDef{}, nil, err
 			}
 		}
@@ -447,8 +447,8 @@ func (s *Service) Attach(ctx context.Context, a Assignment, actor *uuid.UUID) (A
 // the page says (nobody outside staff is offered it) is true the moment it saves.
 // GuestFields leaves a staff-only field out whatever its attachments say, so a
 // place that is switched on between this check and the commit exposes nothing.
-func (s *Service) checkNotOfferedToGuests(ctx context.Context, def FieldDef) error {
-	places, err := s.store.ListPlacements(ctx, def.ID)
+func (s *Service) checkNotOfferedToGuests(def FieldDef, held Held) error {
+	places, err := held.Placements()
 	if err != nil {
 		return fmt.Errorf("listing where field %s is attached: %w", def.ID, err)
 	}

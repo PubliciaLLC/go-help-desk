@@ -26,7 +26,7 @@ func (s *Server) ViewerForUserForTest(ctx context.Context, u user.User) (viewer.
 
 // SetGroupsForTest swaps the group service, to count what the scope loader sends
 // the database.
-func (s *Server) SetGroupsForTest(g *group.Service) { s.groups = g }
+func (s *Server) SetGroupsForTest(g *group.Service) { s.groups, s.ticketLookups.Groups = g, g }
 
 // GuestLevelsForTest is the function GuestAuth is wired with.
 func (s *Server) GuestLevelsForTest(ctx context.Context) (catalogue.Levels, error) {

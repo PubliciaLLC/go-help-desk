@@ -87,6 +87,7 @@ export function CustomFieldsPanel({
       setEditValues(null)
       setSaveError('')
       qc.invalidateQueries({ queryKey: ['customFields', ticketId] })
+      qc.invalidateQueries({ queryKey: ['ticketAudit', ticketId] })
     },
     onError: (err) => setSaveError(extractError(err)),
   })

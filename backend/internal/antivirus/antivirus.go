@@ -73,6 +73,7 @@ var ErrNotConfigured = errors.New("no scanner is configured")
 type Scanner struct {
 	addr        string
 	dialTimeout time.Duration
+	scanTimeout func(int) time.Duration // scanTimeoutFor; a field so a test need not wait a minute
 }
 
 // New returns a Scanner for addr, which may be "tcp://host:port" or
@@ -84,6 +85,7 @@ func New(addr string) *Scanner {
 	return &Scanner{
 		addr:        addr,
 		dialTimeout: 5 * time.Second,
+		scanTimeout: scanTimeoutFor,
 	}
 }
 
@@ -152,7 +154,7 @@ func (s *Scanner) Scan(ctx context.Context, data []byte) Result {
 	}
 	defer func() { _ = conn.Close() }()
 
-	if err := conn.SetDeadline(time.Now().Add(scanTimeoutFor(len(data)))); err != nil {
+	if err := conn.SetDeadline(time.Now().Add(s.scanTimeout(len(data)))); err != nil {
 		return unavailable("setting deadline", err)
 	}
 	// The deadline bounds a hung daemon; this bounds a client that gave up.

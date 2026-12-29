@@ -16,6 +16,8 @@ type Held interface {
 	Any() (bool, error)
 	// OneOf returns a value from values that some ticket holds.
 	OneOf(values []string) (value string, ok bool, err error)
+	// Placements lists where the field is attached.
+	Placements() ([]Placement, error)
 }
 
 // Store is the persistence interface for custom field definitions, assignments, and values.

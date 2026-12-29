@@ -189,6 +189,9 @@ function CopyRow({
     <li className="space-y-1">
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium text-fg wrap-anywhere">{row.email}</span>
+        {view === 'staff' && row.account && (
+          <span className="text-xs text-fg-soft wrap-anywhere">{row.account.display_name}</span>
+        )}
         {state && <span className="text-xs text-fg-soft">{state}</span>}
         {view === 'staff' && (
           <Button variant="ghost" size="sm" disabled={pending} onClick={onRemove} aria-label={`Remove ${row.email}`}>

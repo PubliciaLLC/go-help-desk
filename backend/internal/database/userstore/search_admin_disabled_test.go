@@ -27,10 +27,13 @@ type disabledFixture struct {
 //	ann   staff, enabled
 //	bea   staff, disabled
 //	cy    user,  enabled
-//	dee   staff, enabled, then soft-deleted
+//	zoe   staff, enabled, then soft-deleted
 //	ed    admin, disabled
 //	svc   staff, enabled, a service account
 //	gil   staff, disabled, no token (outside the q filter)
+//
+// A key used as a search text must not be spelled in hex letters only: every
+// address holds a random UUID, which would match it now and then.
 func newDisabledFixture(t *testing.T) disabledFixture {
 	t.Helper()
 	db, closeDB := testutil.NewDB(t)
@@ -64,7 +67,7 @@ func newDisabledFixture(t *testing.T) disabledFixture {
 	add("ann", "Ann zq877", user.RoleStaff, false, false, false)
 	add("bea", "Bea zq877", user.RoleStaff, true, false, false)
 	add("cy", "Cy zq877", user.RoleUser, false, false, false)
-	add("dee", "Dee zq877", user.RoleStaff, false, true, false)
+	add("zoe", "Zoe zq877", user.RoleStaff, false, true, false)
 	add("ed", "Ed zq877", user.RoleAdmin, true, false, false)
 	add("svc", "Svc zq877", user.RoleStaff, false, false, true)
 	add("gil", "Gil other", user.RoleStaff, true, false, false)
@@ -100,9 +103,9 @@ func TestSearchAdmin_DisabledFilter(t *testing.T) {
 		{name: "true combined with service account", q: "zq877", svc: boolp(true), disabled: boolp(true), want: nil},
 		{name: "false combined with service account", q: "zq877", svc: boolp(true), disabled: boolp(false), want: []string{"svc"}},
 		{name: "true excludes service accounts when they are people only", q: "zq877", svc: boolp(false), disabled: boolp(true), want: []string{"bea", "ed"}},
-		{name: "a deleted account is never listed", q: "dee", want: nil},
-		{name: "a deleted account is never listed as disabled", q: "dee", disabled: boolp(true), want: nil},
-		{name: "a deleted account is never listed as enabled", q: "dee", disabled: boolp(false), want: nil},
+		{name: "a deleted account is never listed", q: "zoe", want: nil},
+		{name: "a deleted account is never listed as disabled", q: "zoe", disabled: boolp(true), want: nil},
+		{name: "a deleted account is never listed as enabled", q: "zoe", disabled: boolp(false), want: nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
