@@ -4,6 +4,7 @@ import { Link } from '@tanstack/react-router'
 import { listLinks, addLink, removeLink, listTickets, getTicket, resolveTicket, duplicateResolutionNotes, addDuplicateLinkAndResolve } from '@/api/tickets'
 import { listStatuses } from '@/api/admin'
 import { extractError } from '@/api/client'
+import { QueryError } from '@/components/QueryError'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Select } from '@/components/ui/select'
@@ -61,10 +62,11 @@ export function LinkedTicketsPanel({ ticketId }: LinkedTicketsPanelProps) {
   const [childReport, setChildReport] = useState<ResolveChildrenReport | null>(null)
 
   // Fetch existing links
-  const { data: links = [] } = useQuery({
+  const linksQuery = useQuery({
     queryKey: ['links', ticketId],
     queryFn: () => listLinks(ticketId),
   })
+  const { data: links = [] } = linksQuery
 
   // Fetch the other end of each link
   const otherIds = useMemo(
@@ -327,7 +329,8 @@ export function LinkedTicketsPanel({ ticketId }: LinkedTicketsPanelProps) {
       <CardContent className="space-y-3">
         {/* List */}
         <div className="space-y-2">
-          {sortedLinks.length === 0 && !showForm && (
+          <QueryError query={linksQuery} what="the links" />
+          {sortedLinks.length === 0 && !showForm && linksQuery.isSuccess && (
             <p className="text-xs text-fg-faint">No linked tickets</p>
           )}
           {sortedLinks.map(link => {
