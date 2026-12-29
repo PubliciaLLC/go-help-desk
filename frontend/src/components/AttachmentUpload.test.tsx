@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { render } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AttachmentUpload } from './AttachmentUpload'
 
@@ -41,5 +41,14 @@ describe('the per-file limit', () => {
       expect(window.alert).not.toHaveBeenCalled()
       expect(onChange).toHaveBeenCalledWith([expect.objectContaining({ name: 'big.pdf' })])
     }
+  })
+})
+
+describe('the chosen files', () => {
+  it('names the file on its remove button', async () => {
+    const onChange = vi.fn()
+    render(<AttachmentUpload files={[fileOf('a.pdf', 1), fileOf('b.pdf', 1)]} onChange={onChange} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Remove a.pdf' }))
+    expect(onChange).toHaveBeenCalledWith([expect.objectContaining({ name: 'b.pdf' })])
   })
 })

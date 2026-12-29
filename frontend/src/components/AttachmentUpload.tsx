@@ -1,5 +1,6 @@
 import { useRef } from 'react'
 import { Button } from '@/components/ui/button'
+import { uploadKey } from '@/lib/uploadKey'
 
 const ACCEPTED = '.pdf,.docx,.xlsx,.txt,.log,.jpg,.jpeg,.png,.bmp'
 const MAX_SIZE_BYTES = 25 * 1024 * 1024
@@ -21,10 +22,8 @@ interface AttachmentUploadProps {
    * or a lower one for a guest (#445). Undefined means the 25 MB default (MAX_SIZE_BYTES).
    */
   maxBytes?: number
-  /** Key of a file in uploadStates. The file name unless the caller can have two of the same name. */
   /** Replaces the "up to N files" wording, for a caller whose limit has two parts. */
   maxFilesNote?: string
-  stateKey?: (file: File, index: number) => string
 }
 
 function formatBytes(bytes: number): string {
@@ -45,7 +44,7 @@ function statusIcon(state?: UploadState) {
   return <span className="text-xs text-fg-faint shrink-0">Queued</span>
 }
 
-export function AttachmentUpload({ files, onChange, uploadStates, disabled, maxFiles = 5, maxBytes = MAX_SIZE_BYTES, stateKey, maxFilesNote }: AttachmentUploadProps) {
+export function AttachmentUpload({ files, onChange, uploadStates, disabled, maxFiles = 5, maxBytes = MAX_SIZE_BYTES, maxFilesNote }: AttachmentUploadProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const isUploading = !!uploadStates
   const atLimit = files.length >= maxFiles
@@ -102,7 +101,7 @@ export function AttachmentUpload({ files, onChange, uploadStates, disabled, maxF
       {files.length > 0 && (
         <ul className="divide-y divide-border rounded-md border border-border text-sm">
           {files.map((f, i) => {
-            const state = uploadStates?.[stateKey ? stateKey(f, i) : f.name]
+            const state = uploadStates?.[uploadKey(f, i)]
             return (
               <li key={i} className="flex items-center gap-2 px-3 py-2">
                 <span className="flex-1 truncate text-fg" title={f.name}>{f.name}</span>
@@ -114,6 +113,7 @@ export function AttachmentUpload({ files, onChange, uploadStates, disabled, maxF
                     type="button"
                     className="shrink-0 text-xs text-fg-faint hover:text-danger-fg"
                     onClick={() => remove(i)}
+                    aria-label={`Remove ${f.name}`}
                   >
                     ✕
                   </button>

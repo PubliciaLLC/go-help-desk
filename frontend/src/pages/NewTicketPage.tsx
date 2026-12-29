@@ -18,6 +18,7 @@ import { useAuthStore } from '@/store/auth'
 import { mayAddCopies } from '@/lib/copyPosition'
 import { Layout } from '@/components/Layout'
 import { AttachmentUpload, type UploadState } from '@/components/AttachmentUpload'
+import { uploadKey } from '@/lib/uploadKey'
 import { RequesterPicker } from '@/components/ticket/RequesterPicker'
 import { CtiDescription } from '@/components/ticket/CtiDescription'
 import { CCChips } from '@/components/ticket/CCChips'
@@ -252,20 +253,21 @@ export function NewTicketPage() {
       // Upload attachments one by one.
       setCreatedTicketId(t.id)
       const initial: Record<string, UploadState> = {}
-      for (const f of files) initial[f.name] = { status: 'pending' }
+      for (const [i, f] of files.entries()) initial[uploadKey(f, i)] = { status: 'pending' }
       setUploadStates(initial)
 
       let allOk = true
-      for (const f of files) {
-        setUploadStates((prev) => ({ ...prev!, [f.name]: { status: 'uploading' } }))
+      for (const [i, f] of files.entries()) {
+        const key = uploadKey(f, i)
+        setUploadStates((prev) => ({ ...prev!, [key]: { status: 'uploading' } }))
         try {
           await uploadAttachment(t.id, f)
-          setUploadStates((prev) => ({ ...prev!, [f.name]: { status: 'done' } }))
+          setUploadStates((prev) => ({ ...prev!, [key]: { status: 'done' } }))
         } catch (err) {
           allOk = false
           setUploadStates((prev) => ({
             ...prev!,
-            [f.name]: { status: 'error', error: extractError(err) },
+            [key]: { status: 'error', error: extractError(err) },
           }))
         }
       }
