@@ -563,7 +563,8 @@ type Querier interface {
 	DeleteSLAPolicy(ctx context.Context, id uuid.UUID) (int64, error)
 	DeleteSecretKeyCheck(ctx context.Context) error
 	// Reports how many rows went: a re-mint that finds its own row already gone
-	// (ended while the request was in flight) must refuse rather than mint.
+	// (ended while the request was in flight) must refuse rather than mint. An
+	// expired row counts as gone, as it does for GetSession; the sweep removes it.
 	DeleteSession(ctx context.Context, id string) (int64, error)
 	// Deletes the listed sessions and reports how many went. The store passes only
 	// ids it read for the account under the lock.
@@ -2261,6 +2262,10 @@ type Querier interface {
 	// account_epoch is the account's security epoch the session was minted under
 	// (see GetSession): read with the credential at sign-in, copied from the
 	// session being replaced on every re-mint, never read from the account here.
+	//
+	// ends_at is the session's absolute end, set when its sign-in made it and
+	// carried unchanged by every re-mint, so no re-mint can move it. NULL (a session
+	// nobody has signed in to) is ignored by LEAST.
 	UpsertSession(ctx context.Context, arg UpsertSessionParams) error
 	UpsertSiteIcon(ctx context.Context, arg UpsertSiteIconParams) error
 	UpsertSiteIconFile(ctx context.Context, arg UpsertSiteIconFileParams) error
