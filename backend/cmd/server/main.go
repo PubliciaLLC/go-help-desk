@@ -508,7 +508,7 @@ func run(ctx context.Context) error {
 	// timeout: refreshing it would mean re-saving on every request.
 	sessionStore := sessionstore.New(q, sessionHashKey, sessionBlockKey, &sessions.Options{
 		Path:     "/",
-		MaxAge:   86400 * 7,
+		MaxAge:   int(auth.SessionLifetime.Seconds()),
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   auth.SecureCookies(cfg.BaseURL),
