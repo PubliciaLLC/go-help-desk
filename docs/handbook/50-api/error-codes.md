@@ -234,6 +234,7 @@ The table lists every envelope code: the status or statuses it is written under,
 | `password_reset_required` | `403` | (composed at run time) | (src: backend/internal/server/handler_auth.go#Server.handleLocalLogin) |
 | `password_too_long` | `400` | (composed at run time) | (src: backend/internal/server/handler_password_reset.go#Server.handleResetPassword) (src: backend/internal/server/handler_signup.go#Server.handleVerifyEmail) |
 | `password_too_short` | `400` | (composed at run time) | (src: backend/internal/server/handler_password_reset.go#Server.handleResetPassword) (src: backend/internal/server/handler_signup.go#Server.handleVerifyEmail) |
+| `password_unchanged` | `400` | choose a password different from the temporary one | (src: backend/internal/server/handler_me.go#Server.handleChangePassword) |
 | `policy_exists` | `409` | (composed at run time) | (src: backend/internal/server/respond.go#handleError) |
 | `policy_in_use` | `409` | (composed at run time) | (src: backend/internal/server/respond.go#handleError) |
 | `rate_limited` | `429` | too many attempts; please wait and try again | 4 functions in 4 files, for example (src: backend/internal/middleware/actorlimit.go#ActorLimit) |
