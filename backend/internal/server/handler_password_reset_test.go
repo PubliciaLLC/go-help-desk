@@ -697,3 +697,36 @@ func TestSendPasswordReset_DecidingNotToMailIsNotAFailure(t *testing.T) {
 	}
 	require.Empty(t, h.resetMail.sent)
 }
+
+// A link already in the inbox must not undo a recovery made after it was
+// mailed: the password set since then stays.
+func TestResetPassword_ARecoverySinceTheMailEndsTheLink(t *testing.T) {
+	for name, recover := range map[string]func(t *testing.T, h *harness){
+		"an administrator sets a password": func(t *testing.T, h *harness) {
+			code, b := h.resetPassword(t, h.session(t, asAdmin), h.staffID,
+				map[string]any{"new_password": "the-recovered-password"})
+			require.Equal(t, http.StatusNoContent, code, "%s", b)
+		},
+		"the person changes it": func(t *testing.T, h *harness) {
+			res, b := loggedIn(t, h).send(t, http.MethodPatch, "/api/v1/me/password",
+				map[string]any{"current_password": "password", "new_password": "the-recovered-password"})
+			require.Equal(t, http.StatusNoContent, res.StatusCode, "%s", b)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, cleanup := harnessWithEmail(t)
+			defer cleanup()
+			status, body := forgot(t, h, "staff@test.local")
+			require.Equal(t, http.StatusAccepted, status, body)
+			link := h.resetMail.latest(t).token
+
+			recover(t, h)
+
+			res, body := resetPassword(t, h, link, "a-password-from-the-old-link")
+			require.Equal(t, http.StatusUnprocessableEntity, res.StatusCode, body)
+			require.Equal(t, "token_invalid", bodyErrorCode(body))
+			res, body = passwordSignIn(t, h, "staff@test.local", "the-recovered-password")
+			require.Equal(t, http.StatusOK, res.StatusCode, body)
+		})
+	}
+}

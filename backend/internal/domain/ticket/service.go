@@ -704,7 +704,7 @@ func (s *Service) ValidateCreate(ctx context.Context, in CreateInput) error {
 		return fmt.Errorf("subject is required: %w", ErrValidation)
 	}
 	if len(in.Subject) > MaxSubjectLength {
-		return fmt.Errorf("subject must be %d characters or fewer: %w", MaxSubjectLength, ErrValidation)
+		return fmt.Errorf("subject must be at most %d bytes: %w", MaxSubjectLength, ErrValidation)
 	}
 	if len(in.Description) > MaxDescriptionLength {
 		return fmt.Errorf("description must be at most %d bytes: %w", MaxDescriptionLength, ErrValidation)
@@ -827,7 +827,7 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 		return Ticket{}, fmt.Errorf("subject is required: %w", ErrValidation)
 	}
 	if len(in.Subject) > MaxSubjectLength {
-		return Ticket{}, fmt.Errorf("subject must be %d characters or fewer: %w", MaxSubjectLength, ErrValidation)
+		return Ticket{}, fmt.Errorf("subject must be at most %d bytes: %w", MaxSubjectLength, ErrValidation)
 	}
 	if _, err := ParseTextFormat(string(in.DescriptionFormat)); err != nil {
 		return Ticket{}, fmt.Errorf("description: %w", err)
@@ -1150,9 +1150,7 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 	}
 
 	// Everything below runs only after the commit.
-	if s.sla != nil {
-		_ = s.sla.AttachPolicy(ctx, t) // SLA failure is non-fatal
-	}
+	s.recordSLA(ctx, func(ctx context.Context) error { return s.sla.AttachPolicy(ctx, t) })
 
 	return t, nil
 }
@@ -1310,6 +1308,24 @@ func (s *Service) gateResolve(ctx context.Context, ticketID, newStatusID uuid.UU
 	return s.resolveGate(ctx, t)
 }
 
+// slaWriteTimeout bounds an SLA write that no longer ends with the request, so a
+// hung database cannot hold it for ever.
+const slaWriteTimeout = 10 * time.Second
+
+// recordSLA runs an SLA write that follows a committed change. It does not end
+// with the request: the change stands whether or not the client is still there,
+// and a write lost to a hang-up leaves a ticket with no SLA, or one that reports
+// a breach it never had. Its failure is not the caller's: the SLA service that
+// cmd/server wires logs it.
+func (s *Service) recordSLA(ctx context.Context, write func(context.Context) error) {
+	if s.sla == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), slaWriteTimeout)
+	defer cancel()
+	_ = write(ctx)
+}
+
 // recordResolvedAfterStatus is what a status change into Resolved or Closed
 // does for the SLA once it has committed.
 //
@@ -1338,8 +1354,8 @@ func (s *Service) gateResolve(ctx context.Context, ticketID, newStatusID uuid.UU
 // call's now, which can manufacture a false breach on a ticket that was
 // actually resolved on time.
 func (s *Service) recordResolvedAfterStatus(ctx context.Context, t Ticket, newStatusID uuid.UUID, now time.Time) {
-	if s.sla != nil && (newStatusID == s.sys.resolvedID || newStatusID == s.sys.closedID) {
-		_ = s.sla.RecordResolved(ctx, t, resolutionInstant(t, now))
+	if newStatusID == s.sys.resolvedID || newStatusID == s.sys.closedID {
+		s.recordSLA(ctx, func(ctx context.Context) error { return s.sla.RecordResolved(ctx, t, resolutionInstant(t, now)) })
 	}
 }
 
@@ -1707,7 +1723,7 @@ func (s *Service) assignInTx(ctx context.Context, st Store, au audit.Store, ch *
 		}
 	}
 
-	before := ticketMap(t)
+	before := assigneeMap(t)
 	previous, previousGroup := t.AssigneeUserID, t.AssigneeGroupID
 	t.AssigneeUserID = assigneeUserID
 	t.AssigneeGroupID = assigneeGroupID
@@ -1725,7 +1741,7 @@ func (s *Service) assignInTx(ctx context.Context, st Store, au audit.Store, ch *
 	if assigneeUserID == nil && assigneeGroupID == nil {
 		action = "unassigned"
 	}
-	if err := au.Create(ctx, auditEntry(actor.UserID, "ticket", t.ID, action, before, ticketMap(t))); err != nil {
+	if err := au.Create(ctx, auditEntry(actor.UserID, "ticket", t.ID, action, before, assigneeMap(t))); err != nil {
 		return Ticket{}, fmt.Errorf("auditing assignment: %w", err)
 	}
 	// Reassigned away from somebody: their follow goes with the
@@ -2253,29 +2269,15 @@ func (s *Service) addReply(ctx context.Context, ticketID uuid.UUID, body string,
 		CCID:           actor.CCID,
 		ByCC:           actor.CCID != nil,
 	}
-	// Auto-reopen: user reply to a Resolved ticket within the window.
-	reopened := actor.RequesterSide(t) && currentStatus.Name == StatusNameResolved
-	oldStatusID := t.StatusID
+	// Where a reopen would move the ticket. Read for every requester-side reply,
+	// because whether this one reopens is decided on the locked row below, where
+	// nothing may read outside the transaction. A failure matters only if it
+	// does. The full Status, not the id: the target can be Pending, and
+	// applyStatusTimestamps needs its name.
 	var target Status
-	if reopened {
-		// An unresolvable configured status arrives here as uuid.Nil. Left
-		// alone it reached the status_id foreign key, rolled the transaction
-		// back, and took the user's reply with it — reported as a 500 on a
-		// perfectly ordinary reply. Refusing up front at least fails before
-		// the write and says what is actually wrong.
-		if reopenTargetStatusID == uuid.Nil {
-			return Reply{}, fmt.Errorf("no valid reopen target status is configured: %w", ErrValidation)
-		}
-		// Fetched once, up front: the reopen target can be Pending (any
-		// active non-system status), and applyStatusTimestamps needs its
-		// Name, not just its ID.
-		target, err = s.getStatusByID(ctx, reopenTargetStatusID)
-		if err != nil {
-			return Reply{}, err
-		}
-		t.StatusID = reopenTargetStatusID
-		t.ResolvedAt = nil
-		t.UpdatedAt = time.Now()
+	var targetErr error
+	if actor.RequesterSide(t) {
+		target, targetErr = s.getStatusByID(ctx, reopenTargetStatusID)
 	}
 
 	// The reply and, when it triggers one, the reopen commit together. Before
@@ -2304,13 +2306,13 @@ func (s *Service) addReply(ctx context.Context, ticketID uuid.UUID, body string,
 	var guestLink bool
 	rotateFor := t.GuestEmail != nil && *t.GuestEmail != "" && reporterEmail != ""
 
-	// t, reopened and guestLink are rewritten inside the closure, so each
-	// attempt starts from the values decided above and not from what the
-	// attempt that was rolled back left in them.
-	t0, reopened0 := t, reopened
+	// t and guestLink are rewritten inside the closure, so each attempt starts
+	// from the values decided above and not from what the attempt that was
+	// rolled back left in them.
+	t0 := t
 
 	if err := s.atomic.InTx(ctx, func(st Store, au audit.Store, ch *notification.Changes) error {
-		t, reopened, guestLink = t0, reopened0, false
+		t, guestLink = t0, false
 		// The Idempotency-Key is the first write: a key that is already taken
 		// refuses the reply before the closed re-check and the reopen, and a reply
 		// that does not commit takes the key with it.
@@ -2327,6 +2329,21 @@ func (s *Service) addReply(ctx context.Context, ticketID uuid.UUID, body string,
 		lockedByRequester, err := s.refuseRequesterOnClosed(ctx, st, ticketID, actor, reopenWindowDays)
 		if err != nil {
 			return fmt.Errorf("cannot reply to ticket: %w", err)
+		}
+		// Auto-reopen: a requester's reply to a Resolved ticket within the
+		// window, decided on the locked row and nowhere else, so a Resolve or a
+		// reopen that committed after the read above is seen.
+		reopens := actor.RequesterSide(t) && lockedByRequester.StatusID == s.sys.resolvedID
+		if reopens && targetErr != nil {
+			// An unresolvable configured status arrives here as uuid.Nil: say what
+			// is wrong rather than fail the status_id foreign key as a 500.
+			if reopenTargetStatusID == uuid.Nil {
+				return fmt.Errorf("no valid reopen target status is configured: %w", ErrValidation)
+			}
+			return targetErr
+		}
+		if actor.requesterRole() {
+			t = lockedByRequester
 		}
 		if err := st.CreateReply(ctx, reply); err != nil {
 			return fmt.Errorf("creating reply: %w", err)
@@ -2345,67 +2362,44 @@ func (s *Service) addReply(ctx context.Context, ticketID uuid.UUID, body string,
 		if rotateFor {
 			guestLink = hasGuestRecipient(t)
 		}
-		if reopened {
-			// The row to overwrite is the one locked above, for the closed check:
-			// the copy outside decided WHETHER to reopen — a decision about the
-			// status the reporter replied to — but st.Update writes every column,
-			// so the row it writes has to be the locked one, or a concurrent assign
-			// or edit is lost. Only a requester reopens, and a requester's reply
-			// always locks, so there is exactly one read.
-			locked := lockedByRequester
-			// Re-decide on the locked row, not just re-read it.
-			//
-			// The copy above decided to reopen because the ticket was Resolved when
-			// the reply arrived. If an administrator closed it in between, that
-			// decision is stale: reopening from the unlocked copy wrote the new
-			// status while leaving closed_at set, producing an open ticket with a
-			// closing timestamp — and a history row claiming it moved from
-			// Resolved when it actually left Closed.
-			if locked.StatusID != oldStatusID {
-				// Someone else moved it. The reply is already written and stands;
-				// the reopen does not, because the condition for it is gone.
-				reopened = false
-				t = locked
-			} else {
-				before := ticketMap(locked)
-				now := time.Now() // under the row lock, like ChangePriority's
-				locked.StatusID = reopenTargetStatusID
-				locked.UpdatedAt = now
-				// Through the shared rule, so this door agrees with the others about
-				// resolved_at and closed_at rather than clearing one and forgetting
-				// the other.
-				applyStatusTimestamps(&locked, oldStatusID, target, s.sys, now)
-				firstReopen := markReopened(&locked, now)
-				t = locked
+		if reopens {
+			before := ticketMap(t)
+			now := time.Now() // under the row lock, like ChangePriority's
+			t.StatusID = reopenTargetStatusID
+			t.UpdatedAt = now
+			// Through the shared rule, so this door agrees with the others about
+			// resolved_at and closed_at rather than clearing one and forgetting
+			// the other.
+			applyStatusTimestamps(&t, s.sys.resolvedID, target, s.sys, now)
+			firstReopen := markReopened(&t, now)
 
-				if err := st.Update(ctx, t); err != nil {
-					return fmt.Errorf("reopening ticket: %w", err)
-				}
-				if err := st.CreateStatusHistoryEntry(ctx, statusHistoryEntry(t.ID, &oldStatusID, reopenTargetStatusID, actor)); err != nil {
-					return fmt.Errorf("recording reopen: %w", err)
-				}
-				// An audit entry for the reopen, so /history and /audit agree about
-				// whether the ticket was open. (Same kind of entry Service.Reopen
-				// writes for a force-reopen of a Closed ticket, which #349 gated behind
-				// closed_reopen_policy; this one is the requester's reply reopening a
-				// Resolved ticket, the only reopen a requester has.) See #326.
-				if err := au.Create(ctx, auditEntry(actor.UserID, "ticket", t.ID, "reopened", before, ticketMap(t))); err != nil {
-					return fmt.Errorf("auditing reopen: %w", err)
-				}
-				// The reopen is part of this reply's event, not an event of its own:
-				// the reply that reopens is one change (#506). No recipient of its own
-				// either; the reply's decides who is mailed.
-				if kinds := s.statusKinds(oldStatusID, reopenTargetStatusID); len(kinds) > 0 {
-					moved := raiseOn(t, actor, now)
-					moved.Kinds = kinds
-					moved.Changes = statusChanges(oldStatusID, reopenTargetStatusID)
-					moved.Payload = map[string]any{"new_status_id": reopenTargetStatusID}
-					moved.StatusName = target.Name
-					ch.Raise(moved)
-				}
-				if t, err = s.finishReopenInTx(ctx, st, au, ch, t, firstReopen, actor, now); err != nil {
-					return err
-				}
+			if err := st.Update(ctx, t); err != nil {
+				return fmt.Errorf("reopening ticket: %w", err)
+			}
+			if err := st.CreateStatusHistoryEntry(ctx, statusHistoryEntry(t.ID, &s.sys.resolvedID, reopenTargetStatusID, actor)); err != nil {
+				return fmt.Errorf("recording reopen: %w", err)
+			}
+			// An audit entry for the reopen, so /history and /audit agree about
+			// whether the ticket was open. (Same kind of entry Service.Reopen
+			// writes for a force-reopen of a Closed ticket, which #349 gated behind
+			// closed_reopen_policy; this one is the requester's reply reopening a
+			// Resolved ticket, the only reopen a requester has.) See #326.
+			if err := au.Create(ctx, auditEntry(actor.UserID, "ticket", t.ID, "reopened", before, ticketMap(t))); err != nil {
+				return fmt.Errorf("auditing reopen: %w", err)
+			}
+			// The reopen is part of this reply's event, not an event of its own:
+			// the reply that reopens is one change (#506). No recipient of its own
+			// either; the reply's decides who is mailed.
+			if kinds := s.statusKinds(s.sys.resolvedID, reopenTargetStatusID); len(kinds) > 0 {
+				moved := raiseOn(t, actor, now)
+				moved.Kinds = kinds
+				moved.Changes = statusChanges(s.sys.resolvedID, reopenTargetStatusID)
+				moved.Payload = map[string]any{"new_status_id": reopenTargetStatusID}
+				moved.StatusName = target.Name
+				ch.Raise(moved)
+			}
+			if t, err = s.finishReopenInTx(ctx, st, au, ch, t, firstReopen, actor, now); err != nil {
+				return err
 			}
 		}
 
@@ -2489,8 +2483,8 @@ func (s *Service) addReply(ctx context.Context, ticketID uuid.UUID, body string,
 	// suppression of internal-note content). A staff-to-staff note the
 	// customer never sees must not freeze the response target as met. See
 	// #221.
-	if s.sla != nil && !actor.RequesterSide(t) && !internal {
-		_ = s.sla.RecordFirstResponse(ctx, t, reply.CreatedAt)
+	if !actor.RequesterSide(t) && !internal {
+		s.recordSLA(ctx, func(ctx context.Context) error { return s.sla.RecordFirstResponse(ctx, t, reply.CreatedAt) })
 	}
 
 	return reply, nil
@@ -2706,17 +2700,15 @@ func (s *Service) Resolve(ctx context.Context, ticketID uuid.UUID, notes string,
 	// back would be worse than a missing one.
 	// Non-fatal for the same reason AttachPolicy is — SLA reporting must not
 	// fail the resolution itself.
-	if s.sla != nil {
-		// See UpdateStatus: non-fatal, and reported by the boundary wrapper in
-		// cmd/server rather than logged from the domain.
-		//
-		// #234: resolutionInstant, not a bare now — see the comment on the
-		// equivalent call in UpdateStatus. alreadyResolved above already
-		// returned early for a true double-submit; a re-resolve that reaches
-		// here (different notes, per #225) still resolved at t.ResolvedAt's
-		// original instant, not this call's now.
-		_ = s.sla.RecordResolved(ctx, t, resolutionInstant(t, now))
-	}
+	// See UpdateStatus: non-fatal, and reported by the boundary wrapper in
+	// cmd/server rather than logged from the domain.
+	//
+	// #234: resolutionInstant, not a bare now — see the comment on the
+	// equivalent call in UpdateStatus. alreadyResolved above already
+	// returned early for a true double-submit; a re-resolve that reaches
+	// here (different notes, per #225) still resolved at t.ResolvedAt's
+	// original instant, not this call's now.
+	s.recordSLA(ctx, func(ctx context.Context) error { return s.sla.RecordResolved(ctx, t, resolutionInstant(t, now)) })
 
 	return t, nil
 }
@@ -2874,9 +2866,7 @@ func (s *Service) ResolveAsDuplicate(ctx context.Context, v viewer.Viewer, sourc
 	//
 	// #234: resolutionInstant, not a bare now — same reasoning as Resolve and
 	// UpdateStatus.
-	if s.sla != nil {
-		_ = s.sla.RecordResolved(ctx, t, resolutionInstant(t, now))
-	}
+	s.recordSLA(ctx, func(ctx context.Context) error { return s.sla.RecordResolved(ctx, t, resolutionInstant(t, now)) })
 
 	return t, nil
 }
@@ -3027,9 +3017,7 @@ func (s *Service) close(ctx context.Context, ticketID uuid.UUID, actor Actor, el
 	//
 	// #227: resolutionInstant, not a bare now — see the comment on the
 	// equivalent call in UpdateStatus.
-	if s.sla != nil {
-		_ = s.sla.RecordResolved(ctx, t, resolutionInstant(t, now))
-	}
+	s.recordSLA(ctx, func(ctx context.Context) error { return s.sla.RecordResolved(ctx, t, resolutionInstant(t, now)) })
 	return closed, nil
 }
 
@@ -3369,9 +3357,6 @@ func (s *Service) classifyInTx(ctx context.Context, st Store, au audit.Store, ch
 		return Ticket{}, ErrClosed
 	}
 	now := time.Now()
-	if err := st.UpdateCTI(ctx, id, c.CategoryID, c.TypeID, c.ItemID); err != nil {
-		return Ticket{}, fmt.Errorf("updating ticket CTI: %w", err)
-	}
 	was := t
 	t.CategoryID, t.TypeID, t.ItemID = c.CategoryID, c.TypeID, c.ItemID
 	ev := raiseOn(t, actor, now)
@@ -3382,6 +3367,9 @@ func (s *Service) classifyInTx(ctx context.Context, st Store, au audit.Store, ch
 		append(optIDChange("type_id", was.TypeID, t.TypeID), optIDChange("item_id", was.ItemID, t.ItemID)...)...)
 	if len(ev.Changes) == 0 {
 		return t, nil
+	}
+	if err := st.UpdateCTI(ctx, id, c.CategoryID, c.TypeID, c.ItemID); err != nil {
+		return Ticket{}, fmt.Errorf("updating ticket CTI: %w", err)
 	}
 
 	before, after := classificationMap(was), classificationMap(t)
@@ -3697,6 +3685,14 @@ func ticketMap(t Ticket) map[string]any {
 		"priority":  t.Priority,
 		"subject":   t.Subject,
 	}
+}
+
+// assigneeMap is ticketMap with who the ticket is assigned to, for the entries
+// about an assignment.
+func assigneeMap(t Ticket) map[string]any {
+	m := ticketMap(t)
+	m["assignee_user_id"], m["assignee_group_id"] = idString(t.AssigneeUserID), idString(t.AssigneeGroupID)
+	return m
 }
 
 // UnassignForUser returns a departing user's open tickets to the queue, and

@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { listOAuthClients, createOAuthClient, deleteOAuthClient, rotateOAuthClientSecret, listScopes } from '@/api/admin'
 import { extractError } from '@/api/client'
 import { Layout } from '@/components/Layout'
+import { QueryError } from '@/components/QueryError'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Input } from '@/components/ui/input'
@@ -79,10 +80,11 @@ export function OAuthClientsPage() {
   const [pendingDelete, setPendingDelete] = useState<OAuthClient | null>(null)
   const [pendingRotate, setPendingRotate] = useState<OAuthClient | null>(null)
 
-  const { data: clients = [], isLoading } = useQuery({
+  const clientsQuery = useQuery({
     queryKey: ['admin', 'oauth-clients'],
     queryFn: listOAuthClients,
   })
+  const { data: clients = [], isLoading } = clientsQuery
   // An audit entry's chip links here with the client's row in the address.
   const linked = useLinkedRow(!isLoading)
 
@@ -226,11 +228,10 @@ export function OAuthClientsPage() {
         </div>
         )}
 
-        {isLoading ? (
-          <div className="flex justify-center py-12">
-            <Spinner />
-          </div>
-        ) : (
+        <QueryError query={clientsQuery} what="OAuth clients" />
+        {clientsQuery.isLoading ? (
+          <div className="flex justify-center py-12"><Spinner /></div>
+        ) : clientsQuery.data !== undefined && (
           <div className="rounded-lg border bg-card overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-subtle text-xs text-fg-faint uppercase">

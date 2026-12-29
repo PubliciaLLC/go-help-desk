@@ -181,6 +181,7 @@ func TestReclassify_AChangeThatChangesNothingWritesNothing(t *testing.T) {
 	_, err := reclassify(h, tk.ID, h.oldCat, nil)
 	require.NoError(t, err)
 
+	require.Zero(t, h.store.ctiUpdates, "or updated_at moves and the ticket jumps up a list sorted by it")
 	require.Empty(t, h.auditStore.entries)
 	require.Len(t, h.store.slaRows(tk.ID), 1)
 }

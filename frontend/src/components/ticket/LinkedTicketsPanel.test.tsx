@@ -263,6 +263,20 @@ describe('LinkedTicketsPanel', () => {
       expect(trackingNumbers.some(text => text?.includes('GHD-2026-000003'))).toBe(false)
     })
 
+    it('lets a ticket be chosen from the keyboard', async () => {
+      vi.spyOn(ticketsApi, 'listLinks').mockResolvedValue([])
+      vi.spyOn(ticketsApi, 'listTickets').mockResolvedValue([TICKETS['tkt-2']])
+      const user = userEvent.setup()
+
+      renderPanel('tkt-1')
+      await user.click(await screen.findByRole('button', { name: 'Add link' }))
+      await user.type(await screen.findByRole('textbox', { name: /ticket/i }), 'par')
+      await screen.findByRole('button', { name: /GHD-2026-000002/ })
+      await user.tab()
+      await user.keyboard('{Enter}')
+      expect(await screen.findByRole('button', { name: 'Clear ticket' })).toBeTruthy()
+    })
+
     it('selects a ticket from the dropdown', async () => {
       vi.spyOn(ticketsApi, 'listLinks').mockResolvedValue([])
       vi.spyOn(ticketsApi, 'listTickets').mockResolvedValue([TICKETS['tkt-2']])

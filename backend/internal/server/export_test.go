@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -129,9 +130,8 @@ func (s *Server) FailCategoryListForTest(real category.Store) {
 
 // failingReadAfterFirst lets the first read of a type and of an item through and
 // fails every later one as an outage would: the follow-up looks at the closed
-// ticket's classification once to decide what to carry (and treats a failure of
-// that look as "carry less"), and asks again, as the requester's creation rule.
-// Only the second look is a fault that must not become a refusal.
+// ticket's classification once to decide what to carry, and asks again, as the
+// requester's creation rule.
 type failingReadAfterFirst struct {
 	category.Store
 	types, items *int
@@ -295,12 +295,12 @@ func (s *Server) ReloadSAMLForTest(ctx context.Context) error {
 	return s.reloadSAML(ctx, samlLoadSaved)
 }
 
-// SaveAuditMaskForTest is the mask setting's save and audit entry, which the
+// SaveAuditMaskForTest is the settings save for the mask setting alone, which the
 // handler runs on the request's context, so a test can hand it one that is
 // already cancelled: the router would never let such a request reach the
 // handler to begin with.
 func (s *Server) SaveAuditMaskForTest(ctx context.Context, actor uuid.UUID, raw []byte, before string) error {
-	return s.saveAuditMask(ctx, actor, raw, before)
+	return s.saveSettings(ctx, actor, map[string]json.RawMessage{admin.KeyAuditMaskRequesterNames: raw}, before)
 }
 
 // RefuseSuspectedCloneForTest runs the clone refusal on a request whose

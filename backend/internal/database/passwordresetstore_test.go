@@ -332,3 +332,32 @@ func TestRedeem_ReturnsTheAddressMailedAndTheCurrentOne(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, passwordreset.Spent{UserID: ada.ID, SentTo: "ada@sentto.test", Email: "ada@sentto.test"}, got)
 }
+
+// A recovery moves the account's security epoch, and a link mailed before it
+// must not replace the password that recovery left behind. An address change
+// moves no epoch: a link mailed to the old address still works, as documented.
+func TestRedeem_ALinkMailedBeforeARecoveryIsRefused(t *testing.T) {
+	r := newResetRig(t)
+	ada := r.account(t, "ada@epoch.test")
+	before := r.hashOf(t, ada.ID)
+	require.NoError(t, r.store.Issue(r.ctx, ada.ID, "hash-old", "", passwordreset.TokenTTL))
+	require.NoError(t, r.query(`UPDATE users SET session_epoch = session_epoch + 1 WHERE id = $1 RETURNING id`, ada.ID).scan(new(uuid.UUID)))
+
+	_, err := r.store.Redeem(r.ctx, "hash-old", "new-hash")
+
+	require.ErrorIs(t, err, passwordreset.ErrTokenInvalid)
+	require.Equal(t, before, r.hashOf(t, ada.ID))
+	require.Zero(t, r.links(t, ada.ID), "the dead link is still spent")
+
+	// A link asked for since carries the new epoch, also when it replaces a
+	// stale row for the same account.
+	require.NoError(t, r.store.Issue(r.ctx, ada.ID, "hash-stale", "", passwordreset.TokenTTL))
+	require.NoError(t, r.query(`UPDATE users SET session_epoch = session_epoch + 1 WHERE id = $1 RETURNING id`, ada.ID).scan(new(uuid.UUID)))
+	require.NoError(t, r.store.Issue(r.ctx, ada.ID, "hash-new", "", passwordreset.TokenTTL))
+	require.NoError(t, r.query(`UPDATE users SET email = 'moved@epoch.test' WHERE id = $1 RETURNING id`, ada.ID).scan(new(uuid.UUID)))
+
+	_, err = r.store.Redeem(r.ctx, "hash-new", "new-hash")
+
+	require.NoError(t, err)
+	require.Equal(t, "new-hash", r.hashOf(t, ada.ID))
+}

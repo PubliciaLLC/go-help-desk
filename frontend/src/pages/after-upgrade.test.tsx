@@ -267,7 +267,7 @@ describe('the guest file uploads step', () => {
     const perTicket = screen.getByLabelText('Most files a guest can attach to one ticket')
     await user.clear(perTicket)
     await user.type(perTicket, '8')
-    const perHour = screen.getByLabelText('Uploads per guest link per hour')
+    const perHour = screen.getByLabelText('Guest uploads per ticket per hour')
     await user.clear(perHour)
     await user.type(perHour, '6')
     await user.click(button('Finish'))
@@ -323,8 +323,8 @@ describe('the guest file uploads step', () => {
     for (let i = 0; i < 5; i++) await user.click(button('Skip'))
     expect(heading()).toBe('Copy recipients')
     expect(screen.getByText(/guest file uploads stay off/i)).toBeTruthy()
-    expect(screen.getByText(/need guest submission/i)).toBeTruthy()
-    expect(screen.getByText(/turn it on under System, Guest Access,/)).toBeTruthy()
+    expect(screen.getByText(/they need a guest link, and guest links are off/i)).toBeTruthy()
+    expect(screen.getByText(/under System, Guest Access, choose Guest submission/)).toBeTruthy()
     expect(button('Finish')).toBeTruthy()
   })
 
@@ -418,6 +418,19 @@ describe('AfterUpgrade.ccStepThenUploads', () => {
 
     const result = await axe.run(container)
     expect(result.violations).toEqual([])
+  })
+
+  // The choice brings step 7 in, and Skip takes it out again: the copy step is
+  // then the last one.
+  it.each(['Copy recipients only', 'Guest submission'])('Skip after choosing %s on the copy step finishes the wizard', async (choice) => {
+    const patch = serve(UPGRADED)
+    const user = userEvent.setup()
+    await opened()
+    await toCopyStep(user)
+    await user.click(screen.getByRole('radio', { name: choice }))
+    await user.click(button('Skip'))
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: '/dashboard' }))
+    expect(patches(patch)).toEqual([{ post_upgrade_130_seen: true }])
   })
 
   it('Skip on the copy step leaves both keys and the uploads step as they were', async () => {

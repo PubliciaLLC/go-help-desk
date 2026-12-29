@@ -142,7 +142,10 @@ func (s *Server) CreateTicket(ctx context.Context, v viewer.Viewer, req ticket.C
 	// Best-effort: the ticket exists and is not going to be refused over a field,
 	// but only for fields this ticket actually has. What is not written is not
 	// silent: each non-empty entry dropped comes back as a warning, with a reason.
-	cfWarnings, err := s.customFields.SetCreationValues(ctx, v, t.ID, t.CategoryID, t.TypeID, t.ItemID, r.CustomFields)
+	// The ticket is committed, so a client that hangs up now does not lose them.
+	fieldsCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), backgroundWriteTimeout)
+	defer cancel()
+	cfWarnings, err := s.customFields.SetCreationValues(fieldsCtx, v, t.ID, t.CategoryID, t.TypeID, t.ItemID, r.CustomFields)
 	if err != nil {
 		slog.ErrorContext(ctx, "saving custom field values on a new ticket failed; the ticket was created without them",
 			"ticket_id", t.ID, "error", err)
@@ -263,7 +266,10 @@ func (s *Server) AddReply(ctx context.Context, v viewer.Viewer, t ticket.Ticket,
 	if shaped.Notify {
 		reporterEmail = s.tickets.ReplyRecipient(ctx, t, actor)
 	}
-	reopenDays := s.adminSvc.ReopenWindowDays(ctx)
+	reopenDays, err := s.adminSvc.ReopenWindowDays(ctx)
+	if err != nil {
+		return ticket.ReplyResult{}, err
+	}
 	reopenStatusID, err := s.reopenTargetStatusID(ctx)
 	if err != nil {
 		return ticket.ReplyResult{}, err
@@ -433,7 +439,10 @@ func (s *Server) CreateFollowUp(ctx context.Context, v viewer.Viewer, orig ticke
 		err error
 	)
 	if v.Kind == viewer.Requester {
-		keep := s.followUpKeep(ctx, orig, v.Levels)
+		keep, kerr := s.followUpKeep(ctx, orig, v.Levels)
+		if kerr != nil {
+			return nil, kerr
+		}
 		var routed *uuid.UUID
 		if keep.Types {
 			routed = orig.TypeID

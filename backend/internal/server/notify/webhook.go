@@ -147,6 +147,10 @@ var (
 	ErrWebhookPaused    = fmt.Errorf("webhook is paused: %w", ErrWebhookDisabled)
 	ErrDeliveryNotFound = errors.New("delivery not found")
 
+	// ErrWebhookSecretUnreadable: paused because the signing secret cannot be
+	// read. Re-approving does not lift that; only a new secret does.
+	ErrWebhookSecretUnreadable = fmt.Errorf("webhook secret cannot be read: %w", ErrWebhookPaused)
+
 	// ErrWebhookNotSubscribed: the hook no longer lists the delivery's event.
 	ErrWebhookNotSubscribed = errors.New("webhook is not subscribed to this event")
 	// ErrWebhookFilterExcludes: the hook's ticket filter, as it is now, does not
@@ -548,6 +552,9 @@ func (d *WebhookDispatcher) Redeliver(ctx context.Context, hookID, deliveryID uu
 		return ErrWebhookDisabled
 	}
 	if hook.Paused {
+		if hook.SecretUnreadable {
+			return ErrWebhookSecretUnreadable
+		}
 		return ErrWebhookPaused
 	}
 	stored, err := d.queue.History.GetWebhookDeliveryEvent(ctx, hookID, deliveryID)
