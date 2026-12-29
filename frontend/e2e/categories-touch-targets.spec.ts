@@ -50,8 +50,8 @@ for (const width of [320, 375]) {
       await expect(page.getByRole('heading', { level: 1, name: 'Categories' })).toBeVisible()
       await expandAll(page)
 
-      for (const [title, count] of [['Remove group', 2], ['Remove assignment', 3], ['Drag to reorder', 3]] as const) {
-        const controls = page.getByTitle(title, { exact: true })
+      for (const [title, count] of [['Remove group', 2], ['Remove assignment', 3], ['Reorder', 3]] as const) {
+        const controls = title === 'Reorder' ? page.getByRole('button', { name: /^Reorder / }) : page.getByTitle(title, { exact: true })
         await expect(controls, `${title} count`).toHaveCount(count)
         for (const c of await controls.all()) {
           const box = await c.boundingBox()
