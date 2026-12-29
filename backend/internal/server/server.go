@@ -1366,7 +1366,14 @@ func (s *Server) InitOIDC(ctx context.Context) error {
 	// older reload cannot commit after a newer one.
 	s.oidcReloadMu.Lock()
 	defer s.oidcReloadMu.Unlock()
-	return s.initOIDCLocked(ctx, s.adminSvc.GetOIDCConfig(ctx))
+	// Not GetOIDCConfig: it reads a failed read as "off", which would unload a
+	// working provider.
+	cfg, err := s.adminSvc.OIDCSettings(ctx)
+	if err != nil {
+		slog.Warn("OIDC settings not read; keeping existing provider", "error", err)
+		return err
+	}
+	return s.initOIDCLocked(ctx, cfg)
 }
 
 // initOIDCLocked loads cfg, which the caller read while holding oidcReloadMu.

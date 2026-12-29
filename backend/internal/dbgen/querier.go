@@ -520,6 +520,9 @@ type Querier interface {
 	// replicas. The outer WHERE is the subquery's test repeated, for the reason
 	// DeleteExpiredRateLimits gives.
 	DeleteExpiredIdempotencyKeys(ctx context.Context, arg DeleteExpiredIdempotencyKeysParams) (int64, error)
+	// A week after the link ran out, not at once, so an old link is still answered
+	// "expired" rather than "invalid" while somebody may plausibly click it.
+	DeleteExpiredPendingRegistrations(ctx context.Context) (int64, error)
 	// Removes up to batch rows whose window has ended. A bounded batch, called in a
 	// loop, so that clearing a backlog (a burst of attempts on made-up email
 	// addresses) is many short statements and not one that holds locks and writes a
@@ -1693,8 +1696,8 @@ type Querier interface {
 	// subject the account held when the prompt was made, so a prompt that went
 	// stale (the binding was cleared, another browser confirmed first, the account
 	// was disabled or deleted) writes nothing. No other account may hold the new
-	// subject: saml_subject has no unique index, so the statement is what keeps one
-	// NameID to one account. Writes the subject and the name and nothing else.
+	// subject, a deleted one included; among live accounts the unique index
+	// (000093) holds that too. Writes the subject and the name and nothing else.
 	RelinkSAMLSubjectFrom(ctx context.Context, arg RelinkSAMLSubjectFromParams) (User, error)
 	RemoveGroupMember(ctx context.Context, arg RemoveGroupMemberParams) (int64, error)
 	RemoveGroupScope(ctx context.Context, arg RemoveGroupScopeParams) (int64, error)

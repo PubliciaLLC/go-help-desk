@@ -104,7 +104,7 @@ func (s *Store) RelinkSAMLSubject(ctx context.Context, id uuid.UUID, subject, di
 	switch {
 	case err == nil:
 		return s.fromRow(row), true, nil
-	case errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, sql.ErrNoRows), samlSubjectTaken(err):
 		return user.User{}, false, nil
 	}
 	return user.User{}, false, fmt.Errorf("relinking SAML subject: %w", err)
@@ -119,7 +119,7 @@ func (s *Store) RelinkSAMLSubjectFrom(ctx context.Context, id uuid.UUID, oldSubj
 	switch {
 	case err == nil:
 		return s.fromRow(row), true, nil
-	case errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, sql.ErrNoRows), samlSubjectTaken(err):
 		return user.User{}, false, nil
 	}
 	return user.User{}, false, fmt.Errorf("relinking SAML subject from the one the prompt saw: %w", err)
@@ -134,7 +134,7 @@ func (s *Store) LinkSAMLSubject(ctx context.Context, id uuid.UUID, email, subjec
 	switch {
 	case err == nil:
 		return s.fromRow(row), true, nil
-	case errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, sql.ErrNoRows), samlSubjectTaken(err):
 		return user.User{}, false, nil
 	}
 	return user.User{}, false, fmt.Errorf("linking SAML subject: %w", err)
@@ -238,6 +238,14 @@ func (s *Store) Update(ctx context.Context, u user.User) error {
 		MfaFp:        fp,
 	})
 	return inertViolation(err)
+}
+
+// samlSubjectTaken is the database's refusal to give a second live account a
+// NameID: two links raced. It reads as "not applied", so the caller looks again
+// and finds the account that holds it.
+func samlSubjectTaken(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "users_saml_subject_idx"
 }
 
 // inertViolation turns the database's refusal to give a service account a way

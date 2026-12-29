@@ -4249,7 +4249,8 @@ password reset (`POST /admin/users/{id}/password`: a password an
 administrator chose is known to the administrator; an administrator resetting
 their own account is flagged too). While the flag is set the
 session a correct password opens may do exactly one thing, change the password
-(`PATCH /me/password`, which asks for the current password as ever); the
+(`PATCH /me/password`, which asks for the current password as ever, and refuses
+the temporary password as the new one: `400 password_unchanged`); the
 login answer carries `password_change_required`. The login page shows the
 change step first for an account that holds no factor, and the factor step first
 (`mfa_needed` or `passkey_needed` in the same answer, since the server refuses

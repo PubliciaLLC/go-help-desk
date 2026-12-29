@@ -5228,8 +5228,9 @@ paths:
           description: The password is changed. A new session cookie is set and the other sessions have ended.
         '400':
           description: >-
-            The body is not valid, the new password is not 8 to 72 bytes (bad_request), or
-            current_password is missing or wrong (invalid_current_password).
+            The body is not valid, the new password is not 8 to 72 bytes (bad_request),
+            current_password is missing or wrong (invalid_current_password), or the account owes a
+            forced change and the new password is the temporary one (password_unchanged).
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}

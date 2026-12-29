@@ -34,6 +34,11 @@ SELECT * FROM pending_registrations WHERE token = $1 AND token_hash IS NULL;
 -- name: DeletePendingRegistration :exec
 DELETE FROM pending_registrations WHERE id = $1;
 
+-- name: DeleteExpiredPendingRegistrations :execrows
+-- A week after the link ran out, not at once, so an old link is still answered
+-- "expired" rather than "invalid" while somebody may plausibly click it.
+DELETE FROM pending_registrations WHERE expires_at < now() - interval '7 days';
+
 -- name: GetPendingRegistrationByID :one
 -- The send-time read for a queued verification email (#348): the row is read
 -- when the mail goes out, so the address is the current one and no token is

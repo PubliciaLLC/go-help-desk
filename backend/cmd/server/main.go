@@ -692,6 +692,11 @@ func run(ctx context.Context) error {
 				// Also before the session sweep, for the same reason: its failure
 				// continues the loop.
 				sweepIdempotencyKeys(sweepCtx, slog.Default(), ticketSvc.SweepExpiredIdempotencyKeys)
+				if n, err := regStore.DeleteExpired(sweepCtx); err != nil {
+					slog.WarnContext(sweepCtx, "sweeping expired pending registrations failed", "error", err)
+				} else if n > 0 {
+					slog.InfoContext(sweepCtx, "swept expired pending registrations", "count", n)
+				}
 				n, err := sessionStore.DeleteExpired(sweepCtx)
 				if err != nil {
 					slog.WarnContext(sweepCtx, "sweeping expired sessions failed", "error", err)

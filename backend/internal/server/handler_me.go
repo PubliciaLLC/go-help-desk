@@ -355,6 +355,13 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// The administrator who set this password knows it, so keeping it would
+	// satisfy the requirement and change nothing. Checked only after the current
+	// password, so the answer confirms no guess.
+	if u.MustChangePassword && next == body.CurrentPassword {
+		Error(w, http.StatusBadRequest, "password_unchanged", "choose a password different from the temporary one")
+		return
+	}
 
 	// The session the request was authenticated with, as it loaded.
 	current, _ := s.sessions.Get(r, auth.SessionName)
