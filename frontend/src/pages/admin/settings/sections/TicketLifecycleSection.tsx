@@ -8,9 +8,14 @@ import type { SettingsDraft } from '@/pages/admin/settings/useSettingsDraft'
 
 export function TicketLifecycleSection({ draft }: { draft: SettingsDraft }) {
   const { num, setNum, str, setStr } = draft
-  const { data: statuses = [] } = useQuery({ queryKey: ['statuses'], queryFn: listStatuses })
+  const { data: statuses = [], isSuccess } = useQuery({ queryKey: ['statuses'], queryFn: listStatuses })
   // Reopen target should be an active, non-system status (not Resolved/Closed).
   const targetableStatuses = statuses.filter((s) => s.active && s.kind !== 'system')
+  // An unset target reopens into New, so New and unset are one choice. A stored
+  // name that cannot be picked is shown, so it does not read as that choice.
+  const stored = str('reopen_target_status_name')
+  const target = stored === 'New' ? '' : stored
+  const unavailable = target !== '' && !targetableStatuses.some((s) => s.name === target)
   return (
     <Section title="Ticket lifecycle">
       <SettingRow
@@ -49,10 +54,15 @@ export function TicketLifecycleSection({ draft }: { draft: SettingsDraft }) {
         <Select
           className="w-44"
           aria-label="Reopen target status"
-          value={str('reopen_target_status_name')}
+          value={target}
           onChange={(e) => setStr('reopen_target_status_name', e.target.value)}
         >
-          <option value="">Select…</option>
+          <option value="">New (default)</option>
+          {unavailable && (
+            <option value={target} disabled>
+              {isSuccess ? `${target} (not available)` : target}
+            </option>
+          )}
           {targetableStatuses.map((s) => (
             <option key={s.id} value={s.name}>{s.name}</option>
           ))}

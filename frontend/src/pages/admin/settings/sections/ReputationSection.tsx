@@ -140,7 +140,7 @@ function VirusTotalTerms() {
         The free public API allows <strong>4 requests per minute and 500 per day</strong>. Go Help Desk asks
         once for each quarantined attachment, stores the answer and asks again only when the interval below
         has passed, but on a busy instance some lookups will be skipped until the quota resets at 00:00 UTC.
-        Skipped lookups show as <em>not checked</em> — never as clean.
+        Skipped lookups show as a lookup that did not complete — never as clean.
       </p>
       <p>
         VirusTotal state that the public API “must not be used in commercial products or services”, and
@@ -184,7 +184,7 @@ function MetaDefenderTerms() {
         calls per day” — so <strong>this instance caps itself at 4,000 lookups a day</strong> and does not
         throttle them by the minute, because OPSWAT do not throttle single hash lookups. Go Help Desk asks
         once for each quarantined attachment, stores the answer and asks again only when the interval below
-        has passed. Lookups beyond the cap show as <em>not checked</em> — never as clean.
+        has passed. Lookups beyond the cap show as a lookup that did not complete — never as clean.
       </p>
       <p>
         OPSWAT state that free access to their services is licensed “solely for Your personal use”. There is
@@ -229,7 +229,7 @@ function PolySwarmTerms() {
         The free tier allows <strong>60 lookups an hour</strong>, with no daily figure published. It is an
         hourly bucket rather than a pace: a ticket carrying ten quarantined attachments spends ten of the
         sixty at once, and the hour has to pass before they come back. Go Help Desk asks once for each
-        quarantined attachment, stores the answer and asks again only when the interval below has passed. Lookups beyond the allowance show as <em>not checked</em> —
+        quarantined attachment, stores the answer and asks again only when the interval below has passed. Lookups beyond the allowance show as a lookup that did not complete —
         never as clean.
       </p>
       <p>
