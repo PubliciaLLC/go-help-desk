@@ -269,7 +269,7 @@ The table lists every envelope code: the status or statuses it is written under,
 | `sessions_not_ended` | `500` | The sessions could not be ended, so nothing was ended. Try again. | (src: backend/internal/server/handler_me_sessions.go#Server.handleEndUnverifiedSessions) |
 | `settings_error` | `500` | saving logo URL to settings | (src: backend/internal/server/handler_logo.go#Server.handleUploadLogo) (src: backend/internal/server/handler_logo.go#Server.handleDeleteLogo) |
 | `setup_token_invalid` | `403` | the setup token is missing or wrong; it is the SETUP_TOKEN the server was started with | (src: backend/internal/server/handler_setup.go#Server.handleSetup) |
-| `signup_disabled` | `403` | self-service signup is not enabled | (src: backend/internal/server/handler_signup.go#Server.handleSignup) |
+| `signup_disabled` | `403` | self-service signup is not enabled; or, while "Require SAML" is on, sign in with single sign-on (signup and both verify-email routes) | (src: backend/internal/server/handler_signup.go#Server.handleSignup) |
 | `site_name_too_long_for_email` | `400` | (composed at run time) | (src: backend/internal/server/handler_admin_email_templates.go#Server.refuseSiteNameTooLongForEmail) |
 | `status_in_use` | `409` | (composed at run time) | (src: backend/internal/server/respond.go#handleError) |
 | `status_inactive` | `409` | (composed at run time) | (src: backend/internal/server/respond.go#handleError) |
