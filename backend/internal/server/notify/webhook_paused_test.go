@@ -64,19 +64,6 @@ func TestQueue_PausedHookGetsNothing(t *testing.T) {
 	})
 }
 
-func TestDispatch_WithoutAQueueSkipsAPausedHook(t *testing.T) {
-	rc := newReceiver(t, 200)
-	live, paused := hookFor(rc.srv.URL), hookFor(rc.srv.URL)
-	paused.Paused = true
-	hs := newQueueStore(live, paused)
-	disp := NewWebhookDispatcher(hs, fixtureBaseURL, quietLog())
-	disp.client = rc.srv.Client()
-
-	require.NoError(t, disp.Dispatch(context.Background(), fixtureReplyEvent(false)))
-	require.Eventually(t, func() bool { return rc.count() >= 1 }, 2e9, 10e6)
-	require.Equal(t, 1, rc.count(), "only the hook that is not paused is sent to")
-}
-
 // A replay on a paused hook is refused as paused: enabling it would not help,
 // so the caller has to be able to tell the two apart. Paused still matches
 // ErrWebhookDisabled (TestQueue_PausedHookGetsNothing relies on that); the

@@ -86,50 +86,6 @@ func (f fakeWebhookStore) RecordWebhookDelivery(ctx context.Context, id uuid.UUI
 	return nil
 }
 
-type recorded struct {
-	ID  uuid.UUID
-	URL string
-	D   authstore.WebhookDelivery
-}
-
-type recordingWebhookStore struct {
-	hooks []authstore.WebhookConfig
-	got   chan recorded
-	err   error
-}
-
-func (r recordingWebhookStore) ListEnabledWebhooks(ctx context.Context) ([]authstore.WebhookConfig, error) {
-	return r.hooks, nil
-}
-
-func (r recordingWebhookStore) RecordWebhookDelivery(ctx context.Context, id uuid.UUID, url string, d authstore.WebhookDelivery) error {
-	r.got <- recorded{ID: id, URL: url, D: d}
-	return r.err
-}
-
-type ctxAwareWebhookStore struct {
-	hooks []authstore.WebhookConfig
-	got   chan recordedWithCtxState
-}
-
-type recordedWithCtxState struct {
-	ID        uuid.UUID
-	URL       string
-	D         authstore.WebhookDelivery
-	CtxIsDone bool
-}
-
-func (r ctxAwareWebhookStore) ListEnabledWebhooks(ctx context.Context) ([]authstore.WebhookConfig, error) {
-	return r.hooks, nil
-}
-
-func (r ctxAwareWebhookStore) RecordWebhookDelivery(ctx context.Context, id uuid.UUID, url string, d authstore.WebhookDelivery) error {
-	// Track whether ctx is done at the time of call
-	isDone := ctx.Err() != nil
-	r.got <- recordedWithCtxState{ID: id, URL: url, D: d, CtxIsDone: isDone}
-	return nil
-}
-
 func TestSend_LogsFailedDelivery(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -235,31 +191,29 @@ func TestDispatch_UnknownFormatIsLoggedAndSkipped(t *testing.T) {
 	}))
 	defer server.Close()
 
-	store := fakeWebhookStore{
+	hooks := []authstore.WebhookConfig{
 		{
 			ID:            badID,
+			Enabled:       true,
 			PayloadFormat: "xml", // unknown format
 			Events:        []string{"*"},
 			URL:           server.URL + "/bad",
 		},
 		{
 			ID:            okID,
+			Enabled:       true,
 			PayloadFormat: "raw",
 			Events:        []string{"*"},
 			URL:           server.URL + "/ok",
 		},
 	}
 
-	disp := &WebhookDispatcher{
-		store:   store,
-		client:  server.Client(),
-		baseURL: fixtureBaseURL,
-		log:     logger,
-	}
+	rig := newQueueRig(t, server.Client(), hooks...)
+	rig.disp.log = logger
 
-	require.NoError(t, disp.Dispatch(context.Background(), fixtureReplyEvent(false)))
+	require.NoError(t, rig.front.Dispatch(context.Background(), fixtureReplyEvent(false)))
+	rig.drain(t)
 
-	// Check the log immediately - the skip happens before any goroutine starts
 	logged := buf.String()
 	require.Contains(t, logged, "webhook skipped")
 	require.Contains(t, logged, "payload_format=xml")
@@ -291,14 +245,15 @@ func TestDispatch_WildcardExcludesGuestLinkResent(t *testing.T) {
 	}))
 	defer server.Close()
 
-	store := fakeWebhookStore{
-		{ID: uuid.New(), PayloadFormat: "raw", Events: []string{"*"}, URL: server.URL + "/wildcard"},
-		{ID: uuid.New(), PayloadFormat: "raw", Events: nil, URL: server.URL + "/legacy-empty"},
+	hooks := []authstore.WebhookConfig{
+		{ID: uuid.New(), Enabled: true, PayloadFormat: "raw", Events: []string{"*"}, URL: server.URL + "/wildcard"},
+		{ID: uuid.New(), Enabled: true, PayloadFormat: "raw", Events: nil, URL: server.URL + "/legacy-empty"},
 	}
 
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	disp := &WebhookDispatcher{store: store, client: server.Client(), baseURL: fixtureBaseURL, log: logger}
+	rig := newQueueRig(t, server.Client(), hooks...)
+	rig.disp.log = logger
 
 	ev := notification.Event{
 		Type:           notification.EventGuestLinkResent,
@@ -307,7 +262,8 @@ func TestDispatch_WildcardExcludesGuestLinkResent(t *testing.T) {
 		TrackingNumber: "GHD-2026-000001",
 		Subject:        "Printer jammed",
 	}
-	require.NoError(t, disp.Dispatch(context.Background(), ev))
+	require.NoError(t, rig.disp.Dispatch(context.Background(), ev))
+	rig.drain(t)
 
 	select {
 	case path := <-deliveries:
@@ -319,7 +275,8 @@ func TestDispatch_WildcardExcludesGuestLinkResent(t *testing.T) {
 	// The same event type IS delivered when it's one WebhookEvents actually
 	// lists, proving the filter isn't just silently dropping everything.
 	okEv := fixtureReplyEvent(false)
-	require.NoError(t, disp.Dispatch(context.Background(), okEv))
+	require.NoError(t, rig.disp.Dispatch(context.Background(), okEv))
+	rig.drain(t)
 	select {
 	case <-deliveries:
 	case <-time.After(2 * time.Second):
@@ -329,46 +286,21 @@ func TestDispatch_WildcardExcludesGuestLinkResent(t *testing.T) {
 
 // ── Dispatch boundary logging (#213) ─────────────────────────────────────────
 
-type fakeWebhookStoreErr struct{ err error }
+// TestDispatch_ListEnabledWebhooksFailureIsReturned pins #213: a database error
+// listing hooks must not look like "nothing subscribed". It is returned, and the
+// worker tries the row again.
+func TestDispatch_ListEnabledWebhooksFailureIsReturned(t *testing.T) {
+	rig := newQueueRig(t, http.DefaultClient)
+	rig.hooks.listErr = errors.New("connection reset by peer")
 
-func (f fakeWebhookStoreErr) ListEnabledWebhooks(context.Context) ([]authstore.WebhookConfig, error) {
-	return nil, f.err
+	err := rig.disp.Dispatch(context.Background(), fixtureReplyEvent(false))
+	require.ErrorIs(t, err, rig.hooks.listErr)
+	require.Contains(t, err.Error(), "listing enabled webhooks")
 }
 
-func (f fakeWebhookStoreErr) RecordWebhookDelivery(ctx context.Context, id uuid.UUID, url string, d authstore.WebhookDelivery) error {
-	return nil
-}
-
-// TestDispatch_ListEnabledWebhooksFailureIsLogged pins #213: a database error
-// listing hooks used to `return nil` silently, indistinguishable from
-// "nothing subscribed." It must now be logged at the dispatch boundary.
-func TestDispatch_ListEnabledWebhooksFailureIsLogged(t *testing.T) {
-	var buf bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
-
-	storeErr := errors.New("connection reset by peer")
-	disp := &WebhookDispatcher{store: fakeWebhookStoreErr{err: storeErr}, log: logger}
-
-	err := disp.Dispatch(context.Background(), fixtureReplyEvent(false))
-	require.NoError(t, err, "a store failure is non-fatal to the caller")
-
-	logged := buf.String()
-	require.Contains(t, logged, "could not list enabled webhooks")
-	require.Contains(t, logged, "connection reset by peer")
-	require.Contains(t, logged, "event=ticket.replied")
-}
-
-// TestDispatch_MarshalFailureIsLogged pins #213's other silent path: the
-// initial json.Marshal(event) failing used to `return nil` with no log line.
-func TestDispatch_MarshalFailureIsLogged(t *testing.T) {
-	var buf bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
-
-	store := fakeWebhookStore{
-		{ID: uuid.New(), PayloadFormat: "raw", Events: []string{"*"}, URL: "http://unused.invalid"},
-	}
-	disp := &WebhookDispatcher{store: store, log: logger}
-
+// An event that cannot be marshalled is an error from rawBody. No queued row can
+// hold one (a row is itself JSON), so it is asked for directly.
+func TestRawBody_MarshalFailureIsReturned(t *testing.T) {
 	// A channel value in Payload cannot be marshalled to JSON. The key is one
 	// the raw body carries for this name (rawKeysFor): anything else is dropped
 	// before marshalling, so it could not fail.
@@ -380,12 +312,8 @@ func TestDispatch_MarshalFailureIsLogged(t *testing.T) {
 		TrackingNumber: "GHD-2026-000001",
 		Subject:        "Printer jammed",
 	}
-	err := disp.Dispatch(context.Background(), ev)
-	require.NoError(t, err, "a marshal failure is non-fatal to the caller")
-
-	logged := buf.String()
-	require.Contains(t, logged, "could not be marshalled")
-	require.Contains(t, logged, "event=ticket.status_changed")
+	_, err := rawBody(ev)
+	require.Error(t, err)
 }
 
 // TestNewWebhookDispatcher_NilLoggerDefaultsInsteadOfPanicking pins that a nil
@@ -696,31 +624,17 @@ func TestDispatch_RecordsEachHooksOwnResult(t *testing.T) {
 		Enabled: true,
 	}
 
-	recordedChan := make(chan recorded, 2)
-	store := recordingWebhookStore{
-		hooks: []authstore.WebhookConfig{hookA, hookB},
-		got:   recordedChan,
-	}
+	rig := newQueueRig(t, server.Client(), hookA, hookB)
 
-	disp := &WebhookDispatcher{
-		store:   store,
-		client:  server.Client(),
-		baseURL: fixtureBaseURL,
-		log:     slog.Default(),
+	require.NoError(t, rig.front.Dispatch(context.Background(), fixtureReplyEvent(false)))
+	rig.worker.Backoff = func(int) time.Duration { return time.Hour } // one attempt each
+	// The fan-out, then each hook's row.
+	for range 2 {
+		_, err := rig.worker.RunOnce(context.Background())
+		require.NoError(t, err)
 	}
-
-	require.NoError(t, disp.Dispatch(context.Background(), fixtureReplyEvent(false)))
-
-	// Wait for both records.
-	var recs [2]recorded
-	for i := 0; i < 2; i++ {
-		select {
-		case rec := <-recordedChan:
-			recs[i] = rec
-		case <-time.After(2 * time.Second):
-			t.Fatal("timeout waiting for webhook delivery record")
-		}
-	}
+	recs := rig.hooks.results
+	require.Len(t, recs, 2)
 
 	// Find the records by hook ID.
 	recA, recB := recs[0], recs[1]
@@ -748,66 +662,25 @@ func TestDispatch_RecordFailureIsLoggedNotFatal(t *testing.T) {
 	}))
 	defer server.Close()
 
-	recordedChan := make(chan recorded, 1)
-	store := recordingWebhookStore{
-		hooks: []authstore.WebhookConfig{{
-			ID:      hookID,
-			URL:     server.URL + "/hook",
-			Events:  []string{"*"},
-			Enabled: true,
-		}},
-		got: recordedChan,
-		err: storeErr,
-	}
+	rig := newQueueRig(t, server.Client(), authstore.WebhookConfig{
+		ID:      hookID,
+		URL:     server.URL + "/hook",
+		Events:  []string{"*"},
+		Enabled: true,
+	})
+	rig.hooks.recordErr = storeErr
+	var buf bytes.Buffer
+	rig.disp.log = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
-	// Use a custom logger to capture log messages without race conditions.
-	logChan := make(chan string, 10)
-	logger := slog.New(slog.NewTextHandler(
-		&testLogWriter{logChan},
-		&slog.HandlerOptions{Level: slog.LevelDebug},
-	))
-
-	disp := &WebhookDispatcher{
-		store:   store,
-		client:  server.Client(),
-		baseURL: fixtureBaseURL,
-		log:     logger,
-	}
-
-	require.NoError(t, disp.Dispatch(context.Background(), fixtureReplyEvent(false)))
-
-	// Wait for the record attempt to be made (this includes the failed log).
-	select {
-	case <-recordedChan:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timeout waiting for record attempt")
-	}
-
-	// Collect the log messages.
-	var logged string
-	select {
-	case msg := <-logChan:
-		logged = msg
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("timeout waiting for log message")
-	}
+	require.NoError(t, rig.front.Dispatch(context.Background(), fixtureReplyEvent(false)))
+	rig.drain(t)
+	require.Len(t, rig.hooks.results, 1, "a result that could not be recorded is not a reason to send again")
+	require.Empty(t, rig.store.failed)
+	logged := buf.String()
 
 	require.Contains(t, logged, "webhook delivery result not recorded")
 	require.Contains(t, logged, hookID.String())
 	require.NotContains(t, logged, server.URL, "the log must not contain the webhook URL")
-}
-
-// testLogWriter is a write that sends each write to a channel for test collection.
-type testLogWriter struct {
-	ch chan string
-}
-
-func (w *testLogWriter) Write(p []byte) (n int, err error) {
-	select {
-	case w.ch <- string(p):
-	default:
-	}
-	return len(p), nil
 }
 
 func TestDispatch_RecordedResultCarriesNoSecrets(t *testing.T) {
@@ -817,35 +690,18 @@ func TestDispatch_RecordedResultCarriesNoSecrets(t *testing.T) {
 	}))
 	defer server.Close()
 
-	recordedChan := make(chan recorded, 1)
-	hookID := uuid.New()
-	store := recordingWebhookStore{
-		hooks: []authstore.WebhookConfig{{
-			ID:      hookID,
-			URL:     server.URL + "/sekrit-token?key=sekrit-q",
-			Secret:  "hmac-sekrit",
-			Events:  []string{"*"},
-			Enabled: true,
-		}},
-		got: recordedChan,
-	}
+	rig := newQueueRig(t, server.Client(), authstore.WebhookConfig{
+		ID:      uuid.New(),
+		URL:     server.URL + "/sekrit-token?key=sekrit-q",
+		Secret:  "hmac-sekrit",
+		Events:  []string{"*"},
+		Enabled: true,
+	})
 
-	disp := &WebhookDispatcher{
-		store:   store,
-		client:  server.Client(),
-		baseURL: fixtureBaseURL,
-		log:     slog.Default(),
-	}
-
-	require.NoError(t, disp.Dispatch(context.Background(), fixtureReplyEvent(false)))
-
-	// Wait for the record.
-	var rec recorded
-	select {
-	case rec = <-recordedChan:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timeout waiting for record")
-	}
+	require.NoError(t, rig.front.Dispatch(context.Background(), fixtureReplyEvent(false)))
+	rig.drain(t)
+	require.NotEmpty(t, rig.hooks.results)
+	rec := rig.hooks.results[0]
 
 	// Check that no secrets appear in the recorded data.
 	recStr := fmt.Sprintf("%+v", rec.D)
@@ -855,53 +711,33 @@ func TestDispatch_RecordedResultCarriesNoSecrets(t *testing.T) {
 	require.NotContains(t, recStr, "sekrit-body")
 }
 
+// The result of an attempt is recorded even when the context the dispatcher was
+// given ends while the POST is in flight.
 func TestDispatch_RecordsEvenWithCancelledContext(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
+		_, _ = io.Copy(io.Discard, r.Body) // or the server never sees the client hang up
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+		}
 	}))
 	defer server.Close()
 
-	hookID := uuid.New()
-	hook := authstore.WebhookConfig{
-		ID:      hookID,
-		URL:     server.URL + "/hook",
-		Events:  []string{"*"},
-		Enabled: true,
-	}
+	hook := hookFor(server.URL + "/hook")
+	rig := newQueueRig(t, server.Client(), hook)
+	require.NoError(t, rig.front.Dispatch(context.Background(), fixtureReplyEvent(false)))
+	_, err := rig.worker.RunOnce(context.Background()) // the fan-out
+	require.NoError(t, err)
+	rig.worker.SendTimeout = 100 * time.Millisecond // the context ends during the POST
+	_, err = rig.worker.RunOnce(context.Background())
+	require.NoError(t, err)
 
-	recordedChan := make(chan recordedWithCtxState, 1)
-	store := ctxAwareWebhookStore{
-		hooks: []authstore.WebhookConfig{hook},
-		got:   recordedChan,
-	}
-
-	disp := &WebhookDispatcher{
-		store:   store,
-		client:  server.Client(),
-		baseURL: fixtureBaseURL,
-		log:     slog.Default(),
-	}
-
-	// Create a cancelled context and pass it to Dispatch
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel() // Cancel immediately
-
-	require.NoError(t, disp.Dispatch(ctx, fixtureReplyEvent(false)))
-
-	// Wait for the record to be delivered (up to 2 seconds)
-	select {
-	case rec := <-recordedChan:
-		// The hook should have been delivered
-		require.Equal(t, hookID, rec.ID)
-		require.Equal(t, hook.URL, rec.URL)
-		require.Equal(t, 200, rec.D.Status)
-		require.Equal(t, "", rec.D.Error)
-		// The context passed to record() should NOT be the cancelled one
-		// (dispatcher uses context.Background() for the record call)
-		require.False(t, rec.CtxIsDone, "record() should not be called with a cancelled context")
-	case <-time.After(2 * time.Second):
-		t.Fatal("timeout waiting for webhook delivery record")
-	}
+	require.Len(t, rig.hooks.results, 1)
+	rec := rig.hooks.results[0]
+	require.Equal(t, hook.ID, rec.ID)
+	require.Equal(t, hook.URL, rec.URL)
+	require.Equal(t, DeliveryTimeout, rec.D.Error, "the POST was cut off by the context")
+	require.False(t, rec.CtxIsDone, "record() must not be given the ended context")
 }
 
 func TestDeliveryErrors_MatchTheList(t *testing.T) {
@@ -953,21 +789,22 @@ func newDeliveryRecorder(t *testing.T) (*httptest.Server, chan delivery) {
 // of the critical filter, so it refuses a critical ticket.
 func TestDispatch_FilteredHooksReceiveOnlyMatchingTickets(t *testing.T) {
 	srv, deliveries := newDeliveryRecorder(t)
-	store := fakeWebhookStore{
-		{ID: uuid.New(), PayloadFormat: "raw", URL: srv.URL + "/all"},
-		{ID: uuid.New(), PayloadFormat: "raw", URL: srv.URL + "/match",
+	hooks := []authstore.WebhookConfig{
+		{ID: uuid.New(), Enabled: true, PayloadFormat: "raw", URL: srv.URL + "/all"},
+		{ID: uuid.New(), Enabled: true, PayloadFormat: "raw", URL: srv.URL + "/match",
 			Filter: notification.WebhookFilter{Priorities: []string{"critical"}}},
-		{ID: uuid.New(), PayloadFormat: "raw", URL: srv.URL + "/miss",
+		{ID: uuid.New(), Enabled: true, PayloadFormat: "raw", URL: srv.URL + "/miss",
 			Filter: notification.WebhookFilter{Priorities: []string{"low"}}},
-		{ID: uuid.New(), PayloadFormat: "raw", URL: srv.URL + "/rest",
+		{ID: uuid.New(), Enabled: true, PayloadFormat: "raw", URL: srv.URL + "/rest",
 			Filter: notification.WebhookFilter{Priorities: []string{"critical"}, Invert: true}},
 	}
-	disp := &WebhookDispatcher{store: store, client: srv.Client(), baseURL: fixtureBaseURL,
-		log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	rig := newQueueRig(t, srv.Client(), hooks...)
+	rig.disp.log = slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	ev := fixtureReplyEvent(false)
 	ev.Ticket = &notification.TicketState{Priority: "critical"}
-	require.NoError(t, disp.Dispatch(context.Background(), ev))
+	require.NoError(t, rig.front.Dispatch(context.Background(), ev))
+	rig.drain(t)
 
 	got := map[string]bool{}
 	window := time.After(300 * time.Millisecond)
@@ -989,19 +826,20 @@ func TestDispatch_FilteredHooksReceiveOnlyMatchingTickets(t *testing.T) {
 // not its own oracle.
 func TestDispatch_FilterDoesNotChangeTheRawBody(t *testing.T) {
 	srv, deliveries := newDeliveryRecorder(t)
-	store := fakeWebhookStore{
-		{ID: uuid.New(), PayloadFormat: "raw", URL: srv.URL + "/plain"},
-		{ID: uuid.New(), PayloadFormat: "raw", URL: srv.URL + "/filtered",
+	hooks := []authstore.WebhookConfig{
+		{ID: uuid.New(), Enabled: true, PayloadFormat: "raw", URL: srv.URL + "/plain"},
+		{ID: uuid.New(), Enabled: true, PayloadFormat: "raw", URL: srv.URL + "/filtered",
 			Filter: notification.WebhookFilter{Priorities: []string{"critical"}}},
 	}
-	disp := &WebhookDispatcher{store: store, client: srv.Client(), baseURL: fixtureBaseURL,
-		log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	rig := newQueueRig(t, srv.Client(), hooks...)
+	rig.disp.log = slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	const want = `{"Type":"ticket.replied","TicketID":"11111111-2222-3333-4444-555555555555",` +
 		`"ActorID":"22222222-3333-4444-5555-666666666666","Payload":null,"OccurredAt":"2026-09-25T12:00:00Z"}`
 	ev := fixtureReplyEvent(false)
 	ev.Ticket = &notification.TicketState{Priority: "critical", CategoryID: uuid.New()}
-	require.NoError(t, disp.Dispatch(context.Background(), ev))
+	require.NoError(t, rig.front.Dispatch(context.Background(), ev))
+	rig.drain(t)
 
 	got := map[string][]byte{}
 	for range 2 {
@@ -1025,16 +863,17 @@ func TestDispatch_FilterDoesNotChangeTheRawBody(t *testing.T) {
 func TestDispatch_UnknownAttrsDeliverAndLog(t *testing.T) {
 	srv, deliveries := newDeliveryRecorder(t)
 	hookID := uuid.New()
-	store := fakeWebhookStore{
-		{ID: hookID, PayloadFormat: "raw", URL: srv.URL + "/filtered",
+	hooks := []authstore.WebhookConfig{
+		{ID: hookID, Enabled: true, PayloadFormat: "raw", URL: srv.URL + "/filtered",
 			Filter: notification.WebhookFilter{Priorities: []string{"critical"}}},
 	}
 	var buf bytes.Buffer
-	disp := &WebhookDispatcher{store: store, client: srv.Client(), baseURL: fixtureBaseURL,
-		log: slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))}
+	rig := newQueueRig(t, srv.Client(), hooks...)
+	rig.disp.log = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 	ev := fixtureReplyEvent(false) // Attrs is nil
-	require.NoError(t, disp.Dispatch(context.Background(), ev))
+	require.NoError(t, rig.front.Dispatch(context.Background(), ev))
+	rig.drain(t)
 
 	select {
 	case <-deliveries:
@@ -1049,14 +888,15 @@ func TestDispatch_UnknownAttrsDeliverAndLog(t *testing.T) {
 // the log says nothing about a filter.
 func TestDispatch_UnfilteredHookLogsNothingForUnknownAttrs(t *testing.T) {
 	srv, deliveries := newDeliveryRecorder(t)
-	store := fakeWebhookStore{
-		{ID: uuid.New(), PayloadFormat: "raw", URL: srv.URL + "/plain"},
+	hooks := []authstore.WebhookConfig{
+		{ID: uuid.New(), Enabled: true, PayloadFormat: "raw", URL: srv.URL + "/plain"},
 	}
 	var buf bytes.Buffer
-	disp := &WebhookDispatcher{store: store, client: srv.Client(), baseURL: fixtureBaseURL,
-		log: slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))}
+	rig := newQueueRig(t, srv.Client(), hooks...)
+	rig.disp.log = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
-	require.NoError(t, disp.Dispatch(context.Background(), fixtureReplyEvent(false)))
+	require.NoError(t, rig.front.Dispatch(context.Background(), fixtureReplyEvent(false)))
+	rig.drain(t)
 
 	select {
 	case <-deliveries:
