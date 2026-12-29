@@ -31,6 +31,13 @@ func (f *fakeAdminStore) Set(_ context.Context, key string, value []byte) error 
 	return nil
 }
 
+func (f *fakeAdminStore) SetMany(_ context.Context, values map[string][]byte) error {
+	for k, v := range values {
+		f.data[k] = v
+	}
+	return nil
+}
+
 func (f *fakeAdminStore) List(_ context.Context) (map[string][]byte, error) {
 	out := make(map[string][]byte, len(f.data))
 	for k, v := range f.data {
