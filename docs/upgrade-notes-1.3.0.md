@@ -2073,20 +2073,41 @@ Changing a ticket's category (`PATCH /tickets/{id}` with `category_id`, or the c
 
 ### The Server Logs Which Migrations Ran (#525)
 
-The server now says what it did to the schema, once, at startup, before it opens the port:
+The server now says what it did to the schema, at startup, before it opens the port. When there are migrations to run, one line comes before them:
+
+- `migrating the database from 21 to 91; this can take minutes, do not stop the server`
+
+and one after:
 
 - `database migrated from 21 to 91`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
 - `database schema at 91, no migrations needed`: an ordinary restart.
 
-The line carries `from` and `to` fields as well. Use it to check that an upgrade ran before you look anywhere else. Migrations still run on their own, before the server accepts traffic, and a failed one still stops the start with `running migrations: ...`.
+Both carry `from` and `to` fields as well. Use the last one to check that an upgrade ran before you look anywhere else. Migrations still run on their own, before the server accepts traffic, and a failed one still stops the start with `running migrations: ...`.
 
 ## Upgrade steps
 
 1. **Check `BASE_URL`, then take a database backup, and keep `SESSION_SECRET` safe apart from it** (see *Secrets at rest*). `BASE_URL` must be exactly the address people type in the browser, or every browser write is refused, sign-in included (see *API hardening* at the top of Breaking changes). Have every administrator who signs in only through single sign-on add an authenticator app or a passkey **before** you upgrade, and run the pre-upgrade key query from *Keys follow their owner*. Stop every 1.2 replica before the first 1.3.0 one starts. **Take a database backup.** If the server generates its JWT signing key (`JWT_SECRET` unset, shorter than 32 bytes, or an example value), the key is stored in the database, so every backup contains it: protect backups accordingly.
 2. **Check your scripts and receivers against Breaking changes.** In particular: any POST with a JSON body that does not send `Content-Type: application/json`, any misspelt field; any cookie-jar script that runs more than 15 minutes (call `POST /api/v1/me/reauth` first); anything that uses an API key to change settings, statuses, the logo, plugins, OAuth clients or webhooks; any webhook receiver that should verify the V2 signature and then require it; anything that uses an API key to create keys or OAuth clients, write users or groups, set passwords or change emails; any key-creating script that sends no `expires_at`; any raw-JSON webhook receiver that reads more than ids; any SMTP setup that sends a password without TLS or sets `SMTP_USER` against a server with no AUTH; any SAML configuration whose IdP metadata URL is `http://` (change it to https, or paste the XML); any script that files or reclassifies tickets into an archived category, type or item; any script that creates tickets in a category with a required custom field, or attaches one field at more than one level of a category; any requester-role script that edits custom fields, reads links, or reads `assignee_user_id` or `author_id`; any MCP client that reads `subject` or any other string as plain text, sends an argument a tool does not declare, or passes `source_channel`; any script that sends an unknown `scope` to `GET /tickets`; any requester-role script that sets `priority` on `POST /tickets`; any requester or guest script or public form that sends `type_id` or `item_id` (now applied and checked on an upgraded install, so a bad id is `400`); any MCP client that reads `description` from `list_tickets` rows (send `include_description: true`) or sends `limit: 0` or a wrong-typed argument.
 3. **Staff email:** on an upgraded install, staff email starts switched off for everyone (migration 000052); turn it on under Admin → System → Email → Notifications when ready. SLA alert mail and SLA webhook events also start off (migration 000067): turn on **SLA alerts** under Admin → System → Email → Notifications when your receivers and staff are ready (see *SLA Breach and At-Risk Alerts (#670)*).
-4. **Restart on 1.3.0** (`docker compose up -d` from the `docker/` directory). Migrations run automatically at start-up, in number order. While 1.3.0 is a beta, the Compose file pulls the image tagged `1.3.0-beta`, the only tag published for it, and a release candidate or the release itself is a separate tag; when 1.3.0 is released the Compose default changes to `1.3.0` (set `GHD_VERSION` in `docker/.env` to pin either). If you keep your own Compose file, add `stop_grace_period: 30s` to the `app` service: a stop takes up to 15 seconds, and Docker's default of 10 kills the server first.
+4. **Restart on 1.3.0** (`docker compose up -d` from the `docker/` directory). Migrations run automatically at start-up, in number order. On a large database expect about a minute per 300,000 tickets (a single measurement, so a guide only). Do not stop the server while they run. If you must, use `docker compose stop -t 600`: it lets the running migration finish, and the server then starts no other. While 1.3.0 is a beta, the Compose file pulls the image tagged `1.3.0-beta`, the only tag published for it, and a release candidate or the release itself is a separate tag; when 1.3.0 is released the Compose default changes to `1.3.0` (set `GHD_VERSION` in `docker/.env` to pin either). If you keep your own Compose file, add `stop_grace_period: 30s` to the `app` service: a stop takes up to 15 seconds, and Docker's default of 10 kills the server first.
 5. **After the first start:** on a database with many replies, reply search comes on by itself when the background fill and index build are done (see *Search Can Include Replies (Migration 000062)*); OAuth clients fetch a new access token once if the JWT key was replaced; give each OAuth client a group before turning ticket scope enforcement on; tell people who rarely sign in that passwords on an old hash must be reset within 30 days of the first start of 1.3.0 (administrators are exempt).
+
+### If an upgrade was interrupted
+
+A stop signal during an upgrade lets the running migration file finish, starts no other, and logs `stopped at schema N; start the server again to continue`. Start the server again; there is nothing to repair.
+
+A server that was killed, or a migration that failed, can leave the database marked dirty. Every later start is then refused with `database is dirty at schema N: migration ... was interrupted or failed`. Do this:
+
+1. Stop the server. In `psql` (`docker compose exec db psql -U helpdesk -d helpdesk`), wait until no statement of the migration is still running:
+
+   ```sql
+   SELECT pid, query_start, left(query, 100) FROM pg_stat_activity
+   WHERE datname = current_database() AND state <> 'idle' AND pid <> pg_backend_pid();
+   ```
+
+2. Each migration file runs as one transaction, so the named file applied whole or not at all. Look for something it creates (for `000027_sla_frozen_elapsed`, the column `response_elapsed_at_met_seconds` on `sla_records`; `\d sla_records` lists the columns).
+3. If it applied: `UPDATE schema_migrations SET dirty = false;`. If it did not: set the version back to the previous file's number, for example `UPDATE schema_migrations SET version = 26, dirty = false;`. There is no 000048 and no 000086, so the file before 000049 is 000047 and the one before 000087 is 000085.
+4. Start the server. It runs what is left. If a migration failed, its error is in the log of the start that failed; fix that cause first. If you are not sure whether the file applied, or it creates nothing you can look for, restore the backup instead.
 
 ### Migrations
 
@@ -2291,4 +2312,4 @@ cd docker
 
 6. **Check it.** Sign in as an administrator, open a few tickets, and download an attachment. `SELECT version, dirty FROM schema_migrations` should say `21 | f`. `docker compose port db 5432` should say `127.0.0.1:5432`.
 
-To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 4, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 90`).
+To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 4, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 91`).
