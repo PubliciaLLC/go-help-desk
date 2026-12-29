@@ -123,9 +123,7 @@ The embedded directory `backend/internal/database/migrations/` holds 178 files: 
 
 ## Edge cases
 
-1. A `pgx5://` URL passed to `MigrateURL`: only its `pool_*` parameters are removed. (src: backend/internal/database/migrate.go#MigrateURL)
-
-> [!question] No test pins this. The function has a branch for `pgx5://` by falling through, and no test passes that form.
+1. A `pgx5://` URL passed to `MigrateURL`: only its `pool_*` parameters are removed; the table test `TestMigrateURL` covers it. (src: backend/internal/database/migrate.go#MigrateURL)
 
 2. A database that is already at the latest version: `From` and `To` are equal, and the result says no migrations were needed. (test: backend/internal/database/migrate_report_test.go#TestMigrateReport_SaysWhatRan)
 2a. A database whose schema is newer than the build's highest migration (for example a build whose newest migration is 89, on a database at 90): refused before anything runs (Rule 4a). (test: backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceRefusesNewerSchema)
