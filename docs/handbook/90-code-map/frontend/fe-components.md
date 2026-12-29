@@ -32,7 +32,7 @@ At the code commit `075d1109ff3de6c45ec3cac99f62bed492af42ca` the folder has 196
 
 | Folder | Non-test files | Test files |
 |---|---|---|
-| `components/` (top level) | 21 | 42 |
+| `components/` (top level) | 22 | 43 |
 | `components/admin/` | 18 | 12 |
 | `components/charts/` | 8 | 5 |
 | `components/dashboard/` | 3 | 3 |
@@ -41,20 +41,20 @@ At the code commit `075d1109ff3de6c45ec3cac99f62bed492af42ca` the folder has 196
 | `components/theme/` | 3 | 2 |
 | `components/ticket/` | 23 | 37 |
 | `components/ui/` | 9 | 1 |
-| Total | 91 | 105 |
+| Total | 92 | 106 |
 
 Since the pin before that (`77ea943e4f5d8972c9df203dafea4d00cc39ee6a`, which had 178 files) the folder gained 13 files and changed two: the copy-recipient components `CCChips`, `CanReplyBox`, `CopiedOnCard` and `RelationPicker`, the audit context line `admin/CatalogueAuditContext`, eight test files for them, and edits to `ticket/AuditFeed.tsx` (three action labels) and `ticket/ReplyComposer.tsx` (the copy note and the `canAttach` prop). The passkey-add change of #750 touched no file in this folder (see "What is not in this folder"). Since the pin at which the folder had 191 files (`8e0829e97b23b8a88ab0a59bf6120f474145f56d`) it gained five files and changed thirteen more: `LinkTabs.tsx` (the tab bar of an Email settings page and of every hub page, #594 and #674) and its test, the tests `Layout.hub-tabs.test.tsx`, `InsecureConfigBanner.oidc.test.tsx` and `ticket/ReplyComposer.idempotency.test.tsx`, and edits to `Layout.tsx` (the admin hubs), `InsecureConfigBanner.tsx` (two OIDC notices), `ticket/CustomFieldsPanel.tsx` (the field rules, #603), `ticket/ReplyComposer.tsx` (the Idempotency-Key), `editor/editorCore.ts` (the pasted-link rule, #586) and `admin/touchTargets.ts` (`DRAG_HANDLE`).
 
 ## Imports
 
-- Allowed, and the only app folders the non-test files import: `@/api` (the typed request functions), `@/lib` (helpers), `@/store` (the auth and theme stores), one hook (`@/hooks/useSiteBranding`, imported by `Layout`) and other components through `@/components`. A count of the `from '@/...'` lines in the 91 non-test files gives 81 for `@/api`, 97 for `@/components`, 71 for `@/lib`, 9 for `@/store` and 1 for `@/hooks`; no other `@/` folder appears, and the files use no `../` path. Nine files import `@tanstack/react-router` (`Layout`, `LinkTabs`, `RootShell`, `AuditProvenance`, `UserConnectionsCard`, `AdminHealthCard`, `NeedsAttention`, `QueueStrip`, `LinkedTicketsPanel`).
+- Allowed, and the only app folders the non-test files import: `@/api` (the typed request functions), `@/lib` (helpers), `@/store` (the auth and theme stores), one hook (`@/hooks/useSiteBranding`, imported by `Layout`) and other components through `@/components`. A count of the `from '@/...'` lines in the 92 non-test files gives 81 for `@/api`, 99 for `@/components`, 71 for `@/lib`, 9 for `@/store` and 1 for `@/hooks`; no other `@/` folder appears, and the files use no `../` path. Nine files import `@tanstack/react-router` (`Layout`, `LinkTabs`, `RootShell`, `AuditProvenance`, `UserConnectionsCard`, `AdminHealthCard`, `NeedsAttention`, `QueueStrip`, `LinkedTicketsPanel`).
 - Forbidden by the frontend layering: the pages. No file in this folder, test files included, imports `@/pages` or a `pages` path. No tool checks it: the `no-restricted-imports` rule in `frontend/eslint.config.js` (the one rule of that name there) lists only `rehype-raw` and `hast-util-raw` (the raw-HTML ban), so the layering is a habit held by review.
 
 ## Folders and files
 
 Every non-test file, with what it is and which non-test files import it. "Pages" means files under `frontend/src/pages`.
 
-### `components/` (21 files)
+### `components/` (22 files)
 
 | File | What it is | Used by |
 |---|---|---|
@@ -73,6 +73,7 @@ Every non-test file, with what it is and which non-test files import it. "Pages"
 | (src: frontend/src/components/TagInput.tsx#TagInput) | The ticket's tags with a suggestion list; a typed name is lower-cased and trimmed before it is added. | `TicketDetailPage` (staff and admin) |
 | (src: frontend/src/components/AuditDiff.tsx#AuditDiff) | The before and after of an audit entry (rule 31). | `AuditFeed`, `AdminAuditPage` |
 | (src: frontend/src/components/AuditProvenance.tsx#AuditProvenance) | The door chip of an audit entry (rule 31). | `AuditFeed`, `AdminAuditPage` |
+| `frontend/src/components/RouteError.tsx` (newer than `verified_at`, so not cited) | What the router shows when a guard, a page's code or its render failed: a heading, a line and a Reload the page button (see [[routing-and-guards]], rule 3). | `router.tsx` |
 | (src: frontend/src/components/BrandLogo.tsx#BrandLogo) | The site logo, or the site name as text when there is no logo or it failed to load. | `Layout` |
 | (src: frontend/src/components/ConnectedAppsSection.tsx#ConnectedAppsSection) | Your account, Connected apps: the AI assistants the person has allowed to act as them, with Disconnect. | `AccountPage` |
 | (src: frontend/src/components/ConnectionRow.tsx#ConnectionRow) | One connection in a list; the app's name is in `<bdi>` so a right-to-left name cannot reorder its neighbours. | `ConnectedAppsSection`, `UserConnectionsCard` |
