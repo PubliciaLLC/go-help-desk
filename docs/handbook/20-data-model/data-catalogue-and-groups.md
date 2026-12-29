@@ -252,7 +252,7 @@ G. Creating or renaming a category, type, item or group, adding or removing a me
 7. A category that has an SLA record under one of its policies is refused, and the answer counts the SLA records. (src: backend/internal/database/categorystore/categorystore.go#Store.DeleteCategory) (test: backend/internal/server/handler_admin_clienterrors_cti_test.go#TestAdminCTI_DeleteCategory_BlockedBySLARecord)
 
 8. Archiving a type leaves its items active in the table, and a requester gets none of them. (test: backend/internal/domain/catalogue/tree_test.go#TestItemsOf)
-9. A soft-deleted user keeps every group membership. Mail lists exclude the user, and the member list skips a user it cannot read. (src: backend/queries/users.sql:78) (src: backend/internal/server/handler_admin_groups.go#Server.handleListGroupMembers)
+9. A soft-deleted user keeps every group membership. Mail lists exclude the user, and the member list leaves out a soft-deleted member; a failed read is a 500. (src: backend/queries/users.sql:78) (src: backend/internal/server/handler_admin_groups.go#Server.handleListGroupMembers)
 
 > [!question] No test pins edge case 9. Is it intended that a deleted user's memberships stay in the table?
 
