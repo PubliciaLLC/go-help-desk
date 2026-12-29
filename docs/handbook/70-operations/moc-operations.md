@@ -21,7 +21,7 @@ Every note below is listed in [[note-inventory]], which gives each note's status
 - [[schema-changes]]: Adding a migration, regenerating sqlc, the migration check.
 - [[upgrade-and-rollback]]: General upgrade and rollback procedure.
 - [[release-process]]: Release workflow, image tags, version stamping.
-- [[ci-pipelines]]: The five workflows, their jobs, what blocks a merge.
+- [[ci-pipelines]]: The six workflows, their jobs, what blocks a merge.
 - [[website-and-openapi-sync]]: How the website and its OpenAPI copy are published.
 
 ## Related DESIGN.md sections

@@ -48,7 +48,7 @@ the version package ([[pkg-version]]).
 ## Concepts
 
 - **Release tag**: a git tag `vX.Y.Z` (a release) or `vX.Y.Z-identifier` (a prerelease), pushed by a maintainer.
-- **Release branch**: a branch whose name matches `v[0-9]*-beta` and holds no slash (for example `v1.3.0-beta`). A push to it publishes the moving `:edge` tag. The branch is renamed each cycle (`v1.3.0-beta`, then `v1.4.0-beta`), so the rule is a pattern.
+- **Release branch**: a branch whose name matches `v[0-9]*-beta` and holds no slash (for example `v1.3.0-beta`). A push to it publishes the moving `:edge` tag. The branch is renamed each cycle (`v1.3.0-beta`, then `v1.4.0-beta`), so the rule is a pattern. `.github/dependabot.yml` names the branch itself in `target-branch`, four times: change it with the rename, on `main`, which is where GitHub reads the file.
 - **Moving tag**: `:edge` and `:latest` are overwritten by each push that qualifies. A prerelease never moves `:latest`.
 - **Smoke image**: the image `ghd:release-smoke`, built for the runner's own architecture, loaded into the runner's local Docker and started once. It is never pushed.
 - **Published image**: the separate multi-architecture build that `docker/build-push-action` pushes after the login.
