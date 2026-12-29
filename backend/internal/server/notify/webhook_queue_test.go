@@ -190,8 +190,7 @@ func newQueueRig(t *testing.T, client *http.Client, hooks ...authstore.WebhookCo
 	t.Helper()
 	outbox := newFakeOutbox()
 	hs := newQueueStore(hooks...)
-	disp := NewWebhookDispatcher(hs, fixtureBaseURL, quietLog()).
-		WithQueue(WebhookQueue{Outbox: outbox, Hooks: hs, History: hs})
+	disp := NewWebhookDispatcher(hs, WebhookQueue{Outbox: outbox, Hooks: hs, History: hs}, fixtureBaseURL, quietLog())
 	disp.client = client
 	w := NewWorker(outbox, map[string]notification.Dispatcher{"webhook": disp}, quietLog())
 	w.Backoff = func(int) time.Duration { return time.Second }
@@ -706,8 +705,7 @@ func TestFanOut_AFailedInsertLeavesNoChildAndEachHookIsSentOnce(t *testing.T) {
 	a, b := newReceiver(t, 200), newReceiver(t, 200)
 	outbox := &flakyOutbox{fakeOutbox: newFakeOutbox(), failAt: 2} // the second hook's row
 	hs := newQueueStore(hookFor(a.srv.URL), hookFor(b.srv.URL))
-	disp := NewWebhookDispatcher(hs, fixtureBaseURL, quietLog()).
-		WithQueue(WebhookQueue{Outbox: outbox, Hooks: hs, History: hs})
+	disp := NewWebhookDispatcher(hs, WebhookQueue{Outbox: outbox, Hooks: hs, History: hs}, fixtureBaseURL, quietLog())
 	disp.client = a.srv.Client()
 	w := NewWorker(outbox, map[string]notification.Dispatcher{"webhook": disp}, quietLog())
 	w.Backoff = func(int) time.Duration { return time.Hour }

@@ -76,14 +76,10 @@ func TestWithoutURL(t *testing.T) {
 	})
 }
 
-type fakeWebhookStore []authstore.WebhookConfig
-
-func (f fakeWebhookStore) ListEnabledWebhooks(ctx context.Context) ([]authstore.WebhookConfig, error) {
-	return []authstore.WebhookConfig(f), nil
-}
-
-func (f fakeWebhookStore) RecordWebhookDelivery(ctx context.Context, id uuid.UUID, url string, d authstore.WebhookDelivery) error {
-	return nil
+// send makes one unnamed attempt; see post.
+func (d *WebhookDispatcher) send(hook authstore.WebhookConfig, payload []byte) authstore.WebhookDelivery {
+	res, _ := d.post(context.Background(), hook, payload, uuid.New(), "")
+	return res
 }
 
 func TestSend_LogsFailedDelivery(t *testing.T) {
@@ -324,7 +320,7 @@ func TestRawBody_MarshalFailureIsReturned(t *testing.T) {
 // safehttp) is still responsible for setting log itself; this only guards
 // the constructor path.
 func TestNewWebhookDispatcher_NilLoggerDefaultsInsteadOfPanicking(t *testing.T) {
-	disp := NewWebhookDispatcher(nil, fixtureBaseURL, nil)
+	disp := NewWebhookDispatcher(nil, WebhookQueue{}, fixtureBaseURL, nil)
 	require.NotNil(t, disp.log)
 }
 
