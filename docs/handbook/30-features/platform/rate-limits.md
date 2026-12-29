@@ -363,5 +363,3 @@ reset and the refunds log their own.
 `forgotPasswordKey`, `handleResetPassword`, `oauthLimitKey`, `countFailedSignIn`, `handleSignup`,
 `handleLookupVerification` and `handleVerifyEmail`. No test was run for this refresh: every cited test was
 checked to exist as a `Test` function; the tests added since the first writing were read for what they assert.
-
-> [!question] The comment above the sweep goroutine in `cmd/server/main.go` says: "Rate-limit counters whose window has ended (#621). A key used again is replaced in place, so this only removes the ones nobody came back to, which for an address typed into the sign-in form is most of them. Every five minutes and not hourly: the longest window is an hour, and the rows that matter for size are the one-minute sign-in ones." The code builds the `cc-target` and `cc-add-guest` limiters with `ratelimit.New(s.rateStore, "cc-target", 1, 24*time.Hour)` and `ratelimit.New(s.rateStore, "cc-add-guest", 1, 24*time.Hour)`, and the once-markers use `onceMarkerWindow = 24 * time.Hour`, so a window of 24 hours exists.

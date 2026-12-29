@@ -682,9 +682,10 @@ func (s *Server) meRouter() *chi.Mux {
 // public and throttled; the token routes require a token, which the middleware
 // resolves to exactly one ticket. There is no id parameter anywhere below, so
 // there is nothing for a guest to change in order to reach a different ticket.
-// All routes, public and token-based, are gated on guest_submission_enabled: when
-// off, the instance answers 404 to all guest routes rather than advertising
-// routes it will not serve, suspending existing links until the setting is on again (#424).
+// The guest position gates all of it (#424). Off answers 404 everywhere rather
+// than advertising routes it will not serve, suspending links already issued. In
+// "Copy recipients only" submission is still closed, and a copy's link to an
+// account holder's ticket works.
 func (s *Server) guestRouter() *chi.Mux {
 	r := chi.NewRouter()
 
