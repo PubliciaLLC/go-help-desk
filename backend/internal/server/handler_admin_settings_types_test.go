@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 )
 
 // Every setting the PATCH accepts is type-checked, not just the ones added
@@ -130,4 +132,71 @@ func TestSettings_AllowedEmailDomainsRefusesAWrongType(t *testing.T) {
 	domains, err := h.adminSvc.ReadAllowedEmailDomains(ctx)
 	require.NoError(t, err)
 	require.Empty(t, domains, "an empty list clears the restriction")
+}
+
+func patchOneSetting(t *testing.T, sess *session, key string, value any) (int, string) {
+	t.Helper()
+	res, body := sess.send(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{key: value})
+	return res.StatusCode, string(body)
+}
+
+// A misspelt role used to answer 204 and enforce MFA on nobody.
+func TestSettingsPatch_MFAEnforcedRoleNames(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	sess := adminSession(t, h)
+
+	code, body := patchOneSetting(t, sess, admin.KeyMFAEnforcedRoles, []string{"staff", "admin"})
+	require.Equal(t, http.StatusNoContent, code, body)
+
+	code, body = patchOneSetting(t, sess, admin.KeyMFAEnforcedRoles, []string{"Staff"})
+	require.Equal(t, http.StatusBadRequest, code, body)
+	require.Contains(t, body, "mfa_enforced_roles may only list admin, staff or user")
+	require.Equal(t, []string{"staff", "admin"}, h.adminSvc.MFAEnforcedRoles(ctx))
+
+	code, body = patchOneSetting(t, sess, admin.KeyMFAEnforcedRoles, []string{})
+	require.Equal(t, http.StatusNoContent, code, body)
+
+	// A name already stored is accepted: the settings page sends it back.
+	require.NoError(t, h.adminSvc.SetRaw(ctx, admin.KeyMFAEnforcedRoles, []byte(`["amdin"]`)))
+	code, body = patchOneSetting(t, sess, admin.KeyMFAEnforcedRoles, []string{"amdin", "staff"})
+	require.Equal(t, http.StatusNoContent, code, body)
+	code, body = patchOneSetting(t, sess, admin.KeyMFAEnforcedRoles, []string{"amdin", "Staff"})
+	require.Equal(t, http.StatusBadRequest, code, body)
+}
+
+// Guard for the next setting: every setting a client may write refuses a value
+// of the wrong shape.
+func TestSettingsPatch_EveryKeyRefusesAnObject(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	sess := adminSession(t, h)
+	for _, key := range admin.KnownKeys() {
+		if admin.IsServerKeptKey(key) {
+			continue
+		}
+		t.Run(key, func(t *testing.T) {
+			code, body := patchOneSetting(t, sess, key, map[string]any{"a": 1})
+			require.Equal(t, http.StatusBadRequest, code, body)
+		})
+	}
+}
+
+// These read back as empty when stored as null. "" is how to clear them.
+func TestSettingsPatch_TextSettingsRefuseNull(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	sess := adminSession(t, h)
+	for _, key := range []string{
+		admin.KeySiteName, admin.KeyOIDCRedirectURL, admin.KeyAttachmentReputationVirusTotalKey,
+		admin.KeyAttachmentReputationMetaDefenderKey, admin.KeyAttachmentReputationPolySwarmKey,
+	} {
+		t.Run(key, func(t *testing.T) {
+			code, body := patchOneSetting(t, sess, key, nil)
+			require.Equal(t, http.StatusBadRequest, code, body)
+			code, body = patchOneSetting(t, sess, key, "")
+			require.Equal(t, http.StatusNoContent, code, body)
+		})
+	}
 }
