@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import {
   listGroups,
   createGroup,
@@ -12,6 +12,7 @@ import {
 import { listAllUsers } from '@/api/admin'
 import { extractError, extractErrorCode } from '@/api/client'
 import { Layout } from '@/components/Layout'
+import { QueryError } from '@/components/QueryError'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Input } from '@/components/ui/input'
@@ -22,6 +23,14 @@ import { useCreateDisclosure } from '@/components/admin/useCreateDisclosure'
 import { CreateStatus } from '@/components/admin/CreateStatus'
 import { PlusIcon, Trash2Icon, UsersIcon, PencilIcon, XIcon, CheckIcon, ArchiveIcon, ArchiveRestoreIcon } from 'lucide-react'
 import type { Group, User } from '@/api/types'
+
+// GET /admin/groups is what the admin pages read; the ticket page and the list
+// filters read the groups from another endpoint, under their own keys.
+function refreshGroups(qc: QueryClient) {
+  for (const queryKey of [['admin', 'groups'], ['groups-shared'], ['filter-groups']]) {
+    qc.invalidateQueries({ queryKey })
+  }
+}
 
 // ── Inline editable group name ────────────────────────────────────────────────
 
@@ -35,7 +44,7 @@ function GroupNameEditor({ group, onSaved }: { group: Group; onSaved: () => void
   const mutation = useMutation({
     mutationFn: () => updateGroup(group.id, { name, description: desc }),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['groups'] })
+      refreshGroups(qc)
       setEditing(false)
       setError('')
       onSaved()
@@ -104,10 +113,11 @@ function MembersPanel({ group, allUsers }: { group: Group; allUsers: User[] }) {
   const [error, setError] = useState('')
   const qc = useQueryClient()
 
-  const { data: members = [] } = useQuery({
+  const membersQuery = useQuery({
     queryKey: ['group-members', group.id],
     queryFn: () => listGroupMembers(group.id),
   })
+  const members = membersQuery.data ?? []
 
   const memberIds = new Set(members.map((m) => m.id))
   const eligible = allUsers.filter((u) => (u.role === 'staff' || u.role === 'admin') && !memberIds.has(u.id))
@@ -130,7 +140,8 @@ function MembersPanel({ group, allUsers }: { group: Group; allUsers: User[] }) {
 
   return (
     <div className="space-y-3">
-      {members.length === 0 ? (
+      <QueryError query={membersQuery} what="members" />
+      {membersQuery.data === undefined ? null : members.length === 0 ? (
         <p className="text-xs text-fg-faint">No members yet.</p>
       ) : (
         <ul className="space-y-1">
@@ -153,7 +164,7 @@ function MembersPanel({ group, allUsers }: { group: Group; allUsers: User[] }) {
         </ul>
       )}
 
-      {eligible.length > 0 && (
+      {membersQuery.data !== undefined && eligible.length > 0 && (
         <div className="flex gap-2">
           <Select
             className="h-8 min-w-0 text-xs flex-1"
@@ -249,10 +260,11 @@ export function GroupsPage() {
   const [pendingDelete, setPendingDelete] = useState<Group | null>(null)
   const [pendingArchive, setPendingArchive] = useState<Group | null>(null)
 
-  const { data: groups = [], isLoading } = useQuery({
-    queryKey: ['groups'],
+  const groupsQuery = useQuery({
+    queryKey: ['admin', 'groups'],
     queryFn: listGroups,
   })
+  const groups = groupsQuery.data ?? []
 
   // Only staff and administrators can be members, and the picker has to offer
   // every one of them: GET /admin/users is paged, so this reads all its pages
@@ -268,7 +280,7 @@ export function GroupsPage() {
   const createMutation = useMutation({
     mutationFn: () => createGroup({ name: newName.trim(), description: newDesc.trim() }),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['groups'] })
+      refreshGroups(qc)
       setNewName('')
       setNewDesc('')
       setFormError('')
@@ -291,7 +303,7 @@ export function GroupsPage() {
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deleteGroup(id),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['groups'] })
+      refreshGroups(qc)
       setPendingDelete(null)
     },
   })
@@ -299,7 +311,7 @@ export function GroupsPage() {
   const activeMutation = useMutation({
     mutationFn: ({ id, active }: { id: string; active: boolean }) => updateGroup(id, { active }),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['groups'] })
+      refreshGroups(qc)
       setPendingArchive(null)
     },
   })
@@ -379,9 +391,10 @@ export function GroupsPage() {
         )}
 
         {/* Group list */}
-        {isLoading ? (
+        <QueryError query={groupsQuery} what="groups" />
+        {groupsQuery.isLoading ? (
           <p className="text-sm text-fg-faint">Loading…</p>
-        ) : groups.length === 0 ? (
+        ) : groupsQuery.data === undefined ? null : groups.length === 0 ? (
           <div className="rounded-lg border bg-card px-4 py-8 text-center">
             <p className="text-sm text-fg-faint">
               No groups yet. A group is a pool of staff that tickets can be assigned to.

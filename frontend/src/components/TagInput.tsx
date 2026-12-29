@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { listTicketTags, addTicketTag, removeTicketTag, searchTags } from '@/api/tickets'
 import { XIcon } from 'lucide-react'
 import type { Tag } from '@/api/types'
+import { extractError } from '@/api/client'
 
 interface TagInputProps {
   ticketId: string
@@ -35,15 +36,16 @@ export function TagInput({ ticketId, readonly = false }: TagInputProps) {
       setError('')
       qc.invalidateQueries({ queryKey: ['ticket-tags', ticketId] })
     },
-    onError: (err: { message?: string; response?: { data?: { error?: { message?: string } } } }) => {
-      const msg = err?.response?.data?.error?.message ?? err?.message ?? 'Failed to add tag'
-      setError(msg)
-    },
+    onError: (err) => setError(extractError(err)),
   })
 
   const removeMutation = useMutation({
     mutationFn: (tagId: string) => removeTicketTag(ticketId, tagId),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['ticket-tags', ticketId] }),
+    onSuccess: () => {
+      setError('')
+      qc.invalidateQueries({ queryKey: ['ticket-tags', ticketId] })
+    },
+    onError: (err) => setError(extractError(err)),
   })
 
   // Close dropdown on outside click
@@ -116,6 +118,7 @@ export function TagInput({ ticketId, readonly = false }: TagInputProps) {
             onFocus={() => setOpen(true)}
             onKeyDown={handleKeyDown}
             placeholder="Add tag…"
+            aria-label="Add tag"
             className="h-8 w-full rounded-md border border-border bg-background px-3 text-xs text-fg placeholder:text-fg-faint focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring"
           />
 
@@ -123,15 +126,14 @@ export function TagInput({ ticketId, readonly = false }: TagInputProps) {
           {open && filtered.length > 0 && (
             <ul className="absolute z-10 mt-1 w-full rounded-md border bg-card py-1 shadow-lg text-xs">
               {filtered.map((s) => (
-                <li
-                  key={s.id}
-                  className="cursor-pointer px-3 py-1.5 hover:bg-selected text-fg-soft"
-                  onMouseDown={(e) => {
-                    e.preventDefault()
-                    submit(s.name)
-                  }}
-                >
-                  {s.name}
+                <li key={s.id}>
+                  <button
+                    type="button"
+                    className="w-full px-3 py-1.5 text-left text-fg-soft wrap-anywhere hover:bg-selected focus-visible:bg-selected focus-visible:outline-none"
+                    onClick={() => submit(s.name)}
+                  >
+                    {s.name}
+                  </button>
                 </li>
               ))}
             </ul>

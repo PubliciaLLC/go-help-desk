@@ -70,6 +70,9 @@ func TestOIDCCallback_DoesNotInheritTheBrowsersPreviousSessionFlags(t *testing.T
 	require.True(t, ok)
 	// No auth_time in the token: no proof (C-02), and in particular not the
 	// earlier session's password proof, which belonged to another account.
+	// Its end is its own too: a whole lifetime from this sign-in.
+	require.WithinDuration(t, time.Now().Add(auth.SessionLifetime), sd.EndsAt, time.Minute)
+	sd.EndsAt = time.Time{}
 	require.Equal(t, auth.SessionData{
 		UserID:     fed.ID,
 		Role:       user.RoleUser,

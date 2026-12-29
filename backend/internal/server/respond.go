@@ -347,6 +347,10 @@ func handleError(w http.ResponseWriter, err error) {
 		Error(w, http.StatusConflict, "policy_in_use", err.Error())
 		return
 	}
+	if errors.Is(err, sla.ErrPolicyExists) {
+		Error(w, http.StatusConflict, "policy_exists", err.Error())
+		return
+	}
 	// 409, not 500: the same sla.ErrPolicyInUse shape, one layer over —
 	// RemoveStatus refuses to hard-delete a custom status that a ticket
 	// currently holds or that a past ticket_status_history entry references,

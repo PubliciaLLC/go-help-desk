@@ -31,13 +31,14 @@ func (q *Queries) CountSLARecordsByCategory(ctx context.Context, categoryID uuid
 }
 
 const countSLARecordsByPolicy = `-- name: CountSLARecordsByPolicy :one
-SELECT COUNT(*) FROM sla_records WHERE policy_id = $1
+SELECT COUNT(DISTINCT ticket_id) FROM sla_records WHERE policy_id = $1
 `
 
 // sla_records.policy_id is ON DELETE RESTRICT: a record's targets and breach
 // stamps only mean something against the policy that set them. Counting first
 // turns the raw foreign-key 500 into a refusal naming how many tickets depend
 // on the policy (#261) -- the same reason CountStatusHistoryByStatus exists.
+// DISTINCT: a ticket that was reopened has several records.
 func (q *Queries) CountSLARecordsByPolicy(ctx context.Context, policyID uuid.UUID) (int64, error) {
 	row := q.db.QueryRowContext(ctx, countSLARecordsByPolicy, policyID)
 	var count int64
@@ -119,7 +120,8 @@ ORDER BY
     WHEN priority IS NOT NULL THEN 2
     WHEN category_id IS NOT NULL THEN 3
     ELSE 4
-  END
+  END,
+  id -- two policies for one priority and category, saved before 1.3.0: always the same one
 LIMIT 1
 `
 

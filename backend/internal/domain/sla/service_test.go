@@ -955,7 +955,7 @@ func TestSLAService_PolicyPriorityValidation(t *testing.T) {
 			}
 
 			// Update is the second door onto the same column.
-			in.ID = uuid.New()
+			in.ID = created.ID
 			err = svc.UpdatePolicy(context.Background(), in)
 			if tc.wantErr {
 				require.ErrorIs(t, err, sla.ErrValidation)
@@ -1043,10 +1043,10 @@ func TestSLAService_PolicyValidation_AcceptsInt32Boundary(t *testing.T) {
 	valid := sla.Policy{Name: "P", ResponseTargetMin: math.MaxInt32, ResolutionTargetMin: math.MaxInt32}
 
 	svc := sla.NewService(newFakeSLAStore(), nil)
-	_, err := svc.CreatePolicy(context.Background(), valid)
+	created, err := svc.CreatePolicy(context.Background(), valid)
 	require.NoError(t, err)
 
-	valid.ID = uuid.New()
+	valid.ID = created.ID
 	require.NoError(t, svc.UpdatePolicy(context.Background(), valid))
 }
 
