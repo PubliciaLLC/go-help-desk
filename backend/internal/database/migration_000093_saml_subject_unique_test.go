@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Migration 000093 leaves a NameID on one live account, the administrator where
-// there is one, records what it cleared, and leaves deleted rows alone.
+// Migration 000093 leaves a NameID on one live account, an enabled one before a
+// disabled one and then the administrator where there is one, records what it cleared, and leaves deleted rows alone.
 func TestMigration093_OneSAMLSubjectPerLiveAccount(t *testing.T) {
 	// A database of its own: the down and up files lock the users table.
 	db, closeDB := testutil.NewIsolatedDB(t)
@@ -39,6 +39,13 @@ func TestMigration093_OneSAMLSubjectPerLiveAccount(t *testing.T) {
 	first := seed("staff", "pair", 20, false)
 	second := seed("staff", "pair", 5, false)
 
+	// A disabled account loses to an active one, though it is the older
+	// administrator: it could not sign in with the NameID it kept.
+	off := seed("admin", "off", 60, false)
+	_, err = tx.ExecContext(ctx, `UPDATE users SET disabled = TRUE WHERE id = $1`, off)
+	require.NoError(t, err)
+	active := seed("user", "off", 2, false)
+
 	execMigrationFile(t, ctx, tx, "migrations/000093_saml_subject_unique.up.sql", nil)
 
 	subject := func(id uuid.UUID) (s string) {
@@ -50,8 +57,10 @@ func TestMigration093_OneSAMLSubjectPerLiveAccount(t *testing.T) {
 	require.Equal(t, "shared", subject(gone), "a deleted row is untouched")
 	require.Equal(t, "pair", subject(first))
 	require.Empty(t, subject(second))
+	require.Equal(t, "off", subject(active))
+	require.Empty(t, subject(off))
 
-	for cleared, holder := range map[uuid.UUID]uuid.UUID{older: admin, second: first} {
+	for cleared, holder := range map[uuid.UUID]uuid.UUID{older: admin, second: first, off: active} {
 		var got string
 		require.NoError(t, tx.QueryRowContext(ctx, `SELECT after->>'replaced_by_user_id' FROM audit_log
 			WHERE entity_id = $1 AND action = 'saml_subject_cleared' AND actor_id IS NULL`, cleared).Scan(&got))
@@ -59,5 +68,5 @@ func TestMigration093_OneSAMLSubjectPerLiveAccount(t *testing.T) {
 	}
 	var n int
 	require.NoError(t, tx.QueryRowContext(ctx, `SELECT count(*) FROM audit_log WHERE action = 'saml_subject_cleared'`).Scan(&n))
-	require.Equal(t, 2, n)
+	require.Equal(t, 3, n)
 }

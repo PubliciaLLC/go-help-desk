@@ -2,7 +2,8 @@
 -- unique, so two concurrent links could bind one NameID to two accounts.
 --
 -- 1. Among LIVE accounts (disabled counts as live) sharing a NameID, one keeps
---    it: an administrator first, then the oldest, then the lower id. The others
+--    it: an enabled account before a disabled one (which could not sign in with
+--    it), then an administrator, then the oldest, then the lower id. The others
 --    lose it and get one audit entry each: no actor, ids and a flag only (the
 --    pattern of 000090). Such a person links again at their next SAML sign-in,
 --    under the usual rules for linking a local account.
@@ -14,7 +15,7 @@ WITH ranked AS (
   FROM users
   WHERE deleted_at IS NULL AND saml_subject <> ''
   WINDOW w AS (PARTITION BY saml_subject
-               ORDER BY (role = 'admin') DESC, created_at, id)
+               ORDER BY disabled, (role = 'admin') DESC, created_at, id)
 ), cleared AS (
   UPDATE users u
   SET saml_subject = '', updated_at = now()

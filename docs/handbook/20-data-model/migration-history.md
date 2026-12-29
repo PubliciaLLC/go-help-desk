@@ -186,7 +186,7 @@ everything from `000022` is 1.3.0 (`git ls-tree` of the release tags).
 | 000090 | Addresses ignore case: stops when two live accounts share an address in other capitals; retires deleted twins (address `deleted-<id>@invalid`, subjects cleared, one `email_released` audit entry each); lower-cases every other address; adds CHECK `users_email_lower` | Drops the CHECK only: addresses stay lower case, retired rows stay retired, and the old spellings return only from a backup |
 | 000091 | `password_reset_tokens.account_epoch` (`bigint`, NOT NULL, default 0): the security epoch a reset link was mailed under. Links already mailed are given the account's current epoch | Drops the column: a link mailed before a recovery works again for the rest of its 30 minutes |
 | 000092 | `ticket_links_target_idx` on `ticket_links (target_ticket_id)`; no data step | Drops the index |
-| 000093 | `users_saml_subject_idx` becomes unique over live accounts. First, among live accounts sharing a NameID, an administrator (else the oldest) keeps it and the others are cleared, one `saml_subject_cleared` audit entry each | Restores the plain index; cleared subjects do not come back |
+| 000093 | `users_saml_subject_idx` becomes unique over live accounts. First, among live accounts sharing a NameID, one keeps it (enabled before disabled, then an administrator, then the oldest) and the others are cleared, one `saml_subject_cleared` audit entry each | Restores the plain index; cleared subjects do not come back |
 
 Sources: each row is the corresponding file in `backend/internal/database/migrations/`; the
 `down` column is the `.down.sql` file. (src: backend/internal/database/migrations/000001_init.up.sql:10)
