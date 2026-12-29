@@ -684,7 +684,9 @@ paths:
         password_too_long) before the link is touched, so it still works. A link
         that is unknown, already used, replaced by a newer one, expired, or for an
         account that has since been disabled, deleted or left with no password is refused with 422
-        token_invalid, the same answer for each. An audit entry
+        token_invalid, the same answer for each. So is a link mailed before a later
+        password set or change, sign out everywhere, or anything else that ended
+        every session of the account. An audit entry
         password_reset_by_email is written for the account, with no actor. The
         same step ends the account's MCP connections and their unspent
         approvals: a reset by emailed link is a recovery. When any went, an audit
@@ -13555,6 +13557,8 @@ paths:
             webhook_disabled, when the webhook is disabled (enable it first); or
             webhook_paused, when the webhook is paused because its API key is no longer
             active (re-approve it first); or
+            webhook_secret_unreadable, when the webhook is paused because its signing
+            secret cannot be read (set a new signing secret first); or
             webhook_not_subscribed, when the webhook no longer lists the delivery's event
             (add it to the webhook's events first); or webhook_filter_excludes, when the
             webhook's ticket filter, as it is now, does not admit the ticket the delivery was
