@@ -326,8 +326,7 @@ Copies at creation
 10. An address proved by an account whose role is staff converts nothing. (test: backend/internal/domain/ticket/cc_convert_test.go#TestConvert_OnlyUserRole)
 11. A copy's link on a guest's ticket in Copy recipients only answers the generic `404`. (test: backend/internal/server/handler_guest_cc_link_test.go#TestCCLink_OnGuestTicketNeedsSubmission)
 12. A copy's upload through a read-only row is refused, and nothing is stored. (test: backend/internal/server/handler_attachments_cc_test.go#TestUploadAttachment_ReadOnlyCopyIs403AndStoresNothing)
-13. A guest's create that names copies is refused with `ErrForbidden`, because a guest has no account to charge the copy budgets to. The public form has no copy field. (src: backend/internal/domain/ticket/service.go#Service.create)
-    > [!question] No test pins this. The refusal is in `Service.create`, and the public route has no copy field; the signed-in create route is pinned by `TestCreateTicket_CopiesAreTheRequestersAndOffIs403` only for requesters.
+13. A guest's create that names copies is refused with `ErrForbidden`, because a guest has no account to charge the copy budgets to. The public form has no copy field. (src: backend/internal/domain/ticket/service.go#Service.create) `TestCreate_AGuestMayNotNameCopies`, in `backend/internal/domain/ticket/cc_create_test.go`, pins the refusal in the service.
 14. A staff member copied outside their scope gets the copy's view of the ticket, and a staff-only action answers `403`. (test: backend/internal/server/ticket_cc_access_test.go#TestCCPersona_StaffCopyGetsTheCopyViewAndNoPower)
 
 ## Flows
@@ -592,10 +591,6 @@ Under a rule:
 - Rule 47: which template a linked copy gets for a reply that reopens.
 - Rule 69: the links of a converted row when the account already copies the ticket.
 - Rule 74: whether a copy's reply counts for `awaiting_reply`.
-
-Under an edge case:
-
-- Edge case 13: no test pins the refusal of a guest's create that names copies. This is a test gap, not a difference from DESIGN.
 
 Under Open questions, numbered in the order they appear there:
 
