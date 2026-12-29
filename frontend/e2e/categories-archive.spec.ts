@@ -277,6 +277,7 @@ test('a category is reordered from the keyboard', async ({ page }) => {
   await page.keyboard.press('Space')
 
   await expect.poll(() => patches).toEqual([['cat-2', { sort_order: 1 }], ['cat-1', { sort_order: 2 }]])
-  const names = await page.getByRole('button', { name: /^Reorder / }).evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))
-  expect(names).toEqual(['Reorder Network', 'Reorder Hardware'])
+  // Polled: the writes can reach the mock before the page has drawn the new order.
+  await expect.poll(() => page.getByRole('button', { name: /^Reorder / }).evaluateAll((els) => els.map((e) => e.getAttribute('aria-label'))))
+    .toEqual(['Reorder Network', 'Reorder Hardware'])
 })
