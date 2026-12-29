@@ -44,8 +44,8 @@ async function submitWithFiles() {
   await screen.findByRole('option', { name: 'Network' })
   await userEvent.selectOptions(screen.getByLabelText(/category/i), 'cat-1')
   await userEvent.upload(container.querySelector<HTMLInputElement>('input[type=file]')!, [
-    new File(['a'], 'good.png', { type: 'image/png' }),
     new File(['b'], 'bad.png', { type: 'image/png' }),
+    new File(['a'], 'good.png', { type: 'image/png' }),
   ])
   await userEvent.click(screen.getByRole('button', { name: /submit ticket/i }))
   return create
@@ -58,7 +58,7 @@ it('stays on the page, names the reason, still sends the other file, and offers 
   const create = await submitWithFiles()
 
   expect(await screen.findByText(/the scanner is not available/)).toBeTruthy()
-  expect(upload.mock.calls.map(([id, f]) => [id, f.name])).toEqual([['t-1', 'good.png'], ['t-1', 'bad.png']])
+  expect(upload.mock.calls.map(([id, f]) => [id, f.name])).toEqual([['t-1', 'bad.png'], ['t-1', 'good.png']])
   expect(create).toHaveBeenCalledTimes(1)
   expect(navigate).not.toHaveBeenCalled()
 
