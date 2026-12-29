@@ -333,9 +333,10 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - **000089 `admin_domain_exemption`**: adds `users.domain_exempt` (`boolean`, default `false`, with a CHECK that only an administrator can hold it) and sets it for **every administrator that exists when it runs**, disabled and deleted rows included, so an upgrade keeps single sign-on working for an administrator whose address is off `allowed_email_domains` (see *Administrators that exist when you upgrade are exempt from the allowed-domain list*, below). A new install migrates with no people, so its first administrator, and every administrator created or promoted later, is not exempt. A constant default, so no table rewrite. The down drops the constraint and the column: every choice is lost and the list applies to every administrator again.
 - **000090 `email_lower_case`**: lower-cases every address in `users.email` and adds the CHECK `users_email_lower` (`email = lower(email)`), so the existing unique index makes an address unique ignoring case. **It refuses to run while two live accounts hold one address in different capitals**, before anything is changed (see *Email addresses ignore case*, below). It also retires **deleted** twins, with an audit entry each. The up locks `users` briefly while the check is added. The down drops the check only.
 - **000091 `password_reset_epoch`**: adds `password_reset_tokens.account_epoch`. A reset link now also stops working once the account's password is set or changed, or it is signed out everywhere, after the link was mailed. Links already mailed at upgrade stay good for their 30 minutes. The down drops the column.
+- **000092 `ticket_links_target_index`**: indexes `ticket_links.target_ticket_id`, so deleting a ticket and listing the links that point at it no longer read the whole table. No data step. The index build blocks writes to `ticket_links` while it runs, and the server is not yet serving then. The down drops the index.
 - **000093 `saml_subject_unique`**: one SAML identity (NameID) now belongs to one live account. If two or more live accounts hold the same one, an administrator keeps it (otherwise the oldest account) and the others are **cleared**, with a `saml_subject_cleared` audit entry each naming the account that kept it. A cleared person links again at their next SAML sign-in under the usual rules (their account is matched by address; an administrator, or an account that also signs in with OIDC, is not linked that way). The index on `users.saml_subject` is rebuilt as unique, which locks `users` briefly. The down restores the plain index; cleared identities do not come back.
 
-**The newest migration in 1.3.0 is 000093** (the startup log says `database migrated from 21 to 92`). 000086 is intentionally unused: the webhook message layouts migration was first numbered 000086 and was renumbered to 000088 when the idempotency keys migration took 000087 first (as 000048 is absent for the same kind of reason). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
+**The newest migration in 1.3.0 is 000093** (the startup log says `database migrated from 21 to 93`). 000086 is intentionally unused: the webhook message layouts migration was first numbered 000086 and was renumbered to 000088 when the idempotency keys migration took 000087 first (as 000048 is absent for the same kind of reason). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
 
 ### One set of rules for the web, the API and MCP
 
@@ -2078,12 +2079,12 @@ Changing a ticket's category (`PATCH /tickets/{id}` with `category_id`, or the c
 
 The server now says what it did to the schema, at startup, before it opens the port. When there are migrations to run, one line comes before them:
 
-- `migrating the database from 21 to 92; this can take minutes, do not stop the server`
+- `migrating the database from 21 to 93; this can take minutes, do not stop the server`
 
 and one after:
 
-- `database migrated from 21 to 92`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
-- `database schema at 91, no migrations needed`: an ordinary restart.
+- `database migrated from 21 to 93`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
+- `database schema at 93, no migrations needed`: an ordinary restart.
 
 Both carry `from` and `to` fields as well. Use the last one to check that an upgrade ran before you look anywhere else. Migrations still run on their own, before the server accepts traffic, and a failed one still stops the start with `running migrations: ...`.
 
@@ -2139,6 +2140,8 @@ The ones these notes describe: 000038 (webhook ticket filter column), 000039 (re
 **Migration 000087 `idempotency_keys`** adds the table of Idempotency-Keys (*Safe retries*). The down drops it: the keys are forgotten, so a client that retries a request sent before the downgrade gets a second ticket or reply, as under 1.2.0, which has no keys.
 
 **Migration 000093 `saml_subject_unique`** restores the plain index on `users.saml_subject`. An identity the upgrade cleared stays cleared.
+
+**Migration 000092 `ticket_links_target_index`** drops the index `ticket_links_target_idx`. No data changes.
 
 **Migration 000091 `password_reset_epoch`** drops `password_reset_tokens.account_epoch`: a link mailed before a recovery works again for the rest of its 30 minutes.
 
@@ -2199,6 +2202,7 @@ Each `down` migration undoes its `up`. These are dropped or deleted, and cannot 
 - **MCP connections** (000076): `oauth_public_clients`, `oauth_grants`, `oauth_authorization_requests` and `oauth_tokens` are dropped, and so are `users.session_epoch` and `sessions.account_epoch`. Before the columns go, every session whose epoch is not its account's is deleted: those are sessions a recovery ended (a password or MFA reset, a disable, sign out everywhere) that only the epoch kept dead, and 1.2.0, which has no epoch, would load them again. **Every connection ends** (each assistant answers `401` and must be connected again from its app, after you upgrade again), every app that registered itself is forgotten, and every pending approval is lost. The two settings rows stay, and 1.2.0 never reads them. Audit entries about connections stay in `audit_log`.
 - **Group archive state** (000081): `groups.active` is dropped, so every archived group is active again and can be given tickets and routed to, and the database again sets a group to empty on a ticket when the group is deleted (`ON DELETE SET NULL`). Group audit entries stay in `audit_log`.
 - **SAML identities** (000093): the index goes back to a plain one; cleared identities do not come back.
+- **Ticket link index** (000092): `ticket_links_target_idx` is dropped. It is an index only, so nothing is lost; upgrading again recreates it.
 - **Reset link epoch** (000091): `password_reset_tokens.account_epoch` is dropped; the table itself goes with 000049.
 - **Email addresses** (000090): the rule `users_email_lower` is dropped. Every address stays lower case (1.2.0 lower-cases every input, so it expects lower-case rows), the deleted accounts the migration retired stay retired, and the original capitals are not recoverable except from the pre-upgrade backup.
 - **Domain exemptions** (000089): `users.domain_exempt` is dropped, so the allowed-domain list applies to every administrator again, and 1.2.0 has no exemption to keep one off it. An administrator who signs in only through single sign-on with an address off a non-empty list is refused; `server unlock <email>` or clearing the list is the way back.
@@ -2318,4 +2322,4 @@ cd docker
 
 6. **Check it.** Sign in as an administrator, open a few tickets, and download an attachment. `SELECT version, dirty FROM schema_migrations` should say `21 | f`. `docker compose port db 5432` should say `127.0.0.1:5432`.
 
-To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 4, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 91`).
+To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 4, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 93`).
