@@ -182,7 +182,7 @@ Not applicable.
 ## Configuration
 
 - `DATABASE_URL` (required, no default): read by `cmd/server` and passed to `New` and `MigrateURL`. See [[env-vars]] and [[pkg-config]].
-- Pool sizing: `New` sets `application_name` and nothing else on the pool config; the pool's own defaults apply, and no setting in this package changes them. (src: backend/internal/database/db.go#New)
+- Pool sizing: `New` sets `application_name` and nothing else on the pool config, so the pool's own defaults apply. `NewLimited` also caps the connections: 1 for the start that waits for its secrets, 2 for the ticket lookups. (src: backend/internal/database/db.go#New)
 
 ## Events and audit
 

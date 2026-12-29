@@ -201,7 +201,7 @@ The SPA is built from `frontend/` and embedded in the binary; see [[frontend-arc
 | AI client | in | `/mcp`, `/mcp/sse`, `/mcp/message`; connects through `/.well-known/*` and `/oauth/*` | the client | 1 MiB request body; 5 SSE streams per actor and credential |
 | Script or integration | in | `/api/v1/` with an API key, or an OAuth client's bearer token from `POST /api/v1/auth/oauth/token` | the script | as the browser |
 | Reverse proxy | in, intermediary | plain HTTP to the port; its `X-Forwarded-For` is believed only from an address in `TRUSTED_PROXIES` | the proxy | none in the product |
-| PostgreSQL | out | SQL over `DATABASE_URL`, through a `pgxpool` pool | this process, at start (migrations, then the pool) and on every request or job | the pool's defaults, apart from the application name `go-help-desk` and the ping at start |
+| PostgreSQL | out | SQL over `DATABASE_URL`, through a `pgxpool` pool | this process, at start (migrations, then the pool) and on every request or job | the pool's defaults, apart from the application name `go-help-desk` and the ping at start; a second pool of 2 connections serves what a ticket transaction reads outside itself ([[transactions-and-atomic]], rule 26) |
 | Attachment directory | out | file I/O under `ATTACHMENT_DIR` | the upload and download handlers | the transfer deadlines of those handlers |
 | ClamAV | out | clamd `INSTREAM` over `tcp://host:port` or `unix:///path`, per scan; `PING` for the administrator's scanner state | the upload handler, the settings page | dial 5 s; scan one minute per 25 MiB, at least one minute |
 | SMTP server | out | SMTP on `SMTP_HOST:SMTP_PORT`, TLS by port as in rule 17 | the outbox worker; the template test from a request | dial 20 s, then 20 s for the conversation |
