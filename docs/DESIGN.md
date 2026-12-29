@@ -8278,7 +8278,7 @@ ask: incident response must not wait for a prompt.
 - **Through the identity provider.** `GET /auth/oidc/login?reauth=1` sends
   `prompt=login` and `max_age=0`; `GET /auth/saml/login?reauth=1` sends
   `ForceAuthn="true"` (a per-request copy of the service provider with
-  `ForceAuthn` set; crewjam/saml v0.5.1 has the field). The pre-login session
+  `ForceAuthn` set; crewjam/saml v0.5.2 has the field). The pre-login session
   remembers that a re-authentication was asked for, and the callback then
   requires the provider's `auth_time` or `AuthnInstant` to be present, at
   most five minutes old and not more than a minute ahead of this server;
