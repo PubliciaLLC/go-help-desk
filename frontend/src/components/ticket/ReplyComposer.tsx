@@ -299,6 +299,7 @@ export function ReplyComposer({ ticketId, isStaffOrAdmin, copyCount = 0, canAtta
               disabled={busy}
               maxFiles={5}
               maxBytes={me?.attachment_max_bytes ?? user?.attachment_max_bytes}
+              allowedTypes={me?.attachment_allowed_types ?? user?.attachment_allowed_types}
             />
           </div>
         )}

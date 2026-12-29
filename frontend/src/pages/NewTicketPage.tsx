@@ -475,6 +475,7 @@ export function NewTicketPage() {
                   uploadStates={uploadStates}
                   disabled={locked}
                   maxBytes={me?.attachment_max_bytes ?? user?.attachment_max_bytes}
+                  allowedTypes={me?.attachment_allowed_types ?? user?.attachment_allowed_types}
                 />
               </div>
 

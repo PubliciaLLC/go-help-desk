@@ -37,6 +37,8 @@ export interface SiteConfig {
   guests_show_types?: boolean
   guests_show_items?: boolean
   guest_attachment_max_bytes?: number
+  // The extensions the instance accepts, present with the size.
+  attachment_allowed_types?: string[]
   // The most files guests may attach to one ticket (#445), present with the size.
   guest_attachment_max_per_ticket?: number
   // Uploads one guest link may make per hour (#445), present with the size.
