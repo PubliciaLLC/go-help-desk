@@ -2061,7 +2061,7 @@ Changing a ticket's category (`PATCH /tickets/{id}` with `category_id`, or the c
 
 The server now says what it did to the schema, at startup, before it opens the port. When there are migrations to run, one line comes before them:
 
-- `migrating the database from 21 to 90; this can take minutes, do not stop the server`
+- `migrating the database from 21 to 91; this can take minutes, do not stop the server`
 
 and one after:
 
@@ -2298,4 +2298,4 @@ cd docker
 
 6. **Check it.** Sign in as an administrator, open a few tickets, and download an attachment. `SELECT version, dirty FROM schema_migrations` should say `21 | f`. `docker compose port db 5432` should say `127.0.0.1:5432`.
 
-To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 4, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 90`).
+To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 4, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 91`).
