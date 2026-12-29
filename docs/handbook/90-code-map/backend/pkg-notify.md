@@ -54,7 +54,7 @@ It does not decide that an event happened. The domain packages raise events (`do
 
 | Symbol | Kind | What it does |
 |---|---|---|
-| `Worker`, `NewWorker` | type, func | The worker and its defaults: poll every 5 seconds, claim batches of 4, lease 10 minutes, send timeout 1 minute, channel overrun 40 seconds, 8 attempts, failed rows kept 30 days (src: backend/internal/server/notify/outbox.go#NewWorker). |
+| `Worker`, `NewWorker` | type, func | The worker and its defaults: poll every 5 seconds, claim batches of 4, lease 10 minutes, send timeout 1 minute, channel overrun 40 seconds, 31 attempts for `email` and 8 for the other channels, failed rows kept 30 days (src: backend/internal/server/notify/outbox.go#NewWorker). |
 | `RowID`, `LastAttempt`, `WithDeliveryForTest` | func | Context readers for a send-time step: the id of the queued row being delivered (stable across a row's retries, so it is the webhook delivery id), and whether the worker will give up on the row if this attempt fails. `WithDeliveryForTest` plants a row id (#738 removed `Attempt`) (src: backend/internal/server/notify/outbox.go#RowID) (src: backend/internal/server/notify/outbox.go#LastAttempt) (src: backend/internal/server/notify/outbox.go#WithDeliveryForTest). |
 | `Worker.Wake` | method | Asks the worker to look now; it never blocks (src: backend/internal/server/notify/outbox.go#Worker.Wake). |
 | `Worker.Run` | method | Runs one loop per channel, each draining its channel then waiting for a wake or the poll tick, and an hourly cleanup (`DeleteFailedBefore` on rows older than `KeepFailed`). Returns when the sends in progress are settled. It reduces the batch so that every row fits inside the lease (src: backend/internal/server/notify/outbox.go#Worker.Run) (src: backend/internal/server/notify/outbox.go#Worker.safeBatch). |
@@ -185,7 +185,7 @@ stateDiagram-v2
     Queued --> Claimed: Claim (lease 10 minutes)
     Claimed --> [*]: send succeeds (row deleted)
     Claimed --> Queued: send fails, attempts left (Retry at backoff)
-    Claimed --> Failed: permanent error, or attempts at MaxAttempts (8)
+    Claimed --> Failed: permanent error, or attempts at the channel's limit (email 31, others 8)
     Failed --> [*]: deleted after 30 days
 ```
 

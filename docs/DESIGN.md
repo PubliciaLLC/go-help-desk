@@ -11741,7 +11741,10 @@ on the existing webhook feature instead of as plugins.
   channel's own SMTP limits allow — so rows are not reclaimed while still
   waiting their turn), sends, and deletes
   on success. A failed send is retried after 30 seconds, doubling to at most an
-  hour, eight attempts in all; then the row is marked failed, logged, and
+  hour: 31 attempts for the `email` channel (about 24 hours, so ticket mail
+  outlasts a relay that is down overnight), eight for webhooks (which have
+  Redeliver) and for signup and password-reset mail (which somebody is waiting
+  for and can ask for again); then the row is marked failed, logged, and
   deleted after thirty days. One row per channel means a failing channel is
   retried alone and the others are not sent twice; a channel that cannot carry an
   event type (webhooks never receive `guest.link_resent`) gets no row. A send
@@ -11986,8 +11989,9 @@ What happens to a change, step by step:
      `StillEntitled` at send time. `GuestLinkDispatcher` issues the guest token
      at send time.
 5. **Settling.** A successful send deletes the row. A failure is retried after
-   30 seconds, doubling to at most an hour, eight attempts in all. A permanent
-   error, or the eighth failure, marks the row failed. Failed rows are kept for
+   30 seconds, doubling to at most an hour: 31 attempts for `email` (about 24
+   hours), eight for `webhook` and `verification`. A permanent
+   error, or the last failure, marks the row failed. Failed rows are kept for
    30 days.
 
 **How does a reader know it has not already handled a row?** The readers do not
