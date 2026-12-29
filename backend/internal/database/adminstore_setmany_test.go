@@ -19,7 +19,7 @@ func TestSetMany(t *testing.T) {
 		err := f.store.SetMany(f.ctx, map[string][]byte{
 			admin.KeySiteName: []byte(`"New"`),
 			"zz_bad":          []byte("{"),
-		})
+		}, nil)
 		require.ErrorContains(t, err, "zz_bad")
 
 		got, err := f.svc.GetString(f.ctx, admin.KeySiteName)
@@ -34,7 +34,7 @@ func TestSetMany(t *testing.T) {
 		err := f.store.WithKey(nil).SetMany(f.ctx, map[string][]byte{
 			admin.KeySiteName:         []byte(`"New"`),
 			admin.KeyOIDCClientSecret: []byte(`"s3cret"`),
-		})
+		}, nil)
 		require.ErrorIs(t, err, admin.ErrSecretKeyMissing)
 		require.NotContains(t, err.Error(), "s3cret")
 
@@ -48,7 +48,7 @@ func TestSetMany(t *testing.T) {
 		require.NoError(t, f.store.SetMany(f.ctx, map[string][]byte{
 			admin.KeySiteName:         []byte(`"New"`),
 			admin.KeyOIDCClientSecret: []byte(`"s3cret"`),
-		}))
+		}, nil))
 
 		name, err := f.svc.GetString(f.ctx, admin.KeySiteName)
 		require.NoError(t, err)

@@ -543,7 +543,9 @@ const KeyPasskeyRequiredRoles = "passkey_required_roles"
 type Store interface {
 	Get(ctx context.Context, key string) ([]byte, error) // returns raw JSON value
 	Set(ctx context.Context, key string, value []byte) error
-	SetMany(ctx context.Context, values map[string][]byte) error // all or none
+	// SetMany writes every value and, when entry is not nil, the audit entry
+	// that records them: all or none.
+	SetMany(ctx context.Context, values map[string][]byte, entry *audit.Entry) error
 	List(ctx context.Context) (map[string][]byte, error)
 }
 

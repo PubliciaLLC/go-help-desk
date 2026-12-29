@@ -208,8 +208,8 @@ Not applicable: no MCP tool reads the notice or writes the switch, and no capabi
 
 No event is raised and no audit entry is written by the checker; it only calls
 `admin.Service.SetRaw`. Its log lines are listed in rules 4, 14 and 15. A change of the switch
-through `PATCH /admin/settings` writes no audit entry either: that handler audits only a change of
-`audit_mask_requester_names` (see [[settings]]).
+through `PATCH /admin/settings` writes no audit entry either: it is not a step-up setting, and only
+those and `audit_mask_requester_names` are audited (see [[settings]]).
 
 ## Security notes
 

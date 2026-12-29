@@ -451,6 +451,10 @@ var shownKeys = map[string]bool{
 	// A sign-in budget spent on an account (login_throttled): the window's
 	// length in seconds. The attempt count is "count", above.
 	"windowseconds": true,
+	// Which security settings a save changed (security_settings_changed):
+	// setting names from a fixed list, joined into one string. Never a value,
+	// old or new.
+	"changedsettings": true,
 }
 
 // Redact returns copies of before/after showing only allow-listed keys
