@@ -545,13 +545,13 @@ func TestSAMLComplete_RelinkUnchangedForOthers(t *testing.T) {
 	}{
 		{"an administrator with no password", "saml-only-admin@test.local", func(t *testing.T, h *harness) uuid.UUID {
 			u, err := h.userSvc.Create(context.Background(), user.CreateUserInput{
-				Email: "saml-only-admin@test.local", DisplayName: "SAML Only", Role: user.RoleAdmin, SAMLSubject: relinkOldSubject,
+				Email: "saml-only-admin@test.local", DisplayName: "SAML Only", Role: user.RoleAdmin, SAMLSubject: "other-old-subject",
 			})
 			require.NoError(t, err)
 			return u.ID
 		}},
 		{"staff with a password", "staff@test.local", func(t *testing.T, h *harness) uuid.UUID {
-			setSAMLSubject(t, h, h.staffID, relinkOldSubject)
+			setSAMLSubject(t, h, h.staffID, "other-old-subject")
 			return h.staffID
 		}},
 	}

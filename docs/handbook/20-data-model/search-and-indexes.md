@@ -312,7 +312,7 @@ One unique index on the primary key of each of these 48 tables: `api_keys`, `att
 | `types_category_id_id_key` | `types` | `btree (category_id, id)` | 000013 |
 | `users_email_key` | `users` | `btree (email)` | 000001 |
 | `users_oidc_subject_idx` | `users` | `btree (oidc_subject) WHERE (oidc_subject <> ''::text)` | 000017 |
-| `users_saml_subject_idx` | `users` | `btree (saml_subject) WHERE (saml_subject <> ''::text)` | 000001 |
+| `users_saml_subject_idx` | `users` | unique, `btree (saml_subject) WHERE ((saml_subject <> ''::text) AND (deleted_at IS NULL))` | 000093 |
 | `webauthn_credentials_credential_id_key` | `webauthn_credentials` | `btree (credential_id)` | 000029 |
 | `webauthn_credentials_user_id_idx` | `webauthn_credentials` | `btree (user_id)` | 000029 |
 | `webhook_deliveries_hook_idx` | `webhook_deliveries` | `btree (webhook_id, created_at DESC, id DESC)` | 000037 |
