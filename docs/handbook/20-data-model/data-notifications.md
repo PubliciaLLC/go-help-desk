@@ -169,7 +169,7 @@ stateDiagram-v2
     Claimed --> Queued: send fails, available_at moves later by the backoff
     Claimed --> Queued: lease runs out, row is claimable again
     Claimed --> Failed: permanent error, or the eighth attempt fails
-    Claimed --> Failed: unknown channel, undecodable event, or a panic in the send
+    Claimed --> Failed: undecodable event, or a panic in the send
     Failed --> [*]: cleanup deletes it after 30 days
 ```
 
@@ -177,7 +177,7 @@ Row states and the moves between them. A failed email row keeps its `event`, so 
 the subject stay in the table for up to 30 days. A webhook row's `event` is cut down to ids on its last
 failed attempt (Edge case 12). (src: backend/internal/server/notify/outbox.go#Worker.deliver) (src: backend/internal/server/notify/outbox.go#Worker.Run)
 
-- A claim takes up to the batch size of due rows. It uses `FOR UPDATE SKIP LOCKED`, sets `claimed_until` to
+- A claim takes up to the batch size of due rows of one channel. It uses `FOR UPDATE SKIP LOCKED`, sets `claimed_until` to
   now plus the lease, and adds one to `attempts`. (src: backend/queries/outbox.sql:8)
 - A delivered row is deleted. A failed send is retried after 30 seconds, doubling each time and capped at one
   hour. A receiver's `Retry-After` can lengthen the wait, up to one hour. (src: backend/internal/server/notify/outbox.go#defaultBackoff) (src: backend/internal/server/notify/outbox.go#Worker.deliver)
@@ -187,12 +187,12 @@ failed attempt (Edge case 12). (src: backend/internal/server/notify/outbox.go#Wo
 
 Invariants enforced only by the application:
 
-- `channel` is one of the three channels. An unknown channel is failed at once, not retried. (src: backend/internal/server/notify/outbox.go#Worker.deliver) (test: backend/internal/server/notify/outbox_test.go#TestWorker_UnknownChannelIsFailedNotRetried)
+- `channel` is one of the three channels. A claim names its channel, so a row for any other is never claimed and waits. (src: backend/queries/outbox.sql:8)
 - The event never holds a raw guest token. (src: backend/internal/domain/notification/codec.go#EncodeEvent) (test: backend/internal/domain/notification/codec_test.go#TestEncodeEvent_RefusesARawGuestToken)
 - A staff mail row stores the staff member's id (`staff_user_id`), never their address; the address is read when the mail is sent. A copy row stores the copy's id, and its address is read at send time too. (src: backend/internal/domain/notification/codec.go#outboxRecord) (src: backend/internal/server/notify/staff.go#StaffMailDispatcher.Dispatch) (src: backend/internal/server/notify/split.go#copyMails)
 - `last_error` has every address-shaped string replaced. It is redacted once. (src: backend/internal/server/notify/outbox.go#redactAddresses) (test: backend/internal/server/notify/outbox_test.go#TestWorker_RedactsTheRawErrorExactlyOnce)
 - `attempts` is counted at each claim. The worker compares it with `MaxAttempts` (8) only after a failed send, and fails the row then. The claim statement has no `attempts` condition, and the worker never refuses to send because of `attempts`: before the send it reads `attempts` only to tell the sender whether this is the last attempt (`lastAttemptKey`, `row.Attempts >= w.MaxAttempts`). A send that panics is recovered and the row is failed at once, with no retry. (src: backend/queries/outbox.sql:8) (src: backend/internal/server/notify/outbox.go#Worker.deliver)
-  > [!question] The comment on the claim query reads: "Takes up to page_limit due rows for this worker. SKIP LOCKED lets several replicas claim at once without two taking the same row; the lease (claimed_until) returns a row to the pool if its worker dies mid-send. attempts counts the claim, so a row that crashes its worker every time still runs out of attempts. The page is a MATERIALIZED CTE, not `id IN (SELECT ... LIMIT n)`: with the subquery inline a nested-loop semi join re-runs it per row of the table, and each re-run skips the rows already updated and takes the next n, so one claim can lease every due row and count an attempt against each. The bad plan is chosen when the table is estimated at about one row, which is the outbox's usual state (measured at default planner settings)." The claim query selects on `failed_at IS NULL`, `available_at <= now()` and `(claimed_until IS NULL OR claimed_until < now())`, and sets `attempts = notification_outbox.attempts + 1`; it has no `attempts` condition. Before the send, `Worker.deliver` reads `attempts` in `rowCtx = context.WithValue(rowCtx, lastAttemptKey{}, row.Attempts >= w.MaxAttempts)`. After `d.Dispatch` returns an error, `Worker.deliver` fails a row in `if errors.Is(err, ErrPermanent) || row.Attempts >= w.MaxAttempts {`. (src: backend/queries/outbox.sql:8) (src: backend/internal/server/notify/outbox.go#Worker.deliver)
+  > [!question] The comment on the claim query reads: "Takes up to page_limit due rows of one channel for this worker. SKIP LOCKED lets several replicas claim at once without two taking the same row; the lease (claimed_until) returns a row to the pool if its worker dies mid-send. attempts counts the claim, so a row that crashes its worker every time still runs out of attempts. The page is a MATERIALIZED CTE, not `id IN (SELECT ... LIMIT n)`: with the subquery inline a nested-loop semi join re-runs it per row of the table, and each re-run skips the rows already updated and takes the next n, so one claim can lease every due row and count an attempt against each. The bad plan is chosen when the table is estimated at about one row, which is the outbox's usual state (measured at default planner settings)." The claim query selects on the channel, `failed_at IS NULL`, `available_at <= now()` and `(claimed_until IS NULL OR claimed_until < now())`, and sets `attempts = notification_outbox.attempts + 1`; it has no `attempts` condition. Before the send, `Worker.deliver` reads `attempts` in `rowCtx = context.WithValue(rowCtx, lastAttemptKey{}, row.Attempts >= w.MaxAttempts)`. After the channel's `Dispatch` returns an error, `Worker.deliver` fails a row in `if errors.Is(err, ErrPermanent) || row.Attempts >= w.MaxAttempts {`. (src: backend/queries/outbox.sql:8) (src: backend/internal/server/notify/outbox.go#Worker.deliver)
 
 ## webhook_configs
 

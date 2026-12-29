@@ -19,9 +19,9 @@ type OutboxRow struct {
 // Requests enqueue and return; a worker claims, sends and settles each row.
 type Outbox interface {
 	Enqueue(ctx context.Context, id uuid.UUID, channel string, event []byte) error
-	// Claim leases up to limit due rows to the caller for lease. A row whose
-	// lease runs out without being settled is due again.
-	Claim(ctx context.Context, limit int, lease time.Duration) ([]OutboxRow, error)
+	// Claim leases up to limit due rows of one channel to the caller for lease.
+	// A row whose lease runs out without being settled is due again.
+	Claim(ctx context.Context, channel string, limit int, lease time.Duration) ([]OutboxRow, error)
 	// Delete settles a delivered row.
 	Delete(ctx context.Context, id uuid.UUID) error
 	// Retry releases a row to be tried again at the given time.
