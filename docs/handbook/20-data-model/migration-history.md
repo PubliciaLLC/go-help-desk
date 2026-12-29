@@ -13,13 +13,13 @@ code_sources:
   - backend/internal/testutil/migrationcheck.go
   - backend/internal/database/replyindex/replyindex.go
 design_sections: []
-migrations: ["000001", "000021", "000022", "000028", "000039", "000041", "000043", "000050", "000052", "000053", "000062", "000065", "000072", "000073", "000076", "000077", "000078", "000079", "000080", "000081", "000082", "000083", "000084", "000085", "000087", "000088", "000089", "000090", "000091"]
+migrations: ["000001", "000021", "000022", "000028", "000039", "000041", "000043", "000050", "000052", "000053", "000062", "000065", "000072", "000073", "000076", "000077", "000078", "000079", "000080", "000081", "000082", "000083", "000084", "000085", "000087", "000088", "000089", "000090", "000091", "000092"]
 openapi_tags: []
 aliases: [migrations, schema history]
 ---
 # Migration history
 
-Every schema migration from `000001` to `000091` (89 files; `000048` and `000086` do not exist), in the order the server applies them, with
+Every schema migration from `000001` to `000092` (90 files; `000048` and `000086` do not exist), in the order the server applies them, with
 what each one does, whether it can be undone, and how the runner and the test guard treat
 the files. Read this before adding a migration or before upgrading or rolling back a
 database. The final schema these migrations produce is described table by table in the
@@ -185,6 +185,7 @@ everything from `000022` is 1.3.0 (`git ls-tree` of the release tags).
 | 000089 | `users.domain_exempt` (`boolean`, NOT NULL, default `false`) and CHECK `users_domain_exempt_admin_only`; sets it true on every administrator row that exists at upgrade (deleted and disabled ones included), so a single-sign-on-only administrator whose address is off the allowed-domain list is not locked out | Drops the constraint and the column: the choices are lost and the list applies to every administrator again |
 | 000090 | Addresses ignore case: stops when two live accounts share an address in other capitals; retires deleted twins (address `deleted-<id>@invalid`, subjects cleared, one `email_released` audit entry each); lower-cases every other address; adds CHECK `users_email_lower` | Drops the CHECK only: addresses stay lower case, retired rows stay retired, and the old spellings return only from a backup |
 | 000091 | `password_reset_tokens.account_epoch` (`bigint`, NOT NULL, default 0): the security epoch a reset link was mailed under. Links already mailed are given the account's current epoch | Drops the column: a link mailed before a recovery works again for the rest of its 30 minutes |
+| 000092 | `users_saml_subject_idx` becomes unique over live accounts. First, among live accounts sharing a NameID, an administrator (else the oldest) keeps it and the others are cleared, one `saml_subject_cleared` audit entry each | Restores the plain index; cleared subjects do not come back |
 
 Sources: each row is the corresponding file in `backend/internal/database/migrations/`; the
 `down` column is the `.down.sql` file. (src: backend/internal/database/migrations/000001_init.up.sql:10)
@@ -284,7 +285,7 @@ is the one the test guard checks ([[backend-integration-tests]]).
 ## Events and audit
 
 `000053` writes `unassigned` audit entries on tickets, `000072` writes `api_keys_revoked`
-entries on users and `000090` writes `email_released` entries on users, all with no actor. (src: backend/internal/database/migrations/000072_api_keys_owner_cleanup.up.sql:26) (src: backend/internal/database/migrations/000090_email_lower_case.up.sql:49)
+entries on users, `000090` writes `email_released` entries and `000092` `saml_subject_cleared` entries on users, all with no actor. (src: backend/internal/database/migrations/000072_api_keys_owner_cleanup.up.sql:26) (src: backend/internal/database/migrations/000090_email_lower_case.up.sql:49)
 
 ## Security notes
 
