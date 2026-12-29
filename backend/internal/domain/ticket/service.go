@@ -1707,7 +1707,7 @@ func (s *Service) assignInTx(ctx context.Context, st Store, au audit.Store, ch *
 		}
 	}
 
-	before := ticketMap(t)
+	before := assigneeMap(t)
 	previous, previousGroup := t.AssigneeUserID, t.AssigneeGroupID
 	t.AssigneeUserID = assigneeUserID
 	t.AssigneeGroupID = assigneeGroupID
@@ -1725,7 +1725,7 @@ func (s *Service) assignInTx(ctx context.Context, st Store, au audit.Store, ch *
 	if assigneeUserID == nil && assigneeGroupID == nil {
 		action = "unassigned"
 	}
-	if err := au.Create(ctx, auditEntry(actor.UserID, "ticket", t.ID, action, before, ticketMap(t))); err != nil {
+	if err := au.Create(ctx, auditEntry(actor.UserID, "ticket", t.ID, action, before, assigneeMap(t))); err != nil {
 		return Ticket{}, fmt.Errorf("auditing assignment: %w", err)
 	}
 	// Reassigned away from somebody: their follow goes with the
@@ -3697,6 +3697,14 @@ func ticketMap(t Ticket) map[string]any {
 		"priority":  t.Priority,
 		"subject":   t.Subject,
 	}
+}
+
+// assigneeMap is ticketMap with who the ticket is assigned to, for the entries
+// about an assignment.
+func assigneeMap(t Ticket) map[string]any {
+	m := ticketMap(t)
+	m["assignee_user_id"], m["assignee_group_id"] = idString(t.AssigneeUserID), idString(t.AssigneeGroupID)
+	return m
 }
 
 // UnassignForUser returns a departing user's open tickets to the queue, and
