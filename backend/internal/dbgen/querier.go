@@ -520,6 +520,9 @@ type Querier interface {
 	// replicas. The outer WHERE is the subquery's test repeated, for the reason
 	// DeleteExpiredRateLimits gives.
 	DeleteExpiredIdempotencyKeys(ctx context.Context, arg DeleteExpiredIdempotencyKeysParams) (int64, error)
+	// A week after the link ran out, not at once, so an old link is still answered
+	// "expired" rather than "invalid" while somebody may plausibly click it.
+	DeleteExpiredPendingRegistrations(ctx context.Context) (int64, error)
 	// Removes up to batch rows whose window has ended. A bounded batch, called in a
 	// loop, so that clearing a backlog (a burst of attempts on made-up email
 	// addresses) is many short statements and not one that holds locks and writes a

@@ -303,7 +303,7 @@ One row is one self-service signup that is waiting for its address to be verifie
 - **CHECK constraints**: none.
 - **Triggers**: none.
 - **Data-repair migrations**: `000032` and `000033` set `password_hash` and `display_name` to NULL on every row (src: backend/internal/database/migrations/000032_pending_registrations_no_password.up.sql:9) (src: backend/internal/database/migrations/000033_pending_registrations_no_display_name.up.sql:10). `000073` leaves the rows that have a raw UUID token in place and makes new rows store only a hash.
-- **Queries**: `backend/queries/pending_registrations.sql` (`UpsertPendingRegistration`, `SetPendingRegistrationTokenHash`, `GetPendingRegistrationByTokenHash`, `GetPendingRegistrationByToken` for the legacy column, `DeletePendingRegistration`, `GetPendingRegistrationByID`). Store: `backend/internal/database/registrationstore` (`Store`).
+- **Queries**: `backend/queries/pending_registrations.sql` (`UpsertPendingRegistration`, `SetPendingRegistrationTokenHash`, `GetPendingRegistrationByTokenHash`, `GetPendingRegistrationByToken` for the legacy column, `DeletePendingRegistration`, `DeleteExpiredPendingRegistrations`, `GetPendingRegistrationByID`). Store: `backend/internal/database/registrationstore` (`Store`).
 - **Used by**: [[self-service-signup]], [[data-notifications]] (the verification event names the row by id).
 
 ### pending_registrations: lifecycle
@@ -311,7 +311,7 @@ One row is one self-service signup that is waiting for its address to be verifie
 - **Created or refreshed** by `registrationstore.go#Store.Upsert` when someone signs up (`registration/service.go#Service.Register`). A repeat signup for the same address keeps the row and its `id`, sets a new expiry, and clears `token` and `token_hash`, so the older link stops working at once. (src: backend/queries/pending_registrations.sql:1)
 - **Link made** when the verification mail is about to be sent: `registration/service.go#Service.SendVerification` re-reads the row, makes a random 32-byte token, and stores only its SHA-256 with `Store.SetTokenHash` (`SetPendingRegistrationTokenHash`, which writes only while `expires_at > now()`). A row that is gone or has expired, or whose address now has an account (deleted accounts included), gets no link and no mail. A failed send is returned for the outbox worker to retry, and the retry makes a new token. (src: backend/queries/pending_registrations.sql:18)
 - **Deleted** when the link is used to create the account (`registration/service.go#Service.Verify`). The delete error is discarded (`_ = err`), so a failed delete leaves a row behind that the address's next signup replaces.
-- **Expired rows are not removed.** No sweep reads this table. An expired row stays until the same address signs up again; `Verify` refuses it (`ErrTokenExpired`) and leaves it in place. The domain comment on `ErrNotFound` says a pending registration is "swept after expiry", which the code does not do (see Open questions).
+- **Expired rows are removed after a week.** The hourly housekeeping deletes rows whose `expires_at` passed more than 7 days ago (`DeleteExpiredPendingRegistrations`). Until then the row stays; `Verify` refuses it (`ErrTokenExpired`) and leaves it in place. (src: backend/cmd/server/main.go#run)
 - **Lifetime**: 24 hours (`registration.go#tokenTTL`).
 
 ### pending_registrations: what the database enforces and what the application enforces
@@ -488,7 +488,7 @@ stateDiagram-v2
     Pending --> Linked : SetPendingRegistrationTokenHash stores the hash when the mail goes
     Linked --> Pending : a repeat signup clears token_hash and token
     Linked --> Verified : Verify creates the account and deletes the row
-    Pending --> Expired : expires_at passes, and no sweep removes the row
+    Pending --> Expired : expires_at passes, and the sweep deletes the row a week later
     Linked --> Expired : expires_at passes, and no sweep removes the row
     Expired --> Pending : a repeat signup refreshes expires_at and keeps the id
     Verified --> [*]
@@ -553,11 +553,9 @@ No migration test exists for `000011`, `000020`, `000029`, `000035` or `000049`.
 - [x] Chapters that use each table linked
 - [x] Diagram matches the foreign keys
 - [x] The session payload fields listed (`auth.SessionData`) and the two epoch columns explained
-- [ ] `pending_registrations` sweep: the code has none; see Open questions
+- [x] `pending_registrations` sweep: stated in its lifecycle
 
 ## Open questions
-
-> [!question] The doc comment on `ErrNotFound` reads: "ErrNotFound is a pending registration that no longer exists: verified, replaced by a later signup for the same address, or swept after expiry." No code removes a `pending_registrations` row after its deadline (see the lifecycle above). (src: backend/internal/domain/registration/service.go#ErrNotFound)
 
 > [!question] DESIGN.md, section "Notifications (v1)", says: "`pending_registrations.password_hash` and `display_name` are no longer written and are dropped in a later migration." In the code, no statement writes either column, and both stay in the table as nullable columns, set to NULL on every existing row by `000032` and `000033`; no migration up to `000090` drops them. (spec: DESIGN.md, section "Notifications (v1)") (src: backend/queries/pending_registrations.sql:9) (src: backend/internal/database/migrations/000033_pending_registrations_no_display_name.up.sql:10) (src: backend/internal/database/migrations/000032_pending_registrations_no_password.up.sql:9)
 
