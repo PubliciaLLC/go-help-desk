@@ -31,6 +31,9 @@ export interface User {
   /** The instance-wide per-file attachment limit in bytes (#673). Only on /me,
    *  not on the login response, so a client reads it after signing in. */
   attachment_max_bytes?: number
+  /** The extensions this instance accepts, with the dot. Empty: no attachments
+   *  at all. Only on /me; absent from a server that predates it. */
+  attachment_allowed_types?: string[]
   /** MCP connections: whether the feature is on, and the address an app is
    *  given to connect to. Only on /me for a session; absent from a server that
    *  predates it, which reads as off. */
