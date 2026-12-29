@@ -267,7 +267,7 @@ The migration log line is written to standard output at INFO. Migrations that wr
 - `backend/internal/database/migrate_report_test.go#TestMigrateReport_NewDatabaseStartsFromZero`: a new database starts at zero.
 - `backend/internal/database/migrate_report_test.go#TestMigrateReport_OnlyTheReplicaThatMigratedSaysSo`: six concurrent runs, one of which reports the migration.
 - `backend/internal/database/migrate_report_test.go#TestMigrateReport_RefusesADirtyDatabase`: the dirty refusal.
-- `backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceRefusesNewerSchema`: a build with files up to 90 refuses a database at 91.
+- `backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceRefusesNewerSchema`: a build without the newest migration refuses a database that has it.
 - `backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceAcceptsItsOwnSchema`: the same older build starts on its own schema.
 - `backend/cmd/server/secrets_key_test.go#TestSecretsKey_MinimumLength` and `#TestRun_ShortSessionSecretRefusesBeforeMigrating`: 31 characters are refused and 32 accepted, and a short secret stops `run` before the migrator creates its table.
 - `backend/internal/database/atreststore/unseal_test.go`: `TestUnseal_LeavesPlaintextAndNoCanary`, `TestUnseal_RefusesIfAnythingUnreadable`, `TestUnseal_WithoutConfirmChangesNothing` and `TestUnseal_RefusesWhileAServerIsConnected` (the dry run is fenced too).

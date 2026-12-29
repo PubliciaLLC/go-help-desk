@@ -202,7 +202,7 @@ Not applicable: the package writes no events and no audit entries.
 - `backend/internal/database/migrate_report_test.go#TestMigrateReport_OnlyTheReplicaThatMigratedSaysSo`: concurrent replicas; only the one that applied the migrations reports a change.
 - `backend/internal/database/migrate_report_test.go#TestMigrateReport_RefusesADirtyDatabase`: a dirty database is refused and the error says dirty, without the caller's prefix.
 - `backend/internal/database/migrate_twins_test.go#TestMigrate_RefusesLiveCaseTwinsBeforeTouchingAnything`: two live accounts on one address in other capitals stop an upgrade from 89 and leave the schema at 89, not dirty, and no row touched.
-- `backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceRefusesNewerSchema`: a set of files up to 90 refuses a database at 91 (the migration directory holds up to 90), and the message names both versions.
+- `backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceRefusesNewerSchema`: a set of files without the newest migration refuses a database that has it, and the message names both versions.
 - `backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceAcceptsItsOwnSchema`: the embedded files start and re-run on their own schema.
 - `backend/internal/database/db_test.go#TestNew_SetsApplicationName`: `application_name` is the `appName` argument (needs Postgres).
 - `backend/internal/database/migration_000078_secrets_at_rest_test.go#TestMigration078_DownRefusesWhileSealed`: the down migration refuses while a secret is sealed (needs Postgres; the body is cited, not run here).
