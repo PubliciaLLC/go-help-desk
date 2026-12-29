@@ -142,7 +142,10 @@ func (s *Server) CreateTicket(ctx context.Context, v viewer.Viewer, req ticket.C
 	// Best-effort: the ticket exists and is not going to be refused over a field,
 	// but only for fields this ticket actually has. What is not written is not
 	// silent: each non-empty entry dropped comes back as a warning, with a reason.
-	cfWarnings, err := s.customFields.SetCreationValues(ctx, v, t.ID, t.CategoryID, t.TypeID, t.ItemID, r.CustomFields)
+	// The ticket is committed, so a client that hangs up now does not lose them.
+	fieldsCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), backgroundWriteTimeout)
+	defer cancel()
+	cfWarnings, err := s.customFields.SetCreationValues(fieldsCtx, v, t.ID, t.CategoryID, t.TypeID, t.ItemID, r.CustomFields)
 	if err != nil {
 		slog.ErrorContext(ctx, "saving custom field values on a new ticket failed; the ticket was created without them",
 			"ticket_id", t.ID, "error", err)
