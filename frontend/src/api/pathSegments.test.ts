@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { AxiosAdapter, InternalAxiosRequestConfig } from 'axios'
 import { api } from './client'
 import { listPublicItems, listPublicTypes, removeLink, attachmentDownloadUrl, listReplies } from './tickets'
-import { getUser, deleteGroup, removeGroupMember, updateItem, listAssignments } from './admin'
+import { getUser, deleteGroup, removeGroupMember, updateItem, listCategoryAssignments } from './admin'
 import { deleteMyAPIKey } from './apikeys'
 import { seg } from './seg'
 import { removePasskey } from './passkeys'
@@ -36,7 +36,7 @@ describe('API helpers keep a variable inside its path segment', () => {
     ['deleteGroup', () => deleteGroup(EVIL)],
     ['removeGroupMember', () => removeGroupMember('g', EVIL)],
     ['updateItem', () => updateItem('c', 't', EVIL, {})],
-    ['listAssignments', () => listAssignments('category', EVIL)],
+    ['listCategoryAssignments', () => listCategoryAssignments(EVIL)],
     ['deleteMyAPIKey', () => deleteMyAPIKey(EVIL)],
     ['removePasskey', () => removePasskey(EVIL)],
     ['listUserConnections', () => listUserConnections(EVIL)],

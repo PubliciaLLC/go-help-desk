@@ -1,7 +1,7 @@
 import axios from 'axios'
 import { api, extractErrorCode } from './client'
 import { seg } from './seg'
-import type { User, AdminUser, Group, Category, TicketType, TicketItem, Status, APIKey, WebhookConfig, WebhookDeliveryRecord, WebhookFilter, WebhookMessageFields, WebhookMessageLayouts, WebhookPayloadFormat, Tag, CannedResponse, FieldDef, FieldPlacement, FieldUsage, Assignment, ScopeType, SLAPolicy, ScopeInfo, OAuthClient, AdminAuditListResponse } from './types'
+import type { User, AdminUser, Group, Category, TicketType, TicketItem, Status, APIKey, WebhookConfig, WebhookDeliveryRecord, WebhookFilter, WebhookMessageFields, WebhookMessageLayouts, WebhookPayloadFormat, Tag, CannedResponse, FieldDef, FieldPlacement, FieldUsage, Assignment, SLAPolicy, ScopeInfo, OAuthClient, AdminAuditListResponse } from './types'
 import type { Role } from './types'
 import type { Passkey } from './passkeys'
 
@@ -215,15 +215,6 @@ export async function updateGroup(id: string, patch: Partial<Pick<Group, 'name' 
   return res.data
 }
 
-// Archiving keeps a group and its tickets, and stops new assignments (S-4).
-export function archiveGroup(id: string): Promise<Group> {
-  return updateGroup(id, { active: false })
-}
-
-export function restoreGroup(id: string): Promise<Group> {
-  return updateGroup(id, { active: true })
-}
-
 export async function deleteGroup(id: string): Promise<void> {
   await deleteIfPresent(`/admin/groups/${seg(id)}`)
 }
@@ -239,17 +230,6 @@ export async function addGroupMember(groupId: string, userId: string): Promise<v
 
 export async function removeGroupMember(groupId: string, userId: string): Promise<void> {
   await api.delete(`/admin/groups/${seg(groupId)}/members/${seg(userId)}`)
-}
-
-export interface GroupScope {
-  group_id: string
-  category_id: string
-  type_id?: string
-}
-
-export async function listGroupScopes(groupId: string): Promise<GroupScope[]> {
-  const res = await api.get<GroupScope[]>(`/admin/groups/${seg(groupId)}/scopes`)
-  return res.data
 }
 
 export async function addGroupScope(groupId: string, input: { category_id: string; type_id?: string }): Promise<void> {
@@ -730,17 +710,6 @@ export async function reorderFieldDefs(ids: string[]): Promise<FieldDef[]> {
 
 // ── Custom field assignments (CTI-level) ──────────────────────────────────────
 
-export async function listAssignments(scopeType: ScopeType, scopeId: string): Promise<Assignment[]> {
-  const path = scopeType === 'category'
-    ? `/admin/categories/${seg(scopeId)}/fields`
-    : scopeType === 'type'
-    ? `/admin/categories/_/types/${seg(scopeId)}/fields`
-    : `/admin/categories/_/types/_/items/${seg(scopeId)}/fields`
-  const res = await api.get<Assignment[]>(path)
-  return res.data
-}
-
-// Scoped assignment helpers that use the full CTI path (preferred over listAssignments for types/items)
 export async function listCategoryAssignments(categoryId: string): Promise<Assignment[]> {
   const res = await api.get<Assignment[]>(`/admin/categories/${seg(categoryId)}/fields`)
   return res.data
