@@ -318,7 +318,7 @@ func TestForgotPassword_ThroughTheOutbox(t *testing.T) {
 	status, _ := forgot(t, h, "user@test.local")
 	require.Equal(t, http.StatusAccepted, status)
 
-	rows, err := store.Claim(ctx, 10, time.Minute)
+	rows, err := store.Claim(ctx, "verification", 10, time.Minute)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.Contains(t, string(rows[0].Event), "user@test.local")

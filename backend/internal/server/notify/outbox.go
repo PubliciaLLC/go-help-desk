@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"regexp"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -106,7 +107,9 @@ func (d *OutboxDispatcher) Dispatch(ctx context.Context, ev notification.Event) 
 	return first
 }
 
-// Worker delivers queued rows to the channel each names.
+// Worker delivers queued rows, each channel's in order and no channel waiting
+// for another: a webhook receiver that times out must not hold up a password
+// reset mail.
 type Worker struct {
 	store    notification.Outbox
 	channels map[string]notification.Dispatcher
@@ -123,11 +126,15 @@ type Worker struct {
 	Backoff        func(attempt int) time.Duration
 	KeepFailed     time.Duration // failed rows are deleted after this
 
-	wakeCh chan struct{}
+	wakeCh map[string]chan struct{} // one per channel
 }
 
 // NewWorker returns a Worker with the defaults the server runs with.
 func NewWorker(store notification.Outbox, channels map[string]notification.Dispatcher, log *slog.Logger) *Worker {
+	wakeCh := make(map[string]chan struct{}, len(channels))
+	for ch := range channels {
+		wakeCh[ch] = make(chan struct{}, 1)
+	}
 	return &Worker{
 		store: store, channels: channels, log: log,
 		Poll: 5 * time.Second,
@@ -147,7 +154,7 @@ func NewWorker(store notification.Outbox, channels map[string]notification.Dispa
 		MaxAttempts:    8,
 		Backoff:        defaultBackoff,
 		KeepFailed:     30 * 24 * time.Hour,
-		wakeCh:         make(chan struct{}, 1),
+		wakeCh:         wakeCh,
 	}
 }
 
@@ -167,9 +174,11 @@ func defaultBackoff(attempt int) time.Duration {
 
 // Wake asks the worker to look now. It never blocks.
 func (w *Worker) Wake() {
-	select {
-	case w.wakeCh <- struct{}{}:
-	default:
+	for _, c := range w.wakeCh {
+		select {
+		case c <- struct{}{}:
+		default:
+		}
 	}
 }
 
@@ -185,7 +194,8 @@ func (w *Worker) safeBatch() int {
 	return max(1, min(w.Batch, most))
 }
 
-// Run delivers until ctx is cancelled. Rows still queued stay queued.
+// Run delivers until ctx is cancelled, and returns once the sends in progress
+// are settled. Rows still queued stay queued.
 func (w *Worker) Run(ctx context.Context) {
 	if b := w.safeBatch(); b != w.Batch {
 		w.log.WarnContext(ctx, "notification outbox: batch reduced to fit the lease",
@@ -193,29 +203,17 @@ func (w *Worker) Run(ctx context.Context) {
 			"send_timeout", w.SendTimeout, "channel_overrun", w.ChannelOverrun)
 		w.Batch = b
 	}
-	poll := time.NewTicker(w.Poll)
-	defer poll.Stop()
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	for ch := range w.channels {
+		wg.Go(func() { w.runChannel(ctx, ch) })
+	}
 	cleanup := time.NewTicker(time.Hour)
 	defer cleanup.Stop()
 	for {
-		for {
-			n, err := w.RunOnce(ctx)
-			if err != nil {
-				// A claim cut off by shutdown is not an error worth reporting.
-				if ctx.Err() == nil {
-					w.log.ErrorContext(ctx, "notification outbox: claim failed", "error", err)
-				}
-				break
-			}
-			if n < w.Batch {
-				break
-			}
-		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-w.wakeCh:
-		case <-poll.C:
 		case <-cleanup.C:
 			if n, err := w.store.DeleteFailedBefore(ctx, time.Now().Add(-w.KeepFailed)); err != nil {
 				w.log.ErrorContext(ctx, "notification outbox: cleanup failed", "error", err)
@@ -226,10 +224,49 @@ func (w *Worker) Run(ctx context.Context) {
 	}
 }
 
-// RunOnce claims one batch and settles every row in it. It reports how many
-// rows it claimed.
+func (w *Worker) runChannel(ctx context.Context, channel string) {
+	poll := time.NewTicker(w.Poll)
+	defer poll.Stop()
+	for {
+		for {
+			n, err := w.runOnce(ctx, channel)
+			if err != nil {
+				// A claim cut off by shutdown is not an error worth reporting.
+				if ctx.Err() == nil {
+					w.log.ErrorContext(ctx, "notification outbox: claim failed", "channel", channel, "error", err)
+				}
+				break
+			}
+			if n < w.Batch {
+				break
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-w.wakeCh[channel]:
+		case <-poll.C:
+		}
+	}
+}
+
+// RunOnce claims one batch of every channel and settles every row in it. It
+// reports how many rows it claimed. Tests step the worker with it; Run does
+// not use it.
 func (w *Worker) RunOnce(ctx context.Context) (int, error) {
-	rows, err := w.store.Claim(ctx, w.Batch, w.Lease)
+	total := 0
+	for ch := range w.channels {
+		n, err := w.runOnce(ctx, ch)
+		total += n
+		if err != nil {
+			return total, err
+		}
+	}
+	return total, nil
+}
+
+func (w *Worker) runOnce(ctx context.Context, channel string) (int, error) {
+	rows, err := w.store.Claim(ctx, channel, w.Batch, w.Lease)
 	if err != nil {
 		return 0, err
 	}
@@ -255,11 +292,6 @@ func (w *Worker) deliver(ctx context.Context, row notification.OutboxRow) {
 		}
 	}()
 
-	d, ok := w.channels[row.Channel]
-	if !ok {
-		w.fail(settle, row, fmt.Sprintf("unknown channel %q", row.Channel))
-		return
-	}
 	ev, err := decodeEvent(row.Event)
 	if err != nil {
 		w.fail(settle, row, "undecodable event: "+err.Error())
@@ -269,7 +301,7 @@ func (w *Worker) deliver(ctx context.Context, row notification.OutboxRow) {
 	rowCtx := context.WithValue(settle, rowKey{}, row.ID)
 	rowCtx = context.WithValue(rowCtx, lastAttemptKey{}, row.Attempts >= w.MaxAttempts)
 	sendCtx, cancel := context.WithTimeout(rowCtx, w.SendTimeout)
-	err = d.Dispatch(sendCtx, ev)
+	err = w.channels[row.Channel].Dispatch(sendCtx, ev)
 	cancel()
 	if err == nil {
 		if err := w.store.Delete(settle, row.ID); err != nil {

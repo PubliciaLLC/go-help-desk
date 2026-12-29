@@ -151,7 +151,7 @@ type Querier interface {
 	//                             the next single attempt re-locks immediately.
 	//   not locked                count it, and lock once the budget is spent.
 	ClaimMFAAttempt(ctx context.Context, arg ClaimMFAAttemptParams) (ClaimMFAAttemptRow, error)
-	// Takes up to page_limit due rows for this worker. SKIP LOCKED lets several
+	// Takes up to page_limit due rows of one channel for this worker. SKIP LOCKED lets several
 	// replicas claim at once without two taking the same row; the lease
 	// (claimed_until) returns a row to the pool if its worker dies mid-send.
 	// attempts counts the claim, so a row that crashes its worker every time

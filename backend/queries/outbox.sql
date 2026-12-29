@@ -6,7 +6,7 @@ INSERT INTO notification_outbox (id, channel, event) VALUES ($1, $2, $3)
 ON CONFLICT (id) DO NOTHING;
 
 -- name: ClaimNotifications :many
--- Takes up to page_limit due rows for this worker. SKIP LOCKED lets several
+-- Takes up to page_limit due rows of one channel for this worker. SKIP LOCKED lets several
 -- replicas claim at once without two taking the same row; the lease
 -- (claimed_until) returns a row to the pool if its worker dies mid-send.
 -- attempts counts the claim, so a row that crashes its worker every time
@@ -20,7 +20,8 @@ ON CONFLICT (id) DO NOTHING;
 -- usual state (measured at default planner settings).
 WITH page AS MATERIALIZED (
     SELECT id FROM notification_outbox
-    WHERE failed_at IS NULL
+    WHERE notification_outbox.channel = sqlc.arg(channel)
+      AND failed_at IS NULL
       AND available_at <= now()
       AND (claimed_until IS NULL OR claimed_until < now())
     ORDER BY available_at
