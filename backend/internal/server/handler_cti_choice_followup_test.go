@@ -3,6 +3,7 @@ package server_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -171,21 +172,23 @@ func TestCTIChoice_RequesterFollowUpKeepsTheChoice(t *testing.T) {
 	})
 	t.Run("the type has been archived since: the category alone, whatever the item switch says", func(t *testing.T) {
 		for _, on := range []bool{false, true} {
-			h, cleanup := newHarness(t)
-			ctx := context.Background()
-			tree := buildChoiceTree(t, h)
-			setChoice(t, h, usersItemKey, on)
-			orig := mustFirst(closedFor(t, h, tree, false))
-			ty, err := h.categorySvc.GetType(ctx, tree.typ)
-			require.NoError(t, err)
-			ty.Active = false
-			require.NoError(t, h.categorySvc.UpdateType(ctx, ty, nil))
-			code, got := requesterFollowUp(t, h, orig)
-			require.Equal(t, http.StatusCreated, code, "items shown %v", on)
-			require.Equal(t, orig.CategoryID, got.CategoryID)
-			require.Nil(t, got.TypeID)
-			require.Nil(t, got.ItemID)
-			cleanup()
+			t.Run(fmt.Sprintf("items shown %v", on), func(t *testing.T) {
+				h, cleanup := newHarness(t)
+				defer cleanup()
+				ctx := context.Background()
+				tree := buildChoiceTree(t, h)
+				setChoice(t, h, usersItemKey, on)
+				orig := mustFirst(closedFor(t, h, tree, false))
+				ty, err := h.categorySvc.GetType(ctx, tree.typ)
+				require.NoError(t, err)
+				ty.Active = false
+				require.NoError(t, h.categorySvc.UpdateType(ctx, ty, nil))
+				code, got := requesterFollowUp(t, h, orig)
+				require.Equal(t, http.StatusCreated, code)
+				require.Equal(t, orig.CategoryID, got.CategoryID)
+				require.Nil(t, got.TypeID)
+				require.Nil(t, got.ItemID)
+			})
 		}
 	})
 	t.Run("item switch off and the item archived: unaffected, as before", func(t *testing.T) {
