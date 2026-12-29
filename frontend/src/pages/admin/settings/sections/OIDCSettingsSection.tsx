@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
 import { Section } from '@/components/admin/Section'
+import { QueryError } from '@/components/QueryError'
 import { SettingRow, StepUpLock, Toggle } from '@/pages/admin/settings/primitives'
 import { SSOMFAClaimWarning } from '@/pages/admin/settings/sections/SSOMFAClaimWarning'
 import type { SettingsDraft } from '@/pages/admin/settings/useSettingsDraft'
@@ -22,11 +23,13 @@ function OIDCSection() {
   const [enabled, setEnabled] = useState(false)
   const [saveError, setSaveError] = useState('')
   const [saved, setSaved] = useState(false)
+  const [warning, setWarning] = useState('')
 
-  const { data: oidc, isLoading } = useQuery({
+  const query = useQuery({
     queryKey: ['admin', 'oidc'],
     queryFn: getOIDCConfig,
   })
+  const { data: oidc, isLoading } = query
 
   /* Same pattern as the SAML effect above — see the note there. Suppressed, not
      refactored, so enabling the lint gate does not change admin form behaviour. */
@@ -49,21 +52,33 @@ function OIDCSection() {
         client_id: clientID,
         client_secret: clientSecret,
       }),
-    onSuccess: () => {
+    onSuccess: (res) => {
       setSaved(true)
       setSaveError('')
+      setWarning(res.warning ?? '')
       setClientSecret('')
       qc.invalidateQueries({ queryKey: ['admin', 'oidc'] })
+      // The same save changed the oidc_* settings the page's dump carries.
+      qc.invalidateQueries({ queryKey: ['admin', 'settings'] })
+      // Several server notices are about OIDC; they must not wait for a refocus.
+      qc.invalidateQueries({ queryKey: ['security-warnings'] })
       setTimeout(() => setSaved(false), 3000)
     },
     onError: (err) => {
       setSaveError(extractError(err))
+      setWarning('')
       setSaved(false)
     },
   })
 
   if (isLoading) {
     return <div className="py-4 text-center text-sm text-fg-faint">Loading…</div>
+  }
+
+  // Every save sends every field, so a form that was never filled would switch
+  // OIDC off and blank the issuer and client id.
+  if (oidc === undefined && query.isError) {
+    return <div className="px-5 py-4"><QueryError query={query} what="OIDC settings" /></div>
   }
 
   const redirectURL = oidc?.redirect_url ?? ''
@@ -211,11 +226,12 @@ function OIDCSection() {
           <p role="alert" className="text-sm text-danger-fg">{saveError}</p>
         )}
 
-        {saved && (
+        {saved && !warning && (
           <p className="text-sm text-success-fg">
             OIDC config saved.
           </p>
         )}
+        {warning && <p className="text-sm text-warning-fg">{warning}</p>}
       </div>
     </div>
   )

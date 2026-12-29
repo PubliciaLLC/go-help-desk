@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { screen } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithQuery } from '@/test/render'
 import { api } from '@/api/client'
@@ -123,5 +123,48 @@ describe('MFA at the OIDC provider', () => {
     expect(help).toContain('pwd')
     expect(help).toContain('otp')
     expect(help).toContain('passkey')
+  })
+})
+
+describe('the OIDC form, saving and failing', () => {
+  const save = () => screen.getByRole('button', { name: 'Save changes' })
+
+  it('shows the warning a save answers with, in place of "saved", and clears it on the next', async () => {
+    mockOIDC()
+    const put = vi.spyOn(api, 'put').mockResolvedValue({ data: { ok: true, warning: 'W' } })
+    renderWithQuery(<OIDCSettingsSection draft={draftOf()} />)
+    await screen.findByText('Configured')
+    await userEvent.click(save())
+    expect(await screen.findByText('W')).toBeTruthy()
+    expect(screen.queryByText('OIDC config saved.')).toBeNull()
+
+    put.mockResolvedValue({ data: { ok: true } })
+    await userEvent.click(save())
+    await waitFor(() => expect(screen.queryByText('W')).toBeNull())
+    expect(screen.getByText('OIDC config saved.')).toBeTruthy()
+  })
+
+  it('refreshes the server notices after a save', async () => {
+    mockOIDC()
+    vi.spyOn(api, 'put').mockResolvedValue({ data: { ok: true } })
+    const { queryClient } = renderWithQuery(<OIDCSettingsSection draft={draftOf()} />)
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    await screen.findByText('Configured')
+    await userEvent.click(save())
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['security-warnings'] }))
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['admin', 'settings'] })
+  })
+
+  // An empty form with Save on would switch OIDC off and blank the issuer.
+  it('offers no save when the configuration could not be read', async () => {
+    const get = vi.spyOn(api, 'get').mockRejectedValue(new Error('down'))
+    renderWithQuery(<OIDCSettingsSection draft={draftOf()} />)
+    expect((await screen.findByRole('alert')).textContent).toContain('OIDC settings')
+    expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull()
+
+    get.mockRestore()
+    mockOIDC()
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByRole('button', { name: 'Save changes' })).toBeTruthy()
   })
 })

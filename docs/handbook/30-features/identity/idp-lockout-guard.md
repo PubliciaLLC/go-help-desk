@@ -195,7 +195,7 @@ None.
 
 - `frontend/src/pages/admin/settings/AuthenticationSettingsPage.tsx`: the page that hosts both SSO sections.
 - `frontend/src/pages/admin/settings/sections/SAMLSettingsSection.tsx`: shows the `warning` that `PUT /admin/saml` returns.
-- `frontend/src/pages/admin/settings/sections/OIDCSettingsSection.tsx`: shows the error of a refused save. It does not show a warning: `saveOIDCConfig` in `frontend/src/api/admin.ts` discards the response body, so the stranding warning of `PUT /admin/oidc` is not shown.
+- `frontend/src/pages/admin/settings/sections/OIDCSettingsSection.tsx`: shows the error of a refused save, and the `warning` that `PUT /admin/oidc` returns in place of the "saved" line. When the configuration cannot be read, it shows the error and **Try again** and no form.
 - `frontend/src/pages/admin/settings/useSettingsDraft.ts` and `SettingsPageShell.tsx`: show the `warning` of a settings `PATCH`.
 - `frontend/src/pages/admin/UserDetailPage.tsx` with `setDomainExemption` in `frontend/src/api/admin.ts`: the **Exempt from the allowed-domain list** switch, which shows the warning of the exemption route. `frontend/src/pages/admin/UsersPage.tsx` shows the **Domain exempt** badge.
 
