@@ -33,7 +33,7 @@ SET claimed_until = now() + make_interval(secs => sqlc.arg(lease_seconds)::int),
     attempts = notification_outbox.attempts + 1
 FROM page
 WHERE notification_outbox.id = page.id
-RETURNING notification_outbox.id, notification_outbox.channel, notification_outbox.event, notification_outbox.attempts;
+RETURNING notification_outbox.id, notification_outbox.channel, notification_outbox.event, notification_outbox.attempts, notification_outbox.created_at;
 
 -- name: DeleteNotification :exec
 DELETE FROM notification_outbox WHERE id = $1;

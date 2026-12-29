@@ -143,11 +143,11 @@ func (l *Limiter) TakeWithLimit(ctx context.Context, key string, limit int) (Tak
 	}, nil
 }
 
-// onceMarkerWindow is how long the record that a row was charged is kept. It
-// has to outlast the worker's retries of one row (30 seconds doubling to an
-// hour, 8 attempts in all, under three hours) and is swept like any expired
-// window.
-const onceMarkerWindow = 24 * time.Hour
+// OnceMarkerWindow is how long the record that a row was charged is kept. It
+// has to outlast the worker's retries of one row (ticket mail: about 24 hours,
+// more after downtime; a test in server/notify holds the two together) and is
+// swept like any expired window.
+const OnceMarkerWindow = 7 * 24 * time.Hour
 
 // AllowOnce is Allow for a send-time budget charged once per queued row, where
 // the worker may run the same row several times. onceID identifies the row.
@@ -182,7 +182,7 @@ func (l *Limiter) AllowOnce(ctx context.Context, key, onceID string) (bool, erro
 	if err != nil || !t.Allowed {
 		return false, err
 	}
-	if _, err := l.store.Take(ctx, marker, onceMarkerWindow, now); err != nil {
+	if _, err := l.store.Take(ctx, marker, OnceMarkerWindow, now); err != nil {
 		return false, fmt.Errorf("recording a charge: %w", err)
 	}
 	return true, nil

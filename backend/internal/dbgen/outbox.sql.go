@@ -30,7 +30,7 @@ SET claimed_until = now() + make_interval(secs => $1::int),
     attempts = notification_outbox.attempts + 1
 FROM page
 WHERE notification_outbox.id = page.id
-RETURNING notification_outbox.id, notification_outbox.channel, notification_outbox.event, notification_outbox.attempts
+RETURNING notification_outbox.id, notification_outbox.channel, notification_outbox.event, notification_outbox.attempts, notification_outbox.created_at
 `
 
 type ClaimNotificationsParams struct {
@@ -40,10 +40,11 @@ type ClaimNotificationsParams struct {
 }
 
 type ClaimNotificationsRow struct {
-	ID       uuid.UUID       `json:"id"`
-	Channel  string          `json:"channel"`
-	Event    json.RawMessage `json:"event"`
-	Attempts int32           `json:"attempts"`
+	ID        uuid.UUID       `json:"id"`
+	Channel   string          `json:"channel"`
+	Event     json.RawMessage `json:"event"`
+	Attempts  int32           `json:"attempts"`
+	CreatedAt time.Time       `json:"created_at"`
 }
 
 // Takes up to page_limit due rows of one channel for this worker. SKIP LOCKED lets several
@@ -72,6 +73,7 @@ func (q *Queries) ClaimNotifications(ctx context.Context, arg ClaimNotifications
 			&i.Channel,
 			&i.Event,
 			&i.Attempts,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}

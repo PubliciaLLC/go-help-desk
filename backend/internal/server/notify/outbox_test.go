@@ -34,6 +34,7 @@ type fakeRow struct {
 	event    []byte
 	attempts int
 	due      time.Time
+	queued   time.Time
 }
 
 func newFakeOutbox() *fakeOutbox {
@@ -43,7 +44,7 @@ func newFakeOutbox() *fakeOutbox {
 func (f *fakeOutbox) Enqueue(_ context.Context, id uuid.UUID, ch string, ev []byte) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.rows[id] = &fakeRow{channel: ch, event: ev}
+	f.rows[id] = &fakeRow{channel: ch, event: ev, queued: time.Now()}
 	f.order = append(f.order, id)
 	return nil
 }
@@ -59,7 +60,7 @@ func (f *fakeOutbox) Claim(_ context.Context, channel string, limit int, _ time.
 		}
 		r.attempts++
 		r.due = time.Now().Add(time.Hour) // leased
-		out = append(out, notification.OutboxRow{ID: id, Channel: r.channel, Event: r.event, Attempts: r.attempts})
+		out = append(out, notification.OutboxRow{ID: id, Channel: r.channel, Event: r.event, Attempts: r.attempts, QueuedAt: r.queued})
 	}
 	return out, nil
 }
@@ -245,7 +246,7 @@ func TestOutboxRecord_RoundTripsWhatChannelsRead(t *testing.T) {
 
 func newTestWorker(store notification.Outbox, channels map[string]notification.Dispatcher) *Worker {
 	w := NewWorker(store, channels, quietLog())
-	w.MaxAttempts = 3
+	w.MaxAttempts, w.EmailAttempts = 3, 3
 	return w
 }
 
@@ -357,6 +358,22 @@ func TestWorker_AStuckChannelDoesNotDelayAnother(t *testing.T) {
 	close(stuck.release)
 	<-done
 	require.Empty(t, store.channelsQueued())
+}
+
+// A relay that is down overnight must not lose mail; webhooks and the account
+// links keep the hour they had.
+func TestNewWorker_EmailIsRetriedForADay(t *testing.T) {
+	w := NewWorker(newFakeOutbox(), nil, quietLog())
+	span := func(channel string) (total time.Duration) {
+		for a := 1; a < w.maxAttempts(channel); a++ {
+			total += w.Backoff(a)
+		}
+		return total
+	}
+	require.InDelta(t, 24, span("email").Hours(), 0.5)
+	for _, ch := range []string{"webhook", "verification"} {
+		require.InDelta(t, 1, span(ch).Hours(), 0.1, ch)
+	}
 }
 
 func TestDefaultBackoff(t *testing.T) {
@@ -599,7 +616,7 @@ func TestWorker_RedactsAddressesFromStoredAndLoggedErrors(t *testing.T) {
 	require.NoError(t, NewOutboxDispatcher(store, []string{"email"}, nil).Dispatch(context.Background(), sampleEvent()))
 	var logged bytes.Buffer
 	w := NewWorker(store, map[string]notification.Dispatcher{"email": reject}, slog.New(slog.NewTextHandler(&logged, nil)))
-	w.MaxAttempts = 2
+	w.MaxAttempts, w.EmailAttempts = 2, 2
 
 	_, err := w.RunOnce(context.Background()) // attempt 1: rescheduled
 	require.NoError(t, err)
@@ -796,7 +813,7 @@ func TestWorker_RedactsTheRawErrorExactlyOnce(t *testing.T) {
 		require.NoError(t, NewOutboxDispatcher(store, []string{"email"}, nil).Dispatch(context.Background(), sampleEvent()))
 		var logged bytes.Buffer
 		w := NewWorker(store, map[string]notification.Dispatcher{"email": email}, slog.New(slog.NewJSONHandler(&logged, nil)))
-		w.MaxAttempts = 1 // the first claim is the last attempt
+		w.MaxAttempts, w.EmailAttempts = 1, 1 // the first claim is the last attempt
 
 		_, err := w.RunOnce(context.Background())
 		require.NoError(t, err)

@@ -154,7 +154,7 @@ func (s *Service) changeRequesterInTx(ctx context.Context, st Store, au audit.St
 	// old address's links must stop working, whatever the status. A name or
 	// phone change for the same address keeps them.
 	if from.GuestEmail != nil && (to.GuestEmail == nil || !strings.EqualFold(*from.GuestEmail, *to.GuestEmail)) {
-		if err := st.DeleteGuestTokensForTicket(ctx, t.ID); err != nil {
+		if err := st.DeleteGuestTokensForTicket(ctx, t.ID, time.Time{}); err != nil {
 			return Ticket{}, fmt.Errorf("revoking the old requester's links: %w", err)
 		}
 	}

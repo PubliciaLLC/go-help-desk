@@ -180,8 +180,11 @@ func (s *Store) CreateCCGuestToken(ctx context.Context, id, ticketID, ccID uuid.
 
 // DeleteCCGuestTokens rotates one CC's link: it removes that CC's tokens and
 // nothing else. The guest's link and the other CCs' links are untouched.
-func (s *Store) DeleteCCGuestTokens(ctx context.Context, ccID uuid.UUID) error {
-	if err := s.q.DeleteCCGuestAccessTokens(ctx, uuid.NullUUID{UUID: ccID, Valid: true}); err != nil {
+func (s *Store) DeleteCCGuestTokens(ctx context.Context, ccID uuid.UUID, before time.Time) error {
+	err := s.q.DeleteCCGuestAccessTokens(ctx, dbgen.DeleteCCGuestAccessTokensParams{
+		CcID: uuid.NullUUID{UUID: ccID, Valid: true}, Before: sql.NullTime{Time: before, Valid: !before.IsZero()},
+	})
+	if err != nil {
 		return fmt.Errorf("deleting CC guest tokens: %w", err)
 	}
 	return nil

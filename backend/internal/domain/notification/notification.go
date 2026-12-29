@@ -139,6 +139,12 @@ type Event struct {
 	// one would hold the customer's access to their own ticket.
 	GuestToken string `json:"-"`
 
+	// QueuedAt is when the row being delivered was queued, set by the worker and
+	// never stored in the event. Making a link removes only links that existed
+	// then, so an older mail retried for a day cannot kill a newer mail's link.
+	// Zero outside the worker.
+	QueuedAt time.Time `json:"-"`
+
 	// GuestLink marks an event whose email should carry a fresh guest link.
 	// The link is created when the email is sent, by ticket.Service's
 	// IssueGuestLink, so the raw token is never stored in the outbox (#164).

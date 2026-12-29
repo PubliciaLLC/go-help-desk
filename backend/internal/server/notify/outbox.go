@@ -123,8 +123,12 @@ type Worker struct {
 	// keeps its own time limits instead of honouring the context.
 	ChannelOverrun time.Duration
 	MaxAttempts    int // then the row is failed
-	Backoff        func(attempt int) time.Duration
-	KeepFailed     time.Duration // failed rows are deleted after this
+	// EmailAttempts is MaxAttempts for the email channel, whose relay can be
+	// down overnight. A webhook has Redeliver, and the links in verification
+	// mail are asked for by somebody who is waiting for them.
+	EmailAttempts int
+	Backoff       func(attempt int) time.Duration
+	KeepFailed    time.Duration // failed rows are deleted after this
 
 	wakeCh map[string]chan struct{} // one per channel
 }
@@ -152,6 +156,7 @@ func NewWorker(store notification.Outbox, channels map[string]notification.Dispa
 		SendTimeout:    time.Minute,
 		ChannelOverrun: 40 * time.Second,
 		MaxAttempts:    8,
+		EmailAttempts:  31, // about 24 hours: see defaultBackoff
 		Backoff:        defaultBackoff,
 		KeepFailed:     30 * 24 * time.Hour,
 		wakeCh:         wakeCh,
@@ -163,7 +168,7 @@ func NewWorker(store notification.Outbox, channels map[string]notification.Dispa
 const maxRetryAfter = time.Hour
 
 // defaultBackoff doubles from 30 seconds, capped at an hour: eight attempts
-// span a little over an hour, long enough to ride out a mail server restart.
+// span a little over an hour, 31 a little over a day.
 func defaultBackoff(attempt int) time.Duration {
 	d := 30 * time.Second
 	for i := 1; i < attempt && d < time.Hour; i++ {
@@ -276,6 +281,13 @@ func (w *Worker) runOnce(ctx context.Context, channel string) (int, error) {
 	return len(rows), nil
 }
 
+func (w *Worker) maxAttempts(channel string) int {
+	if channel == "email" {
+		return w.EmailAttempts
+	}
+	return w.MaxAttempts
+}
+
 func (w *Worker) deliver(ctx context.Context, row notification.OutboxRow) {
 	// Settling runs detached: a shutdown mid-batch must not leave a delivered
 	// row unsettled, which would send it again after the lease.
@@ -298,8 +310,9 @@ func (w *Worker) deliver(ctx context.Context, row notification.OutboxRow) {
 		return
 	}
 
+	ev.QueuedAt = row.QueuedAt
 	rowCtx := context.WithValue(settle, rowKey{}, row.ID)
-	rowCtx = context.WithValue(rowCtx, lastAttemptKey{}, row.Attempts >= w.MaxAttempts)
+	rowCtx = context.WithValue(rowCtx, lastAttemptKey{}, row.Attempts >= w.maxAttempts(row.Channel))
 	sendCtx, cancel := context.WithTimeout(rowCtx, w.SendTimeout)
 	err = w.channels[row.Channel].Dispatch(sendCtx, ev)
 	cancel()
@@ -314,8 +327,8 @@ func (w *Worker) deliver(ctx context.Context, row notification.OutboxRow) {
 	// either path (redaction is not idempotent; see TestWorker_RedactsTheRawErrorExactlyOnce).
 	//
 	// A permanent error (a template that will not render) gets no retries:
-	// the eighth attempt would fail exactly as the first did, an hour later.
-	if errors.Is(err, ErrPermanent) || row.Attempts >= w.MaxAttempts {
+	// a later attempt would fail exactly as the first did.
+	if errors.Is(err, ErrPermanent) || row.Attempts >= w.maxAttempts(row.Channel) {
 		w.fail(settle, row, err.Error())
 		return
 	}
