@@ -6,6 +6,7 @@ import { extractError } from '@/api/client'
 import { saveError, useIdempotencyKey } from '@/lib/idempotencyKey'
 import { useAuthStore } from '@/store/auth'
 import { AttachmentUpload, type UploadState } from '@/components/AttachmentUpload'
+import { uploadKey } from '@/lib/uploadKey'
 import { Button } from '@/components/ui/button'
 import { TextLimit } from '@/components/TextLimit'
 import { isOverLimit } from '@/lib/textLimit'
@@ -118,6 +119,9 @@ export function ReplyComposer({ ticketId, isStaffOrAdmin, copyCount = 0, canAtta
   const [files, setFiles] = useState<File[]>([])
   const [uploadStates, setUploadStates] = useState<Record<string, UploadState> | undefined>()
   const [error, setError] = useState('')
+  // Files the last save could not attach. They outlive the upload list, which
+  // clears itself: otherwise a refused file looks sent.
+  const [refused, setRefused] = useState<string[]>([])
   const [pickerOpen, setPickerOpen] = useState(false)
   const pickerContainerRef = useRef<HTMLDivElement>(null)
   const editorRef = useRef<MarkdownEditorHandle>(null)
@@ -141,6 +145,7 @@ export function ReplyComposer({ ticketId, isStaffOrAdmin, copyCount = 0, canAtta
       idem.renew()
       setBody('')
       setError('')
+      setRefused([])
       qc.invalidateQueries({ queryKey: ['replies', ticketId] })
       qc.invalidateQueries({ queryKey: ['statusHistory', ticketId] })
       qc.invalidateQueries({ queryKey: ['ticketAudit', ticketId] })
@@ -149,19 +154,21 @@ export function ReplyComposer({ ticketId, isStaffOrAdmin, copyCount = 0, canAtta
       // Upload any attached files to the ticket.
       if (files.length > 0) {
         const initial: Record<string, UploadState> = {}
-        for (const f of files) initial[f.name] = { status: 'pending' }
+        for (const [i, f] of files.entries()) initial[uploadKey(f, i)] = { status: 'pending' }
         setUploadStates(initial)
 
-        for (const f of files) {
-          setUploadStates((prev) => ({ ...prev!, [f.name]: { status: 'uploading' } }))
+        for (const [i, f] of files.entries()) {
+          const key = uploadKey(f, i)
+          setUploadStates((prev) => ({ ...prev!, [key]: { status: 'uploading' } }))
           try {
             await uploadAttachment(ticketId, f)
-            setUploadStates((prev) => ({ ...prev!, [f.name]: { status: 'done' } }))
+            setUploadStates((prev) => ({ ...prev!, [key]: { status: 'done' } }))
           } catch (err) {
             setUploadStates((prev) => ({
               ...prev!,
-              [f.name]: { status: 'error', error: extractError(err) },
+              [key]: { status: 'error', error: extractError(err) },
             }))
+            setRefused((prev) => [...prev, `${f.name} was not attached: ${extractError(err)}`])
           }
         }
 
@@ -297,6 +304,9 @@ export function ReplyComposer({ ticketId, isStaffOrAdmin, copyCount = 0, canAtta
         )}
 
         {error && <p role="alert" className="text-sm text-danger-fg">{error}</p>}
+        {!busy && refused.map((m, i) => (
+          <p key={i} role="alert" className="text-sm text-danger-fg wrap-anywhere">{m}</p>
+        ))}
 
         <Button
           onClick={() => mutation.mutate()}
