@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { requestConsent, approveConsent, denyConsent } from '@/api/connections'
 import { logout } from '@/api/auth'
-import { SIGN_OUT_UNCONFIRMED } from '@/lib/signOut'
 import { extractError, extractErrorCode, apiRefusal, isRefusedProof } from '@/api/client'
 import type {
   ConnectionScope,
@@ -359,7 +358,7 @@ export function ConnectPage() {
     try {
       await logout()
     } catch {
-      setProblem(SIGN_OUT_UNCONFIRMED)
+      setProblem('Sign-out could not be confirmed, so you may still be signed in here. Try again.')
       return
     }
     clearUser()

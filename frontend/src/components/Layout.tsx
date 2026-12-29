@@ -5,7 +5,6 @@ import { useQuery } from '@tanstack/react-query'
 import { getMe } from '@/api/auth'
 import { useAuthStore } from '@/store/auth'
 import { logout } from '@/api/auth'
-import { SIGN_OUT_UNCONFIRMED } from '@/lib/signOut'
 import { forgetReturnTo } from '@/lib/returnTo'
 import { useSiteBranding } from '@/hooks/useSiteBranding'
 import { InsecureConfigBanner } from '@/components/InsecureConfigBanner'
@@ -360,7 +359,9 @@ function SidebarContent({ user, adminNav, branding, onNavigate, onLogout, logout
           dense
         />
         {logoutFailed && (
-          <p role="alert" className="px-3 text-xs text-danger-fg">{SIGN_OUT_UNCONFIRMED}</p>
+          <p role="alert" className="px-3 text-xs text-danger-fg">
+            Sign-out could not be confirmed, so you may still be signed in here. Try again.
+          </p>
         )}
         {/* The appearance switch (#709) shares the Sign out row, so the sidebar
             is no taller. Sign out gives up the width the switch needs; if the two
@@ -430,7 +431,8 @@ export function Layout({ children }: LayoutProps) {
     try {
       await logout()
     } catch {
-      // The server may still hold the session, so do not look signed out.
+      // The server may still hold the session, so do not look signed out. "May":
+      // after a server error the cookie is expired but the row may remain.
       setLogoutFailed(true)
       return
     }
