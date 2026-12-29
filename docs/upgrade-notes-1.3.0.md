@@ -1573,6 +1573,10 @@ The help desk has a dark theme. Each person chooses **Light**, **Dark** or **Mat
 
 ## Changed behaviour
 
+### Ticket Mail Is Retried for About a Day
+
+Ticket mail that cannot be sent is now retried for about 24 hours instead of about one. After an outage of hours, the mail still inside its day arrives when the relay is back, and the email warning stays up while mail is waiting. Signup and password-reset mail and webhooks keep the hour.
+
 ### Settings Are Now Pages Under System (#674)
 
 The settings page is now eight pages in the sidebar under **System**, and Email Templates is no longer a separate page under Integrations: it is the **Templates** tab of **Email**. Nothing else moves. No setting, default, stored value or API changes, and there is no migration.

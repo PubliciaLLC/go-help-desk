@@ -706,3 +706,34 @@ func TestRequestGuestLink_ANULInEitherHalfQueuesNothing(t *testing.T) {
 		require.Len(t, h.dispatcher.events, 1)
 	})
 }
+
+// A mail is retried for up to a day, and each attempt makes a new link. It
+// removes only links that existed when it was queued: a newer mail's link,
+// perhaps already delivered, keeps working.
+func TestGuestLink_AnOlderMailsRetryLeavesANewerLink(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	tk, first := guestTicket(t, h)
+	cc := seedCCRow(h, tk.ID, "a@example.test")
+	for _, issue := range []func(notification.Event) (notification.Event, bool, error){
+		func(ev notification.Event) (notification.Event, bool, error) { return h.svc.IssueGuestLink(ctx, ev) },
+		func(ev notification.Event) (notification.Event, bool, error) { return h.svc.IssueCCLink(ctx, ev, cc) },
+	} {
+		older := notification.Event{TicketID: tk.ID, QueuedAt: time.Now()}
+		time.Sleep(time.Millisecond)
+		newer := notification.Event{TicketID: tk.ID, QueuedAt: time.Now()}
+		time.Sleep(time.Millisecond)
+
+		delivered, ok, err := issue(newer)
+		require.NoError(t, err)
+		require.True(t, ok)
+		_, ok, err = issue(older)
+		require.NoError(t, err)
+		require.True(t, ok)
+
+		_, err = h.svc.GuestLinkForToken(ctx, delivered.GuestToken)
+		require.NoError(t, err, "the older mail's retry killed the newer link")
+	}
+	_, err := h.svc.GuestLinkForToken(ctx, first)
+	require.ErrorIs(t, err, ticket.ErrGuestTokenNotFound, "a link older than the mail is still rotated away")
+}

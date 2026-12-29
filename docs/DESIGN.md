@@ -1094,7 +1094,7 @@ they attempt answers `403` (owner default, R0 Q1).
   internal flag on files is a separate feature (it changes the data model and the
   upload interface) and is not in 1.3.0. The upgrade notes say so.
 - **Rotation is per principal (R0 M5).** Mailing the guest a new link revokes
-  only the guest's tokens (`cc_id IS NULL`); mailing a CC a link revokes only that
+  (of the links made before that mail was queued) only the guest's tokens (`cc_id IS NULL`); mailing a CC a link revokes only that
   CC's tokens. A CC's link is issued for its own row, under the ticket's row lock
   (`IssueCCLink`), and a CC row that is linked to an account gets no token (N1).
   A revoked token resolves to nothing.
@@ -3860,7 +3860,7 @@ Every rate limit counts in the database, in one table, `rate_limit_counters` (mi
 - **One statement counts.** `TakeRateLimit` is a single `INSERT ... ON CONFLICT DO UPDATE ... RETURNING`: the row lock serialises two attempts at once, so each is given its own count and both cannot be told they were the last one under the limit. There is no read followed by a write. Pinned by `TestConcurrentAttemptsCannotBothPassTheLimit` (four stores and a hundred goroutines against one key, exactly the budget gets through).
 - **A window per key.** A key's window opens at its first attempt, is not stretched by use, and ends `window_end` later. There is no table-wide reset. `Retry-After` on a `429` is `window_end - now` for the key that was refused, in whole seconds rounded up, at least 1 and at most the window's length. Before this, one window was shared by every key and cleared all at once, so a key first used late in it was reset early and `Retry-After` described the limiter, not the caller. A key that is over its budget keeps counting, so a client that ignores the `429` still reads as over; it does not extend the window.
 - **The clock is the server's.** `now` is passed in by the Go side, not read by the database, so tests can move a limiter's clock without sleeping. Replicas whose clocks differ by a few seconds disagree by a few seconds about when a window ends; none of these limits is sensitive to that. Windows are fixed, not sliding: a full budget just before the end can be followed by another just after.
-- **Once per queued row.** The guest resend and the forgot-password mail are charged in the outbox worker, which may run one row several times. `Limiter.AllowOnce` charges the row once and writes a marker (a key of its own, kept 24 hours) only after the count came back allowed. A retry skips the charge only if that marker exists; "this is attempt 2" is not evidence, because the first attempt may have failed before the budget or its count may have failed to write. An unmarked retry is counted and, if the budget is spent, dropped without sending and without rotating the guest's link. If the marker cannot be written the call errors and the retry counts again: a row can be charged twice, never let through uncounted. Pinned by `TestAllowOnce` and the `ARetry...` server tests.
+- **Once per queued row.** The guest resend and the forgot-password mail are charged in the outbox worker, which may run one row several times. `Limiter.AllowOnce` charges the row once and writes a marker (a key of its own, kept seven days, longer than a row is retried) only after the count came back allowed. A retry skips the charge only if that marker exists; "this is attempt 2" is not evidence, because the first attempt may have failed before the budget or its count may have failed to write. An unmarked retry is counted and, if the budget is spent, dropped without sending and without rotating the guest's link. If the marker cannot be written the call errors and the retry counts again: a row can be charged twice, never let through uncounted. Pinned by `TestAllowOnce` and the `ARetry...` server tests.
 - **Refund.** A caller that spends before the work and finds the work did not happen (a guest upload refused before the scan) gives the unit back with `RefundRateLimit`, which applies only inside the window the unit was counted in and never takes a count below zero.
 - **Fails closed.** A counter that cannot be read or written is an error and never an allow: the route answers `500` and nothing is filed or mailed (`TestRateLimits_FailClosedWhenTheCounterCannotBeUsed`). The forgot-password send returns the error so the worker retries it. The sign-in tarpit is the one exception: it only delays, so a count that cannot be read there is logged and the delay skipped, because refusing would keep somebody out of their own account over a database fault, and the wrong guess that follows has to be counted and so refuses anyway.
 - **Bounded.** A key used again after its window ended is replaced in place, and rows whose window has ended are deleted every five minutes by the sweep in `cmd/server/main.go` (`DeleteExpired`, in batches of 5,000 so a large backlog is many short statements; `window_end` is indexed). The table therefore holds about one row per key used in the last window. Some keys are chosen by the caller (an email address typed into the sign-in form, a source address), so a burst of made-up keys is a burst of rows, gone at the first sweep after their minute ends (`TestSweepDeletesExpiredRowsAndOnlyThose`, `TestAnExpiredWindowIsReplacedNotAdded`).
@@ -5218,7 +5218,11 @@ inside the transaction of the change (#164). Notifications are queued in an
 outbox (below), and the outbox must never hold a working credential: the token
 table keeps only hashes. So the change marks its event for a guest link, and
 the send re-reads the ticket and rotates. The previous link therefore dies at
-the send rather than the commit, normally seconds later. A ticket that has
+the send rather than the commit, normally seconds later. A send removes only
+the links that existed when its mail was queued: a mail is retried for up to a
+day, and an older one must not end a link a newer mail delivered. So after a
+failed attempt, or with mail backed up, more than one link can work until the
+next mail. A ticket that has
 **closed since** is still sent its mail (#349 replaced #346's skip), with a link
 **added** beside the existing ones rather than a rotation; see below.
 
@@ -11747,7 +11751,10 @@ on the existing webhook feature instead of as plugins.
   channel's own SMTP limits allow — so rows are not reclaimed while still
   waiting their turn), sends, and deletes
   on success. A failed send is retried after 30 seconds, doubling to at most an
-  hour, eight attempts in all; then the row is marked failed, logged, and
+  hour: 31 attempts for the `email` channel (about 24 hours, so ticket mail
+  outlasts a relay that is down overnight), eight for webhooks (which have
+  Redeliver) and for signup and password-reset mail (which somebody is waiting
+  for and can ask for again); then the row is marked failed, logged, and
   deleted after thirty days. One row per channel means a failing channel is
   retried alone and the others are not sent twice; a channel that cannot carry an
   event type (webhooks never receive `guest.link_resent`) gets no row. A send
@@ -11995,9 +12002,10 @@ What happens to a change, step by step:
      `StillEntitled` at send time. `GuestLinkDispatcher` issues the guest token
      at send time.
 5. **Settling.** A successful send deletes the row. A failure is retried after
-   30 seconds, doubling to at most an hour, eight attempts in all. A permanent
+   30 seconds, doubling to at most an hour: 31 attempts for `email` (about 24
+   hours), eight for `webhook` and `verification`. A permanent
    error (a template that will not render, or a mailbox the relay says does not
-   exist), or the eighth failure, marks the row failed. Failed rows are kept for
+   exist), or the last failure, marks the row failed. Failed rows are kept for
    30 days.
 
 **How does a reader know it has not already handled a row?** The readers do not

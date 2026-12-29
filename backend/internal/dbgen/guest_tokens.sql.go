@@ -62,11 +62,17 @@ func (q *Queries) CreateGuestAccessToken(ctx context.Context, arg CreateGuestAcc
 
 const deleteCCGuestAccessTokens = `-- name: DeleteCCGuestAccessTokens :exec
 DELETE FROM guest_access_tokens WHERE cc_id = $1
+  AND ($2::timestamptz IS NULL OR created_at <= $2)
 `
 
+type DeleteCCGuestAccessTokensParams struct {
+	CcID   uuid.NullUUID `json:"cc_id"`
+	Before sql.NullTime  `json:"before"`
+}
+
 // Rotation of ONE CC's link. Other CCs and the guest keep theirs.
-func (q *Queries) DeleteCCGuestAccessTokens(ctx context.Context, ccID uuid.NullUUID) error {
-	_, err := q.db.ExecContext(ctx, deleteCCGuestAccessTokens, ccID)
+func (q *Queries) DeleteCCGuestAccessTokens(ctx context.Context, arg DeleteCCGuestAccessTokensParams) error {
+	_, err := q.db.ExecContext(ctx, deleteCCGuestAccessTokens, arg.CcID, arg.Before)
 	return err
 }
 
@@ -105,7 +111,13 @@ func (q *Queries) DeleteExpiredGuestAccessTokens(ctx context.Context, batchSize 
 
 const deleteGuestAccessTokensForTicket = `-- name: DeleteGuestAccessTokensForTicket :exec
 DELETE FROM guest_access_tokens WHERE ticket_id = $1 AND cc_id IS NULL
+  AND ($2::timestamptz IS NULL OR created_at <= $2)
 `
+
+type DeleteGuestAccessTokensForTicketParams struct {
+	TicketID uuid.UUID    `json:"ticket_id"`
+	Before   sql.NullTime `json:"before"`
+}
 
 // Rotation of the GUEST's link: remove the guest's tokens on the ticket, then
 // insert a replacement in the same transaction. The cc_id IS NULL term keeps
@@ -115,8 +127,10 @@ DELETE FROM guest_access_tokens WHERE ticket_id = $1 AND cc_id IS NULL
 // Second caller (#857): a change of requester away from a guest address revokes
 // the old guest's links whatever the status, so a Closed ticket's guest links
 // are removed there too. The CC links stay.
-func (q *Queries) DeleteGuestAccessTokensForTicket(ctx context.Context, ticketID uuid.UUID) error {
-	_, err := q.db.ExecContext(ctx, deleteGuestAccessTokensForTicket, ticketID)
+// before, when set, spares links made after it: a mail retried for a day must
+// not remove a newer mail's link.
+func (q *Queries) DeleteGuestAccessTokensForTicket(ctx context.Context, arg DeleteGuestAccessTokensForTicketParams) error {
+	_, err := q.db.ExecContext(ctx, deleteGuestAccessTokensForTicket, arg.TicketID, arg.Before)
 	return err
 }
 

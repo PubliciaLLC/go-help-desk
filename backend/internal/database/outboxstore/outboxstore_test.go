@@ -123,6 +123,7 @@ func TestClaim_TakesOnlyItsOwnChannel(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.Equal(t, mail, rows[0].ID)
+	require.False(t, rows[0].QueuedAt.IsZero(), "the claim did not say when the row was queued")
 
 	rows, err = s.Claim(ctx, "webhook", 10, time.Minute)
 	require.NoError(t, err)
