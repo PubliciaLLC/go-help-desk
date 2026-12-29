@@ -75,8 +75,8 @@ func TestRun_StartsEveryBackgroundJob(t *testing.T) {
 				}
 				return false
 			case *ast.CallExpr:
-				if nameOf(x.Fun) == "time.NewTicker" {
-					s.every = nameOf(x.Args[0])
+				if nameOf(x.Fun) == "tick" {
+					s.every = nameOf(x.Args[1])
 				}
 			}
 			if e, ok := n.(ast.Expr); ok {
