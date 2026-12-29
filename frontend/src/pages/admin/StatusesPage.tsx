@@ -4,6 +4,7 @@ import { listStatuses, createStatus, updateStatus, deleteStatus } from '@/api/ad
 import type { Status } from '@/api/types'
 import { extractError } from '@/api/client'
 import { Layout } from '@/components/Layout'
+import { QueryError } from '@/components/QueryError'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Input } from '@/components/ui/input'
@@ -15,27 +16,53 @@ const DEFAULT_COLOR = '#6b7280' // theme-ok: stored status data, not styling
 
 export function StatusesPage() {
   const qc = useQueryClient()
-  const [addingStatus, setAddingStatus] = useState(false)
+  const [formOpen, setFormOpen] = useState(false)
+  // The row the form edits; null while it creates one.
+  const [editing, setEditing] = useState<Status | null>(null)
   const [pendingDelete, setPendingDelete] = useState<Status | null>(null)
   const [name, setName] = useState('')
   const [color, setColor] = useState(DEFAULT_COLOR)
   const [sortOrder, setSortOrder] = useState(10)
   const [formError, setFormError] = useState('')
 
-  const { data: statuses = [], isLoading } = useQuery({
-    queryKey: ['admin', 'statuses'],
+  const query = useQuery({
+    queryKey: ['statuses'],
     queryFn: listStatuses,
   })
+  const { data: statuses = [], isLoading } = query
 
-  const createMutation = useMutation({
-    mutationFn: () => createStatus({ name: name.trim(), color, sort_order: sortOrder }),
+  function openForm(status: Status | null) {
+    setEditing(status)
+    setName(status?.name ?? '')
+    setColor(status?.color || DEFAULT_COLOR)
+    setSortOrder(status?.sort_order ?? 10)
+    setFormError('')
+    setFormOpen(true)
+  }
+
+  function closeForm() {
+    setFormOpen(false)
+    setFormError('')
+  }
+
+  function refresh() {
+    qc.invalidateQueries({ queryKey: ['statuses'] })
+    // Deactivating or renaming the reopen target raises a server notice.
+    qc.invalidateQueries({ queryKey: ['security-warnings'] })
+  }
+
+  const isSystem = editing?.kind === 'system'
+  const canSave = isSystem || name.trim() !== ''
+
+  const saveMutation = useMutation({
+    mutationFn: () => {
+      if (!editing) return createStatus({ name: name.trim(), color, sort_order: sortOrder })
+      // The server refuses a system status's name, so it is not sent.
+      return updateStatus(editing.id, { ...(isSystem ? {} : { name: name.trim() }), color, sort_order: sortOrder })
+    },
     onSuccess: () => {
-      setName('')
-      setColor(DEFAULT_COLOR)
-      setSortOrder(10)
-      setAddingStatus(false)
-      setFormError('')
-      qc.invalidateQueries({ queryKey: ['admin', 'statuses'] })
+      closeForm()
+      refresh()
     },
     onError: (err) => setFormError(extractError(err)),
   })
@@ -44,22 +71,24 @@ export function StatusesPage() {
     mutationFn: (id: string) => updateStatus(id, { active: false }),
     onSuccess: () => {
       setFormError('')
-      qc.invalidateQueries({ queryKey: ['admin', 'statuses'] })
+      refresh()
     },
+    onError: (err) => setFormError(extractError(err)),
   })
 
   const reactivateMutation = useMutation({
     mutationFn: (id: string) => updateStatus(id, { active: true }),
     onSuccess: () => {
       setFormError('')
-      qc.invalidateQueries({ queryKey: ['admin', 'statuses'] })
+      refresh()
     },
+    onError: (err) => setFormError(extractError(err)),
   })
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deleteStatus(id),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['admin', 'statuses'] })
+      qc.invalidateQueries({ queryKey: ['statuses'] })
       setPendingDelete(null)
       setFormError('')
     },
@@ -81,33 +110,44 @@ export function StatusesPage() {
               Add custom intermediate statuses for your workflow. The three system statuses — New, Resolved, and Closed — have fixed lifecycle rules and cannot be renamed, removed, or deactivated.
             </p>
           </div>
-          <Button onClick={() => { setFormError(''); setAddingStatus(true) }} className="shrink-0 sm:ml-6">
+          <Button onClick={() => openForm(null)} className="shrink-0 sm:ml-6">
             <PlusIcon className="mr-2 h-4 w-4" />
             New Status
           </Button>
         </div>
 
-        {addingStatus && (
+        {formOpen && (
           <div className="rounded-lg border bg-card p-4">
-            <p className="mb-3 text-sm font-medium text-fg-soft">New status</p>
+            <p className="mb-3 text-sm font-medium text-fg-soft">{editing ? 'Edit status' : 'New status'}</p>
             <div className="flex items-end gap-3">
               <div className="flex-1 space-y-1">
-                <label className="text-xs font-medium text-fg-faint uppercase tracking-wide">Name</label>
-                <Input
-                  autoFocus
-                  placeholder="e.g. In Progress"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && name.trim()) createMutation.mutate()
-                    if (e.key === 'Escape') { setAddingStatus(false); setName(''); setFormError('') }
-                  }}
-                />
+                {isSystem ? (
+                  <>
+                    <span className="block text-xs font-medium text-fg-faint uppercase tracking-wide">Name</span>
+                    <p className="flex h-9 items-center text-sm text-fg">{editing?.name}</p>
+                  </>
+                ) : (
+                  <>
+                    <label htmlFor="status-name" className="text-xs font-medium text-fg-faint uppercase tracking-wide">Name</label>
+                    <Input
+                      id="status-name"
+                      autoFocus
+                      placeholder="e.g. In Progress"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && canSave) saveMutation.mutate()
+                        if (e.key === 'Escape') closeForm()
+                      }}
+                    />
+                  </>
+                )}
               </div>
               <div className="space-y-1">
-                <label className="text-xs font-medium text-fg-faint uppercase tracking-wide">Color</label>
+                <label htmlFor="status-color" className="text-xs font-medium text-fg-faint uppercase tracking-wide">Color</label>
                 <div className="flex items-center gap-2 h-9">
                   <input
+                    id="status-color"
                     type="color"
                     value={color}
                     onChange={(e) => setColor(e.target.value)}
@@ -117,8 +157,9 @@ export function StatusesPage() {
                 </div>
               </div>
               <div className="w-28 space-y-1">
-                <label className="text-xs font-medium text-fg-faint uppercase tracking-wide">Sort order</label>
+                <label htmlFor="status-sort-order" className="text-xs font-medium text-fg-faint uppercase tracking-wide">Sort order</label>
                 <Input
+                  id="status-sort-order"
                   type="number"
                   value={sortOrder}
                   onChange={(e) => setSortOrder(Number(e.target.value))}
@@ -126,23 +167,33 @@ export function StatusesPage() {
               </div>
               <div className="flex gap-2">
                 <Button
-                  onClick={() => createMutation.mutate()}
-                  disabled={!name.trim() || createMutation.isPending}
+                  onClick={() => saveMutation.mutate()}
+                  disabled={!canSave || saveMutation.isPending}
                 >
-                  {createMutation.isPending ? 'Adding…' : 'Add'}
+                  {editing
+                    ? saveMutation.isPending ? 'Saving…' : 'Save'
+                    : saveMutation.isPending ? 'Adding…' : 'Add'}
                 </Button>
-                <Button variant="outline" onClick={() => { setAddingStatus(false); setName(''); setFormError('') }}>
+                <Button variant="outline" onClick={closeForm}>
                   Cancel
                 </Button>
               </div>
             </div>
+            {/* The reopen setting stores the name, so a rename leaves it pointing at nothing. */}
+            {editing && !isSystem && (
+              <p className="mt-2 text-xs text-fg-faint">
+                If this is the reopen target status, choose it again under System, General, Ticket lifecycle after renaming it.
+              </p>
+            )}
             {formError && <p role="alert" className="mt-2 text-sm text-danger-fg">{formError}</p>}
           </div>
         )}
 
+        <QueryError query={query} what="statuses" />
+
         {isLoading ? (
           <div className="flex justify-center py-12"><Spinner /></div>
-        ) : (
+        ) : query.isError && query.data === undefined ? null : (
           <div className="overflow-x-auto rounded-lg border bg-card">
             <table className="w-full text-sm">
               <thead className="bg-subtle text-xs uppercase tracking-wide text-fg-faint">
@@ -181,8 +232,11 @@ export function StatusesPage() {
                     <td className="px-4 py-3 text-fg-faint">{s.ticket_count}</td>
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end gap-2">
+                        <Button size="sm" variant="outline" onClick={() => openForm(s)}>
+                          Edit
+                        </Button>
                         {s.kind === 'system' ? (
-                          <span title="System status — cannot be modified" className="flex justify-end">
+                          <span title="System status: the name and the active switch are fixed" className="flex justify-end">
                             <LockIcon className="h-3.5 w-3.5 text-fg-faint" />
                           </span>
                         ) : s.active ? (
@@ -223,7 +277,7 @@ export function StatusesPage() {
                     </td>
                   </tr>
                 ))}
-                {sorted.length === 0 && (
+                {sorted.length === 0 && !query.isError && (
                   <tr>
                     <td colSpan={6} className="px-4 py-10 text-center text-sm text-fg-faint">
                       No statuses configured.
@@ -234,9 +288,9 @@ export function StatusesPage() {
             </table>
           </div>
         )}
-        {/* Not nested under addingStatus above: this also carries delete
+        {/* Not nested under formOpen above: this also carries delete
             refusals (409 status_in_use, #275) surfaced outside that form. */}
-        {formError && !addingStatus && <p className="text-sm text-danger-fg">{formError}</p>}
+        {formError && !formOpen && <p role="alert" className="text-sm text-danger-fg">{formError}</p>}
       </div>
       <ConfirmDialog
         open={pendingDelete !== null}
