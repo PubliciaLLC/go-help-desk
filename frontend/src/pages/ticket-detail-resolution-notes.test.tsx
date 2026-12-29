@@ -139,4 +139,17 @@ describe('writing resolution notes', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(mark.disabled).toBe(false)
   })
+
+  it('keeps typed notes when its toggle is clicked again', async () => {
+    serve('staff', 'st-new')
+    renderWithQuery(<TicketDetailPage />)
+    const toggle = await screen.findByRole('button', { name: 'Resolve with notes' })
+    await userEvent.click(toggle)
+    await userEvent.click(toggle) // empty: shuts
+    expect(screen.queryByLabelText('Resolution notes')).toBeNull()
+    await userEvent.click(toggle)
+    await userEvent.type(screen.getByLabelText('Resolution notes'), 'Replaced the fuser.')
+    await userEvent.click(toggle)
+    expect((screen.getByLabelText('Resolution notes') as HTMLTextAreaElement).value).toBe('Replaced the fuser.')
+  })
 })

@@ -556,7 +556,8 @@ function TicketDetail({ id }: { id: string }) {
                   variant="outline"
                   size="sm"
                   aria-expanded={resolveNotes !== null}
-                  onClick={() => setResolveNotes((n) => (n === null ? '' : null))}
+                  // Shuts only an empty form; typed text is discarded by Cancel alone.
+                  onClick={() => setResolveNotes((n) => (n === null ? '' : n.trim() ? n : null))}
                   disabled={resolveMutation.isPending}
                 >
                   Resolve with notes
