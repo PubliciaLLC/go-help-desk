@@ -147,9 +147,9 @@ The constants and types that callers and rebuilders need from the store packages
 
 > [!question] No test pins this. The branch is in `runOnce` (`queued && r.wake != nil`). (src: backend/internal/database/txrunner/txrunner.go#Runner.runOnce)
 
-2. The reply-search index preparation: `run` starts it in a goroutine (`go replyindex.New(...).Run(...)`), so start-up does not wait for it. No test pins this. (src: backend/cmd/server/main.go#run)
+2. The reply-search index preparation: `run` starts it in a goroutine (`go replyindex.New(...).Run(...)`), so start-up does not wait for it. (src: backend/cmd/server/main.go#run) (`TestRun_StartsEveryBackgroundJob`)
 
-> [!question] No test pins this. Whether the server serves requests before the index exists is not traced in this note. (src: backend/cmd/server/main.go#run)
+> [!question] Whether the server serves requests before the index exists is not traced in this note. (src: backend/cmd/server/main.go#run)
 
 ## Flows
 

@@ -65,7 +65,9 @@ Lifetimes:
 - The session payload is stored in the `sessions` table. DESIGN treats a reader of that table as able to act as any signed-in user, which is why it counts session rows as more sensitive than the stored JWT signing key. (spec: DESIGN.md, section "Authentication Methods") The session id in the cookie is signed, and the row is keyed by that id. (src: backend/internal/database/sessionstore/sessionstore.go#Store.Save)
 - Any replica that reads the database loads the same session, because the session state is the row and not the process.
 
-> [!question] No test in this note's test list pins the 7-day lifetime or the 10-minute pre-login lifetime. The values are cited from `cmd/server/main.go` and `domain/auth/session.go`, and no test reads them back.
+`TestRun_StartEffects` reads the 7-day lifetime back from the cookie and the stored session.
+
+> [!question] No test in this note's test list pins the 10-minute pre-login lifetime. The value is cited from `domain/auth/session.go`, and no test reads it back.
 
 ## Since then
 
