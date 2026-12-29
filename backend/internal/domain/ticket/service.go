@@ -1173,8 +1173,6 @@ func (s *Service) filedForAddress(ctx context.Context, in CreateInput) string {
 	return email
 }
 
-// UpdateStatus changes the ticket status after verifying the actor has
-// permission to make that transition.
 // applyStatusTimestamps keeps resolved_at, closed_at and the SLA pause fields
 // consistent with the status a ticket is being moved to.
 //
@@ -1243,6 +1241,8 @@ func resolutionInstant(t Ticket, now time.Time) time.Time {
 	return now
 }
 
+// UpdateStatus changes the ticket status after verifying the actor has
+// permission to make that transition.
 func (s *Service) UpdateStatus(ctx context.Context, ticketID, newStatusID uuid.UUID, actor Actor) (Ticket, error) {
 	newStatus, err := s.statusFor(ctx, newStatusID, actor)
 	if err != nil {

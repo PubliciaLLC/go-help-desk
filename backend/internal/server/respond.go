@@ -97,9 +97,9 @@ func decodeJSONOr(w http.ResponseWriter, r *http.Request, dst any, typeMsg strin
 }
 
 // decodeOptionalJSON is decodeJSON for the routes where no body means {}:
-// PATCH /tickets/{id}, POST /tickets/{id}/resolve, POST /guest/resend and
-// POST /me/sessions/revoke (its "Also disconnect connected apps" box), and
-// only those four. An empty body (or white space alone, whatever its
+// PATCH /tickets/{id}, POST /tickets/{id}/resolve, POST /guest/resend,
+// POST /me/sessions/revoke (its "Also disconnect connected apps" box) and
+// POST /me/sessions/end-unverified. An empty body (or white space alone, whatever its
 // Content-Type) returns true and leaves dst untouched; a body is held to every
 // rule above.
 func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
@@ -278,10 +278,6 @@ func handleError(w http.ResponseWriter, err error) {
 		Error(w, http.StatusConflict, "ticket_not_closed", "this applies only to a closed ticket")
 		return
 	}
-	// Not a permission problem: the caller may well own this ticket. The
-	// ticket is in a state that does not accept the change, which is what
-	// 409 is for. It fell through to 500 for the same reason ErrForbidden
-	// did.
 	// A requester's second follow-up of one closed ticket (#349). 409: the
 	// ticket's state, and they already know about the first.
 	if errors.Is(err, ticket.ErrFollowUpExists) {
@@ -303,6 +299,10 @@ func handleError(w http.ResponseWriter, err error) {
 		Error(w, http.StatusConflict, "ticket_closed", reopenRefused.Error())
 		return
 	}
+	// Not a permission problem: the caller may well own this ticket. The
+	// ticket is in a state that does not accept the change, which is what
+	// 409 is for. It fell through to 500 for the same reason ErrForbidden
+	// did.
 	if errors.Is(err, ticket.ErrClosed) {
 		Error(w, http.StatusConflict, "ticket_closed", "this ticket is closed")
 		return

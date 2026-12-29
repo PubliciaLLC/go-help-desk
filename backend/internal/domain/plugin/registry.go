@@ -40,7 +40,7 @@ func (r *registry) Register(manifest Manifest, handler Handler) error {
 }
 
 // Dispatch calls every enabled plugin subscribed to the event type.
-// Plugin errors are logged but do not abort remaining dispatches.
+// Plugin errors are discarded and do not abort remaining dispatches.
 func (r *registry) Dispatch(ctx context.Context, event notification.Event) error {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

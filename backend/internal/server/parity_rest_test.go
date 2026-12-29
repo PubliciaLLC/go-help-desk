@@ -1012,7 +1012,7 @@ func TestParityBodies_StrictJSON(t *testing.T) {
 }
 
 // parityOptionalBody is the routes whose body is optional (decodeOptionalJSON,
-// respond.go: "and only those three").
+// respond.go).
 var parityOptionalBody = map[string]bool{
 	"PATCH /api/v1/tickets/{id}":        true,
 	"POST /api/v1/tickets/{id}/resolve": true,

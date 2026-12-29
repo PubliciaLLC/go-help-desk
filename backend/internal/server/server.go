@@ -273,8 +273,8 @@ type Server struct {
 	// submitted email and the transport address respectively.
 	//
 	// TOTP attempts are NOT limited here: they are counted on the user row
-	// (user.ClaimMFAAttempt), a lock of its own with an escalating time, where
-	// this is a count in a one-minute window.
+	// (user.ClaimMFAAttempt), a fixed lock of its own, where this is a
+	// count in a one-minute window.
 	//
 	// Like every limiter below, it counts in the database (ratelimit.Store), so
 	// a restart does not clear it and N replicas share one budget (#621).
@@ -716,8 +716,6 @@ func New(
 	tickets.SetCopyLevels(func(ctx context.Context, who catalogue.Who) catalogue.Levels {
 		return catalogue.VisibleLevels(ctx, adminSvc, who)
 	})
-	// Same reasoning: REST and MCP both ask the ticket service who a reply is
-	// mailed to (#442), and it needs the user lookup the server already holds.
 	// A follow-up carries its original's custom field values (#625 item 8). Run by
 	// the ticket service after the follow-up commits, from every door (REST, guest
 	// link, MCP), so it is wired once, here. The ticket is already committed, so a
