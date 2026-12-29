@@ -253,32 +253,42 @@ func (s *Service) OIDCConfigured(ctx context.Context) bool {
 		cfg.ClientSecret != ""
 }
 
-// SetOIDCConfig persists OIDC provider configuration.
+// SetOIDCConfig persists OIDC provider configuration, all five keys or none.
 func (s *Service) SetOIDCConfig(
 	ctx context.Context,
 	cfg auth.OIDCConfig,
 ) error {
-
-	if err := s.SetBool(ctx, KeyOIDCEnabled, cfg.Enabled); err != nil {
-		return fmt.Errorf("saving oidc_enabled: %w", err)
+	enabled := []byte(strconv.FormatBool(cfg.Enabled))
+	issuer, _ := json.Marshal(cfg.IssuerURL)
+	clientID, _ := json.Marshal(cfg.ClientID)
+	secret, _ := json.Marshal(cfg.ClientSecret)
+	redirect, _ := json.Marshal(cfg.RedirectURL)
+	if err := s.store.SetMany(ctx, map[string][]byte{
+		KeyOIDCEnabled:      enabled,
+		KeyOIDCIssuerURL:    issuer,
+		KeyOIDCClientID:     clientID,
+		KeyOIDCClientSecret: secret,
+		KeyOIDCRedirectURL:  redirect,
+	}); err != nil {
+		return fmt.Errorf("saving the OIDC settings: %w", err)
 	}
+	return nil
+}
 
-	if err := s.SetString(ctx, KeyOIDCIssuerURL, cfg.IssuerURL); err != nil {
-		return fmt.Errorf("saving oidc_issuer_url: %w", err)
+// SaveSAMLSettings persists the four SAML fields of PUT /admin/saml, all or none.
+func (s *Service) SaveSAMLSettings(ctx context.Context, metadataURL, metadataXML, certPEM, keyPEM string) error {
+	u, _ := json.Marshal(metadataURL)
+	x, _ := json.Marshal(metadataXML)
+	c, _ := json.Marshal(certPEM)
+	k, _ := json.Marshal(keyPEM)
+	if err := s.store.SetMany(ctx, map[string][]byte{
+		KeySAMLMetadataURL: u,
+		KeySAMLMetadataXML: x,
+		KeySAMLCertPEM:     c,
+		KeySAMLKeyPEM:      k,
+	}); err != nil {
+		return fmt.Errorf("saving the SAML settings: %w", err)
 	}
-
-	if err := s.SetString(ctx, KeyOIDCClientID, cfg.ClientID); err != nil {
-		return fmt.Errorf("saving oidc_client_id: %w", err)
-	}
-
-	if err := s.SetString(ctx, KeyOIDCClientSecret, cfg.ClientSecret); err != nil {
-		return fmt.Errorf("saving oidc_client_secret: %w", err)
-	}
-
-	if err := s.SetString(ctx, KeyOIDCRedirectURL, cfg.RedirectURL); err != nil {
-		return fmt.Errorf("saving oidc_redirect_url: %w", err)
-	}
-
 	return nil
 }
 
@@ -1223,6 +1233,15 @@ func (s *Service) GetRaw(ctx context.Context, key string) ([]byte, error) {
 // SetRaw persists a raw JSON value for the given key.
 func (s *Service) SetRaw(ctx context.Context, key string, value []byte) error {
 	return s.store.Set(ctx, key, value)
+}
+
+// SetRawMany persists raw JSON values for several keys, all or none.
+func (s *Service) SetRawMany(ctx context.Context, values map[string]json.RawMessage) error {
+	out := make(map[string][]byte, len(values))
+	for k, v := range values {
+		out[k] = v
+	}
+	return s.store.SetMany(ctx, out)
 }
 
 // AutoAssignGroupID returns the configured auto-assign group, or nil if not set.

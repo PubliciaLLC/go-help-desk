@@ -9,6 +9,7 @@ set -euo pipefail
 image="$1"      # e.g. ghcr.io/publiciallc/go-help-desk
 ref_type="$2"   # branch | tag
 ref_name="$3"   # v1.3.0 | v1.3.0-beta | the branch name
+all_tags="${4-}" # for a tag: every tag of the repository, one per line
 
 if [ "$ref_type" = "branch" ]; then
   # A moving build for testers. Unversioned on purpose: it is overwritten by
@@ -62,6 +63,17 @@ refuse() {
   exit 1
 }
 
+# newest [X.Y]: is $version the highest release, of that line or of all lines?
+# A tag list that is missing or lacks this version answers no, so a mistake here
+# leaves a moving tag where it is instead of moving it back.
+newest() {
+  local top
+  top="$(printf '%s\n' "$all_tags" | sed 's/^v//' \
+    | awk -v line="${1-}" '/^[0-9]+\.[0-9]+\.[0-9]+$/ && (line == "" || index($0, line ".") == 1)' \
+    | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)"
+  [ "$top" = "$version" ]
+}
+
 case "$version" in
   *-*)
     # A prerelease publishes under its own exact name and NOTHING else: no
@@ -76,7 +88,11 @@ case "$version" in
     # the major.minor from inside the metadata suffix.
     printf '%s' "$version" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' || refuse
     echo "${image}:${version}"
-    echo "${image}:${version%.*}"
-    echo "${image}:latest"
+    # A moving tag only moves forward. v1.3.1 cut after v1.4.0, or a re-run of an
+    # old release, must not take :latest back: an older build refuses to start on
+    # a newer schema.
+    minor="${version%.*}"
+    if newest "$minor"; then echo "${image}:${minor}"; fi
+    if newest; then echo "${image}:latest"; fi
     ;;
 esac

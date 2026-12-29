@@ -25,9 +25,19 @@ check() {
 }
 
 check "a release tag publishes version, major.minor and latest" \
-  "${image}:1.3.0 ${image}:1.3 ${image}:latest" "$image" tag v1.3.0
+  "${image}:1.3.0 ${image}:1.3 ${image}:latest" "$image" tag v1.3.0 $'v1.2.0\nv1.3.0-beta\nv1.3.0'
 check "a patch release moves major.minor and latest" \
-  "${image}:1.2.4 ${image}:1.2 ${image}:latest" "$image" tag v1.2.4
+  "${image}:1.2.4 ${image}:1.2 ${image}:latest" "$image" tag v1.2.4 $'v1.2.3\nv1.2.4'
+check "a patch to an older line moves its own major.minor, not latest" \
+  "${image}:1.3.1 ${image}:1.3" "$image" tag v1.3.1 $'v1.3.0\nv1.3.1\nv1.4.0'
+check "a re-run of an old release moves nothing" \
+  "${image}:1.3.0" "$image" tag v1.3.0 $'v1.3.0\nv1.3.1'
+check "versions compare as numbers" \
+  "${image}:1.10.0 ${image}:1.10 ${image}:latest" "$image" tag v1.10.0 $'v1.9.0\nv1.10.0'
+check "a newer prerelease does not hold latest back" \
+  "${image}:1.3.1 ${image}:1.3 ${image}:latest" "$image" tag v1.3.1 $'v1.3.1\nv1.4.0-rc.1'
+check "without the tag list nothing moves" \
+  "${image}:1.3.0" "$image" tag v1.3.0
 check "a beta publishes its own name and nothing else" \
   "${image}:1.3.0-beta" "$image" tag v1.3.0-beta
 check "a release candidate likewise" \
