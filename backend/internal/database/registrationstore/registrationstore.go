@@ -76,6 +76,15 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
 	return s.q.DeletePendingRegistration(ctx, id)
 }
 
+// DeleteExpired removes the rows whose link ran out over a week ago.
+func (s *Store) DeleteExpired(ctx context.Context) (int64, error) {
+	n, err := s.q.DeleteExpiredPendingRegistrations(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("deleting expired pending registrations: %w", err)
+	}
+	return n, nil
+}
+
 func fromRow(r dbgen.PendingRegistration) registration.PendingRegistration {
 	pr := registration.PendingRegistration{
 		ID:        r.ID,
