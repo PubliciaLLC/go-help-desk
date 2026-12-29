@@ -1811,6 +1811,9 @@ type emailStatus struct {
 	// BrokenTemplates are edited email templates that no longer work with this
 	// release (#158). A mail that uses one fails; reverting it clears the entry.
 	BrokenTemplates []brokenTemplate `json:"broken_templates"`
+	// FailedCount is the ticket mail that was given up on and can be sent
+	// again. Unlike Failing it is not limited to the last day.
+	FailedCount int `json:"failed_count"`
 }
 
 type storageStatus struct {
@@ -2005,6 +2008,9 @@ func (s *Server) emailStatus(ctx context.Context) emailStatus {
 		// database hiccup is worse than one that stays quiet.
 		if h, err := s.emailHealth.EmailHealth(ctx); err == nil && h.Failing > 0 {
 			st.Failing, st.FailingCount, st.LastError = true, h.Failing, h.LastError
+		}
+		if n, err := s.emailHealth.CountFailedEmail(ctx); err == nil {
+			st.FailedCount = int(n)
 		}
 	}
 	return st

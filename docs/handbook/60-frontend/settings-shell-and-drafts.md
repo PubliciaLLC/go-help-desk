@@ -250,7 +250,7 @@ The nine pages, in `frontend/src/pages/admin/settings/`. The title and the `h2` 
 | `/admin/settings/general` | `GeneralSettingsPage` | General | Ticket numbers, the ticket lifecycle and update checks. | none | Tickets, Ticket lifecycle, Updates |
 | `/admin/settings/features` | `FeaturesSettingsPage` | Features | Optional features of this help desk. | SLA | SLA |
 | `/admin/settings/branding` | `BrandingSettingsPage` | Branding | The name, logo and icon in the sidebar, the browser tab and the home screen. | none | Identity, Icon |
-| `/admin/settings/email` | `EmailSettingsPage` | Email | The email staff receive about tickets, and the wording of every email this help desk sends. | Notifications, Templates | Staff email about tickets, SLA alerts |
+| `/admin/settings/email` | `EmailSettingsPage` | Email | The email staff receive about tickets, and the wording of every email this help desk sends. | Notifications, Templates | Unsent email (only when mail was given up on, see below), Staff email about tickets, SLA alerts |
 | `/admin/settings/email/templates` | `EmailTemplatesSettingsPage` | Email | the same as Notifications | Notifications, Templates | Email templates (no draft, `wide`) |
 | `/admin/settings/attachments` | `AttachmentSettingsPage` | File Attachments | What can be uploaded, how large it may be, and how uploads are checked. | none | Uploads, File size, Malware scanning, Reputation lookup |
 | `/admin/settings/guest-access` | `GuestAccessSettingsPage` | Guest Access | Tickets from people without an account. | none | Submissions |
@@ -258,6 +258,8 @@ The nine pages, in `frontend/src/pages/admin/settings/`. The title and the `h2` 
 | `/admin/settings/privacy` | `PrivacySettingsPage` | Privacy | Who sees which tickets, and what the audit trail shows and keeps. | none | Ticket visibility, Available queue, Audit log, Privacy |
 
 (src: frontend/src/pages/admin/settings/GeneralSettingsPage.tsx#GeneralSettingsPage) (src: frontend/src/pages/admin/settings/FeaturesSettingsPage.tsx#FeaturesSettingsPage) (src: frontend/src/pages/admin/settings/BrandingSettingsPage.tsx#BrandingSettingsPage) (src: frontend/src/pages/admin/settings/EmailSettingsPage.tsx#EmailSettingsPage) (src: frontend/src/pages/admin/settings/EmailTemplatesSettingsPage.tsx#EmailTemplatesSettingsPage) (src: frontend/src/pages/admin/settings/AttachmentSettingsPage.tsx#AttachmentSettingsPage) (src: frontend/src/pages/admin/settings/GuestAccessSettingsPage.tsx#GuestAccessSettingsPage) (src: frontend/src/pages/admin/settings/AuthenticationSettingsPage.tsx#AuthenticationSettingsPage) (src: frontend/src/pages/admin/settings/PrivacySettingsPage.tsx#PrivacySettingsPage)
+
+Unsent email is not part of the draft. It shows when `email.failed_count` in the security warnings is above 0: how many mails were given up on, and a button that asks first and then calls `POST /admin/email/resend-failed`. It shows how many were queued, or the refusal. The component is `FailedEmailSection`, newer than `verified_at` and so not cited.
 
 ## Configuration
 

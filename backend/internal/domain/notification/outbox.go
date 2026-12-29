@@ -42,10 +42,16 @@ type EmailHealth struct {
 	LastError string
 }
 
-// HealthReader reports email delivery health for the admin warning (#456).
-// Separate from Outbox so the worker's contract does not grow.
+// HealthReader reports email delivery health for the admin warning (#456), and
+// acts on the mail that was given up on. Separate from Outbox so the worker's
+// contract does not grow.
 type HealthReader interface {
 	EmailHealth(ctx context.Context) (EmailHealth, error)
+	// CountFailedEmail counts the ticket mail the worker gave up on.
+	CountFailedEmail(ctx context.Context) (int64, error)
+	// RequeueFailedEmail queues that mail again, its attempts starting over,
+	// and reports how many rows it was.
+	RequeueFailedEmail(ctx context.Context) (int64, error)
 }
 
 // NewRow is a row to be queued.

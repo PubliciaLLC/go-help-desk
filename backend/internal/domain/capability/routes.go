@@ -245,6 +245,7 @@ var RouteCaps = map[string][]Cap{
 	"PATCH /api/v1/admin/custom-fields/{id}":                                                   {AdminOther},
 	"GET /api/v1/admin/custom-fields/{id}/assignments":                                         {AdminOtherSession},
 	"GET /api/v1/admin/custom-fields/{id}/usage":                                               {AdminOtherSession},
+	"POST /api/v1/admin/email/resend-failed":                                                   {AdminOtherSession},
 	"GET /api/v1/admin/email-templates":                                                        {AdminOtherSession},
 	"DELETE /api/v1/admin/email-templates/{name}":                                              {AdminOtherSession},
 	"GET /api/v1/admin/email-templates/{name}":                                                 {AdminOtherSession},

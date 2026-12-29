@@ -131,6 +131,8 @@ The tests below were read at the pinned sha. These database-free ones were also 
 - `backend/cmd/server/secrets_key_test.go` (`TestSecretsKey_MinimumLength`, `TestRun_ShortSessionSecretRefusesBeforeMigrating`): the at-rest key's minimum length, and that a short `SESSION_SECRET` stops `run` before the migrations. The second is database-backed: it reads the URL with `dbenv.URL`. It is the only test that calls `run`, and `run` returns before anything is served.
 - `backend/cmd/server/atrest_wiring_test.go` (`TestSecretsAtRest_StoresAreWiredWithTheKey`): parses `main.go` and checks that `uStore`, `aStore` and `authStore` are built with a key. It reads source text, so it does not check the runtime wiring.
 - `backend/cmd/server/provenance_test.go` (`TestAuditProvenance_SchedulerIsSystem`, `TestAuditProvenance_CLIIsCLI`) and `scheduler_wiring_test.go` (`TestAuditProvenance_SchedulerJobsRunOnTheSchedulerRoot`): scheduled jobs write the `system` door and console commands the `cli` door.
+- `backend/cmd/server/background_jobs_test.go` (`TestRun_StartsEveryBackgroundJob`): reads `main.go` and checks that `run` starts each background job, on its timer.
+- `backend/cmd/server/start_effects_test.go` (`TestRun_StartEffects`): the sign-in lifetime and the `SLA_ENABLED` write of a real start.
 - `backend/cmd/server/originline_test.go` (`TestEmitOriginLine`) and `scanwarning_test.go` (`TestScanningOffWarning`): the two start-up log lines.
 
 No test starts `run` through to serving. The rest of the start-up order is read from the code, not tested.
@@ -158,4 +160,4 @@ No test starts `run` through to serving. The rest of the start-up order is read 
 
 ## Open questions
 
-> [!question] No test pins the order of the start-up steps beyond the first refusal. `TestRun_ShortSessionSecretRefusesBeforeMigrating` pins that the at-rest key is derived before the migrations (#736), and `TestSecretsAtRest_StoresAreWiredWithTheKey` reads `main.go` for the key wiring; nothing else calls `run`. The order is stated above and in [[runtime-and-processes]] from the code.
+> [!question] No test pins the order of the start-up steps beyond the first refusal. `TestRun_ShortSessionSecretRefusesBeforeMigrating` pins that the at-rest key is derived before the migrations (#736), and `TestSecretsAtRest_StoresAreWiredWithTheKey` reads `main.go` for the key wiring; the other tests that call `run` check what it starts and sets, not the order. The order is stated above and in [[runtime-and-processes]] from the code.

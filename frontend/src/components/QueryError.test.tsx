@@ -18,4 +18,13 @@ describe('QueryError', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(q.refetch).toHaveBeenCalledTimes(1)
   })
+
+  // It is drawn inside forms (the Category select), and a button with no type
+  // submits the form: trying a read again must not file the ticket.
+  it('tries again without submitting the form around it', async () => {
+    const submit = vi.fn((e) => e.preventDefault())
+    render(<form onSubmit={submit}><QueryError query={query(true)} what="the categories" /></form>)
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(submit).not.toHaveBeenCalled()
+  })
 })

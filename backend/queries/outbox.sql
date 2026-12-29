@@ -74,3 +74,16 @@ FROM notification_outbox
 WHERE channel IN ('email', 'verification')
   AND last_error IS NOT NULL
   AND (failed_at IS NULL OR failed_at > now() - interval '24 hours');
+
+-- name: CountFailedEmail :one
+-- Ticket mail the worker gave up on and RequeueFailedEmail would send again.
+SELECT count(*) FROM notification_outbox WHERE channel = 'email' AND failed_at IS NOT NULL;
+
+-- name: RequeueFailedEmail :execrows
+-- attempts starts again, so the mail gets its full day of retries. created_at
+-- stays: a send removes only guest links older than it, so a mail sent days
+-- late leaves the links of newer mails working. Only ticket mail: a
+-- verification row is an old request for a link, and a webhook has Redeliver.
+UPDATE notification_outbox
+SET failed_at = NULL, attempts = 0, available_at = now(), claimed_until = NULL, last_error = NULL
+WHERE channel = 'email' AND failed_at IS NOT NULL;

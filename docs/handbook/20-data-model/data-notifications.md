@@ -170,6 +170,7 @@ stateDiagram-v2
     Claimed --> Queued: lease runs out, row is claimable again
     Claimed --> Failed: permanent error, or the last attempt fails
     Claimed --> Failed: undecodable event, or a panic in the send
+    Failed --> Queued: an administrator sends failed email again
     Failed --> [*]: cleanup deletes it after 30 days
 ```
 

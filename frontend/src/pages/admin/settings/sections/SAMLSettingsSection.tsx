@@ -81,7 +81,7 @@ function SAMLSection() {
     queryKey: ['admin', 'saml'],
     queryFn: getSAMLConfig,
   })
-  const { data: saml, isLoading } = query
+  const { data: saml, isPending } = query
 
   /* The effects below seed local form state from a react-query result. That is
      the cascading-render pattern react-hooks/set-state-in-effect warns about
@@ -173,7 +173,9 @@ function SAMLSection() {
     setReplacing(false)
   }
 
-  if (isLoading) return <div className="py-4 text-center text-sm text-fg-faint">Loading…</div>
+  // Pending, not loading: offline at load the read is paused, and would draw the
+  // empty form below.
+  if (isPending) return <div className="py-4 text-center text-sm text-fg-faint">Loading…</div>
 
   // A save from a form that was never filled would send both metadata keys blank.
   if (saml === undefined && query.isError) {

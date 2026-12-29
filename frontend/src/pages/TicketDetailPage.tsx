@@ -15,6 +15,7 @@ import {
 } from '@/api/tickets'
 import { TagInput } from '@/components/TagInput'
 import { ClassificationPanel } from '@/components/ticket/ClassificationPanel'
+import { QueryError } from '@/components/QueryError'
 import { LinkedTicketsPanel } from '@/components/ticket/LinkedTicketsPanel'
 import { PriorityControl } from '@/components/ticket/PriorityControl'
 import { AuditFeed } from '@/components/ticket/AuditFeed'
@@ -313,11 +314,12 @@ function TicketDetail({ id }: { id: string }) {
   const isAdmin = user?.role === 'admin' && !selfCopy
   const copiedView: CopiedOnView = selfCopy ? 'copy' : isStaffOrAdmin ? 'staff' : 'requester'
 
-  const { data: replies = [] } = useQuery({
+  const repliesQuery = useQuery({
     queryKey: ['replies', id],
     queryFn: () => listReplies(id),
     enabled: !!ticket,
   })
+  const replies = repliesQuery.data ?? []
 
   const { data: statusHistory = [] } = useQuery({
     queryKey: ['statusHistory', id],
@@ -360,11 +362,12 @@ function TicketDetail({ id }: { id: string }) {
     enabled: isStaffOrAdmin,
   })
 
-  const { data: attachments = [] } = useQuery({
+  const attachmentsQuery = useQuery({
     queryKey: ['attachments', id],
     queryFn: () => listAttachments(id),
     enabled: !!ticket,
   })
+  const attachments = attachmentsQuery.data ?? []
 
   const statusName = statuses.find((s) => s.id === ticket?.status_id)?.name ?? '…'
   const statusColor = statuses.find((s) => s.id === ticket?.status_id)?.color
@@ -547,7 +550,8 @@ function TicketDetail({ id }: { id: string }) {
                   variant="outline"
                   size="sm"
                   onClick={() => resolveMutation.mutate(undefined)}
-                  disabled={resolveMutation.isPending}
+                  // It sends no notes, so it must not discard typed ones.
+                  disabled={resolveMutation.isPending || !!resolveNotes?.trim()}
                 >
                   Mark Resolved
                 </Button>
@@ -555,7 +559,8 @@ function TicketDetail({ id }: { id: string }) {
                   variant="outline"
                   size="sm"
                   aria-expanded={resolveNotes !== null}
-                  onClick={() => setResolveNotes((n) => (n === null ? '' : null))}
+                  // Shuts only an empty form; typed text is discarded by Cancel alone.
+                  onClick={() => setResolveNotes((n) => (n === null ? '' : n.trim() ? n : null))}
                   disabled={resolveMutation.isPending}
                 >
                   Resolve with notes
@@ -715,7 +720,8 @@ function TicketDetail({ id }: { id: string }) {
             {/* Timeline */}
             <div className="space-y-2">
               <h2 className="text-base font-semibold text-fg">Timeline</h2>
-              {timeline.length === 0 && (
+              <QueryError query={repliesQuery} what="the replies" />
+              {timeline.length === 0 && repliesQuery.isSuccess && (
                 <p className="text-sm text-fg-faint">No activity yet.</p>
               )}
               {timeline.map((item) => {
@@ -905,7 +911,7 @@ function TicketDetail({ id }: { id: string }) {
                 not its history. This keeps the page from asking. */}
             {isStaffOrAdmin && <AuditFeed ticketId={id} />}
 
-            {attachments.length > 0 && (
+            {(attachments.length > 0 || attachmentsQuery.isError) && (
               <Card>
                 <CardHeader className="pb-2">
                   <CardTitle className="text-xs font-semibold uppercase tracking-wider text-fg-faint">
@@ -913,6 +919,7 @@ function TicketDetail({ id }: { id: string }) {
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
+                  <QueryError query={attachmentsQuery} what="the attachments" />
                   <AttachmentList ticketId={id} attachments={attachments} />
                 </CardContent>
               </Card>

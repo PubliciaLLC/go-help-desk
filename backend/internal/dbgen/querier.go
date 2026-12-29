@@ -256,6 +256,8 @@ type Querier interface {
 	// accounts are not counted. An administrator is counted, unlike the old-hash
 	// count above: this is a number to show, not a reset to wait for.
 	CountFactorHoldersByRole(ctx context.Context) ([]CountFactorHoldersByRoleRow, error)
+	// Ticket mail the worker gave up on and RequeueFailedEmail would send again.
+	CountFailedEmail(ctx context.Context) (int64, error)
 	CountGrantsForUserClient(ctx context.Context, arg CountGrantsForUserClientParams) (int64, error)
 	// Only what a guest uploaded: staff and reporter files do not count toward the
 	// guest cap (#445).
@@ -1769,6 +1771,11 @@ type Querier interface {
 	RepointCCGuestTokens(ctx context.Context, arg RepointCCGuestTokensParams) error
 	// Tells "other browser" (handle live, binding wrong) from "not found".
 	RequestHandleExists(ctx context.Context, handleHash string) (bool, error)
+	// attempts starts again, so the mail gets its full day of retries. created_at
+	// stays: a send removes only guest links older than it, so a mail sent days
+	// late leaves the links of newer mails working. Only ticket mail: a
+	// verification row is an old request for a link, and a webhook has Redeliver.
+	RequeueFailedEmail(ctx context.Context) (int64, error)
 	// Clears a key's budget, after a successful sign-in.
 	ResetRateLimit(ctx context.Context, key string) error
 	RestoreTag(ctx context.Context, id uuid.UUID) (int64, error)

@@ -88,6 +88,18 @@ func (q *Queries) ClaimNotifications(ctx context.Context, arg ClaimNotifications
 	return items, nil
 }
 
+const countFailedEmail = `-- name: CountFailedEmail :one
+SELECT count(*) FROM notification_outbox WHERE channel = 'email' AND failed_at IS NOT NULL
+`
+
+// Ticket mail the worker gave up on and RequeueFailedEmail would send again.
+func (q *Queries) CountFailedEmail(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countFailedEmail)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteFailedNotificationsBefore = `-- name: DeleteFailedNotificationsBefore :execrows
 DELETE FROM notification_outbox WHERE failed_at < $1
 `
@@ -167,6 +179,24 @@ type FailNotificationParams struct {
 func (q *Queries) FailNotification(ctx context.Context, arg FailNotificationParams) error {
 	_, err := q.db.ExecContext(ctx, failNotification, arg.ID, arg.LastError)
 	return err
+}
+
+const requeueFailedEmail = `-- name: RequeueFailedEmail :execrows
+UPDATE notification_outbox
+SET failed_at = NULL, attempts = 0, available_at = now(), claimed_until = NULL, last_error = NULL
+WHERE channel = 'email' AND failed_at IS NOT NULL
+`
+
+// attempts starts again, so the mail gets its full day of retries. created_at
+// stays: a send removes only guest links older than it, so a mail sent days
+// late leaves the links of newer mails working. Only ticket mail: a
+// verification row is an old request for a link, and a webhook has Redeliver.
+func (q *Queries) RequeueFailedEmail(ctx context.Context) (int64, error) {
+	result, err := q.db.ExecContext(ctx, requeueFailedEmail)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const retryNotification = `-- name: RetryNotification :exec
