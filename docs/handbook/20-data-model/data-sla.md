@@ -109,9 +109,10 @@ Invariants enforced only by the application:
 - The name is not empty. The name holds no NUL character: a NUL is refused with `ErrValidation` on create and on update, because Postgres cannot store it. The targets are more than 0 and no more than `math.MaxInt32` minutes. A larger target would truncate on the way into the `integer` column. (src: backend/internal/domain/sla/service.go#validatePolicy) (test: backend/internal/domain/sla/service_test.go#TestSLAService_PolicyValidation_NameAndTargets) (test: backend/internal/domain/sla/service_test.go#TestSLAService_PolicyValidation_AcceptsInt32Boundary) (test: backend/internal/domain/sla/nul_text_test.go#TestSLAService_PolicyNameWithANULIsErrValidation)
 - The priority is one of the four values or absent. The service checks this before the CHECK runs. (src: backend/internal/domain/sla/service.go#validatePolicy) (test: backend/internal/domain/sla/service_test.go#TestSLAService_PolicyPriorityValidation)
 - A category that does not exist is refused, and the foreign-key error is mapped to `ErrUnknownCategory`. (src: backend/internal/database/slastore/slastore.go#isUnknownCategoryViolation)
-- Two policies may have the same tier and the same priority and category. Nothing refuses a duplicate.
-  `FindSLAPolicy` orders only by tier and takes `LIMIT 1`, so among equal-tier policies the result is not
-  defined by the query. (src: backend/queries/sla.sql:38)
+- One policy per priority and category, "any" included: the service refuses a second one (`409 policy_exists`).
+  There is no unique index, so duplicates saved before 1.3.0 stay, and two saves in the same instant can both
+  pass. `FindSLAPolicy` orders by tier and then by `id`, so among duplicates the lowest id applies.
+  (src: backend/queries/sla.sql:38)
 
 ## sla_records
 

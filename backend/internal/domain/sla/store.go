@@ -25,6 +25,11 @@ var ErrNoRecord = errors.New("no SLA record for ticket")
 // violation reached the API as a bare 500 (#261).
 var ErrPolicyInUse = errors.New("SLA policy is in use and cannot be deleted")
 
+// ErrPolicyExists reports that another policy already covers the same priority
+// and category. Two would match the same tickets, and which one applied would be
+// arbitrary.
+var ErrPolicyExists = errors.New("another SLA policy already covers this priority and category")
+
 // ErrUnknownCategory reports a policy whose category_id names no category —
 // most often one deleted in another tab. It is the store's mapping of the
 // sla_policies_category_id_fkey violation, which reached the client as raw
