@@ -313,7 +313,7 @@ func TestClaimNotifications_NeverTakesMoreThanItsLimit(t *testing.T) {
 			ID: uuid.New(), Channel: "email", Event: []byte(`{"type":"ticket.created"}`),
 		}))
 	}
-	rows, err := q.ClaimNotifications(context.Background(), dbgen.ClaimNotificationsParams{LeaseSeconds: 60, PageLimit: 3})
+	rows, err := q.ClaimNotifications(context.Background(), dbgen.ClaimNotificationsParams{Channel: "email", LeaseSeconds: 60, PageLimit: 3})
 	require.NoError(t, err)
 	require.Len(t, rows, 3)
 
