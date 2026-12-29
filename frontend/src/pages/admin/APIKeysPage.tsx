@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { listAPIKeys, createAPIKey, deleteAPIKey, listScopes } from '@/api/admin'
 import { extractError } from '@/api/client'
 import { Layout } from '@/components/Layout'
+import { QueryError } from '@/components/QueryError'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Input } from '@/components/ui/input'
@@ -35,10 +36,11 @@ export function APIKeysPage() {
   const [newToken, setNewToken] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<APIKey | null>(null)
 
-  const { data: keys = [], isLoading } = useQuery({
+  const keysQuery = useQuery({
     queryKey: ['admin', 'api-keys'],
     queryFn: listAPIKeys,
   })
+  const { data: keys = [], isLoading } = keysQuery
   // An audit entry's chip links here with the key's row in the address.
   const linked = useLinkedRow(!isLoading)
 
@@ -187,9 +189,10 @@ export function APIKeysPage() {
         </div>
         )}
 
-        {isLoading ? (
+        <QueryError query={keysQuery} what="API keys" />
+        {keysQuery.isLoading ? (
           <div className="flex justify-center py-12"><Spinner /></div>
-        ) : (
+        ) : keysQuery.data !== undefined && (
           <div className="rounded-lg border bg-card overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-subtle text-xs text-fg-faint uppercase">

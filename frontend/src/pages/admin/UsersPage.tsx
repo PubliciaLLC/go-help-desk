@@ -5,6 +5,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { listUsersPage, createUser, USERS_PER_PAGE } from '@/api/admin'
 import { extractError } from '@/api/client'
 import { Layout } from '@/components/Layout'
+import { QueryError } from '@/components/QueryError'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -66,7 +67,7 @@ export function UsersPage() {
   const [showDisabled, setShowDisabled] = useState(readShowDisabled)
 
   const serviceAccount = show === 'all' ? undefined : show === 'service'
-  const { data, isLoading, isPlaceholderData } = useQuery({
+  const usersQuery = useQuery({
     queryKey: ['admin', 'users', { page, search, roleFilter, show, showDisabled }],
     queryFn: () => listUsersPage(page, {
       q: search,
@@ -79,6 +80,7 @@ export function UsersPage() {
     // flashing a spinner between every click.
     placeholderData: keepPreviousData,
   })
+  const { data, isLoading, isPlaceholderData } = usersQuery
   const users = data?.users ?? []
   const total = data?.total ?? 0
   const firstShown = (page - 1) * USERS_PER_PAGE + 1
@@ -88,7 +90,7 @@ export function UsersPage() {
   // accounts it matches. One cheap count, with the same filters and disabled
   // accounts only, says so, and only when that is the case that needs saying.
   const searching = search !== '' || roleFilter !== '' || show !== 'all'
-  const hintWanted = !showDisabled && searching && users.length === 0 && !isLoading && !isPlaceholderData
+  const hintWanted = data !== undefined && !showDisabled && searching && users.length === 0 && !isLoading && !isPlaceholderData
   const { data: hidden } = useQuery({
     queryKey: ['admin', 'users', 'disabled-hint', { search, roleFilter, show }],
     queryFn: () => listUsersPage(1, { q: search, role: roleFilter, serviceAccount, disabled: true, perPage: 1 }),
@@ -247,9 +249,10 @@ export function UsersPage() {
           </label>
         </form>
 
-        {isLoading ? (
+        <QueryError query={usersQuery} what="users" />
+        {usersQuery.isLoading ? (
           <div className="flex justify-center py-12"><Spinner /></div>
-        ) : (
+        ) : usersQuery.data !== undefined && (
           <div className="rounded-lg border bg-card overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-subtle text-xs text-fg-faint uppercase">
