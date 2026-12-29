@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"image"
 	"image/gif"
@@ -127,6 +128,24 @@ func resizeRasterLogo(data []byte, kind string) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// replaceFile writes data beside path and renames it into place, so that a
+// write that fails leaves the old file as it was.
+func replaceFile(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), logoBasename+"-*.tmp")
+	if err != nil {
+		return err
+	}
+	// After the rename nothing has this name, and the remove does nothing.
+	defer func() { _ = os.Remove(tmp.Name()) }()
+
+	_, err = tmp.Write(data)
+	// CreateTemp makes the file 0600.
+	if err := errors.Join(err, tmp.Chmod(0o644), tmp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
 // deleteLogoFile removes any existing logo files from logoDir. "svg" is still
 // in the list although nothing writes one any more: an instance upgrading from
 // a release that accepted SVG has one on disk, and the next upload or delete
@@ -188,13 +207,15 @@ func (s *Server) handleUploadLogo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Remove any previously stored logo before writing the new one.
-	deleteLogoFile(logoDir)
-
 	logoPath := filepath.Join(logoDir, logoBasename+"."+finalExt)
-	if err := os.WriteFile(logoPath, finalData, 0o644); err != nil {
+	if err := replaceFile(logoPath, finalData); err != nil {
 		Error(w, http.StatusInternalServerError, "storage_error", "writing logo file")
 		return
+	}
+	// An SVG left by an older release; only once the new logo is in place.
+	svgPath := filepath.Join(logoDir, logoBasename+".svg")
+	if err := os.Remove(svgPath); err != nil && !os.IsNotExist(err) {
+		slog.Warn("failed to remove old logo file", "path", svgPath, "error", err)
 	}
 
 	logoURL := fmt.Sprintf("/api/v1/logo?v=%d", time.Now().Unix())
