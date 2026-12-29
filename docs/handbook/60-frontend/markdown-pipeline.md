@@ -198,8 +198,6 @@ To rebuild: write the limits in rules 2, 4, 7, 11, 12, 17, 18, 34 and 36 as cons
 
 ## Open questions
 
-> [!question] The allow-list file's comment names a file `lib/markdownPipeline`, which does not exist. The code is in `lib/markdownCore.ts`, `lib/markdownComponents.tsx` and `lib/markdownRunner.ts`. The same stale name is in `TicketText.tsx`.
-
 > [!question] `TicketText.tsx` says a reply "had no cap before 1.3.0; new ones are refused". This note does not state the server's cap; the server's behaviour is in [[text-formatting]]. No frontend test pins the server's refusal.
 
 > [!question] A tree refused for `MAX_NODES` (rule 18) is reported as `complex` by the worker, which is the same message as a parse error, so a reader cannot tell them apart.

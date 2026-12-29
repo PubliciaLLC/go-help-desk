@@ -278,4 +278,4 @@ Three test files have no module of the same name: `ticketViews.test.ts` (the vie
 
 ## Open questions
 
-One disagreement between a code comment and the server is recorded below with both sides quoted; this note decides nothing.
+None open.
