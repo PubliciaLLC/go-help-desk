@@ -307,6 +307,9 @@ paths:
         proof is more than 15 minutes old, or that has none, is refused with 403
         reauth_required before anything is read or changed. POST /me/reauth, or signing in
         again, gives it a new one.
+
+        A change to a security setting is recorded in the audit log by setting name only,
+        never its value (`security_settings_changed`).
       tags: ['Admin: Single sign-on']
       x-ghd-handler: handleSaveOIDCConfig
       security:
@@ -519,6 +522,9 @@ paths:
         proof is more than 15 minutes old, or that has none, is refused with 403
         reauth_required before anything is read or changed. POST /me/reauth, or signing in
         again, gives it a new one.
+
+        A change to a security setting is recorded in the audit log by setting name only,
+        never its value (`security_settings_changed`).
       tags: ['Admin: Single sign-on']
       x-ghd-handler: handleSaveSAMLConfig
       security:
@@ -9247,6 +9253,9 @@ paths:
         attachment_allowed_types.
         The keys the server keeps and no request writes are password_rehash_started_at,
         update_check_result and site_logo_url (400 readonly_setting).
+
+        A change to a security setting is recorded in the audit log by setting name only,
+        never its value (`security_settings_changed`).
       tags: ['Admin: Settings']
       x-ghd-handler: handleUpdateSettings
       security:
