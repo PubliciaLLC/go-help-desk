@@ -342,6 +342,12 @@ func TestListTickets_TicketNumberSearchIsUnchanged(t *testing.T) {
 	got = h.listAs(t, "admin", "?scope=all&q="+digits)
 	require.Equal(t, matching(func(n string) bool { return strings.Contains(n, digits) }), sorted(got.subjects()))
 
+	// What was typed is matched literally: no ticket has "_" or "%" in its number,
+	// and neither is a wildcard that lists every ticket.
+	for _, q := range []string{"_", "%", "GHD-____"} {
+		require.Empty(t, h.listAs(t, "admin", "?scope=all&q="+url.QueryEscape(q)).tickets, q)
+	}
+
 	// The same number, asked by someone who may not see the ticket.
 	got = h.listAs(t, "user", "?q="+url.QueryEscape(fx.byName["f"].TrackingNumber))
 	require.Empty(t, got.tickets)

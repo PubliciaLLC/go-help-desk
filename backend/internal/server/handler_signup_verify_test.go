@@ -339,3 +339,81 @@ func TestVerifyEmail_AnExpiredLinkIsADeadLink(t *testing.T) {
 	_, err = h.userSvc.VerifyPassword(ctx, email, "erin-chooses-this")
 	require.Error(t, err, "an expired link must not create the account")
 }
+
+// Signup makes an account that has a password and nothing else, which sign-in
+// refuses while "Require SAML" is on. So none is made. The link is refused
+// before it is spent: it works again if SAML stops being required in time.
+func TestSignup_RefusedWhileSAMLIsRequired(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	h.openSignup(t)
+	requireSAML := func(on bool) { require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeySAMLEnabled, on)) }
+	const email = "sam@signup.test"
+	count := func(table string) (n int) {
+		require.NoError(t, h.tx.QueryRow(`SELECT count(*) FROM `+table+` WHERE lower(email) = $1`, email).Scan(&n))
+		return n
+	}
+	call := func(method, path string, body any) (int, string) {
+		res := h.doUnauth(t, method, path, body)
+		defer res.Body.Close()
+		var out apiError
+		_ = json.NewDecoder(res.Body).Decode(&out)
+		return res.StatusCode, out.Error.Code
+	}
+
+	requireSAML(true)
+	status, code := call(http.MethodPost, "/api/v1/auth/signup", map[string]any{"email": email})
+	require.Equal(t, http.StatusForbidden, status)
+	require.Equal(t, "signup_disabled", code)
+	require.Zero(t, count("pending_registrations"))
+	require.Empty(t, h.verifyMail.tokens)
+
+	requireSAML(false)
+	h.signupFor(t, email)
+	link := h.verifyMail.latest(t)
+	body := map[string]any{"token": link, "display_name": "Sam", "password": "sam-chooses-now"}
+
+	requireSAML(true)
+	status, code = call(http.MethodGet, "/api/v1/auth/verify-email?token="+link, nil)
+	require.Equal(t, http.StatusForbidden, status, "the page says so before the form is filled in")
+	require.Equal(t, "signup_disabled", code)
+	status, code = call(http.MethodPost, "/api/v1/auth/verify-email", body)
+	require.Equal(t, http.StatusForbidden, status)
+	require.Equal(t, "signup_disabled", code)
+	require.Zero(t, count("users"))
+
+	requireSAML(false)
+	status, _ = call(http.MethodPost, "/api/v1/auth/verify-email", body)
+	require.Equal(t, http.StatusOK, status, "the refused link was not spent")
+	require.Equal(t, 1, count("users"))
+}
+
+// A failed read of "Require SAML" is not "off".
+func TestSignup_AnUnreadableSAMLSettingIsA500(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	h.openSignup(t)
+	const email = "fay@signup.test"
+	h.signupFor(t, email)
+	link := h.verifyMail.latest(t)
+	failSettings(h, admin.KeySAMLEnabled)
+
+	for _, c := range []struct {
+		method, path string
+		body         any
+	}{
+		{http.MethodPost, "/api/v1/auth/signup", map[string]any{"email": email}},
+		{http.MethodGet, "/api/v1/auth/verify-email?token=" + link, nil},
+		{http.MethodPost, "/api/v1/auth/verify-email",
+			map[string]any{"token": link, "display_name": "Fay", "password": "fay-chooses-now"}},
+	} {
+		res := h.doUnauth(t, c.method, c.path, c.body)
+		res.Body.Close()
+		require.Equal(t, http.StatusInternalServerError, res.StatusCode, "%s %s", c.method, c.path)
+	}
+	var links int
+	require.NoError(t, h.tx.QueryRow(
+		`SELECT count(*) FROM pending_registrations WHERE lower(email) = $1`, email).Scan(&links))
+	require.Equal(t, 1, links, "the link was spent")
+}

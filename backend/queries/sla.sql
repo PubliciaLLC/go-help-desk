@@ -19,7 +19,8 @@ DELETE FROM sla_policies WHERE id = $1;
 -- stamps only mean something against the policy that set them. Counting first
 -- turns the raw foreign-key 500 into a refusal naming how many tickets depend
 -- on the policy (#261) -- the same reason CountStatusHistoryByStatus exists.
-SELECT COUNT(*) FROM sla_records WHERE policy_id = $1;
+-- DISTINCT: a ticket that was reopened has several records.
+SELECT COUNT(DISTINCT ticket_id) FROM sla_records WHERE policy_id = $1;
 
 -- name: ListSLAPolicies :many
 -- Severity order, most urgent first, the catch-all (no priority) last. Sorting
@@ -55,7 +56,8 @@ ORDER BY
     WHEN priority IS NOT NULL THEN 2
     WHEN category_id IS NOT NULL THEN 3
     ELSE 4
-  END
+  END,
+  id -- two policies for one priority and category, saved before 1.3.0: always the same one
 LIMIT 1;
 
 -- name: CreateSLARecord :exec

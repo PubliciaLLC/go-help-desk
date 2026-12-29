@@ -622,7 +622,11 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 		Error(w, http.StatusNotFound, "not_found", "not found")
 		return
 	}
-	reopenDays := s.adminSvc.ReopenWindowDays(r.Context())
+	reopenDays, err := s.adminSvc.ReopenWindowDays(r.Context())
+	if err != nil {
+		handleError(w, err)
+		return
+	}
 	if err := s.tickets.CanUploadAttachment(r.Context(), ticketID, acc, reopenDays); err != nil {
 		handleError(w, err)
 		return

@@ -4,15 +4,20 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/stretchr/testify/require"
+
+	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
 // These tests pin which transport answers which path. Handler() serves two:
@@ -173,4 +178,94 @@ func TestHandler_DeleteMCPEndsNoSession(t *testing.T) {
 
 	require.Equal(t, http.StatusMethodNotAllowed, delResp.StatusCode)
 	require.True(t, registered(), "DELETE /mcp must not unregister an SSE stream")
+}
+
+// The server gives every response 30 seconds to be written. An SSE stream is
+// one response, so the deadline cut it and every later answer was lost, while
+// the POST that asked still got its 202.
+func TestHandler_SSEOutlivesTheWriteTimeout(t *testing.T) {
+	srv := New(nil, nil, nil)
+	srv.streamWriteTimeout = 200 * time.Millisecond // the idle wait below outlasts this too
+	h := srv.Handler()
+	actor := &authmw.Actor{UserID: uuid.New()}
+	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r.WithContext(authmw.WithActor(r.Context(), actor)))
+	}))
+	ts.Config.WriteTimeout = 200 * time.Millisecond
+	ts.Start()
+	t.Cleanup(ts.Close)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/mcp/sse", nil)
+	require.NoError(t, err)
+	stream, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = stream.Body.Close() })
+	br := bufio.NewReader(stream.Body)
+	data := func() string {
+		for {
+			line, err := br.ReadString('\n')
+			require.NoError(t, err)
+			if d, ok := strings.CutPrefix(line, "data: "); ok {
+				return strings.TrimSpace(d)
+			}
+		}
+	}
+	endpoint := data()
+
+	time.Sleep(400 * time.Millisecond)
+	post, err := http.Post(ts.URL+endpoint, "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":7,"method":"ping"}`))
+	require.NoError(t, err)
+	_ = post.Body.Close()
+	require.Equal(t, http.StatusAccepted, post.StatusCode)
+	require.Contains(t, data(), `"id":7`)
+}
+
+// A client that stops reading must not hold its stream, and one of its five
+// slots, for ever: each write to the stream has a deadline.
+func TestHandler_SSEStalledReaderIsCutOff(t *testing.T) {
+	srv := New(nil, nil, nil)
+	srv.streamWriteTimeout = 200 * time.Millisecond
+	h := srv.Handler()
+	actor := &authmw.Actor{UserID: uuid.New()}
+	ended := make(chan struct{})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r.WithContext(authmw.WithActor(r.Context(), actor)))
+		if r.URL.Path == "/mcp/sse" {
+			close(ended)
+		}
+	}))
+	t.Cleanup(ts.Close)
+
+	conn, err := net.Dial("tcp", ts.Listener.Addr().String())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	require.NoError(t, conn.SetDeadline(time.Now().Add(10*time.Second)))
+	_, err = io.WriteString(conn, "GET /mcp/sse HTTP/1.1\r\nHost: x\r\n\r\n")
+	require.NoError(t, err)
+	br := bufio.NewReader(conn)
+	var endpoint string
+	for endpoint == "" {
+		line, err := br.ReadString('\n')
+		require.NoError(t, err)
+		if d, ok := strings.CutPrefix(line, "data: "); ok {
+			endpoint = strings.TrimSpace(d)
+		}
+	}
+
+	// Nothing reads from here on. A ping is answered with its id, so large ids
+	// fill the socket buffers.
+	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"method":"ping"}`, strings.Repeat("a", 512<<10))
+	for range 40 {
+		post, err := http.Post(ts.URL+endpoint, "application/json", strings.NewReader(body))
+		require.NoError(t, err)
+		_ = post.Body.Close()
+	}
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		_ = conn.Close() // or ts.Close would wait on the stream
+		t.Fatal("the stream was still open")
+	}
 }

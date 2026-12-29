@@ -373,6 +373,9 @@ func (s *Service) CreatePolicy(ctx context.Context, p Policy) (Policy, error) {
 		return Policy{}, err
 	}
 	p.ID = uuid.New()
+	if err := s.refuseSameTarget(ctx, p); err != nil {
+		return Policy{}, err
+	}
 	if err := s.store.CreatePolicy(ctx, p); err != nil {
 		return Policy{}, fmt.Errorf("creating SLA policy: %w", err)
 	}
@@ -387,7 +390,43 @@ func (s *Service) UpdatePolicy(ctx context.Context, p Policy) error {
 	if err := validatePolicy(p); err != nil {
 		return err
 	}
+	if err := s.refuseSameTarget(ctx, p); err != nil {
+		return err
+	}
 	return s.store.UpdatePolicy(ctx, p)
+}
+
+// refuseSameTarget refuses p when another policy covers exactly its priority and
+// category (nil meaning "any"). Before 1.3.0 such a pair could be saved, so a
+// policy that already shares its place keeps it: its name and targets can still
+// be edited, and it can be moved away or deleted. That is also why there is no
+// unique index: it could not be built over those rows, and none can be removed
+// for the administrator, because tickets' SLA records point at them. Two saves
+// in the same instant can both pass; FindSLAPolicy then picks by id.
+func (s *Service) refuseSameTarget(ctx context.Context, p Policy) error {
+	all, err := s.store.ListPolicies(ctx)
+	if err != nil {
+		return fmt.Errorf("checking for another SLA policy: %w", err)
+	}
+	var taken *Policy
+	for i, other := range all {
+		same := equalPtr(other.Priority, p.Priority) && equalPtr(other.CategoryID, p.CategoryID)
+		switch {
+		case !same:
+		case other.ID == p.ID:
+			return nil // not moving
+		default:
+			taken = &all[i]
+		}
+	}
+	if taken != nil {
+		return fmt.Errorf("%w: %q", ErrPolicyExists, taken.Name)
+	}
+	return nil
+}
+
+func equalPtr[T comparable](a, b *T) bool {
+	return a == b || (a != nil && b != nil && *a == *b)
 }
 
 func (s *Service) DeletePolicy(ctx context.Context, id uuid.UUID) error {
