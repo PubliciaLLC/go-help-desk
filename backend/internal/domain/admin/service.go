@@ -990,6 +990,12 @@ func (s *Service) MFAEnforcedRoles(ctx context.Context) []string {
 	return roles
 }
 
+// ReadMFAEnforcedRoles is MFAEnforcedRoles for a decision: a read that fails
+// is an error.
+func (s *Service) ReadMFAEnforcedRoles(ctx context.Context) ([]string, error) {
+	return s.readList(ctx, KeyMFAEnforcedRoles)
+}
+
 // PasskeyRequiredRoles returns the roles (as lowercase strings) whose members
 // must finish every sign-in with a passkey (#616c). A missing or damaged row
 // reads as no roles.
