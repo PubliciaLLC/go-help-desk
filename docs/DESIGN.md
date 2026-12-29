@@ -6582,7 +6582,9 @@ encoder. The upload handler takes the first of these that applies.
    and stored under its own name.
 3. **It is an image** — `.jpg`, `.jpeg`, `.png` or `.bmp` — and neither of the
    above. It is recompressed to whichever of JPEG (quality 85) or PNG is
-   smaller, under the name it was uploaded with.
+   smaller, under the name it was uploaded with. A JPEG's EXIF orientation is
+   applied to the pixels first, so a phone photo is stored upright. No metadata
+   is kept.
 
 Anything else is stored exactly as it arrived.
 
