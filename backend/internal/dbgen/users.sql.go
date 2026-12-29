@@ -1948,7 +1948,7 @@ type RelinkSAMLSubjectFromParams struct {
 // stale (the binding was cleared, another browser confirmed first, the account
 // was disabled or deleted) writes nothing. No other account may hold the new
 // subject, a deleted one included; among live accounts the unique index
-// (000092) holds that too. Writes the subject and the name and nothing else.
+// (000093) holds that too. Writes the subject and the name and nothing else.
 func (q *Queries) RelinkSAMLSubjectFrom(ctx context.Context, arg RelinkSAMLSubjectFromParams) (User, error) {
 	row := q.db.QueryRowContext(ctx, relinkSAMLSubjectFrom,
 		arg.SamlSubject,

@@ -1032,7 +1032,7 @@ RETURNING *;
 -- stale (the binding was cleared, another browser confirmed first, the account
 -- was disabled or deleted) writes nothing. No other account may hold the new
 -- subject, a deleted one included; among live accounts the unique index
--- (000092) holds that too. Writes the subject and the name and nothing else.
+-- (000093) holds that too. Writes the subject and the name and nothing else.
 UPDATE users
 SET saml_subject = sqlc.arg('saml_subject'),
     display_name = COALESCE(sqlc.narg('display_name'), display_name),

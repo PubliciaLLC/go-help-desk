@@ -10,9 +10,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Migration 000092 leaves a NameID on one live account, the administrator where
+// Migration 000093 leaves a NameID on one live account, the administrator where
 // there is one, records what it cleared, and leaves deleted rows alone.
-func TestMigration092_OneSAMLSubjectPerLiveAccount(t *testing.T) {
+func TestMigration093_OneSAMLSubjectPerLiveAccount(t *testing.T) {
 	// A database of its own: the down and up files lock the users table.
 	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
@@ -20,7 +20,7 @@ func TestMigration092_OneSAMLSubjectPerLiveAccount(t *testing.T) {
 	tx, err := db.SQL.BeginTx(ctx, nil)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
-	execMigrationFile(t, ctx, tx, "migrations/000092_saml_subject_unique.down.sql", nil)
+	execMigrationFile(t, ctx, tx, "migrations/000093_saml_subject_unique.down.sql", nil)
 
 	seed := func(role, subject string, age int, deleted bool) uuid.UUID {
 		id := uuid.New()
@@ -39,7 +39,7 @@ func TestMigration092_OneSAMLSubjectPerLiveAccount(t *testing.T) {
 	first := seed("staff", "pair", 20, false)
 	second := seed("staff", "pair", 5, false)
 
-	execMigrationFile(t, ctx, tx, "migrations/000092_saml_subject_unique.up.sql", nil)
+	execMigrationFile(t, ctx, tx, "migrations/000093_saml_subject_unique.up.sql", nil)
 
 	subject := func(id uuid.UUID) (s string) {
 		require.NoError(t, tx.QueryRowContext(ctx, `SELECT saml_subject FROM users WHERE id = $1`, id).Scan(&s))
