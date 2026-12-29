@@ -34,6 +34,7 @@ type fakeRow struct {
 	event    []byte
 	attempts int
 	due      time.Time
+	queued   time.Time
 }
 
 func newFakeOutbox() *fakeOutbox {
@@ -43,7 +44,7 @@ func newFakeOutbox() *fakeOutbox {
 func (f *fakeOutbox) Enqueue(_ context.Context, id uuid.UUID, ch string, ev []byte) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.rows[id] = &fakeRow{channel: ch, event: ev}
+	f.rows[id] = &fakeRow{channel: ch, event: ev, queued: time.Now()}
 	f.order = append(f.order, id)
 	return nil
 }
@@ -59,7 +60,7 @@ func (f *fakeOutbox) Claim(_ context.Context, channel string, limit int, _ time.
 		}
 		r.attempts++
 		r.due = time.Now().Add(time.Hour) // leased
-		out = append(out, notification.OutboxRow{ID: id, Channel: r.channel, Event: r.event, Attempts: r.attempts})
+		out = append(out, notification.OutboxRow{ID: id, Channel: r.channel, Event: r.event, Attempts: r.attempts, QueuedAt: r.queued})
 	}
 	return out, nil
 }

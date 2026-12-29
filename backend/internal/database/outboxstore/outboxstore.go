@@ -95,7 +95,7 @@ func (s *Store) Claim(ctx context.Context, channel string, limit int, lease time
 	}
 	out := make([]notification.OutboxRow, len(rows))
 	for i, r := range rows {
-		out[i] = notification.OutboxRow{ID: r.ID, Channel: r.Channel, Event: r.Event, Attempts: int(r.Attempts)}
+		out[i] = notification.OutboxRow{ID: r.ID, Channel: r.Channel, Event: r.Event, Attempts: int(r.Attempts), QueuedAt: r.CreatedAt}
 	}
 	return out, nil
 }

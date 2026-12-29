@@ -310,6 +310,7 @@ func (w *Worker) deliver(ctx context.Context, row notification.OutboxRow) {
 		return
 	}
 
+	ev.QueuedAt = row.QueuedAt
 	rowCtx := context.WithValue(settle, rowKey{}, row.ID)
 	rowCtx = context.WithValue(rowCtx, lastAttemptKey{}, row.Attempts >= w.maxAttempts(row.Channel))
 	sendCtx, cancel := context.WithTimeout(rowCtx, w.SendTimeout)

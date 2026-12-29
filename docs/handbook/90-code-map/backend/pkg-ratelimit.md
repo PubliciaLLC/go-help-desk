@@ -51,7 +51,7 @@ See also [[pkg-attempt]] for the attempt package that holds the counted-attempt 
 | `Taken` | type | An alias of `attempt.Taken` (so a domain package can read the outcome without importing this package; a test pins that the limiter fills the domain's type) (test: backend/internal/domain/attempt/attempt_test.go#TestTaken_IsTheLimitersType). The outcome of a `Take`: `Allowed`, `Count` (the attempt count in the window, this attempt included; zero when the limiter is off), `Reached` (true only for the one attempt whose `Count` equals the limit, so never again in the same window and never when the limiter is off), `Window`, `RetryAfter` (src: backend/internal/ratelimit/ratelimit.go#Taken) (src: backend/internal/domain/attempt/attempt.go#Taken). |
 | `Limiter.Window` | method | How long a key's window lasts, as set at construction (src: backend/internal/ratelimit/ratelimit.go#Limiter.Window). |
 | `Limiter.SetClock` | method | Replaces the clock under the limiter's mutex; for tests (src: backend/internal/ratelimit/ratelimit.go#Limiter.SetClock). |
-| `onceMarkerWindow` | const | 24 hours, how long the charged-row marker is kept (src: backend/internal/ratelimit/ratelimit.go#onceMarkerWindow). |
+| `OnceMarkerWindow` | const | seven days, how long the charged-row marker is kept (src: backend/internal/ratelimit/ratelimit.go#onceMarkerWindow). |
 
 ### Behaviour the code states
 

@@ -13,6 +13,7 @@ type OutboxRow struct {
 	Channel  string
 	Event    []byte // the serialised event; never holds a guest's raw token
 	Attempts int    // including the claim that returned this row
+	QueuedAt time.Time
 }
 
 // Outbox is the durable queue notifications are delivered from (#164).

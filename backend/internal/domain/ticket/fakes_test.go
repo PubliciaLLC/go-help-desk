@@ -1064,6 +1064,7 @@ type guestTokenRow struct {
 	ccID      uuid.NullUUID // the CC row a CC's own link belongs to; invalid for the guest's
 	expiresAt time.Time
 	usedAt    *time.Time
+	createdAt time.Time
 }
 
 func (f *fakeStore) CreateGuestToken(_ context.Context, _, ticketID uuid.UUID, hash string, expiresAt time.Time) error {
@@ -1073,7 +1074,7 @@ func (f *fakeStore) CreateGuestToken(_ context.Context, _, ticketID uuid.UUID, h
 	if f.guestTokens == nil {
 		f.guestTokens = map[string]guestTokenRow{}
 	}
-	f.guestTokens[hash] = guestTokenRow{ticketID: ticketID, expiresAt: expiresAt}
+	f.guestTokens[hash] = guestTokenRow{ticketID: ticketID, expiresAt: expiresAt, createdAt: time.Now()}
 	f.guestTokenCreates++
 	return nil
 }
@@ -1083,15 +1084,15 @@ func (f *fakeStore) CreateCCGuestToken(_ context.Context, _, ticketID, ccID uuid
 	if f.guestTokens == nil {
 		f.guestTokens = map[string]guestTokenRow{}
 	}
-	f.guestTokens[hash] = guestTokenRow{ticketID: ticketID, ccID: uuid.NullUUID{UUID: ccID, Valid: true}, expiresAt: expiresAt}
+	f.guestTokens[hash] = guestTokenRow{ticketID: ticketID, ccID: uuid.NullUUID{UUID: ccID, Valid: true}, expiresAt: expiresAt, createdAt: time.Now()}
 	f.guestTokenCreates++
 	return nil
 }
 
 // DeleteCCGuestTokens rotates one CC's link and nothing else.
-func (f *fakeStore) DeleteCCGuestTokens(_ context.Context, ccID uuid.UUID) error {
+func (f *fakeStore) DeleteCCGuestTokens(_ context.Context, ccID uuid.UUID, before time.Time) error {
 	for h, row := range f.guestTokens {
-		if row.ccID.Valid && row.ccID.UUID == ccID {
+		if row.ccID.Valid && row.ccID.UUID == ccID && (before.IsZero() || !row.createdAt.After(before)) {
 			delete(f.guestTokens, h)
 		}
 	}
@@ -1127,10 +1128,10 @@ func (f *fakeStore) TouchGuestToken(_ context.Context, hash string) error {
 	return nil
 }
 
-func (f *fakeStore) DeleteGuestTokensForTicket(_ context.Context, ticketID uuid.UUID) error {
+func (f *fakeStore) DeleteGuestTokensForTicket(_ context.Context, ticketID uuid.UUID, before time.Time) error {
 	for h, row := range f.guestTokens {
 		// The guest's own link only: a CC's link rotates per CC (M5).
-		if row.ticketID == ticketID && !row.ccID.Valid {
+		if row.ticketID == ticketID && !row.ccID.Valid && (before.IsZero() || !row.createdAt.After(before)) {
 			delete(f.guestTokens, h)
 		}
 	}

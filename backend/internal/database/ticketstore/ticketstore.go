@@ -1334,8 +1334,11 @@ func (s *Store) TouchGuestToken(ctx context.Context, hash string) error {
 	return nil
 }
 
-func (s *Store) DeleteGuestTokensForTicket(ctx context.Context, ticketID uuid.UUID) error {
-	if err := s.q.DeleteGuestAccessTokensForTicket(ctx, ticketID); err != nil {
+func (s *Store) DeleteGuestTokensForTicket(ctx context.Context, ticketID uuid.UUID, before time.Time) error {
+	err := s.q.DeleteGuestAccessTokensForTicket(ctx, dbgen.DeleteGuestAccessTokensForTicketParams{
+		TicketID: ticketID, Before: sql.NullTime{Time: before, Valid: !before.IsZero()},
+	})
+	if err != nil {
 		return fmt.Errorf("deleting guest access tokens: %w", err)
 	}
 	return nil

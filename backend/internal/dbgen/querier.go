@@ -473,7 +473,7 @@ type Querier interface {
 	// The CTE is evaluated once, whatever the plan.
 	DeleteAuditLogBatch(ctx context.Context, arg DeleteAuditLogBatchParams) (int64, error)
 	// Rotation of ONE CC's link. Other CCs and the guest keep theirs.
-	DeleteCCGuestAccessTokens(ctx context.Context, ccID uuid.NullUUID) error
+	DeleteCCGuestAccessTokens(ctx context.Context, arg DeleteCCGuestAccessTokensParams) error
 	DeleteCannedResponse(ctx context.Context, id uuid.UUID) (int64, error)
 	// Takes the custom-field assignments of the category, of its types and of
 	// their items with it (#419). custom_field_assignments.scope_id has no foreign
@@ -550,7 +550,9 @@ type Querier interface {
 	// Second caller (#857): a change of requester away from a guest address revokes
 	// the old guest's links whatever the status, so a Closed ticket's guest links
 	// are removed there too. The CC links stay.
-	DeleteGuestAccessTokensForTicket(ctx context.Context, ticketID uuid.UUID) error
+	// before, when set, spares links made after it: a mail retried for a day must
+	// not remove a newer mail's link.
+	DeleteGuestAccessTokensForTicket(ctx context.Context, arg DeleteGuestAccessTokensForTicketParams) error
 	// As DeleteCategory: the item's field assignments go in the same statement.
 	DeleteItem(ctx context.Context, arg DeleteItemParams) (int64, error)
 	DeleteNotification(ctx context.Context, id uuid.UUID) error
