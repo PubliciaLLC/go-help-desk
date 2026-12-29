@@ -359,7 +359,7 @@ function GuestUploadsStep({ settings, get, set }: StepProps) {
           disabled={!limitsOn}
         />
         <BoundedNumberInput
-          label="Uploads per guest link per hour"
+          label="Guest uploads per ticket per hour"
           hint="1 to 30. Default 3."
           min={1}
           max={30}
@@ -409,8 +409,10 @@ export function AfterUpgradePage() {
     return <div className="p-6 text-sm text-fg-faint">Loading…</div>
   }
 
+  const stepsWith = (d: Settings) =>
+    STEPS.filter((s) => !s.when || s.when((key) => (key in d ? d[key] : settings[key])))
   const get = (key: string) => (key in draft ? draft[key] : settings[key])
-  const steps = STEPS.filter((s) => !s.when || s.when(get))
+  const steps = stepsWith(draft)
   const step = steps[index]
   const last = index === steps.length - 1
   // The one step that can drop out, and the reason, said on the final step so
@@ -424,15 +426,19 @@ export function AfterUpgradePage() {
   async function move(saveStep: boolean) {
     setError('')
     const patch: Settings = {}
+    // Skip drops this step's edits, and an edit can be what brought the next step
+    // in (the copy step does). So what is kept is asked too whether this is the end.
+    const kept = saveStep ? draft : Object.fromEntries(Object.entries(draft).filter(([k]) => !step.keys.includes(k)))
+    const done = last || index === stepsWith(kept).length - 1
     if (saveStep) {
       for (const k of step.keys) if (k in draft) patch[k] = draft[k]
       if ('password_rehash_grace_days' in patch && (patch.password_rehash_grace_days as number) < 1) {
         patch.password_rehash_grace_days = 1
       }
     } else {
-      unset(...step.keys)
+      setDraft(kept)
     }
-    if (last) patch.post_upgrade_130_seen = true
+    if (done) patch.post_upgrade_130_seen = true
 
     if (Object.keys(patch).length > 0) {
       try {
@@ -443,7 +449,7 @@ export function AfterUpgradePage() {
       }
       await qc.invalidateQueries({ queryKey: ['admin', 'settings'] })
     }
-    if (last) navigate({ to: '/dashboard' })
+    if (done) navigate({ to: '/dashboard' })
     else setIndex(index + 1)
   }
 
@@ -474,8 +480,8 @@ export function AfterUpgradePage() {
           />
           {last && guestStepHidden && (
             <p className="text-sm text-fg-faint">
-              Guest file uploads stay off. They need guest submission, and it is off; turn it on under System, Guest Access,
-              and the upload switch appears there.
+              Guest file uploads stay off. They need a guest link, and guest links are off. To allow them, under
+              System, Guest Access, choose Guest submission, then turn on Guests may attach files.
             </p>
           )}
           {error && <p role="alert" className="break-words text-sm text-danger-fg">{error}</p>}

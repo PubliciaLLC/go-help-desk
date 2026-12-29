@@ -239,6 +239,7 @@ Go, `backend/internal/antivirus/`:
 - `antivirus_test.go#TestPing`, `#TestValidPolicy`: the ping and the policy set.
 - `backend/internal/domain/attachment/scanpolicy_test.go#TestValidScanPolicy`, `#TestScanPolicy_AntivirusAliases`: the policy set, and that the antivirus names are the domain's.
 - `scan_timeout_test.go#TestScanTimeoutFor`: the timeout per size.
+- `scanner_hang_test.go`: a scanner that never answers, for `Ping` and `Scan`.
 
 Go, `backend/internal/server/`:
 
@@ -283,8 +284,7 @@ Go, `backend/internal/server/`:
 4. An unrecognised stored policy under a configured address: the default `required` applies, so scanning is not disabled. (test: backend/internal/server/handler_attachments_scan_test.go#TestScanPolicy_AnUnrecognisedValueDoesNotDisableScanning)
 5. An address saved in the settings while the environment holds another: the saved address is used. (test: backend/internal/server/handler_attachments_scan_test.go#TestUpload_TheSavedAddressWinsOverTheEnvironment)
 6. A reply that clamd sends as `size limit exceeded`: unavailable, so the policy decides. (src: backend/internal/antivirus/antivirus.go#Scanner.Scan) (test: backend/internal/antivirus/antivirus_test.go#TestScan_NeverReportsCleanWithoutScanning)
-7. The scanner accepts the connection and never answers: the scan times out at `scanTimeoutFor` and is unavailable. (src: backend/internal/antivirus/antivirus.go#Scanner.Scan) (src: backend/internal/antivirus/antivirus.go#scanTimeoutFor)
-   > [!question] No test pins this.
+7. The scanner accepts the connection and never answers: the scan times out at `scanTimeoutFor` and is unavailable. (src: backend/internal/antivirus/antivirus.go#Scanner.Scan) (src: backend/internal/antivirus/antivirus.go#scanTimeoutFor) `scanner_hang_test.go` pins this.
 8. The saved scan address cannot be read: 500 `internal_error`, nothing stored, even though the default policy with no address would be `off`. (test: backend/internal/server/handler_attachments_scan_test.go#TestUpload_AnUnreadableScannerAddressIs500NotUnscanned)
 9. The saved scan policy is `required`, no scanner is configured, and the policy read fails: 500 `internal_error`, not the 503 of Edge case 1 and not an unscanned store. (test: backend/internal/server/handler_attachments_scan_test.go#TestUpload_AnUnreadableScanPolicyIs500NotUnscanned)
 

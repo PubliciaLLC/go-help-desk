@@ -51,6 +51,15 @@ func (s *memStore) Set(ctx context.Context, k string, v []byte) error {
 	}
 	return nil
 }
+func (s *memStore) SetMany(ctx context.Context, values map[string][]byte) error {
+	for k, v := range values {
+		if err := s.Set(ctx, k, v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *memStore) List(context.Context) (map[string][]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

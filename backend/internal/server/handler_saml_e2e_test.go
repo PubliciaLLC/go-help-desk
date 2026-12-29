@@ -255,6 +255,57 @@ func samlLoginStart(t *testing.T, h *harness, idp *fakeIdP) (url.Values, *http.C
 	return idp.sign(t, res.Header.Get("Location"), "sso@test.local"), tracking
 }
 
+// assertionEdit is the library's assertion maker with one change made to the
+// assertion before it is signed, for a provider that leaves something out.
+type assertionEdit struct{ edit func(*saml.Assertion) }
+
+func (m assertionEdit) MakeAssertion(req *saml.IdpAuthnRequest, session *saml.Session) error {
+	if err := (saml.DefaultAssertionMaker{}).MakeAssertion(req, session); err != nil {
+		return err
+	}
+	m.edit(req.Assertion)
+	return nil
+}
+
+// What an identity provider's assertion must carry, as the upgrade notes tell
+// administrators: this help desk's Entity ID as the audience, and a bearer
+// SubjectConfirmation. The library decides this, so a library upgrade that
+// changes it, or the reason an administrator is told to look for in the log,
+// fails here.
+func TestSAMLACS_RequiredAssertionParts(t *testing.T) {
+	cases := []struct {
+		name       string
+		edit       func(*saml.Assertion)
+		wantReason string // empty: accepted
+	}{
+		{"both present", func(*saml.Assertion) {}, ""},
+		{"no audience", func(a *saml.Assertion) { a.Conditions.AudienceRestrictions = nil },
+			"assertion Conditions has no AudienceRestriction for"},
+		{"no bearer confirmation", func(a *saml.Assertion) { a.Subject.SubjectConfirmations = nil },
+			"assertion has no bearer SubjectConfirmation"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, cleanup := newHarness(t)
+			defer cleanup()
+			idp := samlIdPFor(t, h)
+			idp.idp.AssertionMaker = assertionEdit{tc.edit}
+			form, tracking := samlLoginStart(t, h, idp)
+			logs := captureSignInLog(t)
+
+			res := acsPost(t, h, form, tracking)
+
+			if tc.wantReason == "" {
+				require.Equal(t, http.StatusFound, res.StatusCode)
+				require.Equal(t, "/api/v1/auth/saml/complete", res.Header.Get("Location"))
+				return
+			}
+			requireACSRefused(t, res)
+			require.Contains(t, logs.String(), tc.wantReason)
+		})
+	}
+}
+
 // A signed assertion is good for one sign-in. The library validates the
 // response and its tracking cookie but remembers nothing, so a captured body
 // plus the browser's tracking cookie would otherwise mint a fresh hand-over

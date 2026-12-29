@@ -255,14 +255,18 @@ function MovedAwayNotice() {
   )
 }
 
+// The router reuses this component when only the id changes (browser Back
+// between two linked tickets). The key gives each ticket its own state;
+// without it a reply draft or a file could be sent to the wrong ticket.
 export function TicketDetailPage() {
   const { id } = useParams({ from: '/tickets/$id' })
+  return <TicketDetail key={id} id={id} />
+}
+
+function TicketDetail({ id }: { id: string }) {
   const { user } = useAuthStore()
   const qc = useQueryClient()
-  // The ticket the change moved the caller off. Kept with its id: the page
-  // instance is reused when only the id changes (browser Back), and a notice for
-  // one ticket must not show on another.
-  const [movedAwayId, setMovedAwayId] = useState<string | null>(null)
+  const [movedAway, setMovedAway] = useState(false)
 
   const { data: ticket, isLoading, error } = useQuery({
     queryKey: ['ticket', id],
@@ -436,7 +440,7 @@ export function TicketDetailPage() {
     (closeMutation.isError && extractError(closeMutation.error)) ||
     ''
 
-  if (movedAwayId === id) return <Layout><MovedAwayNotice /></Layout>
+  if (movedAway) return <Layout><MovedAwayNotice /></Layout>
   if (isLoading) return <Layout><div className="flex justify-center py-12"><Spinner size="lg" /></div></Layout>
   if (error || !ticket) {
     // Not every failure here is a missing ticket: a 500 or a proxy's 503 is
@@ -504,7 +508,7 @@ export function TicketDetailPage() {
                   <span className="text-fg-faint">unknown</span>
                 )}
                 {/* #857: staff and administrators only. The server decides again. */}
-                <ChangeRequesterControl ticketId={id} onMovedAway={() => setMovedAwayId(id)} />
+                <ChangeRequesterControl ticketId={id} onMovedAway={() => setMovedAway(true)} />
               </p>
             )}
             <div className="flex items-center gap-2 flex-wrap">

@@ -467,6 +467,11 @@ func run(ctx context.Context) error {
 			outboxWorker.Wake()
 		}
 	})
+	lookups, closeLookups, err := openTicketLookups(ctx, cfg.DatabaseURL, atKey)
+	if err != nil {
+		return err
+	}
+	defer closeLookups()
 	// The dispatcher is for what is not a change to a ticket: the guest's link
 	// resend.
 	ticketSvc := ticket.NewService(tStore, tStore, dispatcher, auStore, txRunner, slaSvc)
@@ -475,8 +480,9 @@ func run(ctx context.Context) error {
 	// txRunner. The policy service above never sweeps.
 	slaSweeper := sla.NewService(slStore, txRunner)
 	// The SLA re-match a priority change makes is gated on the same live
-	// toggle as AttachPolicy (#443).
-	ticketSvc.SetSLAEnabled(slaToggle(adminSvc, slog.Default()))
+	// toggle as AttachPolicy (#443). It is read inside the ticket's transaction,
+	// so it comes from the lookups.
+	ticketSvc.SetSLAEnabled(slaToggle(lookups.Admin, slog.Default()))
 	// The ticket service needs the dispatcher and the dispatcher's redelivery
 	// needs the ticket service: this closes the loop.
 	webhookDisp.SetSource(server.NewWebhookEventSource(ticketSvc))
@@ -560,6 +566,7 @@ func run(ctx context.Context) error {
 		server.WithReputationLookup(repStore),
 		server.WithAuditStore(auStore),
 		server.WithRateLimitStore(rateLimitStore),
+		server.WithTicketLookups(lookups),
 		server.WithPasskeysUnavailable(passkeyReason),
 		server.WithEmailHealth(outboxStore),
 		server.WithEmailTemplates(emailTemplates, emailDisp),

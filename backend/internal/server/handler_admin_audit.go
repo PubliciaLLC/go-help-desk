@@ -318,7 +318,9 @@ func auditActorName(u user.User, maskRequesters bool) auditActor {
 // records nothing.
 //
 // Best effort and detached from the request, like the API key entries
-// (writeAudit): a mask that read back as a failure would block the change it
+// (writeAudit). The caller (saveSettings) passes a detached context too: the
+// read-back of the new value here is a database call, and on a cancelled context it fails, reads
+// as the default, and an entry for a real change is skipped. A mask that read back as a failure would block the change it
 // describes, and an administrator who hangs up right after saving must not be
 // able to suppress the entry. Like those entries it is not transactional with
 // the write, so a crash between the two loses the entry; the setting is
@@ -335,22 +337,6 @@ func (s *Server) auditMaskChange(ctx context.Context, actor uuid.UUID, before st
 		Before: map[string]any{"requester_name_mask": before}, After: map[string]any{"requester_name_mask": after},
 		CreatedAt: time.Now(),
 	})
-}
-
-// saveAuditMask stores the mask setting and records the change, both detached
-// from the request. The read-back of the new value in auditMaskChange is a
-// database call too: on a cancelled request context it fails, reads as the
-// default, and an entry for a real change is skipped. The save is detached for
-// the reason the audit write is: once it commits, a client that hangs up must
-// not get a false 500 for a change that landed (pgx reports `context canceled`
-// after an autocommit write completes), nor suppress the entry.
-func (s *Server) saveAuditMask(ctx context.Context, actor uuid.UUID, raw []byte, before string) error {
-	ctx = context.WithoutCancel(ctx)
-	if err := s.adminSvc.SetRaw(ctx, admin.KeyAuditMaskRequesterNames, raw); err != nil {
-		return err
-	}
-	s.auditMaskChange(ctx, actor, before)
-	return nil
 }
 
 const (

@@ -39,7 +39,7 @@ It owns the address policy and nothing else. It does not log, does not know abou
 | `newClient` | func | The client with the guard supplied, for tests (src: backend/internal/safehttp/safehttp.go#newClient). |
 | `guard` | type | A resolver and a dialer, as fields, so a test can answer a lookup and see what would have been dialed (src: backend/internal/safehttp/safehttp.go#guard). |
 | `newGuard` | func | A guard that resolves with the given function and dials for real, with a 10-second dial timeout (src: backend/internal/safehttp/safehttp.go#newGuard). |
-| `guard.guardedDial` | method | Resolves the host, refuses if any address is internal, and dials the first resolved address, not the name. A name that resolves to no address is refused ("resolved to no addresses"); `ValidateURLContext` does not refuse it, so an empty answer passes the save-time check (src: backend/internal/safehttp/safehttp.go#guard.guardedDial). |
+| `guard.guardedDial` | method | Resolves the host, refuses if any address is internal, and dials the vetted addresses in turn, by IP, until one connects, never the name. Each attempt has its own share of the 10 s dial time (at least 2 s), and when none connects the first error is returned. A name that resolves to no address is refused ("resolved to no addresses"); `ValidateURLContext` does not refuse it, so an empty answer passes the save-time check (src: backend/internal/safehttp/safehttp.go#guard.guardedDial). |
 | `checkIP` | func | The address policy: loopback, private, link-local, unspecified, the extra internal ranges, multicast, and an IPv4-mapped IPv6 address checked as IPv4 (src: backend/internal/safehttp/safehttp.go#checkIP). |
 | `extraInternalRanges` | var | Seventeen CIDR blocks that `net.IP.IsPrivate` does not cover, for example carrier-grade NAT `100.64.0.0/10` and the documentation ranges (src: backend/internal/safehttp/safehttp.go#extraInternalRanges). |
 | `ValidateURL` | func | A URL check with a 10-second lookup bound, for a caller with no context (src: backend/internal/safehttp/safehttp.go#ValidateURL). |
@@ -62,7 +62,7 @@ It owns the address policy and nothing else. It does not log, does not know abou
 
 - (test: backend/internal/safehttp/safehttp_test.go#TestCheckIP_RefusesInternalAddresses) (test: backend/internal/safehttp/safehttp_test.go#TestCheckIP_AllowsPublicAddresses) (test: backend/internal/safehttp/safehttp_test.go#TestValidateURL): the address policy and the URL check.
 - (test: backend/internal/safehttp/safehttp_ranges_test.go#TestCheckIP_RefusesTheC15Ranges) (test: backend/internal/safehttp/safehttp_ranges_test.go#TestCheckIP_C15RangesDoNotSwallowPublicNeighbours): the extra ranges, and that the ranges do not take in public neighbours.
-- (test: backend/internal/safehttp/safehttp_ranges_test.go#TestGuardedDial_DialsTheVettedAddressNotTheName): the dial goes to the first vetted address, not the name, and the recording dial shows the address.
+- (test: backend/internal/safehttp/safehttp_ranges_test.go#TestGuardedDial_DialsTheVettedAddressNotTheName): the dials go to the vetted addresses in order, not the name, and the recording dial shows them.
 - (test: backend/internal/safehttp/safehttp_ranges_test.go#TestGuardedDial_EveryResolvedAddressIsChecked): every resolved address is checked.
 - (test: backend/internal/safehttp/safehttp_ranges_test.go#TestClient_IgnoresProxyEnvironment): proxy variables are ignored; the test sets them and asserts that the proxy receives no connection.
 - (test: backend/internal/safehttp/safehttp_ranges_test.go#TestClient_DoesNotFollowRedirects) (test: backend/internal/safehttp/safehttp_ranges_test.go#TestClient_RefusesALoopbackServer): the redirect rule and an end-to-end refusal.
@@ -86,7 +86,5 @@ It owns the address policy and nothing else. It does not log, does not know abou
 - [ ] The full list of the seventeen extra ranges is in the code (src: backend/internal/safehttp/safehttp.go#extraInternalRanges); a rebuilder copies the list from there
 
 ## Open questions
-
-> [!question] The package comment (`safehttp/safehttp.go`, lines 1-15) says "Webhook targets, SAML metadata URLs and the OIDC issuer are all fetched by the server ... through this guard". The code does not do that. `domain/auth/saml.go` and `domain/auth/oidc.go` use their own `http.Client` with no address check, deliberately (the comments in both files say so), and [[adr-0027-outbound-address-checks]] records the decision. The comment in this package is out of date; the code and the ADR agree with each other.
 
 > [!question] `ValidateURLContext` checks the addresses the resolver returns at save time. An address that resolves differently later is refused by the dialer, not here, so a saved URL can still be refused at delivery time. That is what the package comment describes; it is not a gap, but a rebuilder should not expect a save-time refusal to be final.
