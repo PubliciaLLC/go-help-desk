@@ -237,3 +237,19 @@ func TestCreate_UnsetCCSideIsTheRequesterSide(t *testing.T) {
 	assert.Equal(t, 1, env.hourlySpent(t, env.reporter), "the requester side's hourly unit")
 	assert.Equal(t, 1, env.dailySpent(t, addr), "the requester side's day unit")
 }
+
+// The copy budgets are charged to an account. A create with no account behind it
+// may name no copies: it is refused, and neither the ticket nor a copy is kept.
+func TestCreate_AGuestMayNotNameCopies(t *testing.T) {
+	env := newCCEnv(t)
+	before := len(env.h.store.tickets)
+	guest := "guest@example.test"
+	_, err := env.h.svc.Create(context.Background(), ticket.CreateInput{
+		DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
+		Subject: "Printer broken", CategoryID: uuid.New(), GuestEmail: &guest,
+		CCs: []string{"copied@external.example"},
+	})
+	require.ErrorIs(t, err, ticket.ErrForbidden)
+	assert.Len(t, env.h.store.tickets, before)
+	assert.Zero(t, copyRowCount(env))
+}
