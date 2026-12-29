@@ -273,7 +273,7 @@ None. No MCP tool enrols, confirms or verifies a factor.
 | Key | Default | What it changes here |
 |---|---|---|
 | [[settings-keys#mfa_enabled]] | `false` | whether the enforced roles must enrol; it does not decide whether a holder is asked (rule 1) |
-| [[settings-keys#mfa_enforced_roles]] | `[]` | roles that must enrol a factor at sign-in, while `mfa_enabled` is on |
+| [[settings-keys#mfa_enforced_roles]] | `[]` | roles that must enrol a factor at sign-in, while `mfa_enabled` is on; the PATCH refuses a role name it does not know unless it is already stored |
 | [[settings-keys#passkey_required_roles]] | `[]` | roles that also count as enforced (see [[passkey-required-roles]]) |
 
 No environment variable changes the TOTP behaviour. The lock and the window are constants. See [[env-vars]].
