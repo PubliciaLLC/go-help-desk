@@ -286,7 +286,7 @@ func TestMigration_BackfillsPreExistingSLAInvariantViolations(t *testing.T) {
 	require.NoError(t, err)
 	statusA := sla.StatusFor(recA, policy, tkAAfter, muchLater)
 	require.NotNil(t, statusA.Response.MetAt, "shape (a) must read as a MET response target, not an outstanding one")
-	require.False(t, sla.IsResponseBreached(recA, policy, tkAAfter, muchLater),
+	require.NotEqual(t, sla.Red, statusA.Response.Color,
 		"an on-time resolution must never read as a false response breach (#219)")
 
 	tkBAfter, err := ts.GetByID(ctx, tkB.ID)

@@ -1152,7 +1152,7 @@ func TestSLAStore_FindPolicyTiers(t *testing.T) {
 // applyStatusTimestamps would have set them.
 //
 // Every case that has a record and is not closed also asserts the superset
-// invariant: whatever sla.IsResponseBreached / IsResolutionBreached would
+// invariant: whatever sla.Crossings finds due and would
 // newly stamp, this query must have already returned as a candidate. That
 // is what guards against SQL's pause-aware elapsed time drifting out of sync
 // with sla.ElapsedFrom.
@@ -1363,9 +1363,7 @@ func TestSLAStore_ListBreachCandidates(t *testing.T) {
 				// The at-risk branches (#670): what sla.Crossings finds due and the
 				// record has not yet stamped is what the sweep would newly stamp.
 				c := sla.Crossings(rec, policy, loaded, now)
-				goWants := (rec.ResponseBreachedAt == nil && sla.IsResponseBreached(rec, policy, loaded, now)) ||
-					(rec.ResolvedAt == nil && rec.ResolutionBreachedAt == nil && sla.IsResolutionBreached(rec, policy, loaded, now)) ||
-					c.Breach[0].Due || c.Breach[1].Due ||
+				goWants := c.Breach[0].Due || c.Breach[1].Due ||
 					(c.AtRisk[0].Due && rec.ResponseAtRiskAt == nil) ||
 					(c.AtRisk[1].Due && rec.ResolutionAtRiskAt == nil)
 				if goWants {
