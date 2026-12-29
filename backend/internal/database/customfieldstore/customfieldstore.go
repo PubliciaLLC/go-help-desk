@@ -7,8 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -495,32 +493,6 @@ func assignmentInfo(ctx context.Context, q *dbgen.Queries, a customfield.Assignm
 
 // ── Values ────────────────────────────────────────────────────────────────────
 
-func (s *Store) UpsertValue(ctx context.Context, ticketID, fieldDefID uuid.UUID, value string) error {
-	def, err := s.q.GetCustomFieldDef(ctx, fieldDefID)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return customfield.InvalidReference("the ticket or the field does not exist")
-	case err != nil:
-		return fmt.Errorf("reading field def %s: %w", fieldDefID, err)
-	}
-	if err := checkTypeCap(customfield.FieldType(def.FieldType), value); err != nil {
-		return err
-	}
-	err = s.q.UpsertCustomFieldValue(ctx, dbgen.UpsertCustomFieldValueParams{
-		TicketID:   ticketID,
-		FieldDefID: fieldDefID,
-		Value:      value,
-	})
-	return mapWriteError("saving field value", err, "", "the ticket or the field does not exist")
-}
-
-func (s *Store) DeleteValue(ctx context.Context, ticketID, fieldDefID uuid.UUID) error {
-	return s.q.DeleteCustomFieldValue(ctx, dbgen.DeleteCustomFieldValueParams{
-		TicketID:   ticketID,
-		FieldDefID: fieldDefID,
-	})
-}
-
 func (s *Store) ListValuesForTicket(ctx context.Context, ticketID uuid.UUID) ([]customfield.TicketFieldValue, error) {
 	rows, err := s.q.ListCustomFieldValuesForTicket(ctx, ticketID)
 	if err != nil {
@@ -581,7 +553,7 @@ func (s *Store) setValues(ctx context.Context, q *dbgen.Queries, ticketID uuid.U
 			return fmt.Errorf("locking the ticket: %w", err)
 		}
 	}
-	ids := sortedIDs(entries)
+	ids := customfield.SortedIDs(entries)
 	rows, err := q.LockCustomFieldDefsForShare(ctx, ids)
 	if err != nil {
 		return fmt.Errorf("locking field defs: %w", err)
@@ -606,7 +578,7 @@ func (s *Store) setValues(ctx context.Context, q *dbgen.Queries, ticketID uuid.U
 		return err
 	}
 	// Whatever decide let through, the store takes no more than the type does.
-	for _, id := range sortedIDs(write) {
+	for _, id := range customfield.SortedIDs(write) {
 		if def, ok := defs[id]; ok {
 			if err := checkTypeCap(def.FieldType, write[id]); err != nil {
 				return err
@@ -616,7 +588,7 @@ func (s *Store) setValues(ctx context.Context, q *dbgen.Queries, ticketID uuid.U
 
 	// In id order: two batches that name the same fields then take the rows of
 	// ticket_custom_field_values in the same order, and cannot deadlock.
-	for _, id := range sortedIDs(write) {
+	for _, id := range customfield.SortedIDs(write) {
 		if write[id] == "" {
 			if err := q.DeleteCustomFieldValue(ctx, dbgen.DeleteCustomFieldValueParams{TicketID: ticketID, FieldDefID: id}); err != nil {
 				return fmt.Errorf("clearing field value: %w", err)
@@ -631,15 +603,6 @@ func (s *Store) setValues(ctx context.Context, q *dbgen.Queries, ticketID uuid.U
 	// The entries go in the same transaction: a history entry committed apart
 	// from the change it describes is not a history.
 	return writeEntries(ctx, q, auditEntries...)
-}
-
-func sortedIDs[V any](m map[uuid.UUID]V) []uuid.UUID {
-	ids := make([]uuid.UUID, 0, len(m))
-	for id := range m {
-		ids = append(ids, id)
-	}
-	slices.SortFunc(ids, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
-	return ids
 }
 
 // ── helpers ───────────────────────────────────────────────────────────────────
