@@ -366,6 +366,7 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
           <p className="mt-1">
             {email.failing_count} {email.failing_count === 1 ? 'message has' : 'messages have'} failed or are being
             retried. Latest error: {email.last_error}
+            {(email.failed_count ?? 0) > 0 && ' Send them again under System, Email.'}
           </p>
         </>
       ),

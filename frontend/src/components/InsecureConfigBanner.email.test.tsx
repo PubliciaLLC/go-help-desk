@@ -118,3 +118,19 @@ describe('the email warning', () => {
     expect(screen.queryByRole('region', { name: 'Server notices' })).toBeNull()
   })
 })
+
+describe('mail that was given up on', () => {
+  it('says where to send it again', async () => {
+    mockWarnings({ ...healthy, failing: true, failing_count: 3, failed_count: 2, last_error: 'refused' })
+    renderWithQuery(<InsecureConfigBanner isAdmin />)
+    const text = (await screen.findByRole('region', { name: 'Server notices' })).textContent ?? ''
+    expect(text).toContain('Send them again under System, Email.')
+  })
+
+  it('does not say so while every message is still being retried', async () => {
+    mockWarnings({ ...healthy, failing: true, failing_count: 3, failed_count: 0, last_error: 'refused' })
+    renderWithQuery(<InsecureConfigBanner isAdmin />)
+    const text = (await screen.findByRole('region', { name: 'Server notices' })).textContent ?? ''
+    expect(text).not.toContain('Send them again')
+  })
+})
