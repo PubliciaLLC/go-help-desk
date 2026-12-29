@@ -12,6 +12,7 @@ code_sources:
   - .github/workflows/release.yml
   - .github/workflows/site-openapi.yml
   - .github/workflows/handbook.yml
+  - .github/workflows/dependencies.yml
   - scripts/ci/server-shards.sh
   - scripts/ci/server-shards-test.sh
   - scripts/ci/show-failures-test.sh
@@ -28,19 +29,19 @@ aliases: [CI, workflows, GitHub Actions, required checks, TEST_DATABASE_OPTIONAL
 # CI pipelines
 
 What runs on GitHub Actions for this repository at `verified_at`, which jobs a merge can depend on,
-and what each job proves. There are five workflow files and fourteen job definitions. `ci.yml` has
+and what each job proves. There are six workflow files and sixteen job definitions. `ci.yml` has
 eight jobs: two frontend jobs, the backend tests split into a `backend` job and a three-leg `server`
 job, an advisory coverage job, a gate job that keeps the check name `Backend (build, vet, test)`, a
 formatting job and the Docker image job (two legs). `pr-test-guard.yml`, `handbook.yml`,
-`release.yml` and `site-openapi.yml` hold the rest.
+`release.yml`, `site-openapi.yml` and `dependencies.yml` hold the rest.
 
 **Spec:** `DESIGN.md` has no CI section. The workflow files, the scripts they call and their
 comments are the authority. DESIGN.md wins on conflict.
 
 ## Scope
 
-In: the five workflow files at `verified_at` (`ci.yml`, `pr-test-guard.yml`, `handbook.yml`,
-`release.yml`, `site-openapi.yml`), their jobs and steps; the test database they start
+In: the six workflow files (`ci.yml`, `pr-test-guard.yml`, `handbook.yml`,
+`release.yml`, `site-openapi.yml`, and `dependencies.yml`, added after this note's `verified_at`), their jobs and steps; the test database they start
 (`docker/docker-compose.test.yml`); the shard script and the two self-tests that `ci.yml` calls
 (`scripts/ci/server-shards.sh`, `scripts/ci/server-shards-test.sh`, `scripts/ci/show-failures-test.sh`);
 the guard script and its self-test (`scripts/check-test-coverage.sh`, `scripts/check-test-coverage-test.sh`);
@@ -52,9 +53,9 @@ Out: the release publish steps and the tag rules ([[release-process]]); the Open
 ([[website-and-openapi-sync]]); the test suites themselves ([[testing-strategy]],
 [[backend-integration-tests]], [[parity-harness]]); the full rule set of the PR test guard
 ([[test-guards]]); the Compose file that runs the application ([[docker-and-compose]]); the handbook
-checker's own rules ([[conventions]]). `.github/dependabot.yml` is also out: its one entry has an
-empty `package-ecosystem` (`(src: .github/dependabot.yml:8)`), and this note does not describe what
-GitHub does with it.
+checker's own rules ([[conventions]]). `.github/dependabot.yml` is also out: it asks for weekly
+update pull requests for Go, npm, Docker and Actions against `v1.3.0-beta`, GitHub reads it from
+the default branch `main` only, and this note does not describe what GitHub does with it.
 
 ## Concepts
 
@@ -80,7 +81,7 @@ nothing survives the container. The image job starts its own `postgres:17-alpine
 2. `ci.yml`, `pr-test-guard.yml` and `handbook.yml` run on `pull_request` and not on `pull_request_target`, so a pull request from a fork runs with a read-only token and no secrets. Each file's comment gives this reason. `pr-test-guard.yml` and `handbook.yml` have no push trigger. (src: .github/workflows/ci.yml:5) (src: .github/workflows/ci.yml:33) (src: .github/workflows/pr-test-guard.yml:21) (src: .github/workflows/pr-test-guard.yml:27) (src: .github/workflows/handbook.yml:10) (src: .github/workflows/handbook.yml:12)
 3. A new push to the same ref cancels the run in progress for `ci.yml` (group `ci-${{ github.workflow }}-${{ github.ref }}`), `pr-test-guard.yml` (group `test-guard-${{ github.ref }}`) and `handbook.yml` (group `handbook-${{ github.workflow }}-${{ github.ref }}`). `release.yml` queues instead of cancelling (group `release-${{ github.ref }}`, `cancel-in-progress: false`). `site-openapi.yml` has no concurrency group, on purpose; its comment explains that racing publishes converge on the newest commit. (src: .github/workflows/ci.yml:37) (src: .github/workflows/pr-test-guard.yml:30) (src: .github/workflows/handbook.yml:15) (src: .github/workflows/release.yml:25) (src: .github/workflows/site-openapi.yml:54)
 4. `ci.yml`, `pr-test-guard.yml`, `handbook.yml` and `site-openapi.yml` grant `contents: read` at the workflow level. `site-openapi.yml`'s `publish` job raises that to `contents: write`. `release.yml` grants `contents: read`, `packages: write` and `actions: read` (the last (in `release.yml`, added after this note's `verified_at`)). (src: .github/workflows/ci.yml:41) (src: .github/workflows/pr-test-guard.yml:34) (src: .github/workflows/handbook.yml:19) (src: .github/workflows/site-openapi.yml:64) (src: .github/workflows/site-openapi.yml:152) (src: .github/workflows/release.yml:29)
-5. `ci.yml` has eight jobs: `frontend-lint-test` (line 45), `frontend-build` (82), `backend` (118), `server` (252), `coverage` (327), `backend-gate` (395), `formatting` (418) and `image` (464). Method: an `awk` pass over the two-space keys under `jobs:` of the file, which prints exactly these eight. The other four workflows hold six: `guard` (`pr-test-guard.yml`), `handbook` (`handbook.yml`), `publish` (`release.yml`) and `gate`, `verify`, `publish` (`site-openapi.yml`). (src: .github/workflows/ci.yml:45) (src: .github/workflows/ci.yml:82) (src: .github/workflows/ci.yml:118) (src: .github/workflows/ci.yml:252) (src: .github/workflows/ci.yml:327) (src: .github/workflows/ci.yml:395) (src: .github/workflows/ci.yml:418) (src: .github/workflows/ci.yml:464) Every job in the five files runs on `ubuntu-latest` except the arm64 leg of `image` (rule 28). (src: .github/workflows/ci.yml:47) (src: .github/workflows/ci.yml:489) (src: .github/workflows/release.yml:35)
+5. `ci.yml` has eight jobs: `frontend-lint-test` (line 45), `frontend-build` (82), `backend` (118), `server` (252), `coverage` (327), `backend-gate` (395), `formatting` (418) and `image` (464). Method: an `awk` pass over the two-space keys under `jobs:` of the file, which prints exactly these eight. The other five workflows hold eight: `guard` (`pr-test-guard.yml`), `handbook` (`handbook.yml`), `publish` (`release.yml`), `gate`, `verify`, `publish` (`site-openapi.yml`) and `go`, `npm` (`dependencies.yml`, added after this note's `verified_at`). (src: .github/workflows/ci.yml:45) (src: .github/workflows/ci.yml:82) (src: .github/workflows/ci.yml:118) (src: .github/workflows/ci.yml:252) (src: .github/workflows/ci.yml:327) (src: .github/workflows/ci.yml:395) (src: .github/workflows/ci.yml:418) (src: .github/workflows/ci.yml:464) Every job in the six files runs on `ubuntu-latest` except the arm64 leg of `image` (rule 28). (src: .github/workflows/ci.yml:47) (src: .github/workflows/ci.yml:489) (src: .github/workflows/release.yml:35)
 6. Action versions in `ci.yml`: `actions/checkout@v4`, `actions/setup-go@v5`, `actions/setup-node@v4`, `actions/upload-artifact@v4`, `actions/download-artifact@v4`, `docker/setup-qemu-action@v3`, `docker/setup-buildx-action@v3` and `docker/build-push-action@v6`. (src: .github/workflows/ci.yml:54) (src: .github/workflows/ci.yml:56) (src: .github/workflows/ci.yml:106) (src: .github/workflows/ci.yml:144) (src: .github/workflows/ci.yml:151) (src: .github/workflows/ci.yml:509) (src: .github/workflows/ci.yml:513) (src: .github/workflows/ci.yml:516)
 7. The Go jobs take the toolchain version from `backend/go.mod` (`go-version-file`) with `backend/go.sum` as the cache key; the `formatting` job uses `go-version-file` without a cache key. The Node jobs use Node 24 and cache npm on `frontend/package-lock.json`. The comment on the Node version says 24 matches `backend/Dockerfile`. (src: .github/workflows/ci.yml:56) (src: .github/workflows/ci.yml:61) (src: .github/workflows/ci.yml:144) (src: .github/workflows/ci.yml:428)
 
@@ -136,6 +137,7 @@ nothing survives the container. The image job starts its own `postgres:17-alpine
 43. `handbook.yml` (job `handbook`, display name `Handbook (links, citations, inventory, coverage)`) runs on every pull request, not only those that touch the handbook, because a code change is what makes a note stale. It checks out with `fetch-depth: 0` and `persist-credentials: false`, takes the Go version from `tools/handbookcheck/go.mod`, runs `go vet ./...` and `go test ./...` in `tools/handbookcheck`, then `go run . -root ../../docs/handbook -repo ../.. -base "origin/$BASE_REF" -changed-from "origin/$BASE_REF" -summary "$GITHUB_STEP_SUMMARY" -errors structural,coverage`. Structural and coverage findings fail the job; the comment says staleness and the pull request prompt are warnings. (src: .github/workflows/handbook.yml:3) (src: .github/workflows/handbook.yml:24) (src: .github/workflows/handbook.yml:34) (src: .github/workflows/handbook.yml:35) (src: .github/workflows/handbook.yml:39) (src: .github/workflows/handbook.yml:41) (src: .github/workflows/handbook.yml:47) (src: .github/workflows/handbook.yml:51)
 44. `release.yml` (job `publish`) runs on pushes to branches matching `v[0-9]*-beta` and to tags matching `v*`, never on a pull request, and does not wait for `ci.yml`: it has no `workflow_run` trigger and its one job has no `needs`. In order: the tag-logic self-test (`scripts/image-tags-test.sh`), on a tag a check that `ci.yml` has a successful push run for the commit and a check that the tag equals the version in `version.go` (both (in `release.yml`, added after this note's `verified_at`)), on a tag a check that the placeholder advisory identifier (`GHSA-` immediately followed by `TODO`) is absent from `docs` and `SECURITY.md`, the tag list from `scripts/image-tags.sh`, QEMU and Buildx, a single-architecture smoke build tagged `ghd:release-smoke`, Postgres with the same three-in-a-row readiness wait, a smoke start that needs only `/health` to answer, the registry login (the last step before publishing, so a failure above uses no credential), the multi-architecture build and push of `linux/amd64,linux/arm64`, and a report of what was published. The tag rules and the publish are in [[release-process]]. (src: .github/workflows/release.yml:15) (src: .github/workflows/release.yml:25) (src: .github/workflows/release.yml:41) (src: .github/workflows/release.yml:46) (src: .github/workflows/release.yml:54) (src: .github/workflows/release.yml:75) (src: .github/workflows/release.yml:86) (src: .github/workflows/release.yml:114) (src: .github/workflows/release.yml:145) (src: .github/workflows/release.yml:152) (src: .github/workflows/release.yml:163)
 45. `site-openapi.yml` runs on pushes to `main` and to `v[0-9]*-beta` branches that touch `docs/api/openapi.yaml` or the workflow file, on tags `v[0-9]*` except `v*-*`, and by hand (`workflow_dispatch`); the comment says a tag push ignores the `paths` filter. Its `gate` job reads the repository variables `SITE_OPENAPI_SOURCE` and `SITE_OPENAPI_BRANCH`, skips with a notice when either is unset, publishes a branch push only from the source branch, and publishes a tag only when it is `v<line>.<n>` for the release line of the source branch with its commit on that branch. The `verify` job runs `go test -count=1 -run 'TestOpenAPISpec|TestDiffRoutes|TestCallerSentence' ./internal/server`; the `publish` job needs `gate` and `verify`. It never runs on a pull request. (src: .github/workflows/site-openapi.yml:43) (src: .github/workflows/site-openapi.yml:71) (src: .github/workflows/site-openapi.yml:92) (src: .github/workflows/site-openapi.yml:130) (src: .github/workflows/site-openapi.yml:146) (src: .github/workflows/site-openapi.yml:148) (test: backend/internal/server/openapi_spec_test.go#TestDiffRoutes) (test: backend/internal/server/openapi_spec_test.go#TestCallerSentence)
+46. `dependencies.yml` (jobs `go` and `npm`) looks the shipped dependencies up in the public advisory databases: `go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...` in `backend/`, and `npm audit --omit=dev` in `frontend/`. It runs on pushes to `main`, `v[0-9]*-beta` and `release/**`, and on a pull request only when `backend/go.mod`, `backend/go.sum`, `frontend/package.json`, `frontend/package-lock.json` or the workflow file changes. It grants `contents: read`. It is not part of `ci.yml`, so an advisory published after a commit does not fail that commit's `ci.yml` run, which a release waits for; red here means update a dependency. (in `.github/workflows/dependencies.yml`, added after this note's `verified_at`) (src: backend/go.mod#"module ") (src: frontend/package.json#"dependencies")
 
 ## Edge cases
 
@@ -172,6 +174,7 @@ The workflows that a pull request starts, and the ones a push starts, at `verifi
 | `pr-test-guard.yml` | yes | no | none |
 | `handbook.yml` | yes | no | none |
 | `release.yml` | no | branches `v[0-9]*-beta`, tags `v*` | none |
+| `dependencies.yml` | yes, when a dependency file changes | `main`, `v[0-9]*-beta`, `release/**` | none |
 | `site-openapi.yml` | no | `main` and `v[0-9]*-beta` (with the path filter), tags `v[0-9]*` except `v*-*` | `workflow_dispatch` |
 
 (src: .github/workflows/ci.yml:27) (src: .github/workflows/pr-test-guard.yml:27) (src: .github/workflows/handbook.yml:12) (src: .github/workflows/release.yml:15) (src: .github/workflows/site-openapi.yml:43)
@@ -274,7 +277,7 @@ The workflows are checked by scripts and by a few Go tests, not by tests of the 
 - [x] C9 Not applicable.
 - [x] C10 Open questions listed.
 - [x] C11 Each job's steps are stated.
-- [x] Feature-specific: the five workflow files and their triggers; the eight jobs of `ci.yml`; the shard split and its `check`; the image smoke test; the database-optional rule; the guard and its self-test; the artifact hand-off. A rebuild passes when a pull request that breaks a test, a format, a shard assignment, `go.mod` tidiness or the image start turns the matching job red, and a clean one turns every job green.
+- [x] Feature-specific: the six workflow files and their triggers; the eight jobs of `ci.yml`; the shard split and its `check`; the image smoke test; the database-optional rule; the guard and its self-test; the artifact hand-off. A rebuild passes when a pull request that breaks a test, a format, a shard assignment, `go.mod` tidiness or the image start turns the matching job red, and a clean one turns every job green.
 
 ## Open questions
 
