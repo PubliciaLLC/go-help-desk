@@ -405,6 +405,7 @@ export function GuestTicketViewPage() {
                 onChange={(next) => sendFiles(next.slice(uploading.length))}
                 uploadStates={uploadStates}
                 maxBytes={site!.guest_attachment_max_bytes}
+                allowedTypes={site!.attachment_allowed_types}
               />
               )}
               {attached.length > 0 && (
