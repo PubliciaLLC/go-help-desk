@@ -206,6 +206,33 @@ func TestUpdateSLAPolicy_UnknownCategory_ReturnsBadRequest(t *testing.T) {
 	require.NotContains(t, errBody.Error.Message, "sla_policies")
 }
 
+// A second policy for one priority and category is refused, by create and by
+// edit, naming the policy that is there.
+func TestSLAPolicy_ASecondOneForTheSamePlaceIs409(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	const path = "/api/v1/admin/sla/policies"
+	body := func(name string, priority any) map[string]any {
+		return map[string]any{"name": name, "priority": priority, "response_target_min": 60, "resolution_target_min": 480}
+	}
+	res := h.doAsAdmin(t, http.MethodPost, path, body("High 1h", "high"))
+	require.Equal(t, http.StatusCreated, res.StatusCode, readBody(t, res))
+	res = h.doAsAdmin(t, http.MethodPost, path, body("Low", "low"))
+	require.Equal(t, http.StatusCreated, res.StatusCode)
+	var low sla.Policy
+	decodeJSON(t, res, &low)
+
+	for name, res := range map[string]*http.Response{
+		"create": h.doAsAdmin(t, http.MethodPost, path, body("High 1w", "high")),
+		"edit":   h.doAsAdmin(t, http.MethodPatch, path+"/"+low.ID.String(), map[string]any{"priority": "high"}),
+	} {
+		got := readBody(t, res)
+		require.Equal(t, http.StatusConflict, res.StatusCode, name)
+		require.Contains(t, got, `"code":"policy_exists"`, name)
+		require.Contains(t, got, "High 1h", name)
+	}
+}
+
 // TestDeleteSLAPolicy_InUse_Returns409 pins #261: a policy attached to at
 // least one ticket's SLA record is refused with 409 policy_in_use naming how
 // many tickets depend on it, rather than the 500 that sla_records' ON DELETE

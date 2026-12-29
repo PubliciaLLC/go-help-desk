@@ -13404,6 +13404,10 @@ instant, so a ticket resolved without a reply is never left reporting a
 response it can no longer receive. A ticket that already had an earlier
 staff reply keeps that reply as its first response.
 
+**One policy per priority and category.** A second policy for the same pair,
+"any" included, is refused with `409 policy_exists`. Duplicates saved before
+1.3.0 are kept and can be edited; the one with the lowest id applies.
+
 **Deleting a policy.** A policy that any ticket has been tracked against
 cannot be deleted: those tickets' targets and breach stamps are measured
 against it, and that includes a record a priority change has since superseded

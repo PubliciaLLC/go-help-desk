@@ -276,6 +276,7 @@ type Querier interface {
 	// stamps only mean something against the policy that set them. Counting first
 	// turns the raw foreign-key 500 into a refusal naming how many tickets depend
 	// on the policy (#261) -- the same reason CountStatusHistoryByStatus exists.
+	// DISTINCT: a ticket that was reopened has several records.
 	CountSLARecordsByPolicy(ctx context.Context, policyID uuid.UUID) (int64, error)
 	CountSearchUsersAdmin(ctx context.Context, arg CountSearchUsersAdminParams) (int64, error)
 	// Rows in ticket_status_history that reference a status, in either direction.
