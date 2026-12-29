@@ -1150,9 +1150,7 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 	}
 
 	// Everything below runs only after the commit.
-	if s.sla != nil {
-		_ = s.sla.AttachPolicy(ctx, t) // SLA failure is non-fatal
-	}
+	s.recordSLA(ctx, func(ctx context.Context) error { return s.sla.AttachPolicy(ctx, t) })
 
 	return t, nil
 }
@@ -1310,6 +1308,24 @@ func (s *Service) gateResolve(ctx context.Context, ticketID, newStatusID uuid.UU
 	return s.resolveGate(ctx, t)
 }
 
+// slaWriteTimeout bounds an SLA write that no longer ends with the request, so a
+// hung database cannot hold it for ever.
+const slaWriteTimeout = 10 * time.Second
+
+// recordSLA runs an SLA write that follows a committed change. It does not end
+// with the request: the change stands whether or not the client is still there,
+// and a write lost to a hang-up leaves a ticket with no SLA, or one that reports
+// a breach it never had. Its failure is not the caller's: the SLA service that
+// cmd/server wires logs it.
+func (s *Service) recordSLA(ctx context.Context, write func(context.Context) error) {
+	if s.sla == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), slaWriteTimeout)
+	defer cancel()
+	_ = write(ctx)
+}
+
 // recordResolvedAfterStatus is what a status change into Resolved or Closed
 // does for the SLA once it has committed.
 //
@@ -1338,8 +1354,8 @@ func (s *Service) gateResolve(ctx context.Context, ticketID, newStatusID uuid.UU
 // call's now, which can manufacture a false breach on a ticket that was
 // actually resolved on time.
 func (s *Service) recordResolvedAfterStatus(ctx context.Context, t Ticket, newStatusID uuid.UUID, now time.Time) {
-	if s.sla != nil && (newStatusID == s.sys.resolvedID || newStatusID == s.sys.closedID) {
-		_ = s.sla.RecordResolved(ctx, t, resolutionInstant(t, now))
+	if newStatusID == s.sys.resolvedID || newStatusID == s.sys.closedID {
+		s.recordSLA(ctx, func(ctx context.Context) error { return s.sla.RecordResolved(ctx, t, resolutionInstant(t, now)) })
 	}
 }
 
@@ -2489,8 +2505,8 @@ func (s *Service) addReply(ctx context.Context, ticketID uuid.UUID, body string,
 	// suppression of internal-note content). A staff-to-staff note the
 	// customer never sees must not freeze the response target as met. See
 	// #221.
-	if s.sla != nil && !actor.RequesterSide(t) && !internal {
-		_ = s.sla.RecordFirstResponse(ctx, t, reply.CreatedAt)
+	if !actor.RequesterSide(t) && !internal {
+		s.recordSLA(ctx, func(ctx context.Context) error { return s.sla.RecordFirstResponse(ctx, t, reply.CreatedAt) })
 	}
 
 	return reply, nil
@@ -2706,17 +2722,15 @@ func (s *Service) Resolve(ctx context.Context, ticketID uuid.UUID, notes string,
 	// back would be worse than a missing one.
 	// Non-fatal for the same reason AttachPolicy is — SLA reporting must not
 	// fail the resolution itself.
-	if s.sla != nil {
-		// See UpdateStatus: non-fatal, and reported by the boundary wrapper in
-		// cmd/server rather than logged from the domain.
-		//
-		// #234: resolutionInstant, not a bare now — see the comment on the
-		// equivalent call in UpdateStatus. alreadyResolved above already
-		// returned early for a true double-submit; a re-resolve that reaches
-		// here (different notes, per #225) still resolved at t.ResolvedAt's
-		// original instant, not this call's now.
-		_ = s.sla.RecordResolved(ctx, t, resolutionInstant(t, now))
-	}
+	// See UpdateStatus: non-fatal, and reported by the boundary wrapper in
+	// cmd/server rather than logged from the domain.
+	//
+	// #234: resolutionInstant, not a bare now — see the comment on the
+	// equivalent call in UpdateStatus. alreadyResolved above already
+	// returned early for a true double-submit; a re-resolve that reaches
+	// here (different notes, per #225) still resolved at t.ResolvedAt's
+	// original instant, not this call's now.
+	s.recordSLA(ctx, func(ctx context.Context) error { return s.sla.RecordResolved(ctx, t, resolutionInstant(t, now)) })
 
 	return t, nil
 }
@@ -2874,9 +2888,7 @@ func (s *Service) ResolveAsDuplicate(ctx context.Context, v viewer.Viewer, sourc
 	//
 	// #234: resolutionInstant, not a bare now — same reasoning as Resolve and
 	// UpdateStatus.
-	if s.sla != nil {
-		_ = s.sla.RecordResolved(ctx, t, resolutionInstant(t, now))
-	}
+	s.recordSLA(ctx, func(ctx context.Context) error { return s.sla.RecordResolved(ctx, t, resolutionInstant(t, now)) })
 
 	return t, nil
 }
@@ -3027,9 +3039,7 @@ func (s *Service) close(ctx context.Context, ticketID uuid.UUID, actor Actor, el
 	//
 	// #227: resolutionInstant, not a bare now — see the comment on the
 	// equivalent call in UpdateStatus.
-	if s.sla != nil {
-		_ = s.sla.RecordResolved(ctx, t, resolutionInstant(t, now))
-	}
+	s.recordSLA(ctx, func(ctx context.Context) error { return s.sla.RecordResolved(ctx, t, resolutionInstant(t, now)) })
 	return closed, nil
 }
 

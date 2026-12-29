@@ -213,8 +213,11 @@ func (s *Server) handleGuestCreateTicket(w http.ResponseWriter, r *http.Request)
 	// Best-effort once the ticket exists, as for every other door. The write is
 	// held to the offered fields again (SetGuestCreationValues), so a field
 	// withdrawn since the check above is dropped rather than stored. What was
-	// dropped is not reported: the guest is told only the tracking number.
-	if _, err := s.customFields.SetGuestCreationValues(ctx, t.ID, t.CategoryID, body.CustomFields); err != nil {
+	// dropped is not reported: the guest is told only the tracking number. As in
+	// that door, a client that hangs up now does not lose them.
+	fieldsCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), backgroundWriteTimeout)
+	defer cancel()
+	if _, err := s.customFields.SetGuestCreationValues(fieldsCtx, t.ID, t.CategoryID, body.CustomFields); err != nil {
 		slog.ErrorContext(ctx, "saving custom field values on a guest ticket failed; the ticket was created without them",
 			"ticket_id", t.ID, "error", err)
 		// The ticket exists and the guest has no warnings channel, so they are
