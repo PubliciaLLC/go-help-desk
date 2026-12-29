@@ -394,6 +394,14 @@ export interface Ticket {
   follow_up?: { id: string; tracking_number: string }
 }
 
+// Something in a create request the server did not apply, from the 201's
+// `warnings`. A custom field's entry names the field by id.
+export interface CreateWarning {
+  field: string
+  field_id?: string
+  reason: string
+}
+
 export interface Attachment {
   id: string
   ticket_id: string
