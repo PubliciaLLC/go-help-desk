@@ -521,7 +521,11 @@ func (s *Server) handleGuestAddReply(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	window := s.adminSvc.ReopenWindowDays(ctx)
+	window, err := s.adminSvc.ReopenWindowDays(ctx)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
 	var reply ticket.Reply
 	if ownGuestLink(r) {
 		// Checked first, then charged, so a refused body does not spend the
@@ -610,7 +614,11 @@ func (s *Server) handleGuestUploadAttachment(w http.ResponseWriter, r *http.Requ
 	// The lifecycle half (lifecycleAllowsReply, through CanGuestUpdate) — see AddGuestReply and
 	// CanGuestUploadAttachment for why there is no ownership check here: the
 	// token already settled which ticket this is.
-	reopenDays := s.adminSvc.ReopenWindowDays(r.Context())
+	reopenDays, err := s.adminSvc.ReopenWindowDays(ctx)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
 	if err := s.tickets.CanGuestUploadAttachment(r.Context(), t.ID, reopenDays); err != nil {
 		guestWriteError(w, err)
 		return

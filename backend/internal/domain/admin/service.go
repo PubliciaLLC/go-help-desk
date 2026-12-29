@@ -86,13 +86,24 @@ func (s *Service) SetString(ctx context.Context, key string, v string) error {
 	return s.store.Set(ctx, key, b)
 }
 
-// ReopenWindowDays returns the configured reopen window, defaulting to 7.
-func (s *Service) ReopenWindowDays(ctx context.Context) int {
-	v, err := s.GetInt(ctx, KeyReopenWindowDays)
-	if err != nil {
-		return 7
+const defaultReopenWindowDays = 7
+
+// ReopenWindowDays returns the configured reopen window, 7 days when none is
+// stored. A read that FAILS is an error, never 7: the auto-close sweep would
+// close tickets that are still inside a longer window, and Closed is terminal.
+func (s *Service) ReopenWindowDays(ctx context.Context) (int, error) {
+	raw, err := s.store.Get(ctx, KeyReopenWindowDays)
+	if errors.Is(err, ErrSettingNotFound) {
+		return defaultReopenWindowDays, nil
 	}
-	return v
+	if err != nil {
+		return 0, fmt.Errorf("reading %s: %w", KeyReopenWindowDays, err)
+	}
+	var v int
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return defaultReopenWindowDays, nil
+	}
+	return v, nil
 }
 
 // SAMLEnabled returns whether SAML authentication is enabled. For display
@@ -885,10 +896,10 @@ func (s *Service) ReadAPIKeyMaxLifetimeYears(ctx context.Context) (int, error) {
 // So pruning is opt-in. An operator who wants a window sets one; an operator
 // who does nothing keeps what they have always had.
 //
-// A negative value, or one that cannot be read, is also forever. This is the
-// "safe fallback, not a refusal" shape used by ReopenWindowDays, pointed in
-// the direction that loses nothing: a misconfigured retention setting should
-// fail towards keeping evidence, never towards destroying it.
+// A negative value, or one that cannot be read, is also forever. This is a
+// safe fallback, not a refusal, in the direction that loses nothing: a
+// misconfigured retention setting should fail towards keeping evidence, never
+// towards destroying it.
 func (s *Service) AuditRetentionDays(ctx context.Context) int {
 	v, err := s.GetInt(ctx, KeyAuditRetentionDays)
 	if err != nil || v <= 0 {
