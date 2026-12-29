@@ -38,7 +38,9 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Spinner } from '@/components/ui/spinner'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Label } from '@/components/ui/label'
 import { Select } from '@/components/ui/select'
+import { Textarea } from '@/components/ui/textarea'
 import { api } from '@/api/client'
 import type { Group, SourceChannel, StatusHistoryEntry } from '@/api/types'
 import { everResolved } from '@/lib/everResolved'
@@ -267,6 +269,8 @@ function TicketDetail({ id }: { id: string }) {
   const { user } = useAuthStore()
   const qc = useQueryClient()
   const [movedAway, setMovedAway] = useState(false)
+  // The notes being typed for "Resolve with notes"; null while its form is shut.
+  const [resolveNotes, setResolveNotes] = useState<string | null>(null)
 
   const { data: ticket, isLoading, error } = useQuery({
     queryKey: ['ticket', id],
@@ -379,8 +383,9 @@ function TicketDetail({ id }: { id: string }) {
   })
 
   const resolveMutation = useMutation({
-    mutationFn: () => resolveTicket(id),
+    mutationFn: (notes?: string) => resolveTicket(id, notes),
     onSuccess: () => {
+      setResolveNotes(null)
       qc.invalidateQueries({ queryKey: ['ticket', id] })
       qc.invalidateQueries({ queryKey: ['statusHistory', id] })
       qc.invalidateQueries({ queryKey: ['ticketAudit', id] })
@@ -537,14 +542,25 @@ function TicketDetail({ id }: { id: string }) {
 
           <div className="flex flex-wrap gap-2 md:shrink-0">
             {canResolve && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => resolveMutation.mutate()}
-                disabled={resolveMutation.isPending}
-              >
-                Mark Resolved
-              </Button>
+              <>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => resolveMutation.mutate(undefined)}
+                  disabled={resolveMutation.isPending}
+                >
+                  Mark Resolved
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-expanded={resolveNotes !== null}
+                  onClick={() => setResolveNotes((n) => (n === null ? '' : null))}
+                  disabled={resolveMutation.isPending}
+                >
+                  Resolve with notes
+                </Button>
+              </>
             )}
             {canClose && (
               <Button
@@ -578,6 +594,37 @@ function TicketDetail({ id }: { id: string }) {
             )}
           </div>
         </div>
+
+        {canResolve && resolveNotes !== null && (
+          <form
+            className="space-y-2 rounded-md border border-border bg-card p-4"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (resolveNotes.trim()) resolveMutation.mutate(resolveNotes.trim())
+            }}
+          >
+            <Label htmlFor="resolve-notes">Resolution notes</Label>
+            <Textarea
+              id="resolve-notes"
+              autoFocus
+              rows={3}
+              value={resolveNotes}
+              onChange={(e) => setResolveNotes(e.target.value)}
+              aria-describedby="resolve-notes-who"
+            />
+            <p id="resolve-notes-who" className="text-sm text-fg-soft">
+              The requester can read these notes.
+            </p>
+            <div className="flex gap-2">
+              <Button type="submit" size="sm" disabled={!resolveNotes.trim() || resolveMutation.isPending}>
+                Resolve ticket
+              </Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => setResolveNotes(null)}>
+                Cancel
+              </Button>
+            </div>
+          </form>
+        )}
 
         {/* The server explains why it refused — a transition the lifecycle
             does not allow, a ticket outside this staff member's scope, an
@@ -649,6 +696,21 @@ function TicketDetail({ id }: { id: string }) {
                 )}
               </CardContent>
             </Card>
+
+            {/* A reopen keeps the last notes, so they are labelled as earlier
+                ones while the ticket is open again. */}
+            {statuses.length > 0 && ticket.resolution_notes && (
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-sm text-fg-faint">
+                    {statusName === 'Resolved' || isClosed ? 'Resolution notes' : 'Notes from the last resolution'}
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <TicketText text={ticket.resolution_notes} format="plain" className="text-sm" />
+                </CardContent>
+              </Card>
+            )}
 
             {/* Timeline */}
             <div className="space-y-2">
