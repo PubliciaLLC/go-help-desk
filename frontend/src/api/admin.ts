@@ -423,8 +423,9 @@ export async function saveOIDCConfig(input: {
   issuer_url: string
   client_id: string
   client_secret: string
-}): Promise<void> {
-  await api.put('/admin/oidc', input)
+}): Promise<{ warning?: string }> {
+  const res = await api.put<{ warning?: string }>('/admin/oidc', input)
+  return res.data ?? {}
 }
 
 // ── Logo ─────────────────────────────────────────────────────────────────────
