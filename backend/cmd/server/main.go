@@ -627,7 +627,11 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("wiring the notification outbox: %w", err)
 	}
 	outboxWorker = notify.NewWorker(outboxStore, outboxSenders, slog.Default())
-	go outboxWorker.Run(sweepCtx)
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		outboxWorker.Run(sweepCtx)
+	}()
 	// The opt-in weekly release check (#170). Does nothing, and makes no
 	// request, unless an administrator turned update_check_enabled on.
 	go updatecheck.New(adminSvc, slog.Default()).Run(sweepCtx)
@@ -804,7 +808,7 @@ func run(ctx context.Context) error {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		shutdownDone <- door.srv.Shutdown(shutdownCtx)
+		shutdownDone <- stopServing(shutdownCtx, door.srv, workerDone)
 	}()
 
 	// The origin guard locks out an install whose BASE_URL is not the address
@@ -818,6 +822,31 @@ func run(ctx context.Context) error {
 	}
 
 	return <-shutdownDone
+}
+
+// stopServing lets requests and the notification in progress finish, for as long
+// as ctx allows. A row the worker had claimed and not settled would otherwise
+// wait out its ten-minute lease and might be sent twice.
+func stopServing(ctx context.Context, srv *http.Server, workerDone <-chan struct{}) error {
+	err := srv.Shutdown(ctx)
+	if errors.Is(err, context.DeadlineExceeded) {
+		// An open /mcp/sse stream lasts as long as its client, so Shutdown never
+		// sees it finish. Closing it is an ordinary stop, not a failure.
+		slog.Info("closing the connections still open at shutdown")
+		err = srv.Close()
+	}
+	select {
+	case <-workerDone:
+	case <-ctx.Done():
+		// An open stream uses up ctx, leaving both cases ready, and select
+		// would pick either: look again before saying the worker is still busy.
+		select {
+		case <-workerDone:
+		default:
+			slog.Warn("stopped with a notification still being sent; it is retried after its lease")
+		}
+	}
+	return err
 }
 
 // emitOriginLine says at startup which origin browser requests are accepted

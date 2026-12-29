@@ -604,6 +604,10 @@ func (s *Server) Handler() http.Handler {
 			}
 			sse.ServeHTTP(w, r)
 		case "/mcp/sse":
+			// The stream carries every later answer, so the server's write
+			// deadline must not cut it 30 seconds after it opens. Best effort: a
+			// writer that cannot do it keeps the deadline it has.
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 			// Blocks for the life of the stream; the id is forgotten when it ends.
 			sessionIDs.serveStream(w, r, sse)
 		default:

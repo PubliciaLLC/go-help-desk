@@ -106,7 +106,7 @@ a hand-over (rule 21).
 | 7 | Rate-limit counter sweep | anonymous goroutine in `run` | 5 minutes | 5 minutes | none | context done |
 | 8 | MCP connection cleanup | `runConnectionCleanup` | 10 minutes | 10 minutes (`connectionCleanupEvery`), each pass cut off at 2 minutes (`connectionCleanupTimeout`) | none | context done |
 | 9 | Audit retention | `runAuditRetention` | 2 minutes (`auditRetentionFirstRun`) | 24 hours (`auditRetentionEvery`) | `audit_retention_days` | context done |
-| 10 | HTTP shutdown waiter | anonymous goroutine in `run` | waits at once, acts on the signal | once | none | after `Shutdown` returns |
+| 10 | HTTP shutdown waiter | anonymous goroutine in `run` | waits at once, acts on the signal | once | none | after `stopServing` returns |
 
 The rows are the ten `go` statements in `run`, in the order the code starts them (a script
 count of `go ` statements at the top level of `run` gives 10). Outside tests the server has
@@ -154,8 +154,8 @@ How each job stays correct when several replicas run it:
 21. Of the ten jobs, only the reply-search preparer takes an advisory lock. The others lean on the statement they run (a `SKIP LOCKED` claim or batch, a `FOR UPDATE` row lock, or an idempotent delete), so two replicas running one at once do the work once and the second finds nothing; the update check is the exception, with no lock and no guard (rule 17). The `spent_saml_handovers` table has no job: the statement that spends a hand-over first deletes rows older than a day. (src: backend/cmd/server/main.go#run) (src: backend/internal/database/sessionstore/sessionstore.go#Store.SpendSAMLHandover)
 22. The SLA sweep and each auto-close write through `ticket.Atomic`, so a transaction that Postgres aborts with a deadlock (`40P01`) or a serialisation failure (`40001`) runs again, up to 3 attempts in all; the per-attempt state is reset inside the transaction. A COMMIT that fails returns an error that wraps `ticket.ErrCommitUnknown`, which the job logs like any other failure; the next pass re-reads the ticket. (src: backend/internal/database/txrunner/txrunner.go#Runner.InTx) (src: backend/internal/database/dbretry/dbretry.go#Attempts) (src: backend/internal/domain/ticket/store.go#ErrCommitUnknown) (test: backend/internal/database/txrunner/retry_test.go#TestInTx_RetriesADeadlockUpToThreeAttemptsThenReturnsIt) (test: backend/internal/database/txrunner/txrunner_test.go#TestInTx_CommitFailureIsReportedAsUnknown)
 23. A failed pass is logged and the loop carries on at its next tick: at WARN for jobs 3 to 9 (the SAML refresh logs a changed EntityID and an added certificate at ERROR), at ERROR for the outbox worker, at INFO for the update check. No failed pass ends the process. Only the outbox worker recovers a panic, per row (the row is failed, not retried); no other job goroutine has a `recover`, so a panic in one ends the process. No test pins the absence of `recover` in the other job goroutines. (src: backend/internal/server/notify/outbox.go#Worker.deliver) (src: backend/cmd/server/main.go#run) (test: backend/internal/server/notify/outbox_test.go#TestWorker_APanickingSendFailsItsRow)
-24. On `SIGINT` or `SIGTERM` the signal context is cancelled, so every job sees its context done at once, as `sweepCtx` is its child. The waiter goroutine calls `http.Server.Shutdown` with a 15-second timeout, `ListenAndServe` returns `http.ErrServerClosed`, and `run` returns what `Shutdown` returned. `run` does not wait for the job goroutines: its deferred cancel of the scheduler context, close of the database pool and stop of the signal context run as it returns, and `main` then exits. The pool's `Close` (pgx v5.9.2: "Blocks until all connections are returned to pool and closed") waits for a statement already running: on the cancelled context it ends with a context error, and a statement on a detached context (the outbox's settle calls, the update check's save) completes first. A statement a job starts after the pool has closed fails. A `Shutdown` that times out returns its error, which `main` logs as `fatal` with exit code 1; a `ListenAndServe` that fails for another reason, such as a port in use, returns at once and stops the jobs the same way. (src: backend/cmd/server/main.go#run)
-   > [!question] No test pins this.
+24. On `SIGINT` or `SIGTERM` the signal context is cancelled, so every job sees its context done at once, as `sweepCtx` is its child. The waiter goroutine calls `stopServing` with a 15-second timeout, `ListenAndServe` returns `http.ErrServerClosed`, and `run` returns what `stopServing` returned. `stopServing` waits, within those 15 seconds, for the outbox worker; `run` does not wait for the other job goroutines: its deferred cancel of the scheduler context, close of the database pool and stop of the signal context run as it returns, and `main` then exits. The pool's `Close` (pgx v5.9.2: "Blocks until all connections are returned to pool and closed") waits for a statement already running: on the cancelled context it ends with a context error, and a statement on a detached context (the outbox's settle calls, the update check's save) completes first. A statement a job starts after the pool has closed fails. A `Shutdown` that times out closes the connections still open and is not an error; a `ListenAndServe` that fails for another reason, such as a port in use, returns at once and stops the jobs the same way. (src: backend/cmd/server/main.go#run)
+   > [!question] No test pins the job loops' side of this.
 25. Three goroutines outlive a request. Recording a passkey's use after sign-in runs on a context detached from the request, bounded at 10 seconds (`backgroundWriteTimeout`), logged at WARN on failure. The `login_throttled` audit entry a failed sign-in writes when it spends the account's budget runs the same way, logged at ERROR on failure, so the attempt answers as fast as one for an address with no account. And, only when a webhook dispatcher has no queue (never in production: `run` always builds it with one), a direct send per hook on a background context. The first two are counted in `Server.bg`, which only tests wait on (`WaitBackgroundForTest`). No test refers to `backgroundWriteTimeout`. (src: backend/internal/server/handler_passkeys.go#Server.recordPasskeyUse) (src: backend/internal/server/handler_passkeys.go#backgroundWriteTimeout) (src: backend/internal/server/handler_auth.go#Server.writeAuditInBackground) (src: backend/internal/server/handler_auth.go#Server.countFailedSignIn) (src: backend/internal/server/notify/webhook.go#WebhookDispatcher.Dispatch) (test: backend/internal/server/handler_auth_signin_failure_test.go#TestLoginThrottle_AuditsOnceWhenTheBudgetIsSpent)
 
 ## Edge cases
@@ -187,15 +187,14 @@ sequenceDiagram
     R-->>J: sweepCtx done (child of ctx)
     J-->>J: each loop returns at its next select
     OS->>W: ctx.Done()
-    W->>H: Shutdown, 15 s timeout
+    W->>H: Shutdown, 15 s timeout, then wait for the outbox worker
     H-->>R: ListenAndServe returns ErrServerClosed
-    H-->>W: Shutdown returns
+    H-->>W: Shutdown returns (Close if it timed out)
     W-->>R: result on shutdownDone
     R-->>R: return it; deferred stopSweep, pool.Close, stop
 ```
 
-Shutdown. The jobs and the waiter are woken by the same cancellation; nothing waits for the
-job loops to return. (src: backend/cmd/server/main.go#run)
+Shutdown. The jobs and the waiter are woken by the same cancellation; only the outbox worker is waited for. (src: backend/cmd/server/main.go#run)
 
 ## Interfaces
 

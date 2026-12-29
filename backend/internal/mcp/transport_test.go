@@ -11,8 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/stretchr/testify/require"
+
+	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
 // These tests pin which transport answers which path. Handler() serves two:
@@ -173,4 +176,44 @@ func TestHandler_DeleteMCPEndsNoSession(t *testing.T) {
 
 	require.Equal(t, http.StatusMethodNotAllowed, delResp.StatusCode)
 	require.True(t, registered(), "DELETE /mcp must not unregister an SSE stream")
+}
+
+// The server gives every response 30 seconds to be written. An SSE stream is
+// one response, so the deadline cut it and every later answer was lost, while
+// the POST that asked still got its 202.
+func TestHandler_SSEOutlivesTheWriteTimeout(t *testing.T) {
+	h := New(nil, nil, nil).Handler()
+	actor := &authmw.Actor{UserID: uuid.New()}
+	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r.WithContext(authmw.WithActor(r.Context(), actor)))
+	}))
+	ts.Config.WriteTimeout = 200 * time.Millisecond
+	ts.Start()
+	t.Cleanup(ts.Close)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/mcp/sse", nil)
+	require.NoError(t, err)
+	stream, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = stream.Body.Close() })
+	br := bufio.NewReader(stream.Body)
+	data := func() string {
+		for {
+			line, err := br.ReadString('\n')
+			require.NoError(t, err)
+			if d, ok := strings.CutPrefix(line, "data: "); ok {
+				return strings.TrimSpace(d)
+			}
+		}
+	}
+	endpoint := data()
+
+	time.Sleep(400 * time.Millisecond)
+	post, err := http.Post(ts.URL+endpoint, "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":7,"method":"ping"}`))
+	require.NoError(t, err)
+	_ = post.Body.Close()
+	require.Equal(t, http.StatusAccepted, post.StatusCode)
+	require.Contains(t, data(), `"id":7`)
 }
