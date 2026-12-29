@@ -300,6 +300,7 @@ Each row gives the request a function sends and the OpenAPI `operationId` of the
 | `revertEmailTemplate` | `DELETE /admin/email-templates/{name}` | revertEmailTemplate |
 | `previewEmailTemplate` | `POST /admin/email-templates/{name}/preview` | previewEmailTemplate |
 | `testEmailTemplate` | `POST /admin/email-templates/{name}/test` | testEmailTemplate |
+| `resendFailedEmail` | `POST /admin/email/resend-failed` | resendFailedEmail |
 
 ## The interceptors, in the order they run
 

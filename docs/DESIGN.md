@@ -11774,6 +11774,22 @@ on the existing webhook feature instead of as plugins.
   about three times that on a slower server, per attempt; that is accepted
   (#389). Delivery is at least once: a
   worker that dies between sending and settling sends again after the lease.
+  **Ticket mail that was given up on can be sent again**, for a relay that was
+  down longer than that day. `POST /api/v1/admin/email/resend-failed`
+  (administrator in a signed-in session; no fresh proof, as it opens no new
+  destination) queues every failed `email` row with its attempts starting again,
+  and answers `{"queued": n}`; when n is above 0 it is audited as
+  `failed_email_requeued` with the count. Verification and webhook rows are left.
+  With email off it is refused `503 email_not_configured`, since the dispatcher
+  would report the rows sent. The admin security warnings carry
+  `email.failed_count`, and Email settings shows a **Send again** button while it
+  is above 0. The send steps run again, so staff access, copies, guest links and
+  the hourly copy mail budgets are read at that moment; the one exception is
+  mail to a signed-in requester, which goes to the address stored on the row (a
+  tracking number and a link that needs sign-in, no ticket text). A requeued row
+  keeps its queue time, so it removes no guest link that a newer mail made. A
+  row's budget charge is remembered for 7 days; a copy's mail requeued after
+  that is charged again, and one over the hourly budget is not sent.
   **Webhooks are retried per hook** ([#448](https://github.com/PubliciaLLC/go-help-desk/issues/448)).
   The `webhook` row an event queues is a fan-out: the worker queues one row per
   subscribed hook and deletes the fan-out row in one transaction, as the email

@@ -68,6 +68,7 @@ var harnessSkips = map[string]string{
 	"GET /api/v1/auth/saml/complete":                              paritySSOWhy,
 	"GET /api/v1/auth/saml/metadata":                              paritySSOWhy,
 	"POST /api/v1/auth/forgot-password":                           "answers 503 email_not_configured: the harness has no SMTP, and a configured one would make /admin/email-templates/{name}/test dial it",
+	"POST /api/v1/admin/email/resend-failed":                      "answers 503 email_not_configured: the harness has no SMTP",
 	"POST /api/v1/admin/email-templates/{name}/test":              "answers 503 email_not_configured: the harness has no SMTP (a mail sent is not a thing a savepoint can take back)",
 	"POST /api/v1/tickets/{id}/attachments/{attachId}/reputation": "answers 503 reputation_unavailable: no lookup service is configured, and a configured one is a call to the network",
 	"POST /api/v1/admin/plugins":                                  "answers 501 not_implemented: WASM plugin upload is not built",

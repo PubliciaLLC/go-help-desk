@@ -321,3 +321,63 @@ func TestClaimNotifications_NeverTakesMoreThanItsLimit(t *testing.T) {
 	require.NoError(t, tx.QueryRow(`SELECT count(*) FROM notification_outbox WHERE claimed_until IS NOT NULL`).Scan(&leased))
 	require.Equal(t, 3, leased, "rows leased beyond the page limit are over-leased: no other worker can take them until the lease runs out")
 }
+
+// Sending failed mail again (content-6). Only ticket mail: a verification row is
+// an old request for a link, and a webhook has Redeliver.
+func TestRequeueFailedEmail(t *testing.T) {
+	s, db, done := newStore(t)
+	defer done()
+	ctx := context.Background()
+
+	mk := func(channel string, fail bool) uuid.UUID {
+		id := uuid.New()
+		require.NoError(t, s.Enqueue(ctx, id, channel, []byte(`{"type":"ticket.created"}`)))
+		if fail {
+			require.NoError(t, s.Fail(ctx, id, "gave up"))
+		}
+		return id
+	}
+	one, two := mk("email", true), mk("email", true)
+	hook, verify := mk("webhook", true), mk("verification", true)
+	waiting := mk("email", false)
+	require.NoError(t, s.Retry(ctx, waiting, time.Now().Add(time.Hour), "smtp down"))
+	// Queued days ago and out of attempts, as a row that was given up on is.
+	_, err := db.SQL.Exec(`UPDATE notification_outbox SET created_at = now() - interval '3 days', attempts = 31 WHERE id = $1`, one)
+	require.NoError(t, err)
+	var queued time.Time
+	require.NoError(t, db.SQL.QueryRow(`SELECT created_at FROM notification_outbox WHERE id = $1`, one).Scan(&queued))
+
+	n, err := s.CountFailedEmail(ctx)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), n)
+
+	n, err = s.RequeueFailedEmail(ctx)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), n)
+
+	rows, err := s.Claim(ctx, "email", 10, time.Minute)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	for _, r := range rows {
+		require.Contains(t, []uuid.UUID{one, two}, r.ID)
+		require.Equal(t, 1, r.Attempts, "the attempts did not start again")
+		if r.ID == one {
+			// The send removes only guest links older than this, so a new
+			// value would kill the links newer mails have delivered since.
+			require.True(t, r.QueuedAt.Equal(queued), "requeueing changed when the mail was queued")
+		}
+	}
+
+	for _, id := range []uuid.UUID{hook, verify} {
+		var failed bool
+		require.NoError(t, db.SQL.QueryRow(`SELECT failed_at IS NOT NULL FROM notification_outbox WHERE id = $1`, id).Scan(&failed))
+		require.True(t, failed, "a row of another channel was requeued")
+	}
+	var lastErr string
+	require.NoError(t, db.SQL.QueryRow(`SELECT last_error FROM notification_outbox WHERE id = $1`, waiting).Scan(&lastErr))
+	require.Equal(t, "smtp down", lastErr, "a waiting row was touched")
+
+	n, err = s.CountFailedEmail(ctx)
+	require.NoError(t, err)
+	require.Zero(t, n)
+}

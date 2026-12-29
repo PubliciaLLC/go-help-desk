@@ -514,6 +514,11 @@ func (s *Server) adminRouter() *chi.Mux {
 		r.Post("/{name}/test", s.handleTestEmailTemplate)
 	})
 
+	// Sends the ticket mail that was given up on again. A person's act, like the
+	// rest of the mail settings.
+	r.With(authmw.RequireResource(auth.ResourceSettings), authmw.DenyMachineCredentials).
+		Post("/email/resend-failed", s.handleResendFailedEmail)
+
 	r.Route("/tags", func(r chi.Router) {
 		r.Use(authmw.RequireResource(auth.ResourceTags))
 		r.Get("/", s.handleAdminListTags)

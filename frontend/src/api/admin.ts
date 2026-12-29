@@ -1047,6 +1047,8 @@ export interface EmailWarning {
    * that predates the editor reads as healthy.
    */
   broken_templates?: BrokenEmailTemplate[]
+  /** Ticket mail that was given up on and can be sent again. */
+  failed_count?: number
 }
 
 export interface RefusedOrigin {
@@ -1100,6 +1102,12 @@ export interface PostUpgrade {
 
 export async function getPostUpgrade(): Promise<PostUpgrade> {
   const res = await api.get<PostUpgrade>('/admin/post-upgrade')
+  return res.data
+}
+
+/** Queues again the ticket mail that was given up on. */
+export async function resendFailedEmail(): Promise<{ queued: number }> {
+  const res = await api.post<{ queued: number }>('/admin/email/resend-failed')
   return res.data
 }
 
