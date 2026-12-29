@@ -79,7 +79,7 @@ Migrations: `000011` creates the table with a `password_hash`, a `display_name` 
 20. A verify fault that is not a verdict is `500 internal_error`, so the page keeps its form. (src: backend/internal/server/handler_signup.go#Server.handleVerifyEmail) (src: backend/internal/server/handler_signup.go#isVerificationVerdict) (test: backend/internal/server/handler_signup_verify_test.go#TestVerifyEmail_AFaultIsNotADeadLink) (test: backend/internal/domain/registration/service_test.go#TestVerify_TellsAFaultFromAVerdict)
 21. The new session's `ProvedAt` is now, because the person just chose a password, and its `ProvedWith` is `password`. A new account holds no factor, so the session owes only the enrolment steps that the role requires (`MFARequiredFor` and the passkey requirement, each of which folds in its instance setting). A session that still owes a factor gets a pending deadline of the 15-minute enrolment window (`PendingDeadline(now, true)`), because a new account can owe only an enrolment. (src: backend/internal/server/handler_signup.go#Server.handleVerifyEmail) (src: backend/internal/domain/auth/session.go#PendingDeadline) (test: backend/internal/server/handler_signup_verify_test.go#TestVerifyEmail_ASessionThatOwesEnrolmentCanEnrol)
 22. The response to a successful verify carries `user`, `mfa_enrollment_needed` and `passkey_enrollment_needed`. (src: backend/internal/server/handler_signup.go#Server.handleVerifyEmail)
-23. The pending row of an expired link is not removed. Nothing sweeps the table: the only delete is the one in Verify. (src: backend/internal/domain/registration/service.go#Service.Verify) (src: backend/queries/pending_registrations.sql:34)
+23. The pending row of a link that was never used is removed a week after the link ran out, by the hourly housekeeping (`registrationstore.Store.DeleteExpired`). Until then an old link is still answered as expired rather than unknown. (src: backend/cmd/server/main.go#run)
 24. The verify step does not check the domain list again (it does check `saml_enabled`, rule 1). The list is checked when the request is made, so a link mailed before the list was narrowed still creates an account when it is used. (`Service.Verify` never reads `allowed_email_domains`.) (src: backend/internal/domain/registration/service.go#Service.Verify) (src: backend/internal/domain/registration/service.go#Service.Register)
 25. A signup request ignores any `password` and `display_name` the client sends. Both are declared in the body and not used. (src: backend/internal/server/handler_signup.go#Server.handleSignup) (test: backend/internal/server/handler_signup_verify_test.go#TestSignup_PasswordIsChosenAtVerificationNotAtSignup)
 26. A successful verify converts the copy-recipient rows of the verified address into the new account, through `convertCopies` with `ticket.ConvertedBySignup`. The conversion runs after the session is written; OIDC (rule 38 of [[oidc]]) and SAML (rule 45 of [[saml]]) run it before the session. `convertCopies` never fails the proof: a failure is logged. See [[copy-recipients]]. (src: backend/internal/server/handler_signup.go#Server.handleVerifyEmail) (src: backend/internal/server/handler_proof_convert.go#Server.convertCopies) (test: backend/internal/server/handler_proof_conversion_test.go#TestVerifyEmail_Converts)
@@ -91,7 +91,7 @@ Migrations: `000011` creates the table with a `password_hash`, a `display_name` 
 3. A signup with a queue failure returns the error to the handler. (test: backend/internal/domain/registration/service_test.go#TestRegister_QueueFailureIsReturned)
 4. A link opened after its 24 hours is answered `422 token_expired` (the test drives the verify POST). (test: backend/internal/server/handler_signup_verify_test.go#TestVerifyEmail_AnExpiredLinkIsADeadLink)
 5. The verification mail goes to the address stored on the pending row, read when it is sent, not to any address the signup request carried. (test: backend/internal/domain/registration/service_test.go#TestRegister_MailsTheStoredAddressNotTheRequestedOne) (test: backend/internal/domain/registration/service_test.go#TestRegister_MailsTheStoredAddressNotTheRequestedOne)
-6. A pending row that expires and is never used stays in the table. (src: backend/queries/pending_registrations.sql:34) (see rule 23)
+6. A pending row that expires and is never used stays for a week, then is deleted (see rule 23). (src: backend/cmd/server/main.go#run)
 
 > [!question] No test pins this.
 
@@ -102,7 +102,7 @@ stateDiagram-v2
     [*] --> Pending: POST /auth/signup (valid, allowed, not refused)
     Pending --> Pending: POST /auth/signup again (keeps id, clears link, new expiry)
     Pending --> Linked: outbox sends mail (SetTokenHash, address free)
-    Pending --> Expired: 24 hours pass (row stays, not swept)
+    Pending --> Expired: 24 hours pass (row deleted a week later)
     Linked --> Verified: POST /auth/verify-email (token ok, name and password ok)
     Linked --> Dead: address gains an account (verdict 422)
     Linked --> Expired: 24 hours pass
@@ -169,7 +169,7 @@ Environment variables: `BASE_URL` for the link, and `AUTH_RATE_LIMIT_PER_MINUTE`
 - **Single key.** For a row with a hash, the hash of the link is the only key that finds it (rules 13 and 14).
 - **Brute force.** The verify lookup and the verify POST share one budget under the key `verify-email:` plus the client prefix (IPv4 address or IPv6 /64), not a budget per address (src: backend/internal/server/handler_signup.go#Server.handleLookupVerification) (src: backend/internal/server/handler_signup.go#Server.handleVerifyEmail). A malformed token is refused before a lookup (rule 15). (test: backend/internal/server/addr_bucket_test.go#TestAddressBudgets_CountAnIPv6ClientByIts64)
 - **Password at verify.** The password is chosen by the person who holds the inbox, not at signup, so a second signup cannot set it (rule 25).
-- **No sweep.** Expired pending rows are not deleted (rule 23). Their hash is still a row a lookup could match until the address signs up again or the row is verified; a lookup refuses an expired one by time.
+- **Expired rows are swept.** An expired pending row is deleted a week after its link ran out (rule 23). Until then its hash is still a row a lookup could match, and a lookup refuses it by time.
 
 ## Tests that pin it
 
@@ -195,8 +195,6 @@ Environment variables: `BASE_URL` for the link, and `AUTH_RATE_LIMIT_PER_MINUTE`
 - [ ] Feature-specific: 32 random bytes, hex-encoded, SHA-256 stored; a repeat signup clears both token columns; verify checks name, then password, then creates the user; the legacy UUID path only for rows with no hash.
 
 ## Open questions
-
-> [!question] The comment on `ErrNotFound` in `registration/service.go` reads in full: "ErrNotFound is a pending registration that no longer exists: verified, replaced by a later signup for the same address, or swept after expiry." The code has no sweep: the only delete is the one in Verify, and an expired row stays until the address signs up again or verifies. See [[data-identity-and-sessions#pending_registrations]].
 
 > [!question] DESIGN.md, section "Self-Service Signup (Optional, Off by Default)", the "The display name and password are chosen at verification" bullet, says: "`400 password_too_short` for a password under 8 characters and `400 password_too_long` for one over 72 bytes". The code's `user.ValidatePassword`, which the verify step calls, reads `if len(plain) < MinPasswordLength { return ErrPasswordTooShort }` and `if len(plain) > MaxPasswordLength { return ErrPasswordTooLong }`: `len` counts bytes for both limits, and `ErrPasswordTooShort` reads "password must be at least %d characters". A seven-character password with one accented letter is eight bytes and passes the minimum. Which unit is intended for the minimum?
 
