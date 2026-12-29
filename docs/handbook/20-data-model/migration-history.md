@@ -19,7 +19,7 @@ aliases: [migrations, schema history]
 ---
 # Migration history
 
-Every schema migration from `000001` to `000091` (89 files; `000048` and `000086` do not exist), in the order the server applies them, with
+Every schema migration from `000001` to `000092` (90 files; `000048` and `000086` do not exist), in the order the server applies them, with
 what each one does, whether it can be undone, and how the runner and the test guard treat
 the files. Read this before adding a migration or before upgrading or rolling back a
 database. The final schema these migrations produce is described table by table in the
@@ -185,6 +185,7 @@ everything from `000022` is 1.3.0 (`git ls-tree` of the release tags).
 | 000089 | `users.domain_exempt` (`boolean`, NOT NULL, default `false`) and CHECK `users_domain_exempt_admin_only`; sets it true on every administrator row that exists at upgrade (deleted and disabled ones included), so a single-sign-on-only administrator whose address is off the allowed-domain list is not locked out | Drops the constraint and the column: the choices are lost and the list applies to every administrator again |
 | 000090 | Addresses ignore case: stops when two live accounts share an address in other capitals; retires deleted twins (address `deleted-<id>@invalid`, subjects cleared, one `email_released` audit entry each); lower-cases every other address; adds CHECK `users_email_lower` | Drops the CHECK only: addresses stay lower case, retired rows stay retired, and the old spellings return only from a backup |
 | 000091 | `password_reset_tokens.account_epoch` (`bigint`, NOT NULL, default 0): the security epoch a reset link was mailed under. Links already mailed are given the account's current epoch | Drops the column: a link mailed before a recovery works again for the rest of its 30 minutes |
+| 000092 | `ticket_links_target_idx` on `ticket_links (target_ticket_id)`; no data step | Drops the index |
 
 Sources: each row is the corresponding file in `backend/internal/database/migrations/`; the
 `down` column is the `.down.sql` file. (src: backend/internal/database/migrations/000001_init.up.sql:10)
