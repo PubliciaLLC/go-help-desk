@@ -21,12 +21,7 @@ export function SignupPage() {
       await signup(email)
       setDone(true)
     } catch (err) {
-      const msg = extractError(err)
-      setError(
-        msg === 'domain_not_allowed'
-          ? 'Your email domain is not permitted to register on this instance.'
-          : msg,
-      )
+      setError(extractError(err))
     } finally {
       setLoading(false)
     }

@@ -9,6 +9,7 @@ import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { MFAEnrollForm } from '@/components/MFAEnrollForm'
 import { PasskeyEnrollForm } from '@/components/PasskeyEnrollForm'
+import { useUrlToken } from '@/hooks/useUrlToken'
 
 // The display name and password are chosen here, not on the signup form
 // (#360, #374): only whoever reads the inbox reaches this page, so only they
@@ -17,7 +18,7 @@ import { PasskeyEnrollForm } from '@/components/PasskeyEnrollForm'
 export function VerifyEmailPage() {
   const navigate = useNavigate()
   const { setUser } = useAuthStore()
-  const token = new URLSearchParams(window.location.search).get('token') ?? ''
+  const token = useUrlToken()
   const [displayName, setDisplayName] = useState('')
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
