@@ -38,7 +38,7 @@ func CleanupOnlyGate(allow []string) func(http.Handler) http.Handler {
 		exact[method+" "+path] = true
 	}
 	permitted := func(r *http.Request) bool {
-		key := r.Method + " " + routingPath(r)
+		key := r.Method + " " + RoutingPath(r)
 		if exact[key] {
 			return true
 		}
@@ -61,9 +61,9 @@ func CleanupOnlyGate(allow []string) func(http.Handler) http.Handler {
 	}
 }
 
-// routingPath is the path chi routes on: RawPath when the request has one (an
+// RoutingPath is the path chi routes on: RawPath when the request has one (an
 // encoded %2F stays one segment), else Path.
-func routingPath(r *http.Request) string {
+func RoutingPath(r *http.Request) string {
 	if r.URL.RawPath != "" {
 		return r.URL.RawPath
 	}

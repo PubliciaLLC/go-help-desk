@@ -88,19 +88,8 @@ See also [[sso-shared-signin]] for the account-link rule, refusal codes and re-a
    `192.88.99.0/24`), or multicast or interface-local multicast. An IPv4-mapped IPv6
    address is judged as its IPv4 address: the standard checks (`IsLoopback`,
    `IsPrivate` and the rest) and the range test (`IPNet.Contains`) convert it
-   themselves with `To4`. The function's own re-check of a mapped address
-   (`ip.To4() != nil && !ip.Equal(v4)`) never runs, because `net.IP.Equal` treats the
-   two forms as equal (the callout below this rule). The 17 are counted from
+   themselves with `To4`, so `checkIP` needs no unwrap step of its own. The 17 are counted from
    `extraInternalRanges`. (src: backend/internal/safehttp/safehttp.go#checkIP) (src: backend/internal/safehttp/safehttp.go#extraInternalRanges) (spec: DESIGN.md, section "Other protections") (test: backend/internal/safehttp/safehttp_test.go#TestCheckIP_RefusesInternalAddresses) (test: backend/internal/safehttp/safehttp_ranges_test.go#TestCheckIP_RefusesTheC15Ranges)
-
-> [!question] The comment above the re-check in `checkIP` says: "IPv6 unique-local
-> (fc00::/7) is the v6 equivalent of a private range and IsPrivate covers it, but
-> IPv4-mapped v6 addresses arrive as 16 bytes and have to be unwrapped first or every
-> check above silently misses." The code runs every check above on the 16-byte form
-> and they match it (`::ffff:127.0.0.1` is loopback, `::ffff:10.0.0.1` is private,
-> `::ffff:100.64.0.1` is inside `100.64.0.0/10`), and the unwrap below the comment,
-> `if v4 := ip.To4(); v4 != nil && !ip.Equal(v4)`, is never true, because
-> `net.IP.Equal` reports a mapped address equal to its IPv4 form. (src: backend/internal/safehttp/safehttp.go#checkIP)
 
 4. Every address refusal wraps `ErrBlockedAddress` ("refusing to connect"), so a caller
    can tell it from a network failure. The message is `refusing to connect to <kind>
@@ -361,5 +350,4 @@ Not applicable here: webhook delivery results are recorded by the webhook featur
 
 ## Open questions
 
-- The comment in `checkIP` says the checks miss an IPv4-mapped address unless it is unwrapped; the checks match it and the unwrap never runs (the callout after rule 3).
 - Rule 7: no test builds the production webhook dispatcher and sees a delivery refused by the guard; the tests inject the client.

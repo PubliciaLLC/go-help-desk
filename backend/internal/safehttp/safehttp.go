@@ -182,12 +182,6 @@ func checkIP(ip net.IP) error {
 	case ip.IsMulticast(), ip.IsInterfaceLocalMulticast():
 		return fmt.Errorf("%w to multicast address %s", ErrBlockedAddress, ip)
 	}
-	// IPv6 unique-local (fc00::/7) is the v6 equivalent of a private range and
-	// IsPrivate covers it, but IPv4-mapped v6 addresses arrive as 16 bytes and
-	// have to be unwrapped first or every check above silently misses.
-	if v4 := ip.To4(); v4 != nil && !ip.Equal(v4) {
-		return checkIP(v4)
-	}
 	return nil
 }
 
