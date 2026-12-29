@@ -1947,8 +1947,8 @@ type RelinkSAMLSubjectFromParams struct {
 // subject the account held when the prompt was made, so a prompt that went
 // stale (the binding was cleared, another browser confirmed first, the account
 // was disabled or deleted) writes nothing. No other account may hold the new
-// subject: saml_subject has no unique index, so the statement is what keeps one
-// NameID to one account. Writes the subject and the name and nothing else.
+// subject, a deleted one included; among live accounts the unique index
+// (000093) holds that too. Writes the subject and the name and nothing else.
 func (q *Queries) RelinkSAMLSubjectFrom(ctx context.Context, arg RelinkSAMLSubjectFromParams) (User, error) {
 	row := q.db.QueryRowContext(ctx, relinkSAMLSubjectFrom,
 		arg.SamlSubject,
