@@ -133,9 +133,10 @@ func TestSettings_ReputationRefusalsAreUnchanged(t *testing.T) {
 			"virustotal key without toggle (toggle off)",
 			nil,
 			map[string]any{"attachment_reputation_virustotal_key": 42},
-			http.StatusNoContent,
-			"",
-			"",
+			// Was 204 (stored as sent, read back as no key).
+			http.StatusBadRequest,
+			"bad_request",
+			"invalid input: attachment_reputation_virustotal_key has the wrong type",
 		},
 		{
 			"virustotal toggle null",
