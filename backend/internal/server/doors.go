@@ -91,9 +91,6 @@ func (s *Server) CreateTicket(ctx context.Context, v viewer.Viewer, req ticket.C
 		CCCanReply:        r.CCCanReply != nil && *r.CCCanReply,
 		Claim:             claim,
 	}
-	if in.Priority == "" {
-		in.Priority = ticket.PriorityMedium
-	}
 
 	// The classification before the custom fields, for every caller. A required
 	// field is looked up by category, type and item, so asking after the fields
