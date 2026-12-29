@@ -48,6 +48,7 @@ Before that, since the pin `886631b18f9ba3a9c5a949dc7a1539b284799d34` (with 51 a
 
 | Module | What it holds | Used by |
 |---|---|---|
+| `signOut.ts` | `SIGN_OUT_UNCONFIRMED`, the words shown when the server does not confirm a sign-out | `components/Layout.tsx`, `pages/ConnectPage.tsx` |
 | `textLimit.ts` | `MAX_TEXT_BYTES` (50,000), `textBytes`, `isOverLimit`, `nearLimit` (rule 1) (src: frontend/src/lib/textLimit.ts#MAX_TEXT_BYTES) | `components/TextLimit.tsx`, `components/ticket/ReplyComposer.tsx`, `pages/NewTicketPage.tsx`, `pages/GuestTicketPage.tsx`, `pages/GuestTicketViewPage.tsx` |
 | `fieldLimits.ts` | `TEXT_CAP` 255, `LONG_TEXT_CAP` 10,000, `hasOwnLimit`, `typeCap`, `maxLengthHint`, `parseMaxLength`, `MaxLengthInput`, `charCount`, `overLimit` (rule 3) (src: frontend/src/lib/fieldLimits.ts#TEXT_CAP) | `components/admin/DescriptionField.tsx`, `components/ticket/CustomFieldsPanel.tsx`, `pages/admin/CustomFieldsPage.tsx`, `pages/NewTicketPage.tsx`, `pages/GuestTicketPage.tsx`; in lib: `ctiDescription.ts` |
 | `ctiDescription.ts` | `CTI_DESCRIPTION_MAX` 500, `trimDescription`, `isDescriptionTooLong`, `Described`, `mostSpecificDescription` (rule 4) (src: frontend/src/lib/ctiDescription.ts#CTI_DESCRIPTION_MAX) | `components/admin/DescriptionField.tsx`, `components/ticket/CtiDescription.tsx`, `pages/admin/CategoriesPage.tsx` |

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { requestConsent, approveConsent, denyConsent } from '@/api/connections'
 import { logout } from '@/api/auth'
+import { SIGN_OUT_UNCONFIRMED } from '@/lib/signOut'
 import { extractError, extractErrorCode, apiRefusal, isRefusedProof } from '@/api/client'
 import type {
   ConnectionScope,
@@ -354,7 +355,13 @@ export function ConnectPage() {
   }
 
   async function signOut() {
-    await logout().catch(() => {})
+    setProblem(null)
+    try {
+      await logout()
+    } catch {
+      setProblem(SIGN_OUT_UNCONFIRMED)
+      return
+    }
     clearUser()
     goToSignIn()
   }

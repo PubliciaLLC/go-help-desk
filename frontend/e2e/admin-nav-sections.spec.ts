@@ -311,6 +311,10 @@ test.describe('on a phone', () => {
       await expect(l).toBeVisible()
       expect((await l.boundingBox())!.height, `${h.name} is shorter than 44px`).toBeGreaterThanOrEqual(44)
     }
+    for (const name of ['Dashboard', 'Reports', 'Your account']) {
+      const l = drawer.getByRole('link', { name, exact: true })
+      expect((await l.boundingBox())!.height, `${name} is shorter than 44px`).toBeGreaterThanOrEqual(44)
+    }
     const system = drawer.getByRole('button', { name: 'System', exact: true })
     await expect(system).toBeVisible()
     expect((await system.boundingBox())!.height, 'System is shorter than 44px').toBeGreaterThanOrEqual(44)
