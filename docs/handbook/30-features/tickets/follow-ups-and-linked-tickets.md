@@ -180,7 +180,7 @@ sequenceDiagram
     S->>DB: assign first assignable candidate, audit assigned (no person)
     S->>DB: insert link parent_child, follow_up true
     S->>DB: COMMIT
-    S->>S: AttachPolicy (failure discarded), carry custom field values (detached context)
+    S->>S: AttachPolicy (detached, failure discarded), carry custom field values (detached context)
     S-->>R: 201 new ticket
 ```
 
