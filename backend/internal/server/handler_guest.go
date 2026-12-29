@@ -743,7 +743,11 @@ func (s *Server) handleGuestFollowUp(w http.ResponseWriter, r *http.Request) {
 	// archived since falls back, silently. Otherwise it carries none, as before.
 	// The levels are the ones GuestAuth read for this request: one read, a fault
 	// already answered.
-	keep := s.followUpKeep(ctx, t, authmw.GetViewer(r).Levels)
+	keep, err := s.followUpKeep(ctx, t, authmw.GetViewer(r).Levels)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
 	var routedType *uuid.UUID
 	if keep.Types {
 		routedType = t.TypeID
