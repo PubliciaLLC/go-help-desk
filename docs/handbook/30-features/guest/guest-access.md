@@ -392,7 +392,7 @@ mailed a link: see [[ticket-submission-by-role]] (src: backend/internal/mcp/serv
   each file in turn, offering at most what the per-ticket cap and the hourly figure allow. A copy's own
   link also shows a "You were copied on this ticket" notice with "Remove me" and, for a read-only copy,
   no reply box and no upload. With no token it says to open the link from the email, not that the link is
-  dead, and redeems a copy link kept in the tab through `POST /me/cc-link` after sign-in. (src: frontend/src/pages/GuestTicketViewPage.tsx#GuestTicketViewPage) (src: frontend/src/lib/guestReplyLabel.ts#guestReplyLabel) (test: frontend/src/pages/guest-reply-limit.test.tsx#"says the hourly budget is spent when the server answers 429") (test: frontend/src/pages/guest-cc-link.test.tsx#"notice: a read-only copy gets no reply box and no attach") No test pins that `GuestTicketViewPage` removes the token from the address bar (`history.replaceState`). The page tests (`guest-reply-limit`, `guest-ticket-closed`, `guest-ticket-sides`) set `location.hash` but do not assert it is cleared.
+  dead, and redeems a copy link kept in the tab through `POST /me/cc-link` after sign-in. (src: frontend/src/pages/GuestTicketViewPage.tsx#GuestTicketViewPage) (src: frontend/src/lib/guestReplyLabel.ts#guestReplyLabel) (test: frontend/src/pages/guest-reply-limit.test.tsx#"says the hourly budget is spent when the server answers 429") (test: frontend/src/pages/guest-cc-link.test.tsx#"notice: a read-only copy gets no reply box and no attach") Tested by `frontend/src/pages/guest-token-address.test.tsx`.
 
 
 - `frontend/src/pages/GuestTrackPage.tsx` at `/track`: tracking number and email; always shows the

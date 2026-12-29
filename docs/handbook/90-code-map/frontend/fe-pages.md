@@ -241,8 +241,7 @@ The pages that show the corner appearance switch are the eleven in (src: fronten
 14. A requester sees no relation picker while copy recipients are off or the guest position is Off, and staff and administrators never see it. (src: frontend/src/pages/TicketListPage.tsx#TicketListPage) (test: frontend/src/pages/ticket-list-copy-picker.test.tsx#"staff never see it")
 15. A bare `/g` (no fragment) with no kept copy link shows "Open the link from your email", says the emailed link still works, offers "ask for a new one" (a link to `/track`), and makes no request. (src: frontend/src/pages/GuestTicketViewPage.tsx#GuestTicketViewPage)
     > [!question] No test pins this.
-16. After the guest link page has read the token, the address bar and the history entry no longer carry it (`replaceState` to `/g`). (src: frontend/src/pages/GuestTicketViewPage.tsx#GuestTicketViewPage)
-    > [!question] No test pins this.
+16. After the guest link page has read the token, the address bar and the history entry no longer carry it (`replaceState` to `/g`). (src: frontend/src/pages/GuestTicketViewPage.tsx#GuestTicketViewPage) Tested by `frontend/src/pages/guest-token-address.test.tsx`.
 
 ## Who calls it
 
@@ -259,7 +258,7 @@ Counted by script (see "Counts"): 86 test files and 857 call sites in `frontend/
 - Other pages: `dashboard.test.tsx`, `ReportsPage.test.tsx`, `connect-page.test.tsx` (74) with `connect-page.reauth.test.tsx`, and `after-upgrade.test.tsx` (32).
 - Router tests in `frontend/src`: `router.after-upgrade.test.tsx`, `router.audit-guard.test.tsx`, `router.connect.test.tsx`, `router.email-templates-guard.test.tsx`, `router.mfa-cleanup.test.tsx`, `router.reports-guard.test.tsx`, `router.return-to.test.tsx`, `router.settings-pages.test.tsx` and `router.webhooks-guard.test.tsx`. Their cases are in [[routing-and-guards]].
 - Playwright specs that open these pages: `copy-recipients.spec.ts` (7 tests: staff copying someone on a ticket, a copy's own link, a read-only copy, a restricted session on `/g`, an old copy link, the public form without guest submission, and a staff member copied outside their scope), `after-upgrade.spec.ts` (3 tests, at 320 px), `passkey-step-up.spec.ts` (1 test, Chromium only), `idempotency-key.spec.ts` (2 tests: a new ticket and a reply each carry an Idempotency-Key, and the retry after `outcome_unknown` carries the same one), `dashboard.spec.ts`, `reports.spec.ts`, `connect.spec.ts`, `guest-attach.spec.ts`, `ticket-filters.spec.ts`, `ticket-views.spec.ts`, `ticket-followers.spec.ts`, `reauth-dialog.spec.ts` and `connected-apps.spec.ts`. See [[end-to-end-and-csp-tests]] and [[frontend-unit-tests]].
-- The `/setup` guard and the `/` redirect have no test of their own; see [[routing-and-guards]] rules 9 and 10.
+- `router.setup-guard.test.tsx` covers the `/setup` guard and the `/` redirect; see [[routing-and-guards]] rules 9 and 10.
 
 ## Chapters it serves
 
