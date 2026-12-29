@@ -15439,6 +15439,11 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Another policy already covers this priority and category (`policy_exists`). The message names it.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
@@ -15519,6 +15524,11 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: Another policy already covers this priority and category (`policy_exists`). The message names it.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
