@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -151,8 +152,11 @@ func captureMessage(t *testing.T, send func(d *EmailDispatcher) error, wire func
 		wire(d)
 	}
 	require.NoError(t, send(d))
-	return <-received
+	return perMessageHeaders.ReplaceAllString(<-received, "")
 }
+
+// perMessageHeaders are different on every send, so no golden file holds them.
+var perMessageHeaders = regexp.MustCompile(`(?m)^(Date|Message-ID): .*\r\n`)
 
 func TestGolden_EveryMailIsByteIdenticalWithNoOverride(t *testing.T) {
 	update := os.Getenv("GHD_UPDATE_GOLDEN") != ""

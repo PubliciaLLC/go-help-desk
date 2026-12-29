@@ -63,7 +63,7 @@ It does not decide that an event happened. The domain packages raise events (`do
 | `defaultBackoff` | func | 30 seconds, doubling, capped at one hour: waits of 30 s, 1, 2, 4, 8, 16 and 32 minutes after attempts 1 to 7, 63 minutes 30 seconds in all, which the code comment calls "a little over an hour" (src: backend/internal/server/notify/outbox.go#defaultBackoff). |
 | `Worker.fail` | method | Redacts email addresses from the reason and marks the row failed (src: backend/internal/server/notify/outbox.go#Worker.fail). |
 | `redactAddresses` | func | Hides anything shaped like an email address in a stored or logged error (src: backend/internal/server/notify/outbox.go#redactAddresses). |
-| `ErrPermanent` | var | Marks an error that a retry cannot fix, such as a template that will not render (src: backend/internal/server/notify/email.go#ErrPermanent). |
+| `ErrPermanent` | var | Marks an error that a retry cannot fix, such as a template that will not render or a mailbox that does not exist (src: backend/internal/server/notify/email.go#ErrPermanent). |
 
 ### Email
 
