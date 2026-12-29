@@ -550,7 +550,8 @@ function TicketDetail({ id }: { id: string }) {
                   variant="outline"
                   size="sm"
                   onClick={() => resolveMutation.mutate(undefined)}
-                  disabled={resolveMutation.isPending}
+                  // It sends no notes, so it must not discard typed ones.
+                  disabled={resolveMutation.isPending || !!resolveNotes?.trim()}
                 >
                   Mark Resolved
                 </Button>
@@ -558,7 +559,8 @@ function TicketDetail({ id }: { id: string }) {
                   variant="outline"
                   size="sm"
                   aria-expanded={resolveNotes !== null}
-                  onClick={() => setResolveNotes((n) => (n === null ? '' : null))}
+                  // Shuts only an empty form; typed text is discarded by Cancel alone.
+                  onClick={() => setResolveNotes((n) => (n === null ? '' : n.trim() ? n : null))}
                   disabled={resolveMutation.isPending}
                 >
                   Resolve with notes

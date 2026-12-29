@@ -29,7 +29,7 @@ function OIDCSection() {
     queryKey: ['admin', 'oidc'],
     queryFn: getOIDCConfig,
   })
-  const { data: oidc, isLoading } = query
+  const { data: oidc, isPending } = query
 
   /* Same pattern as the SAML effect above — see the note there. Suppressed, not
      refactored, so enabling the lint gate does not change admin form behaviour. */
@@ -71,7 +71,9 @@ function OIDCSection() {
     },
   })
 
-  if (isLoading) {
+  // Pending, not loading: offline at load the read is paused, and would draw the
+  // empty form below.
+  if (isPending) {
     return <div className="py-4 text-center text-sm text-fg-faint">Loading…</div>
   }
 
