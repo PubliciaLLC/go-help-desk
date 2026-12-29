@@ -96,7 +96,7 @@ Nine pages, each at its own route, all in `frontend/src/pages/admin/settings`. T
 | `/admin/settings/general` | `GeneralSettingsPage.tsx` | Tickets, Ticket lifecycle, Updates |
 | `/admin/settings/features` | `FeaturesSettingsPage.tsx` | SLA |
 | `/admin/settings/branding` | `BrandingSettingsPage.tsx` | Identity, Icon |
-| `/admin/settings/email` | `EmailSettingsPage.tsx` | Staff email about tickets, SLA alerts |
+| `/admin/settings/email` | `EmailSettingsPage.tsx` | Unsent email (only when mail was given up on), Staff email about tickets, SLA alerts |
 | `/admin/settings/email/templates` | `EmailTemplatesSettingsPage.tsx` | Email templates (no draft, no save bar) |
 | `/admin/settings/attachments` | `AttachmentSettingsPage.tsx` | Uploads, File size, Malware scanning, Reputation lookup |
 | `/admin/settings/guest-access` | `GuestAccessSettingsPage.tsx` | Submissions |

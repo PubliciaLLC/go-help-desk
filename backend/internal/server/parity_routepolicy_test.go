@@ -184,7 +184,7 @@ func rpGroupScope(key string) (auth.Scope, bool) {
 			"categories": auth.ResourceCategories, "custom-fields": auth.ResourceCategories,
 			"sla": auth.ResourceSLA, "tags": auth.ResourceTags, "canned-responses": auth.ResourceCannedResponses,
 			"statuses": auth.ResourceSettings, "settings": auth.ResourceSettings, "saml": auth.ResourceSettings,
-			"oidc": auth.ResourceSettings, "email-templates": auth.ResourceSettings,
+			"oidc": auth.ResourceSettings, "email-templates": auth.ResourceSettings, "email": auth.ResourceSettings,
 			"plugins": auth.ResourcePlugins, "webhooks": auth.ResourceWebhooks,
 			"api-keys": auth.ResourceCredentials, "oauth-clients": auth.ResourceCredentials,
 			"audit": auth.ResourceAudit,

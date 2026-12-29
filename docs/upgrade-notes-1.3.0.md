@@ -1127,7 +1127,7 @@ Under **Admin → System → Email → Templates** an administrator edits the su
 
 - **Still no ticket content.** A template may hold only words, `{{.Name}}` for a value the template has, and `{{if .Name}}...{{else}}...{{end}}`. The ticket emails can print the tracking number and the ticket link, the six SLA alert emails (#670) also a status phrase (`SLAStatus`, one of eight fixed phrases such as "Response breached; resolution at risk", never text anyone typed), the verification and reset emails their link, the header and footer the help desk's name. Anything else is refused with its line and column. Each mail must print its link outside any `if`, because a guest's link is replaced each time.
 - **Limits:** body 8 KiB, subject 200 bytes on one line.
-- **An edit that stops working fails the mail.** If a later upgrade makes a saved edit invalid, the mail that uses it fails at once with no retries; it is not replaced by the shipped text. Administrators see a red notice per template with **Revert to default** and **Edit**, and the list is in `email.broken_templates` of `GET /api/v1/admin/security-warnings`. Mail that failed before the revert is not sent again.
+- **An edit that stops working fails the mail.** If a later upgrade makes a saved edit invalid, the mail that uses it fails at once with no retries; it is not replaced by the shipped text. Administrators see a red notice per template with **Revert to default** and **Edit**, and the list is in `email.broken_templates` of `GET /api/v1/admin/security-warnings`. Mail that failed before the revert is not sent again by itself; an administrator can send it again under System, Email.
 - **Session only.** The routes under `/api/v1/admin/email-templates` need an administrator in a browser session; an API key or OAuth client gets `403`. Saving a template (`PUT /admin/email-templates/{name}`) also asks for a proof of identity from the last 15 minutes (see the API hardening section above).
 - **Test send** goes to the signed-in administrator's own address only, at most 5 every 10 minutes.
 - **Migration 000057** creates the table `email_template_overrides`, one row per edited template. It adds no column to an existing table and is safe to apply on a running instance.
@@ -1577,6 +1577,8 @@ The help desk has a dark theme. Each person chooses **Light**, **Dark** or **Mat
 ### Ticket Mail Is Retried for About a Day
 
 Ticket mail that cannot be sent is now retried for about 24 hours instead of about one. After an outage of hours, the mail still inside its day arrives when the relay is back, and the email warning stays up while mail is waiting. Signup and password-reset mail and webhooks keep the hour.
+
+Ticket mail that was given up on can be sent again: an administrator sees it under **System, Email** for the 30 days it is kept, with a **Send again** button.
 
 ### Settings Are Now Pages Under System (#674)
 

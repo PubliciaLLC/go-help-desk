@@ -148,6 +148,22 @@ func (s *Store) EmailHealth(ctx context.Context) (notification.EmailHealth, erro
 	return notification.EmailHealth{Failing: int(r.Failing), LastError: r.LastError}, nil
 }
 
+func (s *Store) CountFailedEmail(ctx context.Context) (int64, error) {
+	n, err := s.q.CountFailedEmail(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("counting failed email: %w", err)
+	}
+	return n, nil
+}
+
+func (s *Store) RequeueFailedEmail(ctx context.Context) (int64, error) {
+	n, err := s.q.RequeueFailedEmail(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("requeueing failed email: %w", err)
+	}
+	return n, nil
+}
+
 var (
 	_ notification.Outbox       = (*Store)(nil)
 	_ notification.Splitter     = (*Store)(nil)

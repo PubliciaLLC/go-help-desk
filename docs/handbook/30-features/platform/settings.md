@@ -225,7 +225,7 @@ layout route. Pages and their sections, in order, as the components render them:
 | `/admin/settings/general` | `GeneralSettingsPage` | Tickets (tracking number prefix, Show Items to registered users, and the copy-recipient controls: Allow copy recipients on tickets, Allow file uploads from copy recipients while that is on, and four limits, [[copy-recipients]]), Ticket lifecycle, Updates |
 | `/admin/settings/features` | `FeaturesSettingsPage` | tab SLA: SLA |
 | `/admin/settings/branding` | `BrandingSettingsPage` | Identity, Icon |
-| `/admin/settings/email` | `EmailSettingsPage` | tab Notifications: Staff email about tickets, SLA alerts |
+| `/admin/settings/email` | `EmailSettingsPage` | tab Notifications: Unsent email (only when mail was given up on), Staff email about tickets, SLA alerts |
 | `/admin/settings/email/templates` | `EmailTemplatesSettingsPage` | tab Templates: the template list and editor |
 | `/admin/settings/attachments` | `AttachmentSettingsPage` | Uploads, File size, Malware scanning, Reputation lookup |
 | `/admin/settings/guest-access` | `GuestAccessSettingsPage` | Submissions (a radio group, Off, Copy recipients only or Guest submission, that writes the pair `guest_submission_enabled` and `guest_cc_enabled` together; then Guests may attach files, Show Types to guests, Show Items to guests, and the two guest upload limits) |
