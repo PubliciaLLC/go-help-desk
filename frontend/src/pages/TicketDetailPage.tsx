@@ -442,7 +442,9 @@ function TicketDetail({ id }: { id: string }) {
 
   if (movedAway) return <Layout><MovedAwayNotice /></Layout>
   if (isLoading) return <Layout><div className="flex justify-center py-12"><Spinner size="lg" /></div></Layout>
-  if (error || !ticket) {
+  // A failed refresh is not a lost ticket: while one is in memory the page (and
+  // a reply being typed) stays. A 404 is the exception, it says access is gone.
+  if (!ticket || apiRefusal(error).status === 404) {
     // Not every failure here is a missing ticket: a 500 or a proxy's 503 is
     // not about this ticket at all. A 404 covers both "does not exist" and
     // "exists, not yours to read" — the server answers the same way for
@@ -468,8 +470,9 @@ function TicketDetail({ id }: { id: string }) {
   // own (the server holds them to one, and to what a normal create allows).
   // Once a requester's one exists the button goes and the link takes its place:
   // the server would only refuse it (#625). Staff are not limited, so theirs stays.
+  // A copy may not open one at all.
   const existingFollowUp = isClosed ? ticket.follow_up : undefined
-  const canFollowUp = isClosed && (isStaffOrAdmin || !existingFollowUp)
+  const canFollowUp = isClosed && !selfCopy && (isStaffOrAdmin || !existingFollowUp)
   const canReopen = isStaffOrAdmin && isClosed && ticket.can_reopen === true
   const canClose = isAdmin && statusName === 'Resolved'
 
@@ -477,6 +480,11 @@ function TicketDetail({ id }: { id: string }) {
     <Layout>
       <div className="space-y-6">
         <QuarantineBanner attachments={attachments} />
+        {error && (
+          <p role="status" className="text-sm text-warning-fg">
+            This ticket could not be refreshed, so it may be out of date.
+          </p>
+        )}
 
         {/* Header */}
         {/* Below md the action buttons wrap onto their own row under the title
@@ -614,6 +622,8 @@ function TicketDetail({ id }: { id: string }) {
               ? canReopen
                 ? 'This ticket is closed. You can reopen it, or use “Create follow-up” to continue the work in a new, linked ticket.'
                 : 'This ticket is closed and cannot be reopened. Use “Create follow-up” to continue the work in a new, linked ticket.'
+              : selfCopy
+                ? 'This ticket is closed and read-only.'
               : existingFollowUp
                 ? 'This ticket is closed and read-only. A follow-up ticket has been opened from it.'
                 : 'This ticket is closed and read-only. If you still need help, use “Create follow-up” to open a new ticket based on this one.'}
@@ -753,6 +763,7 @@ function TicketDetail({ id }: { id: string }) {
                     onUpdated={() => {
                       qc.invalidateQueries({ queryKey: ['ticket', id] })
                       qc.invalidateQueries({ queryKey: ['ticketAudit', id] })
+                      qc.invalidateQueries({ queryKey: ['tickets'] })
                     }}
                   />
                 </CardContent>
@@ -801,19 +812,21 @@ function TicketDetail({ id }: { id: string }) {
               resolveOpen={canResolve}
             />
 
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-xs font-semibold uppercase tracking-wider text-fg-faint">
-                  Tags
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                {/* Staff-only. Tags carry internal classification, and the
-                    API refuses them for reporting users, so rendering this
-                    would only produce a failed request. */}
-                {isStaffOrAdmin && <TagInput ticketId={id} readonly={false} />}
-              </CardContent>
-            </Card>
+            {/* Staff-only. Tags carry internal classification, and the API
+                refuses them for reporting users, so rendering this would only
+                produce a failed request. */}
+            {isStaffOrAdmin && (
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-xs font-semibold uppercase tracking-wider text-fg-faint">
+                    Tags
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <TagInput ticketId={id} readonly={false} />
+                </CardContent>
+              </Card>
+            )}
 
             {isStaffOrAdmin && <LinkedTicketsPanel ticketId={id} />}
 
