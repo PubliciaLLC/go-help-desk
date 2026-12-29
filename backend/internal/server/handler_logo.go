@@ -72,6 +72,20 @@ func fitWithin(srcW, srcH, maxW, maxH int) (int, int) {
 	return w, h
 }
 
+// decodeRaster decodes an uploaded logo or icon of the kind its bytes were
+// recognised as. A GIF gives its first frame.
+func decodeRaster(data []byte, kind string) (image.Image, error) {
+	switch kind {
+	case "png":
+		return png.Decode(bytes.NewReader(data))
+	case "jpeg":
+		return jpeg.Decode(bytes.NewReader(data))
+	case "gif":
+		return gif.Decode(bytes.NewReader(data))
+	}
+	return nil, fmt.Errorf("unexpected raster kind: %s", kind)
+}
+
 // resizeRasterLogo decodes a PNG, JPEG, or GIF image, scales it to fit within
 // logoMaxWidth × logoMaxHeight (nearest-neighbor, aspect-ratio preserved), and
 // re-encodes the result as PNG. The returned bytes are always a valid PNG.
@@ -89,19 +103,7 @@ func resizeRasterLogo(data []byte, kind string) ([]byte, error) {
 	imageWork <- struct{}{}
 	defer func() { <-imageWork }()
 
-	var src image.Image
-	var err error
-	switch kind {
-	case "png":
-		src, err = png.Decode(bytes.NewReader(data))
-	case "jpeg":
-		src, err = jpeg.Decode(bytes.NewReader(data))
-	case "gif":
-		// gif.Decode returns the first frame — correct for logos.
-		src, err = gif.Decode(bytes.NewReader(data))
-	default:
-		return nil, fmt.Errorf("unexpected raster kind: %s", kind)
-	}
+	src, err := decodeRaster(data, kind)
 	if err != nil {
 		return nil, fmt.Errorf("decoding image: %w", err)
 	}
