@@ -179,7 +179,7 @@ export function SLAPoliciesSection() {
   }, [showAdd, editingId])
 
   const { data: policies = [] } = useQuery({ queryKey: SLA_KEY, queryFn: listSLAPolicies })
-  const { data: categories = [] } = useQuery({ queryKey: ['categories'], queryFn: listCategories })
+  const { data: categories = [] } = useQuery({ queryKey: ['admin', 'categories'], queryFn: listCategories })
 
   const inFlight = useMutationState({
     filters: { mutationKey: SAVE_KEY, status: 'pending' },
