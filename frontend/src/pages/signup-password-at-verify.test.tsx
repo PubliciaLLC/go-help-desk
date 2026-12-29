@@ -56,6 +56,17 @@ describe('the signup form', () => {
   })
 })
 
+describe('a refused signup', () => {
+  it('shows what the server says', async () => {
+    vi.mocked(signup).mockRejectedValue(apiError('domain_not_allowed', 'That email domain cannot register here.'))
+    const user = userEvent.setup()
+    renderWithQuery(<SignupPage />)
+    await user.type(screen.getByLabelText('Email'), 'alice@example.com')
+    await user.click(screen.getByRole('button', { name: /create account/i }))
+    expect((await screen.findByText('That email domain cannot register here.'))).toBeTruthy()
+  })
+})
+
 describe('the verification page', () => {
   async function choose(user: ReturnType<typeof userEvent.setup>, password: string, confirm = password, name = 'Alice') {
     if (name) await user.type(await screen.findByLabelText('Display name'), name)
@@ -233,5 +244,24 @@ describe('the verification page', () => {
     await choose(user, 'correct-horse-battery')
 
     expect((await screen.findByRole('alert')).textContent).toMatch(/expired/i)
+  })
+})
+
+// The token is a credential: once read it leaves the address, as on the reset page.
+describe('the verification link in the address bar', () => {
+  it('is removed once read, and still used', async () => {
+    window.history.replaceState({}, '', '/verify-email?token=tok-123&x=1')
+    vi.mocked(verifyEmail).mockRejectedValue(apiError('server_error'))
+    const user = userEvent.setup()
+    renderWithQuery(<VerifyEmailPage />)
+
+    await waitFor(() => expect(window.location.search).toBe('?x=1'))
+    expect(lookupVerification).toHaveBeenCalledWith('tok-123')
+
+    await user.type(await screen.findByLabelText('Display name'), 'Alice')
+    await user.type(screen.getByLabelText('Password'), 'correct-horse-battery')
+    await user.type(screen.getByLabelText('Confirm password'), 'correct-horse-battery')
+    await user.click(screen.getByRole('button', { name: /create account/i }))
+    await waitFor(() => expect(verifyEmail).toHaveBeenCalledWith('tok-123', 'Alice', 'correct-horse-battery'))
   })
 })

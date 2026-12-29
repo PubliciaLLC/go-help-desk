@@ -134,7 +134,7 @@ None.
 ### UI
 
 - `frontend/src/pages/SignupPage.tsx` (the route `/signup` in `frontend/src/router.tsx`): asks for the address only. It reads the status route to decide whether to show itself.
-- `frontend/src/pages/VerifyEmailPage.tsx` (the route `/verify-email`): shows the address from the lookup, then asks for the name and the password.
+- `frontend/src/pages/VerifyEmailPage.tsx` (the route `/verify-email`): takes the token from the address and removes it from the address bar, shows the address from the lookup, then asks for the name and the password.
 - `frontend/src/pages/LoginPage.tsx`: offers **Create one** from the status route.
 
 ![Create an account form with a single email field and a Create account button](../../assets/screenshots/20-signup.png)

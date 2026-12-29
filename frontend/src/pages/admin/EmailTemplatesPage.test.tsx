@@ -169,6 +169,25 @@ describe('the template list', () => {
 // ── live validation ──────────────────────────────────────────────────────────
 
 describe('checking the draft as you type', () => {
+  it('drops an answer for an older draft that arrives after the newer one', async () => {
+    const { post } = wire()
+    const answers = new Map<string, (p: Preview) => void>()
+    post.mockImplementation(((_url: string, draft: { body: string }) =>
+      new Promise((resolve) => answers.set(draft.body, (p) => resolve({ data: p })))) as never)
+    await openEditor('ticket_created')
+
+    type(bodyField(), '{{.TicketURL}} A')
+    await waitFor(() => expect(answers.has('{{.TicketURL}} A')).toBe(true))
+    type(bodyField(), '{{.TicketURL}} B')
+    await waitFor(() => expect(answers.has('{{.TicketURL}} B')).toBe(true))
+
+    answers.get('{{.TicketURL}} B')!(OK_PREVIEW)
+    await waitFor(() => expect(saveButton().disabled).toBe(false))
+    answers.get('{{.TicketURL}} A')!(OK_PREVIEW)
+    await new Promise((r) => setTimeout(r, 0))
+    expect(saveButton().disabled).toBe(false)
+  })
+
   it('asks the server 400 ms after the last keystroke, once, with the latest text', async () => {
     const { previewCalls } = wire()
     await openEditor('ticket_created')
