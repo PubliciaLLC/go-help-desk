@@ -704,7 +704,7 @@ func (s *Service) ValidateCreate(ctx context.Context, in CreateInput) error {
 		return fmt.Errorf("subject is required: %w", ErrValidation)
 	}
 	if len(in.Subject) > MaxSubjectLength {
-		return fmt.Errorf("subject must be %d characters or fewer: %w", MaxSubjectLength, ErrValidation)
+		return fmt.Errorf("subject must be at most %d bytes: %w", MaxSubjectLength, ErrValidation)
 	}
 	if len(in.Description) > MaxDescriptionLength {
 		return fmt.Errorf("description must be at most %d bytes: %w", MaxDescriptionLength, ErrValidation)
@@ -827,7 +827,7 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 		return Ticket{}, fmt.Errorf("subject is required: %w", ErrValidation)
 	}
 	if len(in.Subject) > MaxSubjectLength {
-		return Ticket{}, fmt.Errorf("subject must be %d characters or fewer: %w", MaxSubjectLength, ErrValidation)
+		return Ticket{}, fmt.Errorf("subject must be at most %d bytes: %w", MaxSubjectLength, ErrValidation)
 	}
 	if _, err := ParseTextFormat(string(in.DescriptionFormat)); err != nil {
 		return Ticket{}, fmt.Errorf("description: %w", err)
@@ -3357,9 +3357,6 @@ func (s *Service) classifyInTx(ctx context.Context, st Store, au audit.Store, ch
 		return Ticket{}, ErrClosed
 	}
 	now := time.Now()
-	if err := st.UpdateCTI(ctx, id, c.CategoryID, c.TypeID, c.ItemID); err != nil {
-		return Ticket{}, fmt.Errorf("updating ticket CTI: %w", err)
-	}
 	was := t
 	t.CategoryID, t.TypeID, t.ItemID = c.CategoryID, c.TypeID, c.ItemID
 	ev := raiseOn(t, actor, now)
@@ -3370,6 +3367,9 @@ func (s *Service) classifyInTx(ctx context.Context, st Store, au audit.Store, ch
 		append(optIDChange("type_id", was.TypeID, t.TypeID), optIDChange("item_id", was.ItemID, t.ItemID)...)...)
 	if len(ev.Changes) == 0 {
 		return t, nil
+	}
+	if err := st.UpdateCTI(ctx, id, c.CategoryID, c.TypeID, c.ItemID); err != nil {
+		return Ticket{}, fmt.Errorf("updating ticket CTI: %w", err)
 	}
 
 	before, after := classificationMap(was), classificationMap(t)
