@@ -423,6 +423,10 @@ type Server struct {
 	// (unit tests only) makes it refuse. create_ticket's custom_fields and
 	// get_ticket's values are the doors'.
 	customFields CustomFields
+
+	// streamWriteTimeout bounds each write to an SSE stream. A field so tests
+	// need not wait it out.
+	streamWriteTimeout time.Duration
 }
 
 // CustomFields is the slice of the custom field service list_ticket_fields needs.
@@ -505,6 +509,8 @@ func New(tickets *ticket.Service, doors Doors, categories CategoryLister) *Serve
 		tickets:    tickets,
 		doors:      doors,
 		categories: categories,
+
+		streamWriteTimeout: 30 * time.Second,
 	}
 	// The tool filter is a method of the server, so the server exists before the
 	// MCP server that holds it.
@@ -605,12 +611,53 @@ func (s *Server) Handler() http.Handler {
 			sse.ServeHTTP(w, r)
 		case "/mcp/sse":
 			// Blocks for the life of the stream; the id is forgotten when it ends.
-			sessionIDs.serveStream(w, r, sse)
+			sessionIDs.serveStream(withWriteDeadlines(w, s.streamWriteTimeout), r, sse)
 		default:
 			sse.ServeHTTP(w, r)
 		}
 	})
 }
+
+// streamWriter gives each write to an SSE stream its own deadline. The server's
+// WriteTimeout counts from the request, so it would cut the stream, which carries
+// every later answer, 30 seconds after it opened; no deadline at all would let a
+// client that stops reading hold it for ever. A failed write cancels the
+// request, which ends the stream. SetWriteDeadline errors are ignored: a writer
+// that cannot set one keeps the deadline it has.
+type streamWriter struct {
+	http.ResponseWriter
+	rc      *http.ResponseController
+	timeout time.Duration
+}
+
+// withWriteDeadlines wraps only a writer that can flush: mcp-go refuses to
+// stream on one that cannot, and the wrapper must not hide that from it.
+func withWriteDeadlines(w http.ResponseWriter, timeout time.Duration) http.ResponseWriter {
+	if _, ok := w.(http.Flusher); !ok {
+		return w
+	}
+	return &streamWriter{ResponseWriter: w, rc: http.NewResponseController(w), timeout: timeout}
+}
+
+// deadline arms the write deadline and returns the func that clears it again, so
+// that none is running while the stream is idle.
+func (w *streamWriter) deadline() func() {
+	_ = w.rc.SetWriteDeadline(time.Now().Add(w.timeout))
+	return func() { _ = w.rc.SetWriteDeadline(time.Time{}) }
+}
+
+func (w *streamWriter) Write(b []byte) (int, error) {
+	defer w.deadline()()
+	return w.ResponseWriter.Write(b)
+}
+
+// Flush is what mcp-go requires of a stream's writer.
+func (w *streamWriter) Flush() {
+	defer w.deadline()()
+	_ = w.rc.Flush()
+}
+
+func (w *streamWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // MaxRequestBody caps an MCP request body on both transports (#481). 1 MiB is
 // the REST API's cap (server.maxJSONBody) and is far above the largest

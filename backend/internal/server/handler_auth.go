@@ -932,6 +932,9 @@ func firstNonEmpty(vals ...string) string {
 // dead on arrival: its epoch is older than the account's (see GetSession). A
 // sign-in, whose session is justified by a credential just checked, uses
 // startSession with the epoch read alongside that credential instead.
+//
+// A re-mint also keeps the end of the session it replaces. Whoever adds a
+// caller picks the writer: only startSession gives a new lifetime.
 func (s *Server) writeSession(w http.ResponseWriter, r *http.Request, sd auth.SessionData) error {
 	_, err := s.rotateSession(w, r, sd)
 	return err
@@ -947,27 +950,48 @@ func (s *Server) rotateSession(w http.ResponseWriter, r *http.Request, sd auth.S
 	session, _ := s.sessions.Get(r, auth.SessionName)
 	replaced, _ := session.Values[auth.SessionDataKey].(auth.SessionData)
 	sd.Epoch = replaced.Epoch
+	sd.EndsAt = endOf(replaced, sd.UserID)
 	if err := s.mintSession(w, r, session, sd); err != nil {
 		return "", err
 	}
 	return session.ID, nil
 }
 
-// startSession is writeSession for a session a credential has just justified:
-// a sign-in (password, identity provider, signup), or a change that ended
-// every session of the account and hands the caller a new one (the own
-// password change, or a factor change that moved the account's epoch). epoch is the account's security
-// epoch read in the same statement as that credential (the row the password
-// hash came from, the statement that made the change), never read again
+// startSession is writeSession for a sign-in (password, identity provider,
+// signup): the only writer that starts a new lifetime (auth.SessionLifetime).
+// epoch is the account's security epoch read in the same statement as the
+// credential (the row the password hash came from), never read again
 // afterwards: a recovery that commits between the two leaves this session
-// stale, as it should.
+// stale, as it should. A factor or password change is not a sign-in: it uses
+// reissueSession or startFreshSession.
 func (s *Server) startSession(w http.ResponseWriter, r *http.Request, sd auth.SessionData, epoch int64) error {
 	session, _ := s.sessions.Get(r, auth.SessionName)
 	sd.Epoch = epoch
+	sd.EndsAt = time.Time{}
 	return s.mintSession(w, r, session, sd)
 }
 
-// startFreshSession is startSession for a change that has already ended every
+// reissueSession is writeSession for the caller's own factor change, which may
+// have moved the account's epoch: the session continues under epoch, the one
+// the change left. A new epoch is not a new sign-in, so the end stays.
+func (s *Server) reissueSession(w http.ResponseWriter, r *http.Request, sd auth.SessionData, epoch int64) error {
+	session, _ := s.sessions.Get(r, auth.SessionName)
+	replaced, _ := session.Values[auth.SessionDataKey].(auth.SessionData)
+	sd.Epoch = epoch
+	sd.EndsAt = endOf(replaced, sd.UserID)
+	return s.mintSession(w, r, session, sd)
+}
+
+// endOf is the end a session for id inherits from the one it replaces. A
+// session of somebody else, or of nobody, hands nothing on.
+func endOf(replaced auth.SessionData, id uuid.UUID) time.Time {
+	if replaced.UserID != id {
+		return time.Time{}
+	}
+	return replaced.EndsAt
+}
+
+// startFreshSession is reissueSession for a change that has already ended every
 // session of the account, the caller's own row included (an own password change
 // does). Nothing of the request's is left to replace, so a row that is gone is
 // not a refusal here: the new session is minted under the epoch the change
@@ -977,6 +1001,7 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, sd auth.Se
 // loaded, and the new id is never the old one.
 func (s *Server) startFreshSession(w http.ResponseWriter, r *http.Request, sd auth.SessionData, epoch int64) error {
 	session, _ := s.sessions.Get(r, auth.SessionName)
+	replaced, _ := session.Values[auth.SessionDataKey].(auth.SessionData)
 	if session.ID != "" {
 		if _, err := s.sessions.Delete(r.Context(), session.ID); err != nil {
 			return fmt.Errorf("rotating session: %w", err)
@@ -984,6 +1009,7 @@ func (s *Server) startFreshSession(w http.ResponseWriter, r *http.Request, sd au
 		session.ID = ""
 	}
 	sd.Epoch = epoch
+	sd.EndsAt = endOf(replaced, sd.UserID)
 	return s.mintSession(w, r, session, sd)
 }
 
@@ -998,13 +1024,23 @@ func (s *Server) startFreshSession(w http.ResponseWriter, r *http.Request, sd au
 // (Rotate), so a factor write that ends the row while this waits for the
 // account's lock is seen, not raced.
 func (s *Server) mintSession(w http.ResponseWriter, r *http.Request, session *sessions.Session, sd auth.SessionData) error {
+	if sd.UserID != uuid.Nil {
+		if sd.EndsAt.IsZero() {
+			sd.EndsAt = time.Now().Add(auth.SessionLifetime)
+		} else if !time.Now().Before(sd.EndsAt) {
+			return errSessionEnded
+		}
+	}
 	session.Values[auth.SessionDataKey] = sd
 
 	// Decided afresh on every mint. A request can mint twice (a passkey sign-in
 	// takes its challenge, then signs in), and the second must not inherit the
-	// first one's few minutes. 0 is the store's default, seven days.
+	// first one's few minutes. Rounded up, for the cookie only: the row ends at
+	// EndsAt exactly.
 	opts := *session.Options
-	opts.MaxAge = 0
+	if sd.UserID != uuid.Nil {
+		opts.MaxAge = max(1, int(math.Ceil(time.Until(sd.EndsAt).Seconds())))
+	}
 	session.Options = &opts
 
 	// A half-signed-in session's row and cookie die with its deadline, so an

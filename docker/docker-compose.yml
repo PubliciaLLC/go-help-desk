@@ -194,3 +194,5 @@ services:
     networks:
       - backend
       - antivirus
+    # The server takes up to 15s to finish its work; Docker's default is 10s.
+    stop_grace_period: 30s

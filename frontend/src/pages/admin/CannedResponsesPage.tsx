@@ -10,6 +10,7 @@ import {
 } from '@/api/admin'
 import { extractError } from '@/api/client'
 import { Layout } from '@/components/Layout'
+import { QueryError } from '@/components/QueryError'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Input } from '@/components/ui/input'
@@ -93,6 +94,7 @@ function CannedResponseFields({
           value={form.body}
           onChange={(e) => onChange({ ...form, body: e.target.value })}
         />
+        <p className="text-xs text-fg-faint">Markdown in the text is applied when it is inserted.</p>
       </div>
       <div className="grid grid-cols-2 gap-3">
         <div className="space-y-1">
@@ -190,10 +192,11 @@ export function CannedResponsesPage() {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<CannedResponse | null>(null)
 
-  const { data: responses = [], isLoading } = useQuery({
+  const responsesQuery = useQuery({
     queryKey: ['admin', 'canned-responses'],
     queryFn: listCannedResponses,
   })
+  const { data: responses = [] } = responsesQuery
 
   const { data: categories = [] } = useQuery({
     queryKey: ['admin', 'categories'],
@@ -312,9 +315,10 @@ export function CannedResponsesPage() {
         </Card>
         )}
 
-        {isLoading ? (
+        <QueryError query={responsesQuery} what="canned responses" />
+        {responsesQuery.isLoading ? (
           <div className="flex justify-center py-12"><Spinner /></div>
-        ) : (
+        ) : responsesQuery.data !== undefined && (
           <div className="rounded-lg border bg-card overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-subtle text-xs text-fg-faint uppercase">
