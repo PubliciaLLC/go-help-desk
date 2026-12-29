@@ -101,7 +101,7 @@ All but the last share `sweepCtx`: the signal context, made cancellable and stam
 | 7 | Rate-limit counter sweep | 5 minutes | `rateLimitStore.DeleteExpired` removes counters whose window has ended | `sweepCtx` ends |
 | 8 | `runConnectionCleanup` | 10 minutes | Removes expired MCP connection rows: requests, tokens, connections and clients | `sweepCtx` ends |
 | 9 | `runAuditRetention` | first after 2 minutes, then 24 hours | Deletes audit entries older than the configured retention | `sweepCtx` ends |
-| 10 | Shutdown | n/a | Waits for the signal, then calls `httpSrv.Shutdown` with a 15-second limit | `Shutdown` returns |
+| 10 | Shutdown | n/a | Waits for the signal, then calls `stopServing`: `Shutdown`, then `Close` if it timed out, then a wait for the outbox worker, all within 15 seconds | `stopServing` returns |
 
 (src: backend/cmd/server/main.go#run) (src: backend/internal/server/server.go#Server.RefreshSSO) (src: backend/internal/server/server.go#Server.RefreshOIDC) (src: backend/cmd/server/auditretention.go#runAuditRetention) (src: backend/cmd/server/main.go#runConnectionCleanup) (src: backend/internal/server/notify/outbox.go#Worker.Run) (src: backend/internal/updatecheck/updatecheck.go#Checker.Run)
 

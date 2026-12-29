@@ -75,7 +75,7 @@ See also [[sso-shared-signin]] for the account-link rule, refusal codes and re-a
 | `ticket_ccs` | a sign-in links the email-only copy rows its address holds to the account (migration 000079); see [[copy-recipients]] | `[[data-tickets#ticket_ccs]]` |
 | `audit_log` | writes `saml_cert_generated` and `saml_cert_regenerated` (setting entity), `saml_linked`, `saml_relinked`, `saml_relink_prompted`, `email_released` and `replaced_deleted_user` (user entity), and `cc_linked` (ticket entity) when a copy converts | `[[data-audit]]` |
 
-(src: backend/queries/sessions.sql:127) (src: backend/queries/sessions.sql:135) (src: backend/queries/users.sql:55) (src: backend/internal/database/migrations/000001_init.up.sql:25) (src: backend/internal/database/migrations/000035_spent_saml_handovers.up.sql:14)
+(src: backend/queries/sessions.sql:134) (src: backend/queries/sessions.sql:142) (src: backend/queries/users.sql:55) (src: backend/internal/database/migrations/000001_init.up.sql:25) (src: backend/internal/database/migrations/000035_spent_saml_handovers.up.sql:14)
 
 ## Rules
 
@@ -159,8 +159,7 @@ See also [[sso-shared-signin]] for the account-link rule, refusal codes and re-a
 21. Sixteen first sign-ins of one person at the same moment, with one NameID or with a different NameID each, end with one account and no error: a loser's insert meets the winner's row and the next pass finds it. The same holds for a returning person whose SAML-created account was deleted: one tombstone, one new account. (test: backend/internal/database/userstore/saml_signin_test.go#TestSAMLSignIn_ConcurrentFirstSignInsMakeOneAccount) (test: backend/internal/database/userstore/saml_signin_test.go#TestSAMLSignIn_ConcurrentSignInsAfterDeleteMakeOneAccount)
 22. A sign-in whose three passes all lose a race (`signInAttempts` is 3) is refused as `email_taken`. (src: backend/internal/domain/user/service.go#Service.UpsertSAMLUser)
 > [!question] No test pins this.
-23. While `saml_enabled` is on, signup verification (`POST /api/v1/auth/verify-email`) still signs the new `user` account in with the password it has just chosen: the handler does not read the setting. That person's later password sign-ins are refused (rule 27). (src: backend/internal/server/handler_signup.go#Server.handleVerifyEmail)
-> [!question] No test pins this.
+23. While `saml_enabled` is on, email signup is refused: the signup request and both verify-email routes answer `403 signup_disabled`, and no password account is made. See [[self-service-signup]] rule 1. (src: backend/internal/server/handler_signup.go#Server.handleVerifyEmail)
 24. A browser that holds a restricted (cleanup-only) app session cannot use any of the SAML routes while its cookie is sent: none is on the cleanup gate's allow-list, so each answers `403 mfa_cleanup_required`. (src: backend/internal/server/cleanup_gate.go#cleanupOnlyAllow) (test: backend/internal/server/cleanup_gate_routes_test.go#TestCleanupOnlyAllow_IsPinned) (test: backend/internal/server/cleanup_gate_routes_test.go#TestCleanupOnlyGate_EveryRouteOutsideTheAllowListIsRefused)
 25. `PUT /api/v1/admin/saml` has no NUL check of its own, unlike `PUT /admin/oidc` and `PATCH /admin/settings`, which answer `400 bad_request`. A NUL in `metadata_url` fails the https URL check (`400 invalid_url`, because the URL does not parse); a NUL elsewhere is left to the pair and metadata parsers. (src: backend/internal/server/handler_admin_sso.go#Server.handleSaveSAMLConfig) (src: backend/internal/server/handler_admin_sso_guard.go#metadataURLRefusal)
 > [!question] No test pins this.
@@ -269,7 +268,7 @@ None. SAML has no MCP tool. The capability table records `AuthSignIn` with no MC
 
 Settings keys this part reads (see [[settings-keys]]):
 
-- `saml_enabled` (boolean, default `false`): decides whether non-administrators may sign in with a password or through OIDC. It does not decide whether SAML loads. See rule 27. While it is on and SAML is not loaded, `GET /api/v1/admin/security-warnings` carries `saml_required_not_loaded` (`reason` `incomplete` or `not_loaded`). (src: backend/internal/server/handler_admin_settings.go#Server.samlRequiredNotLoaded)
+- `saml_enabled` (boolean, default `false`): decides whether non-administrators may sign in with a password or through OIDC, and whether email signup is taken (it is not while this is on). It does not decide whether SAML loads. See rule 27. While it is on and SAML is not loaded, `GET /api/v1/admin/security-warnings` carries `saml_required_not_loaded` (`reason` `incomplete` or `not_loaded`). (src: backend/internal/server/handler_admin_settings.go#Server.samlRequiredNotLoaded)
 - `saml_metadata_url`, `saml_metadata_xml`, `saml_cert_pem`, `saml_key_pem`: the load inputs (default `""`). Writing any of them needs a fresh proof. `saml_key_pem` is a secret: it is stored sealed at rest (AES-256-GCM, under a key derived from `SESSION_SECRET` with HKDF-SHA256; src: backend/internal/database/adminstore/adminstore.go#Store.SetSAMLSPPair), and the settings dump shows only whether one is stored (`saml_key_pem_set`), and not to a machine credential at all (src: backend/internal/domain/admin/settings.go#settingPolicy) (src: backend/internal/server/handler_admin_settings.go#Server.handleGetSettings).
 - `saml_mfa_profile` (`none`, `standard`, `entra`, `entra-pki-only`; default `none`): which authentication-context classes count as MFA (rule 47). Writing it needs a fresh proof.
 - `allowed_email_domains`: asked of every sign-in (rule 19), and again at copy conversion (rule 45).

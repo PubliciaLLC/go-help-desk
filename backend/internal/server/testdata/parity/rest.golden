@@ -7692,7 +7692,7 @@ GET /api/v1/admin/settings/policy	staff_key:requester_search:read	base	403:forbi
 GET /api/v1/admin/settings/policy	staff_key:tickets:read	base	403:forbidden	error,error.code,error.message
 GET /api/v1/admin/settings/policy	staff_key:tickets:write	base	403:forbidden	error,error.code,error.message
 GET /api/v1/admin/settings/policy	staff_key:wildcard	base	403:forbidden	error,error.code,error.message
-GET /api/v1/admin/sla/policies	admin	base	2xx	[].id,[].name,[].resolution_target_min,[].response_target_min
+GET /api/v1/admin/sla/policies	admin	base	2xx	[].id,[].name,[].priority,[].resolution_target_min,[].response_target_min
 GET /api/v1/admin/sla/policies	admin_key:audit:read	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/sla/policies	admin_key:canned_responses:read	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/sla/policies	admin_key:canned_responses:write	base	403:insufficient_scope	error,error.code,error.message
@@ -7707,8 +7707,8 @@ GET /api/v1/admin/sla/policies	admin_key:plugins:read	base	403:insufficient_scop
 GET /api/v1/admin/sla/policies	admin_key:plugins:write	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/sla/policies	admin_key:requester_search:read	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/sla/policies	admin_key:settings:read	base	403:insufficient_scope	error,error.code,error.message
-GET /api/v1/admin/sla/policies	admin_key:sla:read	base	2xx	[].id,[].name,[].resolution_target_min,[].response_target_min
-GET /api/v1/admin/sla/policies	admin_key:sla:write	base	2xx	[].id,[].name,[].resolution_target_min,[].response_target_min
+GET /api/v1/admin/sla/policies	admin_key:sla:read	base	2xx	[].id,[].name,[].priority,[].resolution_target_min,[].response_target_min
+GET /api/v1/admin/sla/policies	admin_key:sla:write	base	2xx	[].id,[].name,[].priority,[].resolution_target_min,[].response_target_min
 GET /api/v1/admin/sla/policies	admin_key:tags:read	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/sla/policies	admin_key:tags:write	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/sla/policies	admin_key:tickets:read	base	403:insufficient_scope	error,error.code,error.message
@@ -7716,7 +7716,7 @@ GET /api/v1/admin/sla/policies	admin_key:tickets:write	base	403:insufficient_sco
 GET /api/v1/admin/sla/policies	admin_key:users:read	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/sla/policies	admin_key:webhooks:read	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/sla/policies	admin_key:webhooks:write	base	403:insufficient_scope	error,error.code,error.message
-GET /api/v1/admin/sla/policies	admin_stale	base	2xx	[].id,[].name,[].resolution_target_min,[].response_target_min
+GET /api/v1/admin/sla/policies	admin_stale	base	2xx	[].id,[].name,[].priority,[].resolution_target_min,[].response_target_min
 GET /api/v1/admin/sla/policies	anon	audit_mask_admin_log	401:unauthorized	error,error.code,error.message
 GET /api/v1/admin/sla/policies	anon	audit_mask_ticket_log	401:unauthorized	error,error.code,error.message
 GET /api/v1/admin/sla/policies	anon	available_staff	401:unauthorized	error,error.code,error.message
@@ -22518,7 +22518,7 @@ POST /api/v1/admin/settings/logo	staff_key:requester_search:read	base	403:forbid
 POST /api/v1/admin/settings/logo	staff_key:tickets:read	base	403:forbidden	error,error.code,error.message
 POST /api/v1/admin/settings/logo	staff_key:tickets:write	base	403:forbidden	error,error.code,error.message
 POST /api/v1/admin/settings/logo	staff_key:wildcard	base	403:forbidden	error,error.code,error.message
-POST /api/v1/admin/sla/policies	admin	base	2xx	id,name,resolution_target_min,response_target_min
+POST /api/v1/admin/sla/policies	admin	base	2xx	id,name,priority,resolution_target_min,response_target_min
 POST /api/v1/admin/sla/policies	admin_key:audit:read	base	403:insufficient_scope	error,error.code,error.message
 POST /api/v1/admin/sla/policies	admin_key:canned_responses:read	base	403:insufficient_scope	error,error.code,error.message
 POST /api/v1/admin/sla/policies	admin_key:canned_responses:write	base	403:insufficient_scope	error,error.code,error.message
@@ -22534,7 +22534,7 @@ POST /api/v1/admin/sla/policies	admin_key:plugins:write	base	403:insufficient_sc
 POST /api/v1/admin/sla/policies	admin_key:requester_search:read	base	403:insufficient_scope	error,error.code,error.message
 POST /api/v1/admin/sla/policies	admin_key:settings:read	base	403:insufficient_scope	error,error.code,error.message
 POST /api/v1/admin/sla/policies	admin_key:sla:read	base	403:insufficient_scope	error,error.code,error.message
-POST /api/v1/admin/sla/policies	admin_key:sla:write	base	2xx	id,name,resolution_target_min,response_target_min
+POST /api/v1/admin/sla/policies	admin_key:sla:write	base	2xx	id,name,priority,resolution_target_min,response_target_min
 POST /api/v1/admin/sla/policies	admin_key:tags:read	base	403:insufficient_scope	error,error.code,error.message
 POST /api/v1/admin/sla/policies	admin_key:tags:write	base	403:insufficient_scope	error,error.code,error.message
 POST /api/v1/admin/sla/policies	admin_key:tickets:read	base	403:insufficient_scope	error,error.code,error.message
@@ -22542,7 +22542,7 @@ POST /api/v1/admin/sla/policies	admin_key:tickets:write	base	403:insufficient_sc
 POST /api/v1/admin/sla/policies	admin_key:users:read	base	403:insufficient_scope	error,error.code,error.message
 POST /api/v1/admin/sla/policies	admin_key:webhooks:read	base	403:insufficient_scope	error,error.code,error.message
 POST /api/v1/admin/sla/policies	admin_key:webhooks:write	base	403:insufficient_scope	error,error.code,error.message
-POST /api/v1/admin/sla/policies	admin_stale	base	2xx	id,name,resolution_target_min,response_target_min
+POST /api/v1/admin/sla/policies	admin_stale	base	2xx	id,name,priority,resolution_target_min,response_target_min
 POST /api/v1/admin/sla/policies	anon	base	401:unauthorized	error,error.code,error.message
 POST /api/v1/admin/sla/policies	cc	base	403:forbidden	error,error.code,error.message
 POST /api/v1/admin/sla/policies	cc_link	base	401:unauthorized	error,error.code,error.message

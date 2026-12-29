@@ -407,21 +407,20 @@ func TestAssignment_ColumnDefaultMatchesTheAPIDefault(t *testing.T) {
 func TestSLAPolicyList_OrdersBySeverityNotAlphabet(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	mk := func(name string, priority any) {
-		body := map[string]any{"name": name, "response_target_min": 10, "resolution_target_min": 60}
-		if priority != nil {
-			body["priority"] = priority
-		}
+	mk := func(name string, priority, category any) {
+		body := map[string]any{"name": name, "priority": priority, "category_id": category,
+			"response_target_min": 10, "resolution_target_min": 60}
 		res := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/sla/policies", body)
 		res.Body.Close()
 		require.Equal(t, http.StatusCreated, res.StatusCode)
 	}
-	mk("m", "medium")
-	mk("l", "low")
-	mk("any", nil)
-	mk("c", "critical")
-	mk("h2", "high")
-	mk("h1", "high")
+	cat, _, _ := mkCTI(t, h)
+	mk("m", "medium", nil)
+	mk("l", "low", nil)
+	mk("any", nil, nil)
+	mk("c", "critical", nil)
+	mk("h2", "high", nil)
+	mk("h1", "high", cat.ID) // one policy per priority and category
 
 	res := h.doAsAdmin(t, http.MethodGet, "/api/v1/admin/sla/policies", nil)
 	var got []string

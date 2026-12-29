@@ -276,7 +276,7 @@ Settings keys and their defaults. Each is read per request.
 | [[settings-keys#attachment_mismatch_handling]] | `refuse`; `wrap` is the other value | Refuse or wrap the mismatch arm (Rule 15). |
 | [[settings-keys#attachment_infected_handling]] | `refuse`; `quarantine` is the other value | Changes arm 1 of Rule 18, not this chapter's refusals. See [[attachment-scanning]]. |
 | [[settings-keys#attachment_scan_policy]] and [[settings-keys#attachment_scan_address]] | derived default (`required` with an address, `off` without), unset | Whether and where the scan runs (Rule 17). See [[attachment-scanning]]. |
-| [[settings-keys#reopen_window_days]] | 7 (also on a read error) | The reopen window in Rule 3 and Rule 31. |
+| [[settings-keys#reopen_window_days]] | 7 | The reopen window in Rule 3 and Rule 31. |
 | [[settings-keys#guest_submission_enabled]] | off | Must be on for the guest route (Rule 30). |
 | [[settings-keys#guest_attachments_enabled]] | off | Turns on the guest route (Rule 30). |
 | [[settings-keys#guest_attachment_max_mb]] | 5 MB, 1 to 100 | Guest per-file limit (Rule 37). |

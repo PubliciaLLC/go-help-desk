@@ -27,6 +27,9 @@ export function VerifyEmailPage() {
   // a fault, keeps it, because the link may still be good.
   const [linkDead, setLinkDead] = useState(!token)
   const [loading, setLoading] = useState(false)
+  // The server is not taking email signups ("Require SAML"). The link is not
+  // spent, so this is neither a dead link nor a fault: say why and stop.
+  const [refused, setRefused] = useState('')
   const [account, setAccount] = useState<{ email: string } | null>(null)
   // The verified session owes MFA enrolment (#369); nothing else will answer
   // it until that is done.
@@ -46,6 +49,7 @@ export function VerifyEmailPage() {
       .catch((err) => {
         const code = extractErrorCode(err)
         if (code === 'token_expired' || code === 'token_invalid') refuseLink(code)
+        if (code === 'signup_disabled') setRefused(extractError(err))
       })
   }, [token])
 
@@ -89,6 +93,8 @@ export function VerifyEmailPage() {
       const code = extractErrorCode(err)
       if (code === 'token_expired' || code === 'token_invalid') {
         refuseLink(code)
+      } else if (code === 'signup_disabled') {
+        setRefused(extractError(err))
       } else if (code === 'password_too_short' || code === 'password_too_long' || code === 'display_name_required') {
         setError(extractError(err))
       } else {
@@ -116,6 +122,15 @@ export function VerifyEmailPage() {
             <PasskeyEnrollForm onEnrolled={finishSignIn} />
           ) : mustEnrol ? (
             <MFAEnrollForm onEnrolled={finishSignIn} />
+          ) : refused ? (
+            <div className="space-y-3 text-sm text-fg-soft">
+              <p role="alert" className="text-danger-fg">{refused}</p>
+              <p>
+                <Link to="/login" className="text-link hover:underline">
+                  Back to sign in
+                </Link>
+              </p>
+            </div>
           ) : linkDead ? (
             <div className="space-y-3 text-sm text-fg-soft">
               <p role="alert" className="text-danger-fg">{error}</p>

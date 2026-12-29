@@ -265,3 +265,30 @@ describe('the verification link in the address bar', () => {
     await waitFor(() => expect(verifyEmail).toHaveBeenCalledWith('tok-123', 'Alice', 'correct-horse-battery'))
   })
 })
+
+// "Require SAML" refuses the link without spending it: neither a dead link nor
+// a fault, so the page says what the server said and asks for nothing.
+describe('the verification page while signup is refused', () => {
+  const refusal = apiError('signup_disabled', 'sign in with single sign-on')
+
+  it('says so from the lookup, before the form is filled in', async () => {
+    vi.mocked(lookupVerification).mockRejectedValue(refusal)
+    renderWithQuery(<VerifyEmailPage />)
+
+    expect(await screen.findByText('sign in with single sign-on')).toBeTruthy()
+    expect(screen.queryByLabelText('Password')).toBeNull()
+  })
+
+  it('says so when the form is submitted', async () => {
+    vi.mocked(verifyEmail).mockRejectedValue(refusal)
+    const user = userEvent.setup()
+    renderWithQuery(<VerifyEmailPage />)
+    await user.type(await screen.findByLabelText('Display name'), 'Alice')
+    await user.type(screen.getByLabelText('Password'), 'a-long-password')
+    await user.type(screen.getByLabelText('Confirm password'), 'a-long-password')
+    await user.click(screen.getByRole('button', { name: /create account/i }))
+
+    expect(await screen.findByText('sign in with single sign-on')).toBeTruthy()
+    expect(screen.queryByLabelText('Password')).toBeNull()
+  })
+})

@@ -411,3 +411,37 @@ func TestMigration000043_DownThenUpRoundTrips(t *testing.T) {
 	require.False(t, cur.StartedAt.Valid, "every row from before the migration starts at ticket creation")
 	require.EqualValues(t, 0, cur.PausedSecondsAtStart)
 }
+
+// A ticket reopened under one policy has several records and is still one ticket.
+func TestCountSLARecordsByPolicy_CountsTicketsNotRecords(t *testing.T) {
+	f := newRematchFx(t)
+	tk := f.ticket(t, time.Hour, nil, 0)
+	p := f.policy(t, "p", 30, 120)
+	require.NoError(t, f.ss.CreateRecord(f.ctx, sla.Record{TicketID: tk.ID, PolicyID: p.ID}))
+	f.supersede(t, tk.ID, f.now)
+	started := f.now
+	f.insert(t, tk.ID, p.ID, &started, 0)
+
+	n, err := f.q.CountSLARecordsByPolicy(f.ctx, p.ID)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, n)
+}
+
+// Two policies for one place, as could be saved before 1.3.0: the match is
+// always the same one, whatever was edited last.
+func TestFindSLAPolicy_ADuplicatePlaceAlwaysMatchesTheSamePolicy(t *testing.T) {
+	f := newRematchFx(t)
+	tk := f.ticket(t, time.Hour, nil, 0)
+	a, b := f.policy(t, "a", 30, 120), f.policy(t, "b", 60, 240)
+	want := a
+	if b.ID.String() < a.ID.String() {
+		want = b
+	}
+	for _, edited := range []sla.Policy{a, b, a} {
+		edited.Name += " edited"
+		require.NoError(t, f.ss.UpdatePolicy(f.ctx, edited))
+		got, err := f.ss.FindPolicy(f.ctx, tk.Priority, tk.CategoryID)
+		require.NoError(t, err)
+		require.Equal(t, want.ID, got.ID)
+	}
+}

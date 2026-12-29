@@ -584,7 +584,7 @@ func (s *Server) handleMFAEnrollConfirm(w http.ResponseWriter, r *http.Request) 
 	// handed a new session under the epoch the change left: the same one unless
 	// the sessions box moved it.
 	proved := "totp:" + auth.TOTPFingerprint(sd.PendingMFASecret)
-	if err := s.startSession(w, r, afterTOTPEnrol(sd, a, proved), res.Epoch); err != nil {
+	if err := s.reissueSession(w, r, afterTOTPEnrol(sd, a, proved), res.Epoch); err != nil {
 		handleError(w, err)
 		return
 	}
