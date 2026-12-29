@@ -177,7 +177,7 @@ Environment variables: none.
 
 - A routed create raises one event carrying both kinds, created and assigned, with the assignment marked as routing's, so staff mail does not treat it as the creator's own act. (src: backend/internal/domain/ticket/service.go#Service.create) (see [[events-and-outbox]]) (test: backend/internal/domain/ticket/one_event_test.go#TestCreate_RoutingIsInsideTheCreateTransaction) (test: backend/internal/domain/ticket/one_event_test.go#TestCreate_TheRoutedAssignmentIsMarkedAsRouting)
 - A routed assignment writes an `assigned` audit entry on entity `ticket` with no actor. (src: backend/internal/domain/ticket/service.go#Service.create) (see [[audit]]) (test: backend/internal/domain/ticket/one_event_test.go#TestCreate_RoutingIsInsideTheCreateTransaction)
-- Adding or removing a scope row writes no audit entry: the group audit entries are `group_archived`, `group_restored` and `group_deleted` only. Changing either routing setting writes none either: the settings save audits only the audit-mask key. (src: backend/internal/domain/group/audit.go#AuditEntity) (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (spec: DESIGN.md, section "CTI-Linked Group Management")
+- Adding or removing a scope row writes no audit entry: the group audit entries are `group_archived`, `group_restored` and `group_deleted` only. Changing either routing setting writes none either: the settings save audits only step-up settings and the audit-mask key. (src: backend/internal/domain/group/audit.go#AuditEntity) (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (spec: DESIGN.md, section "CTI-Linked Group Management")
   > [!question] No test pins this.
 
 ## Security notes

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/stretchr/testify/require"
 )
 
@@ -31,7 +32,7 @@ func (f *fakeAdminStore) Set(_ context.Context, key string, value []byte) error 
 	return nil
 }
 
-func (f *fakeAdminStore) SetMany(_ context.Context, values map[string][]byte) error {
+func (f *fakeAdminStore) SetMany(_ context.Context, values map[string][]byte, _ *audit.Entry) error {
 	for k, v := range values {
 		f.data[k] = v
 	}

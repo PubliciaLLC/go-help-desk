@@ -33,7 +33,7 @@ func TestInitOIDC_DoesNotFollowAnHTTPSToHTTPRedirect(t *testing.T) {
 	}))
 	t.Cleanup(front.Close)
 
-	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
+	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, nil, auth.OIDCConfig{
 		Enabled: true, IssuerURL: front.URL, ClientID: "c", ClientSecret: "s",
 	}))
 	require.Error(t, h.srv.InitOIDC(ctx))
@@ -51,7 +51,7 @@ func TestSaveOIDCConfig_AStoredHTTPIssuerIsNotJudgedAgain(t *testing.T) {
 	sess := adminSession(t, h)
 
 	legacy := newFakeOIDC(t)
-	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
+	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, nil, auth.OIDCConfig{
 		Enabled: true, IssuerURL: legacy.issuer(), ClientID: legacy.clientID, ClientSecret: legacy.clientSecret,
 	}))
 	require.NoError(t, h.srv.InitOIDC(ctx))
@@ -97,7 +97,7 @@ func TestPatchSettings_RefusesAnOIDCSaveThatCannotBeLoaded(t *testing.T) {
 
 	idp := tlsIdP(t)
 	idp.down.Store(true)
-	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
+	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, nil, auth.OIDCConfig{
 		Enabled: false, IssuerURL: idp.issuer(), ClientID: idp.clientID, ClientSecret: idp.clientSecret,
 	}))
 
@@ -136,7 +136,7 @@ func TestOIDCSweep_BacksOffWhileTheProviderStaysDown(t *testing.T) {
 
 	idp := tlsIdP(t)
 	idp.down.Store(true)
-	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
+	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, nil, auth.OIDCConfig{
 		Enabled: true, IssuerURL: idp.issuer(), ClientID: idp.clientID, ClientSecret: idp.clientSecret,
 	}))
 	require.Error(t, h.srv.InitOIDC(ctx))
@@ -166,7 +166,7 @@ func TestOIDCSweep_ASuccessfulLoadForgetsTheBackoff(t *testing.T) {
 
 	idp := tlsIdP(t)
 	idp.down.Store(true)
-	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
+	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, nil, auth.OIDCConfig{
 		Enabled: true, IssuerURL: idp.issuer(), ClientID: idp.clientID, ClientSecret: idp.clientSecret,
 	}))
 	require.Error(t, h.srv.InitOIDC(ctx))
@@ -180,7 +180,7 @@ func TestOIDCSweep_ASuccessfulLoadForgetsTheBackoff(t *testing.T) {
 
 	other := tlsIdP(t)
 	other.down.Store(true)
-	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
+	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, nil, auth.OIDCConfig{
 		Enabled: true, IssuerURL: other.issuer(), ClientID: other.clientID, ClientSecret: other.clientSecret,
 	}))
 	before := other.hits.Load()
@@ -214,7 +214,7 @@ func TestOIDCSweep_LoadsSettingsThatAreNotTheLoadedOnes(t *testing.T) {
 	liveOIDC(t, h, sess)
 
 	other := tlsIdP(t)
-	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
+	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, nil, auth.OIDCConfig{
 		Enabled: true, IssuerURL: other.issuer(), ClientID: other.clientID, ClientSecret: other.clientSecret,
 	}))
 	require.Equal(t, false, adminGet(t, sess, oidcAdminPath)["live"])
@@ -239,7 +239,7 @@ func TestGetOIDCConfig_ShowsTheRedirectURLInUse(t *testing.T) {
 	require.Equal(t, computed, adminGet(t, sess, oidcAdminPath)["redirect_url"])
 
 	stored := "https://old.example.test/api/v1/auth/oidc/callback"
-	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
+	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, nil, auth.OIDCConfig{
 		Enabled: true, IssuerURL: idp.issuer(), ClientID: idp.clientID, ClientSecret: idp.clientSecret, RedirectURL: stored,
 	}))
 	require.NoError(t, h.srv.InitOIDC(ctx))
@@ -286,7 +286,7 @@ func TestSaveOIDCConfig_UnfreezesAStoredRedirectURLThatIsTheDefault(t *testing.T
 	idp := tlsIdP(t)
 
 	computed := h.cfgBaseURL() + "/api/v1/auth/oidc/callback"
-	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
+	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, nil, auth.OIDCConfig{
 		Enabled: true, IssuerURL: idp.issuer(), ClientID: idp.clientID, ClientSecret: idp.clientSecret, RedirectURL: computed,
 	}))
 
@@ -308,7 +308,7 @@ func TestPatchSettings_ClearingAStaleRedirectURLFixesIt(t *testing.T) {
 	idp := liveOIDC(t, h, sess)
 
 	stale := "https://old.example.test/api/v1/auth/oidc/callback"
-	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
+	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, nil, auth.OIDCConfig{
 		Enabled: true, IssuerURL: idp.issuer(), ClientID: idp.clientID, ClientSecret: idp.clientSecret, RedirectURL: stale,
 	}))
 	require.NoError(t, h.srv.InitOIDC(ctx))
@@ -337,7 +337,7 @@ func TestOIDCSweep_UnloadsAProviderThatWasSwitchedOffElsewhere(t *testing.T) {
 	idp := liveOIDC(t, h, sess)
 
 	// Another replica's save: the store changes, this process is not told.
-	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
+	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, nil, auth.OIDCConfig{
 		Enabled: false, IssuerURL: idp.issuer(), ClientID: idp.clientID, ClientSecret: idp.clientSecret,
 	}))
 	require.True(t, h.srv.OIDCReachableForTest(), "precondition: this replica still runs it")

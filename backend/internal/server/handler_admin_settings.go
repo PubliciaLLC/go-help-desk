@@ -1149,7 +1149,7 @@ func (s *Server) validateAutoAssign(ctx context.Context, body map[string]json.Ra
 // caller's reload) for a change that landed, nor suppress the audit entry.
 func (s *Server) saveSettings(ctx context.Context, actor uuid.UUID, body map[string]json.RawMessage, maskBefore string) error {
 	ctx = context.WithoutCancel(ctx)
-	if err := s.adminSvc.SetRawMany(ctx, body); err != nil {
+	if err := s.adminSvc.SetRawMany(ctx, &actor, body); err != nil {
 		return err
 	}
 	if _, ok := body[admin.KeyAuditMaskRequesterNames]; ok {

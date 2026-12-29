@@ -100,7 +100,7 @@ func TestReloadOIDC_ANewerReloadIsNotOverwrittenByAnOlderSlowOne(t *testing.T) {
 		})
 	}, httptest.NewServer)
 	slowURL = slow.URL
-	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
+	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, nil, auth.OIDCConfig{
 		Enabled: true, IssuerURL: slow.URL, ClientID: idp2.clientID, ClientSecret: idp2.clientSecret,
 		RedirectURL: "http://app.test/api/v1/auth/oidc/callback",
 	}))

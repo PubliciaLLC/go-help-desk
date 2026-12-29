@@ -314,7 +314,7 @@ The mail registry holds 27 content templates: ten for requesters and copies, nin
 Audit:
 
 - Mail sends are not audited. Template edits are (see [[email-templates]]). The audit entries of copies are in [[copy-recipients]].
-- The override changes are settings changes and write no audit entry: the settings save audits only the audit-mask key ([[audit]]). (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings)
+- The override changes are settings changes and write no audit entry: the settings save audits only step-up settings and the audit-mask key ([[audit]]). (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings)
   > [!question] No test pins this.
 
 ## Security notes
