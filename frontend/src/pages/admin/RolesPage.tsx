@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tansta
 import { listUsersPage, updateUser } from '@/api/admin'
 import { extractError } from '@/api/client'
 import { Layout } from '@/components/Layout'
+import { QueryError } from '@/components/QueryError'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
@@ -127,11 +128,12 @@ function RoleCard({
 
 export function RolesPage() {
   const [page, setPage] = useState(1)
-  const { data, isLoading } = useQuery({
+  const usersQuery = useQuery({
     queryKey: ['admin', 'users', 'roles', page],
     queryFn: () => listUsersPage(page, { perPage: ROLES_PER_PAGE }),
     placeholderData: keepPreviousData,
   })
+  const { data, isLoading } = usersQuery
   const users = data?.users ?? []
   const total = data?.total ?? 0
   const firstShown = (page - 1) * ROLES_PER_PAGE + 1
@@ -164,7 +166,9 @@ export function RolesPage() {
           </p>
         </div>
 
-        {ROLES.map(({ role, label, description }) => (
+        <QueryError query={usersQuery} what="users" />
+
+        {data !== undefined && ROLES.map(({ role, label, description }) => (
           <RoleCard
             key={role}
             role={role}

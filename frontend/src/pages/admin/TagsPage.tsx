@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { listAllTags, createTag, deleteTag, restoreTag } from '@/api/admin'
 import { extractError } from '@/api/client'
 import { Layout } from '@/components/Layout'
+import { QueryError } from '@/components/QueryError'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Input } from '@/components/ui/input'
@@ -17,10 +18,11 @@ export function TagsPage() {
   const [createError, setCreateError] = useState('')
   const [pendingDelete, setPendingDelete] = useState<Tag | null>(null)
 
-  const { data: tags = [], isLoading } = useQuery({
+  const tagsQuery = useQuery({
     queryKey: ['admin', 'tags'],
     queryFn: listAllTags,
   })
+  const tags = tagsQuery.data ?? []
 
   const createMutation = useMutation({
     mutationFn: () => createTag(newName.trim()),
@@ -86,9 +88,14 @@ export function TagsPage() {
           {createError && <p role="alert" className="mt-2 text-sm text-danger-fg">{createError}</p>}
         </div>
 
-        {isLoading ? (
+        {restoreMutation.isError && (
+          <p role="alert" className="text-sm text-danger-fg">{extractError(restoreMutation.error)}</p>
+        )}
+
+        <QueryError query={tagsQuery} what="tags" />
+        {tagsQuery.isLoading ? (
           <div className="flex justify-center py-12"><Spinner /></div>
-        ) : (
+        ) : tagsQuery.data !== undefined && (
           <div className="rounded-lg border bg-card overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-subtle text-xs text-fg-faint uppercase">
@@ -152,7 +159,8 @@ export function TagsPage() {
       </div>
       <ConfirmDialog
         open={pendingDelete !== null}
-        onOpenChange={(open) => { if (!open) setPendingDelete(null) }}
+        onOpenChange={(open) => { if (!open) { setPendingDelete(null); deleteMutation.reset() } }}
+        error={deleteMutation.isError ? extractError(deleteMutation.error) : undefined}
         title={`Deactivate tag "${pendingDelete?.name ?? ''}"?`}
         description="The tag stays on tickets that already use it but can't be added to new tickets. You can restore it later."
         confirmLabel="Deactivate"
