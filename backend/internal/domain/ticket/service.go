@@ -1173,8 +1173,6 @@ func (s *Service) filedForAddress(ctx context.Context, in CreateInput) string {
 	return email
 }
 
-// UpdateStatus changes the ticket status after verifying the actor has
-// permission to make that transition.
 // applyStatusTimestamps keeps resolved_at, closed_at and the SLA pause fields
 // consistent with the status a ticket is being moved to.
 //
@@ -1243,6 +1241,8 @@ func resolutionInstant(t Ticket, now time.Time) time.Time {
 	return now
 }
 
+// UpdateStatus changes the ticket status after verifying the actor has
+// permission to make that transition.
 func (s *Service) UpdateStatus(ctx context.Context, ticketID, newStatusID uuid.UUID, actor Actor) (Ticket, error) {
 	newStatus, err := s.statusFor(ctx, newStatusID, actor)
 	if err != nil {
@@ -2078,8 +2078,8 @@ func (s *Service) AddReplyClaimed(ctx context.Context, c *IdempotencyClaim, tick
 // AddGuestReply appends a reply from a guest, who has no account.
 //
 // The caller has already resolved a token to this ticket, so ownership is
-// settled before this is reached — which is why the ownership half of
-// the ownership half of the old reply rule is skipped and the lifecycle half is not. A closed ticket is
+// settled before this is reached — which is why the ownership half of the old
+// reply rule is skipped and the lifecycle half is not. A closed ticket is
 // closed to the customer who opened it, and the reopen window does not widen
 // because the reply arrived by link rather than by login.
 //

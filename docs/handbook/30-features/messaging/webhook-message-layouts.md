@@ -302,5 +302,3 @@ None. No settings key and no environment variable changes a layout, the catalogu
 ## Open questions
 
 > [!question] DESIGN.md states the Teams reply block, the 1,000-character reply cut and the 100-character name cut, and the code agrees with each. It does not state the Discord content limit; this note states what the code does (1,900 UTF-16 units, link kept). (src: backend/internal/server/notify/format_discord.go#discordContentLimit)
-
-> [!question] The existing [[webhooks]] note carries a stale warning that says migration 000088 "is left unused" and that rule 68 needs the wording "the next save of the hook". The code agrees with the second: any later save of the hook writes `{}` over unreadable layouts (rule 8 here), because `UpdateWebhook` marshals the layouts it holds. No test pins that second half; `TestAuthstore_UndecodableLayoutsReadAsDefault` pins only the read.

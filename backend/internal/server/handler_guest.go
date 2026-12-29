@@ -26,8 +26,7 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// The guest surface. Five routes, each doing one thing, mounted outside the
-// ticket router.
+// The guest surface, mounted outside the ticket router.
 //
 // Deliberately not achieved by relaxing RequireRole on /tickets. Doing that
 // would put all nineteen routes under /tickets/{id} in the position of each

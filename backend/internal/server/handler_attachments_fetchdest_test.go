@@ -74,8 +74,8 @@ func TestAttachmentDownload_RefusesToBeRendered(t *testing.T) {
 		require.Equal(t, http.StatusForbidden, res.StatusCode)
 	})
 
-	// The check is per request; the response is cacheable for an hour and a
-	// browser cache is keyed by URL. Without naming this header, a URL
+	// The check is per request; a browser may store the response, and its
+	// cache is keyed by URL. Without naming this header, a URL
 	// fetched once in a way the check allows is then served to an <img> from
 	// cache and the server never sees the second request — measured in
 	// Chrome, where the image loaded and no request arrived. Naming it makes

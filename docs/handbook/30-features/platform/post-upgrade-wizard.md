@@ -258,4 +258,4 @@ connections) write `security_settings_changed` when the value changes
 
 ## Open questions
 
-> [!question] DESIGN.md and the code differ on what the copy recipients step offers. DESIGN, "Post-upgrade wizard (1.3.0)", says: "Copy recipients (#696) is the sixth step, shown before Guest file uploads: it offers `ticket_cc_enabled` (absent after the upgrade, so off; migration 000079 writes no row for it) with the three limits (`ticket_cc_max_per_ticket`, `ticket_cc_adds_per_hour`, `ticket_cc_new_per_address_per_day`), reusing the Settings controls. Skipping it leaves CCs off." The code's step owns `COPY_KEYS`, `['ticket_cc_enabled', 'guest_submission_enabled', 'guest_cc_enabled']`, and its body is the box "Allow copy recipients on tickets", the guest radio group and a paragraph about uploads; it has no input for any of the three limits. The comment above the step reads: "Off after an upgrade, like the connections switch: nothing here turns it on unless the box is ticked and Next is pressed. Copy recipients are mailed, so the server refuses either switch while email is not set up, and says so."
+None open.

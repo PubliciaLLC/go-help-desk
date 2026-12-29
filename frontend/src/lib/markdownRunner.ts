@@ -6,7 +6,7 @@ import { isTooComplexToFormat, MAX_FORMATTED_CHARS } from './markdownLimits'
 // markdownBackend.ts). Counting markers in the text cannot catch every input
 // whose parse is slow or whose result is huge (a table header's width
 // multiplies every short row; unclosed brackets rescan the rest of the text),
-// and a reply has no length cap, so the only guarantee is to bound the work
+// and older posts can be longer than the reply limit, so the only guarantee is to bound the work
 // itself: past the budget the worker is terminated and the post is shown as
 // plain text.
 

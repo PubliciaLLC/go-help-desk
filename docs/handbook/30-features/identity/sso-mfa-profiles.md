@@ -109,8 +109,6 @@ No migration belongs to these settings. (src: backend/internal/domain/admin/sett
 29. Admin → Settings, the SAML section, shows a select labelled "MFA claims from your identity provider" with the options "Do not read the authentication context" (`none`), "Standard: the four contexts that say two factors", "Microsoft Entra ID: standard, plus one-time codes and hardware-bound keys" (`entra`) and "Microsoft Entra ID: standard, plus hardware-bound keys (no one-time codes)" (`entra-pki-only`). The description says Entra's `authnmethodsreferences` claim always counts and a context never makes a sign-in a passkey. An unset value shows `none`. (src: frontend/src/pages/admin/settings/sections/SAMLSettingsSection.tsx#SAMLSettingsSection)
 30. The OIDC section shows a select labelled "MFA claims from your OIDC provider" with "Read the amr value mfa only" (`none`), "Standard: mfa, and the REFEDS MFA context" and "Two factors: standard, plus two different kinds of method in amr" (`factors`). The description says the `amr` value `mfa` always counts, so do `fido` and `hwk` (which also count as a passkey), what `standard` and `factors` add, and that a password alone, `sms`, `tel` and a numeric `acr` never count. Both selects are saved by the page's own **Save changes**, not by the provider forms' own save buttons, and a choice is handed to the page draft without saving anything itself. (src: frontend/src/pages/admin/settings/sections/OIDCSettingsSection.tsx#OIDCSettingsSection) (test: frontend/src/pages/admin/settings/sections/OIDCSettingsSection.test.tsx#"offers the three profiles, with none until one is chosen") (test: frontend/src/pages/admin/settings/sections/OIDCSettingsSection.test.tsx#"hands the choice to the page draft, and saves nothing itself")
 
-> [!question] DESIGN.md says `GET /admin/settings` "shows it as `none` until set". At the pin an unset key has no row, so the dump leaves it out, and the page treats the absent key as `none` (rule 4; the tests assert the key is absent from the dump). The two agree in effect (the profile in force is `none`) but not in the dump's shape. Which is meant?
-
 ## Edge cases
 
 1. A SAML assertion with two `AuthnStatement`s, one `MobileTwoFactorContract` and one `Password`: not MFA under `standard`, because every statement must be listed. (test: backend/internal/domain/auth/saml_authncontext_test.go#TestSAMLAuthnContextMFA)
@@ -199,4 +197,4 @@ The setting change is audited by name (rule 5); no outbox event. The two `DEBUG`
 
 ## Open questions
 
-> [!question] See the callout in "The screens" (the dump's shape for an unset profile).
+None open.

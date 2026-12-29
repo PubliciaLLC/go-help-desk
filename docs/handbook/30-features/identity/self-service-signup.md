@@ -196,5 +196,4 @@ Environment variables: `BASE_URL` for the link, and `AUTH_RATE_LIMIT_PER_MINUTE`
 
 ## Open questions
 
-> [!question] DESIGN.md, section "Self-Service Signup (Optional, Off by Default)", the "The display name and password are chosen at verification" bullet, says: "`400 password_too_short` for a password under 8 characters and `400 password_too_long` for one over 72 bytes". The code's `user.ValidatePassword`, which the verify step calls, reads `if len(plain) < MinPasswordLength { return ErrPasswordTooShort }` and `if len(plain) > MaxPasswordLength { return ErrPasswordTooLong }`: `len` counts bytes for both limits, and `ErrPasswordTooShort` reads "password must be at least %d characters". A seven-character password with one accented letter is eight bytes and passes the minimum. Which unit is intended for the minimum?
-
+None open.
