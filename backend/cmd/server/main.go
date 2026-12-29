@@ -192,6 +192,30 @@ func schedulerContext(ctx context.Context) (context.Context, context.CancelFunc)
 // past the reopen window flip to Closed on each tick.
 const autoCloseBatch = 500
 
+// autoCloseTick closes one page of Resolved tickets past the reopen window. The
+// window is read here, every tick, never cached: it is "as configured at the
+// time the sweep runs". When it cannot be read nothing is closed, because Closed
+// is terminal and a guess could close tickets still inside the window.
+func autoCloseTick(
+	ctx context.Context,
+	log *slog.Logger,
+	window func(ctx context.Context) (int, error),
+	autoClose func(ctx context.Context, reopenWindowDays, limit int) (int, error),
+) {
+	days, err := window(ctx)
+	if err != nil {
+		log.WarnContext(ctx, "reading the reopen window failed; skipping this auto-close tick", "error", err)
+		return
+	}
+	n, err := autoClose(ctx, days, autoCloseBatch)
+	if err != nil {
+		log.WarnContext(ctx, "auto-closing resolved tickets failed", "closed", n, "error", err)
+	}
+	if n > 0 {
+		log.InfoContext(ctx, "auto-closed resolved tickets", "count", n, "reopen_window_days", days)
+	}
+}
+
 // secretsKey derives the at-rest key from SESSION_SECRET. It touches no
 // database, so run calls it before the migrations: a secret too short for the
 // key stops the start with the schema untouched.
@@ -737,16 +761,7 @@ func run(ctx context.Context) error {
 			case <-sweepCtx.Done():
 				return
 			case <-t.C:
-				// Read per tick, never cached: the window is "as configured at
-				// the time the sweep runs".
-				days := adminSvc.ReopenWindowDays(sweepCtx)
-				n, err := ticketSvc.AutoClose(sweepCtx, days, autoCloseBatch)
-				if err != nil {
-					slog.WarnContext(sweepCtx, "auto-closing resolved tickets failed", "closed", n, "error", err)
-				}
-				if n > 0 {
-					slog.InfoContext(sweepCtx, "auto-closed resolved tickets", "count", n, "reopen_window_days", days)
-				}
+				autoCloseTick(sweepCtx, slog.Default(), adminSvc.ReopenWindowDays, ticketSvc.AutoClose)
 			}
 		}
 	}()
