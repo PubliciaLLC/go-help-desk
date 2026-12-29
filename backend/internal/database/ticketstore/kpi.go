@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/report"
@@ -22,20 +21,7 @@ import (
 // request's three filters.
 type kpiScope struct {
 	tz string
-
-	unrestricted         bool
-	reporterOnly         bool
-	excludeReported      bool
-	copiedTicketIDs      []uuid.UUID // never nil; the dashboard counts own tickets only
-	actorID              uuid.UUID
-	scopeGroupIDs        []uuid.UUID
-	scopeCategoryIDs     []uuid.UUID
-	scopeTypeIDs         []uuid.UUID
-	scopeTypeCategoryIDs []uuid.UUID
-
-	categoryID uuid.NullUUID
-	priorities []string // never nil: the SQL guard is cardinality()
-	groupID    uuid.NullUUID
+	dbgen.KPIOpenByAssigneeParams
 }
 
 // kpiScope fills the scope for req. The visibility parameters come from
@@ -47,20 +33,44 @@ func (s *Store) kpiScope(ctx context.Context, req report.Request) (kpiScope, err
 		return kpiScope{}, fmt.Errorf("filling the report's visibility: %w", err)
 	}
 	return kpiScope{
-		tz:                   req.Query.TZ,
-		unrestricted:         p.Unrestricted,
-		reporterOnly:         p.ReporterOnly,
-		excludeReported:      p.ExcludeReported,
-		copiedTicketIDs:      p.CopiedTicketIds,
-		actorID:              p.ActorID,
-		scopeGroupIDs:        p.ScopeGroupIds,
-		scopeCategoryIDs:     p.ScopeCategoryIds,
-		scopeTypeIDs:         p.ScopeTypeIds,
-		scopeTypeCategoryIDs: p.ScopeTypeCategoryIds,
-		categoryID:           database.NullUUID(req.Query.CategoryID),
-		priorities:           priorityNames(req.Query.Priorities),
-		groupID:              database.NullUUID(req.Query.GroupID),
+		tz: req.Query.TZ,
+		KPIOpenByAssigneeParams: dbgen.KPIOpenByAssigneeParams{
+			Unrestricted:         p.Unrestricted,
+			ReporterOnly:         p.ReporterOnly,
+			ExcludeReported:      p.ExcludeReported,
+			CopiedTicketIds:      p.CopiedTicketIds, // never nil; the dashboard counts own tickets only
+			ActorID:              p.ActorID,
+			ScopeGroupIds:        p.ScopeGroupIds,
+			ScopeCategoryIds:     p.ScopeCategoryIds,
+			ScopeTypeIds:         p.ScopeTypeIds,
+			ScopeTypeCategoryIds: p.ScopeTypeCategoryIds,
+			CategoryID:           database.NullUUID(req.Query.CategoryID),
+			Priorities:           priorityNames(req.Query.Priorities), // never nil: the SQL guard is cardinality()
+			AssigneeGroupID:      database.NullUUID(req.Query.GroupID),
+		},
 	}, nil
+}
+
+// in is the scope over the days of p. The conversions below compile only while
+// the queries' generated parameter types have the same fields in the same order.
+func (sc kpiScope) in(p report.Period) dbgen.KPICreatedByCategoryParams {
+	return dbgen.KPICreatedByCategoryParams{
+		Tz:                   sc.tz,
+		FromDay:              p.From.Time(),
+		ToDay:                p.To.Time(),
+		Unrestricted:         sc.Unrestricted,
+		ReporterOnly:         sc.ReporterOnly,
+		ExcludeReported:      sc.ExcludeReported,
+		CopiedTicketIds:      sc.CopiedTicketIds,
+		ActorID:              sc.ActorID,
+		ScopeGroupIds:        sc.ScopeGroupIds,
+		ScopeCategoryIds:     sc.ScopeCategoryIds,
+		ScopeTypeIds:         sc.ScopeTypeIds,
+		ScopeTypeCategoryIds: sc.ScopeTypeCategoryIds,
+		CategoryID:           sc.CategoryID,
+		Priorities:           sc.Priorities,
+		AssigneeGroupID:      sc.AssigneeGroupID,
+	}
 }
 
 // kpiPeriod is the period measures of p: what was created in it, and what
@@ -70,18 +80,18 @@ func kpiPeriod(ctx context.Context, q *dbgen.Queries, sc kpiScope, p report.Peri
 		Tz:                   sc.tz,
 		FromDay:              p.From.Time(),
 		ToDay:                p.To.Time(),
-		Unrestricted:         sc.unrestricted,
-		ReporterOnly:         sc.reporterOnly,
-		ExcludeReported:      sc.excludeReported,
-		CopiedTicketIds:      sc.copiedTicketIDs,
-		ActorID:              sc.actorID,
-		ScopeGroupIds:        sc.scopeGroupIDs,
-		ScopeCategoryIds:     sc.scopeCategoryIDs,
-		ScopeTypeIds:         sc.scopeTypeIDs,
-		ScopeTypeCategoryIds: sc.scopeTypeCategoryIDs,
-		CategoryID:           sc.categoryID,
-		Priorities:           sc.priorities,
-		AssigneeGroupID:      sc.groupID,
+		Unrestricted:         sc.Unrestricted,
+		ReporterOnly:         sc.ReporterOnly,
+		ExcludeReported:      sc.ExcludeReported,
+		CopiedTicketIds:      sc.CopiedTicketIds,
+		ActorID:              sc.ActorID,
+		ScopeGroupIds:        sc.ScopeGroupIds,
+		ScopeCategoryIds:     sc.ScopeCategoryIds,
+		ScopeTypeIds:         sc.ScopeTypeIds,
+		ScopeTypeCategoryIds: sc.ScopeTypeCategoryIds,
+		CategoryID:           sc.CategoryID,
+		Priorities:           sc.Priorities,
+		AssigneeGroupID:      sc.AssigneeGroupID,
 	})
 	if err != nil {
 		return report.PeriodRow{}, fmt.Errorf("reading the period measures %s to %s: %w", p.From, p.To, err)
@@ -113,23 +123,7 @@ func secondsIf(count, v int64) *int64 {
 
 // kpiCreatedByCategory is the tickets created in p by category, largest first.
 func kpiCreatedByCategory(ctx context.Context, q *dbgen.Queries, sc kpiScope, p report.Period) ([]report.CategoryCount, error) {
-	rows, err := q.KPICreatedByCategory(ctx, dbgen.KPICreatedByCategoryParams{
-		Tz:                   sc.tz,
-		FromDay:              p.From.Time(),
-		ToDay:                p.To.Time(),
-		Unrestricted:         sc.unrestricted,
-		ReporterOnly:         sc.reporterOnly,
-		ExcludeReported:      sc.excludeReported,
-		CopiedTicketIds:      sc.copiedTicketIDs,
-		ActorID:              sc.actorID,
-		ScopeGroupIds:        sc.scopeGroupIDs,
-		ScopeCategoryIds:     sc.scopeCategoryIDs,
-		ScopeTypeIds:         sc.scopeTypeIDs,
-		ScopeTypeCategoryIds: sc.scopeTypeCategoryIDs,
-		CategoryID:           sc.categoryID,
-		Priorities:           sc.priorities,
-		AssigneeGroupID:      sc.groupID,
-	})
+	rows, err := q.KPICreatedByCategory(ctx, sc.in(p))
 	if err != nil {
 		return nil, fmt.Errorf("counting created tickets by category: %w", err)
 	}
@@ -143,23 +137,7 @@ func kpiCreatedByCategory(ctx context.Context, q *dbgen.Queries, sc kpiScope, p 
 // kpiCreatedByPriority is the tickets created in p by priority. Only the
 // priorities that have tickets are rows.
 func kpiCreatedByPriority(ctx context.Context, q *dbgen.Queries, sc kpiScope, p report.Period) ([]report.PriorityCount, error) {
-	rows, err := q.KPICreatedByPriority(ctx, dbgen.KPICreatedByPriorityParams{
-		Tz:                   sc.tz,
-		FromDay:              p.From.Time(),
-		ToDay:                p.To.Time(),
-		Unrestricted:         sc.unrestricted,
-		ReporterOnly:         sc.reporterOnly,
-		ExcludeReported:      sc.excludeReported,
-		CopiedTicketIds:      sc.copiedTicketIDs,
-		ActorID:              sc.actorID,
-		ScopeGroupIds:        sc.scopeGroupIDs,
-		ScopeCategoryIds:     sc.scopeCategoryIDs,
-		ScopeTypeIds:         sc.scopeTypeIDs,
-		ScopeTypeCategoryIds: sc.scopeTypeCategoryIDs,
-		CategoryID:           sc.categoryID,
-		Priorities:           sc.priorities,
-		AssigneeGroupID:      sc.groupID,
-	})
+	rows, err := q.KPICreatedByPriority(ctx, dbgen.KPICreatedByPriorityParams(sc.in(p)))
 	if err != nil {
 		return nil, fmt.Errorf("counting created tickets by priority: %w", err)
 	}
@@ -178,18 +156,18 @@ func kpiVolume(ctx context.Context, q *dbgen.Queries, sc kpiScope, p report.Peri
 		Tz:                   sc.tz,
 		FromDay:              p.From.Time(),
 		ToDay:                p.To.Time(),
-		Unrestricted:         sc.unrestricted,
-		ReporterOnly:         sc.reporterOnly,
-		ExcludeReported:      sc.excludeReported,
-		CopiedTicketIds:      sc.copiedTicketIDs,
-		ActorID:              sc.actorID,
-		ScopeGroupIds:        sc.scopeGroupIDs,
-		ScopeCategoryIds:     sc.scopeCategoryIDs,
-		ScopeTypeIds:         sc.scopeTypeIDs,
-		ScopeTypeCategoryIds: sc.scopeTypeCategoryIDs,
-		CategoryID:           sc.categoryID,
-		Priorities:           sc.priorities,
-		AssigneeGroupID:      sc.groupID,
+		Unrestricted:         sc.Unrestricted,
+		ReporterOnly:         sc.ReporterOnly,
+		ExcludeReported:      sc.ExcludeReported,
+		CopiedTicketIds:      sc.CopiedTicketIds,
+		ActorID:              sc.ActorID,
+		ScopeGroupIds:        sc.ScopeGroupIds,
+		ScopeCategoryIds:     sc.ScopeCategoryIds,
+		ScopeTypeIds:         sc.ScopeTypeIds,
+		ScopeTypeCategoryIds: sc.ScopeTypeCategoryIds,
+		CategoryID:           sc.CategoryID,
+		Priorities:           sc.Priorities,
+		AssigneeGroupID:      sc.AssigneeGroupID,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("counting ticket volume by day: %w", err)
@@ -205,18 +183,18 @@ func kpiVolume(ctx context.Context, q *dbgen.Queries, sc kpiScope, p report.Peri
 func kpiOpenByAge(ctx context.Context, q *dbgen.Queries, sc kpiScope, now time.Time) ([]report.AgeCount, error) {
 	rows, err := q.KPIOpenByAge(ctx, dbgen.KPIOpenByAgeParams{
 		Now:                  now,
-		Unrestricted:         sc.unrestricted,
-		ReporterOnly:         sc.reporterOnly,
-		ExcludeReported:      sc.excludeReported,
-		CopiedTicketIds:      sc.copiedTicketIDs,
-		ActorID:              sc.actorID,
-		ScopeGroupIds:        sc.scopeGroupIDs,
-		ScopeCategoryIds:     sc.scopeCategoryIDs,
-		ScopeTypeIds:         sc.scopeTypeIDs,
-		ScopeTypeCategoryIds: sc.scopeTypeCategoryIDs,
-		CategoryID:           sc.categoryID,
-		Priorities:           sc.priorities,
-		AssigneeGroupID:      sc.groupID,
+		Unrestricted:         sc.Unrestricted,
+		ReporterOnly:         sc.ReporterOnly,
+		ExcludeReported:      sc.ExcludeReported,
+		CopiedTicketIds:      sc.CopiedTicketIds,
+		ActorID:              sc.ActorID,
+		ScopeGroupIds:        sc.ScopeGroupIds,
+		ScopeCategoryIds:     sc.ScopeCategoryIds,
+		ScopeTypeIds:         sc.ScopeTypeIds,
+		ScopeTypeCategoryIds: sc.ScopeTypeCategoryIds,
+		CategoryID:           sc.CategoryID,
+		Priorities:           sc.Priorities,
+		AssigneeGroupID:      sc.AssigneeGroupID,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("counting open tickets by age: %w", err)
@@ -231,20 +209,7 @@ func kpiOpenByAge(ctx context.Context, q *dbgen.Queries, sc kpiScope, now time.T
 // kpiOpenByAssignee is the open tickets now by the person holding them. The
 // row with no person has a nil ID and Name.
 func kpiOpenByAssignee(ctx context.Context, q *dbgen.Queries, sc kpiScope) ([]report.Holder, error) {
-	rows, err := q.KPIOpenByAssignee(ctx, dbgen.KPIOpenByAssigneeParams{
-		Unrestricted:         sc.unrestricted,
-		ReporterOnly:         sc.reporterOnly,
-		ExcludeReported:      sc.excludeReported,
-		CopiedTicketIds:      sc.copiedTicketIDs,
-		ActorID:              sc.actorID,
-		ScopeGroupIds:        sc.scopeGroupIDs,
-		ScopeCategoryIds:     sc.scopeCategoryIDs,
-		ScopeTypeIds:         sc.scopeTypeIDs,
-		ScopeTypeCategoryIds: sc.scopeTypeCategoryIDs,
-		CategoryID:           sc.categoryID,
-		Priorities:           sc.priorities,
-		AssigneeGroupID:      sc.groupID,
-	})
+	rows, err := q.KPIOpenByAssignee(ctx, sc.KPIOpenByAssigneeParams)
 	if err != nil {
 		return nil, fmt.Errorf("counting open tickets by assignee: %w", err)
 	}
@@ -258,20 +223,7 @@ func kpiOpenByAssignee(ctx context.Context, q *dbgen.Queries, sc kpiScope) ([]re
 // kpiOpenByGroup is the open tickets now by the group holding them. The row
 // with no group has a nil ID and Name.
 func kpiOpenByGroup(ctx context.Context, q *dbgen.Queries, sc kpiScope) ([]report.Holder, error) {
-	rows, err := q.KPIOpenByGroup(ctx, dbgen.KPIOpenByGroupParams{
-		Unrestricted:         sc.unrestricted,
-		ReporterOnly:         sc.reporterOnly,
-		ExcludeReported:      sc.excludeReported,
-		CopiedTicketIds:      sc.copiedTicketIDs,
-		ActorID:              sc.actorID,
-		ScopeGroupIds:        sc.scopeGroupIDs,
-		ScopeCategoryIds:     sc.scopeCategoryIDs,
-		ScopeTypeIds:         sc.scopeTypeIDs,
-		ScopeTypeCategoryIds: sc.scopeTypeCategoryIDs,
-		CategoryID:           sc.categoryID,
-		Priorities:           sc.priorities,
-		AssigneeGroupID:      sc.groupID,
-	})
+	rows, err := q.KPIOpenByGroup(ctx, dbgen.KPIOpenByGroupParams(sc.KPIOpenByAssigneeParams))
 	if err != nil {
 		return nil, fmt.Errorf("counting open tickets by group: %w", err)
 	}
