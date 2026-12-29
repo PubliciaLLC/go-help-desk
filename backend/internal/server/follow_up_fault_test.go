@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database/categorystore"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
@@ -116,6 +117,7 @@ func TestFollowUp_AFaultWhileDecidingWhatToKeepFilesNothing(t *testing.T) {
 				h, cleanup := newHarness(t)
 				defer cleanup()
 				tree := buildChoiceTree(t, h)
+				setChoice(t, h, admin.KeyGuestSubmissionEnabled, true)
 				orig, token := closedFor(t, h, tree, guest)
 				before := ticketCount(t, h)
 
