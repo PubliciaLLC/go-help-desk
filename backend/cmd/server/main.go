@@ -281,7 +281,10 @@ func run(ctx context.Context) error {
 
 	// ── Database ─────────────────────────────────────────────────────────────
 	// Run migrations before opening the pool so the schema is always current.
-	migrated, err := database.MigrateReport(ctx, database.MigrateURL(cfg.DatabaseURL))
+	migrated, err := database.MigrateNotify(ctx, database.MigrateURL(cfg.DatabaseURL), func(m database.Migration) {
+		slog.Info(fmt.Sprintf("migrating the database from %d to %d; this can take minutes, do not stop the server", m.From, m.To),
+			"from", m.From, "to", m.To)
+	})
 	if err != nil {
 		return fmt.Errorf("running migrations: %w", err)
 	}
