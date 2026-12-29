@@ -178,6 +178,11 @@ func (s *Store) New(r *http.Request, name string) (*sessions.Session, error) {
 			sd.Role = user.Role(row.UserRole.String)
 		}
 		sd.Epoch = row.Session.AccountEpoch
+		// A complete session ends when its row does. A half-signed-in one has a
+		// shorter row, so it keeps the end its payload carries.
+		if sd.MFAPassed {
+			sd.EndsAt = row.Session.ExpiresAt
+		}
 		// CleanupOnly is recomputed from the factors the account holds now, on
 		// every load, and never trusted from the stored payload.
 		sd.CleanupOnly = auth.Restricted(sd, auth.AccountFactors{
@@ -256,7 +261,14 @@ func (s *Store) rowFor(session *sessions.Session, id string) (dbgen.UpsertSessio
 		LifetimeSeconds: int32(maxAge),
 		// The epoch the session was minted under, as its writer set it.
 		AccountEpoch: epochFrom(session),
+		EndsAt:       endsAtFrom(session),
 	}, maxAge, nil
+}
+
+// endsAtFrom is the session's absolute end, or NULL while nobody has signed in.
+func endsAtFrom(session *sessions.Session) sql.NullTime {
+	sd, _ := session.Values[auth.SessionDataKey].(auth.SessionData)
+	return sql.NullTime{Time: sd.EndsAt, Valid: !sd.EndsAt.IsZero()}
 }
 
 // setCookie writes the cookie that carries id.

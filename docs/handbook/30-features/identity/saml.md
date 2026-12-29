@@ -75,7 +75,7 @@ See also [[sso-shared-signin]] for the account-link rule, refusal codes and re-a
 | `ticket_ccs` | a sign-in links the email-only copy rows its address holds to the account (migration 000079); see [[copy-recipients]] | `[[data-tickets#ticket_ccs]]` |
 | `audit_log` | writes `saml_cert_generated` and `saml_cert_regenerated` (setting entity), `saml_linked`, `saml_relinked`, `saml_relink_prompted`, `email_released` and `replaced_deleted_user` (user entity), and `cc_linked` (ticket entity) when a copy converts | `[[data-audit]]` |
 
-(src: backend/queries/sessions.sql:127) (src: backend/queries/sessions.sql:135) (src: backend/queries/users.sql:55) (src: backend/internal/database/migrations/000001_init.up.sql:25) (src: backend/internal/database/migrations/000035_spent_saml_handovers.up.sql:14)
+(src: backend/queries/sessions.sql:134) (src: backend/queries/sessions.sql:142) (src: backend/queries/users.sql:55) (src: backend/internal/database/migrations/000001_init.up.sql:25) (src: backend/internal/database/migrations/000035_spent_saml_handovers.up.sql:14)
 
 ## Rules
 

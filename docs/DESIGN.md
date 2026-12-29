@@ -8175,7 +8175,8 @@ whether it was saved. A key makes the retry safe.
 
 #### Fresh proof for actions that make credentials (C-02)
 
-A session lasts seven days. A borrowed one (an unlocked laptop, a session
+A session lasts seven days from the sign-in; confirming who you are, or changing
+a factor or a password, does not extend it. A borrowed one (an unlocked laptop, a session
 stolen some other way) could mint an API key that lives up to two years and
 survives the session's revocation. So the actions that **create or replace a
 way to act as someone, add, replace or remove a way to sign in, decide who may

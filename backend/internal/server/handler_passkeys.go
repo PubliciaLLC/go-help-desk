@@ -629,7 +629,7 @@ func (s *Server) handleDeletePasskey(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case ends.OtherSessions:
-		if err := s.startSession(w, r, sd, res.Epoch); err != nil {
+		if err := s.reissueSession(w, r, sd, res.Epoch); err != nil {
 			handleError(w, err)
 			return
 		}
