@@ -1,14 +1,7 @@
-import { useState, useRef, useEffect, useId } from 'react'
+import { useState, useRef, useEffect, useId, type ReactNode } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import {
-  DndContext, closestCenter, PointerSensor, useSensor, useSensors,
-  type DragEndEvent,
-} from '@dnd-kit/core'
-import {
-  SortableContext, useSortable, verticalListSortingStrategy, arrayMove,
-} from '@dnd-kit/sortable'
-import { CSS } from '@dnd-kit/utilities'
+import { SortableList } from '@/components/admin/SortableList'
 import {
   listCategories, createCategory, updateCategory, deleteCategory,
   listTypes, createType, updateType, deleteType,
@@ -23,17 +16,18 @@ import {
 } from '@/api/admin'
 import { extractError, extractErrorCode } from '@/api/client'
 import { Layout } from '@/components/Layout'
+import { QueryError } from '@/components/QueryError'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
-import { TOUCH_SIZE, ROW_BTN, DRAG_HANDLE } from '@/components/admin/touchTargets'
+import { TOUCH_SIZE, ROW_BTN } from '@/components/admin/touchTargets'
 import { DescriptionField } from '@/components/admin/DescriptionField'
 import { FieldFormHint } from '@/pages/admin/FieldFormHint'
 import { isDescriptionTooLong, trimDescription } from '@/lib/ctiDescription'
 import {
   ChevronRightIcon, ChevronDownIcon, PlusIcon, TrashIcon,
-  GripVerticalIcon, PencilIcon, CheckIcon, XIcon, UsersRoundIcon, SlidersIcon,
+  PencilIcon, CheckIcon, XIcon, UsersRoundIcon, SlidersIcon,
   ArchiveIcon, ArchiveRestoreIcon,
 } from 'lucide-react'
 import type { Category, TicketType, TicketItem, Group, Assignment } from '@/api/types'
@@ -52,6 +46,7 @@ function InlineName({
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(value)
   const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -64,7 +59,10 @@ function InlineName({
     setSaving(true)
     try {
       await onSave(trimmed)
+      setError('')
       setEditing(false)
+    } catch (err) {
+      setError(extractError(err))
     } finally {
       setSaving(false)
     }
@@ -72,21 +70,22 @@ function InlineName({
 
   function cancel() {
     setDraft(value)
+    setError('')
     setEditing(false)
   }
 
   if (editing) {
     return (
-      <div className="flex min-w-0 flex-1 items-center gap-1" onClick={(e) => e.stopPropagation()}>
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1" onClick={(e) => e.stopPropagation()}>
         <Input
           ref={inputRef}
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => { setDraft(e.target.value); setError('') }}
           onKeyDown={(e) => {
             if (e.key === 'Enter') commit()
             if (e.key === 'Escape') cancel()
           }}
-          className="h-6 py-0 text-sm max-sm:min-w-0"
+          className="h-6 min-w-0 flex-1 py-0 text-sm"
           disabled={saving}
         />
         <button
@@ -100,6 +99,7 @@ function InlineName({
         <button onClick={cancel} className={`text-fg-faint hover:text-fg-muted ${TOUCH_SIZE}`} title="Cancel">
           <XIcon className="h-3.5 w-3.5" />
         </button>
+        {error && <p role="alert" className="basis-full text-xs font-normal text-danger-fg wrap-anywhere">{error}</p>}
       </div>
     )
   }
@@ -262,6 +262,37 @@ function DescriptionEditor({
   )
 }
 
+// ── Reordering ────────────────────────────────────────────────────────────────
+
+// Puts the rows in the given order at once, then writes one row per request.
+// The list is fetched again whatever happened, so a refused write never leaves
+// an order on screen that the server does not have; it waits for every write, or
+// it would read the list while some were still on their way.
+function useReorder<T extends { id: string; sort_order: number }>(
+  queryKey: string[], rows: T[], save: (id: string, sortOrder: number) => Promise<unknown>,
+) {
+  const qc = useQueryClient()
+  const [error, setError] = useState('')
+  async function reorder(ids: string[]) {
+    setError('')
+    const next = ids.map((id, i) => ({ ...rows.find((r) => r.id === id)!, sort_order: i + 1 }))
+    qc.setQueryData(queryKey, next)
+    const results = await Promise.allSettled(next.map((r) => save(r.id, r.sort_order)))
+    const failed = results.find((r) => r.status === 'rejected')
+    if (failed) setError(`The new order was not saved. ${extractError(failed.reason)}`)
+    qc.invalidateQueries({ queryKey })
+  }
+  return { reorder, error }
+}
+
+// The handle's 44px touch square is pulled 8px into the row's padding and its
+// gap, so the name column beside it keeps the width it had when the handle was 14px.
+const DRAG_PULL = 'pointer-coarse:-mx-2'
+
+function ReorderError({ text }: { text: string }) {
+  return text ? <p role="alert" className="px-3 py-2 text-xs text-danger-fg wrap-anywhere">{text}</p> : null
+}
+
 // ── Groups subsection ─────────────────────────────────────────────────────────
 
 function GroupsSubsection({
@@ -319,6 +350,7 @@ function GroupsSubsection({
         <span className="text-xs font-semibold uppercase tracking-wide text-fg-faint">Groups</span>
       </div>
       {removeError && <p role="alert" className="mb-2 text-xs text-danger-fg">{removeError}</p>}
+      {addMutation.isError && <p role="alert" className="mb-2 text-xs text-danger-fg wrap-anywhere">{extractError(addMutation.error)}</p>}
       <div className="flex flex-wrap gap-1.5">
         {assignedGroups.map((g) => (
           <span
@@ -360,7 +392,7 @@ function GroupsSubsection({
               size="sm"
               variant="ghost"
               className="h-6 px-2 text-xs"
-              onClick={() => { setAddingGroup(false); setSelectedGroupId('') }}
+              onClick={() => { setAddingGroup(false); setSelectedGroupId(''); addMutation.reset() }}
             >
               Cancel
             </Button>
@@ -624,18 +656,16 @@ function SortableItemRow({
   item,
   categoryId,
   typeId,
+  handle,
 }: {
   item: TicketItem
   categoryId: string
   typeId: string
+  handle: ReactNode
 }) {
   const qc = useQueryClient()
   const [expanded, setExpanded] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
-    useSortable({ id: item.id })
-
-  const style = { transform: CSS.Transform.toString(transform), transition }
 
   const renameMutation = useMutation({
     mutationFn: (name: string) => updateItem(categoryId, typeId, item.id, { name }),
@@ -651,16 +681,9 @@ function SortableItemRow({
   })
 
   return (
-    <div ref={setNodeRef} style={style} className={isDragging ? 'opacity-50' : ''}>
+    <div>
       <div data-archived={!item.active} className={`group flex items-center max-sm:flex-wrap gap-2 py-2 pl-3 pr-3 hover:bg-subtle`}>
-        <button
-          {...attributes}
-          {...listeners}
-          className={DRAG_HANDLE}
-          title="Drag to reorder"
-        >
-          <GripVerticalIcon className="h-3.5 w-3.5" />
-        </button>
+        {handle}
         <button
           onClick={() => setExpanded((v) => !v)}
           aria-label={expanded ? 'Collapse' : 'Expand'}
@@ -710,7 +733,7 @@ function SortableItemRow({
         onOpenChange={(open) => { setConfirmOpen(open); if (!open) deleteMutation.reset() }}
         error={deleteMutation.isError ? deleteErrorText(deleteMutation.error) : undefined}
         title={`Delete item "${item.name}"?`}
-        description="Tickets already classified with this item keep their classification but it can no longer be selected for new tickets."
+        description="This cannot be undone. It is refused while any ticket uses the item; archive it instead."
         confirmLabel="Delete item"
         isPending={deleteMutation.isPending}
         onConfirm={() => deleteMutation.mutate()}
@@ -724,9 +747,11 @@ function SortableItemRow({
 function SortableTypeRow({
   type,
   categoryId,
+  handle,
 }: {
   type: TicketType
   categoryId: string
+  handle: ReactNode
 }) {
   const qc = useQueryClient()
   const [expanded, setExpanded] = useState(false)
@@ -735,15 +760,12 @@ function SortableTypeRow({
   const [itemDescription, setItemDescription] = useState('')
   const [confirmOpen, setConfirmOpen] = useState(false)
 
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
-    useSortable({ id: type.id })
-  const style = { transform: CSS.Transform.toString(transform), transition }
-
-  const { data: items = [], isLoading } = useQuery({
+  const itemsQuery = useQuery({
     queryKey: ['admin', 'items', categoryId, type.id],
     queryFn: () => listItems(categoryId, type.id),
     enabled: expanded,
   })
+  const { data: items = [], isLoading } = itemsQuery
 
   const renameMutation = useMutation({
     mutationFn: (name: string) => updateType(categoryId, type.id, { name }),
@@ -769,34 +791,12 @@ function SortableTypeRow({
     },
   })
 
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
-
-  async function handleItemDragEnd(event: DragEndEvent) {
-    const { active, over } = event
-    if (!over || active.id === over.id) return
-    const oldIndex = items.findIndex((i) => i.id === active.id)
-    const newIndex = items.findIndex((i) => i.id === over.id)
-    const reordered = arrayMove(items, oldIndex, newIndex)
-    qc.setQueryData(['admin', 'items', categoryId, type.id], reordered)
-    await Promise.all(
-      reordered.map((item, idx) =>
-        updateItem(categoryId, type.id, item.id, { sort_order: idx + 1 })
-      )
-    )
-    qc.invalidateQueries({ queryKey: ['admin', 'items', categoryId, type.id] })
-  }
+  const { reorder, error: reorderError } = useReorder(['admin', 'items', categoryId, type.id], items, (id, sort_order) => updateItem(categoryId, type.id, id, { sort_order }))
 
   return (
-    <div ref={setNodeRef} style={style} className={isDragging ? 'opacity-50' : ''}>
+    <div>
       <div data-archived={!type.active} className={`group flex items-center max-sm:flex-wrap gap-2 py-2.5 pl-2 pr-3 hover:bg-subtle`}>
-        <button
-          {...attributes}
-          {...listeners}
-          className={DRAG_HANDLE}
-          title="Drag to reorder"
-        >
-          <GripVerticalIcon className="h-3.5 w-3.5" />
-        </button>
+        {handle}
         <button
           onClick={() => setExpanded((v) => !v)}
           aria-label={expanded ? 'Collapse' : 'Expand'}
@@ -834,7 +834,7 @@ function SortableTypeRow({
         onOpenChange={(open) => { setConfirmOpen(open); if (!open) deleteMutation.reset() }}
         error={deleteMutation.isError ? deleteErrorText(deleteMutation.error) : undefined}
         title={`Delete type "${type.name}"?`}
-        description="All items under this type will also be removed. Tickets already classified under them keep their classification."
+        description="All items under this type are deleted too. This cannot be undone. It is refused while any ticket uses the type; archive it instead."
         confirmLabel="Delete type"
         isPending={deleteMutation.isPending}
         onConfirm={() => deleteMutation.mutate()}
@@ -855,13 +855,14 @@ function SortableTypeRow({
               <div className="py-2 pl-4"><Spinner /></div>
             ) : (
               <>
-                <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleItemDragEnd}>
-                  <SortableContext items={items.map((i) => i.id)} strategy={verticalListSortingStrategy}>
-                    {items.map((item) => (
-                      <SortableItemRow key={item.id} item={item} categoryId={categoryId} typeId={type.id} />
-                    ))}
-                  </SortableContext>
-                </DndContext>
+                <QueryError query={itemsQuery} what="the items" />
+                <ReorderError text={reorderError} />
+                <SortableList
+                  items={items.map((r) => ({ ...r, label: r.name }))}
+                  onReorder={reorder}
+                  handleClassName={DRAG_PULL}
+                  renderItem={(item, handle) => <SortableItemRow item={item} categoryId={categoryId} typeId={type.id} handle={handle} />}
+                />
                 {addingItem ? (
                   <div className="space-y-2 py-2 pl-4 pr-3">
                     <div className="flex items-center gap-2">
@@ -872,13 +873,14 @@ function SortableTypeRow({
                         onChange={(e) => setItemName(e.target.value)}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' && itemName.trim() && !isDescriptionTooLong(itemDescription)) addItemMutation.mutate()
-                          if (e.key === 'Escape') { setAddingItem(false); setItemName(''); setItemDescription('') }
+                          if (e.key === 'Escape') { setAddingItem(false); setItemName(''); setItemDescription(''); addItemMutation.reset() }
                         }}
                         className="h-7 text-sm"
                       />
                       <Button size="sm" className="h-7 text-xs" onClick={() => addItemMutation.mutate()} disabled={!itemName.trim() || isDescriptionTooLong(itemDescription) || addItemMutation.isPending}>Add</Button>
-                      <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => { setAddingItem(false); setItemName(''); setItemDescription('') }}>Cancel</Button>
+                      <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => { setAddingItem(false); setItemName(''); setItemDescription(''); addItemMutation.reset() }}>Cancel</Button>
                     </div>
+                    {addItemMutation.isError && <p role="alert" className="px-3 text-xs text-danger-fg wrap-anywhere">{extractError(addItemMutation.error)}</p>}
                     <DescriptionField id={`new-item-description-${type.id}`} value={itemDescription} onChange={setItemDescription} />
                   </div>
                 ) : (
@@ -900,7 +902,7 @@ function SortableTypeRow({
 
 // ── Sortable category row ─────────────────────────────────────────────────────
 
-function SortableCategoryRow({ cat }: { cat: Category }) {
+function SortableCategoryRow({ cat, handle }: { cat: Category; handle: ReactNode }) {
   const qc = useQueryClient()
   const [expanded, setExpanded] = useState(false)
   const [addingType, setAddingType] = useState(false)
@@ -908,15 +910,12 @@ function SortableCategoryRow({ cat }: { cat: Category }) {
   const [typeDescription, setTypeDescription] = useState('')
   const [confirmOpen, setConfirmOpen] = useState(false)
 
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
-    useSortable({ id: cat.id })
-  const style = { transform: CSS.Transform.toString(transform), transition }
-
-  const { data: types = [], isLoading } = useQuery({
+  const typesQuery = useQuery({
     queryKey: ['admin', 'types', cat.id],
     queryFn: () => listTypes(cat.id),
     enabled: expanded,
   })
+  const { data: types = [], isLoading } = typesQuery
 
   const renameMutation = useMutation({
     mutationFn: (name: string) => updateCategory(cat.id, { name }),
@@ -942,32 +941,12 @@ function SortableCategoryRow({ cat }: { cat: Category }) {
     },
   })
 
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
-
-  async function handleTypeDragEnd(event: DragEndEvent) {
-    const { active, over } = event
-    if (!over || active.id === over.id) return
-    const oldIndex = types.findIndex((t) => t.id === active.id)
-    const newIndex = types.findIndex((t) => t.id === over.id)
-    const reordered = arrayMove(types, oldIndex, newIndex)
-    qc.setQueryData(['admin', 'types', cat.id], reordered)
-    await Promise.all(
-      reordered.map((tp, idx) => updateType(cat.id, tp.id, { sort_order: idx + 1 }))
-    )
-    qc.invalidateQueries({ queryKey: ['admin', 'types', cat.id] })
-  }
+  const { reorder, error: reorderError } = useReorder(['admin', 'types', cat.id], types, (id, sort_order) => updateType(cat.id, id, { sort_order }))
 
   return (
-    <div ref={setNodeRef} style={style} className={`border-b last:border-b-0 ${isDragging ? 'opacity-50' : ''}`}>
+    <div>
       <div data-archived={!cat.active} className={`group flex items-center max-sm:flex-wrap gap-2 px-4 py-3 hover:bg-subtle`}>
-        <button
-          {...attributes}
-          {...listeners}
-          className={DRAG_HANDLE}
-          title="Drag to reorder"
-        >
-          <GripVerticalIcon className="h-4 w-4" />
-        </button>
+        {handle}
         <button
           onClick={() => setExpanded((v) => !v)}
           aria-label={expanded ? 'Collapse' : 'Expand'}
@@ -1005,7 +984,7 @@ function SortableCategoryRow({ cat }: { cat: Category }) {
         onOpenChange={(open) => { setConfirmOpen(open); if (!open) deleteMutation.reset() }}
         error={deleteMutation.isError ? deleteErrorText(deleteMutation.error) : undefined}
         title={`Delete category "${cat.name}"?`}
-        description="All types and items under this category will also be removed. Tickets already classified keep their classification."
+        description="All types and items under this category are deleted too. This cannot be undone. It is refused while any ticket uses the category; archive it instead."
         confirmLabel="Delete category"
         isPending={deleteMutation.isPending}
         onConfirm={() => deleteMutation.mutate()}
@@ -1026,13 +1005,14 @@ function SortableCategoryRow({ cat }: { cat: Category }) {
               <div className="py-3"><Spinner /></div>
             ) : (
               <>
-                <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleTypeDragEnd}>
-                  <SortableContext items={types.map((t) => t.id)} strategy={verticalListSortingStrategy}>
-                    {types.map((type) => (
-                      <SortableTypeRow key={type.id} type={type} categoryId={cat.id} />
-                    ))}
-                  </SortableContext>
-                </DndContext>
+                <QueryError query={typesQuery} what="the types" />
+                <ReorderError text={reorderError} />
+                <SortableList
+                  items={types.map((r) => ({ ...r, label: r.name }))}
+                  onReorder={reorder}
+                  handleClassName={DRAG_PULL}
+                  renderItem={(type, handle) => <SortableTypeRow type={type} categoryId={cat.id} handle={handle} />}
+                />
                 {addingType ? (
                   <div className="space-y-2 py-2 pl-3 pr-3">
                     <div className="flex items-center gap-2">
@@ -1043,13 +1023,14 @@ function SortableCategoryRow({ cat }: { cat: Category }) {
                         onChange={(e) => setTypeName(e.target.value)}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' && typeName.trim() && !isDescriptionTooLong(typeDescription)) addTypeMutation.mutate()
-                          if (e.key === 'Escape') { setAddingType(false); setTypeName(''); setTypeDescription('') }
+                          if (e.key === 'Escape') { setAddingType(false); setTypeName(''); setTypeDescription(''); addTypeMutation.reset() }
                         }}
                         className="h-8 text-sm"
                       />
                       <Button size="sm" className="h-8 text-xs" onClick={() => addTypeMutation.mutate()} disabled={!typeName.trim() || isDescriptionTooLong(typeDescription) || addTypeMutation.isPending}>Add</Button>
-                      <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={() => { setAddingType(false); setTypeName(''); setTypeDescription('') }}>Cancel</Button>
+                      <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={() => { setAddingType(false); setTypeName(''); setTypeDescription(''); addTypeMutation.reset() }}>Cancel</Button>
                     </div>
+                    {addTypeMutation.isError && <p role="alert" className="px-3 text-xs text-danger-fg wrap-anywhere">{extractError(addTypeMutation.error)}</p>}
                     <DescriptionField id={`new-type-description-${cat.id}`} value={typeDescription} onChange={setTypeDescription} />
                   </div>
                 ) : (
@@ -1078,10 +1059,11 @@ export function CategoriesPage() {
   const [catDescription, setCatDescription] = useState('')
   const [formError, setFormError] = useState('')
 
-  const { data: categories = [], isLoading } = useQuery({
+  const categoriesQuery = useQuery({
     queryKey: ['admin', 'categories'],
     queryFn: listCategories,
   })
+  const { data: categories = [], isLoading } = categoriesQuery
 
   const addCategoryMutation = useMutation({
     mutationFn: () => createCategory({ name: catName.trim(), description: catDescription, sort_order: categories.length + 1 }),
@@ -1096,22 +1078,9 @@ export function CategoriesPage() {
     onError: (err) => setFormError(extractError(err)),
   })
 
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
-
   const sorted = [...categories].sort((a, b) => a.sort_order - b.sort_order)
 
-  async function handleCategoryDragEnd(event: DragEndEvent) {
-    const { active, over } = event
-    if (!over || active.id === over.id) return
-    const oldIndex = sorted.findIndex((c) => c.id === active.id)
-    const newIndex = sorted.findIndex((c) => c.id === over.id)
-    const reordered = arrayMove(sorted, oldIndex, newIndex)
-    qc.setQueryData(['admin', 'categories'], reordered)
-    await Promise.all(
-      reordered.map((cat, idx) => updateCategory(cat.id, { sort_order: idx + 1 }))
-    )
-    qc.invalidateQueries({ queryKey: ['admin', 'categories'] })
-  }
+  const { reorder, error: reorderError } = useReorder(['admin', 'categories'], sorted, (id, sort_order) => updateCategory(id, { sort_order }))
 
   return (
     <Layout>
@@ -1157,21 +1126,23 @@ export function CategoriesPage() {
           </div>
         )}
 
+        <QueryError query={categoriesQuery} what="the categories" />
         {isLoading ? (
           <div className="flex justify-center py-12"><Spinner /></div>
-        ) : categories.length === 0 ? (
+        ) : categoriesQuery.data === undefined ? null : categories.length === 0 ? (
           <div className="rounded-lg border border-dashed bg-card px-6 py-12 text-center">
             <p className="text-sm text-fg-faint">No categories yet. Add one to get started.</p>
           </div>
         ) : (
           <div className="rounded-lg border bg-card overflow-x-auto">
-            <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleCategoryDragEnd}>
-              <SortableContext items={sorted.map((c) => c.id)} strategy={verticalListSortingStrategy}>
-                {sorted.map((cat) => (
-                  <SortableCategoryRow key={cat.id} cat={cat} />
-                ))}
-              </SortableContext>
-            </DndContext>
+            <ReorderError text={reorderError} />
+            <SortableList
+              items={sorted.map((r) => ({ ...r, label: r.name }))}
+              onReorder={reorder}
+              handleClassName={DRAG_PULL}
+              className="divide-y"
+              renderItem={(cat, handle) => <SortableCategoryRow cat={cat} handle={handle} />}
+            />
           </div>
         )}
       </div>
