@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -182,7 +184,9 @@ func TestHandler_DeleteMCPEndsNoSession(t *testing.T) {
 // one response, so the deadline cut it and every later answer was lost, while
 // the POST that asked still got its 202.
 func TestHandler_SSEOutlivesTheWriteTimeout(t *testing.T) {
-	h := New(nil, nil, nil).Handler()
+	srv := New(nil, nil, nil)
+	srv.streamWriteTimeout = 200 * time.Millisecond // the idle wait below outlasts this too
+	h := srv.Handler()
 	actor := &authmw.Actor{UserID: uuid.New()}
 	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h.ServeHTTP(w, r.WithContext(authmw.WithActor(r.Context(), actor)))
@@ -216,4 +220,52 @@ func TestHandler_SSEOutlivesTheWriteTimeout(t *testing.T) {
 	_ = post.Body.Close()
 	require.Equal(t, http.StatusAccepted, post.StatusCode)
 	require.Contains(t, data(), `"id":7`)
+}
+
+// A client that stops reading must not hold its stream, and one of its five
+// slots, for ever: each write to the stream has a deadline.
+func TestHandler_SSEStalledReaderIsCutOff(t *testing.T) {
+	srv := New(nil, nil, nil)
+	srv.streamWriteTimeout = 200 * time.Millisecond
+	h := srv.Handler()
+	actor := &authmw.Actor{UserID: uuid.New()}
+	ended := make(chan struct{})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r.WithContext(authmw.WithActor(r.Context(), actor)))
+		if r.URL.Path == "/mcp/sse" {
+			close(ended)
+		}
+	}))
+	t.Cleanup(ts.Close)
+
+	conn, err := net.Dial("tcp", ts.Listener.Addr().String())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	require.NoError(t, conn.SetDeadline(time.Now().Add(10*time.Second)))
+	_, err = io.WriteString(conn, "GET /mcp/sse HTTP/1.1\r\nHost: x\r\n\r\n")
+	require.NoError(t, err)
+	br := bufio.NewReader(conn)
+	var endpoint string
+	for endpoint == "" {
+		line, err := br.ReadString('\n')
+		require.NoError(t, err)
+		if d, ok := strings.CutPrefix(line, "data: "); ok {
+			endpoint = strings.TrimSpace(d)
+		}
+	}
+
+	// Nothing reads from here on. A ping is answered with its id, so large ids
+	// fill the socket buffers.
+	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"method":"ping"}`, strings.Repeat("a", 512<<10))
+	for range 40 {
+		post, err := http.Post(ts.URL+endpoint, "application/json", strings.NewReader(body))
+		require.NoError(t, err)
+		_ = post.Body.Close()
+	}
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		_ = conn.Close() // or ts.Close would wait on the stream
+		t.Fatal("the stream was still open")
+	}
 }
