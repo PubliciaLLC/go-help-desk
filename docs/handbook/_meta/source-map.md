@@ -794,6 +794,8 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `scripts/ci/server-shards-test.sh` | [[ci-pipelines]], [[test-guards]] |
 | `scripts/ci/server-shards.sh` | [[ci-pipelines]], [[test-guards]], [[testing-strategy]] |
 | `scripts/ci/show-failures-test.sh` | [[ci-pipelines]] |
+| `scripts/ci/show-failures.sh` | [[ci-pipelines]] |
+| `scripts/ci/start-smoke-postgres.sh` | [[ci-pipelines]], [[release-process]] |
 | `scripts/image-tags-test.sh` | [[release-process]], [[test-guards]] |
 | `scripts/image-tags.sh` | [[release-process]] |
 | `scripts/test-db.sh` | [[backend-integration-tests]], [[docker-and-compose]], [[testing-strategy]] |
