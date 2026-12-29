@@ -396,4 +396,4 @@ No test holds the list of codes in this note to the code. The counts in rules 2 
 
 ## Open questions
 
-> [!question] DESIGN.md, section "REST API" (its bold paragraph "Settings dump and choice-list settings") says: "Eight settings take one value from a fixed list: `closed_reopen_policy`, `audit_mask_requester_names`, `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling`, `attachment_reputation_refresh`, `saml_mfa_profile` and `oidc_mfa_profile`." The code's `choiceSettings` map (backend/internal/server/handler_admin_settings.go) has twelve keys: those eight and the four staff email overrides, which share `invalid_staff_email_override`.
+None open.

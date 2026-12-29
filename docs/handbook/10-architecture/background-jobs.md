@@ -271,4 +271,4 @@ check) are described in [[settings]].
 
 ## Open questions
 
-> [!question] DESIGN.md "Ticket Lifecycle" says the auto-close sweep "calls the same `Close` operation": "The sweep finds tickets whose `resolved_at` plus the reopen-window setting (in days, as configured at the time the sweep runs) has passed, and calls the same `Close` operation for each — attributed to "System" in the status history, per the existing rule above." The comment on `Service.Close` says: "Close transitions a ticket to Closed for handleCloseTicket, which has already checked capability.TicketClose. The auto-close scheduler does not call it: it calls AutoClose, which shares the same body (close)." The code follows the comment (rule 13). Later in the same DESIGN passage the sweep is said to close each ticket "through the same code path as `Close`".
+None open.

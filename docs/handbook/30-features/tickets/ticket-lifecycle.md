@@ -505,8 +505,6 @@ record and policy if one started), `reply_added` and `note_added` (with `reply_i
 
 > [!question] `reopen_target_status_name` still accepts any other string over the API (an unknown or inactive name is saved and reads as New at send time). DESIGN.md agrees that the server refuses Resolved and Closed on save (S-6, rule 20). The open point is that DESIGN.md also describes the picker as "limited to active, non-system statuses", while the default, New, is a system status, and the server accepts New and any unknown name. Is that what is meant? (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings)
 
-> [!question] DESIGN.md says the sweep "calls the same `Close` operation for each". The code calls the unexported `close` from `AutoClose` with an eligibility test. The comment on `Service.Close` now says the scheduler does not call it, which matches the code. The behaviour matches; the DESIGN.md wording does not. (src: backend/internal/domain/ticket/service.go#Service.Close) Already noted in [[adr-0002-close-skips-transition-check]].
-
 > [!question] An administrator who closes over MCP (`update_ticket_status`) or by PATCH goes through `updateStatusInTx`, and the close button goes through `close`. Both stamp, audit and announce the same kinds, but they differ on a ticket already Closed (edge cases 12 and 14) and in the audit action (`status_changed` against `closed`). Is the difference intended?
 
 > [!question] `resolution_notes` survive a reopen and are shown again if the ticket is later moved to Resolved by a status change (which does not write notes). No test pins either, and DESIGN.md does not say whether a reopen should clear them.

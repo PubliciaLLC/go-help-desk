@@ -403,5 +403,3 @@ Edge cases are numbered below, each with the test that pins it.
 
 A copy may attach a file to a ticket it may reply on. The upload goes through `CanAccessUpdate`, the same rule as a reply (Rule 3), and the file records the copy in `cc_id` and its address in `cc_email` (Data). Every copy sees every file on the ticket (see [[copy-recipients]]).
 
-> [!question] **Recompression of transparent images.** DESIGN.md, section "The three tiers an upload is stored in", says: "It is recompressed to whichever of JPEG (quality 85) or PNG is smaller, under the name it was uploaded with." The code (src: backend/internal/server/handler_attachments.go#compressImage) stores an image that is not opaque as PNG without comparing sizes, and `TestUpload_ATransparentImageKeepsItsTransparency` (`backend/internal/server/image_alpha_test.go`) pins that. This note does not decide which one is meant.
-

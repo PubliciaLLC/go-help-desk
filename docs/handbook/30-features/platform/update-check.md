@@ -262,10 +262,8 @@ those and `audit_mask_requester_names` are audited (see [[settings]]).
 
 ## Open questions
 
-Three places where DESIGN.md or a code comment says something other than the code does. Each
+Two places where a code comment says something other than the code does. Each
 quotes both sides and decides nothing.
-
-> [!question] DESIGN.md, section "Update check (opt-in, #170)", says: "A background goroutine started in `cmd/server/main.go` wakes hourly and does nothing unless the setting is on and the stored `checked_at` is more than 7 days old." The code in `Checker.Check` returns without a request only when `since >= 0 && since < Interval`, so a `checked_at` exactly 7 days old is due (rule 3), and `TestCheck_AtMostOncePerInterval_AcrossRestarts` pins that boundary.
 
 > [!question] The doc comment of `Checker.Check` says: "Check makes a request if and only if the setting is on and no request has been made in the last Interval. It reports whether it did. A failure is one logged warning and is otherwise silent." The code logs a failed check with `InfoContext`, under its own comment "INFO, not WARN (#170): a project site or GitHub being down is not the operator's problem.", and DESIGN.md says "one log line at INFO". `TestCheck_FailureIsLoggedAtInfoOnce` pins INFO.
 
