@@ -201,7 +201,7 @@ for (const width of [768, 1280]) {
         await expect(rows).toHaveCount(3)
         for (let i = 0; i < 3; i++) {
           const row = rows.nth(i)
-          const handle = (await row.getByTitle('Drag to reorder').boundingBox())!
+          const handle = (await row.getByRole('button', { name: /^Reorder / }).boundingBox())!
           const text = (await row.locator('.wrap-anywhere').first().boundingBox())!
           expect(text.y, `row ${i} name starts above the handle's bottom`).toBeLessThan(handle.y + handle.height)
           expect(text.y + text.height, `row ${i} name ends below the handle's top`).toBeGreaterThan(handle.y)
@@ -209,7 +209,7 @@ for (const width of [768, 1280]) {
           // height, so the handle is measured again).
           await row.hover()
           await row.getByRole('button', { name: 'Rename' }).click()
-          const editHandle = (await row.getByTitle('Drag to reorder').boundingBox())!
+          const editHandle = (await row.getByRole('button', { name: /^Reorder / }).boundingBox())!
           const input = (await row.getByRole('textbox').boundingBox())!
           expect(input.y, `row ${i} input starts above the handle's bottom`).toBeLessThan(editHandle.y + editHandle.height)
           expect(input.y + input.height, `row ${i} input ends below the handle's top`).toBeGreaterThan(editHandle.y)
@@ -246,3 +246,38 @@ for (const [width, touch] of [[640, true], [768, true], [1024, false], [1280, fa
     })
   })
 }
+
+test('a category is reordered from the keyboard', async ({ page }) => {
+  await mockAdminApi(page)
+  const cats = [
+    { id: 'cat-1', name: 'Hardware', sort_order: 1, active: true },
+    { id: 'cat-2', name: 'Network', sort_order: 2, active: true },
+  ]
+  const patches: [string, unknown][] = []
+  await page.route('**/api/v1/admin/categories', (route) =>
+    route.fulfill({ json: [...cats].sort((a, b) => a.sort_order - b.sort_order) }))
+  await page.route('**/api/v1/admin/categories/cat-*', async (route) => {
+    const id = new URL(route.request().url()).pathname.split('/').pop()!
+    const body = route.request().postDataJSON() as { sort_order: number }
+    patches.push([id, body])
+    cats.find((c) => c.id === id)!.sort_order = body.sort_order
+    await route.fulfill({ json: {} })
+  })
+  await page.goto('/admin/categories')
+  const handle = page.getByRole('button', { name: 'Reorder Hardware' })
+  const live = page.locator('[role="status"][aria-live="assertive"]')
+  await handle.focus()
+  await page.keyboard.press('Space')
+  await expect(live).toContainText('Picked up Hardware')
+  // The arrow keys are read only once the drag has been measured.
+  await expect(async () => {
+    await page.keyboard.press('ArrowDown')
+    await expect(live).toContainText('Hardware is now over Network', { timeout: 500 })
+  }).toPass()
+  await page.keyboard.press('Space')
+
+  await expect.poll(() => patches).toEqual([['cat-2', { sort_order: 1 }], ['cat-1', { sort_order: 2 }]])
+  // Polled: the writes can reach the mock before the page has drawn the new order.
+  await expect.poll(() => page.getByRole('button', { name: /^Reorder / }).evaluateAll((els) => els.map((e) => e.getAttribute('aria-label'))))
+    .toEqual(['Reorder Network', 'Reorder Hardware'])
+})
