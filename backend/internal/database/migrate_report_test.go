@@ -162,3 +162,23 @@ func setDirty(t *testing.T, migrateURL string, version int) {
 	_, err = db.Exec(`UPDATE schema_migrations SET version = $1, dirty = true`, version)
 	require.NoError(t, err)
 }
+
+// One DATABASE_URL serves the migrator and the pool, so pgx's own pool sizing
+// parameter must not stop the server from starting.
+func TestMigrateReport_AcceptsPoolParametersInTheURL(t *testing.T) {
+	ctx := context.Background()
+	dsn := scratchDatabase(t)
+	sep := "?"
+	if strings.Contains(dsn, "?") {
+		sep = "&"
+	}
+	dsn += sep + "pool_max_conns=3"
+
+	_, err := database.MigrateReport(ctx, database.MigrateURL(dsn))
+	require.NoError(t, err)
+
+	pool, err := database.New(ctx, dsn, "go-help-desk-test")
+	require.NoError(t, err)
+	defer pool.Close()
+	require.Equal(t, int32(3), pool.Config().MaxConns)
+}
