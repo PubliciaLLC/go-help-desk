@@ -19,7 +19,7 @@ services:
     # above. The port is here so the suite can run from the host; that works
     # over loopback, and nothing else needs it.
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
     volumes:
       - ./data/postgres:/var/lib/postgresql/data
     healthcheck:
@@ -132,8 +132,11 @@ services:
         condition: service_healthy
       attachments-init:
         condition: service_completed_successfully
+    # HTTP_BIND is a host port, or address:port. Behind a TLS proxy on this host,
+    # use 127.0.0.1:8080: like the database port above, a published port is open
+    # whatever the host firewall says.
     ports:
-      - "8080:8080"
+      - "${HTTP_BIND:-8080}:8080"
     environment:
       DATABASE_URL: postgres://helpdesk:helpdesk@db:5432/helpdesk?sslmode=disable
       BASE_URL: ${BASE_URL:-http://localhost:8080}
@@ -173,7 +176,7 @@ services:
       # Authenticated writes and MCP calls per minute, in two budgets per
       # account (session; all keys and OAuth connections); 0 is off.
       ACTOR_RATE_LIMIT_PER_MINUTE: ${ACTOR_RATE_LIMIT_PER_MINUTE:-300}
-      # Reserved: nothing reads it yet. See .env.example.
+      # When set, first-run setup asks for it. See .env.example.
       SETUP_TOKEN: ${SETUP_TOKEN:-}
       OAUTH_RATE_LIMIT_PER_MINUTE: ${OAUTH_RATE_LIMIT_PER_MINUTE:-600}
       CLAMAV_ADDR: ${CLAMAV_ADDR:-}
