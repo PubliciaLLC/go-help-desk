@@ -59,6 +59,7 @@ describe('CopiedOnCard, as staff', () => {
     const boss = await screen.findByText('boss@customer.example')
     const row = boss.closest('li') as HTMLElement
     expect(within(row).getByText('Can reply')).toBeTruthy()
+    expect(within(row).getByText('Boss Person')).toBeTruthy()
 
     const guest = screen.getByText('guest@customer.example').closest('li') as HTMLElement
     expect(within(guest).getByText('Read only')).toBeTruthy()

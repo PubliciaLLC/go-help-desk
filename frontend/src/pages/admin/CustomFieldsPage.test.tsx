@@ -962,11 +962,16 @@ describe('Where it appears', () => {
     ).toBeTruthy()
   })
 
-  it('warns that requesters do not pick items', async () => {
+  it('says when requesters see an item-level field', async () => {
     await renderPage()
     const row = await expand('Phone number')
     await within(row).findByText('Hardware › Laptop › Battery')
-    expect(within(row).getByText("Requesters don't pick items, so only staff will see this.")).toBeTruthy()
+    expect(
+      within(row).getByText(
+        'Requesters see this field only while Show Items to registered users is on (System, General, Tickets). For internal data, set Who sees it to Staff only.',
+      ),
+    ).toBeTruthy()
+    expect(within(row).queryByText(/only staff will see/i)).toBeNull()
   })
 
   it('marks an archived node', async () => {

@@ -54,8 +54,13 @@ export async function getGuestTicket(token: string): Promise<GuestTicket> {
   try {
     const res = await guestApi.get<GuestTicket>('/ticket', auth(token))
     return res.data
-  } catch {
-    throw new GuestLinkInvalid()
+  } catch (err) {
+    // Only a refusal means the link is dead. Calling a fault or a lost
+    // connection a dead link would send the guest to /track, which replaces the
+    // working link they hold.
+    const status = axios.isAxiosError(err) ? err.response?.status : undefined
+    if (status === 401 || status === 404) throw new GuestLinkInvalid()
+    throw err
   }
 }
 

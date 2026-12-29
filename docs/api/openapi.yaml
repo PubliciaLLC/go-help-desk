@@ -30,9 +30,10 @@ info:
       wins), and keys match fields without regard to case.
     - An empty body, or one of white space alone (whatever its Content-Type),
       answers 400 bad_request ("a JSON body is required") on every operation
-      that takes a body, except exactly three, which read it as {}: PATCH
-      /tickets/{id}, POST /tickets/{id}/resolve and POST /guest/resend. Those
-      three mark their request body required: false. Two further routes read a
+      that takes a body, except exactly five, which read it as {}: PATCH
+      /tickets/{id}, POST /tickets/{id}/resolve, POST /guest/resend, POST
+      /me/sessions/revoke and POST /me/sessions/end-unverified. Those five
+      mark their request body required: false. Two further routes read a
       body themselves and keep their own rules, said on the operations: the
       passkey finish routes (64 KiB, 413 too_large, no media type checked) and
       the multipart uploads.
@@ -683,7 +684,9 @@ paths:
         password_too_long) before the link is touched, so it still works. A link
         that is unknown, already used, replaced by a newer one, expired, or for an
         account that has since been disabled, deleted or left with no password is refused with 422
-        token_invalid, the same answer for each. An audit entry
+        token_invalid, the same answer for each. So is a link mailed before a later
+        password set or change, sign out everywhere, or anything else that ended
+        every session of the account. An audit entry
         password_reset_by_email is written for the account, with no actor. The
         same step ends the account's MCP connections and their unspent
         approvals: a reset by emailed link is a recovery. When any went, an audit
@@ -2358,6 +2361,14 @@ paths:
                       guest_attachment_max_mb and the per-file limit, attachment_max_mb (25 MB by default).
                       Present only while guest_attachments_enabled or ticket_cc_attachments_enabled is true (S8). Public,
                       like the flag; disclosing the limit was accepted.
+                  attachment_allowed_types:
+                    type: array
+                    items:
+                      type: string
+                    description: |
+                      The file extensions an upload may have, lowercase with the leading dot,
+                      sorted; empty when no file is accepted. Present only while
+                      guest_attachments_enabled or ticket_cc_attachments_enabled is true.
                   guest_attachment_uploads_per_hour:
                     type: integer
                     description: |
@@ -5327,6 +5338,11 @@ paths:
       responses:
         '204':
           description: Every session of the account is gone. The response expires the caller's session cookie.
+        '400':
+          description: Malformed body (`bad_request`), or `unknown_field` for a field the operation does not take.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -6506,6 +6522,13 @@ paths:
           headers:
             Retry-After:
               $ref: '#/components/headers/RetryAfter'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: >-
+            The change may have been saved (`outcome_unknown`); check before trying again.
           content:
             application/json:
               schema:
@@ -8234,6 +8257,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '500':
+          description: >-
+            The change may have been saved (`outcome_unknown`); check before trying again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/tickets/{id}/resolve:
     parameters:
       - $ref: '#/components/parameters/TicketRef'
@@ -8787,7 +8817,7 @@ paths:
                     properties:
                       policy:
                         type: string
-                        enum: [off, required, permissive]
+                        enum: ['off', required, permissive]
                         description: |
                           The scan policy in force. An unrecognised stored value
                           falls back to required when a scanner address is set and
@@ -8835,7 +8865,7 @@ paths:
                         description: The operating system's reason, without the path. Empty when writable.
                   email:
                     type: object
-                    required: [enabled, missing, signup_without_email, guest_submission_without_email, failing, failing_count, last_error]
+                    required: [enabled, missing, signup_without_email, guest_submission_without_email, failing, failing_count, last_error, broken_templates]
                     description: |
                       Whether email can be sent and whether it is being
                       delivered. Never carries a credential or an address.
@@ -8877,6 +8907,19 @@ paths:
                           but SMTP_USER is set" or "SMTP server does not offer
                           STARTTLS, and SMTP_PASSWORD is set: refusing to send
                           the password unencrypted". Empty when failing is false.
+                      broken_templates:
+                        type: array
+                        description: >-
+                          Edited email templates that no longer work with this release; a mail that
+                          uses one fails, and reverting it clears the entry. Always an array.
+                        items:
+                          type: object
+                          required: [name, label, reason, updated_at]
+                          properties:
+                            name: {type: string}
+                            label: {type: string}
+                            reason: {type: string}
+                            updated_at: {type: string, format: date-time}
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -12847,6 +12890,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/EmailTemplatePreview'
+        '400':
+          description: Malformed body (`bad_request`), or `unknown_field` for a field the draft does not take.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -13516,6 +13565,8 @@ paths:
             webhook_disabled, when the webhook is disabled (enable it first); or
             webhook_paused, when the webhook is paused because its API key is no longer
             active (re-approve it first); or
+            webhook_secret_unreadable, when the webhook is paused because its signing
+            secret cannot be read (set a new signing secret first); or
             webhook_not_subscribed, when the webhook no longer lists the delivery's event
             (add it to the webhook's events first); or webhook_filter_excludes, when the
             webhook's ticket filter, as it is now, does not admit the ticket the delivery was
@@ -15652,7 +15703,12 @@ paths:
             reopened tickets are going to New until an active status is picked.
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/Status'}
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Status'}
+                  - type: object
+                    properties:
+                      warning: {type: string}
         '400':
           description: Malformed body, path id or query value (`bad_request`, `invalid_id` and similar; `unknown_field` for a field the operation does not take). Also refused with 400 bad_request for a NUL in the name or the colour.
           content:
@@ -15866,6 +15922,26 @@ components:
             message:
               type: string
               description: Human-readable; not stable, do not branch on it.
+            field:
+              type: string
+              description: The field or address the refusal is about, on the refusals that name one.
+            line:
+              type: integer
+              description: invalid_template only. 1-based; 0 when the problem has no place in the text.
+            col:
+              type: integer
+              description: invalid_template only. 1-based, in characters.
+            errors:
+              type: array
+              description: invalid_template only. Every problem, one per field.
+              items:
+                type: object
+                required: [field, line, col, message]
+                properties:
+                  field: {type: string, enum: [subject, body, html]}
+                  line: {type: integer}
+                  col: {type: integer}
+                  message: {type: string}
     ConnectRedirect:
       type: object
       required: [redirect_to]
@@ -16142,6 +16218,14 @@ components:
                 The largest file any upload may be, in bytes (attachment_max_mb, #673), so
                 the browser can refuse one before sending it. Always present on GET /me. The login
                 response's user does not carry it; read it from GET /me.
+            attachment_allowed_types:
+              type: array
+              items:
+                type: string
+              description: >-
+                The file extensions an upload may have (the attachment_allowed_types setting),
+                lowercase with the leading dot, sorted; .jpg and .jpeg come together. Empty when no file is
+                accepted. The upload route stays the authority. Always present on GET /me.
             can_choose_item:
               type: boolean
               description: >-
@@ -16157,7 +16241,7 @@ components:
     User:
       description: An account. The password hash, the TOTP secret, single sign-on subjects and the deletion time are never returned. mfa_enabled is the TOTP flag only.
       type: object
-      required: [id, email, display_name, role, mfa_enabled, disabled, must_change_password, created_at, updated_at, email_notify_assigned, email_notify_activity, email_notify_group, email_notify_sla, theme]
+      required: [id, email, display_name, role, mfa_enabled, disabled, service_account, must_change_password, created_at, updated_at, email_notify_assigned, email_notify_activity, email_notify_group, email_notify_sla, theme]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         email: {type: string}
@@ -16165,6 +16249,7 @@ components:
         role: {$ref: '#/components/schemas/Role'}
         mfa_enabled: {type: boolean}
         disabled: {type: boolean}
+        service_account: {type: boolean, description: The identity an OAuth client acts as. It can never sign in.}
         must_change_password: {type: boolean, description: "Set by /app/server unlock on the server console and by an administrator's password reset (POST /admin/users/{id}/password); cleared when the account holder changes the password."}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
@@ -17136,7 +17221,7 @@ components:
         One
         custom field value stored on a ticket.
       type: object
-      required: [ticket_id, field_def_id, field_name, field_type, value, updated_at]
+      required: [field_def_id, field_name, field_type, value]
       properties:
         ticket_id:
           $ref: '#/components/schemas/Uuid'
@@ -17162,6 +17247,12 @@ components:
           description: The longest value the API accepts for the field, in characters, so an edit box can set maxlength.
         value:
           type: string
+        staff_only:
+          type: boolean
+          description: Staff and administrators only, and sent only when true.
+        locked_once_resolved:
+          type: boolean
+          description: Staff and administrators only, and sent only when true.
         updated_at:
           type: string
           format: date-time
@@ -17654,7 +17745,7 @@ components:
           description: Name of the status a reopened ticket is moved to. If that status is inactive, reopened tickets go to New instead and GET /admin/security-warnings says so. Resolved and Closed are refused with 400 invalid_reopen_target, and a value stored before that refusal reopens into New.
         closed_reopen_policy:
           type: string
-          enum: [off, admin, staff_admin]
+          enum: ['off', admin, staff_admin]
           description: Who may force-reopen a Closed ticket. Anything unrecognised reads as off.
         audit_mask_requester_names:
           type: string
@@ -17662,7 +17753,7 @@ components:
           description: Where requester names are masked in the audit views. Anything unrecognised reads as everywhere.
         attachment_scan_policy:
           type: string
-          enum: [off, required, permissive]
+          enum: ['off', required, permissive]
           description: Whether uploads are scanned, and what happens when the scanner cannot be reached.
         attachment_scan_address:
           type: string
@@ -17793,7 +17884,7 @@ components:
           type: array
           items:
             type: string
-          description: Email domains allowed for SAML accounts created on first sign-in. Empty means no restriction. Each entry must be ASCII (400 invalid_allowed_email_domains otherwise); use the xn-- form for an internationalised domain (the message names it).
+          description: Email domains allowed for SAML accounts created on first sign-in. Empty means no restriction. Each entry must be ASCII (400 invalid_allowed_email_domains otherwise); use the xn-- form for an internationalised domain (the message names it). A null or a value that is not a list of strings is refused (400 bad_request).
         self_signup_enabled:
           type: boolean
           description: Whether people may sign themselves up.
@@ -18599,7 +18690,7 @@ components:
         and active, and its sort_order is the field's own number and created_at is the zero
         time. It is absent from create and update responses.
       type: object
-      required: [id, field_def_id, scope_type, scope_id, sort_order, visible_on_new, required_on_new]
+      required: [id, field_def_id, scope_type, scope_id, visible_on_new, required_on_new]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         field_def_id: {$ref: '#/components/schemas/Uuid'}
@@ -18609,7 +18700,9 @@ components:
           enum: [category, type, item]
           description: The CTI level the assignment is attached to.
         scope_id: {$ref: '#/components/schemas/Uuid'}
-        sort_order: {type: integer}
+        sort_order:
+          type: integer
+          description: A requester and a guest are not sent it on the form's field list.
         visible_on_new: {type: boolean}
         required_on_new: {type: boolean}
         visible_to_guests:

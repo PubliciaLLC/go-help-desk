@@ -147,7 +147,7 @@ test('with guest submission on, the guest uploads step fits at 320px and saves',
   await box.focus()
   await page.keyboard.press('Space')
   await expect(box).toBeChecked()
-  await page.getByLabel('Uploads per guest link per hour').fill('5')
+  await page.getByLabel('Guest uploads per ticket per hour').fill('5')
   await noHorizontalOverflow(page)
   await page.getByRole('button', { name: 'Finish' }).click()
 

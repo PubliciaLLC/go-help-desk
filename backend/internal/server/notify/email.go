@@ -13,11 +13,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"mime/quotedprintable"
 	"net"
 	"net/mail"
 	"net/netip"
 	"net/smtp"
+	"net/textproto"
 	"strings"
 	"text/template"
 	"time"
@@ -786,7 +788,13 @@ func (d *EmailDispatcher) sendMessageWith(to, subject string, body, htmlBody []b
 	// whatever text the sender chose in a header of a message sent from this
 	// server's domain. The bare address is all a recipient needs.
 	fmt.Fprintf(&msg, "To: <%s>\r\n", toAddr.Address)
-	fmt.Fprintf(&msg, "Subject: %s\r\n", sanitizeHeader(subject))
+	fmt.Fprintf(&msg, "Subject: %s\r\n", encodeSubject(subject))
+	fmt.Fprintf(&msg, "Date: %s\r\n", time.Now().Format(time.RFC1123Z))
+	id, err := randomHex()
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(&msg, "Message-ID: <%s@%s>\r\n", id, fromAddr.Address[strings.LastIndex(fromAddr.Address, "@")+1:])
 	for _, h := range headers {
 		fmt.Fprintf(&msg, "%s\r\n", sanitizeHeader(h))
 	}
@@ -800,7 +808,7 @@ func (d *EmailDispatcher) sendMessageWith(to, subject string, body, htmlBody []b
 			return err
 		}
 	} else {
-		boundary, err := newBoundary()
+		boundary, err := randomHex()
 		if err != nil {
 			return err
 		}
@@ -835,25 +843,36 @@ func writeQP(w io.Writer, body []byte) error {
 	return nil
 }
 
-// newBoundary is random per message. A quoted-printable body cannot contain a
-// line that starts with "--" and this many random characters, so no part can
-// end the message early; it is also what stops a guessable one being aimed at.
-func newBoundary() (string, error) {
+// randomHex names a message (Message-ID) and its MIME boundary. A
+// quoted-printable body cannot contain a line that starts with "--" and this
+// many random characters, so no part can end the message early; being random is
+// also what stops a guessable boundary being aimed at.
+func randomHex() (string, error) {
 	b := make([]byte, 24)
 	if _, err := rand.Read(b); err != nil {
-		return "", fmt.Errorf("creating a MIME boundary: %w", err)
+		return "", fmt.Errorf("reading random bytes for a mail header: %w", err)
 	}
 	return hex.EncodeToString(b), nil
 }
 
+// encodeSubject makes a subject safe for a header line: ASCII is sent as it is,
+// anything else as RFC 2047 encoded words. mime puts all the words on one line,
+// which a long subject takes past the 998 bytes a line may have, so they are
+// folded. A "?" inside a word is encoded, so the separator is never subject text.
+func encodeSubject(subject string) string {
+	s := sanitizeHeader(subject)
+	enc := mime.QEncoding.Encode("utf-8", s)
+	if enc == s {
+		return s
+	}
+	return strings.ReplaceAll(enc, "?= =?", "?=\r\n =?")
+}
+
 // smtpTimeout bounds a single delivery end to end.
 //
-// net/smtp.SendMail dials with no timeout and sets no deadline, and delivery
-// happens on the request goroutine after the ticket has already committed. A
-// relay that accepts the connection and then stops responding therefore parked
-// the handler indefinitely: the client eventually saw the write timeout drop
-// the connection with no response, retried, and filed a duplicate ticket, while
-// every goroutine that touched email piled up until the relay recovered.
+// net/smtp.SendMail dials with no timeout and sets no deadline, so a relay that
+// accepts the connection and then stops responding would hold the outbox
+// worker, and every mail queued behind this one, for ever.
 const smtpTimeout = 20 * time.Second
 
 // smtpOptions is everything one delivery needs to know about the server.
@@ -997,6 +1016,13 @@ func sendMail(o smtpOptions, from, to string, msg []byte) error {
 		return fmt.Errorf("SMTP MAIL FROM: %w", err)
 	}
 	if err := c.Rcpt(to); err != nil {
+		// 5.1.1 and 5.1.10 say the mailbox does not exist. Other 5xx answers can
+		// be a relay's own misconfiguration (550 5.7.1 "relaying denied"), which
+		// an administrator may fix while the mail is still being retried.
+		var te *textproto.Error
+		if errors.As(err, &te) && te.Code >= 500 && strings.HasPrefix(te.Msg, "5.1.1") {
+			return fmt.Errorf("SMTP RCPT TO: %w: %w", ErrPermanent, err)
+		}
 		return fmt.Errorf("SMTP RCPT TO: %w", err)
 	}
 	w, err := c.Data()
@@ -1009,5 +1035,8 @@ func sendMail(o smtpOptions, from, to string, msg []byte) error {
 	if err := w.Close(); err != nil {
 		return fmt.Errorf("closing message: %w", err)
 	}
-	return c.Quit()
+	// The relay has accepted the message. A failed QUIT must not report a failed
+	// send, or the worker sends the same mail again.
+	_ = c.Quit()
+	return nil
 }

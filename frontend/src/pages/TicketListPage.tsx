@@ -89,6 +89,10 @@ function shortDate(iso: string) {
   return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }) })
 }
 
+// What the server opens a ticket by: its tracking number or its id. Enter in the
+// search box jumps only for these; any other text is a search, already running.
+const TICKET_REF = /^([a-z0-9]{1,8}-\d{4}-\d+|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i
+
 // What the order means for a column, for the line under the toolbar.
 function orderWords(sort: SortKey | 'relevance', order: 'asc' | 'desc') {
   if (sort === 'relevance') return 'best match first'
@@ -274,7 +278,7 @@ export function TicketListPage() {
   const params = toApiParams(effective, viewer)
   const page = (effective.page ?? 1) - 1
 
-  const { data: result, isFetching, error: listError } = useQuery({
+  const { data: result, isFetching, isPlaceholderData, error: listError } = useQuery({
     queryKey: ['tickets', params],
     queryFn: () => searchTickets(params),
     enabled: !isStaffOrAdmin || meSettled,
@@ -360,8 +364,10 @@ export function TicketListPage() {
     return statuses.find(s => s.id === id)
   }
 
-  const allSelected = tickets.length > 0 && tickets.every(t => selectedIds.has(t.id))
-  const someSelected = selectedIds.size > 0
+  // Only what is on screen counts as selected: a ticket ticked on another page,
+  // or before a filter hid it, must not be changed by a bar that cannot show it.
+  const selected = tickets.filter(t => selectedIds.has(t.id)).map(t => t.id)
+  const allSelected = tickets.length > 0 && selected.length === tickets.length
 
   function toggleAll() {
     if (allSelected) {
@@ -390,7 +396,7 @@ export function TicketListPage() {
     // selection highlighted over tickets that HAD changed, with no way to
     // tell which. What comes back is a count and the server's own reason.
     mutationFn: async (statusId: string) => {
-      const ids = [...selectedIds]
+      const ids = selected
       const results = await Promise.allSettled(
         ids.map(id => updateTicket(id, { status_id: statusId })),
       )
@@ -417,6 +423,27 @@ export function TicketListPage() {
     onError: (err) => setBulkError(extractError(err)),
   })
 
+  async function jump() {
+    const q = query.trim()
+    if (!q) return
+    setJumpError('')
+    try {
+      const t = await getTicket(q)
+      navigate({ to: '/tickets/$id', params: { id: t.id } })
+    } catch (err) {
+      // DESIGN.md's "Ticket Search" says this shows an inline error. It used to
+      // swallow every failure — a mistyped number, a ticket outside this staff
+      // member's scope and a server fault all looked identical, which is to say
+      // they looked like the button doing nothing.
+      const { status, message } = apiRefusal(err)
+      setJumpError(
+        status === 404 ? `No ticket matches "${q}".`
+        : message ? message
+        : `That ticket could not be opened${status ? ` (error ${status})` : ''}.`,
+      )
+    }
+  }
+
   return (
     <Layout>
       <div className="space-y-6">
@@ -438,16 +465,24 @@ export function TicketListPage() {
           />
         )}
         <div className="flex items-center gap-3 flex-wrap">
-          <div className="relative w-full md:flex-1 md:max-w-lg">
+          <form
+            className="relative w-full md:flex-1 md:max-w-lg"
+            onSubmit={e => {
+              e.preventDefault()
+              if (isStaffOrAdmin && TICKET_REF.test(query.trim())) void jump()
+            }}
+          >
             <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-fg-faint" />
             <Input
-              className="pl-9"
+              className="px-9"
               aria-label="Search tickets"
               placeholder="Search by tracking number, subject, or description…"
               value={query}
-              onChange={e => setQuery(e.target.value)}
+              onChange={e => { setQuery(e.target.value); setJumpError('') }}
             />
-          </div>
+            {/* The rows below are still the previous search's. */}
+            {isPlaceholderData && <Spinner size="sm" className="absolute inset-y-0 right-3 my-auto text-fg-faint" />}
+          </form>
           <Button
             ref={filtersButton}
             type="button"
@@ -471,27 +506,7 @@ export function TicketListPage() {
             <Button
               type="button"
               variant="outline"
-              onClick={async () => {
-                const q = query.trim()
-                if (!q) return
-                setJumpError('')
-                try {
-                  const t = await getTicket(q)
-                  navigate({ to: '/tickets/$id', params: { id: t.id } })
-                } catch (err) {
-                  // DESIGN.md's "Ticket Search" says this shows an inline
-                  // error. It used to swallow every failure — a mistyped
-                  // number, a ticket outside this staff member's scope and a
-                  // server fault all looked identical, which is to say they
-                  // looked like the button doing nothing.
-                  const { status, message } = apiRefusal(err)
-                  setJumpError(
-                    status === 404 ? `No ticket matches "${q}".`
-                    : message ? message
-                    : `That ticket could not be opened${status ? ` (error ${status})` : ''}.`,
-                  )
-                }
-              }}
+              onClick={() => void jump()}
             >
               Jump to ticket
             </Button>
@@ -614,17 +629,19 @@ export function TicketListPage() {
             nothing left to select, so a bar surviving a resize down would
             float with no controls under it and overflow the 390px card view
             besides. */}
-        {someSelected && isStaffOrAdmin && (
+        {selected.length > 0 && isStaffOrAdmin && (
           <div className="hidden space-y-2 md:block">
           <div className="flex items-center gap-3 rounded-md border border-info-border bg-selected px-4 py-2 text-sm">
-            <span className="text-selected-fg font-medium">{selectedIds.size} selected</span>
+            <span className="text-selected-fg font-medium">{selected.length} selected</span>
             <select
+              aria-label="New status for the selected tickets"
               className="rounded border border-border-strong bg-card px-2 py-1 text-sm"
               value={bulkStatusId}
               onChange={e => setBulkStatusId(e.target.value)}
             >
               <option value="">Change status…</option>
-              {statuses.map(s => (
+              {/* The server refuses a move into an inactive status. */}
+              {statuses.filter(s => s.active).map(s => (
                 <option key={s.id} value={s.id}>{s.name}</option>
               ))}
             </select>

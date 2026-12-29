@@ -30,6 +30,10 @@ import (
 // so a rollback announces nothing and a commit cannot lose its announcement. A
 // second, non-announcing way in was rejected; a producer would have had two
 // ways in, and one of them would not announce.
+//
+// fn holds a database connection until it returns, so nothing it calls may wait
+// for another from the same pool: read through the stores fn is given, or through
+// a hook wired on connections of its own (server.TicketLookups).
 type Atomic interface {
 	InTx(ctx context.Context, fn func(Store, audit.Store, *notification.Changes) error) error
 }
