@@ -439,7 +439,10 @@ func (s *Server) CreateFollowUp(ctx context.Context, v viewer.Viewer, orig ticke
 		err error
 	)
 	if v.Kind == viewer.Requester {
-		keep := s.followUpKeep(ctx, orig, v.Levels)
+		keep, kerr := s.followUpKeep(ctx, orig, v.Levels)
+		if kerr != nil {
+			return nil, kerr
+		}
 		var routed *uuid.UUID
 		if keep.Types {
 			routed = orig.TypeID

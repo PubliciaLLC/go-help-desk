@@ -35,6 +35,7 @@ var errNotFound = errors.New("not found")
 type fakeStore struct {
 	forUpdateReads    int
 	sweepCutoffs      []time.Time // cutoffs passed to DeleteExpiredIdempotencyKeys
+	ctiUpdates        int         // UpdateCTI calls that wrote
 	lockOrder         []uuid.UUID // ids passed to GetByIDForUpdate, in order
 	attachmentCreates int
 
@@ -458,6 +459,7 @@ func (f *fakeStore) UpdateCTI(_ context.Context, id, categoryID uuid.UUID, typeI
 	}
 	t.CategoryID, t.TypeID, t.ItemID = categoryID, typeID, itemID
 	f.tickets[id] = t
+	f.ctiUpdates++
 	return nil
 }
 
