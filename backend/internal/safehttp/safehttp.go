@@ -1,11 +1,13 @@
 // Package safehttp makes outbound requests to addresses an operator supplies
 // without handing the caller a way to reach the network the server sits on.
 //
-// Webhook targets, SAML metadata URLs and the OIDC issuer are all fetched by
-// the server from a URL someone typed into an admin form. Without a guard that
-// is a request forgery primitive: the app container can reach the database, the
+// Webhook targets are fetched by the server from a URL someone typed into an
+// admin form. Without a guard that is a request forgery primitive: the app container can reach the database, the
 // antivirus daemon, the Docker host and cloud metadata endpoints, none of which
 // are reachable from outside.
+//
+// SAML metadata and OIDC issuer fetches are not guarded, on purpose: identity
+// providers are often internal (AR-04, ADR-0027).
 //
 // The check lives in the dialer rather than in URL parsing on purpose. Checking
 // the string catches "http://127.0.0.1" and nothing else: a DNS name that
@@ -55,17 +57,20 @@ func newClient(timeout time.Duration, g guard) *http.Client {
 	}
 }
 
-// guard resolves a name, vets every address it resolves to, and dials one of
-// them. The resolver and the dial are fields so a test can answer a lookup with
+// guard resolves a name, vets every address it resolves to, and dials them in
+// turn until one connects. The resolver and the dial are fields so a test can answer a lookup with
 // a chosen set of addresses and see what would have been dialed.
 type guard struct {
 	lookup func(ctx context.Context, host string) ([]net.IPAddr, error)
 	dial   func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
+// dialTimeout bounds connecting to a target, shared between its addresses.
+const dialTimeout = 10 * time.Second
+
 // newGuard returns a guard that resolves with lookup and dials for real.
 func newGuard(lookup func(ctx context.Context, host string) ([]net.IPAddr, error)) guard {
-	d := net.Dialer{Timeout: 10 * time.Second}
+	d := net.Dialer{Timeout: dialTimeout}
 	return guard{lookup: lookup, dial: d.DialContext}
 }
 
@@ -86,9 +91,29 @@ func (g guard) guardedDial(ctx context.Context, network, addr string) (net.Conn,
 	if len(ips) == 0 {
 		return nil, fmt.Errorf("%q resolved to no addresses", host)
 	}
-	// Dial the address that was vetted, not the name. Re-resolving here is what
-	// would leave a rebinding window open.
-	return g.dial(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
+	// Each attempt has its own limit, or one silent address would use the whole
+	// request timeout. The floor keeps a long address list from leaving too
+	// little time to connect.
+	perAttempt := max(2*time.Second, dialTimeout/time.Duration(len(ips)))
+	var firstErr error
+	for _, ip := range ips {
+		// Dial the address that was vetted, not the name. Re-resolving here is
+		// what would leave a rebinding window open.
+		attempt, cancel := context.WithTimeout(ctx, perAttempt)
+		conn, err := g.dial(attempt, network, net.JoinHostPort(ip.IP.String(), port))
+		cancel() // an open connection is not tied to the dial's context
+		if err == nil {
+			return conn, nil
+		}
+		// The first error, as Go's own dialer reports it.
+		if firstErr == nil {
+			firstErr = err
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return nil, firstErr
 }
 
 // extraInternalRanges are internal in practice but not covered by IsPrivate.

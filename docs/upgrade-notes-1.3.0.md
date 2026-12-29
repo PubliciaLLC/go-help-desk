@@ -827,6 +827,34 @@ person gets. Make sure users cannot edit it at the provider.
 - **Private CA:** the help desk can only load a URL whose certificate its own trust store accepts.
   Paste the metadata XML, or mount your CA certificate and set `SSL_CERT_FILE`.
 
+### SAML: the assertion must name this help desk as its audience (From 1.2)
+
+1.3.0 updates the SAML library (crewjam/saml 0.5.2). The new version requires two parts in every
+assertion that the version before it accepted an assertion without:
+
+- an `AudienceRestriction` whose `Audience` is this help desk's **Entity ID**,
+  `<BASE_URL>/api/v1/auth/saml/metadata`, shown with a Copy button under Admin → System →
+  Authentication → SAML. (An assertion that names a different audience was already refused.)
+- a `SubjectConfirmation` whose method is `urn:oasis:names:tc:SAML:2.0:cm:bearer`.
+
+**Who is affected.** Only an identity provider that leaves one of them out. Both are part of the
+standard SAML web sign-in profile. The library's own tests accept responses captured from Okta,
+OneLogin and Google. We have not tested other providers one by one, so check a custom or
+hand-configured one.
+
+**Check before upgrading:** look at one SAML response from your provider (a browser SAML tracer
+shows it, unless the assertion is encrypted) for both elements. If the audience is missing, set the
+provider's "Audience", "SP Entity ID" or "Identifier" for this application to the Entity ID above.
+
+**What you see otherwise.** The person returns to the login page (`/login?error=saml_refused`), and
+the server log has a line "SAML sign-in refused" whose reason is
+`assertion Conditions has no AudienceRestriction for ...` or
+`assertion has no bearer SubjectConfirmation`.
+
+**Encrypted assertions.** The key must be encrypted with RSA-OAEP, the method the help desk's SAML
+metadata lists. RSA 1.5 (`xmlenc#rsa-1_5`) is no longer accepted: if your provider lets you choose,
+choose RSA-OAEP.
+
 ### Email addresses ignore case (From 1.2)
 
 `Boss@Example.com` and `boss@example.com` are one address (owner ruling). From this release every address is stored in lower case, the schema refuses any other spelling, and the unique index on `users.email` therefore makes an address unique ignoring case, over every account, deleted ones included. Sign-in, password change and reset, signup, the New user form, an address edit, SAML, OIDC, filing a ticket for someone by `reporter_email` (REST and MCP), copies, `unlock` and `reset-factors` all lower-case what they are given and look it up the same way. An address held by another account in any capitals is `email_taken` (`409` on the forms).
@@ -1939,6 +1967,7 @@ Changes a script or integration may notice:
 - `POST /tickets/{id}/replies` now includes `author_name` in the reply, as the reply list does.
 - `PATCH /tickets/{id}` with no body at all is now the same as `{}`: nothing changes, and the answer is `200` with the ticket. Before, it was `400`. Malformed JSON is still `400`.
 - `PATCH /admin/settings` now refuses JSON `null` (`400`) for `attachment_scan_address`, `attachment_allowed_types` and the four `attachment_reputation_*_enabled` toggles. Before, `null` was stored and read as "unset" or "off". To clear the scanner address, send an empty string. To restore the default allowed types, send the list you want.
+- `PATCH /admin/settings` now refuses an `allowed_email_domains` value that is not a list of strings, `null` included (`400 bad_request`). Before, it was stored and read as an empty list, which is unrestricted. To clear the list, send `[]`. A value stored earlier is not changed and still reads as empty. To check: `SELECT value FROM settings WHERE key = 'allowed_email_domains';` should show a list of quoted domains, or `[]`, or no row. If it shows anything else, send the list you want with `PATCH /admin/settings`.
 - The six choice settings in `PATCH /admin/settings` (`closed_reopen_policy`, `audit_mask_requester_names`, `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling`, `attachment_reputation_refresh`) now answer their own error code for every refusal: `invalid_closed_reopen_policy`, `invalid_audit_mask_requester_names`, `invalid_scan_policy`, `invalid_infected_handling`, `invalid_mismatch_handling`, `invalid_reputation_refresh`. Before, `null` and a value of the wrong type (a number, a boolean) answered `bad_request` for most of them. The status is still `400`, and the messages are unchanged. A script that matched on `bad_request` for these needs to match the specific code instead.
 - Every route under `/tickets/{id}` now accepts a tracking number (for example `GHD-2026-000001`) as well as a UUID. Before, only `GET /tickets/{id}` did; the others answered `400` with `bad_request` or `invalid_id` ("invalid ticket ID"). Those two `400`s no longer exist. A UUID works exactly as before.
 

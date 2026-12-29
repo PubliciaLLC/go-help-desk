@@ -71,6 +71,9 @@ func (h fakeHeld) OneOf(values []string) (string, bool, error) {
 	}
 	return "", false, nil
 }
+func (h fakeHeld) Placements() ([]customfield.Placement, error) {
+	return h.f.ListPlacements(context.Background(), h.id)
+}
 
 func (f *fakeStore) UpdateFieldDef(_ context.Context, id uuid.UUID, decide func(customfield.FieldDef, customfield.Held) (customfield.FieldDef, []audit.Entry, error)) (customfield.FieldDef, error) {
 	cur, ok := f.defs[id]
