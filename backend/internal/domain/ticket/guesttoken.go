@@ -49,10 +49,12 @@ var ErrGuestTokenNotFound = errors.New("guest token not found")
 // is nobody to send a link to, and minting one would be a credential issued for
 // no reason.
 //
-// On an open ticket, any token the ticket already held is deleted first, so
-// issuing is rotating. There is deliberately no grace period: overlapping
-// tokens would leave a leaked link working past the rotation meant to kill it,
-// which is most of the reason to rotate.
+// On an open ticket, the tokens the ticket held when the mail was queued
+// (queuedAt; all of them when zero) are deleted first, so issuing is rotating.
+// There is deliberately no grace period: overlapping tokens would leave a
+// leaked link working past the rotation meant to kill it, which is most of the
+// reason to rotate. A token made after the mail was queued is left alone: it
+// belongs to a newer mail, or to a failed attempt at this one.
 //
 // On a CLOSED ticket nothing is deleted (#349). Closing stops rotating; the
 // links already sent keep reading the archive until they expire, so the new
@@ -62,7 +64,7 @@ var ErrGuestTokenNotFound = errors.New("guest token not found")
 // if a staff member then reopens the ticket, these tokens write again — they
 // belong to the same guest, and the reopen's own send-time step rotates them
 // all into one fresh link, as any reopen always did.
-func (s *Service) issueGuestToken(ctx context.Context, st Store, t Ticket) (string, error) {
+func (s *Service) issueGuestToken(ctx context.Context, st Store, t Ticket, queuedAt time.Time) (string, error) {
 	if !hasGuestRecipient(t) {
 		return "", nil
 	}
@@ -71,7 +73,7 @@ func (s *Service) issueGuestToken(ctx context.Context, st Store, t Ticket) (stri
 		return "", fmt.Errorf("generating guest token: %w", err)
 	}
 	if t.StatusID != s.sys.closedID {
-		if err := st.DeleteGuestTokensForTicket(ctx, t.ID); err != nil {
+		if err := st.DeleteGuestTokensForTicket(ctx, t.ID, queuedAt); err != nil {
 			return "", fmt.Errorf("clearing previous guest tokens: %w", err)
 		}
 	}
@@ -99,7 +101,8 @@ func hasGuestRecipient(t Ticket) bool {
 // On an open ticket the token rotates. Rotating here rather than at the change
 // moves the moment the previous link dies from the commit to the send —
 // normally seconds later. A rotation does not wait on the mail server
-// succeeding: a retry rotates again.
+// succeeding: a retry makes another link, and removes only links that existed
+// when the mail was queued (ev.QueuedAt), so it cannot kill a newer mail's.
 //
 // A ticket closed after the event STILL GETS ITS MAIL (#349; #346 skipped it,
 // which is why a guest could not read an answer sent just before the close).
@@ -136,7 +139,7 @@ func (s *Service) IssueGuestLink(ctx context.Context, ev notification.Event) (no
 		if !hasGuestRecipient(t) {
 			return nil
 		}
-		token, err = s.issueGuestToken(ctx, st, t)
+		token, err = s.issueGuestToken(ctx, st, t, ev.QueuedAt)
 		ok = err == nil
 		return err
 	})
@@ -161,7 +164,7 @@ func (s *Service) IssueGuestToken(ctx context.Context, ticketID uuid.UUID) (stri
 	if err != nil {
 		return "", err
 	}
-	return s.issueGuestToken(ctx, s.store, t)
+	return s.issueGuestToken(ctx, s.store, t, time.Time{})
 }
 
 // GuestLink is what a guest-token request reaches: the ticket, and the copy row
@@ -294,7 +297,7 @@ func (s *Service) IssueCCLink(ctx context.Context, ev notification.Event, ccID u
 			return fmt.Errorf("generating CC guest token: %w", err)
 		}
 		if t.StatusID != s.sys.closedID {
-			if err := st.DeleteCCGuestTokens(ctx, ccID); err != nil {
+			if err := st.DeleteCCGuestTokens(ctx, ccID, ev.QueuedAt); err != nil {
 				return fmt.Errorf("clearing previous CC guest token: %w", err)
 			}
 		}

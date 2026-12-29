@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -86,13 +87,24 @@ func (s *Service) SetString(ctx context.Context, key string, v string) error {
 	return s.store.Set(ctx, key, b)
 }
 
-// ReopenWindowDays returns the configured reopen window, defaulting to 7.
-func (s *Service) ReopenWindowDays(ctx context.Context) int {
-	v, err := s.GetInt(ctx, KeyReopenWindowDays)
-	if err != nil {
-		return 7
+const defaultReopenWindowDays = 7
+
+// ReopenWindowDays returns the configured reopen window, 7 days when none is
+// stored. A read that FAILS is an error, never 7: the auto-close sweep would
+// close tickets that are still inside a longer window, and Closed is terminal.
+func (s *Service) ReopenWindowDays(ctx context.Context) (int, error) {
+	raw, err := s.store.Get(ctx, KeyReopenWindowDays)
+	if errors.Is(err, ErrSettingNotFound) {
+		return defaultReopenWindowDays, nil
 	}
-	return v
+	if err != nil {
+		return 0, fmt.Errorf("reading %s: %w", KeyReopenWindowDays, err)
+	}
+	var v int
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return defaultReopenWindowDays, nil
+	}
+	return v, nil
 }
 
 // SAMLEnabled returns whether SAML authentication is enabled. For display
@@ -256,6 +268,7 @@ func (s *Service) OIDCConfigured(ctx context.Context) bool {
 // SetOIDCConfig persists OIDC provider configuration, all five keys or none.
 func (s *Service) SetOIDCConfig(
 	ctx context.Context,
+	actor *uuid.UUID,
 	cfg auth.OIDCConfig,
 ) error {
 	enabled := []byte(strconv.FormatBool(cfg.Enabled))
@@ -263,7 +276,7 @@ func (s *Service) SetOIDCConfig(
 	clientID, _ := json.Marshal(cfg.ClientID)
 	secret, _ := json.Marshal(cfg.ClientSecret)
 	redirect, _ := json.Marshal(cfg.RedirectURL)
-	if err := s.store.SetMany(ctx, map[string][]byte{
+	if err := s.save(ctx, actor, map[string][]byte{
 		KeyOIDCEnabled:      enabled,
 		KeyOIDCIssuerURL:    issuer,
 		KeyOIDCClientID:     clientID,
@@ -276,12 +289,12 @@ func (s *Service) SetOIDCConfig(
 }
 
 // SaveSAMLSettings persists the four SAML fields of PUT /admin/saml, all or none.
-func (s *Service) SaveSAMLSettings(ctx context.Context, metadataURL, metadataXML, certPEM, keyPEM string) error {
+func (s *Service) SaveSAMLSettings(ctx context.Context, actor *uuid.UUID, metadataURL, metadataXML, certPEM, keyPEM string) error {
 	u, _ := json.Marshal(metadataURL)
 	x, _ := json.Marshal(metadataXML)
 	c, _ := json.Marshal(certPEM)
 	k, _ := json.Marshal(keyPEM)
-	if err := s.store.SetMany(ctx, map[string][]byte{
+	if err := s.save(ctx, actor, map[string][]byte{
 		KeySAMLMetadataURL: u,
 		KeySAMLMetadataXML: x,
 		KeySAMLCertPEM:     c,
@@ -895,10 +908,10 @@ func (s *Service) ReadAPIKeyMaxLifetimeYears(ctx context.Context) (int, error) {
 // So pruning is opt-in. An operator who wants a window sets one; an operator
 // who does nothing keeps what they have always had.
 //
-// A negative value, or one that cannot be read, is also forever. This is the
-// "safe fallback, not a refusal" shape used by ReopenWindowDays, pointed in
-// the direction that loses nothing: a misconfigured retention setting should
-// fail towards keeping evidence, never towards destroying it.
+// A negative value, or one that cannot be read, is also forever. This is a
+// safe fallback, not a refusal, in the direction that loses nothing: a
+// misconfigured retention setting should fail towards keeping evidence, never
+// towards destroying it.
 func (s *Service) AuditRetentionDays(ctx context.Context) int {
 	v, err := s.GetInt(ctx, KeyAuditRetentionDays)
 	if err != nil || v <= 0 {
@@ -986,6 +999,12 @@ func (s *Service) MFAEnforcedRoles(ctx context.Context) []string {
 		return nil
 	}
 	return roles
+}
+
+// ReadMFAEnforcedRoles is MFAEnforcedRoles for a decision: a read that fails
+// is an error.
+func (s *Service) ReadMFAEnforcedRoles(ctx context.Context) ([]string, error) {
+	return s.readList(ctx, KeyMFAEnforcedRoles)
 }
 
 // PasskeyRequiredRoles returns the roles (as lowercase strings) whose members
@@ -1235,13 +1254,68 @@ func (s *Service) SetRaw(ctx context.Context, key string, value []byte) error {
 	return s.store.Set(ctx, key, value)
 }
 
-// SetRawMany persists raw JSON values for several keys, all or none.
-func (s *Service) SetRawMany(ctx context.Context, values map[string]json.RawMessage) error {
+// SetRawMany persists raw JSON values for several keys, all or none. actor is
+// who the audit entry for a changed security setting names.
+func (s *Service) SetRawMany(ctx context.Context, actor *uuid.UUID, values map[string]json.RawMessage) error {
 	out := make(map[string][]byte, len(values))
 	for k, v := range values {
 		out[k] = v
 	}
-	return s.store.SetMany(ctx, out)
+	return s.save(ctx, actor, out)
+}
+
+// The entry for a changed security setting: one id for all of them, derived
+// like the other settings' (server.settingEntityID).
+const auditActionSecuritySettingsChanged = "security_settings_changed"
+
+var securitySettingsEntityID = uuid.NewSHA1(uuid.NameSpaceOID, []byte("setting:security_settings"))
+
+// save writes a settings change. A change to a step-up setting is recorded in
+// the same write, by setting name only: several are secrets, and no value, old
+// or new, belongs in the log.
+//
+// The stored values are read before the write, outside its transaction, so two
+// saves at the same instant may each compare with the older value.
+func (s *Service) save(ctx context.Context, actor *uuid.UUID, values map[string][]byte) error {
+	var keys []string
+	for _, k := range StepUpKeys() { // sorted
+		if _, ok := values[k]; ok {
+			keys = append(keys, k)
+		}
+	}
+	var changed []string
+	if len(keys) > 0 {
+		stored, err := s.Snapshot(ctx, keys...)
+		if err != nil {
+			return err
+		}
+		for _, k := range keys {
+			if !sameJSON(stored.vals[k], values[k]) {
+				changed = append(changed, k)
+			}
+		}
+	}
+	var entry *audit.Entry
+	if len(changed) > 0 {
+		entry = &audit.Entry{
+			ID: uuid.New(), ActorID: actor, EntityType: "setting",
+			EntityID: securitySettingsEntityID, Action: auditActionSecuritySettingsChanged,
+			// One string: the audit view drops lists.
+			After:     map[string]any{"changed_settings": strings.Join(changed, ", ")},
+			CreatedAt: time.Now(),
+		}
+	}
+	return s.store.SetMany(ctx, values, entry)
+}
+
+// sameJSON compares decoded values, because jsonb reformats what it stores.
+// A missing or undecodable side (no row, a secret that does not open) differs.
+func sameJSON(a, b []byte) bool {
+	var x, y any
+	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
+		return false
+	}
+	return reflect.DeepEqual(x, y)
 }
 
 // AutoAssignGroupID returns the configured auto-assign group, or nil if not set.

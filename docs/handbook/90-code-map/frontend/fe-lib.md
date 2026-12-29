@@ -147,6 +147,7 @@ Posts are Markdown. The text is parsed in a Web Worker under a time budget, and 
 | `saveFile.ts` | `saveDataUrl` (rule 34) (src: frontend/src/lib/saveFile.ts#saveDataUrl) | `components/reports/exportElement.ts`, `pages/ReportsPage.tsx` |
 | `adminNav.tsx` | `ADMIN_HUBS` (People, Tickets, Integrations), `SYSTEM_SECTION`, `pathMatches`, `hubOfPath` (#594; the rule is [[fe-components]] rule 3a) (src: frontend/src/lib/adminNav.tsx#ADMIN_HUBS) (src: frontend/src/lib/adminNav.tsx#hubOfPath) (test: frontend/src/lib/adminNav.test.ts#"lists every admin page once, at the address it has today") | `components/Layout.tsx`, `components/LinkTabs.tsx` |
 | `everResolved.ts` | `everResolved(ticket)`: true when `resolved_at` or `closed_at` is set or `reopen_count` is above zero, the server's own `Ticket.EverResolved`, used only to say what the server will refuse for a field locked once resolved (rule 40) (src: frontend/src/lib/everResolved.ts#everResolved) | `pages/TicketDetailPage.tsx` |
+| `uploadKey.ts` | `uploadKey(file, index)`, the key of a file in an upload list's states | `components/AttachmentUpload.tsx`, `components/ticket/ReplyComposer.tsx`, `pages/NewTicketPage.tsx`, `pages/GuestTicketViewPage.tsx` |
 | `utils.ts` | `cn`, the class-name helper (`clsx` then `tailwind-merge`) (src: frontend/src/lib/utils.ts#cn) | 22 non-test files, among them the nine `components/ui` primitives |
 
 ## Rules

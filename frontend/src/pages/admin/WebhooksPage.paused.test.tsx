@@ -52,6 +52,10 @@ async function renderPage(paused: object = PAUSED) {
 
 const rowOf = async (url: string) => (await screen.findByText(url)).closest('tr') as HTMLElement
 
+const UNREADABLE = {
+  ...PAUSED, secret_unreadable: true, paused_reason: 'Its signing secret cannot be read; set a new one',
+}
+
 describe('a paused webhook', () => {
   // The badge's fallback (a server that sent no reason) and the History label
   // for a dropped retry both say what the server's reason says, so the two
@@ -78,5 +82,57 @@ describe('a paused webhook', () => {
 
     await userEvent.click(within(await rowOf(PAUSED.url)).getByRole('button', { name: 'Re-approve' }))
     await waitFor(() => expect(post).toHaveBeenCalledWith('/admin/webhooks/wh-2/reapprove'))
+  })
+})
+
+describe('a webhook whose secret cannot be read', () => {
+  it('asks for a new secret, which opens Edit, in place of Re-approve', async () => {
+    await renderPage(UNREADABLE)
+    const row = await rowOf(PAUSED.url)
+    expect(within(row).queryByRole('button', { name: 'Re-approve' })).toBeNull()
+    await userEvent.click(within(row).getByRole('button', { name: 'Enter a new signing secret' }))
+    expect(screen.getByRole('form', { name: 'Edit webhook' })).toBeTruthy()
+  })
+
+  it('says to use Edit when a switch is refused for it', async () => {
+    await renderPage(UNREADABLE)
+    vi.spyOn(api, 'patch').mockRejectedValue({
+      isAxiosError: true,
+      response: { data: { error: { code: 'webhook_secret_unreadable', message: 'server words' } } },
+    })
+    await userEvent.click(within(await rowOf(PAUSED.url)).getByRole('button', { name: 'Disable' }))
+    expect(await screen.findByText(/Choose Edit and enter a new one first/)).toBeTruthy()
+  })
+})
+
+describe('the Webhooks page', () => {
+  it('names the current signature headers', async () => {
+    await renderPage()
+    expect(screen.getByText('X-GHD-Signature-V2')).toBeTruthy()
+    expect(screen.getByText('X-GHD-Timestamp')).toBeTruthy()
+  })
+
+  it('says the list could not be loaded, not that there are no webhooks', async () => {
+    vi.spyOn(api, 'get').mockImplementation(((url: string) => {
+      if (url === '/admin/webhooks') return Promise.reject(new Error('down'))
+      return Promise.resolve({ data: [] })
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    }) as any)
+    renderWithQuery(<WebhooksPage />)
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not load webhooks')
+    expect(screen.queryByText(/No webhooks yet/)).toBeNull()
+  })
+
+  it('says the history could not be loaded, not that there were no deliveries', async () => {
+    vi.spyOn(api, 'get').mockImplementation(((url: string) => {
+      if (url === '/admin/webhooks') return Promise.resolve({ data: [LIVE] })
+      if (url.endsWith('/deliveries')) return Promise.reject(new Error('down'))
+      return Promise.resolve({ data: [] })
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    }) as any)
+    renderWithQuery(<WebhooksPage />)
+    await userEvent.click(within(await rowOf(LIVE.url)).getByRole('button', { name: 'History' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not load deliveries')
+    expect(screen.queryByText('No deliveries yet.')).toBeNull()
   })
 })

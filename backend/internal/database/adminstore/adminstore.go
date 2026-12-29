@@ -123,8 +123,9 @@ func (s *Store) Set(ctx context.Context, key string, value []byte) error {
 	})
 }
 
-// SetMany writes every value in one transaction: all or none.
-func (s *Store) SetMany(ctx context.Context, values map[string][]byte) error {
+// SetMany writes every value, and the audit entry when there is one, in one
+// transaction: all or none.
+func (s *Store) SetMany(ctx context.Context, values map[string][]byte, entry *audit.Entry) error {
 	// Sorted so two saves lock rows in one order (the SAML pair stays
 	// certificate first, as in SetSAMLSPPair).
 	keys := slices.Sorted(maps.Keys(values))
@@ -141,6 +142,11 @@ func (s *Store) SetMany(ctx context.Context, values map[string][]byte) error {
 		for i, k := range keys {
 			if err := q.SetSetting(ctx, dbgen.SetSettingParams{Key: k, Value: stored[i]}); err != nil {
 				return fmt.Errorf("saving setting %q: %w", k, err)
+			}
+		}
+		if entry != nil {
+			if err := auditstore.New(q).Create(ctx, *entry); err != nil {
+				return fmt.Errorf("writing audit entry: %w", err)
 			}
 		}
 		return nil

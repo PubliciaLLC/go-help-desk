@@ -13,7 +13,7 @@ import (
 
 // TestComposeForwardedEnvVars verifies that every documented environment variable
 // is forwarded in docker-compose.yml's app service, or is listed in Compose-only
-// variables (GHD_VERSION, COMPOSE_PROFILES).
+// variables (GHD_VERSION, COMPOSE_PROFILES, HTTP_BIND, DB_PORT).
 func TestComposeForwardedEnvVars(t *testing.T) {
 	// Read .env.example
 	envFile := "../../../docker/.env.example"
@@ -55,6 +55,8 @@ func TestComposeForwardedEnvVars(t *testing.T) {
 	composeOnly := map[string]bool{
 		"GHD_VERSION":      true,
 		"COMPOSE_PROFILES": true,
+		"HTTP_BIND":        true, // Used in ports:, not by the server
+		"DB_PORT":          true, // Used in ports:, not by the server
 		"DATABASE_URL":     true, // Fixed in compose
 		"HTTP_PORT":        true, // Fixed in compose
 		"ATTACHMENT_DIR":   true, // Fixed in compose
@@ -143,6 +145,21 @@ func TestComposeEnvDefaults(t *testing.T) {
 			"default value for %s does not contain expected %s; got %s",
 			tc.varName, tc.expectedValue, value.(string))
 	}
+}
+
+// TestComposePublishedPorts pins the two host ports: the defaults, and that the
+// database is on loopback whatever DB_PORT says.
+func TestComposePublishedPorts(t *testing.T) {
+	b, err := os.ReadFile("../../../docker/docker-compose.yml")
+	require.NoError(t, err)
+	var compose struct {
+		Services map[string]struct {
+			Ports []string `yaml:"ports"`
+		} `yaml:"services"`
+	}
+	require.NoError(t, yaml.Unmarshal(b, &compose))
+	require.Equal(t, []string{"${HTTP_BIND:-8080}:8080"}, compose.Services["app"].Ports)
+	require.Equal(t, []string{"127.0.0.1:${DB_PORT:-5432}:5432"}, compose.Services["db"].Ports)
 }
 
 // composeDefaultTag is the image tag Compose pulls when GHD_VERSION is unset.

@@ -629,7 +629,7 @@ func (s *Server) handleDeletePasskey(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case ends.OtherSessions:
-		if err := s.startSession(w, r, sd, res.Epoch); err != nil {
+		if err := s.reissueSession(w, r, sd, res.Epoch); err != nil {
 			handleError(w, err)
 			return
 		}
@@ -755,9 +755,10 @@ func (s *Server) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// backgroundWriteTimeout bounds a background write (a key's last use, a failed
-// sign-in's audit entry), so a hung database cannot hold a goroutine (or a
-// test's WaitBackgroundForTest) forever.
+// backgroundWriteTimeout bounds a write that does not end with its request (a
+// key's last use, a failed sign-in's audit entry, a new ticket's field values),
+// so a hung database cannot hold a goroutine (or a test's
+// WaitBackgroundForTest) forever.
 const backgroundWriteTimeout = 10 * time.Second
 
 // recordPasskeyUse notes a sign-in's last use of its key in the background. A

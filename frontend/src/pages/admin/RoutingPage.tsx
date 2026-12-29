@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { getSettings, updateSettings, listGroups, listAssignableStaff } from '@/api/admin'
 import { extractError } from '@/api/client'
 import { Layout } from '@/components/Layout'
+import { QueryError } from '@/components/QueryError'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Select } from '@/components/ui/select'
@@ -39,14 +40,29 @@ export function RoutingPage() {
     return <Layout><div className="flex justify-center py-12"><Spinner /></div></Layout>
   }
 
-  const stored = settings.data ?? {}
+  // No form until all three are read: built from a failed read it shows "None"
+  // and an empty list, and Save would erase the stored routing.
+  if (!settings.data || !groups.data || !staff.data) {
+    return (
+      <Layout>
+        <div className="max-w-2xl space-y-4">
+          <h1 className="text-2xl font-bold text-fg">Routing</h1>
+          <QueryError query={settings} what="settings" />
+          <QueryError query={groups} what="groups" />
+          <QueryError query={staff} what="staff" />
+        </div>
+      </Layout>
+    )
+  }
+
+  const stored = settings.data
   const storedGroup = typeof stored.auto_assign_group_id === 'string' ? stored.auto_assign_group_id : ''
   const storedUsers = Array.isArray(stored.auto_assign_user_ids)
     ? (stored.auto_assign_user_ids as unknown[]).filter((v): v is string => typeof v === 'string')
     : []
 
-  const groupList = groups.data ?? []
-  const everyone = staff.data ?? []
+  const groupList = groups.data
+  const everyone = staff.data
   const exists = new Set(everyone.map((p) => p.id))
 
   // A suspended person stays in the rotation on the server (they are skipped
@@ -79,7 +95,7 @@ export function RoutingPage() {
         </div>
 
         <ol className="list-decimal space-y-1 pl-5 text-sm text-fg-soft">
-          <li>A group whose scope covers the ticket&apos;s category (set on the Groups page).</li>
+          <li>A group whose scope covers the ticket&apos;s category (set on the Categories page).</li>
           <li>The catch-all group below.</li>
           <li>The round-robin list below, dealing tickets out in turn.</li>
           <li>Otherwise the ticket stays unassigned.</li>

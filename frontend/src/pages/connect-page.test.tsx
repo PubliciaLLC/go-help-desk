@@ -508,6 +508,17 @@ describe('Sign out', () => {
     expect(logout).toHaveBeenCalled()
     expect(sessionStorage.getItem(RETURN_TO_KEY)).toBe(`/connect?request=${HANDLE}`)
   })
+
+  it('stays, and says so, when the server does not confirm it', async () => {
+    const { logout } = await import('@/api/auth')
+    vi.mocked(logout).mockRejectedValueOnce(new Error('offline'))
+    await open(details())
+    await userEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Sign-out could not be confirmed, so you may still be signed in here. Try again.',
+    )
+    expect(assign).not.toHaveBeenCalled()
+  })
 })
 
 describe('Cancel', () => {

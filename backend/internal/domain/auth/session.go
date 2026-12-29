@@ -11,6 +11,9 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
+// SessionLifetime is how long a sign-in lasts.
+const SessionLifetime = 7 * 24 * time.Hour
+
 // SessionData is the payload stored in the signed session cookie.
 // MFAPassed is false until the user completes the TOTP challenge; requests
 // to MFA-protected routes are rejected until it is true.
@@ -107,6 +110,13 @@ type SessionData struct {
 	// session store keeps equal to this). Set by the server's session writers
 	// only; nothing else assigns it.
 	Epoch int64
+
+	// EndsAt is when this session ends whatever is done with it: SessionLifetime
+	// after the sign-in that made it. Every re-mint carries it (a proof renewed, a
+	// factor or password changed, the epoch moved), so only a new sign-in starts
+	// a new lifetime. Zero before anybody has signed in. Set by the server's
+	// session writers only.
+	EndsAt time.Time
 
 	// ReauthRequested is set on the pre-login session when an SSO sign-in was
 	// started as a re-authentication (GET /auth/oidc/login?reauth=1). The

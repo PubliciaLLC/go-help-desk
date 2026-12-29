@@ -75,7 +75,7 @@ The counts are of the files in the tree at the verified commit (counted by scrip
 ### The database
 
 6. PostgreSQL is the only database and holds all durable state. The schema is migrated at every start from SQL files embedded in the binary, before the connection pool opens (`database.MigrateReport`, then `database.New` with application name `go-help-desk`, which pings the server). A build that finds a schema version higher than its own highest up migration refuses to start and changes nothing. (src: backend/internal/database/migrate.go#MigrateReport) (src: backend/internal/database/db.go#New) (spec: DESIGN.md, section "Tech Stack") (test: backend/internal/database/migrate_older_source_test.go#TestMigrate_OlderSourceRefusesNewerSchema)
-7. The compose file pins `postgres:17-alpine` for the `db` service and publishes its port on the loopback interface only (`127.0.0.1:5432`). (src: docker/docker-compose.yml:9) (src: docker/docker-compose.yml:22)
+7. The compose file pins `postgres:17-alpine` for the `db` service and publishes its port on the loopback interface only (`127.0.0.1`, port `${DB_PORT:-5432}`). (src: docker/docker-compose.yml:9) (src: docker/docker-compose.yml:22)
 
 ### Rules every inbound surface shares
 
@@ -105,7 +105,7 @@ The counts are of the files in the tree at the verified commit (counted by scrip
 
 ### The compose stack
 
-25. The compose file has four services and two bridge networks. `db` is on `backend`; `clamav` (profile `antivirus`, so it starts only when that profile is enabled; image `clamav/clamav:stable` on `linux/amd64`) is on `antivirus` only; `attachments-init` (no network, runs once as root to make `./data/attachments` owned by 100:101) must finish before `app`; `app` publishes `8080:8080` and is on both networks. ClamAV therefore cannot reach the database. See [[docker-and-compose]]. (src: docker/docker-compose.yml:1) (src: docker/docker-compose.yml:39) (src: docker/docker-compose.yml:47) (src: docker/docker-compose.yml:58) (src: docker/docker-compose.yml:100) (src: docker/docker-compose.yml:134) (src: docker/docker-compose.yml:136) (src: docker/docker-compose.yml:191)
+25. The compose file has four services and two bridge networks. `db` is on `backend`; `clamav` (profile `antivirus`, so it starts only when that profile is enabled; image `clamav/clamav:stable` on `linux/amd64`) is on `antivirus` only; `attachments-init` (no network, runs once as root to make `./data/attachments` owned by 100:101) must finish before `app`; `app` publishes `${HTTP_BIND:-8080}:8080` and is on both networks. ClamAV therefore cannot reach the database. See [[docker-and-compose]]. (src: docker/docker-compose.yml:1) (src: docker/docker-compose.yml:39) (src: docker/docker-compose.yml:47) (src: docker/docker-compose.yml:58) (src: docker/docker-compose.yml:100) (src: docker/docker-compose.yml:134) (src: docker/docker-compose.yml:136) (src: docker/docker-compose.yml:191)
 
 ## Edge cases
 

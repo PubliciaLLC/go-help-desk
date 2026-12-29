@@ -19,6 +19,7 @@ import { forgetCCLink, keepCCLink, peekCCLink } from '@/lib/ccLink'
 import { openMfaCleanup } from '@/lib/mfaCleanup'
 import { rememberReturnTo } from '@/lib/returnTo'
 import { AttachmentUpload, type UploadState } from '@/components/AttachmentUpload'
+import { uploadKey } from '@/lib/uploadKey'
 import { Button } from '@/components/ui/button'
 import { TextLimit } from '@/components/TextLimit'
 import { isOverLimit } from '@/lib/textLimit'
@@ -105,10 +106,6 @@ export function GuestTicketViewPage() {
   const [attached, setAttached] = useState<string[]>([])
   const [uploadErrors, setUploadErrors] = useState<string[]>([])
 
-  // Position plus name: two files may share a name, and a state keyed by name
-  // alone would show one row's progress on both.
-  const stateKey = (f: File, i: number) => `${i}:${f.name}`
-
   // Each chosen file is sent as soon as it is chosen, one after another. There
   // is no draft to submit: a guest attachment belongs to the ticket, not to a
   // reply. The server's reason is shown for a refusal, never the file's content.
@@ -116,9 +113,9 @@ export function GuestTicketViewPage() {
     if (files.length === 0) return
     setUploading(files)
     setUploadErrors([])
-    setUploadStates(Object.fromEntries(files.map((f, i) => [stateKey(f, i), { status: 'pending' as const }])))
+    setUploadStates(Object.fromEntries(files.map((f, i) => [uploadKey(f, i), { status: 'pending' as const }])))
     for (const [i, f] of files.entries()) {
-      setUploadStates((s) => ({ ...s, [stateKey(f, i)]: { status: 'uploading' } }))
+      setUploadStates((s) => ({ ...s, [uploadKey(f, i)]: { status: 'uploading' } }))
       try {
         await uploadGuestAttachment(token, f)
         setAttached((a) => [...a, f.name])
@@ -407,8 +404,8 @@ export function GuestTicketViewPage() {
                 files={uploading}
                 onChange={(next) => sendFiles(next.slice(uploading.length))}
                 uploadStates={uploadStates}
-                stateKey={stateKey}
                 maxBytes={site!.guest_attachment_max_bytes}
+                allowedTypes={site!.attachment_allowed_types}
               />
               )}
               {attached.length > 0 && (

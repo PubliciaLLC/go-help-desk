@@ -245,7 +245,7 @@ Copy links
 
 61. A copy's link is a guest access token with `cc_id` set. Only its SHA-256 is stored. The raw value exists only in the mail, and it expires 30 days after issue (`GuestTokenTTL`). (src: backend/internal/domain/ticket/guesttoken.go#Service.IssueCCLink) (src: backend/internal/domain/ticket/guesttoken.go#GuestTokenTTL) (test: backend/internal/domain/ticket/guesttoken_test.go#TestGuestToken_IsStoredHashedNotRaw)
 62. A link is issued only for a row that is still email-only, under the row's lock. A row that is linked gets no token. (src: backend/internal/domain/ticket/guesttoken.go#Service.IssueCCLink) (test: backend/internal/domain/ticket/guesttoken_test.go#TestIssueCCLink_ALinkedRowGetsNoToken)
-63. Issuing on an open ticket deletes that copy's earlier tokens and creates one new token. Issuing on a Closed ticket adds a read-only token beside the existing ones. The guest's tokens are never touched. (src: backend/internal/domain/ticket/guesttoken.go#Service.IssueCCLink) (test: backend/internal/domain/ticket/guesttoken_test.go#TestIssueCCLink_RotatesOnlyThatCC) (test: backend/internal/domain/ticket/guesttoken_test.go#TestIssueCCLink_ClosedTicketAddsBesideTheOthers)
+63. Issuing on an open ticket deletes that copy's tokens made before the mail was queued and creates one new token. Issuing on a Closed ticket adds a read-only token beside the existing ones. The guest's tokens are never touched. (src: backend/internal/domain/ticket/guesttoken.go#Service.IssueCCLink) (test: backend/internal/domain/ticket/guesttoken_test.go#TestIssueCCLink_RotatesOnlyThatCC) (test: backend/internal/domain/ticket/guesttoken_test.go#TestIssueCCLink_ClosedTicketAddsBesideTheOthers)
 64. A copy's resend request (`POST /guest/resend` with the tracking number and the address of an email-only copy) sends that copy its own link. The request answers `202` whether or not anything matched. It first spends the per-client unit `guest-resend:<client prefix>` on the login limiter, which the guest's resends share, and a `429` from that unit is not a `202`. The send is budgeted once per copy row in five minutes, under `guest-resend:<ticket id>:<copy id>`, so the guest's budget is not spent. Off answers `404`. (src: backend/internal/server/handler_guest.go#Server.handleGuestResend) (src: backend/internal/server/handler_guest.go#Server.prepareCCResend) (src: backend/internal/domain/ticket/guesttoken.go#Service.CCLinkTargetFor) (test: backend/internal/server/handler_guest_cc_link_test.go#TestGuestResend_ACopysBudgetIsOnePerRowPerFiveMinutes)
 65. A copy's link never follows up and never adds a copy. (src: backend/internal/server/handler_guest.go#Server.handleGuestFollowUp) (src: backend/internal/server/handler_guest.go#Server.handleGuestAddCC) (test: backend/internal/server/handler_guest_cc_link_test.go#TestCCLink_FollowUpIs404)
 66. A copy's link lists only its own row, with `self: true`. (src: backend/internal/server/handler_guest.go#Server.handleGuestListCCs) (test: backend/internal/server/handler_ccs_routes_test.go#TestGuestCCs_CCLinkSeesItselfAndChangesNothingElse)
@@ -326,8 +326,7 @@ Copies at creation
 10. An address proved by an account whose role is staff converts nothing. (test: backend/internal/domain/ticket/cc_convert_test.go#TestConvert_OnlyUserRole)
 11. A copy's link on a guest's ticket in Copy recipients only answers the generic `404`. (test: backend/internal/server/handler_guest_cc_link_test.go#TestCCLink_OnGuestTicketNeedsSubmission)
 12. A copy's upload through a read-only row is refused, and nothing is stored. (test: backend/internal/server/handler_attachments_cc_test.go#TestUploadAttachment_ReadOnlyCopyIs403AndStoresNothing)
-13. A guest's create that names copies is refused with `ErrForbidden`, because a guest has no account to charge the copy budgets to. The public form has no copy field. (src: backend/internal/domain/ticket/service.go#Service.create)
-    > [!question] No test pins this. The refusal is in `Service.create`, and the public route has no copy field; the signed-in create route is pinned by `TestCreateTicket_CopiesAreTheRequestersAndOffIs403` only for requesters.
+13. A guest's create that names copies is refused with `ErrForbidden`, because a guest has no account to charge the copy budgets to. The public form has no copy field. (src: backend/internal/domain/ticket/service.go#Service.create) `TestCreate_AGuestMayNotNameCopies`, in `backend/internal/domain/ticket/cc_create_test.go`, pins the refusal in the service.
 14. A staff member copied outside their scope gets the copy's view of the ticket, and a staff-only action answers `403`. (test: backend/internal/server/ticket_cc_access_test.go#TestCCPersona_StaffCopyGetsTheCopyViewAndNoPower)
 
 ## Flows
@@ -592,10 +591,6 @@ Under a rule:
 - Rule 47: which template a linked copy gets for a reply that reopens.
 - Rule 69: the links of a converted row when the account already copies the ticket.
 - Rule 74: whether a copy's reply counts for `awaiting_reply`.
-
-Under an edge case:
-
-- Edge case 13: no test pins the refusal of a guest's create that names copies. This is a test gap, not a difference from DESIGN.
 
 Under Open questions, numbered in the order they appear there:
 

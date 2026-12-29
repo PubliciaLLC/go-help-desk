@@ -84,8 +84,9 @@ func (s *Store) Enqueue(ctx context.Context, id uuid.UUID, channel string, event
 	return nil
 }
 
-func (s *Store) Claim(ctx context.Context, limit int, lease time.Duration) ([]notification.OutboxRow, error) {
+func (s *Store) Claim(ctx context.Context, channel string, limit int, lease time.Duration) ([]notification.OutboxRow, error) {
 	rows, err := s.q.ClaimNotifications(ctx, dbgen.ClaimNotificationsParams{
+		Channel:      channel,
 		LeaseSeconds: int32(lease / time.Second),
 		PageLimit:    int32(limit),
 	})
@@ -94,7 +95,7 @@ func (s *Store) Claim(ctx context.Context, limit int, lease time.Duration) ([]no
 	}
 	out := make([]notification.OutboxRow, len(rows))
 	for i, r := range rows {
-		out[i] = notification.OutboxRow{ID: r.ID, Channel: r.Channel, Event: r.Event, Attempts: int(r.Attempts)}
+		out[i] = notification.OutboxRow{ID: r.ID, Channel: r.Channel, Event: r.Event, Attempts: int(r.Attempts), QueuedAt: r.CreatedAt}
 	}
 	return out, nil
 }

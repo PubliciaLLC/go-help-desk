@@ -181,8 +181,10 @@ func (s *Store) Update(ctx context.Context, t ticket.Ticket) error {
 
 // searchPattern builds the ILIKE pattern for a user-supplied search term.
 // Tracking-number prefixes (e.g. "GHD-" or "GHD-2025-000") use a suffix
-// wildcard only; everything else is wrapped in %…% for substring matching.
+// wildcard only; everything else is wrapped in %…% for substring matching. What
+// was typed matches literally: a "_" is not "any character".
 func searchPattern(q string) string {
+	q = likeEscaper.Replace(q)
 	upper := strings.ToUpper(strings.TrimSpace(q))
 	if len(upper) > 0 && upper[0] >= 'A' && upper[0] <= 'Z' && strings.Contains(upper, "-") {
 		return upper + "%"
@@ -1334,8 +1336,11 @@ func (s *Store) TouchGuestToken(ctx context.Context, hash string) error {
 	return nil
 }
 
-func (s *Store) DeleteGuestTokensForTicket(ctx context.Context, ticketID uuid.UUID) error {
-	if err := s.q.DeleteGuestAccessTokensForTicket(ctx, ticketID); err != nil {
+func (s *Store) DeleteGuestTokensForTicket(ctx context.Context, ticketID uuid.UUID, before time.Time) error {
+	err := s.q.DeleteGuestAccessTokensForTicket(ctx, dbgen.DeleteGuestAccessTokensForTicketParams{
+		TicketID: ticketID, Before: sql.NullTime{Time: before, Valid: !before.IsZero()},
+	})
+	if err != nil {
 		return fmt.Errorf("deleting guest access tokens: %w", err)
 	}
 	return nil

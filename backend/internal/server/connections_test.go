@@ -20,6 +20,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/config"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
 	"github.com/publiciallc/go-help-desk/backend/internal/ratelimit"
 )
@@ -238,7 +239,7 @@ func (m mapSettings) Get(_ context.Context, key string) ([]byte, error) {
 	return v, nil
 }
 func (m mapSettings) Set(_ context.Context, key string, v []byte) error { m[key] = v; return nil }
-func (m mapSettings) SetMany(_ context.Context, values map[string][]byte) error {
+func (m mapSettings) SetMany(_ context.Context, values map[string][]byte, _ *audit.Entry) error {
 	maps.Copy(m, values)
 	return nil
 }

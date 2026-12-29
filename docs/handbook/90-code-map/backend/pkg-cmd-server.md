@@ -76,7 +76,7 @@ This package is the `main` package of the one binary. It loads the configuration
 2. Load the config (`config.Load`); a bad value stops the start here.
 3. Set the JSON logger at the configured level (an invalid `LOG_LEVEL` falls back to info), log the `APP_ENV` notice if the variable is present, check `ATTACHMENT_DIR` is writable (a failure is a warning: uploads are refused until it is fixed), and log the names of any example secrets at ERROR.
 4. Derive the at-rest key from `SESSION_SECRET` (`secretsKey`). Since #736 this is before the database is touched: a secret too short for the key stops the start with the schema as it was (test: backend/cmd/server/secrets_key_test.go#TestRun_ShortSessionSecretRefusesBeforeMigrating).
-5. Run the migrations (`database.MigrateReport`) and log what moved.
+5. Run the migrations (`database.MigrateNotify`), log before they start and log what moved.
 6. Open the pool as `go-help-desk` and the `*sql.DB` over it.
 7. Check the secrets at rest (`atreststore.Open`): write the key check on a first run; stop when a stored value is sealed under another key, or when the check row names this key and its canary does not open; re-key the check row, with a warning, when it names another key and no stored value is sealed under that key; seal any plaintext secrets; and warn, without stopping, about values sealed under this key that do not open (they read as unset). The key id, the count sealed and the unreadable locations are logged. This is before any store is built.
 8. Resolve the JWT signing key (`resolveJWTSecret`): an example value is discarded with a warning; a value of 32 bytes or more wins; otherwise a key is generated and stored in the database.
@@ -101,7 +101,7 @@ All but the last share `sweepCtx`: the signal context, made cancellable and stam
 | 7 | Rate-limit counter sweep | 5 minutes | `rateLimitStore.DeleteExpired` removes counters whose window has ended | `sweepCtx` ends |
 | 8 | `runConnectionCleanup` | 10 minutes | Removes expired MCP connection rows: requests, tokens, connections and clients | `sweepCtx` ends |
 | 9 | `runAuditRetention` | first after 2 minutes, then 24 hours | Deletes audit entries older than the configured retention | `sweepCtx` ends |
-| 10 | Shutdown | n/a | Waits for the signal, then calls `httpSrv.Shutdown` with a 15-second limit | `Shutdown` returns |
+| 10 | Shutdown | n/a | Waits for the signal, then calls `stopServing`: `Shutdown`, then `Close` if it timed out, then a wait for the outbox worker, all within 15 seconds | `stopServing` returns |
 
 (src: backend/cmd/server/main.go#run) (src: backend/internal/server/server.go#Server.RefreshSSO) (src: backend/internal/server/server.go#Server.RefreshOIDC) (src: backend/cmd/server/auditretention.go#runAuditRetention) (src: backend/cmd/server/main.go#runConnectionCleanup) (src: backend/internal/server/notify/outbox.go#Worker.Run) (src: backend/internal/updatecheck/updatecheck.go#Checker.Run)
 

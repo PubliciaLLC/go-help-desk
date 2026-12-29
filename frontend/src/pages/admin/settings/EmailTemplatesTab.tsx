@@ -230,16 +230,20 @@ function EditorForm({ detail }: { detail: EmailTemplateDetail }) {
   const dirty = subject !== detail.subject || body !== detail.body || html !== (detail.html ?? '')
 
   // The check: the draft goes to the server 400 ms after the last change. An
-  // answer that arrives for an older draft is stored but never matches the
-  // current one, so it cannot unlock Save.
+  // answer that arrives for an older draft is dropped: stored, it would replace
+  // the current draft's check and lock Save until the next edit.
   useEffect(() => {
     const draft = draftKey
+    let current = true
     const timer = setTimeout(() => {
       previewEmailTemplate(detail.name, draftOf(subject, body, html))
-        .then((result) => setCheck({ draft, result, failure: '' }))
-        .catch((err) => setCheck({ draft, result: null, failure: extractError(err) }))
+        .then((result) => { if (current) setCheck({ draft, result, failure: '' }) })
+        .catch((err) => { if (current) setCheck({ draft, result: null, failure: extractError(err) }) })
     }, CHECK_DELAY_MS)
-    return () => clearTimeout(timer)
+    return () => {
+      current = false
+      clearTimeout(timer)
+    }
     // subject, body and html are inside draftKey.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftKey, detail.name])

@@ -10,6 +10,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database/adminstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 )
 
 // A settings change is one SetMany: all keys or none (the atomicity itself is
@@ -25,7 +26,9 @@ func (noSingleSet) Set(context.Context, string, []byte) error { return errSettin
 // noSetMany fails the many-key write.
 type noSetMany struct{ *adminstore.Store }
 
-func (noSetMany) SetMany(context.Context, map[string][]byte) error { return errSettingsFault }
+func (noSetMany) SetMany(context.Context, map[string][]byte, *audit.Entry) error {
+	return errSettingsFault
+}
 
 func TestSettingsSaves_UseOneWrite(t *testing.T) {
 	idp := newFakeSAMLIdP(t)

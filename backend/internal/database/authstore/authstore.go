@@ -576,7 +576,7 @@ type WebhookConfig struct {
 	Secret string    `json:"-"`
 	// SecretUnreadable is set when the stored secret is sealed and does not open
 	// under this store's key. Secret is then "" and the hook is Paused.
-	SecretUnreadable bool      `json:"-"`
+	SecretUnreadable bool      `json:"secret_unreadable,omitempty"`
 	Enabled          bool      `json:"enabled"`
 	CreatedAt        time.Time `json:"created_at"`
 

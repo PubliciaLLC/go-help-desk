@@ -246,7 +246,7 @@ describe('deleting an entry that is in use', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Delete category' }))
 
     expect(await within(dialog).findByText(/category is in use/)).toBeTruthy()
-    expect(within(dialog).getByText(/archive it instead/i)).toBeTruthy()
+    expect(within(dialog).getByText(/Archive it instead to keep the tickets/)).toBeTruthy()
   })
 
   it('suggests archiving a type and an item too', async () => {
@@ -260,7 +260,7 @@ describe('deleting an entry that is in use', () => {
       await userEvent.click(within(await rowOf(name)).getByRole('button', { name: `Delete ${kind}` }))
       const dialog = await screen.findByRole('dialog')
       await userEvent.click(within(dialog).getByRole('button', { name: `Delete ${kind}` }))
-      expect(await within(dialog).findByText(/archive it instead/i)).toBeTruthy()
+      expect(await within(dialog).findByText(/Archive it instead to keep the tickets/)).toBeTruthy()
       await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     }
@@ -276,6 +276,6 @@ describe('deleting an entry that is in use', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Delete category' }))
 
     expect(await within(dialog).findByText('database unavailable')).toBeTruthy()
-    expect(within(dialog).queryByText(/archive it instead/i)).toBeNull()
+    expect(within(dialog).queryByText(/Archive it instead to keep the tickets/)).toBeNull()
   })
 })

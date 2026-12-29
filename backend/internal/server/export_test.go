@@ -130,9 +130,8 @@ func (s *Server) FailCategoryListForTest(real category.Store) {
 
 // failingReadAfterFirst lets the first read of a type and of an item through and
 // fails every later one as an outage would: the follow-up looks at the closed
-// ticket's classification once to decide what to carry (and treats a failure of
-// that look as "carry less"), and asks again, as the requester's creation rule.
-// Only the second look is a fault that must not become a refusal.
+// ticket's classification once to decide what to carry, and asks again, as the
+// requester's creation rule.
 type failingReadAfterFirst struct {
 	category.Store
 	types, items *int

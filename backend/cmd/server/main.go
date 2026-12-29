@@ -192,6 +192,30 @@ func schedulerContext(ctx context.Context) (context.Context, context.CancelFunc)
 // past the reopen window flip to Closed on each tick.
 const autoCloseBatch = 500
 
+// autoCloseTick closes one page of Resolved tickets past the reopen window. The
+// window is read here, every tick, never cached: it is "as configured at the
+// time the sweep runs". When it cannot be read nothing is closed, because Closed
+// is terminal and a guess could close tickets still inside the window.
+func autoCloseTick(
+	ctx context.Context,
+	log *slog.Logger,
+	window func(ctx context.Context) (int, error),
+	autoClose func(ctx context.Context, reopenWindowDays, limit int) (int, error),
+) {
+	days, err := window(ctx)
+	if err != nil {
+		log.WarnContext(ctx, "reading the reopen window failed; skipping this auto-close tick", "error", err)
+		return
+	}
+	n, err := autoClose(ctx, days, autoCloseBatch)
+	if err != nil {
+		log.WarnContext(ctx, "auto-closing resolved tickets failed", "closed", n, "error", err)
+	}
+	if n > 0 {
+		log.InfoContext(ctx, "auto-closed resolved tickets", "count", n, "reopen_window_days", days)
+	}
+}
+
 // secretsKey derives the at-rest key from SESSION_SECRET. It touches no
 // database, so run calls it before the migrations: a secret too short for the
 // key stops the start with the schema untouched.
@@ -257,7 +281,10 @@ func run(ctx context.Context) error {
 
 	// ── Database ─────────────────────────────────────────────────────────────
 	// Run migrations before opening the pool so the schema is always current.
-	migrated, err := database.MigrateReport(ctx, database.MigrateURL(cfg.DatabaseURL))
+	migrated, err := database.MigrateNotify(ctx, database.MigrateURL(cfg.DatabaseURL), func(m database.Migration) {
+		slog.Info(fmt.Sprintf("migrating the database from %d to %d; this can take minutes, do not stop the server", m.From, m.To),
+			"from", m.From, "to", m.To)
+	})
 	if err != nil {
 		return fmt.Errorf("running migrations: %w", err)
 	}
@@ -514,7 +541,7 @@ func run(ctx context.Context) error {
 	// timeout: refreshing it would mean re-saving on every request.
 	sessionStore := sessionstore.New(q, sessionHashKey, sessionBlockKey, &sessions.Options{
 		Path:     "/",
-		MaxAge:   86400 * 7,
+		MaxAge:   int(auth.SessionLifetime.Seconds()),
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   auth.SecureCookies(cfg.BaseURL),
@@ -627,7 +654,11 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("wiring the notification outbox: %w", err)
 	}
 	outboxWorker = notify.NewWorker(outboxStore, outboxSenders, slog.Default())
-	go outboxWorker.Run(sweepCtx)
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		outboxWorker.Run(sweepCtx)
+	}()
 	// The opt-in weekly release check (#170). Does nothing, and makes no
 	// request, unless an administrator turned update_check_enabled on.
 	go updatecheck.New(adminSvc, slog.Default()).Run(sweepCtx)
@@ -737,16 +768,7 @@ func run(ctx context.Context) error {
 			case <-sweepCtx.Done():
 				return
 			case <-t.C:
-				// Read per tick, never cached: the window is "as configured at
-				// the time the sweep runs".
-				days := adminSvc.ReopenWindowDays(sweepCtx)
-				n, err := ticketSvc.AutoClose(sweepCtx, days, autoCloseBatch)
-				if err != nil {
-					slog.WarnContext(sweepCtx, "auto-closing resolved tickets failed", "closed", n, "error", err)
-				}
-				if n > 0 {
-					slog.InfoContext(sweepCtx, "auto-closed resolved tickets", "count", n, "reopen_window_days", days)
-				}
+				autoCloseTick(sweepCtx, slog.Default(), adminSvc.ReopenWindowDays, ticketSvc.AutoClose)
 			}
 		}
 	}()
@@ -804,7 +826,7 @@ func run(ctx context.Context) error {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		shutdownDone <- door.srv.Shutdown(shutdownCtx)
+		shutdownDone <- stopServing(shutdownCtx, door.srv, workerDone)
 	}()
 
 	// The origin guard locks out an install whose BASE_URL is not the address
@@ -818,6 +840,31 @@ func run(ctx context.Context) error {
 	}
 
 	return <-shutdownDone
+}
+
+// stopServing lets requests and the notification in progress finish, for as long
+// as ctx allows. A row the worker had claimed and not settled would otherwise
+// wait out its ten-minute lease and might be sent twice.
+func stopServing(ctx context.Context, srv *http.Server, workerDone <-chan struct{}) error {
+	err := srv.Shutdown(ctx)
+	if errors.Is(err, context.DeadlineExceeded) {
+		// An open /mcp/sse stream lasts as long as its client, so Shutdown never
+		// sees it finish. Closing it is an ordinary stop, not a failure.
+		slog.Info("closing the connections still open at shutdown")
+		err = srv.Close()
+	}
+	select {
+	case <-workerDone:
+	case <-ctx.Done():
+		// An open stream uses up ctx, leaving both cases ready, and select
+		// would pick either: look again before saying the worker is still busy.
+		select {
+		case <-workerDone:
+		default:
+			slog.Warn("stopped with a notification still being sent; it is retried after its lease")
+		}
+	}
+	return err
 }
 
 // emitOriginLine says at startup which origin browser requests are accepted

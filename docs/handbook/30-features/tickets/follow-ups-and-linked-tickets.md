@@ -32,7 +32,6 @@ openapi_tags:
 aliases: [follow-up, linked tickets, ticket links, parent child, duplicate of]
 ---
 
-
 # Follow-ups and linked tickets
 
 A **follow-up** is the way forward from a Closed ticket: a new ticket, opened from the closed
@@ -90,7 +89,7 @@ The `ticket_links` table, with its unique key and its foreign keys, is described
 4. A staff follow-up copies the subject, description, description format, category, type, item and priority of the closed ticket, and the requester (the reporting user, or the guest's address, name and phone). It does not copy the assignee, replies, attachments, tags, status history or SLA state. The new ticket starts in New. It is routed on the original's category and type: `Server.CreateFollowUp` passes the routing candidates for them, and the first assignable one is assigned inside the create transaction (rule 5 describes the same routing for a requester). (src: backend/internal/domain/ticket/service.go#Service.CreateFollowUp) (test: backend/internal/domain/ticket/followup_test.go#TestCreateFollowUp_CopiesTheDetailsAndLinksBack) (test: backend/internal/server/handler_closed_readonly_test.go#TestFollowUp_StaffAndAdminOpenALinkedTicketFromAClosedOne)
 5. A requester (an account holder, or a guest through a link) gets a follow-up that holds what a requester may set on a normal create: subject, description, format, category, who they are, and the type and item only as rule 6 keeps them. The priority is `medium`, whatever the closed ticket had. The original's assignee, tags and SLA state are not copied. The follow-up is routed as a new ticket is: `Server.CreateFollowUp` passes the routing candidates for the category and the kept type, and the first assignable candidate is assigned inside the create transaction. That writes an audit entry `assigned` with no person behind it and raises `ticket.assigned` on the new ticket's event. After the commit, `AttachPolicy` runs on the new ticket and a failure is discarded; whether it starts an SLA record is the SLA policy's answer for its priority and category. (src: backend/internal/domain/ticket/service.go#Service.CreateRequesterFollowUpKeeping) (src: backend/internal/server/doors.go#Server.CreateFollowUp) (src: backend/internal/server/handler_guest.go#Server.handleGuestFollowUp) (test: backend/internal/domain/ticket/followup_requester_test.go#TestRequesterFollowUp_AnAccountHolderCopiesOnlyWhatTheyMaySet) (test: backend/internal/server/handler_cti_choice_followup_test.go#TestCTIChoice_GuestFollowUpKeepsWhatIsShownAndRoutesOnTheType)
 6. A requester keeps the closed ticket's type only where the requester's form shows types, and the item only where it shows items. The levels are decided by the caller and passed as `keep`. An account holder keeps types from the viewer's levels, and a guest keeps them only while guests are shown types. (src: backend/internal/domain/ticket/service.go#Service.CreateRequesterFollowUpKeeping) (src: backend/internal/server/handler_tickets.go#Server.followUpKeep) (test: backend/internal/domain/ticket/followup_keeping_test.go#TestCreateRequesterFollowUpKeeping_CarriesTheLevelsItIsGiven)
-7. `followUpKeep` drops a level the original holds when that level is no longer active. An archived type drops the type and the item beneath it. An archived item drops only the item. No test pins the archived type or item case. (src: backend/internal/server/handler_tickets.go#Server.followUpKeep)
+7. `followUpKeep` drops a level the original holds when that level is no longer active. An archived type drops the type and the item beneath it. An archived item drops only the item. A lookup that fails is a 500, and nothing is filed. (test: backend/internal/server/handler_cti_choice_followup_test.go#TestCTIChoice_RequesterFollowUpKeepsTheChoice) (test: backend/internal/server/handler_cti_choice_followup_test.go#TestCTIChoice_GuestFollowUpKeepsWhatIsShownAndRoutesOnTheType) (src: backend/internal/server/handler_tickets.go#Server.followUpKeep)
 8. A requester's follow-up checks that the category is active, and the type and item too when they are kept. A guest's follow-up and an account holder's follow-up both use this check, and a refusal from it is a 400 with the reason. (src: backend/internal/server/handler_tickets.go#Server.requesterClassificationOpen) (test: backend/internal/server/handler_follow_up_requester_test.go#TestGuestFollowUp_AnArchivedCategoryIsA400WithTheReason)
 9. A requester may follow up only a ticket they reported. Someone else's closed ticket is refused with `ErrForbidden`. A ticket the requester cannot see is answered 404 before the follow-up is checked. (src: backend/internal/domain/ticket/service.go#Service.CreateRequesterFollowUpKeeping) (src: backend/internal/server/doors.go#Server.CreateFollowUp) (test: backend/internal/domain/ticket/followup_requester_test.go#TestRequesterFollowUp_Refusals) (test: backend/internal/server/handler_follow_up_requester_test.go#TestRequesterFollowUp_AnAccountHolderRefusals)
 10. A guest may follow up only the ticket their link names, and only while that ticket is Closed. The guest route resolves the link with the read lookup, so a Closed ticket resolves, and then requires Closed itself. (src: backend/internal/server/handler_guest.go#Server.handleGuestFollowUp) (test: backend/internal/server/handler_follow_up_requester_test.go#TestGuestFollowUp_ACloseTicketsLinkOpensANewGuestTicket)
@@ -180,7 +179,7 @@ sequenceDiagram
     S->>DB: assign first assignable candidate, audit assigned (no person)
     S->>DB: insert link parent_child, follow_up true
     S->>DB: COMMIT
-    S->>S: AttachPolicy (failure discarded), carry custom field values (detached context)
+    S->>S: AttachPolicy (detached, failure discarded), carry custom field values (detached context)
     S-->>R: 201 new ticket
 ```
 
@@ -280,5 +279,4 @@ does not change follow-up (rule 25).
 
 > [!question] Adding and removing links writes no audit entry. The change is in the event stream only. Is that intended, given that status and assignment changes are audited? (src: backend/internal/domain/ticket/service.go#Service.AddLink)
 
-> [!question] The rule that an archived type or item is dropped from a follow-up (rule 7) has no test. Should a test pin the type and the item cases? (src: backend/internal/server/handler_tickets.go#Server.followUpKeep)
 </content>

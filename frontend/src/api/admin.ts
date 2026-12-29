@@ -37,9 +37,11 @@ export interface SiteConfig {
   guests_show_types?: boolean
   guests_show_items?: boolean
   guest_attachment_max_bytes?: number
+  // The extensions the instance accepts, present with the size.
+  attachment_allowed_types?: string[]
   // The most files guests may attach to one ticket (#445), present with the size.
   guest_attachment_max_per_ticket?: number
-  // Uploads one guest link may make per hour (#445), present with the size.
+  // Uploads the guests of one ticket may make per hour (#445), present with the size.
   guest_attachment_uploads_per_hour?: number
   // Copy recipients (WP-23): whether a signed-in person may copy others on a
   // ticket, and the most addresses one ticket may hold. Absent reads as off.
@@ -423,8 +425,9 @@ export async function saveOIDCConfig(input: {
   issuer_url: string
   client_id: string
   client_secret: string
-}): Promise<void> {
-  await api.put('/admin/oidc', input)
+}): Promise<{ warning?: string }> {
+  const res = await api.put<{ warning?: string }>('/admin/oidc', input)
+  return res.data ?? {}
 }
 
 // ── Logo ─────────────────────────────────────────────────────────────────────

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Go Help Desk API
-  version: 1.3.0
+  version: 1.3.0-beta.2
   summary: REST API of Go Help Desk, served under /api/v1 beside the SPA.
   description: |
     Every endpoint under /api/v1, written by hand and checked in the project's
@@ -307,6 +307,9 @@ paths:
         proof is more than 15 minutes old, or that has none, is refused with 403
         reauth_required before anything is read or changed. POST /me/reauth, or signing in
         again, gives it a new one.
+
+        A change to a security setting is recorded in the audit log by setting name only,
+        never its value (`security_settings_changed`).
       tags: ['Admin: Single sign-on']
       x-ghd-handler: handleSaveOIDCConfig
       security:
@@ -519,6 +522,9 @@ paths:
         proof is more than 15 minutes old, or that has none, is refused with 403
         reauth_required before anything is read or changed. POST /me/reauth, or signing in
         again, gives it a new one.
+
+        A change to a security setting is recorded in the audit log by setting name only,
+        never its value (`security_settings_changed`).
       tags: ['Admin: Single sign-on']
       x-ghd-handler: handleSaveSAMLConfig
       security:
@@ -1664,7 +1670,8 @@ paths:
         Starts registration for an email address and, when the address is new,
         queues a verification email. The answer is the same whether or not the
         address already has an account, so this cannot be used to find out who has
-        one. Refused with 403 signup_disabled when self-service signup is off, and
+        one. Refused with 403 signup_disabled when self-service signup is off or
+        saml_enabled is on, and
         with 422 domain_not_allowed when the address's domain is not permitted, or
         when no domains are listed and open registration is off. Each client
         address has a per-minute budget, and a refused attempt answers 429. An
@@ -1705,7 +1712,7 @@ paths:
         '400':
           $ref: '#/components/responses/BadRequest'
         '403':
-          description: Self-service signup is disabled (signup_disabled). Sent as application/json.
+          description: Self-service signup is off, or saml_enabled is on (signup_disabled). Sent as application/json.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -1739,7 +1746,7 @@ paths:
                 properties:
                   enabled:
                     type: boolean
-                    description: Self-service signup is switched on.
+                    description: Self-service signup is switched on and saml_enabled is off.
                   open_registration:
                     type: boolean
                     description: >-
@@ -1769,7 +1776,8 @@ paths:
         has gained an account since the link was sent is refused with 422
         token_invalid, the same answer POST /auth/verify-email gives (before
         1.3.0 this answered 200). A fault while checking the address is a 500, not
-        a 422. Public. The token is 64 hexadecimal characters (a link mailed since 1.3.0, stored only as a hash) or a UUID (a link mailed before, honoured for its 24 hours); anything else is refused 422 token_invalid without a lookup. Rate limited per client address like the other anonymous routes: 429 rate_limited with Retry-After.
+        a 422. While saml_enabled is on it answers 403 signup_disabled and the
+        link is kept. Public. The token is 64 hexadecimal characters (a link mailed since 1.3.0, stored only as a hash) or a UUID (a link mailed before, honoured for its 24 hours); anything else is refused 422 token_invalid without a lookup. Rate limited per client address like the other anonymous routes: 429 rate_limited with Retry-After.
       tags: ['Signup']
       x-ghd-handler: handleLookupVerification
       security: []
@@ -1791,6 +1799,11 @@ paths:
                 required: [email]
                 properties:
                   email: {type: string}
+        '403':
+          description: saml_enabled is on, so no email signup is taken (signup_disabled). The link is not used up. Sent as application/json.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '422':
           description: >-
             The token is invalid (token_invalid) or expired (token_expired). Sent as
@@ -1812,7 +1825,8 @@ paths:
         password outside 8 to 72 bytes with password_too_short or password_too_long,
         and in each case the link still works. A token that is invalid, expired or
         already used, or an address that has gained an account since, is refused
-        with 422. Public. The token is 64 hexadecimal characters (a link mailed since 1.3.0, stored only as a hash) or a UUID (a link mailed before, honoured for its 24 hours); anything else is refused 422 token_invalid without a lookup. Rate limited per client address like the other anonymous routes: 429 rate_limited with Retry-After.
+        with 422. While saml_enabled is on it answers 403 signup_disabled and the
+        link is not used up. Public. The token is 64 hexadecimal characters (a link mailed since 1.3.0, stored only as a hash) or a UUID (a link mailed before, honoured for its 24 hours); anything else is refused 422 token_invalid without a lookup. Rate limited per client address like the other anonymous routes: 429 rate_limited with Retry-After.
       tags: ['Signup']
       x-ghd-handler: handleVerifyEmail
       security: []
@@ -1862,6 +1876,11 @@ paths:
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
+        '403':
+          description: saml_enabled is on, so no email signup is taken (signup_disabled). The link is not used up. Sent as application/json.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '422':
           description: >-
             token_expired when the token has expired. token_invalid when the token is
@@ -9234,6 +9253,9 @@ paths:
         attachment_allowed_types.
         The keys the server keeps and no request writes are password_rehash_started_at,
         update_check_result and site_logo_url (400 readonly_setting).
+
+        A change to a security setting is recorded in the audit log by setting name only,
+        never its value (`security_settings_changed`).
       tags: ['Admin: Settings']
       x-ghd-handler: handleUpdateSettings
       security:
@@ -15426,6 +15448,11 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Another policy already covers this priority and category (`policy_exists`). The message names it.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
@@ -15506,6 +15533,11 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: Another policy already covers this priority and category (`policy_exists`). The message names it.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
@@ -18366,6 +18398,11 @@ components:
         paused_reason:
           type: string
           description: Why it is paused. Present only when paused is true.
+        secret_unreadable:
+          type: boolean
+          description: >-
+            True when the stored signing secret cannot be read. The hook is paused until a
+            new secret is sent. Absent otherwise.
         filter: {$ref: '#/components/schemas/WebhookFilter'}
         message_layouts: {$ref: '#/components/schemas/WebhookMessageLayouts'}
     WebhookDelivery:

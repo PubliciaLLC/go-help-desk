@@ -34,6 +34,19 @@ func TestWebhookPatch_UnreadableSecretWithoutNewSecretIs409(t *testing.T) {
 		"enc:v1:0000000000000000:AAAAAAAAAAAAAAAAAAAAAAAA")
 	require.NoError(t, err)
 
+	// The list says which hook it is, so the page can ask for a new secret.
+	listed := func() map[string]any {
+		t.Helper()
+		res := h.doAsAdminSession(t, http.MethodGet, "/api/v1/admin/webhooks", nil)
+		defer res.Body.Close()
+		require.Equal(t, http.StatusOK, res.StatusCode)
+		var hooks []map[string]any
+		require.NoError(t, json.NewDecoder(res.Body).Decode(&hooks))
+		require.Len(t, hooks, 1)
+		return hooks[0]
+	}
+	require.Equal(t, true, listed()["secret_unreadable"])
+
 	res = h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
 		map[string]any{"events": []string{"ticket.closed"}})
 	defer res.Body.Close()
@@ -54,6 +67,7 @@ func TestWebhookPatch_UnreadableSecretWithoutNewSecretIs409(t *testing.T) {
 	}
 	require.NoError(t, json.NewDecoder(res.Body).Decode(&saved))
 	require.False(t, saved.Paused, "a new secret lifts the pause")
+	require.NotContains(t, listed(), "secret_unreadable", "a healthy hook omits the field")
 
 	got, err := h.authStore.GetWebhook(ctx, id)
 	require.NoError(t, err)

@@ -425,4 +425,25 @@ describe('MFA at the identity provider', () => {
     const warnings = screen.getAllByText(/never configure your identity provider to send an MFA claim unconditionally/i)
     expect(warnings).toHaveLength(2)
   })
+
+  // Both metadata keys would be sent blank from a form that was never read.
+  it('offers no save when the configuration could not be read', async () => {
+    const get = vi.mocked(api.get).getMockImplementation()!
+    let fail = true
+    vi.mocked(api.get).mockImplementation(((url: string, ...rest: unknown[]) => {
+      if (url === '/admin/saml' && fail) return Promise.reject(new Error('down'))
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      return get(url, ...(rest as any))
+    }) as typeof api.get)
+    const { user } = await openPage()
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('SAML settings')
+    expect(screen.queryByRole('button', { name: 'Save SAML config' })).toBeNull()
+    // The rows that belong to the page's draft stay.
+    expect(toggle()).toBeTruthy()
+
+    fail = false
+    await user.click(within(alert).getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByRole('button', { name: 'Save SAML config' })).toBeTruthy()
+  })
 })

@@ -169,7 +169,7 @@ describe('SubmissionsSection.positions', () => {
       expect(uploads.disabled).toBe(pos !== 'submission')
       expect((screen.getByRole('slider') as HTMLInputElement).disabled).toBe(!limitsOn)
       expect((screen.getByLabelText('Most files a guest can attach to one ticket') as HTMLInputElement).disabled).toBe(!limitsOn)
-      expect((screen.getByLabelText('Uploads per guest link per hour') as HTMLInputElement).disabled).toBe(!limitsOn)
+      expect((screen.getByLabelText('Guest uploads per ticket per hour') as HTMLInputElement).disabled).toBe(!limitsOn)
     },
   )
 

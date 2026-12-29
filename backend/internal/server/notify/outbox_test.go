@@ -34,6 +34,7 @@ type fakeRow struct {
 	event    []byte
 	attempts int
 	due      time.Time
+	queued   time.Time
 }
 
 func newFakeOutbox() *fakeOutbox {
@@ -43,23 +44,23 @@ func newFakeOutbox() *fakeOutbox {
 func (f *fakeOutbox) Enqueue(_ context.Context, id uuid.UUID, ch string, ev []byte) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.rows[id] = &fakeRow{channel: ch, event: ev}
+	f.rows[id] = &fakeRow{channel: ch, event: ev, queued: time.Now()}
 	f.order = append(f.order, id)
 	return nil
 }
 
-func (f *fakeOutbox) Claim(_ context.Context, limit int, _ time.Duration) ([]notification.OutboxRow, error) {
+func (f *fakeOutbox) Claim(_ context.Context, channel string, limit int, _ time.Duration) ([]notification.OutboxRow, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var out []notification.OutboxRow
 	for _, id := range f.order {
 		r, ok := f.rows[id]
-		if !ok || f.failed[id] != "" || r.due.After(time.Now()) || len(out) == limit {
+		if !ok || r.channel != channel || f.failed[id] != "" || r.due.After(time.Now()) || len(out) == limit {
 			continue
 		}
 		r.attempts++
 		r.due = time.Now().Add(time.Hour) // leased
-		out = append(out, notification.OutboxRow{ID: id, Channel: r.channel, Event: r.event, Attempts: r.attempts})
+		out = append(out, notification.OutboxRow{ID: id, Channel: r.channel, Event: r.event, Attempts: r.attempts, QueuedAt: r.queued})
 	}
 	return out, nil
 }
@@ -245,7 +246,7 @@ func TestOutboxRecord_RoundTripsWhatChannelsRead(t *testing.T) {
 
 func newTestWorker(store notification.Outbox, channels map[string]notification.Dispatcher) *Worker {
 	w := NewWorker(store, channels, quietLog())
-	w.MaxAttempts = 3
+	w.MaxAttempts, w.EmailAttempts = 3, 3
 	return w
 }
 
@@ -321,15 +322,58 @@ func TestWorker_AFailingChannelDoesNotResendTheOther(t *testing.T) {
 	require.Empty(t, store.channelsQueued())
 }
 
-func TestWorker_UnknownChannelIsFailedNotRetried(t *testing.T) {
-	store := newFakeOutbox()
-	require.NoError(t, NewOutboxDispatcher(store, []string{"pager"}, nil).Dispatch(context.Background(), sampleEvent()))
-	w := newTestWorker(store, map[string]notification.Dispatcher{})
+// blocked is a channel whose sends do not return until released.
+type blocked struct{ entered, release chan struct{} }
 
-	_, err := w.RunOnce(context.Background())
-	require.NoError(t, err)
-	require.Len(t, store.failed, 1)
-	require.Empty(t, store.retries)
+func (b blocked) Dispatch(context.Context, notification.Event) error {
+	b.entered <- struct{}{}
+	<-b.release
+	return nil
+}
+
+// One worker sent every channel in turn, so a webhook receiver that timed out
+// held up all mail, password resets included.
+func TestWorker_AStuckChannelDoesNotDelayAnother(t *testing.T) {
+	store := newFakeOutbox()
+	stuck := blocked{entered: make(chan struct{}), release: make(chan struct{})}
+	email := &recorder{}
+	w := newTestWorker(store, map[string]notification.Dispatcher{"webhook": stuck, "email": email})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { w.Run(ctx); close(done) }()
+
+	require.NoError(t, NewOutboxDispatcher(store, []string{"webhook"}, w.Wake).Dispatch(ctx, sampleEvent()))
+	<-stuck.entered
+	require.NoError(t, NewOutboxDispatcher(store, []string{"email"}, w.Wake).Dispatch(ctx, sampleEvent()))
+	require.Eventually(t, func() bool { return email.count() == 1 }, 3*time.Second, 5*time.Millisecond,
+		"mail waited for the webhook")
+
+	// Run returns only when the send in progress is settled: shutdown waits on it.
+	cancel()
+	select {
+	case <-done:
+		t.Fatal("Run returned with a send in progress")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(stuck.release)
+	<-done
+	require.Empty(t, store.channelsQueued())
+}
+
+// A relay that is down overnight must not lose mail; webhooks and the account
+// links keep the hour they had.
+func TestNewWorker_EmailIsRetriedForADay(t *testing.T) {
+	w := NewWorker(newFakeOutbox(), nil, quietLog())
+	span := func(channel string) (total time.Duration) {
+		for a := 1; a < w.maxAttempts(channel); a++ {
+			total += w.Backoff(a)
+		}
+		return total
+	}
+	require.InDelta(t, 24, span("email").Hours(), 0.5)
+	for _, ch := range []string{"webhook", "verification"} {
+		require.InDelta(t, 1, span(ch).Hours(), 0.1, ch)
+	}
 }
 
 func TestDefaultBackoff(t *testing.T) {
@@ -510,11 +554,11 @@ func TestWorker_RunDrainsWakesAndStops(t *testing.T) {
 // cancelled, as the real store's query does.
 type cancelAwareOutbox struct{ *fakeOutbox }
 
-func (c cancelAwareOutbox) Claim(ctx context.Context, limit int, lease time.Duration) ([]notification.OutboxRow, error) {
+func (c cancelAwareOutbox) Claim(ctx context.Context, channel string, limit int, lease time.Duration) ([]notification.OutboxRow, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return c.fakeOutbox.Claim(ctx, limit, lease)
+	return c.fakeOutbox.Claim(ctx, channel, limit, lease)
 }
 
 // cancelOnSend cancels the worker's context from inside a send, so the next
@@ -572,7 +616,7 @@ func TestWorker_RedactsAddressesFromStoredAndLoggedErrors(t *testing.T) {
 	require.NoError(t, NewOutboxDispatcher(store, []string{"email"}, nil).Dispatch(context.Background(), sampleEvent()))
 	var logged bytes.Buffer
 	w := NewWorker(store, map[string]notification.Dispatcher{"email": reject}, slog.New(slog.NewTextHandler(&logged, nil)))
-	w.MaxAttempts = 2
+	w.MaxAttempts, w.EmailAttempts = 2, 2
 
 	_, err := w.RunOnce(context.Background()) // attempt 1: rescheduled
 	require.NoError(t, err)
@@ -769,7 +813,7 @@ func TestWorker_RedactsTheRawErrorExactlyOnce(t *testing.T) {
 		require.NoError(t, NewOutboxDispatcher(store, []string{"email"}, nil).Dispatch(context.Background(), sampleEvent()))
 		var logged bytes.Buffer
 		w := NewWorker(store, map[string]notification.Dispatcher{"email": email}, slog.New(slog.NewJSONHandler(&logged, nil)))
-		w.MaxAttempts = 1 // the first claim is the last attempt
+		w.MaxAttempts, w.EmailAttempts = 1, 1 // the first claim is the last attempt
 
 		_, err := w.RunOnce(context.Background())
 		require.NoError(t, err)

@@ -624,6 +624,22 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			handleError(w, err)
 			return
 		}
+		// A misspelt role would enforce MFA on nobody. A name already stored is
+		// let through: the settings page sends the stored list back with each
+		// tick and cannot remove one it does not know, so refusing it would
+		// block every later MFA change.
+		stored, err := s.adminSvc.ReadMFAEnforcedRoles(r.Context())
+		if err != nil {
+			handleError(w, err)
+			return
+		}
+		for _, role := range roles {
+			if !user.Role(role).Valid() && !slices.Contains(stored, role) {
+				Error(w, http.StatusBadRequest, "bad_request",
+					"mfa_enforced_roles may only list admin, staff or user")
+				return
+			}
+		}
 	}
 	// The same list shape, with the elements checked: a role no account holds
 	// would be accepted and silently do nothing, and the administrator would
@@ -839,6 +855,23 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	if err := validateReputationConfig(r.Context(), s.adminSvc, body); err != nil {
 		Error(w, http.StatusBadRequest, "invalid_reputation_config", err.Error())
 		return
+	}
+
+	// Text settings that took any JSON: null or an object reads back as empty.
+	// "" stays valid and clears. After validateReputationConfig, so a provider
+	// that is on keeps refusing its key under invalid_reputation_config.
+	for _, key := range []string{
+		admin.KeySiteName, admin.KeyOIDCRedirectURL,
+		admin.KeyAttachmentReputationVirusTotalKey, admin.KeyAttachmentReputationMetaDefenderKey,
+		admin.KeyAttachmentReputationPolySwarmKey,
+	} {
+		if raw, ok := body[key]; ok {
+			var v string
+			if err := unmarshalSetting(raw, key, &v); err != nil {
+				handleError(w, err)
+				return
+			}
+		}
 	}
 
 	// And how often a stored verdict is re-checked. The reader falls back to
@@ -1149,7 +1182,7 @@ func (s *Server) validateAutoAssign(ctx context.Context, body map[string]json.Ra
 // caller's reload) for a change that landed, nor suppress the audit entry.
 func (s *Server) saveSettings(ctx context.Context, actor uuid.UUID, body map[string]json.RawMessage, maskBefore string) error {
 	ctx = context.WithoutCancel(ctx)
-	if err := s.adminSvc.SetRawMany(ctx, body); err != nil {
+	if err := s.adminSvc.SetRawMany(ctx, &actor, body); err != nil {
 		return err
 	}
 	if _, ok := body[admin.KeyAuditMaskRequesterNames]; ok {

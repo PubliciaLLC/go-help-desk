@@ -159,6 +159,17 @@ describe('Assign to me: what it sends', () => {
     expect(patch).toHaveBeenCalledWith(`/tickets/${TICKET_ID}`, { assignee_user_id: ME, assignee_group_id: 'g-1' })
   })
 
+  it('refreshes the ticket lists, so they show the new assignee', async () => {
+    mockApiGet()
+    const { queryClient } = renderWithQuery(<TicketDetailPage />)
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    vi.spyOn(api, 'patch').mockResolvedValue({ data: {} })
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Assign to me' }))
+
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['tickets'] }))
+  })
+
   it('shows the server\'s message when it is refused', async () => {
     await renderTicket()
     vi.spyOn(api, 'patch').mockRejectedValue(

@@ -45,12 +45,14 @@ An install whose `BASE_URL` is not what people type in the address bar is **lock
 
 - **First, the address.** See above.
 - **(Beta only.) A passkey sign-in lasts the full seven days.** In the betas, a sign-in finished with a passkey ended after 5 minutes (15 when it was finished by registering the first one).
+- **A session ends seven days after you sign in.** Confirming who you are, changing a factor or your password, or starting single sign-on again while signed in used to start a new seven days; now only a sign-in does.
 - **A JSON body without `Content-Type: application/json` is `415 unsupported_media_type`.** `curl -d` sends `application/x-www-form-urlencoded`; add `-H 'Content-Type: application/json'`. The web app always sends it.
 - **An unknown or misspelt field is `400 unknown_field`** naming it, nested objects included; before it was ignored. Anything after the first JSON value is `400`. A value of the wrong type is `400` naming the field.
 - A bad `limit` or `offset` on `GET /tickets` and `GET /admin/audit` is `400 invalid_limit` or `invalid_offset` (not a whole number, `limit` below 1, `offset` below 0), not the first page. A `limit` above the maximum is still clamped.
 - **`GET /admin/users` without `page` answers 50 rows**, not 200, and always sends `X-Total-Count`; ask for `page` and `per_page` (up to 200) to read more.
 - **Every refusal under `/api/` and `/mcp` is the same JSON envelope** `{"error":{"code","message"}}` as `application/json`, the authentication middleware's included (before, some were plain text). An unknown path is `404 no_such_route` (`not_found` stays for a thing you named that is not there); a wrong method is `405 method_not_allowed` with a JSON body and the `Allow` header, still one line per method. Exceptions, all plain text: a missing logo or icon file, and a SAML sign-in request the library cannot build (`/auth/saml/login`, `/auth/saml/complete`).
 - A JSON body over 1 MiB is **`413 request_too_large`**, not `400`.
+- **A second SLA policy for one priority and category ("any" included) is `409 policy_exists`.** Duplicates you already have are kept and can be edited, and the one with the lowest id applies, which may differ from the one that applied before (that choice was not fixed). List them with `SELECT priority, category_id, array_agg(name ORDER BY id) FROM sla_policies GROUP BY 1, 2 HAVING count(*) > 1;` (the first name in each row applies). To resolve one, delete the extra policy, or, when tickets were measured against it (it cannot be deleted), move it to another pair or give both the same targets.
 - Adding a tag to a ticket answers `500 internal_error` for a failure that is not the caller's, not `500 add_failed` with the database's message. An **empty tag name is `400 bad_request`** (it was a `500`).
 - A `sort_order` outside the 32-bit range (-2147483648 to 2147483647) on a category, type, item, custom field, field attachment or status is `400 bad_request`; before it was stored wrapped round to a different number (#581).
 - **Keys can no longer** write settings or statuses, upload or delete the logo or the site icon, delete OAuth clients, install plugins, list a person's passkeys, re-check a file's reputation, or create or edit webhooks; the category catalogue and webhook redelivery need `tickets:read`; a key reads webhook addresses masked. Detail under *What keys and clients can no longer do*.
@@ -857,6 +859,10 @@ the server log has a line "SAML sign-in refused" whose reason is
 metadata lists. RSA 1.5 (`xmlenc#rsa-1_5`) is no longer accepted: if your provider lets you choose,
 choose RSA-OAEP.
 
+### Email signup stops while "Require SAML" is on (From 1.2)
+
+Self-service signup makes an account that has only a password, and "Require SAML for staff and users" refuses a password from anyone but an administrator. An instance that runs both stops taking signups: the sign-in page no longer offers "Create one", and the signup and verification calls answer `403 signup_disabled`. A verification link mailed before the upgrade is not used up: it works if you turn the switch off within its 24 hours. Accounts already created are not changed.
+
 ### Email addresses ignore case (From 1.2)
 
 `Boss@Example.com` and `boss@example.com` are one address (owner ruling). From this release every address is stored in lower case, the schema refuses any other spelling, and the unique index on `users.email` therefore makes an address unique ignoring case, over every account, deleted ones included. Sign-in, password change and reset, signup, the New user form, an address edit, SAML, OIDC, filing a ticket for someone by `reporter_email` (REST and MCP), copies, `unlock` and `reset-factors` all lower-case what they are given and look it up the same way. An address held by another account in any capitals is `email_taken` (`409` on the forms).
@@ -1342,6 +1348,7 @@ Admin, OAuth clients, **Rotate secret** (or `POST /api/v1/admin/oauth-clients/{i
 - **The mask now covers the ticket's status timeline.** `GET /tickets/{id}/history` sent a requester's display name in `changed_by_name` whatever the setting. Where `audit_mask_requester_names` masks the ticket log (`ticket_log` or `everywhere`) it now sends `"Requester"` with `changed_by_masked: true`; `changed_by_user_id` is unchanged. An integration that reads the name from `/history` sees the label instead.
 - **A deleted account reads "Deleted account".** An actor or a user named in a diff whose account was deleted, of any role, is shown as `Deleted account` in both audit views, the status timeline and the diff's `names`, and never by name. Before, an audit entry's actor was left blank and a diff's id was left bare. The id stays everywhere. A client that treats a blank `actor_name` as "deleted" should read the text instead.
 - **A change to `audit_mask_requester_names` is an audit entry** (entity `setting`, action `audit_mask_changed`, the value before and after). A save that leaves the value as it was writes none.
+- **A change to a security setting is an audit entry** (entity `setting`, action `security_settings_changed`, the administrator as actor). It covers the settings that ask for a fresh sign-in (SSO, MFA, allowed domains, signup, API-key rules, attachment scanning, `audit_retention_days`, MCP connections) through `PATCH /admin/settings`, `PUT /admin/oidc` and `PUT /admin/saml`, and names the settings that changed, never a value. If the entry cannot be written, the settings are not saved.
 - **The mask is not protection against the database.** Anyone with direct access to the database can still read requester names.
 - **A group assignee is shown by name (#598).** In both audit views `names` now also resolves `assignee_group_id` (archived groups too) for a signed-in session or a key/client with `groups:read`; a deleted group keeps its id. Before, the id was left bare. The id stays in `before`/`after`.
 - **The retention purge runs in batches of 5,000** instead of one `DELETE`.
@@ -1566,6 +1573,10 @@ The help desk has a dark theme. Each person chooses **Light**, **Dark** or **Mat
 - **Migration `000071`** adds `users.theme` (`text NOT NULL DEFAULT 'device'`, with a CHECK for the three values). A constant default is a catalogue change: **no table is rewritten**, so it is quick and safe on a running instance. Its down migration drops the column; see *Rolling Back to 1.2.0*.
 
 ## Changed behaviour
+
+### Ticket Mail Is Retried for About a Day
+
+Ticket mail that cannot be sent is now retried for about 24 hours instead of about one. After an outage of hours, the mail still inside its day arrives when the relay is back, and the email warning stays up while mail is waiting. Signup and password-reset mail and webhooks keep the hour.
 
 ### Settings Are Now Pages Under System (#674)
 
@@ -1970,6 +1981,7 @@ Changes a script or integration may notice:
 - `PATCH /tickets/{id}` with no body at all is now the same as `{}`: nothing changes, and the answer is `200` with the ticket. Before, it was `400`. Malformed JSON is still `400`.
 - `PATCH /admin/settings` now refuses JSON `null` (`400`) for `attachment_scan_address`, `attachment_allowed_types` and the four `attachment_reputation_*_enabled` toggles. Before, `null` was stored and read as "unset" or "off". To clear the scanner address, send an empty string. To restore the default allowed types, send the list you want.
 - `PATCH /admin/settings` now refuses an `allowed_email_domains` value that is not a list of strings, `null` included (`400 bad_request`). Before, it was stored and read as an empty list, which is unrestricted. To clear the list, send `[]`. A value stored earlier is not changed and still reads as empty. To check: `SELECT value FROM settings WHERE key = 'allowed_email_domains';` should show a list of quoted domains, or `[]`, or no row. If it shows anything else, send the list you want with `PATCH /admin/settings`.
+- `PATCH /admin/settings` now refuses (`400`) a role in `mfa_enforced_roles` other than `admin`, `staff` or `user` (a name already stored is still accepted), and a `null` or non-string value for `site_name`, `oidc_redirect_url` and the three reputation API keys. Send `""` to clear a text setting. To check the stored roles: `SELECT value FROM settings WHERE key = 'mfa_enforced_roles';`; a misspelt name there enforces MFA on nobody.
 - The six choice settings in `PATCH /admin/settings` (`closed_reopen_policy`, `audit_mask_requester_names`, `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling`, `attachment_reputation_refresh`) now answer their own error code for every refusal: `invalid_closed_reopen_policy`, `invalid_audit_mask_requester_names`, `invalid_scan_policy`, `invalid_infected_handling`, `invalid_mismatch_handling`, `invalid_reputation_refresh`. Before, `null` and a value of the wrong type (a number, a boolean) answered `bad_request` for most of them. The status is still `400`, and the messages are unchanged. A script that matched on `bad_request` for these needs to match the specific code instead.
 - Every route under `/tickets/{id}` now accepts a tracking number (for example `GHD-2026-000001`) as well as a UUID. Before, only `GET /tickets/{id}` did; the others answered `400` with `bad_request` or `invalid_id` ("invalid ticket ID"). Those two `400`s no longer exist. A UUID works exactly as before.
 
@@ -2032,6 +2044,10 @@ Replies and internal notes now appear in a ticket's Activity panel as "Erik Test
 - **Webhooks, MCP and email are unchanged.** The audit actions are separate from the `ticket.replied` and `ticket.note_added` webhook events.
 - **No migration.** Replies and notes are capped on their own in the feed (the newest 500), so a long conversation cannot push the ticket's other history off it.
 
+### The Audit Log Says Who a Ticket Was Assigned To
+
+- `assigned` and `unassigned` entries written by a person now carry the assignee ids before and after. Entries written before the upgrade do not have them and cannot be completed.
+
 ### An SLA Target Reached Exactly Now Counts as Breached
 
 A response or resolution that lands at exactly its target (elapsed time equal to the policy's minutes, to the second) is now recorded as breached, and the background sweep stamps a ticket whose clock reaches the target without waiting for it to pass. Before, the indicator turned red at exactly the target but nothing was recorded until one second later, so a target met at exactly its length showed red and never counted as breached. The record now agrees with the indicator and with DESIGN.md ("at or past 100%"). Breaches already recorded are unchanged, and nothing is recomputed for tickets already responded to or resolved.
@@ -2059,20 +2075,41 @@ Changing a ticket's category (`PATCH /tickets/{id}` with `category_id`, or the c
 
 ### The Server Logs Which Migrations Ran (#525)
 
-The server now says what it did to the schema, once, at startup, before it opens the port:
+The server now says what it did to the schema, at startup, before it opens the port. When there are migrations to run, one line comes before them:
+
+- `migrating the database from 21 to 91; this can take minutes, do not stop the server`
+
+and one after:
 
 - `database migrated from 21 to 91`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
 - `database schema at 91, no migrations needed`: an ordinary restart.
 
-The line carries `from` and `to` fields as well. Use it to check that an upgrade ran before you look anywhere else. Migrations still run on their own, before the server accepts traffic, and a failed one still stops the start with `running migrations: ...`.
+Both carry `from` and `to` fields as well. Use the last one to check that an upgrade ran before you look anywhere else. Migrations still run on their own, before the server accepts traffic, and a failed one still stops the start with `running migrations: ...`.
 
 ## Upgrade steps
 
 1. **Check `BASE_URL`, then take a database backup, and keep `SESSION_SECRET` safe apart from it** (see *Secrets at rest*). `BASE_URL` must be exactly the address people type in the browser, or every browser write is refused, sign-in included (see *API hardening* at the top of Breaking changes). Have every administrator who signs in only through single sign-on add an authenticator app or a passkey **before** you upgrade, and run the pre-upgrade key query from *Keys follow their owner*. Stop every 1.2 replica before the first 1.3.0 one starts. **Take a database backup.** If the server generates its JWT signing key (`JWT_SECRET` unset, shorter than 32 bytes, or an example value), the key is stored in the database, so every backup contains it: protect backups accordingly.
 2. **Check your scripts and receivers against Breaking changes.** In particular: any POST with a JSON body that does not send `Content-Type: application/json`, any misspelt field; any cookie-jar script that runs more than 15 minutes (call `POST /api/v1/me/reauth` first); anything that uses an API key to change settings, statuses, the logo, plugins, OAuth clients or webhooks; any webhook receiver that should verify the V2 signature and then require it; anything that uses an API key to create keys or OAuth clients, write users or groups, set passwords or change emails; any key-creating script that sends no `expires_at`; any raw-JSON webhook receiver that reads more than ids; any SMTP setup that sends a password without TLS or sets `SMTP_USER` against a server with no AUTH; any SAML configuration whose IdP metadata URL is `http://` (change it to https, or paste the XML); any script that files or reclassifies tickets into an archived category, type or item; any script that creates tickets in a category with a required custom field, or attaches one field at more than one level of a category; any requester-role script that edits custom fields, reads links, or reads `assignee_user_id` or `author_id`; any MCP client that reads `subject` or any other string as plain text, sends an argument a tool does not declare, or passes `source_channel`; any script that sends an unknown `scope` to `GET /tickets`; any requester-role script that sets `priority` on `POST /tickets`; any requester or guest script or public form that sends `type_id` or `item_id` (now applied and checked on an upgraded install, so a bad id is `400`); any MCP client that reads `description` from `list_tickets` rows (send `include_description: true`) or sends `limit: 0` or a wrong-typed argument.
 3. **Staff email:** on an upgraded install, staff email starts switched off for everyone (migration 000052); turn it on under Admin → System → Email → Notifications when ready. SLA alert mail and SLA webhook events also start off (migration 000067): turn on **SLA alerts** under Admin → System → Email → Notifications when your receivers and staff are ready (see *SLA Breach and At-Risk Alerts (#670)*).
-4. **Restart on 1.3.0** (`docker compose up -d` from the `docker/` directory). Migrations run automatically at start-up, in number order. While 1.3.0 is a beta, the Compose file pulls the image tagged `1.3.0-beta`, the only tag published for it, and a release candidate or the release itself is a separate tag; when 1.3.0 is released the Compose default changes to `1.3.0` (set `GHD_VERSION` in `docker/.env` to pin either).
+4. **Restart on 1.3.0** (`docker compose up -d` from the `docker/` directory). Migrations run automatically at start-up, in number order. On a large database expect about a minute per 300,000 tickets (a single measurement, so a guide only). Do not stop the server while they run. If you must, use `docker compose stop -t 600`: it lets the running migration finish, and the server then starts no other. While 1.3.0 is a beta, the Compose file pulls the image tagged `1.3.0-beta`, the only tag published for it, and a release candidate or the release itself is a separate tag; when 1.3.0 is released the Compose default changes to `1.3.0` (set `GHD_VERSION` in `docker/.env` to pin either). If you keep your own Compose file, add `stop_grace_period: 30s` to the `app` service: a stop takes up to 15 seconds, and Docker's default of 10 kills the server first.
 5. **After the first start:** on a database with many replies, reply search comes on by itself when the background fill and index build are done (see *Search Can Include Replies (Migration 000062)*); OAuth clients fetch a new access token once if the JWT key was replaced; give each OAuth client a group before turning ticket scope enforcement on; tell people who rarely sign in that passwords on an old hash must be reset within 30 days of the first start of 1.3.0 (administrators are exempt).
+
+### If an upgrade was interrupted
+
+A stop signal during an upgrade lets the running migration file finish, starts no other, and logs `stopped at schema N; start the server again to continue`. Start the server again; there is nothing to repair.
+
+A server that was killed, or a migration that failed, can leave the database marked dirty. Every later start is then refused with `database is dirty at schema N: migration ... was interrupted or failed`. Do this:
+
+1. Stop the server. In `psql` (`docker compose exec db psql -U helpdesk -d helpdesk`), wait until no statement of the migration is still running:
+
+   ```sql
+   SELECT pid, query_start, left(query, 100) FROM pg_stat_activity
+   WHERE datname = current_database() AND state <> 'idle' AND pid <> pg_backend_pid();
+   ```
+
+2. Each migration file runs as one transaction, so the named file applied whole or not at all. Look for something it creates (for `000027_sla_frozen_elapsed`, the column `response_elapsed_at_met_seconds` on `sla_records`; `\d sla_records` lists the columns).
+3. If it applied: `UPDATE schema_migrations SET dirty = false;`. If it did not: set the version back to the previous file's number, for example `UPDATE schema_migrations SET version = 26, dirty = false;`. There is no 000048 and no 000086, so the file before 000049 is 000047 and the one before 000087 is 000085.
+4. Start the server. It runs what is left. If a migration failed, its error is in the log of the start that failed; fix that cause first. If you are not sure whether the file applied, or it creates nothing you can look for, restore the backup instead.
 
 ### Migrations
 
@@ -2277,4 +2314,4 @@ cd docker
 
 6. **Check it.** Sign in as an administrator, open a few tickets, and download an attachment. `SELECT version, dirty FROM schema_migrations` should say `21 | f`. `docker compose port db 5432` should say `127.0.0.1:5432`.
 
-To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 4, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 90`).
+To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 4, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 91`).
