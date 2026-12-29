@@ -2391,7 +2391,7 @@ paths:
                   guest_attachment_uploads_per_hour:
                     type: integer
                     description: |
-                      Uploads one guest link may make per hour (#445). Present
+                      Uploads the links of one ticket may make per hour (#445). Present
                       only while guest_attachments_enabled or ticket_cc_attachments_enabled is true (S8).
                   guest_attachment_max_per_ticket:
                     type: integer
@@ -3311,7 +3311,8 @@ paths:
       description: |
         Creates a new ticket for the same guest, linked to the closed ticket that the token names, and
         answers with the new tracking number. The new ticket is filed under the same category as the
-        original. Its type and item are not copied, and the body is ignored, so there is nothing to send.
+        original, and keeps the original's type and item while guests are shown them (guests_show_types and
+        guests_show_items) and they are not archived. The body is ignored, so there is nothing to send.
         The link for the new ticket goes out by email and is not in the response.
         Only one follow-up can be opened from a closed ticket. Every refusal that would reveal the state of a
         link or a ticket is the same 404 not_found, including a ticket that is still open, a follow-up that
@@ -10136,7 +10137,7 @@ paths:
               schema:
                 type: string
             Cache-Control:
-              description: Always private, max-age=3600.
+              description: Always private, no-cache, so a browser asks again before it reuses the file.
               schema:
                 type: string
             Vary:
@@ -17719,7 +17720,7 @@ components:
           minimum: 1
           maximum: 30
           description: |
-            Uploads one guest link may make per hour (#445), keyed by ticket.
+            Uploads the links of one ticket may make per hour (#445), keyed by ticket.
             Default 3.
         guest_cc_enabled:
           type: boolean
