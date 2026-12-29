@@ -547,7 +547,8 @@ function TicketDetail({ id }: { id: string }) {
                   variant="outline"
                   size="sm"
                   onClick={() => resolveMutation.mutate(undefined)}
-                  disabled={resolveMutation.isPending}
+                  // It sends no notes, so it must not discard typed ones.
+                  disabled={resolveMutation.isPending || !!resolveNotes?.trim()}
                 >
                   Mark Resolved
                 </Button>
